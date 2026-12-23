@@ -313,7 +313,7 @@ module (merge timers into one function).
   `trigger_create`'s path, bound to the tagged types, saved with the registry. A
   mistake refuses the match with the section and key named.
 - More atomic actions through their owners: `Heal`, `SetMission` (the player's
-  MEGAMISSION order), `SpawnAnim`/`DetonateWeapon` at a cell (stock 41/42 owners),
+  MEGAMISSION order), `SpawnAnim` (stock 41's owner) and `DetonateWeapon` (a full detonation) at a cell,
   `AddExperience`, `AddAmmo`, `Teleport`, `ClearDisguise`, `ClearMindControl`,
   `Convert`, `SetScore`, `AddScore`; `SetProperty`, `Modify`, `RemoveModifiers` route
   to the `set` and modifier owners. Writes `Mission`, `Ammo`, `Online`. Trigger
@@ -483,13 +483,20 @@ seat budgets are separate work).
     infantry, `Mission_Hunt`'s computer undeploy, the computer capture arm
     (engineer capture, spy infiltration, garrisoning).
   - `SuperWeapons`: `AI_TryFireSW` (`superweapon::ai_fire::try_fire`).
+- With `Production` claimed (0.6.8), a module may use `UndeployBuilding`
+  to pack up a computer-controlled Construction Yard on the map. The usual
+  multiplayer, MCV redeployment and mind-control checks apply. VERA AI's
+  own orders keep the normal computer restrictions. The scenario
+  `a_bot_packs_up_its_construction_yard_as_a_player` covers both settings
+  of the redeployment option.
 - Residuals (also in `claims.rs`): the strategy tick's enemy search, anger and timer
   draw keep running; a building already in the yard when `Production` is claimed is
   still placed; the production mode still steps at exits; `Abilities` has no
   house-level entry (house AI ability orders mostly come through team scripts);
   ungarrisoning and other computer Hunt arms (paradrop and unit-delivery riders,
   Psychic Dominator minions, EMP recovery) are not gated; a claimed house's
-  emptied team is not dissolved until the claim goes.
+  emptied team stays together until the claim ends. Computer-controlled units
+  still cannot fire at targets protected by the Iron Curtain.
   The lobby does not offer "mod AI" yet (it must send `mod_ai_slots`; an older
   game refuses such a launch, `deny_unknown_fields`).
 - Demo mod `wasm-sdk/examples/rust/ai-takeover` (`rulesmd.ini` with `Controller=yes`, Chinese
@@ -515,11 +522,12 @@ RFC 0001 section 6i's read surface (claims and orders are separate work):
   `Armor` was already readable. `OnMap` (0.4.3): IsAlive and not InLimbo, so a
   module tells a factory's product, a passenger or a garrison from what stands
   on the map (`find` over objects lists both).
-- Viewpoint: `Visible` (the viewpoint house's fog as the translucent fog draws,
-  current sight under FogOfWar, and the screen GetVisualState `0x00703860` for
-  cloak and sensors; `FogState::shows_objects_to` is now the one owner the draw
-  plan, pickers and modules share) and `Engage` (`EngageResult`: GetFireError
-  without range, the selected Warhead's Verses against the target's armor, InRange).
+- `Visible` checks the viewpoint house's sight, cloak detection and sensors.
+  Under Fog of War, simulation modules use current sight without the local
+  skirmish bonus from `TranslucentFog`. The player interface includes that
+  bonus on explored ground. `Engage` returns an `EngageResult` after checking
+  firing eligibility without range, the selected warhead's `Verses` against
+  the target's armor, then range.
   `Query.viewpoint` may be an object: `Engage` reads for it, house viewpoint
   properties for its owner; filter clauses keep the trigger house. A clause on a
   "derived, high" property (`HIGH_COST_PROPERTIES`: `Engage`, `NearbyEnemyCount`,
@@ -655,7 +663,7 @@ left is listed under residuals. Small follow-ups found by the playtest mods:
 
 Before version 1 (RFC "Process"): phase 3 (a real mission with
 modules, external modders, freeze), and the later items (peer calls,
-`TargetChanged`'s decision form, `MissionChanged`).
+`MissionChanged`).
 
 ## Done (control points, preview, RFC 0.0.23)
 
@@ -667,7 +675,7 @@ modules, external modders, freeze), and the later items (peer calls,
 - `Launch` and `ProjectileFrame`, projectile references and properties (7.4),
   per-projectile module data and paths: `src/sim/ext_state/projectiles.rs`;
   `ProjectileStore::reaches_candidate_step`, `ModuleMotion` in
-  `src/sim/projectile.rs`; asked from `combat::projectile_delivery::admit_bullet`
+  `src/sim/projectile.rs`; asked from `combat::projectile_delivery::admit_fired_bullet`
   and `Simulation::visit_logic_bullet`. Tests `ext_modules_flight_tests.rs`.
 - `FatalDamage` decision form, the death plan: `src/sim/combat/death_plan.rs`,
   read at the entry of `world_receiver::handle_death`; tests
@@ -925,6 +933,11 @@ each other while people watch.
   `Prop::Money` (`available_money()` including stored ore) with player rules.
   Earlier saves and replays keep the flag off and the computer's economy; a match without
   bots plays and hashes as before, and a bot's house adds `house-bot-player-economy-v1`.
+- A bot holding `Forces` retains own and allied targets (RFC 0.6.9).
+  This applies to both active and resting units.
+  Releasing `Forces` restores the usual computer rules. Map and mod claims
+  keep their existing behavior. The scenario
+  `a_bot_seat_attacks_its_own_and_its_allys_units` covers both kinds of target.
 - The state hash covers each bot's code digest (`Slot::code_digest`, derived from the
   module bytes, not saved); a match without bots hashes as before. Saves carry
   `SavedSlot::name` and the claims (layout `0xDFF2CD6E`, migrations and the frozen
@@ -987,17 +1000,12 @@ each other while people watch.
 - Tests in `crates/wasm-ext/src/client_tests.rs`, `src/sim/ext_modules/client_reads_tests.rs`,
   and `src/app/ui_modules/mod.rs`.
 
-## Done (Allow Automation UI & Player Co-pilot slot, RFC 0.6.7)
+## Done (AutomationAllowed & Player Co-pilot slot, RFC 0.6.7)
 
-- `AutomationAllowed` UI & profile wiring: `[VERA] AutomationAllowed=` in
+- `AutomationAllowed` backend & INI wiring: `[VERA] AutomationAllowed=` in
   `src/app/persistence/options_profile.rs`, `src/rules/process_owner.rs`,
-  `src/app/process_assets.rs`, `src/util/play_profiles.rs`,
-  `src/app/persistence/play_profiles.rs`, Skirmish Game Options
-  (`src/ui/skirmish_shell/game_options.rs`, `src/app/shell_skirmish.rs`),
-  Multiplayer Room Game Options (`src/ui/multiplayer_setup.rs`,
-  `src/app/shell_network_setup/{actions,teams,view}.rs`), and Options → Extensions
-  (`src/ui/main_menu_dialogs/options{,.rs,/shell.rs,/shell/launcher_pages.rs}`,
-  `src/app/persistence/launcher_apply.rs`). Unhosted `-SPAWN` launches keep
+  `src/app/process_assets.rs`, and `HostRules::automation_allowed` room wiring
+  (`src/app/shell_network_setup/teams.rs`). Unhosted `-SPAWN` launches keep
   `automation_allowed = false` (`src/app/spawn_launch.rs`).
 - Player-installed co-pilot client slot (`Source::Player = 2`):
   `crates/wasm-ext/abi/src/{lib,client}.rs` (`Limits::PLAYER`, `Source::Player`),
@@ -1005,11 +1013,72 @@ each other while people watch.
   `src/skirmish_launch/bot_files.rs` (`list_wasm_files_in_dir`, `read_wasm_in_dir`),
   `src/sim/ext_state/vars.rs` (`lookup_opt`/`find_opt`),
   `src/sim/ext_modules/{rules,client_reads}.rs`,
-  `src/app/ui_modules/{mod,tree,local,status}.rs`, Options → Extensions Co-pilot selector,
-  `src/app/frontend/desktop_options{,.rs,/controls.rs}`, and all 13 `src/i18n/vera20k.*.ini` files.
+  `src/app/ui_modules/{mod,tree,local,status}.rs`, and `[VERA] Copilot=` persistence.
+- UI controls (`Co-pilot` dropdowns and `Allow Automation` checkboxes) are currently
+  hidden across Skirmish, Options, in-game Pause Menu, Play Profiles, Multiplayer Room
+  Game Options, and Desktop Launcher Game Settings while the backend runtime and
+  `VERA.INI` settings remain active.
 - Tests in `src/skirmish_launch/bot_files.rs`, `src/app/persistence/options_profile.rs`,
   `src/app/shell_network_setup/teams.rs`, `src/ui/main_menu_dialogs/options/shell.rs`,
-  `src/app/spawn_probe.rs`, and `src/app/ui_modules/mod.rs`.
+  `src/app/frontend/desktop_options/tests.rs`, `src/ui/skirmish_shell/page.rs`,
+  `src/ui/multiplayer_setup/tests.rs`, `src/app/spawn_probe.rs`, and
+  `src/app/ui_modules/mod.rs`.
+
+## Done (Phobos parts of a type conversion, RFC 0.6.11)
+
+- With Phobos on, `convert_techno_type` (`src/sim/game_entity/type_conversion.rs`) ends
+  with the slaves (`convert_slave_manager`), the spawn pool (`convert_spawn_manager`) and
+  the type's own AttachEffects (`convert_phobos_attach_effects`), for every conversion.
+- Still open: the mind-control, temporal and airstrike managers, the parasite, the
+  locomotor target, the bomb sight and the move sound stay the old type's.
+
+## Done (bot seat reads, RFC 0.6.10)
+
+- House properties `BotStatus`, `BotSeat`, `BotFile`, `BotDigest`, `BotFrameOps` (243..247)
+  appended to `PROPERTIES` (`crates/wasm-ext/abi/src/lib.rs`), with no new import or
+  layout: read in `src/sim/ext_modules/bots.rs` from the claim store's seat
+  (`DomainClaims::bot_seat`, `src/sim/ext_state/claims.rs`) and the seat's slot. A call
+  holds its slot out of the list, so `with_ext_module` keeps the calling bot's facts in
+  `ExtRuntime::calling` (`bots::CallingBot`) meanwhile; a bot reads its own seat, and so
+  does a decision its call raises. The two strings go through `property_text`
+  (`src/sim/ext_modules/props.rs`). House `Difficulty` reads 0 easy, 1 normal, 2 hard
+  from `HouseState::difficulty`. Client reads: `Difficulty` public, `Bot*` in `SIM_HOUSE`
+  (`src/sim/ext_modules/client_reads.rs`).
+- Tests: `houses_tell_which_bot_plays_them` (`ext_modules_bot_tests.rs`: a bot's own seat
+  in its own call, another bot waiting, playing and stopped, a native computer, `find`
+  clauses, a save) and
+  `house_difficulty_is_public_and_bot_properties_are_the_simulations`
+  (`client_reads_tests.rs`, with an Easy campaign's player and computer rows).
+- House `Difficulty` maps the native row by controller: hardest first for a computer, the
+  campaign menu row for a house a player controls (`HouseState::is_controlled_by_human`).
+  `Slot::name` is an `Arc<str>`, so a call lends it to `CallingBot` without a copy; the
+  state hash covers it and the last completed frame cost beside the code digest (`hash_slots`).
+- Still open: the SDKs' named constants for the five properties (wasm-sdk repository;
+  `Prop::named` finds them meanwhile); client reads of `Bot*` (the presentation copy holds
+  no slots or claims), though once a simulation module has read `BotFile` or `BotDigest`
+  a client can find the text through `client_name_of(String, id)`, as for every string
+  the shared table holds.
+
+## Done (combat control, RFC 0.6.14)
+
+- Events `HitByWarhead` (1001), `HitTarget` (1007) and `ProjectileIncoming` (1009); the
+  decision form of `TargetChanged` (1008), asked in `apply_target`
+  (`src/sim/mission/concrete_effects.rs`) through `target_changed_ask`
+  (`src/sim/ext_state/control.rs`).
+- Actions `CreateProjectile`, `DetonateProjectile`, `RemoveProjectile` (1027..1029), `find`
+  scope 9 `Projectiles`, a writable projectile `Target`.
+- Modifiers `PrimaryWeapon`, `SecondaryWeapon` (every per-object weapon read goes through
+  `combat_weapon::own_weapon`), `DisableTargeting`, `Selectable`, `IgnoreOrders`
+  (`obeying_actors`, refusal `IgnoresOrders`), `Targetable`, and the new
+  `TurretIdleFacing` (248) and `TurretTurnLimit` (249); `TurretFacing` writes.
+- Still open: a replacement weapon creates no manager (mind control, chrono erasure,
+  parasite, spawner, airstrike), so without its own the object does nothing with it; the
+  later legs of a running planned path ignore `IgnoreOrders`, as do clearing a rally
+  point and Ares' trench redirect; the type-immune EMP test and Ares' Prism Forwarding
+  read the type's weapons; the engine's bare target
+  writes and the parallel scan do not ask `TargetChanged`; damage without a projectile
+  raises no `HitTarget`.
+- Tests: `ext_modules_combat_api_tests.rs`.
 
 ## Residuals
 
@@ -1022,8 +1091,7 @@ each other while people watch.
 - The stopped-module notice is translated (`VERA:ModuleStopped`), but the fault
   reason inside it is English only.
 - Events not raised: stock 0, 24, 33, 51, 53, 54, 59, Ares 87, 88; 4.3
-  `HitByWarhead`, `SpawnFire`, `HitTarget`, `ProjectileIncoming`, `HouseTransfer`,
-  `ProductionCancelled`, `MissionChanged` (reasons in `events.rs` and `control.rs`).
+  `SpawnFire`, `HouseTransfer`, `ProductionCancelled`, `MissionChanged` (reasons in `events.rs` and `control.rs`).
   `Birth` misses paradrops, spawned aircraft, crate units and starting objects;
   non-departure cargo removal and Ares' trench traverse raise no passenger events;
   `TargetChanged` misses a new object's initial target; `DeployAllowed`/`Deployed`
@@ -1052,7 +1120,7 @@ each other while people watch.
   a modifier change while carried. `Push` does not launch into the air. `PathFound` answers the
   route's first window only, is not asked for a train's queued extension or a
   route with a tube step, and is asked while the Foot is lifted (Mark0).
-- Actions unsupported: `RemovePassenger`, team and projectile actions;
+- Actions unsupported: `RemovePassenger`, team actions;
   house modifiers (`PowerOutage`); stock actions that
   need a live trigger (3, 6, 9, 13, 36..38, 52, 74, 75, 81, 91, 111, 113, 119..124,
   126, 130, Ares 146, 147), sound IDs (19, 98, 99), 40, 15, 39, 49, 50.
@@ -1078,8 +1146,7 @@ each other while people watch.
 - Rules stage: `random` writes 0 with `Ok`; `set` on a type reference in `on_rules`
   answers `Unsupported`; the merged rules text is saved with every module save;
   `MapUI` is not saved; the lobby compares neither `on_rules` results nor `Api=`.
-- Orders: `IgnoreOrders` is not honoured (no `IgnoresOrders` refusal) and no receiver
-  refuses for credits (no `CannotAfford`); `EjectBunker` answers `Unsupported`;
+- Orders: no receiver refuses for credits (no `CannotAfford`); `EjectBunker` answers `Unsupported`;
   `Enter` skips the entry click's What_Action rows (they read the local player's
   control view); classic native AI gives missions without commands, so its units raise
   no `Commanded`, whereas the VERA AI commander issues house orders that raise

@@ -4,10 +4,8 @@
 
 //! Team order is the order of the live slots at the start of the pass.
 //! Keep identity and write stamp together. Only teams with a center to
-//! publish carry that payload. The pages collect the due patrol leaders,
-//! whose target scans then run as a work list of their own: a scan costs
-//! far more than a team's plan, and the patrols gather on few pages. The
-//! answers keep team order.
+//! publish carry that payload. Each worker scans a due patrol while
+//! planning its team. The pass gathers orders and answers together.
 
 use super::{CenterPlan, MemberOp, PatrolReads, PatrolScans, TeamOrder};
 
@@ -16,7 +14,6 @@ const WIDTH: usize = u32::BITS as usize;
 #[derive(Debug, Default)]
 pub(super) struct Orders {
     pages: Vec<Work>,
-    active_pages: usize,
     len: usize,
 }
 
@@ -40,6 +37,8 @@ struct Work {
     page_idx: usize,
     page: Page,
     recruits: Vec<u64>,
+    scans: PatrolScans,
+    #[cfg(test)]
     leaders: Vec<u64>,
     ops: Vec<MemberOp>,
 }
@@ -69,6 +68,8 @@ impl Work {
                 ..Page::default()
             },
             recruits: Vec::new(),
+            scans: PatrolScans::default(),
+            #[cfg(test)]
             leaders: Vec::new(),
             ops: Vec::new(),
         }
@@ -77,20 +78,13 @@ impl Work {
     fn clear(&mut self) {
         self.page.clear();
         self.recruits.clear();
+        #[cfg(test)]
         self.leaders.clear();
         self.ops.clear();
     }
 }
 
 impl Orders {
-    pub(super) fn clear(&mut self) {
-        for work in &mut self.pages[..self.active_pages] {
-            work.clear();
-        }
-        self.active_pages = 0;
-        self.len = 0;
-    }
-
     pub(super) fn compute_into(
         &mut self,
         len: usize,
@@ -98,20 +92,14 @@ impl Orders {
         patrol_scans: &mut PatrolScans,
         ops: &mut Vec<MemberOp>,
         recruits: &mut Vec<u64>,
-        leaders: &mut Vec<u64>,
+        #[cfg(test)] leaders: &mut Vec<u64>,
         plan: impl Fn(usize, &mut Vec<MemberOp>) -> Option<TeamOrder> + Sync,
     ) {
         let needed = len.div_ceil(WIDTH);
-        if self.pages.len() < needed {
-            let old_len = self.pages.len();
-            self.pages.reserve(needed - old_len);
-            for page_idx in old_len..needed {
-                self.pages.push(Work::new(page_idx));
-            }
-        }
-        self.active_pages = needed;
+        self.pages.truncate(needed);
+        self.pages.extend((self.pages.len()..needed).map(Work::new));
         self.len = len;
-        crate::sim::parallel::for_each_mut(&mut self.pages[..needed], |out| {
+        crate::sim::parallel::for_each_mut(&mut self.pages, |out| {
             out.clear();
             let start = out.page_idx * WIDTH;
             let end = (start + WIDTH).min(len);
@@ -137,14 +125,19 @@ impl Orders {
                     out.recruits.push(order.id);
                 }
                 if let Some(leader) = order.patrol_leader {
+                    if let Some(reads) = reads {
+                        out.scans.guard(reads, leader);
+                    }
+                    #[cfg(test)]
                     out.leaders.push(leader);
                 }
             }
         });
         ops.clear();
         recruits.clear();
+        #[cfg(test)]
         leaders.clear();
-        for work in &mut self.pages[..needed] {
+        for work in &mut self.pages {
             if !work.ops.is_empty() {
                 let ops_base = ops.len() as u32;
                 for payload in &mut work.page.payloads {
@@ -155,25 +148,10 @@ impl Orders {
                 ops.extend_from_slice(&work.ops);
             }
             recruits.extend_from_slice(&work.recruits);
+            patrol_scans.append(&mut work.scans);
+            #[cfg(test)]
             leaders.extend_from_slice(&work.leaders);
         }
-        if let Some(reads) = reads {
-            Self::scan(leaders, reads, patrol_scans);
-        }
-    }
-
-    /// The due patrol leaders' target scans, written in place into reused
-    /// slots in the leaders' order. Each scan answers as it would alone, so
-    /// the work's split over threads changes nothing.
-    fn scan(leaders: &[u64], reads: &PatrolReads<'_>, patrol_scans: &mut PatrolScans) {
-        if leaders.is_empty() {
-            patrol_scans.clear();
-            return;
-        }
-        patrol_scans.prepare(leaders);
-        crate::sim::parallel::for_each_mut(patrol_scans.active_slots_mut(), |slot| {
-            reads.guard_slot(slot);
-        });
     }
 
     /// Read the wake mask again after each dispatched turn. Work on this
@@ -199,23 +177,23 @@ impl Orders {
 
     #[inline]
     pub(super) fn ticket(&self, at: usize) -> Option<Ticket> {
-        let page = &self.pages[..self.active_pages].get(at / WIDTH)?.page;
+        let page = &self.pages.get(at / WIDTH)?.page;
         Some(page.tickets[Page::index(page.live, at)?])
     }
 
     #[inline]
     pub(super) fn runs(&self, at: usize) -> bool {
-        self.pages[..self.active_pages][at / WIDTH].page.runs & (1 << (at % WIDTH)) != 0
+        self.pages[at / WIDTH].page.runs & (1 << (at % WIDTH)) != 0
     }
 
     #[inline]
     pub(super) fn center(&self, at: usize) -> Option<CenterPlan> {
-        let page = &self.pages[..self.active_pages].get(at / WIDTH)?.page;
+        let page = &self.pages.get(at / WIDTH)?.page;
         page.payloads[Page::index(page.centers, at)?]
     }
 
     pub(super) fn take_center(&mut self, at: usize) -> Option<CenterPlan> {
-        let page = &mut self.pages[..self.active_pages].get_mut(at / WIDTH)?.page;
+        let page = &mut self.pages.get_mut(at / WIDTH)?.page;
         page.payloads[Page::index(page.centers, at)?].take()
     }
 }

@@ -12,8 +12,9 @@ use std::ops::Range;
 use std::ptr::NonNull;
 use std::sync::Arc;
 
+use crate::decide::ProjectileSpec;
 use crate::sections::Sections;
-use crate::triggers::{ActionDef, NAME_MODULE_ACTION, TriggerDef};
+use crate::triggers::{ACTION_CREATE_PROJECTILE, ActionDef, NAME_MODULE_ACTION, TriggerDef};
 use crate::{
     ActionParams, ClientHost, ENTRY_COST, Export, Fault, FindPage, HOST_CALL_COST, INI_EVENT,
     INI_KEY, INI_REGISTRY, INI_SECTIONS, Invalid, MAX_NOTIFY_BYTES, MAX_SCAN, NAME_ACTION_KIND,
@@ -43,7 +44,14 @@ pub(crate) struct Ctx {
     pub client_init: bool,
     /// Client modules: `client_random`'s xorshift64 state, never 0.
     pub rng: u64,
+    /// Decoder modules: the session blob `session_blob` hands out.
+    pub session: Arc<[u8]>,
+    /// Decoder modules: the lines `log` wrote, the latest [`MAX_DECODER_LOG`].
+    pub decoder_log: Vec<String>,
 }
+
+/// The decoder log lines a context keeps.
+pub(crate) const MAX_DECODER_LOG: usize = 64;
 
 // SAFETY: `host` and `client` are non-null only inside a module call, which
 // holds the `&mut dyn SimHost` or `&mut dyn ClientHost` it came from for its
@@ -64,6 +72,8 @@ impl Ctx {
             budget: 0,
             client_init: false,
             rng: 1,
+            session: Arc::from(&[][..]),
+            decoder_log: Vec::new(),
         }
     }
 }
@@ -690,7 +700,22 @@ pub(crate) fn action(g: &mut dyn Guest, kind: i32, target: i64, ptr: i32, len: i
         0 => String::new(),
         len => read_str(g, params.text, len)?,
     };
-    let result = host(g)?.action(kind, target, &params, &text);
+    let result = if kind == ACTION_CREATE_PROJECTILE {
+        let bytes = copy_input(g, params.extra, params.extra_len)?;
+        let Some(spec) =
+            ProjectileSpec::from_bytes(&bytes).filter(|_| bytes.len() == ProjectileSpec::SIZE)
+        else {
+            let why = format!(
+                "CreateProjectile takes one ProjectileSpec of {} bytes, not {}",
+                ProjectileSpec::SIZE,
+                bytes.len()
+            );
+            return Err(fail(g, Invalid(why)));
+        };
+        host(g)?.create_projectile(target, &params, &spec)
+    } else {
+        host(g)?.action(kind, target, &params, &text)
+    };
     let (handle, status) = result.map_err(|e| fail(g, e))?;
     write(g, out, &handle.to_le_bytes())?;
     Ok(status as i32)

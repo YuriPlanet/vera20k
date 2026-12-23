@@ -1386,7 +1386,7 @@ fn apply_cameo_hover_tooltip(presentation: &mut MatchPresentationState, before: 
 
 pub enum SidebarScroll {
     Arrow(bool),
-    ObserverWheel(f32),
+    ObserverWheel { ui_lines: f32, zoom_lines: f32 },
 }
 
 /// The arrows scroll one page and play a button sound. In shell replays the
@@ -1408,7 +1408,10 @@ pub fn scroll_sidebar(
         .map_or(0, |view| view.layout.side2_tile_count);
     let (down, amount) = match input {
         SidebarScroll::Arrow(down) => (down, visible_rows),
-        SidebarScroll::ObserverWheel(lines) => {
+        SidebarScroll::ObserverWheel {
+            ui_lines,
+            zoom_lines,
+        } => {
             if settings.mouse_wheel_zoom()
                 && crate::app::input::camera::cursor_over_battlefield(
                     platform,
@@ -1419,10 +1422,17 @@ pub fn scroll_sidebar(
                     settings,
                 )
             {
-                crate::app::input::camera::wheel_zoom(&mut match_state.input, lines);
+                crate::app::input::camera::wheel_zoom(
+                    platform,
+                    renderer,
+                    frontend.screen,
+                    match_state.camera_mut(),
+                    settings,
+                    zoom_lines,
+                );
                 return;
             }
-            let Some(action) = wheel_notch(lines) else {
+            let Some(action) = wheel_notch(ui_lines) else {
                 return;
             };
             (action == WheelAction::SidebarDown, 1)

@@ -133,6 +133,17 @@ fn archives(history: &Path) -> BTreeMap<SortKey, PathBuf> {
         .collect()
 }
 
+/// The history directory that shares a diagnostic segment's name, even
+/// after compression or pruning removes the original JSON.
+pub fn archive_directory(diagnostic: &Path) -> Option<PathBuf> {
+    Some(
+        diagnostic
+            .parent()?
+            .join(HISTORY)
+            .join(diagnostic.file_stem()?),
+    )
+}
+
 /// Publish the replay and its loose map together. Diagnostic pruning can
 /// gzip or remove the original independently once the history copy exists.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -144,12 +155,12 @@ pub fn archive(
     use anyhow::Context;
     use std::fs::{create_dir_all, rename};
 
-    let parent = diagnostic.parent().context("replay directory")?;
-    let history = parent.join(HISTORY);
-    create_dir_all(&history)?;
+    let target = archive_directory(diagnostic).context("replay file name")?;
+    let history = target.parent().context("replay directory")?;
+    create_dir_all(history)?;
     let stage = tempfile::Builder::new()
         .prefix(".recording-")
-        .tempdir_in(&history)?;
+        .tempdir_in(history)?;
     crate::util::gzip::gzip_copy(diagnostic, &stage.path().join(RECORDING))?;
     if let Some(crate::map::source::LoadedMapSource::Loose {
         path,
@@ -167,9 +178,8 @@ pub fn archive(
     {
         log::warn!("Could not keep the replay's map: {error:#}");
     }
-    let target = history.join(diagnostic.file_stem().context("replay file name")?);
     rename(stage.path(), &target)?;
-    prune(&history);
+    prune(history, &target);
     Ok(target.join(RECORDING))
 }
 
@@ -190,8 +200,15 @@ fn preserve_map(path: &Path, len: usize, digest: &str, target: &Path) -> anyhow:
 }
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-fn prune(history: &Path) {
-    for path in archives(history).into_values().rev().skip(LIMIT) {
+fn prune(history: &Path, current: &Path) {
+    // A restored timeline can sort before every older recording.
+    // Keep the copy that archive() is about to return.
+    for path in archives(history)
+        .into_values()
+        .rev()
+        .filter(|path| path != current)
+        .skip(LIMIT - 1)
+    {
         if let Err(error) = std::fs::remove_dir_all(&path)
             && error.kind() != std::io::ErrorKind::NotFound
         {
@@ -244,6 +261,12 @@ mod tests {
                 map_bytes
             );
         }
+        // A lower tick in the earliest retained second sorts first.
+        let earlier = root.path().join("replay_tick1_2.json");
+        fs::copy(root.path().join("replay_tick100_11.json"), &earlier).unwrap();
+        let current = archive(&earlier, "custom.map", None).unwrap();
+        assert_eq!(ReplayLog::load(&current).unwrap().header.seed, 11);
+        assert_eq!(archives(&root.path().join(HISTORY)).len(), LIMIT);
         assert!(
             list(root.path()).is_empty(),
             "diagnostics without startup stay out of history"

@@ -512,9 +512,9 @@ fn writable_folder(folder: &Path) -> bool {
 }
 
 fn persist_installed_vera_bin(bin_path: &Path) {
-    let mut cfg = config::load_config();
-    cfg.vera_bin = Some(bin_path.to_string_lossy().to_string());
-    let _ = config::save_config(&cfg);
+    let _ = config::update_config(|cfg| {
+        cfg.vera_bin = Some(bin_path.to_string_lossy().to_string());
+    });
 }
 
 #[cfg(unix)]

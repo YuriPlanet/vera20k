@@ -396,7 +396,7 @@ impl UnitMotion {
     ) -> Option<UnitSample> {
         let drawing = self.drawing.borrow();
         drawing.fraction?;
-        let locomotor = entity.locomotor.as_ref()?.active_kind();
+        let locomotor = entity.locomotor?;
         let infantry_doing = match (entity.category(), entity.is_voxel(), locomotor, band) {
             (EntityCategory::Infantry, false, LocomotorKind::Walk, EntityDrawBand::Ground)
             | (EntityCategory::Infantry, false, LocomotorKind::Jumpjet, _) => {
@@ -416,13 +416,13 @@ impl UnitMotion {
         if !entity.is_object_alive()
             // A corpse can still be displayed as IsAlive at zero health.
             || entity.health.current() <= 0
-            || entity.passenger_role.is_inside_transport()
+            || entity.inside_transport
             || entity.in_limbo()
             || entity.in_tube
             || entity.on_carryall
             || entity.is_falling_down()
-            || entity.sinking.is_active()
-            || entity.crash.is_crashing()
+            || entity.sinking
+            || entity.crashing
             || entity.is_warped_out()
             || entity.is_warping_in()
             || entity.pose.visual_lift != 0.0

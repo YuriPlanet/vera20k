@@ -52,6 +52,41 @@ const VERA_DEFAULT_KEYS: [(HotkeyCommand, u16); 19] = [
     // Ctrl+D: the smart-command hotkey (AutoLoad and its extended actions).
     (HotkeyCommand::AutoLoad, CTRL_BIT | 0x44),
 ];
+
+/// The keys the console pad sends for its chords. Retail binds none of F13–F24,
+/// Insert, Pause, Scroll Lock or Num Lock, so each of these means exactly one
+/// command whether or not the player has assigned that command a key of his own
+/// — which is what a fixed controller layout needs, and why they stay out of
+/// the keyboard file and out of Options. Only the console has them: a desktop
+/// keyboard's Insert, Pause, Scroll Lock and Num Lock stay the player's to bind.
+#[cfg(any(target_os = "horizon", all(test, tests_app_leaf)))]
+const PAD_CHORD_KEYS: [(u16, HotkeyCommand); 16] = [
+    (0x7c, HotkeyCommand::ToggleSell),
+    (0x7d, HotkeyCommand::ToggleRepair),
+    (0x7e, HotkeyCommand::ScatterObject),
+    (0x7f, HotkeyCommand::GuardObject),
+    (0x80, HotkeyCommand::TeamCreate(1)),
+    (0x81, HotkeyCommand::TeamCreate(2)),
+    (0x82, HotkeyCommand::TeamCreate(3)),
+    (0x83, HotkeyCommand::TeamCreate(4)),
+    (0x84, HotkeyCommand::TeamSelect(1)),
+    (0x85, HotkeyCommand::TeamSelect(2)),
+    (0x86, HotkeyCommand::TeamSelect(3)),
+    (0x87, HotkeyCommand::TeamSelect(4)),
+    // The D-pad: the command bar's buttons 3 to 6, in its own order.
+    (0x2d, HotkeyCommand::TypeSelect),   // Insert holds Type Select.
+    (0x13, HotkeyCommand::DeployObject), // Pause holds Deploy.
+    (0x91, HotkeyCommand::GuardObject),  // Scroll Lock holds Guard.
+    (0x90, HotkeyCommand::PlanningMode), // Num Lock holds Planning Mode.
+];
+
+#[cfg(any(target_os = "horizon", all(test, tests_app_leaf)))]
+fn pad_chord_command(virtual_key: u16) -> Option<HotkeyCommand> {
+    PAD_CHORD_KEYS
+        .iter()
+        .find(|(key, _)| *key == virtual_key)
+        .map(|(_, command)| *command)
+}
 /// F: Formation Line's default key and retail Follow's.
 const FORMATION_LINE_KEY: u16 = 0x46;
 /// V: where Follow goes when Formation Line takes F. Retail binds nothing to it.
@@ -187,8 +222,8 @@ pub enum HotkeyCommand {
     /// left of the battlefield (`app::presentation::ares_tactical_text`).
     /// Listed while Ares plays.
     FpsCounter,
-    /// Ares 3.0 `TogglePower`: arms power mode (`app::input::power_mode`)
-    /// when `[General] TogglePowerAllowed=` is set. Listed while Ares plays.
+    /// Toggle power in unmodified offline games or where Ares rules allow it.
+    /// No default binding. Both routes use the same keyboard command.
     TogglePower,
     /// Phobos: `FireTacticalSW1..10`, positional on the first left-sidebar column.
     FireTacticalSw(usize),
@@ -560,6 +595,13 @@ impl HotkeyBindings {
         let Some(virtual_key) = logical_virtual_key(logical_key, location) else {
             return HotkeyResolution::Unhandled;
         };
+        // The console pad's own keys answer before the profile's bindings: they
+        // are not part of the keyboard file, and a held shoulder must not turn
+        // a chord into something else.
+        #[cfg(target_os = "horizon")]
+        if let Some(command) = pad_chord_command(virtual_key) {
+            return HotkeyResolution::Command(command);
+        }
         if let Some(command) = self.by_key.get(&virtual_key).copied()
             && command.accepts_base_modifiers(modifiers)
         {
@@ -657,12 +699,13 @@ fn fallback_for_virtual_key(virtual_key: u16) -> Option<HotkeyFallback> {
     })
 }
 
-/// The three modifiers the game reads, as a key edge names them.
+/// The four modifiers the game reads, as a key edge names them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ModifierKind {
     Shift,
     Control,
     Alt,
+    Super,
 }
 
 /// A non-modifier key the layout maps to a modifier.
@@ -714,10 +757,12 @@ impl HeldModifierKeys {
     const RCONTROL: u16 = 1 << 3;
     const LALT: u16 = 1 << 4;
     const RALT: u16 = 1 << 5;
+    const LSUPER: u16 = 1 << 6;
+    const RSUPER: u16 = 1 << 7;
 
     /// The kind and side bit of a physical modifier code.
     fn physical(code: KeyCode) -> Option<(ModifierKind, u16)> {
-        use ModifierKind::{Alt, Control, Shift};
+        use ModifierKind::{Alt, Control, Shift, Super};
         Some(match code {
             KeyCode::ShiftLeft => (Shift, Self::LSHIFT),
             KeyCode::ShiftRight => (Shift, Self::RSHIFT),
@@ -725,6 +770,8 @@ impl HeldModifierKeys {
             KeyCode::ControlRight => (Control, Self::RCONTROL),
             KeyCode::AltLeft => (Alt, Self::LALT),
             KeyCode::AltRight => (Alt, Self::RALT),
+            KeyCode::SuperLeft => (Super, Self::LSUPER),
+            KeyCode::SuperRight => (Super, Self::RSUPER),
             _ => return None,
         })
     }
@@ -735,6 +782,7 @@ impl HeldModifierKeys {
             Key::Named(NamedKey::Shift) => Some(ModifierKind::Shift),
             Key::Named(NamedKey::Control) => Some(ModifierKind::Control),
             Key::Named(NamedKey::Alt) => Some(ModifierKind::Alt),
+            Key::Named(NamedKey::Super | NamedKey::Meta) => Some(ModifierKind::Super),
             _ => None,
         }
     }
@@ -800,6 +848,10 @@ impl HeldModifierKeys {
         state.set(
             ModifiersState::ALT,
             self.bits & (Self::LALT | Self::RALT) != 0 || remapped(ModifierKind::Alt),
+        );
+        state.set(
+            ModifiersState::SUPER,
+            self.bits & (Self::LSUPER | Self::RSUPER) != 0 || remapped(ModifierKind::Super),
         );
         state
     }
@@ -1045,6 +1097,10 @@ fn named_virtual_key(key: NamedKey) -> Option<u16> {
         NamedKey::F23 => 0x86,
         NamedKey::F24 => 0x87,
         NamedKey::NumLock => 0x90,
+        // The D-pad's Guard: retail binds Scroll Lock to nothing, and no
+        // other key here can carry it.
+        #[cfg(target_os = "horizon")]
+        NamedKey::ScrollLock => 0x91,
         _ => return None,
     })
 }
@@ -1359,6 +1415,55 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn the_controller_chords_answer_before_the_profile_bindings() {
+        // F13–F24 are the pad's own keys: retail binds none of them, so a
+        // profile that puts sell on L still leaves the pad's X on the cursor.
+        let bindings = HotkeyBindings::reload_from_ini_bytes(Some(b"[Hotkey]\nToggleSell=76\n"));
+        assert_eq!(bindings.command_at(76), Some(HotkeyCommand::ToggleSell));
+        for (key, command) in PAD_CHORD_KEYS {
+            assert_eq!(pad_chord_command(key), Some(command), "key 0x{key:02x}");
+            assert_eq!(
+                bindings.command_at(key),
+                None,
+                "0x{key:02x} belongs to the pad, not to the profile"
+            );
+        }
+    }
+
+    /// The pad's keys are the console's alone: a desktop keyboard's own
+    /// Num Lock, Pause and Insert run nothing until the player binds them.
+    #[cfg(not(target_os = "horizon"))]
+    #[test]
+    fn a_desktop_keyboard_keeps_the_keys_the_controller_chords_use() {
+        let press = |bindings: &HotkeyBindings, key| {
+            bindings.resolve_event(
+                &Key::Named(key),
+                KeyLocation::Standard,
+                ModifiersState::empty(),
+            )
+        };
+        let mut bindings = HotkeyBindings::default();
+        for key in [
+            NamedKey::NumLock,
+            NamedKey::Pause,
+            NamedKey::Insert,
+            NamedKey::ScrollLock,
+            NamedKey::F13,
+        ] {
+            assert_eq!(
+                press(&bindings, key),
+                HotkeyResolution::Unhandled,
+                "{key:?}"
+            );
+        }
+        bindings.assign(HotkeyCommand::StopObject, 0x2d).unwrap();
+        assert_eq!(
+            press(&bindings, NamedKey::Insert),
+            HotkeyResolution::Command(HotkeyCommand::StopObject)
+        );
+    }
 }
 
 #[cfg(all(test, tests_app_leaf))]
@@ -1490,5 +1595,29 @@ mod modifier_owner_tests {
         assert_eq!(views.gameplay, ModifiersState::ALT);
         assert!(views.edge_with_logical(KeyCode::AltRight, Some(&alt_graph), false, false));
         assert!(views.gameplay.is_empty());
+    }
+
+    #[test]
+    fn super_keys_track_sides_independently_and_accept_logical_remaps() {
+        let mut views = Views::default();
+        assert!(views.edge(KeyCode::SuperLeft, true, false));
+        assert_eq!(views.gameplay, ModifiersState::SUPER);
+        assert!(views.edge(KeyCode::SuperRight, true, false));
+        assert!(views.edge(KeyCode::SuperLeft, false, false));
+        assert_eq!(views.gameplay, ModifiersState::SUPER);
+        assert!(views.edge(KeyCode::SuperRight, false, false));
+        assert!(views.gameplay.is_empty());
+
+        let meta = Key::Named(NamedKey::Meta);
+        assert!(views.edge_with_logical(KeyCode::CapsLock, Some(&meta), true, false));
+        assert_eq!(views.gameplay, ModifiersState::SUPER);
+        assert!(views.edge_with_logical(KeyCode::CapsLock, Some(&meta), false, false));
+        assert!(views.gameplay.is_empty());
+
+        let super_key = Key::Named(NamedKey::Super);
+        assert!(views.edge_with_logical(KeyCode::F13, Some(&super_key), true, false));
+        assert_eq!(views.gameplay, ModifiersState::SUPER);
+        views.held.clear();
+        assert!(views.held.state().is_empty());
     }
 }

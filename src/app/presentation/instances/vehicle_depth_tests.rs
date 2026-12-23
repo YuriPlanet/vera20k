@@ -6,7 +6,7 @@
 //! light, so in gamemd none of them part from the body.
 use super::*;
 use crate::app::presentation::frame::ObjectRecord;
-use crate::app::presentation::instances::foot_depth::{DepthWorld, unit_z_adjust_in};
+use crate::app::presentation::instances::foot_depth::{DepthWorld, unit_z_adjust};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;
@@ -44,7 +44,7 @@ fn z_adjust(runtime: &SimRuntime, record: &ObjectRecord, depth_xyz: [i32; 3]) ->
         runtime: Some(runtime),
         frame: None,
     };
-    unit_z_adjust_in(world, record, true, Some(depth_xyz))
+    unit_z_adjust(world, record, true, Some(depth_xyz))
 }
 
 #[test]

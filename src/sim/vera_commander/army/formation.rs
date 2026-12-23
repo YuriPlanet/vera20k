@@ -33,8 +33,9 @@ pub(super) fn propose_front(
     commit_force: &Force,
     enemy_units: &Force,
     hidden: &Force,
-    frame: u32,
+    view: &View,
 ) -> FrontProposal {
+    let frame = view.frame;
     let pick = |sites: &[(u64, (u16, u16), InternedId)]| {
         choose_target(
             sim,
@@ -64,6 +65,7 @@ pub(super) fn propose_front(
     if tuning.strike_away {
         let (there, away) =
             groups::split_army(memory, profiles, &state.groups, frame, primary.cell, state.rally);
+        def.merge(&view.formation.force);
         def.merge(&there);
         def.merge(&away.scaled(groups::AWAY_PERCENT));
     } else {
@@ -108,7 +110,6 @@ pub(super) fn gather(
     enemy_units: &Force,
     enemy_defenses: &Force,
     hidden: &Force,
-    unexplored: &[(u16, u16)],
     raided: bool,
     dangers: Option<&Dangers>,
     log: &mut Vec<String>,
@@ -130,7 +131,6 @@ pub(super) fn gather(
         enemy_units,
         enemy_defenses,
         hidden,
-        unexplored,
         raided,
         dangers,
         None,
@@ -159,7 +159,6 @@ pub(super) fn gather_with_team(
     enemy_units: &Force,
     enemy_defenses: &Force,
     hidden: &Force,
-    unexplored: &[(u16, u16)],
     raided: bool,
     dangers: Option<&Dangers>,
     team_brief: Option<TeamBrief>,
@@ -185,7 +184,7 @@ pub(super) fn gather_with_team(
         .filter(|unit| !tuning.next_gen || !keep_heading(state, unit, post, frame))
         .collect();
     // Choose the target and weigh the attack.
-    let total = force_of(main, profiles).value;
+    let main_force = force_of(main, profiles);
     let choose = |sites: &[(u64, (u16, u16), InternedId)]| {
         choose_target(
             sim,
@@ -197,7 +196,7 @@ pub(super) fn gather_with_team(
             sites,
             bands,
             fliers,
-            total,
+            main_force.value,
             &state.avoid,
             &state.unreachable,
             &state.repulses,
@@ -284,7 +283,6 @@ pub(super) fn gather_with_team(
     }
     let rested =
         state.retreat_frame == 0 || frame.saturating_sub(state.retreat_frame) >= RETREAT_COOLDOWN;
-    let main_force = force_of(main, profiles);
     // Fair-play coordinated sweep: during a team Assault, if this member has
     // not personally scouted any enemy building near the shared sector yet, it
     // advances toward the sector ping with a real wave once a partner commits
@@ -397,28 +395,6 @@ pub(super) fn gather_with_team(
     // for our partner—never fall through and launch onto an unrelated front.
     let team_hold = team_hold
         || team_assault.is_some_and(|b| b.sector.is_some() && !team_sector_matched);
-    let searching = buildings.is_empty() && !unexplored.is_empty();
-    let meeting = coop_front.filter(|_| searching).and_then(|(ally, cell)| {
-        cooperation::rendezvous(view.base_center, cell, unexplored).map(|site| (ally, site))
-    });
-    let team_lead = team_brief
-        .filter(|b| b.posture != TeamPosture::Defend && searching)
-        .and_then(|b| b.sector)
-        .and_then(|cell| cooperation::rendezvous(view.base_center, cell, unexplored));
-    let lead = if tuning.next_gen && searching {
-        meeting
-            .map(|(_, site)| site)
-            .or(team_lead)
-            .or_else(|| {
-                (unexplored.len() > 1)
-                    .then(|| {
-                        scouting::likely_start(view.base_center, frame, &state.groups, unexplored)
-                    })
-                    .flatten()
-            })
-    } else {
-        None
-    };
     if let Some(target) = target {
         // The guard stays home; the rest goes.
         let group = assault(sim, bands, fliers, target.cell);
@@ -579,6 +555,9 @@ pub(super) fn gather_with_team(
             let away = if tuning.strike_away {
                 let (there, away) =
                     groups::split_army(memory, profiles, &state.groups, frame, target.cell, center);
+                // Only tracked contacts can be confirmed away. Count the
+                // remaining troops at full strength on both fronts.
+                defense.merge(&view.formation.force);
                 defense.merge(&there);
                 defense.merge(&away.scaled(groups::AWAY_PERCENT));
                 away.value
@@ -852,7 +831,7 @@ pub(super) fn gather_with_team(
         && !team_hold
         && buildings.is_empty()
         && main_force.value >= i64::from(tuning.min_attack_value)
-        && (unexplored.len() <= 1 || lead.is_some())
+        && land_open
         && (!tuning.next_gen
             || (rested
                 && !raided
@@ -860,37 +839,8 @@ pub(super) fn gather_with_team(
                 && frame >= 4500
                 && main_force.value >= enemy_units.value))
     {
-        // A lead is a reason to investigate with a real column. Leave
-        // the guard and units that cannot follow at their own posts.
-        let mut guard = Vec::new();
-        let column = lead.map(|site| {
-            let mut reaching = assault(sim, bands, fliers, site);
-            guard = keep_guard(view, profiles, tuning, state, &reaching);
-            reaching.retain(|unit| !guard.contains(&unit.id));
-            reaching
-        });
-        let searchers = column.as_deref().unwrap_or(main);
-        let center = centroid(searchers).unwrap_or(state.rally);
-        let ready = if lead.is_some() {
-            force_of(searchers, profiles)
-        } else {
-            main_force
-        };
-        let search = if let Some(site) = lead {
-            (state.strategy.approach != Approach::Defend
-                && ready.value >= i64::from(tuning.min_attack_value)
-                && ready.value >= enemy_units.value
-                && searchers
-                    .iter()
-                    .filter(|u| u.kind != Kind::Infantry)
-                    .count()
-                    >= 3)
-                .then_some(site)
-        } else if !land_open {
-            None
-        } else {
-            search_cell(sim, view, memory, profiles, searchers, center)
-        };
+        let center = centroid(main).unwrap_or(state.rally);
+        let search = search_cell(sim, memory, profiles, main, center);
         match search {
             Some(cell)
                 if tuning.next_gen
@@ -898,8 +848,8 @@ pub(super) fn gather_with_team(
                         view,
                         profiles,
                         tuning,
-                        searchers,
-                        &ready,
+                        main,
+                        &main_force,
                         center,
                         cell,
                         team_brief.is_some(),
@@ -907,25 +857,9 @@ pub(super) fn gather_with_team(
                     .withdraw => {}
             Some(cell) => {
                 if log_on {
-                    if let Some((ally, _)) = meeting {
-                        log.push(format!(
-                            "team support: {} units head for {:?} near {}'s advance",
-                            searchers.len(),
-                            cell,
-                            sim.interner().resolve(ally)
-                        ));
-                    }
                     log.push(format!(
-                        "army {} sweeps for the enemy towards {:?}{}",
-                        ready.value,
-                        cell,
-                        if meeting.is_some() {
-                            " in support of an ally"
-                        } else if lead.is_some() {
-                            " after nearby sightings"
-                        } else {
-                            ""
-                        }
+                        "army {} advances towards {:?}",
+                        main_force.value, cell
                     ));
                 }
                 state.target = None;
@@ -934,12 +868,8 @@ pub(super) fn gather_with_team(
                 state.route.clear();
                 state.step = toward(center, cell, tuning.step_cells);
                 state.step_frame = frame;
-                launch(state, memory, searchers, frame);
-                if lead.is_some() {
-                    state.guard = guard;
-                }
+                launch(state, memory, main, frame);
             }
-            None if lead.is_none() => explore_again(state, frame),
             None => {}
         }
     } else if log_on
@@ -1022,6 +952,9 @@ pub(super) fn choose_target(
     frame: u32,
     lean: u32,
 ) -> Option<Target> {
+    if buildings.is_empty() || (fliers.is_empty() && bands.is_empty()) {
+        return None;
+    }
     let flier_value = force_of(fliers, profiles).value;
     let flier_center = centroid(fliers);
     let mut grids = BTreeMap::<InternedId, KnownPower>::new();
@@ -1045,44 +978,12 @@ pub(super) fn choose_target(
             }
         }
     }
-    // Pre-collect remembered defenses, repulses, and recent fighting units once
-    // instead of scanning all `memory.objects` per candidate building.
-    let defenses = memory_defense_values(memory, profiles);
-    let repulse_values: Vec<((u16, u16), i64)> = repulses
-        .iter()
-        .map(|repulse| {
-            let val: i64 = repulse
-                .enemy
-                .iter()
-                .map(|&(tid, hp)| super::super::model::unit_value(profiles, tid, hp, &[]))
-                .sum();
-            (repulse.cell, val)
-        })
-        .collect();
-    let shun_units: Vec<((u16, u16), i64)> = if tuning.shun_army {
-        memory
-            .objects
-            .values()
-            .filter_map(|object| {
-                if object.building
-                    || object.lost
-                    || frame.saturating_sub(object.seen) > SHUN_FRAMES
-                {
-                    return None;
-                }
-                let profile = profiles.get(object.type_id)?;
-                if !profile.kind.fights() || profile.airport_bound {
-                    return None;
-                }
-                Some((
-                    object.cell,
-                    super::super::model::unit_value(profiles, object.type_id, object.hp, &[]),
-                ))
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let threats = RouteThreats::read(
+        memory,
+        profiles,
+        tuning.shun_army.then_some(frame),
+        repulses,
+    );
     let economic_value = |ty| {
         let Some(profile) = profiles.get(ty) else {
             return 0;
@@ -1094,7 +995,6 @@ pub(super) fn choose_target(
         }
     };
     let radius = tuning.guard_radius;
-    let radius_sq = radius * radius;
     let scored: Vec<(i64, Target)> = buildings
         .iter()
         .filter(|(id, _, _)| !avoid.iter().any(|(avoided, _)| avoided == id))
@@ -1116,20 +1016,7 @@ pub(super) fn choose_target(
             if reaching <= 0 {
                 return None;
             }
-            let mut defense_value = defense_value_on_way(&defenses, from, cell, radius);
-            // The enemy that beat attacks back on the way, where it stood
-            // (`Repulses=`), and the enemy units seen lately about the way
-            // (`ShunArmy=`).
-            for &(repulse_cell, val) in &repulse_values {
-                if distance_to_way_sq(repulse_cell, from, cell) <= radius_sq {
-                    defense_value += val;
-                }
-            }
-            for &(unit_cell, val) in &shun_units {
-                if distance_to_way_sq(unit_cell, from, cell) <= radius_sq {
-                    defense_value += val;
-                }
-            }
+            let defense_value = threats.along(from, cell, radius);
             let around = || {
                 buildings
                     .iter()

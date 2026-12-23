@@ -82,8 +82,12 @@ impl SmudgeTiberiumContext<'_> {
 
 /// The marks `AnimClass::Middle @ 0x00424F00` makes once its height gate has
 /// passed: the AnimType's `Scorch=` (`+0x36B`), `Crater=` (`+0x36D`) and
-/// `ForceBigCraters=` (`+0x36E`), and the middle frame's size (`+0x29C` /
-/// `+0x2A0`; 30 x 30 with no image).
+/// `ForceBigCraters=` (`+0x36E`), the middle frame's size (`+0x29C` /
+/// `+0x2A0`; 30 x 30 with no image), and whether Phobos lets the crater call
+/// `CellClass::Reduce_Tiberium` (`0x004250E7`). The latter is gated by the
+/// Phobos `AnimClass_Middle_CraterDestroyTiberium` hook at `0x004250E1`,
+/// which skips the call's setup and call (`0x004250E1..0x004250EC`) to
+/// `0x004250EC`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AnimMiddleMarks {
     pub scorch: bool,
@@ -91,6 +95,7 @@ pub struct AnimMiddleMarks {
     pub force_big_craters: bool,
     pub width: i32,
     pub height: i32,
+    pub destroy_tiberium: bool,
 }
 
 /// Where Middle's marks land.
@@ -118,7 +123,12 @@ pub(crate) fn anim_middle_marks(
         return Ok(());
     }
     if marks.crater {
-        sink.reduce_tiberium(CRATER_ORE_REDUCTION, rng)?;
+        // Phobos hook `0x004250E1` (`SkipDestroyTiberium = 0x004250EC`)
+        // skips `CellClass::Reduce_Tiberium @ 0x00480A80`: no ore reduction
+        // and none of its RNG draws, while the crater place below still runs.
+        if marks.destroy_tiberium {
+            sink.reduce_tiberium(CRATER_ORE_REDUCTION, rng)?;
+        }
         if marks.force_big_craters {
             sink.place(SmudgeKind::Crater, 300, 300, true, rng);
         } else {
@@ -599,6 +609,7 @@ mod oracle_tests {
                     force_big_craters: int("force_big") != 0,
                     width,
                     height,
+                    destroy_tiberium: true,
                 };
                 anim_middle_marks(&marks, &mut sink, &mut rng).unwrap();
             }
@@ -680,6 +691,7 @@ mod dispatch_tests {
             force_big_craters,
             width: 30,
             height: 30,
+            destroy_tiberium: true,
         }
     }
 
@@ -746,6 +758,64 @@ mod dispatch_tests {
         assert_eq!(grid.iter_occupied().count(), 0);
         assert_eq!(overlay.cell(0, 0).overlay_id, Some(ore_id));
         assert_eq!(overlay.cell(0, 0).overlay_data, 3);
+    }
+
+    #[derive(Default)]
+    struct MiddleCallRecorder {
+        calls: Vec<&'static str>,
+    }
+
+    impl MiddleMarkSink for MiddleCallRecorder {
+        fn reduce_tiberium(
+            &mut self,
+            amount: u16,
+            _rng: &mut SimRng,
+        ) -> Result<(), TiberiumImageError> {
+            self.calls.push(if amount == CRATER_ORE_REDUCTION {
+                "reduce"
+            } else {
+                "reduce-other"
+            });
+            Ok(())
+        }
+
+        fn place(
+            &mut self,
+            kind: SmudgeKind,
+            _width: i32,
+            _height: i32,
+            _force: bool,
+            _rng: &mut SimRng,
+        ) {
+            self.calls.push(match kind {
+                SmudgeKind::Crater => "crater",
+                SmudgeKind::Burn => "burn",
+            });
+        }
+    }
+
+    #[test]
+    fn phobos_crater_destroy_tiberium_false_skips_reduce_and_still_places_crater() {
+        let mut recorder = MiddleCallRecorder::default();
+        let skip_marks = AnimMiddleMarks {
+            destroy_tiberium: false,
+            ..marks(false, true, false)
+        };
+        anim_middle_marks(&skip_marks, &mut recorder, &mut SimRng::new(7)).unwrap();
+        assert_eq!(
+            recorder.calls,
+            ["crater"],
+            "0x004250E1 -> 0x004250EC skips Reduce_Tiberium but keeps the crater placer"
+        );
+
+        let mut stock_recorder = MiddleCallRecorder::default();
+        anim_middle_marks(
+            &marks(false, true, false),
+            &mut stock_recorder,
+            &mut SimRng::new(7),
+        )
+        .unwrap();
+        assert_eq!(stock_recorder.calls, ["reduce", "crater"]);
     }
 
     // Building destruction + survivor dispatcher tests live inside

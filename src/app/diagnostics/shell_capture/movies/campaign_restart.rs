@@ -529,7 +529,7 @@ impl RestartCapture {
         ensure!(menu.page_column().is_empty(), "opening menu shows tabs");
         host.owners_mut()
             .settings
-            .set_menu_level(crate::util::play_profiles::MenuLevel::Full);
+            .set_active_profile_id(crate::util::play_profiles::ADVANCED_PROFILE_ID);
         let rect = menu
             .button(PauseMenuButton::GameControls)
             .context("Game Controls")?;

@@ -34,7 +34,28 @@ pub(super) struct AreaRockerInput {
 }
 
 //489B49..81: signed damage, original0.01 double, cap4, binary64 spill.
-fn force(damage: i32) -> NativeF64Bits {
+// Phobos `Ext/WarheadType/Hooks.cpp:412-424` (0x489B49, size 0xA, return
+// 0x489B53) replaces the `fild` + `fmul` pair with a binary64
+// override/multiplier calculation and loads it into x87 before the same 4.0 cap.
+fn force(damage: i32, warhead: &WarheadType, phobos: bool) -> NativeF64Bits {
+    if phobos {
+        let base = f64::from(warhead.rocker_amplitude_override().unwrap_or(damage));
+        let scale = 0.01_f64 * warhead.rocker_amplitude_multiplier();
+        let rocker = base * scale;
+        // Phobos Parser<double> narrows through binary32, so an extreme finite
+        // value can reach the hook as infinity and multiply zero into NaN.
+        // Native 0x489B53 caps +infinity to 4.0; 0x489B99 rejects unordered
+        // and -infinity at the 0.2 gate. Keep the spilled value finite here,
+        // because the stock x87 path cannot load non-finite operands.
+        let capped = if rocker.is_nan() || rocker == f64::NEG_INFINITY {
+            0.0_f64
+        } else if rocker < 4.0 {
+            rocker
+        } else {
+            4.0_f64
+        };
+        return NativeF64Bits::from_bits(capped.to_bits());
+    }
     let scaled = X::mul(
         X::load_i32(damage),
         X::load_f64(NativeF64Bits::from_bits(0x3f84_7ae1_47ae_147b)).unwrap(),
@@ -86,7 +107,7 @@ pub(super) fn apply(
     warhead: &WarheadType,
     input: AreaRockerInput,
 ) {
-    let force = force(input.damage);
+    let force = force(input.damage, warhead, rules.phobos());
     if !warhead.rocker
         || X::compare(
             X::load_f64(force).unwrap(),
@@ -391,7 +412,10 @@ mod tests {
                 list_layer: ListLayer::Ground,
             };
             assert_eq!(
-                format!("{:016x}", force(request.damage).bits()),
+                format!(
+                    "{:016x}",
+                    force(request.damage, &warhead, rules.phobos()).bits()
+                ),
                 row["force_f64_bits"].as_str().unwrap()
             );
             apply(
@@ -763,5 +787,157 @@ mod tests {
                 .rocking()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn phobos_rocker_amplitude_applies_override_and_multiplier_before_the_native_cap() {
+        use crate::rules::ini_parser::IniFile;
+
+        fn rules(general: &str, warhead: &str) -> RuleSet {
+            RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\n{general}\n[Warheads]\n0=W\n[W]\nRocker=yes\n{warhead}\n\
+                 Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+            )))
+            .expect("rocker amplitude fixture")
+        }
+
+        fn bits(damage: i32, rules: &RuleSet) -> u64 {
+            force(damage, rules.warhead("W").unwrap(), rules.phobos()).bits()
+        }
+
+        let stock = rules("FixtureOnly=1", "");
+        assert!(!stock.phobos());
+        let stock_bits = bits(50, &stock);
+        let off = rules(
+            "Phobos=no",
+            "Rocker.AmplitudeMultiplier=2\nRocker.AmplitudeOverride=300",
+        );
+        assert!(!off.phobos());
+        assert_eq!(
+            bits(50, &off),
+            stock_bits,
+            "Phobos=no keeps the stock rocker force and ignores the new keys"
+        );
+
+        let override_only = rules("FixtureOnly=1", "Rocker.AmplitudeOverride=100");
+        assert!(override_only.phobos());
+        assert_eq!(bits(50, &override_only), 0x3ff0_0000_0000_0000);
+        let multiplier_only = rules("FixtureOnly=1", "Rocker.AmplitudeMultiplier=1.5");
+        assert_eq!(bits(200, &multiplier_only), 0x4008_0000_0000_0000);
+        let both = rules(
+            "FixtureOnly=1",
+            "Rocker.AmplitudeMultiplier=1.5\nRocker.AmplitudeOverride=200",
+        );
+        assert_eq!(
+            bits(50, &both),
+            0x4008_0000_0000_0000,
+            "override and multiplier both feed the rocker force"
+        );
+        let capped = rules(
+            "FixtureOnly=1",
+            "Rocker.AmplitudeMultiplier=2\nRocker.AmplitudeOverride=1000",
+        );
+        assert_eq!(
+            bits(10, &capped),
+            0x4010_0000_0000_0000,
+            "the stock 4.0 cap still applies after the Phobos calculation"
+        );
+        let rounded = rules("FixtureOnly=1", "Rocker.AmplitudeMultiplier=0.333333333");
+        assert_eq!(
+            bits(123, &rounded),
+            0x3fda_3d70_b0f5_c28f,
+            "the Phobos double result is used as authored, without x87 chop"
+        );
+        let negative = rules("FixtureOnly=1", "Rocker.AmplitudeMultiplier=-1");
+        assert_eq!(bits(50, &negative), 0xbfe0_0000_0000_0000);
+
+        let positive_infinity = rules("FixtureOnly=1", "Rocker.AmplitudeMultiplier=1e39");
+        assert_eq!(
+            bits(50, &positive_infinity),
+            0x4010_0000_0000_0000,
+            "+infinity reaches the stock 4.0 cap branch"
+        );
+        let negative_infinity = rules("FixtureOnly=1", "Rocker.AmplitudeMultiplier=-1e39");
+        assert_eq!(
+            bits(50, &negative_infinity),
+            0,
+            "-infinity fails the stock 0.2 weak-force gate without reaching x87"
+        );
+        let not_a_number = rules(
+            "FixtureOnly=1",
+            "Rocker.AmplitudeMultiplier=1e39\nRocker.AmplitudeOverride=0",
+        );
+        assert_eq!(
+            bits(50, &not_a_number),
+            0,
+            "0 * +infinity fails the stock 0.2 weak-force gate without panicking"
+        );
+    }
+
+    #[test]
+    fn phobos_non_finite_rocker_amplitude_applies_or_skips_without_panicking() {
+        use crate::rules::ini_parser::IniFile;
+
+        fn scene_with_patch(warhead: &str) -> Option<(RuleSet, Simulation)> {
+            let patch =
+                IniFile::from_str(&format!("[General]\nPhobos=yes\n[BlimpHE]\n{warhead}\n"));
+            let mut rules =
+                crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(&patch)?.rules;
+            let (_, assets) = crate::rules::retail_ini_fixture::retail_assets().unwrap();
+            rules.bind_effect_assets(&assets, "TEM", "TEMPERATE");
+            let mut world = crate::sim::arena_fixture::rival_arena_with_size(&rules, 17, 64);
+            crate::sim::world::intern_rule_type_ids(&mut world.interner, &rules);
+            world.resolve_type_handles(&rules);
+            Some((rules, world))
+        }
+
+        for (warhead, expected_force) in [
+            ("Rocker.AmplitudeMultiplier=1e39", Some(0x4080_0000)),
+            ("Rocker.AmplitudeMultiplier=-1e39", None),
+            (
+                "Rocker.AmplitudeMultiplier=1e39\nRocker.AmplitudeOverride=0",
+                None,
+            ),
+        ] {
+            let Some((rules, mut world)) = scene_with_patch(warhead) else {
+                return;
+            };
+            assert!(rules.phobos(), "{warhead}");
+            let target = world
+                .spawn_object("MTNK", "Americans", 10, 20, 0, &rules)
+                .unwrap();
+            CALLS.with_borrow_mut(|capture| *capture = Some(Vec::new()));
+            apply(
+                &world.substrate.occupancy,
+                &mut world.substrate.entities,
+                &world.interner,
+                world.map.resolved_terrain.as_ref(),
+                &world.map.shared_cell_dummy,
+                world.session.binary_frame(),
+                &rules,
+                rules.warhead("BlimpHE").unwrap(),
+                blast(ListLayer::Ground),
+            );
+            let calls = CALLS.with_borrow_mut(Option::take).unwrap();
+            match expected_force {
+                Some(force) => {
+                    assert_eq!(calls.len(), 1, "{warhead}");
+                    assert_eq!(calls[0].force, force, "{warhead}");
+                }
+                None => {
+                    assert!(calls.is_empty(), "{warhead}");
+                    assert!(
+                        world
+                            .substrate
+                            .entities
+                            .get(target)
+                            .unwrap()
+                            .rocking()
+                            .is_none(),
+                        "{warhead}"
+                    );
+                }
+            }
+        }
     }
 }

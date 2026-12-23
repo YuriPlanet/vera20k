@@ -7,10 +7,11 @@
 
 use super::*;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::cloak_disguise::{CloakRuntime, DisguiseRuntime};
+use crate::sim::cloak_disguise::CloakRuntime;
 use crate::sim::ext_modules::cell_ref;
 use crate::sim::house_state::HouseState;
 use crate::sim::runtime::{SimResources, SimRuntime};
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::intern_rule_type_ids;
 use vera20k_wasm_ext::{Area, MAX_SCAN, NAME_VARIABLE, SCOPE_HOUSES, VarDecl, VarScope};
 
@@ -99,9 +100,7 @@ fn scene() -> Scene {
     let gi = sim.interner().get("E1").expect("E1");
     sim.entity_mut_for_test(spy)
         .expect("spy")
-        .seldom
-        .disguise
-        .get_or_insert_with(|| DisguiseRuntime::new(0))
+        .disguise_mut_for_test()
         .acquire(0, Some(gi), Some(player));
     let mut cloak = CloakRuntime::new(0);
     cloak.set_state_for_test(2);
@@ -214,6 +213,48 @@ fn under_fog_of_war_explored_ground_out_of_sight_hides_enemies() {
     // The player's own and allied objects stay.
     assert!(sees_object(&view, scene.own_tank as i64));
     assert!(sees_object(&view, scene.ally_tank as i64));
+}
+
+#[test]
+fn local_fog_sight_shows_the_tank_to_the_interface_only() {
+    use crate::sim::scenario_session::ScenarioGameMode;
+    use crate::sim::vision::SightAdmission;
+
+    let mut scene = scene();
+    let scout = scene.own_tank;
+    let target = scene.seen_tank as i64;
+    let sim = scene.sim_mut();
+    let viewer = sim.intern("Americans");
+    sim.session_mut_for_test().set_game_mode(ScenarioGameMode::Skirmish);
+    sim.session_mut_for_test().game_options_mut_for_test().fog_of_war = true;
+    // (10, 10) is more than eight but less than ten cells from (4, 4).
+    sim.fog_mut_for_test().retain_sight_admission(
+        scout,
+        viewer,
+        SightAdmission {
+            latched: true,
+            owner: viewer,
+            origin: (4, 4, 0),
+            radius: 8,
+            cells: vec![(4, 4)],
+        },
+        false,
+    );
+    let visible = |view: &ClientView<'_>| {
+        view.reader()
+            .read_in(target, prop("Visible"), view.own_view())
+            .unwrap()
+    };
+    assert!(!sees_object(&scene.player(), target));
+    assert_eq!(visible(&scene.player()), (0, Status::Ok));
+    scene.runtime.simulation.prepare_skirmish_unit_fog(
+        "Americans",
+        &scene.runtime.resources.rules,
+    );
+    let local = scene.player();
+    assert!(sees_object(&local, target));
+    assert_eq!(status(&local, target, "Type"), Status::Ok);
+    assert_eq!(visible(&local), (0, Status::Ok));
 }
 
 #[test]
@@ -405,6 +446,45 @@ fn has_kind_adds_the_client_tables() {
         TABLE_CLIENT_ACTION,
         client_action::HOME_CAMERA
     ));
+}
+
+/// A house's `Difficulty` is public; the `Bot*` properties are the
+/// simulation's only, the own house's too. A computer's native row counts
+/// hardest first, while a house a player controls holds the campaign menu
+/// row itself: both read 0 for easy and 2 for hard.
+#[test]
+fn house_difficulty_is_public_and_bot_properties_are_the_simulations() {
+    use crate::sim::house_state::HouseDifficulty;
+    let mut scene = scene();
+    for house in [scene.americans, scene.british, scene.russians] {
+        assert_eq!(
+            read(&scene.player(), house_ref(house), "Difficulty"),
+            (1, Status::Ok),
+            "house {house} plays the normal row"
+        );
+    }
+    // An Easy campaign: the player's row 0, the computer's row 2.
+    for (name, row) in [("Americans", HouseDifficulty::Hard), ("Russians", HouseDifficulty::Easy)] {
+        let id = scene.runtime.simulation.interner().get(name).expect("house");
+        scene
+            .sim_mut()
+            .houses_mut_for_test()
+            .get_mut(&id)
+            .expect("registered")
+            .set_difficulty_for_test(row);
+    }
+    let view = scene.player();
+    assert_eq!(read(&view, house_ref(scene.americans), "Difficulty"), (0, Status::Ok));
+    assert_eq!(read(&view, house_ref(scene.russians), "Difficulty"), (0, Status::Ok));
+    for house in [scene.americans, scene.british, scene.russians] {
+        for name in ["BotStatus", "BotSeat", "BotFile", "BotDigest", "BotFrameOps"] {
+            assert_eq!(
+                read(&view, house_ref(house), name),
+                (0, Status::Refused),
+                "house {house} {name}"
+            );
+        }
+    }
 }
 
 #[test]

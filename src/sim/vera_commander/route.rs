@@ -98,8 +98,8 @@ pub(crate) struct Dangers {
     /// `threats`, `list[start[tile]..start[tile + 1]]`.
     start: Vec<u32>,
     list: Vec<u16>,
-    /// Reusable per-threat reach buffer for [`Self::rebuild`].
-    reaches: Vec<i32>,
+    /// The tiles covered on each row, in threat order.
+    spans: Vec<(std::ops::Range<u32>, u16)>,
 }
 
 impl Dangers {
@@ -125,8 +125,7 @@ impl Dangers {
         profiles: &Profiles,
         repulses: &[Repulse],
     ) {
-        self.threats.clear();
-        self.reaches.clear();
+        self.reset((i32::from(view.map_size.0), i32::from(view.map_size.1)));
         for object in memory.objects.values() {
             if let Some(profile) = profiles.get(object.type_id)
                 && (profile.kind == Kind::Defense || super::view::is_garrisoned(object, profile))
@@ -139,8 +138,8 @@ impl Dangers {
                     repulse: false,
                     cargo: object.cargo.clone(),
                 };
-                self.reaches.push(threat.range(profiles) + MARGIN);
-                self.threats.push(threat);
+                let reach = threat.range(profiles) + MARGIN;
+                self.add(threat, reach);
             }
         }
         for enemy in &view.seen {
@@ -150,121 +149,102 @@ impl Dangers {
                 && enemy.kind.fights()
                 && !profile.airport_bound
             {
-                self.threats.push(Threat {
-                    cell: enemy.cell,
-                    type_id: enemy.type_id,
-                    hp: enemy.hp,
-                    defense: false,
-                    repulse: false,
-                    cargo: Vec::new(),
-                });
-                self.reaches.push(profile.range + MARGIN);
+                self.add(
+                    Threat {
+                        cell: enemy.cell,
+                        type_id: enemy.type_id,
+                        hp: enemy.hp,
+                        defense: false,
+                        repulse: false,
+                        cargo: Vec::new(),
+                    },
+                    profile.range + MARGIN,
+                );
             }
         }
         for repulse in repulses {
             for &(type_id, hp) in &repulse.enemy {
                 if let Some(profile) = profiles.get(type_id) {
-                    self.threats.push(Threat {
-                        cell: repulse.cell,
-                        type_id,
-                        hp,
-                        defense: false,
-                        repulse: true,
-                        cargo: Vec::new(),
-                    });
-                    self.reaches.push(profile.range + MARGIN + REPULSE_SPREAD);
+                    self.add(
+                        Threat {
+                            cell: repulse.cell,
+                            type_id,
+                            hp,
+                            defense: false,
+                            repulse: true,
+                            cargo: Vec::new(),
+                        },
+                        profile.range + MARGIN + REPULSE_SPREAD,
+                    );
                 }
             }
         }
-        let cells = (i32::from(view.map_size.0), i32::from(view.map_size.1));
-        self.cover_in_place(cells);
+        self.finish();
     }
 
-    /// Builds a fresh `Dangers` from explicit threats and reaches (used by tests).
     #[cfg(test)]
     fn cover(threats: Vec<Threat>, reaches: &[i32], cells: (i32, i32)) -> Self {
-        let mut dangers = Self {
-            threats,
-            reaches: reaches.to_vec(),
-            ..Self::default()
-        };
-        dangers.cover_in_place(cells);
+        let mut dangers = Self::default();
+        dangers.reset(cells);
+        for (threat, &reach) in threats.into_iter().zip(reaches) {
+            dangers.add(threat, reach);
+        }
+        dangers.finish();
         dangers
     }
 
-    /// Populates `self.start` and `self.list` in place using a zero-extra-buffer
-    /// two-pass reverse counting scatter, preserving ascending threat-ID order.
-    fn cover_in_place(&mut self, cells: (i32, i32)) {
-        self.threats.truncate(usize::from(u16::MAX));
-        self.reaches.truncate(self.threats.len());
-        let width = (cells.0 + TILE - 1) / TILE;
-        let height = (cells.1 + TILE - 1) / TILE;
-        let tiles = (width.max(0) * height.max(0)) as usize;
-        self.width = width;
-        self.height = height;
+    fn reset(&mut self, cells: (i32, i32)) {
         self.cells = cells;
+        self.width = (cells.0 + TILE - 1) / TILE;
+        self.height = (cells.1 + TILE - 1) / TILE;
+        self.threats.clear();
+        self.spans.clear();
         self.start.clear();
-        self.start.resize(tiles + 1, 0);
-        self.list.clear();
-        if self.threats.is_empty() || tiles == 0 {
+        self.start
+            .resize((self.width * self.height) as usize + 1, 0);
+    }
+
+    /// The nearest cell in a tile row fixes the vertical distance.
+    /// The remaining radius gives one closed interval of cells, including
+    /// exact tangencies. Clip it to the tile grid and keep it for the fill.
+    fn add(&mut self, threat: Threat, reach: i32) {
+        if self.threats.len() == usize::from(u16::MAX) {
             return;
         }
-        // Pass 1: count threats covering each tile into `start[tile]`.
-        for (index, threat) in self.threats.iter().enumerate() {
-            let reach = self.reaches[index];
-            let reach_sq = reach * reach;
-            let (cx, cy) = (i32::from(threat.cell.0), i32::from(threat.cell.1));
-            let y0 = (cy - reach).max(0) / TILE;
-            let y1 = ((cy + reach) / TILE).min(height - 1);
-            let x0 = (cx - reach).max(0) / TILE;
-            let x1 = ((cx + reach) / TILE).min(width - 1);
-            for ty in y0..=y1 {
-                let ny = cy.clamp(ty * TILE, ty * TILE + TILE - 1);
-                let dy_sq = (ny - cy) * (ny - cy);
-                let row = (ty * width) as usize;
-                for tx in x0..=x1 {
-                    let nx = cx.clamp(tx * TILE, tx * TILE + TILE - 1);
-                    if (nx - cx) * (nx - cx) + dy_sq <= reach_sq {
-                        self.start[row + tx as usize] += 1;
-                    }
+        let index = self.threats.len() as u16;
+        let (x, y) = (i32::from(threat.cell.0), i32::from(threat.cell.1));
+        self.threats.push(threat);
+        let first = (y - reach).max(0) / TILE;
+        let end = ((y + reach) / TILE + 1).min(self.height);
+        for row in first..end {
+            let nearest = y.clamp(row * TILE, (row + 1) * TILE - 1);
+            let dx = (i64::from(reach).pow(2) - i64::from(y - nearest).pow(2)).isqrt() as i32;
+            let left = (x - dx).max(0) / TILE;
+            let right = ((x + dx) / TILE + 1).min(self.width);
+            if left < right {
+                let base = row * self.width;
+                let span = (base + left) as u32..(base + right) as u32;
+                for count in &mut self.start[span.start as usize..span.end as usize] {
+                    *count += 1;
                 }
+                self.spans.push((span, index));
             }
         }
-        // Inclusive prefix sum: `start[tile]` becomes the exclusive end of tile's slice.
-        let mut acc = 0u32;
-        for slot in &mut self.start[..tiles] {
-            acc += *slot;
-            *slot = acc;
+    }
+
+    /// Prefix sums give each tile its end. Filling backwards leaves
+    /// its start in the same slot and its threats in encounter order.
+    fn finish(&mut self) {
+        let mut total = 0;
+        for count in &mut self.start {
+            total += *count;
+            *count = total;
         }
-        self.start[tiles] = acc;
-        let total = acc as usize;
-        self.list.resize(total, 0);
-        // Pass 2: scatter in reverse threat order while decrementing `start[tile]`,
-        // leaving `start[tile]` at the exact slice start and every tile's threat
-        // list sorted in ascending threat-ID order with zero extra allocation.
-        for index in (0..self.threats.len()).rev() {
-            let threat = &self.threats[index];
-            let reach = self.reaches[index];
-            let reach_sq = reach * reach;
-            let (cx, cy) = (i32::from(threat.cell.0), i32::from(threat.cell.1));
-            let y0 = (cy - reach).max(0) / TILE;
-            let y1 = ((cy + reach) / TILE).min(height - 1);
-            let x0 = (cx - reach).max(0) / TILE;
-            let x1 = ((cx + reach) / TILE).min(width - 1);
-            let threat_id = index as u16;
-            for ty in y0..=y1 {
-                let ny = cy.clamp(ty * TILE, ty * TILE + TILE - 1);
-                let dy_sq = (ny - cy) * (ny - cy);
-                let row = (ty * width) as usize;
-                for tx in x0..=x1 {
-                    let nx = cx.clamp(tx * TILE, tx * TILE + TILE - 1);
-                    if (nx - cx) * (nx - cx) + dy_sq <= reach_sq {
-                        let tile = row + tx as usize;
-                        let pos = self.start[tile] - 1;
-                        self.start[tile] = pos;
-                        self.list[pos as usize] = threat_id;
-                    }
-                }
+        self.list.resize(total as usize, 0);
+        for (span, index) in self.spans.iter().rev() {
+            for end in &mut self.start[span.start as usize..span.end as usize] {
+                *end -= 1;
+                self.list[*end as usize] = *index;
             }
         }
     }

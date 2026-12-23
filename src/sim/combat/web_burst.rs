@@ -103,9 +103,7 @@ pub(super) fn commit_web_burst(
                     &mut world.native_unique_ids,
                     &mut world.lifecycle_test_events,
                     &mut world.projectiles,
-                    &mut world.waves,
                     world.map.resolved_terrain.as_ref(),
-                    world.map.smudge_grid.as_ref(),
                     &mut world.alpha_shapes,
                     type_id,
                     point,
@@ -137,15 +135,10 @@ pub(super) fn commit_web_burst(
                 continue;
             };
             for id in occupants.snapshot_layer(layer) {
-                if world
-                    .substrate
-                    .entities
-                    .core_of(id)
-                    .is_some_and(|core| {
-                        let status = core.status();
-                        status.is_object_alive() && !status.in_limbo() && core.is_alive()
-                    })
-                {
+                if world.substrate.entities.core_of(id).is_some_and(|core| {
+                    let status = core.status();
+                    status.is_object_alive() && !status.in_limbo() && core.is_alive()
+                }) {
                     let hit = EntityDamageEvent::direct_receiver(
                         id,
                         0,

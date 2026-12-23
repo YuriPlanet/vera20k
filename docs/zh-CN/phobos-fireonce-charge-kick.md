@@ -48,7 +48,7 @@ KickOutPassengers=                      ; 布尔值，未设置时继承 [Genera
 
 默认情况下，带有乘客的飞机开火时会先投放乘客（`Drop_Payload @ 0x00415C60`）而不发射武器。将武器设为 `KickOutPassengers=no`（或武器未覆盖且全局设为 `no`）后，`AircraftClass::Fire_At`（`0x00415EE0`）会跳过 `0x00415EEE` 处的乘客分支，正常执行 `TechnoClass::FireAt`。
 
-Phobos 的 `AircraftClass_Fire_KickOutPassengers`（`Ext/Aircraft/Hooks.cpp:455`，钩子 `0x00415EEE`，返回 `0x00415F08`）读取传入 `Fire_At` 的 `SelectWeapon(Target)` 索引对应武器。VERA20K 通过当前攻击选择重新取得同一索引并读取武器值；武器缺失、Phobos 关闭，或全局/默认值保持原样时，仍按原版投放乘客。`<none>` 可清除武器覆盖，使其重新继承 `[General] AircraftWeapon.KickOutPassengers`。
+Phobos 的 `AircraftClass_Fire_KickOutPassengers`（`Ext/Aircraft/Hooks.cpp:455`，钩子 `0x00415EEE`，返回 `0x00415F08`）读取传入 `Fire_At` 的 `SelectWeapon(Target)` 索引对应武器。VERA20K 每次射击只选择一次武器，并把同一武器索引传给 `Fire_At` 的乘客分支读取对应武器值；武器或选择缺失、Phobos 关闭，或全局/默认值保持原样时，仍按原版投放乘客。`<none>` 可清除武器覆盖，使其重新继承 `[General] AircraftWeapon.KickOutPassengers`。
 
 ## 多人游戏
 

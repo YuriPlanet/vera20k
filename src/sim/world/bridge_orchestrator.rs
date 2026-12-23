@@ -97,7 +97,6 @@ use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
@@ -223,7 +222,12 @@ pub(crate) fn damage_at_waypoint(
     if sim.session.waypoint_is_valid(waypoint)
         && let Some(cell) = sim.session.waypoint_cell(waypoint)
     {
-        let mut drivers = BridgeDamageDrivers::new(sim, rules, frame_effects.reborrow());
+        let mut drivers = BridgeDamageDrivers {
+            sim,
+            rules,
+            collapsed: false,
+            frame_effects: frame_effects.reborrow(),
+        };
         for _ in 0..4 {
             if drivers.apply_damage_to_cell(cell) {
                 break;
@@ -320,7 +324,12 @@ pub fn dispatch_bridge_collapse_from_hut_with_overlay_registry(
         &scan,
         family,
     );
-    let mut host = BridgeDamageDrivers::new(sim, rules, frame_effects.reborrow());
+    let mut host = BridgeDamageDrivers {
+        sim,
+        rules,
+        collapsed: false,
+        frame_effects: frame_effects.reborrow(),
+    };
     let fallback = if let Some((rx, ry, axis)) = seed_axis {
         run_hut_collapse_bounded(&mut host, family, axis, rx, ry);
         HutFallbackExecution::default()
@@ -434,12 +443,6 @@ const BRIDGE_DEBRIS_OUTER_GATE: u32 = unit_draw_threshold(0.95);
 /// The debris adds a MetallicDebris anim when the next draw passes
 /// `[0x007E1738]`, 0.5 (`0x0047DF4C..0x0047DF61`).
 const BRIDGE_METALLIC_GATE: u32 = unit_draw_threshold(0.5);
-// Safety cap on the extent-measurement walk (Phase 1 of the bounded
-// walker). gamemd has no explicit cap — the off-bridge band check
-// terminates the walk — but a runaway count would only happen if the
-// overlay band check were buggy. 64 cells is well beyond any realistic
-// YR bridge length.
-const MAX_EXTENT_PROBE: usize = 64;
 
 /// The CABHUT fallback's own cascade requests.
 #[derive(Debug, Default)]
@@ -672,33 +675,9 @@ fn step_axis(pos: (u16, u16), axis: Axis, dir: i16) -> Option<(u16, u16)> {
     }
 }
 
-/// Bounded 4-iteration collapse walker — mirror of gamemd's
-/// `MapClass::CollapseBridge_{NS,EW}_{High,Low}` at
-/// `0x00575BA0` / `0x00575870` / `0x00575540` / `0x00575220`.
-///
-/// Per `BRIDGE_COLLAPSE_CHAIN_MECHANISM_GHIDRA_REPORT.md` §4:
-///
-/// 1. **Extent measurement.** Walk both axial directions from `seed`
-///    counting cells still inside the bridge overlay band
-///    (`[0xCD..=0xE8]` high / `[0x4A..=0x65]` low). Counts → `back` and
-///    `fwd`.
-/// 2. **Direction + start.** Step direction is `-1` if `fwd < back`,
-///    else `+1` (walk toward the longer-extent side). Start cell is
-///    `seed - (back - fwd) / 2` using signed integer division — biases
-///    the starting position toward the shorter side so the 4-step walk
-///    can cover the maximum bridge length.
-/// 3. **4-iteration walker.** For each of `MAX_HUT_SWEEP_STEPS` (= 4)
-///    axial steps, call the shared concrete or wooden damage primitive
-///    up to `MAX_HUT_ATTEMPTS_PER_STEP` (= 3) retries. Each primitive
-///    call writes a 3-cell axial overlay range and triggers
-///    `ApplyBridgeDestruction_*` on the X±1 perpendicular columns,
-///    producing a 3×3 destruction footprint per call. Step `cur` along
-///    the chosen axial direction after each iteration, break early when
-///    the next cell leaves the bridge band.
-///
-/// Net coverage for a 3-wide bridge: ~3 perp × 6 axial = ~18 cells per
-/// invocation (axial 3-cell windows overlap by 2 across iterations).
-/// For the 1-wide bridges in test fixtures, ~4 axial cells.
+/// Measure the full contiguous span before damaging it. Signed division
+/// chooses the nearer middle cell on even spans. Sweep toward the longer
+/// side (positive on a tie), up to four steps and three attempts per step.
 fn run_hut_collapse_bounded(
     host: &mut BridgeDamageDrivers<'_>,
     family: HutBridgeFamily,
@@ -808,7 +787,6 @@ fn spawn_hut_walker_pre_destroy_effects(
                 &mut host.sim.lifecycle_test_events,
                 &mut host.sim.sound_events,
                 &mut host.sim.projectiles,
-                &mut host.sim.waves,
                 &mut host.sim.map.resolved_terrain,
                 &host.sim.map.shared_cell_dummy,
                 &mut host.sim.map.overlay_grid,
@@ -837,9 +815,8 @@ fn hut_walker_terminal_cap(
     }
 }
 
-/// Count cells in the bridge overlay band along `axis` in direction
-/// `dir` from `seed`. Stops at the first off-band cell, off-map step, or
-/// `MAX_EXTENT_PROBE` iterations (safety cap).
+/// Only adjacent overlays of the same family count. Both directions omit
+/// the first miss, which cancels out of the midpoint and direction tests.
 fn measure_extent(
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
@@ -848,9 +825,16 @@ fn measure_extent(
     axis: Axis,
     dir: i16,
 ) -> u32 {
+    let Some(grid) = terrain else {
+        return 0;
+    };
+    let limit = match axis {
+        Axis::EW => grid.width(),
+        Axis::NS => grid.height(),
+    };
     let mut count: u32 = 0;
     let mut cur = seed;
-    for _ in 0..MAX_EXTENT_PROBE {
+    for _ in 0..limit {
         let Some(next) = step_axis(cur, axis, dir) else {
             break;
         };
@@ -920,7 +904,6 @@ pub(super) fn blow_up_bridge_cell_fallout(
         &mut sim.lifecycle_test_events,
         &mut sim.sound_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &mut sim.houses,
         &mut sim.map,
         &sim.bridge_explosions,
@@ -956,7 +939,6 @@ fn publish_bridge_cell_fallout(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     map: &mut WorldMap,
     bridge_explosions: &Vec<crate::sim::intern::InternedId>,
@@ -1009,7 +991,6 @@ fn publish_bridge_cell_fallout(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         &mut map.resolved_terrain,
         &map.shared_cell_dummy,
         &mut map.overlay_grid,
@@ -1054,7 +1035,6 @@ fn spawn_bridge_debris(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<crate::sim::overlay_grid::OverlayGrid>,
@@ -1105,7 +1085,6 @@ fn spawn_bridge_debris(
                 lifecycle_test_events,
                 sounds,
                 projectiles,
-                waves,
                 resolved_terrain,
                 shared_cell_dummy,
                 overlay_grid,
@@ -1114,6 +1093,7 @@ fn spawn_bridge_debris(
                 alpha_shapes,
                 rules,
                 spawn,
+                None,
             );
         }
         // Native does not guard an empty MetallicDebris vector before indexing.
@@ -1135,7 +1115,6 @@ fn spawn_bridge_debris(
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             resolved_terrain,
             shared_cell_dummy,
             overlay_grid,
@@ -1144,6 +1123,7 @@ fn spawn_bridge_debris(
             alpha_shapes,
             rules,
             spawn,
+            None,
         );
     }
 }
@@ -1188,7 +1168,6 @@ fn construct_bridge_anim(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<crate::sim::overlay_grid::OverlayGrid>,
@@ -1197,6 +1176,7 @@ fn construct_bridge_anim(
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     spawn: BridgeAnimSpawn,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     if let Err(error) = spawn_anim_at_world(
         object_placement_scope_depth,
@@ -1211,7 +1191,6 @@ fn construct_bridge_anim(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -1221,6 +1200,7 @@ fn construct_bridge_anim(
         rules,
         spawn.descriptor,
         spawn.coord,
+        houses,
     ) {
         // The loader binds both resolved lists, including registered types
         // without ART such as retail's truncated final MetallicDebris token D.
@@ -1248,7 +1228,6 @@ fn spawn_walker_bridge_explosion(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<crate::sim::overlay_grid::OverlayGrid>,
@@ -1284,7 +1263,6 @@ fn spawn_walker_bridge_explosion(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -1293,6 +1271,7 @@ fn spawn_walker_bridge_explosion(
         alpha_shapes,
         rules,
         bridge_anim_spawn(bridge_explosions[slot], coord, delay),
+        None,
     );
 }
 
@@ -1457,7 +1436,7 @@ mod tests {
 
     /// Insert a vehicle on the bridge deck at (5,5) with deck_level=3.
     fn spawn_deck_unit(entities: &mut EntityStore) -> u64 {
-        let (mut entity, mut hot) = GameEntity::new_at_frame_with_hot_for_test(
+        let (mut entity, mut hot) = GameEntity::new_at_frame_for_test(
             1,
             5,
             5,
@@ -1635,6 +1614,104 @@ mod tests {
                 Some(expected),
                 "{why}"
             );
+        }
+    }
+
+    #[cfg(tests_sim_world_a_b)]
+    #[test]
+    fn hut_demolition_straddles_the_middle_of_short_and_long_bridges() {
+        use crate::map::resolved_terrain::install_ordinary_repair_test_catalog;
+        use crate::sim::overlay_grid::OverlayGrid;
+
+        let (_, rules, _) = crate::sim::world::entry_test_fixture::fixture();
+        let mut base = crate::sim::arena_fixture::rival_arena_with_size(&rules, 152, 113);
+        install_ordinary_repair_test_catalog(base.map.resolved_terrain.as_mut().unwrap());
+        base.map.bridge_state = Some(BridgeRuntimeState::default());
+
+        // Both wooden and concrete spans are three cells wide. Put each hut
+        // two cells beyond the end, so its first hit is on that end alone.
+        for (axis, body, gap) in [
+            (Axis::EW, 74, 100),
+            (Axis::NS, 83, 101),
+            (Axis::EW, 205, 231),
+            (Axis::NS, 214, 232),
+        ] {
+            let position = |along, lane| match axis {
+                Axis::EW => (along, lane),
+                Axis::NS => (lane, along),
+            };
+            for length in [21, 62, 63, 64, 65, 66, 67, 68, 81, 101] {
+                let mut strip = OverlayGrid::new(113, 113);
+                for offset in 0..length {
+                    for lane in 55..=57 {
+                        let (x, y) = position(6 + offset, lane);
+                        strip.place_overlay(x, y, body, 0);
+                    }
+                }
+                // Even spans start at the nearer of the two middle cells.
+                // The remaining three steps continue away from the hut.
+                for (hut, first_gap) in [(4, (length - 1) / 2), (length + 7, length / 2 - 3)] {
+                    let mut sim = base.clone();
+                    sim.map.overlay_grid = Some(strip.clone());
+                    assert!(dispatch_bridge_collapse_from_hut(
+                        &mut sim,
+                        &rules,
+                        position(hut, 56)
+                    ));
+                    let grid = sim.map.overlay_grid.as_ref().unwrap();
+                    for lane in 55..=57 {
+                        let gaps: Vec<_> = (0..length)
+                            .filter(|&offset| {
+                                let (x, y) = position(6 + offset, lane);
+                                grid.cell(x, y).overlay_id == Some(gap)
+                            })
+                            .collect();
+                        assert_eq!(
+                            gaps,
+                            [first_gap, first_gap + 1, first_gap + 2, first_gap + 3],
+                            "{axis:?} body {body}, length {length}, hut {hut}, lane {lane}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(tests_sim_world_a_b)]
+    #[test]
+    fn hut_measurement_stops_at_the_grid_edge_or_a_different_bridge_family() {
+        use crate::map::resolved_terrain::{test_flat_cell, test_grid};
+        use crate::sim::overlay_grid::OverlayGrid;
+
+        for axis in [Axis::EW, Axis::NS] {
+            let position = |along, across| match axis {
+                Axis::EW => (along, across),
+                Axis::NS => (across, along),
+            };
+            let (width, height) = position(1101, 3);
+            let terrain = test_grid(width, height, test_flat_cell);
+            let mut strip = OverlayGrid::new(width, height);
+            let body = if axis == Axis::EW { 74 } else { 83 };
+            for i in 0..1101 {
+                let (x, y) = position(i, 1);
+                strip.place_overlay(x, y, body, 0);
+            }
+            let measure = |grid: &OverlayGrid, start, dir| {
+                measure_extent(
+                    Some(&terrain),
+                    Some(grid),
+                    HutBridgeFamily::Low,
+                    position(start, 1),
+                    axis,
+                    dir,
+                )
+            };
+            assert_eq!(measure(&strip, 0, 1), 1100);
+            assert_eq!(measure(&strip, 1100, -1), 1100);
+            let (x, y) = position(1001, 1);
+            strip.place_overlay(x, y, 205, 0);
+            assert_eq!(measure(&strip, 0, 1), 1000);
+            assert_eq!(measure(&strip, 1100, -1), 98);
         }
     }
 
@@ -1975,7 +2052,6 @@ mod tests {
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
             &mut sim.map.overlay_grid,

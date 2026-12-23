@@ -4,7 +4,6 @@
 //! factory-held identity. Factory accounting settles in factory_lifecycle.
 
 use crate::sim::world::FrameEffects;
-use std::collections::BTreeMap;
 
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
@@ -25,9 +24,6 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_queue_exact;
-use crate::sim::movement::foot_mark::foot_mark_put;
-use crate::sim::movement::foot_mark::foot_mark_remove;
-use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::movement::ground_pose::set_object_z;
 use crate::sim::movement::queue_navigation_list;
 use crate::sim::occupancy::OccupancyGrid;
@@ -40,7 +36,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::CallFollowUps;
-use crate::sim::world::building_operational_state;
+use crate::sim::world::building_operational_state_with_power;
 use crate::sim::world::control_projection;
 use crate::sim::world::encode_place_mobile_record;
 use crate::sim::world::entity_object_type;
@@ -86,57 +82,7 @@ pub fn power_balance_for_owner(sim: &Simulation, _rules: &RuleSet, owner: &str) 
 /// The options the player's sidebar shows for `owner`, by category
 /// ([`BuildOption::visible_in_sidebar`]).
 pub fn build_options_for_owner(sim: &Simulation, rules: &RuleSet, owner: &str) -> Vec<BuildOption> {
-    let options: Vec<BuildOption> =
-        super::production_tech::all_build_options_for_owner(sim, rules, owner);
-
-    // Diagnostic: log reason breakdown when nothing is buildable.
-    let enabled_count = options.iter().filter(|o| o.enabled).count();
-    if enabled_count == 0 && sim.session.tick().is_multiple_of(90) {
-        let mut reason_counts: BTreeMap<&str, usize> = BTreeMap::new();
-        for opt in &options {
-            let key = match &opt.reason {
-                Some(BuildDisabledReason::NoFactory) => "NoFactory",
-                Some(BuildDisabledReason::CannotBuild) => "CannotBuild",
-                Some(BuildDisabledReason::NoReadyFactory) => "NoReadyFactory",
-                Some(BuildDisabledReason::AtBuildLimit) => "AtBuildLimit",
-                None => "Enabled",
-            };
-            *reason_counts.entry(key).or_default() += 1;
-        }
-        log::warn!(
-            "[BUILD-DIAG] owner='{}' tick={} total_items={} reasons={:?}",
-            owner,
-            sim.session.tick(),
-            options.len(),
-            reason_counts
-        );
-        // Log owned structures and their factory status.
-        for (_, e, hot) in sim.substrate.entities.iter_with_hot() {
-            if sim.interner.resolve(e.owner()).eq_ignore_ascii_case(owner)
-                && e.category() == crate::map::entities::EntityCategory::Structure
-            {
-                let ts = sim.interner.resolve(e.type_ref());
-                log::warn!(
-                    "[BUILD-DIAG]   structure '{}' building_up={} factory_type={:?}",
-                    ts,
-                    e.building_up(hot.mission()),
-                    entity_object_type(&sim.interner, e, rules)
-                        .and_then(|object| object.factory_type())
-                );
-            }
-        }
-        // Log a few sample failures to show the exact reason per item.
-        for opt in options.iter().filter(|o| !o.enabled).take(5) {
-            let type_str = sim.interner.resolve(opt.type_id);
-            log::warn!(
-                "[BUILD-DIAG]   sample: '{}' reason={:?}",
-                type_str,
-                opt.reason
-            );
-        }
-    }
-
-    options
+    super::production_tech::all_build_options_for_owner(sim, rules, owner)
         .into_iter()
         .filter(BuildOption::visible_in_sidebar)
         .collect()
@@ -559,20 +505,7 @@ fn exit_naval(
     }
     // 44443F..44447A: the explicit outer marks repeat Cell list/raw
     // occupation effects, even though Unlimbo already placed this ship.
-    foot_mark_remove(
-        sim.playfield_bounds(),
-        &mut sim.substrate,
-        &sim.interner,
-        &mut sim.lifecycle_test_events,
-        &mut sim.map.zone_grid,
-        &mut sim.map.path_grid,
-        &sim.map.structure_navigation_cells,
-        &mut sim.map.resolved_terrain,
-        &mut sim.map.overlay_grid,
-        spawned,
-        rules,
-        overlay_registry,
-    );
+    sim.foot_mark_remove(spawned, rules, overlay_registry);
     let coord = crate::sim::movement::target_cell_coord(
         cell.0,
         cell.1,
@@ -582,47 +515,8 @@ fn exit_naval(
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
             .as_ref(),
     );
-    foot_set_location_marked(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &sim.fog,
-        &mut sim.lifecycle_test_events,
-        &mut sim.houses,
-        &mut sim.map.zone_grid,
-        &mut sim.map.path_grid,
-        &sim.map.structure_navigation_cells,
-        &mut sim.map.resolved_terrain,
-        &mut sim.map.overlay_grid,
-        &mut sim.power_states,
-        &sim.trigger_runtime,
-        spawned,
-        coord,
-        rules,
-        overlay_registry,
-    );
-    foot_mark_put(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &sim.fog,
-        &mut sim.lifecycle_test_events,
-        &mut sim.houses,
-        &mut sim.map.zone_grid,
-        &mut sim.map.path_grid,
-        &sim.map.structure_navigation_cells,
-        &mut sim.map.resolved_terrain,
-        &mut sim.map.overlay_grid,
-        &mut sim.power_states,
-        &sim.trigger_runtime,
-        spawned,
-        rules,
-        overlay_registry,
-    );
+    sim.foot_set_location_marked(spawned, coord, rules, overlay_registry);
+    sim.foot_mark_put(spawned, rules, overlay_registry);
     BuildingExit::Placed
 }
 
@@ -1111,15 +1005,15 @@ fn kick_out_ares_clones(
             && sim.substrate.entities.status(source).is_some_and(|status| {
                 !status.in_limbo() && status.is_object_alive() && !status.is_warped_out()
             })
-            && (!requires_power
-                || building_operational_state(
-                    &sim.substrate.entities,
-                    &sim.interner,
-                    &sim.power_states,
-                    sim.session.binary_frame(),
-                    source,
-                    rules,
-                ) == Some(true));
+            && building_operational_state_with_power(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.power_states,
+                sim.session.binary_frame(),
+                source,
+                rules,
+                requires_power,
+            ) == Some(true);
         if !admitted {
             continue;
         }
@@ -1735,27 +1629,7 @@ fn exit_aircraft(
             sim.map.resolved_terrain.as_ref(),
             &sim.interner,
         );
-        foot_set_location_marked(
-            sim.playfield_bounds(),
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.session,
-            &sim.fog,
-            &mut sim.lifecycle_test_events,
-            &mut sim.houses,
-            &mut sim.map.zone_grid,
-            &mut sim.map.path_grid,
-            &sim.map.structure_navigation_cells,
-            &mut sim.map.resolved_terrain,
-            &mut sim.map.overlay_grid,
-            &mut sim.power_states,
-            &sim.trigger_runtime,
-            spawned,
-            pad,
-            rules,
-            overlay_registry,
-        );
+        sim.foot_set_location_marked(spawned, pad, rules, overlay_registry);
         sim.substrate.set_aircraft_dock(spawned, Some(producer_id));
         let rally = sim
             .substrate

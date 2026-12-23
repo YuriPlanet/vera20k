@@ -748,8 +748,9 @@ impl ObjectType {
 
     /// Phobos `BuildingClass_Mission_Unload_DeployFire` reaches its arm only
     /// when the building is neither a `GapGenerator=`, nor a `Factory=` (whose
-    /// primary-factory self action owns the click). Actual passengers keep the
-    /// stock unload arm ahead of it; an empty `Passengers=` capacity does not.
+    /// primary-factory self action owns the click). An absorber building with
+    /// actual cargo runs the stock absorber arm ahead of it; other passengers
+    /// and an empty `Passengers=` capacity do not block DeployFire.
     pub fn building_deploy_fire_admitted(&self) -> bool {
         self.deploy_fire && !self.gap_generator && !self.has_factory()
     }
@@ -1196,6 +1197,27 @@ impl ObjectType {
     /// Phobos `HealthBar.Hide=`.
     pub fn health_bar_hide(&self) -> bool {
         self.health_bar_hide
+    }
+
+    /// Resolved Kratos `HealthText.*` settings for this type.
+    pub fn kratos_health_text(&self) -> &crate::rules::kratos_health_text::HealthTextData {
+        &self.kratos_health_text
+    }
+
+    /// Kratos `BuildingRange.*` for this type (buildings only; other
+    /// categories hold the defaults).
+    pub fn kratos_building_range(
+        &self,
+    ) -> &crate::rules::kratos_building_range::KratosBuildingRangeData {
+        &self.kratos_building_range
+    }
+
+    /// Kratos `AircraftAttitude.*` for this type (aircraft only; other
+    /// categories hold the defaults).
+    pub fn kratos_aircraft_attitude(
+        &self,
+    ) -> &crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeData {
+        &self.kratos_aircraft_attitude
     }
 
     /// Phobos `HealthBar.HidePips=`.

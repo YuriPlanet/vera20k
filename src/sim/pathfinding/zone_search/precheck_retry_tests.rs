@@ -93,10 +93,7 @@ impl Map {
             Some(MovementZone::Normal),
             Some(&self.terrain),
             None,
-            Some(&BlockerNeighborCounts::new(
-                self.grid.width(),
-                self.grid.height(),
-            )),
+            Some(BlockerNeighborCounts::new(self.grid.width(), self.grid.height()).view(None)),
             MoverSearchFacts {
                 urgency: 0,
                 foot_entry: foot,
@@ -187,10 +184,11 @@ fn the_retry_excludes_the_edges_the_flood_could_not_cross() {
     let counts = BlockerNeighborCounts::new(16, 12);
     let hierarchy = map.hierarchy();
     let precheck = CorridorPrecheck {
+        route_level: 0,
         zone_grid: &map.zones,
         hierarchy,
-        level0_zones: hierarchy.level(0).expect("level 0"),
-        blocker_neighbor_counts: &counts,
+        route_zones: hierarchy.level(0).expect("level 0"),
+        blocker_neighbor_counts: counts.view(None),
         start_zone: map.zone(0, (1, 1)),
         goal_zone: map.zone(0, (14, 1)),
         movement_zone: MovementZone::Normal,
@@ -258,10 +256,11 @@ fn a_split_zone_on_a_one_zone_route_runs_the_plain_search() {
     let counts = BlockerNeighborCounts::new(8, 8);
     let hierarchy = map.hierarchy();
     let precheck = CorridorPrecheck {
+        route_level: 0,
         zone_grid: &map.zones,
         hierarchy,
-        level0_zones: hierarchy.level(0).expect("level 0"),
-        blocker_neighbor_counts: &counts,
+        route_zones: hierarchy.level(0).expect("level 0"),
+        blocker_neighbor_counts: counts.view(None),
         start_zone: map.zone(0, (1, 1)),
         goal_zone: map.zone(0, (6, 1)),
         movement_zone: MovementZone::Normal,

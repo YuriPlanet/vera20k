@@ -41,6 +41,7 @@ fn draw_parts_lit(
     )?
     .0;
     let entry = ShpSpriteEntry {
+        custom_palette: false,
         uv_origin: [f32::from(current) / 4096.0, 0.0],
         uv_size: [0.02; 2],
         pixel_size: [10.0, 16.0],
@@ -84,6 +85,7 @@ fn draw_parts_lit(
             (
                 shadow_key,
                 ShpSpriteEntry {
+                    custom_palette: false,
                     page: 1,
                     offset_x: -2.0,
                     offset_y: -2.0,
@@ -104,8 +106,6 @@ fn draw_parts_lit(
         atlas: Some(&atlas),
         overlay_atlas: None,
         unit_atlas: None,
-        voxel_images: &Default::default(),
-        zshape_skips: &Default::default(),
         depth_tested_images: None,
         camera,
         render_size: [800, 600],
@@ -126,7 +126,6 @@ fn draw_parts_lit(
             HouseColorIndex(0),
         )]),
         building_zshape: None,
-        model_frame: None,
     };
     let order = NativeDisplayOrder::from_ordered(vec![(
         if kind == "JUMPJET" {
@@ -137,7 +136,7 @@ fn draw_parts_lit(
         id,
     )]);
     let mut plan = PlannedObjects::default();
-    shp_visitor(&input, &order)(ShpDraw::Member(&mut plan), record);
+    shp_visitor(&input, &order)(&mut Default::default(), ShpDraw::Member(&mut plan), record);
     let parts = plan.into_owned().pop()?.pieces;
     let body = parts
         .iter()

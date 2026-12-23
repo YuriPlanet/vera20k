@@ -154,6 +154,11 @@ impl TunnelRuntime {
         self.state != TunnelState::Idle
     }
 
+    #[inline]
+    pub fn is_moving_now(&self) -> bool {
+        !matches!(self.state, TunnelState::Idle | TunnelState::PreDigIn)
+    }
+
     /// `Destination` (`0x00728A90`): the stored coordinate while moving, else
     /// the owner's `location`.
     pub fn destination_or(&self, location: DriveCoord) -> DriveCoord {

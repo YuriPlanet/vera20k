@@ -113,7 +113,7 @@ lang: zh-CN
 | 分页 | 设置项【存储】 |
 |---|---|
 | **显示** | 缩放【[VERA] Zoom】、显示器【[VERA] Display】、图形 API【[VERA] GraphicsAPI】*(仅 Windows，下次启动生效)*、色觉辅助【[VERA] ColorVisionMode】、队伍颜色强度 1–10【[VERA] HouseColorStrength】*(对局中锁定)*、视觉细节（低/高）【[Options] DetailLevel】、全屏【[VERA] FullScreen】、垂直同步【[VERA] VSync】*(网页版没有)*、战场高刷新率【[VERA] HighRefreshRateInBattle】*(网页版没有)*、原版 4:3 比例【[VERA] OriginalShape】、性能统计 *(不保存)* |
-| **游戏** | 难度【[Options] Difficulty】*(对局中锁定)*、Shift 点击批量排队【[VERA] ShiftQueue】、建筑生产队列【[VERA] BuildingProductionQueue】*(下一局生效)*、原版 AI【[VERA] OriginalAI】*(下一场遭遇战；[VERA AI](vera-ai.md))*、自动维修【[VERA] AutoRepair】、Ares（自动/开/关）【[VERA] Ares】*(下次启动生效)*、自定义结局横幅 / 结算画面 / 结局动画【[VERA] CustomEndGameBanner / Score / Movie】、指挥官片段【[VERA] CommanderFeedback】 |
+| **游戏** | 难度【[Options] Difficulty】*(对局中锁定)*、Shift 点击批量排队【[VERA] ShiftQueue】、建筑生产队列【[VERA] BuildingProductionQueue】*(下一局生效)*、自动维修【[VERA] AutoRepair】、Ares（自动/开/关）【[VERA] Ares】*(下次启动生效)* |
 | **界面** | 侧边栏大小（标准/大/特大）【[VERA] Sidebar】、建造列表列数 2–5【[VERA] SidebarColumns】、高清雷达【[VERA] HdRadar】、平滑侧边栏【[VERA] SmoothSidebar】、生命条（原版/全部/仅受损）【[VERA] HealthBars】、工具提示【[Options] ToolTips】、目标线【[Options] UnitActionLines】、显示隐藏物体【[Options] ShowHidden】、精简超级武器计时器【[VERA] CompactSuperTimers】、按队伍合并超级武器计时器【[VERA] GroupedSuperTimers】、详细 EVA 文字【[VERA] DetailedEvaText】、便利提示【[VERA] ConvenienceHelp】；按钮：编辑布局 *(仅对局中可用)* |
 | **音频** | 音乐音量【[Audio] ScoreVolume】、音效音量【[Audio] SoundVolume】、语音音量【[Audio] VoiceVolume】 |
 | **操作** | 滚动速度【[Options] ScrollRate】、右键下令【[VERA] RightClickOrders】、小地图信标【[VERA] MinimapBeacons】、鼠标滚轮缩放【[VERA] MouseWheelZoom】、锁定鼠标到窗口【[VERA] LockCursor】 |
@@ -122,6 +122,12 @@ lang: zh-CN
 “战场高刷新率”默认关闭。可在显示页开启，也可在 `VERA.INI` 的 `[VERA]` 节设 `HighRefreshRateInBattle=yes`。无论垂直同步开还是关，只要绘制速度够快，战场就能按显示器刷新率绘制；单位移动更平滑，也会占用更多 GPU 时间。
 
 在 `VERA.INI` 的 `[VERA]` 节中设置 `GroupCreditsDigits=yes`，即可让侧栏资金每三位用半角空格分组（例如 `12 345 678`）。此选项默认关闭。
+
+以下战役选项位于 `VERA.INI` 的 `[VERA]` 节，默认均为 `no`。
+
+- `CampaignWideLayout=yes` 在 16:9 屏幕上并排显示任务目标和原图，并使用玻璃进度条。启用原始比例（OriginalShape）、素材不兼容或文字放不下时保留原版布局。
+- `CampaignFactionColors=yes` 为宽屏载入界面、战役触发消息和玩家资金使用固定阵营色。此选项会取代模组为阵营设置的消息颜色（`MessageTextColor=`）。脚本明确指定的颜色优先。资金数字分组独立生效。
+- `CampaignWaitForInput=yes` 仅在离线单人战役新任务实际使用宽屏布局时提示“按任意键或点击画面继续”。联机、合作、观战、回放和读取存档仍按原流程开始。
 
 在 Windows 上，显示页的“图形 API”列表或 `VERA.INI` 中 `[VERA]` 节的 `GraphicsAPI=` 决定下次启动使用的渲染器：`opengl` 以 OpenGL 兼容模式启动，`vulkan` 或 `dx12` 只请求该 API。指定的 API 启动不了时，游戏会弹窗说明，并改用另一个 API 启动，同时跳过此前启动失败过的 API。默认值 `auto` 由游戏自行选择。Vulkan 或 DirectX 12 在启动时卡住或丢失图形设备，下次自动启动会尝试另一个 API，并把失败记录写到 `VERA.INI` 旁的 `GraphicsLostAtStart.txt`。两个 API 都找不到硬件 GPU 时，游戏尝试 OpenGL。环境变量 `WGPU_BACKEND` 优先于上述设置。上面的语言列表会写入 `[VERA] Language=`，也可以手动编辑。
 
@@ -202,7 +208,6 @@ lang: zh-CN
 
 - Ares、跳过片头、原版 YR 风格、高清地图预览、平滑在线菜单在对局内可以改，但在对局里不起作用。
 - 难度在对局中始终是灰的。
-- 指挥官片段只在遭遇战有意义，但局域网对局菜单里也会显示。
 - 性能统计、显示字符串键、跳过片头偏开发者用途，却放在玩家菜单里。
 - 主菜单的 4 个隐藏输入码（PENGO、THETEAM、HIRES、TOGGLE）只响一声，没有任何效果。
 

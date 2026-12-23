@@ -77,8 +77,11 @@ pub const MAX_DESCRIPTION_CHARS: usize = 240;
 /// Maximum profile author length in Unicode scalar values.
 pub const MAX_AUTHOR_CHARS: usize = 48;
 
-/// Built-in writable default profile identifier.
+/// Basic retains the original Default ID and any saved customizations.
 pub const DEFAULT_PROFILE_ID: &str = "default";
+
+/// Outside the custom slug alphabet so an existing "advanced" file stays accessible.
+pub const ADVANCED_PROFILE_ID: &str = "@advanced";
 
 /// Built-in read-only Classic YR preset identifier.
 pub const CLASSIC_YR_PROFILE_ID: &str = "classic-yr";
@@ -155,40 +158,6 @@ pub enum SettingScope {
     Skirmish,
 }
 
-/// Player-controlled menu complexity level stored in `[VERA] MenuLevel=`.
-///
-/// Play Profiles and mods can layer feature groups or individual pins on top,
-/// but only the player's `Show all VERA options` checkbox changes this level.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum MenuLevel {
-    /// Uncluttered retail-style menus out of the box, with profile overlays on top.
-    #[default]
-    Simple,
-    /// Every VERA20k page, hardware control, and power-user tool shown.
-    Full,
-}
-
-impl MenuLevel {
-    pub const fn ini_value(self) -> &'static str {
-        match self {
-            Self::Simple => "Simple",
-            Self::Full => "Full",
-        }
-    }
-
-    pub fn from_ini_value(raw: &str) -> Self {
-        if raw.trim().eq_ignore_ascii_case("full") {
-            Self::Full
-        } else {
-            Self::Simple
-        }
-    }
-
-    pub const fn is_full(self) -> bool {
-        matches!(self, Self::Full)
-    }
-}
-
 /// Maximum number of entries accepted in any one `visible` JSON array.
 pub const MAX_VISIBLE_ENTRIES: usize = 128;
 
@@ -198,6 +167,7 @@ pub enum SkirmishControlKey {
     SuperweaponLimit,
     TechLevel,
     UpgradeCrateLimit,
+    ProductionQueueLimit,
     Bases,
     FogOfWar,
     MultiEngineer,
@@ -209,18 +179,17 @@ pub enum SkirmishControlKey {
     FixOriginalBugs,
     UnitRebalance,
     Pathfinding,
-    OriginalAi,
     BuildingProductionQueue,
     AutoRepair,
-    AutomationAllowed,
 }
 
 impl SkirmishControlKey {
     /// Every control Skirmish Game Options knows how to display, in canonical order.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 17] = [
         Self::SuperweaponLimit,
         Self::TechLevel,
         Self::UpgradeCrateLimit,
+        Self::ProductionQueueLimit,
         Self::Bases,
         Self::FogOfWar,
         Self::MultiEngineer,
@@ -232,10 +201,8 @@ impl SkirmishControlKey {
         Self::FixOriginalBugs,
         Self::Pathfinding,
         Self::UnitRebalance,
-        Self::OriginalAi,
         Self::BuildingProductionQueue,
         Self::AutoRepair,
-        Self::AutomationAllowed,
     ];
 
     /// Baseline four everyday Skirmish checkboxes used by standalone
@@ -261,6 +228,7 @@ impl SkirmishControlKey {
             Self::SuperweaponLimit => "SuperweaponLimit",
             Self::TechLevel => "TechLevel",
             Self::UpgradeCrateLimit => "UpgradeCrateLimit",
+            Self::ProductionQueueLimit => "ProductionQueueLimit",
             Self::Bases => "Bases",
             Self::FogOfWar => "FogOfWar",
             Self::MultiEngineer => "MultiEngineer",
@@ -272,10 +240,8 @@ impl SkirmishControlKey {
             Self::FixOriginalBugs => "FixOriginalBugs",
             Self::UnitRebalance => "UnitRebalance",
             Self::Pathfinding => "Pathfinding",
-            Self::OriginalAi => "OriginalAI",
             Self::BuildingProductionQueue => "BuildingProductionQueue",
             Self::AutoRepair => "AutoRepair",
-            Self::AutomationAllowed => "AutomationAllowed",
         }
     }
 
@@ -289,7 +255,10 @@ impl SkirmishControlKey {
     pub const fn is_slider(self) -> bool {
         matches!(
             self,
-            Self::SuperweaponLimit | Self::TechLevel | Self::UpgradeCrateLimit
+            Self::SuperweaponLimit
+                | Self::TechLevel
+                | Self::UpgradeCrateLimit
+                | Self::ProductionQueueLimit
         )
     }
 
@@ -298,6 +267,7 @@ impl SkirmishControlKey {
             Self::SuperweaponLimit => "VERA:SuperweaponLimit",
             Self::TechLevel => "VERA:TechLevel",
             Self::UpgradeCrateLimit => "VERA:UpgradeCrateLimit",
+            Self::ProductionQueueLimit => "VERA:ProductionQueueLimit",
             Self::Bases => "VERA:Bases",
             Self::FogOfWar => "VERA:FogOfWar",
             Self::MultiEngineer => "VERA:MultiEngineer",
@@ -309,10 +279,8 @@ impl SkirmishControlKey {
             Self::FixOriginalBugs => "VERA:FixOriginalBugs",
             Self::UnitRebalance => "VERA:UnitRebalance",
             Self::Pathfinding => "VERA:Pathfinding",
-            Self::OriginalAi => "VERA:OriginalAI",
             Self::BuildingProductionQueue => "VERA:BuildingProductionQueue",
             Self::AutoRepair => "VERA:AutoRepair",
-            Self::AutomationAllowed => "VERA:AllowAutomation",
         }
     }
 
@@ -321,6 +289,7 @@ impl SkirmishControlKey {
             Self::SuperweaponLimit => "VERA:SuperweaponLimitHelp",
             Self::TechLevel => "VERA:TechLevelHelp",
             Self::UpgradeCrateLimit => "VERA:UpgradeCrateLimitHelp",
+            Self::ProductionQueueLimit => "VERA:ProductionQueueLimitHelp",
             Self::Bases => "VERA:BasesHelp",
             Self::FogOfWar => "VERA:FogOfWarHelp",
             Self::MultiEngineer => "VERA:MultiEngineerHelp",
@@ -332,20 +301,16 @@ impl SkirmishControlKey {
             Self::FixOriginalBugs => "VERA:FixOriginalBugsHelp",
             Self::UnitRebalance => "VERA:UnitRebalanceHelp",
             Self::Pathfinding => "VERA:PathfindingHelp",
-            Self::OriginalAi => "VERA:OriginalAIHelp",
             Self::BuildingProductionQueue => "VERA:BuildingProductionQueueHelp",
             Self::AutoRepair => "VERA:AutoRepairHelp",
-            Self::AutomationAllowed => "VERA:AllowAutomationHelp",
         }
     }
 }
 
 /// Optional Main Menu → Options pages and controls toggled through [`MenuPlan`].
 ///
-/// Core display/audio/retail controls on the main Options screen, `Language`
-/// (on Main when `DisplayDevice` is hidden, or on `General` otherwise), the
-/// `Show all VERA options` toggle, and the essential rail buttons (`Keyboard`,
-/// `Profiles`, `Main Menu`) always stay accessible so no profile can trap a player.
+/// Core display, audio and gameplay controls, Profile, Keyboard, Profiles and
+/// Main Menu are always available. Language is on Main or General.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum OptionsControlKey {
     /// Optional right-rail `Enhancements` page.
@@ -380,11 +345,14 @@ pub enum OptionsControlKey {
     SkipIntro,
     /// `Show String Keys` checkbox on the `General` page.
     ShowStringKeys,
+    RightClickOrders,
+    MouseWheelZoom,
+    ScrollWheelQueue,
 }
 
 impl OptionsControlKey {
     /// Canonical list of all optional Main Menu → Options pages and controls.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 19] = [
         Self::EnhancementsPage,
         Self::ExperimentalPage,
         Self::ExtensionsPage,
@@ -401,6 +369,9 @@ impl OptionsControlKey {
         Self::VeraIcon,
         Self::SkipIntro,
         Self::ShowStringKeys,
+        Self::RightClickOrders,
+        Self::MouseWheelZoom,
+        Self::ScrollWheelQueue,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -421,6 +392,9 @@ impl OptionsControlKey {
             Self::VeraIcon => "VeraIcon",
             Self::SkipIntro => "SkipIntro",
             Self::ShowStringKeys => "ShowStringKeys",
+            Self::RightClickOrders => "RightClickOrders",
+            Self::MouseWheelZoom => "MouseWheelZoom",
+            Self::ScrollWheelQueue => "ScrollWheelQueue",
         }
     }
 
@@ -449,6 +423,9 @@ impl OptionsControlKey {
             Self::VeraIcon => "VERA:VeraIcon",
             Self::SkipIntro => "VERA:SkipIntro",
             Self::ShowStringKeys => "VERA:ShowStringKeys",
+            Self::RightClickOrders => "VERA:RightClickOrders",
+            Self::MouseWheelZoom => "VERA:MouseWheelZoom",
+            Self::ScrollWheelQueue => "VERA:ScrollWheelQueue",
         }
     }
 
@@ -470,6 +447,9 @@ impl OptionsControlKey {
             Self::VeraIcon => "VERA:VeraIconHelp",
             Self::SkipIntro => "VERA:SkipIntroHelp",
             Self::ShowStringKeys => "VERA:ShowStringKeysHelp",
+            Self::RightClickOrders => "VERA:RightClickOrdersHelp",
+            Self::MouseWheelZoom => "VERA:MouseWheelZoomHelp",
+            Self::ScrollWheelQueue => "VERA:ScrollWheelQueueHelp",
         }
     }
 }
@@ -481,8 +461,6 @@ pub enum LobbyElement {
     TeamMenu,
     /// Bulk Seat Actions dropdown.
     SeatMenu,
-    /// Quick Profile Switcher dropdown on Skirmish Setup.
-    ProfileMenu,
     /// Saved Skirmish Setups button.
     Setups,
     /// Wide Skirmish Switch Layout button.
@@ -490,10 +468,9 @@ pub enum LobbyElement {
 }
 
 impl LobbyElement {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 4] = [
         Self::TeamMenu,
         Self::SeatMenu,
-        Self::ProfileMenu,
         Self::Setups,
         Self::LayoutSwitch,
     ];
@@ -502,7 +479,6 @@ impl LobbyElement {
         match self {
             Self::TeamMenu => "TeamMenu",
             Self::SeatMenu => "SeatMenu",
-            Self::ProfileMenu => "ProfileMenu",
             Self::Setups => "Setups",
             Self::LayoutSwitch => "LayoutSwitch",
         }
@@ -519,7 +495,6 @@ impl LobbyElement {
         match self {
             Self::TeamMenu => "VERA:QuickTeamSetup",
             Self::SeatMenu => "VERA:BulkSeatActions",
-            Self::ProfileMenu => "VERA:SkirmishProfileMenu",
             Self::Setups => "VERA:Setups",
             Self::LayoutSwitch => "VERA:SwitchLayout",
         }
@@ -529,7 +504,6 @@ impl LobbyElement {
         match self {
             Self::TeamMenu => "VERA:QuickTeamSetupHelp",
             Self::SeatMenu => "VERA:BulkSeatActionsHelp",
-            Self::ProfileMenu => "VERA:SkirmishProfileMenuHelp",
             Self::Setups => "VERA:SetupsHelp",
             Self::LayoutSwitch => "VERA:SwitchLayoutHelp",
         }
@@ -685,6 +659,7 @@ impl UiElement {
         Self::Rule(SkirmishControlKey::SuperweaponLimit),
         Self::Rule(SkirmishControlKey::TechLevel),
         Self::Rule(SkirmishControlKey::UpgradeCrateLimit),
+        Self::Rule(SkirmishControlKey::ProductionQueueLimit),
         Self::Rule(SkirmishControlKey::Bases),
         Self::Rule(SkirmishControlKey::FogOfWar),
         Self::Rule(SkirmishControlKey::MultiEngineer),
@@ -696,10 +671,8 @@ impl UiElement {
         Self::Rule(SkirmishControlKey::FixOriginalBugs),
         Self::Rule(SkirmishControlKey::Pathfinding),
         Self::Rule(SkirmishControlKey::UnitRebalance),
-        Self::Rule(SkirmishControlKey::OriginalAi),
         Self::Rule(SkirmishControlKey::BuildingProductionQueue),
         Self::Rule(SkirmishControlKey::AutoRepair),
-        Self::Rule(SkirmishControlKey::AutomationAllowed),
         Self::Options(OptionsControlKey::EnhancementsPage),
         Self::Options(OptionsControlKey::ExperimentalPage),
         Self::Options(OptionsControlKey::ExtensionsPage),
@@ -716,9 +689,11 @@ impl UiElement {
         Self::Options(OptionsControlKey::VeraIcon),
         Self::Options(OptionsControlKey::SkipIntro),
         Self::Options(OptionsControlKey::ShowStringKeys),
+        Self::Options(OptionsControlKey::RightClickOrders),
+        Self::Options(OptionsControlKey::MouseWheelZoom),
+        Self::Options(OptionsControlKey::ScrollWheelQueue),
         Self::Lobby(LobbyElement::TeamMenu),
         Self::Lobby(LobbyElement::SeatMenu),
-        Self::Lobby(LobbyElement::ProfileMenu),
         Self::Lobby(LobbyElement::Setups),
         Self::Lobby(LobbyElement::LayoutSwitch),
         Self::System(SystemElement::DisplayDevice),
@@ -822,22 +797,20 @@ const MATCH_OPTIONS_ELEMENTS: &[UiElement] = &[
 const VERA_RULES_ELEMENTS: &[UiElement] = &[
     UiElement::Rule(SkirmishControlKey::SuperweaponLimit),
     UiElement::Rule(SkirmishControlKey::UpgradeCrateLimit),
+    UiElement::Rule(SkirmishControlKey::ProductionQueueLimit),
     UiElement::Rule(SkirmishControlKey::ExtraUpgradeCrates),
     UiElement::Rule(SkirmishControlKey::TerrainDeformation),
     UiElement::Rule(SkirmishControlKey::FixOriginalBugs),
     UiElement::Rule(SkirmishControlKey::UnitRebalance),
     UiElement::Rule(SkirmishControlKey::Pathfinding),
-    UiElement::Rule(SkirmishControlKey::OriginalAi),
     UiElement::Rule(SkirmishControlKey::BuildingProductionQueue),
     UiElement::Rule(SkirmishControlKey::AutoRepair),
     UiElement::Rule(SkirmishControlKey::SkirmishCheats),
-    UiElement::Rule(SkirmishControlKey::AutomationAllowed),
 ];
 
 const LOBBY_TOOLS_ELEMENTS: &[UiElement] = &[
     UiElement::Lobby(LobbyElement::TeamMenu),
     UiElement::Lobby(LobbyElement::SeatMenu),
-    UiElement::Lobby(LobbyElement::ProfileMenu),
     UiElement::Lobby(LobbyElement::Setups),
     UiElement::Lobby(LobbyElement::LayoutSwitch),
 ];
@@ -876,6 +849,9 @@ const ENHANCEMENTS_ELEMENTS: &[UiElement] = &[
     UiElement::Options(OptionsControlKey::OriginalShape),
     UiElement::Options(OptionsControlKey::RenderInterpolation),
     UiElement::Options(OptionsControlKey::ShiftQueue),
+    UiElement::Options(OptionsControlKey::RightClickOrders),
+    UiElement::Options(OptionsControlKey::MouseWheelZoom),
+    UiElement::Options(OptionsControlKey::ScrollWheelQueue),
     UiElement::Options(OptionsControlKey::BuildingProductionQueue),
 ];
 
@@ -981,16 +957,9 @@ impl FeatureGroup {
 
 /// Resolved menu visibility across Main Menu Options, Skirmish Setup,
 /// Skirmish Game Options, In-Game Pause Menu, and Front-End Esc Menu.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct MenuPlan {
-    level: MenuLevel,
     shown: u64,
-}
-
-impl Default for MenuPlan {
-    fn default() -> Self {
-        Self::simple()
-    }
 }
 
 impl MenuPlan {
@@ -998,53 +967,32 @@ impl MenuPlan {
     const RULE_BITS: u64 = (1u64 << SkirmishControlKey::ALL.len()) - 1;
 
     pub const fn simple() -> Self {
-        Self {
-            level: MenuLevel::Simple,
-            shown: 0,
-        }
+        Self { shown: 0 }
     }
 
     pub const fn full() -> Self {
         Self {
-            level: MenuLevel::Full,
             shown: Self::ALL_BITS,
         }
     }
 
-    pub const fn from_level(level: MenuLevel) -> Self {
-        match level {
-            MenuLevel::Simple => Self::simple(),
-            MenuLevel::Full => Self::full(),
-        }
+    pub const fn is_full(self) -> bool {
+        self.shown == Self::ALL_BITS
     }
 
-    /// Resolve a [`MenuPlan`] from the player's [`MenuLevel`] and an ordered
-    /// stack of profile overlays (typically `[&default.visible]` or
-    /// `[&default.visible, &active.visible]`).
-    ///
-    /// Within one layer, `groups` and `show` add elements and `hide` removes
-    /// them; later layers override earlier ones.
-    pub fn resolve(level: MenuLevel, layers: &[&VisibleControls]) -> Self {
-        let mut shown = if level.is_full() { Self::ALL_BITS } else { 0 };
-        for layer in layers {
-            for &group in &layer.groups {
-                shown |= group.bits();
-            }
-            for &element in &layer.show {
-                shown |= element.bit();
-            }
-            for &element in &layer.hide {
-                shown &= !element.bit();
-            }
+    /// The active profile owns the whole menu. Individual exclusions win over groups.
+    pub fn resolve(visible: &VisibleControls) -> Self {
+        let mut plan = Self::simple();
+        for &group in &visible.groups {
+            plan = plan.with_group(group);
         }
-        Self {
-            level,
-            shown: shown & Self::ALL_BITS,
+        for &element in &visible.show {
+            plan.surface_element(element);
         }
-    }
-
-    pub const fn level(self) -> MenuLevel {
-        self.level
+        for &element in &visible.hide {
+            plan = plan.without_element(element);
+        }
+        plan
     }
 
     pub const fn shows(self, element: UiElement) -> bool {
@@ -1116,21 +1064,18 @@ impl MenuPlan {
 
     pub const fn with_element(self, element: UiElement) -> Self {
         Self {
-            level: self.level,
             shown: (self.shown | element.bit()) & Self::ALL_BITS,
         }
     }
 
     pub const fn without_element(self, element: UiElement) -> Self {
         Self {
-            level: self.level,
             shown: self.shown & !element.bit(),
         }
     }
 
     pub const fn with_group(self, group: FeatureGroup) -> Self {
         Self {
-            level: self.level,
             shown: (self.shown | group.bits()) & Self::ALL_BITS,
         }
     }
@@ -1144,6 +1089,18 @@ impl MenuPlan {
     }
 }
 
+/// Skirmish queue sizes include the active build. Zero preserves the game rules.
+/// Profiles, the slider and the rules layer all use the same steps.
+pub const PRODUCTION_QUEUE_LIMITS: [i32; 6] = [0, 50, 100, 250, 500, 1000];
+
+pub fn admitted_production_queue_limit(total: i32) -> i32 {
+    if PRODUCTION_QUEUE_LIMITS.contains(&total) {
+        total
+    } else {
+        0
+    }
+}
+
 /// Allowed value domain of a portable setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingKind {
@@ -1154,6 +1111,8 @@ pub enum SettingKind {
     OffOrRange { min: i32, max: i32 },
     /// `0` (Off) or `2..=(1 << max_exp)` (displayed as powers of two on sliders).
     Pow2OrOff { max_exp: u8 },
+    /// Ordered numeric choices. Save the number rather than the slider position.
+    Steps(&'static [i32]),
     /// Fixed set of canonical choice tokens.
     Choice { options: &'static [&'static str] },
 }
@@ -1235,9 +1194,9 @@ const LEFT_SW_SCALE_OPTIONS: &[&str] = &["75", "100"];
 
 /// Canonical allowlist of every portable setting a Play Profile may store.
 ///
-/// Machine-local paths, online credentials, display/audio hardware picks,
-/// interface language, mod selection, and keyboard bindings are intentionally
-/// omitted so shared profiles are always safe to import.
+/// A profile may show or hide a control without storing its value. Mouse
+/// controls, Shift-click batching, widescreen menus and zoom stay in VERA.INI
+/// alongside device choices, language and key bindings.
 pub const SETTING_SPECS: &[SettingSpec] = &[
     // --- Skirmish / Gameplay rules ---
     SettingSpec {
@@ -1269,6 +1228,16 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         kind: SettingKind::Pow2OrOff { max_exp: 10 },
         default: SettingDefault::Int(0),
         skirmish_control: Some(SkirmishControlKey::UpgradeCrateLimit),
+    },
+    SettingSpec {
+        key: "ProductionQueueLimit",
+        label_key: "VERA:ProductionQueueLimit",
+        help_key: "VERA:ProductionQueueLimitHelp",
+        category: SettingCategory::SkirmishRules,
+        scope: SettingScope::Skirmish,
+        kind: SettingKind::Steps(&PRODUCTION_QUEUE_LIMITS),
+        default: SettingDefault::Int(0),
+        skirmish_control: Some(SkirmishControlKey::ProductionQueueLimit),
     },
     SettingSpec {
         key: "ExtraUpgradeCrates",
@@ -1381,16 +1350,6 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         skirmish_control: Some(SkirmishControlKey::SkirmishCheats),
     },
     SettingSpec {
-        key: "OriginalAI",
-        label_key: "VERA:OriginalAI",
-        help_key: "VERA:OriginalAIHelp",
-        category: SettingCategory::SkirmishRules,
-        scope: SettingScope::Skirmish,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: Some(SkirmishControlKey::OriginalAi),
-    },
-    SettingSpec {
         key: "BuildingProductionQueue",
         label_key: "VERA:BuildingProductionQueue",
         help_key: "VERA:BuildingProductionQueueHelp",
@@ -1409,16 +1368,6 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         kind: SettingKind::Bool,
         default: SettingDefault::Bool(false),
         skirmish_control: Some(SkirmishControlKey::AutoRepair),
-    },
-    SettingSpec {
-        key: "AutomationAllowed",
-        label_key: "VERA:AllowAutomation",
-        help_key: "VERA:AllowAutomationHelp",
-        category: SettingCategory::SkirmishRules,
-        scope: SettingScope::Skirmish,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: Some(SkirmishControlKey::AutomationAllowed),
     },
     // --- HUD & Widgets ---
     SettingSpec {
@@ -1526,6 +1475,16 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         skirmish_control: None,
     },
     SettingSpec {
+        key: "EvaNotificationCompensation",
+        label_key: "VERA:EvaNotificationCompensation",
+        help_key: "VERA:EvaNotificationCompensationHelp",
+        category: SettingCategory::HudAndWidgets,
+        scope: SettingScope::Local,
+        kind: SettingKind::Int { min: 0, max: 3 },
+        default: SettingDefault::Int(0),
+        skirmish_control: None,
+    },
+    SettingSpec {
         key: "ConvenienceHelp",
         label_key: "VERA:ConvenienceHelp",
         help_key: "VERA:ConvenienceHelpHelp",
@@ -1543,6 +1502,16 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         scope: SettingScope::Local,
         kind: SettingKind::Bool,
         default: SettingDefault::Bool(true),
+        skirmish_control: None,
+    },
+    SettingSpec {
+        key: "PlacementPreview",
+        label_key: "VERA:PlacementPreview",
+        help_key: "VERA:PlacementPreviewHelp",
+        category: SettingCategory::HudAndWidgets,
+        scope: SettingScope::Local,
+        kind: SettingKind::Bool,
+        default: SettingDefault::Bool(false),
         skirmish_control: None,
     },
     SettingSpec {
@@ -1683,16 +1652,6 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         skirmish_control: None,
     },
     SettingSpec {
-        key: "WideMainMenu",
-        label_key: "VERA:WideMainMenu",
-        help_key: "VERA:WideMainMenuHelp",
-        category: SettingCategory::Visuals,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
         key: "OriginalShape",
         label_key: "VERA:OriginalShape",
         help_key: "VERA:OriginalShapeHelp",
@@ -1774,49 +1733,9 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
     },
     // --- Controls ---
     SettingSpec {
-        key: "ShiftQueue",
-        label_key: "VERA:ShiftQueue",
-        help_key: "VERA:ShiftQueueHelp",
-        category: SettingCategory::Controls,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
-        key: "RightClickOrders",
-        label_key: "VERA:RightClickOrders",
-        help_key: "VERA:RightClickOrdersHelp",
-        category: SettingCategory::Controls,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
         key: "MinimapBeacons",
         label_key: "VERA:MinimapBeacons",
         help_key: "VERA:MinimapBeaconsHelp",
-        category: SettingCategory::Controls,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
-        key: "MouseWheelZoom",
-        label_key: "VERA:MouseWheelZoom",
-        help_key: "VERA:MouseWheelZoomHelp",
-        category: SettingCategory::Controls,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
-        key: "ScrollWheelQueue",
-        label_key: "VERA:ScrollWheelQueue",
-        help_key: "VERA:ScrollWheelQueueHelp",
         category: SettingCategory::Controls,
         scope: SettingScope::Local,
         kind: SettingKind::Bool,
@@ -1832,12 +1751,7 @@ pub fn setting_spec(key: &str) -> Option<&'static SettingSpec> {
         .find(|spec| spec.key.eq_ignore_ascii_case(key))
 }
 
-/// Additive and subtractive menu visibility overlay carried by a Play Profile.
-///
-/// Layered over the player's `[VERA] MenuLevel=` (`Simple` or `Full`):
-/// - `Default`'s overlay applies under every profile ("your menus").
-/// - Another active profile's overlay layers on top.
-/// - Within one layer, `groups` and `show` add items and `hide` removes them.
+/// Menu groups and individual controls for one profile.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct VisibleControls {
     /// Coarse feature groups shown by this profile.
@@ -1853,51 +1767,29 @@ impl VisibleControls {
         self.groups.is_empty() && self.show.is_empty() && self.hide.is_empty()
     }
 
-    /// Set whether every element in `group` is shown relative to `base_plan`
-    /// (the plan beneath this profile's layer), keeping the overlay minimal.
-    pub fn set_group_visible(&mut self, group: FeatureGroup, base_plan: MenuPlan, visible: bool) {
+    /// A group choice replaces any individual exceptions in that group.
+    pub fn set_group_visible(&mut self, group: FeatureGroup, visible: bool) {
+        for element in group.elements() {
+            self.hide.remove(element);
+            self.show.remove(element);
+        }
         if visible {
-            for &element in group.elements() {
-                self.hide.remove(&element);
-                self.show.remove(&element);
-            }
-            if base_plan.shows_group(group) {
-                self.groups.remove(&group);
-            } else {
-                self.groups.insert(group);
-            }
+            self.groups.insert(group);
         } else {
             self.groups.remove(&group);
-            for &element in group.elements() {
-                self.show.remove(&element);
-                if base_plan.shows(element) {
-                    self.hide.insert(element);
-                } else {
-                    self.hide.remove(&element);
-                }
-            }
         }
     }
 
-    /// Set whether one `element` is shown relative to `base_plan`, keeping the
-    /// overlay minimal.
-    pub fn set_element_visible(&mut self, element: UiElement, base_plan: MenuPlan, visible: bool) {
-        let covered_by_own_group = self.groups.iter().any(|group| group.contains(element));
-        let shown_without_pin = base_plan.shows(element) || covered_by_own_group;
-        if visible {
-            self.hide.remove(&element);
-            if shown_without_pin {
-                self.show.remove(&element);
-            } else {
-                self.show.insert(element);
-            }
-        } else {
-            self.show.remove(&element);
-            if shown_without_pin {
+    /// Store only exceptions to the profile's own groups.
+    pub fn set_element_visible(&mut self, element: UiElement, visible: bool) {
+        self.show.remove(&element);
+        self.hide.remove(&element);
+        if self.groups.iter().any(|group| group.contains(element)) {
+            if !visible {
                 self.hide.insert(element);
-            } else {
-                self.hide.remove(&element);
             }
+        } else if visible {
+            self.show.insert(element);
         }
     }
 }
@@ -1905,7 +1797,7 @@ impl VisibleControls {
 /// One VERA20k Play Profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayProfile {
-    /// Stable filename-safe identifier (`"default"`, `"classic-yr"`, or a custom slug).
+    /// Stable built-in identifier or custom filename slug.
     pub id: String,
     /// Human-readable profile name.
     pub name: String,
@@ -1913,8 +1805,7 @@ pub struct PlayProfile {
     pub description: String,
     /// Optional creator label for shared profiles.
     pub author: String,
-    /// True for read-only built-in starter presets (`classic-yr`, `skirmish-sandbox`).
-    /// `default` is built-in in discovery but writable like VS Code's Default profile.
+    /// Editing a read-only preset creates a custom copy.
     pub built_in_preset: bool,
     /// Sparse allowlisted portable settings explicitly configured by this profile.
     /// Omitted keys are left untouched when activating this profile.
@@ -1927,6 +1818,9 @@ pub struct PlayProfile {
     /// Preserved on JSON round-trip for forward compatibility; v1 does not
     /// silently overwrite `<settings_dir>/veraui.ini`.
     pub hud_layout: Option<String>,
+    /// For recognizing an unchanged mod on upgrade. Never serialized or copied
+    /// into a personal profile.
+    pub legacy_mod_fingerprints: Vec<String>,
 }
 
 /// Errors produced when decoding or encoding external profile files or share codes.
@@ -1995,7 +1889,8 @@ impl WireVisible {
 
 /// Whether `id` is one of the read-only built-in or mod-shipped presets.
 pub fn is_built_in_preset_id(id: &str) -> bool {
-    id.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID)
+    id.eq_ignore_ascii_case(ADVANCED_PROFILE_ID)
+        || id.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID)
         || id.eq_ignore_ascii_case(SKIRMISH_SANDBOX_PROFILE_ID)
         || id.eq_ignore_ascii_case(MOD_PROFILE_ID)
 }
@@ -2069,29 +1964,62 @@ pub fn unique_copy_name<'a>(
 /// Maximum filename slug length in ASCII bytes.
 const MAX_ID_CHARS: usize = 40;
 
-/// Convert a display name into a safe, lowercase ASCII filename slug.
+/// Convert a display name into a safe, deterministic, lowercase ASCII filename
+/// slug of at most [`MAX_ID_CHARS`] bytes.
+///
+/// Ordinary short ASCII names keep clean human-readable slugs (`"My Profile"` ->
+/// `"my-profile"`). Non-ASCII names, Windows-reserved device stems, names whose
+/// ASCII slug exceeds [`MAX_ID_CHARS`], and punctuation-only names include a
+/// deterministic 32-bit FNV-1a hex suffix so distinct names never collapse onto
+/// the same slug. The function is idempotent on every slug it returns.
 pub fn slugify_id(name: &str) -> String {
-    let mut slug = String::new();
+    let trimmed = name.trim();
+    let mut full_slug = String::new();
     let mut prev_dash = false;
-    for ch in name.trim().chars() {
+    let mut has_non_ascii = false;
+    for ch in trimmed.chars() {
         if ch.is_ascii_alphanumeric() {
-            slug.push(ch.to_ascii_lowercase());
+            full_slug.push(ch.to_ascii_lowercase());
             prev_dash = false;
-        } else if !prev_dash && !slug.is_empty() {
-            slug.push('-');
-            prev_dash = true;
-        }
-        if slug.len() >= MAX_ID_CHARS {
-            break;
+        } else {
+            if !ch.is_ascii() {
+                has_non_ascii = true;
+            }
+            if !prev_dash && !full_slug.is_empty() {
+                full_slug.push('-');
+                prev_dash = true;
+            }
         }
     }
-    while slug.ends_with('-') {
-        slug.pop();
+    while full_slug.ends_with('-') {
+        full_slug.pop();
     }
-    if slug.is_empty() || is_windows_reserved_stem(&slug) {
+    let truncated = full_slug.len() > MAX_ID_CHARS;
+    let reserved = is_windows_reserved_stem(&full_slug);
+    let empty_non_blank = full_slug.is_empty() && !trimmed.is_empty();
+    if has_non_ascii || truncated || reserved || empty_non_blank {
+        let hash = format!("{:08x}", fnv1a_32(trimmed.to_lowercase().as_bytes()));
+        let base = if full_slug.is_empty() {
+            String::from("profile")
+        } else if reserved {
+            format!("profile-{full_slug}")
+        } else {
+            full_slug
+        };
+        let max_prefix = MAX_ID_CHARS.saturating_sub(hash.len().saturating_add(1));
+        let mut prefix: String = base.chars().take(max_prefix).collect();
+        while prefix.ends_with('-') {
+            prefix.pop();
+        }
+        if prefix.is_empty() {
+            format!("profile-{hash}")
+        } else {
+            format!("{prefix}-{hash}")
+        }
+    } else if full_slug.is_empty() {
         String::from("profile")
     } else {
-        slug
+        full_slug
     }
 }
 
@@ -2138,21 +2066,25 @@ fn is_windows_reserved_stem(stem: &str) -> bool {
     )
 }
 
+fn normalize_bool(raw: &serde_json::Value) -> Option<SettingValue> {
+    match raw {
+        serde_json::Value::Bool(v) => Some(SettingValue::Bool(*v)),
+        serde_json::Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+            "yes" | "true" | "1" | "on" => Some(SettingValue::Bool(true)),
+            "no" | "false" | "0" | "off" => Some(SettingValue::Bool(false)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Normalize one candidate JSON value against its allowlisted [`SettingSpec`].
 pub fn normalize_setting_value(
     spec: &SettingSpec,
     raw: &serde_json::Value,
 ) -> Option<SettingValue> {
     match spec.kind {
-        SettingKind::Bool => match raw {
-            serde_json::Value::Bool(v) => Some(SettingValue::Bool(*v)),
-            serde_json::Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
-                "yes" | "true" | "1" | "on" => Some(SettingValue::Bool(true)),
-                "no" | "false" | "0" | "off" => Some(SettingValue::Bool(false)),
-                _ => None,
-            },
-            _ => None,
-        },
+        SettingKind::Bool => normalize_bool(raw),
         SettingKind::Int { min, max } => {
             let n = json_to_i64(raw)?;
             let clamped = n.clamp(i64::from(min), i64::from(max)) as i32;
@@ -2176,6 +2108,10 @@ pub fn normalize_setting_value(
                 n.min(ceiling) as i32
             };
             Some(SettingValue::Int(value))
+        }
+        SettingKind::Steps(steps) => {
+            let value = i32::try_from(json_to_i64(raw)?).ok()?;
+            steps.contains(&value).then_some(SettingValue::Int(value))
         }
         SettingKind::Choice { options } => {
             let token = match raw {
@@ -2258,6 +2194,11 @@ pub fn cycle_setting_value(spec: &SettingSpec, current: &SettingValue) -> Settin
             };
             SettingValue::Int(next)
         }
+        SettingKind::Steps(steps) => {
+            let now = current.as_int().unwrap_or(0);
+            let next = steps.iter().find(|&&n| n > now).or_else(|| steps.first());
+            SettingValue::Int(next.copied().unwrap_or(now))
+        }
         SettingKind::Choice { options } => {
             let now = current.as_choice().unwrap_or("");
             let index = options
@@ -2305,6 +2246,15 @@ pub fn cycle_setting_value_backward(spec: &SettingSpec, current: &SettingValue) 
             };
             SettingValue::Int(prev)
         }
+        SettingKind::Steps(steps) => {
+            let now = current.as_int().unwrap_or(0);
+            let next = steps
+                .iter()
+                .rev()
+                .find(|&&n| n < now)
+                .or_else(|| steps.last());
+            SettingValue::Int(next.copied().unwrap_or(now))
+        }
         SettingKind::Choice { options } => {
             let now = current.as_choice().unwrap_or("");
             let len = options.len().max(1);
@@ -2323,19 +2273,46 @@ pub fn is_modified_from_default(spec: &SettingSpec, value: &SettingValue) -> boo
 }
 
 impl PlayProfile {
-    /// Built-in writable Default profile: empty override map (keeps standard defaults
-    /// and standard Skirmish Game Options visibility).
+    /// Basic and Advanced are always reusable. Explicit customization makes
+    /// a personal copy, while ordinary Options edits stay in VERA.INI.
     pub fn default_profile() -> Self {
         Self {
             id: DEFAULT_PROFILE_ID.to_owned(),
-            name: String::from("Default"),
-            description: String::from("Standard VERA20k settings and Skirmish menu."),
+            name: String::from("Basic"),
+            description: String::from("Everyday settings and a simpler Skirmish menu."),
             author: String::from("VERA20k"),
-            built_in_preset: false,
+            built_in_preset: true,
             settings: BTreeMap::new(),
             superweapon_limits: None,
             visible: VisibleControls::default(),
             hud_layout: None,
+            legacy_mod_fingerprints: Vec::new(),
+        }
+    }
+
+    /// Advanced is a menu preset, with no gameplay or personal overrides.
+    /// Keeping the groups in the profile also preserves them on copy and share.
+    pub fn advanced_profile() -> Self {
+        Self {
+            id: ADVANCED_PROFILE_ID.to_owned(),
+            name: String::from("Advanced"),
+            description: String::from("All settings, Skirmish tools and in-game controls."),
+            visible: VisibleControls {
+                groups: FeatureGroup::ALL.into_iter().collect(),
+                ..Default::default()
+            },
+            ..Self::default_profile()
+        }
+    }
+
+    /// Legacy presets remain loadable for saved selections and per-mod memory.
+    pub fn legacy_preset(id: &str) -> Option<Self> {
+        if id.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID) {
+            Some(Self::classic_yr_preset())
+        } else if id.eq_ignore_ascii_case(SKIRMISH_SANDBOX_PROFILE_ID) {
+            Some(Self::skirmish_sandbox_preset())
+        } else {
+            None
         }
     }
 
@@ -2343,7 +2320,6 @@ impl PlayProfile {
     pub fn classic_yr_preset() -> Self {
         let mut settings = BTreeMap::new();
         settings.insert("VeraPathfinding".to_owned(), SettingValue::Bool(false));
-        settings.insert("OriginalAI".to_owned(), SettingValue::Bool(true));
         settings.insert(
             "HealthBars".to_owned(),
             SettingValue::Choice(String::from("Original")),
@@ -2351,11 +2327,11 @@ impl PlayProfile {
         settings.insert("UpgradeSymbols".to_owned(), SettingValue::Bool(false));
         settings.insert("ExtraUpgradeCrates".to_owned(), SettingValue::Bool(false));
         settings.insert("UpgradeCrateLimit".to_owned(), SettingValue::Int(0));
+        settings.insert("ProductionQueueLimit".to_owned(), SettingValue::Int(0));
         settings.insert("SuperweaponLimit".to_owned(), SettingValue::Int(0));
         settings.insert("TerrainDeformation".to_owned(), SettingValue::Bool(false));
         settings.insert("FixOriginalBugs".to_owned(), SettingValue::Bool(false));
         settings.insert("UnitRebalance".to_owned(), SettingValue::Bool(false));
-        settings.insert("AutomationAllowed".to_owned(), SettingValue::Bool(false));
         settings.insert("SkirmishCheats".to_owned(), SettingValue::Bool(false));
         settings.insert("AutoRepair".to_owned(), SettingValue::Bool(false));
         settings.insert(
@@ -2367,7 +2343,7 @@ impl PlayProfile {
             id: CLASSIC_YR_PROFILE_ID.to_owned(),
             name: String::from("Classic YR"),
             description: String::from(
-                "Original Yuri's Revenge rules and AI with a compact Skirmish menu.",
+                "Original Yuri's Revenge rules with a compact Skirmish menu.",
             ),
             author: String::from("VERA20k"),
             built_in_preset: true,
@@ -2375,6 +2351,7 @@ impl PlayProfile {
             superweapon_limits: Some(BTreeMap::new()),
             visible: VisibleControls::default(),
             hud_layout: None,
+            legacy_mod_fingerprints: Vec::new(),
         }
     }
 
@@ -2417,6 +2394,7 @@ impl PlayProfile {
                 hide: BTreeSet::new(),
             },
             hud_layout: None,
+            legacy_mod_fingerprints: Vec::new(),
         }
     }
 
@@ -2453,6 +2431,7 @@ impl PlayProfile {
             copy.author.clear();
         }
         copy.built_in_preset = false;
+        copy.legacy_mod_fingerprints.clear();
         copy
     }
 
@@ -2472,13 +2451,13 @@ impl PlayProfile {
     /// Unknown or machine-local setting keys are dropped; valid keys are clamped
     /// to their allowlisted domain.
     pub fn from_json_bytes(bytes: &[u8]) -> Result<Self, ProfileError> {
-        Self::parse_json_bytes(bytes, false, "Imported Profile")
+        Self::parse_json_bytes(bytes, false, None)
     }
 
     /// Strict parser for clipboard JSON imports: refuses bare `{"version":1}`
     /// objects that carry neither a profile name nor any recognized settings.
     pub fn from_clipboard_json_bytes(bytes: &[u8]) -> Result<Self, ProfileError> {
-        Self::parse_json_bytes(bytes, true, "Imported Profile")
+        Self::parse_json_bytes(bytes, true, None)
     }
 
     /// Parse and validate a mod-shipped `veraprofile.json` as a read-only preset.
@@ -2493,7 +2472,7 @@ impl PlayProfile {
         } else {
             fallback.as_str()
         };
-        let mut profile = Self::parse_json_bytes(bytes, false, fallback_name)?;
+        let mut profile = Self::parse_json_bytes(bytes, false, Some(fallback_name))?;
         profile.id = MOD_PROFILE_ID.to_owned();
         profile.built_in_preset = true;
         Ok(profile)
@@ -2502,7 +2481,7 @@ impl PlayProfile {
     fn parse_json_bytes(
         bytes: &[u8],
         require_payload: bool,
-        fallback_name: &str,
+        mod_fallback: Option<&str>,
     ) -> Result<Self, ProfileError> {
         if bytes.len() > MAX_PROFILE_BYTES {
             return Err(ProfileError::TooLarge);
@@ -2601,13 +2580,13 @@ impl PlayProfile {
         }
 
         let name = if raw_name.is_empty() {
-            fallback_name.to_owned()
+            mod_fallback.unwrap_or("Imported Profile").to_owned()
         } else {
             raw_name
         };
 
         let id = slugify_id(&name);
-        Ok(Self {
+        let mut profile = Self {
             id,
             name,
             description,
@@ -2617,7 +2596,49 @@ impl PlayProfile {
             superweapon_limits,
             visible,
             hud_layout,
-        })
+            legacy_mod_fingerprints: Vec::new(),
+        };
+        if mod_fallback.is_some() {
+            profile.legacy_mod_fingerprints = profile.previous_mod_fingerprints(&wire.settings);
+        }
+        Ok(profile)
+    }
+
+    /// Recognize the last two portable setting lists without putting
+    /// retired values into the active profile, the editor or share codes.
+    fn previous_mod_fingerprints(&self, raw: &BTreeMap<String, serde_json::Value>) -> Vec<String> {
+        use OptionsControlKey::*;
+        let mut fingerprints = Vec::new();
+        let mut previous = self.clone();
+        // The most recent list still included OriginalAI. Match the
+        // regular parser's case folding and last valid value.
+        for (key, value) in raw {
+            if key.eq_ignore_ascii_case("OriginalAI")
+                && let Some(value) = normalize_bool(value)
+            {
+                previous.settings.insert("OriginalAI".to_owned(), value);
+            }
+        }
+        if previous.settings.len() != self.settings.len() {
+            fingerprints.push(previous.overlay_fingerprint());
+        }
+
+        // Earlier builds also included these five global controls.
+        let count = previous.settings.len();
+        for (key, value) in raw {
+            if let Some(
+                key @ (RightClickOrders | MouseWheelZoom | ScrollWheelQueue | ShiftQueue
+                | WideMainMenu),
+            ) = OptionsControlKey::parse(key)
+                && let Some(value) = normalize_bool(value)
+            {
+                previous.settings.insert(key.as_str().to_owned(), value);
+            }
+        }
+        if previous.settings.len() != count {
+            fingerprints.push(previous.overlay_fingerprint());
+        }
+        fingerprints
     }
 
     /// Encode this profile as a compact `VP1-…` share code for clipboard exchange.
@@ -2821,32 +2842,79 @@ fn fnv1a_32(bytes: &[u8]) -> u32 {
     hash
 }
 
-/// Read a file only when its size is at most `limit` bytes.
+/// Read a regular file only when its plaintext size is at most `limit` bytes.
 /// Returns `Ok(None)` when the file exceeds `limit`, avoiding unbounded allocation.
+/// Rejects symlinks (including dangling links) and non-regular entries.
 pub fn read_bounded_bytes(path: &Path, limit: usize) -> io::Result<Option<Vec<u8>>> {
-    let meta = crate::util::file_system::metadata(path)?;
-    if meta.len() > limit as u64 {
-        return Ok(None);
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    let result = {
+        let meta = std::fs::symlink_metadata(path)?;
+        if crate::util::file_system::is_link(&meta) || !meta.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{} is not a regular file", path.display()),
+            ));
+        }
+        let file = crate::util::file_system::regular_file(path)?;
+        crate::util::content_crypt::read_file_bounded(file, limit as u64)
+    };
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let result = crate::util::content_crypt::read_bounded(path, limit as u64);
+    match result {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == io::ErrorKind::FileTooLarge => Ok(None),
+        Err(error) => Err(error),
     }
+}
+
+/// Strip `.veraprofile.json` case-insensitively without altering the UTF-8 stem.
+fn profile_file_stem(file_name: &str) -> Option<&str> {
+    let prefix_len = file_name.len().checked_sub(FILE_EXTENSION.len())?;
+    let tail = file_name.as_bytes().get(prefix_len..)?;
+    if tail.eq_ignore_ascii_case(FILE_EXTENSION.as_bytes()) {
+        file_name.get(..prefix_len)
+    } else {
+        None
+    }
+}
+
+/// Whether a directory entry exists at `path` (including a dangling symlink).
+fn path_entry_exists(path: &Path) -> bool {
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     {
-        let file = crate::util::file_system::regular_file(path)?;
-        let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0).min(limit));
-        file.take((limit as u64).saturating_add(1))
-            .read_to_end(&mut bytes)?;
-        if bytes.len() > limit {
-            return Ok(None);
-        }
-        Ok(Some(bytes))
+        std::fs::symlink_metadata(path).is_ok()
     }
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     {
-        let bytes = crate::util::file_system::read(path)?;
-        if bytes.len() > limit {
-            return Ok(None);
-        }
-        Ok(Some(bytes))
+        crate::util::file_system::exists(path)
     }
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn is_symlink_dir(dir: &Path) -> bool {
+    std::fs::symlink_metadata(dir).is_ok_and(|meta| crate::util::file_system::is_link(&meta))
+}
+
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+fn is_symlink_dir(_dir: &Path) -> bool {
+    false
+}
+
+/// Ensure `PlayProfiles/` exists as a real directory, refusing a symlinked folder.
+fn ensure_profiles_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) if crate::util::file_system::is_link(&meta) || !meta.is_dir() => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{} is not a directory", dir.display()),
+            ));
+        }
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    crate::util::file_system::create_dir_all(dir)
 }
 
 /// Directory storing saved Play Profiles under `settings_dir`.
@@ -2856,32 +2924,33 @@ pub fn profiles_dir(settings_dir: &Path) -> PathBuf {
 
 /// Canonical path for profile `id` inside `settings_dir/PlayProfiles/`.
 pub fn profile_file_path(settings_dir: &Path, id: &str) -> PathBuf {
-    let safe_id = if id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
-        DEFAULT_PROFILE_ID.to_owned()
-    } else {
-        slugify_id(id)
-    };
+    let safe_id = canonical_profile_id(id);
     profiles_dir(settings_dir).join(format!("{safe_id}{FILE_EXTENSION}"))
 }
 
-fn canonical_profile_id(id: &str) -> String {
-    if id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
-        DEFAULT_PROFILE_ID.to_owned()
+/// Keep the built-in ID distinct from a custom profile named Advanced.
+pub fn canonical_profile_id(id: &str) -> String {
+    if id.trim().eq_ignore_ascii_case(ADVANCED_PROFILE_ID) {
+        ADVANCED_PROFILE_ID.to_owned()
     } else {
         slugify_id(id)
     }
 }
 
-/// Whether `PlayProfiles/` currently has a saved `.veraprofile.json` matching `id`.
+/// Whether `PlayProfiles/` currently has any `.veraprofile.json` matching `id`
+/// (including non-canonical or unreadable files occupying that slug).
 pub fn profile_exists_on_disk(settings_dir: &Path, id: &str) -> bool {
+    let dir = profiles_dir(settings_dir);
+    if is_symlink_dir(&dir) {
+        return false;
+    }
     let canonical = canonical_profile_id(id);
-    if crate::util::file_system::exists(profile_file_path(settings_dir, &canonical)) {
+    if path_entry_exists(&profile_file_path(settings_dir, &canonical)) {
         return true;
     }
     if is_reserved_id(&canonical) {
         return false;
     }
-    let dir = profiles_dir(settings_dir);
     let Ok(entries) = crate::util::file_system::read_dir(&dir) else {
         return false;
     };
@@ -2890,8 +2959,7 @@ pub fn profile_exists_on_disk(settings_dir: &Path, id: &str) -> bool {
         let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        let lower = file_name.to_ascii_lowercase();
-        let Some(stem) = lower.strip_suffix(FILE_EXTENSION) else {
+        let Some(stem) = profile_file_stem(file_name) else {
             continue;
         };
         if slugify_id(stem) == canonical {
@@ -2902,16 +2970,31 @@ pub fn profile_exists_on_disk(settings_dir: &Path, id: &str) -> bool {
 }
 
 /// Choose a unique custom slug id that collides with neither built-in presets
-/// nor existing saved files.
+/// nor existing saved files (including corrupt, unreadable, or non-canonical files).
 pub fn unique_custom_id(settings_dir: &Path, desired_name: &str) -> String {
     let base = slugify_id(desired_name);
     let existing = list_profiles(settings_dir);
+    let mut disk_ids: BTreeSet<String> = BTreeSet::new();
+    let dir = profiles_dir(settings_dir);
+    if !is_symlink_dir(&dir)
+        && let Ok(entries) = crate::util::file_system::read_dir(&dir)
+    {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if let Some(file_name) = path.file_name().and_then(|n| n.to_str())
+                && let Some(stem) = profile_file_stem(file_name)
+            {
+                disk_ids.insert(slugify_id(stem));
+            }
+        }
+    }
     let taken = |candidate: &str| {
         is_reserved_id(candidate)
             || existing
                 .iter()
                 .any(|p| p.id.eq_ignore_ascii_case(candidate))
-            || crate::util::file_system::exists(profile_file_path(settings_dir, candidate))
+            || disk_ids.contains(candidate)
+            || path_entry_exists(&profile_file_path(settings_dir, candidate))
     };
     if !taken(&base) {
         return base;
@@ -2954,8 +3037,7 @@ pub fn load_mod_profile(mod_dir: &Path, mod_title: &str) -> Option<PlayProfile> 
     }
 }
 
-/// List all available Play Profiles: Default, built-in starter presets, then
-/// custom saved `.veraprofile.json` files sorted by display name.
+/// List the two menu profiles and saved profiles sorted by display name.
 pub fn list_profiles(settings_dir: &Path) -> Vec<PlayProfile> {
     list_profiles_with_mod(settings_dir, None)
 }
@@ -2966,44 +3048,25 @@ pub fn list_profiles_with_mod(
     settings_dir: &Path,
     mod_profile: Option<&PlayProfile>,
 ) -> Vec<PlayProfile> {
-    let mut default = PlayProfile::default_profile();
-    let default_path = profile_file_path(settings_dir, DEFAULT_PROFILE_ID);
-    if let Ok(Some(bytes)) = read_bounded_bytes(&default_path, MAX_PROFILE_BYTES) {
-        match PlayProfile::from_json_bytes(&bytes) {
-            Ok(mut loaded) => {
-                loaded.id = DEFAULT_PROFILE_ID.to_owned();
-                loaded.name = String::from("Default");
-                loaded.built_in_preset = false;
-                default = loaded;
-            }
-            Err(error) => {
-                log::warn!(
-                    "Ignoring unreadable Default play profile {}: {error}",
-                    default_path.display()
-                );
-            }
-        }
-    }
-
-    let mut out = Vec::with_capacity(4);
+    let mut out = Vec::with_capacity(3);
     if let Some(shipped) = mod_profile {
         out.push(shipped.clone());
     }
-    out.push(default);
-    out.push(PlayProfile::classic_yr_preset());
-    out.push(PlayProfile::skirmish_sandbox_preset());
+    out.push(load_profile(settings_dir, DEFAULT_PROFILE_ID));
+    out.push(PlayProfile::advanced_profile());
 
     let dir = profiles_dir(settings_dir);
     let mut by_id: BTreeMap<String, (bool, PlayProfile)> = BTreeMap::new();
-    if let Ok(entries) = crate::util::file_system::read_dir(&dir) {
+    if !is_symlink_dir(&dir)
+        && let Ok(entries) = crate::util::file_system::read_dir(&dir)
+    {
         let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
         paths.sort();
         for path in paths {
             let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            let lower = file_name.to_ascii_lowercase();
-            let Some(stem) = lower.strip_suffix(FILE_EXTENSION) else {
+            let Some(stem) = profile_file_stem(file_name) else {
                 continue;
             };
             let id = slugify_id(stem);
@@ -3067,27 +3130,41 @@ pub fn load_exact_profile_with_mod(
 ) -> Option<PlayProfile> {
     let wanted = id.trim();
     if wanted.is_empty() || wanted.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
-        let default_path = profile_file_path(settings_dir, DEFAULT_PROFILE_ID);
-        if let Ok(Some(bytes)) = read_bounded_bytes(&default_path, MAX_PROFILE_BYTES)
-            && let Ok(mut loaded) = PlayProfile::from_json_bytes(&bytes)
-        {
-            loaded.id = DEFAULT_PROFILE_ID.to_owned();
-            loaded.name = String::from("Default");
-            loaded.built_in_preset = false;
-            return Some(loaded);
+        let dir = profiles_dir(settings_dir);
+        if !is_symlink_dir(&dir) {
+            let default_path = profile_file_path(settings_dir, DEFAULT_PROFILE_ID);
+            if let Ok(Some(bytes)) = read_bounded_bytes(&default_path, MAX_PROFILE_BYTES)
+                && let Ok(mut loaded) = PlayProfile::from_json_bytes(&bytes)
+            {
+                // Preserve explicit overrides from an older writable Default.
+                // A reset or empty file is the same as a fresh Basic profile.
+                if !loaded.visible.is_empty()
+                    || !loaded.settings.is_empty()
+                    || loaded.superweapon_limits.is_some()
+                    || loaded.hud_layout.is_some()
+                {
+                    loaded.id = DEFAULT_PROFILE_ID.to_owned();
+                    loaded.name = String::from("Basic");
+                    return Some(loaded);
+                }
+            }
         }
         return Some(PlayProfile::default_profile());
     }
     if wanted.eq_ignore_ascii_case(MOD_PROFILE_ID) {
         return mod_profile.cloned();
     }
-    if wanted.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID) {
-        return Some(PlayProfile::classic_yr_preset());
+    if wanted.eq_ignore_ascii_case(ADVANCED_PROFILE_ID) {
+        return Some(PlayProfile::advanced_profile());
     }
-    if wanted.eq_ignore_ascii_case(SKIRMISH_SANDBOX_PROFILE_ID) {
-        return Some(PlayProfile::skirmish_sandbox_preset());
+    if let Some(legacy) = PlayProfile::legacy_preset(wanted) {
+        return Some(legacy);
     }
 
+    let dir = profiles_dir(settings_dir);
+    if is_symlink_dir(&dir) {
+        return None;
+    }
     let canonical = slugify_id(wanted);
     if is_reserved_id(&canonical) {
         return None;
@@ -3103,7 +3180,6 @@ pub fn load_exact_profile_with_mod(
     }
 
     // Fallback for hand-dropped non-canonical filenames (e.g. `My Profile.veraprofile.json`).
-    let dir = profiles_dir(settings_dir);
     let Ok(entries) = crate::util::file_system::read_dir(&dir) else {
         return None;
     };
@@ -3113,8 +3189,7 @@ pub fn load_exact_profile_with_mod(
         let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        let lower = file_name.to_ascii_lowercase();
-        let Some(stem) = lower.strip_suffix(FILE_EXTENSION) else {
+        let Some(stem) = profile_file_stem(file_name) else {
             continue;
         };
         if slugify_id(stem) != canonical {
@@ -3147,8 +3222,47 @@ pub fn load_profile_with_mod(
         .unwrap_or_else(PlayProfile::default_profile)
 }
 
+/// Find the sole valid non-canonical `.veraprofile.json` in `dir` matching
+/// `canonical` (excluding `canonical_name` and its case-insensitive alias).
+/// Returns `None` if zero or multiple colliding files match, or if the sole
+/// match is not a readable regular valid [`PlayProfile`], so unrelated or
+/// corrupt files are never deleted.
+fn unique_valid_non_canonical_file(dir: &Path, canonical: &str) -> Option<PathBuf> {
+    let entries = crate::util::file_system::read_dir(dir).ok()?;
+    let canonical_name = format!("{canonical}{FILE_EXTENSION}");
+    let case_insensitive = cfg!(any(
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "horizon"
+    ));
+    let mut matches = Vec::new();
+    for entry in entries.flatten() {
+        let entry_path = entry.path();
+        let Some(file_name) = entry_path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let Some(stem) = profile_file_stem(file_name) else {
+            continue;
+        };
+        if slugify_id(stem) != canonical {
+            continue;
+        }
+        if !is_same_profile_file_name(file_name, &canonical_name, case_insensitive) {
+            matches.push(entry_path);
+        }
+    }
+    if matches.len() != 1 {
+        return None;
+    }
+    let only = matches.into_iter().next()?;
+    let bytes = read_bounded_bytes(&only, MAX_PROFILE_BYTES).ok()??;
+    PlayProfile::from_json_bytes(&bytes).ok()?;
+    Some(only)
+}
+
 /// Persist a custom profile (or `"default"`'s overrides) to `<settings_dir>/PlayProfiles/`.
-/// Refuses overwriting read-only built-in starter presets.
+/// Refuses overwriting read-only built-in starter presets, rejects symlinks,
+/// and writes atomically via a staged file.
 pub fn save_profile(settings_dir: &Path, profile: &PlayProfile) -> io::Result<PathBuf> {
     let canonical = canonical_profile_id(&profile.id);
     if profile.built_in_preset || is_built_in_preset_id(&canonical) {
@@ -3161,82 +3275,90 @@ pub fn save_profile(settings_dir: &Path, profile: &PlayProfile) -> io::Result<Pa
         .to_json_pretty()
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
     let dir = profiles_dir(settings_dir);
-    crate::util::file_system::create_dir_all(&dir)?;
+    ensure_profiles_dir(&dir)?;
     let path = profile_file_path(settings_dir, &canonical);
-    crate::util::file_system::write(&path, json.as_bytes())?;
+    let canonical_existed = path_entry_exists(&path);
+    // Only when canonicalizing an unambiguous single hand-dropped file (no
+    // canonical file existed yet, and exactly one valid non-canonical file
+    // maps to `canonical`) remove that predecessor after the write succeeds.
+    let legacy_source = if !is_reserved_id(&canonical) && !canonical_existed {
+        unique_valid_non_canonical_file(&dir, &canonical)
+    } else {
+        None
+    };
 
-    // If a player manually dropped a non-canonical file that slugifies to the
-    // same id (e.g. `My Profile.veraprofile.json`), remove it so editing does
-    // not leave duplicate files behind.
-    if !is_reserved_id(&canonical)
-        && let Ok(entries) = crate::util::file_system::read_dir(&dir)
-    {
-        let canonical_name = format!("{canonical}{FILE_EXTENSION}");
-        for entry in entries.flatten() {
-            let entry_path = entry.path();
-            let Some(file_name) = entry_path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            let lower = file_name.to_ascii_lowercase();
-            let Some(stem) = lower.strip_suffix(FILE_EXTENSION) else {
-                continue;
-            };
-            if slugify_id(stem) != canonical {
-                continue;
-            }
-            // On case-insensitive filesystems (macOS/Windows), filenames differing
-            // only in ASCII case refer to the canonical file we just wrote.
-            let same_file = if cfg!(any(target_os = "macos", target_os = "windows")) {
-                file_name.eq_ignore_ascii_case(&canonical_name)
-            } else {
-                file_name == canonical_name
-            };
-            if !same_file {
-                let _ = crate::util::file_system::remove_file(&entry_path);
-            }
-        }
+    crate::util::file_system::write_regular_atomic(&path, json.as_bytes())?;
+
+    if let Some(old_path) = legacy_source {
+        let _ = crate::util::file_system::remove_regular_file(&old_path);
     }
     Ok(path)
 }
 
-/// Delete a saved custom profile file (including any non-canonical filename
-/// whose slug matches `id`). Refuses deleting `"default"` or built-in presets.
-pub fn delete_profile(settings_dir: &Path, id: &str) -> io::Result<bool> {
+/// Whether `file_name` refers to `canonical_name` on the active filesystem.
+/// On case-insensitive volumes (macOS, Windows, Horizon FAT32/exFAT `sdmc:/`),
+/// names differing only in ASCII case alias the canonical file we just wrote.
+fn is_same_profile_file_name(file_name: &str, canonical_name: &str, case_insensitive: bool) -> bool {
+    if case_insensitive {
+        file_name.eq_ignore_ascii_case(canonical_name)
+    } else {
+        file_name == canonical_name
+    }
+}
+
+/// Resolve the single deletable regular file for custom profile `id` without
+/// modifying disk. Returns `Ok(None)` when `id` is reserved, missing, or only
+/// matched by ambiguous/corrupt non-canonical colliding files, and `Err` when
+/// `PlayProfiles/` or the canonical target is a symlink or non-regular entry.
+pub fn resolve_deletable_profile_path(
+    settings_dir: &Path,
+    id: &str,
+) -> io::Result<Option<PathBuf>> {
     let canonical = canonical_profile_id(id);
     if is_reserved_id(&canonical) {
-        return Ok(false);
+        return Ok(None);
     }
-    let mut removed = false;
+    let dir = profiles_dir(settings_dir);
+    if is_symlink_dir(&dir) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is not a directory", dir.display()),
+        ));
+    }
     let path = profile_file_path(settings_dir, &canonical);
-    match crate::util::file_system::remove_file(&path) {
-        Ok(()) => removed = true,
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    match std::fs::symlink_metadata(&path) {
+        Ok(meta) if crate::util::file_system::is_link(&meta) || !meta.is_file() => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{} is not a regular file", path.display()),
+            ));
+        }
+        Ok(_) => return Ok(Some(path)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
-    let dir = profiles_dir(settings_dir);
-    if let Ok(entries) = crate::util::file_system::read_dir(&dir) {
-        for entry in entries.flatten() {
-            let entry_path = entry.path();
-            let Some(file_name) = entry_path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            let lower = file_name.to_ascii_lowercase();
-            let Some(stem) = lower.strip_suffix(FILE_EXTENSION) else {
-                continue;
-            };
-            if slugify_id(stem) == canonical {
-                match crate::util::file_system::remove_file(&entry_path) {
-                    Ok(()) => removed = true,
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(error),
-                }
-            }
-        }
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    if crate::util::file_system::is_file(&path) {
+        return Ok(Some(path));
     }
-    Ok(removed)
+    Ok(unique_valid_non_canonical_file(&dir, &canonical))
+}
+
+/// Delete a saved custom profile file (only removing the exact canonical file,
+/// or an unambiguous single valid non-canonical file when no canonical file
+/// exists). Refuses deleting `"default"`, built-in presets, symlinks, or
+/// unrelated colliding files.
+pub fn delete_profile(settings_dir: &Path, id: &str) -> io::Result<bool> {
+    let Some(target) = resolve_deletable_profile_path(settings_dir, id)? else {
+        return Ok(false);
+    };
+    crate::util::file_system::remove_regular_file(&target)
 }
 
 const BASELINE_FILE_NAME: &str = "_baseline.json";
+const CORRUPT_BASELINE_BACKUP_NAME: &str = "_baseline.json.corrupt";
+const MAX_CORRUPT_BASELINE_BACKUP_BYTES: usize = 4 * 1024 * 1024;
 
 /// Local pre-override personal setting values and active-context bookkeeping
 /// stored in `<settings_dir>/PlayProfiles/_baseline.json`.
@@ -3262,6 +3384,9 @@ pub struct ProfileBaseline {
     pub vanilla_profile: Option<String>,
     /// Remembered Play Profile id per mod (normalized lowercase folder -> profile id).
     pub mod_profiles: BTreeMap<String, String>,
+    /// Prior `[Skirmish] ShortGame` value captured when a `Bases=false` profile
+    /// forced `ShortGame=no`, so switching back to `Bases=true` restores it.
+    pub saved_short_game: Option<bool>,
 }
 
 impl ProfileBaseline {
@@ -3274,6 +3399,7 @@ impl ProfileBaseline {
             && self.last_mod.is_none()
             && self.vanilla_profile.is_none()
             && self.mod_profiles.is_empty()
+            && self.saved_short_game.is_none()
     }
 }
 
@@ -3299,6 +3425,8 @@ struct WireBaseline {
     vanilla_profile: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     mod_profiles: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    saved_short_game: Option<bool>,
 }
 
 fn sanitize_fingerprint(raw: &str) -> Option<String> {
@@ -3318,7 +3446,7 @@ fn sanitize_remembered_profile_id(raw: &str, allow_mod_id: bool) -> Option<Strin
     if trimmed.eq_ignore_ascii_case(MOD_PROFILE_ID) {
         return allow_mod_id.then(|| MOD_PROFILE_ID.to_owned());
     }
-    Some(slugify_id(trimmed))
+    Some(canonical_profile_id(trimmed))
 }
 
 /// Path to the local pre-override baseline store under `settings_dir/PlayProfiles/`.
@@ -3326,15 +3454,148 @@ pub fn baseline_file_path(settings_dir: &Path) -> PathBuf {
     profiles_dir(settings_dir).join(BASELINE_FILE_NAME)
 }
 
-/// Load the local pre-override baseline (returns empty on missing or invalid file).
-pub fn load_baseline(settings_dir: &Path) -> ProfileBaseline {
+/// Path where `reset_default_profile` backs up a corrupt regular `_baseline.json`
+/// before clearing or replacing it.
+pub fn baseline_corrupt_backup_path(settings_dir: &Path) -> PathBuf {
+    profiles_dir(settings_dir).join(CORRUPT_BASELINE_BACKUP_NAME)
+}
+
+/// Whether `<settings_dir>/PlayProfiles/` is a real directory (not a symlink)
+/// and `_baseline.json` inside it is a regular file (not a symlink or directory).
+pub fn is_regular_baseline_file(settings_dir: &Path) -> bool {
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    {
+        let dir = profiles_dir(settings_dir);
+        let dir_ok = std::fs::symlink_metadata(&dir)
+            .is_ok_and(|meta| !crate::util::file_system::is_link(&meta) && meta.is_dir());
+        if !dir_ok {
+            return false;
+        }
+        let path = baseline_file_path(settings_dir);
+        std::fs::symlink_metadata(&path)
+            .is_ok_and(|meta| !crate::util::file_system::is_link(&meta) && meta.is_file())
+    }
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    {
+        crate::util::file_system::is_file(&baseline_file_path(settings_dir))
+    }
+}
+
+/// Best-effort backup of a corrupt regular `_baseline.json` to
+/// `_baseline.json.corrupt`, refusing symlinks and non-regular destinations.
+pub fn backup_corrupt_baseline(settings_dir: &Path) {
+    if !is_regular_baseline_file(settings_dir) {
+        return;
+    }
+    let src = baseline_file_path(settings_dir);
+    let dst = baseline_corrupt_backup_path(settings_dir);
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    {
+        if let Ok(meta) = std::fs::symlink_metadata(&dst)
+            && (crate::util::file_system::is_link(&meta) || !meta.is_file())
+        {
+            log::warn!(
+                "Skipping corrupt Play Profile baseline backup because {} is not a regular file",
+                dst.display()
+            );
+            return;
+        }
+        let file = match crate::util::file_system::regular_file(&src) {
+            Ok(file) => file,
+            Err(error) => {
+                log::warn!(
+                    "Could not open corrupt Play Profile baseline {} for backup: {error}",
+                    src.display()
+                );
+                return;
+            }
+        };
+        let mut bytes = Vec::new();
+        if let Err(error) = file
+            .take(MAX_CORRUPT_BASELINE_BACKUP_BYTES as u64)
+            .read_to_end(&mut bytes)
+        {
+            log::warn!(
+                "Could not read corrupt Play Profile baseline {} for backup: {error}",
+                src.display()
+            );
+            return;
+        }
+        if let Err(error) = crate::util::file_system::write_regular_atomic(&dst, &bytes) {
+            log::warn!(
+                "Could not write corrupt Play Profile baseline backup {}: {error}",
+                dst.display()
+            );
+        }
+    }
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    {
+        match crate::util::file_system::read(&src) {
+            Ok(mut bytes) => {
+                bytes.truncate(MAX_CORRUPT_BASELINE_BACKUP_BYTES);
+                if let Err(error) = crate::util::file_system::write_regular_atomic(&dst, &bytes) {
+                    log::warn!(
+                        "Could not write corrupt Play Profile baseline backup {}: {error}",
+                        dst.display()
+                    );
+                }
+            }
+            Err(error) => {
+                log::warn!(
+                    "Could not read corrupt Play Profile baseline {} for backup: {error}",
+                    src.display()
+                );
+            }
+        }
+    }
+}
+
+/// Load the local pre-override baseline, distinguishing a missing file (`Ok(default)`)
+/// from a corrupt, oversized, symlinked, or unreadable `_baseline.json` (`Err`).
+///
+/// Mutating callers must use this instead of [`load_baseline`] so a corrupt
+/// baseline is never silently overwritten or mistaken for empty personal state.
+pub fn try_load_baseline(settings_dir: &Path) -> io::Result<ProfileBaseline> {
+    let dir = profiles_dir(settings_dir);
+    if is_symlink_dir(&dir) {
+        let error = io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is not a directory", dir.display()),
+        );
+        log::warn!("Refusing symlinked Play Profiles directory {}: {error}", dir.display());
+        return Err(error);
+    }
     let path = baseline_file_path(settings_dir);
-    let Ok(Some(bytes)) = read_bounded_bytes(&path, MAX_PROFILE_BYTES) else {
-        return ProfileBaseline::default();
+    let bytes = match read_bounded_bytes(&path, MAX_PROFILE_BYTES) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => {
+            log::warn!(
+                "Ignoring oversized Play Profile baseline {} (limit {MAX_PROFILE_BYTES} bytes)",
+                path.display()
+            );
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("play profile baseline exceeds {MAX_PROFILE_BYTES}-byte limit"),
+            ));
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(ProfileBaseline::default());
+        }
+        Err(error) => {
+            log::warn!(
+                "Could not read Play Profile baseline {}: {error}",
+                path.display()
+            );
+            return Err(error);
+        }
     };
-    let Ok(wire) = serde_json::from_slice::<WireBaseline>(&bytes) else {
-        return ProfileBaseline::default();
-    };
+    let wire = serde_json::from_slice::<WireBaseline>(&bytes).map_err(|error| {
+        log::warn!(
+            "Corrupt Play Profile baseline {}: {error}",
+            path.display()
+        );
+        io::Error::new(io::ErrorKind::InvalidData, error)
+    })?;
     let mut settings = BTreeMap::new();
     for (raw_key, raw_value) in &wire.settings {
         if let Some(spec) = setting_spec(raw_key)
@@ -3387,7 +3648,7 @@ pub fn load_baseline(settings_dir: &Path) -> ProfileBaseline {
         .applied_mod_fingerprint
         .as_deref()
         .and_then(sanitize_fingerprint);
-    ProfileBaseline {
+    Ok(ProfileBaseline {
         settings,
         superweapon_limits,
         applied_keys,
@@ -3396,18 +3657,29 @@ pub fn load_baseline(settings_dir: &Path) -> ProfileBaseline {
         last_mod,
         vanilla_profile,
         mod_profiles,
-    }
+        saved_short_game: wire.saved_short_game,
+    })
 }
 
-/// Persist the local pre-override baseline, removing `_baseline.json` when empty.
+/// Load the local pre-override baseline for read-only display, logging a warning
+/// and returning empty on an unreadable or corrupt file.
+pub fn load_baseline(settings_dir: &Path) -> ProfileBaseline {
+    try_load_baseline(settings_dir).unwrap_or_default()
+}
+
+/// Persist the local pre-override baseline atomically (rejecting symlinks),
+/// removing `_baseline.json` when empty.
 pub fn save_baseline(settings_dir: &Path, baseline: &ProfileBaseline) -> io::Result<()> {
+    let dir = profiles_dir(settings_dir);
     let path = baseline_file_path(settings_dir);
     if baseline.is_empty() {
-        return match crate::util::file_system::remove_file(&path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error),
-        };
+        if is_symlink_dir(&dir) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{} is not a directory", dir.display()),
+            ));
+        }
+        return crate::util::file_system::remove_regular_file(&path).map(|_| ());
     }
     let mut settings = BTreeMap::new();
     for (key, value) in &baseline.settings {
@@ -3462,17 +3734,48 @@ pub fn save_baseline(settings_dir: &Path, baseline: &ProfileBaseline) -> io::Res
         last_mod,
         vanilla_profile,
         mod_profiles,
+        saved_short_game: baseline.saved_short_game,
     };
     let json = serde_json::to_string_pretty(&wire)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
-    let dir = profiles_dir(settings_dir);
-    crate::util::file_system::create_dir_all(&dir)?;
-    crate::util::file_system::write(&path, json.as_bytes())
+    ensure_profiles_dir(&dir)?;
+    crate::util::file_system::write_regular_atomic(&path, json.as_bytes())
 }
 
 #[cfg(all(test, tests_util))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn production_queue_limit_cycles_over_exact_totals_and_round_trips() {
+        let spec = setting_spec("ProductionQueueLimit").unwrap();
+        let mut current = spec.default.to_value();
+        assert_eq!(current, SettingValue::Int(0));
+        for total in [50, 100, 250, 500, 1000, 0] {
+            let next = cycle_setting_value(spec, &current);
+            assert_eq!(next, SettingValue::Int(total));
+            assert_eq!(cycle_setting_value_backward(spec, &next), current);
+            assert_eq!(
+                normalize_setting_value(spec, &serde_json::json!(total)),
+                Some(next.clone())
+            );
+            current = next;
+        }
+        for invalid in [-1, 1, 29, 30, 75, 1001, i32::MAX] {
+            assert_eq!(
+                normalize_setting_value(spec, &serde_json::json!(invalid)),
+                None
+            );
+        }
+        let mut profile = PlayProfile::skirmish_sandbox_preset()
+            .duplicate_as("Long queues", "queue-test".to_owned());
+        profile
+            .settings
+            .insert(spec.key.into(), SettingValue::Int(250));
+        let copy =
+            PlayProfile::from_json_bytes(profile.to_json_pretty().unwrap().as_bytes()).unwrap();
+        assert_eq!(copy.settings.get(spec.key), Some(&SettingValue::Int(250)));
+    }
 
     #[test]
     fn json_and_share_code_round_trip_preserve_settings_visibility_and_layout() {
@@ -3525,39 +3828,36 @@ mod tests {
             unique_copy_name(["Classic YR (Custom)", "Classic YR (Custom 2)"], "Classic YR", "Custom"),
             "Classic YR (Custom 3)"
         );
-        // VisibleControls toggles stay minimal against base plans at both Simple and Full.
+        // Visibility toggles stay minimal against the profile's own groups.
         let mut vis = VisibleControls::default();
-        let simple_base = MenuPlan::simple();
-        vis.set_group_visible(FeatureGroup::MatchOptions, simple_base, true);
+        vis.set_group_visible(FeatureGroup::MatchOptions, true);
         assert!(vis.groups.contains(&FeatureGroup::MatchOptions));
         assert!(vis.show.is_empty() && vis.hide.is_empty());
         // Turning off one member of an enabled group records only a hide pin.
         vis.set_element_visible(
             UiElement::Rule(SkirmishControlKey::TechLevel),
-            simple_base,
             false,
         );
-        let plan = MenuPlan::resolve(MenuLevel::Simple, &[&vis]);
+        let plan = MenuPlan::resolve(&vis);
         assert!(plan.shows(UiElement::Rule(SkirmishControlKey::Bases)));
         assert!(!plan.shows(UiElement::Rule(SkirmishControlKey::TechLevel)));
         // Turning the whole group off returns to a clean empty overlay.
-        vis.set_group_visible(FeatureGroup::MatchOptions, simple_base, false);
+        vis.set_group_visible(FeatureGroup::MatchOptions, false);
         assert!(vis.is_empty());
 
-        // At Full level, hiding a group records only hide pins and restoring clears them.
-        let full_base = MenuPlan::full();
-        vis.set_group_visible(FeatureGroup::LobbyTools, full_base, false);
-        assert!(vis.groups.is_empty() && vis.show.is_empty());
-        assert_eq!(vis.hide.len(), FeatureGroup::LobbyTools.elements().len());
-        let hidden_plan = MenuPlan::resolve(MenuLevel::Full, &[&vis]);
+        let advanced = PlayProfile::advanced_profile();
+        let mut vis = advanced.visible.clone();
+        vis.set_group_visible(FeatureGroup::LobbyTools, false);
+        assert!(vis.show.is_empty() && vis.hide.is_empty());
+        let hidden_plan = MenuPlan::resolve(&vis);
         assert!(!hidden_plan.shows_group(FeatureGroup::LobbyTools));
         assert!(hidden_plan.shows_group(FeatureGroup::MatchOptions));
-        vis.set_group_visible(FeatureGroup::LobbyTools, full_base, true);
-        assert!(vis.is_empty());
+        vis.set_group_visible(FeatureGroup::LobbyTools, true);
+        assert_eq!(vis, advanced.visible);
     }
 
     #[test]
-    fn menu_plan_partition_layering_language_invariant_and_legacy_v1_import() {
+    fn menu_plan_partition_language_invariant_and_legacy_v1_import() {
         // Every UiElement has a unique bit < TOTAL_COUNT and round-trips its token.
         let mut seen_bits = 0u64;
         for element in UiElement::ALL {
@@ -3582,8 +3882,7 @@ mod tests {
         }
         assert_eq!(group_union, MenuPlan::ALL_BITS);
 
-        // Simple shows no optional elements and places Language on the main page;
-        // Full shows every element and shows General on the rail.
+        // Basic keeps Language on the main page. Advanced exposes every optional control.
         let simple = MenuPlan::simple();
         assert!(!simple.shows_any_skirmish_rule());
         assert!(simple.shows_main_page_language());
@@ -3595,43 +3894,40 @@ mod tests {
         assert!(!full.shows_main_page_language());
         assert!(full.shows_general_page());
 
-        // Language reachability invariant holds even when pinning only DisplayDevice on Simple.
+        // Language reachability invariant holds even when pinning only DisplayDevice on Basic.
         let only_display = MenuPlan::simple().with_element(UiElement::System(SystemElement::DisplayDevice));
         assert!(!only_display.shows_main_page_language());
         assert!(only_display.shows_general_page());
 
-        // Built-in presets: Default & Classic YR have empty menu overlays;
-        // Skirmish Sandbox enables MatchOptions + VeraRules only (leaves Main Menu Options clean).
+        // Basic and the legacy Classic YR preset have no extra controls.
+        // Skirmish Sandbox only adds the two groups of match rules.
         assert!(PlayProfile::default_profile().visible.is_empty());
         assert!(PlayProfile::classic_yr_preset().visible.is_empty());
-        let sandbox_plan = MenuPlan::resolve(
-            MenuLevel::Simple,
-            &[&PlayProfile::skirmish_sandbox_preset().visible],
-        );
+        let sandbox_plan = MenuPlan::resolve(&PlayProfile::skirmish_sandbox_preset().visible);
         assert_eq!(sandbox_plan.skirmish_rules(), SkirmishControlKey::ALL.to_vec());
         assert!(!sandbox_plan.shows_option(OptionsControlKey::EnhancementsPage));
         assert!(!sandbox_plan.shows_general_page());
 
-        // Layering: Default overlay applies beneath active profile; later layer overrides earlier;
-        // within a layer `hide` beats `show`; `surface_rule` beats `hide`.
-        let default_layer = VisibleControls {
-            groups: [FeatureGroup::MatchOptions].into_iter().collect(),
-            show: BTreeSet::new(),
-            hide: BTreeSet::new(),
-        };
-        let active_layer = VisibleControls {
-            groups: BTreeSet::new(),
-            show: [UiElement::Lobby(LobbyElement::Setups)].into_iter().collect(),
-            hide: [UiElement::Rule(SkirmishControlKey::TechLevel)]
-                .into_iter()
-                .collect(),
-        };
-        let mut layered = MenuPlan::resolve(MenuLevel::Simple, &[&default_layer, &active_layer]);
-        assert!(layered.shows(UiElement::Rule(SkirmishControlKey::FogOfWar)));
-        assert!(!layered.shows(UiElement::Rule(SkirmishControlKey::TechLevel)));
-        assert!(layered.shows_lobby(LobbyElement::Setups));
-        layered.surface_rule(SkirmishControlKey::TechLevel);
-        assert!(layered.shows(UiElement::Rule(SkirmishControlKey::TechLevel)));
+        // Both profiles are safe to activate without changing any match or player setting.
+        let advanced = PlayProfile::advanced_profile();
+        for profile in [PlayProfile::default_profile(), advanced.clone()] {
+            assert!(profile.settings.is_empty());
+            assert!(profile.superweapon_limits.is_none());
+        }
+        assert_eq!(MenuPlan::resolve(&advanced.visible), full);
+        let shared = PlayProfile::from_share_code(&advanced.to_share_code().unwrap()).unwrap();
+        assert_eq!(MenuPlan::resolve(&shared.visible), full);
+
+        // A hide pin takes priority over a group or show pin. A changed rule can still surface.
+        let mut visible = advanced.visible;
+        let tech = UiElement::Rule(SkirmishControlKey::TechLevel);
+        visible.show.insert(tech);
+        visible.hide.insert(tech);
+        let mut plan = MenuPlan::resolve(&visible);
+        assert!(!plan.shows(tech));
+        assert!(plan.shows(UiElement::Rule(SkirmishControlKey::FogOfWar)));
+        plan.surface_rule(SkirmishControlKey::TechLevel);
+        assert_eq!(plan, full);
 
         // Legacy v1 `skirmish_game_options` and `options_menu` read cleanly into `show`
         // and round-trip as `groups`/`show`/`hide` without emitting legacy fields.
@@ -3648,11 +3944,34 @@ mod tests {
         }"#;
         let parsed = PlayProfile::from_json_bytes(raw).unwrap();
         assert!(parsed.visible.groups.contains(&FeatureGroup::LobbyTools));
-        assert!(parsed.visible.show.contains(&UiElement::Battle(BattleElement::EditLayout)));
-        assert!(parsed.visible.show.contains(&UiElement::Rule(SkirmishControlKey::TechLevel)));
-        assert!(parsed.visible.show.contains(&UiElement::Options(OptionsControlKey::EnhancementsPage)));
-        assert!(parsed.visible.show.contains(&UiElement::Options(OptionsControlKey::WideMainMenu)));
-        assert!(parsed.visible.hide.contains(&UiElement::Lobby(LobbyElement::ProfileMenu)));
+        assert!(
+            parsed.visible.hide.is_empty(),
+            "old pins cannot hide the profile selector"
+        );
+        assert!(
+            parsed
+                .visible
+                .show
+                .contains(&UiElement::Battle(BattleElement::EditLayout))
+        );
+        assert!(
+            parsed
+                .visible
+                .show
+                .contains(&UiElement::Rule(SkirmishControlKey::TechLevel))
+        );
+        assert!(
+            parsed
+                .visible
+                .show
+                .contains(&UiElement::Options(OptionsControlKey::EnhancementsPage))
+        );
+        assert!(
+            parsed
+                .visible
+                .show
+                .contains(&UiElement::Options(OptionsControlKey::WideMainMenu))
+        );
 
         let exported = parsed.to_json_pretty().unwrap();
         assert!(!exported.contains("skirmish_game_options"));
@@ -3661,6 +3980,76 @@ mod tests {
         let code = parsed.to_share_code().unwrap();
         let decoded = PlayProfile::from_share_code(&code).unwrap();
         assert_eq!(decoded.visible, parsed.visible);
+    }
+
+    #[test]
+    fn retired_original_ai_is_ignored_in_saved_settings_and_menu_layouts() {
+        let old = br#"{
+            "version":1,"name":"Custom",
+            "settings":{"OriginalAI":true,"AutoRepair":true},
+            "visible":{"skirmish_game_options":["OriginalAI","AutoRepair"]}
+        }"#;
+        let profile = PlayProfile::from_json_bytes(old).unwrap();
+        assert_eq!(profile.settings.len(), 1);
+        assert_eq!(profile.settings["AutoRepair"], SettingValue::Bool(true));
+        assert!(SkirmishControlKey::parse("OriginalAI").is_none());
+        assert!(setting_spec("OriginalAI").is_none());
+        assert_eq!(
+            profile.visible.show,
+            [UiElement::Rule(SkirmishControlKey::AutoRepair)].into()
+        );
+        let classic = PlayProfile::classic_yr_preset();
+        assert!(!classic.settings.contains_key("OriginalAI"));
+    }
+
+    #[test]
+    fn old_profiles_discard_global_values_but_round_trip_their_visibility() {
+        let old = br#"{
+            "version":1,"name":"Custom",
+            "settings":{"RightClickOrders":true,"MouseWheelZoom":false,"ScrollWheelQueue":true,
+                "ShiftQueue":true,"WideMainMenu":true,"Zoom":150,"MinimapBeacons":true},
+            "visible":{"groups":["enhancements","general"],
+                "hide":["options:RightClickOrders","options:MouseWheelZoom","options:ScrollWheelQueue",
+                    "options:ShiftQueue","options:WideMainMenu"]}
+        }"#;
+        let mut profile = PlayProfile::from_json_bytes(old).unwrap();
+        assert_eq!(profile.settings.len(), 1);
+        assert_eq!(profile.settings["MinimapBeacons"], SettingValue::Bool(true));
+        assert_eq!(
+            PlayProfile::from_mod_json_bytes(old, "Mod")
+                .unwrap()
+                .settings,
+            profile.settings
+        );
+        for key in [
+            "RightClickOrders",
+            "MouseWheelZoom",
+            "ScrollWheelQueue",
+            "ShiftQueue",
+            "WideMainMenu",
+        ] {
+            assert!(setting_spec(key).is_none());
+            assert!(!profile.set_setting(key, SettingValue::Bool(true)));
+            let element = UiElement::Options(OptionsControlKey::parse(key).unwrap());
+            assert!(profile.visible.hide.contains(&element));
+            // Even a manually constructed profile cannot export these values.
+            profile
+                .settings
+                .insert(key.into(), SettingValue::Bool(true));
+        }
+        assert!(setting_spec("Zoom").is_none());
+        for key in [
+            "ColorVisionMode",
+            "HouseColorStrength",
+            "OriginalShape",
+            "SmoothOnlineMenus",
+        ] {
+            assert!(setting_spec(key).is_some(), "{key}");
+        }
+        let shared = PlayProfile::from_share_code(&profile.to_share_code().unwrap()).unwrap();
+        assert_eq!(shared.visible, profile.visible);
+        assert_eq!(shared.settings.len(), 1);
+        assert_eq!(shared.settings["MinimapBeacons"], SettingValue::Bool(true));
     }
 
     #[test]
@@ -3775,10 +4164,14 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
 
         let initial = list_profiles(&dir);
-        assert_eq!(initial.len(), 3);
+        assert_eq!(initial.len(), 2);
         assert_eq!(initial[0].id, DEFAULT_PROFILE_ID);
-        assert_eq!(initial[1].id, CLASSIC_YR_PROFILE_ID);
-        assert_eq!(initial[2].id, SKIRMISH_SANDBOX_PROFILE_ID);
+        assert_eq!(initial[1].id, ADVANCED_PROFILE_ID);
+        assert!(initial.iter().all(|profile| profile.built_in_preset));
+        assert!(save_profile(&dir, &initial[0]).is_err());
+        assert!(save_profile(&dir, &initial[1]).is_err());
+        assert!(!delete_profile(&dir, ADVANCED_PROFILE_ID).unwrap());
+        assert_eq!(load_profile(&dir, ADVANCED_PROFILE_ID), initial[1]);
 
         assert!(save_profile(&dir, &PlayProfile::classic_yr_preset()).is_err());
         assert!(!delete_profile(&dir, CLASSIC_YR_PROFILE_ID).unwrap());
@@ -3793,12 +4186,12 @@ mod tests {
         std::fs::write(profiles_dir(&dir).join("broken.veraprofile.json"), b"{bad").unwrap();
 
         let listed = list_profiles(&dir);
-        assert_eq!(listed.len(), 4);
-        assert_eq!(listed[3].id, "my-chaos-setup");
+        assert_eq!(listed.len(), 3);
+        assert_eq!(listed[2].id, "my-chaos-setup");
         assert_eq!(load_profile(&dir, "my-chaos-setup").name, "My Chaos Setup!");
 
         assert!(delete_profile(&dir, "my-chaos-setup").unwrap());
-        assert_eq!(list_profiles(&dir).len(), 3);
+        assert_eq!(list_profiles(&dir).len(), 2);
 
         // Local baseline round-trips cleanly, is invisible to list_profiles, and cleans up when empty.
         let mut baseline = ProfileBaseline::default();
@@ -3809,7 +4202,7 @@ mod tests {
         baseline.superweapon_limits = Some(BTreeMap::from([("NukeSpecial".to_owned(), 4)]));
         save_baseline(&dir, &baseline).unwrap();
         assert!(baseline_file_path(&dir).exists());
-        assert_eq!(list_profiles(&dir).len(), 3);
+        assert_eq!(list_profiles(&dir).len(), 2);
         assert_eq!(load_baseline(&dir), baseline);
         save_baseline(&dir, &ProfileBaseline::default()).unwrap();
         assert!(!baseline_file_path(&dir).exists());
@@ -3843,7 +4236,7 @@ mod tests {
         );
         let second = first.duplicate_as(long_name, second_id.clone());
         save_profile(&dir, &second).unwrap();
-        assert_eq!(list_profiles(&dir).len(), 5);
+        assert_eq!(list_profiles(&dir).len(), 4);
 
         // Non-canonical dropped file (`My Profile.veraprofile.json`) lists cleanly,
         // canonicalizes on save without leaving a duplicate, and deletes cleanly.
@@ -3869,8 +4262,17 @@ mod tests {
 
         let listed = list_profiles(&dir);
         assert_eq!(listed.iter().filter(|p| p.id == "my-profile").count(), 1);
-        assert_eq!(listed.iter().filter(|p| p.id == DEFAULT_PROFILE_ID).count(), 1);
-        assert_eq!(listed.iter().filter(|p| p.id == CLASSIC_YR_PROFILE_ID).count(), 1);
+        assert_eq!(
+            listed.iter().filter(|p| p.id == DEFAULT_PROFILE_ID).count(),
+            1
+        );
+        assert_eq!(
+            listed
+                .iter()
+                .filter(|p| p.id == CLASSIC_YR_PROFILE_ID)
+                .count(),
+            0
+        );
 
         let mut loaded = load_profile(&dir, "my-profile");
         loaded.name = "My Profile Edited".to_owned();
@@ -4015,6 +4417,7 @@ mod tests {
             ]
             .into_iter()
             .collect(),
+            saved_short_game: None,
         };
         save_baseline(&settings_dir, &baseline).unwrap();
         let reloaded = load_baseline(&settings_dir);
@@ -4047,5 +4450,329 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&settings_dir);
         let _ = std::fs::remove_dir_all(&mod_dir);
+    }
+
+    #[test]
+    fn case_insensitive_profile_cleanup_preserves_ascii_case_aliases() {
+        let canonical = format!("myprofile{FILE_EXTENSION}");
+        let mixed_case = format!("MyProfile{FILE_EXTENSION}");
+        let spaced = format!("My Profile{FILE_EXTENSION}");
+
+        // On case-insensitive volumes (macOS, Windows, Horizon SD storage), an
+        // ASCII case alias points to the file we just wrote and must not be deleted.
+        assert!(is_same_profile_file_name(&mixed_case, &canonical, true));
+        assert!(!is_same_profile_file_name(&spaced, &canonical, true));
+
+        // On case-sensitive volumes (Linux), mixed-case duplicates are distinct files.
+        assert!(!is_same_profile_file_name(&mixed_case, &canonical, false));
+        assert!(is_same_profile_file_name(&canonical, &canonical, false));
+    }
+
+    #[test]
+    fn non_ascii_reserved_long_and_colliding_profiles_never_delete_unrelated_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "vera-play-profiles-slug-safety-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(profiles_dir(&dir)).unwrap();
+
+        // Distinct non-ASCII, Windows-reserved, >40-char, and punctuation-only names
+        // must all get distinct, bounded, idempotent slugs.
+        let samples = [
+            "竞技模式",
+            "休闲模式",
+            "玩家1",
+            "地图1",
+            "Русский",
+            "한국어",
+            "con",
+            "aux",
+            "nul",
+            "com1",
+            "lpt9",
+            "Ultra Long Skirmish Profile Name Number FortyEight",
+            "Ultra Long Skirmish Profile Name Number FortyNine",
+            "!!!",
+            "???",
+        ];
+        let mut seen = BTreeSet::new();
+        for sample in samples {
+            let slug = slugify_id(sample);
+            assert!(slug.len() <= MAX_ID_CHARS, "{sample} -> {slug}");
+            assert!(!is_windows_reserved_stem(&slug), "{sample} -> {slug}");
+            assert_eq!(slugify_id(&slug), slug, "non-idempotent slug for {sample}");
+            assert!(
+                seen.insert(slug.clone()),
+                "slug collision for {sample}: {slug}"
+            );
+        }
+        // Unicode and ASCII case variants stay deterministic.
+        assert_eq!(slugify_id("ИГРА"), slugify_id("игра"));
+        assert_eq!(slugify_id("CON"), slugify_id("con"));
+
+        // Hand-dropped Chinese profiles coexist cleanly on list, save, and delete.
+        let cn_a_json = PlayProfile::default_profile()
+            .duplicate_as("竞技模式", "a".to_owned())
+            .to_json_pretty()
+            .unwrap();
+        let cn_b_json = PlayProfile::default_profile()
+            .duplicate_as("休闲模式", "b".to_owned())
+            .to_json_pretty()
+            .unwrap();
+        let cn_a_path = profiles_dir(&dir).join(format!("竞技模式{FILE_EXTENSION}"));
+        let cn_b_path = profiles_dir(&dir).join(format!("休闲模式{FILE_EXTENSION}"));
+        std::fs::write(&cn_a_path, cn_a_json.as_bytes()).unwrap();
+        std::fs::write(&cn_b_path, cn_b_json.as_bytes()).unwrap();
+
+        let listed = list_profiles(&dir);
+        assert!(listed.iter().any(|p| p.name == "竞技模式"));
+        assert!(listed.iter().any(|p| p.name == "休闲模式"));
+
+        let cn_a_id = slugify_id("竞技模式");
+        let cn_b_id = slugify_id("休闲模式");
+        let mut loaded_a = load_exact_profile(&dir, &cn_a_id).unwrap();
+        loaded_a.description = "Edited".to_owned();
+        save_profile(&dir, &loaded_a).unwrap();
+        assert!(cn_b_path.exists(), "saving one Chinese profile must not delete another");
+        assert!(delete_profile(&dir, &cn_a_id).unwrap());
+        assert!(cn_b_path.exists(), "deleting one Chinese profile must not delete another");
+        assert_eq!(load_exact_profile(&dir, &cn_b_id).unwrap().name, "休闲模式");
+
+        // Punctuation variants colliding on the same ASCII slug (`foo-bar`) must
+        // never be silently wiped by save_profile or delete_profile.
+        let p_space = profiles_dir(&dir).join(format!("foo bar{FILE_EXTENSION}"));
+        let p_under = profiles_dir(&dir).join(format!("foo_bar{FILE_EXTENSION}"));
+        std::fs::write(&p_space, cn_a_json.as_bytes()).unwrap();
+        std::fs::write(&p_under, cn_b_json.as_bytes()).unwrap();
+
+        let canonical_foo = PlayProfile::default_profile().duplicate_as("Foo Bar", "foo-bar".into());
+        save_profile(&dir, &canonical_foo).unwrap();
+        assert!(profile_file_path(&dir, "foo-bar").exists());
+        assert!(p_space.exists(), "ambiguous colliding file must survive save");
+        assert!(p_under.exists(), "ambiguous colliding file must survive save");
+
+        assert!(delete_profile(&dir, "foo-bar").unwrap());
+        assert!(!profile_file_path(&dir, "foo-bar").exists());
+        assert!(p_space.exists(), "deleting canonical file must not delete colliding neighbor");
+        assert!(p_under.exists(), "deleting canonical file must not delete colliding neighbor");
+        assert!(!delete_profile(&dir, "foo-bar").unwrap());
+        assert!(p_space.exists() && p_under.exists());
+
+        // `unique_custom_id` avoids corrupt/unreadable files occupying a slug on disk.
+        let corrupt_non_canon = profiles_dir(&dir).join(format!("My Broken{FILE_EXTENSION}"));
+        let corrupt_canon = profiles_dir(&dir).join(format!("broken{FILE_EXTENSION}"));
+        std::fs::write(&corrupt_non_canon, b"{not valid json").unwrap();
+        std::fs::write(&corrupt_canon, b"{not valid json").unwrap();
+        let next_my_broken = unique_custom_id(&dir, "My Broken");
+        assert_ne!(next_my_broken, "my-broken");
+        let next_broken = unique_custom_id(&dir, "Broken");
+        assert_ne!(next_broken, "broken");
+
+        // Saving even directly to `my-broken` must not delete a corrupt neighbor.
+        let direct = PlayProfile::default_profile().duplicate_as("My Broken", "my-broken".into());
+        save_profile(&dir, &direct).unwrap();
+        assert_eq!(std::fs::read(&corrupt_non_canon).unwrap(), b"{not valid json");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn try_load_baseline_distinguishes_missing_corrupt_oversized_and_persists_short_game() {
+        let dir = std::env::temp_dir().join(format!(
+            "vera-play-profiles-baseline-safety-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Missing baseline is clean default.
+        assert_eq!(try_load_baseline(&dir).unwrap(), ProfileBaseline::default());
+
+        // `saved_short_game` round-trips cleanly and keeps baseline non-empty.
+        let baseline = ProfileBaseline {
+            saved_short_game: Some(true),
+            ..Default::default()
+        };
+        assert!(!baseline.is_empty());
+        save_baseline(&dir, &baseline).unwrap();
+        assert_eq!(try_load_baseline(&dir).unwrap(), baseline);
+
+        // Corrupt JSON is rejected with InvalidData rather than silently treated as empty.
+        std::fs::write(baseline_file_path(&dir), b"{truncated").unwrap();
+        assert_eq!(
+            try_load_baseline(&dir).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(load_baseline(&dir), ProfileBaseline::default());
+
+        // Oversized baseline is also rejected with InvalidData.
+        let huge = format!(
+            "{{\"last_mod\":\"{}\"}}",
+            "x".repeat(MAX_PROFILE_BYTES + 64)
+        );
+        std::fs::write(baseline_file_path(&dir), huge.as_bytes()).unwrap();
+        assert_eq!(
+            try_load_baseline(&dir).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn profile_and_baseline_operations_reject_symlinks_without_touching_targets() {
+        use std::os::unix::fs::symlink;
+
+        let dir = std::env::temp_dir().join(format!(
+            "vera-play-profiles-symlinks-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(profiles_dir(&dir)).unwrap();
+
+        let outside = dir.join("outside.txt");
+        std::fs::write(&outside, b"ORIGINAL").unwrap();
+
+        // Symlinked profile target (live and dangling).
+        let profile_link = profile_file_path(&dir, "linked");
+        symlink(&outside, &profile_link).unwrap();
+        let prof = PlayProfile::default_profile().duplicate_as("Linked", "linked".into());
+        assert_eq!(
+            save_profile(&dir, &prof).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(std::fs::read(&outside).unwrap(), b"ORIGINAL");
+        assert_eq!(
+            delete_profile(&dir, "linked").unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert!(profile_link.symlink_metadata().is_ok());
+
+        let dangling_link = profile_file_path(&dir, "dangling");
+        let missing_target = dir.join("never-create.txt");
+        symlink(&missing_target, &dangling_link).unwrap();
+        let dangling_prof =
+            PlayProfile::default_profile().duplicate_as("Dangling", "dangling".into());
+        assert_eq!(
+            save_profile(&dir, &dangling_prof).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert!(!missing_target.exists());
+        assert_ne!(unique_custom_id(&dir, "Dangling"), "dangling");
+
+        // Symlinked _baseline.json (live and dangling).
+        let baseline_link = baseline_file_path(&dir);
+        symlink(&outside, &baseline_link).unwrap();
+        let non_empty = ProfileBaseline {
+            last_mod: Some("moda".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            try_load_baseline(&dir).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(
+            save_baseline(&dir, &non_empty).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(
+            save_baseline(&dir, &ProfileBaseline::default())
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(std::fs::read(&outside).unwrap(), b"ORIGINAL");
+        std::fs::remove_file(&baseline_link).unwrap();
+
+        symlink(&missing_target, &baseline_link).unwrap();
+        assert_eq!(
+            try_load_baseline(&dir).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(
+            save_baseline(&dir, &non_empty).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert!(!missing_target.exists());
+
+        // Symlinked PlayProfiles/ directory itself (including for `"default"` reads).
+        let linked_root = dir.join("linked-root");
+        let outside_dir = dir.join("outside-dir");
+        std::fs::create_dir_all(&linked_root).unwrap();
+        std::fs::create_dir_all(&outside_dir).unwrap();
+        let mut outside_default = PlayProfile {
+            built_in_preset: false,
+            ..PlayProfile::default_profile()
+        };
+        outside_default.set_setting("AutoRepair", SettingValue::Bool(true));
+        std::fs::write(
+            outside_dir.join(format!("{DEFAULT_PROFILE_ID}{FILE_EXTENSION}")),
+            outside_default.to_json_pretty().unwrap().as_bytes(),
+        )
+        .unwrap();
+        symlink(&outside_dir, profiles_dir(&linked_root)).unwrap();
+        assert_eq!(
+            load_exact_profile(&linked_root, DEFAULT_PROFILE_ID),
+            Some(PlayProfile::default_profile())
+        );
+        assert_eq!(
+            load_profile(&linked_root, DEFAULT_PROFILE_ID),
+            PlayProfile::default_profile()
+        );
+        assert_eq!(
+            list_profiles(&linked_root),
+            vec![PlayProfile::default_profile(), PlayProfile::advanced_profile()]
+        );
+        assert_eq!(
+            save_profile(&linked_root, &prof).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(
+            save_baseline(&linked_root, &non_empty).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(
+            try_load_baseline(&linked_root).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        let outside_entries: Vec<_> = std::fs::read_dir(&outside_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(
+            outside_entries,
+            vec![std::ffi::OsString::from(format!(
+                "{DEFAULT_PROFILE_ID}{FILE_EXTENSION}"
+            ))]
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_bounded_bytes_checks_plaintext_size_for_encrypted_files() {
+        use crate::util::content_crypt::testing::{install_xor, seal};
+
+        install_xor();
+        let dir = tempfile::tempdir().unwrap();
+        let plain = vec![b'{'; 256];
+        let sealed = seal(&plain, 64, 0x42);
+        assert!(sealed.len() > plain.len());
+
+        let encrypted_path = dir.path().join("profile.veraprofile.json");
+        std::fs::write(&encrypted_path, &sealed).unwrap();
+
+        // Raw encrypted file exceeds 256 bytes due to header/tags, but plaintext fits `limit`.
+        assert_eq!(read_bounded_bytes(&encrypted_path, 256).unwrap(), Some(plain.clone()));
+        // Plaintext exceeding `limit` returns `Ok(None)`, matching unencrypted files.
+        assert_eq!(read_bounded_bytes(&encrypted_path, 255).unwrap(), None);
+
+        let plain_path = dir.path().join("plain.veraprofile.json");
+        std::fs::write(&plain_path, &plain).unwrap();
+        assert_eq!(read_bounded_bytes(&plain_path, 256).unwrap(), Some(plain));
+        assert_eq!(read_bounded_bytes(&plain_path, 255).unwrap(), None);
     }
 }

@@ -172,7 +172,7 @@ pub fn multiplayer_pause_reached(
     next_frame: u32,
     transaction_pending: bool,
 ) -> bool {
-    pause.available && pause.paused && next_frame > pause.frame && !transaction_pending
+    pause.paused && next_frame > pause.frame && !transaction_pending
 }
 
 /// `result_waits` is VERA's: a published result the exit router leaves

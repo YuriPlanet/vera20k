@@ -187,6 +187,7 @@ fn pick(
         super::super::line_of_fire::LineOfFireInputs::default(),
         None,
         None,
+        None,
     )
     .object()
 }
@@ -378,6 +379,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
                 occupancy: &world.substrate.occupancy,
                 raw_occupation: &world.substrate.raw_cell_occupation,
                 entities: &world.substrate.entities,
+                spawn_managers: &world.substrate.spawn_managers,
                 bombs: &world.bombs,
                 voxel_anims: &world.substrate.voxel_anims,
                 interner: &world.interner,
@@ -411,6 +413,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
             occupancy: &world.substrate.occupancy,
             raw_occupation: &world.substrate.raw_cell_occupation,
             entities: &world.substrate.entities,
+            spawn_managers: &world.substrate.spawn_managers,
             bombs: &world.bombs,
             voxel_anims: &world.substrate.voxel_anims,
             interner: &world.interner,
@@ -435,6 +438,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
         harvester_immune: false,
         harvester_unit_ids: Vec::new(),
         frame: 0,
+        threat_gate: None,
         scanner_web_duration: None,
         area_threat_range: 0,
     };
@@ -472,6 +476,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
         FireSubject {
             occupancy: &world.substrate.occupancy,
             entities: &world.substrate.entities,
+            spawn_managers: &world.substrate.spawn_managers,
             bombs: &world.bombs,
             voxel_anims: &world.substrate.voxel_anims,
             interner: &world.interner,

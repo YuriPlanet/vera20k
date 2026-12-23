@@ -6,9 +6,8 @@ import {
   loadMatchDefaults,
   offlineCheats,
   skirmishSpeed,
-  writeOriginalAi,
 } from '../state/matchDefaults';
-import { playText, replayFormatMessage } from '../features/playText';
+import { replayFormatMessage } from '../features/playText';
 import {
   exportDiagnosticsZip,
   isTauriRuntime,
@@ -50,6 +49,7 @@ import {
   saveCampaignMedal,
 } from '../features/campaignMeta';
 import { resolveOnlineGameMode } from '../features/onlineCompat';
+import { countryForSkirmishLaunch, skirmishSidePools } from '../features/skirmishCountries';
 import {
   openEnhancedExitDiagModal,
   openPostMatchModal,
@@ -63,6 +63,8 @@ import {
   buildFallbackSpawns,
   computeColorsByTeam,
   computePresetTeams,
+  planTeamSides,
+  type SkirmishTeamToolId,
   computeStartsByTeam,
   fillDifficulty,
   pickFreeColorIndex,
@@ -76,7 +78,7 @@ import {
   type TeamToolId,
 } from '../features/teamTools';
 import { recordRecentMap, scheduleSkirmishPersist } from '../state/persistence';
-import { L, getActiveRoomMode, isLiveOnline, state, tr } from '../state/store';
+import { L, captureProbeTarget, getActiveRoomMode, isLiveOnline, state, tr } from '../state/store';
 import { showToast } from '../ui/dom';
 import {
   ensureHdPreview,
@@ -233,13 +235,25 @@ export function createEngineController(deps: EngineControllerDeps) {
   }
 
   function applySkirmishTeamTool(
-    tool: TeamToolId,
+    tool: SkirmishTeamToolId,
     maxSeats: number,
     maxTeams: number,
     spawns: readonly SpawnPoint[]
   ): void {
     const sk = state.skirmish;
     const seatViews: TeamSeatView[] = sk.seats.map((s) => ({ isAi: s.isAi, team: s.team }));
+
+    if (tool === 'west-east' || tool === 'north-south') {
+      const plan = planTeamSides(tool, spawns, sk.seats.map((s) => s.start), maxTeams);
+      if (!plan.ok) return;
+      sk.teamsCount = 2;
+      sk.seats.forEach((seat, i) => {
+        seat.start = plan.starts[i];
+        seat.team = plan.teams[i];
+      });
+      renderAll();
+      return;
+    }
 
     if (tool === 'starts') {
       const effectiveSpawns = spawns.length > 0 ? spawns : buildFallbackSpawns(maxSeats);
@@ -591,11 +605,10 @@ export function createEngineController(deps: EngineControllerDeps) {
       return;
     }
     const seq = activeEngineProbeSeq;
-    const probeBin = state.engine.veraBin;
-    const probeLang = state.lang;
+    const target = captureProbeTarget(state);
     try {
-      const probe = await runVeraProbe(probeBin, state.engine.ra2Dir, null, null, probeLang);
-      if (seq === activeEngineProbeSeq && !state.user.activeMod && state.engine.veraBin === probeBin) {
+      const probe = await runVeraProbe(state.engine.veraBin, target.ra2Dir, null, null, state.lang);
+      if (seq === activeEngineProbeSeq && target.isCurrent()) {
         state.engine.liveProbeJson = probe;
         if (typeof probe.version === 'string' && !state.engine.versionStr) {
           state.engine.versionStr = probe.version;
@@ -632,6 +645,7 @@ export function createEngineController(deps: EngineControllerDeps) {
       return;
     }
     const seq = ++activeEngineProbeSeq;
+    const target = captureProbeTarget(state);
     const probeBin = state.engine.veraBin;
     const probeLang = state.lang;
     const defaultsRead = loadMatchDefaults(!silent);
@@ -645,7 +659,7 @@ export function createEngineController(deps: EngineControllerDeps) {
       try {
         if (!silent || !state.engine.versionStr || binChanged) {
           const ver = await queryVeraVersion(probeBin).catch(() => null);
-          if (seq !== activeEngineProbeSeq) return;
+          if (seq !== activeEngineProbeSeq || !target.isCurrent()) return;
           if (ver && typeof ver.version === 'string') {
             state.engine.versionStr = ver.version;
             lastVersionProbedBin = probeBin;
@@ -655,12 +669,12 @@ export function createEngineController(deps: EngineControllerDeps) {
         }
         const probe = await runVeraProbe(
           probeBin,
-          state.engine.ra2Dir,
-          state.user.activeMod,
+          target.ra2Dir,
+          target.activeMod,
           null,
           probeLang
         );
-        if (seq !== activeEngineProbeSeq) return;
+        if (seq !== activeEngineProbeSeq || !target.isCurrent()) return;
         state.engine.liveProbeJson = probe;
         skirmishRulesNeedRefresh = false;
         if (typeof probe.version === 'string') {
@@ -972,8 +986,8 @@ export function createEngineController(deps: EngineControllerDeps) {
           ev.result === 'lost' ||
           ev.result === 'draw' ||
           (ev.result === 'quit' && ev.exitCode === 0);
+        // A restart restores the match type without opening a room.
         const qmFinishedOrDisconnected =
-          state.online.room.inRoom &&
           state.online.room.isQuickMatch &&
           (cleanlyFinished || ev.result === 'disconnected');
         const prevResumable = state.online.resumableMatch;
@@ -1126,25 +1140,7 @@ export function createEngineController(deps: EngineControllerDeps) {
     openAccountModal();
   }
 
-  async function setOriginalAi(enabled: boolean): Promise<void> {
-    if (state.engine.savingSkirmishRules || state.engine.running || state.engine.probing) return;
-    state.engine.savingSkirmishRules = true;
-    renderAll();
-    try {
-      if (await writeOriginalAi(enabled) && !(await ensureSkirmishRulesReady(true))) {
-        showToast(tr().engineUi.skirmishRulesRefreshFailed, 'warning');
-      }
-    } catch {
-      await loadMatchDefaults(true);
-      showToast(playText('saveError'), 'warning');
-    } finally {
-      state.engine.savingSkirmishRules = false;
-      renderAll();
-    }
-  }
-
   async function triggerRealSkirmishLaunch(rematch?: LastLaunchMeta): Promise<void> {
-    if (state.engine.savingSkirmishRules) return;
     if (!(await ensureSkirmishRulesReady())) {
       showToast(tr().engineUi.skirmishRulesRefreshFailed, 'warning');
       return;
@@ -1174,7 +1170,6 @@ export function createEngineController(deps: EngineControllerDeps) {
     }
     const selectedMap = state.localMaps.find((m) => m.path === sk.mapPath);
     clampSkirmishSeatsToMap(getSkirmishMapWaypoints(selectedMap));
-    const selectableIndices = getSelectableCountries().map((c) => c.index);
     // Older engines only report network rules, which exclude offline settings
     // such as per-factory queues. Leave the optional check unset on those builds.
     const expectedRulesDigest =
@@ -1182,6 +1177,18 @@ export function createEngineController(deps: EngineControllerDeps) {
 
     try {
       await loadMatchDefaults();
+      const selectableIndices = getSelectableCountries().map((c) => c.index);
+      const sidePools = skirmishSidePools(state.engine.liveProbeJson?.countries);
+      const countries: number[] = [];
+      for (const seat of sk.seats) {
+        const country = countryForSkirmishLaunch(seat.sideIndex, sidePools);
+        if (country === null) {
+          const player = seat.isAi ? seat.name : state.user.name;
+          showToast(`${player} · ${tr().countries.RandomSideUnavailable}`, 'warning');
+          return;
+        }
+        countries.push(country);
+      }
       const gameSpeed = rematch?.gameSpeed ?? skirmishSpeed();
       const cheats = rematch?.offlineCheats ?? offlineCheats('skirmish');
       const res = await launchSkirmish({
@@ -1211,10 +1218,10 @@ export function createEngineController(deps: EngineControllerDeps) {
         selectableCountryIndices: selectableIndices,
         expectedVersion: state.engine.liveProbeJson?.version ?? null,
         expectedRulesDigest,
-        seats: sk.seats.map((s) => ({
+        seats: sk.seats.map((s, i) => ({
           name: s.isAi ? s.name : state.user.name,
           isAi: s.isAi,
-          sideIndex: s.sideIndex,
+          sideIndex: countries[i],
           colorIndex: s.colorIndex,
           team: sk.gameMode === 2 ? -1 : s.team,
           start: s.start,
@@ -1357,7 +1364,6 @@ export function createEngineController(deps: EngineControllerDeps) {
     handleEngineExit,
     triggerRealCampaignLaunch,
     triggerRealSkirmishLaunch,
-    setOriginalAi,
     triggerRealDirectLaunch,
     triggerRealReplayLaunch,
   };

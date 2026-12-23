@@ -59,7 +59,7 @@ fn committed_unit_shadow(
     let record = on(terrain, entity);
     let geometry =
         VehicleGeometry::read(&record, EntityDrawBand::Air, 0, None, None, None, || true);
-    lifted_unit_shadow_pose(&record, terrain, &geometry, 0)
+    lifted_unit_shadow_pose(&record, terrain, &geometry)
 }
 
 fn body_slope(
@@ -187,7 +187,7 @@ fn a_robot_crossing_the_shore_draws_its_height_lean_and_shadow_at_one_phase() {
     )
     .unwrap();
     assert_eq!(hull.angles, [0.125, 0.]);
-    let shadow = lifted_unit_shadow_pose(&current, &terrain, &mid, 8).unwrap();
+    let shadow = lifted_unit_shadow_pose(&current, &terrain, &mid).unwrap();
     assert_eq!(shadow.slope, 0, "the shadow has not reached the ramp yet");
     assert_eq!(shadow.anchor[0], mid.pose.screen[0]);
     assert!(shadow.anchor[1] > mid.pose.screen[1]);
@@ -267,7 +267,7 @@ fn hover_rocking_matrix_is_the_shared_ground_owner_at_slope_zero() {
     use crate::map::voxel_pose::{
         ground_locomotor_matrix, voxel_body_facing, voxel_tilt_applies, voxel_tilt_frame,
     };
-    use crate::render::vxl_raster::ship_pose_tests::{native_drive_corpus, native_ground_pose};
+    use crate::render::ship_pose_tests::{native_drive_corpus, native_ground_pose};
     let bits = |matrix: glam::Mat4| {
         (0..3)
             .flat_map(|row| (0..4).map(move |col| matrix.col(col)[row].to_bits()))

@@ -554,13 +554,20 @@ struct TriggerIndexes {
         usize,
         crate::util::lookup_hash::LookupMap<crate::sim::intern::InternedId, Option<usize>>,
     ),
+    /// Derived cache: `team_types.len()` and ASCII-lowercased TeamType name to
+    /// its TeamType Tag ordinal. `attach_team_trigger_tag` otherwise scans the
+    /// whole `team_types` vector once per distinct TeamType.
+    team_type_tag_by_name: (
+        usize,
+        crate::util::lookup_hash::LookupMap<String, Option<usize>>,
+    ),
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct TriggerRuntime {
     globals_set: BTreeSet<u32>,
     locals_set: BTreeSet<u32>,
-    definitions: RuntimeDefinitions,
+    definitions: definitions::Registered,
     tags: Vec<Option<LiveTag>>,
     triggers: Vec<Option<LiveTrigger>>,
     /// Native registry order survives storage holes and stable-removal.
@@ -617,6 +624,9 @@ pub struct TriggerRuntime {
     dispatch_trace: Vec<(usize, i32)>,
     #[cfg(any(test, feature = "test-support"))]
     #[serde(skip)]
+    poll_dispatch_calls: usize,
+    #[cfg(any(test, feature = "test-support"))]
+    #[serde(skip)]
     freed_trace: Vec<&'static str>,
     /// Native stock comparison abandons its real first-poll stack at the same
     /// first gameplay action boundary; no action receives a success substitute.
@@ -641,7 +651,7 @@ impl PartialEq for TriggerRuntime {
     fn eq(&self, other: &Self) -> bool {
         self.globals_set == other.globals_set
             && self.locals_set == other.locals_set
-            && self.definitions == other.definitions
+            && self.tables() == other.tables()
             && self.tags == other.tags
             && self.triggers == other.triggers
             && self.tag_order == other.tag_order
@@ -685,7 +695,7 @@ impl TriggerRuntime {
     /// `TeamTypeClass::Array[index]` (`0x00A8ECA4`) by ID, in constructor
     /// order. None past its end, where native reads out of bounds.
     pub fn team_type_at(&self, index: usize) -> Option<&str> {
-        self.definitions.team_types.get(index).map(String::as_str)
+        self.tables().team_types.get(index).map(String::as_str)
     }
 
     /// Populate transient lookup and reverse indexes from authoritative maps
@@ -732,6 +742,16 @@ impl TriggerRuntime {
             }
         }
         self.indexes.ready = true;
+    }
+
+    /// A selection raises an event on the entire attached tag. Besides
+    /// Selected, other conditions such as Any can respond to that event.
+    pub fn observes_selection(&self, additions: &[u64]) -> bool {
+        self.check_attached();
+        !additions.is_empty()
+            && (self.module_listens(33)
+                || (!self.attachments.is_empty()
+                    && additions.iter().any(|&id| self.object_tag(id).is_some())))
     }
 
     #[inline]
@@ -860,9 +880,9 @@ impl TriggerRuntime {
                 continue;
             };
             let coord = terrain.native_cell_coord(source);
-            let (kind, count, flag) = if self.definitions.has_event(tag.type_index, 25) {
+            let (kind, count, flag) = if self.tables().has_event(tag.type_index, 25) {
                 (25, bounds.width, 0x100000)
-            } else if self.definitions.has_event(tag.type_index, 26) {
+            } else if self.tables().has_event(tag.type_index, 26) {
                 (26, bounds.height, 0x200000)
             } else {
                 continue;
@@ -906,7 +926,7 @@ impl TriggerRuntime {
     /// The map's TeamType names, and its trigger and Tag types with their
     /// events and actions.
     pub(crate) fn hash_definitions(&self, hasher: &mut impl Hasher) {
-        self.definitions.hash(hasher);
+        self.tables().hash(hasher);
     }
 
     /// The live Tags and triggers, their orders, attachments and cursors.
@@ -988,7 +1008,7 @@ impl TriggerRuntime {
     }
 
     /// VERA-only match-checksum terms
-    /// ([`Simulation::compute_multiplayer_frame_checksum`]): each set
+    /// ([`Simulation::multiplayer_frame_checksum`]): each set
     /// Scenario global, then each set local (high bit set), then each live
     /// trigger in registration order with what `TriggerClass::ComputeCRC @
     /// 0x00726790` folds (type, Destroyed `+0x30`, Enabled, the timer's
@@ -1028,11 +1048,11 @@ impl TriggerRuntime {
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn trigger_types_for_test(&self) -> &[TriggerType] {
-        &self.definitions.trigger_types
+        &self.tables().trigger_types
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn tag_types_for_test(&self) -> &[TagType] {
-        &self.definitions.tag_types
+        &self.tables().tag_types
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn trigger_order_for_test(&self) -> &[usize] {
@@ -1062,43 +1082,54 @@ impl TriggerRuntime {
     pub fn dispatch_trace_mut_for_test(&mut self) -> &mut Vec<(usize, i32)> {
         &mut self.dispatch_trace
     }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn poll_dispatch_calls_for_test(&self) -> usize {
+        self.poll_dispatch_calls
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn clear_poll_dispatch_calls_for_test(&mut self) {
+        self.poll_dispatch_calls = 0;
+    }
 
     /// The TeamType ids the trigger definitions name, in registry order.
     #[cfg(any(test, feature = "test-support"))]
     pub fn team_types_for_test(&self) -> &[String] {
-        &self.definitions.team_types
+        &self.tables().team_types
     }
     /// The definitions' TeamType ids and the Tag each TeamType carries.
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_team_types_for_test(&mut self, ids: Vec<String>, tags: Vec<Option<usize>>) {
-        self.definitions.team_types = ids;
-        self.definitions.team_tags = tags;
+        self.definitions.change(|tables| {
+            tables.team_types = ids;
+            tables.team_tags = tags;
+        });
     }
     /// Empty trigger definitions, as before a scenario reads its own.
     #[cfg(any(test, feature = "test-support"))]
     pub fn clear_definitions_for_test(&mut self) {
-        self.definitions = RuntimeDefinitions::default();
+        self.definitions = Default::default();
     }
     /// TeamType `id` in the definitions, registered when missing.
     #[cfg(any(test, feature = "test-support"))]
     pub fn team_type_for_test(&mut self, id: &str) -> Option<usize> {
-        self.definitions.team_type(id)
+        self.definitions.change(|tables| tables.team_type(id))
     }
     /// TriggerType `id` in the definitions, registered when missing.
     #[cfg(any(test, feature = "test-support"))]
     pub fn trigger_type_for_test(&mut self, id: &str) -> Option<usize> {
-        self.definitions.trigger_type(id)
+        self.definitions.change(|tables| tables.trigger_type(id))
     }
     /// TagType `id` in the definitions, registered when missing.
     #[cfg(any(test, feature = "test-support"))]
     pub fn tag_type_for_test(&mut self, id: &str) -> Option<usize> {
-        self.definitions.tag_type(id)
+        self.definitions.change(|tables| tables.tag_type(id))
     }
     /// An authored action as the definitions read it, without EVA, sound or
     /// theme tables.
     #[cfg(any(test, feature = "test-support"))]
     pub fn resolve_action_for_test(&mut self, entry: ActionEntry) -> RuntimeAction {
-        self.definitions.resolve_action_for_test(entry)
+        self.definitions
+            .change(|tables| tables.resolve_action_for_test(entry))
     }
     /// The house event `event` of TriggerType `trigger_type` retains.
     #[cfg(any(test, feature = "test-support"))]
@@ -1108,7 +1139,7 @@ impl TriggerRuntime {
         event: usize,
         house: Option<crate::sim::intern::InternedId>,
     ) {
-        self.definitions.trigger_types[trigger_type].events[event].retained_house = house;
+        self.definitions.retain_house(trigger_type, event, house);
     }
     /// The house live trigger `live` retains.
     #[cfg(any(test, feature = "test-support"))]
@@ -1548,7 +1579,7 @@ impl TriggerRuntime {
             .is_some_and(|tag| {
                 tag.triggers.iter().any(|&live| {
                     self.trigger(live).is_some_and(|trigger| {
-                        self.definitions.trigger_types[trigger.type_index].transfer_on_capture
+                        self.tables().trigger_types[trigger.type_index].transfer_on_capture
                     })
                 })
             })
@@ -1562,6 +1593,21 @@ impl TriggerRuntime {
         if self.object_tag_is_transferable(source) {
             let tag = self.object_tag(source);
             self.replace_trigger_tag_attachment(TagAttachment::Object(target), tag);
+        }
+    }
+
+    /// Unconditionally moves an attached trigger tag from one object to
+    /// another (for example when a vehicle deploys into a building or a
+    /// building undeploys back into a vehicle). Attaches to `target` before
+    /// detaching `source` so the tag's live reference count never drops to
+    /// zero transiently.
+    pub(crate) fn move_object_tag(&mut self, source: u64, target: u64) {
+        if source == target {
+            return;
+        }
+        if let Some(tag) = self.object_tag(source) {
+            self.replace_trigger_tag_attachment(TagAttachment::Object(target), Some(tag));
+            self.replace_trigger_tag_attachment(TagAttachment::Object(source), None);
         }
     }
 }
@@ -1703,7 +1749,7 @@ impl TriggerRuntime {
             if !visited.insert(index) {
                 break;
             }
-            let typ = &self.definitions.trigger_types[index];
+            let typ = &self.tables().trigger_types[index];
             view.events
                 .extend(typ.events.iter().map(|event| TriggerEventView {
                     kind: event.condition.kind,
@@ -1714,7 +1760,7 @@ impl TriggerRuntime {
                     kind: action.entry.kind,
                     team_type: match action.reference {
                         Some(DefinitionReference::Team(team)) => {
-                            Some(self.definitions.team_types[team].clone())
+                            Some(self.tables().team_types[team].clone())
                         }
                         _ => None,
                     },
@@ -1722,7 +1768,7 @@ impl TriggerRuntime {
                     waypoint: action.entry.waypoint_index,
                     enable_trigger: match action.reference {
                         Some(DefinitionReference::Trigger(trigger)) => {
-                            Some(self.definitions.trigger_types[trigger].id.clone())
+                            Some(self.tables().trigger_types[trigger].id.clone())
                         }
                         _ => None,
                     },
@@ -1740,7 +1786,7 @@ impl TriggerRuntime {
             .iter()
             .filter_map(|&index| {
                 let live = self.trigger(index)?;
-                let typ = &self.definitions.trigger_types[live.type_index];
+                let typ = &self.tables().trigger_types[live.type_index];
                 let has_timer_event = typ
                     .events
                     .iter()
@@ -1764,7 +1810,7 @@ impl TriggerRuntime {
     pub fn trigger_definition_view(&self, trigger_id: &str) -> Option<TriggerDefinitionView> {
         self.check_attached();
         let index = self
-            .definitions
+            .tables()
             .trigger_types
             .iter()
             .position(|typ| typ.id == trigger_id)?;
@@ -1780,7 +1826,7 @@ impl TriggerRuntime {
             Some(tag) => self
                 .tag(tag)
                 .map(|live| {
-                    vec![self.definition_view(self.definitions.tag_types[live.type_index].trigger)]
+                    vec![self.definition_view(self.tables().tag_types[live.type_index].trigger)]
                 })
                 .unwrap_or_default(),
             None => Vec::new(),
@@ -1988,4 +2034,3 @@ mod digest_ini_tests;
 #[cfg(all(test, tests_sim_trigger))]
 #[path = "trigger_runtime_building_sale_tests.rs"]
 mod building_sale_native_tests;
-

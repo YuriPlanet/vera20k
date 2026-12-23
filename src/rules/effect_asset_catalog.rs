@@ -380,6 +380,21 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
             if let Some(Some(animation)) = &sw.presentation.animation {
                 insert(animation);
             }
+            // The Ares Dominator follows its own AnimClass instances for
+            // strike timing. Their damage and Next chains need physical
+            // frames even when the global defaults use different types.
+            if sw.kind == crate::rules::superweapon_type::SuperWeaponKind::PsychicDominator
+                && let Some(metadata) = rules.super_weapon_metadata(&sw.id)
+            {
+                let dom = metadata.launch().dominator();
+                for name in [&dom.first_anim, &dom.second_anim, &dom.control_anim]
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                {
+                    insert(name);
+                }
+            }
         }
     }
     for warhead in rules.warheads_iter() {
@@ -533,6 +548,25 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
     // AnimType constructors even when no other producer names them. The
     // keys are ignored while Phobos is off, so their art stays unbound then.
     if rules.phobos() {
+        // Phobos `[AudioVisual] SmallFire=`/`LargeFire=` and AnimTypeExt fire
+        // and water-impact lists are constructor roots even when no other list
+        // names them.
+        insert(&rules.general.small_fire.name);
+        insert(&rules.general.large_fire.name);
+        for anim_type in &rules.anim_type_names {
+            let Some(config) = rules.art().anim_runtime_config(anim_type) else {
+                continue;
+            };
+            for name in config
+                .phobos_wake_anim
+                .iter()
+                .chain(config.phobos_splash_anims.iter().flatten())
+                .chain(&config.phobos_small_fire_anims)
+                .chain(&config.phobos_large_fire_anims)
+            {
+                insert(name);
+            }
+        }
         for name in [
             rules.general.wake_grapple.as_deref(),
             rules.general.wake_sinking.as_deref(),
@@ -551,11 +585,44 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
                 insert(name);
             }
         }
+        // An effect can be the only producer of an animation. Bind its
+        // own type even when its frames come from another image.
+        for effect in rules.attach_effect_types().types() {
+            for name in effect
+                .animation
+                .iter()
+                .chain(&effect.cumulative_animations)
+                .chain(&effect.armor_multiplier_hit_anim)
+            {
+                insert(name);
+            }
+        }
         // Phobos `TerrainTypeExt::DestroyAnim=` constructs one of these on
         // the lethal path, even when no other producer names the anim.
         for terrain in rules.terrain_object_types.values() {
             for name in &terrain.phobos_terrain_ext.destroy_anim {
                 insert(name);
+            }
+        }
+    }
+    // Kratos `AnimType [WakeAnimOnWater=]`/`ExpireAnimOnWater=` replace the
+    // stock landing anims with a Kratos-only constructor when Kratos is on;
+    // keep their registered types bound even when no rules list names them.
+    if rules.kratos() {
+        for anim_type in &rules.anim_type_names {
+            let Some(config) = rules.art().anim_runtime_config(anim_type) else {
+                continue;
+            };
+            for name in [
+                config.kratos_wake_anim_on_water.as_deref(),
+                config.kratos_expire_anim_on_water.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if rules.has_anim_type(name) {
+                    insert(name);
+                }
             }
         }
     }
@@ -697,6 +764,24 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
     insert(NUKE_BALL_ANIM);
     insert(PSI_WARNING_ANIM);
     insert(SQUID_GRAPPLE_ANIM);
+    // Phobos `Parasite.GrappleAnim` (global and per warhead) replaces the
+    // stock squid grapple animation; with Phobos off the keys are ignored, so
+    // their ART stays unbound then.
+    if rules.phobos() {
+        if let Some(Some(name)) = rules
+            .general
+            .parasite_grapple_anim
+            .as_ref()
+            .map(|name| name.as_deref())
+        {
+            insert(name);
+        }
+        for warhead in rules.warheads_iter() {
+            if let Some(Some(name)) = warhead.parasite_grapple_anim() {
+                insert(name);
+            }
+        }
+    }
     roots.into_iter().collect()
 }
 
@@ -852,6 +937,21 @@ mod anim_class_root_tests {
     use crate::rules::ruleset::RuleSet;
 
     #[test]
+    fn roots_cover_per_weapon_ares_dominator_animations() {
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[Animations]\n0=VORTEX\n1=BURST\n2=CONTROLFX\n\
+             [SuperWeaponTypes]\n0=Storm\n[Storm]\nType=PsychicDominator\n\
+             Dominator.FirstAnim=VORTEX\nDominator.SecondAnim=BURST\nDominator.ControlAnim=CONTROLFX\n",
+        ))
+        .unwrap();
+        let roots = anim_class_roots(&rules);
+        for name in ["VORTEX", "BURST", "CONTROLFX"] {
+            assert!(roots.iter().any(|root| root == name), "{name} missing");
+        }
+    }
+
+    #[test]
     fn bridge_roots_preserve_literal_factory_tokens_and_unread_types() {
         let rules = RuleSet::from_ini(&IniFile::from_str(
             // FX is registered: Ares reads BridgeExplosions Find-only
@@ -951,6 +1051,36 @@ mod anim_class_root_tests {
             roots
                 .iter()
                 .all(|root| root != "NONE" && root != "<NONE>" && root != "UNREGISTERED")
+        );
+    }
+
+    /// Phobos `Parasite.GrappleAnim` names add their animation types to the
+    /// loader roots only while the Phobos switch is on.
+    #[test]
+    fn roots_include_phobos_parasite_grapple_animations_only_while_on() {
+        // The Ares electrocuted-death projection may name AnimTypes[1] when
+        // no ELECTRO is registered, so keep a filler there instead of either
+        // grapple animation this test checks.
+        let fixture = |phobos: &str| {
+            format!(
+                "[General]\n{phobos}\n[AudioVisual]\nParasite.GrappleAnim=GLOBAL_G\n\
+                 [Warheads]\n0=W\n[W]\nParasite.GrappleAnim=WH_G\n\
+                 [Animations]\n100=GLOBAL_G\n101=FILLER\n102=WH_G\n"
+            )
+        };
+        let rules = RuleSet::from_ini(&IniFile::from_str(&fixture("Phobos=yes"))).unwrap();
+        let roots = anim_class_roots(&rules);
+        for name in ["GLOBAL_G", "WH_G"] {
+            assert!(roots.iter().any(|root| root == name), "{name}: {roots:?}");
+        }
+        let off = RuleSet::from_ini(&IniFile::from_str(&fixture("Phobos=no"))).unwrap();
+        assert!(!off.phobos(), "master switch stays off");
+        let roots = anim_class_roots(&off);
+        assert!(
+            roots
+                .iter()
+                .all(|root| root != "GLOBAL_G" && root != "WH_G"),
+            "{roots:?}"
         );
     }
 }

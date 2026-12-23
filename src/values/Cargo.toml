@@ -1,0 +1,35 @@
+[package]
+name = "vera20k-values"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Layer-0 game vocabulary: shared pure values and constants for rules, map, simulation, network and Wasm ABI"
+publish = false
+# The manifest sits in `src/values/` and the library root declares the `values`
+# module, so rustc names every file `src/values/...` and every test
+# `values::...`. The build script emits the test group cfgs (tools/README.md,
+# "Test groups").
+build = "../test_groups_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+# Test groups: the module path prefixes each one owns; the longest prefix
+# decides. `python -m tools.group_tests check` holds the test modules to it.
+[package.metadata.test-groups]
+values = ["values"]
+
+[features]
+# A focused test build (tools/README.md, "Test groups").
+test-focus = []
+tests-values = []
+
+[dependencies]
+serde = { workspace = true }
+
+[lints]
+workspace = true

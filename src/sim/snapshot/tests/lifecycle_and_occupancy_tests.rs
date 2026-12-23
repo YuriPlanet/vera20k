@@ -3,8 +3,6 @@
 //! authority, and the logic scheduler.
 
 use super::*;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::set_logic_order_for_test;
 
 #[test]
 fn gsi_04_12_raw_occupation_snapshot_roundtrip_preserves_both_planes() {
@@ -376,14 +374,7 @@ fn saveload_restores_live_object_order_verbatim() {
         sim.register_live_object(id);
     }
     // Force an order whose sequence differs from stable-id order.
-    set_logic_order_for_test(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        vec![20, 10, 30],
-    );
+    sim.set_logic_order_for_test(vec![20, 10, 30]);
 
     let bytes = GameSnapshot::save(&sim, 0, 0, "test_map", 0);
     let restored = GameSnapshot::load(&bytes).expect("load should succeed").sim;
@@ -399,7 +390,6 @@ fn lifecycle_authority_pending_boundary_roundtrips_queue_and_state() {
 
     let mut sim = Simulation::new();
     let mut entity = GameEntity::test_default(7, "MTNK", "Americans", 5, 5);
-    entity.seldom.in_logic_vector.set_for_test(false);
     entity
         .seldom
         .removal_facts
@@ -433,7 +423,7 @@ fn lifecycle_authority_pending_boundary_roundtrips_queue_and_state() {
     assert!(!restored_status.is_object_alive());
     assert!(restored_status.in_limbo());
     assert!(!restored_status.cell_marked());
-    assert!(!restored_entity.seldom.in_logic_vector.is_member());
+    assert!(!restored.in_logic_vector(restored_entity.stable_id()));
     assert!(restored_status.is_dying());
     assert!(restored_entity.seldom.removal_facts.dirty_rect_eligible());
     assert!(restored_entity.seldom.kill_record.is_recorded());

@@ -134,6 +134,7 @@ impl ModDefinition {
             ));
         }
         let bytes = file_system::read(&path)
+            .and_then(|bytes| crate::util::content_crypt::decode(bytes, Some(FILE_LIMIT)))
             .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
         Self::parse(&String::from_utf8_lossy(&bytes))
             .map_err(|error| format!("{}: {error}", path.display()))
@@ -291,6 +292,17 @@ fn stock_files() -> IniRootConfig {
 #[cfg(all(test, tests_assets))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encrypted_manifest_supplies_the_mod_name() {
+        use crate::util::content_crypt::testing::{install_xor, seal};
+        install_xor();
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = seal(b"[Mod]\nName=Winter War\n", 8, 7);
+        std::fs::write(dir.path().join("mod.ini"), bytes).unwrap();
+        let definition = ModDefinition::read(dir.path()).unwrap();
+        assert_eq!(definition.name.as_deref(), Some("Winter War"));
+    }
 
     #[test]
     fn unsupported_required_extensions_are_refused() {

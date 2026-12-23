@@ -16,7 +16,6 @@ use crate::sim::scenario_session::ScenarioSession;
 #[cfg(feature = "debug-tools")]
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
-use crate::sim::world::entities_mut_and_interner;
 use crate::sim::world::gated::DebugTools;
 
 pub const MAX_MONEY_TARGET: i32 = 1_000_000_000;
@@ -264,17 +263,22 @@ fn debug_local_owner(session: &ScenarioSession, houses: &Houses) -> Option<Inter
     })
 }
 
-fn promotion_target(
-    entity: &crate::sim::game_entity::GameEntity,
-    status: crate::sim::entity_store::HotStatus,
+fn promotion_targets(
+    entities: &crate::sim::entity_store::EntityStore,
     owner: InternedId,
-) -> bool {
-    entity.owner() == owner
-        && status.is_object_alive()
-        && !status.is_dying()
-        && entity.category() != crate::map::entities::EntityCategory::Structure
-        && entity.seldom.selection.is_selected()
-        && entity.veterancy.rank_kind() != crate::sim::combat::veterancy::VeterancyRank::Elite
+) -> impl Iterator<Item = u64> + '_ {
+    entities.selected_ids().filter(move |&id| {
+        entities
+            .get_with_status(id)
+            .is_some_and(|(entity, status)| {
+                entity.owner() == owner
+                    && status.is_object_alive()
+                    && !status.is_dying()
+                    && entity.category() != crate::map::entities::EntityCategory::Structure
+                    && entity.veterancy.rank_kind()
+                        != crate::sim::combat::veterancy::VeterancyRank::Elite
+            })
+    })
 }
 
 fn trainer_write_owner(
@@ -413,10 +417,9 @@ impl Simulation {
     /// Check the live selection before ending an unmodified replay.
     pub fn trainer_can_promote_selected(&self) -> bool {
         trainer_write_owner(&self.session, &self.debug_tools, &self.houses).is_ok_and(|owner| {
-            self.substrate
-                .entities
-                .iter_with_core()
-                .any(|(_, entity, core)| promotion_target(entity, core.status(), owner))
+            promotion_targets(&self.substrate.entities, owner)
+                .next()
+                .is_some()
         })
     }
 
@@ -900,8 +903,8 @@ impl Simulation {
         }
         if pending & 1 != 0 {
             let mut healed_structure = false;
-            let (entities, interner) =
-                entities_mut_and_interner(&mut self.substrate.entities, &self.interner);
+            let entities = &mut self.substrate.entities;
+            let interner = &self.interner;
             entities.for_each_entry_mut(
                 |_| true,
                 |entry| {
@@ -956,19 +959,15 @@ impl Simulation {
             }
         }
         if pending & 8 != 0 {
-            self.substrate.entities.for_each_entry_mut(
-                |cat| cat != crate::map::entities::EntityCategory::Structure,
-                |entry| {
-                    let status = entry.status();
-                    let entity = entry.get();
-                    if promotion_target(entity, status, owner) {
-                        entry.into_mut().veterancy.set_elite();
-                    }
-                },
-            );
+            let ids: Vec<_> = promotion_targets(&self.substrate.entities, owner).collect();
+            for id in ids {
+                if let Some(actor) = self.substrate.entities.get_mut(id) {
+                    actor.veterancy.set_elite();
+                }
+            }
         }
         if pending & 16 != 0 {
-            self.reveal_map_for_owner(owner, rules);
+            self.house_maps().set_explored(owner, true, rules);
         }
     }
 
@@ -1178,10 +1177,8 @@ impl Simulation {
         let selected: Vec<_> = if debug_tools.event_logging {
             substrate
                 .entities
-                .values()
-                .filter(|e| e.seldom.selection.is_selected())
+                .selected_ids()
                 .take(crate::sim::debug_event_log::DEBUG_EVENT_ENTITY_LIMIT)
-                .map(|e| e.stable_id())
                 .collect()
         } else {
             Vec::new()
@@ -1230,7 +1227,7 @@ mod tests {
     fn disabled_controls_and_inspection_leave_saved_state_and_hash_unchanged() {
         let (mut sim, owner) = offline();
         let ty = sim.interner.intern("E1");
-        let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
+        let (entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             1,
             1,
@@ -1244,7 +1241,7 @@ mod tests {
             1,
             false,
         );
-        entity.seldom.selection.set_selected_for_test(true);
+        hot.set_selected_for_test(true);
         sim.substrate.entities.insert_pair((entity, hot));
         let hash = sim.state_hash();
         let before = crate::util::save_codec::serialize(&sim).unwrap();
@@ -1552,7 +1549,7 @@ mod tests {
             (3, enemy, inf, crate::map::entities::EntityCategory::Infantry, true),
             (4, owner, bld, crate::map::entities::EntityCategory::Structure, true),
         ] {
-            let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
+            let (entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
                 id,
                 1,
                 1,
@@ -1566,9 +1563,7 @@ mod tests {
                 1,
                 false,
             );
-            if selected {
-                entity.seldom.selection.set_selected_for_test(true);
-            }
+            hot.set_selected_for_test(selected);
             sim.substrate.entities.insert_pair((entity, hot));
         }
         assert!(sim.trainer_can_promote_selected());
@@ -2478,6 +2473,62 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             sim.apply_debug_tools_tick(&rules);
             assert_eq!(health(&sim, own), 900);
         }
+    }
+
+    #[test]
+    fn auto_repair_prevents_an_iq_rule_from_restarting_paid_repairs() {
+        let rules =
+            crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+                "[General]\nRepairStep=8\nRepairPercent=15%\nRepairRate=.016\n\
+                 [IQ]\nRepairSell=0\n[AI]\nCreditReserve=0\n\
+                 [BuildingTypes]\n0=GAPOWR\n[GAPOWR]\nStrength=1000\nCost=800\n\
+                 Repairable=yes\nClickRepairable=yes\n",
+            ))
+            .unwrap();
+        let (mut sim, owner) = offline();
+        let kind = sim.interner.intern("GAPOWR");
+        let (mut building, hot) = GameEntity::new_at_frame_zero_for_test(
+            1,
+            4,
+            4,
+            0,
+            0,
+            owner,
+            crate::sim::combat::Health::new(500),
+            kind,
+            crate::map::entities::EntityCategory::Structure,
+            0,
+            5,
+            false,
+        );
+        building
+            .seldom
+            .ai_sell_repair
+            .set_ai_repairable_for_test(true);
+        sim.substrate.entities.insert_pair((building, hot));
+        let paid_step = |sim: &mut Simulation| {
+            sim.update_repair_and_power(
+                &rules,
+                1,
+                None,
+                &mut crate::sim::world::FrameEffects::default(),
+            );
+        };
+        let credits = sim.houses[&owner].economy().credits();
+        sim.set_cheat_flags(CheatFlags {
+            auto_repair: true,
+            ..Default::default()
+        })
+        .unwrap();
+        sim.apply_debug_tools_tick(&rules);
+        paid_step(&mut sim);
+        assert_eq!(sim.substrate.entities.health(1).unwrap().current(), 510);
+        assert_eq!(sim.houses[&owner].economy().credits(), credits);
+        // The same rule starts a paid repair again once the trainer is off.
+        sim.set_cheat_flags(CheatFlags::default()).unwrap();
+        paid_step(&mut sim);
+        assert_eq!(sim.substrate.entities.health(1).unwrap().current(), 518);
+        assert!(sim.houses[&owner].economy().credits() < credits);
     }
 
     #[test]

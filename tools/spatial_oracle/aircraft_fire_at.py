@@ -5,7 +5,7 @@ on the scratch Aircraft of aircraft_guard.py: a clone of the Aircraft vtable 0x0
 only the slots below replaced by scratch INT3 stubs, entry hooks at native callees, the same
 per-row assertions (native cleanup, EBX/EBP/ESI/EDI preserved, no read of unsupplied scratch
 bytes) and, here, no write outside the stack but the bullet's velocity +0xE8..+0xFF. The log
-uses the vocabulary of the FireAtHost methods of src/sim/aircraft/fire_at.rs.
+uses the vocabulary of the FireAtHost methods of src/sim/aircraft/fire_at_tests.rs.
 
 Stubs: GetWeapon vt+0x3F8 (0x0070E140; asserts slot 0, answers a WeaponStruct whose type has
 the row's Speed +0xA8) and UnInit vt+0xF8 (0x004DE5D0). Entry hooks: TechnoClass::FireAt

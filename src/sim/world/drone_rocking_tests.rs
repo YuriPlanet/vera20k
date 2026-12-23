@@ -1039,7 +1039,10 @@ fn stock_drone_monotonic_bites_match_native_state_rng_spark_births_and_flh() {
                     state["spark_spawn_frames"]
                 );
                 assert_eq!(json!(system.done_spawning()), state["time_to_die"]);
-                assert_eq!(json!(system.in_logic_vector()), state["logic"]);
+                assert_eq!(
+                    json!(scene.sim.in_logic_vector(system.stable_id())),
+                    state["logic"]
+                );
                 assert!(system.alive() && !system.in_limbo());
                 assert!(
                     system.owner_entity().is_none()

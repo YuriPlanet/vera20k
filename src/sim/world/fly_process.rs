@@ -385,6 +385,7 @@ impl Simulation {
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
                 &mut self.substrate.entities,
+                &self.substrate.spawn_managers,
                 &self.substrate.miners,
                 &mut self.substrate.call_follow_ups,
                 &self.substrate.voxel_anims,
@@ -1053,6 +1054,7 @@ fn fly_horizontal_step(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &mut EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
@@ -1080,11 +1082,7 @@ fn fly_horizontal_step(
     let aircraft = entity.category() == EntityCategory::Aircraft;
     let strafe = aircraft
         && object.is_some_and(|object| {
-            crate::sim::combat::combat_weapon::aircraft_strafes(
-                rules,
-                object,
-                entity.veterancy.rank(),
-            )
+            crate::sim::combat::combat_weapon::aircraft_strafes(rules, object, entity)
         });
     let locked = aircraft
         && entity
@@ -1120,6 +1118,7 @@ fn fly_horizontal_step(
                 occupancy,
                 raw_occupation,
                 &*entities,
+                spawn_managers,
                 voxel_anims,
                 &*interner,
                 terrain_objects,

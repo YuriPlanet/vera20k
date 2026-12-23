@@ -13,25 +13,14 @@ use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ini_value::crt_atoi;
-use crate::sim::anim_class::AnimStore;
-use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
-use crate::sim::particles::ParticleSystemStore;
-use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::smudge_grid::SmudgeGrid;
-use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
-use crate::sim::voxel_anim::VoxelAnimStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::DeferredDeleteQueue;
-use crate::sim::world::LogicVector;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
-use crate::sim::world::SpotlightStore;
-use crate::sim::world::classify_object;
 use std::collections::BTreeSet;
 
 /// Validate this owner's retained identities before the restore coordinator
@@ -41,25 +30,16 @@ use std::collections::BTreeSet;
 /// `ares` is the loading game's `RuleSet::ares_form`, which decides the
 /// Tag flags a registration is checked against.
 pub(crate) fn validate_restored_trigger_runtime(
-    logic: &LogicVector,
-    entities: &EntityStore,
-    anims: &AnimStore,
-    voxel_anims: &VoxelAnimStore,
-    spotlights: &SpotlightStore,
-    particle_systems: &ParticleSystemStore,
+    objects: &crate::sim::world::object_lookup::ObjectStores<'_>,
     pending_delete: &DeferredDeleteQueue,
-    terrain_objects: &TerrainObjectStore,
-    projectiles: &ProjectileStore,
-    waves: &WaveStore,
     teams: &dyn crate::sim::teams::TeamRoster,
     houses: &Houses,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
-    smudge_grid: Option<&SmudgeGrid>,
     triggers: &crate::sim::trigger_runtime::TriggerRuntime,
     ares: bool,
 ) -> Result<(), String> {
     let runtime = triggers;
-    let definitions = &runtime.definitions;
+    let definitions = runtime.tables();
     runtime.module.validate()?;
     if definitions.team_tags.len() != definitions.team_types.len()
         || definitions
@@ -222,20 +202,7 @@ pub(crate) fn validate_restored_trigger_runtime(
             return Err(format!("{attachment:?} references unresolved Tag {index}"));
         }
         let resolves = match attachment {
-            TagAttachment::Object(id) => classify_object(
-                logic,
-                entities,
-                anims,
-                voxel_anims,
-                spotlights,
-                particle_systems,
-                terrain_objects,
-                projectiles,
-                waves,
-                smudge_grid,
-                id,
-            )
-            .is_some(),
+            TagAttachment::Object(id) => objects.get(id).is_some(),
             TagAttachment::Team(id) => teams.team(id).is_some(),
         };
         if !resolves {
@@ -316,7 +283,7 @@ pub fn install_team_ai_registry(
     // already prepared the map and its action-created identities; never
     // replay those reads or replace that tail during AI installation.
     let staged = (!triggers.definitions_prepared).then(|| RuntimeDefinitions::read_teams(registry));
-    let definitions = staged.as_ref().unwrap_or(&triggers.definitions);
+    let definitions = staged.as_ref().unwrap_or(triggers.tables());
     let (team_definitions, diagnostics) =
         crate::sim::teams::TeamDefinitions::from_prepared_ini_registry(
             registry,
@@ -326,7 +293,7 @@ pub fn install_team_ai_registry(
         );
     teams.install_definitions(team_definitions);
     if let Some(definitions) = staged {
-        triggers.definitions = definitions;
+        triggers.definitions = definitions.into();
     }
     for diagnostic in &diagnostics {
         log::warn!("Team AI install diagnostic: {diagnostic:?}");
@@ -435,7 +402,7 @@ pub fn initialize_trigger_definitions(
         }
     }
     *triggers = TriggerRuntime {
-        definitions,
+        definitions: definitions.into(),
         definitions_prepared: true,
         locals_set,
         ..TriggerRuntime::default()
@@ -496,7 +463,7 @@ pub(super) fn construct_trigger_tag(
     }));
     triggers.indexes.tag_attachments.push(Vec::new());
     triggers.tag_order.push(tag_index);
-    let mut next = triggers.definitions.tag_types[type_index].trigger;
+    let mut next = triggers.tables().tag_types[type_index].trigger;
     let mut first_visited: Option<usize> = None;
     let mut visited_overflow: Option<BTreeSet<usize>> = None;
     let difficulty = trigger_difficulty(session, &*triggers);
@@ -531,7 +498,7 @@ pub(super) fn construct_trigger_tag(
         triggers.trigger_order.push(index);
         // Reset726400 runs BEFORE enabled/difficulty admission.
         Simulation::reset_trigger_timers(session, &mut *rng, &mut *triggers, index);
-        let typ = &triggers.definitions.trigger_types[type_index];
+        let typ = &triggers.tables().trigger_types[type_index];
         let enabled = typ.enabled && typ.admits_difficulty(difficulty);
         next = typ.linked;
         triggers.triggers[index]
@@ -572,12 +539,14 @@ impl Simulation {
             return;
         };
         let type_index = trigger.type_index;
-        let event_count = trigger_runtime.definitions.trigger_types[type_index]
+        let event_count = trigger_runtime.tables().trigger_types[type_index]
             .events
             .len();
         for ordinal in 0..event_count {
-            let event =
-                &trigger_runtime.definitions.trigger_types[type_index].events[ordinal].condition;
+            let event = &trigger_runtime
+                .definitions
+                .event(type_index, ordinal)
+                .condition;
             let duration = match event.kind {
                 13 => event.value.wrapping_mul(LOGICAL_FRAMES_PER_SECOND),
                 51 => {
@@ -618,7 +587,7 @@ pub fn install_authored_cell_trigger_tags(
             continue;
         };
         //4AD20C resolves the allocating TagType factory before admission.
-        let Some(type_index) = triggers.definitions.tag_type(name) else {
+        let Some(type_index) = triggers.definitions.change(|tables| tables.tag_type(name)) else {
             continue;
         };
         let packed = crt_atoi(key);
@@ -669,8 +638,8 @@ pub fn classify_map_triggers(
         return;
     }
     let ares = rules.ares_form();
-    for type_index in 0..triggers.definitions.tag_types.len() {
-        let flags = triggers.definitions.classification(type_index, ares);
+    for type_index in 0..triggers.tables().tag_types.len() {
+        let flags = triggers.tables().classification(type_index, ares);
         if flags & 4 != 0 {
             let tag = shared_trigger_tag(session, rng, triggers, type_index);
             triggers.map_tags.push(tag);
@@ -681,9 +650,9 @@ pub fn classify_map_triggers(
         }
         if flags & 8 != 0 {
             let tag = shared_trigger_tag(session, rng, triggers, type_index);
-            let owner = triggers.definitions.tag_types[type_index]
+            let owner = triggers.tables().tag_types[type_index]
                 .trigger
-                .and_then(|t| triggers.definitions.trigger_types[t].owner.as_deref());
+                .and_then(|t| triggers.tables().trigger_types[t].owner.as_deref());
             if let Some(house) = resolve_trigger_house(interner, &*houses, owner, rules) {
                 triggers.house_tags.entry(house).or_default().push(tag);
             }
@@ -691,13 +660,13 @@ pub fn classify_map_triggers(
     }
     // Fill684EC3 counts each AllowWin TagType after registration, even
     // disabled ones. It counts definition families, not attached refs.
-    for type_index in 0..triggers.definitions.tag_types.len() {
-        if !triggers.definitions.has_action(type_index, 15) {
+    for type_index in 0..triggers.tables().tag_types.len() {
+        if !triggers.tables().has_action(type_index, 15) {
             continue;
         }
-        let owner = triggers.definitions.tag_types[type_index]
+        let owner = triggers.tables().tag_types[type_index]
             .trigger
-            .and_then(|t| triggers.definitions.trigger_types[t].owner.as_deref());
+            .and_then(|t| triggers.tables().trigger_types[t].owner.as_deref());
         if let Some(house) = resolve_trigger_house(interner, &*houses, owner, rules)
             && let Some(house) = houses.get_mut(&house)
         {
@@ -744,7 +713,7 @@ pub(crate) fn attach_object_trigger_tag(
     name: Option<&str>,
 ) {
     let type_index = name.and_then(|name| {
-        triggers.definitions.tag_types.iter().position(|typ| {
+        triggers.tables().tag_types.iter().position(|typ| {
             typ.id.eq_ignore_ascii_case(name) || typ.name.eq_ignore_ascii_case(name)
         })
     });
@@ -763,7 +732,7 @@ pub fn attach_team_trigger_tag(
     team: u64,
     team_type: crate::sim::intern::InternedId,
 ) {
-    let team_types_len = triggers.definitions.team_types.len();
+    let team_types_len = triggers.tables().team_types.len();
     if triggers.indexes.team_type_tag_cache.0 != team_types_len {
         triggers.indexes.team_type_tag_cache.0 = team_types_len;
         triggers.indexes.team_type_tag_cache.1.clear();
@@ -771,13 +740,31 @@ pub fn attach_team_trigger_tag(
     let type_index = if let Some(&cached) = triggers.indexes.team_type_tag_cache.1.get(&team_type) {
         cached
     } else {
-        let definitions = &triggers.definitions;
+        if triggers.indexes.team_type_tag_by_name.0 != team_types_len {
+            let built = {
+                // The linear scan took the first ASCII-case-insensitive match;
+                // keep that order when building the transient name index.
+                let definitions = triggers.tables();
+                let mut by_name = crate::util::lookup_hash::LookupMap::default();
+                for (index, id) in definitions.team_types.iter().enumerate() {
+                    let key = id.to_ascii_lowercase();
+                    by_name
+                        .entry(key)
+                        .or_insert(definitions.team_tags.get(index).copied().flatten());
+                }
+                by_name
+            };
+            triggers.indexes.team_type_tag_by_name = (team_types_len, built);
+        }
         let name = interner.resolve(team_type);
-        let resolved = definitions
-            .team_types
-            .iter()
-            .position(|id| id.eq_ignore_ascii_case(name))
-            .and_then(|index| definitions.team_tags[index]);
+        let key = name.to_ascii_lowercase();
+        let resolved = triggers
+            .indexes
+            .team_type_tag_by_name
+            .1
+            .get(&key)
+            .copied()
+            .flatten();
         triggers
             .indexes
             .team_type_tag_cache
@@ -877,16 +864,16 @@ pub(crate) fn delete_live_tag(
     // Active-start destructor6E4F60 searches AFTER detach:
     // Find=-1 therefore still decrements the signed cursor.
     let flags = trigger_runtime
-        .definitions
+        .tables()
         .classification(typ, rules.ares_form());
     trigger_runtime.adjust_tag_destructor_cursors(flags, game_state, started);
-    if (game_state as u8) != 0 && started && trigger_runtime.definitions.has_action(typ, 15) {
+    if (game_state as u8) != 0 && started && trigger_runtime.tables().has_action(typ, 15) {
         // Destructor uses the live reversed-chain head's owner.
         let owner = triggers
             .first()
             .and_then(|&t| trigger_runtime.trigger(t))
             .and_then(|t| {
-                trigger_runtime.definitions.trigger_types[t.type_index]
+                trigger_runtime.tables().trigger_types[t.type_index]
                     .owner
                     .as_deref()
             });

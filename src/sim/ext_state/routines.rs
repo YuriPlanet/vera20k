@@ -28,6 +28,7 @@ use crate::sim::combat::{TargetKind, combat_weapon};
 use crate::sim::command::Command;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_state::ModuleSource;
+use crate::sim::game_entity::GameEntityRuntime;
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::mission::MissionType;
@@ -1199,18 +1200,19 @@ fn step_air_split(
     if !actor.is_aircraft {
         return RoutineStep::Fallback;
     }
+    // Rotate to the next target only after ordnance was actually expended,
+    // including single-ammo aircraft that drop straight to 0 / Reload.
+    if phase.last_ammo > 0 && actor.ammo_current < phase.last_ammo {
+        phase.wave = phase.wave.wrapping_add(1);
+        phase.target = None;
+        phase.last_goal = None;
+    }
+
     // Wait without interrupting reloading, docking, or empty-ammo return runs.
     if actor.aircraft_reloading_or_empty() {
         phase.last_ammo = actor.ammo_current;
         phase.stage = RoutineStage::Reload;
         return RoutineStep::Wait(params.hold_frames.max(1));
-    }
-
-    // Rotate to the next target only after ordnance was actually expended.
-    if phase.last_ammo > 0 && actor.ammo_current < phase.last_ammo {
-        phase.wave = phase.wave.wrapping_add(1);
-        phase.target = None;
-        phase.last_goal = None;
     }
     phase.last_ammo = actor.ammo_current;
 
@@ -1272,13 +1274,12 @@ impl SimRoutineOracle<'_> {
                         &self.sim.interner,
                         &self.sim.session,
                         &self.sim.houses,
-                        &self.sim.fog,
+                        self.sim.fog.simulation_sight(self.actor_owner),
                         &self.sim.house_alliances,
                         self.sim.map.resolved_terrain.as_ref(),
                         self.rules,
                         entity,
                         status,
-                        self.actor_owner,
                     )
                 } else {
                     crate::sim::world::object_visible_on_known_cell(
@@ -1301,9 +1302,7 @@ impl SimRoutineOracle<'_> {
                     &self.sim.interner,
                 );
                 let blink = entity
-                    .seldom
-                    .disguise
-                    .as_ref()
+                    .disguise_state()
                     .map_or(0, |d| d.blink_remaining(self.binary_frame));
                 matches!(
                     disguise_rejects_candidate(disguised, self.actor_detect_disguise, blink, true),
@@ -2181,6 +2180,79 @@ mod tests {
                 &mut oracle
             ),
             RoutineStep::Wait(params.hold_frames)
+        );
+    }
+
+    #[test]
+    fn air_split_rotates_targets_for_single_ammo_aircraft_across_reload() {
+        let grid = grid_with(2, &[(0, 1)], &[(10, 1, (10, 10)), (20, 1, (11, 10))]);
+        let mut oracle = StubOracle::default();
+        let params = RoutineParams {
+            radius_cells: 12,
+            hold_frames: 4,
+            ..Default::default()
+        };
+        let mut cands = Vec::new();
+
+        // Single-ammo aircraft (Harrier / Black Eagle): ammo 1 -> 0 (reload) -> 1.
+        let mut jet = base_actor((5, 10));
+        jet.is_aircraft = true;
+        jet.ammo_max = 1;
+        jet.ammo_current = 1;
+        let mut phase = RoutinePhase {
+            wave: 0,
+            last_ammo: 1,
+            ..Default::default()
+        };
+
+        // Wave 0 attacks target 10.
+        assert_eq!(
+            step_routine(
+                RoutineKind::AirSplit,
+                0,
+                &jet,
+                &grid,
+                &mut phase,
+                &params,
+                &mut cands,
+                &mut oracle
+            ),
+            RoutineStep::Goal(RoutineGoal::Attack(10))
+        );
+
+        // Ordnance expended (ammo 1 -> 0): aircraft enters reload wait AND
+        // advances wave / clears target so the next sortie rotates to 20.
+        jet.ammo_current = 0;
+        assert_eq!(
+            step_routine(
+                RoutineKind::AirSplit,
+                0,
+                &jet,
+                &grid,
+                &mut phase,
+                &params,
+                &mut cands,
+                &mut oracle
+            ),
+            RoutineStep::Wait(params.hold_frames)
+        );
+        assert_eq!(phase.wave, 1);
+        assert_eq!(phase.target, None);
+
+        // Reload completes (ammo 0 -> 1): aircraft now picks target 20.
+        jet.ammo_current = 1;
+        assert_eq!(
+            step_routine(
+                RoutineKind::AirSplit,
+                0,
+                &jet,
+                &grid,
+                &mut phase,
+                &params,
+                &mut cands,
+                &mut oracle
+            ),
+            RoutineStep::Goal(RoutineGoal::Attack(20))
         );
     }
 }

@@ -279,12 +279,7 @@ impl Reader<'_> {
                 Some(_) => return (0, Status::Unsupported),
             },
             "DisguiseType" | "DisguiseOwner" => {
-                let Some(disguise) = entity
-                    .seldom
-                    .disguise
-                    .as_ref()
-                    .filter(|disguise| disguise.is_disguised())
-                else {
+                let Some(disguise) = entity.active_disguise() else {
                     return (0, Status::Ok);
                 };
                 if name == "DisguiseOwner" {
@@ -359,6 +354,7 @@ impl Reader<'_> {
                     let (in_range, can_fire) = target_check(
                         self.occupancy,
                         self.entities,
+                        self.spawn_managers,
                         self.bombs,
                         self.voxel_anims,
                         self.interner,
@@ -562,6 +558,11 @@ impl Reader<'_> {
         reference: Ref,
         name: &str,
     ) -> Result<Option<Result<String, Status>>, Invalid> {
+        if let Ref::House(index) = reference
+            && let Some(text) = self.bot_text(index, name)
+        {
+            return Ok(Some(text));
+        }
         Ok(Some(match (reference, name) {
             (Ref::Type { kind, id }, "Name") => match type_name(self.rules, kind, id)? {
                 Some(text) => Ok(text.to_owned()),
@@ -590,13 +591,12 @@ impl Reader<'_> {
                     self.interner,
                     self.session,
                     self.houses,
-                    self.fog,
+                    self.fog.simulation_sight(viewer),
                     self.alliances,
                     self.resolved_terrain,
                     self.rules,
                     entity,
                     status,
-                    viewer,
                 )),
                 Status::Ok,
             ),
@@ -621,6 +621,7 @@ impl Reader<'_> {
         let (error, no_damage, in_range) = engage_check(
             self.occupancy,
             self.entities,
+            self.spawn_managers,
             self.bombs,
             self.voxel_anims,
             self.interner,

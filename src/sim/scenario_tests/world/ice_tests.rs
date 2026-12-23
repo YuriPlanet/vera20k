@@ -9,6 +9,7 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::occupancy::CellListInsertion;
+use crate::sim::vision_fixtures::FogStateFixtures;
 
 /// Ice1/2/3Set, WaterSet and ShorePieces, apart so no window overlaps.
 const TILES: IceTiles = IceTiles {

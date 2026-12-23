@@ -49,11 +49,7 @@ fn arrive(sim: &mut Simulation, rules: &RuleSet, building: u64, selected: bool) 
         .unwrap();
     sim.substrate
         .entities
-        .get_mut(engineer)
-        .unwrap()
-        .seldom
-        .selection
-        .set_selected_for_test(selected);
+        .set_selected_for_test(engineer, selected);
     sim.substrate
         .mission_assign_exact(engineer, MissionId::from_known(MissionType::Capture), 0)
         .unwrap();

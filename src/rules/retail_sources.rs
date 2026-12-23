@@ -59,7 +59,18 @@ pub fn select_ini(assets: &AssetManager, name: &str) -> Result<SelectedIni, Stri
 /// and every build expands the document's own `[$Include]` and `$Inherits`.
 /// A file that fails to load reads as absent, as a missing one does.
 pub fn select_uimd(assets: &AssetManager) -> Option<IniFile> {
-    match select_optional_ini(assets, "UIMD.INI", assets.ships_ares()) {
+    read_uimd(assets, assets.ships_ares())
+}
+
+/// A mod can put its only campaign setting behind `[#include]`. Scope Ares
+/// reading to the campaign dialog so the sidebar still uses the launch mode.
+/// As for other INIs, `[$Include]` takes precedence when both are present.
+pub fn select_campaign_uimd(assets: &AssetManager) -> Option<IniFile> {
+    read_uimd(assets, true)
+}
+
+fn read_uimd(assets: &AssetManager, ares: bool) -> Option<IniFile> {
+    match select_optional_ini(assets, "UIMD.INI", ares) {
         OptionalIniSelection::Absent => None,
         OptionalIniSelection::Selected(selected) => Some(selected.ini),
         OptionalIniSelection::SelectionFailed(error) => {
@@ -259,8 +270,8 @@ pub struct RetailRulesSources {
     /// The player's Phobos setting (AssetManager::phobos_setting), which
     /// every game this owner loads carries into RuleSet::phobos.
     phobos_setting: crate::util::phobos_launch::PhobosSetting,
-    /// The selected mod supplies the rules root (`AssetManager::mod_supplies`):
-    /// its computers play Original AI unless that root sets `[General] VeraAI=`.
+    /// Whether a mod supplied the rules root, for the historical
+    /// `[General] VeraAI=` default used by older recordings.
     mod_rules: bool,
 }
 

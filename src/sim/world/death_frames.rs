@@ -17,11 +17,6 @@
 //! and its vt+0x37C answers yes (`GameEntity::is_under_emp`).
 //!
 //! No retail ARTMD type sets `DeathFrames=`.
-//!
-//! RESIDUAL: gamemd steps the count before its tube test (`0x007363A4`);
-//! VERA's object turn leaves a tube Unit before this step. A tube Unit is
-//! below ground, so its Crash is refused and the receiver UnInits it: none
-//! counts.
 
 use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -31,7 +26,6 @@ use crate::rules::shp_vehicle_sequence::UnitShpReadState;
 use super::{FrameEffects, Simulation, UninitContext};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
-use crate::sim::movement::foot_mark::foot_mark_remove;
 
 fn unit_death_art(
     entities: &EntityStore,
@@ -98,20 +92,7 @@ impl Simulation {
             return false;
         }
         self.unit_death_explosion(rules, id, &mut Vec::new(), registry, effects);
-        foot_mark_remove(
-            self.playfield_bounds(),
-            &mut self.substrate,
-            &self.interner,
-            &mut self.lifecycle_test_events,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            &mut self.map.overlay_grid,
-            id,
-            rules,
-            registry,
-        );
+        self.foot_mark_remove(id, rules, registry);
         self.uninit_with_context(id, UninitContext::new(rules).with_effects(effects));
         true
     }

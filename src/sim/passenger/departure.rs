@@ -113,10 +113,7 @@ pub fn depart_cargo_head(
         .entities
         .get(passenger_id)
         .and_then(|passenger| passenger.passenger_role().carrier_link());
-    let link = CarrierLink {
-        transport_id,
-        open_topped: prior.is_some_and(|link| link.open_topped),
-    };
+    let link = CarrierLink::new(transport_id, prior.is_some_and(|link| link.open_topped()));
     let result = attempt(sim, passenger_id, effects);
     // Wasm module `TransportExited` and `PassengerRemoved` (RFC 0001
     // appendix 4.3), once the route placed the passenger.
@@ -150,7 +147,7 @@ pub fn depart_cargo_head(
             &mut sim.substrate,
             &sim.houses,
             rules,
-            link.transport_id,
+            link.transport_id(),
             passenger_id,
             passenger_size,
             route,

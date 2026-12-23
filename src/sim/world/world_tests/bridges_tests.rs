@@ -639,7 +639,7 @@ fn test_structural_bridge_collapse_preserves_dynamic_navigation_and_snapshot() {
         // Move_To before any frame-final projection rebuild; its Process
         // searches the live grid.
         let unit = sim.substrate.entities.get_mut(2).unwrap();
-        unit.seldom.mega_mission = crate::sim::mission::mega_mission::MegaMission::attack_move(
+        *unit.seldom.mega_mission = crate::sim::mission::mega_mission::MegaMission::attack_move(
             Some(crate::sim::combat::TargetKind::Cell(6, 3)),
         );
         assert!(foot_continue_mega_mission(

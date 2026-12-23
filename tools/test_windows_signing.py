@@ -50,8 +50,6 @@ def package_fixture(package):
     (package / "Terrain").mkdir()
     (package / "Terrain/vera_ice.mix").write_bytes(b"tiles")
     (package / "Terrain/vera_ice_tiles.ini").write_bytes(b"tile sets")
-    (package / "Copilots").mkdir()
-    (package / "Copilots/autoplay_copilot.wasm").write_bytes(b"\0asm\x01\0\0\0")
     for filename in signing.PACKAGE_FILES:
         (package / filename).write_bytes(pe_fixture() if filename.endswith(".exe") else b"text")
     (package / signing.LANGUAGES / "vera20k.vi.ini").write_bytes(b"language")
@@ -143,10 +141,6 @@ class WindowsSigningTests(unittest.TestCase):
                                  b"ice crossings")
                 self.assertEqual((package / "Terrain/vera_ice.mix").read_bytes(), b"tiles")
                 self.assertEqual((package / "Terrain/vera_ice_tiles.ini").read_bytes(), b"tile sets")
-                self.assertEqual(
-                    (package / "Copilots/autoplay_copilot.wasm").read_bytes(),
-                    b"\0asm\x01\0\0\0",
-                )
                 output.mkdir()
                 (output / f"{name}-setup.exe").write_bytes(b"setup")
                 return subprocess.CompletedProcess([], 0, b"", b"")
@@ -193,11 +187,6 @@ class WindowsSigningTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "changed the package contents: Terrain/vera_ice.mix"):
                 signing.check_payload(signed, staging)
             tile_file.write_bytes(b"tiles")
-            copilot_file = signed / "Copilots/autoplay_copilot.wasm"
-            copilot_file.write_bytes(b"changed")
-            with self.assertRaisesRegex(RuntimeError, "changed the package contents: Copilots/autoplay_copilot.wasm"):
-                signing.check_payload(signed, staging)
-            copilot_file.write_bytes(b"\0asm\x01\0\0\0")
             map_file = signed / "Maps/Arctic_Circle_16_Ice_Passages.map"
             map_file.write_bytes(b"changed")
             with self.assertRaisesRegex(RuntimeError, "changed the package contents: Maps/Arctic"):

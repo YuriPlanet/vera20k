@@ -48,7 +48,7 @@ KickOutPassengers=                     ; Boolean, Standard vom [General] geerbt
 
 Standardmäßig wirft ein Flugzeug mit Passagier diesen zuerst ab (`Drop_Payload @ 0x00415C60`), statt zu feuern. Mit `KickOutPassengers=no` (oder global `no`, wenn die Waffe nichts überschreibt) überspringt `AircraftClass::Fire_At` (`0x00415EE0`) den Passagierzweig bei `0x00415EEE` und führt `TechnoClass::FireAt` normal aus.
 
-Phobos' `AircraftClass_Fire_KickOutPassengers` (`Ext/Aircraft/Hooks.cpp:455`, Hook `0x00415EEE`, Fortsetzung `0x00415F08`) liest die Waffe am `SelectWeapon(Target)`-Index von `Fire_At`. VERA20K ermittelt denselben Index über die aktuelle Angriffsauswahl und liest den Waffenwert; fehlende Waffe, ausgeschaltetes Phobos oder unveränderter Global-/Standardwert behalten den Original-Auswurf. `<none>` löscht eine Waffenüberschreibung, sodass wieder `[General] AircraftWeapon.KickOutPassengers` geerbt wird.
+Phobos' `AircraftClass_Fire_KickOutPassengers` (`Ext/Aircraft/Hooks.cpp:455`, Hook `0x00415EEE`, Fortsetzung `0x00415F08`) liest die Waffe am `SelectWeapon(Target)`-Index von `Fire_At`. VERA20K wählt die Waffe eines Schusses nur einmal aus und reicht denselben Waffenindex an die Passagierprüfung von `Fire_At` weiter, die den Waffenwert liest; eine fehlende Waffe oder Auswahl, ausgeschaltetes Phobos oder unveränderter Global-/Standardwert behalten den Original-Auswurf. `<none>` löscht eine Waffenüberschreibung, sodass wieder `[General] AircraftWeapon.KickOutPassengers` geerbt wird.
 
 ## Mehrspieler
 

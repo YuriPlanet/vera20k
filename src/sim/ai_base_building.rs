@@ -558,57 +558,78 @@ pub(crate) fn update_production_choices(
     ) {
         return;
     }
-    let choose_units = |entities: &EntityStore,
-                        interner: &StringInterner,
-                        type_tech_levels: &TypeTechLevels,
-                        production: &ProductionState,
-                        session: &ScenarioSession,
-                        debug_tools: &DebugTools,
-                        rng: &mut SimRng,
-                        teams: &dyn TeamRoster,
-                        houses: &mut Houses,
-                        triggers: &TriggerRuntime,
-                        ext_modules: &ExtModules,
-                        kinds: &[UnitChoiceKind]| {
-        for &kind in kinds {
+    let demand = ai_unit_choice::TeamDemand::new(teams, &substrate.entities, owner);
+    let choose_units = |rng: &mut SimRng, houses: &mut Houses, kinds: &[UnitChoiceKind]| {
+        let mut choose = |kind| {
             ai_unit_choice::choose(
-                entities,
+                &demand,
                 interner,
                 type_tech_levels,
                 production,
                 session,
                 debug_tools,
-                &mut *rng,
-                teams,
-                &mut *houses,
+                rng,
+                houses,
                 triggers,
                 ext_modules,
                 rules,
-                owner,
                 kind,
             );
-            // NPSE 2.0 House::Update's C33AB0 wrapper (4F90F2/4F9252)
-            // always asks land, then naval. Mode-2 admission below still
-            // reads the original three choices only.
+        };
+        for &kind in kinds {
+            choose(kind);
+            // NPSE asks land, then naval. Mode 2 still checks only the
+            // original three choices below.
             if rules.npatch() && kind == UnitChoiceKind::Unit {
-                ai_unit_choice::choose(
-                    entities,
-                    interner,
-                    type_tech_levels,
-                    production,
-                    session,
-                    debug_tools,
-                    &mut *rng,
-                    teams,
-                    &mut *houses,
-                    triggers,
-                    ext_modules,
-                    rules,
-                    owner,
-                    UnitChoiceKind::NavalUnit,
-                );
+                choose(UnitChoiceKind::NavalUnit);
             }
         }
+    };
+    let choose_building = |rng: &mut SimRng, houses: &mut Houses| {
+        choose_building(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            type_tech_levels,
+            production,
+            terrain_objects,
+            session,
+            debug_tools,
+            rng,
+            houses,
+            zone_grid,
+            path_grid,
+            terrain,
+            overlays,
+            power_states,
+            triggers,
+            ext_modules,
+            rules,
+            owner,
+            registry,
+        );
+    };
+    let has_factory = |houses: &Houses, ty: &ObjectType| {
+        find_factory(
+            &substrate.entities,
+            interner,
+            type_tech_levels,
+            production,
+            session,
+            debug_tools,
+            houses,
+            triggers,
+            ext_modules,
+            rules,
+            owner,
+            ty,
+            true,
+            true,
+            true,
+        )
+        .is_some()
     };
     const ALL: [UnitChoiceKind; 3] = [
         UnitChoiceKind::Unit,
@@ -619,20 +640,7 @@ pub(crate) fn update_production_choices(
         if let Some(house) = houses.get_mut(&owner) {
             house.ai_production_mut().clear_building_choice();
         }
-        choose_units(
-            &substrate.entities,
-            interner,
-            type_tech_levels,
-            production,
-            session,
-            debug_tools,
-            rng,
-            teams,
-            houses,
-            triggers,
-            ext_modules,
-            &ALL,
-        );
+        choose_units(rng, houses, &ALL);
         return;
     }
     // A campaign runs mode 0's choices (`0x004F9099..0x004F90A1`).
@@ -642,139 +650,28 @@ pub(crate) fn update_production_choices(
         0
     };
     match mode {
-        0 => {
-            choose_building(
-                playfield_bounds,
-                playfield_size_height,
-                object_placement_scope_depth,
-                substrate,
-                interner,
-                type_tech_levels,
-                production,
-                terrain_objects,
-                session,
-                debug_tools,
-                rng,
-                houses,
-                zone_grid,
-                path_grid,
-                terrain,
-                overlays,
-                power_states,
-                triggers,
-                ext_modules,
-                rules,
-                owner,
-                registry,
-            );
-            choose_units(
-                &substrate.entities,
-                interner,
-                type_tech_levels,
-                production,
-                session,
-                debug_tools,
-                rng,
-                teams,
-                houses,
-                triggers,
-                ext_modules,
-                &ALL,
-            );
-        }
-        1 => {
-            choose_building(
-                playfield_bounds,
-                playfield_size_height,
-                object_placement_scope_depth,
-                substrate,
-                interner,
-                type_tech_levels,
-                production,
-                terrain_objects,
-                session,
-                debug_tools,
-                rng,
-                houses,
-                zone_grid,
-                path_grid,
-                terrain,
-                overlays,
-                power_states,
-                triggers,
-                ext_modules,
-                rules,
-                owner,
-                registry,
-            );
+        0 | 1 => {
+            choose_building(rng, houses);
+            if mode == 0 {
+                choose_units(rng, houses, &ALL);
+                return;
+            }
             let choice = houses
                 .get(&owner)
                 .map_or(-1, |house| house.ai_production().building_choice);
-            let buildable = rules.building_type_at(choice).is_some_and(|ty| {
-                find_factory(
-                    &substrate.entities,
-                    interner,
-                    type_tech_levels,
-                    production,
-                    session,
-                    debug_tools,
-                    &*houses,
-                    triggers,
-                    ext_modules,
-                    rules,
-                    owner,
-                    ty,
-                    true,
-                    true,
-                    true,
-                )
-                .is_some()
-            });
+            let buildable = rules
+                .building_type_at(choice)
+                .is_some_and(|ty| has_factory(houses, ty));
             if !buildable {
-                choose_units(
-                    &substrate.entities,
-                    interner,
-                    type_tech_levels,
-                    production,
-                    session,
-                    debug_tools,
-                    rng,
-                    teams,
-                    houses,
-                    triggers,
-                    ext_modules,
-                    &ALL,
-                );
+                choose_units(rng, houses, &ALL);
             }
         }
         2 => {
-            choose_units(
-                &substrate.entities,
-                interner,
-                type_tech_levels,
-                production,
-                session,
-                debug_tools,
-                rng,
-                teams,
-                houses,
-                triggers,
-                ext_modules,
-                &[UnitChoiceKind::Unit],
-            );
+            choose_units(rng, houses, &[UnitChoiceKind::Unit]);
             if !unit_choice_is_harvester(interner, &*houses, rules, owner) {
                 choose_units(
-                    &substrate.entities,
-                    interner,
-                    type_tech_levels,
-                    production,
-                    session,
-                    debug_tools,
                     rng,
-                    teams,
                     houses,
-                    triggers,
-                    ext_modules,
                     &[UnitChoiceKind::Infantry, UnitChoiceKind::Aircraft],
                 );
             }
@@ -787,52 +684,10 @@ pub(crate) fn update_production_choices(
                 index != -1
                     && !rules
                         .type_array_at(kind.category(), index)
-                        .is_some_and(|ty| {
-                            find_factory(
-                                &substrate.entities,
-                                interner,
-                                type_tech_levels,
-                                production,
-                                session,
-                                debug_tools,
-                                &*houses,
-                                triggers,
-                                ext_modules,
-                                rules,
-                                owner,
-                                ty,
-                                true,
-                                true,
-                                true,
-                            )
-                            .is_some()
-                        })
+                        .is_some_and(|ty| has_factory(houses, ty))
             });
             if none_chosen || unbuildable {
-                choose_building(
-                    playfield_bounds,
-                    playfield_size_height,
-                    object_placement_scope_depth,
-                    substrate,
-                    interner,
-                    type_tech_levels,
-                    production,
-                    terrain_objects,
-                    session,
-                    debug_tools,
-                    rng,
-                    houses,
-                    zone_grid,
-                    path_grid,
-                    terrain,
-                    overlays,
-                    power_states,
-                    triggers,
-                    ext_modules,
-                    rules,
-                    owner,
-                    registry,
-                );
+                choose_building(rng, houses);
             }
         }
         _ => {}
@@ -1206,7 +1061,9 @@ pub(crate) fn choose_building(
         }
         return;
     }
-    let Some(mut index) = find_node(
+    // VERA improvement (`TowerCaps=`): while no base defense fits its caps,
+    // the generic defense nodes wait.
+    let Some(mut index) = find_node_with(
         substrate,
         interner,
         session,
@@ -1216,6 +1073,7 @@ pub(crate) fn choose_building(
         owner,
         -1,
         registry,
+        Some(type_tech_levels),
     ) else {
         return;
     };
@@ -1224,7 +1082,7 @@ pub(crate) fn choose_building(
     let node_type = plan_node(&*houses, owner, index).type_or_control;
     if !naval_allowed && rules.building_type_at(node_type).is_some_and(|ty| ty.naval) {
         remove_node(&mut *houses, owner, index);
-        let Some(next) = find_node(
+        let Some(next) = find_node_with(
             substrate,
             interner,
             session,
@@ -1234,6 +1092,7 @@ pub(crate) fn choose_building(
             owner,
             -1,
             registry,
+            Some(type_tech_levels),
         ) else {
             return;
         };
@@ -2448,7 +2307,7 @@ fn exit_building_placement(
             );
             log::info!(
                 "{} placed {} at ({}, {})",
-                sim.interner.resolve(owner),
+                sim.house_display_name(owner),
                 ty.id,
                 site.0,
                 site.1
@@ -2582,29 +2441,38 @@ fn open_site(
     }
     // A distant expansion or an allied construction area may be the first
     // part of this house's build area to reach a usable shore.
+    let has_mobile = rules.has_mobile_base_normal();
     substrate.entities.iter_sorted().find_map(|(id, provider)| {
         let status = substrate.entities.status(id)?;
-        if provider.category() != EntityCategory::Structure
-            || status.in_limbo()
+        let category = provider.category();
+        if status.in_limbo()
             || status.is_dying()
+            || (category != EntityCategory::Structure && !has_mobile)
         {
             return None;
         }
-        let provider_type = interner.object_type(provider.type_ref(), rules)?;
-        let own = provider.owner() == owner;
-        let allied = session.game_options().build_off_ally
-            && provider_type.eligibile_for_ally_building
-            && (own
-                || crate::map::houses::is_allied_with(
-                    alliances.as_map(),
-                    interner.resolve(provider.owner()),
-                    name,
-                ));
-        let anchor = (provider.position.rx(), provider.position.ry());
-        if anchor == center || !(own && provider_type.base_normal || allied) {
+        let provider_type = crate::sim::world::entity_object_type(interner, provider, rules)?;
+        if !crate::sim::production::entity_provides_build_area_for_owner(
+            provider,
+            status,
+            provider_type,
+            interner,
+            session,
+            alliances,
+            rules,
+            name,
+        ) {
             return None;
         }
-        let (w, h) = provider_type.foundation.dimensions();
+        let anchor = (provider.position.rx(), provider.position.ry());
+        if anchor == center {
+            return None;
+        }
+        let (w, h) = if category == EntityCategory::Structure {
+            provider_type.foundation.dimensions()
+        } else {
+            (1, 1)
+        };
         let reach = crate::sim::production::build_area_reach_cells(ty)
             .saturating_add(i32::from(w.max(h)))
             .clamp(0, OPEN_SITE_REACH);
@@ -3643,6 +3511,30 @@ fn anti_air_only(rules: &RuleSet, ty: &ObjectType) -> bool {
         && !projectiles().any(|projectile| projectile.is_none_or(|projectile| projectile.ag))
 }
 
+impl Simulation {
+    /// A lost building can leave a filled node before the next open one.
+    /// Reopen that node for the commander before it advances a replacement.
+    /// Keep the failure count so a blocked site still yields to other work.
+    pub fn reopen_lost_base_node(&mut self, owner: InternedId, wanted: i32) {
+        let Some(house) = self.houses.get_mut(&owner) else {
+            return;
+        };
+        let plan = house.base_plan_mut();
+        let Some(index) = plan.nodes().iter().position(|node| {
+            node.type_or_control == wanted && node_building(&self.substrate, owner, node).is_none()
+        }) else {
+            return;
+        };
+        let mut node = plan.nodes()[index];
+        if node.filled {
+            node.filled = false;
+            node.packed_cell = 0;
+            plan.remove(index);
+            plan.insert(index, node);
+        }
+    }
+}
+
 /// `BaseClass::Find_Node @ 0x0042EB50` for BuildingType index `wanted`, or
 /// the first open node when `wanted` is -1. A node is open when
 /// [`node_satisfied`] rejects it. The nonzero mode arm for -1 (`0x0042EB76`)
@@ -3659,10 +3551,33 @@ pub(crate) fn find_node(
     wanted: i32,
     registry: Option<&OverlayTypeRegistry>,
 ) -> Option<usize> {
+    find_node_with(
+        substrate, interner, session, houses, overlays, rules, owner, wanted, registry, None,
+    )
+}
+
+/// [`find_node`]; given the type tech levels, the generic defense nodes
+/// also wait while `TowerCaps=` lets no base defense go up
+/// ([`crate::sim::ai_base_defense::capped_defenses_wait`]), as those
+/// [`defer_new_defenses`] holds back do.
+pub(crate) fn find_node_with(
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &mut Houses,
+    overlays: Option<&OverlayGrid>,
+    rules: &RuleSet,
+    owner: InternedId,
+    wanted: i32,
+    registry: Option<&OverlayTypeRegistry>,
+    type_tech_levels: Option<&TypeTechLevels>,
+) -> Option<usize> {
     let policy = session.rule_policy().ai_base();
     let tech_walls = crate::sim::ai_tech_sites::tech_walls_enabled(&*houses, rules, owner);
     let mut index = 0;
     let mut defer = None;
+    let mut capped = None;
+    let mut towers = None;
     // The count is re-read every step (`0x0042EBAE`).
     while index < houses.get(&owner)?.base_plan().nodes().len() {
         let node = plan_node(&*houses, owner, index);
@@ -3688,7 +3603,19 @@ pub(crate) fn find_node(
             // in the plan and keep looking for economy or tech work.
             if node.type_or_control == -1 && !node.filled {
                 let house = houses.get(&owner)?;
-                if *defer.get_or_insert_with(|| {
+                if *capped.get_or_insert_with(|| {
+                    type_tech_levels.is_some_and(|type_tech_levels| {
+                        crate::sim::ai_base_defense::capped_defenses_wait(
+                            &substrate.entities,
+                            interner,
+                            type_tech_levels,
+                            &*houses,
+                            rules,
+                            owner,
+                            session.binary_frame(),
+                        )
+                    })
+                }) || *defer.get_or_insert_with(|| {
                     defer_new_defenses(
                         substrate,
                         interner,
@@ -3701,6 +3628,31 @@ pub(crate) fn find_node(
                     index += 1;
                     continue;
                 }
+            }
+            // VERA improvement (`TowerCaps=`): a defense past the cap the
+            // threat it has seen sets, or without power for it, waits, be
+            // it new or one that fell.
+            if let Some(ty) = rules.building_type_at(node.type_or_control)
+                && houses
+                    .get(&owner)
+                    .is_some_and(|house| house.commander_caps_towers(rules))
+                && crate::sim::ai_tower_caps::tower(rules, ty).is_some()
+                && !towers
+                    .get_or_insert_with(|| {
+                        crate::sim::ai_tower_caps::Towers::of_house(
+                            &substrate.entities,
+                            interner,
+                            &*houses,
+                            rules,
+                            owner,
+                            session.binary_frame(),
+                        )
+                    })
+                    .allows(rules, ty)
+                && !node_satisfied(substrate, overlays, rules, owner, &node, registry)
+            {
+                index += 1;
+                continue;
             }
             // Phobos `BaseClass_GetBaseNodeIndex_CheckValidBaseNode @
             // 0x42EB8E` hooks this arm's `0x50CAD0` call: a placed node whose

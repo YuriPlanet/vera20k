@@ -26,6 +26,82 @@ fn allow_deploy_controlled_mcv_enters_the_match_digest_only_with_phobos() {
 }
 
 #[test]
+fn phobos_berzerk_nonprovocative_and_threat_delay_enter_the_match_digest() {
+    let base = RuleSet::from_ini(&IniFile::from_str("[Warheads]\n0=WH\n[WH]\n")).unwrap();
+    let mut stock = base.clone();
+    stock.phobos_globals.allow_berzerk_on_allies = true;
+    stock.mind_control.mind_control_threat_delay = 120;
+    stock
+        .warhead_mut("WH")
+        .unwrap()
+        .set_nonprovocative_for_test(true);
+    stock
+        .warhead_mut("WH")
+        .unwrap()
+        .set_mind_control_threat_delay_for_test(Some(30));
+    assert_eq!(
+        base.simulation_config_hash(),
+        stock.simulation_config_hash(),
+        "the Phobos keys change nothing while the master switch is off"
+    );
+
+    let mut phobos = base.clone();
+    phobos.set_phobos_for_test(true);
+    let base_hash = phobos.simulation_config_hash();
+    let changed = |mutate: &dyn Fn(&mut RuleSet)| {
+        let mut rules = phobos.clone();
+        mutate(&mut rules);
+        rules.simulation_config_hash() != base_hash
+    };
+    assert!(changed(&|rules| {
+        rules.phobos_globals.allow_berzerk_on_allies = true;
+    }));
+    assert!(changed(&|rules| {
+        rules.mind_control.mind_control_threat_delay = 120;
+    }));
+    assert!(changed(&|rules| {
+        rules
+            .warhead_mut("WH")
+            .unwrap()
+            .set_nonprovocative_for_test(true);
+    }));
+    assert!(changed(&|rules| {
+        rules
+            .warhead_mut("WH")
+            .unwrap()
+            .set_mind_control_threat_delay_for_test(Some(0));
+    }));
+}
+
+#[test]
+fn phobos_nonprovocative_digest_is_case_and_order_insensitive() {
+    let make = |list: &str, sections: &str| {
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[Warheads]\n{list}\n{sections}"
+        )))
+        .unwrap();
+        rules.set_phobos_for_test(true);
+        // The raw INI spelling and section order stay in the source hash;
+        // this test isolates the resolved Nonprovocative digest block.
+        rules.source_ini_hash = 0;
+        rules
+    };
+    let canonical = make("0=WH\n1=Other\n", "[WH]\nNonprovocative=yes\n[Other]\n");
+    let mixed_case = make("0=wH\n1=oThEr\n", "[wH]\nNonprovocative=yes\n[oThEr]\n");
+    let reordered = make("0=Other\n1=WH\n", "[WH]\nNonprovocative=yes\n[Other]\n");
+    assert_eq!(
+        canonical.simulation_config_hash(),
+        mixed_case.simulation_config_hash(),
+        "the nonprovocative digest hashes upper-case IDs, not section spelling"
+    );
+    assert_eq!(
+        canonical.simulation_config_hash(),
+        reordered.simulation_config_hash(),
+        "the nonprovocative digest sorts entries by ID"
+    );
+}
+
+#[test]
 fn simulation_config_hash_covers_registered_slot_names_offsets_and_runtime() {
     let ini = IniFile::from_str("[BuildingTypes]\n0=B\n[B]\nImage=BODY\n[Animations]\n0=N\n1=D\n");
     let make = |slot: &str, runtime: &str| {
@@ -534,6 +610,10 @@ fn simulation_config_hash_covers_radiation_globals_and_weapon_rad_level() {
             Box::new(|rules| rules.radiation.application_delay_building += 1),
         ),
         (
+            "RadBuildingDamageMaxCount",
+            Box::new(|rules| rules.radiation.building_damage_max_count += 1),
+        ),
+        (
             "RadLevelMax",
             Box::new(|rules| rules.radiation.level_max += 1),
         ),
@@ -604,12 +684,6 @@ fn simulation_config_hash_covers_radiation_globals_and_weapon_rad_level() {
         base,
         "weapon RadLevel="
     );
-
-    // Phobos reads this counter but never increments it, so changing it
-    // cannot change play and must not refuse a multiplayer start by itself.
-    let mut inert = rules.clone();
-    inert.radiation.building_damage_max_count += 1;
-    assert_eq!(inert.simulation_config_hash(), base);
 }
 
 #[test]
@@ -752,6 +826,49 @@ fn simulation_config_hash_covers_phobos_warhead_animation_rules() {
         with_art("Ares=yes\nPhobos=no", "").simulation_config_hash(),
         with_art("Ares=yes\nPhobos=no", "MakeInfantryOwner=Invoker\n").simulation_config_hash(),
         "an Ares default MakeInfantryOwner=Invoker does not perturb the non-Phobos digest"
+    );
+}
+
+#[test]
+fn simulation_config_hash_drops_unknown_and_duplicate_spelling_splash_names() {
+    let make = |splash: Option<&str>| {
+        let splash = splash.map_or(String::new(), |list| format!("SplashList={list}\n"));
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n[CombatDamage]\nSplashList=B\n\
+             [Warheads]\n0=WH\n[WH]\nAnimList=A\n{splash}\
+             [Animations]\n0=A\n1=B\n"
+        )))
+        .unwrap();
+        // The INI text differs in these cases; compare only the projected
+        // simulation configuration.
+        rules.source_ini_hash = 0;
+        rules
+    };
+    let unknown = make(Some("UNKNOWN"));
+    let another_unknown = make(Some("OTHER,UNKNOWN"));
+    let mixed = make(Some("A,UNKNOWN"));
+    let known = make(Some("A"));
+    let lower = make(Some("a"));
+    let uppercase = make(Some("A"));
+    assert_eq!(
+        unknown.simulation_config_hash(),
+        another_unknown.simulation_config_hash(),
+        "unknown SplashList names are dropped before the Phobos digest"
+    );
+    assert_eq!(
+        mixed.simulation_config_hash(),
+        known.simulation_config_hash(),
+        "dropping an unknown name leaves the same effective list"
+    );
+    assert_eq!(
+        lower.simulation_config_hash(),
+        uppercase.simulation_config_hash(),
+        "SplashList names canonicalize to the final animation registry"
+    );
+    assert_ne!(
+        make(None).simulation_config_hash(),
+        unknown.simulation_config_hash(),
+        "a present SplashList that resolves empty still overrides the global fallback"
     );
 }
 
@@ -902,7 +1019,10 @@ fn simulation_config_hash_covers_phobos_curtain_settings() {
     effect.source_ini_hash = base.source_ini_hash;
     assert!(effect.phobos(), "the key turns Phobos on");
     assert_eq!(
-        effect.invulnerability_globals.iron_curtain.effect_on_organics,
+        effect
+            .invulnerability_globals
+            .iron_curtain
+            .effect_on_organics,
         crate::rules::invulnerability_rules::IronCurtainEffect::Ignore,
         "the global key is parsed"
     );
@@ -957,7 +1077,6 @@ fn simulation_config_hash_covers_phobos_curtain_settings() {
     );
 }
 
-#[cfg(feature = "phobos")]
 #[test]
 fn simulation_config_hash_covers_warhead_jumpjet_overrides() {
     let make = |keys: &str| {

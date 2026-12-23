@@ -59,6 +59,29 @@ fn ares_emp_ai_global_mission_uses_production_layers_and_config_hash() {
 }
 
 #[test]
+fn phobos_splash_list_resolves_against_the_final_layered_animation_registry() {
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[General]\nPhobos=yes\n[Warheads]\n0=LateSplashWH\n\
+         [LateSplashWH]\nAnimList=EARLY\nSplashList=late,MISSING,EARLY\n",
+    ));
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[Animations]\n0=Late\n1=Early\n"),
+    );
+    let rules = RuleSet::from_rules_layers(&layers).expect("layered SplashList rules parse");
+    let warhead = rules.warhead("latesplashwh").unwrap();
+    assert_eq!(
+        warhead.phobos_anim.splash_list,
+        Some(vec!["LATE".into(), "EARLY".into()]),
+        "the final animation registry canonicalizes names and drops unknown tokens"
+    );
+    assert_eq!(
+        warhead.phobos_anim.splash_list_names(&rules),
+        ["LATE", "EARLY"]
+    );
+}
+
+#[test]
 fn registry_only_warhead_loads_through_rules_layer_stack() {
     let mut layers = RulesLayerStack::new(IniFile::from_str("[General]\n"));
     layers.push(

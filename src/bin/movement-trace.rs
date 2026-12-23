@@ -32,17 +32,7 @@ fn main() -> Result<()> {
     let log = Arc::new(ReplayLog::load(Path::new(&args[1]))?);
     let start = log.standalone_startup()?;
     let map = &log.header.map_name;
-    let mut scene = headless_scenario::load_with_launch_and_ini(
-        Path::new(&args[2]),
-        map,
-        start.seed(),
-        start.launch_descriptor(map)?,
-        &Default::default(),
-        start.recorded_game_mode(),
-        Some(start.native_id_prefix()?),
-        None,
-    )
-    .map_err(anyhow::Error::msg)?;
+    let mut scene = headless_scenario::load_replay_start(Path::new(&args[2]), map, start)?;
     prepare_authored_replay_world(&mut scene.runtime.simulation);
     let mut playback = ReplayPlayback::prepare(
         &mut scene.runtime,

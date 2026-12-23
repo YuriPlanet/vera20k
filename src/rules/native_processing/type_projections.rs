@@ -1135,6 +1135,51 @@ impl ProcessedRulesLayers {
             })
     }
 
+    /// Phobos `WarheadTypeExt::Parasite.*` values after the ordered passes:
+    /// particle-system name, disable override, culling target and nullable
+    /// grapple animation.
+    pub(crate) fn warhead_parasite_states(
+        &self,
+    ) -> impl Iterator<
+        Item = (
+            &str,
+            Option<&str>,
+            Option<bool>,
+            crate::rules::phobos_crit::AffectedTarget,
+            Option<Option<&str>>,
+        ),
+    > {
+        self.native_type_construction_trace
+            .registry_state()
+            .families
+            .get(&RulesTypeFamily::Warhead)
+            .into_iter()
+            .flatten()
+            .map(|member| {
+                let state = &member.warhead_parasite;
+                (
+                    member.native_stored_id.as_str(),
+                    state.particle_system.as_deref(),
+                    state.disable_particle_system,
+                    state.culling_target,
+                    state.grapple_anim.as_ref().map(|name| name.as_deref()),
+                )
+            })
+    }
+
+    /// Phobos `WarheadTypeExt::Jumpjet*` overrides after the ordered passes.
+    pub(crate) fn warhead_jumpjet_states(
+        &self,
+    ) -> impl Iterator<Item = (&str, &crate::rules::jumpjet_params::JumpjetOverride)> {
+        self.native_type_construction_trace
+            .registry_state()
+            .families
+            .get(&RulesTypeFamily::Warhead)
+            .into_iter()
+            .flatten()
+            .map(|member| (member.native_stored_id.as_str(), &member.warhead_jumpjet))
+    }
+
     pub(crate) fn ares_spotlight_states(
         &self,
     ) -> impl Iterator<

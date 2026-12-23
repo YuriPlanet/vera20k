@@ -101,6 +101,15 @@ The [native prefix controls](../../tools/input_oracle/campaign_start_prefix.md) 
 filename/index/CD independence; they do not certify the installed legacy mod spawner,
 complete mission loading or all downstream campaign extensions.
 
+In Yuri's Revenge, **Single Player → New Campaign** shows the
+[campaign list](https://ares-developers.github.io/Ares-docs/ui-features/campaignlist.html)
+when `[UISettings] CampaignList=yes` appears in `uimd.ini` or a file it includes.
+The menu accepts `[#include]` and `[$Include]`. If both are present, `[$Include]` wins.
+With Ares set to Auto, this works even without `ares.mix` or Ares gameplay keys.
+It leaves gameplay unchanged. The list uses `[Battles]` in `battlemd.ini` and hides
+`DebugOnly=yes` entries unless `ShowDebugCampaigns=yes`. RA2 mode and launcher
+mission lists keep their own menus.
+
 When a mod supplies a launcher mission list, a matching `Scenario` starts the
 listed mission with its CD and final movie. Disabled missions are refused.
 Loose mission maps come from the files selected when the mod was opened.

@@ -27,6 +27,7 @@ pub mod controls;
 pub mod draw_order;
 mod game_options;
 pub mod gui_paint;
+mod map_list;
 #[cfg(test)]
 use draw_order::{
     SkirmishShellDrawRole, choose_map_modal_semantic_draw_order,
@@ -324,13 +325,15 @@ fn build_skirmish_shell_instances(
                 CHOOSE_MAP_COLUMN_DEPTH,
             );
             if !leaving {
-                push_choose_map_modal_control_instances(
-                    &mut instances,
-                    atlas,
-                    choose_map_layout,
-                    wave.is_none(),
-                );
                 push_wide_monitor(&mut instances, layout, monitor);
+                if wave.is_none() {
+                    push_choose_map_preview(
+                        &mut instances,
+                        atlas,
+                        choose_map_layout,
+                        shell.choose_map_modal(),
+                    );
+                }
             }
         }
         return instances;
@@ -553,9 +556,9 @@ pub fn render_skirmish_shell_to_target(
     let message_box_up = validation.is_some() || message_box.is_some();
     // The boxes on their widgets on the shell controller before they paint,
     // Use Map's raised as its input raises it.
-    let prompt_box = message_box
-        .as_ref()
-        .map(|prompt| shell_box::choose_map_prompt_shell_box(maps, strings, prompt));
+    let prompt_box = skirmish_shell_state
+        .choose_map_modal()
+        .and_then(|modal| shell_box::choose_map_prompt_shell_box(maps, strings, modal));
     let size = renderer.window_chrome_size(chrome.screen());
     let validation_parts = validation
         .as_ref()
@@ -633,6 +636,26 @@ pub fn render_skirmish_shell_to_target(
         layout.scale,
         !sliding && !leaving && !message_box_up,
     );
+    let list_pictures = choose_map_layout
+        .as_ref()
+        .filter(|_| {
+            !leaving
+                && !message_box_up
+                && setup_layout.is_none()
+                && seed_layout.is_none()
+                && zoom_layout.is_none()
+        })
+        .and_then(|layout| {
+            map_list::pictures(
+                config,
+                renderer,
+                shell_art,
+                skirmish_shell_state.choose_map_modal()?,
+                layout,
+                maps,
+                process_assets,
+            )
+        });
     // The preview's ensures leave the chrome checked above as it was.
     let Some(atlas) = shell_art.skirmish_chrome() else {
         clear_shell_target(encoder, target);
@@ -1200,6 +1223,17 @@ pub fn render_skirmish_shell_to_target(
         count,
         smooth_art,
     );
+    if let Some((textures, buffer)) = &list_pictures {
+        for (index, texture) in textures.iter().enumerate() {
+            renderer.batch_renderer.draw_with_buffer_passthrough_range(
+                &mut pass,
+                texture,
+                buffer,
+                index as u32,
+                1,
+            );
+        }
+    }
     if let (Some(preview), Some((buffer, count))) =
         (shell_art.map_preview(), preview_buffer.as_ref())
     {

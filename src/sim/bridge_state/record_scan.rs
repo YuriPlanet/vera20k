@@ -13,7 +13,25 @@ pub(super) fn compute_bridge_endpoints(
 ) -> Vec<BridgeEndpointRecord> {
     let mut records = Vec::new();
     let starts: Vec<_> = if let Some((width, _)) = size {
-        terrain.native_cell_iterator(width).collect()
+        // Reject ordinary ground before asking a picture for a positioned
+        // record. The bridge walk still visits candidates in cursor order.
+        if terrain.is_picture() {
+            terrain
+                .native_cell_positions(width)
+                .filter_map(|(x, y)| {
+                    let cell = terrain.draw_attributes(x, y)?;
+                    if terrain.high_bridge_tile_offset(cell).is_none()
+                        && cell.land_type
+                            != crate::rules::terrain_rules::LandType::Tunnel.as_index()
+                    {
+                        return None;
+                    }
+                    terrain.cell(x, y)
+                })
+                .collect()
+        } else {
+            terrain.native_cell_iterator(width).collect()
+        }
     } else {
         // Explicit synthetic test seam: rectangular fixtures have no Map Size.
         let mut cells: Vec<_> = terrain.iter().collect();

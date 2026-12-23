@@ -28,9 +28,7 @@
 use std::sync::Arc;
 
 use super::helpers::compute_sprite_depth;
-use super::units::{
-    CompositeDrawBounds, animation_frames_with, body_sort_depth, unit_body_draw_state,
-};
+use super::units::{CompositeDrawBounds, UnitScene, animation_frames_with, body_sort_depth};
 use crate::app::presentation::render::draw_plan_lowering::{ObjectPieceInstance, ObjectTexture};
 use crate::app::renderer_state::RendererState;
 use crate::assets::model_file::{Model, ModelPart};
@@ -188,7 +186,7 @@ pub(super) struct ModelUnitDraw<'a> {
     pub entity: &'a crate::app::presentation::frame::ObjectRecord,
     /// The body's draw point on screen, in world pixels.
     pub center: [f32; 2],
-    pub depth_xyz: [i32; 3],
+    pub depth: super::foot_depth::UnitDepth,
     pub lift_correction: f32,
     pub dock_depth_y_offset: f32,
     pub z: u8,
@@ -219,8 +217,22 @@ fn pose_matrices(declared: &DeclaredModel, pose: &ModelUnitPose) -> [glam::Mat4;
     };
     let body_tilt = match pose.tilt {
         Some(PoseTilt::Ground(ground_pose)) => return ground(ground_pose),
-        Some(PoseTilt::Fly(angles)) => BodyTilt::Fly(angles),
-        Some(PoseTilt::FlyNormal { pitch, roll }) => BodyTilt::FlyNormal { pitch, roll },
+        Some(PoseTilt::Fly {
+            angles,
+            aircraft_pitch,
+        }) => BodyTilt::Fly {
+            angles,
+            aircraft_pitch,
+        },
+        Some(PoseTilt::FlyNormal {
+            pitch,
+            roll,
+            aircraft_pitch,
+        }) => BodyTilt::FlyNormal {
+            pitch,
+            roll,
+            aircraft_pitch,
+        },
         Some(PoseTilt::Jumpjet(angles)) => BodyTilt::Jumpjet { angles, half_sizes },
         Some(PoseTilt::Rocket(pitch)) => BodyTilt::Rocket(pitch),
         None => {
@@ -243,31 +255,17 @@ fn pose_matrices(declared: &DeclaredModel, pose: &ModelUnitPose) -> [glam::Mat4;
     [matrix; 3]
 }
 
-/// Draw `declared` for the unit in `draw` at `pose`: its shadow, when
-/// `shadow` admits one, then its body, from the model page; nothing when the
-/// frame has no room for the body.
-/// The match state a unit's model draw reads.
-#[derive(Clone, Copy)]
-pub(super) struct ModelUnitContext<'a> {
-    pub platform: &'a crate::app::PlatformState,
-    pub renderer: &'a crate::app::renderer_state::RendererState,
-    pub screen: &'a crate::ui::game_screen::GameScreen,
-    pub match_state: crate::app::presentation::world::PresentationMatch<'a>,
-    /// The active rules, resolved where the draw began.
-    pub rules: Option<&'a crate::rules::ruleset::RuleSet>,
-    pub settings: &'a crate::app::persistence::options_profile::RetailOptionsProfile,
-}
-
+/// Draw the admitted model shadow, then its body on the same frame.
 pub(super) fn emit_model_unit(
-    state: ModelUnitContext<'_>,
+    scene: &UnitScene<'_>,
+    models: &mut crate::render::model_draw::ModelFrame,
     declared: &Arc<DeclaredModel>,
     pose: ModelUnitPose,
     draw: ModelUnitDraw<'_>,
     shadow: Option<ModelShadowDraw>,
     pieces: &mut Vec<ObjectPieceInstance>,
-    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
 ) {
-    let ramp = state
+    let ramp = scene
         .rules
         .and_then(|rules| super::model_art::model_ramp(rules, draw.house));
     let request = ModelPose {
@@ -278,13 +276,7 @@ pub(super) fn emit_model_unit(
         frames: model_frames(draw.entity, &declared.model, pose.gun),
         light: ModelLight::Unit,
     };
-    let Some(image) = state
-        .renderer
-        .unit_frame
-        .models()
-        .borrow_mut()
-        .request(request)
-    else {
+    let Some(image) = models.request(request) else {
         return;
     };
     let [x, y, width, height] = image.rect;
@@ -292,23 +284,15 @@ pub(super) fn emit_model_unit(
     let top = center_y + y as f32;
     let bottom = top + height as f32;
     let depth = body_sort_depth(
-        &state.match_state.match_presentation,
+        scene.presentation,
         draw.entity,
         bottom + draw.dock_depth_y_offset,
         draw.z,
         draw.lift_correction,
-        high_terrain,
+        scene.frame.high_terrain_lift(),
     );
     if let Some(shadow) = shadow {
-        emit_model_shadow(
-            state,
-            declared,
-            draw.entity,
-            shadow,
-            depth,
-            pieces,
-            high_terrain,
-        );
+        emit_model_shadow(scene, models, declared, draw.entity, shadow, depth, pieces);
     }
     // The drawn rectangle is the composite's, so the sinking waterline is
     // captured from it as from the voxel composite's (`0x0073BEA4`).
@@ -324,41 +308,15 @@ pub(super) fn emit_model_unit(
     };
     // The bridge split is two SHP blits here, so the voxel shader's split
     // flag and clip height are not set.
-    let draw_state = unit_body_draw_state(
-        state.platform,
-        state.renderer,
-        state.screen,
-        state.match_state,
-        state.settings,
-        draw.entity,
-        draw.draw_state,
-        bounds,
-    );
-    let frame = state
-        .match_state
-        .match_presentation
-        .frame(&state.match_state.sim_runtime);
-    let split = super::foot_depth::unit_bridge_split(
-        &state.match_state.sim_runtime,
-        frame.as_deref(),
-        draw.entity,
-        true,
-        draw.depth_xyz,
-    );
-    let z_adjust = super::foot_depth::unit_z_adjust(
-        &state.match_state.sim_runtime,
-        frame.as_deref(),
-        draw.entity,
-        true,
-        Some(draw.depth_xyz),
-    );
-    for region in body_blits(native[1], height, z_adjust, split)
+    let draw_state = scene.body_state(draw.entity, draw.draw_state, bounds);
+    for region in body_blits(native[1], height, draw.depth.z_adjust, draw.depth.split)
         .into_iter()
         .flatten()
     {
         let row = region.top.wrapping_sub(native[1]);
         let rows = region.height as f32 / height as f32;
         let instance = SpriteInstance {
+            affine: [0.0; 4],
             position: [center_x + x as f32, top + row as f32],
             size: [width as f32, region.height as f32],
             uv_origin: [
@@ -389,13 +347,13 @@ pub(super) fn emit_model_unit(
 /// for the shadow key's facing and slope, through the SHP shadow edit, Z
 /// read as the voxel stencil's (`0x00707280`'s blit, gradient Vertical).
 fn emit_model_shadow(
-    state: ModelUnitContext<'_>,
+    scene: &UnitScene<'_>,
+    models: &mut crate::render::model_draw::ModelFrame,
     declared: &Arc<DeclaredModel>,
     entity: &crate::app::presentation::frame::ObjectRecord,
     shadow: ModelShadowDraw,
     body_depth: f32,
     pieces: &mut Vec<ObjectPieceInstance>,
-    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
 ) {
     let request = ModelShadow {
         model: Arc::clone(declared),
@@ -407,13 +365,7 @@ fn emit_model_shadow(
         considered_aircraft: shadow.considered_aircraft,
         nodes: ModelNodes::Unit,
     };
-    let Some(image) = state
-        .renderer
-        .unit_frame
-        .models()
-        .borrow_mut()
-        .request_shadow(request)
-    else {
+    let Some(image) = models.request_shadow(request) else {
         return;
     };
     let [x, y, width, height] = image.rect;
@@ -422,16 +374,14 @@ fn emit_model_shadow(
     let depth = match shadow.depth {
         ShadowDepth::Body => body_depth,
         ShadowDepth::Own { lift_correction } => body_sort_depth(
-            &state.match_state.match_presentation,
+            scene.presentation,
             entity,
             bottom,
             entity.position.z(),
             lift_correction,
-            high_terrain,
+            scene.frame.high_terrain_lift(),
         ),
-        ShadowDepth::Ground => {
-            compute_sprite_depth(&state.match_state.match_presentation, bottom, 0)
-        }
+        ShadowDepth::Ground => compute_sprite_depth(scene.presentation, bottom, 0),
     };
     pieces.push(ObjectPieceInstance {
         target: ObjectTexture::SpriteAtlasEdit(image.page, TerrainPiece::Shadow),

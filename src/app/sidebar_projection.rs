@@ -49,6 +49,9 @@ pub struct SidebarModel {
     /// Retained native strip order, keyed to the local house. `None` is the
     /// scenario-init window (`[0xA8E7AC] != 0`), where insertions are silent.
     cameos: Option<(InternedId, CameoStrips)>,
+    /// Immutable object identities for a lent tick. Only membership changes
+    /// and restoring or replacing the sidebar invalidate this projection.
+    production_order: std::sync::OnceLock<Arc<[BuildTypeId]>>,
     /// The layout's cameo columns, which every strip counts its rows in.
     cameo_columns: crate::ui::sidebar::cameo_order::StripColumns,
     /// `PerFactoryQueues=yes`: per queue category, the selected factories
@@ -494,6 +497,7 @@ impl SidebarModel {
     /// new scenario is installed, so a
     /// different pre-placed base never reads as freshly inserted cameos.
     pub fn reset_cameo_seed(&mut self) {
+        self.production_order.take();
         self.clear_ready_building(None);
         self.cameos = None;
         self.pending_tab_initialization = false;
@@ -536,6 +540,9 @@ impl SidebarModel {
             strips.set_columns(self.cameo_columns);
         }
         let recalculate_builds = !initialized || self.pending_cameo_recheck == Some(owner);
+        if recalculate_builds {
+            self.production_order.take();
+        }
         self.pending_cameo_recheck = None;
         let additions = if initialized {
             &self.pending_cameo_additions
@@ -567,21 +574,49 @@ impl SidebarModel {
             .is_some_and(|(previous, _)| *previous == owner)
     }
 
+    fn retained_object_order(&self) -> &Arc<[BuildTypeId]> {
+        self.production_order.get_or_init(|| {
+            self.cameos
+                .iter()
+                .flat_map(|(_, strips)| {
+                    crate::ui::sidebar::SidebarTab::all()
+                        .into_iter()
+                        .flat_map(|tab| strips.items(tab))
+                        .filter_map(|entry| match entry.id {
+                            CameoId::Object(type_id) => Some(type_id),
+                            CameoId::SuperWeapon(_) => None,
+                        })
+                })
+                .collect()
+        })
+    }
+
+    /// Borrow the retained identities across frames, checking link lifetimes
+    /// against the live factory registry for each visit.
+    pub fn production_sidebar(
+        &self,
+        sim: &Simulation,
+    ) -> Option<crate::sim::production::ProductionSidebar> {
+        let (owner, _) = self.cameos.as_ref()?;
+        if sim.session().current_house() != Some(*owner) {
+            return None;
+        }
+        Some(crate::sim::production::ProductionSidebar {
+            owner: *owner,
+            order: self.retained_object_order().clone(),
+            links: self.production_factory_visits(sim),
+        })
+    }
+
     /// The object types the next membership pass and draw read
     /// ([`SidebarTypes`]): every object cameo the strips hold, the AddCameo
     /// attempts waiting for the pass, and a new scenario's `seed`.
     pub fn asked_types(&self, seed: &[BuildTypeId]) -> SidebarTypes {
-        let held = self.cameos.iter().flat_map(|(_, strips)| {
-            crate::ui::sidebar::SidebarTab::all()
-                .into_iter()
-                .flat_map(|tab| strips.items(tab))
-                .filter_map(|entry| match entry.id {
-                    CameoId::Object(type_id) => Some(type_id),
-                    CameoId::SuperWeapon(_) => None,
-                })
-        });
         SidebarTypes::of(
-            held.chain(self.pending_cameo_additions.iter().copied())
+            self.retained_object_order()
+                .iter()
+                .copied()
+                .chain(self.pending_cameo_additions.iter().copied())
                 .chain(seed.iter().copied()),
         )
     }
@@ -648,6 +683,7 @@ impl SidebarModel {
     }
 
     pub fn restore_order(&mut self, saved: Option<PreparedSidebarOrder>) {
+        self.production_order.take();
         // Post_Load_Game6851D9 clears both references. Saved Factory.changed
         // and links remain intact; only a new admitted publication re-arms.
         self.clear_ready_building(None);
@@ -1516,11 +1552,26 @@ impl SidebarModel {
         self.cameo_columns = crate::ui::sidebar::cameo_order::StripColumns::new(columns);
     }
 
-    /// Update the filtered unit counts `[Vehicle, Aircraft, Naval]` for
-    /// experimental 6-tab scrolling (`None` restores stock 4-tab scrolling).
-    pub(crate) fn set_six_tab_unit_counts(&mut self, counts: Option<[usize; 3]>) {
+    /// Turn the experimental six-tab split on or off in the retained strips,
+    /// which own its derived counts, scroll clamping and tab availability
+    /// ([`CameoStrips::set_six_tabs`]).
+    pub(crate) fn set_six_tabs(&mut self, six_tabs: bool) {
         if let Some((_, strips)) = self.cameos.as_mut() {
-            strips.set_six_tab_unit_counts(counts);
+            strips.set_six_tabs(six_tabs);
+        }
+    }
+
+    /// Normalize `tab` for the layout and, in six-tab mode, relocate an empty
+    /// unit sub-tab to the first populated one; the retained strips own the
+    /// split counts ([`CameoStrips::six_tab_active_tab`]).
+    pub(crate) fn six_tab_active_tab(
+        &self,
+        tab: crate::ui::sidebar::SidebarTab,
+        six_tabs: bool,
+    ) -> crate::ui::sidebar::SidebarTab {
+        match self.cameos.as_ref() {
+            Some((_, strips)) => strips.six_tab_active_tab(tab, six_tabs),
+            None => tab.normalize(six_tabs),
         }
     }
 
@@ -1735,32 +1786,21 @@ fn object_cameo(
     available: bool,
     cost: i32,
 ) -> Option<Cameo> {
-    use crate::rules::object_type::ObjectCategory;
     use crate::ui::sidebar::SidebarTab;
     let object = sim
         .interner()
         .object_type_in_category(id.id, id.category, rules)?;
-    let side = sim
-        .houses()
-        .get(&owner)
-        .and_then(|house| rules.country_side_index(sim.interner().resolve(house.house_type_id())))
-        .map(|side| i32::from(side.0));
-    let vehicle = matches!(
-        object.category,
-        ObjectCategory::Vehicle | ObjectCategory::Aircraft
-    );
     Some(Cameo {
         id: CameoId::Object(id),
         tab: SidebarTab::for_category(crate::sim::production::category_for_object(object)),
         available,
-        key: CameoKey::Techno {
-            own_side: side == Some(object.ai_base_planning_side),
-            considered_aircraft: vehicle && object.considered_aircraft,
-            naval: vehicle && object.naval,
-            tech_level: sim.object_tech_level(object),
+        key: sim.production_cameo_key(
+            rules,
+            owner,
+            object,
             cost,
-            name: crate::assets::csf_file::type_ui_name(object.ui_name.as_deref(), csf),
-        },
+            crate::assets::csf_file::type_ui_name(object.ui_name.as_deref(), csf),
+        ),
     })
 }
 
@@ -2065,6 +2105,39 @@ mod tests {
             .model
             .reconcile_fixture(owner, &candidates, 1, false);
         (sim, rules, owner, projection)
+    }
+
+    #[test]
+    fn recheck_order_keeps_unlinked_buttons_and_refreshes_after_restore_and_loss() {
+        let (sim, rules, owner, mut projection) = linked_strip_fixture();
+        let model = &mut projection.model;
+        let first = model.production_sidebar(&sim).unwrap();
+        assert!(first.links.is_empty());
+        assert_eq!(
+            first
+                .order
+                .iter()
+                .map(|id| sim.interner().resolve(id.id))
+                .collect::<Vec<_>>(),
+            ["E1", "E2", "ORCA", "MTNK"]
+        );
+        let same = model.production_sidebar(&sim).unwrap();
+        assert!(Arc::ptr_eq(&first.order, &same.order));
+
+        let saved = model.saved_order();
+        let kept = first.order[3];
+        let button = object_cameo(&sim, &rules, None, owner, kept, true, 200).unwrap();
+        model.apply_lifecycle_output(
+            &LifecycleOutput::SidebarRecalculated { owner },
+            Some(owner),
+            false,
+        );
+        model.reconcile_fixture(owner, &[button], 1, false);
+        assert_eq!(&*model.production_sidebar(&sim).unwrap().order, &[kept]);
+        model.restore_order(prepare_saved_order(saved, &sim, &rules).unwrap());
+        assert_eq!(model.production_sidebar(&sim).unwrap().order, first.order);
+        model.reset_cameo_seed();
+        assert!(model.production_sidebar(&sim).is_none());
     }
 
     #[test]

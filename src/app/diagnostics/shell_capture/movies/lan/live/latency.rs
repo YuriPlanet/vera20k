@@ -762,23 +762,28 @@ impl LatencyCapture {
             StopReaction::default()
         };
         let owners = host.owners();
-        let sim = &owners
+        let runtime = owners
             .match_state
             .sim_runtime
             .runtime()
-            .context("latency simulation")?
-            .simulation;
+            .context("latency simulation")?;
+        let rules = &runtime.resources.rules;
+        let sim = &runtime.simulation;
         let (entity, status) = sim
             .entities()
             .get_with_status(actor)
             .context("latency actor")?;
         let pose = crate::app::presentation::render_pose::RenderPose::read(
             entity,
-            sim.entities().body_facing(actor).unwrap_or_default(),
+            sim.entities()
+                .body_facing(actor)
+                .unwrap_or_default()
+                .current(frame),
             status.on_bridge(),
             sim.entities().ion_blast_lift_pixels(actor),
             frame,
             owners.config.high_terrain_building_lift(),
+            rules.kratos(),
         );
         log::info!(
             "Latency action issued: kind={kind} actor={actor} issue_unix_us={} frame={frame}",

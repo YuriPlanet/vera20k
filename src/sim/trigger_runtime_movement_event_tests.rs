@@ -134,7 +134,7 @@ fn engineer_capture_uses_live_owner_after_both_entered_callbacks() {
             .iter()
             .map(|&index| {
                 let trigger = sim.trigger_runtime.trigger(index).unwrap();
-                sim.trigger_runtime.definitions.trigger_types[trigger.type_index]
+                sim.trigger_runtime.tables().trigger_types[trigger.type_index]
                     .id
                     .as_str()
             })
@@ -291,7 +291,7 @@ fn engineer_capture_uses_live_owner_after_both_entered_callbacks() {
         assert!(!sim.trigger_runtime.trigger(carry_trigger).unwrap().enabled);
         for index in entry_triggers {
             let trigger = sim.trigger_runtime.trigger(index).unwrap();
-            let typ = &sim.trigger_runtime.definitions.trigger_types[trigger.type_index];
+            let typ = &sim.trigger_runtime.tables().trigger_types[trigger.type_index];
             let entered_index = typ
                 .events
                 .iter()
@@ -305,7 +305,7 @@ fn engineer_capture_uses_live_owner_after_both_entered_callbacks() {
 }
 
 fn tag(sim: &mut Simulation, name: &str) -> (usize, usize) {
-    let typ = sim.trigger_runtime.definitions.tag_type(name).unwrap();
+    let typ = sim.trigger_runtime.tag_type_for_test(name).unwrap();
     let tag = shared_trigger_tag(
         &sim.session,
         &mut sim.scenario_rng,

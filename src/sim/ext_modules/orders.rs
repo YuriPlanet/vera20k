@@ -10,7 +10,7 @@
 //! commands its house's player would send, executed by the same receiver
 //! (`apply_command_with_overlays`) that executes received player commands,
 //! so it passes the same checks against the state at that moment. A module
-//! order is its house's own sender (`CommandSender::HouseOrder`): under
+//! order is its house's own sender (`CommandSender::ModuleOrder`): under
 //! custom control grants (shared houses) its house-wide commands need no
 //! granted source, and its `QueueProduction` asks the prerequisites the
 //! house's player would be asked (`production::buildable_by_player`), which
@@ -30,6 +30,10 @@
 //!   Harvest, the cell as destination);
 //! - `Enter` is the entry click on the object: MEGAMISSION Enter, or Eaten
 //!   at a `Grinding=` building, the object as destination;
+//! - `UndeployBuilding` is the player's undeploy order; a Construction
+//!   Yard's pack-up admits it as the house's player's while a module claims
+//!   the house's `Production` (`CommandSender::ModuleOrder`,
+//!   `world_commands::admission::command_delegates_yard_redeploy`);
 //! - `SuspendProduction` is SUSPEND for the production category of the
 //!   type (`production::category_for_object`);
 //! - `TakeProduct` is the mobile PLACE (`Command::PlaceProducedMobile`,
@@ -71,9 +75,7 @@
 //! Residuals:
 //! - `EjectBunker` answers `Unsupported`: it is a record no player input
 //!   sends.
-//! - `IgnoreOrders` is not kept yet, so no unit ignores a module order and
-//!   no refusal is `IgnoresOrders`; no receiver refuses for credits, so
-//!   none is `CannotAfford`.
+//! - No receiver refuses for credits, so no refusal is `CannotAfford`.
 //! - `Enter` does not ask the entry click's What_Action rows
 //!   (`Simulation::entry_click_action` reads the local player's control
 //!   view): a target the click would answer NoEnter or Tote for still gets
@@ -299,6 +301,20 @@ impl CheckedOrder {
     /// sale): the command table lists no units for it.
     pub fn house_wide(&self) -> bool {
         self.units.is_empty()
+    }
+
+    /// The target object ID when this order targets an object.
+    pub fn target_object(&self) -> Option<u64> {
+        match self.command {
+            OrderCommand::MoveToObject(id)
+            | OrderCommand::Attack(id)
+            | OrderCommand::Guard(Some(id))
+            | OrderCommand::CaptureBuilding(id)
+            | OrderCommand::PlantC4(id)
+            | OrderCommand::Enter(id)
+            | OrderCommand::PlanConnectObject(id) => Some(id),
+            _ => None,
+        }
     }
 
     /// The player commands the order becomes, as the order's house's player
@@ -869,7 +885,9 @@ impl SimExtOrders for Simulation {
             let serial = self.ext_modules_mut().command_serial(frame, key);
             let issuer = match sender {
                 CommandSender::Player(_) => command_issuer::PLAYER,
-                CommandSender::HouseOrder => command_issuer::SIM_MODULE,
+                CommandSender::HouseOrder | CommandSender::ModuleOrder => {
+                    command_issuer::SIM_MODULE
+                }
             };
             for &actor in &request.actors {
                 let event = ModuleEvent {

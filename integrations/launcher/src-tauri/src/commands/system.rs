@@ -48,8 +48,11 @@ pub fn get_config() -> LauncherConfig {
 }
 
 #[tauri::command]
-pub fn save_config(cfg: LauncherConfig) -> Result<(), String> {
-    config::save_config(&cfg)
+pub fn save_config(
+    cfg: LauncherConfig,
+    counts: State<'_, crate::launcher_counts::Counts>,
+) -> Result<(), String> {
+    counts.save(cfg.share_launcher_counts, || config::save_config(&cfg))
 }
 
 #[tauri::command]

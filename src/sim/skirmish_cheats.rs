@@ -109,7 +109,7 @@ impl Simulation {
             SkirmishCheat::SpySat => {
                 self.note_revision();
                 // The Reveal crate and the Spy Satellite use MapClass::Reveal @ 0x00577D90.
-                self.reveal_map_for_owner(owner, rules);
+                self.house_maps().set_explored(owner, true, rules);
                 Ok(CheatEffect::SpySat)
             }
             SkirmishCheat::Spawn { type_id, count } => {

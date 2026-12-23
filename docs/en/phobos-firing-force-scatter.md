@@ -41,8 +41,8 @@ after every shot of the strafe and last-bomb states, always with the aircraft's
 `AircraftClass_MissionAttack_ScatterCell1/2`; they return past the calls when
 `AircraftTypeExt::FiringForceScatter.Get(RulesExt::Global()->
 AircraftFiringForceScatter)` is false. VERA reads the same type-then-global
-chain in `rules::phobos_firing_force_scatter`, and `CombatStrike::scatter`
-returns before touching the cell when the answer is false.
+chain in `rules::phobos_firing_force_scatter`, and the strike visit in
+`combat::aircraft_release` leaves the cell alone when the answer is false.
 
 This switch gates only the scatter that an aircraft attack forces on its target
 cell. Scatter from damage, placement, building sell or other sources is

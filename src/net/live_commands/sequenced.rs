@@ -67,6 +67,10 @@ const WATCH_SAMPLES: usize = 16;
 // A watcher that hears nothing from its relay this long has lost the match:
 // the relay dropped it long before.
 const WATCH_SILENCE_MS: u32 = 60_000;
+const RECONNECT_MS: u32 = 3_000;
+// The relay allows a minute of silence while loading. Count time spent
+// listening for a status, not time spent waiting for another PC to load.
+const START_SILENCE_MS: u32 = 60_000;
 
 /// One match's ordered delivery as the app reads it: a copy of what the
 /// session that owns it counted and of its lifecycle, which the session itself
@@ -153,8 +157,11 @@ pub struct SequencedTiming {
 }
 
 /// Authenticated relay capability and the latest contiguous pause marker.
-/// A client still finishes `frame` before it is stopped; this state never
-/// pauses a local simulation ahead of another participant's canonical input.
+/// `available` reports whether this client may request pause/resume (always
+/// `false` for live watchers); `paused` reports whether the healthy stream is
+/// paused after `frame`. A client still finishes `frame` before it is stopped;
+/// this state never pauses a local simulation ahead of another participant's
+/// canonical input.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MultiplayerPauseStatus {
     pub available: bool,
@@ -384,9 +391,15 @@ pub enum SequencedError {
         "no answer from the online game server for ten minutes: this player's place in the match is gone"
     )]
     Absent,
-    /// The relay closed this match's room before it started: a player left.
-    #[error("a player left before the online match started")]
+    /// The relay closed this match before the start, e.g. on a loading timeout.
+    #[error("the relay cancelled the online match before it started")]
     StartCancelled,
+    #[error("could not send readiness to the online game server")]
+    StartSendFailed,
+    #[error("the online game server never confirmed readiness")]
+    StartNoReply,
+    #[error("the online game server stopped answering during startup")]
+    StartReplyLost,
     #[error("the match ended after the game servers lost contact with each other")]
     FederationLost,
     #[error("online command queue is full")]
@@ -419,6 +432,9 @@ impl SequencedError {
             Self::Unavailable => "unavailable",
             Self::Absent => "absent",
             Self::StartCancelled => "start_cancelled",
+            Self::StartSendFailed => "start_send_failed",
+            Self::StartNoReply => "start_no_reply",
+            Self::StartReplyLost => "start_reply_lost",
             Self::FederationLost => "federation_lost",
             Self::QueueFull => "queue_full",
             Self::NewerClientRequired => "newer_client_required",
@@ -441,6 +457,9 @@ impl SequencedError {
             Self::StartCancelled => NetworkInterruption::StartCancelled,
             Self::FederationLost => NetworkInterruption::FederationLost,
             Self::HistoryExpired
+            | Self::StartSendFailed
+            | Self::StartNoReply
+            | Self::StartReplyLost
             | Self::InvalidTimeline
             | Self::Unavailable
             | Self::Absent
@@ -479,6 +498,9 @@ struct RelayDesync {
 #[derive(Debug, Default)]
 struct CommittedFrame {
     frame: u32,
+    // Socket time at which this frame became contiguous. Later turns drained
+    // in the same service pass must not move this diagnostic timestamp.
+    received_at: Option<Instant>,
     records: Vec<CommandRecord>,
     // The first of `records`, from the markers after the previous frame: the
     // GAMESPEED events of game speeds players set.
@@ -747,6 +769,15 @@ fn order_entry_sequence(entry: &OrderEntry) -> u64 {
     }
 }
 
+#[derive(Debug, Default)]
+struct StartupContact {
+    last_status: Option<u32>,
+    scheduled: bool,
+    reprobed: bool,
+    sent: u32,
+    send_errors: u32,
+}
+
 #[derive(Debug)]
 pub(super) struct SequencedSession {
     watch: Option<Watch>,
@@ -769,6 +800,7 @@ pub(super) struct SequencedSession {
     started: bool,
     /// The relay has run this match's clock at some point; this never clears.
     ever_started: bool,
+    startup: StartupContact,
     head_frame: u32,
     failure: Option<Failure>,
     last_response: Option<u32>,
@@ -853,6 +885,13 @@ pub(super) struct SequencedSession {
     lag_changes: Vec<MatchLagChange>,
 }
 
+impl super::LiveCommandSession {
+    /// When a buffered frame became contiguous, for stall diagnostics.
+    pub fn frame_received_at(&self, frame: u32) -> Option<Instant> {
+        self.sequenced.as_ref()?.frame_received_at(frame)
+    }
+}
+
 impl SequencedSession {
     /// `cert` is the transport's certificate, as `super::relay_clock` read it.
     pub(super) fn new(
@@ -922,6 +961,7 @@ impl SequencedSession {
             pace_meter: PaceMeter::default(),
             started: false,
             ever_started: false,
+            startup: StartupContact::default(),
             head_frame: 0,
             failure: None,
             last_response: None,
@@ -1122,6 +1162,15 @@ impl SequencedSession {
     fn fail(&mut self, error: impl Into<LiveCommandError>) {
         if self.failure.is_none() {
             self.failure = Some(Failure::new(error.into()));
+            if !self.ever_started && !self.restoring && self.watch.is_none() {
+                log::warn!(
+                    "Online start failed: Ready sent={}, send errors={}, statuses={}, retry requested since last status={}",
+                    self.startup.sent,
+                    self.startup.send_errors,
+                    self.statuses,
+                    self.startup.reprobed,
+                );
+            }
         }
     }
     pub(super) fn record_tick_cost(&mut self, micros: u32) {
@@ -1170,18 +1219,31 @@ impl SequencedSession {
         }
     }
 
+    fn frame_received_at(&self, frame: u32) -> Option<Instant> {
+        let offset = frame.checked_sub(self.frames.front()?.frame)?;
+        self.frames
+            .get(offset as usize)
+            .filter(|item| item.frame == frame)?
+            .received_at
+    }
+
     pub(super) fn timing(&self) -> Option<SequencedTiming> {
         self.latest_frame_receipt
     }
 
+    pub(super) fn is_watching(&self) -> bool {
+        self.watch.is_some()
+    }
+
     pub(super) fn pause_status(&self) -> MultiplayerPauseStatus {
         MultiplayerPauseStatus {
-            available: self.started
+            available: self.watch.is_none()
+                && self.started
                 && !self.failed()
                 && self.active_sources != 0
                 && self.pause_supported_sources & self.active_sources == self.active_sources,
             pending: self.pause_request.is_some(),
-            paused: self.pause.paused,
+            paused: !self.failed() && self.pause.paused,
             frame: self.pause.frame,
             epoch: self.pause.epoch,
         }
@@ -1290,6 +1352,36 @@ impl SequencedSession {
         self.keep_running_for_exit
     }
 
+    /// Before the relay commits to a start there is no stream to recover.
+    /// Ping replies can keep the hop alive without confirming our Ready.
+    fn check_start_contact(&mut self, transport: &mut LanUdpTransport, now: u32) {
+        if self.ever_started
+            || self.started
+            || self.startup.scheduled
+            || self.restoring
+            || self.watch.is_some()
+            || self.failed()
+        {
+            return;
+        }
+        let Some(last) = self.startup.last_status.or(self.first_service) else {
+            return;
+        };
+        let silence = now.wrapping_sub(last) as i32;
+        if silence >= START_SILENCE_MS as i32 {
+            self.fail(if self.startup.last_status.is_some() {
+                SequencedError::StartReplyLost
+            } else if self.startup.sent == 0 {
+                SequencedError::StartSendFailed
+            } else {
+                SequencedError::StartNoReply
+            });
+        } else if silence > RECONNECT_MS as i32 && !self.startup.reprobed {
+            self.startup.reprobed = true;
+            transport.retry_relay_start();
+        }
+    }
+
     pub(super) fn service(&mut self, transport: &mut LanUdpTransport, now: u32) {
         self.first_service.get_or_insert(now);
         self.skip_unheard_gap(now);
@@ -1319,11 +1411,17 @@ impl SequencedSession {
             if let Some(watch) = &mut self.watch {
                 watch.note_event(&received.event, received.pack_end, now);
             }
+            if !self.ever_started && matches!(received.event, OrderEvent::Status(_)) {
+                self.startup.last_status = Some(now);
+                self.startup.reprobed = false;
+            }
             if let Err(error) = self.receive(received.event, received.received_at) {
                 self.fail(error);
             }
         }
-        // Network silence is recoverable until the relay departs this source
+        // Drain replies first so a start arriving at the deadline wins.
+        self.check_start_contact(transport, now);
+        // During play silence is recoverable until the relay departs this source
         // after ten minutes: until then the same stream cursor, unacknowledged
         // bytes and world wait for the route/lease to return, and neither a
         // shorter timeout nor peer progress may manufacture an EXIT or fail a
@@ -1554,12 +1652,16 @@ impl SequencedSession {
         if !self.started {
             // Only READY_REQUEST until the start: its STATUS replies carry
             // the start, and there are no records to pull (spec §6.0).
-            if service_due(self.last_control, now, READY_REQUEST_INTERVAL_MS as i32)
-                && transport.configure_ordering(self.agreement).is_ok()
-            {
-                // Before the first request that can bring back an entry.
-                transport.set_ordering_restore(self.restoring);
+            if service_due(self.last_control, now, READY_REQUEST_INTERVAL_MS as i32) {
+                // Failed sends respect the same retry cadence as lost requests.
                 self.last_control = Some(now);
+                if transport.configure_ordering(self.agreement).is_ok() {
+                    self.startup.sent = self.startup.sent.saturating_add(1);
+                    // Before the first request that can bring back an entry.
+                    transport.set_ordering_restore(self.restoring);
+                } else {
+                    self.startup.send_errors = self.startup.send_errors.saturating_add(1);
+                }
             }
             return;
         }
@@ -1640,6 +1742,7 @@ impl SequencedSession {
                 }
                 self.started |= status.started;
                 self.ever_started |= status.started;
+                self.startup.scheduled |= status.start_delay_ms > 0;
                 self.head_frame = self.head_frame.max(status.head_frame);
                 self.remote_next_sequence = self.remote_next_sequence.max(status.next_seq);
                 self.active_sources &= status.active_sources;
@@ -1824,9 +1927,13 @@ impl SequencedSession {
         let unheard = gap as u32 - LISTEN_PASS_MS;
         // Each was read at or before the previous service, so none passes
         // `now - LISTEN_PASS_MS`.
-        for at in [&mut self.last_response, &mut self.first_service]
-            .into_iter()
-            .flatten()
+        for at in [
+            &mut self.last_response,
+            &mut self.first_service,
+            &mut self.startup.last_status,
+        ]
+        .into_iter()
+        .flatten()
         {
             *at = at.wrapping_add(unheard);
         }
@@ -1854,7 +1961,7 @@ impl SequencedSession {
     ) -> Option<super::NetworkRecoveryStatus> {
         let now = self.listened_until(now);
         let last = self.last_response.or(self.first_service)?;
-        if now.wrapping_sub(last) > 3_000 {
+        if now.wrapping_sub(last) > RECONNECT_MS {
             return Some(super::NetworkRecoveryStatus::Reconnecting);
         }
         // Every running frame ends with a FrameEnd entry, so a started,
@@ -2030,6 +2137,7 @@ impl SequencedSession {
                     let next = frame
                         .checked_add(1)
                         .ok_or(SequencedError::InvalidTimeline)?;
+                    self.assembling.received_at = Some(received_at);
                     self.frames.push_back(std::mem::replace(
                         &mut self.assembling,
                         CommittedFrame {
@@ -2972,6 +3080,58 @@ mod stall_tests {
     use super::fixtures::{session_for, started_status};
     use super::*;
 
+    #[test]
+    fn a_loading_gap_does_not_spend_the_start_budget_or_spin_on_send_errors() {
+        let mut session = session_for(&[0, 1]);
+        let mut wire = super::super::tests::transport();
+        let base = u32::MAX - 100;
+        for at in 0..READY_REQUEST_INTERVAL_MS as u32 {
+            session.service(&mut wire, base.wrapping_add(at));
+        }
+        assert_eq!(session.startup.send_errors, 1);
+        session.service(&mut wire, base.wrapping_add(START_SILENCE_MS + 1000));
+        assert_eq!(session.startup.send_errors, 2);
+        assert!(!session.failed());
+    }
+
+    #[test]
+    fn startup_deadline_spares_rejoins_and_clocks_already_committed_to_play() {
+        let mut wire = super::super::tests::transport();
+        let mut waiting = session_for(&[0, 1]);
+        waiting.first_service = Some(100);
+        waiting.check_start_contact(&mut wire, 100 + START_SILENCE_MS - 1);
+        assert!(!waiting.failed());
+        waiting.check_start_contact(&mut wire, 100 + START_SILENCE_MS);
+        assert!(waiting.failed());
+        let mut rejoin = session_for(&[0, 1]);
+        rejoin.begin_restore();
+        let mut scheduled = session_for(&[0, 1]);
+        let mut starting = started_status();
+        starting.started = false;
+        starting.start_delay_ms = 100;
+        scheduled
+            .receive(OrderEvent::Status(starting), Instant::now())
+            .unwrap();
+        let mut running = session_for(&[0, 1]);
+        running
+            .receive(OrderEvent::Status(started_status()), Instant::now())
+            .unwrap();
+        running
+            .receive(
+                OrderEvent::Error {
+                    code: OrderError::NotConfigured,
+                    expected: 0,
+                },
+                Instant::now(),
+            )
+            .unwrap();
+        for mut session in [rejoin, scheduled, running] {
+            session.first_service = Some(100);
+            session.check_start_contact(&mut wire, 100 + START_SILENCE_MS);
+            assert!(!session.failed());
+        }
+    }
+
     /// Federated relays whose link failed still answer, but the ordered
     /// stream stops: a running, unpaused match shows Reconnecting, so Quit
     /// leaves without waiting on that stream.
@@ -3137,6 +3297,27 @@ mod stall_tests {
 mod delivery_counter_tests {
     use super::fixtures::session_for;
     use super::*;
+
+    #[test]
+    fn one_drain_retains_each_contiguous_frame_receipt() {
+        let mut session = session_for(&[0, 1]);
+        let start = Instant::now();
+        let at = |ms| start + std::time::Duration::from_millis(ms);
+        let end = |sequence, frame| OrderEvent::Entry(OrderEntry::FrameEnd { sequence, frame });
+        // The hole at frame 2 also blocks frame 3, which arrived earlier.
+        session.receive(end(1, 1), at(20)).unwrap();
+        session.receive(end(3, 3), at(40)).unwrap();
+        session.receive(end(2, 2), at(70)).unwrap();
+        session.receive(end(4, 4), at(90)).unwrap();
+        session.assemble().unwrap();
+        assert_eq!(session.frame_received_at(0), None);
+        assert_eq!(session.frame_received_at(1), Some(at(20)));
+        assert_eq!(session.frame_received_at(2), Some(at(70)));
+        assert_eq!(session.frame_received_at(3), Some(at(70)));
+        assert_eq!(session.frame_received_at(4), Some(at(90)));
+        assert_eq!(session.frame_received_at(5), None);
+        assert_eq!(session.timing().unwrap().received_at, at(90));
+    }
 
     /// A local batch's round trip runs from its first transmission to the
     /// receipt of the frame the relay sealed it into, counted once.
@@ -4160,5 +4341,40 @@ mod watch_tests {
             session.recovery_status(15_050, 0),
             Some(super::super::NetworkRecoveryStatus::CatchingUp { frames: 200 })
         );
+    }
+
+    #[test]
+    fn watcher_cannot_pause_match_even_after_seeing_pause_markers() {
+        let mut session = watcher();
+        session.started = true;
+        session.active_sources = 0b11;
+        session.pause_supported_sources = 0b11;
+        session
+            .receive(
+                OrderEvent::Entry(OrderEntry::Pause {
+                    sequence: 1,
+                    frame: 0,
+                    epoch: 1,
+                    paused: true,
+                    source: 1,
+                }),
+                Instant::now(),
+            )
+            .unwrap();
+        session.assemble().unwrap();
+
+        let status = session.pause_status();
+        assert!(status.paused, "watcher still reflects stream pause state");
+        assert!(
+            !status.available,
+            "watcher must never expose Pause All Players"
+        );
+        assert!(!session.request_pause(false));
+        assert!(!session.pause_status().pending);
+
+        session.watch = None;
+        assert!(session.pause_status().available);
+        assert!(session.request_pause(false));
+        assert!(session.pause_status().pending);
     }
 }

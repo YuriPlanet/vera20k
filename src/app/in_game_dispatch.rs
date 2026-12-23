@@ -35,6 +35,7 @@ use crate::app::input::entity_pick::{
     pick_entity_at_point,
 };
 use crate::app::input::sidebar_eva;
+use crate::app::input::state::SelectAction;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::match_runtime::state::MatchState;
@@ -46,7 +47,6 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
-use crate::sim::selection::SelectAction;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::sidebar::SidebarAction;
 
@@ -76,7 +76,14 @@ pub(crate) fn tactical_mouse(
     }
     match button {
         MouseButton::Left => {
+            let outside = crate::app::input::camera::cursor_outside_map(
+                &match_state.input,
+                &match_state.sim_runtime,
+            );
             if btn_state.is_pressed() {
+                if outside {
+                    return;
+                }
                 let refused = {
                     let (input, mut bus, match_audio, sidebar_layout_spec) = match_state
                         .planning_ctx(
@@ -108,7 +115,7 @@ pub(crate) fn tactical_mouse(
                 // 1 (0x0063A736), so LeftDown never arms a band. RESIDUAL:
                 // natively it skips the capture too; here the capture is kept
                 // so the release still reaches `connect_at_cursor`.
-                let press_on_hover_node = crate::app::input::planning_mode::hover_node(
+                let pressed_hover_node = crate::app::input::planning_mode::hover_node(
                     platform,
                     renderer,
                     frontend.chrome.screen(),
@@ -121,8 +128,12 @@ pub(crate) fn tactical_mouse(
                         match_state.sim_runtime.rules(),
                     ),
                     settings,
-                )
-                .is_some();
+                );
+                crate::app::input::planning_mode::note_left_press(
+                    &mut match_state.input,
+                    pressed_hover_node,
+                );
+                let press_on_hover_node = pressed_hover_node.is_some();
                 // gamemd takes the mouse capture on the press edge whether or
                 // not the band drag arms: the modal gates live inside the
                 // drag-arm helper 0x004AC310, not around the capture. The
@@ -185,6 +196,12 @@ pub(crate) fn tactical_mouse(
                 // whether or not the capture below is still held.
                 let formation = match_state.input.formation_line_mut().finish();
                 if !match_state.input.tactical_mouse_mut().end_left_press() {
+                    return;
+                }
+                // Release capture even in the black border. A selection drag
+                // can end there, but never turn it into a map command.
+                if outside && !match_state.input.selection_state().is_band_box_active() {
+                    match_state.input.selection_state_mut().cancel_drag();
                     return;
                 }
                 // A drawn line or block orders the group; a line too short
@@ -794,6 +811,14 @@ fn tactical_left_up(
             action = SelectAction::Click(release_point.0, release_point.1);
         }
     }
+    if matches!(action, SelectAction::Click(..))
+        && crate::app::input::camera::cursor_outside_map(
+            &match_state.input,
+            &match_state.sim_runtime,
+        )
+    {
+        return;
+    }
     // A click over a beacon with nothing selected answers 0x3D
     // (0x006927C5); the release selects the beacon (0x004ABE88).
     if let SelectAction::Click(sx, sy) = action
@@ -1351,6 +1376,12 @@ fn handle_tactical_right_click(
     // admission, modifiers, audio, feedback and network scheduling. Never
     // fall through to selection on a refused right-click command.
     if settings.right_click_orders() {
+        if crate::app::input::camera::cursor_outside_map(
+            &match_state.input,
+            &match_state.sim_runtime,
+        ) {
+            return;
+        }
         let cursor = (match_state.input.cursor_x(), match_state.input.cursor_y());
         {
             let (input, painted_anchors, sandbox_full_visibility, mut bus, match_audio, target_lines) =

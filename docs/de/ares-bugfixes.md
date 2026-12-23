@@ -69,7 +69,7 @@ Status: **portiert**; **Präsentation** (Zeichnungen, Sounds, UI-Text: nicht por
 | `0x5F698F` | `1005CE70` | GetCell überspringt eine Duplikatsuche | n/a: keine Verhaltensänderung |
 | `0x5F77F0` | `1005CE80` | Pip-SHPs mit `delete` | freigegeben n/a: Speicher |
 | `0x621B80` | `1005C720` | FillRect auf die Oberfläche zugeschnitten | Präsentation |
-| `0x62A2F8` | `1005CF20` | Ein Parasit, dessen Opfer zwei Ebenen höher stirbt, fällt als Bombe vom Opfer ab | ported: `parasite::parasite_pointer_expired` (no test: parasite fixture) |
+| `0x62A2F8` | `1005CF20` | Ein Parasit, dessen Opfer zwei Ebenen höher stirbt, fällt als Bombe vom Opfer ab | ported: `parasite::ares_bomb_drop` (no test: parasite fixture) |
 | `0x62C2ED`, `0x62CDE8` | `1005CFE0`, `1005CFA0` | Gas- und Brandpartikel nennen ihren Techno-Besitzer und sein Haus als Angreifer | ported: `particles::gas`, `particles::fire` (no test: attribution only) |
 | `0x65D8FB`, `0x65EC4A` | `1005D170` | Verstärkungen (Aktionen 7, 80, 107) benötigen ein bestehendes Haus, kein besiegtes `Player@X` im Mehrspielermodus | ported: `team_script_vm::reinforcements` (no test) |
 | `0x671152` | `1005D040` | PrismSupportModifier | früher portiert (`ruleset`) |

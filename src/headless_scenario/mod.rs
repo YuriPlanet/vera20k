@@ -34,9 +34,9 @@ pub use crate::sim::headless_scenario::{
     CampaignStageCheck, HeadlessScenario, SIM_TICK_MS, battle_session, record_authored_match,
 };
 #[cfg(any(test, feature = "test-support"))]
-pub use crate::sim::headless_scenario::{
-    RetailHarrierDockScene, bridge_test_evidence, radiation_test_evidence,
-};
+pub use crate::sim::headless_scenario::{RetailHarrierDockScene, bridge_test_evidence};
+#[cfg(any(test, feature = "test-support"))]
+pub mod radiation_test_evidence;
 
 /// What every headless load adds: the simulation modules (RFC 0001) and the
 /// drivers of [`sim_drivers`].
@@ -188,6 +188,16 @@ pub fn check_campaign_stage(
         stage_id,
         frames,
     )
+}
+
+/// [`loader::load_replay_start`]: rebuild an authored map from the values
+/// recorded at frame zero.
+pub fn load_replay_start(
+    retail_dir: &Path,
+    map: &str,
+    startup: &crate::sim::replay::ReplayStartup,
+) -> anyhow::Result<HeadlessScenario> {
+    loader::load_replay_start(&HeadlessPlugins, retail_dir, map, startup)
 }
 
 /// [`loader::verify_replay`]: reconstruct an authored replay with the same

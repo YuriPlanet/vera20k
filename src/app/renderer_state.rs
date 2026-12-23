@@ -10,6 +10,9 @@ use crate::render::bit_font::BitFont;
 use crate::render::gpu::GpuContext;
 use crate::render::model_draw::ModelFrame;
 use crate::render::unit_pose_cache::VxlPoseFrameCache;
+use crate::render::voxel_groups::VoxelTables;
+use crate::render::voxel_image_cache::VoxelImageCache;
+use crate::render::zshape_skips::ZShapeSkips;
 use crate::ui::game_screen::GameScreen;
 
 pub struct RendererState {
@@ -17,10 +20,10 @@ pub struct RendererState {
     pub batch_renderer: BatchRenderer,
     pub performance_overlay:
         crate::app::diagnostics::performance_overlay::PerformanceOverlay,
-    /// Frame-pixel rows reserved at the top of the battlefield by the
-    /// observer's statistics panel on the last presented frame (0 when hidden).
-    observer_stats_message_top: i32,
     pub terrain_draw_renderer: crate::render::terrain_draw::TerrainDrawRenderer,
+    /// GPU sub-cell lepton lightmap shared by world shaders when smooth
+    /// lighting is enabled at runtime.
+    pub smooth_lightmap: crate::render::smooth_lightmap::SmoothLightmap,
     /// Logs each frame's render pass and submission counts while they are
     /// new or growing, for a player's log of a GPU that cannot keep up.
     pub pass_log: FramePassLog,
@@ -126,34 +129,67 @@ impl DepthTarget {
     }
 }
 
-/// This frame's unit pictures, made while the unit and building visitors
-/// draw. Both are `RefCell`s: the visitors, alive at once over the shared
-/// renderer, pose bodies and request models through them.
+/// The display walk lends these caches to one visitor at a time, in
+/// object order. Submission reads the pages after the walk finishes.
 #[derive(Default)]
 pub struct UnitFrameCaches {
     /// This frame's posed bodies: crash tilts and pitched rockets
     /// (`render::unit_pose_cache`).
-    poses: std::cell::RefCell<VxlPoseFrameCache>,
+    poses: VxlPoseFrameCache,
+    /// All voxel draws, including bullets and shadows, use the same depth map,
+    /// image records, pool cursor and UseBuffer flag in display order.
+    images: VoxelImageCache,
+    /// Temporary data addressed by this picture's voxel instances.
+    voxel_tables: VoxelTables,
+    /// Building bodies and fog snapshots share the picture's skip table.
+    zshape_skips: ZShapeSkips,
     /// VERA-only, experimental: this frame's declared models
     /// (`render::model_draw`), untouched while no type declares one.
-    models: std::cell::RefCell<ModelFrame>,
+    models: ModelFrame,
 }
 
 impl UnitFrameCaches {
-    /// This frame's posed bodies, which the visitors pose through.
-    pub fn poses(&self) -> &std::cell::RefCell<VxlPoseFrameCache> {
+    /// The display walk needs the tables and the other caches independently.
+    pub fn take_voxel_tables(&mut self) -> VoxelTables {
+        std::mem::take(&mut self.voxel_tables)
+    }
+
+    pub fn finish_voxel_tables(&mut self, mut tables: VoxelTables, visible_units: usize) {
+        tables.visible_units = visible_units;
+        self.voxel_tables = tables;
+    }
+
+    pub fn voxel_tables(&self) -> &VoxelTables {
+        &self.voxel_tables
+    }
+
+    pub fn poses(&self) -> &VxlPoseFrameCache {
         &self.poses
     }
 
-    /// This frame's declared models, which the visitors request.
-    pub fn models(&self) -> &std::cell::RefCell<ModelFrame> {
-        &self.models
+    pub fn voxels(&mut self) -> (&mut VxlPoseFrameCache, &mut VoxelImageCache) {
+        (&mut self.poses, &mut self.images)
+    }
+
+    pub fn begin_poses(&mut self) {
+        let images = &self.images;
+        self.poses
+            .release_dropped(images.generation(), || images.stale_pages().collect());
+        self.poses.begin_frame();
+    }
+
+    pub fn zshape_skips(&mut self) -> &mut ZShapeSkips {
+        &mut self.zshape_skips
+    }
+
+    pub fn models_mut(&mut self) -> &mut ModelFrame {
+        &mut self.models
     }
 
     /// This frame's HD voxel switches for its posed bodies:
     /// [`VxlPoseFrameCache::set_hd_switches`].
     pub fn set_hd_switches(&mut self, hd: crate::render::unit_pose_cache::HdSwitches) {
-        self.poses.get_mut().set_hd_switches(hd);
+        self.poses.set_hd_switches(hd);
     }
 
     /// Start the frame's models: [`ModelFrame::begin_frame`].
@@ -164,9 +200,7 @@ impl UnitFrameCaches {
         atlas: &mut crate::render::sprite_atlas::SpriteAtlas,
         camera_zoom: f32,
     ) {
-        self.models
-            .get_mut()
-            .begin_frame(device, batch, atlas, camera_zoom);
+        self.models.begin_frame(device, batch, atlas, camera_zoom);
     }
 
     /// Draw the images this frame posed, then the models it drew, before
@@ -178,25 +212,42 @@ impl UnitFrameCaches {
         assets: Option<&crate::assets::asset_manager::AssetManager>,
         encoder: &mut wgpu::CommandEncoder,
     ) {
-        self.poses
-            .get_mut()
-            .encode(gpu.device(), gpu.queue(), batch, encoder);
+        self.poses.encode(gpu.device(), gpu.queue(), batch, encoder);
         // VERA-only, experimental: the declared models this frame drew
         // (`render::model_draw`); nothing when it drew none.
         self.models
-            .get_mut()
             .encode(gpu.device(), gpu.queue(), assets, encoder);
     }
 
     /// How this frame's posed bodies were drawn.
     pub fn buffered_draws(&self) -> crate::render::unit_pose_cache::BufferedDraws {
-        self.poses.borrow().buffered_draws
+        self.poses.buffered_draws
     }
 
-    /// Forget both: their images resolve through the RuleSet a new world
-    /// replaces.
-    pub fn reset(&mut self) {
-        *self = Self::default();
+    /// Poses and declared models use the outgoing rules. The CPU image
+    /// pool has its own lifetime across scenarios, saves and device loss.
+    pub fn reset_world_art(&mut self) {
+        self.poses = Default::default();
+        self.models = Default::default();
+        self.voxel_tables = Default::default();
+        self.zshape_skips.forget_frames();
+    }
+
+    pub fn start_scenario(&mut self, rules: &crate::rules::ruleset::RuleSet) {
+        self.images.start_scenario(|type_id| {
+            rules
+                .object(type_id)
+                .is_some_and(|object| object.voxel_image_load().is_some())
+        });
+    }
+
+    pub fn load_game(&mut self) {
+        self.images.load_game();
+    }
+
+    /// The new device owns fresh GPU pages, but the same CPU drawing state.
+    pub fn recover_images(&mut self, previous: &mut Self) {
+        std::mem::swap(&mut self.images, &mut previous.images);
     }
 }
 
@@ -267,6 +318,7 @@ pub struct RendererParts {
     pub status_screen_fill: BatchTexture,
     pub status_card_glow: BatchTexture,
     pub terrain_draw_renderer: crate::render::terrain_draw::TerrainDrawRenderer,
+    pub smooth_lightmap: crate::render::smooth_lightmap::SmoothLightmap,
     pub combat_light_renderer: crate::render::combat_light::CombatLightRenderer,
     pub performance_overlay:
         crate::app::diagnostics::performance_overlay::PerformanceOverlay,
@@ -275,25 +327,58 @@ pub struct RendererParts {
     pub shell_surface_presenter: crate::render::shell_surface_present::ShellSurfacePresenter,
 }
 
-impl RendererParts {
-    pub fn new(gpu: &GpuContext) -> anyhow::Result<Self> {
-        let batch_renderer: BatchRenderer = BatchRenderer::new(gpu);
-        let status_screen_fill = batch_renderer.create_texture(gpu, &[255; 4], 1, 1);
-        let status_card_glow = build_button_glow(gpu, &batch_renderer);
-        let mut terrain_draw_renderer = crate::render::terrain_draw::TerrainDrawRenderer::new(
-            gpu.device(),
-            gpu.queue(),
-            gpu.surface_format(),
-            &batch_renderer,
-        );
-        terrain_draw_renderer.generate_ion_blast_frames(gpu.device(), gpu.queue());
+/// Renderer parts whose terrain pipelines are still building on a worker
+/// thread. Interactive startup builds the shell while those pipelines compile
+/// and finishes the terrain renderer just before assembling the state.
+pub struct PendingRendererParts {
+    pub batch_renderer: BatchRenderer,
+    pub status_screen_fill: BatchTexture,
+    pub status_card_glow: BatchTexture,
+    pub terrain_build: crate::render::terrain_draw::TerrainRendererBuild,
+    pub smooth_lightmap: crate::render::smooth_lightmap::SmoothLightmap,
+    pub combat_light_renderer: crate::render::combat_light::CombatLightRenderer,
+    pub performance_overlay:
+        crate::app::diagnostics::performance_overlay::PerformanceOverlay,
+    pub window_ui: crate::app::window_ui_surface::WindowUi,
+    pub depth_view: wgpu::TextureView,
+    pub shell_surface_presenter: crate::render::shell_surface_present::ShellSurfacePresenter,
+}
+
+impl PendingRendererParts {
+    /// Wait for the terrain pipeline worker and finish the terrain renderer.
+    pub fn finish_terrain(
+        terrain_build: crate::render::terrain_draw::TerrainRendererBuild,
+        gpu: &GpuContext,
+    ) -> crate::render::terrain_draw::TerrainDrawRenderer {
+        let mut terrain_draw_renderer = terrain_build.finish();
         terrain_draw_renderer.set_gpu_timer(gpu.timer().clone());
         if gpu.shared_memory_graphics() {
             terrain_draw_renderer.set_passes_per_submission(
                 crate::render::terrain_draw::SHARED_MEMORY_PASSES_PER_SUBMISSION,
             );
         }
+        terrain_draw_renderer
+    }
+}
+
+impl RendererParts {
+    pub fn begin(gpu: &GpuContext) -> anyhow::Result<PendingRendererParts> {
+        let batch_renderer: BatchRenderer = BatchRenderer::new(gpu);
+        let status_screen_fill = batch_renderer.create_texture(gpu, &[255; 4], 1, 1);
+        let status_card_glow = build_button_glow(gpu, &batch_renderer);
+        crate::app::startup_timing::mark("batch renderer ready");
+        let terrain_build = crate::render::terrain_draw::TerrainRendererBuild::spawn(
+            crate::render::terrain_draw::TerrainRenderDependencies::new(
+                gpu.device(),
+                gpu.queue(),
+                gpu.surface_format(),
+                &batch_renderer,
+            ),
+        );
         let combat_light_renderer = crate::render::combat_light::CombatLightRenderer::new(gpu);
+        crate::app::startup_timing::mark("combat light renderer ready");
+        let smooth_lightmap =
+            crate::render::smooth_lightmap::SmoothLightmap::new(gpu.device(), gpu.queue());
         let performance_overlay =
             crate::app::diagnostics::performance_overlay::PerformanceOverlay::new(
                 gpu,
@@ -304,11 +389,41 @@ impl RendererParts {
         let depth_view: wgpu::TextureView = gpu.create_depth_texture();
         let shell_surface_presenter =
             crate::render::shell_surface_present::ShellSurfacePresenter::new(gpu)?;
+        crate::app::startup_timing::mark("renderers ready");
+        Ok(PendingRendererParts {
+            batch_renderer,
+            status_screen_fill,
+            status_card_glow,
+            terrain_build,
+            smooth_lightmap,
+            combat_light_renderer,
+            performance_overlay,
+            window_ui,
+            depth_view,
+            shell_surface_presenter,
+        })
+    }
+
+    pub fn new(gpu: &GpuContext) -> anyhow::Result<Self> {
+        let PendingRendererParts {
+            batch_renderer,
+            status_screen_fill,
+            status_card_glow,
+            terrain_build,
+            smooth_lightmap,
+            combat_light_renderer,
+            performance_overlay,
+            window_ui,
+            depth_view,
+            shell_surface_presenter,
+        } = Self::begin(gpu)?;
+        let terrain_draw_renderer = PendingRendererParts::finish_terrain(terrain_build, gpu);
         Ok(Self {
             batch_renderer,
             status_screen_fill,
             status_card_glow,
             terrain_draw_renderer,
+            smooth_lightmap,
             combat_light_renderer,
             performance_overlay,
             window_ui,
@@ -331,6 +446,7 @@ impl RendererState {
             status_screen_fill,
             status_card_glow,
             terrain_draw_renderer,
+            smooth_lightmap,
             combat_light_renderer,
             performance_overlay,
             window_ui,
@@ -342,10 +458,10 @@ impl RendererState {
             gpu,
             batch_renderer,
             performance_overlay,
-            observer_stats_message_top: 0,
             combat_light_renderer,
             screen_presentation: crate::render::screen_presentation::ScreenPresentationPass::new(),
             terrain_draw_renderer,
+            smooth_lightmap,
             pass_log: Default::default(),
             instance_pool: crate::render::batch::InstanceBufferPool::new(),
             depth_target: DepthTarget {
@@ -422,21 +538,6 @@ impl RendererState {
     /// The status cards' button glow.
     pub fn status_card_glow(&self) -> &BatchTexture {
         &self.status_card_glow
-    }
-
-    /// Battlefield top rows reserved by the observer statistics panel on its
-    /// last drawn frame (0 when hidden).
-    pub fn observer_stats_message_top(&self) -> i32 {
-        self.observer_stats_message_top
-    }
-
-    /// Record the observer statistics panel's reserved message-lane offset.
-    /// Returns `true` when the value changed so the caller can request a redraw.
-    pub fn set_observer_stats_message_top(&mut self, top: i32) -> bool {
-        let top = top.max(0);
-        let changed = self.observer_stats_message_top != top;
-        self.observer_stats_message_top = top;
-        changed
     }
 
     #[cfg(feature = "telemetry-dashboard")]
@@ -776,5 +877,44 @@ fn render_dimensions(
     match screen {
         GameScreen::MainMenu | GameScreen::MissionResult { .. } => window,
         GameScreen::Loading | GameScreen::InGame => tactical_source.unwrap_or(window),
+    }
+}
+
+#[cfg(all(test, tests_app_leaf))]
+mod tests {
+    use super::UnitFrameCaches;
+    use crate::render::unit_atlas::{UnitSpriteKey, VxlLayer};
+    use crate::render::voxel_image_cache::{VoxelCache, VoxelImageKey};
+
+    #[test]
+    fn world_and_device_replacement_keep_depth_and_only_loading_frees_every_image() {
+        let mut frame = UnitFrameCaches::default();
+        let image = VoxelImageKey::new(
+            VoxelCache::Shadow,
+            UnitSpriteKey {
+                type_id: "GUN".into(),
+                turret_index: 0,
+                facing: 0,
+                layer: VxlLayer::Shadow,
+                frame: 0,
+                slope_type: 0,
+                barrel_pitch: 0,
+            },
+        );
+        frame
+            .images
+            .render_shadow(Some(image.clone()), true, 12, [12, 12]);
+        frame.images.depth_map()[245] = 9;
+        frame.reset_world_art();
+        assert!(frame.images.shadow_hit(&image));
+        let mut recovered = UnitFrameCaches::default();
+        recovered.recover_images(&mut frame);
+        recovered.begin_poses();
+        assert!(recovered.images.shadow_hit(&image));
+        assert!(recovered.images.part_style(false));
+        recovered.load_game();
+        assert!(!recovered.images.shadow_hit(&image));
+        assert!(recovered.images.part_style(false));
+        assert_eq!(recovered.images.depth_map()[245], 9);
     }
 }

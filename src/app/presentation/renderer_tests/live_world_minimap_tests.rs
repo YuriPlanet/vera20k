@@ -117,9 +117,12 @@ fn draw_minimap(runtime: &SimRuntime, rules: &RuleSet) {
         map_pixel_w: 1.0,
         map_pixel_h: 1.0,
     };
+    assert_eq!(
+        crate::render::snapshot::SnapshotObjects::radar_order(&frame),
+        runtime.simulation.logic_order()
+    );
     let updates = logic_order_updates(
         &frame,
-        view.logic_order(),
         view.session().current_house(),
         view.fog(),
         view.house_alliances(),

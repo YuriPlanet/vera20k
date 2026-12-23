@@ -16,9 +16,9 @@ use crate::render::radar::terrain_updates::{
 use crate::rules::overlay_types::{NO_OVERLAY_ID, OverlayId};
 use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::overlay_grid::OverlayGrid;
-use crate::sim::runtime::{SimResources, SimRuntime};
-use crate::sim::snapshot::GameSnapshot;
-use crate::sim::world::Simulation;
+use crate::sim_runtime::runtime::{SimResources, SimRuntime};
+use crate::sim_runtime::snapshot::GameSnapshot;
+use crate::sim_runtime::world::Simulation;
 
 const SIDE: u16 = 64;
 const BRIDGE_COLOR: [u8; 3] = [5, 6, 7];
@@ -150,7 +150,7 @@ fn projection(
         colors,
         "TEMPERATE",
         Some(bounds),
-        Some(CurrentRadarCellAuthority::from_runtime(runtime)),
+        Some(authority_of(runtime)),
     )
 }
 
@@ -185,7 +185,7 @@ fn apply_incremental(
             native_terrain: &mut projection.native_radar_terrain,
             playfield: Some(expanded_bounds()),
         },
-        CurrentRadarCellAuthority::from_runtime(runtime),
+        authority_of(runtime),
         BRIDGE_COLOR,
         colors,
         cells,
@@ -449,7 +449,7 @@ fn gsi_04_01_full_and_incremental_paths_share_current_cell_source_precedence() {
     let mut overlay = OverlayGrid::new(SIDE, SIDE);
     overlay.place_overlay(cell.0, cell.1, 10, 4);
     let runtime = live_runtime(resolved, overlay);
-    let authority = CurrentRadarCellAuthority::from_runtime(&runtime);
+    let authority = authority_of(&runtime);
     let colors = colors();
     assert_eq!(
         authority.source(cell.0, cell.1, BRIDGE_COLOR, &colors),
@@ -516,7 +516,7 @@ fn mapless_dirty_batch_updates_removes_and_appends_overlay_pixels_in_order() {
         &colors,
         "TEMPERATE",
         Some(expanded_bounds()),
-        Some(CurrentRadarCellAuthority::from_runtime(&before)),
+        Some(authority_of(&before)),
     );
     assert!(fallback.native_radar_terrain.is_none());
     let rgba = |[r, g, b]: [u8; 3]| [r, g, b, 255];
@@ -546,4 +546,13 @@ fn flat_cell(rx: u16, ry: u16) -> ResolvedTerrainCell {
         radar_right: [90, 90, 90],
         ..crate::map::resolved_terrain::test_smudge_cell(rx, ry)
     }
+}
+
+/// The live cell authority presentation builds from a runtime.
+fn authority_of(runtime: &SimRuntime) -> CurrentRadarCellAuthority<'_> {
+    CurrentRadarCellAuthority::new(
+        runtime.simulation.resolved_terrain(),
+        runtime.simulation.overlay_grid(),
+        Some(&runtime.resources.rules),
+    )
 }

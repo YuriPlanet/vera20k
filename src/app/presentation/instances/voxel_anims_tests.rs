@@ -103,10 +103,7 @@ fn a_dying_war_miners_tyres_draw_from_admission_to_the_pose_page() {
     let [x, y] = screen(first.x, first.y, first.z);
     let view = DebrisView {
         terrain: sim.resolved_terrain().unwrap(),
-        admission: TacticalAdmission {
-            corner: [x - 400.0, y - 300.0],
-            size: [800.0, 600.0],
-        },
+        admission: LocalTacticalView::from_corner_size([x - 400.0, y - 300.0], [800.0, 600.0]),
         axis: DepthAxis::NONE,
     };
     let tire =
@@ -138,7 +135,7 @@ fn a_dying_war_miners_tyres_draw_from_admission_to_the_pose_page() {
         let kind = rules.voxel_anim_type(piece.type_id());
         assert_eq!(kind.image, "TIRE");
         let location = piece.world_coord();
-        let palette = piece_palette(piece, kind, &sim, &house_colors, &light);
+        let palette = piece_palette(piece, kind, &sim, &house_colors, &light, false);
         let (remap_row, source_palette, lit) = palette;
         assert_eq!(source_palette, 0);
         assert_eq!(remap_row, 5, "Americans' scheme 4");
@@ -299,7 +296,7 @@ fn an_unowned_retail_tyre_draws_with_the_global_plain_convert() {
             425,
         ),
     );
-    let palette = piece_palette(piece, kind, &sim, &HouseColorMap::new(), &light);
+    let palette = piece_palette(piece, kind, &sim, &HouseColorMap::new(), &light, false);
     assert_eq!(
         palette,
         (0, 1, PaletteLight::plain(53, 1000)),
@@ -308,17 +305,14 @@ fn an_unowned_retail_tyre_draws_with_the_global_plain_convert() {
     let mut tiberium = kind.clone();
     tiberium.is_tiberium = true; // Declared render-header control for the adjacent arm.
     assert_eq!(
-        piece_palette(piece, &tiberium, &sim, &HouseColorMap::new(), &light),
+        piece_palette(piece, &tiberium, &sim, &HouseColorMap::new(), &light, false),
         (0, 1, PaletteLight::plain(53, 425)),
     );
     let order = NativeDisplayOrder::from_world(&sim, None);
     let [x, y] = screen(location.x, location.y, location.z);
     let view = DebrisView {
         terrain: sim.resolved_terrain().unwrap(),
-        admission: TacticalAdmission {
-            corner: [x - 400., y - 300.],
-            size: [800., 600.],
-        },
+        admission: LocalTacticalView::from_corner_size([x - 400., y - 300.], [800., 600.]),
         axis: DepthAxis::NONE,
     };
     let mut cache = crate::render::unit_pose_cache::VxlPoseFrameCache::default();

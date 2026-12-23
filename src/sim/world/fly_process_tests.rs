@@ -444,7 +444,6 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
         &sim.map.resolved_terrain,
         AIRCRAFT,
         &rules,
-        None,
     );
 
     let owner = sim.substrate.entities.get(AIRCRAFT).unwrap().owner();
@@ -986,6 +985,7 @@ fn fly_stop_matches_native_rows() {
             &sim.substrate.occupancy,
             &sim.substrate.raw_cell_occupation,
             &sim.substrate.entities,
+            &sim.substrate.spawn_managers,
             &sim.substrate.voxel_anims,
             &sim.interner,
             &sim.terrain_objects,

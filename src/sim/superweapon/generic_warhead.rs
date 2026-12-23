@@ -29,7 +29,6 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::superweapon::lightning_storm::LightningStorm;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -154,7 +153,6 @@ pub(super) fn detonate(
     sounds: &mut FrameChannel<SimSoundEvent>,
     combat_light_requests: &mut FrameChannel<CombatLightRequest>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     effect_anims: &EffectAnims,
     map: &mut WorldMap,
@@ -199,7 +197,6 @@ pub(super) fn detonate(
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             houses,
             effect_anims,
             &mut map.resolved_terrain,

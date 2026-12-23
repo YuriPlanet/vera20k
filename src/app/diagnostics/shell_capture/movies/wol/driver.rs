@@ -71,6 +71,7 @@ impl WolCapture {
                     | WolTarget::ModernPlayerCard
                     | WolTarget::ModernChangeCountry
                     | WolTarget::ModernRoomOptions
+                    | WolTarget::ModernCampaigns(_)
                     | WolTarget::LobbyVisit
                     | WolTarget::ModernTeams
                     | WolTarget::ModernSpectators
@@ -1290,6 +1291,7 @@ impl WolCapture {
                                         | WolTarget::ModernPlayerCard
                                         | WolTarget::ModernChangeCountry
                                         | WolTarget::ModernRoomOptions
+                                        | WolTarget::ModernCampaigns(_)
                                         | WolTarget::LobbyVisit
                                         | WolTarget::ModernTeams
                                         | WolTarget::ModernSpectators
@@ -1525,6 +1527,7 @@ impl WolCapture {
                     self.target,
                     WolTarget::TestServiceCreate
                         | WolTarget::ModernRoomOptions
+                        | WolTarget::ModernCampaigns(_)
                         | WolTarget::LobbyVisit
                         | WolTarget::ModernTeams
                         | WolTarget::ModernSpectators
@@ -1569,6 +1572,14 @@ impl WolCapture {
                             ),
                         );
                         self.event(frame, "0xC3 clan box (squad 7)");
+                    }
+                    if matches!(self.target, WolTarget::ModernCampaigns(_)) {
+                        host.owners_mut()
+                            .frontend
+                            .wol
+                            .as_mut()
+                            .context("test lobby")?
+                            .set_lobby_campaign_rooms(true);
                     }
                     welcome_click(host, create.ok);
                     self.event(frame, "0xC3 OK (test service)");
@@ -1703,6 +1714,21 @@ impl WolCapture {
                 }
                 if self.target == WolTarget::LobbyVisit {
                     self.lobby_visit(host, frame)?;
+                }
+                if matches!(self.target, WolTarget::ModernCampaigns(_)) {
+                    use crate::ui::multiplayer_setup::{
+                        CAMPAIGN_SERIES, CAMPAIGN_STAGE, CHOOSE_MAP,
+                    };
+                    let view = setup_view(host)?;
+                    ensure!(
+                        view.combo(CAMPAIGN_SERIES).is_none()
+                            && view.combo(CAMPAIGN_STAGE).is_none()
+                            && view.enabled(CHOOSE_MAP),
+                        "campaign controls leaked into the map caption"
+                    );
+                    setup_button(host, CHOOSE_MAP)?;
+                    self.phase = WolPhase::CampaignChooser;
+                    return Ok(());
                 }
                 if self.target == WolTarget::ModernRoomOptions {
                     use crate::ui::multiplayer_setup::GAME_OPTIONS;
@@ -2415,6 +2441,110 @@ impl WolCapture {
                 }
                 restore_neutral_pointer(host);
                 entry::setup_cursor_moved(host);
+                self.settle();
+            }
+            WolPhase::CampaignChooser | WolPhase::ReturnToMaps { .. }
+                if {
+                    let owners = host.owners();
+                    MoviesCapture::slide_settled(&owners.frontend, ShellSlideKind::ChooseMap)
+                        && owners
+                            .frontend
+                            .skirmish_shell_state
+                            .choose_map_modal()
+                            .is_some_and(|modal| modal.statics.is_terminal())
+                } =>
+            {
+                if let WolPhase::ReturnToMaps { cancel } = self.phase {
+                    use crate::app::diagnostics::shell_capture::skirmish::click_chooser;
+                    let layout = {
+                        let owners = host.owners();
+                        let modal = owners
+                            .frontend
+                            .skirmish_shell_state
+                            .choose_map_modal()
+                            .context("picker")?;
+                        let room = owners
+                            .match_state
+                            .session
+                            .campaign_room()
+                            .context("campaign")?;
+                        let pick = modal.selected_mission().context("reopened mission")?;
+                        ensure!(
+                            room.series() == pick.series
+                                && room.stage() == pick.stage
+                                && modal.highlighted_filtered_index == Some(2),
+                            "the picker did not reopen on the accepted mission"
+                        );
+                        crate::app::frontend::shell_layout::choose_map_layout(
+                            owners.renderer,
+                            owners.frontend.chrome.screen(),
+                            owners.frontend.chrome.shell_route(),
+                            owners.frontend.skirmish_shell_state,
+                        )
+                    };
+                    let center = |r: RectPx| (r.x + r.w / 2, r.y + r.h / 2);
+                    click_chooser(host, center(layout.rect(0x583)));
+                    ensure!(
+                        host.owners()
+                            .frontend
+                            .skirmish_shell_state
+                            .choose_map_modal()
+                            .is_some_and(|modal| {
+                                modal.accept_selection() == Some(modal.saved_selection)
+                            }),
+                        "Back to Maps did not restore the previous map"
+                    );
+                    click_chooser(
+                        host,
+                        center(layout.rect(if cancel { 0x5C0 } else { 0x6C5 })),
+                    );
+                    self.phase = WolPhase::ReturnedToRoom { cancelled: cancel };
+                } else {
+                    self.choose_mission(host, frame)?;
+                }
+            }
+            WolPhase::CampaignRoom | WolPhase::ReturnedToRoom { .. }
+                if {
+                    let owners = host.owners();
+                    wol_setup_settled(&owners.frontend, owners.shell_layout, true)
+                } =>
+            {
+                use crate::ui::multiplayer_setup::{CAMPAIGN_SERIES, CAMPAIGN_STAGE, CHOOSE_MAP};
+                let view = setup_view(host)?;
+                if self.phase == (WolPhase::ReturnedToRoom { cancelled: false }) {
+                    ensure!(
+                        !view.campaign && view.selected_map_index.is_some(),
+                        "map not restored"
+                    );
+                    self.event(
+                        frame,
+                        "Use Map returned the campaign room to a regular match",
+                    );
+                    restore_neutral_pointer(host);
+                    self.settle();
+                    return Ok(());
+                }
+                ensure!(
+                    view.campaign
+                        && view.enabled(CHOOSE_MAP)
+                        && view.combo(CAMPAIGN_SERIES).is_none()
+                        && view.combo(CAMPAIGN_STAGE).is_none()
+                        && !view.mode_label.is_empty()
+                        && !view.map_label.is_empty(),
+                    "mission not committed to the room"
+                );
+                self.event(
+                    frame,
+                    json!({"campaign": view.mode_label, "mission": view.map_label}),
+                );
+                if self.target == WolTarget::ModernCampaigns(CampaignPage::BackToMaps) {
+                    setup_button(host, CHOOSE_MAP)?;
+                    self.phase = WolPhase::ReturnToMaps {
+                        cancel: self.phase == WolPhase::CampaignRoom,
+                    };
+                    return Ok(());
+                }
+                restore_neutral_pointer(host);
                 self.settle();
             }
             WolPhase::OptionsOpening

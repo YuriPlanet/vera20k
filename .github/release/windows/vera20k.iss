@@ -200,8 +200,6 @@ Source: "LICENSE-DXC.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "languages\*"; DestDir: "{app}\languages"; Flags: ignoreversion
 Source: "Terrain\vera_ice.mix"; DestDir: "{app}\Terrain"; Flags: ignoreversion
 Source: "Terrain\vera_ice_tiles.ini"; DestDir: "{app}\Terrain"; Flags: ignoreversion
-; Optional local co-pilot module (off by default); upgrades refresh it while leaving any other user modules untouched.
-Source: "Copilots\autoplay_copilot.wasm"; DestDir: "{app}\Copilots"; Flags: ignoreversion
 ; The player's map folder can already contain an edited copy.
 Source: "Maps\Arctic_Circle_16_Ice_Passages.map"; DestDir: "{app}\Maps"; Flags: onlyifdoesntexist uninsneveruninstall; Check: NeedsArcticMap
 
@@ -890,8 +888,7 @@ begin
     Space + 'vera20k.exe, dxcompiler.dll, VERA.INI.example, README.txt' + NewLine +
     Space + 'LICENSE-GPL, LICENSE-DXC.txt, THIRD_PARTY_LICENSES.html, languages' + NewLine +
     Space + 'Maps\Arctic_Circle_16_Ice_Passages.map' + NewLine +
-    Space + 'Terrain\vera_ice.mix, Terrain\vera_ice_tiles.ini' + NewLine +
-    Space + 'Copilots\autoplay_copilot.wasm', NewLine);
+    Space + 'Terrain\vera_ice.mix, Terrain\vera_ice_tiles.ini', NewLine);
   if FileExists(AddBackslash(WizardDirValue()) + 'VERA.INI') then
     ConfigInfo := CustomMessage('ReadyConfigExisting')
   else

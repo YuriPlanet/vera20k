@@ -26,15 +26,17 @@
 
 use crate::app::shell_wol::lobby::WolJoined;
 use crate::app::shell_wol::service::{WolHighScoreRecord, WolLadderRecord};
-use crate::app::online_driver::wol::service_event;
+use crate::app::online_driver::wol::{self, WolCall};
 use crate::app::shell_wol::{
     SERVER_STATUS_READY, WolApiStatus, WolLoginAccepted, WolServer, WolServerList, WolServiceEvent,
     WolProvider, WolServiceRequest, lobby, quick_match,
 };
+use super::WolTestHarnessOwner;
 use crate::app::AppState;
+use crate::app::frontend::online_owners::WolAccountOwner;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
-use crate::app::match_runtime::session::SessionMode;
+use crate::app::match_runtime::session::{MatchSession, SessionMode};
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::scenario_catalog::ScenarioCatalog;
@@ -48,6 +50,7 @@ use crate::ui::wol_lobby::{
 use crate::ui::wol_login::WolCredential;
 use crate::util::config::GameConfig;
 use crate::util::time::Instant;
+use std::collections::VecDeque;
 
 /// Replies per poll; each may queue further requests (a list reply asks to
 /// join, a join asks for both lists).
@@ -55,6 +58,26 @@ const ROUNDS: usize = 8;
 
 /// The label of this service's message of the day.
 const MOTD: &str = "VERA:TestServiceMotd";
+
+/// What this service does for one request, in order. A step that reads what
+/// the replies before it change stays in the list until they are applied.
+enum Reply {
+    /// A lobby event, raised as the live service raises it.
+    Event(WolServiceEvent),
+    /// A setup event; a refusal drops the replies after it.
+    Setup {
+        event: NetworkSetupEvent,
+        refused: &'static str,
+    },
+    /// The stand-in guest accepts if the setup holds it unready.
+    GuestAccepts,
+    /// The matchbot's opponent joins a created Quick Match game.
+    QuickMatchGuest,
+    /// The matchbot answers a match request.
+    Matchbot,
+    /// The stand-in server keeps the host's new record.
+    Republish,
+}
 
 /// Answer the queued requests of a visit that uses this service; returns
 /// "now" while requests wait for a running transition.
@@ -82,13 +105,81 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
             return None;
         }
         for request in requests {
-            answer(state, request);
+            let replies = answer(
+                &mut state.frontend.wol_test,
+                state.frontend.wol.as_ref(),
+                &state.frontend.wol_account,
+                &state.maps,
+                &state.process_assets,
+                request,
+            );
+            apply(state, replies);
         }
         for request in setup {
-            answer_setup(state, request);
+            let replies = answer_setup(
+                &mut state.frontend.wol_test,
+                state.frontend.wol.as_ref(),
+                &state.frontend.wol_account,
+                &state.match_state.session,
+                &state.maps,
+                state.config.game_config(),
+                &state.process_assets,
+                request,
+            );
+            apply(state, replies);
         }
     }
     pending(state.frontend.wol.as_ref()).then(Instant::now)
+}
+
+/// Applies one request's replies in order; a step's own replies come in its
+/// place.
+fn apply(state: &mut AppState, replies: Vec<Reply>) {
+    let mut replies = VecDeque::from(replies);
+    while let Some(reply) = replies.pop_front() {
+        let next = match reply {
+            Reply::Event(event) => {
+                wol::route(state, WolCall::Service(event));
+                Vec::new()
+            }
+            Reply::Setup { event, refused } => {
+                if let Err(error) = crate::app::online_driver::setup::service_event(state, event) {
+                    log::warn!("WOL test service: {refused}: {error:#}");
+                    return;
+                }
+                Vec::new()
+            }
+            Reply::GuestAccepts => guest_accepts(&state.match_state.session),
+            Reply::QuickMatchGuest if quick_match::mode_active(state.frontend.wol.as_ref()) => {
+                guest_joins(&mut state.frontend.wol_test, false)
+            }
+            Reply::QuickMatchGuest => Vec::new(),
+            Reply::Matchbot => match_requested(
+                &state.frontend,
+                &state.maps,
+                state.config.game_config(),
+                crate::app::shell_rules::active_rules(
+                    state.frontend.chrome.rules_source(),
+                    &state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
+                ),
+                &state.process_assets,
+            ),
+            Reply::Republish => {
+                lobby::republish_channel(
+                    state.frontend.wol.as_mut(),
+                    &state.frontend.multiplayer_shell_runtime,
+                    &state.maps,
+                    &state.match_state.session,
+                    &state.process_assets,
+                );
+                Vec::new()
+            }
+        };
+        for reply in next.into_iter().rev() {
+            replies.push_front(reply);
+        }
+    }
 }
 
 fn pending(wol: Option<&WolVisit>) -> bool {
@@ -117,46 +208,55 @@ fn setup_requests(
         .unwrap_or_default()
 }
 
-fn answer_setup(state: &mut AppState, request: NetworkSetupRequest) {
+fn answer_setup(
+    test: &mut WolTestHarnessOwner,
+    wol: Option<&WolVisit>,
+    account: &WolAccountOwner,
+    session: &MatchSession,
+    maps: &Maps,
+    game_config: Option<&GameConfig>,
+    process_assets: &ProcessAssets,
+    request: NetworkSetupRequest,
+) -> Vec<Reply> {
     if let NetworkSetupRequest::WolChat(WolChatLine::Locate { name }) = &request {
         let result = locate(
             &String::from_utf16_lossy(name),
-            stand_in_hash(&state.process_assets),
-            &stand_in_map(state.maps.catalog()),
+            stand_in_hash(process_assets),
+            &stand_in_map(maps.catalog()),
         );
-        service_event(state, WolServiceEvent::Located(result));
-        return;
+        return vec![Reply::Event(WolServiceEvent::Located(result))];
     }
     if let NetworkSetupRequest::PlayerChoices { slot, observer, .. } = request {
-        if !state.match_state.session.host()
-            && let Err(error) = host_options(state, slot, observer)
-        {
-            log::warn!("WOL test service: host options refused: {error:#}");
+        if session.host() {
+            return Vec::new();
         }
-        return;
+        return match host_options(session, maps, game_config, process_assets, slot, observer) {
+            Ok(event) => vec![Reply::Setup {
+                event,
+                refused: "host options refused",
+            }],
+            Err(error) => {
+                log::warn!("WOL test service: host options refused: {error:#}");
+                Vec::new()
+            }
+        };
     }
     // The stand-in lobby rates nobody, so its balance moves nobody.
     if request == NetworkSetupRequest::Balance {
-        return;
+        return Vec::new();
     }
     // 0x0078F000: the stand-in server keeps the host's new record.
     if request == NetworkSetupRequest::Advertise {
-        lobby::republish_channel(
-            state.frontend.wol.as_mut(),
-            &state.frontend.multiplayer_shell_runtime,
-            &state.maps,
-            &state.match_state.session,
-            &state.process_assets,
-        );
-        return;
+        return vec![Reply::Republish];
     }
     // C9 Back waits for the leave's OnPart; C2 Back closes at once.
-    if request == NetworkSetupRequest::Leave && !state.match_state.session.host() {
-        service_event(state, WolServiceEvent::ChannelLeft);
-        return;
+    if request == NetworkSetupRequest::Leave && !session.host() {
+        return vec![Reply::Event(WolServiceEvent::ChannelLeft)];
     }
-    if state.match_state.session.host() {
-        guest_answer(state, &request);
+    if session.host() {
+        guest_answer(test, wol, account, &request)
+    } else {
+        Vec::new()
     }
 }
 
@@ -183,15 +283,19 @@ pub(crate) enum WolTestGuest {
 /// Each later options parse sends `K1` again, and accepts again when the
 /// change cleared its acceptance. A host's kick reaches it as the server's
 /// kick echo.
-fn guest_answer(state: &mut AppState, request: &NetworkSetupRequest) {
-    let local = nickname(&state.frontend.wol_account);
-    match (state.frontend.wol_test.guest(), request) {
-        (WolTestGuest::Expected, NetworkSetupRequest::PublishOptions) => guest_joins(state, true),
+fn guest_answer(
+    test: &mut WolTestHarnessOwner,
+    wol: Option<&WolVisit>,
+    account: &WolAccountOwner,
+    request: &NetworkSetupRequest,
+) -> Vec<Reply> {
+    let local = nickname(account);
+    match (test.guest(), request) {
+        (WolTestGuest::Expected, NetworkSetupRequest::PublishOptions) => guest_joins(test, true),
         (WolTestGuest::Joined, NetworkSetupRequest::PublishOptions) => {
-            guest_map_status(state);
-            guest_accepts(state);
+            vec![guest_map_status(), Reply::GuestAccepts]
         }
-        (WolTestGuest::Joined, NetworkSetupRequest::RequestAcceptance) => guest_accepts(state),
+        (WolTestGuest::Joined, NetworkSetupRequest::RequestAcceptance) => vec![Reply::GuestAccepts],
         (WolTestGuest::Joined, NetworkSetupRequest::StartGame { users }) => {
             // OnGameStart for the requested users, then Start Game Now: the
             // guest answers the verify, but nobody can play here, so the
@@ -205,7 +309,7 @@ fn guest_answer(state: &mut AppState, request: &NetworkSetupRequest) {
                 .collect();
             let mut pings = [-1; 8];
             pings[1] = 60;
-            for event in [
+            [
                 NetworkSetupEvent::GameStarted {
                     users,
                     pings: pings.to_vec(),
@@ -213,37 +317,34 @@ fn guest_answer(state: &mut AppState, request: &NetworkSetupRequest) {
                 NetworkSetupEvent::VerifyStarted { pairs: true },
                 NetworkSetupEvent::PeerConnected { node: 1 },
                 NetworkSetupEvent::Negotiated { result: 2 },
-            ] {
-                if let Err(error) = crate::app::online_driver::setup::service_event(state, event) {
-                    log::warn!("WOL test service: game start refused: {error:#}");
-                    return;
-                }
-            }
+            ]
+            .into_iter()
+            .map(|event| Reply::Setup {
+                event,
+                refused: "game start refused",
+            })
+            .collect()
         }
         (WolTestGuest::Joined, NetworkSetupRequest::Kick { name, .. }) if name == GUEST => {
-            state.frontend.wol_test.set_guest(WolTestGuest::Kicked);
-            let Some(channel) = lobby::current_channel(state.frontend.wol.as_ref()) else {
-                return;
+            test.set_guest(WolTestGuest::Kicked);
+            let Some(channel) = lobby::current_channel(wol) else {
+                return Vec::new();
             };
-            service_event(
-                state,
-                WolServiceEvent::Kicked {
-                    channel,
-                    user: member(GUEST, 0),
-                    by: member(&local, MEMBER_OPERATOR),
-                },
-            );
+            vec![Reply::Event(WolServiceEvent::Kicked {
+                channel,
+                user: member(GUEST, 0),
+                by: member(&local, MEMBER_OPERATOR),
+            })]
         }
-        _ => {}
+        _ => Vec::new(),
     }
 }
 
 /// The stand-in guest joins the created game with its first `R` (Korea,
 /// colour 3) and `K1`; after C2's first options it also accepts, while a
 /// Quick Match guest accepts on the host's options that its join brings.
-fn guest_joins(state: &mut AppState, accept: bool) {
-    state.frontend.wol_test.set_guest(WolTestGuest::Joined);
-    service_event(state, WolServiceEvent::UserJoined(member(GUEST, 0)));
+fn guest_joins(test: &mut WolTestHarnessOwner, accept: bool) -> Vec<Reply> {
+    test.set_guest(WolTestGuest::Joined);
     let slot = crate::skirmish_launch::SkirmishLocalSlot {
         country: crate::skirmish_launch::LaunchCountry::Korea,
         country_random: false,
@@ -252,48 +353,41 @@ fn guest_joins(state: &mut AppState, accept: bool) {
         start_position: crate::skirmish_launch::LaunchStartPosition::Auto,
         team: crate::skirmish_launch::LaunchTeam::None,
     };
-    service_event(
-        state,
-        WolServiceEvent::PlayerChoices {
+    let mut replies = vec![
+        Reply::Event(WolServiceEvent::UserJoined(member(GUEST, 0))),
+        Reply::Event(WolServiceEvent::PlayerChoices {
             from: GUEST.into(),
             slot,
             observer: false,
-        },
-    );
-    guest_map_status(state);
+        }),
+        guest_map_status(),
+    ];
     if accept {
-        guest_accepts(state);
+        replies.push(Reply::GuestAccepts);
     }
+    replies
 }
 
 /// The guest's options parse finds the map and sends `K1`.
-fn guest_map_status(state: &mut AppState) {
-    service_event(
-        state,
-        WolServiceEvent::MapStatus {
-            from: GUEST.into(),
-            status: 1,
-        },
-    );
+fn guest_map_status() -> Reply {
+    Reply::Event(WolServiceEvent::MapStatus {
+        from: GUEST.into(),
+        status: 1,
+    })
 }
 
-fn guest_accepts(state: &mut AppState) {
-    let ready = state
-        .match_state
-        .session
-        .network_setup()
-        .and_then(|launch| {
-            let index = launch.humans.iter().position(|human| human.name == GUEST)?;
-            Some(state.match_state.session.network_player_ready(index))
-        });
+fn guest_accepts(session: &MatchSession) -> Vec<Reply> {
+    let ready = session.network_setup().and_then(|launch| {
+        let index = launch.humans.iter().position(|human| human.name == GUEST)?;
+        Some(session.network_player_ready(index))
+    });
     if ready == Some(false) {
-        service_event(
-            state,
-            WolServiceEvent::PlayerReady {
-                from: GUEST.into(),
-                value: 1,
-            },
-        );
+        vec![Reply::Event(WolServiceEvent::PlayerReady {
+            from: GUEST.into(),
+            value: 1,
+        })]
+    } else {
+        Vec::new()
     }
 }
 
@@ -304,24 +398,23 @@ const HOST_SEED: u32 = 0x5EED_0001;
 /// options: the first map for four the mode admits, the host on row 0 with a fixed
 /// pick, the guest on row 1 with its choices (start and team as sent).
 fn host_options(
-    state: &mut AppState,
+    session: &MatchSession,
+    maps: &Maps,
+    game_config: Option<&GameConfig>,
+    process_assets: &ProcessAssets,
     slot: crate::skirmish_launch::SkirmishLocalSlot,
     observer: bool,
-) -> anyhow::Result<()> {
-    let mut launch = state
-        .match_state
-        .session
+) -> anyhow::Result<NetworkSetupEvent> {
+    let mut launch = session
         .network_setup()
         .ok_or_else(|| anyhow::anyhow!("no joined setup"))?
         .clone();
-    let mode = state
-        .maps
+    let mode = maps
         .modes()
         .iter()
         .find(|mode| mode.id == launch.mode.id)
         .ok_or_else(|| anyhow::anyhow!("no setup mode"))?;
-    let file = state
-        .maps
+    let file = maps
         .catalog()
         .records()
         .iter()
@@ -355,14 +448,13 @@ fn host_options(
     }
     launch.selected_map_file = Some(file.clone());
     let map_metadata = crate::app::shell_network_setup::local_map_metadata(
-        state.config.game_config(),
-        state.maps.catalog(),
-        &state.process_assets,
+        game_config,
+        maps.catalog(),
+        process_assets,
         &file,
     )?;
-    crate::app::online_driver::setup::service_event(
-        state,
-        NetworkSetupEvent::HostSetup(crate::app::shell_network_setup::HostOptions {
+    Ok(NetworkSetupEvent::HostSetup(
+        crate::app::shell_network_setup::HostOptions {
             launch,
             map_metadata,
             vacancies: [crate::app::match_runtime::session::NetworkVacancy::Open;
@@ -370,30 +462,39 @@ fn host_options(
             observer_row: None,
             cooperative_difficulty: 0,
             seed: Some(HOST_SEED),
-        }),
-    )
+        },
+    ))
 }
 
-fn answer(state: &mut AppState, request: WolServiceRequest) {
+fn answer(
+    test: &mut WolTestHarnessOwner,
+    wol: Option<&WolVisit>,
+    account: &WolAccountOwner,
+    maps: &Maps,
+    process_assets: &ProcessAssets,
+    request: WolServiceRequest,
+) -> Vec<Reply> {
     let event = match request {
         WolServiceRequest::EnsureApi => WolServiceEvent::Api(WolApiStatus::Available),
         WolServiceRequest::ListCredentials => {
-            WolServiceEvent::Credentials(state.frontend.wol_test.credentials().to_vec())
+            WolServiceEvent::Credentials(test.credentials().to_vec())
         }
         WolServiceRequest::StoreCredential {
             nickname, password, ..
         } => {
-            state.frontend.wol_test.store_credential(nickname, password);
-            return;
+            test.store_credential(nickname, password);
+            return Vec::new();
         }
-        WolServiceRequest::ForgetSignIn => return,
+        WolServiceRequest::ForgetSignIn => return Vec::new(),
         WolServiceRequest::ForgetCredential { slot } => {
-            state.frontend.wol_test.forget_credential(slot);
-            return;
+            test.forget_credential(slot);
+            return Vec::new();
         }
         WolServiceRequest::FetchServers { .. } => {
-            service_event(state, WolServiceEvent::NetStatus(SERVER_STATUS_READY));
-            WolServiceEvent::ServerList(Ok(servers()))
+            return vec![
+                Reply::Event(WolServiceEvent::NetStatus(SERVER_STATUS_READY)),
+                Reply::Event(WolServiceEvent::ServerList(Ok(servers()))),
+            ];
         }
         WolServiceRequest::Connect { .. } => WolServiceEvent::Login(Ok(WolLoginAccepted {
             motd: crate::i18n::tr(MOTD),
@@ -406,7 +507,7 @@ fn answer(state: &mut AppState, request: WolServiceRequest) {
         WolServiceRequest::ListChannels { kind, .. } => WolServiceEvent::Channels {
             kind,
             channels: if kind == GAME_CHANNEL {
-                games(stand_in_hash(&state.process_assets), &stand_in_map(state.maps.catalog()))
+                games(stand_in_hash(process_assets), &stand_in_map(maps.catalog()))
             } else {
                 lobbies()
             },
@@ -416,19 +517,19 @@ fn answer(state: &mut AppState, request: WolServiceRequest) {
             let mut members = lobby_members();
             members.push(WolMember {
                 squad: SQUAD,
-                ..member(&nickname(&state.frontend.wol_account), 0)
+                ..member(&nickname(account), 0)
             });
             let Some(mut channel) = lobbies()
                 .into_iter()
                 .find(|lobby| lobby.name == lobby::PUBLIC_LOBBY_NAME)
             else {
-                return;
+                return Vec::new();
             };
             channel.users = members.len() as i32;
             WolServiceEvent::VisitJoined(WolJoined { channel, members })
         }
         WolServiceRequest::JoinChannel { mut channel, .. } => {
-            let local = nickname(&state.frontend.wol_account);
+            let local = nickname(account);
             let lobby = channel.kind != GAME_CHANNEL;
             let quick_match = [QUICK_MATCH_LOBBY, QUICK_COOP_LOBBY].contains(&channel.name.as_str());
             let mut members = if quick_match {
@@ -443,34 +544,35 @@ fn answer(state: &mut AppState, request: WolServiceRequest) {
                 ..member(&local, 0)
             });
             channel.users = members.len() as i32;
-            service_event(
-                state,
-                WolServiceEvent::Joined(Ok(WolJoined { channel, members })),
-            );
+            let mut replies = vec![Reply::Event(WolServiceEvent::Joined(Ok(WolJoined {
+                channel,
+                members,
+            })))];
             if lobby && !quick_match {
-                lobby_greeting(state);
+                replies.extend(lobby_greeting());
             }
-            return;
+            return replies;
         }
         // API+0x30's text; this service has no transport, so ADR, NAT, PRT
         // and RAT are 0.
         WolServiceRequest::RequestMatch { matchbot, request } => {
             let text = request.text(quick_match::MatchTransport::default());
             log::info!("WOL test service: to {matchbot}: {text}");
-            match_requested(state);
-            return;
+            return vec![Reply::Matchbot];
         }
         WolServiceRequest::Chat {
             line: WolChatLine::Locate { name },
             ..
         } => WolServiceEvent::Located(locate(
             &String::from_utf16_lossy(&name),
-            stand_in_hash(&state.process_assets),
-            &stand_in_map(state.maps.catalog()),
+            stand_in_hash(process_assets),
+            &stand_in_map(maps.catalog()),
         )),
-        WolServiceRequest::Locate(name) => {
-            WolServiceEvent::Located(locate(&name, stand_in_hash(&state.process_assets), &stand_in_map(state.maps.catalog())))
-        }
+        WolServiceRequest::Locate(name) => WolServiceEvent::Located(locate(
+            &name,
+            stand_in_hash(process_assets),
+            &stand_in_map(maps.catalog()),
+        )),
         // The user is in the stand-in squad; the stand-in users are in none.
         WolServiceRequest::SquadInfo { id: 0 | SQUAD } => WolServiceEvent::Squad {
             id: SQUAD,
@@ -483,17 +585,15 @@ fn answer(state: &mut AppState, request: WolServiceRequest) {
             id,
             squad: Err(NO_SQUAD),
         },
-        WolServiceRequest::ListBuddies => {
-            WolServiceEvent::Buddies(Ok(state.frontend.wol_test.buddies().to_vec()))
-        }
+        WolServiceRequest::ListBuddies => WolServiceEvent::Buddies(Ok(test.buddies().to_vec())),
         // The add/delete result sinks (+0x98/+0x9C) ignore the answer.
         WolServiceRequest::AddBuddy(name) => {
-            state.frontend.wol_test.add_buddy(name);
-            return;
+            test.add_buddy(name);
+            return Vec::new();
         }
         WolServiceRequest::RemoveBuddy(name) => {
-            state.frontend.wol_test.remove_buddy(&name);
-            return;
+            test.remove_buddy(&name);
+            return Vec::new();
         }
         WolServiceRequest::LadderRecords(names) => WolServiceEvent::Ladder(
             names
@@ -508,37 +608,26 @@ fn answer(state: &mut AppState, request: WolServiceRequest) {
         WolServiceRequest::Chat {
             line: WolChatLine::Page { name, .. },
             ..
-        } => {
-            page(state, &String::from_utf16_lossy(&name));
-            return;
-        }
+        } => return page(&String::from_utf16_lossy(&name)),
         WolServiceRequest::Chat {
             line: WolChatLine::Reply { .. },
             ..
         } => {
-            let name = crate::app::shell_wol::last_pager(state.frontend.wol.as_ref()).unwrap_or_default().to_owned();
-            page(state, &name);
-            return;
+            return page(crate::app::shell_wol::last_pager(wol).unwrap_or_default());
         }
         // OnPart arrives only for a channel this user is in.
-        WolServiceRequest::LeaveChannel if lobby::in_channel(state.frontend.wol.as_ref()) => {
-            WolServiceEvent::ChannelLeft
-        }
+        WolServiceRequest::LeaveChannel if lobby::in_channel(wol) => WolServiceEvent::ChannelLeft,
         WolServiceRequest::CreateChannel { .. } => {
-            state.frontend.wol_test.set_guest(WolTestGuest::Expected);
-            let local = nickname(&state.frontend.wol_account);
-            service_event(
-                state,
-                WolServiceEvent::Created(Ok(vec![WolMember {
+            test.set_guest(WolTestGuest::Expected);
+            let local = nickname(account);
+            // The matchbot's opponent joins a Quick Match game at once.
+            return vec![
+                Reply::Event(WolServiceEvent::Created(Ok(vec![WolMember {
                     squad: SQUAD,
                     ..member(&local, MEMBER_OPERATOR)
-                }])),
-            );
-            // The matchbot's opponent joins a Quick Match game at once.
-            if quick_match::mode_active(state.frontend.wol.as_ref()) {
-                guest_joins(state, false);
-            }
-            return;
+                }]))),
+                Reply::QuickMatchGuest,
+            ];
         }
         // The locale it holds for each name: the stand-ins' own, and for
         // anyone else what the table last received (0 at first, so a new
@@ -549,11 +638,7 @@ fn answer(state: &mut AppState, request: WolServiceRequest) {
                 .map(|name| {
                     let locale = stand_in_locale(&name)
                         .or_else(|| {
-                            state
-                                .frontend
-                                .wol
-                                .as_ref()
-                                .and_then(|visit| visit.locales().get(&name.to_ascii_lowercase()))
+                            wol.and_then(|visit| visit.locales().get(&name.to_ascii_lowercase()))
                                 .copied()
                         })
                         .unwrap_or(0);
@@ -597,14 +682,14 @@ fn answer(state: &mut AppState, request: WolServiceRequest) {
         | WolServiceRequest::SetLangFilter(_)
         | WolServiceRequest::SetFindPage { .. }
         // Translation is online-only; the stand-in service never queues it.
-        | WolServiceRequest::Translate { .. } => return,
+        | WolServiceRequest::Translate { .. } => return Vec::new(),
     };
-    service_event(state, event);
+    vec![Reply::Event(event)]
 }
 
 /// What the stand-ins say in a chat lobby, and what the user tooltip shows
 /// for Tanya.
-fn lobby_greeting(state: &mut AppState) {
+fn lobby_greeting() -> Vec<Reply> {
     let line = |from, text: &str| WolServiceEvent::Message {
         from,
         text: text.encode_utf16().collect(),
@@ -616,7 +701,7 @@ fn lobby_greeting(state: &mut AppState) {
         options: None,
         sent_at: None,
     };
-    for event in [
+    [
         WolServiceEvent::Ladder(vec![tanya_ladder()]),
         WolServiceEvent::UserLocales(Ok(vec![("Tanya".into(), 2)])),
         line(
@@ -627,9 +712,10 @@ fn lobby_greeting(state: &mut AppState) {
             member("Boris", MEMBER_VOICE),
             &crate::i18n::tr("VERA:TestLobbyInvite"),
         ),
-    ] {
-        service_event(state, event);
-    }
+    ]
+    .into_iter()
+    .map(Reply::Event)
+    .collect()
 }
 
 /// Tanya's ladder record: OS 48.51, the lobby's points being it rounded.
@@ -701,25 +787,23 @@ fn stand_in_locale(name: &str) -> Option<i32> {
 
 /// A page reaches a stand-in, who pages back from a current client (the
 /// UTF-16 sink); anyone else is gone (`0x40133`).
-fn page(state: &mut AppState, name: &str) {
+fn page(name: &str) -> Vec<Reply> {
     let Some(stand_in) = lobby_members()
         .into_iter()
         .find(|member| member.name.eq_ignore_ascii_case(name))
     else {
-        service_event(state, WolServiceEvent::PageResult(Err(0x0004_0133)));
-        return;
+        return vec![Reply::Event(WolServiceEvent::PageResult(Err(0x0004_0133)))];
     };
-    service_event(state, WolServiceEvent::PageResult(Ok(())));
-    service_event(
-        state,
-        WolServiceEvent::Page {
+    vec![
+        Reply::Event(WolServiceEvent::PageResult(Ok(()))),
+        Reply::Event(WolServiceEvent::Page {
             from: stand_in,
             text: crate::i18n::tr("VERA:TestPageReply")
                 .encode_utf16()
                 .collect(),
             ansi: false,
-        },
-    );
+        }),
+    ]
 }
 
 /// A locate finds Boris in his game, Ivan with find disabled (`0x40132`)
@@ -808,22 +892,20 @@ fn quick_match_members() -> Vec<WolMember> {
 /// Natasha the guest. Its options: the first two-player map the first mode
 /// admits, the host country 5 (Libya) in colour 1 and the guest country 4
 /// (Great Britain) in colour 3, both on automatic starts.
-fn match_requested(state: &mut AppState) {
-    let local = nickname(&state.frontend.wol_account);
-    let rules = crate::app::shell_rules::active_rules(
-        crate::app::shell_rules::RulesSource::of(
-            state.frontend.chrome.shell_route(),
-            state.frontend.chrome.screen(),
-        ),
-        &state.shell_rules,
-        state.match_state.sim_runtime.rules(),
-    );
+fn match_requested(
+    frontend: &FrontendState,
+    maps: &Maps,
+    game_config: Option<&GameConfig>,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    process_assets: &ProcessAssets,
+) -> Vec<Reply> {
+    let local = nickname(&frontend.wol_account);
     let options = match matchbot_options(
-        &state.frontend,
-        &state.maps,
-        state.config.game_config(),
+        frontend,
+        maps,
+        game_config,
         rules,
-        &state.process_assets,
+        process_assets,
         &local,
         GUEST,
     ) {
@@ -845,13 +927,14 @@ fn match_requested(state: &mut AppState) {
         sent_at: None,
     };
     let players = format!("{local},0,0,0,0,0,0,0,{GUEST},1,0,0,0,0,0,0");
-    for event in [
+    [
         line("Working".into(), true, None),
         line("Pool 2".into(), false, None),
         line(format!("Start {HOST_SEED}:{players}"), true, options),
-    ] {
-        service_event(state, event);
-    }
+    ]
+    .into_iter()
+    .map(Reply::Event)
+    .collect()
 }
 
 /// The options a stand-in matchbot's `Start` carries for `host` and

@@ -21,7 +21,6 @@
 //! - Names only world parts and plain values; never the team scripts.
 
 use std::any::Any;
-use std::hash::Hasher;
 
 use serde::{Deserialize, Serialize};
 
@@ -56,6 +55,7 @@ use crate::sim::world::TypeTechLevels;
 use crate::sim::world::WorldMap;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
+use crate::util::state_hasher::FrameHasher;
 
 mod arrival;
 mod definitions;
@@ -227,28 +227,6 @@ pub trait TeamRoster: Any + Send + Sync {
     fn member_avoids_threats(&self, entity_id: u64) -> bool;
     /// The member's team's leaving-map byte; `None` outside a team.
     fn member_team_leaving_map(&self, entity_id: u64) -> Option<bool>;
-    /// Whether any live team's leaving-map byte is clear. With none, no
-    /// member's turn has a latch to set. This default cannot see the byte,
-    /// so it answers whether there is any live team at all.
-    fn has_any_unlatched_leaving_map(&self) -> bool {
-        self.teams_in_order().next().is_some()
-    }
-    /// Whether the member is in a team whose leaving-map byte is clear: the
-    /// one case in which an infantryman's turn in the playfield writes it
-    /// ([`Self::mark_member_team_leaving_map`]).
-    fn member_team_unlatched(&self, entity_id: u64) -> bool {
-        self.member_team_leaving_map(entity_id) == Some(false)
-    }
-    /// Whether any live team holding an infantry member currently has its
-    /// leaving-map byte clear. Defaults to [`Self::has_any_unlatched_leaving_map`].
-    fn has_any_unlatched_infantry_team(&self) -> bool {
-        self.has_any_unlatched_leaving_map()
-    }
-    /// Whether `entity_id` (an infantryman) belongs to a team whose
-    /// leaving-map byte is clear. Defaults to [`Self::member_team_unlatched`].
-    fn infantry_team_unlatched(&self, entity_id: u64) -> bool {
-        self.member_team_unlatched(entity_id)
-    }
     /// Whether the member's team is loadable; `None` outside a team.
     fn member_team_loadable(&self, entity_id: u64) -> Option<bool>;
     /// The member's team's TeamType.
@@ -266,7 +244,7 @@ pub trait TeamRoster: Any + Send + Sync {
     fn teams_in_order(&self) -> Box<dyn Iterator<Item = &dyn TeamView> + '_>;
     /// Whether a live team still names the shared Dummy cell.
     fn retains_dummy_cell(&self, terrain: &ResolvedTerrainGrid) -> bool;
-    fn hash_state(&self, current_frame: i32, hasher: &mut dyn Hasher);
+    fn hash_state(&self, current_frame: i32, hasher: &mut FrameHasher);
 
     /// Latch the member's team's leaving-map byte.
     fn mark_member_team_leaving_map(&mut self, entity_id: u64);
@@ -281,15 +259,6 @@ pub trait TeamRoster: Any + Send + Sync {
     fn pointer_expired(&mut self, expired: u64, all: bool) -> bool;
     /// Detach70D554..70D57B: clear the teams' matching targets.
     fn detach_target(&mut self, target: TargetKind, terrain: Option<&ResolvedTerrainGrid>);
-    /// Bring the teams' derived tables (the teams on script action 3 and
-    /// those whose leaving-map byte is clear) up to the teams' writes.
-    fn sync_action3_cache(&mut self);
-    /// Bring the teams' derived tables plus the infantry-filtered unlatched
-    /// table up to the teams' writes using live entity categories.
-    fn sync_unlatched_infantry(&mut self, _entities: &EntityStore) {
-        self.sync_action3_cache();
-    }
-
     /// The TeamTypes, TaskForces, ScriptTypes and AITriggerTypes the teams
     /// are built from and run by.
     fn definitions(&self) -> &TeamDefinitions;

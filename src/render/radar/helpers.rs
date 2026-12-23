@@ -430,14 +430,6 @@ pub(super) fn dim_color(color: [u8; 4], factor: f32) -> [u8; 4] {
     ]
 }
 
-/// Resolve a gamemd foundation name into minimap footprint dimensions.
-pub(super) fn parse_foundation_size(
-    foundation: &crate::rules::foundation::Foundation,
-) -> (u32, u32) {
-    let (w, h) = foundation.dimensions();
-    (u32::from(w), u32::from(h))
-}
-
 /// Check if an entity should be visible on the minimap (test helper).
 #[cfg(any(test, feature = "test-support"))]
 pub fn minimap_entity_visible(
@@ -459,10 +451,10 @@ pub fn minimap_entity_visible(
 #[cfg(any(test, feature = "test-support"))]
 pub fn test_alliances(
     graph: crate::map::houses::HouseAllianceMap,
-) -> crate::sim::house_diplomacy::HouseAlliances {
-    let mut sim = crate::sim::world::Simulation::new();
-    *sim.house_alliances_mut_for_test() = graph;
-    sim.house_alliances().clone()
+) -> crate::sim::house_diplomacy_state::HouseAlliances {
+    let mut alliances = crate::sim::house_diplomacy_state::HouseAlliances::default();
+    *alliances.as_map_mut_for_test() = graph;
+    alliances
 }
 
 /// Default minimap screen rectangle (bottom-left corner with margin).
@@ -707,14 +699,4 @@ mod radar_color_tests {
             "the terminal overlay retains its current frame and valid black",
         );
     }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn test_radar_session(
-    mode: crate::sim::scenario_session::ScenarioGameMode,
-) -> crate::sim::scenario_session::ScenarioSession {
-    use crate::sim::scenario_session::{ScenarioDescriptor, ScenarioSession};
-    let mut session = ScenarioSession::from_descriptor(&ScenarioDescriptor::default());
-    session.set_game_mode(mode);
-    session
 }

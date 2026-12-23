@@ -17,7 +17,6 @@ use crate::sim::movement::turret::{body_facing_to_turret, facing_update};
 use crate::sim::power_system::PowerState;
 use crate::sim::world::Simulation;
 use crate::sim::world::path_grid_snapshot;
-use crate::sim::world::rebuild_logic_membership;
 
 /// Unit736F78..736FAC re-aims a turret on FACING before Facing_Update,
 /// including when +6AF blocks that later routine's ordinary aiming arm.
@@ -151,6 +150,7 @@ fn retail_ifv_retargets_its_turret_during_an_unfinished_turn() {
         super::fire_error_world::FireSubject {
             occupancy: &sim.substrate.occupancy,
             entities: &sim.substrate.entities,
+            spawn_managers: &sim.substrate.spawn_managers,
             bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
             interner: &sim.interner,
@@ -369,13 +369,7 @@ fn save_load_round_trip_on_kill_tick() {
     let hash_before = sim.state_hash();
     let bytes = GameSnapshot::save(&sim, 0, 0, "test_map", 0);
     let mut restored = GameSnapshot::load(&bytes).expect("load").sim;
-    rebuild_logic_membership(
-        &mut restored.substrate,
-        &mut restored.terrain_objects,
-        &mut restored.projectiles,
-        &mut restored.waves,
-        restored.map.smudge_grid.as_ref(),
-    ); // the real post-deserialize step
+    restored.bind_turn_kinds(); // the real post-deserialize step
     assert_eq!(
         restored.state_hash(),
         hash_before,
@@ -752,9 +746,7 @@ fn turret_cadence_matches_the_original() {
             );
             crate::sim::world::unit_post::apply_unit_facing(
                 &mut sim.substrate.entities,
-                &[crate::sim::combat::UnitFacingUpdate::from_facing_update(
-                    1, update,
-                )],
+                &[update],
                 &rules,
                 &sim.interner,
                 frame,

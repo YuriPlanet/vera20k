@@ -34,13 +34,11 @@ only when a step's check passes. How the relay works is in the
   - the **address** they entered: this server's public IPv4 address, or a
     hostname that points to it, with port 5000, such as `203.0.113.10:5000`;
   - the **commit** to build, the one the official relays run;
-  - the relay's **key**: 64 hexadecimal digits that the dashboard shows once. It
-    belongs in one place only, the key file of step 4. If the admin is someone
-    else, they don't send it ahead of time. When you reach step 4, they press
-    `New key` on the Relays view, which the relay allows while it is in testing,
-    and pass you that key once, in a private message that isn't kept, such as an
-    end-to-end encrypted one set to disappear. Delete it on both sides once it is
-    installed.
+  - the **setup brief** from the Relays page. You can give it to the person
+    preparing the server or their AI agent. It has no key.
+
+The relay needs just one private key. Wait until step 4 to generate it.
+The server never needs the lobby's admin key or credentials for other relays.
 
 These steps are for Linux with systemd. The relay builds on other systems too,
 but this guide covers only Linux.
@@ -143,7 +141,16 @@ the service.
 
 ## 4. Install the key
 
-A person does this step, in a terminal on the server, never through an AI agent.
+A person does this step in a terminal on the server. An AI agent must stop
+here and wait for confirmation before continuing.
+
+When the terminal is ready, the admin chooses **Generate key** on the
+relay's row. The dashboard shows it once. If someone else operates the
+server, pass it directly to that person using a private, disappearing
+message and delete the message on both sides after installation. Keep
+the key out of the setup brief. If a key has already been issued, use
+that one. **New key** invalidates the previous key immediately.
+
 The command asks for the key without showing it, checks that it is 64
 hexadecimal digits and writes it to a file only root can read. If sudo first asks
 for your account's password, type that at its prompt. Then paste the key at the
@@ -189,11 +196,16 @@ ignores it. If `received=0`, the firewalls of step 1 stop it.
 
 ## 6. Go live
 
-Tell the admin that the relay runs. Players' games test the relays in the
-background, and the Relays view counts the networks that reached each one in the
-last 30 minutes. Once players on two networks have reached it with its current
-key, its row says `Players reach it: ready to go live.` and the admin presses
-`Go live`. Until then it carries no match.
+Tell the admin the relay is running. Once the browser gateway lists the
+address, the admin can press **Test connection**. A successful reply
+confirms the relay answers the game's handshake with the expected key.
+The test does not start a match or count as a player network.
+
+The **Player checks** column counts successful reports from distinct
+networks in the last 30 minutes. After a key or address change the lobby
+waits two minutes for earlier tickets to expire. Wait for fresh reports
+from two networks and **Ready to go live**, then press **Go live**.
+The relay takes no matches while in testing.
 
 If no network reaches it while players are online, read its last few lines
 (`sudo journalctl -u vera20k-relay -n 3 --no-pager`). Each line counts only its
@@ -260,9 +272,10 @@ reboot, check and go live. After a reboot the relay starts by itself.
 
 ### A new key
 
-If the key may have leaked, or is lost: the admin pauses the relay, waits until
-its Matches count is 0 and presses `New key`, which shows another key once and
-puts the relay back in testing. Install it with step 4 and run
+If the key is lost or may have leaked, pause a live relay and wait for its
+Matches count to reach 0. For a relay already in testing, skip the pause.
+Choose **More actions** then **New key**. The dashboard shows the new key
+once and puts the relay back in testing. Install it with step 4 and run
 `sudo systemctl restart vera20k-relay`. Once players reach it with the new key,
 the admin presses `Go live` (step 6).
 

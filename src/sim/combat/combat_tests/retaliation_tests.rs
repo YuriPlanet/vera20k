@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::sim::anim_class::present_effect_anims;
+use crate::sim::game_entity::GameEntityFixtures;
 
 /// One hit from `source` (an unarmed tank `source_cells` west of the victim)
 /// on a VICTIM tank, through the production receiver. Returns whether the
@@ -101,7 +102,10 @@ fn retaliates(case: RetaliationCase) -> bool {
         MissionId::NONE,
     );
     insert_marked(&mut entities, victim);
-    entities.body_facing_mut_for_test(2).unwrap().snap(0xC000, 0);
+    entities
+        .body_facing_mut_for_test(2)
+        .unwrap()
+        .snap(0xC000, 0);
 
     let mut occupancy = OccupancyGrid::new();
     for (id, rx) in [(1, source_rx), (2, victim_rx)] {
@@ -262,7 +266,9 @@ fn gsi_04_07_a_garrison_retaliates_with_its_occupants_weapon() {
     );
     assert!(!combat_targeting::should_retaliate(
         &sim.substrate.occupancy,
-        &sim.substrate.entities, &sim.substrate.slave_managers,
+        &sim.substrate.entities,
+        &sim.substrate.slave_managers,
+        &sim.substrate.spawn_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -299,7 +305,9 @@ fn gsi_04_07_a_garrison_retaliates_with_its_occupants_weapon() {
         .add_for_test(occupant_id);
     assert!(combat_targeting::should_retaliate(
         &sim.substrate.occupancy,
-        &sim.substrate.entities, &sim.substrate.slave_managers,
+        &sim.substrate.entities,
+        &sim.substrate.slave_managers,
+        &sim.substrate.spawn_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -498,20 +506,12 @@ fn gsi_04_07_damage_invulnerability_impact_precedes_warping_and_postlude() {
         assert_eq!(victim.seldom.damage_smoke_system_id.system(), None);
     }
     assert_eq!(
-        sim.substrate
-            .entities
-            .health(healing_id)
-            .unwrap()
-            .current(),
+        sim.substrate.entities.health(healing_id).unwrap().current(),
         100,
         "negative healing bypasses IC without an impact"
     );
     assert_eq!(
-        sim.substrate
-            .entities
-            .health(ignored_id)
-            .unwrap()
-            .current(),
+        sim.substrate.entities.health(ignored_id).unwrap().current(),
         90,
         "ignoreDefenses bypasses IC without an impact"
     );
@@ -551,12 +551,13 @@ fn smoke_receiver(particle_keys: &str) -> (RuleSet, crate::sim::world::Simulatio
     let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
         "[InfantryTypes]\n[VehicleTypes]\n0=SOURCE\n1=MTNK\n2=HOTMTNK\n[AircraftTypes]\n\
          [BuildingTypes]\n[Warheads]\n0=HitWH\n[Particles]\n0=GreySmoke\n1=HotSmoke\n\
-         [ParticleSystems]\n0=SmallGreySSys\n1=HotSys\n\
+         [ParticleSystems]\n0=SmallGreySSys\n1=HotSys\n2=GreyAlt\n\
          [SOURCE]\nStrength=200\nArmor=heavy\n\
-         [MTNK]\nStrength=300\nArmor=heavy\nDamageParticleSystems=SmallGreySSys\n\
+         [MTNK]\nStrength=300\nArmor=heavy\nDamageParticleSystems=SmallGreySSys,GreyAlt\n\
          [HOTMTNK]\nStrength=300\nArmor=heavy\nDamageParticleSystems=HotSys\n\
          [HitWH]\nCellSpread=0\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
          [SmallGreySSys]\nBehavesLike=Smoke\nHoldsWhat=GreySmoke\n\
+         [GreyAlt]\nBehavesLike=Smoke\nHoldsWhat=GreySmoke\n\
          [GreySmoke]\nBehavesLike=Smoke\n{particle_keys}\
          [HotSys]\nBehavesLike=Smoke\nHoldsWhat=HotSmoke\n\
          [HotSmoke]\nBehavesLike=Smoke\nDamage=5\n\
@@ -565,6 +566,10 @@ fn smoke_receiver(particle_keys: &str) -> (RuleSet, crate::sim::world::Simulatio
     .expect("damage-Smoke receiver fixture");
     let mut sim = crate::sim::world::Simulation::new();
     present_effect_anims(&mut sim.effect_anims);
+    sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(16, 16));
+    sim.install_resolved_terrain_for_new_map(crate::map::resolved_terrain::test_flat_ground_grid(
+        16,
+    ));
     let source = sim
         .spawn_object("SOURCE", "SourceHouse", 6, 5, 0, &rules)
         .unwrap();
@@ -573,6 +578,8 @@ fn smoke_receiver(particle_keys: &str) -> (RuleSet, crate::sim::world::Simulatio
         .unwrap();
     let owners = [source, victim].map(|id| sim.substrate.entities.get(id).unwrap().owner());
     register_computer_houses(&mut sim.houses, &owners);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
     *sim.substrate.entities.health_mut_for_test(victim).unwrap() = Health::new(180);
     (rules, sim, source, victim)
 }
@@ -602,38 +609,192 @@ fn smoke_hit(
     );
 }
 
-/// A save keeps no presentation smoke (docs/en/scale-benchmark.md): the loaded
-/// world has neither the smoke nor its link. A hit makes a smoke only when it
-/// takes the object into yellow or red (the result of
-/// `ObjectClass::ReceiveDamage @ 0x005F5390`), so the yellow tank smokes again
-/// from the hit that makes it red, not from one that keeps it yellow.
+/// A save keeps no presentation smoke (docs/en/scale-benchmark.md), but a
+/// player load rebuilds it from the loaded health: a yellow or red object
+/// smokes again without another hit. The rebuilt system stays presentation
+/// only, so the simulation hash and the Scenario RNG stream do not change.
 #[test]
-fn a_load_drops_a_presentation_smoke_until_a_hit_makes_it_red() {
-    use crate::sim::snapshot::GameSnapshot;
-    let (rules, mut sim, source, victim) = smoke_receiver("");
-    smoke_hit(&rules, &mut sim, source, victim, 60);
+fn a_player_load_rebuilds_a_presentation_smoke_without_another_hit() {
+    use crate::sim::snapshot::{GameSnapshot, PlayerSaveCells};
+    for (damage, was_cloaked, label) in [
+        (60, false, "yellow"),
+        (110, false, "red"),
+        (60, true, "uncloaking"),
+    ] {
+        let (rules, mut sim, source, victim) = smoke_receiver("");
+        if was_cloaked {
+            let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
+            cloak.set_state_for_test(2);
+            sim.substrate.entities.install_cloak_record(victim, cloak);
+        }
+        smoke_hit(&rules, &mut sim, source, victim, damage);
+        assert_eq!(
+            sim.entities().health(victim).unwrap().current(),
+            180 - damage,
+            "{label}"
+        );
+        assert!(
+            sim.particle_systems()
+                .presented_damage_smoke(victim)
+                .is_some(),
+            "{label}: the hit starts presentation smoke"
+        );
+
+        let bytes = GameSnapshot::save(&sim, 0, 0, "test_map", 0);
+        let terrain = sim.map.resolved_terrain.as_ref().expect("terrain").clone();
+        let mut loaded = GameSnapshot::load(&bytes)
+            .expect("load")
+            .restore_player_world(
+                crate::sim::world::SnapshotProcessState::Live(&sim),
+                &rules,
+                terrain,
+                Default::default(),
+                PlayerSaveCells::FixtureBaseline,
+            )
+            .expect("player world restores")
+            .0;
+        if was_cloaked {
+            assert_eq!(loaded.substrate.entities.cloak(victim).unwrap().state(), 3);
+        }
+        let systems = loaded.particle_systems();
+        assert!(
+            systems.is_empty(),
+            "{label}: the save keeps no shared smoke"
+        );
+        assert_eq!(
+            systems.presented_systems().count(),
+            1,
+            "{label}: the load rebuilds one presentation smoke"
+        );
+        let smoke = systems
+            .presented_damage_smoke(victim)
+            .unwrap_or_else(|| panic!("{label}: the loaded object smokes without a hit"));
+        assert_eq!(systems.get(smoke).unwrap().owner_entity(), Some(victim));
+        assert_eq!(
+            loaded
+                .substrate
+                .entities
+                .get(victim)
+                .unwrap()
+                .seldom
+                .damage_smoke_system_id
+                .system(),
+            None,
+            "{label}: the shared slot stays empty"
+        );
+
+        // Retire the rebuilt picture and rebuild it again to show the
+        // construction itself changes neither the hash nor the Scenario RNG.
+        loaded.substrate.particle_systems.retire_presented(smoke);
+        let hash = loaded.state_hash();
+        let rng = crate::util::save_codec::serialize(&loaded.scenario_rng).expect("rng bytes");
+        let visual_rng = loaded
+            .substrate
+            .particle_systems
+            .presented_rng()
+            .logical_state();
+        loaded.restore_presented_damage_smoke_after_load(&rules);
+        assert_ne!(
+            loaded
+                .substrate
+                .particle_systems
+                .presented_rng()
+                .logical_state(),
+            visual_rng,
+            "choosing between two smoke systems draws from the presentation stream"
+        );
+        assert!(
+            loaded
+                .particle_systems()
+                .presented_damage_smoke(victim)
+                .is_some(),
+            "{label}: the rebuild is repeatable"
+        );
+        assert_eq!(
+            loaded.state_hash(),
+            hash,
+            "{label}: presentation smoke is not hashed"
+        );
+        assert_eq!(
+            crate::util::save_codec::serialize(&loaded.scenario_rng).expect("rng bytes"),
+            rng,
+            "{label}: presentation smoke draws from its own RNG stream"
+        );
+    }
+}
+
+#[test]
+fn a_visual_link_cannot_suppress_damaging_smoke_after_type_conversion() {
+    let run = |rebuild: bool| {
+        let (rules, mut sim, source, victim) = smoke_receiver("");
+        // Landing exactly at half health does not cross the damage threshold.
+        smoke_hit(&rules, &mut sim, source, victim, 30);
+        if rebuild {
+            sim.restore_presented_damage_smoke_after_load(&rules);
+        }
+        assert_eq!(
+            sim.particle_systems()
+                .presented_damage_smoke(victim)
+                .is_some(),
+            rebuild
+        );
+        let target = crate::rules::superweapon_type::DeliveryType {
+            category: crate::rules::object_type::ObjectCategory::Vehicle,
+            id: "HOTMTNK".to_owned(),
+        };
+        assert!(sim.convert_techno_type(
+            victim,
+            &target,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        ));
+        smoke_hit(&rules, &mut sim, source, victim, 90);
+        let shared = sim
+            .entities()
+            .get(victim)
+            .unwrap()
+            .seldom
+            .damage_smoke_system_id
+            .system()
+            .expect("damaging smoke uses the shared slot");
+        assert_eq!(sim.particle_systems().presented_damage_smoke(victim), None);
+        assert_eq!(
+            sim.particle_systems().get(shared).unwrap().owner_entity(),
+            Some(victim)
+        );
+        let hash = sim.state_hash();
+        sim.restore_presented_damage_smoke_after_load(&rules);
+        assert_eq!(sim.particle_systems().presented_damage_smoke(victim), None);
+        assert_eq!(sim.state_hash(), hash);
+        (shared, hash, sim.scenario_rng.logical_state())
+    };
+    assert_eq!(run(false), run(true));
+}
+
+#[test]
+fn rebuilding_smoke_at_the_map_edge_preserves_the_shared_fallback_cell() {
+    let (rules, mut sim, _, victim) = smoke_receiver("");
+    sim.substrate
+        .entities
+        .health_mut_for_test(victim)
+        .unwrap()
+        .set_for_test(120);
+    // A height lookup beyond this 16-cell grid uses the fallback cell.
+    let position = &mut sim.substrate.entities.get_mut(victim).unwrap().position;
+    position.set_ry_for_test(20);
+    position.set_exact_z_leptons_for_test(Some(32));
+    let cell = sim.effective_shared_cell_dummy();
+    cell.stamp_coord(-2, 7);
+    let before = cell.state_words();
+
+    sim.restore_presented_damage_smoke_after_load(&rules);
+
+    assert_eq!(cell.state_words(), before);
     assert!(
         sim.particle_systems()
             .presented_damage_smoke(victim)
             .is_some()
     );
-
-    let bytes = GameSnapshot::save(&sim, 0, 0, "test_map", 0);
-    let mut sim = GameSnapshot::load(&bytes).expect("load").sim;
-    let systems = sim.particle_systems();
-    assert_eq!(systems.presented_systems().count(), 0, "a save keeps none");
-    assert_eq!(systems.presented_damage_smoke(victim), None);
-    assert!(systems.is_empty());
-
-    smoke_hit(&rules, &mut sim, source, victim, 1);
-    assert_eq!(sim.particle_systems().presented_systems().count(), 0);
-    // 119 to 69 of 300, under ConditionRed's 75.
-    smoke_hit(&rules, &mut sim, source, victim, 50);
-    let systems = sim.particle_systems();
-    let smoke = systems
-        .presented_damage_smoke(victim)
-        .expect("the hit that makes it red smokes");
-    assert_eq!(systems.get(smoke).unwrap().owner_entity(), Some(victim));
 }
 
 #[test]
@@ -686,7 +847,7 @@ fn gsi_04_07_damage_full_capture_manager_blocks_retaliation() {
             let mut controlled = make_entity(id, "LINK", 10 + offset as u16, 5, 100);
             controlled.set_owner_for_test(victim_owner);
             controlled.set_type_ref_for_test(link_type);
-            controlled.seldom.mind_control =
+            *controlled.seldom.mind_control =
                 crate::sim::capture_manager::MindControlLink::controlled_by_for_test(2);
             insert_marked(&mut entities, controlled);
         }
@@ -943,6 +1104,7 @@ fn fix_original_bugs_keeps_the_target_against_an_equal_threat() {
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.substrate.slave_managers,
+            &sim.substrate.spawn_managers,
             &sim.bombs,
             &sim.substrate.voxel_anims,
             &sim.interner,
@@ -973,5 +1135,116 @@ fn fix_original_bugs_keeps_the_target_against_an_equal_threat() {
     assert!(
         !retaliates(false, 20, 200) && !retaliates(true, 20, 200),
         "a damaged, higher-scoring target is kept either way"
+    );
+}
+
+/// Phobos `MindControl.ThreatDelay=` (hook `0x7089E8`): a victim whose
+/// original owner is allied to the retaliator does not retaliate against its
+/// captor until `BeControlledThreatFrame`; a non-allied retaliator or a
+/// berserk retaliator is not delayed.
+#[test]
+fn phobos_mind_control_threat_delay_blocks_retaliation_until_expiry() {
+    let (mut sim, mut rules) = retaliation_gate_world_with(
+        "",
+        "VICTIM",
+        EntityCategory::Unit,
+        "SOURCE",
+        EntityCategory::Unit,
+        false,
+    );
+    rules.set_phobos_for_test(true);
+    let controller_owner = sim.interner.intern("Controller");
+    sim.houses
+        .register(HouseState::new(controller_owner, 2, None, false, 0, 10));
+    let source_type = sim.interner.intern("SOURCE");
+    let mut controller = GameEntity::test_default(3, "SOURCE", "Test", 16, 5);
+    controller.set_owner_for_test(controller_owner);
+    controller.set_type_ref_for_test(source_type);
+    controller.set_category_for_test(EntityCategory::Unit);
+    controller.set_capture_manager_for_test(Box::new(
+        crate::sim::capture_manager::CaptureManagerState::with_victims_for_test(1, false, &[]),
+    ));
+    insert_marked(&mut sim.substrate.entities, controller);
+    assert!(sim.capture_unit_with_ring(
+        3,
+        GATE_SOURCE,
+        None,
+        120,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    ));
+    assert_eq!(
+        sim.substrate.entities.get(GATE_SOURCE).unwrap().owner(),
+        controller_owner,
+        "capture transfers ownership to the controller"
+    );
+    let mut alliances = crate::map::houses::HouseAllianceMap::new();
+    alliances.insert(
+        "VICTIM".to_owned(),
+        std::collections::BTreeSet::from(["SOURCE".to_owned()]),
+    );
+    sim.install_house_alliances(
+        crate::sim::house_diplomacy::HouseAllianceAdmission::Admitted(alliances),
+        &rules,
+    );
+    let retaliates = |sim: &mut Simulation| {
+        combat_targeting::should_retaliate(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.substrate.slave_managers,
+            &sim.substrate.spawn_managers,
+            &sim.bombs,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &*sim.team_script_vm,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            &sim.power_states,
+            &rules,
+            GATE_VICTIM,
+            GATE_SOURCE,
+        )
+    };
+    assert!(
+        !retaliates(&mut sim),
+        "allied original owner waits for the threat delay"
+    );
+    sim.session.set_binary_frame_for_test(120);
+    assert!(retaliates(&mut sim), "the delay expires on frame 120");
+
+    sim.session.set_binary_frame_for_test(0);
+    sim.substrate
+        .entities
+        .get_mut(GATE_VICTIM)
+        .unwrap()
+        .berserk_mut()
+        .set_active_for_test(true);
+    assert!(
+        retaliates(&mut sim),
+        "a berserk retaliator ignores the delay"
+    );
+
+    sim.substrate
+        .entities
+        .get_mut(GATE_VICTIM)
+        .unwrap()
+        .berserk_mut()
+        .set_active_for_test(false);
+    sim.install_house_alliances(
+        crate::sim::house_diplomacy::HouseAllianceAdmission::Admitted(
+            crate::map::houses::HouseAllianceMap::new(),
+        ),
+        &rules,
+    );
+    assert!(
+        retaliates(&mut sim),
+        "a retaliator not allied to the original owner ignores the delay"
     );
 }

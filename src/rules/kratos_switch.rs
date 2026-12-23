@@ -6,7 +6,8 @@
 //! (AGENTS.md, "Stability, extensions and online play"), as a modder expects
 //! from Kratos.dll: adding Kratos keys to an INI is all it takes. Kratos plays
 //! in a game when a key only a Kratos reader found is present: in the Rules
-//! layers or map the projection reads, or in the final eligible infantry ART. Retail data holds none of
+//! layers or map the projection reads, or in the final eligible infantry ART or
+//! a registered AnimType's ART section. Retail data holds none of
 //! these keys, so a retail game plays as gamemd. The game's own
 //! `[General] Kratos=` is the data master switch: `yes` plays Kratos with its
 //! default values whatever the keys say, `no` keeps them off, and an absent key
@@ -66,6 +67,13 @@ impl KratosInputs {
                 .collect(),
             setting,
         }
+    }
+
+    /// Whether AnimType ART keys parsed after the Rules passes
+    /// (`RuleSet::install_art_data`) may still turn Kratos on. Only the
+    /// automatic path with no `[General] Kratos=` leaves that open.
+    pub fn art_keys_can_enable(&self, global: Option<bool>) -> bool {
+        self.setting == KratosSetting::Auto && global.is_none()
     }
 
     /// Whether Kratos plays in the game whose passes and projection made these

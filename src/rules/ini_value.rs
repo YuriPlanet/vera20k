@@ -681,6 +681,45 @@ impl IniSection {
         })
     }
 
+    /// Kratos `PrintTextData`/`HealthText` pair (`Point2D`): the zeroed
+    /// buffer keeps 0 in unparsed trailing slots, and any converted token
+    /// replaces the pair.
+    pub(crate) fn read_kratos_int_pair(&self, key: &str, default: [i32; 2]) -> [i32; 2] {
+        self.read_string_with(key, 2048, default, |previous, value| {
+            let mut fields = [0; 2];
+            if scan_ares_fields(value, &mut fields) > 0 {
+                fields
+            } else {
+                previous
+            }
+        })
+    }
+
+    /// Kratos `Parser<unsigned char, 3>` (color): zeroed buffer, each token
+    /// scanned with the Ares `<int>` parser, narrowed through `u16` and stored
+    /// only when it fits a `u8`; an out-of-range token stops the scan, keeping
+    /// any earlier channels.
+    pub(crate) fn read_kratos_color(&self, key: &str, default: [u8; 3]) -> [u8; 3] {
+        self.read_string_with(key, 2048, default, |previous, value| {
+            let mut fields = [0; 3];
+            let count = scan_ares_fields(value, &mut fields);
+            if count == 0 {
+                return previous;
+            }
+            let mut color = [0; 3];
+            let mut converted = 0usize;
+            for (slot, &field) in color.iter_mut().zip(fields.iter().take(count as usize)) {
+                let narrowed = field as u16;
+                if narrowed > 255 {
+                    break;
+                }
+                *slot = narrowed as u8;
+                converted += 1;
+            }
+            if converted > 0 { color } else { previous }
+        })
+    }
+
     /// Ares `Nullable<Vector3D<int>>::Read` 10055C70 over the same
     /// coordinate reader 100406D0 as [`Self::read_ares_coord3`]: a read
     /// that converts sets the value and its presence, anything else retains
@@ -738,6 +777,38 @@ impl IniSection {
     /// [`crate::rules::phobos_switch::phobos_read`] so the key selects Phobos.
     pub fn read_phobos_int_list(&self, key: &str) -> Option<Vec<i32>> {
         self.read_comma_int_list(key)
+    }
+
+    /// Phobos `ValueableVector<double>` (`detail::parse_values<double>`):
+    /// comma split, each token through [`parse_phobos_double`], invalid
+    /// tokens skipped. Absent/empty keeps `None` (caller falls back to its
+    /// own default); a present list returns its parsed tokens.
+    pub fn read_phobos_double_list(&self, key: &str) -> Option<Vec<f64>> {
+        Some(
+            self.read_list(key, 2048)?
+                .iter()
+                .filter_map(|token| parse_phobos_double(token))
+                .collect(),
+        )
+    }
+
+    /// Phobos `Nullable<LandTypeFlags>::Read<false, true>`: only `<default>`
+    /// clears the nullable; `none` parses as an explicit zero flag set (allow
+    /// every land type), and unknown tokens keep the previous value.
+    pub(crate) fn read_phobos_nullable_land_type_flags(
+        &self,
+        key: &str,
+        current: Option<u16>,
+    ) -> Option<u16> {
+        self.read_string_with(key, 2048, current, |current, raw| {
+            if raw.eq_ignore_ascii_case("<default>") {
+                None
+            } else {
+                parse_phobos_land_type_flags(raw)
+                    .map(Some)
+                    .unwrap_or(current)
+            }
+        })
     }
 
     fn read_comma_int_list(&self, key: &str) -> Option<Vec<i32>> {
@@ -897,6 +968,29 @@ impl IniSection {
                 None
             } else {
                 parse(raw).or(current)
+            }
+        })
+    }
+
+    /// Phobos `NullableIdx<Lookuper>::Read`: a registered name sets the index,
+    /// `none`/`<none>` sets an explicit `None` (suppressing a fallback), and
+    /// absent, empty, `<default>` or an unknown name retains `current`.
+    /// Source: Phobos b90ab4bc, `Utilities/TemplateDef.h:1922..1939`; the
+    /// native `FindIndex` returns `-1` for both an unknown name and blanks,
+    /// and `INIClass::IsBlank` accepts exactly `none`/`<none>`.
+    pub(crate) fn read_phobos_nullable_index(
+        &self,
+        key: &str,
+        current: Option<Option<String>>,
+        mut find: impl FnMut(&str) -> Option<String>,
+    ) -> Option<Option<String>> {
+        self.read_string_with(key, 2048, current, |current, raw| {
+            if let Some(found) = find(raw) {
+                Some(Some(found))
+            } else if is_native_none_type_name(raw) {
+                Some(None)
+            } else {
+                current
             }
         })
     }
@@ -2177,6 +2271,35 @@ impl PartialIntPair {
     pub const fn is_single(&self) -> bool {
         self.values < 2 || self.low >= self.high
     }
+}
+
+/// Phobos `LandTypeFlags` token list (`none` or a comma list of `LandType`
+/// names). Unknown or blank text keeps the previous value.
+pub(crate) fn parse_phobos_land_type_flags(text: &str) -> Option<u16> {
+    let mut flags = 0u16;
+    for token in text.split(',') {
+        let token = token.trim();
+        if token.is_empty() {
+            continue;
+        }
+        flags |= match token.to_ascii_lowercase().as_str() {
+            "none" => 0,
+            "clear" => 1 << 0,
+            "road" => 1 << 1,
+            "water" => 1 << 2,
+            "rock" => 1 << 3,
+            "wall" => 1 << 4,
+            "tiberium" => 1 << 5,
+            "beach" => 1 << 6,
+            "rough" => 1 << 7,
+            "ice" => 1 << 8,
+            "railroad" => 1 << 9,
+            "tunnel" => 1 << 10,
+            "weeds" => 1 << 11,
+            _ => return None,
+        };
+    }
+    Some(flags)
 }
 
 /// Phobos b90ab4bc Utilities/Parser.h:248..271 `Parser<double>`: `strtod`,

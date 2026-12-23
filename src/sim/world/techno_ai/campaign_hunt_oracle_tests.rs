@@ -135,11 +135,7 @@ fn fixture(row: &Value, corpus: &Value) -> (Simulation, RuleSet) {
             .install_record_for_test(ACTOR, manager);
     }
     sim.substrate.entities.insert(actor);
-    let (_, mut hot) = sim
-        .substrate
-        .entities
-        .hot_slot_mut_for_test(ACTOR)
-        .unwrap();
+    let (_, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(ACTOR).unwrap();
     hot.mission_mut().apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(signed(&before["mission"])),
         queued: MissionId::from_raw(signed(&before["queued"])),

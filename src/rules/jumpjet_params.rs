@@ -218,7 +218,7 @@ impl JumpjetParams {
 /// inherits the target TechnoType's [`JumpjetParams`] value. Read for every
 /// warhead; only an `IsLocomotor=` shot whose installed locomotor is Jumpjet
 /// applies them.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct JumpjetOverride {
     pub turn_rate: Option<i32>,
     pub speed: Option<i32>,
@@ -232,28 +232,41 @@ pub struct JumpjetOverride {
 }
 
 impl JumpjetOverride {
-    /// Phobos `WarheadTypeExt::LoadFromINIFile` (`Body.cpp:327..335`), in
+    /// Phobos `WarheadTypeExt::LoadFromINIFile` (`Body.cpp:355..363`), in
     /// native read order. `Nullable<int>` uses `ReadInteger`, `Nullable<float>`
     /// uses `read<float>` over `Parser<double>` (binary32 result), and
     /// `Nullable<bool>` uses `ReadBool`.
-    #[cfg(feature = "phobos")]
     pub fn from_section(section: &IniSection) -> Self {
-        let read_f32 = |key: &str, current: Option<f32>| {
-            section
-                .read_phobos_nullable_double(key, current.map(f64::from))
-                .map(|value| value as f32)
-        };
-        Self {
-            turn_rate: section.read_phobos_nullable_int("JumpjetTurnRate", None),
-            speed: section.read_phobos_nullable_int("JumpjetSpeed", None),
-            climb: read_f32("JumpjetClimb", None),
-            crash: read_f32("JumpjetCrash", None),
-            height: section.read_phobos_nullable_int("JumpjetHeight", None),
-            accel: read_f32("JumpjetAccel", None),
-            wobbles: read_f32("JumpjetWobbles", None),
-            no_wobbles: section.read_phobos_nullable_bool("JumpjetNoWobbles", None),
-            deviation: section.read_phobos_nullable_int("JumpjetDeviation", None),
-        }
+        Self::from_section_with_previous(section, Self::default())
+    }
+
+    /// Advance this type's retained Phobos `Jumpjet*` reads by one Rules pass.
+    /// Absent and rejected tokens keep the previous pass's live value;
+    /// `<default>`/`none` clears it to inherit the target type's block.
+    pub fn read_pass(&mut self, section: &IniSection) {
+        *self = Self::from_section_with_previous(section, *self);
+    }
+
+    fn from_section_with_previous(section: &IniSection, current: Self) -> Self {
+        crate::rules::phobos_switch::phobos_read(|| {
+            let read_f32 = |key: &str, previous: Option<f32>| {
+                section
+                    .read_phobos_nullable_double(key, previous.map(f64::from))
+                    .map(|value| value as f32)
+            };
+            Self {
+                turn_rate: section.read_phobos_nullable_int("JumpjetTurnRate", current.turn_rate),
+                speed: section.read_phobos_nullable_int("JumpjetSpeed", current.speed),
+                climb: read_f32("JumpjetClimb", current.climb),
+                crash: read_f32("JumpjetCrash", current.crash),
+                height: section.read_phobos_nullable_int("JumpjetHeight", current.height),
+                accel: read_f32("JumpjetAccel", current.accel),
+                wobbles: read_f32("JumpjetWobbles", current.wobbles),
+                no_wobbles: section
+                    .read_phobos_nullable_bool("JumpjetNoWobbles", current.no_wobbles),
+                deviation: section.read_phobos_nullable_int("JumpjetDeviation", current.deviation),
+            }
+        })
     }
 
     /// Copy each present key over the target type's block. `JumpjetHeight`
@@ -432,7 +445,6 @@ mod tests {
         assert_eq!(object.no_turret_track_target, Some(true));
     }
 
-    #[cfg(feature = "phobos")]
     #[test]
     fn warhead_jumpjet_overrides_read() {
         let ini = IniFile::from_str(

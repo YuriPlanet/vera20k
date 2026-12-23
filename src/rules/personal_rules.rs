@@ -1,8 +1,7 @@
 //! The player's own rule switches: Terrain Deformation, the Superweapon
 //! Limit and Fix Original Gameplay Bugs of the skirmish page's Game Options
 //! and the Options page's Building Production Queue, which a network room's
-//! host shares, and the Options page's Original AI, which only offline games
-//! play. VERA-only.
+//! host shares. VERA-only.
 //! Pathfinding is chosen independently in skirmish and in each room.
 //!
 //! VERARULES.INI, a file of the player's own rule keys, was read here until
@@ -32,6 +31,10 @@ pub struct PersonalRules {
     /// reads it from the rules every peer, save and replay reads. A network
     /// room shares its host's ([`HostRules`](crate::skirmish_launch::HostRules)).
     building_production_queue: bool,
+    /// Optional total items per offline Skirmish queue, including the active
+    /// order. Older saves and replays have no override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    production_queue_limit: Option<i32>,
     /// The per-superweapon limits (`[VERA] SuperweaponLimits=` in VERA.INI and
     /// the Game Options' Superweapons page). Keyed by the name
     /// `SuperWeapon=`/`SuperWeapon2=` writes, so a mod's own supers are
@@ -44,7 +47,7 @@ pub struct PersonalRules {
     /// queues box (`[VERA] PerFactoryQueues=` under `ExperimentalMaster=` in
     /// VERA.INI). Every factory building has its own production queue: it
     /// sets `[General] PerFactoryQueues=yes` in the scenario root, which saves
-    /// and replays read. Offline games only, as Original AI is: a network
+    /// and replays read. Offline games only. A network
     /// room and a launcher's match share none of it, since its orders have no
     /// native event record to travel in.
     #[serde(default)]
@@ -60,13 +63,10 @@ pub struct PersonalRules {
     /// `AutomationAllowed`. Off by default; a network room plays its host's.
     #[serde(default)]
     automation_allowed: bool,
-    /// VERA improvement: the Options page's Original AI box (`[VERA]
-    /// OriginalAI=` in VERA.INI). Computer houses play the original game's AI
-    /// in place of VERA AI: it sets `[General] VeraAI=no` in the scenario
-    /// root (docs/en/vera-ai.md). Offline games only: a network room and a
-    /// launcher's match share none of it and play VERA AI.
-    #[serde(default)]
-    original_ai: bool,
+    /// Decode the retired override only from recorded rules. It must still
+    /// contribute to an old replay's scenario and compatibility digest.
+    #[serde(default, rename = "original_ai", skip_serializing_if = "std::ops::Not::not")]
+    legacy_original_ai: bool,
     /// VERA improvement: the skirmish Game Options' Fix Original Gameplay
     /// Bugs box (`[VERA] FixOriginalBugs=` in VERA.INI). It sets `[General]
     /// FixOriginalBugs=yes` in the scenario root, which the engine fixes read
@@ -136,14 +136,6 @@ impl PersonalRules {
         self.building_production_queue
     }
 
-    pub fn set_original_ai(&mut self, on: bool) {
-        self.original_ai = on;
-    }
-
-    pub fn original_ai(&self) -> bool {
-        self.original_ai
-    }
-
     /// The per-superweapon limits the Game Options' Superweapons page writes,
     /// keyed by the name `SuperWeapon=` writes.
     pub fn superweapon_limits(&self) -> &std::collections::BTreeMap<String, u8> {
@@ -169,6 +161,17 @@ impl PersonalRules {
 
     pub fn fix_original_bugs(&self) -> bool {
         self.fix_original_bugs
+    }
+
+    pub fn set_production_queue_limit(&mut self, total: i32) {
+        let total = crate::util::play_profiles::admitted_production_queue_limit(total);
+        self.production_queue_limit = (total > 0).then_some(total);
+    }
+
+    pub fn production_queue_limit(&self) -> Option<i32> {
+        // A replay can supply this field directly, bypassing the setter.
+        self.production_queue_limit
+            .filter(|&total| crate::util::play_profiles::admitted_production_queue_limit(total) > 0)
     }
 
     pub fn set_unit_rebalance(&mut self, on: bool) {
@@ -219,7 +222,8 @@ impl PersonalRules {
             || self.superweapon_limit != 0
             || !self.superweapon_limits.is_empty()
             || self.building_production_queue
-            || self.original_ai
+            || self.production_queue_limit().is_some()
+            || self.legacy_original_ai
             || self.fix_original_bugs
             || self.unit_rebalance
             || self.retail_pathfinding()
@@ -239,8 +243,8 @@ impl PersonalRules {
     /// `NUKE` (0x0081AF98), and retail sets none of them. Superweapon
     /// Limit gives each building [`superweapon_limit`] picks its
     /// `BuildLimit=` and `SuperWeaponPerBuilding=yes`. Building Production
-    /// Queue sets `[General] BuildingProductionQueue=yes`, Original AI
-    /// `[General] VeraAI=no` and the experimental per-factory queues
+    /// Queue sets `[General] BuildingProductionQueue=yes` and the experimental
+    /// per-factory queues
     /// `[General] PerFactoryQueues=yes`. Fix Original Gameplay Bugs sets
     /// `[General] FixOriginalBugs=yes` and gives the keys
     /// [`original_data_fixes`] finds still holding retail's slips their
@@ -272,7 +276,18 @@ impl PersonalRules {
         if self.building_production_queue {
             general.push_str("BuildingProductionQueue=yes\n");
         }
-        if self.original_ai {
+        if let Some(total) = self.production_queue_limit() {
+            // The factory counts waiting orders only. Respect a mod that
+            // disables queues or already allows more. Modes and maps load later.
+            let waiting = total - 1;
+            let existing = root
+                .section("General")
+                .map_or(5, |section| section.read_int("MaximumQueuedObjects", 5));
+            if (1..waiting).contains(&existing) {
+                general.push_str(&format!("MaximumQueuedObjects={waiting}\n"));
+            }
+        }
+        if self.legacy_original_ai {
             general.push_str("VeraAI=no\n");
         }
         if self.fix_original_bugs {
@@ -315,6 +330,9 @@ impl PersonalRules {
         if self.building_production_queue {
             header.push_str("BuildingProductionQueue=yes\n");
         }
+        if let Some(total) = self.production_queue_limit() {
+            header.push_str(&format!("ProductionQueueLimit={total}\n"));
+        }
         if self.per_factory_queues {
             header.push_str("PerFactoryQueues=yes\n");
         }
@@ -324,7 +342,7 @@ impl PersonalRules {
         if self.automation_allowed {
             header.push_str("AllowAutomation=yes\n");
         }
-        if self.original_ai {
+        if self.legacy_original_ai {
             header.push_str("OriginalAI=yes\n");
         }
         if self.fix_original_bugs {
@@ -872,18 +890,17 @@ mod tests {
         assert_eq!(scenario(true), (true, 5, true));
     }
 
-    /// Original AI reaches the simulation as the scenario's `[General]
-    /// VeraAI=no` (docs/en/vera-ai.md). With the Building Production Queue on
-    /// too, both keys share the one `[General]` a merge reads.
     #[test]
-    fn original_ai_box_sets_the_scenarios_general_key_beside_the_queue() {
+    fn recorded_original_ai_override_still_reconstructs_the_legacy_rules() {
         let scenario = |queue: bool, original_ai: bool| {
             let mut owner = sources(b"[General]\nMaximumQueuedObjects=5\n")
                 .into_owner(Default::default(), Default::default())
                 .unwrap();
-            let mut rules = PersonalRules::default();
+            let mut recorded = serde_json::to_value(PersonalRules::default()).unwrap();
+            assert!(recorded.get("original_ai").is_none());
+            recorded["original_ai"] = serde_json::json!(original_ai);
+            let mut rules: PersonalRules = serde_json::from_value(recorded).unwrap();
             rules.set_building_production_queue(queue);
-            rules.set_original_ai(original_ai);
             owner.use_personal_rules(rules);
             let (rules, _, _, _) = owner
                 .load_scenario(
@@ -902,11 +919,11 @@ mod tests {
         assert_eq!(scenario(true, true), (false, true));
     }
 
-    /// A rules root the selected mod supplies plays Original AI unless it
+    /// A mod's rules root keeps the historical Original AI default unless it
     /// sets `[General] VeraAI=` (`vera_ai::mod_scenario_root`); the
-    /// installation's root plays VERA AI, with or without a mod.
+    /// installation's root retains its own value.
     #[test]
-    fn a_mods_own_rules_play_original_ai_unless_they_ask_for_vera_ai() {
+    fn a_mods_own_rules_keep_the_legacy_vera_ai_default() {
         let vera_ai = |mod_file: Option<(&str, &[u8])>| {
             let game = TestDirectory::new("vera-ai-game");
             game.write("rulesmd.ini", b"[General]\nMaximumQueuedObjects=5\n");
@@ -1173,6 +1190,91 @@ mod tests {
         let ultra_ape = rules.warhead("UltraAPE").unwrap();
         assert_eq!((ultra_ape.verses_f64[4] * 100.0).round() as i32, 50);
         assert_eq!((ultra_ape.verses_f64[9] * 100.0).round() as i32, 100);
+    }
+
+    #[test]
+    fn production_queue_limit_preserves_default_and_serializes_only_when_enabled() {
+        let mut personal = PersonalRules::default();
+        let old = serde_json::to_value(&personal).unwrap();
+        assert!(old.get("production_queue_limit").is_none());
+        assert_eq!(
+            serde_json::from_value::<PersonalRules>(old.clone()).unwrap(),
+            personal
+        );
+        assert!(personal.compatibility_crc().is_none());
+        let mut digests = std::collections::BTreeSet::new();
+        for total in [50, 100, 250, 500, 1000] {
+            personal.set_production_queue_limit(total);
+            let encoded = serde_json::to_value(&personal).unwrap();
+            assert_eq!(encoded["production_queue_limit"], total);
+            let restored: PersonalRules = serde_json::from_value(encoded).unwrap();
+            assert_eq!(restored, personal);
+            assert!(digests.insert(restored.compatibility_crc().unwrap()));
+        }
+        for total in [0, -1, 1, 30, 99, 1001, i32::MAX] {
+            personal.set_production_queue_limit(total);
+            assert_eq!(serde_json::to_value(&personal).unwrap(), old);
+            let mut raw = old.clone();
+            raw["production_queue_limit"] = total.into();
+            let restored: PersonalRules = serde_json::from_value(raw).unwrap();
+            assert_eq!(restored.production_queue_limit(), None);
+            assert!(!restored.in_effect());
+        }
+    }
+
+    #[test]
+    fn production_queue_limit_counts_the_active_item_and_respects_authored_limits() {
+        for (root, total, expected) in [
+            (29, 0, 29),
+            (29, 50, 49),
+            (29, 1000, 999),
+            (0, 100, 0),
+            (-1, 100, -1),
+            (999, 100, 999),
+        ] {
+            let data = format!("[General]\nMaximumQueuedObjects={root}\n");
+            let mut owner = sources(data.as_bytes())
+                .into_owner(Default::default(), Default::default())
+                .unwrap();
+            owner.set_production_queue_limit(total);
+            let (rules, _, _, _) = owner
+                .load_scenario(
+                    NativeScenarioRulesPrefix::NonCampaign(None),
+                    &IniFile::empty(),
+                )
+                .unwrap()
+                .into_parts();
+            assert_eq!(rules.general.maximum_queued_objects, expected);
+            assert!(!rules.general.building_production_queue);
+            assert!(!rules.general.per_factory_queues);
+        }
+        let mut owner = sources(b"[General]\nMaximumQueuedObjects=29\n")
+            .into_owner(Default::default(), Default::default())
+            .unwrap();
+        owner.set_production_queue_limit(250);
+        owner.set_building_production_queue(true);
+        owner.set_per_factory_queues(true);
+        let mode = IniFile::from_str("[General]\nMaximumQueuedObjects=17\n");
+        let map = IniFile::from_str("[General]\nMaximumQueuedObjects=7\n");
+        let empty = IniFile::empty();
+        for (prefix, overrides, expected) in [
+            (None, &empty, 249),
+            (Some(&mode), &empty, 17),
+            (Some(&mode), &map, 7),
+        ] {
+            let (rules, _, _, _) = owner
+                .load_scenario(NativeScenarioRulesPrefix::NonCampaign(prefix), overrides)
+                .unwrap()
+                .into_parts();
+            assert_eq!(rules.general.maximum_queued_objects, expected);
+            assert!(rules.general.building_production_queue && rules.general.per_factory_queues);
+        }
+        owner.set_production_queue_limit(0);
+        let (rules, _, _, _) = owner
+            .load_scenario(NativeScenarioRulesPrefix::NonCampaign(None), &empty)
+            .unwrap()
+            .into_parts();
+        assert_eq!(rules.general.maximum_queued_objects, 29);
     }
 
     /// The experimental per-factory queues reach the simulation as the

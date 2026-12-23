@@ -223,7 +223,9 @@ def reinforce(team: str, waypoint: int) -> str:
 class _Ground:
     """The starts' grid, and the cells waypoints take."""
 
-    def __init__(self, size: int, starts: list[tuple[int, int]], blocked: set[tuple[int, int]]):
+    def __init__(self, size: int, starts: list[tuple[int, int]], blocked: set[tuple[int, int]],
+                 lane_spread: int):
+        self.lane_spread = lane_spread
         self.size = size
         self.starts = starts
         # tools.scale_map.grid_starts fills a grid of this many columns row by row.
@@ -273,7 +275,7 @@ class _Ground:
             self.fronts[key] = [
                 self.claim((a[0] + b[0]) / 2 + offset * along[0],
                            (a[1] + b[1]) / 2 + offset * along[1])
-                for offset in ((lane - (LANES - 1) / 2) * LANE_SPREAD for lane in range(LANES))]
+                for offset in ((lane - (LANES - 1) / 2) * self.lane_spread for lane in range(LANES))]
         return self.fronts[key]
 
     def staging(self, slot: int, neighbour: int) -> list[tuple[int, int]]:
@@ -284,7 +286,7 @@ class _Ground:
         back = ((start[0] + other[0]) / 2 - STAGE_BACK * dx / length,
                 (start[1] + other[1]) / 2 - STAGE_BACK * dy / length)
         along = (-dy / length, dx / length)
-        span = (LANES - 1) * LANE_SPREAD
+        span = (LANES - 1) * self.lane_spread
         return [self.claim(back[0] + offset * along[0], back[1] + offset * along[1])
                 for offset in ((index + 0.5) / STAGING_PER_FRONT * span - span / 2
                                for index in range(STAGING_PER_FRONT))]
@@ -303,7 +305,8 @@ class _Ground:
 
 
 def battle_sections(size: int, starts: list[tuple[int, int]], blocked: set[tuple[int, int]],
-                    units_per_house: int = UNITS_PER_HOUSE,
+                    units_per_house: int = UNITS_PER_HOUSE, *,
+                    lane_spread: int = LANE_SPREAD, squads_per_wave: int = SQUADS_PER_WAVE,
                     ) -> tuple[dict[int, tuple[int, int]], str]:
     """The battle for a match map of `size` whose start waypoints 0.. are
     `starts`, in tools.scale_map.grid_starts' order, and whose cells in
@@ -316,7 +319,7 @@ def battle_sections(size: int, starts: list[tuple[int, int]], blocked: set[tuple
     """
     if len(starts) < 2:
         raise ValueError('a battle needs two starts')
-    ground = _Ground(size, starts, blocked)
+    ground = _Ground(size, starts, blocked, lane_spread)
     free = (index for index in range(max(len(starts), FIRST_WAYPOINT), LAST_WAYPOINT + 1)
             if index not in SKIPPED_WAYPOINTS)
     numbered: dict[tuple[int, int], int] = {}
@@ -401,7 +404,7 @@ def battle_sections(size: int, starts: list[tuple[int, int]], blocked: set[tuple
                 team_types[f'TM{key}'] = [f'TaskForce={task_force(((1, marker),))}', *common,
                                           f'Tag={tag}']
             cells = staging[neighbour]
-            second = FIRST_WAVE_SECOND + arrived[neighbour] // (len(cells) * SQUADS_PER_WAVE)
+            second = FIRST_WAVE_SECOND + arrived[neighbour] // (len(cells) * squads_per_wave)
             cell = cells[arrived[neighbour] % len(cells)]
             arrived[neighbour] += 1
             first.setdefault((second, slot), []).extend(reinforce(team, cell) for team in arriving)

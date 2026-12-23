@@ -143,12 +143,7 @@ fn fixture(row: &Value, state: &Value, rules: &RuleSet) -> SuppliedFootFixture {
         let suspended_target = f.target(&pointer(&before["suspended_target"]));
         let suspended_nav = f.nav(&pointer(&before["suspended_nav"]));
         let aux = f.nav(&pointer(&before["navigation"]["aux"]));
-        let (actor, mut hot) = f
-            .sim
-            .substrate
-            .entities
-            .hot_slot_mut_for_test(id)
-            .unwrap();
+        let (actor, mut hot) = f.sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
         // Pose and active-list/cell registration come from the existing
         // original Unlimbo observations; these histories do not relocate them.
         let coord = crate::sim::movement::ground_pose::position_world_coord(&actor.position);

@@ -6,7 +6,7 @@ use serde::de::{self, Visitor};
 use serde::ser::Serializer;
 use serde::{Deserialize, Serialize};
 
-use crate::sim::miner::Miner;
+use crate::sim::miner::miner_state::Miner;
 use crate::util::save_codec;
 
 /// Zero-sized old-layout field; the entity carries no miner record.

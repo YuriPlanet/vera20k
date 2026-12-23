@@ -188,14 +188,11 @@ fn scene(row: &Value, terminal: bool, rules: &RuleSet) -> (Simulation, u64) {
     let id = sim.substrate.allocate_stable_id();
     admit_projectile(
         &mut sim.substrate,
-        &mut sim.terrain_objects,
         &mut sim.lifecycle_outputs,
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         sim.map.resolved_terrain.as_ref(),
         &sim.map.shared_cell_dummy,
-        sim.map.smudge_grid.as_ref(),
         sim.session.binary_frame(),
         id,
         spawn,

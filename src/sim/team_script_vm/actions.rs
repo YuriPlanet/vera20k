@@ -1560,12 +1560,12 @@ impl SimTeamActions for Simulation {
             ) {
                 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
                 let entry = self
+                    .entry_reads(rules)
                     .mover_can_enter(
                         leader,
                         cell,
                         InfantryEntryArgs::REPAIR,
                         EntryQueryMode::SkipLocomotor,
-                        rules,
                     )
                     .expect("Team script3 uses its member's shared class entry receiver");
                 if entry != 0 {

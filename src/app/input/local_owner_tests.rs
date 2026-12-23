@@ -9,6 +9,7 @@ use crate::sim::house_state::HouseState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::runtime::SimRuntime;
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::Simulation;
 
 #[test]

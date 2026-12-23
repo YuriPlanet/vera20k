@@ -3,13 +3,13 @@
 //! Tests coordinate mapping, owner color logic, pixel setting, and viewport math.
 //! Explicit retail/GPU integration lives in the adjacent minimap_gpu_tests module.
 
+use super::test_radar_session;
 use crate::map::houses::HouseAllianceMap;
 use crate::map::houses::HouseColorMap;
 use crate::map::playfield::PlayfieldBounds;
 use crate::render::radar::helpers::MINIMAP_HEIGHT;
 use crate::render::radar::helpers::MINIMAP_WIDTH;
 use crate::render::radar::helpers::cell_visibility_color;
-use crate::render::radar::helpers::test_radar_session;
 use crate::render::radar::helpers::*;
 use crate::render::radar::minimap::*;
 use crate::render::radar::tracker::RadarTrackerEntry;
@@ -562,12 +562,7 @@ fn radar_disguise_house_preserves_owner_alliance_and_spy_null_fallback() {
         ("Soviet".to_owned(), HouseColorIndex(2)),
     ]);
     let ramps = test_ramps();
-    entity
-        .seldom
-        .disguise
-        .as_mut()
-        .unwrap()
-        .acquire(0, None, None);
+    entity.existing_disguise_for_test().acquire(0, None, None);
     assert_eq!(
         radar_entity_owner_color(
             &radar_record(&entity, &interner, Some(observer), 0),
@@ -620,7 +615,7 @@ fn mirage_radar_house_and_null_pixel_match_original_executable() {
     for row in corpus["observer"].as_array().unwrap() {
         let input = &row["input"];
         let disguised = input["raw_disguised"].as_bool().unwrap();
-        let disguise = entity.seldom.disguise.as_mut().unwrap();
+        let disguise = entity.existing_disguise_for_test();
         if disguised {
             disguise.acquire(0, None, None);
         } else {

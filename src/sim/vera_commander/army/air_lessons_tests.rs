@@ -205,7 +205,7 @@ impl Arena {
         );
         attacked(
             &orders
-                .groups
+                .into_groups()
                 .into_iter()
                 .flatten()
                 .map(|e| e.payload)
@@ -399,7 +399,7 @@ fn through_a_think_a_lost_jet_keeps_the_next_strike_away() {
             &mut Vec::new(),
         );
         let commands: Vec<Command> = orders
-            .groups
+            .into_groups()
             .into_iter()
             .flatten()
             .map(|e| e.payload)
@@ -456,7 +456,7 @@ fn through_a_think_a_gun_site_out_of_flak_reach_lets_the_strike_go() {
             &mut Vec::new(),
         );
         let commands: Vec<Command> = orders
-            .groups
+            .into_groups()
             .into_iter()
             .flatten()
             .map(|e| e.payload)
@@ -572,7 +572,7 @@ fn through_a_think_a_mark_holds_the_jets_together_and_asks_better_odds() {
         );
         attacked(
             &orders
-                .groups
+                .into_groups()
                 .into_iter()
                 .flatten()
                 .map(|e| e.payload)

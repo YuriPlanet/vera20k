@@ -20,15 +20,7 @@ use crate::sim::world::ares_hunter_seeker_resume;
 use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::map_coordinates_legal;
 
-/// A Super as Ares TechnoExt::SuperWeapon (+0xA0) holds it: assigned
-/// before Put by SW_HunterSeeker::Activate's callback (installed Ares
-/// 0x10072190), and by SW_EMPulse::Activate (10071200) on each cannon it
-/// fires. House supers retain their identity for the scenario's lifetime.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AttachedSuper {
-    pub owner: InternedId,
-    pub sw_type: InternedId,
-}
+pub(crate) use vera20k_sim_world::sim::hunter_seeker_state::AttachedSuper;
 
 /// Fly Acquire_Hunter_Seeker_Target (Ares 0x1004D770), delegated to
 /// TechnoExt::AcquireHunterSeekerTarget 0x10042E40..0x10043171. Installed
@@ -297,6 +289,51 @@ impl crate::sim::world::Simulation {
                 rules,
             );
         }
+        // A vehicle launched by the SW can have an attack target without
+        // ever getting an Aircraft MoveTo. Updating the tracking coordinate
+        // alone leaves Is_Moving false, so UpdateFlightMotion skips the climb.
+        // Use the regular Fly order once, including its power and warp gates,
+        // takeoff callback and tracker registration. Retry after a late lock.
+        if let Some(target) = self.substrate.entities.attack_target_of(id)
+            && self
+                .substrate
+                .entities
+                .get_with_core(id)
+                .is_some_and(|(entity, core)| {
+                    core.is_alive()
+                        && entity.category() == crate::map::entities::EntityCategory::Unit
+                        && entity
+                            .locomotor
+                            .as_ref()
+                            .and_then(|l| l.fly_runtime())
+                            .is_some_and(|fly| !fly.moving())
+                })
+        {
+            let cells = self
+                .map
+                .resolved_terrain
+                .as_ref()
+                .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+            if let Some(at) = crate::sim::movement::ground_pose::target_get_coords(
+                target,
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.terrain_objects,
+                cells.as_ref(),
+            ) {
+                Self::move_air_coordinate(
+                    &mut self.interner,
+                    &self.session,
+                    &mut self.substrate,
+                    &mut self.sound_events,
+                    &self.map.resolved_terrain,
+                    id,
+                    at,
+                    None,
+                    rules,
+                );
+            }
+        }
         true
     }
 }
@@ -528,7 +565,7 @@ pub(crate) fn ares_hunter_seeker_detonate(
     id: u64,
     rules: &crate::rules::ruleset::RuleSet,
 ) {
-    let Some((damage, warhead)) = hunter_seeker_weapon(entities, &*interner, id, rules) else {
+    let Some((damage, warhead)) = hunter_seeker_weapon(entities, interner, id, rules) else {
         return;
     };
     let Some((entity, status)) = entities.get_with_status(id) else {
@@ -575,7 +612,7 @@ pub(crate) fn ares_hunter_seeker_detonate(
 pub(crate) fn ares_hunter_seeker_parting_strike(
     entities: &EntityStore,
     call_follow_ups: &mut CallFollowUps,
-    interner: &StringInterner,
+    interner: &mut StringInterner,
     id: u64,
     rules: &crate::rules::ruleset::RuleSet,
 ) {
@@ -593,16 +630,16 @@ pub(crate) fn ares_hunter_seeker_parting_strike(
 /// GetWeapon(0) (vt+0x3F8) at the hunter's veterancy: Damage and Warhead.
 fn hunter_seeker_weapon(
     entities: &EntityStore,
-    interner: &StringInterner,
+    interner: &mut StringInterner,
     id: u64,
     rules: &crate::rules::ruleset::RuleSet,
 ) -> Option<(i32, InternedId)> {
     let entity = entities.get(id)?;
     let object = interner.object_type(entity.type_ref(), rules)?;
-    let weapon =
-        crate::sim::combat::combat_weapon::primary_for_tier(object, entity.veterancy.rank())
-            .and_then(|weapon| rules.weapon(weapon))?;
-    let warhead = interner.get(weapon.warhead.as_deref()?)?;
+    let weapon = crate::sim::combat::combat_weapon::own_primary(entity, object, rules)?;
+    // A seeker can hit before anything has fired this warhead. Rule type
+    // preloading does not guarantee an existing warhead handle.
+    let warhead = interner.intern(weapon.warhead.as_deref()?);
     Some((weapon.damage, warhead))
 }
 

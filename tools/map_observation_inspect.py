@@ -227,8 +227,12 @@ class _Index:
         self.actors = {step: {actor['stable_id']: actor for actor in frame['actors']}
                        for step, frame in self.frames.items()}
         self.missing = {step: set(frame['missing_actor_ids']) for step, frame in self.frames.items()}
-        self.houses = {step: {house['owner']: house for house in frame.get('houses', [])}
-                       for step, frame in self.frames.items()}
+        self.houses: dict[int, dict[str, list[Mapping[str, Any]]]] = {}
+        for step, frame in self.frames.items():
+            by_owner: dict[str, list[Mapping[str, Any]]] = {}
+            for house in frame.get('houses', []):
+                by_owner.setdefault(house['owner'], []).append(house)
+            self.houses[step] = by_owner
         self.restore_steps = [row['after_step'] for row in
                               observations.get('load_segments', {}).get('transitions', [])]
         self.gestures: dict[int, list[Mapping[str, Any]]] = {}
@@ -287,16 +291,23 @@ class _Index:
                 return True, None
         else:
             owner = binding['house'] if 'house' in binding else binding['super_weapon']['owner']
-            row = self.houses[step].get(owner)
-            if row is None:
+            rows = self.houses[step].get(owner, [])
+            if not rows:
                 return _ABSENT, 'house_not_observed'
             if 'super_weapon' in binding:
-                if 'super_weapons' not in row:
+                if any('super_weapons' not in row for row in rows):
                     return _ABSENT, 'super_weapons_not_observed'
-                matches = [weapon for weapon in row['super_weapons'] if weapon['type'] == binding['super_weapon']['type']]
+                matches = [weapon for row in rows for weapon in row['super_weapons']
+                           if weapon['type'] == binding['super_weapon']['type']]
                 if len(matches) != 1:
                     return _ABSENT, 'ambiguous_super_weapon' if matches else 'super_weapon_not_observed'
                 row = matches[0]
+            elif len(rows) != 1:
+                # Repeated stored House names carry house_index; a selector by
+                # display name alone cannot say which row the assertion means.
+                return _ABSENT, 'ambiguous_house'
+            else:
+                row = rows[0]
         value = _read(row, field)
         return value, 'field_not_observed' if value is _ABSENT else None
 
@@ -452,32 +463,43 @@ def inspect_observations(observations: Mapping[str, Any], *, owners: Sequence[st
                      observation='absent_from_retained_actor_snapshot; cause_not_observed')
                 previous_actors[identity] = None
         if not type_filter and not id_filter:
-            for owner, house in index.houses[step].items():
+            for owner, house_rows in index.houses[step].items():
                 if owner_filter and owner not in owner_filter:
                     continue
-                current = values(house, HOUSE_FIELDS)
-                if owner not in previous_houses:
-                    emit(frame, 'house', 'added', {'owner': owner}, values=current)
-                elif delta := changes(previous_houses[owner], current):
-                    emit(frame, 'house', 'changed', {'owner': owner}, changes=delta)
-                previous_houses[owner] = current
-                current_weapon_keys = set()
-                for weapon in house.get('super_weapons', []):
-                    key = (owner, weapon['type'], weapon['interned_id'])
-                    current_weapon_keys.add(key)
-                    subject = {'owner': owner, 'type': weapon['type'], 'interned_id': weapon['interned_id']}
-                    current = values(weapon, SUPER_WEAPON_FIELDS)
-                    if key not in previous_weapons:
-                        emit(frame, 'super_weapon', 'added', subject, values=current)
-                    elif delta := changes(previous_weapons[key], current):
-                        emit(frame, 'super_weapon', 'changed', subject, changes=delta)
-                    previous_weapons[key] = current
-                for key in list(previous_weapons):
-                    if key[0] == owner and key not in current_weapon_keys:
-                        emit(frame, 'super_weapon', 'missing',
-                             {'owner': owner, 'type': key[1], 'interned_id': key[2]},
-                             observation='not_in_retained_super_weapon_list; cause_not_observed')
-                        del previous_weapons[key]
+                for house in house_rows:
+                    house_index = house['house_index'] if 'house_index' in house else None
+                    identity = (owner, house_index)
+                    subject = {'owner': owner}
+                    if house_index is not None:
+                        subject['house_index'] = house_index
+                    current = values(house, HOUSE_FIELDS)
+                    if identity not in previous_houses:
+                        emit(frame, 'house', 'added', subject, values=current)
+                    elif delta := changes(previous_houses[identity], current):
+                        emit(frame, 'house', 'changed', subject, changes=delta)
+                    previous_houses[identity] = current
+                    current_weapon_keys = set()
+                    for weapon in house.get('super_weapons', []):
+                        key = (owner, house_index, weapon['type'], weapon['interned_id'])
+                        current_weapon_keys.add(key)
+                        subject = {'owner': owner, 'type': weapon['type'],
+                                   'interned_id': weapon['interned_id']}
+                        if house_index is not None:
+                            subject['house_index'] = house_index
+                        weapon_values = values(weapon, SUPER_WEAPON_FIELDS)
+                        if key not in previous_weapons:
+                            emit(frame, 'super_weapon', 'added', subject, values=weapon_values)
+                        elif delta := changes(previous_weapons[key], weapon_values):
+                            emit(frame, 'super_weapon', 'changed', subject, changes=delta)
+                        previous_weapons[key] = weapon_values
+                    for key in list(previous_weapons):
+                        if key[:2] == identity and key not in current_weapon_keys:
+                            missing_subject = {'owner': owner, 'type': key[2], 'interned_id': key[3]}
+                            if house_index is not None:
+                                missing_subject['house_index'] = house_index
+                            emit(frame, 'super_weapon', 'missing', missing_subject,
+                                 observation='not_in_retained_super_weapon_list; cause_not_observed')
+                            del previous_weapons[key]
         # Frame rows precede commands/gestures issued after this step, exactly as
         # the capture protocol specifies. No later outcome is invented here.
         for command in commands.get(step, []):

@@ -27,6 +27,8 @@ pub(crate) mod frame_scene;
 pub mod house_ui;
 pub mod instances;
 pub(crate) mod ion_blasts;
+pub(crate) mod kratos_damage_text;
+pub(crate) mod kratos_health_text;
 pub mod lasers;
 pub mod left_sw_bar;
 pub mod line_trails;
@@ -89,3 +91,6 @@ pub mod lighting;
 
 #[cfg(all(test, tests_app_presentation))]
 mod lighting_gpu_tests;
+
+#[cfg(all(test, tests_app_presentation))]
+mod placement_preview_tests;

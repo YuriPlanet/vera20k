@@ -34,7 +34,7 @@ use crate::render::shell_paint::{
 };
 use crate::ui::campaign_shell::{
     CAMPAIGN_LIST, CAMPAIGN_PAGE, CampaignLayout, CampaignMenu, CampaignShellState, DIFFICULTY_MAX,
-    EMBLEMS,
+    EMBLEMS, LOAD_BUTTON, ares_list,
 };
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::ShellAlign;
@@ -285,6 +285,20 @@ fn wide_grounds(
     grounds
 }
 
+/// Ares supplies the Play Mission label. If only the list settings are
+/// installed, use the same localized Start Game caption as the client catalog.
+fn play_mission_fallback(strings: &Strings, id: i32) -> Option<String> {
+    if id != i32::from(LOAD_BUTTON) || crate::i18n::show_string_keys() {
+        return None;
+    }
+    let table = strings.table()?;
+    let label = ares_list::PAGE.button(LOAD_BUTTON)?.csf_key;
+    if table.get(label).is_some() {
+        return None;
+    }
+    table.get("GUI:StartGame").map(str::to_owned)
+}
+
 /// Paint dialog `0x94`. Returns `false` when its art is missing.
 pub fn render_campaign_page(
     platform: &mut PlatformState,
@@ -375,6 +389,8 @@ pub fn render_campaign_page(
         page.dialog(),
         &tree,
     );
+    let text_of = |id| play_mission_fallback(strings, id);
+    frame.style.text_of = Some(&text_of);
     // Ares's list and its node, which the teardown slide leaves blank.
     let list = menu.list().filter(|_| children).and_then(|list| {
         let (gui, root) = frame.buttons?;
@@ -690,6 +706,22 @@ mod tests {
         let retail = compute_layout(800, 600);
         assert!(own_background(&retail, false, false));
         assert!(own_background(&retail, true, false));
+    }
+
+    #[test]
+    fn play_mission_falls_back_only_when_the_mod_has_no_label() {
+        use crate::assets::csf_file::test_csf;
+
+        let load = i32::from(LOAD_BUTTON);
+        let mut table = test_csf(&[("GUI:StartGame", "Spiel starten")]);
+        let stock = Strings::new(Some(table.clone()));
+        assert_eq!(
+            play_mission_fallback(&stock, load).as_deref(),
+            Some("Spiel starten")
+        );
+        table.set_override("GUI:PlayMission", "Mission spielen");
+        let custom = Strings::new(Some(table));
+        assert_eq!(play_mission_fallback(&custom, load), None);
     }
 
     #[test]

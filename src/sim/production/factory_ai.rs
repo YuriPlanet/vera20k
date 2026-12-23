@@ -748,13 +748,6 @@ fn clear_rejected_choice(
     }
 }
 
-/// `BuildingClass+0x550..+0x558`, the wait before the building's computer
-/// factory tries its finished object again. The constructor starts it with no
-/// duration (`0x0043B7A7`, `0x0043B7AD`); a placement that must wait restarts
-/// it for `[General] PlacementDelay=` (`0x004501CB..0x004501F7`). Only this
-/// module writes or reads it.
-pub(crate) use vera20k_sim_world::sim::production::AiPlacementTimer;
-
 /// `BuildingClass::Detach_All(1) @ 0x0044EBF0`'s factory arm
 /// (`0x0044EC01..0x0044EC21`) and `BuildingClass::ChangeOwner`'s
 /// (`0x004486DF..0x00448701`): the building's factory is abandoned, its

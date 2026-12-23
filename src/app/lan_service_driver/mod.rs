@@ -17,9 +17,7 @@ use crate::app::match_runtime::session::SessionMode;
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::net::global::GlobalMessage;
-use crate::net::lan_messages::{
-    LanMessage, LanMessageKind, LanNamedMessage, LanPayload, LanSessionProof,
-};
+use crate::net::lan_messages::{LanMessage, LanMessageKind, LanNamedMessage, LanPayload};
 use crate::net::reliable::LAN_PRODUCT_ID;
 
 pub(crate) mod cooperative;
@@ -58,57 +56,31 @@ pub(super) fn reject_setup_compatibility(state: &mut AppState, message: &str) {
             color: u32::MAX,
         },
     );
-    crate::app::online_driver::setup::fail_go_handoff(state);
+    crate::app::online_driver::setup::fail_go(
+        state,
+        crate::app::shell_network_setup::GoFailure::Handoff,
+    );
 }
 
-/// Recheck after a received map/seed closure is installed, before status1,
-/// Ready or GO. The selected host mode is already admitted by HostSetup.
+/// Recheck the agreement with the host; a refusal says why and fails GO.
 pub(super) fn verify_setup_agreement(state: &mut AppState) -> anyhow::Result<()> {
-    let (expected, build_version) = {
-        let service = state
-            .match_state
-            .lan_service
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("LAN host agreement is not admitted"))?;
-        let expected = service
-            .setup_agreement()
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!("LAN host agreement is not admitted"))?;
-        (expected, service.build_version().to_owned())
-    };
-    let actual = match crate::app::shell_network_setup::agreement::local(
-        &build_version,
+    use crate::app::shell_network_setup::{LanRecheckError, recheck_lan};
+    match recheck_lan(
+        state.match_state.lan_service.as_ref(),
         state.config.game_config(),
         &state.match_state.session,
         &mut state.process_assets,
+        &state.frontend.mods,
     ) {
-        Ok(actual) => actual,
-        Err(error) => {
-            reject_setup_compatibility(state, &crate::i18n::tr("VERA:LanRulesUnavailable"));
-            return Err(error);
+        Ok(()) => Ok(()),
+        Err(LanRecheckError::NotAdmitted) => {
+            Err(anyhow::anyhow!("LAN host agreement is not admitted"))
         }
-    };
-    if expected != actual {
-        // VERA: say what this game changes. The build is the same: the join
-        // refuses another, and so does `options::admit_host_room`.
-        let message = crate::app::shell_network_setup::agreement::rules_differ_text(
-            &state.frontend.mods,
-            &state.process_assets,
-        );
-        reject_setup_compatibility(state, &message);
-        anyhow::bail!("LAN selected-mode agreement mismatch");
+        Err(LanRecheckError::Refused { message, error }) => {
+            reject_setup_compatibility(state, &message);
+            Err(error)
+        }
     }
-    Ok(())
-}
-
-pub(super) fn local_control_proof(state: &mut AppState) -> anyhow::Result<LanSessionProof> {
-    verify_setup_agreement(state)?;
-    state
-        .match_state
-        .lan_service
-        .as_ref()
-        .ok_or_else(closed_visit)?
-        .agreed_proof()
 }
 
 /// Android: close the lobby's sockets and open new ones on the network the
@@ -470,59 +442,36 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
 }
 
 fn advance_go(state: &mut AppState, now: u32, service_ok: bool) {
-    let Some(observation) = state
-        .match_state
-        .lan_service
-        .as_ref()
-        .and_then(|service| service.go_transport_observation(service_ok))
-    else {
-        return;
-    };
-    if !observation.service_ok
-        && crate::app::shell_network_setup::lan_go_receive_mode(
-            state.frontend.network_setup_protocol.as_ref(),
-        ) != crate::app::shell_network_setup::LanGoReceiveMode::Normal
-    {
-        // A retired failed send is not proof that its final fragment or GO
-        // arrived. Fail through the existing setup owner instead of loading.
-        crate::app::online_driver::setup::fail_go_delivery(state);
-        return;
-    }
-    let queued = observation.queued;
-    if queued != 0 {
-        // VERA's larger setup can remain outside the native160-slot owner.
-        // Do not enter or complete the native GO drain until both are empty.
-        return;
-    }
-    let response = observation.response_time;
-    if !crate::app::shell_network_setup::observe_lan_go_transport(
+    use crate::app::shell_network_setup::{LanGoStep, NetworkSetupEvent};
+    let step = crate::app::shell_network_setup::lan_go_step(
+        &mut state.match_state.lan_service,
         &mut state.frontend.network_setup_protocol,
+        &state.match_state.session,
         now,
-        queued,
-        observation.service_ok,
-    ) {
-        return;
-    }
-    let host = state.match_state.session.host();
-    // `observe_lan_go_transport` can fail the setup, which closes the visit.
-    let Some(service) = state.match_state.lan_service.as_mut() else {
-        return;
+        service_ok,
+    );
+    let guest_timing = match step {
+        LanGoStep::Wait => return,
+        LanGoStep::DeliveryFailed => {
+            crate::app::online_driver::setup::fail_go(
+                state,
+                crate::app::shell_network_setup::GoFailure::Delivery,
+            );
+            return;
+        }
+        LanGoStep::Completed { guest_timing } => guest_timing,
     };
-    service.apply_start_timing(host, true);
     let result = (|| -> anyhow::Result<()> {
-        if !state.match_state.session.host() {
+        if let Some(response) = guest_timing {
             crate::app::online_driver::setup::service_event(
                 state,
-                crate::app::shell_network_setup::NetworkSetupEvent::Timing {
+                NetworkSetupEvent::Timing {
                     protocol: 2,
                     response_times: [response, response],
                 },
             )?;
         }
-        crate::app::online_driver::setup::service_event(
-            state,
-            crate::app::shell_network_setup::NetworkSetupEvent::GoCompleted,
-        )
+        crate::app::online_driver::setup::service_event(state, NetworkSetupEvent::GoCompleted)
     })();
     if let Err(error) = result {
         log::error!("LAN start handoff failed: {error:#}");
@@ -1247,8 +1196,12 @@ fn receive(
                 now,
             )?;
         }
-        LanPayload::JoinConfirm => lobby::confirm_join(state, incoming.source, &message, now)?,
-        LanPayload::CancelJoin => lobby::cancel_join(state, incoming.source, &message)?,
+        LanPayload::JoinConfirm => {
+            lobby::join(state, incoming.source, &message, lobby::JoinPacket::Confirm { now })?
+        }
+        LanPayload::CancelJoin => {
+            lobby::join(state, incoming.source, &message, lobby::JoinPacket::Cancel)?
+        }
         LanPayload::JoinCanceled => {
             let proof = message
                 .session_proof()?
@@ -1353,7 +1306,7 @@ fn receive(
         }
         LanPayload::ParticipantDetails(fields) => {
             if state.frontend.network_setup_protocol.is_some() {
-                lobby::accept_participant(state, incoming.source, &message, fields)?;
+                lobby::join(state, incoming.source, &message, lobby::JoinPacket::Details(fields))?;
             } else {
                 let mut sounds = UiSounds::default();
                 setup_room::observe_participant(

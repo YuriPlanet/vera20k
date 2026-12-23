@@ -205,7 +205,7 @@ fn stock_kirov_bomb_impact_rocks_its_live_neighbor_then_rolls_it() {
         actual_bomb |= sim.projectiles.iter().any(|(_, bullet)| {
             bullet.source_id() == kirov
                 && bullet.target() == crate::sim::projectile::ProjectileTarget::Entity(target)
-                && bullet.in_logic_vector()
+                && sim.in_logic_vector(bullet.id())
                 && bullet
                     .payload()
                     .projectile_type()

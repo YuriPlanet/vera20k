@@ -529,9 +529,7 @@ pub(super) fn manual_cameo_refusal(
     unstoppable: bool,
 ) -> Option<super::AresCameoRefusal> {
     use super::AresCameoRefusal as R;
-    let manual_disabled = rules
-        .super_weapon_target_policy(&sw.id)
-        .is_some_and(|policy| policy.auto_fire() && !policy.manual_fire());
+    let manual_disabled = manual_fire_disabled(rules, sw);
     if !native_can_fire && !manual_disabled {
         Some(R::NotReady)
     } else if !can_afford {
@@ -543,6 +541,15 @@ pub(super) fn manual_cameo_refusal(
     } else {
         unstoppable.then_some(R::Unstoppable)
     }
+}
+
+pub(super) fn manual_fire_disabled(
+    rules: &RuleSet,
+    sw: &crate::rules::superweapon_type::SuperWeaponType,
+) -> bool {
+    rules
+        .super_weapon_target_policy(&sw.id)
+        .is_some_and(|policy| policy.auto_fire() && !policy.manual_fire())
 }
 
 /// Shared automatic launch100382D0 for House AI and SPECIAL_PLACE. Target
@@ -563,6 +570,35 @@ pub(super) fn fire_extension_automatic(
     let Some(policy) = rules.super_weapon_target_policy(&sw.id) else {
         return false;
     };
+    // Keep the sidebar's manual constraints, but a stop needs no new
+    // target search or funds. House AI never schedules a periodic stop.
+    if sim
+        .super_weapons
+        .get(&owner)
+        .and_then(|supers| supers.get(&sw_id))
+        .is_some_and(|inst| inst.draining_paid_battery(sw))
+    {
+        if manual
+            && !sim.houses.get(&owner).is_some_and(|house| {
+                policy
+                    .constraints()
+                    .allows_manual_fire(house.target_constraints_observations())
+            })
+        {
+            return false;
+        }
+        return sim.fire_super_weapon_selected(
+            rules,
+            owner,
+            sw_id,
+            preferred_building,
+            (0, 0),
+            registry,
+            effects,
+            super::SuperWeaponTargetSource::SelectedAutomatic,
+            None,
+        );
+    }
     if !super::money::can_afford(&sim.houses, owner, sw) {
         return false;
     }
@@ -635,7 +671,7 @@ pub(super) fn fire_extension_automatic(
     );
     // AutoFire10038373..10038386 returns Fire_SW's AL via bridge100385A0.
     // Native Fire_SW4FAE50 returns1 even when ClickFire declines; the Rust
-    // transaction above instead reports whether it called Launch. A selected
+    // launch path above reports whether it called Launch. A selected
     // but now-unready event is handled, not a CannotFire selector refusal.
     true
 }
@@ -983,32 +1019,15 @@ fn potential_targets(
     mask: crate::rules::superweapon_targeting::TargetMask,
 ) -> impl Iterator<Item = &GameEntity> {
     use crate::rules::superweapon_targeting::TargetMask as T;
-    let entities = entity_store;
     let buildings = mask.intersects(T::BUILDING);
-    let feet = mask.intersects(T::INFANTRY) || mask.intersects(T::UNIT);
-    let array = if buildings && !feet {
-        1
-    } else if buildings || !feet {
-        0
-    } else if mask.intersects(T::INFANTRY) && !mask.intersects(T::UNIT) {
-        2
-    } else {
-        3
-    };
-    let count = match array {
-        1 => entities.building_registry_len(),
-        2 => entities.infantry_registry_len(),
-        3 => entities.foot_registry_len(),
-        _ => entities.techno_registry_len(),
-    };
-    (0..count)
-        .filter_map(move |index| match array {
-            1 => entities.building_registry_at(index),
-            2 => entities.infantry_registry_at(index),
-            3 => entities.foot_registry_at(index),
-            _ => entities.techno_registry_at(index),
-        })
-        .filter_map(move |id| entities.get(id))
+    let infantry = mask.intersects(T::INFANTRY);
+    let units = mask.intersects(T::UNIT);
+    entity_store.values_filtered(move |category| match (buildings, infantry, units) {
+        (true, false, false) => category == EntityCategory::Structure,
+        (false, true, false) => category == EntityCategory::Infantry,
+        (false, _, true) => category.is_foot(),
+        _ => true,
+    })
 }
 
 /// The MultiMissile arm (`0x00509968..0x005099E6`), also
@@ -1873,10 +1892,7 @@ fn genetic_mutator_target(
             .is_some_and(|object| object.category() == EntityCategory::Infantry),
         CellObjectMember::Terrain(_) => false,
     };
-    let centres = (0..entities.infantry_registry_len())
-        .rev()
-        .filter_map(|index| entities.infantry_registry_at(index))
-        .filter_map(|id| entities.get(id));
+    let centres = entities.values_of_category(EntityCategory::Infantry).rev();
     densest_spread_cell(
         playfield_bounds,
         entities,

@@ -74,6 +74,7 @@ fn a_moving_carrier_turns_passengers_away() {
         entry_click_action(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.spawn_managers,
             &sim.interner,
             &sim.session,
             &sim.house_alliances,
@@ -97,6 +98,7 @@ fn a_moving_carrier_turns_passengers_away() {
         entry_click_action(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.spawn_managers,
             &sim.interner,
             &sim.session,
             &sim.house_alliances,
@@ -136,6 +138,7 @@ fn ares_a_harrier_enters_its_listed_dock_and_keeps_select_elsewhere() {
         entry_click_action(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.spawn_managers,
             &sim.interner,
             &sim.session,
             &sim.house_alliances,

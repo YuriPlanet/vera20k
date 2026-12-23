@@ -38,11 +38,7 @@ pub fn values_for_display(
                 .map_or(0, |h| h.current());
             let mut maximum = object.strength;
             if !sim.session().is_observer_view()
-                && entity
-                    .seldom
-                    .disguise
-                    .as_ref()
-                    .is_some_and(|d| d.is_disguised())
+                && entity.active_disguise().is_some()
                 && !viewer.is_some_and(|viewer| {
                     sim.house_alliances()
                         .is_allied(sim.interner(), entity.owner(), viewer)
@@ -51,9 +47,7 @@ pub fn values_for_display(
                     .digital_display_health_fake_at_disguise()
                     .unwrap_or(rules.digital_display_globals().health_fake_at_disguise)
                 && let Some(disguise_type) = entity
-                    .seldom
-                    .disguise
-                    .as_ref()
+                    .disguise_state()
                     .and_then(|d| d.type_id())
                     .and_then(|type_id| sim.object_type(type_id, rules))
             {
@@ -85,7 +79,7 @@ pub fn values_for_display(
             (count, manager.max_control())
         }
         DigitalInfoType::Spawns => {
-            let manager = entity.spawn_manager()?;
+            let manager = sim.spawn_manager(entity.stable_id())?;
             if object.spawns.is_none() || object.spawns_number <= 0 {
                 return None;
             }
@@ -187,7 +181,7 @@ pub fn values_for_display(
             (value, maximum)
         }
         DigitalInfoType::SpawnTimer => {
-            let manager = entity.spawn_manager()?;
+            let manager = sim.spawn_manager(entity.stable_id())?;
             if object.spawns.is_none() || object.spawns_number <= 0 {
                 return None;
             }

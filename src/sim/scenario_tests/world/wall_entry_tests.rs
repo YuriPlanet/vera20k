@@ -131,28 +131,8 @@ fn entry(sim: &Simulation, rules: &RuleSet, id: u64) -> Result<u8, String> {
         .as_ref()
         .unwrap()
         .native_cell_identity((16, 15));
-    foot_can_enter(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &sim.test_parts().substrate.occupancy,
-        &sim.test_parts().substrate.raw_cell_occupation,
-        &sim.test_parts().substrate.entities, &sim.test_parts().substrate.slave_managers,
-        &sim.test_parts().interner,
-        &sim.test_parts().terrain_objects,
-        &sim.test_parts().session,
-        &sim.test_parts().debug_tools,
-        &sim.test_parts().fog,
-        &sim.test_parts().house_alliances,
-        &*sim.test_parts().team_script_vm,
-        &sim.test_parts().houses,
-        sim.test_parts().map.resolved_terrain.as_ref(),
-        sim.test_parts().map.overlay_grid.as_ref(),
-        &sim.test_parts().ares_firestorm,
-        id,
-        cell,
-        InfantryEntryArgs::REPAIR,
-        rules,
-    )
+    sim.entry_reads(rules)
+        .foot_can_enter(id, cell, InfantryEntryArgs::REPAIR)
 }
 
 #[test]
@@ -1350,6 +1330,13 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
 #[test]
 #[ignore = "slow; CI runs it"]
 fn retail_mtnk_move_crushes_fences_through_per_cell_with_body_rocking() {
+    // The retail route crosses both panels. Corridor A* holds the
+    // straight approach one cell longer, crossing only the second.
+    drive_over_fence(false, &[(43, 82), (44, 82)]);
+    drive_over_fence(true, &[(44, 82)]);
+}
+
+fn drive_over_fence(corridor: bool, cells: &[(u16, u16)]) {
     use crate::sim::command::{Command, CommandEnvelope};
     use crate::sim::world::{FrameEffects, TickLane};
     let Some((root, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
@@ -1369,6 +1356,7 @@ fn retail_mtnk_move_crushes_fences_through_per_cell_with_body_rocking() {
         launch,
     )
     .unwrap();
+    scene.runtime.resources_mut().rules.general.astar_corridor = corridor;
     batch_path_searches(&mut scene.runtime.simulation.test_parts_mut().path_batch);
     batch_target_scans(&mut scene.runtime.simulation.test_parts_mut().scan_batch);
     // Periodic frame hashes feed replay and sync checks, which nothing here
@@ -1379,10 +1367,9 @@ fn retail_mtnk_move_crushes_fences_through_per_cell_with_body_rocking() {
     let command: Command =
         serde_json::from_value(profile["commands"][0]["payload"].clone()).unwrap();
     let order = CommandEnvelope::new(owner, 0, command);
-    let cells = [(43, 82), (44, 82)];
-    let mut clears = [None; 2];
+    let mut clears = vec![None; cells.len()];
     let mut sounds = 0;
-    let mut crossed_before_callback = false;
+    let mut crossed_before_callback = vec![false; cells.len()];
     let mut tilted = false;
     for step in 1..=profile["ticks"].as_u64().unwrap() {
         let output = scene
@@ -1401,15 +1388,15 @@ fn retail_mtnk_move_crushes_fences_through_per_cell_with_body_rocking() {
         let sim = scene.sim();
         let actor = sim.entities().get(1376).unwrap();
         let grid = sim.test_parts().map.overlay_grid.as_ref().unwrap();
-        if (actor.position.rx(), actor.position.ry()) == cells[0]
-            && grid.cell(cells[0].0, cells[0].1).overlay_id.is_some()
-        {
-            crossed_before_callback = true;
-        }
         if let Some(rocking) = actor.rocking() {
             tilted |= rocking.native_bits()[3] & 0x8000_0000 != 0;
         }
         for (index, &(x, y)) in cells.iter().enumerate() {
+            if (actor.position.rx(), actor.position.ry()) == (x, y)
+                && grid.cell(x, y).overlay_id.is_some()
+            {
+                crossed_before_callback[index] = true;
+            }
             if clears[index].is_none() && grid.cell(x, y).overlay_id.is_none() {
                 clears[index] = Some(step);
                 assert!(sim.test_parts().dirty_cells.radar().contains(&(x, y)));
@@ -1428,8 +1415,8 @@ fn retail_mtnk_move_crushes_fences_through_per_cell_with_body_rocking() {
             .count();
     }
     assert!(
-        crossed_before_callback,
-        "physical crossing must not trigger the removed global sweep"
+        crossed_before_callback.iter().all(|crossed| *crossed),
+        "crossings must precede removal for corridor={corridor}, clears={clears:?}, sounds={sounds}"
     );
     assert!(
         tilted,
@@ -1449,9 +1436,24 @@ fn retail_mtnk_move_crushes_fences_through_per_cell_with_body_rocking() {
         "VERA improvement: newly isolated end post (45, 82) collapses by default"
     );
     assert_eq!(
-        sounds, 2,
+        sounds,
+        cells.len(),
         "one sound at each actual admitted overlay callback"
     );
+    if corridor {
+        assert!(
+            scene
+                .sim()
+                .test_parts()
+                .map
+                .overlay_grid
+                .as_ref()
+                .unwrap()
+                .cell(43, 82)
+                .overlay_id
+                .is_some()
+        );
+    }
     let (actor, actor_hot) = scene.sim().entities().get_with_hot(1376).unwrap();
     assert_eq!((actor.position.rx(), actor.position.ry()), (45, 81));
     assert_eq!(

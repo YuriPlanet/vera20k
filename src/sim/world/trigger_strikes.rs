@@ -26,7 +26,6 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -170,7 +169,6 @@ pub(crate) fn trigger_nuke_strike(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -196,7 +194,6 @@ pub(crate) fn trigger_nuke_strike(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -232,7 +229,6 @@ pub(crate) fn launch_nuke_payload_at_cell(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -286,7 +282,6 @@ pub(crate) fn launch_nuke_payload_at_cell(
             &mut *lifecycle_test_events,
             &mut *sounds,
             &mut *projectiles,
-            &mut *waves,
             &mut *resolved_terrain,
             shared_cell_dummy,
             &mut *overlay_grid,
@@ -302,6 +297,7 @@ pub(crate) fn launch_nuke_payload_at_cell(
             },
             stable_id,
             owner,
+            None,
         );
     }
     let origin = ProjectileCoord::new(location.x, location.y, location.z.wrapping_add(20000));

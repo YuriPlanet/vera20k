@@ -1,9 +1,8 @@
 //! The random-map dialog `0x105`'s controls as `vera20k-gui` widgets: its
-//! five combos and Players slider, VERA's Advanced sliders and Extras rows,
-//! and every button. The widgets own the interaction (capture, the open
-//! list, the pushed look); the options stay the dialog's
-//! ([`RandomMapSetupModalState`]) and each sync shows them. VERA's Advanced
-//! scrollbar, which pages the slider windows, is a `ScrollBar` widget.
+//! five combos and Players slider, VERA's tab strip and the sliders and
+//! choice rows of its tabs, and every button. The widgets own the
+//! interaction (capture, the open list, the pushed look); the options stay
+//! the dialog's ([`RandomMapSetupModalState`]) and each sync shows them.
 
 use vera20k_gui::{Gui, NodeId, NodeKind, NodeSpec, Prop, Rgba, Value};
 
@@ -12,7 +11,10 @@ use super::layout::{
     combo_face_rect, random_map_setup_dropdown_rect,
 };
 use super::page::{Pointer, slider_held};
-use super::state::{RandomMapSetupModalState, SetupCombo, status_help_key_for_random_map_setup};
+use super::state::{
+    RandomMapSetupModalState, RandomMapTab, SetupCombo, TabRow,
+    status_help_key_for_random_map_setup,
+};
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::geom::ShellAlign;
@@ -23,8 +25,7 @@ pub const DIALOG: DialogResourceId = DialogResourceId(0x0105);
 
 /// Every fixed control by id, in hit order: VERA's right-column buttons, the
 /// option rows, then the action row and the column. VERA's ids are its own.
-const CONTROLS: [(u16, C); 18] = [
-    (0x7401, C::AdvancedToggle),
+const CONTROLS: [(u16, C); 17] = [
     (0x7402, C::ExportMap),
     (0x7403, C::FairStartsToggle),
     (0x7404, C::PresetCycle),
@@ -43,16 +44,14 @@ const CONTROLS: [(u16, C); 18] = [
     (0x5C0, C::Cancel0x5c0),
     (5000, C::UrbanAreas5000),
 ];
-/// The seven reusable slider windows: an Advanced slider of the page on
-/// show, or an Extras row.
+/// The seven reusable row windows: a slider of the tab on show, or one of
+/// its choice and tool rows.
 const SLIDER: u16 = 0x7410;
 const EXTRAS: u16 = 0x7420;
-/// The Advanced scrollbar: a page a position, its thumb sized over the
-/// Advanced rows past the first page's.
-const SCROLLBAR: u16 = 0x7430;
-/// The option rows' labels: the six original rows', an Advanced slider's
-/// or an Extras row's.
+/// The option rows' labels: the six original rows', or the tab's.
 const LABEL: u16 = 0x7440;
+/// The tab strip, one button a tab ([`RandomMapSetupLayout::TABS`]).
+const TABS: [u16; 6] = RandomMapSetupLayout::TABS;
 /// Ares' Urban Areas caption, beside its box like `0x102`'s.
 pub const URBAN_CAPTION: u16 = 0x7450;
 /// Status text (retail 0x638). VERA widens it for multiline results after generation.
@@ -62,38 +61,31 @@ const PROGRESS: u16 = 0x7451;
 const PREVIEW: u16 = 0x468;
 /// The right column's owner-draw type-1 buttons, which a slide's column
 /// art covers.
-const COLUMN: [u16; 9] = [
-    0x6C5, 0x6C2, 0x6C3, 0x6C4, 0x5C0, 0x7401, 0x7402, 0x7403, 0x7404,
-];
+const COLUMN: [u16; 8] = [0x6C5, 0x6C2, 0x6C3, 0x6C4, 0x5C0, 0x7402, 0x7403, 0x7404];
 
 const YELLOW: Value = Value::Rgba(Rgba(0xFF, 0xFF, 0, 0xFF));
 /// The disabled owner-draw caption (the renderer's `shell_paint::SHELL_TEXT_RGB_DISABLED`).
 const DISABLED: Value = Value::Rgba(Rgba(0x48, 0, 0, 0xFF));
+/// A tab that is not on show: its caption dimmed against the one that is.
+const TAB_IDLE: Value = Value::Rgba(Rgba(0xA0, 0x90, 0x60, 0xFF));
 
 const ROWS: u16 = AdvancedField::PAGE_SIZE as u16;
 
 /// The control widget `id` stands for now.
 fn control_of(modal: &RandomMapSetupModalState, id: u16) -> Option<C> {
     if let Some(row) = id.checked_sub(SLIDER).filter(|row| *row < ROWS) {
-        return advanced_field(modal, usize::from(row)).map(C::Advanced);
+        return modal.tab_slider(usize::from(row)).map(C::Advanced);
     }
     if let Some(row) = id.checked_sub(EXTRAS).filter(|row| *row < ROWS) {
         return Some(C::ExtrasRow(usize::from(row)));
     }
-    if id == SCROLLBAR {
-        return Some(C::AdvancedScrollbar);
+    if let Some(tab) = TABS.iter().position(|tab| *tab == id) {
+        return Some(C::Tab(RandomMapTab::ALL[tab]));
     }
     CONTROLS
         .iter()
         .find(|(c, _)| *c == id)
         .map(|(_, control)| *control)
-}
-
-/// The Advanced slider of the page on show in window `row`.
-fn advanced_field(modal: &RandomMapSetupModalState, row: usize) -> Option<AdvancedField> {
-    AdvancedField::ALL
-        .into_iter()
-        .find(|field| field.page() == modal.advanced_page && field.page_row() == row)
 }
 
 /// The widgets in hit order, then the statics that show text only.
@@ -128,14 +120,14 @@ fn spec() -> NodeSpec {
         })
     };
     let text = |id: u16| NodeSpec::new(NodeKind::Text).id(id.into());
-    let scrollbar = NodeSpec::new(NodeKind::ScrollBar)
-        .id(SCROLLBAR.into())
-        .with(Prop::Max, Value::Int(AdvancedField::PAGE_COUNT as i32 - 1))
-        .with(Prop::RowCount, Value::Int(AdvancedField::ALL.len() as i32))
-        .with(Prop::VisibleRows, Value::Int(AdvancedField::PAGE_SIZE as i32));
+    let tabs = TABS.map(|id| {
+        NodeSpec::new(NodeKind::Button)
+            .id(id.into())
+            .with(Prop::Align, centred.clone())
+    });
     NodeSpec::new(NodeKind::Dialog)
-        .children(fixed(0..4))
-        .child(scrollbar)
+        .children(fixed(0..3))
+        .children(tabs)
         .children(
             rows(SLIDER, NodeKind::Trackbar, &DISABLED)
                 .map(|row| row.with(Prop::RehoverOnRelease, Value::Bool(true))),
@@ -144,7 +136,7 @@ fn spec() -> NodeSpec {
             rows(EXTRAS, NodeKind::Button, &YELLOW)
                 .map(|row| row.with(Prop::Align, centred.clone())),
         )
-        .children(fixed(4..CONTROLS.len()))
+        .children(fixed(3..CONTROLS.len()))
         .children(rows(LABEL, NodeKind::Text, &DISABLED))
         .child(text(URBAN_CAPTION))
         .child(text(PROGRESS))
@@ -153,25 +145,22 @@ fn spec() -> NodeSpec {
 }
 
 /// Widget `id`'s rect in the view on show; none while it does not show.
-/// VERA: the Advanced and Extras views replace the option rows, and Ares'
-/// Urban Areas box under them.
+/// VERA: a tab other than Map puts its own rows in place of the option rows,
+/// and of Ares' Urban Areas box under them.
 fn rect(
     modal: &RandomMapSetupModalState,
     layout: &RandomMapSetupLayout,
     id: u16,
 ) -> Option<RectPx> {
-    let (basic, extras) = (!modal.advanced, modal.extras_page.is_some());
+    let basic = modal.tab == RandomMapTab::Map;
     if let Some(row) = id
         .checked_sub(LABEL)
         .filter(|row| *row < ROWS)
         .map(usize::from)
     {
-        return match (basic, extras) {
-            (true, _) => layout.label_rects.get(row).copied(),
-            (false, true) => modal
-                .extras_row(row)
-                .map(|_| layout.advanced_label_rects[row]),
-            (false, false) => advanced_field(modal, row).map(|_| layout.advanced_label_rects[row]),
+        return match basic {
+            true => layout.label_rects.get(row).copied(),
+            false => modal.tab_row(row).map(|_| layout.advanced_label_rects[row]),
         };
     }
     match id {
@@ -195,9 +184,11 @@ fn rect(
     }
     let control = control_of(modal, id)?;
     Some(match control {
-        C::Advanced(field) if !basic && !extras => layout.advanced_control_rects[field.page_row()],
-        C::ExtrasRow(row) if extras => layout.advanced_control_rects[row],
-        C::AdvancedScrollbar if !basic && !extras => AdvancedField::advanced_scrollbar_rect(layout),
+        C::Advanced(field) if !basic => layout.advanced_control_rects[modal.slider_row(field)?],
+        C::ExtrasRow(row) if !basic && modal.extras_row(row).is_some() => {
+            layout.advanced_control_rects[row]
+        }
+        C::Tab(tab) => layout.rect(TABS[tab.index()]),
         C::Players0x3eb if basic => layout.control_rects[5],
         C::UrbanAreas5000 if basic && modal.ares => layout.rect(5000),
         // A closed combo is its face; its list hangs from it.
@@ -205,11 +196,7 @@ fn rect(
             layout.control_rects[SetupCombo::from_control(control)?.row()],
             layout.scale,
         ),
-        C::Players0x3eb
-        | C::UrbanAreas5000
-        | C::Advanced(_)
-        | C::ExtrasRow(_)
-        | C::AdvancedScrollbar => return None,
+        C::Players0x3eb | C::UrbanAreas5000 | C::Advanced(_) | C::ExtrasRow(_) => return None,
         // The buttons stand in the layout's table by id.
         _ if SetupCombo::from_control(control).is_some() => return None,
         _ => return layout.rects.get(id),
@@ -222,6 +209,7 @@ fn help(modal: &RandomMapSetupModalState, control: C) -> &'static str {
         C::ExtrasRow(row) => modal
             .extras_row(row)
             .map_or("", super::state::ExtrasRow::help),
+        C::Tab(tab) => tab.help(),
         control => status_help_key_for_random_map_setup(control),
     }
 }
@@ -242,7 +230,9 @@ pub fn sync_page(
     for id in CONTROLS
         .iter()
         .map(|(id, _)| *id)
-        .chain(SLIDER..SCROLLBAR + 1)
+        .chain(SLIDER..SLIDER + ROWS)
+        .chain(EXTRAS..EXTRAS + ROWS)
+        .chain(TABS)
     {
         let Some(control) = control_of(modal, id) else {
             continue;
@@ -253,14 +243,17 @@ pub fn sync_page(
         if control == C::UrbanAreas5000 {
             set(Prop::Toggled, Value::Bool(modal.options.urban_areas));
         }
+        // The tab on show reads in the dialog's yellow, the others dimmed.
+        if let C::Tab(tab) = control {
+            set(
+                Prop::Color,
+                if tab == modal.tab { YELLOW } else { TAB_IDLE },
+            );
+        }
         set(Prop::Tooltip, Value::Text(help(modal, control).to_owned()));
         let (range, pos) = match control {
             C::Players0x3eb => (modal.players_range, modal.options.num_players),
             C::Advanced(field) => (super::state::ADVANCED_RANGE, modal.advanced_value(field)),
-            C::AdvancedScrollbar => {
-                set(Prop::Pos, Value::Int(modal.advanced_page as i32));
-                continue;
-            }
             _ => {
                 if let Some(combo) = SetupCombo::from_control(control) {
                     let count = modal.combo_items(combo).len();
@@ -319,16 +312,14 @@ pub fn show_texts(
     let mut texts: Vec<(u16, String)> = Vec::new();
     for row in 0..usize::from(ROWS) {
         let id = |base: u16| base + row as u16;
-        let (caption, enabled) = match (modal.advanced, modal.extras_page) {
-            (false, _) => (BASIC.get(row).map(|l| key(*l)), true),
-            (true, Some(_)) => (modal.extras_row(row).map(|entry| key(entry.label())), true),
-            (true, None) => match advanced_field(modal, row) {
-                Some(field) => (
-                    Some(key(field.label())),
-                    modal.is_enabled(C::Advanced(field)),
-                ),
-                None => (None, true),
-            },
+        let (caption, enabled) = match (modal.tab, modal.tab_row(row)) {
+            (RandomMapTab::Map, _) => (BASIC.get(row).map(|l| key(*l)), true),
+            (_, Some(TabRow::Entry(entry))) => (Some(key(entry.label())), true),
+            (_, Some(TabRow::Slider(field))) => (
+                Some(key(field.label())),
+                modal.is_enabled(C::Advanced(field)),
+            ),
+            (_, None) => (None, true),
         };
         page::set(gui, root, id(LABEL), Prop::Enabled, Value::Bool(enabled));
         texts.push((id(LABEL), caption.unwrap_or_default()));
@@ -338,7 +329,6 @@ pub fn show_texts(
             .map(|entry| match modal.extras_value(entry) {
                 ExtrasValue::Label(k, f) => label(k, f),
                 ExtrasValue::Number(number) => number.to_string(),
-                ExtrasValue::Page(page, pages) => format!("{page} / {pages}"),
             });
         texts.push((id(EXTRAS), value.unwrap_or_default()));
     }
@@ -351,12 +341,9 @@ pub fn show_texts(
             texts.push((id, face.unwrap_or_default()));
         }
     }
-    // The column's captions; its toggle names the view its press shows next.
-    let toggle = match (modal.extras_page, modal.advanced) {
-        (Some(_), _) => ("VERA:RandomMapBasic", "Basic"),
-        (None, true) => ("VERA:RandomMapExtras", "Extras"),
-        (None, false) => ("VERA:RandomMapAdvanced", "Advanced"),
-    };
+    for (id, tab) in TABS.into_iter().zip(RandomMapTab::ALL) {
+        texts.push((id, key(tab.label())));
+    }
     let export = match modal.exported {
         true => ("VERA:RandomMapExported", "Map Exported"),
         false => ("VERA:RandomMapExport", "Export Map"),
@@ -379,7 +366,6 @@ pub fn show_texts(
         (0x6C3, key(("GUI:SaveMap", "Save Map"))),
         (0x6C4, key(("GUI:DeleteMap", "Delete Map"))),
         (0x5C0, key(("GUI:Cancel", "Cancel"))),
-        (0x7401, key(toggle)),
         (0x7402, key(export)),
         (0x7403, key(fair)),
         (0x7404, preset),
@@ -465,9 +451,6 @@ fn handle(
                 let changed = match control_of(modal, id) {
                     Some(C::Players0x3eb) => modal.change_num_players(value),
                     Some(C::Advanced(field)) => modal.change_advanced(field, value),
-                    Some(C::AdvancedScrollbar) => {
-                        modal.set_advanced_scroll(usize::try_from(value).unwrap_or(0))
-                    }
                     _ => false,
                 };
                 if changed {
@@ -481,9 +464,7 @@ fn handle(
 }
 
 /// The pointer at `x`, `y` on the dialog: the cues it plays and the button
-/// it activated. VERA's Advanced scrollbar acts on press like the sliders:
-/// an arrow steps a page, the thumb or track takes the page under the
-/// pointer and holds the mouse until the release, each new page clicking.
+/// it activated.
 pub fn pointer(
     controller: &mut DialogController,
     modal: &mut RandomMapSetupModalState,
@@ -509,6 +490,44 @@ fn shown(controller: &DialogController) -> Option<&Gui> {
 #[cfg(all(test, tests_ui))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tab_clicks_preserve_generated_options_at_reference_and_wide_sizes() {
+        use crate::ui::skirmish_shell::layout::{
+            compute_random_map_setup_layout, compute_wide_random_map_setup_layout,
+        };
+
+        for layout in [
+            compute_random_map_setup_layout(800, 600),
+            crate::ui::shell::geom::fit_window(1600, 900, compute_random_map_setup_layout),
+            compute_wide_random_map_setup_layout(1600, 900).unwrap(),
+        ] {
+            let mut ui = DialogController::default();
+            let options = crate::map::rmg::options::RmgOptions {
+                seed: 1,
+                ..Default::default()
+            };
+            let mut modal = RandomMapSetupModalState::open(options, None, false);
+            modal.finish_generate(None);
+            let before = modal.options.clone();
+            let mut right = 0;
+            for (id, tab) in TABS.into_iter().zip(RandomMapTab::ALL) {
+                let r = layout.rect(id);
+                assert!(r.w > 0 && r.h > 0 && r.x >= right && r.y >= 0, "{tab:?}");
+                assert!(r.y + r.h <= layout.control_rects[0].y, "{tab:?}");
+                right = r.x + r.w;
+                assert!(right <= layout.screen.w);
+                let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+                pointer(&mut ui, &mut modal, &layout, Pointer::Move, x, y);
+                pointer(&mut ui, &mut modal, &layout, Pointer::Down, x, y);
+                let (_, press) = pointer(&mut ui, &mut modal, &layout, Pointer::Up, x, y);
+                assert_eq!(press, Some(C::Tab(tab)));
+                modal.select_tab(tab);
+                assert!(modal.generated);
+                assert_eq!(modal.options, before);
+            }
+        }
+    }
 
     #[test]
     fn completed_fairness_report_fits_above_generate() {
@@ -548,15 +567,10 @@ pub fn completed_fairness_caption() -> (String, RectPx) {
 }
 
 /// Whether something holds the mouse: an open list (`ComboDropWin`
-/// `0x0060E0F1`), a slider since a press on it, or the Advanced scrollbar.
-/// The status line then keeps its text.
+/// `0x0060E0F1`) or a slider since a press on it. The status line then keeps
+/// its text.
 pub fn holding(controller: &DialogController, _modal: &RandomMapSetupModalState) -> bool {
-    shown(controller).is_some_and(|gui| {
-        let scrollbar = gui
-            .pressed()
-            .is_some_and(|node| gui.tree().kind(node) == Ok(NodeKind::ScrollBar));
-        gui.popup().is_some() || slider_held(gui) || scrollbar
-    })
+    shown(controller).is_some_and(|gui| gui.popup().is_some() || slider_held(gui))
 }
 
 /// What the paint reads of the widgets: the combo whose list is open and

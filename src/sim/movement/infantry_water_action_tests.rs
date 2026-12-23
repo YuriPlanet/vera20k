@@ -20,8 +20,6 @@ use crate::sim::timer::CdTimer;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::rng_state;
 use crate::sim::world::rng_views;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::set_logic_order_for_test;
 
 fn oracle() -> &'static [Value] {
     let rows = crate::test_fixture::json("tools/spatial_oracle/infantry_water_action.json")["rows"]
@@ -511,14 +509,7 @@ fn physical_wet_death_advances_in_logic_and_uninitializes_without_animation() {
             crate::sim::world::RevealOutcome::Revealed { .. }
         ));
         assert!(sim.substrate.entities.cached_spatial_threat(id).is_some());
-        set_logic_order_for_test(
-            &mut sim.substrate,
-            &mut sim.terrain_objects,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
-            vec![id],
-        );
+        sim.set_logic_order_for_test(vec![id]);
         sim.begin_infantry_death_sequence(
             id,
             if row["input"]["request"] == 11 {
@@ -552,7 +543,7 @@ fn physical_wet_death_advances_in_logic_and_uninitializes_without_animation() {
                 "{name}: retained native death Health0"
             );
             assert!(
-                actor.animation.is_none(),
+                hot.animation().is_none(),
                 "{name}: the sole Stage drives Infantry"
             );
             progressed |= hot.stage().value() > 0;

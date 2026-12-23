@@ -480,6 +480,31 @@ pub fn multiplayer_control(
     multiplayer_control_for(pause, multiplayer_paused(sim_runtime, live_network))
 }
 
+fn multiplayer_status_notice_for(
+    pause: MultiplayerPauseStatus,
+    stopped_here: bool,
+) -> Option<&'static str> {
+    if pause.available {
+        return multiplayer_control_for(pause, stopped_here).and_then(|control| control.status);
+    }
+    pause.paused.then_some(if stopped_here {
+        "VERA:PausedForAllPlayers"
+    } else {
+        "VERA:FinishingPause"
+    })
+}
+
+/// Passive HUD notice key for the shared pause banner. Unlike
+/// [`multiplayer_control`], live watchers still see stream pause notices even
+/// though they cannot request pause or resume.
+pub fn multiplayer_status_notice(
+    sim_runtime: &SimHost,
+    live_network: Option<&LiveCommandSession>,
+) -> Option<&'static str> {
+    let pause = live_network?.multiplayer_pause()?;
+    multiplayer_status_notice_for(pause, multiplayer_paused(sim_runtime, live_network))
+}
+
 /// Toggle the explicit relay shared pause; repeats while awaiting confirmation
 /// are consumed without queueing a second toggle.
 pub fn toggle_multiplayer_pause(
@@ -1205,6 +1230,17 @@ mod tests {
         );
         pause.available = false;
         assert!(multiplayer_control_for(pause, true).is_none());
+        pause.pending = false;
+        assert_eq!(
+            multiplayer_status_notice_for(pause, false),
+            Some("VERA:FinishingPause")
+        );
+        assert_eq!(
+            multiplayer_status_notice_for(pause, true),
+            Some("VERA:PausedForAllPlayers")
+        );
+        pause.paused = false;
+        assert_eq!(multiplayer_status_notice_for(pause, true), None);
     }
 
     #[test]

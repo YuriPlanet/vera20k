@@ -198,7 +198,7 @@ fn class_bit(category: EntityCategory) -> u32 {
 
 /// `Evaluate_Candidate`'s class gate, `0x006F821A..0x006F824A`: the
 /// candidate's class bit, or the Unit bit and the candidate's `vt+0x80`
-/// ([`super::vehicle_like`]), which runs only when the class bit is clear and
+/// ([`super::combat_state::vehicle_like`]), which runs only when the class bit is clear and
 /// the Unit bit set (`0x006F8242`).
 pub fn admits_class(
     flags: u32,

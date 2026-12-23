@@ -156,7 +156,13 @@ fn new_presentation(gpu: &Gpu, scene: &HeadlessScenario, format: wgpu::TextureFo
         &gpu.queue,
         &batch,
         &grid,
-        Some(&scene.runtime),
+        Some(
+            crate::render::radar::current_cell::CurrentRadarCellAuthority::new(
+                scene.runtime.simulation.resolved_terrain(),
+                scene.runtime.simulation.overlay_grid(),
+                Some(&scene.runtime.resources.rules),
+            ),
+        ),
         &overlay_data,
         &overlay_colors,
         &scene.map.header.theater,
@@ -299,7 +305,6 @@ fn present_with_beacons(
                     &gpu.device,
                     &gpu.queue,
                     &frame,
-                    view.logic_order(),
                     view.houses(),
                     &colors,
                     view.session().tick(),

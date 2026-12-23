@@ -278,11 +278,7 @@ pub(crate) fn commit_prepared_load(
         &mut state.audio.sfx_player,
         sounds,
     );
-    state
-        .match_state
-        .match_presentation
-        .voxel_images_mut()
-        .load_game();
+    state.renderer.unit_frame.load_game();
 
     // MouseLoad5BE092 restores incoming Power; SidebarNoInit6A4F89/94
     // rearms only slide. Sample after world adoption so diagnostic time uses
@@ -351,8 +347,7 @@ pub(crate) fn commit_prepared_load(
     state
         .match_state
         .match_presentation
-        .sinking_waterlines_mut()
-        .restore(committed.details.sinking_waterlines);
+        .restore_waterlines(committed.details.sinking_waterlines);
     state
         .match_state
         .match_presentation
@@ -383,13 +378,17 @@ pub(crate) fn commit_prepared_load(
         .model
         .restore_credits_counter(owner.as_deref(), committed.credits_counter);
     if let Some(owner) = owner {
-        state
+        let runtime = state
             .match_state
             .sim_runtime
             .write_sim(SimWrite::Lifecycle)
-            .expect("prepared saved game installs a runtime")
-            .simulation
-            .prepare_fog_view_for(&owner);
+            .expect("prepared saved game installs a runtime");
+        crate::app::match_runtime::tactical_queries::prepare_fog_view(
+            &mut runtime.simulation,
+            &runtime.resources.rules,
+            &state.config,
+            &owner,
+        );
     }
     if let Some(shroud) = state.match_state.match_presentation.atlases_mut().shroud_buffer_mut() {
         shroud.mark_stale();
@@ -503,6 +502,16 @@ pub(crate) fn commit_prepared_load(
         sfx_player: &mut state.audio.sfx_player,
         settings: &state.settings,
     };
-    crate::app::ui_modules::install(&mut ui_ctx, &mod_key, ui_sources);
+    crate::app::ui_modules::install(&mut ui_ctx, &mod_key, ui_sources, true);
+    if from_menu {
+        // Main-menu loads have no in-game State_Machine exit to reconcile a
+        // negative client cursor depth left by the previous scenario.
+        let locked = state.match_state.is_input_locked();
+        state
+            .match_state
+            .input
+            .cursor_visibility_mut()
+            .reconcile_for_loaded_scenario(locked);
+    }
     log::info!("Load: restored simulation from {}", path.display());
 }

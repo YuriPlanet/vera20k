@@ -56,7 +56,7 @@ fn spawn(sim: &mut Simulation, rules: &RuleSet, owner: &str, x: u16, y: u16) -> 
 }
 
 fn attack_move(sim: &mut Simulation, id: u64) {
-    sim.substrate
+    *sim.substrate
         .entities
         .get_mut(id)
         .expect("attack mover")
@@ -249,15 +249,13 @@ fn the_planned_empty_passive_scan_arms_the_same_configured_delay() {
     let human = spawn(&mut sim, &rules, "Americans", 10, 10);
 
     let slot = sim.substrate.entities.slot_of(human).expect("human slot");
+    let delay = delay(&sim, &rules, human, false);
     commit_planned_passive_scan(
         &mut sim.substrate.entities,
-        &sim.interner,
-        &sim.session,
-        &sim.houses,
         &mut sim.scenario_rng,
         &mut sim.scan_batch,
         PlannedPassiveScan {
-            area_guard: false,
+            delay,
             clears_retarget_after_stop: false,
             met_idle_disguise: false,
             requires_held_target: false,
@@ -265,9 +263,7 @@ fn the_planned_empty_passive_scan_arms_the_same_configured_delay() {
         },
         slot,
         200,
-        &rules,
         human,
-        false,
     );
     let (start, duration) = timer(&sim, human);
     assert_eq!(start, 200);

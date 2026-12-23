@@ -1714,6 +1714,12 @@ impl FactorySearch {
     }
 }
 
+// Power can be restored while a temporal effect is still active. The yard
+// remains a producer for existing orders but cannot work on them until release.
+fn factory_online(building: &crate::sim::game_entity::GameEntity, rules: &RuleSet) -> bool {
+    building.building_online() && !(rules.fixes_original_bugs() && building.temporal().is_warped())
+}
+
 /// One building of a house that a FindFactory scan may pick for some type.
 #[derive(Clone, Copy)]
 struct FactoryCandidate<'a> {
@@ -1816,7 +1822,7 @@ impl<'a> FactoryRoster<'a> {
         let mut online_ownable_owner = [0u32; 5];
         let mut online_ownable_all = [0u32; 5];
         for cand in &candidates {
-            if !cand.building.building_online() {
+            if !factory_online(cand.building, rules) {
                 continue;
             }
             let slot = match cand.factory_type {
@@ -2083,7 +2089,7 @@ fn scan_factories<'a>(
     } in candidates
     {
         if building_factory_type == factory_type
-            && (rules.ares_form() || !require_online || building.building_online())
+            && (rules.ares_form() || !require_online || factory_online(building, rules))
             && (rules.ares_form()
                 || !require_can_build
                 || if building.owner() == owner {
@@ -2145,7 +2151,7 @@ fn scan_factories<'a>(
                 }
                 //10020E73..10020E92 preserves offline availability separately
                 // from an earlier online candidate; it cannot downgrade one.
-                if require_online && (!building.building_online() || status.is_offline()) {
+                if require_online && (!factory_online(building, rules) || status.is_offline()) {
                     if !matches!(
                         candidate,
                         FactorySearch::Online(_) | FactorySearch::Primary(_)

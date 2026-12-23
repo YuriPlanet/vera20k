@@ -55,12 +55,7 @@ fn a_computer_tanya_guarding_with_a_building_target_queues_sabotage() {
             .set_for_test(Some(TargetKind::Entity(barracks)));
         crate::sim::world::dispatch_foot_mission(&mut sim, id, &rules, &mut ObjectAiCtx::default())
             .unwrap();
-        sim.substrate
-            .entities
-            .mission(id)
-            .unwrap()
-            .queued()
-            .known()
+        sim.substrate.entities.mission(id).unwrap().queued().known()
     };
     for mission in [MissionType::Guard, MissionType::AreaGuard] {
         assert_eq!(queued(computer_tanya, mission), Some(MissionType::Sabotage));
@@ -91,11 +86,7 @@ fn area_guard_sabotage_precedes_the_leash_and_draws_nothing() {
     let post = TargetKind::Cell(60, 60);
     let target = TargetKind::Entity(building);
     let now = sim.session.binary_frame();
-    let (entity, mut hot) = sim
-        .substrate
-        .entities
-        .hot_slot_mut_for_test(tanya)
-        .unwrap();
+    let (entity, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(tanya).unwrap();
     hot.mission_mut().apply_test_fixture(MissionTestFixture {
         current: MissionId::from_known(MissionType::AreaGuard),
         queued: MissionId::NONE,
@@ -115,10 +106,7 @@ fn area_guard_sabotage_precedes_the_leash_and_draws_nothing() {
 
     let (entity, hot) = sim.substrate.entities.get_with_hot(tanya).unwrap();
     let mission = hot.mission();
-    assert_eq!(
-        mission.current().known(),
-        Some(MissionType::AreaGuard)
-    );
+    assert_eq!(mission.current().known(), Some(MissionType::AreaGuard));
     assert_eq!(mission.queued().known(), Some(MissionType::Sabotage));
     assert_eq!(mission.dispatch_timer().delay(), 1);
     assert_eq!(sim.substrate.entities.attack_target_of(tanya), Some(target));

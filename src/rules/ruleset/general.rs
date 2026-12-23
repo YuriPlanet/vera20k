@@ -93,6 +93,12 @@ pub struct GeneralRules {
     /// (0x4DD0C0, gamemd's ReadInteger) without a clamp. Retail sets 1. It
     /// acts only while `[CombatDamage] TerrainDeformation=` is on.
     pub crater_level: i32,
+    /// Phobos `[General] AnimCraterDestroyTiberium=` (`RulesExt::AnimCraterDestroyTiberium`,
+    /// constructor `true`): whether a `Crater=yes` anim calls `CellClass::Reduce_Tiberium`
+    /// from `AnimClass::Middle @ 0x004250E7`. A `Crater.DestroyTiberium=`
+    /// override on the animation's ART section takes precedence. Read through
+    /// `phobos_read`; with Phobos off the stock call always runs.
+    pub anim_crater_destroy_tiberium: bool,
     /// `[AudioVisual]` thresholds copied to the presentation frame-rate
     /// controller by Fill_In_Data6850F5 and the radar movie transitions.
     pub detail: DetailRules,
@@ -286,6 +292,13 @@ pub struct GeneralRules {
     /// parasite let go in water may exit. `None` keeps the original answer,
     /// the owner type's `Naval=` byte; a type's own key overrides this value.
     pub parasite_allow_water_exit: Option<bool>,
+    /// Phobos `[AudioVisual] Parasite.GrappleAnim=` (`NullableIdx<AnimTypeClass>`):
+    /// outer `None` falls back to the stock `SQDG`, `Some(None)` is an explicit
+    /// `none` and suppresses the grapple animation, and `Some(Some(name))`
+    /// names a registered animation. A warhead's `Parasite.GrappleAnim` wins
+    /// over this value. Retained by the ordered Process state and projected
+    /// onto the final RuleSet.
+    pub parasite_grapple_anim: Option<Option<String>>,
     /// Phobos `[General] CrushSlowdownMultiplier=` (nullable, default 0.2):
     /// the speed-fraction cap while a `MovementZone=CrusherAll` vehicle slows
     /// down for a crush. A vehicle type's own key overrides it.
@@ -618,10 +631,8 @@ pub struct GeneralRules {
     /// house, so a hundred-house mass game does not make the last seats wait
     /// half an hour for their first team ([docs/en/ai-mass-team-phase.md]).
     pub ai_mass_team_phase: bool,
-    /// VERA: `[General] VeraAI=` (default yes). A skirmish or network
-    /// match's computer players play VERA AI unless it is off; the Options
-    /// page's Original AI and a mod's own rules turn it off in the scenario
-    /// root ([docs/en/vera-ai.md]).
+    /// Historical VERA team and commander seats respect `[General] VeraAI=`.
+    /// New skirmish opponents select their controller directly.
     pub vera_ai: bool,
     /// `[General] HoverHeight=`, Rules+0x5CC: the Hover altitude controller's
     /// cruise height in leptons (0x00513D20). Constructor 120 (0x00665E2B).
@@ -763,6 +774,10 @@ pub struct GeneralRules {
     pub chrono_sparkle1: AnimRef,
     /// Wake animation spawned behind ships moving on water (Wake= in [General]).
     pub wake: AnimRef,
+    /// Phobos `[AudioVisual] SmallFire=` fallback for fire anims.
+    pub small_fire: AnimRef,
+    /// Phobos `[AudioVisual] LargeFire=` fallback for Flamer fire anims.
+    pub large_fire: AnimRef,
     /// Phobos `[General] Wake.Grapple=`: the parasite wake used when a type
     /// sets no `Wake.Grapple`; unset means that type's `Wake`.
     pub wake_grapple: Option<String>,
@@ -2127,6 +2142,18 @@ pub struct GeneralRules {
     /// leaves it unset. The key is read in every build and only applied while
     /// the Phobos switch is on.
     pub decloak_damaged_targets: bool,
+    /// Phobos `[General] ShakeIsLocal` (`RulesExt`, default false): the
+    /// fallback for a warhead's `Nullable<bool>` when the warhead section
+    /// leaves it unset. When true, a detonation outside the local tactical
+    /// view skips screen shake and its Main RNG draws. Read in every build
+    /// through the Phobos switch.
+    pub shake_is_local: bool,
+    /// Phobos `[General] Debris.Conventional` (`RulesExt`, default false):
+    /// the fallback for a warhead's `Nullable<bool>` `Debris.Conventional=`
+    /// when that section leaves it unset. While true, a detonation on a water
+    /// cell skips the warhead's debris block before its budget draw. Read in
+    /// every build through the Phobos switch and applied only while it is on.
+    pub debris_conventional: bool,
     /// Phobos `[General] BuildingStartFacing` (`RulesExt`, default 0): the
     /// direction a BuildingClass starts in, in 256ths of a circle (0 is north;
     /// the Phobos key is not Tiberian Sun's 8-point one). gamemd takes the
@@ -2465,6 +2492,7 @@ impl Default for GeneralRules {
             vein_attack: None,
             radar_combat_flash_time: 21,
             crater_level: 4,
+            anim_crater_destroy_tiberium: true,
             detail: DetailRules::default(),
             pose_dir: 0,
             pose_dir_production_override: None,
@@ -2506,6 +2534,7 @@ impl Default for GeneralRules {
             explodes_kill_passengers: true,
             explodes_during_buildup: true,
             parasite_allow_water_exit: None,
+            parasite_grapple_anim: None,
             crush_slowdown_multiplier: None,
             skip_crush_slowdown: None,
             self_heal_pips_infantry: [13, 20],
@@ -2640,6 +2669,12 @@ impl Default for GeneralRules {
                 name: String::new(),
             },
             wake: AnimRef {
+                name: String::new(),
+            },
+            small_fire: AnimRef {
+                name: String::new(),
+            },
+            large_fire: AnimRef {
                 name: String::new(),
             },
             wake_grapple: None,
@@ -2958,6 +2993,8 @@ impl Default for GeneralRules {
             secondary_fire_sequence_land_only: true,
             allow_damage_on_self: false,
             decloak_damaged_targets: true,
+            shake_is_local: false,
+            debris_conventional: false,
             building_start_facing: 0,
             building_start_facing_random: false,
             disable_overoptimization_in_targeting: false,
@@ -3935,6 +3972,7 @@ impl GeneralRules {
             parasite_allow_water_exit: phobos_read(|| {
                 general.read_phobos_nullable_bool("Parasite.AllowWaterExit", None)
             }),
+            parasite_grapple_anim: None,
             crush_slowdown_multiplier: phobos_read(|| {
                 general.read_phobos_nullable_double("CrushSlowdownMultiplier", None)
             }),
@@ -4402,6 +4440,8 @@ impl GeneralRules {
             warp_away: defaults.warp_away.clone(),
             chrono_sparkle1: defaults.chrono_sparkle1.clone(),
             wake: defaults.wake.clone(),
+            small_fire: defaults.small_fire.clone(),
+            large_fire: defaults.large_fire.clone(),
             wake_grapple: phobos_read(|| {
                 general.read_phobos_nullable_with(
                     "Wake.Grapple",
@@ -4603,6 +4643,12 @@ impl GeneralRules {
             fix_repair_step_cost: phobos_read(|| {
                 general.read_bool("FixRepairStepCost", defaults.fix_repair_step_cost)
             }),
+            anim_crater_destroy_tiberium: phobos_read(|| {
+                general.read_bool(
+                    "AnimCraterDestroyTiberium",
+                    defaults.anim_crater_destroy_tiberium,
+                )
+            }),
             bunker_state_update_delay: phobos_read(|| {
                 general
                     .read_phobos_int("BunkerStateUpdateDelay", defaults.bunker_state_update_delay)
@@ -4662,6 +4708,12 @@ impl GeneralRules {
             }),
             decloak_damaged_targets: crate::rules::phobos_switch::phobos_read(|| {
                 general.read_bool("DecloakDamagedTargets", true)
+            }),
+            shake_is_local: crate::rules::phobos_switch::phobos_read(|| {
+                general.read_bool("ShakeIsLocal", false)
+            }),
+            debris_conventional: crate::rules::phobos_switch::phobos_read(|| {
+                general.read_bool("Debris.Conventional", false)
             }),
             building_start_facing: crate::rules::phobos_switch::phobos_read(|| {
                 general.read_int("BuildingStartFacing", 0)

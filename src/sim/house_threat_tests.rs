@@ -507,15 +507,25 @@ fn the_presentation_copy_leaves_the_threat_grids_with_the_live_world() {
     let owner = sim.interner.intern("Americans");
     sim.houses
         .register(HouseState::new(owner, 0, None, true, 0, 10));
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .adjust_spatial_threat((10, 10), 7, false);
+    let writes = sim.houses.writes();
+    let hash = sim.state_hash();
     let grid = sim
         .houses
         .get(&owner)
         .unwrap()
         .spatial_threat_values()
         .to_vec();
-    assert!(!grid.is_empty());
+    assert!(grid.iter().any(|&value| value != 0));
 
-    let copy = sim.presentation_copy(None, None);
+    let first = sim.presentation_copy(None, None);
+    assert_eq!(sim.houses.writes(), writes);
+    let copy = sim.presentation_copy(None, Some(first));
+    assert_eq!(sim.houses.writes(), writes);
+    assert_eq!(sim.state_hash(), hash);
 
     let copied = copy.houses.get(&owner).unwrap();
     assert!(copied.spatial_threat_values().is_empty());
@@ -523,6 +533,61 @@ fn the_presentation_copy_leaves_the_threat_grids_with_the_live_world() {
         sim.houses.get(&owner).unwrap().spatial_threat_values(),
         grid
     );
+}
+
+#[test]
+fn presentation_skips_enemy_intel_but_keeps_the_commander_and_house_policy() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::commander_state::{Memory, Remembered};
+    use crate::sim::house_state::HouseDifficulty;
+
+    let mut sim = Simulation::new();
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini("")).unwrap();
+    let ai = sim.interner.intern("Russians");
+    let player = sim.interner.intern("Americans");
+    let unit = sim.interner.intern("MTNK");
+    let mut house = HouseState::new(ai, 1, None, false, 0, 10);
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Adaptive, &rules, 1, 0);
+    let commander = house.vera_commander_mut().unwrap();
+    commander.memory.seen_starts.push((7, 9));
+    commander.memory.objects.insert(
+        77,
+        Remembered {
+            owner: player,
+            type_id: unit,
+            cell: (8, 10),
+            hp: 300,
+            seen: 1,
+            building: false,
+            lost: false,
+            cargo: Vec::new(),
+        },
+    );
+    let expected = commander.clone();
+    sim.houses.register(house);
+    sim.houses
+        .register(HouseState::new(player, 0, None, true, 0, 10));
+    let before = crate::util::save_codec::serialize(&sim.houses).unwrap();
+    let mut prior = None;
+    for _ in 0..2 {
+        let picture = sim.presentation_copy(Some(player), prior);
+        let house = &picture.houses[&ai];
+        assert_eq!(house.ai_profile(), AiProfile::Adaptive);
+        assert!(house.plays_commander());
+        assert_eq!(house.vera_commander().unwrap().memory, Memory::default());
+        assert_eq!(
+            house.vera_commander().unwrap().next_think,
+            expected.next_think
+        );
+        assert!(picture.houses[&player].vera_commander().is_none());
+        assert_eq!(sim.houses[&ai].vera_commander(), Some(&expected));
+        assert_eq!(
+            crate::util::save_codec::serialize(&sim.houses).unwrap(),
+            before
+        );
+        prior = Some(picture);
+    }
 }
 
 /// The copy holds no base reservations either (CellClass `+0xDC`, read only

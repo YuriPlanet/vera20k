@@ -26,7 +26,6 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
-use crate::sim::world::foot_can_enter;
 use crate::sim::world::gated::DebugTools;
 
 /// How far a class's Scatter jitters its start octant either way: one
@@ -193,12 +192,13 @@ pub(super) fn foot_scatter_neighbor(
             height,
             previous_cell: None,
         };
-        if foot_can_enter(
+        if crate::sim::world::entry_reads(
             playfield_bounds,
             object_placement_scope_depth,
             occupancy,
             raw_occupation,
-            entities, slave_managers,
+            entities,
+            slave_managers,
             interner,
             terrain_objects,
             session,
@@ -210,11 +210,10 @@ pub(super) fn foot_scatter_neighbor(
             resolved_terrain,
             overlays,
             ares_firestorm,
-            id,
-            cell,
-            args,
             rules,
-        )? != 0
+        )
+        .foot_can_enter(id, cell, args)?
+            != 0
         {
             return Ok(None);
         }

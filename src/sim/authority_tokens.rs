@@ -82,3 +82,47 @@ impl UnreadNamesAuthority {
         Self(())
     }
 }
+
+/// Grants the type projection its write to the actor's retained house-count
+/// inputs (`GameEntity::stamp_scoring_flags`), and with it the projection
+/// itself (`GameEntity::refresh_type_projection`). Only the type projection
+/// issues one: construction (`sim::world::world_spawn::construction`) and the
+/// live type store's refresh (`GameEntity::refresh_after_type_store`).
+#[derive(Clone, Copy)]
+pub struct TypeProjectionWrite(());
+
+impl TypeProjectionWrite {
+    /// Issued by the type projection.
+    #[inline]
+    pub const fn issue() -> Self {
+        Self(())
+    }
+}
+
+/// House counts and the infantry latches that gate them are written
+/// together (`GameEntity::house_tracking_latches_mut`). Only
+/// `sim::house_tracking` issues one.
+#[derive(Clone, Copy)]
+pub struct TrackingWrite(());
+
+impl TrackingWrite {
+    /// Issued by the house tracking owner.
+    #[inline]
+    pub const fn issue() -> Self {
+        Self(())
+    }
+}
+
+/// Only the live type store can request a fresh projection for a registered
+/// actor (`GameEntity::refresh_after_type_store`). Only
+/// `sim::game_entity::type_conversion` issues one.
+#[derive(Clone, Copy)]
+pub struct LiveTypeStore(());
+
+impl LiveTypeStore {
+    /// Issued by the live type store.
+    #[inline]
+    pub const fn issue() -> Self {
+        Self(())
+    }
+}

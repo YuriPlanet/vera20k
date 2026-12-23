@@ -132,6 +132,9 @@ export function createRoomActions(deps: RoomActionsDeps) {
       randomMapMeta: state.online.room.randomMapMeta,
       stagingDigest: state.online.room.stagingDigest,
       seed: state.online.room.seed,
+      seedFromHostOptions: state.online.room.seedFromHostOptions,
+      autoReady: state.online.room.autoReady,
+      startSuppressedAutoReady: state.online.room.startSuppressedAutoReady,
       isQuickMatch: state.online.room.isQuickMatch,
       tournament: state.online.room.tournament,
     };
@@ -164,6 +167,9 @@ export function createRoomActions(deps: RoomActionsDeps) {
         state.online.room.randomMapMeta = prevOnlineRoom.randomMapMeta;
         state.online.room.stagingDigest = prevOnlineRoom.stagingDigest;
         state.online.room.seed = prevOnlineRoom.seed;
+        state.online.room.seedFromHostOptions = prevOnlineRoom.seedFromHostOptions;
+        state.online.room.autoReady = prevOnlineRoom.autoReady;
+        state.online.room.startSuppressedAutoReady = prevOnlineRoom.startSuppressedAutoReady;
         state.online.room.isQuickMatch = prevOnlineRoom.isQuickMatch;
         state.online.room.tournament = prevOnlineRoom.tournament;
         state.activeRoom.gameModeId = prevActiveRoom.gameModeId;
@@ -199,6 +205,9 @@ export function createRoomActions(deps: RoomActionsDeps) {
     state.online.room.hostOptions = null;
     state.online.room.roomProbe = null;
     state.online.room.seed = Math.floor(Math.random() * 0x7fffffff);
+    state.online.room.seedFromHostOptions = false;
+    state.online.room.autoReady = true;
+    state.online.room.startSuppressedAutoReady = false;
     if (boundMap) {
       state.online.room.localMapPath = boundMap.path;
       state.online.room.officialMapFileName = null;

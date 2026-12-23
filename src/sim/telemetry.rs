@@ -798,7 +798,7 @@ impl Simulation {
                 crate::sim::house_state::HouseDifficulty::Easy => "easy",
             };
             houses.push(HousePopulation {
-                name: bounded_name(self.interner.resolve(house.name())),
+                name: bounded_name(self.house_display_name(*owner)),
                 side_index: house.side_index(),
                 side_name: None,
                 difficulty: difficulty.to_owned(),
@@ -995,7 +995,7 @@ impl Simulation {
                             auto_repair: flags.auto_repair,
                             ai_income_pct: flags.ai_income_pct,
                             owner: trainer_owner(&self.debug_tools)
-                                .map(|owner| bounded_name(self.interner.resolve(owner))),
+                                .map(|owner| bounded_name(self.house_display_name(owner))),
                             power_forced: trainer_power_forced(
                                 &self.debug_tools,
                                 &self.power_states,
@@ -1016,7 +1016,7 @@ impl Simulation {
             .iter()
             .take(TELEMETRY_MAX_HOUSES)
             .map(|(owner, house)| ReportHouseRow {
-                name: bounded_name(self.interner.resolve(house.name())),
+                name: bounded_name(self.house_display_name(*owner)),
                 is_human: house.is_human(),
                 passive: telemetry_house_passive(&self.session, *owner, house),
                 structures: 0,

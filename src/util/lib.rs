@@ -34,6 +34,11 @@
 #[path = "mod.rs"]
 pub mod util;
 
+// Random maps hand their cursor to the simulation without either
+// implementation depending on the other.
+#[path = "../rng_continuation.rs"]
+pub mod rng_continuation;
+
 // Fixture files that library tests read from the checkout, as
 // `crate::test_fixture` the way the other crates name it.
 #[cfg(any(test, feature = "test-support"))]

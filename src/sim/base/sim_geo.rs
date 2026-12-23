@@ -9,7 +9,6 @@
 //! Every item here is re-exported at its original `crate::sim::...` path so
 //! higher simulation modules keep their existing module boundaries.
 
-use std::collections::VecDeque;
 
 use crate::map::bridge_facts::MODELED_CELLCLASS_BRIDGE_FLAG_MASK;
 use crate::map::cell_index::{CellGrid, NativeCellIdentity, packed_cell_coord};
@@ -302,14 +301,7 @@ impl CellRef<'_> {
     #[inline]
     pub fn get_coords(&self) -> DriveCoord {
         let (x, y, level, slope) = self.packed_ground();
-        cell_own_coords(x, y, level, slope).unwrap_or_else(|| {
-            let point = cell_center(CellCoordinate { x, y }, 0);
-            DriveCoord {
-                x: point.x,
-                y: point.y,
-                z: point.z,
-            }
-        })
+        cell_coords_or_flat(x, y, level, slope)
     }
 
     /// The signed packed coordinate, level and slope GetCoords reads.
@@ -345,6 +337,19 @@ pub fn cell_own_coords(x: i32, y: i32, level: u8, slope: u8) -> Option<DriveCoor
     })
 }
 
+/// Project a cell with the same out-of-table slope fallback as GetCoords.
+#[inline]
+pub fn cell_coords_or_flat(x: i32, y: i32, level: u8, slope: u8) -> DriveCoord {
+    cell_own_coords(x, y, level, slope).unwrap_or_else(|| {
+        let point = cell_center(CellCoordinate { x, y }, 0);
+        DriveCoord {
+            x: point.x,
+            y: point.y,
+            z: point.z,
+        }
+    })
+}
+
 #[inline]
 fn detached_dummy(x: i32, y: i32) -> SharedCellDummy {
     let dummy = SharedCellDummy::fresh();
@@ -374,7 +379,7 @@ pub fn get_cellclass_fallback<'a>(
 #[inline]
 pub fn native_cell_ref<'a>(query: &NativeCellQuery<'a>, cell: NativeCellIdentity) -> CellRef<'a> {
     match cell {
-        NativeCellIdentity::Real(index) => CellRef::Real(&query.terrain().cells()[index]),
+        NativeCellIdentity::Real(index) => CellRef::Real(query.terrain().draw_cell_at(index)),
         NativeCellIdentity::Dummy => CellRef::Dummy {
             cell: query.dummy(),
         },
@@ -770,55 +775,6 @@ impl NativeStartBounds {
             rx.clamp(i32::from(self.min_rx), i32::from(self.max_rx())) as u16,
             ry.clamp(i32::from(self.min_ry), i32::from(self.max_ry())) as u16,
         )
-    }
-}
-
-/// Derived bounded journal for movement's cached neighbor-count sum.
-/// Readers that fall behind rebuild from the retained plane; no simulation
-/// decision reads this journal.
-#[derive(Debug, Default, Clone)]
-pub struct NeighborCountChanges {
-    revision: u64,
-    entries: VecDeque<(usize, u8)>,
-}
-
-impl NeighborCountChanges {
-    #[inline]
-    pub fn revision(&self) -> u64 {
-        self.revision
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_revision_for_test(&mut self, revision: u64) {
-        self.revision = revision;
-    }
-
-    /// Returns false on revision rollover so the owner can invalidate cache keys.
-    #[inline]
-    pub fn record(&mut self, index: usize, add: bool) -> bool {
-        let continued = self.revision != u64::MAX;
-        if !continued {
-            self.revision = 0;
-            self.entries.clear();
-        }
-        self.revision += 1;
-        if self.entries.len() == 4096 {
-            self.entries.pop_front();
-        }
-        self.entries
-            .push_back((index, if add { 1 } else { u8::MAX }));
-        continued
-    }
-
-    #[inline]
-    pub fn since(&self, revision: u64) -> Option<impl Iterator<Item = (usize, u8)> + '_> {
-        let count = usize::try_from(self.revision.checked_sub(revision)?).ok()?;
-        (count <= self.entries.len()).then(|| {
-            self.entries
-                .iter()
-                .skip(self.entries.len() - count)
-                .copied()
-        })
     }
 }
 

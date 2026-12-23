@@ -119,6 +119,11 @@ impl HiddenRun {
             Self::Picture(session) => {
                 let request = session.prepare(
                     &mut state.platform,
+                    &mut state.renderer.batch_renderer,
+                    state
+                        .shell_rules
+                        .rules()
+                        .is_some_and(|rules| rules.art().declares_any_picture()),
                     &state.config,
                     &state.maps,
                     &mut state.process_assets,
@@ -236,7 +241,12 @@ impl HiddenRun {
             }
             #[cfg(feature = "video")]
             Self::ReplayVideo(session) => session.observe_after_render(),
-            Self::Picture(session) => session.observe_after_render(frontend, match_state, output),
+            Self::Picture(session) => session.observe_after_render(
+                platform.capture.world_only_preview(),
+                frontend,
+                match_state,
+                output,
+            ),
         }
     }
 
@@ -520,11 +530,14 @@ impl TacticalCaptureHost for EntryTacticalCaptureHost<'_> {
                 Ok(TacticalCaptureReply::Done)
             }
             TacticalCaptureCommand::PollRandomMapGeneration => {
-                let _ = crate::app::App::poll_random_map_generation(state);
+                let _ = crate::app::App::random_map(
+                    state,
+                    crate::app::shell_driver::RandomMapStep::Poll,
+                );
                 Ok(TacticalCaptureReply::Done)
             }
             TacticalCaptureCommand::AcceptRandomMapSetup => {
-                crate::app::App::accept_random_map_setup(state);
+                crate::app::App::random_map(state, crate::app::shell_driver::RandomMapStep::Accept);
                 Ok(TacticalCaptureReply::Done)
             }
             TacticalCaptureCommand::AdvanceExactStep => {

@@ -1,0 +1,37 @@
+[package]
+name = "vera20k-sim-order"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Object turn order, shared and local drawing layers, and deferred deletions"
+publish = false
+build = "../../test_groups_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+[package.metadata.test-groups]
+sim-order = ["sim"]
+
+[features]
+wasm = ["vera20k-util/wasm"]
+wasm-threads = ["wasm", "vera20k-util/wasm-threads"]
+test-support = []
+test-focus = []
+tests-sim-order = []
+
+[dependencies]
+vera20k-sim-storage = { path = "../storage" }
+vera20k-util = { path = "../../util" }
+serde = { workspace = true }
+
+[dev-dependencies]
+vera20k-util = { path = "../../util", features = ["test-support"] }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

@@ -2,15 +2,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
 
-//! Cycle-free simulation substrates (`vera20k-sim-base`): RNG, string interning,
-//! parallel work pool, timers, game options, and low-level simulation primitives.
+//! Shared simulation values, clocks and names. The deterministic streams
+//! and parallel workers are re-exported from `vera20k-sim-execution`.
 //!
-//! Sits below `vera20k-skirmish-launch`, `vera20k-sim-pathfinding`, and
+//! Sits above the neutral `vera20k-values` crate and below
+//! `vera20k-skirmish-launch`, `vera20k-sim-pathfinding`, and
 //! `vera20k-sim`, preserving exact `src/sim/...` file paths and `sim::...`
-//! module paths. The exception is the records the client's interface reads
-//! (`production_types`, `radar_event_type`, `saved_local_view`,
-//! `superweapon_view`): they sit at `sim::` here, and `vera20k-sim`
-//! re-exports them at their old paths.
+//! module paths. The shared plain values (`combat::TargetKind`,
+//! `combat::target_kind::NativeCellIdentity`,
+//! `production_types::{ObjectCategory, ProductionCategory, BuildTypeId}` and
+//! `intern::InternedId`) are owned by `vera20k-values` and re-exported here at
+//! their old paths.
+//! `nav_target_ref::NavTargetRef` stays here because
+//! its pointer comparison reads the map terrain grid. The other records the
+//! client's interface reads (`radar_event_type`, `saved_local_view`,
+//! `superweapon_view`) sit at `sim::` here, and `vera20k-sim` re-exports them
+//! at their old paths.
 
 #![cfg_attr(
     all(feature = "test-support", not(test)),
@@ -33,7 +40,7 @@
 compile_error!("browser builds require --features wasm");
 
 // Lower crates at the exact `crate::...` paths the simulation expects.
-use vera20k_map::{map, rng_continuation};
+use vera20k_map::map;
 use vera20k_rules::rules;
 use vera20k_util::util;
 
@@ -47,6 +54,12 @@ pub mod sim {
     pub mod cell_map;
     #[path = "base/commander_state.rs"]
     pub mod commander_state;
+    pub mod combat {
+        pub use vera20k_values::values::target_kind;
+        pub use vera20k_values::values::target_kind::{
+            NativeCellIdentity, TargetKind, TargetTerrain,
+        };
+    }
     pub mod dirty_cells;
     pub mod door;
     pub mod estimated_health;
@@ -55,15 +68,9 @@ pub mod sim {
     pub mod health_ratio_fixture;
     pub mod intern;
     pub mod ion_blast_ripple;
+    pub mod nav_target_ref;
     pub mod object_fall;
-    #[cfg_attr(
-        all(target_arch = "wasm32", not(feature = "wasm-threads")),
-        path = "parallel_web.rs"
-    )]
-    pub mod parallel;
-    #[cfg(all(test, tests_sim_base, feature = "wasm", not(target_arch = "wasm32")))]
-    #[path = "parallel_web.rs"]
-    mod parallel_web_tests;
+    pub use vera20k_sim_execution::sim::{parallel, rng};
     // The production and superweapon views, the radar event types and the
     // saved local view the client's interface (`vera20k-ui`) reads: plain
     // data the simulation fills, kept below it so an edit to the simulation
@@ -73,19 +80,16 @@ pub mod sim {
     pub mod production_types;
     #[path = "base/radar_event_type.rs"]
     pub mod radar_event_type;
-    pub mod rng;
     #[path = "snapshot/saved_local_view.rs"]
     pub mod saved_local_view;
     #[path = "base/sim_geo.rs"]
     pub mod sim_geo;
     pub mod stage;
     pub use stage::StageClass;
-    pub mod state_hasher;
     #[path = "base/superweapon_view.rs"]
     pub mod superweapon_view;
     pub mod timer;
-    pub mod touch_log;
-    pub use touch_log::{Touched, live_read_check_enabled};
+    pub use crate::util::debug_checks::live_read_check_enabled;
     pub mod type_handle_table;
     pub mod warhead_anim;
 }

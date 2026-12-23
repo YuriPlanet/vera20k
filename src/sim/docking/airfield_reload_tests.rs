@@ -415,3 +415,52 @@ fn periodic_unit_repairs_follow_the_custom_rate_and_skip_airborne_links() {
     dock.frame = 7;
     assert_eq!(reload_visit(0.3, &mut dock), 269);
 }
+
+#[test]
+fn negative_units_repair_rate_releases_damaged_reloaded_aircraft() {
+    struct NegativeRateDock {
+        released: Vec<u64>,
+        rate: f64,
+    }
+    impl ReloadHost for NegativeRateDock {
+        fn capacity(&mut self) -> usize {
+            1
+        }
+        fn contact(&mut self, slot: usize) -> Option<u64> {
+            (slot == 0).then_some(7)
+        }
+        fn roger(&mut self, _contact: u64, message: RadioMessage) -> bool {
+            // Aircraft has full ammo (QueryReloaded = Roger, Reload = Negatory)
+            // and is landed on the pad (NeedToMove = Roger).
+            matches!(message, RadioMessage::QueryReloaded | RadioMessage::NeedToMove)
+        }
+        fn full_strength(&mut self, _contact: u64) -> bool {
+            false
+        }
+        fn custom_repair_rate(&mut self) -> Option<f64> {
+            Some(self.rate)
+        }
+        fn request_repair(&mut self, _contact: u64, _separate: bool) -> bool {
+            false
+        }
+        fn mission(&mut self, _contact: u64) -> MissionId {
+            MissionId::from_known(MissionType::Sleep)
+        }
+        fn queue_sleep(&mut self, _contact: u64) {}
+        fn release(&mut self, contact: u64) {
+            self.released.push(contact);
+        }
+        fn queue_guard(&mut self) {}
+    }
+
+    let mut dock = NegativeRateDock {
+        released: Vec::new(),
+        rate: -1.0,
+    };
+    let _ = reload_visit(0.3, &mut dock);
+    assert_eq!(
+        dock.released,
+        [7],
+        "damaged reloaded aircraft must release when Units.RepairRate < 0"
+    );
+}

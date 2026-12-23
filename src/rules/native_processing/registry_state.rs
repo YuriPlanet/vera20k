@@ -252,6 +252,14 @@ pub struct NativeRulesRegistryState {
     /// `0x6CEE31`); empty after `none`.
     #[serde(default = "crate::rules::ruleset::default_missing_cameo")]
     pub(super) rules_missing_cameo: String,
+    /// Phobos `[CombatDamage] Parasite.DisableParticleSystem` (`Valueable<bool>`,
+    /// default false), retained across the ordered Rules passes.
+    #[serde(default)]
+    pub(super) rules_parasite_disable_particle_system: bool,
+    /// Phobos `[AudioVisual] Parasite.GrappleAnim` (`NullableIdx<AnimTypeClass>`),
+    /// retained across the ordered Rules passes.
+    #[serde(default)]
+    pub(super) rules_parasite_grapple_anim: Option<Option<String>>,
     pub(super) rules_mind_control_attack_line_frames: i32,
     pub(super) rules_drain_money_frame_delay: i32,
     pub(super) rules_drain_money_amount: i32,
@@ -373,6 +381,8 @@ impl NativeRulesRegistryState {
             // scheme the game blinks in.
             rules_timer_blink_color_scheme: 5,
             rules_missing_cameo: crate::rules::ruleset::DEFAULT_MISSING_CAMEO.to_owned(),
+            rules_parasite_disable_particle_system: false,
+            rules_parasite_grapple_anim: None,
             // MindControlAttackLineFrames, Rules+310: constructor 0x00665ABE.
             rules_mind_control_attack_line_frames: 15,
             rules_drain_money_frame_delay: general.drain_money_frame_delay,
@@ -775,6 +785,8 @@ impl NativeRulesRegistryState {
             // Phobos allocates RulesExt only with RulesClass (0x667A1D).
             rules_timer_blink_color_scheme: self.rules_timer_blink_color_scheme,
             rules_missing_cameo: self.rules_missing_cameo,
+            rules_parasite_disable_particle_system: self.rules_parasite_disable_particle_system,
+            rules_parasite_grapple_anim: self.rules_parasite_grapple_anim,
             rules_color_add: self.rules_color_add,
             rules_color_add_selectors: self.rules_color_add_selectors,
             rules_detail: self.rules_detail,

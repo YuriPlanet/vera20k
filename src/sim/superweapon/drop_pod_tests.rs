@@ -297,3 +297,42 @@ fn drop_pod_height_and_angle_move_the_entry_point() {
         );
     }
 }
+
+#[test]
+fn phobos_drop_pod_trailer_spawn_delay_one_and_zero_spawn_trailers() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    for delay in [1, 0] {
+        let art_text = "[PodTrail]\nRate=1\nLoopCount=4\n";
+        let mut rules = rules_with_art(
+            &format!(
+                "[General]\nPhobos=yes\n\
+                 [Animations]\n0=PodTrail\n\
+                 [MTNK]\nDropPod.Trailer=PodTrail\nDropPod.Trailer.SpawnDelay={delay}\n"
+            ),
+            art_text,
+        );
+        let mut art = crate::rules::art_data::ArtRegistry::from_ini(&IniFile::from_str(art_text));
+        art.bind_anim_frame_count_for_test("PodTrail", 16);
+        rules.install_art_data(art);
+        assert!(rules.phobos());
+        let mut sim = world(&rules);
+        fire(&mut sim, &rules, (12, 10));
+        let mut max_trailers = 0usize;
+        for _ in 0..4 {
+            let _ = sim.advance_tick(&[], Some(&rules), None, None, 67);
+            let count = sim
+                .anims()
+                .filter(|(_, anim)| {
+                    sim.interner
+                        .resolve(anim.type_id())
+                        .eq_ignore_ascii_case("PodTrail")
+                })
+                .count();
+            max_trailers = max_trailers.max(count);
+        }
+        assert!(
+            max_trailers > 0,
+            "DropPod.Trailer.SpawnDelay={delay} must spawn PodTrail anims while descending"
+        );
+    }
+}

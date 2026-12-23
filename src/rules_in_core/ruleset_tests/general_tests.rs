@@ -34,6 +34,43 @@ fn phobos_deploy_and_radial_globals_read_their_keys_and_defaults() {
     );
 }
 
+/// Phobos `[General] MindControl.ThreatDelay=`, `[CombatDamage]
+/// AllowBerzerkOnAllies=` and per-warhead `Nonprovocative=` /
+/// `MindControl.ThreatDelay=` read their defaults and explicit values, with
+/// the warhead delay nullable (`None` falls back to the global; `Some(0)`
+/// overrides it).
+#[test]
+fn phobos_mind_control_delay_berzerk_and_nonprovocative_rules_read() {
+    let defaults = RuleSet::from_ini(&IniFile::from_str("[Warheads]\n0=WH\n[WH]\n")).unwrap();
+    assert!(!defaults.phobos());
+    assert_eq!(defaults.mind_control.mind_control_threat_delay, 0);
+    assert!(!defaults.phobos_globals.allow_berzerk_on_allies);
+    let default_wh = defaults.warhead("WH").unwrap();
+    assert!(!default_wh.nonprovocative());
+    assert_eq!(default_wh.mind_control_threat_delay(), None);
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nMindControl.ThreatDelay=120\n\
+         [CombatDamage]\nAllowBerzerkOnAllies=yes\n\
+         [Warheads]\n0=WH\n1=WH2\n\
+         [WH]\nNonprovocative=yes\nMindControl.ThreatDelay=0\n\
+         [WH2]\nMindControl.ThreatDelay=-5\n",
+    ))
+    .unwrap();
+    assert!(
+        rules.phobos(),
+        "a Phobos key switches Phobos on at run time"
+    );
+    assert_eq!(rules.mind_control.mind_control_threat_delay, 120);
+    assert!(rules.phobos_globals.allow_berzerk_on_allies);
+    let zero = rules.warhead("WH").unwrap();
+    assert!(zero.nonprovocative());
+    assert_eq!(zero.mind_control_threat_delay(), Some(0));
+    let negative = rules.warhead("WH2").unwrap();
+    assert!(!negative.nonprovocative());
+    assert_eq!(negative.mind_control_threat_delay(), Some(-5));
+}
+
 #[test]
 fn phobos_airstrike_colors_read_from_audio_visual() {
     let ini =

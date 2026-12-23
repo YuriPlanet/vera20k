@@ -11,8 +11,6 @@ use crate::sim::world::idle_sleep::idle_sleep_counts;
 use crate::sim::world::idle_sleep::sleep_idle_objects;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::sim_object_admission::set_logic_order_for_test;
 use crate::sim::world::turn_streams::separate_turn_streams;
 use std::collections::BTreeMap;
 
@@ -88,14 +86,7 @@ fn turns_draw_their_own_streams_in_any_logic_order() {
         if reversed {
             let mut order = sim.logic_order().to_vec();
             order.reverse();
-            set_logic_order_for_test(
-                &mut sim.substrate,
-                &mut sim.terrain_objects,
-                &mut sim.projectiles,
-                &mut sim.waves,
-                sim.map.smudge_grid.as_ref(),
-                order,
-            );
+            sim.set_logic_order_for_test(order);
         }
         sleep_idle_objects(&mut sim.substrate.entities, &mut sim.idle_sleep, true);
         check_idle_sleep(&mut sim.idle_sleep, streams && !reversed);
@@ -1169,7 +1160,7 @@ fn still_mirages_stay_on_the_parallel_plan_with_the_same_frames() {
                         .substrate
                         .entities
                         .get(*tank)
-                        .and_then(|tank| tank.seldom.disguise.as_ref())
+                        .and_then(|tank| tank.disguise_state())
                         .is_some_and(|disguise| disguise.is_disguised());
                     disguised += usize::from(now);
                     lost += usize::from(*was && !now);

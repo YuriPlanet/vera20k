@@ -155,7 +155,7 @@ pub(crate) fn build_selection_bracket_lines(
     parents
         .into_iter()
         .filter_map(|id| frame.object(id))
-        .filter(|e| e.category() == EntityCategory::Structure && e.selection.is_selected())
+        .filter(|e| e.category() == EntityCategory::Structure && e.selected)
         .filter_map(|e| {
             let object = rules.object(sim.interner().resolve(e.type_ref()))?;
             // Phobos `HealthBar.Hide=` also suppresses the selected-building
@@ -165,7 +165,7 @@ pub(crate) fn build_selection_bracket_lines(
             }
             // `ground_pose::object_get_coords` and
             // `air_movement::queried_flight_height` (GetHeight), captured.
-            let center = e.hud.get_coords;
+            let center = e.hud.center();
             let color = palette[usize::from(e.place.flight_height < -4)];
             let correction = crate::render::locomotor_visual::building_terrain_correction(
                 i32::from(e.position.z() as i8),
@@ -180,7 +180,7 @@ pub(crate) fn build_selection_bracket_lines(
             for line in lines.behind.iter_mut().chain(&mut lines.extras) {
                 line.z_adjust = line.z_adjust.map(|z| z.wrapping_sub(correction));
             }
-            if e.sinking.is_active() {
+            if e.sinking {
                 lines.extras.clear();
             }
             Some((e.stable_id(), lines))

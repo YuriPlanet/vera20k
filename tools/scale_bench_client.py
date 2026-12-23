@@ -4,12 +4,13 @@
 and release features (`--profile shipping --no-default-features`). It starts as
 a launcher starts it, `vera20k -SPAWN` in a folder holding
 `spawn.ini` and the map (docs/en/spawn.md), one human against 29 computer houses.
-Three spawn-only test switches make it a benchmark (tools/spawn/README.md):
+Spawn-only test switches make it a benchmark (tools/spawn/README.md).
 `VERA20K_SPAWN_HIDDEN_WINDOW=1` keeps the window invisible,
 `VERA20K_SPAWN_FRAME_COST=<frame>` records what each picture and each
 simulation frame cost the main thread from that frame on, and
 `VERA20K_SPAWN_LEAVE_AT_FRAME=<frame>` leaves the match there. The record comes
-back in `spawn_result.json` as `frame_cost`.
+back in `spawn_result.json` as `frame_cost`. The 70k map also fixes the starts
+and uses `VERA20K_SPAWN_CAMERA_CELL` to compare two views of the match.
 """
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import time
-from typing import Callable, Sequence
+from typing import Callable
 
 from tools import scale_bench, vera_ini
 
@@ -36,7 +37,7 @@ SEED = 0x5EED0001
 GAME_SPEED = 1
 
 
-def spawn_ini(computers: int = COMPUTERS, seed: int = SEED) -> str:
+def spawn_ini(computers: int = COMPUTERS, seed: int = SEED, *, adaptive: bool = False) -> str:
     """A launcher's file for one human against `computers` computer houses
     (docs/en/spawn.md): house Multi1 is the human, Multi2 onward the computers."""
     keys = [f'Multi{index + 2}' for index in range(computers)]
@@ -54,7 +55,7 @@ def spawn_ini(computers: int = COMPUTERS, seed: int = SEED) -> str:
         'SpecialHouseIsAlly=No\n'
         'Credits=10000\n'
         '[HouseHandicaps]\n'
-        f'{rows(lambda index: index % 3)}\n'
+        f'{rows(lambda index: 3 if adaptive else index % 3)}\n'
         '[HouseCountries]\n'
         f'{rows(lambda index: index % 10)}\n'
         '[HouseColors]\n'
@@ -62,12 +63,17 @@ def spawn_ini(computers: int = COMPUTERS, seed: int = SEED) -> str:
     )
 
 
-def launch_folder(folder: Path, map_path: Path, *, computers: int = COMPUTERS, seed: int = SEED) -> Path:
+def launch_folder(folder: Path, map_path: Path, *, computers: int = COMPUTERS, seed: int = SEED,
+                  adaptive: bool = False, fixed_starts: bool = False) -> Path:
     """Write the folder a launcher starts the game in. Machine paths stay in
     it and never enter the repository."""
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
-    (folder / 'spawn.ini').write_text(spawn_ini(computers, seed), encoding='ascii', newline='\n')
+    launch = spawn_ini(computers, seed, adaptive=adaptive)
+    if fixed_starts:
+        # Keep the front and home base in the measured player's sight.
+        launch += '[SpawnLocations]\n' + ''.join(f'Multi{i + 1}={i}\n' for i in range(computers + 1))
+    (folder / 'spawn.ini').write_text(launch, encoding='ascii', newline='\n')
     shutil.copyfile(map_path, folder / 'spawnmap.ini')
     # Supply only the game directory. Captures must never import player options.
     (folder / 'VERA.INI').write_text(
@@ -76,7 +82,8 @@ def launch_folder(folder: Path, map_path: Path, *, computers: int = COMPUTERS, s
     return folder
 
 
-def client_run(binary: Path, folder: Path, frames: tuple[int, int], timeout: float) -> dict:
+def client_run(binary: Path, folder: Path, frames: tuple[int, int], timeout: float,
+               camera: str | None = None) -> dict:
     """One hidden match: its `frame_cost` record."""
     first, last = frames
     env = {
@@ -85,6 +92,8 @@ def client_run(binary: Path, folder: Path, frames: tuple[int, int], timeout: flo
         'VERA20K_SPAWN_FRAME_COST': str(first),
         'VERA20K_SPAWN_LEAVE_AT_FRAME': str(last),
     }
+    if camera is not None:
+        env['VERA20K_SPAWN_CAMERA_CELL'] = camera
     result = folder / 'spawn_result.json'
     result.unlink(missing_ok=True)
     started = time.monotonic()
@@ -118,13 +127,20 @@ def time_client(map_path: Path, args, quiet_machine: Callable, summarize: Callab
     measured = args.ticks or MEASURED_FRAMES
     frames = (WARMUP_FRAMES, WARMUP_FRAMES + measured)
     folder = ROOT / 'target' / 'scale' / 'client'
-    runs: list[dict] = []
+    views = {'busy': '123,423', 'quiet': '83,458'} if args.large else {'frame': None}
+    runs = {name: [] for name in views}
     for _ in range(args.runs):
-        launch_folder(folder, map_path)
-        with quiet_machine(args.wait_seconds):
-            # A frame of this battle takes far longer than its 22 ms step
-            # until the goal is met, so the bound is generous.
-            runs.append(client_run(binary, folder, frames, timeout=1800.0))
-        scale_bench.note_run('client frame', runs[-1])
-    keys: Sequence[str] = ('frame_ms', 'draw_ms', 'service_ms', 'tick_ms')
-    return {'frame': summarize('client frame', runs, keys, args.spread)}
+        for name, camera in views.items():
+            launch = folder.with_name(f'client-{name}') if args.large else folder
+            with quiet_machine(args.wait_seconds):
+                launch_folder(launch, map_path, adaptive=args.adaptive, fixed_starts=args.large)
+                row = client_run(binary, launch, frames, timeout=1800.0, camera=camera)
+            if args.large and (row.get('fewest_mobile') or 0) < 70_000:
+                raise scale_bench.BenchError('client view did not maintain 70,000 mobile units')
+            row.update(camera=camera, ai='adaptive' if args.adaptive else 'mixed')
+            runs[name].append(row)
+            scale_bench.note_run(f'client {name}', row)
+    keys = ('frame_ms', 'draw_ms', 'service_ms', 'tick_ms')
+    if args.large:
+        keys += ('present_p99_ms', 'draw_p99_ms', 'tick_p99_ms')
+    return {name: summarize(f'client {name}', rows, keys, args.spread) for name, rows in runs.items()}

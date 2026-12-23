@@ -1,7 +1,8 @@
 //! Client extension modules (`ui.wasm`, RFC 0001 section 10, phase 2).
 //!
 //! The mod's and the map's `ui.wasm` run on the main thread once per
-//! render frame: [`UiModules::render_frame`] gathers the frame's client
+//! render frame, or once per tick when ticks outlast their interval ("Frame
+//! order"): [`UiModules::render_frame`] gathers the frame's client
 //! events, calls `client_on_events`, then `client_on_render`. Never during
 //! catch-up; a rejoining player's modules get `client_on_start` once it
 //! ends. Imports reach the game through [`host::FrameHost`], which hands
@@ -44,7 +45,11 @@
 //! for the next render frame; during catch-up it is dropped.
 //!
 //! Per render frame (`App::render_frame`, after the match service and before
-//! the picture is judged), [`render_frame`]:
+//! the picture is judged), [`render_frame`]. It reads the live world, which a
+//! tick on the simulation thread has for itself (docs/en/sim-thread.md): a
+//! picture drawn beside one leaves the modules' frame owed, and the next pass
+//! gives it once the tick is back, before it lends another
+//! ([`FrameCall::BeforeTick`]). Each frame:
 //!
 //! 1. Catch-up (a rejoin's restore or a watcher catching up): nothing runs;
 //!    the outbox is dropped and `client_on_start` is owed again.
@@ -248,7 +253,7 @@ fn status_sections(ini: &IniFile) -> Option<IniFile> {
 }
 
 /// `VeraUI` or `VeraUI.<part>`, case as the INI reader keeps it.
-fn is_map_layout_section(name: &str) -> bool {
+pub fn is_map_layout_section(name: &str) -> bool {
     name.split_at_checked(MAP_LAYOUT_PREFIX.len())
         .is_some_and(|(prefix, rest)| {
             prefix.eq_ignore_ascii_case(MAP_LAYOUT_PREFIX)
@@ -276,6 +281,45 @@ struct Slot {
     source: Source,
     module: ClientModule,
     storage: Storage,
+}
+
+/// Where in a frame-loop pass [`render_frame`] is called.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameCall {
+    /// The last tick is back and the next one not yet lent: only for a frame
+    /// a picture left owed.
+    BeforeTick,
+    /// With the pass's picture.
+    Picture,
+}
+
+/// Whose turn the modules' frame is. A picture drawn beside a lent tick
+/// leaves it owed: when a tick takes longer than its interval, each pass lends
+/// the next one before it draws, so no picture finds the world home.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum FrameTurn {
+    /// The next picture's.
+    #[default]
+    Picture,
+    /// The next pass's that has the world home.
+    Owed,
+    /// Given before a tick: the picture that follows has had its frame.
+    Given,
+}
+
+impl FrameTurn {
+    /// Whether the modules run at this call, `home` when the world is not
+    /// lent to a tick.
+    fn due(&mut self, call: FrameCall, home: bool) -> bool {
+        let (due, next) = match (call, home, *self) {
+            (FrameCall::BeforeTick, true, Self::Owed) => (true, Self::Given),
+            (FrameCall::BeforeTick, _, turn) => (false, turn),
+            (FrameCall::Picture, false, _) => (false, Self::Owed),
+            (FrameCall::Picture, true, turn) => (turn != Self::Given, Self::Picture),
+        };
+        *self = next;
+        due
+    }
 }
 
 /// The match's loaded client modules and their per-match state.
@@ -309,6 +353,7 @@ pub struct UiModules {
     outbox: ClientOutbox,
     /// The last render frame, for `dt`.
     last_render: Option<Instant>,
+    turn: FrameTurn,
     /// When the modules were made: the start of the interface's clock, by
     /// which the picture files' animations play ([`Self::clock_ms`]).
     epoch: Instant,
@@ -404,6 +449,7 @@ impl UiModules {
             started: false,
             outbox: ClientOutbox::default(),
             last_render: None,
+            turn: FrameTurn::default(),
             epoch: Instant::now(),
             consumed_buttons: 0,
             pending_lines: Vec::new(),
@@ -498,13 +544,12 @@ impl UiModules {
         self.local.observe_selection(selected);
         self.local
             .observe_placement(inputs.placement, inputs.placement_submits);
-        let mut shared = Vec::new();
-        self.tree.take_events(&mut shared);
+        let mut tree_events = self.tree.take_events();
         let mut per_source: Vec<(Source, Vec<ClientEvent>)> = self
             .slots
             .iter()
             .map(|slot| {
-                let mut events = shared.clone();
+                let mut events = std::mem::take(&mut tree_events[slot.source as usize]);
                 self.local.take_events(slot.source, &mut events);
                 (slot.source, events)
             })
@@ -567,8 +612,91 @@ fn source_label(source: Source) -> &'static str {
 fn copilot_storage_stem(file: &str) -> &str {
     file.len()
         .checked_sub(5)
-        .filter(|&n| file[n..].eq_ignore_ascii_case(".wasm"))
-        .map_or(file, |n| &file[..n])
+        .filter(|&n| {
+            file.get(n..)
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(".wasm"))
+        })
+        .and_then(|n| file.get(..n))
+        .unwrap_or(file)
+}
+
+/// Whether this match may load the local player's `[VERA] Copilot=` module
+/// (`Source::Player`). Co-pilots run only in offline single-player matches
+/// (Skirmish or Campaign), never in online/LAN/WOL/Quick Match rooms, replays,
+/// live watching, or observer/spectator seats.
+fn copilot_session_allowed(
+    session_mode: crate::app::match_runtime::session::SessionMode,
+    lockstep_topology: bool,
+    live_network_active: bool,
+    watching: bool,
+    replay: bool,
+    spectator_or_observer: bool,
+) -> bool {
+    session_mode.is_single_player()
+        && !lockstep_topology
+        && !live_network_active
+        && !watching
+        && !replay
+        && !spectator_or_observer
+}
+
+/// Loads the configured player co-pilot module bytes, if any.
+///
+/// While the co-pilot UI is hidden (`!ui_visible`), a missing file (for
+/// example a stale `Copilot=autoplay_copilot.wasm` saved before bundled
+/// co-pilot packaging was dropped) or missing Copilots folder is logged rather
+/// than pushing a per-match red error line to the in-game console. Existing
+/// unreadable, symlink, non-file, or oversized entries still report their
+/// error.
+fn load_copilot_bytes(
+    copilot_file: &str,
+    dirs: Option<Vec<PathBuf>>,
+    ui_visible: bool,
+    lines: &mut Vec<(String, bool)>,
+) -> Option<Vec<u8>> {
+    if copilot_file.is_empty() {
+        return None;
+    }
+    let Some(dirs) = dirs else {
+        if ui_visible {
+            lines.push((
+                format!("co-pilot {copilot_file}: no Copilots folder configured"),
+                true,
+            ));
+        } else {
+            log::info!(
+                target: "ext_module",
+                "saved co-pilot {copilot_file:?} skipped: no Copilots folder configured"
+            );
+        }
+        return None;
+    };
+    match crate::bot_files::try_read_wasm_in_dirs(&dirs, copilot_file) {
+        Ok(Some(bytes)) => Some(bytes),
+        Ok(None) => {
+            if ui_visible {
+                let searched: Vec<String> =
+                    dirs.iter().map(|dir| dir.display().to_string()).collect();
+                lines.push((
+                    format!(
+                        "co-pilot {copilot_file}: {copilot_file} in {}: not found",
+                        searched.join(", ")
+                    ),
+                    true,
+                ));
+            } else {
+                log::info!(
+                    target: "ext_module",
+                    "saved co-pilot {copilot_file:?} not found in Copilots folders; skipping"
+                );
+            }
+            None
+        }
+        Err(error) => {
+            lines.push((format!("co-pilot {copilot_file}: {error}"), true));
+            None
+        }
+    }
 }
 
 /// Whether the match is catching up: a rejoin restoring the match or a
@@ -698,8 +826,14 @@ fn local_inputs(ctx: &UiModuleCtx<'_>) -> LocalInputs {
 /// are installed (`loading::transitions::apply_map_load_result` for a new
 /// match, `match_runtime::restore::commit_prepared_load` for a restored
 /// save): the mod's `ui.wasm`, then the map's under `[VeraWasm] MapUI=`, the
-/// map's `[VeraUI]` parts, then `client_init` for each module.
-pub fn install(ctx: &mut UiModuleCtx<'_>, mod_key: &str, sources: UiModuleSources) {
+/// player's co-pilot (only in offline non-replay, non-watcher playing
+/// sessions), the map's `[VeraUI]` parts, then `client_init` for each module.
+pub fn install(
+    ctx: &mut UiModuleCtx<'_>,
+    mod_key: &str,
+    sources: UiModuleSources,
+    allow_player_copilot: bool,
+) {
     drop_modules(
         ctx.match_state.ui_modules,
         ctx.match_state.sim_runtime,
@@ -711,6 +845,47 @@ pub fn install(ctx: &mut UiModuleCtx<'_>, mod_key: &str, sources: UiModuleSource
         .map(|problem| (problem.clone(), true))
         .collect();
     if ctx.match_state.sim_runtime.runtime().is_none() {
+        return;
+    }
+    let viewer = {
+        let match_view = ctx.match_state.as_view();
+        viewer(ctx.frontend, match_view)
+    };
+    let copilot_allowed = allow_player_copilot && {
+        let match_view = ctx.match_state.as_view();
+        let sim_session = match_view
+            .sim_runtime
+            .runtime()
+            .expect("checked above")
+            .simulation
+            .session();
+        copilot_session_allowed(
+            match_view.session_mode(),
+            sim_session.execution_topology().is_lockstep(),
+            match_view.live_network.is_some(),
+            match_view.is_watching()
+                || match_view.session.local_connection_watches()
+                || sim_session.watcher_observes(),
+            ctx.frontend.replays_playing
+                || match_view.match_diagnostics.is_replay_playback()
+                || sim_session.replay_observer(),
+            viewer.spectator,
+        )
+    };
+    let copilot_file = if copilot_allowed {
+        ctx.settings.copilot().trim()
+    } else {
+        ""
+    };
+    let copilot_bytes = load_copilot_bytes(
+        copilot_file,
+        ctx.config
+            .game_config()
+            .map(|cfg| cfg.paths.copilots_dirs()),
+        crate::ui::skirmish_shell::SkirmishShellState::COPILOT_UI_VISIBLE,
+        &mut lines,
+    );
+    if sources.is_empty() && lines.is_empty() && copilot_bytes.is_none() {
         return;
     }
     // Read from the mod's own rulesmd.ini each time, so a restored save
@@ -729,10 +904,6 @@ pub fn install(ctx: &mut UiModuleCtx<'_>, mod_key: &str, sources: UiModuleSource
             )
         },
     );
-    let copilot_file = ctx.settings.copilot().trim();
-    if sources.is_empty() && lines.is_empty() && copilot_file.is_empty() {
-        return;
-    }
     let policy = policy.unwrap_or_else(|error| {
         lines.push((
             format!("{error}; client modules use the default budgets"),
@@ -774,35 +945,15 @@ pub fn install(ctx: &mut UiModuleCtx<'_>, mod_key: &str, sources: UiModuleSource
             );
         }
     }
-    if !copilot_file.is_empty() {
-        match ctx
-            .config
-            .game_config()
-            .map(|cfg| cfg.paths.copilots_dirs())
-        {
-            Some(dirs) => match crate::bot_files::read_wasm_in_dirs(&dirs, copilot_file)
-            {
-                Ok(bytes) => {
-                    let copilot_root = storage_root.join("copilots");
-                    load(
-                        Source::Player,
-                        &bytes,
-                        Limits::PLAYER,
-                        &copilot_root,
-                        copilot_storage_stem(copilot_file),
-                    );
-                }
-                Err(error) => {
-                    lines.push((format!("co-pilot {copilot_file}: {error}"), true));
-                }
-            },
-            None => {
-                lines.push((
-                    format!("co-pilot {copilot_file}: no Copilots folder configured"),
-                    true,
-                ));
-            }
-        }
+    if let Some(bytes) = copilot_bytes.as_deref() {
+        let copilot_root = storage_root.join("copilots");
+        load(
+            Source::Player,
+            bytes,
+            Limits::PLAYER,
+            &copilot_root,
+            copilot_storage_stem(copilot_file),
+        );
     }
     let mut active = [false; Source::COUNT];
     for slot in &ui.slots {
@@ -823,7 +974,6 @@ pub fn install(ctx: &mut UiModuleCtx<'_>, mod_key: &str, sources: UiModuleSource
         );
     }
     if !ui.slots.is_empty() {
-        let viewer = viewer(ctx.frontend, ctx.match_state.as_view());
         let inputs = local_inputs(ctx);
         let runtime = ctx
             .match_state
@@ -961,16 +1111,23 @@ pub fn collect_sim_outbox(match_state: &mut PresentationMatchMut<'_>) {
 /// `Layer::Entry` frame loop to run.
 pub fn render_frame(
     ctx: &mut UiModuleCtx<'_>,
+    call: FrameCall,
 ) -> Vec<crate::app::presentation::layout_parts::ButtonCommand> {
-    if ctx.match_state.ui_modules.is_none() || *ctx.frontend.screen != GameScreen::InGame {
+    if *ctx.frontend.screen != GameScreen::InGame {
+        return Vec::new();
+    }
+    let home = ctx.match_state.sim_runtime.home_runtime().is_some();
+    let Some(ui) = ctx.match_state.ui_modules.as_mut() else {
+        return Vec::new();
+    };
+    let due = ui.turn.due(call, home);
+    if !due && call == FrameCall::BeforeTick {
         return Vec::new();
     }
     // The animations step on the interface's clock, set on every pass so a
     // probe judges the picture by the frames due now (`paint::layers_key`).
-    if let Some(ui) = ctx.match_state.ui_modules.as_mut() {
-        let now = ui.clock_ms();
-        ui.tree.set_clock(now);
-    }
+    let now = ui.clock_ms();
+    ui.tree.set_clock(now);
     let pending = ctx
         .match_state
         .ui_modules
@@ -984,7 +1141,11 @@ pub fn render_frame(
             ui.outbox = ClientOutbox::default();
             ui.local.clear_pending_orders();
             ui.last_render = None;
+            ui.turn = FrameTurn::default();
         }
+        return Vec::new();
+    }
+    if !due {
         return Vec::new();
     }
     let viewer = viewer(ctx.frontend, ctx.match_state.as_view());
@@ -1004,8 +1165,8 @@ pub fn render_frame(
     let mut out = CallOutput::default();
     {
         // Client reads need the live world: the frame a lent tick publishes
-        // holds no objects. While a tick has the world, this render frame
-        // skips the modules; their events wait for the next one.
+        // holds no objects. The frame is due only with the world home
+        // ([`FrameTurn`]).
         let (Some(ui), Some(runtime)) = (
             ctx.match_state.ui_modules.as_mut(),
             ctx.match_state.sim_runtime.home_runtime(),
@@ -1019,7 +1180,7 @@ pub fn render_frame(
         if ui.slots.is_empty() {
             // Static map parts only: the tree's events have no reader, but
             // their buttons' commands run.
-            ui.tree.take_events(&mut Vec::new());
+            ui.tree.clear_events();
             return take_map_part_commands(ctx.match_state.ui_modules);
         }
         let dt = ui
@@ -1334,6 +1495,7 @@ pub fn rebind_game_keys(ui_modules: &mut Option<UiModules>, input: &MatchInputSt
 #[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 mod tests {
     use super::*;
+    use crate::sim::vision_fixtures::FogStateFixtures;
     #[test]
     fn map_layout_sections_are_veraui_and_its_parts() {
         assert!(is_map_layout_section("VeraUI"));
@@ -1342,6 +1504,39 @@ mod tests {
         assert!(!is_map_layout_section("VeraWasmUIPack"));
         assert!(!is_map_layout_section("VeraUIx"));
         assert!(!is_map_layout_section("Vera"));
+    }
+
+    /// A large battle's ticks take longer than their interval, so every pass
+    /// finishes one, lends the next and draws beside it.
+    #[test]
+    fn modules_get_their_frame_between_ticks_lent_back_to_back() {
+        use crate::app::match_runtime::sim_host::SimHost;
+        use crate::sim::{runtime::SimRuntime, world::Simulation};
+
+        let mut host = SimHost::without_drivers_for_test();
+        host.install(Some(SimRuntime::from_simulation(Simulation::new())));
+        let home = |host: &SimHost| host.home_runtime().is_some();
+        let mut turn = FrameTurn::default();
+        for pass in 0..4 {
+            let _ = host.take_job_result();
+            assert_eq!(
+                turn.due(FrameCall::BeforeTick, home(&host)),
+                pass > 0,
+                "each pass gives the frame the last picture left"
+            );
+            assert!(host.lend(Box::new(|_| Box::new(()))));
+            assert!(!turn.due(FrameCall::BeforeTick, home(&host)));
+            assert!(!turn.due(FrameCall::Picture, home(&host)));
+        }
+        // The last tick is back and none follows: its pass gives one frame,
+        // not a second with its picture, and later pictures give their own.
+        let _ = host.take_job_result();
+        assert!(turn.due(FrameCall::BeforeTick, home(&host)));
+        assert!(!turn.due(FrameCall::Picture, home(&host)));
+        for _ in 0..2 {
+            assert!(!turn.due(FrameCall::BeforeTick, home(&host)));
+            assert!(turn.due(FrameCall::Picture, home(&host)));
+        }
     }
 
     #[test]
@@ -1697,7 +1892,7 @@ mod tests {
         assert_eq!(attached.len(), 1);
         assert_eq!(attached[0].1.restyle, tree::DecorationRestyle::Never);
 
-        // Player clicks count as player input only, never mod input.
+        // Player co-pilot clicks and captured map clicks never grant input-order exemptions.
         let player_click = ClientEvent {
             kind: vera20k_wasm_ext::client::client_event::CLICK,
             source: Source::Mod,
@@ -1706,7 +1901,7 @@ mod tests {
             value: -1,
             data: Vec::new(),
         };
-        assert!(tree.module_input(Source::Player, &player_click));
+        assert!(!tree.module_input(Source::Player, &player_click));
         assert!(!tree.module_input(Source::Mod, &player_click));
         assert!(!tree.module_input(Source::Map, &player_click));
 
@@ -1774,5 +1969,444 @@ mod tests {
             custom.ui_budget_of(Source::Player),
             vera20k_wasm_ext::client::CLIENT_FRAME_BUDGET
         );
+    }
+
+    #[test]
+    fn player_copilot_never_bypasses_automation_allowed_or_rate_limits() {
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::runtime::{SimResources, SimRuntime};
+        use crate::sim::world::intern_rule_type_ids;
+        use vera20k_wasm_ext::client::{
+            CLIENT_CURSOR, REF_KIND_CLIENT_GLOBAL, client_event, node_kind,
+        };
+        use vera20k_wasm_ext::{ActionParams, Order, Status, client::client_action};
+
+        let ini = crate::sim::arena_fixture::clear_ground_ini(
+            "[Countries]\n0=Americans\n1=Russians\n\
+             [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+             [VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nSpeed=4\n",
+        );
+        let rules = RuleSet::from_ini(&ini).expect("rules");
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xC09);
+        intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
+        sim.resolve_type_handles(&rules);
+        let owner = sim.interner().get("Americans").expect("Americans");
+        let house_index = sim.houses().index_of(owner).expect("house index");
+        let unit = sim.spawn_object("MTNK", "Americans", 4, 4, 0, &rules).unwrap();
+        let runtime = SimRuntime {
+            simulation: sim,
+            resources: std::sync::Arc::new(SimResources::new(rules)),
+        };
+        let view = ClientView {
+            runtime: &runtime,
+            viewer: Viewer {
+                house: crate::sim::ext_modules::house_ref(house_index),
+                spectator: false,
+                sees_whole_map: false,
+            },
+            local: LocalFacts::default(),
+            source: Source::Player,
+            rules_ini: Some(&ini),
+            rules_gate: None,
+        };
+
+        let mut gui = Gui::new(64);
+        let mut tree = UiTree::new();
+        tree.set_player_loaded(true);
+        let (player_btn, _) = tree
+            .create(&mut gui, Source::Player, MapUi::Full, node_kind::BUTTON, 0, &[])
+            .unwrap();
+        let (mod_btn, _) = tree
+            .create(&mut gui, Source::Mod, MapUi::Full, node_kind::BUTTON, 0, &[])
+            .unwrap();
+        let cursor_ref = (REF_KIND_CLIENT_GLOBAL << 48) | CLIENT_CURSOR;
+        let capture_prop = vera20k_wasm_ext::property_id("CaptureMapClick").unwrap();
+        assert_eq!(
+            tree.set(&mut gui, Source::Player, MapUi::Full, cursor_ref, capture_prop, 1)
+                .unwrap(),
+            Status::Refused
+        );
+        assert_eq!(
+            tree.set(&mut gui, Source::Mod, MapUi::Full, cursor_ref, capture_prop, 1)
+                .unwrap(),
+            Status::Ok
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Player, cursor_ref, capture_prop)
+                .unwrap(),
+            (0, Status::Ok)
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Mod, cursor_ref, capture_prop).unwrap(),
+            (1, Status::Ok)
+        );
+
+        let player_click = ClientEvent {
+            kind: client_event::CLICK,
+            source: Source::Mod,
+            reference: player_btn,
+            id: -1,
+            value: -1,
+            data: Vec::new(),
+        };
+        let mod_click = ClientEvent {
+            kind: client_event::CLICK,
+            source: Source::Mod,
+            reference: mod_btn,
+            id: -1,
+            value: -1,
+            data: Vec::new(),
+        };
+        let map_click = ClientEvent {
+            kind: client_event::MAP_CLICK,
+            source: Source::Mod,
+            reference: 0,
+            id: -1,
+            value: 0,
+            data: Vec::new(),
+        };
+        // Player co-pilots never earn input-order clicks (neither own button nor CaptureMapClick).
+        assert!(!tree.module_input(Source::Player, &player_click));
+        assert!(!tree.module_input(Source::Player, &map_click));
+        // Shared mod modules keep their RFC 0.3.0 input-order grant.
+        assert!(tree.module_input(Source::Mod, &mod_click));
+        assert!(tree.module_input(Source::Mod, &map_click));
+
+        let mut local = LocalState::new();
+        let mut effects = LocalEffects::default();
+        assert_eq!(
+            local
+                .action(
+                    &mut effects,
+                    &view,
+                    Source::Player,
+                    client_action::REGISTER_HOTKEY,
+                    0,
+                    &ActionParams::default(),
+                    "cp_key",
+                    b"Ctrl+Alt+K",
+                )
+                .unwrap(),
+            Status::Ok
+        );
+        let hotkey_event = ClientEvent {
+            kind: client_event::HOTKEY,
+            source: Source::Mod,
+            reference: 0,
+            id: 0,
+            value: 0,
+            data: Vec::new(),
+        };
+
+        let stop_order = Order {
+            kind: 2,
+            target: 0,
+            value: 0,
+            units: vec![unit as i64],
+        };
+
+        // Even with clicks + hotkey events supplied, Source::Player gets zero input-order bypass
+        // when AutomationAllowed == false.
+        local.begin_input(Source::Player, &[hotkey_event.clone(), player_click, map_click], 2);
+        assert_eq!(
+            local
+                .send_order(&mut effects, &view, Source::Player, false, &stop_order)
+                .unwrap(),
+            Status::Refused
+        );
+        assert!(effects.commands.is_empty());
+
+        // When AutomationAllowed == true, Source::Player can send one order, then hits the
+        // 15-frame per-unit rate limit immediately (no input-order bypass).
+        assert_eq!(
+            local
+                .send_order(&mut effects, &view, Source::Player, true, &stop_order)
+                .unwrap(),
+            Status::Ok
+        );
+        assert_eq!(effects.commands.len(), 1);
+        assert_eq!(
+            local
+                .send_order(&mut effects, &view, Source::Player, true, &stop_order)
+                .unwrap(),
+            Status::Refused
+        );
+        assert_eq!(effects.commands.len(), 1);
+        local.end_input();
+
+        // Meanwhile Source::Mod still gets one input-order grant when AutomationAllowed == false.
+        let mod_view = ClientView {
+            source: Source::Mod,
+            ..view
+        };
+        local.begin_input(Source::Mod, &[mod_click], 1);
+        assert_eq!(
+            local
+                .send_order(&mut effects, &mod_view, Source::Mod, false, &stop_order)
+                .unwrap(),
+            Status::Ok
+        );
+        assert_eq!(
+            local
+                .send_order(&mut effects, &mod_view, Source::Mod, false, &stop_order)
+                .unwrap(),
+            Status::Refused
+        );
+        local.end_input();
+    }
+
+    #[test]
+    fn client_send_order_rejects_unseen_object_targets_as_gone() {
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::cloak_disguise::CloakRuntime;
+        use crate::sim::runtime::{SimResources, SimRuntime};
+        use crate::sim::world::intern_rule_type_ids;
+        use vera20k_wasm_ext::{Order, Status};
+
+        let ini = crate::sim::arena_fixture::clear_ground_ini(
+            "[Countries]\n0=Americans\n1=Russians\n\
+             [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+             [VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nSpeed=4\n\
+             [BuildingTypes]\n0=GAPOWR\n[GAPOWR]\nStrength=600\n",
+        );
+        let rules = RuleSet::from_ini(&ini).expect("rules");
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xC0A);
+        intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
+        sim.resolve_type_handles(&rules);
+        let owner = sim.interner().get("Americans").expect("Americans");
+        let house_index = sim.houses().index_of(owner).expect("house index");
+
+        let own_unit = sim.spawn_object("MTNK", "Americans", 4, 4, 0, &rules).unwrap();
+        let visible_enemy = sim.spawn_object("MTNK", "Russians", 6, 4, 0, &rules).unwrap();
+        let shrouded_enemy = sim.spawn_object("MTNK", "Russians", 24, 24, 0, &rules).unwrap();
+        let cloaked_enemy = sim.spawn_object("MTNK", "Russians", 8, 4, 0, &rules).unwrap();
+        let mut cloak = CloakRuntime::new(0);
+        cloak.set_state_for_test(2);
+        sim.entity_mut_for_test(cloaked_enemy)
+            .expect("cloaked enemy")
+            .install_cloak(Some(Box::new(cloak)));
+
+        *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(32, 32);
+        sim.fog_mut_for_test().reveal_cells_for_owner(
+            owner,
+            (0..12_u16).flat_map(|y| (0..12_u16).map(move |x| (x, y))),
+        );
+
+        let mut runtime = SimRuntime {
+            simulation: sim,
+            resources: std::sync::Arc::new(SimResources::new(rules)),
+        };
+        let viewer = Viewer {
+            house: crate::sim::ext_modules::house_ref(house_index),
+            spectator: false,
+            sees_whole_map: false,
+        };
+        let mut local = LocalState::new();
+        let mut effects = LocalEffects::default();
+        let missing_enemy = 999_999_u64;
+
+        {
+            let view = ClientView {
+                runtime: &runtime,
+                viewer,
+                local: LocalFacts::default(),
+                source: Source::Player,
+                rules_ini: Some(&ini),
+                rules_gate: None,
+            };
+
+            // Every object-targeted order kind (MoveToObject=1, Attack=3, Guard=5,
+            // CaptureBuilding=17, PlantC4=18, Enter=25) returns Gone identically for
+            // shrouded, cloaked, and nonexistent targets — closing both shroud/cloak
+            // targeting and the liveness oracle.
+            for kind in [1, 3, 5, 17, 18, 25] {
+                for target in [shrouded_enemy, cloaked_enemy, missing_enemy] {
+                    let order = Order {
+                        kind,
+                        target: target as i64,
+                        value: 0,
+                        units: vec![own_unit as i64],
+                    };
+                    assert_eq!(
+                        local
+                            .send_order(&mut effects, &view, Source::Player, true, &order)
+                            .unwrap(),
+                        Status::Gone,
+                        "kind={kind} target={target} must be rejected as Gone"
+                    );
+                }
+            }
+            assert!(effects.commands.is_empty());
+
+            // Visible enemy target is accepted (and rate-limit wasn't consumed by Gone refusals).
+            let attack_visible = Order {
+                kind: 3,
+                target: visible_enemy as i64,
+                value: 0,
+                units: vec![own_unit as i64],
+            };
+            assert_eq!(
+                local
+                    .send_order(&mut effects, &view, Source::Player, true, &attack_visible)
+                    .unwrap(),
+                Status::Ok
+            );
+            assert_eq!(effects.commands.len(), 1);
+
+            // Guard with no target (target = 0) still succeeds for a fresh LocalState.
+            let mut guard_local = LocalState::new();
+            let guard_none = Order {
+                kind: 5,
+                target: 0,
+                value: 0,
+                units: vec![own_unit as i64],
+            };
+            assert_eq!(
+                guard_local
+                    .send_order(&mut effects, &view, Source::Player, true, &guard_none)
+                    .unwrap(),
+                Status::Ok
+            );
+        }
+
+        // Under FogOfWar, an explored enemy with no active sight is also rejected as Gone.
+        runtime
+            .simulation
+            .session_mut_for_test()
+            .game_options_mut_for_test()
+            .fog_of_war = true;
+        let fog_view = ClientView {
+            runtime: &runtime,
+            viewer,
+            local: LocalFacts::default(),
+            source: Source::Player,
+            rules_ini: Some(&ini),
+            rules_gate: None,
+        };
+        let mut fog_local = LocalState::new();
+        let mut fog_effects = LocalEffects::default();
+        let attack_fogged = Order {
+            kind: 3,
+            target: visible_enemy as i64,
+            value: 0,
+            units: vec![own_unit as i64],
+        };
+        assert_eq!(
+            fog_local
+                .send_order(&mut fog_effects, &fog_view, Source::Player, true, &attack_fogged)
+                .unwrap(),
+            Status::Gone
+        );
+        assert!(fog_effects.commands.is_empty());
+    }
+
+    #[test]
+    fn copilot_session_gate_allows_only_offline_playing_sessions() {
+        use crate::app::match_runtime::session::SessionMode;
+
+        // Offline Skirmish and Campaign playing sessions allow loading a co-pilot.
+        for mode in [SessionMode::Skirmish, SessionMode::Campaign] {
+            assert!(copilot_session_allowed(mode, false, false, false, false, false));
+            // Any lockstep, live network, watching, replay, or spectator/observer flag blocks it.
+            assert!(!copilot_session_allowed(mode, true, false, false, false, false));
+            assert!(!copilot_session_allowed(mode, false, true, false, false, false));
+            assert!(!copilot_session_allowed(mode, false, false, true, false, false));
+            assert!(!copilot_session_allowed(mode, false, false, false, true, false));
+            assert!(!copilot_session_allowed(mode, false, false, false, false, true));
+        }
+        // Online / LAN / WOL (including Quick Match) and Other sessions never allow co-pilots.
+        for mode in [SessionMode::Lan, SessionMode::Wol, SessionMode::Other] {
+            assert!(!copilot_session_allowed(mode, false, false, false, false, false));
+            assert!(!copilot_session_allowed(mode, true, true, false, false, false));
+        }
+    }
+
+    #[test]
+    fn load_copilot_bytes_handles_stale_missing_and_valid_files_cleanly() {
+        let dir = crate::assets::asset_manager::test_support::TestDirectory::new(
+            "copilot-stale-missing",
+        );
+        let copilots = dir.path().join("Copilots");
+        std::fs::create_dir_all(&copilots).unwrap();
+        std::fs::write(copilots.join("custom.wasm"), b"\0asm\x01\0\0\0").unwrap();
+        std::fs::create_dir_all(copilots.join("bad_dir.wasm")).unwrap();
+
+        // Missing pre-#6561 autoplay_copilot.wasm while UI is hidden produces no chat error spam.
+        let mut lines = Vec::new();
+        assert_eq!(
+            load_copilot_bytes(
+                "autoplay_copilot.wasm",
+                Some(vec![copilots.clone()]),
+                false,
+                &mut lines,
+            ),
+            None
+        );
+        assert!(lines.is_empty());
+
+        // Missing Copilots folder config while UI is hidden also stays quiet.
+        assert_eq!(
+            load_copilot_bytes("autoplay_copilot.wasm", None, false, &mut lines),
+            None
+        );
+        assert!(lines.is_empty());
+
+        // When co-pilot UI is visible, missing file reports an error notice.
+        assert_eq!(
+            load_copilot_bytes(
+                "autoplay_copilot.wasm",
+                Some(vec![copilots.clone()]),
+                true,
+                &mut lines,
+            ),
+            None
+        );
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].1);
+
+        // An actually installed file still loads cleanly even while UI is hidden (RFC 0.6.7).
+        lines.clear();
+        assert_eq!(
+            load_copilot_bytes(
+                "custom.wasm",
+                Some(vec![copilots.clone()]),
+                false,
+                &mut lines,
+            ),
+            Some(b"\0asm\x01\0\0\0".to_vec())
+        );
+        assert!(lines.is_empty());
+
+        // An existing invalid entry (directory instead of regular file) still reports an error.
+        assert_eq!(
+            load_copilot_bytes(
+                "bad_dir.wasm",
+                Some(vec![copilots.clone()]),
+                false,
+                &mut lines,
+            ),
+            None
+        );
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].1);
+
+        // Empty selection is always a quiet no-op.
+        lines.clear();
+        assert_eq!(
+            load_copilot_bytes("", Some(vec![copilots]), true, &mut lines),
+            None
+        );
+        assert!(lines.is_empty());
+    }
+
+    #[test]
+    fn copilot_storage_stem_handles_ascii_uppercase_and_multibyte_utf8() {
+        assert_eq!(copilot_storage_stem("autoplay_copilot.wasm"), "autoplay_copilot");
+        assert_eq!(copilot_storage_stem("Helper.WASM"), "Helper");
+        assert_eq!(copilot_storage_stem("中文.wasm"), "中文");
+        assert_eq!(copilot_storage_stem(".wasm"), "");
+        assert_eq!(copilot_storage_stem("short"), "short");
+        assert_eq!(copilot_storage_stem("日本語"), "日本語");
+        assert_eq!(copilot_storage_stem("äbcde"), "äbcde");
     }
 }

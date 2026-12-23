@@ -60,6 +60,8 @@ pub struct NetworkQualityReport {
     pub catch_up: CatchUpReport,
     pub network: DeliveryReport,
     pub performance: PerformanceReport,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub experience: Option<ExperienceReport>,
     pub pacing: PacingReport,
     pub outcome: OutcomeReport,
     /// Coarse OS and CPU architecture tag (e.g. `windows-x64`, `macos-arm64`,
@@ -183,8 +185,136 @@ pub struct NetworkQualityLive {
 // A slowdown list longer than this is still counted, not listed.
 const MAX_SLOWED_BY: usize = 64;
 
+/// Wall-clock diagnostics for an online match. Long intervals can have many
+/// causes, so retain simulation and drawing evidence independently.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct ExperienceReport {
+    pub blocked_ms: Option<u64>,
+    pub tick_intervals: u32,
+    pub tick_gaps_250: u32,
+    pub tick_gaps_1000: u32,
+    pub tick_gap_max_ms: u32,
+    pub frame_intervals: u32,
+    pub frame_gaps_100: u32,
+    pub frame_gaps_250: u32,
+    pub frame_gap_max_ms: u32,
+    pub peak_units: Option<u32>,
+}
+
+#[derive(Debug, Default)]
+struct Intervals {
+    previous: Option<Instant>,
+    samples: u32,
+    short: u32,
+    long: u32,
+    max_ms: u32,
+}
+
+impl Intervals {
+    fn record(&mut self, now: Instant, short_ms: u32, long_ms: u32) {
+        let Some(last) = self.previous.replace(now) else {
+            return;
+        };
+        let ms = u32::try_from(now.saturating_duration_since(last).as_millis()).unwrap_or(u32::MAX);
+        self.samples = self.samples.saturating_add(1);
+        self.short = self.short.saturating_add(u32::from(ms >= short_ms));
+        self.long = self.long.saturating_add(u32::from(ms >= long_ms));
+        self.max_ms = self.max_ms.max(ms);
+    }
+}
+
+#[derive(Debug, Default)]
+struct Experience {
+    foreground: bool,
+    ticks: Intervals,
+    frames: Intervals,
+    blocked_micros: Option<u64>,
+    peak_units: Option<u32>,
+    sampled_at: Option<Instant>,
+}
+
+impl Experience {
+    fn observe(&mut self, foreground: bool) {
+        self.foreground = foreground;
+        if !foreground {
+            self.ticks.previous = None;
+            self.frames.previous = None;
+        }
+    }
+
+    fn tick(&mut self, now: Instant) {
+        if self.foreground {
+            self.ticks.record(now, 250, 1000);
+        }
+    }
+
+    fn present(&mut self, now: Instant) {
+        if self.foreground {
+            self.frames.record(now, 100, 250);
+        }
+    }
+
+    // Use the observer totals already maintained by each house, minus its
+    // buildings. There is no scan of the units or change to the simulation.
+    fn sample_units(&mut self, now: Instant, count: impl FnOnce() -> u32) {
+        if self
+            .sampled_at
+            .is_some_and(|last| now.saturating_duration_since(last) < Duration::from_secs(1))
+        {
+            return;
+        }
+        self.sampled_at = Some(now);
+        self.peak_units = Some(self.peak_units.unwrap_or(0).max(count()));
+    }
+
+    fn report(&self, played: Duration) -> Option<ExperienceReport> {
+        if self.peak_units.is_none() && self.ticks.samples == 0 && self.frames.samples == 0 {
+            return None;
+        }
+        // A clock spanning a suspended observation period cannot be
+        // compared with the shorter observed play time.
+        let blocked_ms = self
+            .blocked_micros
+            .map(|us| us / 1000)
+            .filter(|&ms| u128::from(ms) <= played.as_millis());
+        Some(ExperienceReport {
+            blocked_ms,
+            tick_intervals: self.ticks.samples,
+            tick_gaps_250: self.ticks.short,
+            tick_gaps_1000: self.ticks.long,
+            tick_gap_max_ms: self.ticks.max_ms,
+            frame_intervals: self.frames.samples,
+            frame_gaps_100: self.frames.short,
+            frame_gaps_250: self.frames.long,
+            frame_gap_max_ms: self.frames.max_ms,
+            peak_units: self.peak_units,
+        })
+    }
+}
+
+fn mobile_units(sim: &crate::sim::world::Simulation) -> u32 {
+    sim.houses()
+        .order()
+        .iter()
+        .filter_map(|id| {
+            let house = sim.houses().get(id)?;
+            if house.multiplay_passive() || sim.session().is_observer_house(*id) {
+                return None;
+            }
+            let tracking = house.tracking();
+            Some(
+                tracking
+                    .observer_units()
+                    .saturating_sub(tracking.buildings())
+                    .max(0) as u32,
+            )
+        })
+        .fold(0, u32::saturating_add)
+}
+
 #[derive(Debug, Default)]
 pub struct NetworkQualityStats {
+    experience: Experience,
     active: bool,
     last_pass: Option<Instant>,
     deferrals_at_start: u64,
@@ -314,9 +444,14 @@ impl NetworkQualityStats {
         self.desync_parts.is_empty()
     }
 
-    pub fn record_tick(&mut self, tick_ms: f32) {
+    pub fn record_tick(&mut self, tick_ms: f32, sim: &crate::sim::world::Simulation) {
         if self.active {
             self.tick_ms.record(tick_ms);
+            let now = Instant::now();
+            self.experience.tick(now);
+            // The complete world is available here, even when the next tick
+            // is immediately lent to the simulation thread.
+            self.experience.sample_units(now, || mobile_units(sim));
         }
     }
 
@@ -325,6 +460,7 @@ impl NetworkQualityStats {
     /// starts a new interval.
     pub fn picture_stood(&mut self) {
         self.last_present = None;
+        self.experience.frames.previous = None;
     }
 
     /// One presented battlefield picture.
@@ -332,6 +468,7 @@ impl NetworkQualityStats {
         if !self.active {
             return;
         }
+        self.experience.present(now);
         if let Some(last) = self.last_present.replace(now) {
             self.frame_ms
                 .record(now.saturating_duration_since(last).as_secs_f32() * 1000.0);
@@ -366,6 +503,7 @@ impl NetworkQualityStats {
         let seconds = |span: Duration| (span.as_millis() as f64) / 1000.0;
         NetworkQualityReport {
             played_seconds: seconds(self.played),
+            experience: self.experience.report(self.played),
             catch_up: CatchUpReport {
                 episodes: self.catch_up_episodes,
                 seconds: seconds(self.catch_up),
@@ -431,6 +569,7 @@ pub fn observe_pass(
     screen: &crate::ui::game_screen::GameScreen,
     sim_runtime: &super::sim_host::SimHost,
     live_network: Option<&crate::net::live_commands::LiveCommandSession>,
+    paused: bool,
     stats: &mut NetworkQualityStats,
 ) {
     let now = Instant::now();
@@ -445,6 +584,7 @@ pub fn observe_pass(
                 crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
                 frame,
             ) == Some(NetworkRecoveryStatus::Reconnecting);
+            let paused = paused || runtime.simulation.session().scenario_paused();
             let delivery = live.delivery_counters().unwrap_or_default();
             // Use the match's active game speed ceiling (`match_speed`), not
             // transient relay lag-throttled `pace_fps`.
@@ -465,13 +605,14 @@ pub fn observe_pass(
                 delivery,
                 reconnecting,
                 game_speed,
+                paused,
             )
         });
     // Capture `desync_hash` only from the full `home_runtime()`, never a
     // stripped `presentation_copy` while the sim worker holds the world.
     let desync_parts = sample
         .as_ref()
-        .filter(|(_, _, delivery, _, _)| needs_desync && delivery.desync_frame.is_some())
+        .filter(|(_, _, delivery, _, _, _)| needs_desync && delivery.desync_frame.is_some())
         .and_then(|_| {
             sim_runtime
                 .home_runtime()
@@ -480,10 +621,14 @@ pub fn observe_pass(
     let pacing = platform.frame_pacer.online_pacing_status();
     let deferrals = platform.frame_pacer.total_render_deferrals();
     let focused = platform.focus.window_active();
-    let Some((backlog, slowed, delivery, reconnecting, game_speed)) = sample else {
+    let Some((backlog, slowed, delivery, reconnecting, game_speed, paused)) = sample else {
         stats.last_pass = None;
+        stats.experience.observe(false);
         return;
     };
+    stats
+        .experience
+        .observe(focused && !paused && !reconnecting);
     stats.active = true;
     stats.platform.get_or_insert_with(current_platform);
     if let Some(speed) = game_speed {
@@ -517,6 +662,7 @@ pub fn observe_pass(
     if let Some(pacing) = pacing {
         stats.max_reserve_micros = stats.max_reserve_micros.max(pacing.reserve_micros);
         stats.underruns = pacing.underruns;
+        stats.experience.blocked_micros = Some(pacing.blocked_micros);
         stats.underrun_wait_micros = pacing.underrun_wait_micros;
         stats.max_underrun_wait_micros = pacing.max_underrun_wait_micros;
     }
@@ -592,6 +738,61 @@ pub fn close(stats: &mut NetworkQualityStats) -> Option<NetworkQualityReport> {
 #[cfg(all(test, tests_app_match))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn experience_separates_tick_and_draw_gaps_and_breaks_inactive_intervals() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut stats = NetworkQualityStats {
+            active: true,
+            played: Duration::from_secs(8),
+            ..Default::default()
+        };
+        assert!(stats.summarize().experience.is_none());
+        stats.experience.observe(true);
+        for ms in [0, 249, 499, 1499] {
+            stats.experience.tick(at(ms));
+        }
+        for ms in [0, 99, 199, 449] {
+            stats.record_present(at(ms));
+        }
+        stats.picture_stood();
+        stats.record_present(at(2499));
+        stats.experience.observe(false);
+        stats.experience.tick(at(3000));
+        stats.record_present(at(3000));
+        stats.experience.observe(true);
+        stats.experience.tick(at(6000));
+        stats.record_present(at(6000));
+        stats.experience.blocked_micros = Some(154_999);
+        let value = serde_json::to_value(stats.summarize()).unwrap();
+        assert_eq!(
+            value["experience"],
+            serde_json::json!({
+                "tick_intervals":3, "tick_gaps_250":2, "tick_gaps_1000":1, "tick_gap_max_ms":1000,
+                "frame_intervals":3, "frame_gaps_100":2, "frame_gaps_250":1, "frame_gap_max_ms":250,
+                "blocked_ms":154, "peak_units":null
+            })
+        );
+        stats.experience.blocked_micros = Some(9_000_000);
+        assert!(stats.summarize().experience.unwrap().blocked_ms.is_none());
+        stats.reset(0);
+        assert!(stats.summarize().experience.is_none());
+    }
+
+    #[test]
+    fn sampled_peak_keeps_the_highest_observation_and_bounds_work() {
+        let now = Instant::now();
+        let mut stats = Experience::default();
+        stats.sample_units(now, || 9);
+        stats.sample_units(now + Duration::from_millis(999), || panic!("sampled twice"));
+        stats.sample_units(now + Duration::from_secs(1), || 71_000);
+        stats.sample_units(now + Duration::from_secs(2), || 600);
+        let report = stats.report(Duration::from_secs(2)).unwrap();
+        assert_eq!(report.peak_units, Some(71_000));
+        assert_eq!(report.tick_intervals, 0);
+        assert_eq!(report.blocked_ms, None);
+    }
 
     /// Quantiles read the bucket edge at or above the rank: one slow frame
     /// in twenty already sets the 5th-percentile frame rate.

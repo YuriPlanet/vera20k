@@ -98,7 +98,10 @@ fn assert_state(sim: &Simulation, id: u64, expected: &Value) {
         system.done_spawning,
         native["time_to_die"].as_bool().unwrap()
     );
-    assert_eq!(system.in_logic_vector, native["logic"].as_bool().unwrap());
+    assert_eq!(
+        sim.in_logic_vector(system.stable_id()),
+        native["logic"].as_bool().unwrap()
+    );
     assert_eq!(
         system.particles.len(),
         native["particle_count"].as_u64().unwrap() as usize
@@ -202,9 +205,7 @@ fn original_spark_birth_and_first_live_visit_preserve_ids_rng_and_particle_state
             &mut sim.native_unique_ids,
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             sim.map.resolved_terrain.as_ref(),
-            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             ParticleSystemTypeId(0),
             IVec3::from_array(position),

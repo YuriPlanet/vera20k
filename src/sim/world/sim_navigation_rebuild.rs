@@ -14,7 +14,6 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::terrain_speed;
 use crate::sim::pathfinding::zone_incremental::ZoneRepairKind;
 
-use super::ObjectKind;
 use super::Simulation;
 use super::SimulationWallRuntimeHost;
 use super::navigation;
@@ -28,13 +27,8 @@ use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
-use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
-use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
-use crate::sim::world::ObjectSubstrate;
-use crate::sim::world::lifecycle::classify_object;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::sim_construction::resolve_rule_animation_lists;
 
@@ -81,7 +75,7 @@ impl Simulation {
     /// the original simulation. Cache fields were `#[serde(skip)]`'d and are at
     /// their Default values after deserialization. The caller must first run
     /// `restore_after_snapshot_load`, which resolves stable-ID references and
-    /// rebuilds registry, LogicVector-membership, and CellClass-list caches.
+    /// rebinds turn kinds and restores the cell lists.
     ///
     /// Overlay, bridge, and navigation authority are restored separately by
     /// `restore_map_authority_after_snapshot_load` once rules and the overlay
@@ -120,7 +114,7 @@ impl Simulation {
 /// the original simulation. Cache fields were `#[serde(skip)]`'d and are at
 /// their Default values after deserialization. The caller must first run
 /// `restore_after_snapshot_load`, which resolves stable-ID references and
-/// rebuilds registry, LogicVector-membership, and CellClass-list caches.
+/// rebinds turn kinds and restores the cell lists.
 ///
 /// Overlay, bridge, and navigation authority are restored separately by
 /// `restore_map_authority_after_snapshot_load` once rules and the overlay
@@ -165,112 +159,6 @@ pub fn rebuild_caches_after_load(
     *resolved_terrain_grid = Some(resolved_terrain);
     *terrain_speed_config_owner = terrain_speed_config;
     resolve_rule_animation_lists(interner, bridge_explosions, metallic_debris, rules);
-}
-
-impl Simulation {
-    /// Rebuild LogicClass membership flags from the restored active order.
-    ///
-    /// `+0x98` is not serialized (native does not round-trip it); vector presence
-    /// is authoritative: RegisterObject sets it after its insert (`0x0055BAC6`)
-    /// and UnregisterObject clears it after its removal (`0x0055BB27`), so the
-    /// saved order determines it. Idempotent — safe to call after any load.
-    /// It takes no load arguments, so save/load membership is unit-testable.
-    pub fn rebuild_logic_membership(&mut self) {
-        rebuild_logic_membership(
-            &mut self.substrate,
-            &mut self.terrain_objects,
-            &mut self.projectiles,
-            &mut self.waves,
-            self.map.smudge_grid.as_ref(),
-        )
-    }
-}
-
-/// Rebuild LogicClass membership flags from the restored active order.
-///
-/// `+0x98` is not serialized (native does not round-trip it); vector presence
-/// is authoritative: RegisterObject sets it after its insert (`0x0055BAC6`)
-/// and UnregisterObject clears it after its removal (`0x0055BB27`), so the
-/// saved order determines it. Idempotent — safe to call after any load.
-/// It takes no load arguments, so save/load membership is unit-testable.
-pub fn rebuild_logic_membership(
-    substrate: &mut ObjectSubstrate,
-    terrain_objects: &mut TerrainObjectStore,
-    projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
-    smudge_grid: Option<&SmudgeGrid>,
-) {
-    for kind in ObjectKind::ALL {
-        match kind {
-            ObjectKind::Entity => {
-                for entity in substrate.entities.values_mut() {
-                    entity.seldom.in_logic_vector.mark(false);
-                }
-            }
-            ObjectKind::Anim => {
-                for anim in substrate.anims.values_mut() {
-                    anim.mark_logic_membership(false);
-                }
-            }
-            ObjectKind::VoxelAnim => {
-                for debris in substrate.voxel_anims.values_mut() {
-                    debris.mark_logic_membership(false);
-                }
-            }
-            ObjectKind::Spotlight => {
-                for light in substrate.spotlights.values_mut() {
-                    light.mark_logic_membership(false);
-                }
-            }
-            ObjectKind::ParticleSystem => {
-                for (_, system) in substrate.particle_systems.iter_mut() {
-                    system.mark_logic_membership(false);
-                }
-            }
-            ObjectKind::Terrain => terrain_objects.clear_logic_memberships(),
-            ObjectKind::Projectile => {
-                for (_, projectile) in projectiles.iter_mut() {
-                    projectile.mark_logic_membership(false);
-                }
-            }
-            ObjectKind::Wave => {
-                for (_, wave) in waves.iter_mut() {
-                    wave.mark_logic_membership(false);
-                }
-            }
-            ObjectKind::Smudge | ObjectKind::Particle => {}
-        }
-    }
-    for id in substrate.logic.snapshot() {
-        if let Some(kind) = classify_object(
-            &substrate.logic,
-            &substrate.entities,
-            &substrate.anims,
-            &substrate.voxel_anims,
-            &substrate.spotlights,
-            &substrate.particle_systems,
-            &*terrain_objects,
-            &*projectiles,
-            &*waves,
-            smudge_grid,
-            id,
-        )
-        .filter(|kind| kind.joins_logic())
-        {
-            substrate.logic.note_kind(id, kind);
-            crate::sim::world::Simulation::set_logic_membership_flag(
-                &mut *terrain_objects,
-                &mut *substrate,
-                &mut *projectiles,
-                &mut *waves,
-                id,
-                kind,
-                true,
-            );
-        }
-    }
-    // Alive, limbo, cell Mark, and death-sequence state are independent
-    // serialized facts. Load repair must never derive them from this vector.
 }
 
 impl Simulation {

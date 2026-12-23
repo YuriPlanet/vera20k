@@ -35,27 +35,18 @@ fn many_ordinary_fences_submit_in_order_and_preserve_native_destination_words() 
         let shp = SpriteAtlas::from_test_pages(
             [[80, 180, 80, 255], [248, 0, 0, 255]]
                 .into_iter()
-                .map(|rgba| crate::render::sprite_atlas::SpriteAtlasPage {
-                    texture: batch.create_texture_on_device(
-                        &gpu.device,
-                        &gpu.queue,
-                        &rgba,
-                        1,
-                        1,
-                        Some(&[1]),
-                    ),
+                .map(|rgba| {
+                    batch.create_texture_on_device(&gpu.device, &gpu.queue, &rgba, 1, 1, Some(&[1]))
                 })
                 .collect(),
         );
-        let units = UnitAtlas::from_test_pages(vec![crate::render::unit_atlas::UnitAtlasPage {
-            texture: batch.create_unit_atlas_texture_on_device(
-                &gpu.device,
-                &gpu.queue,
-                1,
-                1,
-                &[33],
-            ),
-        }]);
+        let units = UnitAtlas::from_test_pages(vec![batch.create_unit_atlas_texture_on_device(
+            &gpu.device,
+            &gpu.queue,
+            1,
+            1,
+            &[33],
+        )]);
         let palette = crate::assets::pal_file::Palette::from_rgb(|_| [0, 252, 0]);
         let ramps = crate::rules::house_colors::HouseColorRamps::from_schemes(&[]);
         let palettes =

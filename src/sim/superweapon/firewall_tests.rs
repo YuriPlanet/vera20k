@@ -128,10 +128,7 @@ fn a_firestorm_super_powers_the_walls_while_it_drains_and_hits_shorten_the_drain
         },
     );
     sim.commit_direct_damage_receiver(&rules, None, hit, &mut FrameEffects::default());
-    assert_eq!(
-        sim.substrate.entities.health(wall).unwrap().current(),
-        500
-    );
+    assert_eq!(sim.substrate.entities.health(wall).unwrap().current(), 500);
     assert_eq!(
         sim.super_weapons[&owner][&sw].charge_remaining(1000),
         left - 100

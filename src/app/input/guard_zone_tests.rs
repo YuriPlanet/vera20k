@@ -14,6 +14,7 @@ use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::command::Command;
 use crate::sim::house_state::HouseState;
 use crate::sim::mission::MissionType;
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::Simulation;
 
 const CENTER: (u16, u16) = (30, 30);

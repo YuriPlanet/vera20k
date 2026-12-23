@@ -176,7 +176,12 @@ impl Scene {
 
     fn snapshot(&self) -> Value {
         let (unit, unit_hot) = self.sim.substrate.entities.get_with_hot(self.tank).unwrap();
-        let (building, building_hot) = self.sim.substrate.entities.get_with_hot(self.depot).unwrap();
+        let (building, building_hot) = self
+            .sim
+            .substrate
+            .entities
+            .get_with_hot(self.depot)
+            .unwrap();
         let unit_status = unit_hot.status();
         let unit_mission = unit_hot.mission();
         let building_mission = building_hot.mission();
@@ -446,11 +451,7 @@ fn scene(golden: &Value, row: &Value) -> Scene {
             .set_for_test((int(&before[tether]) != 0).then_some(peer));
     }
     {
-        let (unit, mut unit_hot) = sim
-            .substrate
-            .entities
-            .hot_slot_mut_for_test(tank)
-            .unwrap();
+        let (unit, mut unit_hot) = sim.substrate.entities.hot_slot_mut_for_test(tank).unwrap();
         if let Some(in_playfield) = case["unit_in_playfield"].as_bool() {
             assert_eq!(
                 unit_hot.status().in_playfield(),

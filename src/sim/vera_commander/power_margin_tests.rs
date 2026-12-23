@@ -190,9 +190,7 @@ fn the_plant_reserve_is_capped_at_a_quarter_of_the_drain() {
     let rules = rules();
     let (sim, owner) = base(&rules, 2, true, &["NAPOWR", "NAPOWR"], 400, 330);
     let profiles = model::Profiles::new(sim.interner(), &rules);
-    let view = super::super::view::View::read_with_memory(
-        &sim, &rules, &profiles, owner, false, false, None,
-    );
+    let view = super::super::view::View::read(&sim, &rules, &profiles, owner, false, false);
     let tuning = BrainTuning {
         power_margin: true,
         ..BrainTuning::default()
@@ -239,9 +237,7 @@ fn a_plant_on_the_way_is_enough() {
     let (output, drain) = sim.power_states().get(&owner).unwrap().effective_totals();
     assert_eq!((output, drain), (400, 325));
     let profiles = model::Profiles::new(sim.interner(), &rules);
-    let view = super::super::view::View::read_with_memory(
-        &sim, &rules, &profiles, owner, false, false, None,
-    );
+    let view = super::super::view::View::read(&sim, &rules, &profiles, owner, false, false);
     let tuning = BrainTuning {
         power_margin: true,
         ..BrainTuning::default()

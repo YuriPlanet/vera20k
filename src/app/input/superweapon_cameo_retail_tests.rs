@@ -5,6 +5,7 @@ use super::*;
 use crate::rules::object_type::ObjectCategory;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::house_state::HouseState;
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::{FrameEffects, SimFrameOutput, SimSoundEvent, TickLane};
 
 fn frame(sim: &mut Simulation, rules: &RuleSet) -> SimFrameOutput {

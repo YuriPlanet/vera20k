@@ -6,104 +6,175 @@
 //! events, input routing, and shell-dialog slides (`Layer::Entry`).
 
 use crate::app::frontend::shell_transition::{self, ShellSlideKind};
-use crate::app::input::state::MatchInputState;
 use crate::app::input::precedence::{self, ScreenPage};
+use crate::app::shell_driver::ShellExitThen;
 use crate::app::shell_route::ShellRoute;
+use crate::app::shell_wol::leaf::Pointer;
 use crate::app::shell_wol::{
     self, WolEffects, WolProvider, WolRuntime, WolServiceEvent, WolShellOwners, WolSlide,
 };
 use crate::app::ui_sound::play_ui_sounds;
 use crate::app::{App, AppState};
 use crate::util::time::Instant;
+use winit::keyboard::KeyCode;
 
-fn wol_page_takes_input(state: &AppState) -> bool {
-    precedence::route_page(&state.frontend, &state.saved_games, &state.movies) == ScreenPage::Wol
-        && !shell_transition::blocks_shell_input(&state.frontend.slide_context(), &state.exit)
+/// What reaches the online pages: the pointer, a key, BACK, the clock, a
+/// service event, or a step the shell or a page asks for.
+pub(crate) enum WolCall<'a> {
+    Pointer(Pointer),
+    /// A key, pressed or released, with its text.
+    Key {
+        code: Option<KeyCode>,
+        pressed: bool,
+        text: Option<&'a str>,
+    },
+    /// A key for the chat lobby's edits, from the input method. While the
+    /// shell holds its input it does nothing.
+    #[cfg(not(target_os = "android"))]
+    LobbyKey(Option<KeyCode>, Option<&'a str>),
+    /// Android's BACK: whether a page took it.
+    #[cfg(target_os = "android")]
+    Back,
+    /// The wait box's reveal timer and the login drop list's scroll repeats.
+    Poll,
+    Service(WolServiceEvent),
+    /// The online service refused request `id` with `code`.
+    RequestFailed {
+        id: u64,
+        code: u32,
+    },
+    OpenWelcome(Option<WolProvider>),
+    OpenLobby {
+        postmatch: bool,
+    },
+    ReenterAfterMatch,
+    StartAborted,
+    QuickMatchStartAborted,
+    /// A page's slide-out has run: what it leads to.
+    Commit(WolSlide),
 }
 
-fn wol_input_blocked(state: &AppState) -> bool {
-    shell_transition::blocks_shell_input(&state.frontend.slide_context(), &state.exit)
+/// What [`route`] answers: for the clock, the earliest deadline for the
+/// host's shell timers; for BACK, whether a page took it.
+#[derive(Default)]
+pub(crate) struct WolReply {
+    pub(crate) deadline: Option<Instant>,
+    #[cfg(target_os = "android")]
+    pub(crate) taken: bool,
 }
 
-fn with_wol_ctx_full<R>(
-    state: &mut AppState,
-    f: impl FnOnce(
-        &mut WolShellOwners<'_>,
-        &mut WolRuntime<'_>,
-        &mut WolEffects,
-        &MatchInputState,
-        &crate::app::external_launch::ExternalLaunch,
-    ) -> R,
-) -> R {
+/// Route one call to the online pages and do what it asks, in order: lend
+/// the pages' owners once, then post in-match rows, play the cues, and
+/// leave the visit, the room or the page as the effects say.
+pub(crate) fn route(state: &mut AppState, call: WolCall<'_>) -> WolReply {
+    let mut reply = WolReply::default();
+    let call = match call {
+        WolCall::RequestFailed { id, code } => {
+            let session_mode = state.match_state.session_mode();
+            let mut targets = state.frontend.chat_targets();
+            match shell_wol::lobby::online_request_failed(
+                &mut targets,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.match_state.session,
+                session_mode,
+                &state.renderer,
+                id,
+                code,
+            ) {
+                Some(event) => WolCall::Service(event),
+                None => return reply,
+            }
+        }
+        call => call,
+    };
+    let blocked =
+        shell_transition::blocks_shell_input(&state.frontend.slide_context(), &state.exit);
+    #[cfg(not(target_os = "android"))]
+    if blocked && matches!(call, WolCall::LobbyKey(..)) {
+        return reply;
+    }
+    let takes_input = matches!(call, WolCall::Poll | WolCall::Service(_))
+        && !blocked
+        && precedence::route_page(&state.frontend, &state.saved_games, &state.movies)
+            == ScreenPage::Wol;
     let session_mode = state.match_state.session_mode();
     let cursor_px = state.match_state.input.cursor_px();
     let mut effects = WolEffects::default();
-    let result = {
-        let mut owners = WolShellOwners {
-            chrome: &mut state.frontend.chrome,
-            main_menu: &mut state.frontend.main_menu,
-            skirmish_shell_state: &mut state.frontend.skirmish_shell_state,
-            skirmish_aux: &mut state.frontend.skirmish_aux,
-            multiplayer_shell_runtime: &mut state.frontend.multiplayer_shell_runtime,
-            wol: &mut state.frontend.wol,
-            launcher_sign_in: &state.frontend.launcher_sign_in,
-            wol_account: &mut state.frontend.wol_account,
-            lan: &mut state.frontend.lan,
-            network_setup_protocol: &mut state.frontend.network_setup_protocol,
-            multiplayer_setup: &mut state.frontend.multiplayer_setup,
-            room_prefs: &mut state.frontend.room_prefs,
-            wol_art: &mut state.frontend.wol_art,
-            wol_buddies: &mut state.frontend.wol_buddies,
-            wol_lobby_globals: &mut state.frontend.wol_lobby_globals,
-            wol_preferences: &mut state.frontend.wol_preferences,
-            login_info: &mut state.frontend.login_info,
-            mods: &state.frontend.mods,
-        };
-        let mut rt = WolRuntime {
-            platform: &mut state.platform,
-            config: &state.config,
-            renderer: &state.renderer,
-            shell_art: &mut state.shell_art,
-            dialogs: &mut state.dialogs,
-            shell_layout: &state.shell_layout,
-            maps: &state.maps,
-            session: &mut state.match_state.session,
-            session_mode,
-            sim_runtime: &mut state.match_state.sim_runtime,
-            lan_service: &mut state.match_state.lan_service,
-            shell_rules: &mut state.shell_rules,
-            process_assets: &mut state.process_assets,
-            strings: &state.strings,
-            settings: &mut state.settings,
-            audio: &mut state.audio,
-            random: &mut state.random,
-            cursor_px,
-        };
-        f(
-            &mut owners,
-            &mut rt,
-            &mut effects,
-            &state.match_state.input,
-            &state.external_launch,
-        )
+    let frontend = &mut state.frontend;
+    let mut owners = WolShellOwners {
+        chrome: &mut frontend.chrome,
+        main_menu: &mut frontend.main_menu,
+        skirmish_shell_state: &mut frontend.skirmish_shell_state,
+        skirmish_aux: &mut frontend.skirmish_aux,
+        multiplayer_shell_runtime: &mut frontend.multiplayer_shell_runtime,
+        wol: &mut frontend.wol,
+        launcher_sign_in: &frontend.launcher_sign_in,
+        wol_account: &mut frontend.wol_account,
+        lan: &mut frontend.lan,
+        network_setup_protocol: &mut frontend.network_setup_protocol,
+        multiplayer_setup: &mut frontend.multiplayer_setup,
+        room_prefs: &mut frontend.room_prefs,
+        wol_art: &mut frontend.wol_art,
+        wol_buddies: &mut frontend.wol_buddies,
+        wol_lobby_globals: &mut frontend.wol_lobby_globals,
+        wol_preferences: &mut frontend.wol_preferences,
+        login_info: &mut frontend.login_info,
+        mods: &frontend.mods,
     };
-    finish_effects(state, effects);
-    result
-}
-
-fn with_wol_ctx<R>(
-    state: &mut AppState,
-    f: impl FnOnce(&mut WolShellOwners<'_>, &mut WolRuntime<'_>, &mut WolEffects) -> R,
-) -> R {
-    with_wol_ctx_full(state, |owners, rt, effects, _, _| f(owners, rt, effects))
-}
-
-fn finish_effects(state: &mut AppState, mut effects: WolEffects) {
+    let mut rt = WolRuntime {
+        platform: &mut state.platform,
+        config: &state.config,
+        renderer: &state.renderer,
+        shell_art: &mut state.shell_art,
+        dialogs: &mut state.dialogs,
+        shell_layout: &state.shell_layout,
+        maps: &state.maps,
+        session: &mut state.match_state.session,
+        session_mode,
+        sim_runtime: &mut state.match_state.sim_runtime,
+        lan_service: &mut state.match_state.lan_service,
+        shell_rules: &mut state.shell_rules,
+        process_assets: &mut state.process_assets,
+        strings: &state.strings,
+        settings: &mut state.settings,
+        audio: &mut state.audio,
+        random: &mut state.random,
+        cursor_px,
+    };
+    let (owners, rt, fx) = (&mut owners, &mut rt, &mut effects);
+    match call {
+        WolCall::Pointer(pointer) => {
+            shell_wol::wol_pointer(owners, rt, fx, &state.match_state.input, blocked, pointer);
+        }
+        WolCall::Key {
+            code,
+            pressed,
+            text,
+        } => shell_wol::wol_key(owners, rt, fx, blocked, code, pressed, text),
+        #[cfg(not(target_os = "android"))]
+        WolCall::LobbyKey(code, text) => shell_wol::lobby::key_press(owners, rt, fx, code, text),
+        #[cfg(target_os = "android")]
+        WolCall::Back => reply.taken = shell_wol::back_pressed(owners, rt, fx),
+        WolCall::Poll => reply.deadline = shell_wol::poll_ui(owners, rt, fx, takes_input),
+        WolCall::Service(event) => {
+            shell_wol::service::service_event(owners, rt, fx, takes_input, event);
+        }
+        // Answered above, as the service event it makes.
+        WolCall::RequestFailed { .. } => {}
+        WolCall::OpenWelcome(provider) => {
+            shell_wol::open_wol_welcome_page(owners, rt, fx, provider);
+        }
+        WolCall::OpenLobby { postmatch } => shell_wol::open_lobby(owners, rt, fx, postmatch),
+        WolCall::ReenterAfterMatch => {
+            shell_wol::reenter_after_match(owners, rt, fx, &state.external_launch);
+        }
+        WolCall::StartAborted => shell_wol::start_aborted(owners, rt, fx),
+        WolCall::QuickMatchStartAborted => shell_wol::quick_match::start_aborted(owners, rt, fx),
+        WolCall::Commit(slide) => commit_slide(owners, rt, fx, slide),
+    }
     if !effects.in_match_rows.is_empty() || effects.in_match_connection_lost {
-        let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.chrome.shell_route(),
-            state.frontend.chrome.screen(),
-        );
+        let rules_source = state.frontend.chrome.rules_source();
         let mut ctx = state.match_state.message_ctx(
             &mut state.platform,
             &state.renderer,
@@ -124,31 +195,28 @@ fn finish_effects(state: &mut AppState, mut effects: WolEffects) {
             );
         }
     }
-    let rules = crate::app::shell_rules::active_rules(
-        crate::app::shell_rules::RulesSource::of(
-            state.frontend.chrome.shell_route(),
-            state.frontend.chrome.screen(),
-        ),
-        &state.shell_rules,
-        state.match_state.sim_runtime.rules(),
-    );
     let slide = effects.take_slide();
     play_ui_sounds(
-        rules,
+        crate::app::shell_rules::active_rules(
+            state.frontend.chrome.rules_source(),
+            &state.shell_rules,
+            state.match_state.sim_runtime.rules(),
+        ),
         state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
         effects.sounds,
     );
     if effects.return_from_wol {
         App::return_from_wol(state);
-        return;
+        return reply;
     }
     if let Some(dialog) = effects.leave_setup {
         App::leave_network_setup_dialog(state, dialog);
     }
     if let Some(slide) = slide {
-        apply_slide(state, slide);
+        App::leave_shell_dialog_then(state, slide_kind(&slide), ShellExitThen::Wol(slide));
     }
+    reply
 }
 
 fn slide_kind(slide: &WolSlide) -> ShellSlideKind {
@@ -170,179 +238,87 @@ fn slide_kind(slide: &WolSlide) -> ShellSlideKind {
     }
 }
 
-fn apply_slide(state: &mut AppState, slide: WolSlide) {
-    let kind = slide_kind(&slide);
-    App::leave_shell_dialog(
-        state,
-        kind,
-        Box::new(move |state: &mut AppState| commit_slide(state, slide)),
-    );
-}
-
-fn commit_slide(state: &mut AppState, slide: WolSlide) {
+/// What a page's slide-out leads to.
+fn commit_slide(
+    owners: &mut WolShellOwners<'_>,
+    rt: &mut WolRuntime<'_>,
+    effects: &mut WolEffects,
+    slide: WolSlide,
+) {
     match slide {
-        WolSlide::WelcomeToMainMenu => App::return_from_wol(state),
-        WolSlide::WelcomeMode(mode) => with_wol_ctx(state, |owners, rt, effects| {
-            shell_wol::commit_wol_action(owners, rt, effects, mode);
-        }),
-        WolSlide::LoginClose(result) => with_wol_ctx(state, |owners, rt, effects| {
+        WolSlide::WelcomeToMainMenu => effects.return_from_wol = true,
+        WolSlide::WelcomeMode(mode) => shell_wol::commit_wol_action(owners, rt, effects, mode),
+        WolSlide::LoginClose(result) => {
             shell_wol::commit_wol_login_close(owners, rt, effects, result);
-        }),
-        WolSlide::MyInfoClose(control) => with_wol_ctx(state, |owners, rt, effects| {
+        }
+        WolSlide::MyInfoClose(control) => {
             shell_wol::my_info::commit_close(owners, rt, effects, control);
-        }),
+        }
         WolSlide::OptionsClose(staged) => shell_wol::options::commit_close(
-            state.frontend.wol.as_mut(),
-            &mut state.frontend.wol_art,
-            &mut state.frontend.wol_preferences,
-            &mut state.frontend.multiplayer_shell_runtime,
-            &mut state.dialogs,
-            state.config.game_config(),
-            &mut state.settings,
-            &mut state.audio,
+            owners.wol.as_mut(),
+            owners.wol_art,
+            owners.wol_preferences,
+            owners.multiplayer_shell_runtime,
+            rt.dialogs,
+            rt.config.game_config(),
+            rt.settings,
+            rt.audio,
             staged,
         ),
         WolSlide::OptionsOpenSound => shell_wol::options::commit_open_sound(
-            state.frontend.wol.as_mut(),
-            &mut state.frontend.wol_art,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &state.process_assets,
-            &state.strings,
-            &state.renderer,
-            &state.settings,
-            &state.audio,
+            owners.wol.as_mut(),
+            owners.wol_art,
+            rt.dialogs,
+            rt.shell_layout,
+            rt.process_assets,
+            rt.strings,
+            rt.renderer,
+            rt.settings,
+            rt.audio,
         ),
         WolSlide::SoundBack => shell_wol::options::commit_sound_back(
-            state.frontend.wol.as_mut(),
-            &mut state.frontend.wol_art,
-            &mut state.dialogs,
-            &state.strings,
-            &state.renderer.gpu,
-            &state.settings,
-            &state.audio,
+            owners.wol.as_mut(),
+            owners.wol_art,
+            rt.dialogs,
+            rt.strings,
+            &rt.renderer.gpu,
+            rt.settings,
+            rt.audio,
         ),
-        WolSlide::AutoLogin(answer) => with_wol_ctx(state, |owners, rt, effects| {
+        WolSlide::AutoLogin(answer) => {
             shell_wol::persona::commit_auto_login(owners, rt, effects, answer);
-        }),
-        WolSlide::AddBuddy { yes, ask_again } => with_wol_ctx(state, |owners, rt, effects| {
+        }
+        WolSlide::AddBuddy { yes, ask_again } => {
             shell_wol::persona::commit_add_buddy(owners, rt, effects, yes, ask_again);
-        }),
-        WolSlide::Locale(locale) => with_wol_ctx(state, |owners, rt, effects| {
-            shell_wol::persona::commit_locale(owners, rt, effects, locale);
-        }),
-        WolSlide::BuddyClose(control) => with_wol_ctx(state, |owners, rt, effects| {
-            shell_wol::buddy::commit_close(owners, rt, effects, control);
-        }),
-        WolSlide::LobbyBack => with_wol_ctx(state, |owners, rt, effects| {
-            shell_wol::lobby::commit_back(owners, rt, effects);
-        }),
+        }
+        WolSlide::Locale(locale) => shell_wol::persona::commit_locale(owners, rt, effects, locale),
+        WolSlide::BuddyClose(control) => {
+            shell_wol::buddy::commit_close(owners, rt, effects, control)
+        }
+        WolSlide::LobbyBack => shell_wol::lobby::commit_back(owners, rt, effects),
         WolSlide::LobbyOptions => shell_wol::options::commit_open(
-            state.frontend.wol.as_mut(),
-            &mut state.frontend.wol_art,
-            &state.frontend.wol_preferences,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &state.process_assets,
-            &state.strings,
-            &state.renderer,
-            &state.settings,
-            &state.audio,
+            owners.wol.as_mut(),
+            owners.wol_art,
+            owners.wol_preferences,
+            rt.dialogs,
+            rt.shell_layout,
+            rt.process_assets,
+            rt.strings,
+            rt.renderer,
+            rt.settings,
+            rt.audio,
         ),
-        WolSlide::LobbyRunnerSwitch(mode) => with_wol_ctx(state, |owners, rt, effects| {
+        WolSlide::LobbyRunnerSwitch(mode) => {
             shell_wol::lobby::commit_runner_switch(owners, rt, effects, mode);
-        }),
-        WolSlide::LobbyHide => with_wol_ctx(state, |owners, rt, effects| {
-            shell_wol::lobby::commit_hide(owners, rt, effects);
-        }),
-        WolSlide::LobbyCreate { observe } => with_wol_ctx(state, |owners, rt, effects| {
+        }
+        WolSlide::LobbyHide => shell_wol::lobby::commit_hide(owners, rt, effects),
+        WolSlide::LobbyCreate { observe } => {
             shell_wol::lobby::commit_create(owners, rt, effects, observe);
-        }),
-    }
-}
-
-pub(crate) fn poll_ui(state: &mut AppState) -> Option<Instant> {
-    let takes_input = wol_page_takes_input(state);
-    with_wol_ctx(state, |owners, rt, effects| {
-        shell_wol::poll_ui(owners, rt, effects, takes_input)
-    })
-}
-
-pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
-    let takes_input = wol_page_takes_input(state);
-    with_wol_ctx(state, |owners, rt, effects| {
-        shell_wol::service::service_event(owners, rt, effects, takes_input, event);
-    });
-}
-
-pub(crate) fn open_lobby(state: &mut AppState, postmatch: bool) {
-    with_wol_ctx(state, |owners, rt, effects| {
-        shell_wol::open_lobby(owners, rt, effects, postmatch);
-    });
-}
-
-pub(crate) fn reenter_after_match(state: &mut AppState) {
-    with_wol_ctx_full(state, |owners, rt, effects, _, external_launch| {
-        shell_wol::reenter_after_match(owners, rt, effects, external_launch);
-    });
-}
-
-pub(crate) fn start_aborted(state: &mut AppState) {
-    with_wol_ctx(state, |owners, rt, effects| {
-        shell_wol::start_aborted(owners, rt, effects);
-    });
-}
-
-pub(crate) fn quick_match_start_aborted(state: &mut AppState) {
-    with_wol_ctx(state, |owners, rt, effects| {
-        shell_wol::quick_match::start_aborted(owners, rt, effects);
-    });
-}
-
-#[cfg(not(target_os = "android"))]
-pub(crate) fn lobby_key_press(
-    state: &mut AppState,
-    code: Option<winit::keyboard::KeyCode>,
-    text: Option<&str>,
-) {
-    if wol_input_blocked(state) {
-        return;
-    }
-    with_wol_ctx(state, |owners, rt, effects| {
-        shell_wol::lobby::key_press(owners, rt, effects, code, text);
-    });
-}
-
-pub(crate) fn online_request_failed(state: &mut AppState, id: u64, code: u32) {
-    let session_mode = state.match_state.session_mode();
-    let event = {
-        let mut targets = state.frontend.chat_targets();
-        shell_wol::lobby::online_request_failed(
-            &mut targets,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &state.match_state.session,
-            session_mode,
-            &state.renderer,
-            id,
-            code,
-        )
-    };
-    if let Some(event) = event {
-        service_event(state, event);
+        }
     }
 }
 
 impl App {
-    pub(crate) fn open_wol_welcome_page(
-        state: &mut AppState,
-        capture_provider: Option<WolProvider>,
-    ) {
-        with_wol_ctx(state, |owners, rt, effects| {
-            shell_wol::open_wol_welcome_page(owners, rt, effects, capture_provider);
-        });
-    }
-
     pub(crate) fn return_from_wol(state: &mut AppState) {
         crate::util::android_credentials::cancel();
         crate::util::android_credentials::clear_loaded();
@@ -370,45 +346,5 @@ impl App {
         state
             .dialogs
             .reset_to(crate::ui::shell::descriptor::DialogResourceId(0x00E2));
-    }
-
-    pub(crate) fn handle_wol_mouse_move(state: &mut AppState) {
-        let blocked = wol_input_blocked(state);
-        with_wol_ctx_full(state, |owners, rt, effects, input, _| {
-            shell_wol::wol_pointer(owners, rt, effects, input, blocked, shell_wol::leaf::Pointer::Move);
-        });
-    }
-
-    pub(crate) fn handle_wol_mouse_down(state: &mut AppState) {
-        let blocked = wol_input_blocked(state);
-        with_wol_ctx_full(state, |owners, rt, effects, input, _| {
-            shell_wol::wol_pointer(owners, rt, effects, input, blocked, shell_wol::leaf::Pointer::Down);
-        });
-    }
-
-    pub(crate) fn handle_wol_mouse_up(state: &mut AppState) {
-        let blocked = wol_input_blocked(state);
-        with_wol_ctx_full(state, |owners, rt, effects, input, _| {
-            shell_wol::wol_pointer(owners, rt, effects, input, blocked, shell_wol::leaf::Pointer::Up);
-        });
-    }
-
-    pub(crate) fn handle_wol_key(
-        state: &mut AppState,
-        code: Option<winit::keyboard::KeyCode>,
-        pressed: bool,
-        text: Option<&str>,
-    ) {
-        let blocked = wol_input_blocked(state);
-        with_wol_ctx(state, |owners, rt, effects| {
-            shell_wol::wol_key(owners, rt, effects, blocked, code, pressed, text);
-        });
-    }
-
-    #[cfg(target_os = "android")]
-    pub(crate) fn back_pressed(state: &mut AppState) -> bool {
-        with_wol_ctx(state, |owners, rt, effects| {
-            shell_wol::back_pressed(owners, rt, effects)
-        })
     }
 }

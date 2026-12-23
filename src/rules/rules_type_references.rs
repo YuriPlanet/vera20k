@@ -195,6 +195,10 @@ const POINTERS: &[(&str, PublishPointer)] = &[
         rules.general.nuke_take_off = id.to_owned();
     }),
     ("Wake", |rules, id| rules.general.wake = anim(id)),
+    // ReadAudioVisual67498E..674A0B reads SmallFire and LargeFire through
+    // AnimTypeClass::FindOrAllocate; Phobos fire spawning falls back to them.
+    ("SmallFire", |rules, id| rules.general.small_fire = anim(id)),
+    ("LargeFire", |rules, id| rules.general.large_fire = anim(id)),
     // DominatorWarhead +2F8, a WarheadType through `0x0075E3B0`
     // (`0x00665A91`, `0x0066DF72..0x0066DF90`), DominatorFirstAnim +2FC
     // (`0x00665A97`, `0x0066DFB1..0x0066DFD8`), DominatorSecondAnim +300

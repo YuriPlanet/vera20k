@@ -279,10 +279,7 @@ fn successful_ares_launch_history_limits_commands_survives_save_and_keeps_fallba
     ));
     let hp = restored.entities().health(target).unwrap().current();
     assert!(!fire(&mut restored, &rules, owner, typ, (15, 15)));
-    assert_eq!(
-        restored.entities().health(target).unwrap().current(),
-        hp
-    );
+    assert_eq!(restored.entities().health(target).unwrap().current(), hp);
     // Original scene has no attached Art body. Bind a synthetic registered
     // slot14 to check unavailable-Super fallback through the real slot owner.
     let art = IniFile::from_str(

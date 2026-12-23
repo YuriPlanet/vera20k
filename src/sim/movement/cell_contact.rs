@@ -95,6 +95,7 @@ pub(super) fn uncloak_cell_contacts(
                 // code1 share this owner.
                 let now = binary_frame as i32;
                 let result = substrate
+                    .entities
                     .update_cloak(id, |cloak| {
                         cloak.start_uncloaking(now, speed, stages, false)
                     })

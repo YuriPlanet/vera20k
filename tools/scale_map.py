@@ -78,7 +78,7 @@ import struct
 from pathlib import Path
 
 from tools.render_depth_fixture import pack_lcw, pack_lzo
-from tools.scale_battle import UNITS_PER_HOUSE, battle_sections
+from tools.scale_battle import LANE_SPREAD, SQUADS_PER_WAVE, UNITS_PER_HOUSE, battle_sections
 
 CLEAR_TILE = 0
 # TIB01..TIB20, the ore overlays: their positions in the retail [OverlayTypes] list.
@@ -246,6 +246,8 @@ def build_map(
     ore_fields: int = 1,
     ore_radius: float | None = None,
     battle: int | None = None,
+    lane_spread: int = LANE_SPREAD,
+    squads_per_wave: int = SQUADS_PER_WAVE,
     airstrike: bool = False,
     radiation: bool = False,
     sw_sidebar: bool = False,
@@ -344,7 +346,8 @@ def build_map(
         name = f'Scale Match {2 * size}x{2 * size} {starts} starts'
         if battle is not None:
             battle_waypoints, battle_text = battle_sections(
-                size, start_cells, set(ore) | set(trees), battle)
+                size, start_cells, set(ore) | set(trees), battle,
+                lane_spread=lane_spread, squads_per_wave=squads_per_wave)
             battle_text = '\n' + battle_text
             name = f'Scale Battle {2 * size}x{2 * size} {starts} starts'
     airstrike_text = ''

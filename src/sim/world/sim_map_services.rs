@@ -50,7 +50,6 @@ use crate::sim::superweapon::psychic_dominator::PsychicDominatorState;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::vision::RevealViewers;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::DiscoveryFollowUps;
@@ -538,7 +537,6 @@ pub fn tick_ore_growth_rungs(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -574,7 +572,6 @@ pub fn tick_ore_growth_rungs(
             sounds,
             lighting_sources,
             projectiles,
-            waves,
             houses,
             map,
             dirty_cells,
@@ -603,7 +600,6 @@ pub fn tick_ore_growth_rungs(
             sounds,
             lighting_sources,
             projectiles,
-            waves,
             houses,
             map,
             dirty_cells,
@@ -1113,6 +1109,27 @@ impl Simulation {
     /// nothing, when the owner name is not interned yet.
     pub fn prepare_fog_view_for(&mut self, owner: &str) -> bool {
         prepare_fog_view_for(&self.interner, &mut self.fog, owner)
+    }
+
+    /// The optional local view shares the same sight for drawing and picking.
+    pub fn prepare_skirmish_unit_fog(&mut self, owner: &str, rules: &RuleSet) {
+        let policy = self.session.rule_policy();
+        if self.session.execution_topology().is_lockstep()
+            || !policy.bootstrap().uses_multiplayer_rules()
+            || policy.uses_campaign_discovery()
+        {
+            return;
+        }
+        if let Some(viewer) = self.interner.get(owner)
+            && self.effective_fog_of_war(Some(viewer))
+        {
+            self.fog.prepare_unit_fog(
+                viewer,
+                &self.substrate.entities,
+                self.map.resolved_terrain.as_ref(),
+                rules,
+            );
+        }
     }
 }
 

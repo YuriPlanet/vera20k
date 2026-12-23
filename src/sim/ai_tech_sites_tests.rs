@@ -11,7 +11,11 @@ use crate::sim::house_state::HouseDifficulty;
 use crate::sim::world::Simulation;
 
 fn tech_rules() -> RuleSet {
-    let text = "[AI]\nBuildConst=YARD\nBuildRefinery=REFN\nBuildWeapons=WEAP\nBuildTech=LAB\n\
+    tech_rules_with_mobile_base(false)
+}
+
+fn tech_rules_with_mobile_base(mobile: bool) -> RuleSet {
+    let mut text = "[AI]\nBuildConst=YARD\nBuildRefinery=REFN\nBuildWeapons=WEAP\nBuildTech=LAB\n\
          ConcreteWalls=WALL\nAIBaseSpacing=1\n\
          [Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
@@ -30,9 +34,18 @@ fn tech_rules() -> RuleSet {
          [BARR]\nStrength=500\nCost=500\nFactory=InfantryType\nOwner=Americans,Russians\nTechLevel=1\n\
          [VAULT]\nStrength=800\nCost=2000\nPower=-50\nOwner=Americans,Russians\nTechLevel=1\n\
          [NUKEDEATH]\nDamage=600\nRange=1\nWarhead=NUKE\n[NUKE]\nCellSpread=10\n\
-         [GUN]\nDamage=10\nRange=5\nWarhead=AP\n[AP]\nCellSpread=0\n";
+         [GUN]\nDamage=10\nRange=5\nWarhead=AP\n[AP]\nCellSpread=0\n"
+        .to_string();
+    if mobile {
+        text = text.replacen("[VehicleTypes]\n", "[VehicleTypes]\n0=TANK\n", 1);
+        text.push_str(
+            "[CombatDamage]\nAllowUnitAsBaseNormal=yes\n\
+             [TANK]\nStrength=300\nCost=700\nOwner=Americans,Russians\nSpeed=6\n\
+             BaseNormal=yes\n",
+        );
+    }
     RuleSet::from_ini_with_fixed_art_for_test(
-        &crate::sim::arena_fixture::clear_ground_ini(text),
+        &crate::sim::arena_fixture::clear_ground_ini(&text),
         &IniFile::from_str(
             "[YARD]\nFoundation=3x3\n[REFN]\nFoundation=3x3\n[WEAP]\nFoundation=3x3\n\
              [LAB]\nFoundation=3x3\n[REACTOR]\nFoundation=4x4\n[POWR]\nFoundation=2x2\n\
@@ -1629,4 +1642,33 @@ fn building_upgrade_is_not_a_tech_building() {
     )
     .unwrap();
     assert!(!is_tech_building(rules.object("UPGR").unwrap()));
+}
+
+#[test]
+fn mobile_base_normal_provider_adds_a_tech_site_box() {
+    let rules = tech_rules_with_mobile_base(true);
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 0);
+    sim.spawn_object("TANK", "Russians", 12, 10, 0, &rules)
+        .unwrap();
+    let ty = rules.object("LAB").unwrap();
+    let test = OpenSiteTest {
+        bounds: sim.playfield_bounds(),
+        placement_depth: sim.object_placement_scope_depth(),
+        substrate: &sim.substrate,
+        interner: &sim.interner,
+        terrain_objects: &sim.terrain_objects,
+        session: &sim.session,
+        debug_tools: &sim.debug_tools,
+        alliances: &sim.house_alliances,
+        houses: &sim.houses,
+        map: &sim.map,
+        terrain: sim.map.resolved_terrain.as_ref().unwrap(),
+        rules: &rules,
+        owner,
+        ty,
+    };
+    let boxes = super::build_area_provider_boxes(&test, super::foundation_size(ty));
+    // LAB is 3x3 with Adjacent=3: one cell at (12,10) yields x 6..=16,
+    // y 4..=14 in the pack's (min_x, max_x, min_y, max_y) convention.
+    assert!(boxes.contains(&(6, 16, 4, 14)), "{boxes:?}");
 }

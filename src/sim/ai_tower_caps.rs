@@ -1,0 +1,477 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
+//! VERA AI's towers against the threat it has seen (docs/en/vera-ai.md).
+//!
+//! `TowerCaps=` holds each kind of base defense ([`Tower`]) to a small
+//! count that the threat it has seen sets ([`Towers`]):
+//!
+//! - those that hit aircraft (Patriot missiles, flak cannons, gattling
+//!   cannons): one per [`AIR_WORTH`] of the enemy fliers that threaten its
+//!   buildings ([`air_threat`]; a spawned flier at its spawner's share,
+//!   [`flier_worth`]), at least one, at most [`AIR_MOST`]; none
+//!   while each building they threaten already lies in the reach of
+//!   [`AIR_COVER`] of them;
+//! - those that cost [`POWERED_COST`] or more and draw power (prism towers,
+//!   tesla coils, psychic towers, grand cannons): one per [`POWERED_WORTH`]
+//!   of the raid its home guard is sized by, for [`RAID_FRAMES`] frames
+//!   after it saw that raid ([`recent_raid`]), at least one, at most
+//!   [`POWERED_MOST`];
+//! - the rest (pillboxes, sentry guns, battle bunkers): one per
+//!   [`OTHER_WORTH`] of that raid, at least [`OTHER_LEAST`], at most
+//!   [`OTHER_MOST`];
+//!
+//! and none of them while its rated power has no room for it. Walls, gates
+//! and tank bunkers are not capped. Its commander's `AirDefense=` asks for
+//! an anti-aircraft defense only within the same cap.
+//!
+//! Everything is read from the house's buildings and its commander's saved
+//! memory and raid, so a loaded game decides as the one that was saved.
+
+use crate::map::entities::EntityCategory;
+use crate::rules::object_type::{BuildCategory, ObjectCategory, ObjectType};
+use crate::rules::ruleset::RuleSet;
+use crate::sim::commander_state::{CommanderState, Memory};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
+use crate::sim::intern::{InternedId, StringInterner};
+
+/// How near one of its buildings, in cells, an enemy aircraft that reloads
+/// at an airfield (a Harrier, a Black Eagle) threatens it: it strikes and
+/// flies home.
+pub const AIR_REACH: i32 = 20;
+/// How far past its own weapons' reach, in cells, any other flier (a
+/// Kirov, a Rocketeer, a Siege Chopper) threatens a building. One that waits
+/// farther off is not at the base.
+pub const AIR_MARGIN: i32 = 3;
+/// The anti-aircraft defenses that reach a threatened building past which
+/// one more adds little.
+pub const AIR_COVER: usize = 2;
+/// The worth of threatening enemy fliers that calls for one defense that
+/// hits aircraft.
+pub const AIR_WORTH: i64 = 1500;
+/// The most defenses that hit aircraft, whatever the threat.
+pub const AIR_MOST: usize = 4;
+/// A defense that costs this much or more and draws power counts as a
+/// power-hungry one.
+pub const POWERED_COST: i32 = 1500;
+/// The worth of its biggest raid lately that calls for one power-hungry
+/// defense.
+pub const POWERED_WORTH: i64 = 5000;
+/// The most power-hungry defenses, whatever the raid.
+pub const POWERED_MOST: usize = 3;
+/// The worth of its biggest raid lately that calls for one other defense.
+pub const OTHER_WORTH: i64 = 3000;
+/// The other defenses it may have with no raid seen.
+pub const OTHER_LEAST: usize = 2;
+/// The most other defenses, whatever the raid.
+pub const OTHER_MOST: usize = 4;
+/// How long, in frames, a raid counts.
+pub const RAID_FRAMES: u32 = 5400;
+
+/// A base defense `TowerCaps=` caps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tower {
+    /// One that costs [`POWERED_COST`] or more and draws power.
+    Powered,
+    /// One whose weapons hit aircraft; `ground` when they hit the ground
+    /// too (a gattling cannon).
+    AntiAir { ground: bool },
+    /// Any other.
+    Other,
+}
+
+/// The weapons of `ty` it fires (not `NeverUse=`), with their projectiles.
+fn weapons<'r>(
+    rules: &'r RuleSet,
+    ty: &'r ObjectType,
+) -> impl Iterator<
+    Item = (
+        &'r crate::rules::weapon_type::WeaponType,
+        Option<&'r crate::rules::projectile_type::ProjectileType>,
+    ),
+> + 'r {
+    ty.weapon_list
+        .iter()
+        .flatten()
+        .filter_map(|name| rules.weapon(name))
+        .filter(|weapon| !weapon.never_use)
+        .map(|weapon| {
+            (
+                weapon,
+                weapon
+                    .projectile
+                    .as_deref()
+                    .and_then(|name| rules.projectile(name)),
+            )
+        })
+}
+
+/// A weapon's reach in cells.
+fn cells(weapon: &crate::rules::weapon_type::WeaponType) -> i32 {
+    if weapon.range_leptons < 0 {
+        64
+    } else {
+        weapon.range_leptons / 256
+    }
+}
+
+/// The farthest reach, in cells, of `ty`'s weapons that hit aircraft; 0
+/// without one.
+pub fn air_reach(rules: &RuleSet, ty: &ObjectType) -> i32 {
+    weapons(rules, ty)
+        .filter(|(_, projectile)| projectile.is_some_and(|projectile| projectile.aa))
+        .map(|(weapon, _)| cells(weapon))
+        .max()
+        .unwrap_or(0)
+}
+
+/// The farthest reach, in cells, of `ty`'s weapons that hit the ground (a
+/// weapon without a projectile does); `None` without one.
+fn ground_reach(rules: &RuleSet, ty: &ObjectType) -> Option<i32> {
+    weapons(rules, ty)
+        .filter(|(_, projectile)| projectile.is_none_or(|projectile| projectile.ag))
+        .map(|(weapon, _)| cells(weapon))
+        .max()
+}
+
+/// The stock Psychic Tower and Grand Cannon omit IsBaseDefense. Require
+/// a usable weapon so unarmed combat buildings do not consume tower slots.
+fn base_defense(rules: &RuleSet, ty: &ObjectType) -> bool {
+    ty.is_base_defense
+        || (ty.build_cat == Some(BuildCategory::Combat)
+            && ty.cost >= POWERED_COST
+            && ty.power < 0
+            && weapons(rules, ty).next().is_some())
+}
+
+/// The kind of base defense `ty` is to `TowerCaps=`; none for what is no
+/// base defense, a wall, a gate or a tank bunker.
+pub fn tower(rules: &RuleSet, ty: &ObjectType) -> Option<Tower> {
+    if ty.wall || ty.gate || ty.bunker || !base_defense(rules, ty) {
+        return None;
+    }
+    if ty.cost >= POWERED_COST && ty.power < 0 {
+        Some(Tower::Powered)
+    } else if air_reach(rules, ty) > 0 {
+        Some(Tower::AntiAir {
+            ground: ground_reach(rules, ty).is_some(),
+        })
+    } else {
+        Some(Tower::Other)
+    }
+}
+
+/// A flier: an aircraft, a jumpjet (a Rocketeer) or one considered an
+/// aircraft.
+fn flies(ty: &ObjectType) -> bool {
+    ty.category == ObjectCategory::Aircraft || ty.jumpjet || ty.considered_aircraft
+}
+
+/// What one `ty` flier weighs in the air threat: its `Cost=`; for one a
+/// spawner launches (`Spawned=`: a Carrier's Hornet, a Dreadnought's or a
+/// Boomer's missile), the most any type that `Spawns=`
+/// it pays per spawn (`Cost=` / `SpawnsNumber=`) when that is more. A
+/// Hornet costs 50, but its Carrier's 2000 buys three. It is read from the
+/// rules by type, so a flier weighs the same whether its spawner is seen,
+/// unknown or dead; one that no type spawns weighs its own `Cost=`.
+pub fn flier_worth(rules: &RuleSet, ty: &ObjectType) -> i64 {
+    let own = i64::from(ty.cost.max(0));
+    if !ty.spawned {
+        return own;
+    }
+    rules
+        .all_objects()
+        .filter(|spawner| {
+            spawner.spawns_number > 0
+                && spawner
+                    .spawns
+                    .as_deref()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(&ty.id))
+        })
+        .map(|spawner| i64::from(spawner.cost.max(0)) / i64::from(spawner.spawns_number))
+        .fold(own, i64::max)
+}
+
+// Both a full map diagonal and a modded weapon range can exceed
+// i32 when squared. Widen before either multiplication.
+fn distance_sq(a: (u16, u16), b: (u16, u16)) -> i64 {
+    let dx = i64::from(a.0) - i64::from(b.0);
+    let dy = i64::from(a.1) - i64::from(b.1);
+    dx * dx + dy * dy
+}
+
+/// The enemy fliers its commander knows that threaten its buildings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AirThreat {
+    /// Their worth ([`flier_worth`]) scaled by their health.
+    pub value: i64,
+    /// Each building they threaten lies in the reach of [`AIR_COVER`] or
+    /// more of its defenses that hit aircraft (none threatened: false).
+    pub covered: bool,
+}
+
+/// One of its standing buildings.
+struct Own<'r> {
+    cell: (u16, u16),
+    ty: &'r ObjectType,
+}
+
+fn own_buildings<'r>(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &'r RuleSet,
+    owner: InternedId,
+) -> Vec<Own<'r>> {
+    entities
+        .values_of_category_with_status(EntityCategory::Structure)
+        .filter(|(entity, status)| {
+            entity.owner() == owner && status.is_object_alive() && !status.in_limbo()
+        })
+        .filter_map(|(entity, _)| {
+            Some(Own {
+                cell: (entity.position.rx(), entity.position.ry()),
+                ty: interner.object_type(entity.type_ref(), rules)?,
+            })
+        })
+        .collect()
+}
+
+fn air_threat_of(
+    memory: &Memory,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    own: &[Own<'_>],
+) -> AirThreat {
+    let targets: Vec<(u16, u16)> = own
+        .iter()
+        .filter(|building| !building.ty.wall && !base_defense(rules, building.ty))
+        .map(|building| building.cell)
+        .collect();
+    let mut value = 0_i64;
+    let mut threatened = vec![false; targets.len()];
+    for object in memory.objects.values() {
+        if object.building {
+            continue;
+        }
+        let Some(ty) = interner.object_type(object.type_id, rules) else {
+            continue;
+        };
+        if !flies(ty) {
+            continue;
+        }
+        // A missile has no weapon of its own: it strikes where it lands.
+        let Some(reach) = ground_reach(rules, ty).or_else(|| ty.missile_spawn.then_some(0)) else {
+            continue;
+        };
+        let near = if ty.airport_bound {
+            AIR_REACH
+        } else {
+            reach + AIR_MARGIN
+        };
+        let near_sq = i64::from(near).pow(2);
+        let hit_sq = i64::from((reach + AIR_MARGIN).max(AIR_MARGIN * 2)).pow(2);
+        let mut threatens = false;
+        for (index, &cell) in targets.iter().enumerate() {
+            let distance = distance_sq(cell, object.cell);
+            if distance <= near_sq {
+                threatens = true;
+                // A jet's own reach is small; what it may strike is the
+                // building it is over.
+                if distance <= hit_sq {
+                    threatened[index] = true;
+                }
+            }
+        }
+        if threatens {
+            let health = i64::from(object.hp.max(0));
+            let most = i64::from(ty.strength.max(1));
+            value += flier_worth(rules, ty) * health.min(most) / most;
+        }
+    }
+    let defenses: Vec<((u16, u16), i64)> = own
+        .iter()
+        .filter(|building| base_defense(rules, building.ty))
+        .map(|building| (building.cell, air_reach(rules, building.ty)))
+        .filter(|&(_, reach)| reach > 0)
+        .map(|(cell, reach)| (cell, i64::from(reach).pow(2)))
+        .collect();
+    let mut any = false;
+    let covered = targets
+        .iter()
+        .zip(&threatened)
+        .filter(|&(_, &threatened)| threatened)
+        .all(|(&cell, _)| {
+            any = true;
+            defenses
+                .iter()
+                .filter(|&&(at, reach_sq)| distance_sq(at, cell) <= reach_sq)
+                .count()
+                >= AIR_COVER
+        });
+    AirThreat {
+        value,
+        covered: any && covered,
+    }
+}
+
+/// The enemy fliers in its commander's `memory` that threaten house
+/// `owner`'s buildings: an aircraft that reloads at an airfield
+/// within [`AIR_REACH`] cells of one, any other flier armed against the
+/// ground within its weapons' reach and [`AIR_MARGIN`] cells (a missile
+/// within [`AIR_MARGIN`] cells). Their worth ([`flier_worth`]),
+/// and whether each building in their reach (and [`AIR_MARGIN`], at least
+/// twice that) is already covered.
+pub fn air_threat(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    owner: InternedId,
+    memory: &Memory,
+) -> AirThreat {
+    let own = own_buildings(entities, interner, rules, owner);
+    air_threat_of(memory, interner, rules, &own)
+}
+
+/// The raid that counts at `frame`: the one its commander keeps to size its
+/// home guard (`raid`, seen at `raid_frame`: the biggest lately, which a
+/// smaller raid replaces only once it is old), for [`RAID_FRAMES`] frames
+/// after it saw it; 0 once older.
+pub fn recent_raid(raid: i64, raid_frame: u32, frame: u32) -> i64 {
+    if frame.saturating_sub(raid_frame) <= RAID_FRAMES {
+        raid.max(0)
+    } else {
+        0
+    }
+}
+
+/// One per `worth` of `value`, rounded up, held within `least..=most`.
+fn per(value: i64, worth: i64, least: usize, most: usize) -> usize {
+    let count = (value.max(0) as u64).div_ceil(worth as u64);
+    usize::try_from(count)
+        .unwrap_or(usize::MAX)
+        .clamp(least, most)
+}
+
+/// What house `owner`'s base defenses and power stand at, as `TowerCaps=`
+/// counts them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Towers {
+    /// What its power plants make less what its buildings draw, by type
+    /// (rated: not scaled by health, no Bio Reactor occupants).
+    pub spare_power: i64,
+    /// Its defenses that hit aircraft ([`Tower::AntiAir`]).
+    pub anti_air: usize,
+    /// Its power-hungry defenses ([`Tower::Powered`]).
+    pub powered: usize,
+    /// Its other defenses, and those that hit aircraft and the ground.
+    pub other: usize,
+    pub air: AirThreat,
+    /// The raid that counts ([`recent_raid`]).
+    pub raid: i64,
+}
+
+impl Towers {
+    /// House `owner`'s, as its commander's `memory` and recent `raid`
+    /// ([`recent_raid`]) weigh the threat.
+    pub fn of(
+        entities: &EntityStore,
+        interner: &StringInterner,
+        rules: &RuleSet,
+        owner: InternedId,
+        memory: Option<&Memory>,
+        raid: i64,
+    ) -> Self {
+        let own = own_buildings(entities, interner, rules, owner);
+        let mut towers = Self {
+            air: memory.map_or_else(AirThreat::default, |memory| {
+                air_threat_of(memory, interner, rules, &own)
+            }),
+            raid,
+            ..Self::default()
+        };
+        for building in &own {
+            towers.spare_power += i64::from(building.ty.power);
+            match tower(rules, building.ty) {
+                Some(Tower::Powered) => towers.powered += 1,
+                Some(Tower::AntiAir { ground }) => {
+                    towers.anti_air += 1;
+                    if ground {
+                        towers.other += 1;
+                    }
+                }
+                Some(Tower::Other) => towers.other += 1,
+                None => {}
+            }
+        }
+        towers
+    }
+
+    /// House `owner`'s at `frame`, as its own commander weighs the threat.
+    pub fn of_house(
+        entities: &EntityStore,
+        interner: &StringInterner,
+        houses: &Houses,
+        rules: &RuleSet,
+        owner: InternedId,
+        frame: u32,
+    ) -> Self {
+        let commander: Option<&CommanderState> =
+            houses.get(&owner).and_then(|house| house.vera_commander());
+        Self::of(
+            entities,
+            interner,
+            rules,
+            owner,
+            commander.map(|commander| &commander.memory),
+            commander.map_or(0, |commander| {
+                recent_raid(commander.army.raid, commander.army.raid_frame, frame)
+            }),
+        )
+    }
+
+    /// The most defenses that hit aircraft the threat calls for.
+    pub fn anti_air_cap(&self) -> usize {
+        per(self.air.value, AIR_WORTH, 1, AIR_MOST)
+    }
+
+    /// The most power-hungry defenses the raid calls for.
+    pub fn powered_cap(&self) -> usize {
+        per(self.raid, POWERED_WORTH, 1, POWERED_MOST)
+    }
+
+    /// The most other defenses the raid calls for.
+    pub fn other_cap(&self) -> usize {
+        per(self.raid, OTHER_WORTH, OTHER_LEAST, OTHER_MOST)
+    }
+
+    /// Whether its power has room for `ty`: what it draws does not take its
+    /// spare power below zero.
+    pub fn power_for(&self, ty: &ObjectType) -> bool {
+        ty.power >= 0 || self.spare_power >= -i64::from(ty.power)
+    }
+
+    /// Whether one more defense that hits aircraft is wanted: under its
+    /// cap, and not every building the threat hits covered.
+    pub fn anti_air_room(&self) -> bool {
+        self.anti_air < self.anti_air_cap() && !(self.air.value > 0 && self.air.covered)
+    }
+
+    /// Whether `TowerCaps=` lets the base plan build `ty` now.
+    pub fn allows(&self, rules: &RuleSet, ty: &ObjectType) -> bool {
+        let room = match tower(rules, ty) {
+            None => return true,
+            Some(Tower::Powered) => self.powered < self.powered_cap(),
+            Some(Tower::AntiAir { ground }) => {
+                self.anti_air_room() || (ground && self.other < self.other_cap())
+            }
+            Some(Tower::Other) => self.other < self.other_cap(),
+        };
+        room && self.power_for(ty)
+    }
+}
+
+#[cfg(all(test, tests_sim_a_b))]
+#[path = "ai_tower_caps_tests.rs"]
+mod tests;

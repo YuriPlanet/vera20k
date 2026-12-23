@@ -415,6 +415,10 @@ impl FerryState {
         self.armed
     }
 
+    pub fn has_routes(&self) -> bool {
+        !self.routes.is_empty()
+    }
+
     /// Drop the armed click; whether there was one.
     pub fn disarm(&mut self) -> bool {
         self.via_key = None;

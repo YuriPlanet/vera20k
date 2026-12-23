@@ -136,14 +136,7 @@ fn retail_guard_retreat(ramp: bool) {
                 entity.navigation.nav_com(),
                 Some(NavTargetRef::cell(x as u16, y as u16))
             );
-            assert_eq!(
-                sim.team_script_vm()
-                    .vm()
-                    .member_team
-                    .get(&member.id)
-                    .copied(),
-                Some(team)
-            );
+            assert_eq!(sim.team_script_vm().vm().team_of(member.id), Some(team));
         }
     } else {
         assert!(x >= 20 && y >= 20, "original refuses flat nearby cells");

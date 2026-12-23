@@ -27,7 +27,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::light_sources::LightingSources;
-use crate::sim::movement::ground_pose::position_world_coord;
+use crate::sim::movement::ground_pose::{object_get_coords, position_world_coord};
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
@@ -38,7 +38,6 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::DamageNote;
@@ -55,6 +54,12 @@ use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::publish_tiberium_cells;
 use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF64Bits, distance_3d_leptons};
+#[cfg(test)]
+pub(crate) use vera20k_sim_world::sim::crates::effects_state::CrateMultipliers;
+
+pub(crate) use vera20k_sim_world::sim::crates::effects_state::HEAL_PERIOD;
+use vera20k_sim_world::sim::crates::effects_state::HP_STEP;
+pub use vera20k_sim_world::sim::crates::effects_state::{UPGRADE_KINDS, UpgradeKind};
 
 /// Which `Techno` double a multiplier crate raises.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,76 +69,6 @@ pub(crate) enum Multiplier {
     /// `Techno+0x160`, the Firepower arm `0x00483222..0x00483248`.
     Firepower,
 }
-
-/// The object's crate multipliers, `Techno+0x158` (armor) and `Techno+0x160`
-/// (firepower). Under Ares, Ext+88/+80 retain permanent armor/firepower baselines
-/// separately from derived Techno+158/+160. The constructor seeds both baselines
-/// to 1.0; only the Armor and Firepower arms ([`apply_multiplier_crate`]) write
-/// these permanent baselines. Each arm skips a baseline that is not exactly 1.0.
-/// The attachment owner separately recomputes effective values, which live in
-/// the object's Ares part. The receiver's damage build reads the effective
-/// armor multiplier (`GameEntity::armor_multiplier`); `FireAt`'s damage build
-/// folds in the firepower one (`GameEntity::firepower_multiplier`,
-/// `0x006FE33D..0x006FE34D`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CrateMultipliers {
-    #[serde(default = "one")]
-    armor: NativeF64Bits,
-    #[serde(default = "one")]
-    firepower: NativeF64Bits,
-    /// VERA's Upgrade Crate Limit (`GameOptions::upgrade_crate_limit`): how
-    /// often the object took each upgrade crate, by [`UpgradeKind`]. Counted
-    /// only while the option is on; gamemd's own arms read the multipliers.
-    #[serde(default)]
-    levels: [u16; STOCK_UPGRADE_KINDS],
-    /// VERA's Extra Upgrade Crates (`GameOptions::extra_upgrade_crates`): how
-    /// often the object took the Range, Rate of Fire, HP and Healing crates.
-    #[serde(default)]
-    extra_levels: [u16; UPGRADE_KINDS - STOCK_UPGRADE_KINDS],
-}
-
-/// The upgrade crates an object keeps a count of: gamemd's Armor, Firepower
-/// and Speed under VERA's Upgrade Crate Limit, and VERA's Extra Upgrade
-/// Crates.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UpgradeKind {
-    Armor = 0,
-    Firepower = 1,
-    Speed = 2,
-    /// +25% weapon range a crate.
-    Range = 3,
-    /// +25% rate of fire a crate.
-    RateOfFire = 4,
-    /// +50% hit points a crate: the damage taken is divided through the
-    /// Armor crate's multiplier.
-    Hp = 5,
-    /// 2% of Strength healed every [`HEAL_PERIOD`] frames a crate.
-    Healing = 6,
-}
-
-pub const UPGRADE_KINDS: usize = 7;
-/// gamemd's three, which [`CrateMultipliers::levels`] counts.
-const STOCK_UPGRADE_KINDS: usize = 3;
-
-impl UpgradeKind {
-    pub const ALL: [Self; UPGRADE_KINDS] = [
-        Self::Armor,
-        Self::Firepower,
-        Self::Speed,
-        Self::Range,
-        Self::RateOfFire,
-        Self::Hp,
-        Self::Healing,
-    ];
-}
-
-/// The extra kinds' steps a crate: +25% range, +25% rate of fire, +50% hit
-/// points, and 2% of Strength healed every [`HEAL_PERIOD`] frames.
-const RANGE_STEP: f64 = 0.25;
-const ROF_STEP: f64 = 0.25;
-const HP_STEP: f64 = 0.5;
-pub(crate) const HEAL_PERIOD: u32 = 45;
-const HEAL_PERCENT: i32 = 2;
 
 /// A stack of Speed crates ends at three times the speed.
 const SPEED_STACK_CAP: f64 = 3.0;
@@ -174,158 +109,6 @@ pub(crate) fn speed_crate_changes(magnitude: NativeF64Bits, level: u16) -> bool 
     (speed_level_ratio(magnitude, level) - 1.0).abs() > 1e-9
 }
 
-fn one() -> NativeF64Bits {
-    NativeF64Bits::ONE
-}
-
-impl Default for CrateMultipliers {
-    /// The constructor's 1.0 seeds.
-    fn default() -> Self {
-        Self {
-            armor: NativeF64Bits::ONE,
-            firepower: NativeF64Bits::ONE,
-            levels: [0; STOCK_UPGRADE_KINDS],
-            extra_levels: [0; UPGRADE_KINDS - STOCK_UPGRADE_KINDS],
-        }
-    }
-}
-
-impl crate::util::sparse::SparseDefault for CrateMultipliers {
-    fn sparse_default() -> &'static Self {
-        const DEFAULT: CrateMultipliers = CrateMultipliers {
-            armor: NativeF64Bits::ONE,
-            firepower: NativeF64Bits::ONE,
-            levels: [0; STOCK_UPGRADE_KINDS],
-            extra_levels: [0; UPGRADE_KINDS - STOCK_UPGRADE_KINDS],
-        };
-        &DEFAULT
-    }
-}
-
-impl CrateMultipliers {
-    /// How many `kind` crates the object took under the Upgrade Crate Limit
-    /// or Extra Upgrade Crates.
-    pub(crate) fn level(&self, kind: UpgradeKind) -> u16 {
-        let index = kind as usize;
-        match index.checked_sub(STOCK_UPGRADE_KINDS) {
-            None => self.levels[index],
-            Some(extra) => self.extra_levels[extra],
-        }
-    }
-
-    /// Every kind taken at least once, with its count.
-    pub fn upgrades(&self) -> impl Iterator<Item = (UpgradeKind, u16)> + '_ {
-        UpgradeKind::ALL
-            .into_iter()
-            .map(|kind| (kind, self.level(kind)))
-            .filter(|(_, level)| *level > 0)
-    }
-
-    /// Whether a stock Armor or Firepower crate was taken without an Upgrade
-    /// Crate Limit, which counts nothing: the multiplier away from 1 (factoring
-    /// out any `UpgradeKind::Hp` contribution to `armor`).
-    pub(crate) fn stock_taken(&self, kind: UpgradeKind) -> bool {
-        match kind {
-            UpgradeKind::Armor => {
-                let mut expected = 1.0_f64;
-                let step = |n: u16| 1.0 + HP_STEP * f64::from(n);
-                for n in 0..self.level(UpgradeKind::Hp) {
-                    expected = (expected * (step(n.saturating_add(1)) / step(n))).min(f64::MAX);
-                }
-                self.armor != NativeF64Bits::from_bits(expected.to_bits())
-            }
-            UpgradeKind::Firepower => self.firepower != NativeF64Bits::ONE,
-            _ => false,
-        }
-    }
-
-    /// Whether the object took any counted upgrade crate.
-    pub(crate) fn has_levels(&self) -> bool {
-        self.levels != [0; STOCK_UPGRADE_KINDS]
-            || self.extra_levels != [0; UPGRADE_KINDS - STOCK_UPGRADE_KINDS]
-    }
-
-    /// The stock kinds' counts, for the state hash.
-    pub(crate) const fn levels(&self) -> [u16; STOCK_UPGRADE_KINDS] {
-        self.levels
-    }
-
-    /// The extra kinds' counts, for the state hash.
-    pub(crate) const fn extra_levels(&self) -> [u16; UPGRADE_KINDS - STOCK_UPGRADE_KINDS] {
-        self.extra_levels
-    }
-
-    /// One more `kind` crate taken.
-    pub(crate) fn bump(&mut self, kind: UpgradeKind) {
-        let index = kind as usize;
-        let level = match index.checked_sub(STOCK_UPGRADE_KINDS) {
-            None => &mut self.levels[index],
-            Some(extra) => &mut self.extra_levels[extra],
-        };
-        *level = level.saturating_add(1);
-    }
-
-    /// Test seam: `kind` at `level` crates, the factors it scales with it.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_level_for_test(&mut self, kind: UpgradeKind, level: u16) {
-        let index = kind as usize;
-        match index.checked_sub(STOCK_UPGRADE_KINDS) {
-            None => self.levels[index] = level,
-            Some(extra) => self.extra_levels[extra] = level,
-        }
-    }
-
-    /// Whether the object took any Range crate.
-    pub(crate) fn has_range(&self) -> bool {
-        self.level(UpgradeKind::Range) > 0
-    }
-
-    /// The weapon range factor of the Range crates taken.
-    pub(crate) fn range_factor(&self) -> f64 {
-        1.0 + RANGE_STEP * f64::from(self.level(UpgradeKind::Range))
-    }
-
-    /// The rearm delay factor of the Rate of Fire crates taken: exactly 1.0
-    /// without one.
-    pub(crate) fn rof_factor(&self) -> f64 {
-        1.0 / (1.0 + ROF_STEP * f64::from(self.level(UpgradeKind::RateOfFire)))
-    }
-
-    /// The hit points the Healing crates taken heal every [`HEAL_PERIOD`]
-    /// frames out of `strength`; 0 without one.
-    pub(crate) fn heal_amount(&self, strength: i32) -> i32 {
-        let level = i32::from(self.level(UpgradeKind::Healing));
-        if level == 0 {
-            return 0;
-        }
-        (strength.saturating_mul(HEAL_PERCENT).saturating_mul(level) / 100).max(1)
-    }
-
-    /// Permanent armor crate baseline (Ares Ext+88), never an AE product:
-    /// `Techno+0x158` itself in a game Ares doesn't play in.
-    pub(crate) const fn crate_armor(self) -> NativeF64Bits {
-        self.armor
-    }
-
-    /// Permanent firepower crate baseline (Ares Ext+80), never an AE product:
-    /// `Techno+0x160` itself in a game Ares doesn't play in.
-    pub(crate) const fn crate_firepower(self) -> NativeF64Bits {
-        self.firepower
-    }
-
-    /// Install a fixture's armor multiplier.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_armor_multiplier_for_test(&mut self, value: NativeF64Bits) {
-        self.armor = value;
-    }
-
-    /// Install a fixture's firepower multiplier.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_firepower_multiplier_for_test(&mut self, value: NativeF64Bits) {
-        self.firepower = value;
-    }
-}
-
 /// Ground-layer objects within `radius` of `center`, in layer order, with the
 /// native `Sqrt_Approx`/`ftol` distance and strict `<` (`0x00482E38..0x00482E51`).
 fn ground_members_in_radius(
@@ -339,13 +122,16 @@ fn ground_members_in_radius(
         .iter()
         .copied()
         .filter(|&id| {
-            substrate.entities.get(id).is_some_and(|entity| {
-                let position = position_world_coord(&entity.position);
-                distance_3d_leptons(
-                    [center.x, center.y, center.z],
-                    [position.x, position.y, position.z],
-                ) < radius
-            })
+            let Some((entity, status)) = substrate.entities.get_with_status(id) else {
+                return false;
+            };
+            // Use the foundation center for buildings. Keep the object's
+            // retained elevation, including any height above the ground.
+            let position = object_get_coords(entity, status.on_bridge(), None);
+            distance_3d_leptons(
+                [center.x, center.y, center.z],
+                [position.x, position.y, position.z],
+            ) < radius
         })
         .collect()
 }
@@ -405,8 +191,8 @@ pub(crate) fn apply_multiplier_crate(
         };
         let level = entity.seldom.crate_multipliers.level(kind);
         let current = match which {
-            Multiplier::Armor => entity.seldom.crate_multipliers.armor,
-            Multiplier::Firepower => entity.seldom.crate_multipliers.firepower,
+            Multiplier::Armor => entity.seldom.crate_multipliers.armor(),
+            Multiplier::Firepower => entity.seldom.crate_multipliers.firepower(),
         };
         let next = match limit {
             None => {
@@ -430,8 +216,8 @@ pub(crate) fn apply_multiplier_crate(
         };
         let multipliers = &mut *entity.seldom.crate_multipliers;
         match which {
-            Multiplier::Armor => multipliers.armor = next,
-            Multiplier::Firepower => multipliers.firepower = next,
+            Multiplier::Armor => multipliers.raise_armor(next),
+            Multiplier::Firepower => multipliers.raise_firepower(next),
         }
         if limit.is_some() {
             multipliers.bump(kind);
@@ -491,10 +277,10 @@ pub(crate) fn apply_extra_crate(
         let multipliers = &mut *entity.seldom.crate_multipliers;
         if kind == UpgradeKind::Hp {
             let step = |n: u16| 1.0 + HP_STEP * f64::from(n);
-            let value = (f64::from_bits(multipliers.armor.bits())
+            let value = (f64::from_bits(multipliers.armor().bits())
                 * (step(level.saturating_add(1)) / step(level)))
             .min(f64::MAX);
-            multipliers.armor = NativeF64Bits::from_bits(value.to_bits());
+            multipliers.raise_armor(NativeF64Bits::from_bits(value.to_bits()));
         }
         multipliers.bump(kind);
         if ares && kind == UpgradeKind::Hp {
@@ -768,7 +554,6 @@ pub(super) fn apply_tiberium_crate(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -830,7 +615,6 @@ pub(super) fn apply_tiberium_crate(
             sounds,
             lighting_sources,
             projectiles,
-            waves,
             houses,
             map,
             dirty_cells,
@@ -881,7 +665,6 @@ pub(super) fn apply_tiberium_crate(
                 sounds,
                 lighting_sources,
                 projectiles,
-                waves,
                 houses,
                 map,
                 dirty_cells,
@@ -1026,7 +809,6 @@ pub(super) fn apply_explosion_crate(
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &mut sim.houses,
                 &sim.effect_anims,
                 &mut sim.map.resolved_terrain,
@@ -1079,7 +861,6 @@ pub(super) fn apply_napalm_crate(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -1119,7 +900,6 @@ pub(super) fn apply_napalm_crate(
             &mut *lifecycle_test_events,
             &mut *sounds,
             &mut *projectiles,
-            &mut *waves,
             &mut *resolved_terrain,
             shared_cell_dummy,
             &mut *overlay_grid,
@@ -1465,6 +1245,10 @@ pub(super) fn place_unit_crate(
 }
 
 #[cfg(all(test, tests_sim_c_g))]
+#[path = "radius_tests.rs"]
+mod radius_tests;
+
+#[cfg(all(test, tests_sim_c_g))]
 mod extra_upgrade_tests {
     use super::*;
 
@@ -1497,7 +1281,10 @@ mod extra_upgrade_tests {
         assert_eq!(m.rof_factor(), 0.8);
         assert_eq!(m.heal_amount(200), 4);
         assert_eq!(m.heal_amount(10), 1);
-        assert_eq!(m.levels(), [0; STOCK_UPGRADE_KINDS]);
+        assert_eq!(
+            m.levels(),
+            [0; vera20k_sim_world::sim::crates::effects_state::STOCK_UPGRADE_KINDS]
+        );
         assert_eq!(m.extra_levels(), [2, 1, 0, 1]);
     }
 

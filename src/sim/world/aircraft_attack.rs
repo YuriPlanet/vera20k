@@ -59,6 +59,7 @@ pub(crate) fn aircraft_reengage(
     playfield_bounds: Option<PlayfieldBounds>,
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -85,6 +86,7 @@ pub(crate) fn aircraft_reengage(
         playfield_bounds,
         occupancy,
         entities,
+        spawn_managers,
         voxel_anims,
         interner,
         terrain_objects,
@@ -164,10 +166,9 @@ pub(crate) fn aircraft_approach(
     let object = interner
         .object_type(entity.type_ref(), rules)
         .expect("aircraft type");
-    if combat_weapon::aircraft_strafes(rules, object, entity.veterancy.rank()) {
-        let weapon = combat_weapon::primary_for_tier(object, entity.veterancy.rank())
-            .and_then(|name| rules.weapon(name))
-            .expect("strafe classifier's weapon");
+    if combat_weapon::aircraft_strafes(rules, object, entity) {
+        let weapon =
+            combat_weapon::own_primary(entity, object, rules).expect("strafe classifier's weapon");
         let distance = crate::sim::combat::object_distance_to(
             entity.stable_id(),
             &target,
