@@ -14,6 +14,17 @@ VERA20k folder (the working directory, or the app's data folder on Android):
   Windows where available). A session that did not exit cleanly is reported on
   the next start.
 
+## Native crash capture
+
+On Windows, fatal hardware faults (access violation, illegal instruction, stack
+overflow, integer divide-by-zero) are caught by both a first-chance vectored
+exception handler and the unhandled-exception filter, while Rust panics go
+through the panic hook. Only one path writes the report. The pre-started
+`--crash-helper` process writes `logs/crashes/<run>/minidump.dmp` and updates
+`signal.txt`/`report.txt`. `std::process::abort()` uses Windows fast-fail, which
+bypasses user-mode exception handlers: the next start still reports the unclean
+session, but no minidump is written.
+
 ## Line format
 
 ```text

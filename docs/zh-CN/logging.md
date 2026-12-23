@@ -11,6 +11,15 @@ VERA20k 每次运行写一份当前日志。桌面版与 Android 位于 VERA20k 
   （`report.txt`、`meta.json`、`ra2-tail.log`，Windows 可用时还有 minidump）。
   上次未正常退出的会话会在下次启动时报告。
 
+## 原生崩溃捕获
+
+Windows 上，致命硬件异常（访问冲突、非法指令、栈溢出、整数除零）同时由首机会
+向量异常处理器（VEH）和未处理异常过滤器（UEF）接住，Rust panic 走 panic hook；
+同一次异常只有一条路径写报告。预启动的 `--crash-helper` 进程生成
+`logs/crashes/<run>/minidump.dmp` 并更新 `signal.txt`/`report.txt`。
+`std::process::abort()` 使用 Windows fast-fail，会绕过用户态异常处理器：下次启动
+仍能识别未正常退出，但不会生成 minidump。
+
 ## 行格式
 
 ```text
