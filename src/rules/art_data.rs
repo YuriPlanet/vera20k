@@ -2584,29 +2584,29 @@ fn read_laser_trail_attachments(
     registry: &crate::rules::laser_trail_type::LaserTrailRegistry,
 ) -> Vec<crate::rules::laser_trail_type::LaserTrailAttachment> {
     use crate::rules::laser_trail_type::{LaserTrailAttachment, MAX_LASER_TRAILS_PER_OBJECT};
-    let mut attachments = Vec::new();
-    for slot in 0..MAX_LASER_TRAILS_PER_OBJECT {
-        let type_key = format!("LaserTrail{slot}.Type");
-        let name = crate::rules::phobos_switch::phobos_read(|| {
-            section.read_name(&type_key, 2048).map(str::to_owned)
-        });
-        let Some(name) = name else { break };
-        let Some(type_index) = registry.find(&name) else {
-            break;
-        };
-        let flh = crate::rules::phobos_switch::phobos_read(|| {
-            section.read_phobos_coord3(&format!("LaserTrail{slot}.FLH"), [0, 0, 0])
-        });
-        let on_turret = crate::rules::phobos_switch::phobos_read(|| {
-            section.read_phobos_bool(&format!("LaserTrail{slot}.IsOnTurret"), false)
-        });
-        attachments.push(LaserTrailAttachment {
-            type_index,
-            flh,
-            on_turret,
-        });
-    }
-    attachments
+    crate::rules::phobos_switch::phobos_read(|| {
+        let mut attachments = Vec::new();
+        for slot in 0..MAX_LASER_TRAILS_PER_OBJECT {
+            let type_key = format!("LaserTrail{slot}.Type");
+            let Some(name) = section.read_name(&type_key, 2048).map(str::to_owned) else {
+                break;
+            };
+            let Some(type_index) = registry.find(&name) else {
+                break;
+            };
+            let flh = section.read_phobos_coord3(&format!("LaserTrail{slot}.FLH"), [0, 0, 0]);
+            let on_turret = section.read_phobos_bool(
+                &format!("LaserTrail{slot}.IsOnTurret"),
+                false,
+            );
+            attachments.push(LaserTrailAttachment {
+                type_index,
+                flh,
+                on_turret,
+            });
+        }
+        attachments
+    })
 }
 
 impl ArtRegistry {

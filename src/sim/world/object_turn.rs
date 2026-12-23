@@ -1739,6 +1739,15 @@ impl Simulation {
                         next
                     }
                 };
+                if self.projectiles.get(stable_id).is_some() {
+                    emit_projectile_laser_trail_sample(
+                        &self.substrate.entities,
+                        &self.projectiles,
+                        &mut self.lifecycle_outputs,
+                        stable_id,
+                        rules,
+                    );
+                }
                 if let Err(error) =
                     visit_full_turn(self, stable_id, rules, &mut object_ctx, &mut outcome, None)
                 {
@@ -2175,6 +2184,19 @@ impl Simulation {
                 let phase4_appended_mark = self.substrate.logic.append_watermark();
                 let phase4_removals_before = self.substrate.logic.removals();
                 if !bullet_ids.is_empty() {
+                    // Phobos `Ext/Bullet/Hooks.cpp:99-124` updates a trail at
+                    // the start of BulletClass::AI, before flight moves it.
+                    // Output copy-only pre-move state for the presentation
+                    // owner; nothing in simulation state or RNG changes.
+                    for &id in bullet_ids.iter() {
+                        emit_projectile_laser_trail_sample(
+                            &self.substrate.entities,
+                            &self.projectiles,
+                            &mut self.lifecycle_outputs,
+                            id,
+                            rules,
+                        );
+                    }
                     let post_flight_bullets = {
                         let _area = crate::sim::frame_profile::area(
                             crate::sim::frame_profile::phase::BULLETS,
@@ -2725,6 +2747,33 @@ fn visit_live_object(
     #[cfg(not(feature = "debug-tools"))]
     let _ = debug_before;
     Ok(None)
+}
+
+/// Emit a copy-only pre-move projectile sample for Phobos LaserTrail
+/// presentation. Called at the start of a projectile's Bullet AI in both the
+/// batched (`Phase 4a`) and serial live-object turn passes.
+fn emit_projectile_laser_trail_sample(
+    entities: &EntityStore,
+    projectiles: &crate::sim::projectile::ProjectileStore,
+    lifecycle_outputs: &mut FrameChannel<crate::sim::world::LifecycleOutput>,
+    id: u64,
+    rules: &RuleSet,
+) {
+    if !rules.phobos() || rules.art().laser_trails().is_empty() {
+        return;
+    }
+    let Some(projectile) = projectiles.get(id) else {
+        return;
+    };
+    let owner = entities.get(projectile.source_id()).map(|entity| entity.owner());
+    let sample = crate::sim::world::ProjectileLaserTrailSample {
+        id,
+        projectile_type: projectile.payload().projectile_type(),
+        owner,
+        position: projectile.position(),
+        velocity: projectile.velocity(),
+    };
+    lifecycle_outputs.emit(crate::sim::world::LifecycleOutput::ProjectileLaserTrailSample(sample));
 }
 
 impl Simulation {

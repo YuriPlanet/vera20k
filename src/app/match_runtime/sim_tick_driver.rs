@@ -3743,6 +3743,16 @@ fn finish_simulation_frame(
         .is_some_and(crate::rules::ruleset::RuleSet::ares);
         let viewer_only = state.match_state.is_watching()
             || state.match_state.match_diagnostics.is_replay_playback();
+        let projectile_laser_samples: std::collections::BTreeMap<
+            u64,
+            crate::sim::world::ProjectileLaserTrailSample,
+        > = drained_lifecycle_outputs
+            .iter()
+            .filter_map(|output| match output {
+                LifecycleOutput::ProjectileLaserTrailSample(sample) => Some((sample.id, *sample)),
+                _ => None,
+            })
+            .collect();
         for output in drained_lifecycle_outputs {
             if let Some(cursor_clear) = state
                 .match_state
@@ -3977,6 +3987,7 @@ fn finish_simulation_frame(
                         .detail_mut()
                         .record_logic_visit();
                 }
+                LifecycleOutput::ProjectileLaserTrailSample(_) => {}
                 LifecycleOutput::LaserUpdate { frame } => {
                     let _laser = state.process_assets.shared_cell_dummy.detach();
                     let runtime = state.match_state.sim_runtime.runtime();
@@ -3995,6 +4006,7 @@ fn finish_simulation_frame(
                             rules,
                             frame,
                             &|owner| house_laser_rgb(Some(runtime), colors, owner),
+                            &projectile_laser_samples,
                             lasers,
                             electric_bolts,
                             radiation_beams,

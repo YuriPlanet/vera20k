@@ -465,4 +465,55 @@ mod tests {
             vec![1, 0]
         );
     }
+
+    #[test]
+    fn invalid_numeric_values_keep_the_phobos_defaults_and_keys_are_case_sensitive() {
+        let ini = IniFile::from_str(
+            "[LaserTrailTypes]\n0=Bad\n\n[Bad]\n\
+             Thickness=abc\nSegmentLength=oops\nFadeDuration=bad\n\
+             Bolt.Arcs=nope\nBeam.Amplitude=nan? \nColor=10,20\n\
+             thickness=99\nsegmentlength=999\n",
+        );
+        let registry = LaserTrailRegistry::from_ini(&ini);
+        let trail = registry.get(0).unwrap();
+        assert_eq!(trail.thickness, 4);
+        assert_eq!(trail.segment_length, 128);
+        assert_eq!(trail.fade_duration, None);
+        assert_eq!(trail.bolt_arcs, 8);
+        assert_eq!(trail.beam_amplitude, 40.0);
+        assert_eq!(trail.color, [255, 0, 0]);
+    }
+
+    #[test]
+    fn art_attachment_slots_stop_at_the_documented_sixty_four_cap() {
+        let mut ini = String::from("[LaserTrailTypes]\n0=TRAIL\n\n[TRAIL]\n[UNIT]\n");
+        for slot in 0..70 {
+            ini.push_str(&format!("LaserTrail{slot}.Type=TRAIL\n"));
+        }
+        let ini = IniFile::from_str(&ini);
+        let art = ArtRegistry::from_ini(&ini);
+        let attachments = &art.get("UNIT").unwrap().laser_trail_attachments;
+        assert_eq!(attachments.len(), usize::from(MAX_LASER_TRAILS_PER_OBJECT));
+        assert!(attachments.iter().all(|attachment| attachment.type_index == 0));
+    }
+
+    #[test]
+    fn art_attachment_reads_are_recorded_under_the_phobos_reader() {
+        let ini = IniFile::from_str(
+            "[LaserTrailTypes]\n0=TRAIL\n\n[TRAIL]\n\n[UNIT]\n\
+             LaserTrail0.Type=TRAIL\nLaserTrail0.FLH=1,2,3\nLaserTrail0.IsOnTurret=yes\n",
+        );
+        let (_, reads) = crate::rules::ares_switch::record(|| ArtRegistry::from_ini(&ini));
+        let phobos: Vec<_> = reads.phobos_only().collect();
+        for key in [
+            "LaserTrail0.Type",
+            "LaserTrail0.FLH",
+            "LaserTrail0.IsOnTurret",
+        ] {
+            assert!(
+                phobos.contains(&("UNIT", key)),
+                "{key} must be attributed to Phobos, got {phobos:?}"
+            );
+        }
+    }
 }

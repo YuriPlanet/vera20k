@@ -3,17 +3,22 @@
 //! Evidence: Phobos `src/New/Entity/LaserTrailClass.{h,cpp}` (trail history,
 //! segment spacing, IgnoreVertical, Laser/EBolt/RadBeam births),
 //! `Ext/Techno/Body.Update.cpp` and `Ext/Techno/Hooks.cpp` (per-tick FLH,
-//! cloaking and transport reset), `Ext/Bullet/{Body,Hooks}.cpp` (position plus
-//! velocity pre-draw and type replacement), `Ext/VoxelAnim/{Body,Hooks}.cpp`
-//! (visibility and owner house).
+//! cloaking and transport reset), `Ext/Foot/Body.cpp` (type rebuild and native
+//! tube enter/exit), `New/Entity/AttachEffectClass.cpp` (non-intrinsic trails
+//! per live instance), `Ext/Bullet/{Body,Hooks}.cpp` (pre-move sample plus
+//! velocity and type replacement), `Ext/VoxelAnim/{Body,Hooks}.cpp`
+//! (visibility and owner house), `Ext/House/Hooks.cpp` (owner colour change)
+//! and `New/Type/Affiliated/DropPodTypeClass.cpp` (landing cleanup).
 //!
 //! The history lives here, in the app presentation state, and never enters
 //! `Simulation`, saves, hashes or RNG: it only reads the live objects each
-//! logic frame and submits ordinary `LaserDraw`/`EBolt`/`RadBeam` effects to
-//! the existing presentation owners. The only approximation is the EBolt
-//! `phase`, derived from a presentation-only sequence instead of drawing the
-//! process Main RNG (which is not simulation-owned and must not be perturbed
-//! by this effect).
+//! logic frame (projectiles through the pre-move sample stream emitted by the
+//! live-object turn pass) and
+//! submits ordinary `LaserDraw`/`EBolt`/`RadBeam` effects to the existing
+//! presentation owners. Documented residual: the EBolt `phase` comes from a
+//! presentation-only sequence instead of the process Main RNG, `IsHideable`
+//! stays inert because Phobos gates it on its client-global
+//! `HideLaserTrailEffects` setting, and trail history is not serialized.
 
 use std::collections::BTreeMap;
 
@@ -30,7 +35,7 @@ use crate::sim::combat::laser::{LaserBirth, LaserColor};
 use crate::sim::combat::radiation_beam::{BeamHouseColor, RadiationBeamBirth};
 use crate::sim::intern::InternedId;
 use crate::sim::projectile::{ProjectileCoord, ProjectileVelocity};
-use crate::sim::world::Simulation;
+use crate::sim::world::{ProjectileLaserTrailSample, Simulation};
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
 
 /// Phobos thick beams loop once per width line; cap authored values so a
@@ -44,9 +49,20 @@ enum TrailOwnerKey {
     VoxelAnim(u64),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TrailOrigin {
+    /// A trail listed by the TechnoType's ART `LaserTrailN.*` slots.
+    Intrinsic,
+    /// A `LaserTrail.Type` attached by an active Phobos AttachEffect
+    /// (`AttachEffectClass.cpp:93`); `attach_type_index` keeps multiple
+    /// instances of the same type distinct.
+    AttachEffect { attach_type_index: usize },
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct TrailRuntime {
     type_index: u32,
+    origin: TrailOrigin,
     flh: [i32; 3],
     on_turret: bool,
     last_location: Option<ProjectileCoord>,
@@ -57,8 +73,19 @@ pub(crate) struct TrailRuntime {
 
 impl TrailRuntime {
     fn new(type_index: u32, color: [u8; 3], flh: [i32; 3], on_turret: bool) -> Self {
+        Self::new_with_origin(type_index, color, flh, on_turret, TrailOrigin::Intrinsic)
+    }
+
+    fn new_with_origin(
+        type_index: u32,
+        color: [u8; 3],
+        flh: [i32; 3],
+        on_turret: bool,
+        origin: TrailOrigin,
+    ) -> Self {
         Self {
             type_index,
+            origin,
             flh,
             on_turret,
             last_location: None,
@@ -72,10 +99,21 @@ impl TrailRuntime {
 #[derive(Debug, Clone)]
 struct OwnerTrails {
     last_seen: u64,
+    /// TechnoType key (`ObjectType` interned ID) so a type conversion rebuilds
+    /// the intrinsic trails and drops the old FLH/IsOnTurret layout
+    /// (`Ext/Foot/Body.cpp::UpdateTypeData`).
+    object_type: Option<InternedId>,
     /// Bullet type key (`ProjectileType` interned ID) so a projectile type
     /// replacement rebuilds its trails (`Ext/Bullet/Body.cpp` `ClearLaserTrails`
     /// path).
     projectile_type: Option<InternedId>,
+    owner_house: Option<InternedId>,
+    /// Phobos `FootExt::IsInTunnelState`, fed by the `FootClass::TunnelAI`
+    /// hooks. Those hooks (`UnitClass` `0x735A26`/`0x736005`, `InfantryClass`
+    /// `0x51B389`/`0x51BA94`) sit in the native map-tube movement VERA models
+    /// through `GameEntity::active_tube()`; VERA's separate `TunnelRuntime`
+    /// locomotor is the subterranean Tunnel locomotor and is not this state.
+    in_tunnel: bool,
     trails: Vec<TrailRuntime>,
 }
 
@@ -114,6 +152,7 @@ impl LaserTrails {
         rules: &RuleSet,
         frame: i32,
         house_laser_rgb: &impl Fn(InternedId) -> [u8; 3],
+        projectile_samples: &BTreeMap<u64, ProjectileLaserTrailSample>,
         lasers: &mut Lasers,
         electric_bolts: &mut ElectricBolts,
         radiation_beams: &mut RadiationBeams,
@@ -142,7 +181,15 @@ impl LaserTrails {
             house_laser_rgb,
             &mut spawned,
         );
-        self.update_projectiles(sim, rules, tick, registry, house_laser_rgb, &mut spawned);
+        self.update_projectiles(
+            sim,
+            rules,
+            tick,
+            registry,
+            projectile_samples,
+            house_laser_rgb,
+            &mut spawned,
+        );
         self.update_voxel_anims(sim, rules, tick, registry, house_laser_rgb, &mut spawned);
 
         self.owners.retain(|_, owner| owner.last_seen == tick);
@@ -195,6 +242,7 @@ impl LaserTrails {
         let terrain = sim.resolved_terrain();
         let terrain_objects = sim.terrain_objects();
         let frame_u32 = sim.session().binary_frame() as u32;
+        let attach_types = rules.attach_effect_types();
 
         for slot in entities.live_slots() {
             let Some(entity) = slot.entity() else {
@@ -203,16 +251,11 @@ impl LaserTrails {
             let Some(obj) = sim.interner().object_type(entity.type_ref(), rules) else {
                 continue;
             };
-            let Some(art_entry) = art.get(&obj.image).or_else(|| art.get(&obj.id)) else {
-                continue;
-            };
-            if art_entry.laser_trail_attachments.is_empty() {
-                continue;
-            }
             let key = TrailOwnerKey::Techno(slot.id());
             if slot.status().in_limbo() {
                 if let Some(owner) = self.owners.get_mut(&key) {
                     owner.last_seen = tick;
+                    owner.in_tunnel = false;
                     for trail in &mut owner.trails {
                         // EnterTransport: Visible=false, LastLocation unset.
                         trail.visible = false;
@@ -222,12 +265,39 @@ impl LaserTrails {
                 continue;
             }
 
+            let art_entry = art.get(&obj.image).or_else(|| art.get(&obj.id));
+            let intrinsic_attachments = art_entry
+                .map(|entry| entry.laser_trail_attachments.as_slice())
+                .unwrap_or(&[]);
+            let mut desired_attach: Vec<(usize, u32)> = Vec::new();
+            for instance in entity.phobos_attach_effects().instances() {
+                let attach_type_index = instance.type_index();
+                let Some(attach_type) = attach_types.types().get(attach_type_index) else {
+                    continue;
+                };
+                let Some(name) = attach_type.laser_trail_type.as_deref() else {
+                    continue;
+                };
+                let Some(trail_type_index) = registry.find(name) else {
+                    continue;
+                };
+                desired_attach.push((attach_type_index, trail_type_index));
+            }
+            if intrinsic_attachments.is_empty() && desired_attach.is_empty() {
+                self.owners.remove(&key);
+                continue;
+            }
+
             let owner_id = slot.owner();
+            let current_type = entity.type_ref();
             let owner = self.owners.entry(key).or_insert_with(|| OwnerTrails {
                 last_seen: tick,
+                object_type: Some(current_type),
                 projectile_type: None,
+                owner_house: Some(owner_id),
+                in_tunnel: false,
                 trails: build_techno_trails(
-                    &art_entry.laser_trail_attachments,
+                    intrinsic_attachments,
                     registry,
                     Some(owner_id),
                     house_laser_rgb,
@@ -235,12 +305,61 @@ impl LaserTrails {
             });
             owner.last_seen = tick;
 
+            if owner.object_type != Some(current_type) {
+                let old = std::mem::take(&mut owner.trails);
+                let mut rebuilt = build_techno_trails(
+                    intrinsic_attachments,
+                    registry,
+                    Some(owner_id),
+                    house_laser_rgb,
+                );
+                // FootExt::UpdateTypeData rebuilds only the type's trails and
+                // preserves non-intrinsic AttachEffect trails after them.
+                rebuilt.extend(
+                    old.into_iter()
+                        .filter(|trail| matches!(trail.origin, TrailOrigin::AttachEffect { .. })),
+                );
+                owner.trails = rebuilt;
+                owner.object_type = Some(current_type);
+            }
+            if owner.owner_house != Some(owner_id) {
+                owner.owner_house = Some(owner_id);
+                refresh_house_colors(&mut owner.trails, registry, Some(owner_id), house_laser_rgb);
+            }
+            reconcile_attach_effect_trails(
+                &mut owner.trails,
+                &desired_attach,
+                registry,
+                Some(owner_id),
+                house_laser_rgb,
+            );
+
             let source =
                 FireSource::of_entity(entity, slot.body_facing(), slot.attack_target().target());
             let cloak_state = entity.cloak().map(|cloak| cloak.state()).unwrap_or(0);
             let rx = entity.position.rx();
             let ry = entity.position.ry();
             let is_drop_pod = entity.ares_drop_pod().is_some();
+            // FootClass::TunnelAI enter/exit (Phobos `FootExt::IsInTunnelState`)
+            // at the native map-tube movement hooks, not the custom Tunnel
+            // locomotor (`TunnelRuntime`).
+            let in_tunnel = entity.active_tube().is_some();
+            if in_tunnel && !owner.in_tunnel {
+                // UpdateOnTunnelEnter: Visible=false, LastLocation unset.
+                for trail in &mut owner.trails {
+                    trail.visible = false;
+                    trail.last_location = None;
+                }
+            } else if !in_tunnel && owner.in_tunnel {
+                // Phobos only clears LastLocation on entry; an object can exit
+                // a tube far from its last tunnel-side sample, which would
+                // otherwise draw one segment across the map. Start the first
+                // outside sample fresh instead.
+                for trail in &mut owner.trails {
+                    trail.last_location = None;
+                }
+            }
+            owner.in_tunnel = in_tunnel;
 
             for trail in &mut owner.trails {
                 let Some(trail_type) = registry.get(trail.type_index) else {
@@ -250,6 +369,11 @@ impl LaserTrails {
                     && slot.category() != crate::map::entities::EntityCategory::Structure
                     && !is_drop_pod
                 {
+                    // DropPodTypeClass landing removes DropPodOnly trails; an
+                    // equivalent unset LastLocation makes a later drop start
+                    // from its new landing path instead of the old one.
+                    trail.last_location = None;
+                    trail.visible = false;
                     continue;
                 }
                 trail.cloaked = false;
@@ -287,10 +411,10 @@ impl LaserTrails {
                 // to the current location instead of drawing a segment.
                 if cloak_state == 3 && !trail_type.cloak_visible {
                     trail.last_location = Some(trail_loc);
-                    trail.visible = true;
+                    trail.visible = !in_tunnel;
                     continue;
                 }
-                trail.visible = true;
+                trail.visible = !in_tunnel;
                 if let Some(segment) = advance_trail(trail, trail_loc, trail_type) {
                     spawned.push(segment);
                 }
@@ -298,19 +422,22 @@ impl LaserTrails {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn update_projectiles(
         &mut self,
         sim: &Simulation,
         rules: &RuleSet,
         tick: u64,
         registry: &LaserTrailRegistry,
+        samples: &BTreeMap<u64, ProjectileLaserTrailSample>,
         house_laser_rgb: &impl Fn(InternedId) -> [u8; 3],
         spawned: &mut Vec<TrailSegment>,
     ) {
         let art = rules.art();
-        for (&id, projectile) in sim.projectiles().iter() {
+        for sample in samples.values() {
+            let id = sample.id;
             let key = TrailOwnerKey::Projectile(id);
-            let Some(type_id) = projectile.payload().projectile_type() else {
+            let Some(type_id) = sample.projectile_type else {
                 self.owners.remove(&key);
                 continue;
             };
@@ -334,13 +461,13 @@ impl LaserTrails {
             let type_indices: Vec<u32> = art_entry
                 .map(|entry| entry.laser_trail_types.clone())
                 .unwrap_or_default();
-            let owner_house = sim
-                .entities()
-                .get(projectile.source_id())
-                .map(|e| e.owner());
+            let owner_house = sample.owner;
             let owner = self.owners.entry(key).or_insert_with(|| OwnerTrails {
                 last_seen: tick,
+                object_type: None,
                 projectile_type: Some(type_id),
+                owner_house,
+                in_tunnel: false,
                 trails: build_type_index_trails(
                     &type_indices,
                     registry,
@@ -354,9 +481,16 @@ impl LaserTrails {
                 owner.trails =
                     build_type_index_trails(&type_indices, registry, owner_house, house_laser_rgb);
             }
+            if owner.owner_house != owner_house {
+                owner.owner_house = owner_house;
+                refresh_house_colors(&mut owner.trails, registry, owner_house, house_laser_rgb);
+            }
 
-            let location = projectile.position();
-            let drawn = add_velocity(location, projectile.velocity());
+            // The sample is taken at the start of Phase 4a, before bullet AI
+            // moves it: `location` is BulletClass::AI's pre-move coordinate
+            // and `add_velocity` is its `drawnCoords = location + Velocity`.
+            let location = sample.position;
+            let drawn = add_velocity(location, sample.velocity);
             for trail in &mut owner.trails {
                 let Some(trail_type) = registry.get(trail.type_index) else {
                     continue;
@@ -404,7 +538,10 @@ impl LaserTrails {
             let owner_house = piece.owner_house();
             let owner = self.owners.entry(key).or_insert_with(|| OwnerTrails {
                 last_seen: tick,
+                object_type: None,
                 projectile_type: None,
+                owner_house,
+                in_tunnel: false,
                 trails: build_type_index_trails(
                     &type_indices,
                     registry,
@@ -439,6 +576,69 @@ impl LaserTrails {
 struct Viewer {
     observer: bool,
     house: Option<InternedId>,
+}
+
+fn refresh_house_colors(
+    trails: &mut [TrailRuntime],
+    registry: &LaserTrailRegistry,
+    owner: Option<InternedId>,
+    house_laser_rgb: &impl Fn(InternedId) -> [u8; 3],
+) {
+    let Some(owner) = owner else {
+        return;
+    };
+    let color = house_laser_rgb(owner);
+    for trail in trails {
+        if let Some(trail_type) = registry.get(trail.type_index)
+            && trail_type.is_house_color
+        {
+            // HouseClass::ChangeOwnership updates CurrentColor for
+            // IsHouseColor trails (`Ext/House/Hooks.cpp:297-301`).
+            trail.current_color = color;
+        }
+    }
+}
+
+/// AttachEffectClass's constructor adds one non-intrinsic trail per attached
+/// effect and its destructor erases exactly that trail. Instances are matched
+/// in active-list order so cumulative duplicates keep separate histories and
+/// refresh/removal changes only the affected entries.
+fn reconcile_attach_effect_trails(
+    trails: &mut Vec<TrailRuntime>,
+    desired: &[(usize, u32)],
+    registry: &LaserTrailRegistry,
+    owner: Option<InternedId>,
+    house_laser_rgb: &impl Fn(InternedId) -> [u8; 3],
+) {
+    let old = std::mem::take(trails);
+    let mut intrinsic = Vec::with_capacity(old.len());
+    let mut old_attach = Vec::new();
+    for trail in old {
+        match trail.origin {
+            TrailOrigin::Intrinsic => intrinsic.push(trail),
+            TrailOrigin::AttachEffect { .. } => old_attach.push(trail),
+        }
+    }
+    let mut attach = Vec::with_capacity(desired.len());
+    for &(attach_type_index, trail_type_index) in desired {
+        let origin = TrailOrigin::AttachEffect { attach_type_index };
+        if let Some(position) = old_attach
+            .iter()
+            .position(|trail| trail.origin == origin && trail.type_index == trail_type_index)
+        {
+            attach.push(old_attach.remove(position));
+        } else if let Some(trail_type) = registry.get(trail_type_index) {
+            attach.push(TrailRuntime::new_with_origin(
+                trail_type_index,
+                trail_color(trail_type, owner, house_laser_rgb),
+                [0, 0, 0],
+                false,
+                origin,
+            ));
+        }
+    }
+    intrinsic.extend(attach);
+    *trails = intrinsic;
 }
 
 fn build_techno_trails(
