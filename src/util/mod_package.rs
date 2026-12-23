@@ -19,6 +19,8 @@ use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub use native::import::install_bundled_mod;
 #[cfg(any(
     windows,
     target_os = "linux",
@@ -925,6 +927,30 @@ mod native {
             }
         }
 
+        /// Offer a release mod once, without selecting it. Unlike Add Mod,
+        /// never create a numbered copy. Record an existing folder too so
+        /// the next startup respects a player's deletion or rename.
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        pub fn install_bundled_mod(mods: &Path, archive: &Path) -> io::Result<()> {
+            let plan = ModImport::plan(&[archive.to_owned()])?;
+            let folder = plan.name().to_owned();
+            let receipt = mods.join(format!(".{folder}.installed"));
+            if receipt.try_exists()? {
+                return Ok(());
+            }
+            fs::create_dir_all(mods)?;
+            let _lock = install_lock(mods)?;
+            if receipt.try_exists()? {
+                return Ok(());
+            }
+            if crate::util::case_insensitive_path::find(mods, &folder).is_none() {
+                let incoming = plan.prepare(mods, &AtomicBool::new(false))?;
+                rename_new(incoming.staged.path(), &mods.join(folder))?;
+                let _ = incoming.staged.keep();
+            }
+            crate::util::file_system::write_new(receipt, b"")
+        }
+
         impl PreparedModImport {
             fn mods_dir(&self) -> io::Result<&Path> {
                 self.staged
@@ -1237,6 +1263,72 @@ mod tests {
             zip.write_all(bytes).unwrap();
         }
         zip.finish().unwrap();
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn bundled_mod_installs_once_and_respects_player_deletion() {
+        let temp = tempfile::tempdir().unwrap();
+        let mods = temp.path().join("Mods");
+        let package = temp.path().join("Example.zip");
+        let file = mods.join("Example/mod.ini");
+        write_zip(
+            &package,
+            &[("mod.ini", b"original")],
+            zip::CompressionMethod::Deflated,
+        );
+        install_bundled_mod(&mods, &package).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"original");
+        fs::write(&file, b"custom").unwrap();
+        install_bundled_mod(&mods, &package).unwrap();
+        assert_eq!(fs::read(file).unwrap(), b"custom");
+        fs::remove_dir_all(mods.join("Example")).unwrap();
+        install_bundled_mod(&mods, &package).unwrap();
+        assert!(!mods.join("Example").exists());
+        assert!(!mods.join("Example 2").exists());
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn bundled_mod_leaves_existing_folders_alone_in_any_case() {
+        let temp = tempfile::tempdir().unwrap();
+        let mods = temp.path().join("Mods");
+        let package = temp.path().join("Example.zip");
+        write_zip(
+            &package,
+            &[("mod.ini", b"bundled")],
+            zip::CompressionMethod::Stored,
+        );
+        write_files(&mods.join("eXample"), &[("mod.ini", b"personal")]);
+        install_bundled_mod(&mods, &package).unwrap();
+        assert_eq!(fs::read(mods.join("eXample/mod.ini")).unwrap(), b"personal");
+        assert!(!mods.join("Example 2").exists());
+        fs::remove_dir_all(mods.join("eXample")).unwrap();
+        install_bundled_mod(&mods, &package).unwrap();
+        assert!(!mods.join("Example").exists());
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn broken_bundled_mod_can_be_retried_without_partial_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let mods = temp.path().join("Mods");
+        let package = temp.path().join("Example.zip");
+        write_zip(
+            &package,
+            &[("mod.ini", b"first"), ("../bad", b"bad")],
+            zip::CompressionMethod::Stored,
+        );
+        assert!(install_bundled_mod(&mods, &package).is_err());
+        assert!(!mods.join("Example").exists());
+        assert!(!mods.join(".Example.installed").exists());
+        write_zip(
+            &package,
+            &[("mod.ini", b"good")],
+            zip::CompressionMethod::Stored,
+        );
+        install_bundled_mod(&mods, &package).unwrap();
+        assert_eq!(fs::read(mods.join("Example/mod.ini")).unwrap(), b"good");
     }
 
     /// A mod of wide menu pictures alone is one expanded mod, not parts to

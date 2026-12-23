@@ -1,0 +1,4 @@
+{
+  "kind": "ui",
+  "entry": "src/index.ts"
+}
