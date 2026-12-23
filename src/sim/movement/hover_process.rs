@@ -498,7 +498,8 @@ impl Simulation {
                 rules,
             ))
         });
-        let head = null_coord(self::hover(&self.substrate.entities, id).and_then(HoverRuntime::head));
+        let head =
+            null_coord(self::hover(&self.substrate.entities, id).and_then(HoverRuntime::head));
         let desired =
             facing16_from_delta(head.x.wrapping_sub(start.x), head.y.wrapping_sub(start.y));
         //5143DE..5144B9: a stopped Foot facing its head exactly restarts.
@@ -530,7 +531,8 @@ impl Simulation {
         let Some(location) = hover_location(&self.substrate.entities, id) else {
             return Ok(false);
         };
-        let head = null_coord(self::hover(&self.substrate.entities, id).and_then(HoverRuntime::head));
+        let head =
+            null_coord(self::hover(&self.substrate.entities, id).and_then(HoverRuntime::head));
         let reach = native_xy_distance(
             location.x.wrapping_sub(head.x),
             location.y.wrapping_sub(head.y),
@@ -841,8 +843,7 @@ impl Simulation {
         };
         let at_contact =
             coord_cell(ground_pose::position_world_coord(&entity.position)) == contact_cell;
-        let has_destination =
-            runtime(entity).is_some_and(|hover| hover.destination().is_some());
+        let has_destination = runtime(entity).is_some_and(|hover| hover.destination().is_some());
         if !has_destination && !at_contact {
             return Ok(Arrival::Step);
         }
@@ -1307,6 +1308,53 @@ impl Simulation {
         }
         Ok(())
     }
+}
+
+/// A stationary Hover whose Process tail is only the altitude controller:
+/// the runtime altitude step and `SetHeight` with its mark byte cleared.
+#[derive(Debug, Clone)]
+pub(crate) struct HoverIdlePlan {
+    pub(crate) runtime: HoverRuntime,
+    pub(crate) height: i32,
+    pub(crate) on_bridge: bool,
+}
+
+/// Plan `HoverLocomotionClass::Process` (0x00514310) for a stationary,
+/// non-spinning Hover. Moving and shove-turning Hovers still take the serial
+/// Process because their steering and spin callbacks write world state.
+pub(crate) fn plan_hover_idle_step(
+    entry: crate::sim::world::EntryReadContext<'_>,
+    id: u64,
+) -> Option<HoverIdlePlan> {
+    let (entity, status) = entry.entities.get_with_status(id)?;
+    let loco = entity.locomotor.as_ref()?;
+    let hover = loco.hover_runtime()?;
+    if hover.is_moving() || hover.is_shove_turning() {
+        return None;
+    }
+    let rules = entry.rules;
+    let frame = entry.session.binary_frame();
+    let terrain = entry.terrain;
+    let height =
+        super::super::air_movement::current_fly_height(entity, status.on_bridge(), terrain);
+    let location = ground_pose::position_world_coord(&entity.position);
+    let climbing = terrain.is_some_and(|terrain| {
+        let cells = NativeCellQuery::canonical(terrain);
+        path_word(entity, 0).is_some_and(|direction| {
+            let ahead = super::super::track_head::offset_head(location, direction);
+            let ground = |at: DriveCoord| ground_pose::query_ground_height(&cells, at).ok();
+            matches!((ground(ahead), ground(location)), (Some(next), Some(here)) if next > here)
+        })
+    });
+    let powered = loco.is_powered();
+    let scenario_id = entity.native_unique_id();
+    let mut next = hover.clone();
+    let visible = next.altitude_step(height, climbing, scenario_id, frame as i32, powered, rules);
+    Some(HoverIdlePlan {
+        runtime: next,
+        height: visible,
+        on_bridge: status.on_bridge(),
+    })
 }
 
 /// 0x005163B0: an object NavCom (Unit or Infantry) within 24 cells cuts

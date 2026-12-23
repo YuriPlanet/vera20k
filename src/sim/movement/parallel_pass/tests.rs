@@ -1955,3 +1955,148 @@ fn rocket_bucket_crossing_stays_deferred() {
         "an AircraftTracker bucket move consumes the shared order and stays serial"
     );
 }
+
+fn hover_idle_fixture() -> (Simulation, RuleSet, u64) {
+    use crate::util::native_x87::NativeF64Bits;
+    let mut rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=HOVERIDLE\n\
+         [HOVERIDLE]\nStrength=100\nSpeed=10\nSight=5\n",
+    ))
+    .unwrap();
+    rules.general.hover_height = 100;
+    rules.general.hover_bob = NativeF64Bits::from_bits(0.2_f64.to_bits());
+    rules.general.gravity = 6;
+    rules.general.hover_dampen = NativeF64Bits::from_bits(0.95_f64.to_bits());
+    let mut sim = rival_arena(&rules, 0xC1);
+    let id = sim
+        .spawn_object("HOVERIDLE", "Americans", 24, 24, 0, &rules)
+        .expect("hover unit");
+    sim.substrate.entities.get_mut(id).unwrap().locomotor =
+        Some(LocomotorState::for_test_kind(LocomotorKind::Hover));
+    (sim, rules, id)
+}
+
+#[test]
+fn idle_hover_altitude_is_pure_and_matches_serial() {
+    let (mut sim, rules, id) = hover_idle_fixture();
+    let before = sim
+        .substrate
+        .entities
+        .get(id)
+        .unwrap()
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .hover_runtime()
+        .unwrap()
+        .clone();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(
+        admitted,
+        vec![true],
+        "a stationary Hover altitude step is pure"
+    );
+    assert!(
+        deferred.is_empty(),
+        "the Hover must not enter the serial loop"
+    );
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let actual_hover = actual.locomotor.as_ref().unwrap().hover_runtime().unwrap();
+    assert_ne!(
+        *actual_hover, before,
+        "the altitude controller must advance"
+    );
+
+    let (mut serial, serial_rules, serial_id) = hover_idle_fixture();
+    serial
+        .process_hover_locomotor(
+            serial_id,
+            &serial_rules,
+            Some(serial_rules.overlay_registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(
+        *actual_hover,
+        *expected
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .hover_runtime()
+            .unwrap(),
+        "pure Hover altitude must match serial Process"
+    );
+    assert_eq!(
+        actual.position.exact_z_leptons(),
+        expected.position.exact_z_leptons()
+    );
+}
+
+#[test]
+fn moving_or_spinning_hover_stays_deferred() {
+    let (mut sim, rules, id) = hover_idle_fixture();
+    sim.substrate
+        .entities
+        .get_mut(id)
+        .unwrap()
+        .locomotor
+        .as_mut()
+        .unwrap()
+        .hover_runtime_mut()
+        .unwrap()
+        .assign_destination(Some(DriveCoord {
+            x: 25 * 256,
+            y: 24 * 256,
+            z: 0,
+        }));
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![false]);
+    assert_eq!(deferred, vec![0]);
+
+    let (mut spin, spin_rules, spin_id) = hover_idle_fixture();
+    spin.substrate
+        .entities
+        .get_mut(spin_id)
+        .unwrap()
+        .locomotor
+        .as_mut()
+        .unwrap()
+        .hover_runtime_mut()
+        .unwrap()
+        .set_shove_for_test(true, 1);
+    let spin_slot = spin.substrate.entities.get_in_hot_slot(spin_id).unwrap().0;
+    let spin_candidates = [MoveCandidate::new(spin_id, spin_slot, false)];
+    let (spin_admitted, spin_deferred) = {
+        let view = move_view(&spin, &spin_rules, &spin.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &spin_candidates);
+        let mut rests = 0;
+        commit(
+            &mut spin,
+            spin_rules.ares_form(),
+            &spin_candidates,
+            plans,
+            &mut rests,
+        )
+    };
+    assert_eq!(spin_admitted, vec![false]);
+    assert_eq!(
+        spin_deferred,
+        vec![0],
+        "a shove-turning Hover writes facing and stays serial"
+    );
+}

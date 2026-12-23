@@ -396,6 +396,10 @@ enum PureMove {
     RocketStep {
         step: Box<crate::sim::world::RocketStepPlan>,
     },
+    /// Stationary Hover Process: the altitude controller and unmarked height.
+    HoverIdle {
+        step: Box<super::hover::HoverIdlePlan>,
+    },
     /// Locomotor resting fast path (counts toward `idle_sleep.locomotor`).
     RestingSlope { slope: Option<u8> },
     /// Idle Walk tail (`walk_step::finish_idle`).
@@ -791,6 +795,7 @@ fn compute_one_mover(
             | LocomotorKind::Mech
             | LocomotorKind::Fly
             | LocomotorKind::Jumpjet
+            | LocomotorKind::Hover
             | LocomotorKind::Rocket
             | LocomotorKind::Teleport
             | LocomotorKind::Tunnel
@@ -826,6 +831,7 @@ fn compute_one_mover(
         kind,
         LocomotorKind::Fly
             | LocomotorKind::Jumpjet
+            | LocomotorKind::Hover
             | LocomotorKind::Rocket
             | LocomotorKind::Teleport
             | LocomotorKind::Tunnel
@@ -887,6 +893,11 @@ fn special_process_plan(
         }
         LocomotorKind::Fly => {
             fly_process_rests(view, slot, entity, status, loco).then_some(PureMove::ProcessRest)
+        }
+        LocomotorKind::Hover => {
+            super::hover::plan_hover_idle_step(view.entry, id).map(|step| PureMove::HoverIdle {
+                step: Box::new(step),
+            })
         }
         LocomotorKind::Rocket => {
             let Some(runtime) = loco.rocket_runtime() else {
@@ -3138,6 +3149,25 @@ fn apply_pure_one(
                 if let Some(cell) = step.tracker_cell {
                     entity.retain_air_tracker_cell(cell);
                 }
+            }) else {
+                return false;
+            };
+            if !applied {
+                return false;
+            }
+        }
+        PureMove::HoverIdle { step } => {
+            let mut applied = false;
+            let Some(()) = entities.edit_movement(slot, id, true, |entity, _hot| {
+                if let Some(loco) = entity.locomotor.as_mut()
+                    && let Some(installed) = loco.hover_runtime_mut()
+                {
+                    *installed = step.runtime.clone();
+                    applied = true;
+                }
+                entity
+                    .position
+                    .set_height(step.on_bridge, step.height, resolved_terrain, None);
             }) else {
                 return false;
             };
