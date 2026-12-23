@@ -141,8 +141,6 @@ impl App {
             Some(route_classic) => route_classic,
             None => return,
         };
-        #[cfg(not(target_os = "android"))]
-        let route_classic = false;
         #[cfg(not(any(target_os = "linux", target_os = "horizon")))]
         if self.window_event_touch(
             event_loop,
@@ -150,6 +148,7 @@ impl App {
             &event,
             shell_capture_active,
             hidden_run_active,
+            #[cfg(target_os = "android")]
             route_classic,
         ) {
             return;
@@ -255,7 +254,6 @@ impl App {
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "horizon")))]
-    #[allow(unused_variables)]
     fn window_event_touch(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -263,7 +261,7 @@ impl App {
         event: &WindowEvent,
         shell_capture_active: bool,
         hidden_run_active: bool,
-        route_classic: bool,
+        #[cfg(target_os = "android")] route_classic: bool,
     ) -> bool {
         if shell_capture_active || hidden_run_active {
             return false;
