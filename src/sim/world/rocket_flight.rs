@@ -18,7 +18,7 @@ use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose::position_world_coord;
-use crate::sim::movement::rocket_movement::{self, RocketHost};
+use crate::sim::movement::rocket_movement::{self, RocketHost, RocketRuntime};
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameEffects;
@@ -36,6 +36,295 @@ struct RocketProcessHost<'a> {
     frame: u32,
     bridge_state_changed: bool,
     frame_effects: FrameEffects<'a>,
+}
+
+fn rocket_spawn_owner_is_elite(
+    entities: &crate::sim::entity_store::EntityStore,
+    entity: &GameEntity,
+) -> bool {
+    entity
+        .seldom
+        .spawn_owner_id
+        .owner()
+        .and_then(|spawner| entities.get(spawner))
+        .is_some_and(crate::sim::combat::gattling::is_elite)
+}
+
+fn rocket_type_speed(interner: &StringInterner, rules: &RuleSet, owner: &GameEntity) -> i32 {
+    let speed = interner
+        .object_type(owner.type_ref(), rules)
+        .map_or(0, |object| {
+            crate::util::fixed_math::ra2_speed_to_leptons_per_frame(object.speed)
+        });
+    // VERA: a Wasm module `SpeedMultiplier` scales the type speed
+    // (`ext_modules::modifiers`); none leaves the native value.
+    owner.module_scaled_speed(speed)
+}
+
+fn rocket_structural_bridge_floor_and_deck(
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    location: [i32; 3],
+) -> Option<(i32, i32)> {
+    let terrain = terrain?;
+    let cells = NativeCellQuery::canonical(terrain);
+    let cell = cells.lookup_world(location[0], location[1]);
+    if cells.flags(cell) & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL == 0 {
+        return None;
+    }
+    let (_, _, z) = crate::sim::cell_kernel::native_cell_own_coords(cell, &cells)?;
+    let ground = z as i32;
+    let deck = crate::sim::movement::ground_pose::deck_surface_z(&cells, cell, ground);
+    Some((ground, deck))
+}
+
+/// The host-owned writes a pure Rocket Process plan may publish: the runtime,
+/// one `FootClass::SetLocation`, and one body facing. Any Mark, display,
+/// tracker, animation, sound, light, damage or UnInit request rejects the
+/// plan so the ordered loop runs the full host.
+#[derive(Debug, Clone)]
+pub(crate) struct RocketStepPlan {
+    pub(crate) runtime: RocketRuntime,
+    pub(crate) location: Option<DriveCoord>,
+    pub(crate) facing: Option<u16>,
+}
+
+struct RocketPlanHost<'a> {
+    entry: crate::sim::world::EntryReadContext<'a>,
+    playfield_size_height: Option<i32>,
+    id: u64,
+    frame: u32,
+    location: [i32; 3],
+    facing: u16,
+    failed: std::cell::Cell<bool>,
+    planned_location: Option<DriveCoord>,
+    planned_facing: Option<u16>,
+}
+
+impl RocketPlanHost<'_> {
+    fn entity(&self) -> Option<&GameEntity> {
+        self.entry.entities.get(self.id)
+    }
+
+    fn on_bridge(&self) -> bool {
+        self.entry
+            .entities
+            .get_with_status(self.id)
+            .is_some_and(|(_, status)| status.on_bridge())
+    }
+}
+
+impl RocketHost for RocketPlanHost<'_> {
+    fn binary_frame(&self) -> u32 {
+        self.frame
+    }
+
+    fn trig(&self) -> &TrigTable {
+        TrigTable::embedded()
+    }
+
+    fn vera_only_map(&self) -> bool {
+        self.entry.session.map_exceeds_original_size()
+    }
+
+    fn fix_dreadnought_overshoot(&self) -> bool {
+        self.entry.rules.general.fix_original_bugs
+            && self.entity().is_some_and(|entity| {
+                self.entry
+                    .interner
+                    .resolve(entity.type_ref())
+                    .eq_ignore_ascii_case(&self.entry.rules.missile_spawn.dmisl.type_name)
+            })
+    }
+
+    fn spawn_owner_is_elite(&self) -> bool {
+        self.entity()
+            .is_some_and(|entity| rocket_spawn_owner_is_elite(self.entry.entities, entity))
+    }
+
+    fn location(&self) -> [i32; 3] {
+        self.location
+    }
+
+    fn set_location(&mut self, coord: [i32; 3]) {
+        if self.failed.get() {
+            return;
+        }
+        if self.planned_location.is_some() {
+            self.failed.set(true);
+            return;
+        }
+        let Some(entity) = self.entity() else {
+            self.failed.set(true);
+            return;
+        };
+        let marked = self
+            .entry
+            .entities
+            .status(self.id)
+            .is_some_and(|status| status.cell_marked());
+        let has_passengers = entity
+            .passenger_role()
+            .cargo()
+            .is_some_and(|cargo| !cargo.passengers().is_empty());
+        let follows =
+            self.entry.rules.parasite_follows_set_location() && entity.parasite().eater().is_some();
+        if marked || has_passengers || follows {
+            self.failed.set(true);
+            return;
+        }
+        self.planned_location = Some(DriveCoord {
+            x: coord[0],
+            y: coord[1],
+            z: coord[2],
+        });
+        self.location = coord;
+    }
+
+    fn height(&self) -> i32 {
+        self.entity().map_or(0, |owner| {
+            crate::sim::movement::air_movement::current_fly_height(
+                owner,
+                self.on_bridge(),
+                self.entry.terrain,
+            )
+        })
+    }
+
+    fn type_speed(&self) -> i32 {
+        self.entity().map_or(0, |owner| {
+            rocket_type_speed(self.entry.interner, self.entry.rules, owner)
+        })
+    }
+
+    fn in_bounds(&self, cell: (i16, i16)) -> bool {
+        map_cell_in_bounds(
+            self.entry.playfield_bounds,
+            self.playfield_size_height,
+            cell,
+        )
+    }
+
+    fn mark(&mut self, _put: bool) {
+        self.failed.set(true);
+    }
+
+    fn submit_display(&mut self) {
+        self.failed.set(true);
+    }
+
+    fn tracker_cell(&self) -> (i16, i16) {
+        self.entity()
+            .map_or((0, 0), |entity| entity.air_tracker_cell())
+    }
+
+    fn tracker_add(&mut self) {
+        self.failed.set(true);
+    }
+
+    fn tracker_update(&mut self, _cell: (i16, i16)) {
+        self.failed.set(true);
+    }
+
+    fn tracker_remove(&mut self) {
+        self.failed.set(true);
+    }
+
+    fn is_alive(&self) -> bool {
+        self.entry.entities.is_object_alive(self.id)
+    }
+
+    fn health(&self) -> i32 {
+        self.entry
+            .entities
+            .health(self.id)
+            .map_or(0, |health| health.current())
+    }
+
+    fn facing(&self) -> u16 {
+        self.facing
+    }
+
+    fn set_facing(&mut self, facing: u16) {
+        if self.failed.get() {
+            return;
+        }
+        self.facing = facing;
+        self.planned_facing = Some(facing);
+    }
+
+    fn anim(&mut self, _name: &str, _coord: [i32; 3], _delay: i32, _z_adjust: i32) {
+        self.failed.set(true);
+    }
+
+    fn aux_sound(&mut self, _coord: [i32; 3]) {
+        self.failed.set(true);
+    }
+
+    fn structural_bridge_floor_and_deck(&self) -> Option<(i32, i32)> {
+        rocket_structural_bridge_floor_and_deck(self.entry.terrain, self.location)
+    }
+
+    fn explosion(&mut self, _damage: i32, _warhead: &str, _coord: [i32; 3]) {
+        self.failed.set(true);
+    }
+
+    fn combat_light(&mut self, _damage: i32, _warhead: &str, _coord: [i32; 3]) {
+        self.failed.set(true);
+    }
+
+    fn area_damage(&mut self, _coord: [i32; 3], _damage: i32, _warhead: &str) {
+        self.failed.set(true);
+    }
+
+    fn weapon_detonation(&mut self, _weapon: &str, _coord: [i32; 3]) {
+        self.failed.set(true);
+    }
+
+    fn uninit(&mut self) {
+        self.failed.set(true);
+    }
+}
+
+/// Plan one Rocket Process frame without touching the world. Returns `None`
+/// when the frame wants any side effect the pure commit cannot publish.
+pub(crate) fn plan_rocket_step(
+    view: &crate::sim::movement::parallel_pass::ParallelMoveView<'_>,
+    id: u64,
+    runtime: &RocketRuntime,
+) -> Option<RocketStepPlan> {
+    let (entity, _) = view.entry.entities.get_with_status(id)?;
+    let frame = view.entry.session.binary_frame();
+    let owner_location = position_world_coord(&entity.position);
+    let location = [owner_location.x, owner_location.y, owner_location.z];
+    let facing = view
+        .entry
+        .entities
+        .body_facing_current(id, frame)
+        .unwrap_or(0);
+    let type_name = view.entry.interner.resolve(entity.type_ref());
+    let (block, cmisl) = view.entry.rules.rocket_block(type_name);
+    let ext = view.entry.rules.rocket_type_ext(type_name);
+    let mut host = RocketPlanHost {
+        entry: view.entry,
+        playfield_size_height: view.playfield_size_height,
+        id,
+        frame,
+        location,
+        facing,
+        failed: std::cell::Cell::new(false),
+        planned_location: None,
+        planned_facing: None,
+    };
+    let mut next = runtime.clone();
+    rocket_movement::process(&mut next, block, cmisl, &ext, &mut host);
+    if host.failed.get() {
+        return None;
+    }
+    Some(RocketStepPlan {
+        runtime: next,
+        location: host.planned_location,
+        facing: host.planned_facing,
+    })
 }
 
 impl<'a> RocketProcessHost<'a> {
@@ -76,12 +365,7 @@ impl RocketHost for RocketProcessHost<'_> {
                 .eq_ignore_ascii_case(&self.rules.missile_spawn.dmisl.type_name)
     }
     fn spawn_owner_is_elite(&self) -> bool {
-        self.owner()
-            .seldom
-            .spawn_owner_id
-            .owner()
-            .and_then(|spawner| self.sim.substrate.entities.get(spawner))
-            .is_some_and(crate::sim::combat::gattling::is_elite)
+        rocket_spawn_owner_is_elite(&self.sim.substrate.entities, self.owner())
     }
     fn location(&self) -> [i32; 3] {
         let location = position_world_coord(&self.owner().position);
@@ -111,17 +395,7 @@ impl RocketHost for RocketProcessHost<'_> {
         )
     }
     fn type_speed(&self) -> i32 {
-        let owner = self.owner();
-        let speed = self
-            .sim
-            .interner
-            .object_type(owner.type_ref(), self.rules)
-            .map_or(0, |object| {
-                crate::util::fixed_math::ra2_speed_to_leptons_per_frame(object.speed)
-            });
-        // VERA: a Wasm module `SpeedMultiplier` scales the type speed
-        // (`ext_modules::modifiers`); none leaves the native value.
-        owner.module_scaled_speed(speed)
+        rocket_type_speed(&self.sim.interner, self.rules, self.owner())
     }
     fn in_bounds(&self, cell: (i16, i16)) -> bool {
         map_cell_in_bounds(
@@ -236,17 +510,10 @@ impl RocketHost for RocketProcessHost<'_> {
         self.sim.sound_events.emit(event);
     }
     fn structural_bridge_floor_and_deck(&self) -> Option<(i32, i32)> {
-        let terrain = self.sim.map.resolved_terrain.as_ref()?;
-        let cells = NativeCellQuery::canonical(terrain);
-        let [x, y, _] = self.location();
-        let cell = cells.lookup_world(x, y);
-        if cells.flags(cell) & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL == 0 {
-            return None;
-        }
-        let (_, _, z) = crate::sim::cell_kernel::native_cell_own_coords(cell, &cells)?;
-        let ground = z as i32;
-        let deck = crate::sim::movement::ground_pose::deck_surface_z(&cells, cell, ground);
-        Some((ground, deck))
+        rocket_structural_bridge_floor_and_deck(
+            self.sim.map.resolved_terrain.as_ref(),
+            self.location(),
+        )
     }
     fn explosion(&mut self, damage: i32, warhead: &str, coord: [i32; 3]) {
         let Some(warhead) = self.warhead(warhead) else {

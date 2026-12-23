@@ -177,6 +177,7 @@ mod object_turn;
 mod playfield_membership;
 mod rally_cell_input;
 mod rocket_flight;
+pub(crate) use rocket_flight::{RocketStepPlan, plan_rocket_step};
 pub use frame_error::FrameAdvanceError;
 pub use crate::sim::vehicle_theft::StockVehicleThiefAction;
 pub use world_orders::EngineerBuildingAction;

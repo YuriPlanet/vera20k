@@ -391,6 +391,11 @@ enum PureMove {
     /// advances nothing. Kept distinct from NoOp so the commit can check
     /// pending world call follow-ups before skipping the exclusive Process call.
     ProcessRest,
+    /// Rocket Process frame whose only writes are its runtime, one location
+    /// update and/or one body facing update; any host callback stayed deferred.
+    RocketStep {
+        step: Box<crate::sim::world::RocketStepPlan>,
+    },
     /// Locomotor resting fast path (counts toward `idle_sleep.locomotor`).
     RestingSlope { slope: Option<u8> },
     /// Idle Walk tail (`walk_step::finish_idle`).
@@ -825,11 +830,8 @@ fn compute_one_mover(
             | LocomotorKind::Teleport
             | LocomotorKind::Tunnel
     ) {
-        if special_process_rests(view, slot, entity, &status, kind) {
-            return Decision::Ordered(MovePlan::Pure {
-                slot,
-                update: PureMove::ProcessRest,
-            });
+        if let Some(update) = special_process_plan(view, id, slot, entity, &status, kind) {
+            return Decision::Ordered(MovePlan::Pure { slot, update });
         }
         return Decision::Ordered(MovePlan::Deferred);
     }
@@ -857,49 +859,58 @@ fn compute_one_mover(
     Decision::Ordered(plan)
 }
 
-/// Whether an idle special locomotor's serial Process would do no writes
-/// beyond the already-checked wrapper invariants. Any phase transition, RNG
-/// consumer, world callback or playfield write returns false and stays
-/// deferred.
-fn special_process_rests(
+/// Whether an idle special locomotor, or a Rocket frame without host
+/// callbacks, has a pure Process update. Any phase transition, RNG consumer,
+/// world callback or playfield write returns None and stays deferred.
+fn special_process_plan(
     view: &ParallelMoveView<'_>,
+    id: u64,
     slot: EntitySlot,
     entity: &GameEntity,
     status: &HotStatus,
     kind: LocomotorKind,
-) -> bool {
-    let Some(loco) = entity.locomotor.as_ref() else {
-        return false;
-    };
+) -> Option<PureMove> {
+    let loco = entity.locomotor.as_ref()?;
     if entity.navigation.destination_setter_owed() && !view.entry.entities.is_quiet_at(slot) {
-        return false;
+        return None;
     }
     match kind {
         LocomotorKind::Jumpjet => {
-            let Some(runtime) = loco.jumpjet_runtime() else {
-                return false;
-            };
-            !runtime.moving()
+            let runtime = loco.jumpjet_runtime()?;
+            (!runtime.moving()
                 && matches!(
                     runtime.phase(),
                     crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_GROUND
                         | crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_HOLD
-                )
+                ))
+            .then_some(PureMove::ProcessRest)
         }
-        LocomotorKind::Fly => fly_process_rests(view, slot, entity, status, loco),
-        LocomotorKind::Rocket => loco
-            .rocket_runtime()
-            .is_none_or(crate::sim::movement::rocket_movement::RocketRuntime::process_rests),
-        LocomotorKind::Teleport => {
-            entity.active_chrono_warp().is_none()
-                && loco
-                    .teleport_runtime()
-                    .is_none_or(|runtime| runtime.warp().is_none())
+        LocomotorKind::Fly => {
+            fly_process_rests(view, slot, entity, status, loco).then_some(PureMove::ProcessRest)
         }
+        LocomotorKind::Rocket => {
+            let Some(runtime) = loco.rocket_runtime() else {
+                return Some(PureMove::ProcessRest);
+            };
+            if runtime.process_rests() {
+                return Some(PureMove::ProcessRest);
+            }
+            crate::sim::world::plan_rocket_step(view, id, runtime).map(|step| {
+                PureMove::RocketStep {
+                    step: Box::new(step),
+                }
+            })
+        }
+        LocomotorKind::Teleport => (entity.active_chrono_warp().is_none()
+            && loco
+                .teleport_runtime()
+                .is_none_or(|runtime| runtime.warp().is_none()))
+        .then_some(PureMove::ProcessRest),
         LocomotorKind::Tunnel => loco
             .tunnel_runtime()
-            .is_none_or(|runtime| !runtime.is_moving()),
-        _ => false,
+            .is_none_or(|runtime| !runtime.is_moving())
+            .then_some(PureMove::ProcessRest),
+        _ => None,
     }
 }
 
@@ -3109,6 +3120,28 @@ fn apply_pure_one(
     };
     match update {
         PureMove::NoOp | PureMove::ProcessRest => {}
+        PureMove::RocketStep { step } => {
+            let mut applied = false;
+            let Some(()) = entities.edit_movement(slot, id, true, |entity, mut hot| {
+                if let Some(loco) = entity.locomotor.as_mut()
+                    && let Some(installed) = loco.rocket_runtime_mut()
+                {
+                    *installed = step.runtime.clone();
+                    applied = true;
+                }
+                if let Some(location) = step.location {
+                    entity.position.put_location(location);
+                }
+                if let Some(facing) = step.facing {
+                    hot.body_facing_mut().set(facing, binary_frame);
+                }
+            }) else {
+                return false;
+            };
+            if !applied {
+                return false;
+            }
+        }
         &PureMove::RestingSlope { slope } => {
             *locomotor_rests += 1;
             if let Some(sampled) = slope {

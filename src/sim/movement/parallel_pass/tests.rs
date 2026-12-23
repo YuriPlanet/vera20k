@@ -1688,3 +1688,137 @@ fn moving_air_movers_stay_deferred() {
         "an active Jumpjet still needs its ordered serial Process"
     );
 }
+
+fn rocket_tilt_fixture() -> (Simulation, RuleSet, u64) {
+    use crate::util::native_x87::NativeF32Bits;
+    let mut rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=ROCKETTILT\n\
+         [ROCKETTILT]\nStrength=100\nSpeed=10\nSight=5\n",
+    ))
+    .unwrap();
+    let block = &mut rules.missile_spawn.dmisl;
+    block.tilt_frames = 10;
+    block.pause_frames = 0;
+    block.pitch_initial = NativeF32Bits::from_bits(0.25_f32.to_bits());
+    block.pitch_final = NativeF32Bits::POSITIVE_ZERO;
+    block.turn_rate = NativeF32Bits::from_bits(0.1_f32.to_bits());
+    let mut sim = rival_arena(&rules, 0xB5);
+    let id = sim
+        .spawn_object("ROCKETTILT", "Americans", 10, 10, 0, &rules)
+        .expect("rocket");
+    let entity = sim.substrate.entities.get_mut(id).unwrap();
+    entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Rocket));
+    let runtime = entity
+        .locomotor
+        .as_mut()
+        .unwrap()
+        .rocket_runtime_mut()
+        .unwrap();
+    crate::sim::movement::rocket_movement::move_to(
+        runtime,
+        &rules.missile_spawn.dmisl,
+        DriveCoord {
+            x: 12 * 256 + 128,
+            y: 12 * 256 + 128,
+            z: 0,
+        },
+        sim.session.binary_frame(),
+    );
+    (sim, rules, id)
+}
+
+#[test]
+fn active_rocket_tilt_is_pure_and_matches_serial() {
+    let (mut sim, rules, id) = rocket_tilt_fixture();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![true], "an active Rocket tilt is pure");
+    assert!(
+        deferred.is_empty(),
+        "the tilt must not enter the serial loop"
+    );
+    let actual = sim
+        .substrate
+        .entities
+        .get(id)
+        .unwrap()
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .rocket_runtime()
+        .unwrap();
+    assert_ne!(
+        actual.mission_state_for_test(),
+        0,
+        "the rocket must have entered its active tilt state"
+    );
+
+    let (mut serial, serial_rules, serial_id) = rocket_tilt_fixture();
+    serial.process_rocket(
+        serial_id,
+        &serial_rules,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let expected = serial
+        .substrate
+        .entities
+        .get(serial_id)
+        .unwrap()
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .rocket_runtime()
+        .unwrap();
+    assert_eq!(actual, expected, "pure tilt must match serial Process");
+}
+
+#[test]
+fn rocket_tilt_host_events_stay_deferred() {
+    let (mut sim, mut rules, id) = rocket_tilt_fixture();
+    rules.missile_spawn.dmisl.tilt_frames = 0;
+    {
+        let runtime = sim
+            .substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .locomotor
+            .as_mut()
+            .unwrap()
+            .rocket_runtime_mut()
+            .unwrap();
+        *runtime = crate::sim::movement::rocket_movement::RocketRuntime::constructed(
+            sim.session.binary_frame(),
+        );
+        crate::sim::movement::rocket_movement::move_to(
+            runtime,
+            &rules.missile_spawn.dmisl,
+            DriveCoord {
+                x: 12 * 256 + 128,
+                y: 12 * 256 + 128,
+                z: 0,
+            },
+            sim.session.binary_frame(),
+        );
+    }
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![false]);
+    assert_eq!(
+        deferred,
+        vec![0],
+        "a Rocket phase that calls display/tracker host callbacks must stay serial"
+    );
+}
