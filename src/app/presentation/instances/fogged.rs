@@ -302,19 +302,20 @@ fn frozen_building_pieces(
         let normal_z = if body.no_zshape {
             0
         } else {
-            super::helpers::building_normal_z_adjust(
-                input.rules.fixes_original_bugs(),
-                object.construction_yard,
-                foundation,
-                art,
-            )
+            art.map_or(0, |art| art.normal_z_adjust)
         };
         instance.z_adjust = super::lifted_z_adjust(lift, normal_z.wrapping_sub(2));
         instance.z_gradient = if body.no_zshape {
             pack_z_gradient(ZGradient::Flat, false)
         } else {
-            native_z::pack_building_z_gradient(mask.is_some(), entry.extended)
-                | native_z::shp_frame_flag(entry.extended)
+            super::helpers::building_z_gradient(
+                mask.is_some(),
+                entry.extended,
+                input.rules.fixes_original_bugs(),
+                object.construction_yard,
+                foundation,
+                art,
+            ) | native_z::shp_frame_flag(entry.extended)
         };
         if let Some((frame, anchor)) = mask {
             let origin = native_z::zshape_origin(
