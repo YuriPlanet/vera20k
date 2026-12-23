@@ -10,18 +10,26 @@
 //!   `veraui.ini` ([`Origin::Host`], [`Origin::Layout`], [`Origin::Player`];
 //!   the layout's added parts are nodes of the match's chrome named by the
 //!   part, `input::chrome_input`), the mod module ([`MOD_MODULE`]), the map
-//!   module ([`MAP_MODULE`]) and the map's `[VeraUI]` parts
-//!   ([`MAP_LAYOUT`]). The last two are the map's nodes.
-//! - The mod module reads, writes and removes any node. Under
-//!   `MapUI=overlay` the map module finds and reads any node but writes and
-//!   removes only the map's (`Refused` otherwise); under `MapUI=full` it
-//!   has the mod's rights.
-//! - A module's top-level nodes go to [`Layer::Panels`]; the map's under
-//!   `MapUI=overlay`, and the map's `[VeraUI]` parts always, to
-//!   [`Layer::Overlay`], drawn above the match interface. This tree places
-//!   them ([`UiTree::layout`]) in screen pixels; the engine places its own.
-//! - Each module holds at most half of what the GUI admits of others
-//!   ([`Origin::share`]); a create past it is `Refused`.
+//!   module ([`MAP_MODULE`]), the map's `[VeraUI]` parts ([`MAP_LAYOUT`]),
+//!   and the player's co-pilot module ([`PLAYER_MODULE`]).
+//! - The mod module reads, writes and removes any non-player node. Under
+//!   `MapUI=overlay` the map module finds and reads any non-player node but
+//!   writes and removes only the map's (`Refused` otherwise); under
+//!   `MapUI=full` it has the mod's rights. The player's co-pilot module finds,
+//!   reads, writes and removes only its own overlay nodes (`Refused`/
+//!   `NotFound` otherwise), cannot create or set `Dismissable` nodes or
+//!   `CaptureMapClick`, and mod/map modules cannot find, read, mutate or
+//!   receive events from player co-pilot nodes.
+//! - A mod module's top-level nodes go to [`Layer::Panels`]; the map's under
+//!   `MapUI=overlay`, the map's `[VeraUI]` parts always, and the player's
+//!   co-pilot nodes always go to [`Layer::Overlay`], drawn above the match
+//!   interface. This tree places them ([`UiTree::layout`]) in screen pixels;
+//!   the engine places its own.
+//! - Without a player co-pilot loaded, each of the mod and map modules holds
+//!   at most half of what the GUI admits of non-host origins
+//!   ([`Origin::share`]). When a player co-pilot is loaded, it receives a
+//!   bounded slice (`share / 6`, at least 1) and the mod and map modules
+//!   split the remainder equally; a create past a source's cap is `Refused`.
 //! - A module names a node it made once, with `client_set_bytes(Name)`
 //!   (appendix 7.10): the name is unique among its source's nodes and
 //!   `client_node_find` finds it first ([`UiTree::set_bytes`]).
@@ -56,6 +64,8 @@ pub(crate) const MOD_MODULE: Origin = Origin::External(1);
 pub(crate) const MAP_MODULE: Origin = Origin::External(2);
 /// The map's `[VeraUI]` parts ([`UiTree::add_map_parts`]).
 pub(crate) const MAP_LAYOUT: Origin = Origin::External(3);
+/// The player's co-pilot client module's nodes (`Copilots/<name>.wasm`).
+pub(crate) const PLAYER_MODULE: Origin = Origin::External(4);
 
 /// The nine `Hold` values (appendix 8.3, enum 21), by their number.
 const HOLDS: [&str; 9] = [
@@ -164,6 +174,18 @@ impl Kind {
     }
 }
 
+/// Whether a `Decoration`'s `Tint` and `HideAnchor` may restyle its anchor.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum DecorationRestyle {
+    /// Never restyle (`Source::Player` co-pilots and engine nodes).
+    #[default]
+    Never,
+    /// Only under `[VeraWasm] MapUI=full` (`Source::Map`).
+    MapFull,
+    /// Always allowed (`Source::Mod`).
+    Always,
+}
+
 /// What a `Decoration` or `MapMarker` shows (appendix 7.10), read by the
 /// battlefield layer (`field`) and the radar.
 #[derive(Debug, Clone, Default)]
@@ -192,9 +214,10 @@ pub(crate) struct Attached {
     pub(crate) radius: i32,
     /// `Hold` of a marker: 0 battlefield and radar, 1 battlefield, 2 radar.
     pub(crate) place: u8,
-    /// The map's module made it: its `Tint` and `HideAnchor` restyle the
-    /// object only under `MapUI=full`, as hiding the original's status does.
-    pub(crate) by_map: bool,
+    /// Whether this decoration's `Tint` and `HideAnchor` may restyle its
+    /// object (`Source::Mod` always, `Source::Map` under `MapUI=full`,
+    /// `Source::Player` never).
+    pub(crate) restyle: DecorationRestyle,
 }
 
 /// Whose a node is (RFC 10, "Node ownership"), in lookup order after the
@@ -205,6 +228,8 @@ enum Owner {
     Engine,
     Mod,
     Map,
+    /// The local player's co-pilot module (`Copilots/<name>.wasm`).
+    Player,
 }
 
 impl Owner {
@@ -212,6 +237,7 @@ impl Owner {
         match origin {
             MOD_MODULE => Owner::Mod,
             MAP_MODULE | MAP_LAYOUT => Owner::Map,
+            PLAYER_MODULE => Owner::Player,
             _ => Owner::Engine,
         }
     }
@@ -220,6 +246,7 @@ impl Owner {
         match source {
             Source::Mod => Owner::Mod,
             Source::Map => Owner::Map,
+            Source::Player => Owner::Player,
         }
     }
 }
@@ -228,6 +255,7 @@ fn module_origin(source: Source) -> Origin {
     match source {
         Source::Mod => MOD_MODULE,
         Source::Map => MAP_MODULE,
+        Source::Player => PLAYER_MODULE,
     }
 }
 
@@ -466,7 +494,11 @@ impl Record {
             attached: kind.attached().then(|| {
                 Box::new(Attached {
                     visible: true,
-                    by_map: owner == Owner::Map,
+                    restyle: match owner {
+                        Owner::Mod => DecorationRestyle::Always,
+                        Owner::Map => DecorationRestyle::MapFull,
+                        Owner::Player | Owner::Engine => DecorationRestyle::Never,
+                    },
                     ..Attached::default()
                 })
             }),
@@ -574,11 +606,14 @@ pub(crate) struct UiTree {
     /// engine node one the first time a module finds it.
     table: Table,
     /// The nodes each module made, by `Source as usize`.
-    made: [usize; 2],
-    events: Vec<ClientEvent>,
+    made: [usize; Source::COUNT],
+    /// Pending client UI events partitioned by destination `Source as usize` so
+    /// `Source::Player` never receives Mod/Map/Engine node events and Mod/Map
+    /// never receive `Source::Player` node events.
+    events: [Vec<ClientEvent>; Source::COUNT],
     cursor: Cursor,
     /// Each module's `CaptureMapClick`, by `Source as usize`.
-    capture: [bool; 2],
+    capture: [bool; Source::COUNT],
     hovered: Option<NodeId>,
     /// The commands the map's buttons gave since the last take.
     commands: Vec<String>,
@@ -602,6 +637,10 @@ pub(crate) struct UiTree {
     /// The interface's clock (milliseconds) the animations play on
     /// ([`UiTree::set_clock`]).
     now_ms: u64,
+    /// Whether a player co-pilot slot is currently loaded, which reserves its
+    /// node slice out of the non-host share without shrinking mod/map limits
+    /// in matches without a co-pilot.
+    player_loaded: bool,
 }
 
 /// How one of the tree's buttons looks now ([`UiTree::button_look`]).
@@ -625,10 +664,10 @@ impl UiTree {
     pub(crate) fn new() -> Self {
         Self {
             table: Table::default(),
-            made: [0; 2],
-            events: Vec::new(),
+            made: [0; Source::COUNT],
+            events: std::array::from_fn(|_| Vec::new()),
             cursor: Cursor::default(),
-            capture: [false; 2],
+            capture: [false; Source::COUNT],
             hovered: None,
             commands: Vec::new(),
             pointed: None,
@@ -638,7 +677,15 @@ impl UiTree {
             pointer_seen: false,
             attached: 0,
             now_ms: 0,
+            player_loaded: false,
         }
+    }
+
+    /// Marks whether a player co-pilot slot is active in this match so mod and
+    /// map modules keep their full half of the non-host node cap whenever no
+    /// co-pilot is loaded.
+    pub(crate) fn set_player_loaded(&mut self, loaded: bool) {
+        self.player_loaded = loaded;
     }
 
     /// The interface's clock is `now_ms`: what the nodes' animations play
@@ -675,11 +722,11 @@ impl UiTree {
             };
             if timeline.ended(record.art_play.position(now), false) {
                 record.art_ended = true;
-                ended.push(*serial);
+                ended.push((*serial, record.owner));
             }
         }
-        for serial in ended {
-            self.push(client_event::ART_ENDED, handle(serial), 0);
+        for (serial, owner) in ended {
+            self.push_node_event(owner, client_event::ART_ENDED, serial, 0);
         }
     }
 
@@ -733,19 +780,44 @@ impl UiTree {
         self.attached
     }
 
-    /// The most nodes one module may hold in `gui`: half of what the GUI
-    /// admits of others than the host.
-    fn cap(gui: &Gui) -> usize {
-        MOD_MODULE.share(gui.node_limit()) / 2
+    /// The most nodes `source` may hold in `gui`: when no player co-pilot is
+    /// loaded, mod and map modules keep their full half of the non-host share;
+    /// when a player co-pilot is loaded, it takes a bounded slice (`share / 6`,
+    /// at least 1) and mod/map split the rest equally.
+    fn cap(&self, gui: &Gui, source: Source) -> usize {
+        let share = MOD_MODULE.share(gui.node_limit());
+        if !self.player_loaded {
+            return match source {
+                Source::Mod | Source::Map => share / 2,
+                Source::Player => 0,
+            };
+        }
+        let player_cap = (share / 6).max(1).min(share);
+        match source {
+            Source::Player => player_cap,
+            Source::Mod | Source::Map => share.saturating_sub(player_cap) / 2,
+        }
+    }
+
+    /// Whether `source`'s module may read a node of `owner`. Player co-pilots
+    /// may inspect only their own nodes; mod and map modules may inspect any
+    /// non-player node.
+    fn may_read(source: Source, owner: Owner) -> bool {
+        match source {
+            Source::Player => owner == Owner::Player,
+            Source::Mod | Source::Map => owner != Owner::Player,
+        }
     }
 
     /// Whether `source`'s module may write and remove a node of `owner`
-    /// (RFC 10, "Node ownership").
+    /// (RFC 10, "Node ownership"). Player co-pilots write only their own
+    /// overlay nodes, and mod/map modules cannot modify player co-pilot nodes.
     fn may_write(source: Source, map_ui: MapUi, owner: Owner) -> bool {
         match (source, map_ui) {
-            (Source::Mod, _) | (Source::Map, MapUi::Full) => true,
+            (Source::Mod, _) | (Source::Map, MapUi::Full) => owner != Owner::Player,
             (Source::Map, MapUi::Overlay) => owner == Owner::Map,
             (Source::Map, MapUi::No) => false,
+            (Source::Player, _) => owner == Owner::Player,
         }
     }
 
@@ -766,7 +838,7 @@ impl UiTree {
         if source == Source::Map && map_ui == MapUi::No {
             return Ok((0, Status::Refused));
         }
-        if self.made[source as usize] >= Self::cap(gui) {
+        if self.made[source as usize] >= self.cap(gui, source) {
             return Ok((0, Status::Refused));
         }
         let origin = module_origin(source);
@@ -775,7 +847,7 @@ impl UiTree {
         }
         let made = if parent == 0 {
             let layer = match (source, map_ui) {
-                (Source::Map, MapUi::Overlay) => Layer::Overlay,
+                (Source::Map, MapUi::Overlay) | (Source::Player, _) => Layer::Overlay,
                 _ => Layer::Panels,
             };
             gui.create_root(layer, origin, kind.gui())
@@ -815,6 +887,19 @@ impl UiTree {
         ));
         self.made[source as usize] += 1;
         for value in init {
+            if source == Source::Player {
+                match node_prop(value.prop) {
+                    Ok(Some(NodeProp::Dismissable)) => {
+                        self.remove_subtree(gui, node);
+                        return Ok((0, Status::Refused));
+                    }
+                    Ok(_) => {}
+                    Err(invalid) => {
+                        self.remove_subtree(gui, node);
+                        return Err(invalid);
+                    }
+                }
+            }
             if let Err(invalid) = self.write(gui, serial, value.prop, value.value, None) {
                 self.remove_subtree(gui, node);
                 return Err(invalid);
@@ -892,23 +977,24 @@ impl UiTree {
         }
     }
 
-    /// `client_node_find`: this source's nodes first, then the engine's,
-    /// the mod's and the map's; among one source's the first made. A
-    /// `veraui.ini` or `[VeraUI]` part is named by its part name, a
-    /// module's node by the `Name` it gave it ([`name`]).
+    /// `client_node_find`: for mod and map modules, this source's nodes first,
+    /// then the engine's and the other shared module's (never player co-pilot
+    /// nodes); for player co-pilots, only their own nodes. Among one source's
+    /// nodes, the first made. A `veraui.ini` or `[VeraUI]` part is named by
+    /// its part name, a module's node by the `Name` it gave it ([`name`]).
     pub(crate) fn find(&mut self, gui: &Gui, source: Source, name: &str) -> (i64, Status) {
-        let own = Owner::source(source);
-        let order = [own, Owner::Engine, Owner::Mod, Owner::Map];
+        let order: &[Owner] = match source {
+            Source::Player => &[Owner::Player],
+            Source::Mod => &[Owner::Mod, Owner::Engine, Owner::Map],
+            Source::Map => &[Owner::Map, Owner::Engine, Owner::Mod],
+        };
         let table = &mut self.table;
-        for (at, &owner) in order.iter().enumerate() {
-            if order[..at].contains(&owner) {
-                continue;
-            }
+        for &owner in order {
             let found = match owner {
                 Owner::Engine => [Origin::Host, Origin::Layout, Origin::Player]
                     .into_iter()
                     .find_map(|origin| gui.find_by(origin, name)),
-                Owner::Mod | Owner::Map => table
+                Owner::Mod | Owner::Map | Owner::Player => table
                     .records
                     .values()
                     .filter(|record| record.owner == owner)
@@ -934,10 +1020,11 @@ impl UiTree {
     pub(crate) fn get(
         &self,
         gui: &Gui,
+        source: Source,
         reference: i64,
         prop: i32,
     ) -> Result<(i64, Status), Invalid> {
-        self.get_with(gui, reference, prop, None)
+        self.get_with(gui, source, reference, prop, None)
     }
 
     /// [`Self::get`] with the picture files `pictures` the nodes' `ArtFrame`
@@ -945,6 +1032,7 @@ impl UiTree {
     pub(crate) fn get_with(
         &self,
         gui: &Gui,
+        source: Source,
         reference: i64,
         prop: i32,
         pictures: Option<&UiPictures>,
@@ -956,7 +1044,7 @@ impl UiTree {
                     Some(CursorProp::X) => i64::from(self.cursor.x),
                     Some(CursorProp::Y) => i64::from(self.cursor.y),
                     Some(CursorProp::Cell) => self.cursor.cell.map_or(0, cell_ref),
-                    Some(CursorProp::CaptureMapClick) => i64::from(self.capture.contains(&true)),
+                    Some(CursorProp::CaptureMapClick) => i64::from(self.capture[source as usize]),
                     None => return Ok((0, Status::Unsupported)),
                 };
                 return Ok((value, Status::Ok));
@@ -964,11 +1052,15 @@ impl UiTree {
             Some(Target::OtherGlobal) => return Ok((0, Status::Unsupported)),
             None => return Err(Invalid(format!("{reference:#x} is no client reference"))),
         };
-        let Some(prop) = node_prop(prop)? else {
-            return Ok((0, Status::Unsupported));
-        };
+        prop_name(prop)?;
         let Some(record) = self.table.live(gui, serial) else {
             return Ok((0, Status::Gone));
+        };
+        if !Self::may_read(source, record.owner) {
+            return Ok((0, Status::Refused));
+        }
+        let Some(prop) = node_prop(prop)? else {
+            return Ok((0, Status::Unsupported));
         };
         if let Some(attached) = record.attached.as_deref() {
             return Ok(attached_get(attached, prop));
@@ -1063,6 +1155,9 @@ impl UiTree {
             Some(Target::Node(serial)) => serial,
             Some(Target::Cursor) => {
                 return Ok(match cursor_prop(prop)? {
+                    Some(CursorProp::CaptureMapClick) if source == Source::Player => {
+                        Status::Refused
+                    }
                     Some(CursorProp::CaptureMapClick) => {
                         self.capture[source as usize] = value != 0;
                         Status::Ok
@@ -1166,6 +1261,9 @@ impl UiTree {
                 gui_set(gui, Prop::Enabled, Value::Bool(value != 0))
             }
             NodeProp::Dismissable => {
+                if record.owner == Owner::Player {
+                    return Ok(Status::Refused);
+                }
                 record.dismissable = value != 0;
                 Status::Ok
             }
@@ -1350,7 +1448,11 @@ impl UiTree {
     /// (RFC 0001 0.3.0, `client_send_order`'s input orders): a `Click` on
     /// one of its nodes (for the mod also the engine's and its
     /// `veraui.ini` parts), or a `MapClick` while it captures map clicks.
+    /// Player co-pilots (`Source::Player`) never receive input-order exemptions.
     pub(crate) fn module_input(&self, source: Source, event: &ClientEvent) -> bool {
+        if source == Source::Player {
+            return false;
+        }
         match event.kind {
             client_event::CLICK => {
                 let serial = (event.reference & PAYLOAD) as u64;
@@ -1358,8 +1460,9 @@ impl UiTree {
                     .records
                     .get(&serial)
                     .is_some_and(|record| match source {
-                        Source::Mod => record.owner != Owner::Map,
+                        Source::Mod => matches!(record.owner, Owner::Mod | Owner::Engine),
                         Source::Map => record.owner == Owner::Map,
+                        Source::Player => false,
                     })
             }
             client_event::MAP_CLICK => self.capture[source as usize],
@@ -1373,6 +1476,10 @@ impl UiTree {
         self.table.prune(gui);
         self.made[source as usize] = 0;
         self.capture[source as usize] = false;
+        self.events[source as usize].clear();
+        if source == Source::Player {
+            self.player_loaded = false;
+        }
         if self
             .hovered
             .is_some_and(|node| gui.tree().kind(node).is_err())
@@ -1447,10 +1554,17 @@ impl UiTree {
         })
     }
 
-    /// The frame's `Click`, `Hover`, `Dismiss` and `MapClick` events, for
-    /// every client module.
-    pub(crate) fn take_events(&mut self, out: &mut Vec<ClientEvent>) {
-        out.append(&mut self.events);
+    /// The frame's `Click`, `Hover`, `Dismiss`, `ArtEnded`, and `MapClick`
+    /// events, partitioned per destination source.
+    pub(crate) fn take_events(&mut self) -> [Vec<ClientEvent>; Source::COUNT] {
+        std::mem::take(&mut self.events)
+    }
+
+    /// Drops queued tree events when no client Wasm slots are loaded.
+    pub(crate) fn clear_events(&mut self) {
+        for queue in &mut self.events {
+            queue.clear();
+        }
     }
 
     /// The `Command=`s of the map's buttons clicked since the last take, for
@@ -1475,8 +1589,8 @@ impl UiTree {
             .filter(|extra| !extra.is_empty())
     }
 
-    fn push(&mut self, kind: i32, reference: i64, value: i32) {
-        self.events.push(ClientEvent {
+    fn push_for(&mut self, source: Source, kind: i32, reference: i64, value: i32) {
+        self.events[source as usize].push(ClientEvent {
             kind,
             source: Source::Mod,
             reference,
@@ -1484,6 +1598,20 @@ impl UiTree {
             value,
             data: Vec::new(),
         });
+    }
+
+    /// Routes node-scoped UI events (`Click`, `Hover`, `Dismiss`, `ArtEnded`)
+    /// so `Source::Player` receives only its own node events and `Source::Mod`
+    /// / `Source::Map` receive only Engine/Mod/Map node events.
+    fn push_node_event(&mut self, owner: Owner, kind: i32, serial: u64, value: i32) {
+        let reference = handle(serial);
+        match owner {
+            Owner::Player => self.push_for(Source::Player, kind, reference, value),
+            Owner::Engine | Owner::Mod | Owner::Map => {
+                self.push_for(Source::Mod, kind, reference, value);
+                self.push_for(Source::Map, kind, reference, value);
+            }
+        }
     }
 
     /// The pointer moved to `x`, `y` (screen pixels), over map cell `cell`
@@ -1503,14 +1631,17 @@ impl UiTree {
         }
         let left = self
             .hovered
-            .and_then(|node| table.by_node.get(&node).copied());
-        let entered = over.and_then(|node| table.by_node.get(&node).copied());
+            .and_then(|node| table.by_node.get(&node).copied())
+            .and_then(|serial| table.records.get(&serial).map(|record| (serial, record.owner)));
+        let entered = over
+            .and_then(|node| table.by_node.get(&node).copied())
+            .and_then(|serial| table.records.get(&serial).map(|record| (serial, record.owner)));
         self.hovered = over;
-        if let Some(serial) = left {
-            self.push(client_event::HOVER, handle(serial), 0);
+        if let Some((serial, owner)) = left {
+            self.push_node_event(owner, client_event::HOVER, serial, 0);
         }
-        if let Some(serial) = entered {
-            self.push(client_event::HOVER, handle(serial), 1);
+        if let Some((serial, owner)) = entered {
+            self.push_node_event(owner, client_event::HOVER, serial, 1);
         }
     }
 
@@ -1543,7 +1674,7 @@ impl UiTree {
             self.looks += 1;
         }
         let table = &self.table;
-        let dismissed: Vec<u64> = table
+        let dismissed: Vec<(u64, Owner)> = table
             .records
             .iter()
             .filter(|(_, record)| {
@@ -1555,7 +1686,7 @@ impl UiTree {
                         .screen_hit_rect(record.node)
                         .is_ok_and(|rect| rect.contains(x, y))
             })
-            .map(|(serial, _)| *serial)
+            .map(|(serial, record)| (*serial, record.owner))
             .collect();
         let clicked = clicked_at(table, gui, x, y);
         let clicked = clicked.and_then(|node| {
@@ -1564,17 +1695,18 @@ impl UiTree {
             Some((
                 node,
                 serial,
+                record.owner,
                 record.kind,
                 record.command.clone(),
                 record.row_height,
             ))
         });
-        for serial in dismissed {
-            self.push(client_event::DISMISS, handle(serial), -1);
+        for (serial, owner) in dismissed {
+            self.push_node_event(owner, client_event::DISMISS, serial, -1);
             consumed = true;
             handled = true;
         }
-        if let Some((node, serial, kind, command, row_height)) = clicked {
+        if let Some((node, serial, owner, kind, command, row_height)) = clicked {
             handled = true;
             consumed |= !gui.layer(node).is_ok_and(Layer::host_only);
             if button == 0 {
@@ -1582,13 +1714,20 @@ impl UiTree {
                     Kind::List => list_row(gui, node, y, row_height).map_or(-1, |row| row as i32),
                     _ => -1,
                 };
-                self.push(client_event::CLICK, handle(serial), value);
+                self.push_node_event(owner, client_event::CLICK, serial, value);
                 self.commands.extend(command);
             }
         }
         if !handled && let Some(cell) = cell {
-            self.push(client_event::MAP_CLICK, cell_ref(cell), i32::from(button));
-            consumed = self.capture.contains(&true);
+            let reference = cell_ref(cell);
+            let button = i32::from(button);
+            let captured = self.capture.contains(&true);
+            self.push_for(Source::Mod, client_event::MAP_CLICK, reference, button);
+            self.push_for(Source::Map, client_event::MAP_CLICK, reference, button);
+            if !captured {
+                self.push_for(Source::Player, client_event::MAP_CLICK, reference, button);
+            }
+            consumed = captured;
         }
         consumed
     }
@@ -1613,17 +1752,17 @@ impl UiTree {
     /// Esc: `Dismiss` for each shown `Dismissable` node; true when there
     /// was one.
     pub(crate) fn key_escape(&mut self, gui: &Gui) -> bool {
-        let dismissed: Vec<u64> = self
+        let dismissed: Vec<(u64, Owner)> = self
             .table
             .records
             .iter()
             .filter(|(_, record)| {
                 record.dismissable && gui.tree().kind(record.node).is_ok() && gui.shown(record.node)
             })
-            .map(|(serial, _)| *serial)
+            .map(|(serial, record)| (*serial, record.owner))
             .collect();
-        for &serial in &dismissed {
-            self.push(client_event::DISMISS, handle(serial), -1);
+        for &(serial, owner) in &dismissed {
+            self.push_node_event(owner, client_event::DISMISS, serial, -1);
         }
         !dismissed.is_empty()
     }
@@ -1893,6 +2032,7 @@ fn made_by(gui: &Gui, node: NodeId) -> Option<Source> {
     match gui.origin(node) {
         Ok(MOD_MODULE) => Some(Source::Mod),
         Ok(MAP_MODULE) => Some(Source::Map),
+        Ok(PLAYER_MODULE) => Some(Source::Player),
         _ => None,
     }
 }
@@ -2080,10 +2220,10 @@ mod tests {
         tree.table.records[&serial].node
     }
 
-    fn events(tree: &mut UiTree) -> Vec<(i32, i64, i32)> {
-        let mut out = Vec::new();
-        tree.take_events(&mut out);
-        out.into_iter()
+    fn events(tree: &mut UiTree, source: Source) -> Vec<(i32, i64, i32)> {
+        let mut all = tree.take_events();
+        std::mem::take(&mut all[source as usize])
+            .into_iter()
             .map(|event| (event.kind, event.reference, event.value))
             .collect()
     }
@@ -2112,7 +2252,10 @@ mod tests {
             Ok(Some(&Value::Bool(false))),
             "held, not laid out"
         );
-        assert_eq!(tree.get(&gui, decoration, prop("Anchor")).unwrap(), (object, Status::Ok));
+        assert_eq!(
+            tree.get(&gui, Source::Map, decoration, prop("Anchor")).unwrap(),
+            (object, Status::Ok)
+        );
         assert_eq!(
             tree.set(&mut gui, Source::Map, MapUi::Overlay, decoration, prop("HideAnchor"), 1)
                 .unwrap(),
@@ -2178,10 +2321,13 @@ mod tests {
         assert_eq!(button & PAYLOAD, 1);
         assert_eq!(gui.origin(node_of(&tree, button)), Ok(MOD_MODULE));
         assert_eq!(gui.layer(node_of(&tree, button)), Ok(Layer::Panels));
-        assert_eq!(tree.get(&gui, button, prop("X")).unwrap(), (10, Status::Ok));
+        assert_eq!(
+            tree.get(&gui, Source::Mod, button, prop("X")).unwrap(),
+            (10, Status::Ok)
+        );
         // A button takes clicks unless told otherwise.
         assert_eq!(
-            tree.get(&gui, button, prop("Clickable")).unwrap(),
+            tree.get(&gui, Source::Mod, button, prop("Clickable")).unwrap(),
             (1, Status::Ok)
         );
         assert_eq!(
@@ -2190,10 +2336,10 @@ mod tests {
             Status::Ok
         );
         assert_eq!(
-            tree.get(&gui, button, prop("X")).unwrap(),
+            tree.get(&gui, Source::Mod, button, prop("X")).unwrap(),
             (0, Status::Gone)
         );
-        assert_eq!(tree.made, [0, 0]);
+        assert_eq!(tree.made, [0, 0, 0]);
         // A cameo grid is the layout's alone; an unknown kind is invalid.
         assert_eq!(
             tree.create(
@@ -2211,7 +2357,7 @@ mod tests {
             tree.create(&mut gui, Source::Mod, MapUi::Overlay, 99, 0, &[])
                 .is_err()
         );
-        assert!(tree.get(&gui, button, -1).is_err());
+        assert!(tree.get(&gui, Source::Mod, button, -1).is_err());
     }
 
     #[test]
@@ -2245,7 +2391,10 @@ mod tests {
                 .unwrap(),
             Status::Refused
         );
-        assert_eq!(tree.get(&gui, panel, visible).unwrap(), (1, Status::Ok));
+        assert_eq!(
+            tree.get(&gui, Source::Map, panel, visible).unwrap(),
+            (1, Status::Ok)
+        );
         assert_eq!(
             tree.create(
                 &mut gui,
@@ -2300,14 +2449,21 @@ mod tests {
         );
         // Unloading the map's module takes its nodes away, not the mod's.
         tree.remove_source(&mut gui, Source::Map);
-        assert_eq!(tree.get(&gui, own, visible).unwrap(), (0, Status::Gone));
-        assert_eq!(tree.get(&gui, panel, visible).unwrap(), (0, Status::Ok));
+        assert_eq!(
+            tree.get(&gui, Source::Mod, own, visible).unwrap(),
+            (0, Status::Gone)
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Mod, panel, visible).unwrap(),
+            (0, Status::Ok)
+        );
     }
 
     #[test]
     fn each_module_holds_at_most_its_share_of_nodes() {
+        // Without a co-pilot loaded, mod and map each keep their full half of
+        // the non-host share (12 of 16 -> 6 each).
         let (mut gui, mut tree) = (Gui::new(16), UiTree::new());
-        // Others get 12 of 16, each module half of that.
         for _ in 0..6 {
             let (_, status) = tree
                 .create(
@@ -2344,6 +2500,61 @@ mod tests {
             )
             .unwrap();
         assert_eq!(status, Status::Ok);
+
+        // With a co-pilot loaded, the player slot receives its bounded slice
+        // (12 / 6 = 2) and mod/map split the rest (5 each).
+        let (mut gui, mut tree) = (Gui::new(16), UiTree::new());
+        tree.set_player_loaded(true);
+        for _ in 0..2 {
+            let (_, status) = tree
+                .create(
+                    &mut gui,
+                    Source::Player,
+                    MapUi::Overlay,
+                    node_kind::TEXT,
+                    0,
+                    &[],
+                )
+                .unwrap();
+            assert_eq!(status, Status::Ok);
+        }
+        assert_eq!(
+            tree.create(
+                &mut gui,
+                Source::Player,
+                MapUi::Overlay,
+                node_kind::TEXT,
+                0,
+                &[]
+            )
+            .unwrap(),
+            (0, Status::Refused)
+        );
+        for _ in 0..5 {
+            let (_, status) = tree
+                .create(
+                    &mut gui,
+                    Source::Mod,
+                    MapUi::Overlay,
+                    node_kind::TEXT,
+                    0,
+                    &[],
+                )
+                .unwrap();
+            assert_eq!(status, Status::Ok);
+        }
+        assert_eq!(
+            tree.create(
+                &mut gui,
+                Source::Mod,
+                MapUi::Overlay,
+                node_kind::TEXT,
+                0,
+                &[]
+            )
+            .unwrap(),
+            (0, Status::Refused)
+        );
     }
 
     #[test]
@@ -2376,20 +2587,26 @@ mod tests {
             .unwrap();
         tree.layout(&mut gui, SCREEN, &Fixed);
         tree.pointer_move(&gui, 5, 6, Some((7, 8)));
-        assert_eq!(tree.get(&gui, CURSOR, prop("X")).unwrap(), (5, Status::Ok));
-        assert_eq!(tree.get(&gui, CURSOR, prop("Y")).unwrap(), (6, Status::Ok));
         assert_eq!(
-            tree.get(&gui, CURSOR, prop("Cell")).unwrap(),
+            tree.get(&gui, Source::Mod, CURSOR, prop("X")).unwrap(),
+            (5, Status::Ok)
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Mod, CURSOR, prop("Y")).unwrap(),
+            (6, Status::Ok)
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Mod, CURSOR, prop("Cell")).unwrap(),
             (cell_ref((7, 8)), Status::Ok)
         );
         tree.pointer_move(&gui, 6, 6, Some((7, 8)));
         tree.pointer_move(&gui, 50, 50, None);
         assert_eq!(
-            tree.get(&gui, CURSOR, prop("Cell")).unwrap(),
+            tree.get(&gui, Source::Mod, CURSOR, prop("Cell")).unwrap(),
             (0, Status::Ok)
         );
         assert_eq!(
-            events(&mut tree),
+            events(&mut tree, Source::Mod),
             [
                 (client_event::HOVER, text, 1),
                 (client_event::HOVER, text, 0)
@@ -2443,5 +2660,354 @@ mod tests {
             .unwrap(),
             Status::Refused
         );
+    }
+
+    #[test]
+    fn player_copilot_cannot_capture_map_clicks_or_create_dismissable_nodes() {
+        let (mut gui, mut tree) = (Gui::new(64), UiTree::new());
+        tree.set_player_loaded(true);
+        let capture = prop("CaptureMapClick");
+        let dismissable = prop("Dismissable");
+
+        // Player cannot set CaptureMapClick (neither on nor off).
+        assert_eq!(
+            tree.set(&mut gui, Source::Player, MapUi::Full, CURSOR, capture, 1)
+                .unwrap(),
+            Status::Refused
+        );
+        assert_eq!(
+            tree.set(&mut gui, Source::Player, MapUi::Full, CURSOR, capture, 0)
+                .unwrap(),
+            Status::Refused
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Player, CURSOR, capture).unwrap(),
+            (0, Status::Ok)
+        );
+
+        // CaptureMapClick getter is scoped per source so modules cannot observe each other.
+        assert_eq!(
+            tree.set(&mut gui, Source::Mod, MapUi::Overlay, CURSOR, capture, 1)
+                .unwrap(),
+            Status::Ok
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Mod, CURSOR, capture).unwrap(),
+            (1, Status::Ok)
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Map, CURSOR, capture).unwrap(),
+            (0, Status::Ok)
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Player, CURSOR, capture).unwrap(),
+            (0, Status::Ok)
+        );
+        assert_eq!(
+            tree.set(&mut gui, Source::Map, MapUi::Overlay, CURSOR, capture, 1)
+                .unwrap(),
+            Status::Ok
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Map, CURSOR, capture).unwrap(),
+            (1, Status::Ok)
+        );
+        assert_eq!(
+            tree.set(&mut gui, Source::Mod, MapUi::Overlay, CURSOR, capture, 0)
+                .unwrap(),
+            Status::Ok
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Mod, CURSOR, capture).unwrap(),
+            (0, Status::Ok)
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Map, CURSOR, capture).unwrap(),
+            (1, Status::Ok)
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Player, CURSOR, capture).unwrap(),
+            (0, Status::Ok)
+        );
+
+        // Player cannot create a Dismissable node (and refused create cleans up its slot).
+        assert_eq!(
+            tree.create(
+                &mut gui,
+                Source::Player,
+                MapUi::Full,
+                node_kind::TEXT,
+                0,
+                &[init("Dismissable", 1)],
+            )
+            .unwrap(),
+            (0, Status::Refused)
+        );
+        assert_eq!(tree.made[Source::Player as usize], 0);
+        assert_eq!(
+            tree.create(
+                &mut gui,
+                Source::Player,
+                MapUi::Full,
+                node_kind::TEXT,
+                0,
+                &[init("Dismissable", 0)],
+            )
+            .unwrap(),
+            (0, Status::Refused)
+        );
+        assert_eq!(tree.made[Source::Player as usize], 0);
+
+        // Invalid init property for Player rolls back the created node and `made` count.
+        assert!(
+            tree.create(
+                &mut gui,
+                Source::Player,
+                MapUi::Full,
+                node_kind::TEXT,
+                0,
+                &[NodeInit { prop: -1, value: 0 }],
+            )
+            .is_err()
+        );
+        assert_eq!(tree.made[Source::Player as usize], 0);
+        assert!(gui.roots(Layer::Overlay).is_empty());
+        assert!(tree.table.records.is_empty());
+
+        // Player cannot set Dismissable on an existing node either.
+        let (own, status) = tree
+            .create(&mut gui, Source::Player, MapUi::Full, node_kind::TEXT, 0, &[])
+            .unwrap();
+        assert_eq!(status, Status::Ok);
+        assert_eq!(
+            tree.set(&mut gui, Source::Player, MapUi::Full, own, dismissable, 1)
+                .unwrap(),
+            Status::Refused
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Player, own, dismissable).unwrap(),
+            (0, Status::Ok)
+        );
+        assert!(!tree.key_escape(&gui));
+    }
+
+    #[test]
+    fn player_copilot_find_read_and_tree_events_are_isolated_from_mod_map_engine() {
+        let (mut gui, mut tree) = (Gui::new(256), UiTree::new());
+        tree.set_player_loaded(true);
+
+        // Engine chrome node.
+        let chrome = gui.create(NodeKind::Dialog, None).unwrap();
+        let engine_btn = gui.create(NodeKind::Button, Some(chrome)).unwrap();
+        gui.set(engine_btn, Prop::Name, Value::Text("EngineBtn".into()))
+            .unwrap();
+
+        // Mod button (clickable + hoverable + dismissable) at (0,0)-(20,20).
+        let (mod_btn, _) = tree
+            .create(
+                &mut gui,
+                Source::Mod,
+                MapUi::Overlay,
+                node_kind::BUTTON,
+                0,
+                &[
+                    init("X", 0),
+                    init("Y", 0),
+                    init("Width", 20),
+                    init("Height", 20),
+                    init("Hoverable", 1),
+                    init("Dismissable", 1),
+                ],
+            )
+            .unwrap();
+        assert_eq!(
+            tree.set_bytes(&mut gui, Source::Mod, MapUi::Overlay, mod_btn, prop("Name"), b"ModBtn")
+                .unwrap(),
+            Status::Ok
+        );
+
+        // Map button at (30,0)-(50,20).
+        let (map_btn, _) = tree
+            .create(
+                &mut gui,
+                Source::Map,
+                MapUi::Overlay,
+                node_kind::BUTTON,
+                0,
+                &[init("X", 30), init("Y", 0), init("Width", 20), init("Height", 20)],
+            )
+            .unwrap();
+        assert_eq!(
+            tree.set_bytes(&mut gui, Source::Map, MapUi::Overlay, map_btn, prop("Name"), b"MapBtn")
+                .unwrap(),
+            Status::Ok
+        );
+
+        // Player button (clickable + hoverable) at (60,0)-(80,20).
+        let (player_btn, _) = tree
+            .create(
+                &mut gui,
+                Source::Player,
+                MapUi::Overlay,
+                node_kind::BUTTON,
+                0,
+                &[
+                    init("X", 60),
+                    init("Y", 0),
+                    init("Width", 20),
+                    init("Height", 20),
+                    init("Hoverable", 1),
+                ],
+            )
+            .unwrap();
+        assert_eq!(
+            tree.set_bytes(
+                &mut gui,
+                Source::Player,
+                MapUi::Overlay,
+                player_btn,
+                prop("Name"),
+                b"PlayerBtn"
+            )
+            .unwrap(),
+            Status::Ok
+        );
+        tree.layout(&mut gui, SCREEN, &Fixed);
+
+        // find isolation: Player sees only its own node; Mod/Map see Engine/Mod/Map, never Player.
+        assert_eq!(tree.find(&gui, Source::Player, "PlayerBtn"), (player_btn, Status::Ok));
+        assert_eq!(tree.find(&gui, Source::Player, "EngineBtn"), (0, Status::NotFound));
+        assert_eq!(tree.find(&gui, Source::Player, "ModBtn"), (0, Status::NotFound));
+        assert_eq!(tree.find(&gui, Source::Player, "MapBtn"), (0, Status::NotFound));
+        assert_eq!(tree.find(&gui, Source::Mod, "PlayerBtn"), (0, Status::NotFound));
+        assert_eq!(tree.find(&gui, Source::Map, "PlayerBtn"), (0, Status::NotFound));
+        assert_eq!(tree.find(&gui, Source::Mod, "MapBtn"), (map_btn, Status::Ok));
+        assert_eq!(tree.find(&gui, Source::Map, "ModBtn"), (mod_btn, Status::Ok));
+        assert_eq!(tree.find(&gui, Source::Mod, "EngineBtn").1, Status::Ok);
+        assert_eq!(tree.find(&gui, Source::Map, "EngineBtn").1, Status::Ok);
+
+        // get isolation: Player cannot read Mod/Map nodes by guessed handle; Mod/Map cannot read Player.
+        let visible = prop("Visible");
+        assert_eq!(
+            tree.get(&gui, Source::Player, mod_btn, visible).unwrap(),
+            (0, Status::Refused)
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Player, map_btn, visible).unwrap(),
+            (0, Status::Refused)
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Mod, player_btn, visible).unwrap(),
+            (0, Status::Refused)
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Map, player_btn, visible).unwrap(),
+            (0, Status::Refused)
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Player, player_btn, visible).unwrap(),
+            (1, Status::Ok)
+        );
+
+        // Hover across Mod -> Player: each side receives only its own node's Hover events.
+        tree.pointer_move(&gui, 5, 5, None);
+        tree.pointer_move(&gui, 65, 5, None);
+        tree.pointer_move(&gui, 200, 200, None);
+        let hovered = tree.take_events();
+        let kinds_refs = |list: &[ClientEvent]| -> Vec<(i32, i64, i32)> {
+            list.iter().map(|e| (e.kind, e.reference, e.value)).collect()
+        };
+        assert_eq!(
+            kinds_refs(&hovered[Source::Mod as usize]),
+            [
+                (client_event::HOVER, mod_btn, 1),
+                (client_event::HOVER, mod_btn, 0),
+            ]
+        );
+        assert_eq!(
+            kinds_refs(&hovered[Source::Map as usize]),
+            [
+                (client_event::HOVER, mod_btn, 1),
+                (client_event::HOVER, mod_btn, 0),
+            ]
+        );
+        assert_eq!(
+            kinds_refs(&hovered[Source::Player as usize]),
+            [
+                (client_event::HOVER, player_btn, 1),
+                (client_event::HOVER, player_btn, 0),
+            ]
+        );
+
+        // Esc dismisses Mod's Dismissable node -> Mod/Map receive Dismiss, Player does not.
+        assert!(tree.key_escape(&gui));
+        let dismissed = tree.take_events();
+        assert_eq!(
+            kinds_refs(&dismissed[Source::Mod as usize]),
+            [(client_event::DISMISS, mod_btn, -1)]
+        );
+        assert_eq!(
+            kinds_refs(&dismissed[Source::Map as usize]),
+            [(client_event::DISMISS, mod_btn, -1)]
+        );
+        assert!(dismissed[Source::Player as usize].is_empty());
+
+        // Turn off Dismissable on mod_btn so clicks reach buttons/map cleanly.
+        assert_eq!(
+            tree.set(&mut gui, Source::Mod, MapUi::Overlay, mod_btn, prop("Dismissable"), 0)
+                .unwrap(),
+            Status::Ok
+        );
+
+        // Click on Mod button -> Mod/Map see Click, Player does not.
+        assert!(tree.pointer_down(&mut gui, 5, 5, 0, Some((1, 1))));
+        let clicked_mod = tree.take_events();
+        assert_eq!(
+            kinds_refs(&clicked_mod[Source::Mod as usize]),
+            [(client_event::CLICK, mod_btn, -1)]
+        );
+        assert_eq!(
+            kinds_refs(&clicked_mod[Source::Map as usize]),
+            [(client_event::CLICK, mod_btn, -1)]
+        );
+        assert!(clicked_mod[Source::Player as usize].is_empty());
+
+        // Click on Player button -> Player sees Click, Mod/Map do not.
+        assert!(tree.pointer_down(&mut gui, 65, 5, 0, Some((2, 2))));
+        let clicked_player = tree.take_events();
+        assert!(clicked_player[Source::Mod as usize].is_empty());
+        assert!(clicked_player[Source::Map as usize].is_empty());
+        assert_eq!(
+            kinds_refs(&clicked_player[Source::Player as usize]),
+            [(client_event::CLICK, player_btn, -1)]
+        );
+
+        // Uncaptured map click reaches Mod, Map, and Player.
+        assert!(!tree.pointer_down(&mut gui, 200, 200, 0, Some((9, 10))));
+        let uncaptured = tree.take_events();
+        for source in Source::ALL {
+            assert_eq!(
+                kinds_refs(&uncaptured[source as usize]),
+                [(client_event::MAP_CLICK, cell_ref((9, 10)), 0)]
+            );
+        }
+
+        // Mod-captured map click reaches Mod/Map, not Player.
+        assert_eq!(
+            tree.set(&mut gui, Source::Mod, MapUi::Overlay, CURSOR, prop("CaptureMapClick"), 1)
+                .unwrap(),
+            Status::Ok
+        );
+        assert!(tree.pointer_down(&mut gui, 200, 200, 0, Some((11, 12))));
+        let captured = tree.take_events();
+        assert_eq!(
+            kinds_refs(&captured[Source::Mod as usize]),
+            [(client_event::MAP_CLICK, cell_ref((11, 12)), 0)]
+        );
+        assert_eq!(
+            kinds_refs(&captured[Source::Map as usize]),
+            [(client_event::MAP_CLICK, cell_ref((11, 12)), 0)]
+        );
+        assert!(captured[Source::Player as usize].is_empty());
     }
 }

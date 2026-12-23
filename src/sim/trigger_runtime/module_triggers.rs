@@ -421,14 +421,16 @@ impl ModuleTriggers {
 
     /// Whether any trigger has an event of `kind`. Event sites ask this
     /// before building a payload.
+    #[inline]
     pub(crate) fn listens(&self, kind: i32) -> bool {
-        self.kinds.binary_search(&kind).is_ok()
+        !self.kinds.is_empty() && self.kinds.binary_search(&kind).is_ok()
     }
 
     /// Whether a trigger with a decision handler has an event of `kind`.
     /// Decision points ask this before building a request.
+    #[inline]
     pub fn decides(&self, kind: i32) -> bool {
-        self.decide_kinds.binary_search(&kind).is_ok()
+        !self.decide_kinds.is_empty() && self.decide_kinds.binary_search(&kind).is_ok()
     }
 
     /// Whether any trigger is bound to a type.

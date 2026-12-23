@@ -9,6 +9,7 @@ use crate::map::resolved_terrain::{
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::trigger_runtime::dispatch::trigger_action_context;
 use crate::sim::vision::{FogState, OwnerVisibility};
+use crate::sim::vision_fixtures::FogStateFixtures;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::install_fixture_path_grid;
 use serde_json::{Value, json};
@@ -161,7 +162,7 @@ fn native_reveal_zone_dispatch_uses_literal_waypoint_raw_zone_and_radius_two() {
             },
         );
         sim.session.install_waypoints(&waypoints);
-        sim.trigger_runtime.definitions = definitions;
+        sim.trigger_runtime.definitions = definitions.into();
         // Radius0 deliberately differs from18's native literal2; only17
         // consumes this key. Positive source heights exercise both shifts.
         let rules = RuleSet::from_ini(&IniFile::from_str(

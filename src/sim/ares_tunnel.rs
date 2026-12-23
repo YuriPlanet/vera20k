@@ -297,8 +297,10 @@ impl Simulation {
             .map(|(entity, mission)| {
                 entity.set_archive_target(None);
                 mission.clear_ai_counter();
-                entity.gattling.set_value(0);
-                entity.gattling.set_stage(0);
+                if let Some(gattling) = entity.gattling_if_stored_mut() {
+                    gattling.set_value(0);
+                    gattling.set_stage(0);
+                }
                 entity.category()
             })
         else {

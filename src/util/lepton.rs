@@ -215,6 +215,18 @@ pub fn ground_height_leptons(
     )
 }
 
+/// Exact flat-cell ground height in leptons (`slope == 0`) for any signed cell
+/// level byte, matching [`ground_height_leptons`] for all 256 values (including
+/// negative signed levels, which chop toward zero after adding `128`).
+#[inline]
+pub const fn flat_ground_height_leptons(level_byte: u8) -> i32 {
+    let signed_level = level_byte as i8 as i32;
+    let level_numerator = signed_level
+        .wrapping_mul(GROUND_LEVEL_HEIGHT_LEPTONS)
+        .wrapping_mul(256);
+    level_numerator.wrapping_add(128) / 256
+}
+
 fn ground_height_with_level_height(
     level_byte: u8,
     slope: u8,

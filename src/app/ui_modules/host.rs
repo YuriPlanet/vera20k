@@ -18,6 +18,7 @@
 //! | `lookup` | `Notify` | [`crate::sim::ext_modules::notify_id`] |
 //! | `lookup` | `Hotkey` | [`LocalState::hotkey_id`] |
 //! | `lookup` | any other kind | [`super::reads::lookup`] |
+//! | `rules_get` | non-scenario merged rules | [`super::reads::rules_get`] |
 //! | `storage_*` | — | the source's [`Storage`] |
 
 use vera20k_gui::Gui;
@@ -173,9 +174,13 @@ impl ClientHost for FrameHost<'_, '_> {
 
     fn get(&mut self, reference: i64, prop: i32) -> Result<(i64, Status), Invalid> {
         match ref_route(reference) {
-            RefRoute::Tree => self
-                .tree
-                .get_with(self.gui, reference, prop, Some(self.pictures)),
+            RefRoute::Tree => self.tree.get_with(
+                self.gui,
+                self.source,
+                reference,
+                prop,
+                Some(self.pictures),
+            ),
             RefRoute::LocalGlobal => {
                 self.local
                     .global_get(self.inputs, self.view.viewer, reference, prop)
@@ -265,8 +270,13 @@ impl ClientHost for FrameHost<'_, '_> {
 
     fn send_order(&mut self, order: &Order) -> Result<Status, Invalid> {
         let automation_allowed = self.automation_allowed();
-        self.local
-            .send_order(self.effects, self.view, automation_allowed, order)
+        self.local.send_order(
+            self.effects,
+            self.view,
+            self.source,
+            automation_allowed,
+            order,
+        )
     }
 
     fn send_message(&mut self, data: &[u8]) -> Result<Status, Invalid> {
@@ -297,6 +307,10 @@ impl ClientHost for FrameHost<'_, '_> {
                 Status::Refused
             }
         })
+    }
+
+    fn rules_get(&mut self, section: &str, key: &str) -> Result<(Option<String>, Status), Invalid> {
+        reads::rules_get(self.view, section, key)
     }
 }
 

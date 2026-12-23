@@ -14,7 +14,7 @@ use super::{
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::GroundPoseMut;
-use crate::sim::movement::parallel_pass::{Arrival, MoveCandidate};
+use crate::sim::movement::parallel_pass::{Arrival, MoveCandidate, MovementScratch};
 use crate::sim::world::FrameAdvanceError;
 
 #[cfg(all(test, tests_sim_world_t_z))]
@@ -63,12 +63,13 @@ impl crate::sim::world::WorldMap {
 impl Simulation {
     pub(super) fn run_movement_phase(
         &mut self,
-        candidates: &[MoveCandidate],
+        candidates: &mut [MoveCandidate],
+        scratch: &mut MovementScratch,
         dummy: &SharedCellDummy,
         rules: &RuleSet,
         object_ctx: &mut techno_ai::ObjectAiCtx<'_>,
         outcome: &mut LiveObjectPassOutcome,
-    ) -> Result<(Vec<bool>, Vec<bool>), FrameAdvanceError> {
+    ) -> Result<(), FrameAdvanceError> {
         let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::MOVEMENT);
         let playfield_bounds = self.playfield_bounds();
         movement::path_batch::sync_entry_facts(
@@ -85,74 +86,40 @@ impl Simulation {
             false,
         );
 
-        let height = self.playfield_size_height();
-        let frame = self.session.binary_frame();
-        if let Some(paths) = self.path_batch.as_mut() {
-            paths.traffic_waits_mut().prepare(
-                &self.substrate.entities,
-                self.map.resolved_terrain.as_ref(),
-                self.map.zone_grid.as_ref(),
-                playfield_bounds,
-                height,
-                frame,
-                rules,
-            );
-        }
         let view = movement::parallel_pass::ParallelMoveView {
-            entities: &self.substrate.entities,
-            slave_managers: &self.substrate.slave_managers,
-            occupancy: &self.substrate.occupancy,
-            raw_cell_occupation: &self.substrate.raw_cell_occupation,
-            terrain_objects: &self.terrain_objects,
-            interner: &self.interner,
-            session: &self.session,
-            debug_tools: &self.debug_tools,
-            fog: &self.fog,
-            alliances: &self.house_alliances,
-            teams: &*self.team_script_vm,
-            houses: &self.houses,
-            resolved_terrain: self.map.resolved_terrain.as_ref(),
+            spawn_managers: &self.substrate.spawn_managers,
+            entry: self
+                .entry_reads(rules)
+                .prepared(movement::path_batch::entry_facts(&self.path_batch)),
             path_grid: self.map.path_grid.as_deref(),
             zone_grid: self.map.zone_grid.as_ref(),
-            overlay_grid: self.map.overlay_grid.as_ref(),
-            ares_firestorm: &self.ares_firestorm,
             path_batch: self.path_batch.as_ref(),
-            entry_facts: movement::path_batch::entry_facts(&self.path_batch),
             terrain_speed_config: *self.terrain_speed_config(),
-            playfield_bounds: self.playfield_bounds(),
             playfield_size_height: self.playfield_size_height(),
-            object_placement_scope_depth: self.object_placement_scope_depth(),
             module_motion_active: module_motion_active(&self.trigger_runtime, &self.ext_modules),
             module_path_found_active: self
                 .trigger_runtime
                 .module_decides(vera20k_wasm_ext_abi::decide::EVENT_PATH_FOUND),
             structure_navigation_cells: &self.map.structure_navigation_cells,
-            rules,
             dummy,
         };
-        let plans = movement::parallel_pass::compute_movement_batch(&view, candidates);
+        scratch.plan(&view, candidates);
         let arrival_inputs = self.map.arrival_inputs();
         self.substrate.entities.begin_pass();
-        let (mut admitted, mut deferred) = movement::parallel_pass::apply_pure_movement_batch(
+        scratch.commit(
             &mut self.substrate.entities,
             &mut self.substrate.occupancy,
             &self.substrate.hidden_occupation,
             &mut self.substrate.raw_cell_occupation,
             &mut self.path_batch,
             &mut self.idle_sleep.locomotor,
-            &mut movement::MovementTickStats::default(),
-            self.map.path_grid.as_deref(),
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             rules.ares_form(),
             self.session.binary_frame(),
             candidates,
-            &plans,
         );
-        if let Some(batch) = &self.path_batch {
-            batch.order_files(&mut deferred, |idx| candidates[idx].id);
-        }
-        let mut ended = vec![false; candidates.len()];
+        let deferred = scratch.deferred();
         for (turn, &idx) in deferred.iter().enumerate() {
             // VERA-only (sim-scale, results unchanged): ask for the
             // record of the mover a few on.
@@ -161,27 +128,26 @@ impl Simulation {
             }
             let candidate = candidates[idx];
             let stable_id = candidate.id;
-            let quiet = candidate.entered_quiet && self.quiet(stable_id);
-            let still_admitted = self
+            let live_slot = self
                 .substrate
                 .entities
                 .get_at_slot(candidate.slot, stable_id)
-                .is_some_and(|(actual_slot, e)| {
+                .and_then(|(actual_slot, e)| {
+                    let quiet =
+                        candidate.entered_quiet && self.substrate.entities.is_quiet_at(actual_slot);
                     let status = self.substrate.entities.status_at(actual_slot);
-                    status.is_object_alive()
+                    (status.is_object_alive()
                         && !status.is_dying()
-                        && (quiet || (!e.ai_frozen(status) && !tube_active(e, status)))
+                        && (quiet || (!e.ai_frozen(status) && !tube_active(e, status))))
+                    .then_some(actual_slot)
                 });
-            if !still_admitted {
-                admitted[idx] = false;
-                ended[idx] = true;
+            let Some(actual_slot) = live_slot else {
+                candidates[idx].finish(false, true);
                 continue;
-            }
+            };
             #[cfg(any(test, feature = "test-support"))]
             let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
-            self.substrate
-                .entities
-                .focus_slot(candidate.slot, stable_id);
+            self.substrate.entities.focus_slot(actual_slot, stable_id);
             enter_turn_stream_phase(
                 &mut self.scenario_rng,
                 self.turn_streams,
@@ -189,17 +155,21 @@ impl Simulation {
                 PHASE_MOVEMENT_RNG_SALT,
             );
 
-            let result = if let Some(arrival) = plans.arrival(idx)
-                && self.substrate.entities.unchanged_in_pass(stable_id)
+            let result = if let Some(arrival) = scratch.arrival(idx)
+                && !self.substrate.entities.written_this_pass_at(actual_slot)
                 && self.substrate.call_follow_ups.is_empty()
                 && !module_motion_active(&self.trigger_runtime, &self.ext_modules)
                 && match arrival {
                     Arrival::Walk(_) => true,
                     Arrival::Track(last) => {
                         self.map.arrival_inputs() == arrival_inputs
-                            && self.substrate.entities.get(stable_id).is_some_and(|actor| {
-                                last.speed_current(actor, &self.houses, &self.interner, rules)
-                            })
+                            && self
+                                .substrate
+                                .entities
+                                .get_at_slot(actual_slot, stable_id)
+                                .is_some_and(|(_, actor)| {
+                                    last.speed_current(actor, &self.houses, &self.interner, rules)
+                                })
                     }
                 }
                 && take_arrival(arrival)
@@ -248,14 +218,13 @@ impl Simulation {
             };
             leave_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
             let process = result?;
-            admitted[idx] = process.admitted;
-            ended[idx] = process.ended;
+            candidates[idx].finish(process.admitted, process.ended);
             outcome.bridge_state_changed |= process.bridge_state_changed;
             if has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups) {
                 self.apply_world_follow_ups(rules, &mut object_ctx.effects);
             }
         }
 
-        Ok((admitted, ended))
+        Ok(())
     }
 }

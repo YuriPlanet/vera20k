@@ -6,8 +6,6 @@ use crate::sim::scenario_tests::world::bridge_test_evidence::{
     load_anytown_concrete, load_anytown_concrete_from_path,
 };
 use crate::sim::world::TickLane;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::sim_object_admission::set_logic_order_for_test;
 use crate::util::fixed_math::SimFixed;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -418,14 +416,7 @@ fn retail_fv_paid_pursuit_fire_impacts_and_cleanup_match_native() {
         // the recorded raw Scenario Next calls (0x0065C780) before each pass.
         // Keep the outside world physically present but out of Logic, and
         // replay those calls below, so the FV's own draws read native words.
-        { let __tp = scene.runtime.simulation.test_parts_owners_mut(); let __tp_map = __tp.map.test_parts_mut(); set_logic_order_for_test(
-            __tp.substrate,
-            __tp.terrain_objects,
-            __tp.projectiles,
-            __tp.waves,
-            __tp_map.smudge_grid.as_ref(),
-            vec![id],
-        ) };
+        scene.runtime.simulation.set_logic_order_for_test(vec![id]);
         let mut actual_frames = Vec::new();
         let mut shots = Vec::new();
         let mut diagnostics = Vec::new();

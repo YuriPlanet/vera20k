@@ -6,36 +6,6 @@
 use crate::app::presentation::frame::Capture;
 use std::collections::{HashMap, HashSet};
 
-use crate::sim::game_entity::GameEntity;
-
-/// One object's part.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct SceneFacts {
-    /// What the radar reads of it (`render::radar`).
-    pub(crate) radar: crate::render::radar::RadarFacts,
-}
-
-impl SceneFacts {
-    /// `location` is `ground_pose::object_location` on the live map.
-    pub(crate) fn capture(
-        entity: &GameEntity,
-        at: &Capture<'_>,
-        location: crate::sim::components::DriveCoord,
-    ) -> Self {
-        Self {
-            radar: crate::render::radar::RadarFacts::capture(
-                entity,
-                location,
-                at.sim,
-                at.rules(),
-                at.cells.as_ref(),
-                at.binary_frame,
-                at.observer_id,
-            ),
-        }
-    }
-}
-
 /// The frame's part that belongs to no one object.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SceneFrame {
@@ -74,6 +44,7 @@ impl SceneFrame {
             spotlights: spotlights(at),
             psi_warnings_detected: psi_warnings_detected(at),
             planning: at
+                .options
                 .capture_planning
                 .then(|| at.sim.session().current_house())
                 .flatten()
@@ -90,7 +61,7 @@ impl SceneFrame {
 /// against the live objects at capture (including Ares visibility filtering
 /// and facing-frame selection).
 fn alpha_shapes(at: &Capture<'_>) -> Vec<crate::render::shroud_buffer::AlphaShapeDraw> {
-    let rules = at.rules();
+    let rules = at.rules;
     at.sim
         .alpha_shape_draws(rules)
         .filter_map(|shape| {
@@ -110,15 +81,20 @@ fn spotlights(at: &Capture<'_>) -> HashMap<u64, crate::sim::world::BuildingSpotl
     let sim = at.sim;
     sim.spotlight_ids()
         .filter(|&id| sim.display_layers().layer_of(id).is_some())
-        .filter_map(|id| Some((id, sim.building_spotlight(id, at.observer_id, at.rules())?)))
+        .filter_map(|id| {
+            Some((
+                id,
+                sim.building_spotlight(id, at.player_viewer_id, at.rules)?,
+            ))
+        })
         .collect()
 }
 
 /// The PsiWarning anims (`AnimType.PsiWarning`) the local player detects.
 fn psi_warnings_detected(at: &Capture<'_>) -> HashSet<u64> {
     let sim = at.sim;
-    let rules = at.rules();
-    let Some(viewer) = at.observer_id else {
+    let rules = at.rules;
+    let Some(viewer) = at.player_viewer_id else {
         return HashSet::new();
     };
     // Each type's `PsiWarning=` is asked once, not once per Anim by name.

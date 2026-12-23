@@ -85,8 +85,9 @@ impl PhobosWarheadAnimRules {
     pub fn from_section(section: &IniSection) -> Self {
         crate::rules::phobos_switch::phobos_read(|| {
             let mut value = Self::default();
-            // Names resolve when the list is used, not at the read: an unknown
-            // name stays in the list, where Phobos `parse_values` drops it.
+            // Phobos resolves each token with `AnimTypeClass::Find` while
+            // reading the warhead. Tokens are kept until the final animation
+            // registry is projected, then `loading.rs` drops unknown names.
             value.splash_list = crate::rules::native_processing::read_nullable_type_vector(
                 section,
                 "SplashList",
@@ -149,9 +150,11 @@ impl PhobosWarheadAnimRules {
         self.anim_z_adjust.unwrap_or(globals.warhead_anim_z_adjust)
     }
 
-    /// The `SplashList` entries the native pointer lookup actually accepts.
-    /// Phobos resolves each token with `AnimTypeClass::Find`; invalid names are
-    /// skipped. A present empty list stays empty and does not fall back.
+    /// The `SplashList` entries the native pointer lookup accepts. The rules
+    /// loader has already resolved these against the final `[Animations]`
+    /// registry (unknown names are dropped, as `AnimTypeClass::Find` does);
+    /// keep the check for manually constructed rules. A present empty list
+    /// stays empty and does not fall back.
     pub fn splash_list_names<'r>(
         &'r self,
         rules: &'r crate::rules::ruleset::RuleSet,

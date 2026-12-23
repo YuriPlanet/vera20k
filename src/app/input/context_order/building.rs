@@ -67,7 +67,7 @@ pub(in crate::app::input) fn building_cell_orders(
         // BuildingClass::Active_Click_With_Cell @ 0x004436F0:
         // 0x0044377A skips both orders even when the yard has a rally line.
         if object.construction_yard
-            && !sim.can_redeploy_construction_yard_from_input(entity, Some(&control))
+            && !sim.can_redeploy_construction_yard_from_input(entity, Some(&control), rules)
         {
             continue;
         }

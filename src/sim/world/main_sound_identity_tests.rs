@@ -127,7 +127,7 @@ fn presentation_main_service_cannot_change_later_projectile_identity() {
     assert_eq!(quiet.state_hash(), serviced.state_hash());
 
     let (_, quiet_draws) = crate::sim::rng::trace_draws(|| {
-        Simulation::tick_move_sound_after_process(
+        Simulation::tick_after_motion(
             &quiet.interner,
             &quiet.session,
             &mut quiet.main_rng,
@@ -136,9 +136,11 @@ fn presentation_main_service_cannot_change_later_projectile_identity() {
             &quiet.houses,
             quiet_squids[0],
             0,
+            false,
+            None,
             &rules,
         );
-        Simulation::tick_move_sound_after_process(
+        Simulation::tick_after_motion(
             &quiet.interner,
             &quiet.session,
             &mut quiet.main_rng,
@@ -147,11 +149,13 @@ fn presentation_main_service_cannot_change_later_projectile_identity() {
             &quiet.houses,
             quiet_squids[1],
             0,
+            false,
+            None,
             &rules,
         );
     });
     let (_, serviced_draws) = crate::sim::rng::trace_draws(|| {
-        Simulation::tick_move_sound_after_process(
+        Simulation::tick_after_motion(
             &serviced.interner,
             &serviced.session,
             &mut serviced.main_rng,
@@ -160,12 +164,14 @@ fn presentation_main_service_cannot_change_later_projectile_identity() {
             &serviced.houses,
             serviced_squids[0],
             0,
+            false,
+            None,
             &rules,
         );
         // One ordinary inclusive draw on the same Main between otherwise
         // identical paid Foot visits. No Scenario or MapGen is drawn.
         let _ = serviced.main_rng.next_range_i32_inclusive(0, 1);
-        Simulation::tick_move_sound_after_process(
+        Simulation::tick_after_motion(
             &serviced.interner,
             &serviced.session,
             &mut serviced.main_rng,
@@ -174,6 +180,8 @@ fn presentation_main_service_cannot_change_later_projectile_identity() {
             &serviced.houses,
             serviced_squids[1],
             0,
+            false,
+            None,
             &rules,
         );
     });

@@ -354,7 +354,7 @@ fn entry_active_tube_excludes_drive_slope_process_for_the_whole_turn() {
     entity.set_owner_for_test(sim.intern("Americans"));
     entity.set_type_ref_for_test(sim.intern("DRIVE"));
     entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
-    entity.low_bridge_tube_state = Some(Box::new(
+    entity.set_low_bridge_tube_state(Some(
         crate::sim::movement::tube_movement::LowBridgeTubeMovementState::for_test(
             crate::map::tube_facts::TubeId(0),
             0,

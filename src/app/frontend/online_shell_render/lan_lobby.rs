@@ -50,9 +50,7 @@ fn paint_create_box(
     atlas: &crate::render::skirmish_shell_chrome::SkirmishShellChromeAtlas,
     overlay: &mut ShellFrameOverlay,
 ) {
-    use crate::app::shell_lan::{
-        CANCEL, MODAL, OK, ROOM_PLAYERS, ROOM_PLAYERS_CAPTION, ROOM_SPECTATORS,
-    };
+    use crate::app::shell_lan::{CANCEL, MODAL, OK, ROOM_PLAYERS, ROOM_PLAYERS_CAPTION};
     let layout = crate::app::shell_lan::create_box_layout(&renderer.gpu);
     overlay.controls.extend(super::wol_lobby::online_box(
         atlas,
@@ -63,13 +61,7 @@ fn paint_create_box(
     let Some(root) = controller.root_in(MODAL) else {
         return;
     };
-    let ids = [
-        OK,
-        CANCEL,
-        ROOM_PLAYERS,
-        ROOM_PLAYERS_CAPTION,
-        ROOM_SPECTATORS,
-    ];
+    let ids = [OK, CANCEL, ROOM_PLAYERS, ROOM_PLAYERS_CAPTION];
     let style = super::gui_paint::GuiStyle::popup();
     let widgets = super::gui_paint::paint_gui_ids(
         ime,

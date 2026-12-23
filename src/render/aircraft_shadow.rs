@@ -27,6 +27,9 @@ pub struct AircraftShadowPose {
     pub world_z: i32,
     pub facing: u8,
     pub slope: u8,
+    /// Height above the surface it casts on, in leptons, for Phobos
+    /// `HeightShadowScaling=`.
+    pub height: i32,
 }
 
 pub fn pose(
@@ -92,6 +95,7 @@ pub fn pose(
         } else {
             cell.ramp
         },
+        height,
     })
 }
 

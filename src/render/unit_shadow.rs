@@ -27,6 +27,9 @@ pub struct UnitShadowPose {
     pub slope: u8,
     pub mask: UnitShadowMask,
     pub mask_offset: [i32; 2],
+    /// Height above the surface it casts on, in leptons, for Phobos
+    /// `HeightShadowScaling=`.
+    pub height: i32,
 }
 
 impl UnitShadowPose {
@@ -102,7 +105,7 @@ pub fn pose(
     // plain cached key with the mask present.
     // Unported: those types take this path while grounded or in low flight,
     // likely a cached rather than fresh mask (a pixel-level difference).
-    let high_flying = crate::sim::movement::air_movement::object_flight_predicate(
+    let high_flying = crate::sim::movement::air_movement_state::object_flight_predicate(
         context.marked,
         || height,
         true,
@@ -126,6 +129,7 @@ pub fn pose(
         //73C4C8..73C4D5 adds one only on the positive-height arm. This
         //offset samples the elevated body surface; it does not move the quad.
         mask_offset: [0, point_y.wrapping_add(i32::from(height > 0))],
+        height,
     })
 }
 

@@ -75,6 +75,7 @@ fn ore_site(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> Option<(i16
         rules,
         owner,
         rules.object("GAREFN").unwrap(),
+        super::SITE_MIN_VALUE,
     )
 }
 

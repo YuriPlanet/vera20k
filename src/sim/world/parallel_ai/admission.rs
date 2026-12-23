@@ -2,194 +2,135 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
 
-//! The admission workers produce two streams per range. Local clock writes
-//! stay compact. Only exceptions carry the full plan or need indexing before
-//! the ordered commit. Neither the range boundaries nor the pool size affect
-//! the order of writes, the approach requests or the published steady marks.
+//! A worker owns a contiguous slice of the turn order. Keep the active
+//! plans in that order, with their original offsets. A blocked mover
+//! only needs its route registration and local counters.
 
-use super::{
-    BTreeSet, BombList, EntitySlot, EntityStore, IdleSleep, MoveCandidate, Phase1WorldInvalidation,
-    PreMovePlan, SharedCellDummy, SteadyHandler,
-};
-use crate::sim::world::techno_ai::{AdmissionScan, ScanAnswer};
+use super::{EntitySlot, EntityStore, PreMovePlan, SharedCellDummy};
+use crate::sim::movement::path_batch::{PathBatch, WaitingRequest};
+use crate::sim::world::techno_ai::ScanAnswer;
 
 const WIDTH: usize = 128;
 
-pub(in crate::sim::world) struct Batch(Vec<Page>);
-
-struct Page {
-    order: Vec<Entry>,
-    exceptions: Vec<(u8, PreMovePlan)>,
+#[derive(Default)]
+pub(in crate::sim::world) struct Batch {
+    pages: Vec<WorkPage>,
 }
 
-enum Entry {
-    Clock(Clock),
-    Exception(u8),
-}
+const _: () = assert!(WIDTH <= u8::MAX as usize + 1);
 
-const _: () = assert!(WIDTH <= u8::MAX as usize + 1 && size_of::<Entry>() <= 24);
-
-#[derive(Clone, Copy)]
-pub(in crate::sim::world) struct Clock {
+struct Waiting {
+    offset: u8,
     slot: EntitySlot,
-    entered_quiet: bool,
-    advance_stage: bool,
-    target_check_counted: bool,
-    plan_deps: u8,
-    body_frame_before_process: Option<u32>,
-}
-
-pub(in crate::sim::world) enum Visit<'a> {
-    Clock(Clock),
-    Full(&'a PreMovePlan),
-}
-
-impl Visit<'_> {
-    #[inline]
-    pub(in crate::sim::world) fn expand(self) -> PreMovePlan {
-        match self {
-            Self::Full(plan) => *plan,
-            Self::Clock(clock) => PreMovePlan::SteadyFoot {
-                slot: clock.slot,
-                entered_quiet: clock.entered_quiet,
-                advance_stage: clock.advance_stage,
-                target_check_counted: clock.target_check_counted,
-                plan_deps: clock.plan_deps,
-                body_frame_before_process: clock.body_frame_before_process,
-                newly_steady: false,
-                newly_steady_summary: None,
-                recover_health: None,
-                gattling: false,
-                due_handler: SteadyHandler::None,
-                watch_target_id: None,
-                passive_scan: false,
-            },
-        }
-    }
-}
-
-impl Page {
-    fn new(len: usize) -> Self {
-        Self {
-            order: Vec::with_capacity(len),
-            exceptions: Vec::with_capacity(len / 4),
-        }
-    }
-
-    #[inline]
-    fn push(&mut self, plan: PreMovePlan) {
-        let entry = match plan {
-            PreMovePlan::SteadyFoot {
-                slot,
-                entered_quiet,
-                advance_stage,
-                target_check_counted,
-                plan_deps,
-                body_frame_before_process,
-                newly_steady: false,
-                newly_steady_summary: None,
-                recover_health: None,
-                gattling: false,
-                due_handler: SteadyHandler::None,
-                watch_target_id: None,
-                passive_scan: false,
-            } => Entry::Clock(Clock {
-                slot,
-                entered_quiet,
-                advance_stage,
-                target_check_counted,
-                plan_deps,
-                body_frame_before_process,
-            }),
-            other => {
-                let position = self.exceptions.len() as u8;
-                self.exceptions.push((self.order.len() as u8, other));
-                Entry::Exception(position)
-            }
-        };
-        self.order.push(entry);
-    }
+    request: WaitingRequest,
 }
 
 /// Each job produces its own AI decisions and only the scans it
 /// actually answered. Scan results are still consumed exactly once by
 /// the authority responsible for mission and RNG commits.
 pub(in crate::sim::world) struct WorkPage {
-    page: Page,
+    chunk: usize,
+    plans: Vec<(u8, PreMovePlan)>,
+    waiting: Vec<Waiting>,
     answers: Vec<ScanAnswer>,
 }
+
 impl WorkPage {
+    fn new(chunk: usize) -> Self {
+        Self {
+            chunk,
+            plans: Vec::with_capacity(WIDTH),
+            waiting: Vec::new(),
+            answers: Vec::new(),
+        }
+    }
+
+    fn clear(&mut self) {
+        self.plans.clear();
+        self.waiting.clear();
+        self.answers.clear();
+    }
+
     pub(in crate::sim::world) fn count(len: usize) -> usize {
         len.div_ceil(WIDTH)
     }
-    pub(in crate::sim::world) fn compute(
-        chunk: usize,
-        ids: &[u64],
-        slots: &[Option<EntitySlot>],
-        dummy: &SharedCellDummy,
-        scan: impl Fn(usize) -> Option<ScanAnswer>,
-        plan: impl Fn(u64, Option<EntitySlot>, AdmissionScan<'_>) -> PreMovePlan,
-    ) -> Self {
-        let first = chunk * WIDTH;
-        let end = (first + WIDTH).min(ids.len());
-        let mut page = Page::new(end - first);
-        let mut answers = Vec::new();
-        let mut detached = dummy.detach();
-        for index in first..end {
-            // The scan runs in its own detached scope. A stamp there
-            // discards the scan, independently of the AI decision.
-            let answer = scan(index);
-            let (decision, stamped) = detached.scope_stamps(|| {
-                plan(
-                    ids[index],
-                    slots[index],
-                    AdmissionScan::Fresh(answer.as_ref()),
-                )
-            });
-            page.push(if stamped {
-                PreMovePlan::Deferred
-            } else {
-                decision
-            });
+
+    /// The route poll, target scan and mission share one resolved slot.
+    /// A serial object pass only asks for the scan.
+    pub(in crate::sim::world) fn compute_in_place(
+        &mut self,
+        len: usize,
+        actor: impl Fn(usize) -> (u64, Option<EntitySlot>),
+        wait: impl Fn(EntitySlot, u64) -> Option<WaitingRequest>,
+        scan: impl Fn(EntitySlot) -> Option<ScanAnswer>,
+        plan: Option<&(
+            &SharedCellDummy,
+            impl Fn(u64, EntitySlot, Option<&ScanAnswer>) -> PreMovePlan,
+        )>,
+    ) {
+        self.clear();
+        let first = self.chunk * WIDTH;
+        let mut mission = plan.map(|(dummy, act)| (dummy.detach(), act));
+        for index in first..(first + WIDTH).min(len) {
+            let offset = (index - first) as u8;
+            let (id, slot) = actor(index);
+            let Some(slot) = slot else {
+                if mission.is_some() {
+                    self.plans.push((offset, PreMovePlan::NonEntity));
+                }
+                continue;
+            };
+            if let Some(request) = wait(slot, id) {
+                self.waiting.push(Waiting {
+                    offset,
+                    slot,
+                    request,
+                });
+                continue;
+            }
+            // Stamps during a scan and during the mission are independent.
+            let answer = scan(slot);
+            if let Some((detached, act)) = &mut mission {
+                let (decision, stamped) = detached.scope_stamps(|| act(id, slot, answer.as_ref()));
+                self.plans.push((
+                    offset,
+                    if stamped {
+                        PreMovePlan::Deferred
+                    } else {
+                        decision
+                    },
+                ));
+            }
             if let Some(answer) = answer {
-                answers.push(answer);
+                self.answers.push(answer);
             }
         }
-        Self { page, answers }
     }
 }
+
 impl Batch {
-    pub(in crate::sim::world) fn collect(work: Vec<WorkPage>) -> (Self, Vec<ScanAnswer>) {
-        let mut answers = Vec::with_capacity(work.iter().map(|w| w.answers.len()).sum());
-        let mut pages = Vec::with_capacity(work.len());
-        for actor in work {
-            pages.push(actor.page);
-            answers.extend(actor.answers);
-        }
-        (Self(pages), answers)
+    pub(in crate::sim::world) fn prepare_pages(&mut self, count: usize) -> &mut [WorkPage] {
+        self.pages.truncate(count);
+        self.pages
+            .extend((self.pages.len()..count).map(WorkPage::new));
+        &mut self.pages
     }
 
-    /// The route scheduler can wake a handful of actors at the cutoff.
-    /// Replace only those entries. Keep the exception stream ordered so a
-    /// newly deferred actor still submits its approach in registration order.
-    pub(in crate::sim::world) fn replace(&mut self, index: usize, plan: PreMovePlan) {
-        let page = &mut self.0[index / WIDTH];
-        let offset = index % WIDTH;
-        match page.order[offset] {
-            Entry::Exception(i) => page.exceptions[usize::from(i)].1 = plan,
-            Entry::Clock(_) => {
-                let at = page
-                    .exceptions
-                    .partition_point(|(pos, _)| usize::from(*pos) < offset);
-                page.exceptions.insert(at, (offset as u8, plan));
-                page.order[offset] = Entry::Exception(at as u8);
-                for entry in &mut page.order[offset + 1..] {
-                    if let Entry::Exception(i) = entry {
-                        *i += 1;
-                    }
-                }
-            }
+    pub(in crate::sim::world) fn drain_scan_answers_into(&mut self, out: &mut Vec<ScanAnswer>) {
+        let total: usize = self.pages.iter().map(|work| work.answers.len()).sum();
+        out.reserve(total);
+        for work in &mut self.pages {
+            out.extend(work.answers.drain(..));
         }
+    }
+
+    /// Keep a restarted mover in place, but discard its stale decision.
+    pub(in crate::sim::world) fn defer(&mut self, index: usize) {
+        let plans = &mut self.pages[index / WIDTH].plans;
+        let at = plans
+            .binary_search_by_key(&((index % WIDTH) as u8), |&(offset, _)| offset)
+            .expect("a restarted actor participated in the route search");
+        plans[at].1 = PreMovePlan::Deferred;
     }
 
     #[cfg(test)]
@@ -198,20 +139,65 @@ impl Batch {
         dummy: &SharedCellDummy,
         compute: impl Fn(usize) -> PreMovePlan + Sync,
     ) -> Self {
-        Self(crate::sim::parallel::map_indices_with_worker_init(
-            len.div_ceil(WIDTH),
-            || dummy.detach(),
-            |detached, page| {
-                let first = page * WIDTH;
-                let end = (first + WIDTH).min(len);
-                let mut out = Page::new(end - first);
-                for index in first..end {
-                    let (plan, stamped) = detached.scope_stamps(|| compute(index));
-                    out.push(if stamped { PreMovePlan::Deferred } else { plan });
+        let mut batch = Self::default();
+        let pages = batch.prepare_pages(len.div_ceil(WIDTH));
+        crate::sim::parallel::for_each_mut(pages, |work| {
+            work.clear();
+            let first = work.chunk * WIDTH;
+            let end = (first + WIDTH).min(len);
+            let mut detached = dummy.detach();
+            for index in first..end {
+                let (plan, stamped) = detached.scope_stamps(|| compute(index));
+                work.plans.push((
+                    (index - first) as u8,
+                    if stamped { PreMovePlan::Deferred } else { plan },
+                ));
+            }
+        });
+        batch
+    }
+
+    /// The workers read a frozen queue. Re-enrol waiting actors in logic
+    /// order, and run their local visit and animation clocks exactly once.
+    pub(in crate::sim::world) fn continue_waits(
+        &self,
+        ids: &[u64],
+        entities: &mut EntityStore,
+        paths: &mut PathBatch,
+        frame: u32,
+        voice_interest: bool,
+        mut voice: impl FnMut(u64),
+    ) {
+        let waiting: usize = self.pages.iter().map(|work| work.waiting.len()).sum();
+        paths.reserve_pending(waiting);
+        for work in &self.pages {
+            for &Waiting {
+                offset,
+                slot,
+                request,
+            } in &work.waiting
+            {
+                let id = ids[work.chunk * WIDTH + usize::from(offset)];
+                paths.register_at_slot(slot, id, request);
+                if voice_interest {
+                    voice(id);
                 }
-                out
-            },
-        ))
+                entities.count_held_move_at(
+                    slot,
+                    frame,
+                    matches!(request, WaitingRequest::Code2Ladder { .. }),
+                );
+            }
+        }
+    }
+
+    pub(in crate::sim::world) fn visits(&self) -> impl Iterator<Item = (usize, &PreMovePlan)> {
+        self.pages.iter().flat_map(|work| {
+            let base = work.chunk * WIDTH;
+            work.plans
+                .iter()
+                .map(move |(offset, plan)| (base + usize::from(*offset), plan))
+        })
     }
 
     /// Keep publication before the approach searches. An earlier deferred
@@ -223,90 +209,37 @@ impl Batch {
         non_entities: &mut Vec<usize>,
         deferred: &mut Vec<usize>,
     ) {
-        for (page, chunk) in self.0.iter().enumerate() {
-            for &(offset, ref plan) in &chunk.exceptions {
-                let index = page * WIDTH + usize::from(offset);
-                match *plan {
-                    PreMovePlan::NonEntity => non_entities.push(index),
-                    PreMovePlan::Deferred | PreMovePlan::DeferredFullAi => deferred.push(index),
-                    PreMovePlan::SteadyFoot {
-                        slot,
-                        newly_steady: true,
-                        newly_steady_summary,
-                        ..
-                    } => entities.publish_resting_marks_at_slot(
-                        slot,
-                        ids[index],
-                        None,
-                        true,
-                        false,
-                        false,
-                        newly_steady_summary,
-                    ),
-                    PreMovePlan::SteadyFoot { .. } | PreMovePlan::SleepCounted { .. } => {}
+        for (index, plan) in self.visits() {
+            match *plan {
+                PreMovePlan::NonEntity => non_entities.push(index),
+                PreMovePlan::Deferred | PreMovePlan::DeferredFullAi => deferred.push(index),
+                PreMovePlan::SteadyFoot(visit) => {
+                    if visit.newly_steady {
+                        entities.publish_resting_marks_at_slot(
+                            visit.slot,
+                            ids[index],
+                            crate::sim::entity_store::RestDecision::STEADY,
+                        );
+                    }
                 }
+                PreMovePlan::SleepCounted { .. } => {}
             }
         }
     }
 
-    pub(in crate::sim::world) fn ordered(&self) -> impl Iterator<Item = Visit<'_>> {
-        self.0.iter().flat_map(|page| {
-            page.order.iter().map(|entry| match *entry {
-                Entry::Clock(clock) => Visit::Clock(clock),
-                Entry::Exception(i) => Visit::Full(&page.exceptions[usize::from(i)].1),
-            })
-        })
-    }
-}
-
-impl Clock {
-    /// A counter has no target, mission, scan or health work. Unexpected
-    /// environmental changes or a lost mark send it to the full validator.
-    #[inline]
-    pub(in crate::sim::world) fn apply(
-        self,
-        entities: &mut EntityStore,
-        bombs: &BombList,
-        voices: &BTreeSet<u64>,
-        sleep: &mut IdleSleep,
-        frame: u32,
-        changed: Phase1WorldInvalidation,
-        id: u64,
-    ) -> Option<MoveCandidate> {
-        if changed.radiation_changed
-            || changed.firestorm_active
-            || changed.affects(self.plan_deps)
-            || bombs.has_bomb(id)
-            || (!voices.is_empty() && voices.contains(&id))
-        {
-            return None;
-        }
-        let slot = entities.resolve_slot(Some(self.slot), id)?;
-        if !entities.is_steady_at(slot) {
-            return None;
-        }
-        entities.count_visit_and_tick_stage_at_slot(
-            slot,
-            id,
-            self.advance_stage.then_some(frame as i32),
-        );
-        sleep.steady += 1;
-        sleep.steady_target_checks += u64::from(self.target_check_counted);
-        Some(MoveCandidate {
-            id,
-            slot,
-            entered_quiet: self.entered_quiet,
-            body_frame_before_process: self.body_frame_before_process,
-        })
+    #[cfg(test)]
+    pub(in crate::sim::world) fn ordered(&self) -> impl Iterator<Item = PreMovePlan> + '_ {
+        self.visits().map(|(_, plan)| *plan)
     }
 }
 
 #[cfg(all(test, tests_sim_world_p_s))]
 mod tests {
+    use super::super::{FootVisit, SteadyHandler};
     use super::*;
 
     #[test]
-    fn mixed_clock_pages_preserve_flags_slots_and_exception_positions() {
+    fn mixed_pages_preserve_flags_slots_and_turn_positions() {
         let mut store = EntityStore::new();
         store.insert(crate::sim::game_entity::GameEntity::test_default(
             1,
@@ -323,40 +256,36 @@ mod tests {
                 } else if (WIDTH..2 * WIDTH).contains(&pos) {
                     PreMovePlan::NonEntity
                 } else {
-                    PreMovePlan::SteadyFoot {
+                    PreMovePlan::SteadyFoot(FootVisit {
                         slot,
                         entered_quiet: pos % 2 == 0,
                         advance_stage: pos % 3 == 0,
                         target_check_counted: pos % 5 == 0,
                         plan_deps: (pos % 16) as u8,
-                        body_frame_before_process: (pos % 2 == 1).then_some(pos as u32),
                         newly_steady: false,
-                        newly_steady_summary: None,
-                        recover_health: None,
+                        recover_health: false,
                         gattling: false,
                         due_handler: SteadyHandler::None,
-                        watch_target_id: None,
-                        passive_scan: false,
-                    }
+                        watch_target_slot: None,
+                        passive_scan: None,
+                        local_ticks: 0,
+                    })
                 }
             })
             .collect();
-        let batch = Batch(
-            plans
-                .chunks(WIDTH)
-                .map(|chunk| {
-                    let mut page = Page::new(chunk.len());
-                    for &plan in chunk {
-                        page.push(plan);
-                    }
-                    page
-                })
-                .collect(),
-        );
-        assert_eq!(
-            batch.ordered().map(Visit::expand).collect::<Vec<_>>(),
-            plans
-        );
+        let mut batch = Batch::default();
+        let work_pages = batch.prepare_pages(plans.len().div_ceil(WIDTH));
+        for (work, chunk) in work_pages.iter_mut().zip(plans.chunks(WIDTH)) {
+            work.clear();
+            work.plans.extend(
+                chunk
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .map(|(i, plan)| (i as u8, plan)),
+            );
+        }
+        assert_eq!(batch.ordered().collect::<Vec<_>>(), plans);
         let mut deferred = Vec::new();
         let mut other = Vec::new();
         batch.publish(&vec![1; plans.len()], &mut store, &mut other, &mut deferred);
@@ -364,19 +293,39 @@ mod tests {
         assert_eq!(other, (WIDTH..2 * WIDTH).collect::<Vec<_>>());
         let mut changed = batch;
         for i in [3 * WIDTH, 6, 1, WIDTH + 1, 6] {
-            changed.replace(i, PreMovePlan::Deferred);
+            changed.defer(i);
         }
         other.clear();
         deferred.clear();
         changed.publish(&vec![1; plans.len()], &mut store, &mut other, &mut deferred);
         assert_eq!(deferred, [1, 6, WIDTH - 1, WIDTH + 1, 2 * WIDTH, 3 * WIDTH]);
         assert!(!other.contains(&(WIDTH + 1)));
-        for (i, visit) in changed.ordered().enumerate() {
+        for (i, plan) in changed.ordered().enumerate() {
             if [1, 6, WIDTH + 1, 3 * WIDTH].contains(&i) {
-                assert_eq!(visit.expand(), PreMovePlan::Deferred);
+                assert_eq!(plan, PreMovePlan::Deferred);
             } else {
-                assert_eq!(visit.expand(), plans[i]);
+                assert_eq!(plan, plans[i]);
             }
         }
+        // Reusing `changed` for a smaller batch keeps page capacity and hides old pages.
+        let prev_cap = changed.pages.capacity();
+        let small = changed.prepare_pages(1);
+        small[0].clear();
+        small[0].plans.push((0, PreMovePlan::NonEntity));
+        small[0].waiting.push(Waiting {
+            offset: 1,
+            slot,
+            request: WaitingRequest::NoQueue,
+        });
+        small[0].plans.push((2, PreMovePlan::DeferredFullAi));
+        changed.defer(2);
+        assert!(changed.pages.capacity() >= prev_cap);
+        assert_eq!(
+            changed.ordered().collect::<Vec<_>>(),
+            vec![PreMovePlan::NonEntity, PreMovePlan::Deferred]
+        );
+        assert!(changed.visits().map(|(i, _)| i).eq([0, 2]));
+        changed.prepare_pages(0);
+        assert!(changed.visits().next().is_none());
     }
 }

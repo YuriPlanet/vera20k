@@ -183,6 +183,7 @@ fn empty_fv_two_shot_fireat_matches_native_muzzles_ids_rearm_and_rng() {
         )
         .unwrap();
         let shot = world_fire::AdmittedFire {
+            prepared: None,
             target_type_ref: snapshot.type_id,
             snap: snapshot,
             obj: fv_type,

@@ -339,7 +339,7 @@ pub(crate) fn supplied_fixture(row: &Value) -> SuppliedFixture {
             c["density"].as_u64().unwrap() as u8,
         );
         if let Some(raw) = c["overlay"].as_i64() {
-            grid.cell_mut_for_test(cell.0, cell.1).overlay_id = u8::try_from(raw).ok();
+            grid.cell_mut_for_test(cell.0, cell.1).overlay_id = u16::try_from(raw).ok();
         }
         if natural {
             grid.recalculate_runtime_cell(&mut terrain, &registry, cell);
@@ -1265,7 +1265,7 @@ fn retail_authored_first_ore_frame_publishes_cells_and_retires_transient_overlay
         assert_eq!(json!(variants.len()), expected["images"]);
     }
     for expected in native["inputs"]["flat_overlay_types"].as_array().unwrap() {
-        let id = expected["index"].as_u64().unwrap() as u8;
+        let id = expected["index"].as_u64().unwrap() as u16;
         let registry = scene.runtime.resources.rules.overlay_registry();
         assert_eq!(json!(registry.name(id).unwrap()), expected["name"]);
         assert_eq!(

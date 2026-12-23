@@ -64,11 +64,8 @@ fn locked_tactical_hover_cannot_repick_health_bars() {
         Some("Player"),
         rules.ares(),
     ));
-    sim.entity_mut_for_test(first)
-        .unwrap()
-        .seldom
-        .selection
-        .set_selected_for_test(true);
+    sim.entities_mut_for_test()
+        .set_selected_for_test(first, true);
     assert!(
         health_bar_drawable(
             &sim,

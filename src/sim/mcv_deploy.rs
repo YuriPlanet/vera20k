@@ -23,50 +23,15 @@ use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement;
 use crate::sim::movement::ScatterFlags;
-use crate::sim::movement::foot_mark::foot_mark_put;
-use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::owner_is_human;
-
-/// Unit+0x68C, the runtime Deploy continuation (not the type's
-/// DeployToFire). `UnitClass::Deploy @ 0x007393C0` raises it when the unit
-/// must turn first (`0x0073965F`, [`Self::raise`]) and clears it on a refusal
-/// (`0x0073957A`, `0x00739AA7`, [`Self::clear`]), as do the port's own
-/// unavailable-prerequisite exits and a refused retry ([`finish_retry`]).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct DeployContinuation {
-    pending: bool,
-}
-
-impl DeployContinuation {
-    /// The deploy continues after the turn.
-    pub(crate) const fn is_pending(self) -> bool {
-        self.pending
-    }
-
-    /// Deploy's write when the unit must turn first.
-    pub(crate) fn raise(&mut self) {
-        self.pending = true;
-    }
-
-    /// Deploy's and the retry's clear.
-    pub(crate) fn clear(&mut self) {
-        self.pending = false;
-    }
-
-    /// Install a fixture's latch.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_for_test(&mut self, pending: bool) {
-        self.pending = pending;
-    }
-}
 
 /// TryToDeploy's fallback sites (`0x00B1D010..0x00B1D09C`), offsets from the
 /// unit's cell in visit order: north first, then south, then west and east
@@ -298,20 +263,7 @@ pub(crate) fn try_to_deploy(
             .is_some_and(|e| e.navigation.nav_com().is_some())
     };
     let origin_of = |cell: (i16, i16)| (cell.0.wrapping_sub(1), cell.1.wrapping_sub(1));
-    foot_mark_remove(
-        sim.playfield_bounds(),
-        &mut sim.substrate,
-        &sim.interner,
-        &mut sim.lifecycle_test_events,
-        &mut sim.map.zone_grid,
-        &mut sim.map.path_grid,
-        &sim.map.structure_navigation_cells,
-        &mut sim.map.resolved_terrain,
-        &mut sim.map.overlay_grid,
-        id,
-        rules,
-        registry,
-    );
+    sim.foot_mark_remove(id, rules, registry);
     if !has_destination(sim) {
         if crate::sim::build_site::can_place_building_at(
             sim.playfield_bounds(),
@@ -334,26 +286,7 @@ pub(crate) fn try_to_deploy(
             None,
             None,
         ) {
-            foot_mark_put(
-                sim.playfield_bounds(),
-                sim.object_placement_scope_depth(),
-                &mut sim.substrate,
-                &sim.interner,
-                &sim.session,
-                &sim.fog,
-                &mut sim.lifecycle_test_events,
-                &mut sim.houses,
-                &mut sim.map.zone_grid,
-                &mut sim.map.path_grid,
-                &sim.map.structure_navigation_cells,
-                &mut sim.map.resolved_terrain,
-                &mut sim.map.overlay_grid,
-                &mut sim.power_states,
-                &sim.trigger_runtime,
-                id,
-                rules,
-                registry,
-            );
+            sim.foot_mark_put(id, rules, registry);
             return true;
         }
         // 0x007392CA..0x00739360: the first fallback site the type can stand
@@ -396,26 +329,7 @@ pub(crate) fn try_to_deploy(
             );
         }
     }
-    foot_mark_put(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &sim.fog,
-        &mut sim.lifecycle_test_events,
-        &mut sim.houses,
-        &mut sim.map.zone_grid,
-        &mut sim.map.path_grid,
-        &sim.map.structure_navigation_cells,
-        &mut sim.map.resolved_terrain,
-        &mut sim.map.overlay_grid,
-        &mut sim.power_states,
-        &sim.trigger_runtime,
-        id,
-        rules,
-        registry,
-    );
+    sim.foot_mark_put(id, rules, registry);
     // 0x00739372..0x00739394: vt+0x174 Scatter(&ZeroCoord, 0, 0), the Unit
     // receiver's null arm.
     if !has_destination(sim)
@@ -593,20 +507,7 @@ pub(crate) fn mission_unload(
         .map(|mission| mission.handler_state());
     if state == Some(0) {
         // 0x0073DD82..0x0073DD98: OVER_OUT to radio contact 0, then state 1.
-        crate::sim::radio::transmit_object_message_to_contact(
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.house_alliances,
-            &sim.houses,
-            &sim.ares_tunnels,
-            &sim.terrain_objects,
-            sim.map.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
-            &mut sim.lifecycle_test_events,
-            id,
-            crate::sim::radio::RadioMessage::Break,
-            rules,
-        );
+        sim.transmit_object_message_to_contact(id, crate::sim::radio::RadioMessage::Break, rules);
         if let Some((e, mission)) = sim.substrate.entities.get_mut_with_mission(id) {
             // `Path[0] = -1`, the empty queue (`0x0073DD8E`).
             e.navigation.path_replay_mut().exhaust();
@@ -768,6 +669,124 @@ pub(crate) fn per_cell_process(
             registry: registry.is_some(),
         });
     }
+}
+
+/// Phobos `TransferMindControlOnDeploy` (`Hooks.DeploysInto.cpp:21..100`,
+/// called by hooks `0x00739956` and `0x0044A03C`): a deploying MCV and a
+/// repacking Construction Yard keep their controller. The replacement object
+/// takes the source's controller, perma-control bit, trigger house and capture
+/// ring; the controller's node names the replacement instead of the source.
+pub(crate) fn transfer_mind_control_on_deploy(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    rules: &RuleSet,
+    from: u64,
+    to: u64,
+    saved: Option<(InternedId, crate::sim::timer::CdTimer)>,
+    saved_ring: Option<crate::sim::anim_class::AnimId>,
+) -> bool {
+    if !rules.phobos() {
+        return false;
+    }
+    let Some(source) = substrate.entities.get(from) else {
+        return false;
+    };
+    if !substrate.entities.contains(to) {
+        return false;
+    }
+    let mut link = *source.seldom.mind_control;
+    let ring = link.ring_anim().or(saved_ring);
+    if link.controller().is_none()
+        && !link.permanent()
+        && link.house_controller().is_none()
+        && ring.is_none()
+    {
+        return false;
+    }
+    if let Some(controller) = link.controller() {
+        let moved = substrate
+            .entities
+            .update_capture_manager(controller, |manager| {
+                manager.retarget_victim(from, to, saved)
+            });
+        if moved != Some(true) {
+            log::warn!("deploy control transfer: controller {controller} has no node for {from}");
+        }
+    }
+    if let Some(anim) = ring {
+        // Detach from the old owner first so we can re-center the ring on the
+        // replacement object with its own `MindControlRingOffset` / building
+        // height before re-attaching.
+        if substrate
+            .anims
+            .get(anim)
+            .is_some_and(|instance| instance.owner_entity().is_some())
+        {
+            crate::sim::anim_class::set_anim_owner_object(
+                substrate,
+                interner,
+                terrain_objects,
+                resolved_terrain,
+                anim,
+                None,
+                rules,
+            );
+        }
+        if let (Some(target), Some(centre)) = (
+            substrate.entities.get(to),
+            super::anim_class::anim_owner_coords(
+                &substrate.entities,
+                &*terrain_objects,
+                resolved_terrain,
+                to,
+            ),
+        ) && let Some(offset) =
+            crate::sim::capture_manager::mind_control_ring_z_offset(target, interner, rules)
+            && let Some(instance) = substrate.anims.get_mut(anim)
+        {
+            instance.recenter_at(crate::sim::anim_class::AnimWorldCoord {
+                x: centre.x,
+                y: centre.y,
+                z: centre.z.wrapping_add(offset),
+            });
+        }
+        let attached = crate::sim::anim_class::set_anim_owner_object(
+            substrate,
+            interner,
+            terrain_objects,
+            resolved_terrain,
+            anim,
+            Some(to),
+            rules,
+        );
+        if attached {
+            let building = substrate
+                .entities
+                .get(to)
+                .is_some_and(|target| target.category() == EntityCategory::Structure);
+            substrate.set_anim_z_adjust(
+                anim,
+                if building {
+                    crate::sim::capture_manager::BUILDING_RING_Z_ADJUST
+                } else {
+                    0
+                },
+            );
+            link.attach_ring_anim(anim);
+        } else {
+            log::warn!("deploy control transfer: ring {anim:?} could not follow {from} to {to}");
+            link.clear_ring_anim();
+        }
+    }
+    if let Some(target) = substrate.entities.get_mut(to) {
+        *target.seldom.mind_control = link;
+    }
+    if let Some(source) = substrate.entities.get_mut(from) {
+        source.seldom.mind_control = Default::default();
+    }
+    true
 }
 
 #[cfg(all(test, tests_sim_h_o))]

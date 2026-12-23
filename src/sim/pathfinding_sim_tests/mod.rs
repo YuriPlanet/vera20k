@@ -7,13 +7,12 @@
 
 #[cfg(all(test, tests_sim_pathfinding_sim))]
 pub(crate) mod bridge_hierarchy_native_tests {
-    use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid, zone_class};
+    use crate::map::resolved_terrain::{ResolvedTerrainGrid, zone_class};
     use crate::rules::locomotor_type::MovementZone;
     use crate::sim::bridge_hierarchy_fixture::{
-        assert_native_hierarchy_graphs, hierarchy_base, hierarchy_native_bounds,
-        hierarchy_native_fixture, hierarchy_native_sequence, redirect_terrain,
+        assert_native_hierarchy_graphs, hierarchy_native_bounds, hierarchy_native_fixture,
+        hierarchy_native_sequence,
     };
-    use crate::sim::bridge_state::{BridgeEndpointRecord, BridgeRecordKind};
     use crate::sim::pathfinding::PathGrid;
     use crate::sim::pathfinding::zone_build::hierarchy::*;
     use crate::sim::pathfinding::zone_build::*;

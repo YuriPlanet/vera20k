@@ -1,25 +1,23 @@
-//! Telemetry-only split of `Simulation::fold_state`, for `sim-bench`.
+//! Telemetry-only split of `Simulation::state_hash`, for `sim-bench`.
 //!
-//! Compiled only under `unit-ai-split`. Eight clock reads per in-frame hash
-//! split the two `parallel::alongside` stages of `fold_state`; active only
-//! while a profiled frame (`FrameClock`) is advancing.
+//! Compiled only under `unit-ai-split`; active only while a profiled frame
+//! (`FrameClock`) is advancing. `jobs` and `fog_planes` add up the time of
+//! each leaf of the hash's digest tree on whichever thread ran it: the fog
+//! grids apart, everything else but the entities together. `tree` is the
+//! wall time of the call that runs the leaves and the entity digests, and
+//! `compose` the wall time of folding the parts from them afterwards.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::util::time::Instant;
 
 pub const SLOTS: usize = 4;
-pub const BEFORE_FOG: usize = 0;
-pub const FOG_THROUGH_PROJECTILES: usize = 1;
-pub const FOG_DIGESTS: usize = 2;
-pub const ENTITY_DIGESTS: usize = 3;
+pub const JOBS: usize = 0;
+pub const FOG_PLANES: usize = 1;
+pub const TREE: usize = 2;
+pub const COMPOSE: usize = 3;
 
-pub const NAMES: [&str; SLOTS] = [
-    "before_fog",
-    "fog_through_projectiles",
-    "fog_digests",
-    "entity_digests",
-];
+pub const NAMES: [&str; SLOTS] = ["jobs", "fog_planes", "tree", "compose"];
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static NANOS: [AtomicU64; SLOTS] = [const { AtomicU64::new(0) }; SLOTS];

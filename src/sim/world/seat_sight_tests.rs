@@ -111,7 +111,7 @@ fn a_seat_map_walk_leaves_a_held_dummy_cell_alone() {
     }
     compare(&worlds, "edge pass");
     for (rules, sim, russians) in &mut worlds {
-        sim.reveal_map_for_owner(*russians, rules);
+        sim.house_maps().set_explored(*russians, true, rules);
     }
     compare(&worlds, "whole map");
     let (_, seen, russians) = &worlds[0];

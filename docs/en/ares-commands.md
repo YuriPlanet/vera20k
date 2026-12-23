@@ -6,9 +6,10 @@ Ares 3.0 registers its keyboard commands where gamemd allocates UnitTab's
 MapSnapshot, DumpTypes, DumpMemory, DumpAIBasePlan, FPSCounter and
 TogglePower. VERA registers them at the same place in its command list
 (`app::input::hotkeys::catalog`) and lists them on the keyboard page while
-Ares plays. Their names, categories and descriptions come from the CSF
-(`TXT_TOGGLE_POWER`, `TXT_INTERFACE`, `TXT_TOGGLE_POWER_DESC`, ...). None has
-a default key.
+Ares plays. The game’s own strings take priority. Where the string table
+lacks an entry, VERA supplies a localized label and description. Neither
+command has a default key. [Offline games without a mod](ra2-mode.md#turning-buildings-on-and-off)
+also offer Toggle Power without requiring Ares.
 
 ## FPSCounter and the release note
 

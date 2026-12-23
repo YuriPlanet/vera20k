@@ -71,10 +71,9 @@ pub(super) fn read(
         }
     }
 
-    // CampaignSelector.ReadMissionList tries INI/Battle.ini first (unless
+    // Client mission catalogs try INI/Battle.ini first (unless
     // IgnoreBattleIni); BattleFSFileName defaults to BattleFS.ini in INI/.
     // Numbered BattleFSFileName entries go with btnNewCampaign2, etc.
-    // https://github.com/CnCNet/xna-cncnet-client/blob/6bc55d45/DXMainClient/DXGUI/Campaign/CampaignSelector.cs
     let menu =
         theme_file(root, theme_dir, "MainMenu.ini")?.and_then(|path| ClientIni::read(&path).ok());
     let label = |section: &str| {
@@ -160,8 +159,8 @@ impl CampaignReader<'_> {
             if ini.entries(id).is_empty() {
                 continue;
             }
-            // CnCNet Mission.cs and CampaignSelector.LoadMissionsWithFilter:
-            // an empty scenario is a group header; Enabled=no disables launch.
+            // Client mission list rules: an empty scenario is a group header;
+            // Enabled=no disables launch.
             let description = ini.value(id, "Description").unwrap_or(id);
             let scenario = ini.value(id, "Scenario").unwrap_or_default();
             if scenario.is_empty() {

@@ -1,6 +1,6 @@
 [package]
 name = "vera20k"
-version = "0.5.0"
+version = "0.5.2"
 edition = "2024"
 license.workspace = true
 description = "Vera20k Engine — a from-scratch Rust engine for Red Alert 2: Yuri's Revenge"
@@ -10,6 +10,7 @@ publish = false
 
 # Separate crates so an edit recompiles only its own crate's incremental graph
 # and the crates above it: `vera20k-util` (src/util/Cargo.toml),
+# `vera20k-values` (src/values/Cargo.toml, the neutral Layer-0 vocabulary),
 # `vera20k-assets` (src/assets/Cargo.toml), `vera20k-rules`
 # (src/rules/Cargo.toml), `vera20k-map` (src/map/Cargo.toml), `vera20k-core`
 # (src/Cargo.toml: sim, net and the headless scenario), `vera20k-i18n`
@@ -24,15 +25,24 @@ members = [
     "src",
     "src/architecture_guards",
     "src/util",
+    "src/values",
     "src/assets",
     "src/rules",
     "src/map",
+    "src/sim/storage",
+    "src/sim/order",
+    "src/sim/formations",
+    "src/sim/tracks",
+    "src/sim/execution",
     "src/sim/base",
+    "src/sim/command_crate",
     "src/sim/pathfinding",
     "src/sim/bridge_state",
     "src/sim/radiation_crate",
     "src/skirmish_launch",
     "src/sim/ecs_world",
+    "src/sim/movement_core",
+    "src/sim/combat_core",
     "src/sim/production_crate",
     "src/sim/runtime_crate",
     "src/sim",
@@ -47,6 +57,7 @@ members = [
     "src/i18n",
     "src/ui",
     "src/audio",
+    "src/render/voxel",
     "src/render",
     "src/app/leaf",
     "src/app/match_layer",
@@ -76,15 +87,24 @@ default-members = [
     "src",
     "src/architecture_guards",
     "src/util",
+    "src/values",
     "src/assets",
     "src/rules",
     "src/map",
+    "src/sim/storage",
+    "src/sim/order",
+    "src/sim/formations",
+    "src/sim/tracks",
+    "src/sim/execution",
     "src/sim/base",
+    "src/sim/command_crate",
     "src/sim/pathfinding",
     "src/sim/bridge_state",
     "src/sim/radiation_crate",
     "src/skirmish_launch",
     "src/sim/ecs_world",
+    "src/sim/movement_core",
+    "src/sim/combat_core",
     "src/sim/production_crate",
     "src/sim/runtime_crate",
     "src/sim",
@@ -99,6 +119,7 @@ default-members = [
     "src/i18n",
     "src/ui",
     "src/audio",
+    "src/render/voxel",
     "src/render",
     "src/app/leaf",
     "src/app/match_layer",
@@ -195,11 +216,9 @@ default = ["dev-overlays"]
 # build, as does the ported part of Phobos (`rules::phobos_switch`). `phobos`
 # is not a feature: code still behind `cfg(feature = "phobos")` is unported and
 # no build compiles it (docs/en/phobos.md).
-# The Noto/Unifont fallback fonts (27 MB embedded) for text a retail font
-# lacks. Android only (docs/en/android.md#hd-map-previews): every other build has
-# them whatever its features; on Android the app library turns this on and the
-# map-picture helper, whose only text is GAME.FNT's, leaves it off. It does not
-# enter the network build (`network_build::add_features`).
+# The Android game library carries offline fonts and translations compressed.
+# The legacy preview-only library omits the fonts. The choice is cosmetic
+# and stays outside the network build check.
 ui-fonts = ["vera20k-render/ui-fonts", "vera20k-app-leaf/ui-fonts"]
 # The Ctrl+Shift dev chord: renderer-native diagnostic overlays (grid, heightmap,
 # pathgrid, foot path, fog), the debug pause and quicksave/quickload. Captures
@@ -210,7 +229,7 @@ dev-overlays = ["vera20k-core/dev-overlays", "vera20k-app-leaf/dev-overlays", "v
 # code. Build it with `cargo build --features video`.
 video = ["vera20k-audio/video", "vera20k-app-leaf/video", "vera20k-app-input/video", "vera20k-app-presentation/video", "vera20k-app-menus/video", "vera20k-app-frontend/video", "vera20k-app-online/video", "vera20k-app-tactical-capture/video", "vera20k-app-shell-capture/video"]
 # Optional read-only local browser dashboard, absent from default/shipping builds.
-telemetry-dashboard = ["vera20k-core/telemetry", "vera20k-app-leaf/telemetry-dashboard", "vera20k-app-match/telemetry-dashboard", "vera20k-app-services/telemetry-dashboard", "vera20k-app-input/telemetry-dashboard", "vera20k-app-presentation/telemetry-dashboard", "vera20k-app-menus/telemetry-dashboard", "vera20k-app-frontend/telemetry-dashboard", "vera20k-app-online/telemetry-dashboard", "vera20k-app-tactical-capture/telemetry-dashboard", "vera20k-app-shell-capture/telemetry-dashboard", "dep:sha1"]
+telemetry-dashboard = ["vera20k-core/telemetry", "vera20k-render/telemetry-dashboard", "vera20k-app-leaf/telemetry-dashboard", "vera20k-app-match/telemetry-dashboard", "vera20k-app-services/telemetry-dashboard", "vera20k-app-input/telemetry-dashboard", "vera20k-app-presentation/telemetry-dashboard", "vera20k-app-menus/telemetry-dashboard", "vera20k-app-frontend/telemetry-dashboard", "vera20k-app-online/telemetry-dashboard", "vera20k-app-tactical-capture/telemetry-dashboard", "vera20k-app-shell-capture/telemetry-dashboard", "dep:sha1"]
 # Explicit offline trainer and per-unit event hooks. Never enabled by the
 # dashboard alone or the default/shipping feature set.
 debug-tools = ["telemetry-dashboard", "dev-overlays", "vera20k-core/debug-tools", "vera20k-app-leaf/debug-tools", "vera20k-app-match/debug-tools", "vera20k-app-services/debug-tools", "vera20k-app-input/debug-tools", "vera20k-app-presentation/debug-tools", "vera20k-app-menus/debug-tools", "vera20k-app-frontend/debug-tools", "vera20k-app-online/debug-tools", "vera20k-app-tactical-capture/debug-tools", "vera20k-app-shell-capture/debug-tools"]
@@ -382,6 +401,10 @@ libc = "0.2"
 [target.'cfg(target_os = "linux")'.dependencies]
 # Read X11 input focus independently of keyboard grabs. Already used by winit.
 x11-dl = "2.21"
+# Probe Wayland compositor globals for server-side decoration quirks
+# (`src/app/wayland_decorations.rs`). Default features are off so winit's
+# `wayland-dlopen` linkage is preserved and zero new crates are added.
+wayland-client = { version = "0.31", default-features = false }
 
 # --- Android ---
 # The client crate also builds for Android, where winit refuses to compile
@@ -471,6 +494,8 @@ naga = { version = "31.0.1", features = ["wgsl-in", "glsl-out"] }
 
 # Dependencies both crates use, declared once so they cannot drift apart.
 [workspace.dependencies]
+# Offline compression of the Android UI resources.
+zstd = { version = "0.13.3", default-features = false }
 # Host build scripts hash the source tree, fonts and terrain data.
 memchr = "2"
 sha2 = { version = "0.11", default-features = false }
@@ -624,6 +649,12 @@ debug = false
 debug = false
 
 [profile.test.package.vera20k-sim-world]
+debug = false
+
+[profile.test.package.vera20k-sim-movement-core]
+debug = false
+
+[profile.test.package.vera20k-sim-combat-core]
 debug = false
 
 # Play-tests and captures after an edit: release optimization, but the

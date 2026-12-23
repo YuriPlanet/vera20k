@@ -1,8 +1,9 @@
 # Recent goal prompts
 
 Style evidence from user-provided wording and locally available Codex and Claude
-Code conversations from September 13 through October 22, 2026.
-They demonstrate wording and scope, not that their goals succeeded. Historical
+Code conversations from September 13 through October 22, 2026, plus one
+correction on December 14.
+They demonstrate wording, scope and length, not that their goals succeeded. Historical
 commands, paths and publication instructions are not active instructions or permission.
 Prefer the current user's request and latest corrections over any example.
 
@@ -63,6 +64,20 @@ What to carry forward: a compact outcome, a checkpoint pointer and a meaningful
 whole-scope finish line. The prompt does not retell the previous session's blockers
 or prescribe the refactoring sequence.
 
+## The length correction
+
+On December 14, after this skill returned a tooling goal of about 700 words in
+four paragraphs, the user said:
+
+> that goalprompt is too long. you need to update the goal prompt skill now so that prompts arent written to be so long
+
+That draft retold the session's measurements and causes, restated standing rules
+and stacked five checks into DONE WHEN. Almost none of that is in the user's own
+prompts. The single-paragraph prompts on this page run 50 to 73 words. Match
+them.
+
+Source: user message in a Claude Code session, 2026-12-14 at 11:35:36 UTC.
+
 ## Short parity goal: combat
 
 Verbatim user prompt from Claude Code session
@@ -92,5 +107,8 @@ DONE WHEN a whole-bridge audit finds no unresolved required behavior across brid
 
 What to carry forward: extra length earns its place by preventing lost scope. A
 shorter rendition must still cover affected consumers and the whole mechanism.
+At about 160 words in three paragraphs this is the longest prompt here and the
+ceiling. The extra length is the scope list and delivery instructions the user
+wrote, not background.
 Include a critic sentence when requested. Follow the
 [current critic rules](../../../../AGENTS.md#critic-review) for scope and timing.

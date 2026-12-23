@@ -52,10 +52,7 @@ pub(super) fn launch(
     let targeting = metadata.targeting();
     let range = launch.range_or_radius(10);
     let technos: Vec<u64> = if range.0 < 0.0 {
-        let entities = &substrate.entities;
-        (0..entities.techno_registry_len())
-            .filter_map(|index| entities.techno_registry_at(index))
-            .collect()
+        substrate.entities.keys_sorted()
     } else {
         super::protect::area_technos(
             &substrate.occupancy,
@@ -95,7 +92,7 @@ pub(super) fn launch(
                 .sonar_timer
                 .start(frame, left.max(launch.sonar_delay()));
         }
-        substrate.update_cloak(id, |cloak| {
+        substrate.entities.update_cloak(id, |cloak| {
             if cloak.state() != 0 {
                 cloak.start_uncloaking(frame, speed, stages, true);
             }

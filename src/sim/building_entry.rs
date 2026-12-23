@@ -76,8 +76,6 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_tunnel::AresTunnels;
-use crate::sim::building_art::clear_building_anim_slot;
-use crate::sim::building_art::set_building_anim_slot;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::parasite::parasite_force_release;
 use crate::sim::components::NavTargetRef;
@@ -113,64 +111,6 @@ use crate::sim::world::house_is_human_player;
 use crate::sim::world::house_occupiables;
 use crate::sim::world::{FrameEffects, Simulation};
 use crate::util::native_x87::object_distance;
-
-/// A Foot's building-entry latches. Only this module writes them.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
-)]
-pub(crate) struct BuildingEntryLatches {
-    /// `+0x68F` ShouldEnterAbsorber.
-    should_enter_absorber: bool,
-    /// `+0x690` ShouldEnterOccupiable.
-    should_enter_occupiable: bool,
-    /// `+0x691`: seek across the entire BuildingClass registry.
-    #[serde(default)]
-    should_enter_nearest_occupiable: bool,
-}
-
-impl BuildingEntryLatches {
-    /// Ares10046A8B/10046ACC reuses the native +691 seek latch.
-    pub(crate) fn set_nearest_occupiable_seek(&mut self, value: bool) {
-        self.should_enter_nearest_occupiable = value;
-    }
-    /// `+0x68F`, which the Guard and AreaGuard heads test.
-    pub(crate) const fn should_enter_absorber(self) -> bool {
-        self.should_enter_absorber
-    }
-
-    /// `+0x690`, which the heads test after `+0x68F`.
-    pub(crate) const fn should_enter_occupiable(self) -> bool {
-        self.should_enter_occupiable
-    }
-
-    /// `+0x691`, tested after the two house-list seeks.
-    pub(crate) const fn should_enter_nearest_occupiable(self) -> bool {
-        self.should_enter_nearest_occupiable
-    }
-
-    /// `FootClass::Is_Seeking_Building_Entry @ 0x004E0080`: any of
-    /// `+0x68F`/`+0x690`/`+0x691`.
-    pub(crate) const fn seeking(self) -> bool {
-        self.should_enter_absorber
-            || self.should_enter_occupiable
-            || self.should_enter_nearest_occupiable
-    }
-
-    /// The clear of a human house's occupant's `+0x691` and `+0x690` by
-    /// AddGarrisonOccupant (`0x005229F4..0x005229FA`) and SellBuilding's
-    /// eject (`0x004580DB..0x004580E2`).
-    pub(crate) fn clear_occupy_seeks(&mut self) {
-        self.should_enter_occupiable = false;
-        self.should_enter_nearest_occupiable = false;
-    }
-
-    /// `BuildingClass::Mission_Unload @ 0x0044DBEA` clears `+0x68F` only for
-    /// a human-controlled passenger owner after successful InfantryAbsorb
-    /// Unlimbo.
-    pub(crate) fn clear_absorber_seek(&mut self) {
-        self.should_enter_absorber = false;
-    }
-}
 
 /// EnterBioReactor's decision (`0x004DFB87..0x004DFC81`) over its walk:
 /// each absorber from the house list's last entry as `(id, answered ROGER,
@@ -219,45 +159,6 @@ fn pick_nearest_admitted(
 fn garrison_seek_reissues(pick: u64, nav_com: Option<NavTargetRef>, mission: MissionId) -> bool {
     let heading = nav_com == Some(NavTargetRef::object(pick));
     !(heading && mission == MissionId::from_known(MissionType::Capture))
-}
-
-/// The Phobos grinder weapon's own accumulator and ROF stamp
-/// (`BuildingExt::GrindingWeapon_LastFiredFrame`/`_AccumulatedCredits`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct GrindingWeaponState {
-    last_fired_frame: i64,
-    accumulated_credits: i32,
-}
-
-impl GrindingWeaponState {
-    /// Phobos `GrindingWeapon_AccumulatedCredits += refund`, with saturation
-    /// where an authored refund could overflow the native `int`.
-    pub(crate) fn accumulate_refund(&mut self, refund: i32) {
-        self.accumulated_credits = self.accumulated_credits.saturating_add(refund);
-    }
-
-    /// `Unsorted::CurrentFrame >= LastFiredFrame + Grinding.Weapon.ROF` and
-    /// `AccumulatedCredits >= Grinding.Weapon.RequiredCredits`.
-    pub(crate) fn ready_to_fire(&self, frame: i64, rof: i32, required_credits: i32) -> bool {
-        frame >= self.last_fired_frame.saturating_add(i64::from(rof))
-            && self.accumulated_credits >= required_credits
-    }
-
-    /// `DoGrindingExtras` records the shot frame and clears the accumulator.
-    pub(crate) fn record_fire(&mut self, frame: i64) {
-        self.last_fired_frame = frame;
-        self.accumulated_credits = 0;
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_last_fired_frame_for_test(&mut self, frame: i64) {
-        self.last_fired_frame = frame;
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn state_for_test(&self) -> (i64, i32) {
-        (self.last_fired_frame, self.accumulated_credits)
-    }
 }
 
 /// Phobos `BuildingExt::CanGrindTechno` (`Ext/Building/Body.cpp:228..262`):
@@ -393,13 +294,6 @@ pub(crate) fn foot_enter_grinder(
     true
 }
 
-impl GameEntity {
-    /// `FootClass::Is_Seeking_Building_Entry @ 0x004E0080`.
-    pub fn seeking_building_entry(&self) -> bool {
-        self.seldom.building_entry.seeking()
-    }
-}
-
 impl Simulation {
     /// Infantry PerCell51973C..519948 / Unit739F7D..73A234, before other
     /// building-entry arms. Unit additionally refunds cargo and its parasite.
@@ -529,7 +423,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(id)
-                .and_then(|v| v.parasite.eater())
+                .and_then(|v| v.parasite().eater())
             {
                 let _ = credit_grinder_refund(
                     &self.substrate.entities,
@@ -626,50 +520,8 @@ impl Simulation {
             //5198CE gates the animation switch on the existing Active3
             //instance, not on the presence of a SpecialAnim declaration.
             if let Some(damaged) = damaged {
-                clear_building_anim_slot(
-                    &mut self.substrate,
-                    &mut self.terrain_objects,
-                    &mut self.fog,
-                    &mut self.sound_events,
-                    &mut self.projectiles,
-                    &mut self.waves,
-                    &mut self.expiry_listeners,
-                    self.map.smudge_grid.as_ref(),
-                    &mut self.alpha_shapes,
-                    building_id,
-                    3,
-                );
-                set_building_anim_slot(
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &self.building_upgrade_art_names,
-                    &mut self.terrain_objects,
-                    &self.ore_growth_config,
-                    &mut self.ore_growth_state,
-                    &self.session,
-                    &mut self.scenario_rng,
-                    &mut self.native_unique_ids,
-                    &mut self.fog,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &mut self.projectiles,
-                    &mut self.waves,
-                    &mut self.expiry_listeners,
-                    &mut self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    &mut self.map.overlay_grid,
-                    &mut self.map.smudge_grid,
-                    &mut self.dirty_cells,
-                    &self.power_states,
-                    &mut self.alpha_shapes,
-                    building_id,
-                    10,
-                    damaged,
-                    false,
-                    0,
-                    rules,
-                );
+                self.clear_building_anim_slot(building_id, 3);
+                self.set_building_anim_slot(building_id, 10, damaged, false, 0, rules);
             }
         }
         self.uninit_with_context(id, context);
@@ -801,7 +653,7 @@ impl Simulation {
             .with_source_house(Some(owner)),
             reason: crate::sim::projectile::ProjectileDetonationReason::GrindingWeapon,
         };
-        self.commit_attach_effect_detonations(&[detonation], rules, registry, effects);
+        self.commit_projectile_detonations(rules, registry, &[detonation], effects);
     }
 }
 
@@ -962,7 +814,7 @@ pub(crate) fn foot_enter_bio_reactor(
         foot.seldom.radio_contacts.slot(0),
         foot.pending_entry(),
     );
-    foot.seldom.building_entry.should_enter_absorber = best.is_some();
+    foot.seldom.building_entry.seek_absorber(best.is_some());
     let Some(best) = best else {
         return false;
     };
@@ -1056,7 +908,7 @@ pub(crate) fn foot_enter_battle_bunker(
     let Some((foot, mission)) = entities.get_mut_with_mission(id) else {
         return false;
     };
-    foot.seldom.building_entry.should_enter_occupiable = best.is_some();
+    foot.seldom.building_entry.seek_occupiable(best.is_some());
     let Some(best) = best else {
         return false;
     };
@@ -1165,7 +1017,9 @@ pub(crate) fn foot_enter_nearest_occupiable(
     let Some((foot, mission)) = entities.get_mut_with_mission(id) else {
         return false;
     };
-    foot.seldom.building_entry.should_enter_nearest_occupiable = best.is_some();
+    foot.seldom
+        .building_entry
+        .set_nearest_occupiable_seek(best.is_some());
     let Some(best) = best else {
         return false;
     };
@@ -1307,23 +1161,18 @@ fn walk_from_last(
         .collect()
 }
 
-#[cfg(any(test, feature = "test-support"))]
-impl GameEntity {
-    /// Sets `+0x68F` as a seek that found an absorber would.
-    pub fn set_should_enter_absorber_for_test(&mut self, value: bool) {
-        self.seldom.building_entry.should_enter_absorber = value;
-    }
-}
-
 /// Sets `+0x690` as a seek that found an occupiable building would.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn set_should_enter_occupiable_for_test(entity: &mut GameEntity, value: bool) {
-    entity.seldom.building_entry.should_enter_occupiable = value;
+    entity.seldom.building_entry.seek_occupiable(value);
 }
 
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn set_should_enter_nearest_occupiable_for_test(entity: &mut GameEntity, value: bool) {
-    entity.seldom.building_entry.should_enter_nearest_occupiable = value;
+    entity
+        .seldom
+        .building_entry
+        .set_nearest_occupiable_seek(value);
 }
 
 #[cfg(all(test, tests_sim_a_b))]

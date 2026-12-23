@@ -124,7 +124,7 @@ pub fn candidate(
         }
     }
     if input["tube"].is_array() {
-        entity.low_bridge_tube_state = Some(Box::new(LowBridgeTubeMovementState::for_test(
+        entity.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
             TubeId(0),
             0,
             DriveCoord { x: 0, y: 0, z: 0 },

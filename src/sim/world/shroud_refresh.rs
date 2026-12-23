@@ -180,6 +180,8 @@ mod reveal_to_all_tests;
 #[path = "seat_sight_tests.rs"]
 mod seat_sight_tests;
 
+mod house_map;
+pub(crate) use house_map::house_maps;
 #[path = "house_sight.rs"]
 mod house_sight;
 #[path = "object_sight.rs"]
@@ -373,10 +375,10 @@ pub(crate) fn deselect_over_player_shroud(
     let (Some(player), Some(terrain)) = (session.current_house(), resolved_terrain) else {
         return;
     };
-    let Some((entity, status)) = entities
-        .get_with_status(id)
-        .filter(|(entity, _)| entity.seldom.selection.is_selected())
-    else {
+    if !entities.is_selected(id) {
+        return;
+    }
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return;
     };
     if player_owned(
@@ -426,16 +428,13 @@ impl ConcealArea {
         &mut self,
         fog: &mut FogState,
         resolved_terrain: Option<&ResolvedTerrainGrid>,
-        context: &UninitContext<'_>,
     ) -> Option<InternedId> {
         let viewer = self
             .viewers
             .find(|&viewer| !fog.whole_map_revealed_for_owner(viewer))?;
         for &cell in &self.cells {
-            let native_cells = context
-                .terrain()
-                .or(resolved_terrain)
-                .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+            let native_cells =
+                resolved_terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
             fog.conceal_map_cell(viewer, cell, native_cells.as_ref());
         }
         Some(viewer)
@@ -479,7 +478,7 @@ pub(crate) fn trigger_conceal_area(
     let rules = context.rules();
     let cell = session.waypoint_cell(index).unwrap_or((0, 0));
     let coord = {
-        let Some(terrain) = context.terrain().or(map.resolved_terrain.as_ref()) else {
+        let Some(terrain) = map.resolved_terrain.as_ref() else {
             return ControlFlow::Break(false);
         };
         let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
@@ -547,7 +546,7 @@ impl Simulation {
                 let _seat = seat_map_walk(
                     &self.session,
                     &self.houses,
-                    context.terrain().or(self.map.resolved_terrain.as_ref()),
+                    self.map.resolved_terrain.as_ref(),
                     viewer,
                 );
                 self.update_shroud_edges_notifying(viewer, context.reborrow(), &mut |_, _, _| {});
@@ -610,7 +609,7 @@ impl Simulation {
         let order = map_size_diamond(self.playfield_bounds(), self.playfield_size_height())
             .filter(|_| !vision::visit_every_cell())
             .and_then(|(width, _)| {
-                let terrain = context.terrain().or(self.map.resolved_terrain.as_ref())?;
+                let terrain = self.map.resolved_terrain.as_ref()?;
                 Some((
                     terrain.allocated_cell_order(width)?,
                     (terrain.width(), terrain.height()),
@@ -642,7 +641,6 @@ impl Simulation {
                         &self.fog,
                         self.map.resolved_terrain.as_ref(),
                         &mut self.map.native_allocated_cell_cursor,
-                        &context,
                     );
                     while let Some(cell) = next_allocated_map_cell_of(
                         self.playfield_bounds(),
@@ -650,7 +648,6 @@ impl Simulation {
                         self.map.resolved_terrain.as_ref(),
                         &mut self.map.native_allocated_cell_cursor,
                         &mut cells,
-                        &context,
                     ) {
                         if let Some(change) = Self::visit_edge_cell(
                             &mut self.fog,
@@ -658,7 +655,6 @@ impl Simulation {
                             viewer,
                             cell,
                             refresh,
-                            context.reborrow(),
                         ) {
                             notify(self, change, &mut context);
                         }
@@ -668,7 +664,7 @@ impl Simulation {
         }
         #[cfg(any(test, feature = "test-support"))]
         if let Some((order, _)) = &order
-            && let Some(terrain) = context.terrain().or(self.map.resolved_terrain.as_ref())
+            && let Some(terrain) = self.map.resolved_terrain.as_ref()
         {
             let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(terrain);
             let missing = order.missing_neighbors_through(u32::MAX);
@@ -690,7 +686,6 @@ impl Simulation {
         viewer: crate::sim::intern::InternedId,
         cell: (u16, u16),
         refresh: bool,
-        context: UninitContext<'_>,
     ) -> Option<vision::MapCellNotification> {
         #[cfg(any(test, feature = "test-support"))]
         REVEAL_CALLS.with_borrow_mut(|trace| {
@@ -698,9 +693,8 @@ impl Simulation {
                 trace.edge_visits += 1;
             }
         });
-        let cells = context
-            .terrain()
-            .or(resolved_terrain.as_ref())
+        let cells = resolved_terrain
+            .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
         let change = if refresh {
             fog.refresh_map_cell_ground_frame(viewer, cell, cells.as_ref())
@@ -747,7 +741,6 @@ impl Simulation {
                 viewer,
                 order.cell(rank),
                 refresh,
-                context.reborrow(),
             ) else {
                 continue;
             };
@@ -759,7 +752,6 @@ impl Simulation {
                     order,
                     notified,
                     rank,
-                    context.reborrow(),
                 );
             }
             let cursor = order.cursor_after(rank);
@@ -778,7 +770,6 @@ impl Simulation {
                     self.playfield_size_height(),
                     self.map.resolved_terrain.as_ref(),
                     &mut self.map.native_allocated_cell_cursor,
-                    &context,
                 ) {
                     if let Some(change) = Self::visit_edge_cell(
                         &mut self.fog,
@@ -786,7 +777,6 @@ impl Simulation {
                         viewer,
                         cell,
                         refresh,
-                        context.reborrow(),
                     ) {
                         notify(self, change, &mut context);
                     }
@@ -804,7 +794,6 @@ impl Simulation {
                 order,
                 notified,
                 last,
-                context,
             );
         }
         self.map.native_allocated_cell_cursor = Some(order.end());
@@ -822,9 +811,8 @@ fn restamp_edge_dummy(
     order: &AllocatedCellOrder,
     after: Option<u32>,
     through: u32,
-    context: UninitContext<'_>,
 ) {
-    let Some(terrain) = context.terrain().or(resolved_terrain) else {
+    let Some(terrain) = resolved_terrain else {
         return;
     };
     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
@@ -1059,8 +1047,7 @@ pub(crate) fn trigger_reveal_zone_at_waypoint(
         return false;
     };
     let target_zone = {
-        let (Some(terrain), Some(zones)) = (context.terrain().or(resolved_terrain), zone_grid)
-        else {
+        let (Some(terrain), Some(zones)) = (resolved_terrain, zone_grid) else {
             return false;
         };
         let query = NativeCellQuery::canonical(terrain);
@@ -1088,7 +1075,7 @@ pub(crate) fn trigger_reveal_zone_at_waypoint(
         // resets this same cursor; a nested40 changes the next bounds.
         let identity = {
             let (Some(terrain), Some(bounds), Some(cursor)) = (
-                context.terrain().or(resolved_terrain),
+                resolved_terrain,
                 playfield_bounds,
                 native_local_cell_cursor_slot.as_mut(),
             ) else {
@@ -1100,8 +1087,7 @@ pub(crate) fn trigger_reveal_zone_at_waypoint(
             return true;
         };
         let half_level = {
-            let (Some(terrain), Some(zones)) = (context.terrain().or(resolved_terrain), zone_grid)
-            else {
+            let (Some(terrain), Some(zones)) = (resolved_terrain, zone_grid) else {
                 return false;
             };
             let query = NativeCellQuery::canonical(terrain);
@@ -1126,7 +1112,7 @@ pub(crate) fn trigger_reveal_zone_at_waypoint(
             // intervening miss may have changed a retained Dummy's XY.
             // ESI/EDI retain half/quarter, even if its level changed.
             let center = {
-                let Some(terrain) = context.terrain().or(resolved_terrain) else {
+                let Some(terrain) = resolved_terrain else {
                     return false;
                 };
                 let coord = NativeCellQuery::canonical(terrain).coord(identity);
@@ -1217,7 +1203,7 @@ pub(crate) fn reveal_talk_bubble_actor(
     let coord = crate::sim::movement::ground_pose::object_get_coords(
         entity,
         status.on_bridge(),
-        context.terrain().or(resolved_terrain.as_ref()),
+        resolved_terrain.as_ref(),
     );
     let config = sight_reveal_config(
         playfield_bounds,
@@ -1383,17 +1369,15 @@ pub fn reveal_area(
         }
     });
     for &viewer in viewers {
-        let _seat = seat_map_walk(session, &*houses, context.terrain().or(terrain), viewer);
+        let _seat = seat_map_walk(session, &*houses, terrain, viewer);
         let notify_view = reveal_notifies_viewer(session, &*houses, viewer, notification_viewer);
         if projection == vision::MapRevealProjection::Source
             && !session.game_options().fog_of_war
             && !notify_view
         {
             // No receiver hears this plane: walk it in one go.
-            let native_cells = context
-                .terrain()
-                .or(terrain)
-                .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+            let native_cells =
+                terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
             fog.reveal_source_map_cells(viewer, &cells, final_pass, native_cells.as_ref());
             continue;
         }
@@ -1477,10 +1461,7 @@ pub(crate) fn apply_reveal_map_cell(
     mut context: UninitContext<'_>,
 ) {
     {
-        let native_cells = context
-            .terrain()
-            .or(terrain)
-            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+        let native_cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
         fog.clear_pending_fog(viewer, cell, native_cells.as_ref());
     }
     if projection == vision::MapRevealProjection::FogProtect {
@@ -1490,10 +1471,8 @@ pub(crate) fn apply_reveal_map_cell(
             return;
         }
         let admitted = {
-            let native_cells = context
-                .terrain()
-                .or(terrain)
-                .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+            let native_cells =
+                terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
             fog.admits_fog_reveal(viewer, cell, native_cells.as_ref())
         };
         if admitted {
@@ -1519,10 +1498,7 @@ pub(crate) fn apply_reveal_map_cell(
         return;
     }
     let notify = {
-        let native_cells = context
-            .terrain()
-            .or(terrain)
-            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+        let native_cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
         if matches!(
             projection,
             vision::MapRevealProjection::UncachedConditional | vision::MapRevealProjection::Fire
@@ -1562,7 +1538,6 @@ pub(crate) fn apply_reveal_map_cell(
                 terrain,
                 viewer,
                 notify.cell,
-                context,
             );
         }
     }
@@ -1612,7 +1587,7 @@ pub(crate) fn notify_cell_change(
             (cell.1 as i16).wrapping_add(rung),
         );
         let candidate = {
-            let Some(terrain) = context.terrain().or(resolved_terrain) else {
+            let Some(terrain) = resolved_terrain else {
                 continue;
             };
             let query = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
@@ -1677,7 +1652,7 @@ impl Simulation {
     /// - The full radar refresh (`0x00657CE0`) and the redraw request
     ///   (`0x004F42F0`) reach the client through the radar visibility marks.
     ///
-    /// Unlike [`Self::reveal_map_for_owner`] it writes no shroud counter and
+    /// Unlike a satellite reveal it writes no shroud counter and
     /// releases no sight or gap. No RNG draw, timer write or detach.
     pub fn reveal_entire_map(
         &mut self,
@@ -1724,7 +1699,7 @@ impl Simulation {
 /// - The full radar refresh (`0x00657CE0`) and the redraw request
 ///   (`0x004F42F0`) reach the client through the radar visibility marks.
 ///
-/// Unlike [`Self::reveal_map_for_owner`] it writes no shroud counter and
+/// Unlike a satellite reveal it writes no shroud counter and
 /// releases no sight or gap. No RNG draw, timer write or detach.
 pub fn reveal_entire_map(
     playfield_bounds: Option<PlayfieldBounds>,
@@ -1880,9 +1855,7 @@ pub(crate) fn trigger_reveal_entire_map(
     {
         return false;
     }
-    if context.terrain().or(terrain).is_none()
-        || map_size_diamond(playfield_bounds, playfield_size_height).is_none()
-    {
+    if terrain.is_none() || map_size_diamond(playfield_bounds, playfield_size_height).is_none() {
         return false;
     }
     for viewer in viewers {
@@ -1943,7 +1916,6 @@ fn reveal_allocated_map_cells(
         &*fog,
         terrain,
         native_allocated_cell_cursor_slot,
-        &context,
     );
     while let Some(cell) = next_allocated_map_cell_of(
         playfield_bounds,
@@ -1951,7 +1923,6 @@ fn reveal_allocated_map_cells(
         terrain,
         native_allocated_cell_cursor_slot,
         &mut cells,
-        &context,
     ) {
         reveal_allocated_map_cell(
             object_placement_scope_depth,
@@ -1987,7 +1958,6 @@ pub(crate) fn allocated_map_cells(
     native_allocated_cell_cursor_slot: &mut Option<
         crate::map::resolved_terrain::NativeAllocatedCellCursor,
     >,
-    context: &UninitContext<'_>,
 ) -> AllocatedMapCells {
     if reset_allocated_map_cell_cursor(
         playfield_bounds,
@@ -1996,7 +1966,7 @@ pub(crate) fn allocated_map_cells(
     ) {
         return AllocatedMapCells::Native;
     }
-    let cells: Vec<(u16, u16)> = match context.terrain().or(resolved_terrain) {
+    let cells: Vec<(u16, u16)> = match resolved_terrain {
         Some(terrain) => terrain.iter().map(|cell| (cell.rx, cell.ry)).collect(),
         None => fog.rectangular_cells(),
     };
@@ -2012,7 +1982,6 @@ pub(crate) fn next_allocated_map_cell_of(
         crate::map::resolved_terrain::NativeAllocatedCellCursor,
     >,
     walk: &mut AllocatedMapCells,
-    context: &UninitContext<'_>,
 ) -> Option<(u16, u16)> {
     match walk {
         AllocatedMapCells::Native => next_allocated_map_cell(
@@ -2020,7 +1989,6 @@ pub(crate) fn next_allocated_map_cell_of(
             playfield_size_height,
             terrain,
             &mut *native_allocated_cell_cursor_slot,
-            context,
         ),
         AllocatedMapCells::Listed(cells) => cells.next(),
     }
@@ -2058,10 +2026,9 @@ pub(super) fn next_allocated_map_cell(
     native_allocated_cell_cursor_slot: &mut Option<
         crate::map::resolved_terrain::NativeAllocatedCellCursor,
     >,
-    context: &UninitContext<'_>,
 ) -> Option<(u16, u16)> {
     let (width, _) = map_size_diamond(playfield_bounds, playfield_size_height)?;
-    let terrain = context.terrain().or(resolved_terrain)?;
+    let terrain = resolved_terrain?;
     let identity = native_allocated_cell_cursor_slot
         .as_mut()?
         .next_in_terrain(terrain, width)?;
@@ -2094,10 +2061,7 @@ fn reveal_allocated_map_cell(
         return;
     };
     let notify = {
-        let cells = context
-            .terrain()
-            .or(terrain)
-            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+        let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
         if forced {
             fog.reveal_forced_map_cell(player, cell, cells.as_ref())
         } else {
@@ -2132,369 +2096,6 @@ fn reveal_allocated_map_cell(
                 terrain,
                 player,
                 notify.cell,
-                context,
-            );
-        }
-    }
-}
-
-impl Simulation {
-    /// `MapClass::Reveal @ 0x00577D90` for `owner`: it sets the house's
-    /// map-clear byte (`+0x241`, `0x00577DB0`), then explores every allocated
-    /// cell ([`transition_house_map`]). A Spy Satellite coming online
-    /// and the Reveal crate call it.
-    pub(crate) fn reveal_map_for_owner(
-        &mut self,
-        owner: crate::sim::intern::InternedId,
-        rules: &RuleSet,
-    ) {
-        reveal_map_for_owner(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &self.interner,
-            &self.session,
-            &mut self.fog,
-            &self.house_alliances,
-            &mut self.houses,
-            &self.reveal_viewers,
-            &self.map.path_grid,
-            &self.map.resolved_terrain,
-            &mut self.map.native_allocated_cell_cursor,
-            &mut self.dirty_cells,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            owner,
-            rules,
-        )
-    }
-}
-
-/// `MapClass::Reveal @ 0x00577D90` for `owner`: it sets the house's
-/// map-clear byte (`+0x241`, `0x00577DB0`), then explores every allocated
-/// cell ([`transition_house_map`]). A Spy Satellite coming online
-/// and the Reveal crate call it.
-pub(crate) fn reveal_map_for_owner(
-    playfield_bounds: Option<PlayfieldBounds>,
-    playfield_size_height: Option<i32>,
-    object_placement_scope_depth: u32,
-    substrate: &mut ObjectSubstrate,
-    interner: &StringInterner,
-    session: &ScenarioSession,
-    fog: &mut FogState,
-    alliances: &HouseAlliances,
-    houses: &mut Houses,
-    reveal_viewers: &RevealViewers,
-    path_grid_slot: &Option<std::sync::Arc<crate::sim::pathfinding::PathGrid>>,
-    resolved_terrain: &Option<ResolvedTerrainGrid>,
-    native_allocated_cell_cursor_slot: &mut Option<
-        crate::map::resolved_terrain::NativeAllocatedCellCursor,
-    >,
-    dirty_cells: &mut DirtyCells,
-    power_states: &mut PowerStates,
-    triggers: &TriggerRuntime,
-    owner: crate::sim::intern::InternedId,
-    rules: &RuleSet,
-) {
-    transition_house_map(
-        playfield_bounds,
-        playfield_size_height,
-        object_placement_scope_depth,
-        substrate,
-        interner,
-        session,
-        fog,
-        alliances,
-        houses,
-        reveal_viewers,
-        path_grid_slot,
-        resolved_terrain,
-        native_allocated_cell_cursor_slot,
-        dirty_cells,
-        power_states,
-        triggers,
-        owner,
-        vision::MapTransition::Reveal,
-        rules,
-    );
-}
-
-impl Simulation {
-    /// `MapClass::Reset_Shroud @ 0x00577AB0` for `owner`: it clears the
-    /// house's map-clear byte (`+0x241`, `0x00577ACA`), then shrouds every
-    /// allocated cell again ([`transition_house_map`]). The last Spy
-    /// Satellite going offline, the Darkness crate and a spy in a radar
-    /// building call it.
-    pub(crate) fn reset_shroud_for_owner(
-        &mut self,
-        owner: crate::sim::intern::InternedId,
-        rules: &RuleSet,
-    ) {
-        reset_shroud_for_owner(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &self.interner,
-            &self.session,
-            &mut self.fog,
-            &self.house_alliances,
-            &mut self.houses,
-            &self.reveal_viewers,
-            &self.map.path_grid,
-            &self.map.resolved_terrain,
-            &mut self.map.native_allocated_cell_cursor,
-            &mut self.dirty_cells,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            owner,
-            rules,
-        )
-    }
-}
-
-/// `MapClass::Reset_Shroud @ 0x00577AB0` for `owner`: it clears the
-/// house's map-clear byte (`+0x241`, `0x00577ACA`), then shrouds every
-/// allocated cell again ([`transition_house_map`]). The last Spy
-/// Satellite going offline, the Darkness crate and a spy in a radar
-/// building call it.
-pub(crate) fn reset_shroud_for_owner(
-    playfield_bounds: Option<PlayfieldBounds>,
-    playfield_size_height: Option<i32>,
-    object_placement_scope_depth: u32,
-    substrate: &mut ObjectSubstrate,
-    interner: &StringInterner,
-    session: &ScenarioSession,
-    fog: &mut FogState,
-    alliances: &HouseAlliances,
-    houses: &mut Houses,
-    reveal_viewers: &RevealViewers,
-    path_grid_slot: &Option<std::sync::Arc<crate::sim::pathfinding::PathGrid>>,
-    resolved_terrain: &Option<ResolvedTerrainGrid>,
-    native_allocated_cell_cursor_slot: &mut Option<
-        crate::map::resolved_terrain::NativeAllocatedCellCursor,
-    >,
-    dirty_cells: &mut DirtyCells,
-    power_states: &mut PowerStates,
-    triggers: &TriggerRuntime,
-    owner: crate::sim::intern::InternedId,
-    rules: &RuleSet,
-) {
-    transition_house_map(
-        playfield_bounds,
-        playfield_size_height,
-        object_placement_scope_depth,
-        substrate,
-        interner,
-        session,
-        fog,
-        alliances,
-        houses,
-        reveal_viewers,
-        path_grid_slot,
-        resolved_terrain,
-        native_allocated_cell_cursor_slot,
-        dirty_cells,
-        power_states,
-        triggers,
-        owner,
-        vision::MapTransition::ResetShroud,
-        rules,
-    );
-}
-
-impl Simulation {
-    /// Whole-map fixture setup for a loaded world. Unlike FogState's
-    /// footprint-only adapters, this keeps live Techno release/admission and
-    /// the House map-clear state with their production owners.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_map_explored_for_test(
-        &mut self,
-        owner: crate::sim::intern::InternedId,
-        explored: bool,
-        rules: &RuleSet,
-    ) {
-        set_map_explored_for_test(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &self.interner,
-            &self.session,
-            &mut self.fog,
-            &self.house_alliances,
-            &mut self.houses,
-            &self.reveal_viewers,
-            &self.map.path_grid,
-            &self.map.resolved_terrain,
-            &mut self.map.native_allocated_cell_cursor,
-            &mut self.dirty_cells,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            owner,
-            explored,
-            rules,
-        )
-    }
-}
-
-/// Whole-map fixture setup for a loaded world. Unlike FogState's
-/// footprint-only adapters, this keeps live Techno release/admission and
-/// the House map-clear state with their production owners.
-#[cfg(any(test, feature = "test-support"))]
-pub fn set_map_explored_for_test(
-    playfield_bounds: Option<PlayfieldBounds>,
-    playfield_size_height: Option<i32>,
-    object_placement_scope_depth: u32,
-    substrate: &mut ObjectSubstrate,
-    interner: &StringInterner,
-    session: &ScenarioSession,
-    fog: &mut FogState,
-    alliances: &HouseAlliances,
-    houses: &mut Houses,
-    reveal_viewers: &RevealViewers,
-    path_grid_slot: &Option<std::sync::Arc<crate::sim::pathfinding::PathGrid>>,
-    resolved_terrain: &Option<ResolvedTerrainGrid>,
-    native_allocated_cell_cursor_slot: &mut Option<
-        crate::map::resolved_terrain::NativeAllocatedCellCursor,
-    >,
-    dirty_cells: &mut DirtyCells,
-    power_states: &mut PowerStates,
-    triggers: &TriggerRuntime,
-    owner: crate::sim::intern::InternedId,
-    explored: bool,
-    rules: &RuleSet,
-) {
-    if explored {
-        reveal_map_for_owner(
-            playfield_bounds,
-            playfield_size_height,
-            object_placement_scope_depth,
-            substrate,
-            interner,
-            session,
-            fog,
-            alliances,
-            houses,
-            reveal_viewers,
-            path_grid_slot,
-            resolved_terrain,
-            native_allocated_cell_cursor_slot,
-            dirty_cells,
-            power_states,
-            triggers,
-            owner,
-            rules,
-        );
-    } else {
-        reset_shroud_for_owner(
-            playfield_bounds,
-            playfield_size_height,
-            object_placement_scope_depth,
-            substrate,
-            interner,
-            session,
-            fog,
-            alliances,
-            houses,
-            reveal_viewers,
-            path_grid_slot,
-            resolved_terrain,
-            native_allocated_cell_cursor_slot,
-            dirty_cells,
-            power_states,
-            triggers,
-            owner,
-            rules,
-        );
-    }
-}
-
-impl Simulation {
-    /// Execute51 -> Map577C90. Its nonnull House loses241 even when it is
-    /// not PlayerPtr; only null/current Player changes the local map. The
-    /// allocated-cell receiver leaves487690 counters rather than overwriting
-    /// them as577AB0 does. Steam gamemd,577C90..577D89.
-    pub(crate) fn trigger_reshroud_map(
-        &mut self,
-        incoming: Option<crate::sim::intern::InternedId>,
-        rules: &RuleSet,
-    ) {
-        trigger_reshroud_map(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &self.interner,
-            &self.session,
-            &mut self.fog,
-            &self.house_alliances,
-            &mut self.houses,
-            &self.reveal_viewers,
-            &self.map.path_grid,
-            &self.map.resolved_terrain,
-            &mut self.map.native_allocated_cell_cursor,
-            &mut self.dirty_cells,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            incoming,
-            rules,
-        )
-    }
-}
-
-/// Execute51 -> Map577C90. Its nonnull House loses241 even when it is
-/// not PlayerPtr; only null/current Player changes the local map. The
-/// allocated-cell receiver leaves487690 counters rather than overwriting
-/// them as577AB0 does. Steam gamemd,577C90..577D89.
-pub(crate) fn trigger_reshroud_map(
-    playfield_bounds: Option<PlayfieldBounds>,
-    playfield_size_height: Option<i32>,
-    object_placement_scope_depth: u32,
-    substrate: &mut ObjectSubstrate,
-    interner: &StringInterner,
-    session: &ScenarioSession,
-    fog: &mut FogState,
-    alliances: &HouseAlliances,
-    houses: &mut Houses,
-    reveal_viewers: &RevealViewers,
-    path_grid_slot: &Option<std::sync::Arc<crate::sim::pathfinding::PathGrid>>,
-    resolved_terrain: &Option<ResolvedTerrainGrid>,
-    native_allocated_cell_cursor_slot: &mut Option<
-        crate::map::resolved_terrain::NativeAllocatedCellCursor,
-    >,
-    dirty_cells: &mut DirtyCells,
-    power_states: &mut PowerStates,
-    triggers: &TriggerRuntime,
-    incoming: Option<crate::sim::intern::InternedId>,
-    rules: &RuleSet,
-) {
-    if let Some(owner) = incoming.and_then(|owner| houses.get_mut(&owner)) {
-        owner.mark_map_shrouded();
-    }
-    for player in represented_player_maps(session, &*houses) {
-        if incoming.is_none_or(|owner| owner == player) {
-            transition_house_map(
-                playfield_bounds,
-                playfield_size_height,
-                object_placement_scope_depth,
-                substrate,
-                interner,
-                session,
-                fog,
-                alliances,
-                houses,
-                reveal_viewers,
-                path_grid_slot,
-                resolved_terrain,
-                native_allocated_cell_cursor_slot,
-                dirty_cells,
-                power_states,
-                triggers,
-                player,
-                vision::MapTransition::Reshroud,
-                rules,
             );
         }
     }
@@ -2585,7 +2186,6 @@ pub(crate) fn reset_shroud_keeping_counters(
         &*fog,
         resolved_terrain.as_ref(),
         native_allocated_cell_cursor_slot,
-        &context,
     );
     while let Some(cell) = next_allocated_map_cell_of(
         playfield_bounds,
@@ -2593,7 +2193,6 @@ pub(crate) fn reset_shroud_keeping_counters(
         resolved_terrain.as_ref(),
         native_allocated_cell_cursor_slot,
         &mut walk,
-        &context,
     ) {
         cells.push(cell);
     }
@@ -2743,9 +2342,8 @@ pub(crate) fn grow_shroud(
 ) {
     let viewers = represented_player_maps(session, &*houses);
     if let Some(size) = map_size_diamond(playfield_bounds, playfield_size_height) {
-        let cells = context
-            .terrain()
-            .or(resolved_terrain.as_ref())
+        let cells = resolved_terrain
+            .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
         for &viewer in &viewers {
             fog.grow_shroud(viewer, size, cells.as_ref());
@@ -2853,9 +2451,9 @@ fn refresh_techno_shroud(
                 },
             );
             if human {
-                // RESIDUAL (dormant in stock play, which leaves FogOfWar off): `0x004ADFF0`
-                // admits a human object by its discovered byte (Techno+0x41B); outside
-                // network games the fog regrowth pass asks whether its sight is latched.
+                // The current house uses its local discovery flag. An explicit
+                // viewer uses the network discovery bit in lockstep and the
+                // fog sight latch otherwise.
                 let discovered = only_viewer.map_or_else(
                     || entity.seldom.discovery.discovered_by_current_house(),
                     |viewer| {
@@ -2952,33 +2550,31 @@ pub(super) fn tick_fog_regrowth(
     // in stable House order, so selecting a different local player cannot
     // alter shared fog hashes, snapshot IDs or the timer's effects.
     for &viewer in fog_viewers(&*session, &*houses, &*reveal_viewers).iter() {
-        let _seat = seat_map_walk(
-            &*session,
-            &*houses,
-            context.terrain().or(resolved_terrain.as_ref()),
-            viewer,
-        );
+        let _seat = seat_map_walk(&*session, &*houses, resolved_terrain.as_ref(), viewer);
         let mut walk = allocated_map_cells(
             playfield_bounds,
             playfield_size_height,
             &*fog,
             resolved_terrain.as_ref(),
             native_allocated_cell_cursor_slot,
-            &context,
         );
-        while let Some(cell) = next_allocated_map_cell_of(
-            playfield_bounds,
-            playfield_size_height,
-            resolved_terrain.as_ref(),
-            native_allocated_cell_cursor_slot,
-            &mut walk,
-            &context,
-        ) {
-            let cells = context
-                .terrain()
-                .or(resolved_terrain.as_ref())
+        {
+            let cells = resolved_terrain
+                .as_ref()
                 .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-            fog.mark_pending_fog(viewer, cell, cells.as_ref());
+            fog.mark_pending_fog_cells(
+                viewer,
+                std::iter::from_fn(|| {
+                    next_allocated_map_cell_of(
+                        playfield_bounds,
+                        playfield_size_height,
+                        resolved_terrain.as_ref(),
+                        native_allocated_cell_cursor_slot,
+                        &mut walk,
+                    )
+                }),
+                cells.as_ref(),
+            );
         }
         refresh_techno_shroud(
             playfield_bounds,
@@ -3010,42 +2606,43 @@ pub(super) fn tick_fog_regrowth(
             &*fog,
             resolved_terrain.as_ref(),
             native_allocated_cell_cursor_slot,
-            &context,
         );
-        while let Some(cell) = next_allocated_map_cell_of(
-            playfield_bounds,
-            playfield_size_height,
-            resolved_terrain.as_ref(),
-            native_allocated_cell_cursor_slot,
-            &mut walk,
-            &context,
-        ) {
-            let pending = {
-                let cells = context
-                    .terrain()
-                    .or(resolved_terrain.as_ref())
-                    .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-                fog.take_pending_fog(viewer, cell, cells.as_ref())
-            };
-            if pending {
-                regrow_fog_at_cell(
-                    playfield_bounds,
-                    playfield_size_height,
-                    occupancy,
-                    &mut *entities,
-                    anims,
-                    interner,
-                    type_tech_levels,
-                    terrain_objects,
-                    &*session,
-                    &mut *fog,
-                    &mut *lifecycle_outputs,
-                    resolved_terrain.as_ref(),
-                    viewer,
-                    cell,
-                    context.reborrow(),
-                );
-            }
+        let pending_cells = {
+            let cells = resolved_terrain
+                .as_ref()
+                .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+            fog.take_pending_fog_cells(
+                viewer,
+                std::iter::from_fn(|| {
+                    next_allocated_map_cell_of(
+                        playfield_bounds,
+                        playfield_size_height,
+                        resolved_terrain.as_ref(),
+                        native_allocated_cell_cursor_slot,
+                        &mut walk,
+                    )
+                }),
+                cells.as_ref(),
+            )
+        };
+        for cell in pending_cells {
+            regrow_fog_at_cell(
+                playfield_bounds,
+                playfield_size_height,
+                occupancy,
+                &mut *entities,
+                anims,
+                interner,
+                type_tech_levels,
+                terrain_objects,
+                &*session,
+                &mut *fog,
+                &mut *lifecycle_outputs,
+                resolved_terrain.as_ref(),
+                viewer,
+                cell,
+                context.reborrow(),
+            );
         }
     }
 }
@@ -3072,14 +2669,14 @@ pub(crate) fn fog_viewers(
         return read_fog_viewers(session, houses).into();
     };
     debug_assert!(
-        !crate::sim::touch_log::live_read_check_enabled()
+        !crate::sim::live_read_check_enabled()
             || *clients == *read_fog_viewers(session, houses),
         "the client maps changed during the object pass"
     );
     clients
 }
 
-fn read_fog_viewers(
+pub(crate) fn read_fog_viewers(
     session: &ScenarioSession,
     houses: &Houses,
 ) -> Vec<crate::sim::intern::InternedId> {
@@ -3127,7 +2724,7 @@ pub(crate) fn computer_seat_map(
 /// coordinate feeds range, orders and impact, ends where it would without
 /// the seat: a seat's map never changes the match (RFC 0001 6i). A
 /// player's map stamps the Dummy as native does. `terrain` is the grid the
-/// walk queries (`context.terrain()` before the world's).
+/// walk queries.
 #[must_use = "the walk is private only while the run is held"]
 pub(crate) fn seat_map_walk(
     session: &ScenarioSession,
@@ -3273,14 +2870,11 @@ fn regrow_fog_at_cell(
     if !in_bounds(cell) {
         return;
     }
-    let terrain = context.terrain();
-    let begin = |fog: &mut FogState, resolved_terrain: Option<&ResolvedTerrainGrid>, cell| {
-        let cells = terrain
-            .or(resolved_terrain)
-            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+    let begin = |fog: &mut FogState, cell| {
+        let cells = resolved_terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
         fog.begin_fog_regrowth_cell(viewer, cell, cells.as_ref())
     };
-    let mut stack = vec![(cell, 0usize, begin(fog, resolved_terrain, cell))];
+    let mut stack = vec![(cell, 0usize, begin(fog, cell))];
     while let Some((current, ordinal, _)) = stack.last_mut() {
         if *ordinal == 8 {
             let (current, _, was_known) = stack.pop().unwrap();
@@ -3312,10 +2906,8 @@ fn regrow_fog_at_cell(
             (current.1 as i16).wrapping_add(dy) as u16,
         );
         let recurse = {
-            let cells = context
-                .terrain()
-                .or(resolved_terrain)
-                .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+            let cells =
+                resolved_terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
             fog.refresh_regrown_fog_neighbor(viewer, next, cells.as_ref())
         };
         let in_bounds = map_size_diamond(playfield_bounds, playfield_size_height).map_or(
@@ -3325,7 +2917,7 @@ fn regrow_fog_at_cell(
             },
         );
         if recurse && in_bounds {
-            stack.push((next, 0, begin(fog, resolved_terrain, next)));
+            stack.push((next, 0, begin(fog, next)));
         }
     }
 }
@@ -3379,14 +2971,13 @@ pub(crate) fn initialize_fog_of_war(
         return;
     }
     for &viewer in fog_viewers(session, houses, reveal_viewers).iter() {
-        let _seat = seat_map_walk(session, houses, context.terrain().or(terrain), viewer);
+        let _seat = seat_map_walk(session, houses, terrain, viewer);
         let mut walk = allocated_map_cells(
             playfield_bounds,
             playfield_size_height,
             &*fog,
             terrain,
             native_allocated_cell_cursor_slot,
-            &context,
         );
         while let Some(cell) = next_allocated_map_cell_of(
             playfield_bounds,
@@ -3394,13 +2985,9 @@ pub(crate) fn initialize_fog_of_war(
             terrain,
             native_allocated_cell_cursor_slot,
             &mut walk,
-            &context,
         ) {
             let initialized = {
-                let cells = context
-                    .terrain()
-                    .or(terrain)
-                    .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+                let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
                 fog.fog_cell_initialized(viewer, cell, cells.as_ref())
             };
             if !initialized {
@@ -3447,10 +3034,7 @@ fn reveal_fog_map_cell(
     mut context: UninitContext<'_>,
 ) {
     let notify = {
-        let cells = context
-            .terrain()
-            .or(terrain)
-            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+        let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
         fog.begin_fog_reveal(viewer, cell, cells.as_ref())
     };
     for (dx, dy) in crate::map::resolved_terrain::ROW_NEIGHBORS {
@@ -3459,10 +3043,7 @@ fn reveal_fog_map_cell(
             (cell.1 as i16).wrapping_add(dy) as u16,
         );
         let recurse = {
-            let cells = context
-                .terrain()
-                .or(terrain)
-                .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+            let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
             fog.propagate_map_cell_edge(viewer, next, true, cells.as_ref())
         };
         if recurse {
@@ -3516,161 +3097,9 @@ fn reveal_fog_map_cell(
                 terrain,
                 viewer,
                 notify.cell,
-                context,
             );
         }
     }
-}
-
-/// The bulk store that `Reveal` and `Reset_Shroud` share. It is bracketed
-/// by `0x004ADEE0` (each callback object releases its sight and gap on
-/// `owner`'s map) and `0x004ADCD0` (each re-admits them, in registration
-/// order, its gap as it is now). Gap removal reads the house's Spy
-/// Satellite byte (`+0x577A`), which its caller changes only afterwards.
-/// The map-clear byte (`+0x241`) is written whatever the map does. A
-/// reveal is skipped once the map is revealed (`+0x240`); a reset never
-/// is. Natively only `PlayerPtr`'s shroud changes: after the `+0x241`
-/// store, `0x00577DB6..0x00577DC0` and `0x00577AD0..0x00577ADA` leave
-/// for any other house. VERA keeps one plane per represented client, so a
-/// computer house's transition stops there.
-fn transition_house_map(
-    playfield_bounds: Option<PlayfieldBounds>,
-    playfield_size_height: Option<i32>,
-    object_placement_scope_depth: u32,
-    substrate: &mut ObjectSubstrate,
-    interner: &StringInterner,
-    session: &ScenarioSession,
-    fog: &mut FogState,
-    alliances: &HouseAlliances,
-    houses: &mut Houses,
-    reveal_viewers: &RevealViewers,
-    path_grid_slot: &Option<std::sync::Arc<crate::sim::pathfinding::PathGrid>>,
-    resolved_terrain: &Option<ResolvedTerrainGrid>,
-    native_allocated_cell_cursor_slot: &mut Option<
-        crate::map::resolved_terrain::NativeAllocatedCellCursor,
-    >,
-    dirty_cells: &mut DirtyCells,
-    power_states: &mut PowerStates,
-    triggers: &TriggerRuntime,
-    owner: crate::sim::intern::InternedId,
-    transition: vision::MapTransition,
-    rules: &RuleSet,
-) {
-    let reset = transition != vision::MapTransition::Reveal;
-    //577AB0/577D90 store241 before both bracket callbacks. Reshroud
-    //577C90 does so only for its nonnull incoming House, already handled
-    //by trigger_reshroud_map; the null path must retain Player241.
-    if transition != vision::MapTransition::Reshroud
-        && let Some(house) = houses.get_mut(&owner)
-    {
-        if reset {
-            house.mark_map_shrouded();
-        } else {
-            house.mark_map_clear();
-        }
-    }
-    if !fog_viewers(session, &*houses, reveal_viewers).contains(&owner)
-        || !fog.begin_map_transition(owner, transition)
-    {
-        return;
-    }
-    let mut context = UninitContext::new(rules);
-    // MapClass::Reveal577D90, Reset_Shroud577AB0 and Reshroud577C90
-    // call the SAME live4ADEE0/4ADCD0 visitors as diplomacy. Source:
-    // original gamemd instructions. Each visitor snapshots its count,
-    // then reloads the next Techno slot after synchronous callbacks.
-    walk_map_sight(
-        playfield_bounds,
-        playfield_size_height,
-        object_placement_scope_depth,
-        substrate,
-        interner,
-        session,
-        fog,
-        alliances,
-        houses,
-        reveal_viewers,
-        path_grid_slot,
-        resolved_terrain,
-        dirty_cells,
-        power_states,
-        triggers,
-        context.reborrow(),
-        true,
-        Some(&[owner]),
-        false,
-    );
-    // Native initializes578350's allocated cursor AFTER pre-release.
-    // These scalar cell stores dispatch no occupied-object callbacks.
-    let cells = if reset_allocated_map_cell_cursor(
-        playfield_bounds,
-        playfield_size_height,
-        &mut *native_allocated_cell_cursor_slot,
-    ) {
-        let mut cells = Vec::new();
-        while let Some(cell) = next_allocated_map_cell(
-            playfield_bounds,
-            playfield_size_height,
-            resolved_terrain.as_ref(),
-            &mut *native_allocated_cell_cursor_slot,
-            &context,
-        ) {
-            cells.push(cell);
-        }
-        cells
-    } else {
-        resolved_terrain.as_ref().map_or_else(
-            || fog.rectangular_cells(),
-            |terrain| terrain.iter().map(|cell| (cell.rx, cell.ry)).collect(),
-        )
-    };
-    fog.store_map_transition(owner, cells, transition);
-    // VERA, Fix Original Gameplay Bugs in a FogOfWar game
-    // (docs/en/original-bug-fixes.md): the bulk stores neither thaw nor
-    // stamp, so the original leaves every building a reveal exposes frozen
-    // and lets none freeze again after a reset.
-    let fixes_fog = session.game_options().fog_of_war && rules.fixes_original_bugs();
-    if fixes_fog && reset {
-        // Before the sight walk below, whose reveals clean the cells in view.
-        fog.stamp_unmapped_objects_fogged(owner);
-    }
-    walk_map_sight(
-        playfield_bounds,
-        playfield_size_height,
-        object_placement_scope_depth,
-        substrate,
-        interner,
-        session,
-        fog,
-        alliances,
-        houses,
-        reveal_viewers,
-        path_grid_slot,
-        resolved_terrain,
-        dirty_cells,
-        power_states,
-        triggers,
-        context,
-        false,
-        Some(&[owner]),
-        false,
-    );
-    if fixes_fog && transition == vision::MapTransition::Reveal {
-        // Reveal577D90 leaves the whole map visible for `owner`, so every
-        // picture its fog froze has to go, and so does every Cell140 object
-        // stamp: `CleanFog` never runs here because the bulk store above
-        // dispatches no occupied-object callbacks. Left in place, the freeze
-        // keeps `IsFogged` refusing ProcessClickCoords (a neutral oil derrick
-        // cannot be captured) and keeps the frozen picture in place of the
-        // live one, which drops its animation slots.
-        fog.thaw_all_fogged_objects(owner);
-    }
-    if reset {
-        //577B8B/577D72 clear240 AFTER post-admission and nested Tags.
-        fog.invalidate_whole_map_reveal_for_owner(owner);
-    }
-    // Map577AB0, 577C90 and 577D90 all finish a completed walk with RefreshRadar.
-    fog.refresh_radar(owner);
 }
 
 impl Simulation {
@@ -4010,7 +3439,7 @@ pub(super) fn refresh_high_flying_sight_before_process(
         let Some((entity, status)) = entities.get_with_status(stable_id) else {
             break;
         };
-        let terrain = context.terrain().or(resolved_terrain.as_ref());
+        let terrain = resolved_terrain.as_ref();
         let _seat = seat_map_walk(session, &*houses, terrain, viewer);
         // Foot4DA710..4DA77B rereads height, current XYZ and cached260
         // after both sight callbacks, even if UpdateReveal refused sight.
@@ -4050,7 +3479,7 @@ pub(super) fn refresh_high_flying_sight_before_process(
         let height = crate::sim::movement::air_movement::current_fly_height(
             entity,
             status.on_bridge(),
-            context.terrain().or(resolved_terrain.as_ref()),
+            resolved_terrain.as_ref(),
         );
         let now = session.binary_frame();
         let clocks = &mut entities

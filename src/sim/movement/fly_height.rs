@@ -283,6 +283,11 @@ pub struct FlightAttitude {
 }
 
 impl FlightAttitude {
+    /// No pitch, as an object is constructed. Equal to the `Default` value.
+    pub const LEVEL: Self = Self {
+        pitch: crate::util::fixed_math::SIM_ZERO,
+    };
+
     pub fn blocks_landing(&self) -> bool {
         self.pitch > crate::util::fixed_math::SIM_ZERO
     }
@@ -597,6 +602,11 @@ impl FlyRuntime {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn target_height(&self) -> i32 {
+        self.target_height
+    }
+
+    /// Fly+0x38 `FlightLevel`, read by Kratos `AircraftAttitude::OnUpdate`.
+    pub fn flight_level(&self) -> i32 {
         self.target_height
     }
 

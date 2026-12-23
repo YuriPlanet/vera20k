@@ -5,13 +5,16 @@
 //! placement (46874E..4688A5) and SpawnShrapnel's child velocity
 //! (46A5D2..46A86D). This module does not resolve world receivers.
 
-use crate::util::native_x87::{NativeF64Bits, X87Chop53 as X, X87Ordering, X87Value};
+use crate::util::native_x87::{
+    NativeF32Bits, NativeF64Bits, X87Chop53 as X, X87Ordering, X87Value,
+};
 use crate::util::retail_trig::{AcosTable, TrigTable};
 
 use super::native_math::{
     PI_HALF, apply_pitch, atan, d, f, int, less, round, sqrt, square, store, turn_xy,
 };
-use super::{ProjectileCoord, ProjectileVelocity};
+use crate::sim::projectile::coord::ProjectileCoord;
+use crate::sim::projectile_state::ProjectileVelocity;
 use crate::sim::rng::SimRng;
 use crate::util::direction_tables::{facing16_from_angle, radians_from_facing16};
 use crate::util::native_random::RANDOM_RANGED_UNIT_SCALE;
@@ -117,7 +120,7 @@ fn fireat_arc_pitch(
 /// the DirStruct pitch of a shell at `speed` leptons/frame to a point
 /// `height` leptons above and `range` leptons away under `gravity`, `None`
 /// where no arc reaches it.
-pub(crate) fn solve_launch_direction(
+pub fn solve_launch_direction(
     range: i32,
     height: i32,
     speed: i32,
@@ -137,7 +140,7 @@ pub(crate) fn solve_launch_direction(
 /// The heading of an EMP cannon's shot (`0x0044D017..0x0044D065`): the
 /// DirStruct of `atan2(flh.y - centre.y, centre.x - flh.x)`, each delta
 /// formed by FILD/FISUB.
-pub(crate) fn emp_cannon_heading(flh: ProjectileCoord, centre: (i32, i32)) -> u16 {
+pub fn emp_cannon_heading(flh: ProjectileCoord, centre: (i32, i32)) -> u16 {
     facing16_from_angle(atan(
         round(X::sub(X::load_i32(flh.y), X::load_i32(centre.1))),
         round(X::sub(X::load_i32(centre.0), X::load_i32(flh.x))),
@@ -149,11 +152,7 @@ pub(crate) fn emp_cannon_heading(flh: ProjectileCoord, centre: (i32, i32)) -> u1
 /// `heading` at its 2-D length (`Sqrt_Approx(10000)`), seeded again if zero,
 /// scaled to `speed` over its length `(x·x + z·z) + y·y`, then pitched to
 /// `pitch` over its length `(y·y + z·z) + x·x` (the inline pitch change).
-pub(crate) fn emp_cannon_launch_velocity(
-    heading: u16,
-    speed: i32,
-    pitch: u16,
-) -> ProjectileVelocity {
+pub fn emp_cannon_launch_velocity(heading: u16, speed: i32, pitch: u16) -> ProjectileVelocity {
     let trig = TrigTable::embedded();
     let seed = turn_xy(ProjectileVelocity::new(100, 0, 0), heading, trig);
     let scaled = scale_to_speed(seed.native().map(d), speed, |[x, y, z]| {
@@ -273,7 +272,7 @@ pub fn fireat_launch_distance(
 /// so no lead.
 ///
 /// Native execution: `tools/projectile_oracle/fireat_speed.py` (`aim`).
-pub(crate) fn lead_aim(
+pub fn lead_aim(
     aim: ProjectileCoord,
     target_facing: u16,
     distance: i32,
@@ -363,7 +362,7 @@ pub fn high_arc_root(
 /// length over the weapon's range (vt+0x168, `0x007012C0`); the plain arm
 /// draws the magnitude itself ([`fireat_scatter_bounds`]). A zero range
 /// faults natively; here it scatters by zero.
-pub(crate) fn fireat_launch_scatter(
+pub fn fireat_launch_scatter(
     delta: ProjectileCoord,
     bounds: (i32, i32),
     weapon_range: i32,
@@ -386,7 +385,7 @@ pub(crate) fn fireat_launch_scatter(
 /// for the plain arm (`0x006FE815..0x006FE81C`: the halving is CDQ/SUB/SAR,
 /// toward zero). An Ares game takes the projectile's `BallisticScatter.Min`
 /// and `.Max` over these (`rules::ares_bullet_type`).
-pub(crate) fn fireat_scatter_bounds(flak: bool, ballistic_scatter: i32) -> (i32, i32) {
+pub fn fireat_scatter_bounds(flak: bool, ballistic_scatter: i32) -> (i32, i32) {
     if flak {
         (0, ballistic_scatter)
     } else {
@@ -418,10 +417,10 @@ fn launch_scatter_with(
 /// differences. The distance runs from that target to the coordinate Fire was
 /// given (`launch`); the magnitude draw's ceiling is twice `BallisticScatter=`
 /// (`SHL` at `0x004687C0`); and the divisor is the bullet's WeaponType
-/// `Range=` (`+0x130`, `+0xB4`), not GetWeaponRange. Two Scenario draws,
-/// magnitude then angle; Z is unchanged. A zero range faults natively; here
-/// it scatters by zero.
-pub(crate) fn bullet_fire_flak_placement(
+/// `Range=` (`+0x130`, `+0xB4`), not GetWeaponRange. Stock has two Scenario
+/// draws, magnitude then angle; Z is unchanged. A zero range faults natively;
+/// here it scatters by zero.
+pub fn bullet_fire_flak_placement(
     launch: ProjectileCoord,
     target: ProjectileCoord,
     ballistic_scatter_min: i32,
@@ -440,6 +439,38 @@ pub(crate) fn bullet_fire_flak_placement(
     )
 }
 
+/// Phobos `BulletClass_Unlimbo_FlakScatter` (`0x004687F8`, 6 bytes) on the
+/// same `BulletClass::Fire` path. The stock magnitude draw at `0x004687C9`
+/// still consumes Scenario randomness before the hook overwrites EAX; with a
+/// non-null `WeaponType` the hook then draws
+/// `RandomRanged(2 * Min, 2 * Max)` and computes the magnitude as a float:
+/// `(float)((mult * draw) / Range)`, where `mult` is the truncated-to-f32
+/// distance at `0x004687C5`. The angle draw at `0x00468802` follows, so the
+/// Phobos path consumes three Scenario draws (the first discarded).
+pub fn bullet_fire_flak_placement_phobos(
+    launch: ProjectileCoord,
+    target: ProjectileCoord,
+    ballistic_scatter_min: i32,
+    ballistic_scatter_max: i32,
+    stock_ballistic_scatter: i32,
+    weapon_range: i32,
+    rng: &mut SimRng,
+) -> ProjectileCoord {
+    let trig = TrigTable::embedded();
+    let mut random_ranged = |low: i32, high: i32| rng.next_range_i32_inclusive(low, high);
+    // 0x004687C9: the stock magnitude draw, discarded by the hook's EAX.
+    let _ = random_ranged(0, stock_ballistic_scatter << 1);
+    flak_placement_phobos_with(
+        launch,
+        target,
+        ballistic_scatter_min,
+        ballistic_scatter_max,
+        weapon_range,
+        &mut random_ranged,
+        trig,
+    )
+}
+
 /// The placement with its two `Random__RandomRanged` draws supplied.
 fn flak_placement_with(
     launch: ProjectileCoord,
@@ -450,13 +481,7 @@ fn flak_placement_with(
     mut random_ranged: impl FnMut(i32, i32) -> i32,
     trig: &TrigTable,
 ) -> ProjectileCoord {
-    // 0x0046874E..0x00468777, wrapping: X and Z are the launch minus the
-    // target, Y the target minus the launch (0x00468760).
-    let delta = ProjectileCoord::new(
-        launch.x.wrapping_sub(target.x),
-        target.y.wrapping_sub(launch.y),
-        launch.z.wrapping_sub(target.z),
-    );
+    let delta = flak_delta(launch, target);
     let magnitude = flak_magnitude(
         delta,
         (ballistic_scatter_min << 1, ballistic_scatter_max << 1),
@@ -465,6 +490,35 @@ fn flak_placement_with(
     );
     let raw = random_ranged(0, 0x7fff_fffe);
     scatter_delta(target, magnitude, raw, trig)
+}
+
+/// The Phobos `0x004687F8` hook's magnitude calculation and draws, with the
+/// discarded stock draw already consumed by the caller.
+fn flak_placement_phobos_with(
+    launch: ProjectileCoord,
+    target: ProjectileCoord,
+    ballistic_scatter_min: i32,
+    ballistic_scatter_max: i32,
+    weapon_range: i32,
+    mut random_ranged: impl FnMut(i32, i32) -> i32,
+    trig: &TrigTable,
+) -> ProjectileCoord {
+    let delta = flak_delta(launch, target);
+    let distance = flak_scatter_distance_f32(delta);
+    let drawn = random_ranged(ballistic_scatter_min << 1, ballistic_scatter_max << 1);
+    let magnitude = phobos_flak_magnitude(distance, drawn, weapon_range);
+    let raw = random_ranged(0, 0x7fff_fffe);
+    scatter_delta(target, magnitude, raw, trig)
+}
+
+/// `0x0046874E..0x00468777`: X and Z are launch minus target, Y target minus
+/// launch, wrapping.
+fn flak_delta(launch: ProjectileCoord, target: ProjectileCoord) -> ProjectileCoord {
+    ProjectileCoord::new(
+        launch.x.wrapping_sub(target.x),
+        target.y.wrapping_sub(launch.y),
+        launch.z.wrapping_sub(target.z),
+    )
 }
 
 /// Both flak arms' magnitude (`0x006FE6AD..0x006FE73D`, again at
@@ -483,17 +537,36 @@ fn flak_magnitude(
         .unwrap_or(0)
 }
 
-/// `0x006FE6AD..0x006FE722`: the flak arm's length of the delta: X and Y
-/// stored as floats, Z loaded as an integer, `(x·x + y·y) + z·z` through
-/// `Sqrt_Approx`, stored as a float and truncated.
-fn flak_scatter_distance(delta: ProjectileCoord) -> i32 {
+/// The squared delta both flak arms measure (`0x006FE6AD..0x006FE722`,
+/// again in `BulletClass::Fire`'s flak arm before `0x004687C5`): X and Y
+/// stored as floats, Z loaded as an integer, `(x·x + y·y) + z·z`.
+fn flak_squared_distance(delta: ProjectileCoord) -> X87Value {
     let float =
         |value: i32| f(X::store_f32(X::load_i32(value)).expect("finite scatter delta component"));
     let (x, y, z) = (float(delta.x), float(delta.y), X::load_i32(delta.z));
-    int(sqrt(X::add(
-        X::add(X::mul(x, x), X::mul(y, y)),
-        X::mul(z, z),
-    )))
+    X::add(X::add(X::mul(x, x), X::mul(y, y)), X::mul(z, z))
+}
+
+fn flak_scatter_distance(delta: ProjectileCoord) -> i32 {
+    int(sqrt(flak_squared_distance(delta)))
+}
+
+/// The f32 `mult` left at `[esp+0x18]` by `0x004687C5` for the Phobos
+/// `0x004687F8` hook, before the stock `ftol` at `0x004687D4`.
+fn flak_scatter_distance_f32(delta: ProjectileCoord) -> NativeF32Bits {
+    X::store_f32(sqrt(flak_squared_distance(delta))).expect("finite scatter distance fits f32")
+}
+
+/// Phobos `0x004687F8`'s `(int)((mult * draw) / Range)`: SSE single
+/// precision `mulss`/`divss`, then `cvttss2si` (truncation, `INT_MIN` for NaN
+/// or out of range).
+fn phobos_flak_magnitude(distance: NativeF32Bits, drawn: i32, range: i32) -> i32 {
+    let value = (f32::from_bits(distance.bits()) * (drawn as f32)) / (range as f32);
+    if value.is_nan() || !(-2_147_483_648.0..2_147_483_648.0).contains(&value) {
+        i32::MIN
+    } else {
+        value as i32
+    }
 }
 
 /// The scatter's angle (`0x006FE75F..0x006FE796`, again at `0x006FE841..
@@ -525,7 +598,7 @@ const MISSILE_PITCH: NativeF64Bits = NativeF64Bits::from_bits(0x3ff9_21c9_0fe8_f
 /// (`0x006E3511..0x006E35D0`, `scale` -100 at `0x007EDA88`). With the sine and cosine of
 /// the one pitch from the table (`0x004CACB0`, `0x004CAD00`): X = cos·cos,
 /// Y = cos·sin, Z = sin, each times `scale` and stored as a double.
-pub(crate) fn missile_launch_velocity(scale: NativeF64Bits) -> ProjectileVelocity {
+pub fn missile_launch_velocity(scale: NativeF64Bits) -> ProjectileVelocity {
     let trig = TrigTable::embedded();
     let (sine, cosine) = (
         trig.sin_from_table(d(MISSILE_PITCH)),
@@ -543,7 +616,7 @@ pub(crate) fn missile_launch_velocity(scale: NativeF64Bits) -> ProjectileVelocit
 /// one Scenario RandomRanged(0,32), then the original sine/cosine table.
 /// Tiny horizontal components are retained: the literal pitch is near3π/2,
 /// not exactly a vertical vector. Native execution: projectile_oracle/airburst.
-pub(crate) fn airburst_launch_velocity(speed: i32, rng: &mut SimRng) -> ProjectileVelocity {
+pub fn airburst_launch_velocity(speed: i32, rng: &mut SimRng) -> ProjectileVelocity {
     const PITCH: NativeF64Bits = NativeF64Bits::from_bits(0x4012_d989_1049_ee22);
     const TURN: NativeF64Bits = NativeF64Bits::from_bits(0xbf19_222d_989f_5e57);
     let draw = rng.next_range_i32_inclusive(0, 32) as u8;
@@ -568,7 +641,7 @@ pub(crate) fn airburst_launch_velocity(speed: i32, rng: &mut SimRng) -> Projecti
 /// -(2π / 65535)`, the game's sine and cosine (YRpp `Math::sin`/`cos`), then
 /// `(cos, sin) * Speed * cos(1.5π * 1.00001)` (the literal
 /// `-2.44921270764e-16`) and `-Speed`, which `MoveTo` takes.
-pub(crate) fn ares_airburst_launch_velocity(speed: i32, rng: &mut SimRng) -> ProjectileVelocity {
+pub fn ares_airburst_launch_velocity(speed: i32, rng: &mut SimRng) -> ProjectileVelocity {
     const TURN: NativeF64Bits = NativeF64Bits::from_bits(0xbf19_2214_7658_a371);
     const ALMOST_DOWN: NativeF64Bits = NativeF64Bits::from_bits(0xbcb1_a5ff_ffff_da55);
     let draw = rng.next_range_i32_inclusive(0, 31);
@@ -591,7 +664,7 @@ pub(crate) fn ares_airburst_launch_velocity(speed: i32, rng: &mut SimRng) -> Pro
 /// aimed at a hostile object (`0x0046A5D2..0x0046A86D`) is scaled to the child
 /// weapon's `Speed=` last; a child aimed at a random cell (`0x0046AA9D..
 /// 0x0046AD1D`) is scaled first, so the pitch acts on a Speed-long vector.
-pub(crate) fn shrapnel_launch_velocity(
+pub fn shrapnel_launch_velocity(
     origin: ProjectileCoord,
     target: ProjectileCoord,
     speed: i32,
@@ -684,7 +757,7 @@ fn scale_to_speed(
 /// Shared by FireAt and direct launches. The squared order is (z²+y²)+x²;
 /// Sqrt_Approx is not host sqrt. Original Execute96's fixed vector becomes
 /// [3CA1A5FFFFFFFFFF,3FEFFFFFFFFFFFFE,0] in a native tail execution.
-pub(crate) fn bullet_fire_homing_velocity(velocity: ProjectileVelocity) -> ProjectileVelocity {
+pub fn bullet_fire_homing_velocity(velocity: ProjectileVelocity) -> ProjectileVelocity {
     ProjectileVelocity::from_native(
         scale_to_speed(velocity.native().map(d), 1, |[x, y, z]| {
             X::add(X::add(square(z), square(y)), square(x))
@@ -696,7 +769,7 @@ pub(crate) fn bullet_fire_homing_velocity(velocity: ProjectileVelocity) -> Proje
 /// The course `AircraftClass::Fire_At @ 0x00415EE0` sets on the bullet
 /// TechnoClass::FireAt answered, by the bullet type's `ROT=` (`+0x2DC`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AircraftBulletCourse {
+pub enum AircraftBulletCourse {
     /// ROT 0 (`0x00415F39..0x004160B5`): the velocity scaled to the
     /// locomotor's Apparent_Speed, its pitch set to DirStruct `0x4000`
     /// (pushed as its radians, whose table sine is 0: level), then turned to
@@ -717,7 +790,7 @@ pub(crate) enum AircraftBulletCourse {
 /// scaled by speed over the 3-D length), `0x0041C2E0` with the inline pitch
 /// change ([`apply_pitch`]) and `0x0041C460`/`0x0041C430` (a zero XY seeds X
 /// 100.0, then the XY turns to a heading at its 2-D length).
-pub(crate) fn aircraft_bullet_velocity(
+pub fn aircraft_bullet_velocity(
     velocity: ProjectileVelocity,
     course: AircraftBulletCourse,
 ) -> ProjectileVelocity {
@@ -893,7 +966,7 @@ pub fn fireat_launch(input: FireAtLaunch) -> Option<FireAtLaunchResult> {
     })
 }
 
-#[cfg(all(test, tests_sim_p_s))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
     use serde_json::Value;
@@ -1208,6 +1281,49 @@ mod tests {
             assert_eq!(bounds, native, "row {index}: the draws");
             assert_eq!(result, coord(&row["result"]), "row {index}: {input}");
         }
+    }
+
+    #[test]
+    fn phobos_flak_scatter_uses_three_draws_and_float_distance() {
+        let trig = TrigTable::embedded();
+        let launch = ProjectileCoord::new(0, 0, 0);
+        let target = ProjectileCoord::new(1, 1, 0);
+        let mut bounds = Vec::new();
+        let mut draws = [3, 0].into_iter();
+        let result = flak_placement_phobos_with(
+            launch,
+            target,
+            1,
+            2,
+            4,
+            |low, high| {
+                bounds.push((low, high));
+                draws.next().unwrap()
+            },
+            trig,
+        );
+        assert_eq!(bounds, [(2, 4), (0, 0x7fff_fffe)]);
+        let distance = flak_scatter_distance_f32(flak_delta(launch, target));
+        assert_eq!(phobos_flak_magnitude(distance, 3, 4), 1);
+        let stock_distance = flak_scatter_distance(flak_delta(launch, target));
+        assert_eq!(
+            (stock_distance.wrapping_mul(3)).checked_div(4),
+            Some(0),
+            "the truncated integer distance would drop this scatter to zero"
+        );
+        assert_eq!(result, scatter_delta(target, 1, 0, trig));
+
+        let mut rng = SimRng::new(12_345);
+        let mut expected = rng.clone();
+        let result = bullet_fire_flak_placement_phobos(launch, target, 1, 2, 3, 4, &mut rng);
+        let _discarded = expected.next_range_i32_inclusive(0, 6);
+        let drawn = expected.next_range_i32_inclusive(2, 4);
+        let raw = expected.next_range_i32_inclusive(0, 0x7fff_fffe);
+        assert_eq!(rng.logical_state(), expected.logical_state());
+        assert_eq!(
+            result,
+            scatter_delta(target, phobos_flak_magnitude(distance, drawn, 4), raw, trig)
+        );
     }
 
     #[test]

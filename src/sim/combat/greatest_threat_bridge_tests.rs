@@ -142,7 +142,9 @@ fn list_fixture() -> (RuleSet, EntityStore, OccupancyGrid, ResolvedTerrainGrid) 
         entities.insert(entity);
         let status = entities.status_mut_for_test(id).unwrap();
         status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-        status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+        status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(true);
         status.set_on_bridge_for_test(on_bridge);
     }
     let cells = (0..20)
@@ -183,6 +185,7 @@ fn pick(
         mission,
         None,
         super::super::line_of_fire::LineOfFireInputs::default(),
+        None,
         None,
         None,
     )
@@ -284,8 +287,14 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
         entity.locomotor = Some(LocomotorState::from_object_type(obj, 0));
         entity.barrel_facing = Some(FacingClass::new(16383, 0));
         let inserted = world.substrate.entities.insert_pair((entity, entity_hot));
-        let status = world.substrate.entities.status_mut_for_test(inserted).unwrap();
-        status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+        let status = world
+            .substrate
+            .entities
+            .status_mut_for_test(inserted)
+            .unwrap();
+        status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(true);
         status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
         status.set_in_playfield_for_test(true);
     }
@@ -308,7 +317,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
     let terrain = world.map.resolved_terrain.as_ref().unwrap();
     let dummy = terrain.shared_cell_dummy();
     dummy.stamp_coord(111, -222);
-    let firer = world.substrate.entities.get(1).unwrap();
+    let (firer_slot, firer) = world.substrate.entities.get_in_hot_slot(1).unwrap();
     let candidate = world.substrate.entities.get(2).unwrap();
     let interner = &world.interner;
     let snapshot = super::super::build_attacker_snapshot(
@@ -318,11 +327,37 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
         super::super::TargetKind::Entity(2),
         None,
     );
+    let scanner_status = world.substrate.entities.status(1).unwrap();
+    let scanner_mission = world.substrate.entities.mission(1).unwrap();
+    let scanner_coords = object_get_coords(firer, scanner_status.on_bridge(), Some(terrain));
+    let scanner_world_coord = position_world_coord(&firer.position);
+    let scanner_cell_real = NativeCellQuery::canonical(terrain)
+        .find_world(scanner_world_coord.x, scanner_world_coord.y)
+        .is_some();
+    let scanner_as_target_base = techno_target_facts(
+        firer,
+        scanner_status,
+        obj,
+        Some(terrain),
+        false,
+        0,
+        &rules,
+        interner,
+    );
     let context = ScanContext {
         entities: &world.substrate.entities,
         scanner: firer,
-        scanner_status: world.substrate.entities.status(1).unwrap(),
-        scanner_mission: world.substrate.entities.mission(1).unwrap(),
+        scanner_slot: firer_slot,
+        scanner_status,
+        scanner_mission,
+        scanner_coords,
+        scanner_world_coord,
+        scanner_cell_real,
+        asker_allies: None,
+        scanner_as_target_base,
+        scanner_armed: is_armed(firer, obj, &world.substrate.entities, &rules, interner),
+        scanner_supress: false,
+        no_harvester_auto_attack: false,
         los: Default::default(),
         rules: &rules,
         interner,
@@ -344,6 +379,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
                 occupancy: &world.substrate.occupancy,
                 raw_occupation: &world.substrate.raw_cell_occupation,
                 entities: &world.substrate.entities,
+                spawn_managers: &world.substrate.spawn_managers,
                 bombs: &world.bombs,
                 voxel_anims: &world.substrate.voxel_anims,
                 interner: &world.interner,
@@ -377,6 +413,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
             occupancy: &world.substrate.occupancy,
             raw_occupation: &world.substrate.raw_cell_occupation,
             entities: &world.substrate.entities,
+            spawn_managers: &world.substrate.spawn_managers,
             bombs: &world.bombs,
             voxel_anims: &world.substrate.voxel_anims,
             interner: &world.interner,
@@ -397,9 +434,11 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
         }),
         scanner_facts: attacker_facts(firer, world.substrate.entities.mission(1).unwrap(), obj),
         fixed_weapon: None,
+        slot_weapons: None,
         harvester_immune: false,
         harvester_unit_ids: Vec::new(),
         frame: 0,
+        threat_gate: None,
         scanner_web_duration: None,
         area_threat_range: 0,
     };
@@ -437,6 +476,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
         FireSubject {
             occupancy: &world.substrate.occupancy,
             entities: &world.substrate.entities,
+            spawn_managers: &world.substrate.spawn_managers,
             bombs: &world.bombs,
             voxel_anims: &world.substrate.voxel_anims,
             interner: &world.interner,
@@ -508,14 +548,16 @@ fn phobos_bridge_repair_hut_types_read_the_linked_bridge_state() {
     );
     assert_eq!(hut_center, (16, 16));
 
-    let set_bridge_cap = |sim: &mut crate::sim::world::Simulation, overlay: u8| {
-        sim.map
-            .overlay_grid
-            .as_mut()
-            .unwrap()
-            .cell_mut_for_test(16, 16)
-            .overlay_id = Some(overlay);
-    };
+    let set_bridge_cap =
+        |sim: &mut crate::sim::world::Simulation,
+         overlay: crate::rules::overlay_types::OverlayId| {
+            sim.map
+                .overlay_grid
+                .as_mut()
+                .unwrap()
+                .cell_mut_for_test(16, 16)
+                .overlay_id = Some(overlay);
+        };
     let pick = |sim: &mut crate::sim::world::Simulation, target| {
         sim.direct_greatest_threat(
             rules,

@@ -141,7 +141,7 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, u64, InternedId) {
         cell.slope_type = native["slope"].as_u64().unwrap() as u8;
         if let Some(overlay) = native.get("overlay_id") {
             overlays.cell_mut_for_test(x, y).overlay_id =
-                overlay.as_i64().and_then(|id| u8::try_from(id).ok());
+                overlay.as_i64().and_then(|id| u16::try_from(id).ok());
         }
         cell.bridge_facts.raw_flags = native["structural_flags"].as_u64().unwrap() as u32;
         assert_eq!(native["land"], 0, "fixture has only native land0");
@@ -683,12 +683,7 @@ fn full_transport_arrival_replays_original_warp_in_refusal_tail() {
             name,
         );
         assert_eq!(
-            sim.substrate
-                .entities
-                .mission(id)
-                .unwrap()
-                .queued()
-                .raw(),
+            sim.substrate.entities.mission(id).unwrap().queued().raw(),
             signed(&row["after"]["actor"]["queued_mission"]),
             "{name}: queued Guard"
         );
@@ -805,7 +800,7 @@ fn stop_does_not_touch_a_stashed_native_cleg_request() {
     assert!(end_admitted_piggyback(
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
-            &sim.substrate.miners,
+        &sim.substrate.miners,
         &sim.interner,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
@@ -949,7 +944,7 @@ fn native_cleg_reservation_survives_snapshot_and_is_hashed() {
                 assert!(end_admitted_piggyback(
                     &world.substrate.occupancy,
                     &mut world.substrate.entities,
-            &world.substrate.miners,
+                    &world.substrate.miners,
                     &world.interner,
                     &world.houses,
                     world.map.resolved_terrain.as_ref(),

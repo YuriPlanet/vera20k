@@ -791,9 +791,10 @@ impl RulesLayerStack {
             &processor.ares_reads,
             self.npatch_setting,
         );
-        let phobos_inputs = crate::rules::phobos_switch::PhobosInputs::from_passes(
+        let phobos_inputs = crate::rules::phobos_switch::PhobosInputs::from_passes_with_art(
             &processor.ares_reads,
             self.phobos_setting,
+            fixed_art,
         );
         let (ini, native_type_construction_trace) = processor.finish();
         npatch_inputs.record_superweapon_actions(
@@ -1173,6 +1174,18 @@ pub struct ProcessedRulesLayers {
     /// as no Phobos key under the setting Auto.
     #[serde(default)]
     phobos_inputs: crate::rules::phobos_switch::PhobosInputs,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl ProcessedRulesLayers {
+    /// Test seam for save conversions whose rules fixture has no NPatch
+    /// `OverlayWalls=` list.
+    pub fn test_set_overlay_walls(&mut self, walls: Vec<crate::rules::overlay_types::OverlayId>) {
+        self.native_type_construction_trace
+            .registry_state
+            .rules_building_types
+            .overlay_walls = walls;
+    }
 }
 
 #[cfg(all(test, tests_rules_a_n))]

@@ -4,9 +4,9 @@
 
 //! The retail multiplayer checksum's fold (`RetailChecksumAccumulator`) and
 //! the object record it folds (`ChecksumObject`). Plain arithmetic, kept in
-//! `vera20k-sim-world` so the network transport folds its packets with it
-//! without depending on the simulation runtime; the world's checksum passes
-//! stay in `sim::multiplayer_checksum`.
+//! `vera20k-sim-command` so the network transport folds its packets with it
+//! without depending on the simulation world or runtime; the world's checksum
+//! passes stay in `sim::multiplayer_checksum`.
 
 use crate::util::direction_tables::round_facing16_to_8;
 
@@ -126,7 +126,7 @@ fn coordinate_term(world_x: i32, world_y: i32) -> u32 {
     (x as u32).wrapping_add((y as u32).wrapping_mul(0x1_0000))
 }
 
-#[cfg(all(test, tests_sim_world))]
+#[cfg(all(test, tests_sim_command))]
 mod tests {
     use super::{ChecksumObject, RetailChecksumAccumulator};
     use crate::util::direction_tables::round_facing16_to_8;

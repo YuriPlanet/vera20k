@@ -35,6 +35,100 @@ pub(super) fn distance(a: (u16, u16), b: (u16, u16)) -> u16 {
     a.0.abs_diff(b.0).max(a.1.abs_diff(b.1))
 }
 
+/// A retry at a busy opening should distinguish a moving column from a
+/// single obstruction. Require a leader advancing toward a different slot
+/// near ours and a second vehicle with a nearby destination. The live
+/// occupancy check still decides when the next step can start.
+pub(super) fn moving_column<E: SearchFootEntry + ?Sized>(
+    entry: &E,
+    start: Point,
+    goal: Point,
+    at: Point,
+) -> bool {
+    if !entry.corridor_driver() {
+        return false;
+    }
+    let peer = |cell| {
+        entry
+            .corridor_peer(cell, MovementLayer::Ground)
+            .filter(|&dest| {
+                dest != cell && dest != goal && distance(dest, goal) <= POSITIONING_RADIUS
+            })
+    };
+    let Some(target) = peer(at) else {
+        return false;
+    };
+    let (dx, dy) = delta(start, goal);
+    let (u, v) = delta(at, target);
+    if i64::from(dx) * i64::from(u) + i64::from(dy) * i64::from(v) <= 0 {
+        return false;
+    }
+    crate::util::direction::DIRECTION_DELTAS
+        .iter()
+        .any(|&(a, b)| {
+            let (Some(x), Some(y)) = (
+                at.0.checked_add_signed(a as i16),
+                at.1.checked_add_signed(b as i16),
+            ) else {
+                return false;
+            };
+            (x, y) != start && peer((x, y)).is_some()
+        })
+}
+
+/// How far ahead to look for friendly vehicles coming the other way: a
+/// lane as long as the positioning radius and the approach beyond it.
+pub(super) const OPPOSING_RADIUS: u16 = 2 * POSITIONING_RADIUS;
+
+/// Whether `way` points against `trip`.
+fn against(trip: (i32, i32), way: (i32, i32)) -> bool {
+    i64::from(trip.0) * i64::from(way.0) + i64::from(trip.1) * i64::from(way.1) < 0
+}
+
+/// A friendly vehicle within `radius` cells of the driver that is
+/// travelling against its trip. Allied players' vehicles count too.
+fn opposing_within<E: SearchFootEntry + ?Sized>(
+    entry: &E,
+    start: Point,
+    goal: Point,
+    radius: u16,
+    ahead_only: bool,
+) -> bool {
+    let trip = delta(start, goal);
+    let span = |at: u16| at.saturating_sub(radius)..=at.saturating_add(radius);
+    span(start.0).any(|x| {
+        span(start.1).any(|y| {
+            let cell = (x, y);
+            cell != start
+                && !(ahead_only && against(trip, delta(start, cell)))
+                && entry
+                    .corridor_traffic(cell, MovementLayer::Ground)
+                    .is_some_and(|dest| against(trip, delta(cell, dest)))
+        })
+    })
+}
+
+/// A friendly vehicle ahead that is travelling against this trip can
+/// meet the column in the same opening. The column is then no promise
+/// of a way through.
+pub(super) fn opposing_ahead<E: SearchFootEntry + ?Sized>(
+    entry: &E,
+    start: Point,
+    goal: Point,
+) -> bool {
+    opposing_within(entry, start, goal, OPPOSING_RADIUS, true)
+}
+
+/// A friendly vehicle next to the driver is travelling against its
+/// trip, so the row ahead may have to wait for that vehicle's column.
+pub(super) fn oncoming_beside<E: SearchFootEntry + ?Sized>(
+    entry: &E,
+    start: Point,
+    goal: Point,
+) -> bool {
+    opposing_within(entry, start, goal, 1, false)
+}
+
 /// Keep the straight portion of a shortest eight-way route available
 /// until the remaining horizontal and vertical distances are equal.
 /// A zone boundary by itself need not make a driver turn early.
@@ -177,37 +271,128 @@ impl<'a> Refinement<'a> {
     /// on the coarse route. A blocker exemption or a deck cell alone cannot
     /// certify the next stretch.
     #[inline]
-    pub(super) fn reached(&self, node: &AStarNode) -> bool {
-        !node.on_bridge
-            && node.deferred == 0
-            && distance((node.x, node.y), self.goal) <= self.threshold
-            && self
-                .gate
-                .marked_level0
-                .contains(&self.gate.level0_zones.zone_at(node.x, node.y))
+    pub(super) fn reached_at(
+        &self,
+        node: &AStarNode,
+        cell_idx: usize,
+        flat_zones: Option<&[super::ZoneId]>,
+    ) -> bool {
+        if node.on_bridge()
+            || node.deferred != 0
+            || distance((node.x, node.y), self.goal) > self.threshold
+        {
+            return false;
+        }
+        let zone = match flat_zones {
+            Some(zones) => zones[cell_idx],
+            None => self.gate.route_zones.zone_at(node.x, node.y),
+        };
+        self.gate.marked_zones.contains(&zone)
     }
 
     /// A detour may run backwards for a whole queue before turning
     /// towards the goal. In that case plan the complete trip, so a partial
     /// result cannot keep sending the unit back into the same dead end.
     pub(super) fn advances(&self, path: &[LayeredPathStep]) -> bool {
-        path.get(usize::from(self.window)).is_none_or(|step| {
-            distance((step.rx, step.ry), self.goal) < self.threshold + self.window
-        })
+        advances(path, self.goal, self.window, self.threshold + self.window)
+    }
+}
+
+/// Whether a stretch ends its first queue of `window` directions nearer the
+/// goal than `trip`, the start's distance from it. A shorter stretch does.
+fn advances(path: &[LayeredPathStep], goal: Point, window: u16, trip: u16) -> bool {
+    path.get(usize::from(window))
+        .is_none_or(|step| distance((step.rx, step.ry), goal) < trip)
+}
+
+/// The fewest cells nearer the goal a stretch must end for a search
+/// stopped at its limit to answer with it.
+pub(super) const PARTIAL_PROGRESS: u16 = 4;
+
+/// Where a corridor search that is stopped at its expansion limit can end
+/// its answer. Of the cells the search has expanded, it keeps the one
+/// nearest the goal that a refined window could also end on: on the
+/// ground, not a boundary entry, and on the coarse route. The unit drives
+/// that stretch and plans again as it runs out, as after a refined window.
+pub(super) struct Partial<'a> {
+    gate: HierarchyGate<'a>,
+    start: Point,
+    goal: Point,
+    window: u16,
+    /// The best node so far, with its distance from the goal.
+    best: Option<(u16, AStarNode)>,
+}
+
+impl<'a> Partial<'a> {
+    pub(super) fn new(gate: HierarchyGate<'a>, start: Point, goal: Point, window: u16) -> Self {
+        Self {
+            gate,
+            start,
+            goal,
+            window,
+            best: None,
+        }
+    }
+
+    /// Consider a node as the search expands it. The nearer one wins, then
+    /// the one reached at a lower cost; between equal nodes the first stays.
+    #[inline]
+    pub(super) fn settle_at(
+        &mut self,
+        node: &AStarNode,
+        cell_idx: usize,
+        flat_zones: Option<&[super::ZoneId]>,
+    ) {
+        if node.on_bridge() || node.deferred != 0 {
+            return;
+        }
+        let near = distance((node.x, node.y), self.goal);
+        if self
+            .best
+            .is_some_and(|(best, kept)| near > best || (near == best && node.g_cost >= kept.g_cost))
+        {
+            return;
+        }
+        let zone = match flat_zones {
+            Some(zones) => zones[cell_idx],
+            None => self.gate.route_zones.zone_at(node.x, node.y),
+        };
+        if self.gate.marked_zones.contains(&zone) {
+            self.best = Some((near, *node));
+        }
+    }
+
+    /// The node the answer ends at: the best one, when it lies at least
+    /// [`PARTIAL_PROGRESS`] cells nearer the goal than the start.
+    pub(super) fn end(&self) -> Option<AStarNode> {
+        let (near, node) = self.best?;
+        (distance(self.start, self.goal).saturating_sub(near) >= PARTIAL_PROGRESS).then_some(node)
+    }
+
+    /// Whether the stretch to [`Self::end`] keeps heading for the goal, as
+    /// a refined window must.
+    pub(super) fn advances(&self, path: &[LayeredPathStep]) -> bool {
+        advances(
+            path,
+            self.goal,
+            self.window,
+            distance(self.start, self.goal),
+        )
     }
 }
 
 /// All eight ordinary steps have the same base cost. Weight Chebyshev
-/// distance by 9/8 to favor progress on long stretches of equal-cost
+/// distance by 7/4 to favor progress on long stretches of equal-cost
 /// choices. Only the heap priority changes, never the paid cost.
 #[inline]
 pub(super) fn priority(g: f32, cell: (u16, u16), goal: (u16, u16), via: Option<u32>) -> f32 {
     let direct = distance(cell, goal);
-    let priority = chop_sum_f32(g, f32::from(direct) * 1.125);
+    const WEIGHT: f32 = 1.75;
+    let priority = chop_sum_f32(g, f32::from(direct) * WEIGHT);
     // Keep the normal tiebreaks and add the extra distance of the lane
     // approach only to the heap priority.
     match via {
-        Some(estimate) => priority + estimate.saturating_sub(u32::from(direct)) as f32 * 1.125,
+        Some(estimate) => priority + estimate.saturating_sub(u32::from(direct)) as f32 * WEIGHT,
         None => priority,
     }
 }

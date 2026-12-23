@@ -92,7 +92,7 @@ VeraTeal=120,255,200
 - `ui/skirmish_shell/state/combos.rs`：每个颜色框显示的列表（`available_color_choices`）。
 - `app/frontend/skirmish_shell_render/controls.rs`：色块（`house_color_tint`）与团队名字的颜色（`team_caption_tint`）。
 - `ui/team_tools.rs`：团队颜色的分段（`colors_by_team`），遭遇战与游戏房间都用它。
-- `app/frontend/cncnet_spawn.rs`：`spawn.ini` 可以命名的颜色（`color`）；`app/spawn_probe.rs` 是 `--probe` 报告的列表（`color_names`）。
+- `app/frontend/spawn_ini.rs`：`spawn.ini` 可以命名的颜色（`color`）；`app/spawn_probe.rs` 是 `--probe` 报告的列表（`color_names`）。
 
 ## 残留
 

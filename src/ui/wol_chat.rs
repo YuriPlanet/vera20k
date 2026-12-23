@@ -245,8 +245,7 @@ pub const OPERATOR_COLOR: u32 = 0xFFFF00;
 /// The page sink's white (`[0x007EEF40]`).
 pub const PAGE_COLOR: u32 = 0xFF_FFFF;
 /// VERA: the lobby's line that a player's game differs from the host's
-/// (another version, build or rules), red, as the CnCNet client shows its
-/// modified-files warning. Not native.
+/// (another version, build or rules), highlighted in red. Not native.
 pub const WARNING_COLOR: u32 = 0x40_40FF;
 
 /// The sender record a sink receives (`User*`): flags `+0x00`, name

@@ -108,6 +108,7 @@ vera20k-sim-runtime = { path = "../runtime_crate" }
 vera20k-sim-snapshot = { path = "../snapshot_crate" }
 
 [dev-dependencies]
+vera20k-sim-teams = { path = "../team_script_vm", features = ["test-support"] }
 vera20k-util = { path = "../../util", features = ["test-support"] }
 vera20k-assets = { path = "../../assets", features = ["test-support"] }
 vera20k-rules = { path = "../../rules", features = ["test-support"] }

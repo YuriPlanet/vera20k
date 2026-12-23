@@ -41,7 +41,7 @@ wasm-threads = ["wasm", "vera20k-sim/wasm-threads", "vera20k-render/wasm-threads
 ui-fonts = ["vera20k-render/ui-fonts"]
 dev-overlays = ["vera20k-sim/dev-overlays"]
 video = ["vera20k-audio/video"]
-telemetry-dashboard = ["vera20k-sim/telemetry", "dep:sha1"]
+telemetry-dashboard = ["vera20k-sim/telemetry", "vera20k-render/telemetry-dashboard", "dep:sha1"]
 debug-tools = ["telemetry-dashboard", "dev-overlays", "vera20k-sim/debug-tools"]
 perf = ["vera20k-sim/telemetry", "vera20k-render/perf"]
 # Test helpers higher client crates' tests use; their dev-dependencies enable it.

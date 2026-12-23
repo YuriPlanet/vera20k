@@ -18,7 +18,7 @@ RA2_DIR='/path/to/retail/Yuri' python -m tools.spatial_oracle.ore_queue --check
 
 The default is read-only. `--write` deliberately publishes fresh original-execution
 results; it is not a way to rebaseline Rust output. The Rust comparison lives in
-[`queue_oracle_tests.rs`](../../src/sim/ore_growth/queue_oracle_tests.rs) under the existing queue owner.
+[`queue_oracle_tests.rs`](../../src/sim/scenario_tests/ore_growth/queue_oracle_tests.rs) under the existing queue owner.
 
 ## Executed behavior
 

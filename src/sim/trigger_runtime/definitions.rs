@@ -10,6 +10,60 @@ use crate::rules::ini_parser::is_native_none_type_name;
 use crate::rules::ini_value::{crt_atoi, truncate_native_bytes};
 use std::collections::BTreeSet;
 
+/// Only the tables are saved. A load or a registration starts a new
+/// checksum. Events can also change the house retained by a condition.
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub(super) struct Registered {
+    tables: RuntimeDefinitions,
+    #[serde(skip)]
+    digest: crate::util::synced::DerivedCache<u64>,
+}
+
+impl From<RuntimeDefinitions> for Registered {
+    fn from(tables: RuntimeDefinitions) -> Self {
+        Self {
+            tables,
+            digest: Default::default(),
+        }
+    }
+}
+
+impl Registered {
+    pub(super) fn change<R>(&mut self, write: impl FnOnce(&mut RuntimeDefinitions) -> R) -> R {
+        self.digest.take();
+        write(&mut self.tables)
+    }
+
+    pub(super) fn event(&self, trigger: usize, event: usize) -> &RuntimeEvent {
+        &self.tables.trigger_types[trigger].events[event]
+    }
+
+    pub(super) fn retain_house(
+        &mut self,
+        trigger: usize,
+        event: usize,
+        house: Option<crate::sim::intern::InternedId>,
+    ) {
+        self.change(|tables| tables.trigger_types[trigger].events[event].retained_house = house);
+    }
+}
+
+impl super::TriggerRuntime {
+    pub(super) fn tables(&self) -> &RuntimeDefinitions {
+        &self.definitions.tables
+    }
+
+    pub(crate) fn definition_digest(&self) -> u64 {
+        use std::hash::Hasher;
+        *self.definitions.digest.get_or_init(|| {
+            let mut writer = crate::util::state_hasher::FrameHasher::new();
+            self.hash_definitions(&mut writer);
+            writer.finish()
+        })
+    }
+}
+
 impl RuntimeDefinitions {
     /// TeamTypeClass::FindByIDOrName @ 0x006F0FC0 (retail gamemd.exe).
     /// Scan the constructor vector, ID then Name for each entry; callers own
@@ -324,15 +378,31 @@ impl RuntimeDefinitions {
         false
     }
 
+    pub(super) fn any_trigger_has_event(&self, kind: i32) -> bool {
+        self.trigger_types
+            .iter()
+            .any(|typ| typ.events.iter().any(|event| event.condition.kind == kind))
+    }
+
     pub(super) fn has_event(&self, tag_type: usize, kind: i32) -> bool {
-        // Line/zone getters6E6250/6280/62B0 walk linked TriggerTypes and
-        // scan their Event nodes at726F80/6F50/6FB0. Enabled/difficulty and
-        // live-instance state do not gate this definition query.
         let mut next = self.tag_types[tag_type].trigger;
-        let mut visited = BTreeSet::new();
+        let mut inline_visited = [0usize; 8];
+        let mut inline_len = 0usize;
+        let mut overflow: Option<BTreeSet<usize>> = None;
         while let Some(index) = next {
-            if !visited.insert(index) {
+            if let Some(set) = overflow.as_mut() {
+                if !set.insert(index) {
+                    break;
+                }
+            } else if inline_visited[..inline_len].contains(&index) {
                 break;
+            } else if inline_len < inline_visited.len() {
+                inline_visited[inline_len] = index;
+                inline_len += 1;
+            } else {
+                let mut set: BTreeSet<usize> = inline_visited.into_iter().collect();
+                set.insert(index);
+                overflow = Some(set);
             }
             let typ = &self.trigger_types[index];
             if typ.events.iter().any(|event| event.condition.kind == kind) {

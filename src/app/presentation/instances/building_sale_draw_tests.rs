@@ -5,6 +5,7 @@ use crate::app::presentation::frame::ObjectRecord;
 use crate::app::presentation::render::draw_plan_lowering::{NativeDisplayOrder, ObjectTexture};
 use crate::sim::building_construction::BuildingUp;
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::game_entity::EntityStoreFixtures;
 use crate::sim::runtime::SimRuntime;
 use crate::sim::world::Simulation;
 
@@ -123,6 +124,7 @@ fn retail_gate_make_body_uses_native_gate_and_selling_reflections() {
                     house_color: crate::rules::house_colors::NO_REMAP,
                 },
                 ShpSpriteEntry {
+                    custom_palette: false,
                     uv_origin: [f32::from(frame), 0.0],
                     uv_size: [1.0, 1.0],
                     pixel_size: [8.0, 8.0],
@@ -234,6 +236,7 @@ fn an_ares_trench_sale_holds_its_buildup_at_frame_zero() {
                     house_color: crate::rules::house_colors::NO_REMAP,
                 },
                 ShpSpriteEntry {
+                    custom_palette: false,
                     uv_origin: [f32::from(frame), 0.0],
                     uv_size: [1.0, 1.0],
                     pixel_size: [8.0, 8.0],
@@ -296,11 +299,7 @@ fn gate_piece(
 ) -> (u16, u32, i32) {
     use crate::map::lighting::CellLightGrid;
     use crate::render::batch::DepthAxis;
-    use crate::render::voxel_image_cache::VoxelImageCache;
-    use std::cell::RefCell;
     let lighting = CellLightGrid::new();
-    let voxel_images = RefCell::new(VoxelImageCache::default());
-    let zshape_skips = std::cell::RefCell::default();
     let presented = crate::app::presentation::frame::PresentationFrame::capture(
         runtime,
         &Default::default(),
@@ -314,8 +313,6 @@ fn gate_piece(
         atlas: Some(atlas),
         overlay_atlas: None,
         unit_atlas: None,
-        voxel_images: &voxel_images,
-        zshape_skips: &zshape_skips,
         depth_tested_images: None,
         camera: [-1000.0, -1000.0],
         render_size: [5000, 5000],
@@ -330,7 +327,6 @@ fn gate_piece(
         lighting: &lighting,
         house_colors: colors,
         building_zshape: Some((0, 0)),
-        model_frame: None,
     };
     let order = NativeDisplayOrder::from_world(&runtime.simulation, None);
     let mut planned = PlannedObjects::default();
@@ -400,6 +396,7 @@ fn an_opening_gate_draws_without_the_buildngz_zshape_or_extra_light() {
                     house_color: crate::rules::house_colors::NO_REMAP,
                 },
                 ShpSpriteEntry {
+                    custom_palette: false,
                     uv_origin: [f32::from(frame), 0.0],
                     uv_size: [1.0, 1.0],
                     pixel_size: [8.0, 8.0],

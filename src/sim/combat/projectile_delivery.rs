@@ -266,27 +266,13 @@ impl FiredBullet {
         origin: ProjectileCoord,
         velocity: crate::sim::projectile::ProjectileVelocity,
     ) -> Option<Self> {
-        let terrain = resolved_terrain;
-        let target_position = match target {
-            ProjectileTarget::Cell { rx, ry } => {
-                crate::sim::projectile::cell_target_coord(terrain, rx, ry)
-            }
-            ProjectileTarget::DummyCell => crate::sim::projectile::dummy_cell_target_coord(
-                &effective_shared_cell_dummy(resolved_terrain, shared_cell_dummy),
-            ),
-            ProjectileTarget::Entity(id) => {
-                let (entity, status) = entities.get_with_status(id)?;
-                let coords = crate::sim::movement::ground_pose::object_get_coords(
-                    entity,
-                    status.on_bridge(),
-                    terrain,
-                );
-                ProjectileCoord::new(coords.x, coords.y, coords.z)
-            }
-            // Terrain+58 (410540) forwards Object+48 (5F65A0).
-            ProjectileTarget::Terrain(id) => terrain_objects.objects().get(&id)?.world_coord(),
-            ProjectileTarget::None => return None,
-        };
+        let target_position = aim_position(
+            entities,
+            terrain_objects,
+            resolved_terrain,
+            shared_cell_dummy,
+            target,
+        )?;
         // Direct callers hand Fire a pre-Fire vector; FireAt's own launch
         // path already passes through the same numeric owner. Nuclear stock
         // types have ROT=0; Execute96's ChemMissile has ROT=4 and requires it.
@@ -387,44 +373,56 @@ impl ProjectileDelivery {
     }
 }
 
-/// Admit `bullet`, fired with `weapon`'s BulletType, as `bullet_id`. Fire
+/// The target coordinate `BulletClass::Fire` keeps (vt+0x58) for `target`;
+/// `None` for a gone object or no target.
+pub(super) fn aim_position(
+    entities: &crate::sim::entity_store::EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    target: ProjectileTarget,
+) -> Option<ProjectileCoord> {
+    Some(match target {
+        ProjectileTarget::Cell { rx, ry } => {
+            crate::sim::projectile::cell_target_coord(terrain, rx, ry)
+        }
+        ProjectileTarget::DummyCell => crate::sim::projectile::dummy_cell_target_coord(
+            &effective_shared_cell_dummy(terrain, shared_cell_dummy),
+        ),
+        ProjectileTarget::Entity(id) => {
+            let (entity, status) = entities.get_with_status(id)?;
+            let coords = crate::sim::movement::ground_pose::object_get_coords(
+                entity,
+                status.on_bridge(),
+                terrain,
+            );
+            ProjectileCoord::new(coords.x, coords.y, coords.z)
+        }
+        // Terrain+58 (410540) forwards Object+48 (5F65A0).
+        ProjectileTarget::Terrain(id) => terrain_objects.objects().get(&id)?.world_coord(),
+        ProjectileTarget::None => return None,
+    })
+}
+
+/// Admit `bullet`, fired by a weapon of `weapon_range` leptons, as `bullet_id`. Fire
 /// Unlimbos it at its coordinate, which appends it to the Logic vector
 /// (`0x005F5040`): it takes its first AI later in this frame's pass. An
 /// `Inviso=` bullet then stands on its placement ([`inviso_fire_placement`],
 /// [`ProjectileStore::fire_inviso`]) with [`FiredBullet::target_on_bridge`].
 ///
 /// [`ProjectileStore::fire_inviso`]: crate::sim::projectile::ProjectileStore::fire_inviso
+///
+/// `techno_fire` marks TechnoClass::Fire's own shot, whose Ares
+/// TechnoClass_Fire_FSW (`10024C00`, hooks `0x6FF008` and `0x6FF860`) runs
+/// between the construction and BulletClass::Fire
+/// ([`ares_fire_at_firestorm`]). False when BulletClass::Fire refuses: a
+/// firestorm wall burnt the `Inviso=` bullet (Ares `1001A940` UnInits it, so
+/// Fire answers its cleared IsAlive, `0x00468B5D`), and FireAt's shot resumes as
+/// a failed launch (`0x006FF01E`).
 pub(crate) fn admit_fired_bullet(
     world: &mut Simulation,
     rules: &RuleSet,
-    weapon: &WeaponType,
-    bullet_id: u64,
-    bullet: FiredBullet,
-) {
-    let _ = admit_bullet(world, rules, weapon, bullet_id, bullet, false);
-}
-
-/// [`admit_fired_bullet`] for TechnoClass::Fire's own shot, whose Ares
-/// TechnoClass_Fire_FSW (`10024C00`, hooks `0x6FF008` and `0x6FF860`) runs
-/// between the construction and BulletClass::Fire
-/// ([`Simulation::ares_fire_at_firestorm`]). False when BulletClass::Fire
-/// refuses: a firestorm wall burnt the `Inviso=` bullet (Ares `1001A940`
-/// UnInits it, so Fire answers its cleared IsAlive, `0x00468B5D`), and the
-/// shot resumes as a failed launch (`0x006FF01E`).
-pub(crate) fn admit_techno_fired_bullet(
-    world: &mut Simulation,
-    rules: &RuleSet,
-    weapon: &WeaponType,
-    bullet_id: u64,
-    bullet: FiredBullet,
-) -> bool {
-    admit_bullet(world, rules, weapon, bullet_id, bullet, true)
-}
-
-fn admit_bullet(
-    world: &mut Simulation,
-    rules: &RuleSet,
-    weapon: &WeaponType,
+    weapon_range: i32,
     bullet_id: u64,
     bullet: FiredBullet,
     techno_fire: bool,
@@ -503,7 +501,7 @@ fn admit_bullet(
             &mut world.scenario_rng,
             rules,
             delivery.collision.flak_scatter,
-            weapon,
+            weapon_range,
             projectile_type.unwrap_or_else(|| missing_projectile_fallback()),
             bullet.origin,
             bullet.target_position,
@@ -524,7 +522,6 @@ fn admit_bullet(
                 &mut world.lifecycle_test_events,
                 &mut world.sound_events,
                 &mut world.projectiles,
-                &mut world.waves,
                 &mut world.map,
                 &mut world.dirty_cells,
                 &world.ares_firestorm,
@@ -555,13 +552,25 @@ fn admit_bullet(
             .projectiles
             .fire_inviso(bullet_id, placement, on_bridge);
     }
+    // An Ares firestorm wall may have taken the bullet as its target.
+    let target = world
+        .projectiles
+        .get(bullet_id)
+        .map_or(bullet.target, |live| live.target());
+    crate::sim::world::announce_incoming(
+        &mut world.substrate.call_follow_ups,
+        &world.trigger_runtime,
+        bullet_id,
+        target,
+        bullet.source_id,
+    );
     true
 }
 
 /// SpawnShrapnel's Fire of an Ares child, which holds its shrapnel
 /// weapon (`1001ABF0`, hooks `0x46A5B2`/`0x46AA27`): a `FlakScatter=`
 /// Inviso child takes Fire's flak placement with that weapon's `Range=`
-/// ([`inviso_fire_placement`]), two Scenario draws.
+/// ([`inviso_fire_placement`]): stock two Scenario draws, Phobos three.
 pub(crate) fn ares_shrapnel_flak_placement(
     interner: &StringInterner,
     rng: &mut crate::sim::rng::SimRng,
@@ -589,7 +598,7 @@ pub(crate) fn ares_shrapnel_flak_placement(
         &mut *rng,
         rules,
         flak_scatter,
-        weapon,
+        weapon.range_leptons,
         projectile_type.unwrap_or_else(|| missing_projectile_fallback()),
         origin,
         placement,
@@ -667,20 +676,21 @@ pub(crate) fn ares_inviso_obstacle(
 /// `BulletClass::Fire`'s placement for its Inviso arm: the target coordinate
 /// it kept (`+0x140`), which a `FlakScatter=` bullet first moves
 /// (`0x00468734..0x004688A5`,
-/// [`crate::sim::projectile::launch::bullet_fire_flak_placement`]: two
-/// Scenario draws). `weapon` is the bullet's WeaponType (`+0x130`, which
-/// FireAt sets to its fired weapon at `0x006FE573`) and `origin` the
+/// [`crate::sim::projectile::launch::bullet_fire_flak_placement`]: stock two
+/// Scenario draws; Phobos `0x4687F8` adds the hook's float magnitude draw,
+/// for three draws total). `weapon` is the bullet's WeaponType (`+0x130`,
+/// which FireAt sets to its fired weapon at `0x006FE573`) and `origin` the
 /// coordinate Fire was given.
 /// SpawnShrapnel's Fire leaves its children on their target
 /// (`Simulation::admit_projectile_spawns`), unless Ares gave them their
 /// weapon (`Simulation::ares_shrapnel_flak_placement`).
 /// The Scenario stream is the world's field (`util::forked`), written only
 /// by a flak scatter's draws.
-fn inviso_fire_placement(
+pub(super) fn inviso_fire_placement(
     scenario_rng: &mut crate::sim::rng::SimRng,
     rules: &RuleSet,
     flak_scatter: bool,
-    weapon: &WeaponType,
+    weapon_range: i32,
     projectile_type: &crate::rules::projectile_type::ProjectileType,
     origin: ProjectileCoord,
     target: ProjectileCoord,
@@ -689,19 +699,25 @@ fn inviso_fire_placement(
         return target;
     }
     let default_max = rules.combat_damage.ballistic_scatter;
-    let (min, max) = if rules.phobos() {
-        projectile_type
-            .bullet_type_ext
-            .launch_scatter_bounds(true, default_max)
+    if rules.phobos() {
+        let (min, max) = projectile_type.phobos_flak_scatter_bounds(default_max);
+        crate::sim::projectile::launch::bullet_fire_flak_placement_phobos(
+            origin,
+            target,
+            min,
+            max,
+            default_max,
+            weapon_range,
+            &mut *scenario_rng,
+        )
     } else {
-        (0, default_max)
-    };
-    crate::sim::projectile::launch::bullet_fire_flak_placement(
-        origin,
-        target,
-        min,
-        max,
-        weapon.range_leptons,
-        &mut *scenario_rng,
-    )
+        crate::sim::projectile::launch::bullet_fire_flak_placement(
+            origin,
+            target,
+            0,
+            default_max,
+            weapon_range,
+            &mut *scenario_rng,
+        )
+    }
 }

@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::Serialize;
 
-use crate::app::frontend::cncnet_spawn::{SpawnGame, SpawnRequest};
+use crate::app::frontend::spawn_ini::{SpawnGame, SpawnRequest};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::rules_parts::RulesParts;
 use crate::app::shell_network_setup::agreement;
@@ -107,7 +107,8 @@ pub(crate) fn start_report(
     let mut launch = network.session;
     // A launcher's room without `[Relay] Room` has no host to share rules:
     // each player plays their own (`App::start_spawn_session`).
-    launch.options.host_rules = super::cncnet::unhosted_network_rules(process.personal_rules());
+    launch.options.host_rules =
+        super::spawn_launch::unhosted_network_rules(process.personal_rules());
     process.use_personal_rules(
         launch
             .options
@@ -175,7 +176,7 @@ pub(crate) fn start_report(
 
 /// The game-folder art files that change what a match start certifies in any
 /// theater: the startup Rules of the default Skirmish mode, under the rules a
-/// network match plays (`cncnet::unhosted_network_rules`), bound in each
+/// network match plays (`spawn_launch::unhosted_network_rules`), bound in each
 /// theater on a map that adds nothing (`loading::network_rules`). A map's own
 /// Rules can read more art; a room's start probe names those.
 pub(crate) fn art_check(process: &mut ProcessAssets) -> Result<ArtReport> {
@@ -187,7 +188,7 @@ pub(crate) fn art_check(process: &mut ProcessAssets) -> Result<ArtReport> {
             .context("the selected mode catalog has no Skirmish game mode")?;
         (mode.override_file.clone(), mode.class)
     };
-    let network = super::cncnet::unhosted_network_rules(process.personal_rules())
+    let network = super::spawn_launch::unhosted_network_rules(process.personal_rules())
         .personal_rules()
         .map_err(|error| anyhow!("the network rules do not read: {error}"))?;
     process.use_personal_rules(network);

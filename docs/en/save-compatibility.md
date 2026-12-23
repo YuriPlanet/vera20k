@@ -37,14 +37,25 @@ since adjacent releases can share both the layout ID and description.
 A change to the rules digest needs no conversion step: converted saves
 carry `CONVERTED_RULES_HASH` and skip the comparison.
 
+Every save layout has one `Writer` entry in `HISTORY` in
+[the save history](../../src/sim/snapshot/migration/history.rs). It names
+the layout it was built on, what it added, and what an added field reads as
+in an older save when that is not zero. What each older save lacks follows
+from the table. When the saved layout changes without an entry, a test fails
+and prints the entry to add at the end. Leave the older entries as they are:
+they describe files that players already have.
+
 Keep the published writers' inputs in the
 [release fixtures](../../tools/save_compatibility/fixtures/README.md). Add a
 frozen file from the new writer whenever the envelope or layout changes.
-Record the release or pre-release revision, build configuration and
-reproduction command. Register that file and its wire identity in
-[the matrix](../../src/sim/snapshot/release_save_tests.rs). Keep the older rows
-and verify each against the new build. Give each release its own row even
-when its writer shares a layout with a previous release.
+For the layout this build writes, one command in that README converts the
+newest frozen save into it, names the file for the layout and records its
+checksum; the tests find it by its layout, so it needs nothing else. For a
+released writer's file, record the release or pre-release revision, build
+configuration and reproduction command. Register that file and its wire
+identity in [the matrix](../../src/sim/snapshot/release_save_tests.rs). Keep
+the older rows and verify each against the new build. Give each release its
+own row even when its writer shares a layout with a previous release.
 
 For a change to a field's meaning, add a save containing that state and check
 what it does after load. For a change inside an optional or repeated value,
@@ -217,6 +228,17 @@ PipScale writer `0xB79B9874`, the ore-spawner writer `0xCD11912E` and every
 older save lack it; conversion reads `-1`, so those jumpjets keep the stock
 spin. New saves preserve the weed store, the insignia and the crash rotation
 across load.
+
+Layout `0x85527908` stores [OverlayTypes](map-format.md) ids above 254: each
+`OverlayCell` keeps the byte every older writer stored as the id's low byte and
+adds `overlay_id_high` beside it. A stored byte is 0..=254 and never needs a
+high byte, so the factory-restrictions writer `0x954F3458` and every older
+layout convert with a zero high byte and their walls, ore and crates keep the
+id they were saved with.
+
+Layout `0xA335AD26` adds `ActionHeld::routines` to store engine-side Wasm micro
+routines attached by `AttachRoutine` (1043, RFC 0001 version 0.6.5). Every
+earlier layout converts with an empty routine map.
 
 [Fix Original Gameplay Bugs](original-bug-fixes.md) now decides three
 corrections VERA used to play in every game: a War Factory captured while it

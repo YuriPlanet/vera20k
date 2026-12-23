@@ -39,7 +39,8 @@ use crate::sim::trigger_runtime::untriggered::stock_team_type_name;
 pub enum StockClass {
     /// Delivered on a bound object through the object Tag funnel.
     Object,
-    /// Delivered on a bound cell by the foot's per-cell Tag raise.
+    /// Delivered on a bound cell by its cell Tag raise: the foot's
+    /// per-cell arrival (25, 26) or a bridge collapse's span walk (31).
     Cell,
     /// Raised with no object at its site, to global triggers.
     Global,
@@ -58,7 +59,7 @@ pub const fn stock_class(kind: i32) -> Option<StockClass> {
     Some(match kind {
         1..=4 | 6 | 7 | 29 | 34 | 35 | 38..=44 | 48 | 49 => Object,
         62..=74 | 79 | 80 | 83..=85 => Object,
-        25 | 26 => Cell,
+        25 | 26 | 31 => Cell,
         23 | 50 | 75..=77 => Global,
         5 | 8..=12 | 15..=22 | 30 | 32 | 52 | 55..=58 | 78 | 81 | 82 => House,
         13 | 14 | 27 | 28 | 36 | 37 | 45..=47 | 60 | 61 | 86 => Logic,
@@ -218,6 +219,9 @@ pub fn module_stock_event_holds(
         // the Scenario crate byte, which is cleared before the module
         // phase).
         50 => (true, None),
+        // The collapse reaching the bound cell is the condition
+        // (HasOccurred's event-31 arm only matches the raised kind).
+        31 => (true, None),
         8 => (true, reading.trigger_house),
         _ if stock_class(kind) == Some(StockClass::Object) => (true, None),
         _ if stock_class(kind) == Some(StockClass::House) => {

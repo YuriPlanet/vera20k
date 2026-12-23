@@ -320,7 +320,9 @@ pub enum LoadCellRecalcError<E> {
     #[error("load Recalc received non-native overlay identity {identity}")]
     MalformedOverlayIdentity { identity: i32 },
     #[error("load Recalc could not resolve OverlayType index {overlay_id}")]
-    MissingOverlayType { overlay_id: u8 },
+    MissingOverlayType {
+        overlay_id: crate::rules::overlay_types::OverlayId,
+    },
     #[error("load Recalc cell index {index} is outside the live terrain grid")]
     CellIndexOutOfBounds { index: usize },
     #[error("terrain-attached animation construction failed during load Recalc")]
@@ -393,7 +395,7 @@ impl ResolvedTerrainGrid {
         let slope_before = before.slope_type;
         let source_overlay_id = match overlay.identity() {
             NO_OVERLAY_IDENTITY => None,
-            identity @ 0..=254 => Some(identity as u8),
+            identity @ 0..=65534 => Some(identity as crate::rules::overlay_types::OverlayId),
             identity => {
                 return Err(LoadCellRecalcError::MalformedOverlayIdentity { identity });
             }
@@ -749,7 +751,7 @@ impl ResolvedTerrainGrid {
         let slope_before = stored.slope_type;
         let source_overlay_id = match overlay.identity() {
             NO_OVERLAY_IDENTITY => None,
-            identity @ 0..=254 => Some(identity as u8),
+            identity @ 0..=65534 => Some(identity as crate::rules::overlay_types::OverlayId),
             _ => return false,
         };
         let source_flags = match source_overlay_id {
@@ -781,7 +783,7 @@ impl ResolvedTerrainGrid {
                     let neighbor_index = self
                         .native_fixed_cell_index(nx, ny)
                         .expect("verified real neighbor");
-                    self.cells[neighbor_index].level as i8
+                    self.cells.hot_cell(neighbor_index).level as i8
                 },
             )
         };
@@ -794,7 +796,8 @@ impl ResolvedTerrainGrid {
                 flags.land_ground_blocked,
             );
             current_land_ground_blocked = flags.land_ground_blocked;
-            let Ok(registered) = state.registered_tile_metadata::<()>(tile_before, sub_tile_before, stored)
+            let Ok(registered) =
+                state.registered_tile_metadata::<()>(tile_before, sub_tile_before, stored)
             else {
                 return false;
             };
@@ -948,7 +951,9 @@ impl ResolvedTerrainGrid {
                 if local.land_type == LandType::Tunnel.as_index()
                     && self.native_tube_indices[index]
                         .admits_automatic_construction(self.tube_facts.len())
-                    && state.automatic_tube_direction(local.final_tile_index).is_some()
+                    && state
+                        .automatic_tube_direction(local.final_tile_index)
+                        .is_some()
                 {
                     return false;
                 }
@@ -1014,7 +1019,10 @@ impl ResolvedTerrainGrid {
 
     fn authored_load_neighbor_tile(&mut self, x: i16, y: i16) -> i32 {
         if let Some(index) = self.native_fixed_cell_index(x, y) {
-            self.cells[index].final_tile_index
+            self.cells
+                .attributes(index)
+                .expect("real slot")
+                .final_tile_index
         } else {
             self.shared_cell_dummy
                 .stamp_coord(i32::from(x), i32::from(y));
@@ -1024,7 +1032,7 @@ impl ResolvedTerrainGrid {
 
     fn authored_load_neighbor_slope(&mut self, x: i16, y: i16) -> u8 {
         if let Some(index) = self.native_fixed_cell_index(x, y) {
-            self.cells[index].slope_type
+            self.cells.hot_cell(index).slope_type
         } else {
             self.shared_cell_dummy
                 .stamp_coord(i32::from(x), i32::from(y));
@@ -1051,7 +1059,7 @@ impl ResolvedTerrainGrid {
             cell.level as i8,
             |nx, ny| {
                 if let Some(neighbor_index) = self.native_fixed_cell_index(nx, ny) {
-                    self.cells[neighbor_index].level as i8
+                    self.cells.hot_cell(neighbor_index).level as i8
                 } else {
                     if map_lookup {
                         self.shared_cell_dummy
@@ -1104,7 +1112,11 @@ impl ResolvedTerrainGrid {
     /// 0x0047D2B0` (`0x0047DB59..0x0047DD2A`, then RecalcZoneType at
     /// `0x0047DD36`) for a runtime tile stamp whose other attributes are
     /// already written ([`recalc_dynamic_tile_attributes`]).
-    pub(super) fn reclass_cell_behind_cliff(&mut self, index: usize, rock: &LandTypeSemantics) -> bool {
+    pub(super) fn reclass_cell_behind_cliff(
+        &mut self,
+        index: usize,
+        rock: &LandTypeSemantics,
+    ) -> bool {
         if !cliff_back_normal_reclass_applies(self.cells[index].land_type)
             || !self.authored_load_cell_is_behind_cliff(index)
         {
@@ -1233,8 +1245,7 @@ fn finish_cell_projection_on(
     let structural_bridge = cell.bridge_facts.has_structural_bridge();
     cell.has_bridge_deck = identity_bridge || structural_bridge;
     cell.refresh_current_height_projection();
-    cell.bridge_walkable =
-        structural_bridge && !cell.terrain_object_blocks && !cell.overlay_blocks;
+    cell.bridge_walkable = structural_bridge && !cell.terrain_object_blocks && !cell.overlay_blocks;
     cell.bridge_transition = cell.bridge_facts.has_transition_flag();
     cell.ground_walk_blocked =
         land_ground_blocked || cell.terrain_object_blocks || cell.overlay_blocks;

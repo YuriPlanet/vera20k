@@ -6,6 +6,7 @@ use super::{ObjectKeyAction, context_actor_viewer, object_key_action_with, shot_
 use crate::map::entities::EntityCategory;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::Command;
+use crate::sim::game_entity::GameEntityRuntime;
 use crate::sim::intern::InternedId;
 use crate::sim::world::ControlProjection;
 
@@ -133,30 +134,29 @@ pub(super) fn object_attack_is_admitted(
         target.owner(),
     );
     //70025D..70030F: this is the firing blink, not the reacquisition timer.
-    let disguise_admitted =
-        rules.general.attack_cursor_on_disguise
-            || sim
-                .interner()
-                .object_type(target.type_ref(), rules)
-                .is_some_and(|target_type| target_type.perma_disguise)
-            || target.seldom.disguise.as_ref().is_some_and(|disguise| {
-                disguise.blink_remaining(sim.session().binary_frame()) != 0
-            })
-            || !target.is_disguised_to(
-                actor.owner(),
-                Some(sim.fog()),
-                Some(sim.house_alliances()),
-                sim.interner(),
-            )
-            || (target
-                .disguise_house(true, sim.session().current_house(), false)
-                .is_none()
-                && sim.fires_at_terrain(
-                    actor_id,
-                    &TargetKind::Entity(target_id),
-                    rules,
-                    Some(rules.overlay_registry()),
-                ));
+    let disguise_admitted = rules.general.attack_cursor_on_disguise
+        || sim
+            .interner()
+            .object_type(target.type_ref(), rules)
+            .is_some_and(|target_type| target_type.perma_disguise)
+        || target
+            .disguise_state()
+            .is_some_and(|disguise| disguise.blink_remaining(sim.session().binary_frame()) != 0)
+        || !target.is_disguised_to(
+            actor.owner(),
+            Some(sim.fog()),
+            Some(sim.house_alliances()),
+            sim.interner(),
+        )
+        || (target
+            .disguise_house(true, sim.session().current_house(), false)
+            .is_none()
+            && sim.fires_at_terrain(
+                actor_id,
+                &TargetKind::Entity(target_id),
+                rules,
+                Some(rules.overlay_registry()),
+            ));
     if !allied && disguise_admitted {
         return true;
     }
@@ -198,7 +198,7 @@ pub(super) fn object_attack_is_admitted(
     (kind.attack_cursor_on_friendlies && !ivan_transport)
         || (weapon.as_ref().is_some_and(|weapon| weapon.warhead.sonic)
             && target.category() != EntityCategory::Structure
-            && target.parasite.is_infested())
+            && target.parasite().is_infested())
 }
 
 /// What_Action_OnObject's attack rung without Ctrl (`0x00700400..0x0070043E`)
@@ -215,6 +215,14 @@ fn object_target_is_legal(
     actor_id: u64,
     target_id: u64,
 ) -> bool {
+    // VERA: a Wasm module's `Targetable` 0 (`ext_state::modifiers`).
+    if sim
+        .entities()
+        .get(target_id)
+        .is_some_and(|target| !target.module_targetable())
+    {
+        return false;
+    }
     let legal_target = match sim.terrain_objects().get(target_id) {
         Some(terrain) => rules
             .terrain_object_type_case_insensitive(sim.interner().resolve(terrain.type_ref()))
@@ -473,6 +481,7 @@ pub(in crate::app::input) fn attack_action_with(
             rules,
             actor_id,
             target_id,
+            forced && armed,
             overlay_registry,
         ) {
             AttackAction::Attack
@@ -568,6 +577,19 @@ pub(in crate::app::input) fn attack_action_with(
     action
 }
 
+/// Object depth only restricts new manual attacks on units and buildings.
+/// Terrain objects keep their separate targeting rules.
+pub(super) fn below_attack_depth(sim: &crate::sim::world::Simulation, id: u64) -> bool {
+    let Some((target, status)) = sim.entities().get_with_status(id) else {
+        return false;
+    };
+    !crate::sim::movement::air_movement::above_manual_attack_cutoff(
+        target,
+        status.on_bridge(),
+        sim.resolved_terrain(),
+    )
+}
+
 /// [`attack_action`] before the class rungs: Techno's rung and tail and,
 /// over an object, Foot's shroud rung. It is the answer each class
 /// What_Action over an object starts from (Unit `0x0073FD62`, Infantry
@@ -589,7 +611,7 @@ fn base_action(
     // gamemd.exe TechnoClass::What_Action_OnCell @0x00700600 (700609)
     // and What_Action_OnObject @0x006FFEC0 (6FFEC9) refuse berserk before
     // modifier and weapon checks. The class wrappers own action 0's fallback.
-    if actor.berserk.is_active() {
+    if actor.berserk().is_active() {
         return AttackAction::None;
     }
     let Some(kind) = sim.interner().object_type(actor.type_ref(), rules) else {
@@ -608,6 +630,9 @@ fn base_action(
         TargetKind::Entity(target_id) => {
             human
                 && (armed || infiltrator)
+                // Ctrl may override shot legality, but it cannot attack a
+                // deeply submerged unit. Keep the normal class fallback.
+                && !below_attack_depth(sim, *target_id)
                 && (forced
                     || (object_attack_is_admitted(sim, rules, actor_id, *target_id)
                         && object_target_is_legal(sim, rules, actor_id, *target_id)))
@@ -627,7 +652,7 @@ fn base_action(
                     && !(actor.is_mission_only()
                         && actor.seldom.discovery.owned_by_current_house())
                     && sim.object_is_selectable(target_id, rules)
-                    && !object.seldom.selection.is_selected()
+                    && !sim.entities().is_selected(target_id)
                     && !(warp_test && object_status.is_warped_out())
             })
     };
@@ -781,6 +806,9 @@ pub(super) fn infantry_arm_attacks_with(
         ) == AttackAction::Attack
 }
 
+/// An armed aircraft keeps Ctrl when it tries the cell beneath the object.
+/// In that case even a plain, visible cell can yield an attack on the object.
+///
 /// Whether an Aircraft's 0 over the object `target_id` becomes Attack. The
 /// Aircraft wrapper asks its own What_Action on the Cell under the object
 /// (`0x00417D7C..0x00417DCB`, [`Simulation::object_coords_cell`]): Aircraft
@@ -809,6 +837,7 @@ fn aircraft_cell_attack_under_object(
     rules: &crate::rules::ruleset::RuleSet,
     actor_id: u64,
     target_id: u64,
+    armed_force_fire: bool,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) -> bool {
     let Some(actor) = sim
@@ -825,7 +854,8 @@ fn aircraft_cell_attack_under_object(
         return false;
     };
     sim.clicked_cell_is_shrouded(viewer, cell) == Ok(false)
-        && sim.cell_attack_rung_admits_with(control, actor_id, cell, rules, overlay_registry)
+        && (armed_force_fire
+            || sim.cell_attack_rung_admits_with(control, actor_id, cell, rules, overlay_registry))
         && attack_action_with(
             sim,
             control,

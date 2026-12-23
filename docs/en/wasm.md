@@ -208,7 +208,7 @@ python3 -m unittest tools.tests.test_cargo_run
 python3 -m tools.cargo_run -- test -p vera20k-util --lib --features wasm util::file_system::tests
 python3 -m tools.cargo_run -- test -p vera20k-assets --lib --features wasm assets::mix_archive::external::tests
 python3 -m tools.cargo_run -- test -p vera20k-rules --lib --features wasm rules::voxel_asset_catalog::lazy_model::tests
-python3 -m tools.cargo_run -- test -p vera20k-core --lib --features wasm sim::parallel_web_tests
+python3 -m tools.cargo_run -- test -p vera20k-sim-execution --lib --features wasm sim::parallel_web_tests
 python3 -m tools.cargo_run -- check -p vera20k --lib --bins
 python3 -m tools.cargo_run -- check -p vera20k --lib --bins --features wasm
 node --test tools/wasm/tests/*.test.cjs
@@ -446,7 +446,7 @@ in place of the sidebar and the command bar. The engine offers four calls:
 
 With the HUD on, a finger on the battlefield plays it this way: a tap clicks,
 two taps on an own unit type select every one of them on the screen, a drag
-draws the select box, two fingers pan and pinch, and a long press shows what is under it (`info`) or, on empty
+draws the select box, two fingers pan and pinch, a two-finger tap right-clicks, and a long press shows what is under it (`info`) or, on empty
 ground, starts the select box. While a building or a superweapon is aimed
 (`aim`), the aim starts at the middle of the screen, a tap only moves it and
 `confirm` places or fires. Without the HUD none of this applies.

@@ -275,7 +275,7 @@ pub(super) fn advance_pure_with_track(
         accel: object.map_or(NativeF64Bits::POSITIVE_ZERO, |o| o.accel_factor),
         decel: object.map_or(NativeF64Bits::POSITIVE_ZERO, |o| o.decel_factor),
         slowdown_distance: object.map_or(0, |o| o.slowdown_distance),
-        sinking: entity.sinking.is_active(),
+        sinking: entity.sinking().is_active(),
         crush_slowdown: entity.foot_speed.crush_slowdown(),
         crush_slowdown_multiplier: object
             .map_or(super::drive_locomotion::CRUSH_SLOWDOWN_CAP, |object| {

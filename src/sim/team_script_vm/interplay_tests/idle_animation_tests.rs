@@ -117,7 +117,7 @@ fn idle_request_respects_action_refusal_and_other_foot_classes_are_empty_receive
     );
     let actor = sim.entities().get(member).unwrap();
     let prior = (
-        actor.mission_leaf,
+        actor.mission_leaf.clone(),
         sim.entities().stage(member).unwrap(),
         actor.infantry_for_test(),
     );
@@ -136,7 +136,7 @@ fn idle_request_respects_action_refusal_and_other_foot_classes_are_empty_receive
     let actor = sim.entities().get(member).unwrap();
     assert_eq!(
         (
-            actor.mission_leaf,
+            actor.mission_leaf.clone(),
             sim.entities().stage(member).unwrap(),
             actor.infantry_for_test()
         ),
@@ -157,13 +157,13 @@ fn idle_request_respects_action_refusal_and_other_foot_classes_are_empty_receive
     for (kind, x) in [("HTNK", 40), ("ORCA", 45)] {
         let id = sim.spawn_object(kind, &owner, x, 85, 0, rules).unwrap();
         let actor = sim.entities().get(id).unwrap();
-        let prior = (actor.mission_leaf, sim.entities().stage(id).unwrap());
+        let prior = (actor.mission_leaf.clone(), sim.entities().stage(id).unwrap());
         let rng = rng_state(sim.scenario_rng(), sim.main_rng(), sim.mapgen_rng());
         sim.foot_play_idle_animation(id, 1, rules);
         sim.apply_call_follow_ups_for_test(rules);
         let actor = sim.entities().get(id).unwrap();
         assert_eq!(
-            (actor.mission_leaf, sim.entities().stage(id).unwrap()),
+            (actor.mission_leaf.clone(), sim.entities().stage(id).unwrap()),
             prior
         );
         assert_eq!(

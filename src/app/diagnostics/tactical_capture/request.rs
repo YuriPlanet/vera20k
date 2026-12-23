@@ -52,6 +52,9 @@ pub struct TacticalCaptureRequest {
     /// `--ares`: the Ares setting this start uses, as a `-SPAWN` launch's
     /// `[Settings] Ares=` gives one; a capture reads no VERA.INI.
     ares: Option<crate::util::ares_launch::AresSetting>,
+    /// `--phobos`: the Phobos setting this start uses, as a `-SPAWN` launch's
+    /// `[Settings] Phobos=` gives one; a capture reads no VERA.INI.
+    phobos: Option<crate::util::phobos_launch::PhobosSetting>,
 }
 
 impl TacticalCaptureRequest {
@@ -68,6 +71,7 @@ impl TacticalCaptureRequest {
         let mut contract_path = None;
         let mut output_dir = None;
         let mut ares = None;
+        let mut phobos = None;
 
         while let Some(flag) = args.next() {
             let flag = flag
@@ -107,6 +111,15 @@ impl TacticalCaptureRequest {
                     .context("\"--ares\" needs Auto, On or Off")?,
                     "--ares",
                 )?,
+                "--phobos" => set_once(
+                    &mut phobos,
+                    crate::util::phobos_launch::PhobosSetting::parse(&next_utf8(
+                        &mut args,
+                        "value after --phobos",
+                    )?)
+                    .context("\"--phobos\" needs Auto, On or Off")?,
+                    "--phobos",
+                )?,
                 _ => bail!("unknown tactical-capture option {flag:?}"),
             }
         }
@@ -143,6 +156,7 @@ impl TacticalCaptureRequest {
             contract,
             output_dir,
             ares,
+            phobos,
         })
     }
 
@@ -152,6 +166,10 @@ impl TacticalCaptureRequest {
 
     pub fn ares_setting(&self) -> Option<crate::util::ares_launch::AresSetting> {
         self.ares
+    }
+
+    pub fn phobos_setting(&self) -> Option<crate::util::phobos_launch::PhobosSetting> {
+        self.phobos
     }
 
     pub fn is_radar_profile(&self) -> bool {

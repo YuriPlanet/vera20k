@@ -259,10 +259,7 @@ fn simulation_fixture_for_type(
     );
     entity.set_type_ref_for_test(sim.intern(type_name));
     entity.set_owner_for_test(sim.intern(owner));
-    entity
-        .seldom
-        .selection
-        .set_selected_for_test(input["selected"].as_bool().unwrap_or(true));
+    let selected = input["selected"].as_bool().unwrap_or(true);
     let alive = input["alive"].as_bool().unwrap_or(true);
     entity
         .seldom
@@ -301,6 +298,8 @@ fn simulation_fixture_for_type(
         };
         assert_eq!([coords.x, coords.y, coords.z], point::<3>(expected));
         sim.entities_mut_for_test().insert(factory);
+        sim.entities_mut_for_test()
+            .set_selected_for_test(factory_id, selected);
         sim.entities_mut_for_test()
             .status_mut_for_test(factory_id)
             .unwrap()

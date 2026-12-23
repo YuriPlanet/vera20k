@@ -11,6 +11,9 @@ use crate::sim::pathfinding::{FileApproach, FileApproachKind};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "vehicle_follow.rs"]
+mod vehicle_follow;
+
 type Point = (u16, u16);
 
 #[derive(Clone, Debug, Hash, serde::Serialize, serde::Deserialize)]
@@ -320,15 +323,29 @@ impl PathBatch {
         actor: &GameEntity,
         direction: (i32, i32),
     ) -> bool {
-        self.files.get(&actor.stable_id()).is_some_and(|entry| {
-            let (dx, dy) = entry.files.direction;
-            entry.files.approach == FileApproachKind::Pair
-                && entry.files.behind == 0
-                && entry.files.wave > 0
-                && direction == (i32::from(dx), i32::from(dy))
-                && entry.distance_past(actor) < 0
-                && entry.matches(entities, actor)
-        })
+        // Unassigned vehicles can take a bend that opened during the
+        // diagonal approach. A reserved file must keep its merge order.
+        let Some(entry) = self.files.get(&actor.stable_id()) else {
+            let Some(NavTargetRef::Cell { rx, ry }) = actor.navigation.nav_com() else {
+                return false;
+            };
+            // Keep the original short turns when the formation is parking.
+            // A bend claims its exit early and can block another slot.
+            let distance = rx
+                .abs_diff(actor.position.rx())
+                .max(ry.abs_diff(actor.position.ry()));
+            return usize::from(distance) > FIND_PATH_WINDOW_WORDS / 2
+                && actor.unit_follower().is_none()
+                && !actor.is_unit_follower()
+                && super::corridor_move(entities, actor);
+        };
+        let (dx, dy) = entry.files.direction;
+        entry.files.approach == FileApproachKind::Pair
+            && entry.files.behind == 0
+            && entry.files.wave > 0
+            && direction == (i32::from(dx), i32::from(dy))
+            && entry.distance_past(actor) < 0
+            && entry.matches(entities, actor)
     }
 
     pub(crate) fn file_turns(&self) -> FileTurns {

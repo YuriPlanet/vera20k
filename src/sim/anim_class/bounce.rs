@@ -7,9 +7,13 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::art_data::AnimTypeRuntimeConfig;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::kratos_damage::KratosAnimSnapshot;
 use crate::sim::anim_class::lifecycle::anim_absolute_coord;
 use crate::sim::anim_class::lifecycle::destroy_anim;
-use crate::sim::anim_class::spawn::spawn_named_anim;
+use crate::sim::anim_class::spawn::{
+    NamedAnimOwner, phobos_water_splash, phobos_water_wake, spawn_named_anim,
+    spawn_named_anim_with_owner,
+};
 use crate::sim::bounce::{BounceOutcome, BounceState};
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
@@ -26,7 +30,6 @@ use crate::sim::projectile::ProjectileStore;
 use crate::sim::projectile::{ProjectileCoord, projectile_ground_z};
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::LoadObjectLifecycle;
@@ -234,6 +237,7 @@ impl Simulation {
             return Ok(None);
         }
         let mut bridge_state_changed = false;
+        let mut landing_snapshot = None;
         if outcome == BounceOutcome::Bounced {
             if let Some((damage, warhead_ref)) = anim_bounce_contact(
                 &mut self.substrate,
@@ -248,7 +252,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.map,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
@@ -267,6 +270,8 @@ impl Simulation {
             }
         } else {
             // Stopped (`0x00423976`).
+            landing_snapshot =
+                KratosAnimSnapshot::capture(&self.substrate.anims, &self.substrate.entities, id);
             destroy_anim(
                 self.object_placement_scope_depth(),
                 &mut self.substrate,
@@ -298,8 +303,17 @@ impl Simulation {
         if let Some(anim) = self.substrate.anims.get_mut(id) {
             anim.world_coord = location;
         }
-        bridge_state_changed |=
-            self.anim_bounce_landing(config, rules, overlay_registry, position, frame_effects)?;
+        // The Stopped arm above destroyed the anim; `landing_snapshot` keeps
+        // its owner/creator and Kratos damage state for the landing arm.
+        bridge_state_changed |= self.anim_bounce_landing_with_snapshot(
+            id,
+            config,
+            rules,
+            overlay_registry,
+            position,
+            landing_snapshot,
+            frame_effects,
+        )?;
         destroy_anim(
             self.object_placement_scope_depth(),
             &mut self.substrate,
@@ -353,7 +367,6 @@ pub(super) fn anim_bounce_contact(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
     alpha_shapes: &mut AlphaShapes,
@@ -368,7 +381,14 @@ pub(super) fn anim_bounce_contact(
         id,
     );
     if let (Some(bounce_anim), Some(coord)) = (config.bounce_anim.as_deref(), coord) {
-        spawn_named_anim(
+        // Kratos hook 0x423991 sets the BounceAnim's Owner from the bouncing
+        // anim; stock leaves it houseless.
+        let bounce_owner = if rules.kratos() {
+            substrate.anims.get(id).and_then(|anim| anim.owner_house)
+        } else {
+            None
+        };
+        spawn_named_anim_with_owner(
             object_placement_scope.depth(),
             substrate,
             interner,
@@ -381,7 +401,6 @@ pub(super) fn anim_bounce_contact(
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             &mut map.resolved_terrain,
             &map.shared_cell_dummy,
             &mut map.overlay_grid,
@@ -394,6 +413,7 @@ pub(super) fn anim_bounce_contact(
             0,
             BOUNCE_CONTACT_DRAW_FLAGS,
             0,
+            NamedAnimOwner::Direct(bounce_owner),
         );
     }
     // Tiberian Sun's BounceSound= at the same coordinates, with or without
@@ -422,12 +442,36 @@ pub(super) fn anim_bounce_contact(
 impl Simulation {
     /// The landing arm proper (`0x00423C4A..0x00423EF8`); see
     /// [`Self::anim_bounce_step`].
+    #[cfg(test)]
     pub(super) fn anim_bounce_landing(
         &mut self,
+        id: AnimId,
         config: &AnimTypeRuntimeConfig,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         position: glam::IVec3,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> Result<bool, RuntimeOverlayError> {
+        self.anim_bounce_landing_with_snapshot(
+            id,
+            config,
+            rules,
+            overlay_registry,
+            position,
+            None,
+            frame_effects,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn anim_bounce_landing_with_snapshot(
+        &mut self,
+        id: AnimId,
+        config: &AnimTypeRuntimeConfig,
+        rules: &RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        position: glam::IVec3,
+        snapshot: Option<KratosAnimSnapshot>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<bool, RuntimeOverlayError> {
         let location = AnimWorldCoord {
@@ -441,7 +485,26 @@ impl Simulation {
                 &self.map.shared_cell_dummy,
                 position,
             );
-        if bounce_cell_is_water(
+        let kratos_takeover =
+            rules.kratos() && rules.combat_damage.allow_anim_damage_take_over_by_kratos;
+        let owner_house = snapshot
+            .and_then(KratosAnimSnapshot::owner_house)
+            .or_else(|| {
+                self.substrate
+                    .anims
+                    .get(id)
+                    .and_then(|anim| anim.owner_house)
+            })
+            .or_else(|| {
+                // Phobos `AnimExt::GetOwnerHouse`: falls back to the owner
+                // object's house when `AnimClass::Owner` is unset.
+                let owner = self.substrate.anims.get(id)?.owner_entity?;
+                self.substrate
+                    .entities
+                    .get(owner)
+                    .map(|entity| entity.owner())
+            });
+        let is_water = bounce_cell_is_water(
             &self.substrate.occupancy,
             &self.substrate.entities,
             &self.interner,
@@ -449,8 +512,138 @@ impl Simulation {
             self.map.overlay_grid.as_ref(),
             position,
             rules,
-        ) && !above_deck
-        {
+        );
+        let water = is_water && !above_deck;
+        if water && rules.phobos() && !config.phobos_explode_on_water {
+            // Phobos hook `AnimClass_AI_HasExtras_Expired` @ 0x423CC7:
+            // `HandleDebrisImpact` water branch when `ExplodeOnWater` is off.
+            let object_placement_scope_depth = self.object_placement_scope_depth();
+            phobos_anim_debris_impact_water(
+                object_placement_scope_depth,
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &self.houses,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                config,
+                rules,
+                location,
+                owner_house,
+            );
+            return Ok(false);
+        }
+        if water && !rules.phobos() {
+            let mut bridge_state_changed = false;
+            if rules.kratos() {
+                // Kratos `0x423CD5` hook (`src/Hooks/AnimExtHook.cpp`):
+                // Explosion_Damage(true, false) applies the anim's area
+                // damage (or its `Weapon=` bullet) with its own house as
+                // source but no warhead light, only when both
+                // AllowDamageIfDebrisHitWater and
+                // AllowAnimDamageTakeOverByKratos are on; then Wake (custom or
+                // stock, even for a meteor) and the custom Splash or stock
+                // SplashList pick, each owned by the landing anim.
+                if kratos_takeover && rules.combat_damage.allow_damage_if_debris_hit_water {
+                    bridge_state_changed = self.kratos_anim_damage(
+                        id,
+                        config,
+                        rules,
+                        true,
+                        false,
+                        overlay_registry,
+                        frame_effects,
+                        snapshot,
+                    );
+                }
+                let wake = if let Some(name) = config.kratos_wake_anim_on_water.as_deref() {
+                    rules.has_anim_type(name).then_some(name)
+                } else {
+                    Some(rules.general.wake.name.as_str())
+                };
+                if let Some(wake) = wake {
+                    spawn_named_anim_with_owner(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        &mut self.map.overlay_grid,
+                        &mut self.map.smudge_grid,
+                        &mut self.dirty_cells,
+                        &mut self.alpha_shapes,
+                        rules,
+                        wake,
+                        location,
+                        0,
+                        BOUNCE_CONTACT_DRAW_FLAGS,
+                        0,
+                        NamedAnimOwner::Direct(owner_house),
+                    );
+                }
+                let splash = if let Some(name) = config.kratos_expire_anim_on_water.as_deref() {
+                    rules.has_anim_type(name).then_some(name)
+                } else if config.is_meteor {
+                    rules.combat_damage.splash_list.last().map(String::as_str)
+                } else {
+                    rules.combat_damage.splash_list.first().map(String::as_str)
+                };
+                if let Some(splash) = splash {
+                    let splash_coord = AnimWorldCoord {
+                        z: location.z.wrapping_add(BOUNCE_SPLASH_LIFT_LEPTONS),
+                        ..location
+                    };
+                    spawn_named_anim_with_owner(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        &mut self.map.overlay_grid,
+                        &mut self.map.smudge_grid,
+                        &mut self.dirty_cells,
+                        &mut self.alpha_shapes,
+                        rules,
+                        splash,
+                        splash_coord,
+                        0,
+                        BOUNCE_CONTACT_DRAW_FLAGS,
+                        0,
+                        NamedAnimOwner::Direct(owner_house),
+                    );
+                }
+                return Ok(bridge_state_changed);
+            }
             //423CDB..423DE2: a meteor uses the LAST splash, without a Wake.
             if !config.is_meteor {
                 let wake = &rules.general.wake.name;
@@ -467,7 +660,6 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.map.resolved_terrain,
                     &self.map.shared_cell_dummy,
                     &mut self.map.overlay_grid,
@@ -505,7 +697,6 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.map.resolved_terrain,
                     &self.map.shared_cell_dummy,
                     &mut self.map.overlay_grid,
@@ -520,71 +711,203 @@ impl Simulation {
                     0,
                 );
             }
-            return Ok(false);
+            return Ok(bridge_state_changed);
         }
         //423C4A..423EFD: only the explosion prefix requires ExpireAnim.
         //The Spawns/IsTiberium continuation still runs without it or a Warhead.
         let mut bridge_state_changed = false;
-        if let Some(expire) = config.expire_anim.as_deref() {
-            spawn_named_anim(
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &mut self.terrain_objects,
-                &self.ore_growth_config,
-                &mut self.ore_growth_state,
-                &self.session,
-                &mut self.scenario_rng,
-                &mut self.native_unique_ids,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                &mut self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                &mut self.map.overlay_grid,
-                &mut self.map.smudge_grid,
-                &mut self.dirty_cells,
-                &mut self.alpha_shapes,
-                rules,
-                expire,
-                location,
-                0,
-                BOUNCE_EXPIRE_DRAW_FLAGS,
-                BOUNCE_EXPIRE_Z_ADJUST,
-            );
-            if let (Some(warhead_name), Ok(damage)) = (
-                config.warhead.as_deref(),
-                X87Chop53::load_f64(config.damage).and_then(X87Chop53::ftol_i64),
-            ) && let Some(warhead) = rules.warhead(warhead_name)
+        // Kratos' owner hooks 0x423E75 (ExpireAnim) and 0x423F8C (Spawns)
+        // copy the landing anim's Owner to each spawned anim whenever Kratos
+        // is on; stock leaves them houseless.
+        let kratos_owner = if rules.kratos() { owner_house } else { None };
+        if rules.phobos() {
+            // Phobos `AnimExt::HandleDebrisImpact` dry branch
+            // (`Ext/Anim/Body.cpp`): the warhead first — full
+            // `WarheadTypeExt::DetonateAt` when `Warhead.Detonate=`, else area
+            // damage plus flashbang — then the `ExpireAnim` with draw flags
+            // `0x2600` and z-adjust 0.
+            let mut changed = false;
+            if let Some(warhead_name) = config.warhead.as_deref()
+                && let Some(warhead) = rules.warhead(warhead_name)
+                && let Ok(damage) = X87Chop53::load_f64(config.damage).and_then(X87Chop53::ftol_i64)
             {
                 let damage = damage as i32;
                 let warhead_ref = self.interner.intern(warhead_name);
-                let impact = crate::sim::projectile::ProjectileCoord::new(
-                    position.x, position.y, position.z,
-                );
-                bridge_state_changed = crate::sim::combat::world_receiver::apply_area_damage(
-                    self,
-                    rules,
-                    overlay_registry,
-                    impact,
-                    damage,
-                    warhead,
-                    true,
-                    (crate::sim::combat::RAD_NO_ATTACKER, None, warhead_ref),
-                    frame_effects,
-                )
-                .bridge_state_changed;
-                self.combat_light_requests
-                    .emit(crate::sim::combat::CombatLightRequest::Impact {
-                        target_id: None,
+                let impact = ProjectileCoord::new(position.x, position.y, position.z);
+                if config.phobos_warhead_detonate {
+                    let detonation = crate::sim::projectile::ProjectileDetonation {
+                        projectile_id: 0,
+                        source_id: crate::sim::combat::RAD_NO_ATTACKER,
+                        target: crate::sim::projectile::ProjectileTarget::None,
+                        impact,
+                        payload: crate::sim::projectile::ProjectilePayload::new(
+                            damage,
+                            warhead_ref,
+                            None,
+                            warhead.bright,
+                        ),
+                        reason: crate::sim::projectile::ProjectileDetonationReason::CritWarhead,
+                    };
+                    changed = self.commit_projectile_detonations(
+                        rules,
+                        overlay_registry,
+                        &[detonation],
+                        frame_effects,
+                    );
+                } else {
+                    changed = crate::sim::combat::world_receiver::apply_area_damage(
+                        self,
+                        rules,
+                        overlay_registry,
+                        impact,
                         damage,
-                        warhead_ref,
-                        coord: impact,
-                        force_create: false,
-                        flags: 0,
-                    });
+                        warhead,
+                        warhead.tiberium,
+                        (
+                            crate::sim::combat::RAD_NO_ATTACKER,
+                            owner_house,
+                            warhead_ref,
+                        ),
+                        frame_effects,
+                    )
+                    .bridge_state_changed;
+                    if crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
+                        rules.phobos(),
+                        Some(warhead),
+                        &mut self.main_rng,
+                    ) {
+                        self.combat_light_requests.emit(
+                            crate::sim::combat::CombatLightRequest::Impact {
+                                target_id: None,
+                                damage,
+                                warhead_ref,
+                                coord: impact,
+                                force_create: false,
+                                flags: 0,
+                            },
+                        );
+                    }
+                }
             }
+            if let Some(expire) = config.expire_anim.as_deref() {
+                spawn_named_anim_with_owner(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    rules,
+                    expire,
+                    location,
+                    0,
+                    BOUNCE_EXPIRE_DRAW_FLAGS,
+                    0,
+                    NamedAnimOwner::PhobosSetAnimOwnerHouseKind {
+                        owner: owner_house,
+                        houses: &self.houses,
+                    },
+                );
+            }
+            bridge_state_changed = changed;
+        } else {
+            if let Some(expire) = config.expire_anim.as_deref() {
+                spawn_named_anim_with_owner(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    rules,
+                    expire,
+                    location,
+                    0,
+                    BOUNCE_EXPIRE_DRAW_FLAGS,
+                    BOUNCE_EXPIRE_Z_ADJUST,
+                    NamedAnimOwner::Direct(kratos_owner),
+                );
+                if kratos_takeover {
+                    // Kratos hook 0x423E7B: dry landing uses
+                    // `Explosion_Damage(true, true)` and skips stock/Ares damage
+                    // and flash, then continues after the ExpireAnim prefix.
+                    bridge_state_changed = self.kratos_anim_damage(
+                        id,
+                        config,
+                        rules,
+                        true,
+                        true,
+                        overlay_registry,
+                        frame_effects,
+                        snapshot,
+                    );
+                } else if let (Some(warhead_name), Ok(damage)) = (
+                    config.warhead.as_deref(),
+                    X87Chop53::load_f64(config.damage).and_then(X87Chop53::ftol_i64),
+                ) && let Some(warhead) = rules.warhead(warhead_name)
+                {
+                    let damage = damage as i32;
+                    let warhead_ref = self.interner.intern(warhead_name);
+                    let impact = crate::sim::projectile::ProjectileCoord::new(
+                        position.x, position.y, position.z,
+                    );
+                    bridge_state_changed = crate::sim::combat::world_receiver::apply_area_damage(
+                        self,
+                        rules,
+                        overlay_registry,
+                        impact,
+                        damage,
+                        warhead,
+                        true,
+                        (crate::sim::combat::RAD_NO_ATTACKER, None, warhead_ref),
+                        frame_effects,
+                    )
+                    .bridge_state_changed;
+                    if crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
+                        rules.phobos(),
+                        Some(warhead),
+                        &mut self.main_rng,
+                    ) {
+                        self.combat_light_requests.emit(
+                            crate::sim::combat::CombatLightRequest::Impact {
+                                target_id: None,
+                                damage,
+                                warhead_ref,
+                                coord: impact,
+                                force_create: false,
+                                flags: 0,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        if water {
+            return Ok(bridge_state_changed);
         }
         // Tiberian Sun's ExpireSound= on every dry landing, with or without an
         // ExpireAnim=: Firestorm 2.0 AnimClass::AI 0x004150D3..0x004150F6 plays
@@ -607,7 +930,7 @@ impl Simulation {
                 .next_range_i32_inclusive(0, config.spawn_count);
             let count = bounce_spawn_count(true, config.spawn_count, first, second);
             for _ in 0..count {
-                spawn_named_anim(
+                spawn_named_anim_with_owner(
                     self.object_placement_scope_depth(),
                     &mut self.substrate,
                     &mut self.interner,
@@ -620,7 +943,6 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.map.resolved_terrain,
                     &self.map.shared_cell_dummy,
                     &mut self.map.overlay_grid,
@@ -633,6 +955,7 @@ impl Simulation {
                     0,
                     BOUNCE_CONTACT_DRAW_FLAGS,
                     0,
+                    NamedAnimOwner::Direct(kratos_owner),
                 );
             }
         }
@@ -681,7 +1004,6 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.lighting_sources,
                 &mut self.projectiles,
-                &mut self.waves,
                 &self.houses,
                 &mut self.map,
                 &mut self.dirty_cells,
@@ -693,6 +1015,85 @@ impl Simulation {
             )?;
         }
         Ok(bridge_state_changed)
+    }
+}
+
+/// Phobos `AnimExt::HandleDebrisImpact` water branch: the splash pick
+/// happens first (consuming its random index), then the custom wake's
+/// random pick (`CreateRandomAnim`), then wake and splash at the stored
+/// location with flags `0x600`.
+#[allow(clippy::too_many_arguments)]
+fn phobos_anim_debris_impact_water(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    scenario_rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sound_events: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    houses: &Houses,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<crate::sim::overlay_grid::OverlayGrid>,
+    smudge_grid: &mut Option<crate::sim::smudge_grid::SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    config: &AnimTypeRuntimeConfig,
+    rules: &RuleSet,
+    location: AnimWorldCoord,
+    owner_house: Option<InternedId>,
+) {
+    let splash = phobos_water_splash(
+        interner,
+        scenario_rng,
+        rules,
+        config.phobos_splash_anims.as_deref(),
+        config.phobos_splash_anims_pick_random,
+        config.is_meteor,
+    );
+    let wake = phobos_water_wake(
+        interner,
+        scenario_rng,
+        rules,
+        &config.phobos_wake_anim,
+        config.is_meteor,
+    );
+    for name in [wake, splash].into_iter().flatten() {
+        spawn_named_anim_with_owner(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            scenario_rng,
+            native_unique_ids,
+            lifecycle_test_events,
+            sound_events,
+            projectiles,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid,
+            dirty_cells,
+            alpha_shapes,
+            rules,
+            name,
+            location,
+            0,
+            BOUNCE_CONTACT_DRAW_FLAGS,
+            0,
+            NamedAnimOwner::PhobosSetAnimOwnerHouseKind {
+                owner: owner_house,
+                houses,
+            },
+        );
     }
 }
 
@@ -717,7 +1118,6 @@ fn anim_landing_tiberium(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -778,7 +1178,9 @@ fn anim_landing_tiberium(
                 continue;
             };
             let variant = rng.next_range_i32_inclusive(0, 3);
-            if let Ok(selected) = u8::try_from(i32::from(base).wrapping_add(variant)) {
+            if let Ok(selected) = crate::rules::overlay_types::OverlayId::try_from(
+                i32::from(base).wrapping_add(variant),
+            ) {
                 crate::sim::crates::construct_runtime_overlay(
                     playfield_bounds,
                     playfield_size_height,
@@ -797,7 +1199,6 @@ fn anim_landing_tiberium(
                     sounds,
                     lighting_sources,
                     projectiles,
-                    waves,
                     houses,
                     map,
                     dirty_cells,

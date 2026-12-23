@@ -81,13 +81,13 @@ OverlayWalls=2,26,243,250,6
 PlayableCountries=9
 ```
 
-`OverlayWalls` 按索引为各阵营指定墙体覆盖物。每项填写 0 到 255 的十进制整数。任一项为空或无效时，游戏会忽略整条设置，保留原有映射。有效列表末尾未列出的阵营沿用原版的 GAWALL、NAWALL、尤里墙和第四墙默认值。同一列表也回答普通墙体查询与火花碰撞。`SideGateOne/Two` 是按 Side 索引的门列表：空的逗号位保留索引，因此 `SideGateOne=,,YAGATE,FGATE,XGATE` 把 `YAGATE` 放在 Side 2、`FGATE` 放在 Side 3、`XGATE` 放在 Side 4。门的覆盖物等于该 Side 的 `OverlayWalls` 项时，门才能站在自己房屋的墙上；对应覆盖物的受损墙可以重建。`PlayableCountries` 是 Random 抽取可到达的最高 Country 索引；缺省保留原版 `9`。它同时限制原版抽取和 NPatch 开启时的 Ares 加权抽取。这些键只属于 NPatch，出现即开启 NPatch；上面的额外阵营 Ares 键不会。
+`OverlayWalls` 按索引为各阵营指定墙体覆盖物。每项填写 0 到 65534 的十进制整数，即运行中的游戏可注册的覆盖物编号；`65535` 是无覆盖物哨兵值，和无效项一样会使整条设置被忽略。任一项为空或无效时，游戏会忽略整条设置，保留原有映射。有效列表末尾未列出的阵营沿用原版的 GAWALL、NAWALL、尤里墙和第四墙默认值。同一列表也回答普通墙体查询与火花碰撞。`SideGateOne/Two` 是按 Side 索引的门列表：空的逗号位保留索引，因此 `SideGateOne=,,YAGATE,FGATE,XGATE` 把 `YAGATE` 放在 Side 2、`FGATE` 放在 Side 3、`XGATE` 放在 Side 4。门的覆盖物等于该 Side 的 `OverlayWalls` 项时，门才能站在自己房屋的墙上；对应覆盖物的受损墙可以重建。`PlayableCountries` 是 Random 抽取可到达的最高 Country 索引；缺省保留原版 `9`。它同时限制原版抽取和 NPatch 开启时的 Ares 加权抽取。这些键只属于 NPatch，出现即开启 NPatch；上面的额外阵营 Ares 键不会。
 
 没有 Ares 时，AIMD 的 `AITriggerTypes` 阵营标记沿用同一套 Ares 映射：标记 `N` 只接纳阵营索引 `N-1`，因此第四个标记接纳阵营 3；原版仍把 1-3 之外的标记视为不受限。存档会保留每个房屋的阵营索引；把第四及之后阵营的存档载入到分配阵营更少的规则时，会在房屋恢复前被拒绝，而不是越过重建的注册表去索引。
 
 ## 缺陷修复链（NPExt 变更日志）
 
-NPatch 还承载了本实现采纳的 NPExt（NPatch Extended）缺陷修复：每条链修的都是原版游戏自带的缺陷，因此在开启 NPatch 数据时，它们是对原生行为有意、有记录的偏离，而不是对齐修复。清单及其策略见 [#3024](https://github.com/YuriPlanet/vera20k/issues/3024)。原版数据不会开启其中任何一条。[修复原版游戏性缺陷](../en/original-bug-fixes.md)不需要 NPatch 就会启用其中许多条，包括第 29 项：像夜鹰这样在地面被摧毁的 `Crashable=` 运输单位会让乘客出来，而不是把他们摔死（[#2958](https://github.com/YuriPlanet/vera20k/issues/2958)）。该选项还启用 VERA 对 [#2949](https://github.com/YuriPlanet/vera20k/issues/2949) 的较窄形式（只让左右两侧各有炮管的车辆的单发射击左右交替），以及一条 NPatch 没有的 VERA 修正：正在放出单位时被夺取的战争工厂仍会把单位放完（[#3593](https://github.com/YuriPlanet/vera20k/issues/3593)）。在有这个选项之前，这三条在每个构建中都生效。每项已实现的修复都在改动它的 Rust 代码旁记录其 issue、所采纳的 NPExt 变更条目，以及缺陷所在的原生位置。各条链按行为划分：
+NPatch 还承载了本实现采纳的 NPExt（NPatch Extended）缺陷修复：每条链修的都是原版游戏自带的缺陷，因此在开启 NPatch 数据时，它们是对原生行为有意、有记录的偏离，而不是对齐修复。清单及其策略见 [#3024](https://github.com/YuriPlanet/vera20k/issues/3024)。原版数据不会开启其中任何一条。[修复原版游戏性缺陷](original-bug-fixes.md)不需要 NPatch 就会启用其中许多条，包括第 29 项：像夜鹰这样在地面被摧毁的 `Crashable=` 运输单位会让乘客出来，而不是把他们摔死（[#2958](https://github.com/YuriPlanet/vera20k/issues/2958)）。该选项还启用 VERA 对 [#2949](https://github.com/YuriPlanet/vera20k/issues/2949) 的较窄形式（只让左右两侧各有炮管的车辆的单发射击左右交替），以及一条 NPatch 没有的 VERA 修正：正在放出单位时被夺取的战争工厂仍会把单位放完（[#3593](https://github.com/YuriPlanet/vera20k/issues/3593)）。在有这个选项之前，这三条在每个构建中都生效。每项已实现的修复都在改动它的 Rust 代码旁记录其 issue、所采纳的 NPExt 变更条目，以及缺陷所在的原生位置。各条链按行为划分：
 
 <a id="rules-and-repeated-ini-reads"></a>
 <a id="superweapon-and-ai-strategy"></a>

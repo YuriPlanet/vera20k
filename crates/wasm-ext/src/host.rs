@@ -12,8 +12,9 @@ use std::ops::Range;
 use std::ptr::NonNull;
 use std::sync::Arc;
 
+use crate::decide::ProjectileSpec;
 use crate::sections::Sections;
-use crate::triggers::{ActionDef, NAME_MODULE_ACTION, TriggerDef};
+use crate::triggers::{ACTION_CREATE_PROJECTILE, ActionDef, NAME_MODULE_ACTION, TriggerDef};
 use crate::{
     ActionParams, ClientHost, ENTRY_COST, Export, Fault, FindPage, HOST_CALL_COST, INI_EVENT,
     INI_KEY, INI_REGISTRY, INI_SECTIONS, Invalid, MAX_NOTIFY_BYTES, MAX_SCAN, NAME_ACTION_KIND,
@@ -38,12 +39,19 @@ pub(crate) struct Ctx {
     /// The budget the running call started with; `find` sizes its pages by it.
     pub budget: u64,
     /// Client modules: the running call is `client_init`, where only
-    /// `client_lookup`, `client_name_of`, `client_has_kind` and `client_log`
-    /// are available (appendix 2.1).
+    /// `client_lookup`, `client_name_of`, `client_has_kind`, `client_log` and
+    /// `client_budget_left` are available (appendix 2.1).
     pub client_init: bool,
     /// Client modules: `client_random`'s xorshift64 state, never 0.
     pub rng: u64,
+    /// Decoder modules: the session blob `session_blob` hands out.
+    pub session: Arc<[u8]>,
+    /// Decoder modules: the lines `log` wrote, the latest [`MAX_DECODER_LOG`].
+    pub decoder_log: Vec<String>,
 }
+
+/// The decoder log lines a context keeps.
+pub(crate) const MAX_DECODER_LOG: usize = 64;
 
 // SAFETY: `host` and `client` are non-null only inside a module call, which
 // holds the `&mut dyn SimHost` or `&mut dyn ClientHost` it came from for its
@@ -64,6 +72,8 @@ impl Ctx {
             budget: 0,
             client_init: false,
             rng: 1,
+            session: Arc::from(&[][..]),
+            decoder_log: Vec::new(),
         }
     }
 }
@@ -116,6 +126,7 @@ macro_rules! for_each_import {
         $wrap!("send_notify", send_notify(to: i64, id: i32, ptr: i32, len: i32) -> i32);
         $wrap!("order", order(house: i64, ptr: i32, len: i32) -> i32);
         $wrap!("ini_register", ini_register(kind: i32, section: i32, ptr: i32, len: i32, key: i32, out: i32) -> i32);
+        $wrap!("budget_left", budget_left() -> i32);
     };
 }
 pub(crate) use for_each_import;
@@ -353,6 +364,16 @@ fn in_init(g: &dyn Guest) -> bool {
 
 pub(crate) fn frame(g: &mut dyn Guest) -> R<i32> {
     Ok(enter_reads(g, 0)?.frame())
+}
+
+/// `budget_left` / `client_budget_left`: operations remaining in the running
+/// call after charging this call's own [`HOST_CALL_COST`]. Available in every
+/// export (`vera_init`, `on_rules`, `on_decide`, `client_init`, ...) and reads
+/// the load-time rewrite's meter, so every runtime reports the same count,
+/// clamped to `i32::MAX`.
+pub(crate) fn budget_left(g: &mut dyn Guest) -> R<i32> {
+    charge(g, HOST_CALL_COST)?;
+    Ok(i32::try_from(g.meter()).unwrap_or(i32::MAX))
 }
 
 pub(crate) fn random(g: &mut dyn Guest, lo: i32, hi: i32, out: i32) -> R<i32> {
@@ -679,7 +700,22 @@ pub(crate) fn action(g: &mut dyn Guest, kind: i32, target: i64, ptr: i32, len: i
         0 => String::new(),
         len => read_str(g, params.text, len)?,
     };
-    let result = host(g)?.action(kind, target, &params, &text);
+    let result = if kind == ACTION_CREATE_PROJECTILE {
+        let bytes = copy_input(g, params.extra, params.extra_len)?;
+        let Some(spec) =
+            ProjectileSpec::from_bytes(&bytes).filter(|_| bytes.len() == ProjectileSpec::SIZE)
+        else {
+            let why = format!(
+                "CreateProjectile takes one ProjectileSpec of {} bytes, not {}",
+                ProjectileSpec::SIZE,
+                bytes.len()
+            );
+            return Err(fail(g, Invalid(why)));
+        };
+        host(g)?.create_projectile(target, &params, &spec)
+    } else {
+        host(g)?.action(kind, target, &params, &text)
+    };
     let (handle, status) = result.map_err(|e| fail(g, e))?;
     write(g, out, &handle.to_le_bytes())?;
     Ok(status as i32)

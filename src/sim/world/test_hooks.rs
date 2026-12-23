@@ -19,6 +19,19 @@ impl Simulation {
         self.commander_driver.run_idle_for_test();
     }
 
+    /// Runs this world's teams without the scripts on purpose, as a driverless
+    /// test scene does: team work is reported and logged, and a debug build
+    /// does not stop.
+    pub fn run_teams_without_scripts_for_test(&mut self) {
+        if let Some(teams) = self
+            .team_script_vm
+            .as_any_mut()
+            .downcast_mut::<crate::sim::teams::DormantTeams>()
+        {
+            teams.run_without_scripts_for_test();
+        }
+    }
+
     pub fn trigger_runtime_mut_for_test(&mut self) -> &mut TriggerRuntime {
         &mut self.trigger_runtime
     }
@@ -116,6 +129,7 @@ impl Simulation {
             self.playfield_size_height,
             &self.substrate.occupancy,
             &mut self.substrate.entities,
+            &self.substrate.spawn_managers,
             &self.bombs,
             &mut self.substrate.call_follow_ups,
             &self.substrate.voxel_anims,
@@ -132,6 +146,7 @@ impl Simulation {
             &self.map,
             &self.power_states,
             &mut self.trigger_runtime,
+            &self.ext_modules,
             rules,
             victim_id,
             attacker_id,
@@ -231,11 +246,7 @@ impl Simulation {
     pub fn register_open_topped_passenger_for_test(&mut self, id: u64) -> bool {
         super::lifecycle::register_open_topped_passenger(
             &mut self.substrate,
-            &mut self.terrain_objects,
             &mut self.lifecycle_test_events,
-            &mut self.projectiles,
-            &mut self.waves,
-            self.map.smudge_grid.as_ref(),
             id,
         )
     }
@@ -598,6 +609,7 @@ impl super::ObjectSubstrate {
             raw_cell_occupation: &self.raw_cell_occupation,
             base_reservations: &self.base_reservations,
             entities: &self.entities,
+            spawn_managers: &self.spawn_managers,
             slave_managers: &self.slave_managers,
             miners: &self.miners,
             anims: &self.anims,
@@ -617,6 +629,7 @@ impl super::ObjectSubstrate {
             raw_cell_occupation: &mut self.raw_cell_occupation,
             base_reservations: &mut self.base_reservations,
             entities: &mut self.entities,
+            spawn_managers: &mut self.spawn_managers,
             slave_managers: &mut self.slave_managers,
             miners: &mut self.miners,
             anims: &mut self.anims,
@@ -670,6 +683,7 @@ pub struct SubstrateTestParts<'a> {
     pub raw_cell_occupation: &'a crate::sim::occupancy::RawCellOccupationGrid,
     pub base_reservations: &'a crate::sim::cell_rect::CellReservationGrid,
     pub entities: &'a crate::sim::entity_store::EntityStore,
+    pub spawn_managers: &'a crate::sim::spawn_manager::SpawnManagerStore,
     pub slave_managers: &'a crate::sim::slave_manager::SlaveManagerStore,
     pub miners: &'a crate::sim::miner::MinerStore,
     pub anims: &'a crate::sim::anim_class::AnimStore,
@@ -687,6 +701,7 @@ pub struct SubstrateTestPartsMut<'a> {
     pub raw_cell_occupation: &'a mut crate::sim::occupancy::RawCellOccupationGrid,
     pub base_reservations: &'a mut crate::sim::cell_rect::CellReservationGrid,
     pub entities: &'a mut crate::sim::entity_store::EntityStore,
+    pub spawn_managers: &'a mut crate::sim::spawn_manager::SpawnManagerStore,
     pub slave_managers: &'a mut crate::sim::slave_manager::SlaveManagerStore,
     pub miners: &'a mut crate::sim::miner::MinerStore,
     pub anims: &'a mut crate::sim::anim_class::AnimStore,

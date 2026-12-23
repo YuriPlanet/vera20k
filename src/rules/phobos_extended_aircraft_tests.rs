@@ -25,7 +25,7 @@ fn the_global_switch_and_unland_damage_default_off_and_to_minus_one() {
     let rules = rules("", "");
     let object = aircraft(&rules);
     assert!(!object.extended_aircraft_missions(rules.general.extended_aircraft_missions));
-    assert!(!object.can_use_waypoint(false));
+    assert!(!object.can_use_waypoint(false, false));
     assert_eq!(object.extended_aircraft_unland_damage(-1), -1);
     assert!(!rules.phobos(), "no Phobos key was read");
 }
@@ -40,7 +40,7 @@ fn a_type_override_turns_the_family_on_and_defaults_the_subkeys_to_it() {
     assert!(object.extended_aircraft_early_descend(extended));
     assert!(object.extended_aircraft_rear_approach(extended));
     assert!(object.extended_aircraft_fast_scramble(extended));
-    assert!(object.can_use_waypoint(extended));
+    assert!(object.can_use_waypoint(extended, rules.general.building_waypoints));
     assert!(rules.phobos(), "the type key is a Phobos input");
 }
 
@@ -57,7 +57,7 @@ fn a_type_no_overrides_a_global_yes_and_leaves_the_subkeys_off() {
     assert!(!object.extended_aircraft_early_descend(extended));
     assert!(!object.extended_aircraft_rear_approach(extended));
     assert!(!object.extended_aircraft_fast_scramble(extended));
-    assert!(!object.can_use_waypoint(extended));
+    assert!(!object.can_use_waypoint(extended, false));
 }
 
 #[test]
@@ -101,6 +101,6 @@ fn a_non_aircraft_type_ignores_the_keys() {
     let object = rules.object("VEH").expect("VEH");
     assert!(!object.extended_aircraft_missions(true));
     // Waypoints are already allowed for vehicles; only the Phobos fields stay unset.
-    assert!(object.can_use_waypoint(true));
+    assert!(object.can_use_waypoint(true, false));
     assert!(!object.extended_aircraft_smooth_moving(true));
 }

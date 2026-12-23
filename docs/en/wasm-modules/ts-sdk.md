@@ -407,7 +407,7 @@ Invalid parameters stop the module; a game refusal is `Refused`.
 | `addPassenger(transport, passenger)` | Boards at once if the transport would load it | v1 |
 | `setProperty(target, prop, value)` | The action form of `set` | v1 |
 | `modify(target, prop, op, value, frames, group): Modifier`, `removeModifiers(target, group, prop = -1)` | Action forms of modifiers; `prop` −1 removes the group's modifiers of every property | v1 |
-| `detonateWeapon(at, weapon: TypeRef, source)` | Detonates a weapon at a cell or object without a projectile | v1 |
+| `detonateWeapon(at, weapon: TypeRef, source)` | Fully detonates a weapon at a cell or object without a flight, as a fired round would: damage, radiation, shrapnel, or the warhead's own effect on an object | v1 |
 | `detonateWarhead(at, warhead: TypeRef, damage)` | A warhead's area damage | v1 |
 | `fireWeapon(shooter, slot, at = NO_HANDLE, cell = 0)` | Fires weapon slot 0 or 1 now at its target, object `at` or cell `cell`; `Refused` when it cannot fire | v1 |
 | `launchSuperWeapon(house, kind: TypeRef, at: Ref)` | Launches the house's superweapon | v1 |
@@ -428,8 +428,8 @@ Invalid parameters stop the module; a game refusal is `Refused`.
 | Nothing | `revealAll`, `timerStart`, `timerStop`, `growShroud`, `ionStormStop`, `lockInput`, `unlockInput`, `announceWin`, `announceLose`, `endScenario`, `toggleTrainCargo`, `clearSmudges`, `homeCamera` |
 | A string | `declareWinner(country)`, `declareLoser(country)`, `showText(label)`, `destroyTrigger(id)`, `playTheme(theme)`, `playSpeech(eva)`, `forceTrigger(id)`, `enableTrigger(id)`, `disableTrigger(id)`, `destroyTag(id)`, `timerText(label)` |
 | A number | `playMovie`, `timerExtend(seconds)`, `timerShorten`, `timerSet`, `setGlobal(n)`, `clearGlobal`, `ionStormStart(duration)`, `setLocal(n)`, `clearLocal`, `setAmbientLight`, `wakeGroup`, `playRadarMovie`, `pauseGame`, `setSidebarTab`, `chronoScreenEffect` |
-| A TeamType (`Rules.teamType`) | `createTeam(team)`, `destroyTeams(team)`, `reinforce(team)`, `reinforceAt(team, waypoint)`, `reinforceByChrono(team, waypoint)` |
-| A waypoint | `dropZoneFlare`, `revealAround`, `revealZone`, `lightningStrike`, `ionCannonStrike`, `nukeStrike`, `chemStrike`, `reshroudAt`, `ironCurtainAt`, `jumpCamera`; `playAnimAt(at, anim)`, `detonateWeaponAt(at, weaponId: i32)`, `centerCamera(at, speed)`, `meteorShower(at, intensity)`, `createCrate(at, kind)`, `lightningStormStrike(at, house)`, `createBuildingAt(at, kind: TypeRef, house)` |
+| A TeamType (`Rules.teamType`) | `createTeam(team)`, `destroyTeams(team)`, `reinforce(team)`, `reinforceAt(team, at)`, `reinforceByChrono(team, at)` |
+| A waypoint, cell or object | `dropZoneFlare`, `revealAround`, `revealZone`, `lightningStrike`, `ionCannonStrike`, `nukeStrike`, `chemStrike`, `reshroudAt`, `ironCurtainAt`, `jumpCamera`; `playAnimAt(at, anim)`, `detonateWeaponAt(at, weaponId: i32)`, `centerCamera(at, speed)`, `meteorShower(at, intensity)`, `createCrate(at, kind)`, `lightningStormStrike(at, house)`, `createBuildingAt(at, kind: TypeRef, house)` |
 | A type | `setTechLevel(kind, level)`, `flashCameo(kind, frames)` |
 | A house | `autoBaseBuilding(house, on)`, `reshroud`, `wakeSleepers`, `wakeHarmless`, `radarBlackout(house, frames)`, `oneTimeSuperWeapon(house, kind)`, `repeatingSuperWeapon(house, kind)`, `superWeaponSetCharge(house, kind, percent)`, `superWeaponReset(house, kind)`, `teleportAll(house, to)`, `setAlternateBase(house, at)`, `clearAlternateBase(house)`, `flashBuildings(house, kind, frames)` |
 | An object | `changeHouse(target, house)`, `destroyObject`, `sellBuilding`, `turnOffBuilding`, `turnOnBuilding` |
@@ -498,7 +498,7 @@ these actions". `Trigger` builds one in module memory; `done()` creates it.
 | `.value(v)`, `.id(id)` | The latest event's arguments (a stock event's house index or amount, a type ID) |
 | `.where(prop, op, value)`, `.whereOther(...)`, `.whereHouse(...)` | Filter clauses on the latest event: on the subject, the other object, the trigger's house |
 | `.whereVar(target: VarTarget, v: Var, op, value)` | A clause on a variable of `VarTarget.Global`, `Subject`, `Other` or `House` |
-| `.bind(reference)` | An object, a TechnoType (every object of the type, including later ones), a weapon, warhead or projectile type (for `Fire`), or a cell (stock events 25 and 26) |
+| `.bind(reference)` | An object, a TechnoType (every object of the type, including later ones), a weapon, warhead or projectile type (for `Fire`), or a cell (stock events 25, 26 and 31) |
 | `.house(house)` | The trigger's house, instead of the subject's owner |
 | `.difficulty(mask)` | Only on these difficulties: bit 0 easy, 1 normal, 2 hard |
 | `.once()` | Fires once per instance |
@@ -572,14 +572,15 @@ the object or cell whose tag holds the trigger), `subject`, `other`, `house`,
 | `Promoted` | `PromotedEvent`: `object`, `rank` (1 veteran, 2 elite) | v1 |
 | `ExperienceGained` | `ExperienceGainedEvent`: `object`, `victim`, `gain` | v1 |
 | `Cloaked`, `Decloaked` | `CloakEvent`: `object` | v1 |
-| `Commanded` | `EventRecord`: `value` the `Command`, `other` and `cell` the target, `value2` a serial per order | v1 |
+| `Commanded` | `EventRecord`: `value` the `Command`, `other` and `cell` the target, `value2` a serial per order, `id` the `CommandIssuer` (0 `Player`, 1 `ClientModule` on local `SimEvent`, 2 `SimModule`) | v1 |
 | `OrderRefused` | `EventRecord`: `subject` (0 for a house-wide order), `house`, `value` the `Command`, `value2` the reason (appendix 8.3 `RefuseReason`) | v1 |
 | `ModuleEvent` | `ModuleEventRecord` ([INI registration](#ini-registration)) | v1 |
 | `PropertyPoll`, `HousePowerPoll`, `ModifierCountPoll`, `DistancePoll`, `VariablePoll` | `PollEvent`: `subject`, `reading` | v1 |
 | Stock events 1..61 (`EnteredBy`, `DestroyedByAnyHouse`, `CreditsExceed`, `ElapsedTime`, `ComesNearWaypoint`, ...) | `StockEvent`: `subject`, `other`, `house`, `boundCell` | v1 |
 | Ares events 62..88 | `StockEvent` | only when Ares is on |
 | `MissionChanged` | `MissionChangedEvent`: `object`, `mission` | later: not raised |
-| `HitByWarhead`, `SpawnFire`, `HitTarget`, `ProjectileIncoming`, `HouseTransfer`, `ProductionCancelled` | — | later: not raised |
+| `HitByWarhead`, `HitTarget`, `ProjectileIncoming` | `EventRecord` ([appendix 4.3](../rfcs/0001-wasm-extension-modules-api.md#43-new-delivered-events)) | preview, RFC 0.6.14 |
+| `SpawnFire`, `HouseTransfer`, `ProductionCancelled` | — | later: not raised |
 
 `IniEntry` and `IniKey` records are delivered without a trigger
 ([INI registration](#ini-registration)).
@@ -772,7 +773,7 @@ TypeScript functions are `get`, `set`, `Find`, `House.order`, `Trigger`, `Action
 | `set` | `ControlDomains`, `IgnorePrerequisites` and `InstantProduction` on its own house, `Mission` on its own units, `Enabled` on its own triggers | Every other property and object |
 | `trigger_create` | Triggers whose actions are all `Module` deliveries, with no decision | Any other action, or a decision (`decide_key`) |
 | `trigger_remove`, `trigger_bind`, `trigger_unbind` | Its own triggers | Another module's triggers |
-| `action` | `AddMoney` on its own house | Every other action |
+| `action` | `AddMoney` on its own house; `AttachRoutine` and `DetachRoutine` on its own units (up to 512 per seat) | Every other action |
 | `modify`, `unmodify`, `var_set`, `rules_set`, `ini_register`, `send_notify` | | Always |
 
 The mod's and the map's modules cannot order, set missions on or claim a bot's house.
@@ -862,6 +863,7 @@ catching up) they don't run.
 | `Client.findFirst(query: Find): i64` | The first match this player sees, or `NO_HANDLE` |
 | `new ClientVar(name)` | A simulation module's declared variable, looked up on first use: `id`, `name`, `get(scope = NO_HANDLE)` with `NO_HANDLE` for a global variable, a house (a private one only for this player's house) or an object; 0 on failure |
 | `Client.varGet(scope, id): i64` | The raw read; scope `NO_HANDLE` for a global variable |
+| `Client.rulesGet(section, key): string` | Raw INI value of `[section] key=` from the match's merged rules (RFC 0.6.6, follow-up wrapper in `YuriPlanet/wasm-sdk`); `""` with `NotFound`, `Refused` (hidden map-scenario, script, house-plan or pack sections/keys), or `Unsupported` |
 
 Allies' objects show their `seen` properties only; a spy shows its disguise as the
 screen does; spectators read according to the room.

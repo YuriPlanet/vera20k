@@ -42,7 +42,7 @@ use vera20k_net::net;
 use vera20k_render::render;
 use vera20k_rules::assets;
 use vera20k_sim::sim;
-use vera20k_skirmish_launch::skirmish_launch;
+use vera20k_skirmish_launch::{bot_files, skirmish_launch};
 use vera20k_ui::ui;
 use vera20k_util::util;
 
@@ -136,6 +136,7 @@ pub mod app {
         pub mod options;
         pub mod options_profile;
         pub mod phobos_settings;
+        pub mod play_profiles;
         pub mod profile_file;
         pub mod rules_profile;
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -143,6 +144,8 @@ pub mod app {
         pub mod state;
         pub mod wol_profile;
     }
+
+    pub mod play_profiles;
 
     pub mod presentation {
         pub mod sidebar_surface;
@@ -169,6 +172,7 @@ pub mod app {
     pub mod shell_rules;
     pub mod spawn_frame_cost;
     pub mod startup;
+    pub mod startup_timing;
 
     pub mod state {
         pub mod platform;

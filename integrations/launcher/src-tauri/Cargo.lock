@@ -4560,13 +4560,14 @@ dependencies = [
 
 [[package]]
 name = "vera20k-desktop-launcher"
-version = "0.5.0"
+version = "0.5.2"
 dependencies = [
  "base64 0.23.1",
  "dirs 6.0.0",
  "flate2",
  "futures-util",
  "hex",
+ "libc",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",

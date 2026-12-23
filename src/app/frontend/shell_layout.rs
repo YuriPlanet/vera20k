@@ -176,11 +176,13 @@ pub fn shell_box_parts_at(
 pub fn shell_menu_settings_layout(
     size: (u32, u32),
     font: &crate::render::bit_font::BitFont,
+    plan: crate::util::play_profiles::MenuPlan,
 ) -> crate::ui::main_menu_dialogs::options::shell::LauncherOptionsLayout {
-    crate::ui::main_menu_dialogs::options::shell::LauncherOptionsLayout::esc_menu(
+    crate::ui::main_menu_dialogs::options::shell::LauncherOptionsLayout::esc_menu_with_plan(
         size.0 as i32,
         size.1 as i32,
         shell_scale_for_screen(size),
+        plan,
         |caption| font.text_width(caption),
     )
 }
@@ -284,14 +286,23 @@ pub fn choose_map_layout(
     route: ShellRoute,
     state: &SkirmishShellState,
 ) -> ChooseMapModalLayout {
-    skirmish_page(
+    let mut layout = skirmish_page(
         renderer,
         screen,
         route,
         state,
         skirmish::compute_wide_choose_map_layout,
         skirmish::compute_choose_map_modal_layout,
-    )
+    );
+    if state
+        .choose_map_modal()
+        .is_some_and(|modal| modal.campaigns_selected())
+    {
+        let last = layout.map_filters[1];
+        layout.map_search.w = last.x + last.w - layout.map_search.x;
+        layout.map_filters = Default::default();
+    }
+    layout
 }
 
 /// A page that covers the skirmish dialog or a game room: `wide` as
@@ -512,6 +523,23 @@ pub fn mods_layout(gpu: &GpuContext, wide: bool) -> crate::ui::mods_shell::ModsL
     pick_wide(gpu, wide, compute_wide_layout, compute_layout)
 }
 
+/// VERA's Play Profiles page, opened from Options → Profiles.
+pub fn play_profiles_layout(
+    gpu: &GpuContext,
+    wide: bool,
+) -> crate::ui::play_profiles_shell::PlayProfilesLayout {
+    use crate::ui::play_profiles_shell::{compute_layout, compute_wide_layout};
+    let (w, h) = shell_screen_size(gpu);
+    if wide
+        && options_go_wide((w, h))
+        && let Some(layout) = compute_wide_layout(w, h)
+    {
+        return layout;
+    }
+    let fitted = fills_window(gpu) || h < 600;
+    pick_at(fitted, (w, h), compute_layout)
+}
+
 /// Whether a window of `size` holds wide Options, which Keyboard and Mods go
 /// wide with so that the panel stays put between them.
 fn options_go_wide((width, height): (u32, u32)) -> bool {
@@ -527,13 +555,15 @@ pub fn score_layout(gpu: &GpuContext, wide: bool) -> crate::ui::score_shell::Sco
     pick_wide(gpu, wide, compute_wide_layout, compute_layout)
 }
 
-/// Launcher Options `0xD5`, showing `category`'s page.
+/// Launcher Options `0xD5`, showing `category`'s page under `plan` and `has_mods`.
 pub fn launcher_options_layout(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
     options_profile: &RetailOptionsProfile,
     category: crate::ui::main_menu_dialogs::options::Category,
+    plan: crate::util::play_profiles::MenuPlan,
+    has_mods: bool,
 ) -> crate::ui::main_menu_dialogs::options::shell::LauncherOptionsLayout {
     use crate::ui::main_menu_dialogs::options::shell::LauncherOptionsLayout;
     let (width, height) = (
@@ -542,14 +572,14 @@ pub fn launcher_options_layout(
     );
     let wide = options_profile
         .wide_main_menu()
-        .then(|| LauncherOptionsLayout::wide(width, height, category))
+        .then(|| LauncherOptionsLayout::wide_with_plan(width, height, category, plan, has_mods))
         .flatten();
     let layout = if let Some(wide) = wide {
         wide
     } else if fills_window(&renderer.gpu) {
-        LauncherOptionsLayout::responsive(width, height, category)
+        LauncherOptionsLayout::responsive_with_plan(width, height, category, plan, has_mods)
     } else {
-        LauncherOptionsLayout::new(width, height, category)
+        LauncherOptionsLayout::new_with_plan(width, height, category, plan, has_mods)
     };
     let battle =
         crate::app::renderer_state::match_zoom_geometry(platform, &renderer.gpu, options_profile);

@@ -121,7 +121,10 @@ Gebäude, das spätere Ringfragmente überspringen. `IgnoreHitBuildings`
 verhindert, dass spätere Fragmente dasselbe mehrzellige Gebäude erneut
 anvisieren. `UseWeaponTargeting` ersetzt den Alliierten-Test durch
 `LegalTarget`, `Verses`, `CanTargetHouses`, `CanTarget`-Lebens-/Veteranzen- und
-AttachEffect-Filter der Shrapnel-Waffe. Phobos leitet `SkipWeaponPicking` für
+AttachEffect-Filter der Shrapnel-Waffe. `IsStrange`-Gebäude
+(`ConsideredVehicle=yes` oder ein 1x1-`UndeploysInto`-Gebäude) verwenden das
+`units`-Bit, gewöhnliche Gebäude das `buildings`-Bit. Phobos leitet
+`SkipWeaponPicking` für
 eine Waffe ab, deren `CanTarget`, `CanTargetHouses`, Lebensbereich,
 `CanTargetVeterancy`, `CanTarget.DriverKilled` und AttachEffect-Listen alle ihre
 Standardwerte haben; dann bleiben `LegalTarget` und `Verses`, der Rest

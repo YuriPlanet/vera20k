@@ -561,6 +561,297 @@ fn capturing_the_refinery_mid_unload_sends_the_miner_off() {
     assert_eq!(after.ore, 40, "nothing was dumped");
 }
 
+#[test]
+fn disabling_building_radio_link_sync_owner_keeps_the_miner_at_the_refinery() {
+    let mut s = returning_scene();
+    run_until_unloading(&mut s);
+    let before = sample(&s, s.miner);
+    assert!(before.unloading);
+    assert!(before.tethered);
+    s.rules.general.phobos_building_radio_link_sync_owner = false;
+    s.rules.set_phobos_for_test(true);
+    let owner = s.sim.substrate.entities.get(s.miner).unwrap().owner();
+    let russians = s.sim.interner.intern("Russians");
+    s.sim
+        .houses
+        .register(crate::sim::house_state::HouseState::new(
+            russians, 1, None, false, 0, 10,
+        ));
+    s.sim.change_owner_with_rules(
+        s.refinery,
+        russians,
+        &s.rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(
+        s.sim.substrate.entities.get(s.refinery).unwrap().owner(),
+        russians
+    );
+    assert_eq!(
+        s.sim.substrate.entities.get(s.miner).unwrap().owner(),
+        owner,
+        "the linked miner is not taken along"
+    );
+    let after = sample(&s, s.miner);
+    assert!(after.unloading, "the ROGER contact is not sent away");
+    assert!(after.tethered);
+    assert_eq!(after.contact, Some(s.refinery));
+    assert!(
+        !s.sim
+            .substrate
+            .entities
+            .get(s.refinery)
+            .unwrap()
+            .seldom
+            .radio_contacts
+            .is_empty(),
+        "the refinery keeps its dock contact"
+    );
+}
+
+#[test]
+fn disabling_building_radio_link_sync_owner_by_type_keeps_the_miner_at_the_refinery() {
+    let mut s = returning_scene();
+    run_until_unloading(&mut s);
+    let before = sample(&s, s.miner);
+    assert!(before.unloading);
+    assert!(before.tethered);
+    let type_id = s
+        .sim
+        .interner
+        .resolve(s.sim.substrate.entities.get(s.refinery).unwrap().type_ref())
+        .to_string();
+    s.rules
+        .object_mut_for_test(&type_id)
+        .expect("refinery type")
+        .phobos_building_radio_link_sync_owner = Some(false);
+    s.rules.set_phobos_for_test(true);
+    assert!(s.rules.general.phobos_building_radio_link_sync_owner);
+    let owner = s.sim.substrate.entities.get(s.miner).unwrap().owner();
+    let russians = s.sim.interner.intern("Russians");
+    s.sim
+        .houses
+        .register(crate::sim::house_state::HouseState::new(
+            russians, 1, None, false, 0, 10,
+        ));
+    s.sim.change_owner_with_rules(
+        s.refinery,
+        russians,
+        &s.rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(
+        s.sim.substrate.entities.get(s.refinery).unwrap().owner(),
+        russians
+    );
+    assert_eq!(
+        s.sim.substrate.entities.get(s.miner).unwrap().owner(),
+        owner,
+        "a false BuildingType override disables the take-along"
+    );
+    let after = sample(&s, s.miner);
+    assert!(after.unloading, "the ROGER contact is not sent away");
+    assert!(after.tethered);
+    assert_eq!(after.contact, Some(s.refinery));
+}
+
+#[test]
+fn disabling_building_radio_link_sync_owner_continues_with_the_next_contact() {
+    let mut s = returning_scene();
+    run_until_unloading(&mut s);
+    s.rules.general.phobos_building_radio_link_sync_owner = false;
+    s.rules.set_phobos_for_test(true);
+    // The first contact answers ROGER and is skipped by the Phobos hook. A
+    // moving second contact answers NEGATORY: the loop must still reach it and
+    // send RUN_AWAY/OVER_OUT directly to that second contact, leaving slot 0
+    // untouched.
+    let second = spawn_returning_miner(&mut s, (28, 20));
+    s.sim
+        .substrate
+        .entities
+        .get_mut(second)
+        .unwrap()
+        .navigation
+        .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(30, 20)));
+    frame(&mut s);
+    assert!(
+        crate::sim::movement::motion_query::is_moving(
+            s.sim.substrate.entities.get(second).unwrap()
+        )
+        .unwrap_or(false),
+        "the second contact must answer NEGATORY"
+    );
+    let refinery = s.sim.substrate.entities.get_mut(s.refinery).unwrap();
+    *refinery.seldom.radio_contacts = crate::sim::radio::Contacts::with_capacity(2);
+    refinery.seldom.radio_contacts.insert(s.miner).unwrap();
+    refinery.seldom.radio_contacts.insert(second).unwrap();
+    let owner = s.sim.substrate.entities.get(s.miner).unwrap().owner();
+    let russians = s.sim.interner.intern("Russians");
+    s.sim
+        .houses
+        .register(crate::sim::house_state::HouseState::new(
+            russians, 1, None, false, 0, 10,
+        ));
+    s.sim.change_owner_with_rules(
+        s.refinery,
+        russians,
+        &s.rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(
+        s.sim.substrate.entities.get(s.refinery).unwrap().owner(),
+        russians
+    );
+    assert_eq!(
+        s.sim.substrate.entities.get(s.miner).unwrap().owner(),
+        owner,
+        "the first ROGER contact is not taken along"
+    );
+    let refinery = s.sim.substrate.entities.get(s.refinery).unwrap();
+    assert_eq!(
+        refinery.seldom.radio_contacts.slot(0),
+        Some(s.miner),
+        "the skipped ROGER contact stays in slot 0"
+    );
+    assert_eq!(
+        refinery.seldom.radio_contacts.slot(1),
+        None,
+        "the moving second contact is sent away and cleared from slot 1"
+    );
+}
+
+#[test]
+fn stock_multi_contact_capture_sends_away_non_roger_contact_in_second_slot() {
+    let mut s = returning_scene();
+    run_until_unloading(&mut s);
+    s.rules.set_phobos_for_test(false);
+    let second = spawn_returning_miner(&mut s, (28, 20));
+    s.sim
+        .substrate
+        .entities
+        .get_mut(second)
+        .unwrap()
+        .navigation
+        .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(30, 20)));
+    frame(&mut s);
+    let refinery = s.sim.substrate.entities.get_mut(s.refinery).unwrap();
+    *refinery.seldom.radio_contacts = crate::sim::radio::Contacts::with_capacity(2);
+    refinery.seldom.radio_contacts.insert(s.miner).unwrap();
+    refinery.seldom.radio_contacts.insert(second).unwrap();
+    let russians = s.sim.interner.intern("Russians");
+    s.sim
+        .houses
+        .register(crate::sim::house_state::HouseState::new(
+            russians, 1, None, false, 0, 10,
+        ));
+    s.sim.change_owner_with_rules(
+        s.refinery,
+        russians,
+        &s.rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let refinery = s.sim.substrate.entities.get(s.refinery).unwrap();
+    assert_eq!(
+        refinery.seldom.radio_contacts.slot(0),
+        None,
+        "slot 0 is sent away in stock capture"
+    );
+    assert_eq!(
+        refinery.seldom.radio_contacts.slot(1),
+        None,
+        "slot 1 is also sent away directly rather than targeting empty slot 0"
+    );
+}
+
+#[test]
+fn weapons_factory_contacts_follow_building_radio_link_sync_owner() {
+    for sync_owner in [true, false] {
+        let mut s = returning_scene();
+        let second = spawn_returning_miner(&mut s, (28, 20));
+        // Use GAREFN only as the radio-link carrier for the WeaponsFactory
+        // branch; the contact is off its dock coordinate.
+        s.rules
+            .object_mut_for_test("GAREFN")
+            .expect("GAREFN")
+            .weapons_factory = true;
+        s.rules
+            .set_phobos_for_test(true);
+        if !sync_owner {
+            s.rules.general.phobos_building_radio_link_sync_owner = false;
+        }
+        let refinery = s.sim.substrate.entities.get_mut(s.refinery).unwrap();
+        *refinery.seldom.radio_contacts = crate::sim::radio::Contacts::with_capacity(1);
+        refinery.seldom.radio_contacts.insert(second).unwrap();
+        let old_owner = s.sim.substrate.entities.get(second).unwrap().owner();
+        let russians = s.sim.interner.intern("Russians");
+        s.sim
+            .houses
+            .register(crate::sim::house_state::HouseState::new(
+                russians, 1, None, false, 0, 10,
+            ));
+        s.sim.change_owner_with_rules(
+            s.refinery,
+            russians,
+            &s.rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        assert_eq!(
+            s.sim.substrate.entities.get(second).unwrap().owner(),
+            if sync_owner { russians } else { old_owner },
+            "a WeaponsFactory contact follows BuildingRadioLink.SyncOwner"
+        );
+    }
+}
+
+#[test]
+fn building_radio_link_sync_owner_type_key_overrides_the_global_off() {
+    let mut s = returning_scene();
+    run_until_unloading(&mut s);
+    s.rules.general.phobos_building_radio_link_sync_owner = false;
+    s.rules.set_phobos_for_test(true);
+    let type_id = s
+        .sim
+        .interner
+        .resolve(s.sim.substrate.entities.get(s.refinery).unwrap().type_ref())
+        .to_string();
+    s.rules
+        .object_mut_for_test(&type_id)
+        .expect("refinery type")
+        .phobos_building_radio_link_sync_owner = Some(true);
+    let owner = s.sim.substrate.entities.get(s.miner).unwrap().owner();
+    let russians = s.sim.interner.intern("Russians");
+    s.sim
+        .houses
+        .register(crate::sim::house_state::HouseState::new(
+            russians, 1, None, false, 0, 10,
+        ));
+    s.sim.change_owner_with_rules(
+        s.refinery,
+        russians,
+        &s.rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(
+        s.sim.substrate.entities.get(s.refinery).unwrap().owner(),
+        russians
+    );
+    let after = sample(&s, s.miner);
+    assert_eq!(
+        s.sim.substrate.entities.get(s.miner).unwrap().owner(),
+        owner,
+        "the type override keeps the stock send-away path"
+    );
+    assert!(!after.unloading);
+    assert!(!after.tethered);
+    assert_eq!(after.contact, None);
+}
+
 /// A refinery destroyed under an unloading miner: the NowDead contact loop
 /// (`0x00442511`) sends it RUN_AWAY, so it leaves Unload for Harvest with its
 /// cargo instead of waiting on the rubble. The original Building wrapper

@@ -26,8 +26,8 @@ use crate::render::gpu::GpuContext;
 use crate::render::hud_paint::Material;
 
 use super::state::FrameTimer;
-use panel::{DOT, GREEN, HOT, PanelStats, Part, TRACK, WARM};
 pub use panel::MatchSample;
+use panel::{DOT, GREEN, HOT, PanelStats, Part, TRACK, WARM};
 use view::PanelView;
 
 /// The gap between the panel and the battlefield's or window's top and left
@@ -196,10 +196,7 @@ impl PerformanceOverlay {
     }
 
     /// One finished in-game render's phase spans, for the Most CPU row.
-    pub fn record_render_phases(
-        &self,
-        phases: crate::app::diagnostics::state::RenderPhases,
-    ) {
+    pub fn record_render_phases(&self, phases: crate::app::diagnostics::state::RenderPhases) {
         if self.visible {
             self.frame.borrow_mut().stats.record_render(phases);
         }
@@ -327,21 +324,19 @@ impl PerformanceOverlay {
                 let scale =
                     crate::ui::shell::geom::shell_scale_for_window(size[0] as i32, size[1] as i32)
                         .factor();
-                (PanelPlacement::top_left(dx, dy, size[0] as f32, scale), None)
+                (
+                    PanelPlacement::top_left(dx, dy, size[0] as f32, scale),
+                    None,
+                )
             }
         };
         if frame.stats.due(now) {
             let frame_ms = frame.timer.frame_ms_mean();
             let tps = frame.simulation_rate.tps;
             let gpu_ms = gpu.timer().take_frame_ms();
-            frame.stats.close_window(
-                now,
-                frame_ms,
-                tps,
-                sample,
-                simulation_cpu,
-                gpu_ms,
-            );
+            frame
+                .stats
+                .close_window(now, frame_ms, tps, sample, simulation_cpu, gpu_ms);
         }
         let frame = &mut *frame;
         let mut rows = panel::rows(&frame.stats.shown, self.thread_rows);
@@ -394,10 +389,13 @@ impl PerformanceOverlay {
             _pad: 0.0,
             native_z_origin_y: 0.0,
             native_z_pan: 0.0,
+            subpixel_offset: [0.0; 2],
         };
         gpu.queue()
             .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&camera));
-        frame.pool.upload(gpu, POOL_KEY, frame.view.painted().instances());
+        frame
+            .pool
+            .upload(gpu, POOL_KEY, frame.view.painted().instances());
         let view = destination.create_view(&wgpu::TextureViewDescriptor::default());
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Window FPS"),

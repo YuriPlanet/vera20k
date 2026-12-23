@@ -224,7 +224,7 @@ fn prepare(row: &Value) -> Scene {
         .setter_force_reassign
         .set_for_test(byte(&native["force_reassign"]) != 0);
     entity
-        .lift
+        .lift_mut()
         .set_swap_active_for_test(byte(&native["swap_6ad"]) != 0);
     // Preserve unrelated Rust scheduler fields while supplying the recorded words.
     let mission = hot.mission_mut();
@@ -329,7 +329,7 @@ fn assert_boundary(scene: &Scene, row: &Value, expected: &Value, context: &str) 
         "{context}: force"
     );
     assert_eq!(
-        entity.lift.swap_active(),
+        entity.lift().swap_active(),
         byte(&foot["swap_6ad"]) != 0,
         "{context}: Foot swap"
     );
@@ -427,7 +427,7 @@ fn owned_state(entity: &GameEntity, mission: crate::sim::mission::MissionCom) ->
         &entity.foot_speed,
         ground_pose::position_world_coord(&entity.position),
         &mission,
-        entity.lift.swap_active(),
+        entity.lift().swap_active(),
     ))
     .unwrap()
 }
@@ -469,7 +469,7 @@ fn replay(row: &Value) {
             }
             "swap_end_refusal" | "successful_end" => {
                 entity
-                    .lift
+                    .lift_mut()
                     .set_swap_active_for_test(byte(&before["state"]["foot"]["swap_6ad"]) != 0);
             }
             _ => {}

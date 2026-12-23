@@ -11,8 +11,7 @@ Select the mod as usual. VERA can read literal filename replacements from a
 `EXPANDMD%02d.MIX` with `ORCH%02d.MIX` and `RULESMD.INI` with `ORCHARD.INI`
 makes VERA look for `orchard.ini` in the usual loose-file and archive order,
 including `orch99.mix` down to `orch00.mix`. VERA reads the records without
-executing the DLL.
-[PETool patch format](https://github.com/CnCNet/petool#patch-section)
+executing the DLL (reading the static PETool patch section format).
 
 The DLL must have a readable patch table and declare hooks, either in the DLL
 or in a matching `.dll.inj` file. In a loose folder VERA considers eligible
@@ -94,7 +93,7 @@ unimplemented gameplay key.
 
 ## Classic Red Alert 2 folder mods
 
-For a selected mod without loading declarations or a CnCNet client catalog,
+For a selected mod without loading declarations or an external client catalog,
 VERA looks for `rules.ini`, `art.ini`, `ai.ini` or `mpmodes.ini` in the
 mod itself, including standard numbered `expandNN.mix` archives. It chooses
 the RA2 family only when the package has no corresponding Yuri’s Revenge
@@ -129,13 +128,14 @@ rules. Numbered map and movie media keep their base `mapsNN.mix` and
 `moviesNN.mix` fallbacks, and VERA still adds `theme.mix` after the selected
 expansion theme archive. No directory-wide archive scan is added.
 
-`[Extensions] Ares=yes` declares a requirement before startup reads any game
-INI. With the player's Ares setting on Auto, it uses Ares reading for this
-launch. Off refuses the mod and explains how to enable it. The saved player
-setting is unchanged. See [Ares](ares.md#the-ares-setting). A declaration does
-not load a DLL or supply missing files.
-Ares is currently the supported declaration. Any other extension marked as
-required is refused instead of being silently ignored.
+`[Extensions]` declares extension requirements before startup reads any game
+INI (`Ares=yes`, `Kratos=yes`, or `Phobos=yes`). With the player's setting for
+that extension on Auto, it turns that extension on for this launch. Off refuses
+the mod and explains how to enable it. The saved player setting is unchanged.
+See [Ares](ares.md#the-ares-setting), [Kratos](kratos.md), and
+[Phobos](phobos.md#the-phobos-switch). A declaration does not load a DLL or
+supply missing files. Any other extension marked as required is refused instead
+of being silently ignored.
 
 The process asset owner freezes the chosen files and archive names. Recovery
 uses that same choice rather than rereading a changed manifest or guessing

@@ -4,7 +4,8 @@ import {
   type LocalMapEntry,
 } from "../backend/tauriBridge";
 import { openColorPickerMenu } from "../features/colorPicker";
-import { currentDefaults, offlineCheats } from "../state/matchDefaults";
+import { skirmishSidePools } from "../features/skirmishCountries";
+import { offlineCheats } from "../state/matchDefaults";
 import { renderRuleSummary } from '../features/ruleSummary';
 import { playText } from "../features/playText";
 import { openRulePresets, alignSkirmishTeams } from "../features/rulePresets";
@@ -23,7 +24,7 @@ import {
   type SeatCounts,
   type SpawnPoint,
   type TeamSeatView,
-  type TeamToolId,
+  type SkirmishTeamToolId,
 } from "../features/teamTools";
 import { scheduleSkirmishPersist } from "../state/persistence";
 import { L, esc, state, tr } from "../state/store";
@@ -52,13 +53,12 @@ import {
 } from "../ui/rosterAndLobbyFormat";
 
 export interface SkirmishViewContext {
-  setOriginalAi: (enabled: boolean) => Promise<void>;
   renderAll: () => void;
   getPreflightSnapshot: () => PreflightEngineSnapshot;
   getPreflightBannerHandlers: () => PreflightBannerHandlers;
   addSkirmishAiToTeam: (teamIdx: number, maxSeats: number, difficulty?: AiDifficultyCode) => void;
   applySkirmishSeatAction: (action: SeatActionId, maxSeats: number, mapWaypoints?: number) => void;
-  applySkirmishTeamTool: (tool: TeamToolId, maxSeats: number, maxTeams: number, spawns: readonly SpawnPoint[]) => void;
+  applySkirmishTeamTool: (tool: SkirmishTeamToolId, maxSeats: number, maxTeams: number, spawns: readonly SpawnPoint[]) => void;
   openLocalMapLightbox: (entry: LocalMapEntry | null, mapPath: string, preview: HdMapPreview | null) => void;
   openRandomMapModal: (initialShareCode?: string, target?: "skirmish" | "room") => void;
   openSkirmishMapPickerModal: () => void;
@@ -83,6 +83,12 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
   const rTr = tr().room;
   const sk = state.skirmish;
   const countries = getSelectableCountries();
+  const sidePools = skirmishSidePools(state.engine.liveProbeJson?.countries);
+  const countryWidth = sidePools.some((pool) =>
+    pool.indices.length || sk.seats.some((seat) => seat.sideIndex === pool.value)
+  )
+    ? 'sk-country-sides'
+    : 'w-24 xl:w-28';
   const colors = getSelectableColors();
   const modes = state.engine.liveProbeJson?.game_modes?.length
     ? state.engine.liveProbeJson.game_modes
@@ -131,7 +137,7 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
     }
   });
   const humanSeat = sk.seats.find((s) => !s.isAi);
-  const busy = Boolean(state.engine.running) || state.engine.probing || state.engine.savingSkirmishRules;
+  const busy = Boolean(state.engine.running) || state.engine.probing;
 
   // Build clean Room-Studio-style team groups
   type SkGroup = { idx: number; title: string; seats: typeof sk.seats; cap: number };
@@ -172,8 +178,6 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
   const showMoreOptions = Boolean(sk.moreOptionsOpen);
   const manyStarts = (hdForMap?.markers.length ?? 0) > 16;
   const cheats = offlineCheats('skirmish');
-  const originalAi = currentDefaults()?.originalAi;
-  if (originalAi) activeExtraTags.push(playText('originalAI'));
   if (cheats) activeExtraTags.push(playText('cheats'));
 
   const renderSkSwitch = (id: string, label: string, checked: boolean) => `
@@ -222,7 +226,10 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
             ${renderNameSizedSelectHtml(
               'sk-team-menu',
               tr().teamTools.quickTeamSetup,
-              renderTeamMenuOptionsHtml(skSeatViews, false, isFfaMode ? 0 : maxTeams, true)
+              renderTeamMenuOptionsHtml(skSeatViews, false, isFfaMode ? 0 : maxTeams, true, {
+                picks: sk.seats.map((seat) => seat.start),
+                spawns: hdForMap?.markers ?? [],
+              })
             )}
             ${renderNameSizedSelectHtml('sk-seat-menu', tr().teamTools.bulkSeatActions, renderSeatMenuOptionsHtml(skSeatCounts, skExtraSeatActions))}
           </div>
@@ -276,6 +283,7 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
                               seat.sideIndex < 0
                                 ? null
                                 : countries.find((c) => c.index === seat.sideIndex) || null;
+                            const pickedSide = sidePools.find((pool) => pool.value === seat.sideIndex);
                             const seatFlagCode = resolveSkirmishCountryFlag(matchedCountry);
                             const seatFlagHtml = renderFlagSvg(seatFlagCode, {
                               width: 18,
@@ -283,8 +291,13 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
                             });
                             return `<span class="inline-flex items-center gap-1.5 shrink-0">
                               <span data-sk-country-flag="${safeSkSeatId}" class="inline-flex items-center justify-center w-[18px] shrink-0">${seatFlagHtml}</span>
-                              <select data-sk-country="${safeSkSeatId}" class="inline-select h-6 pl-2 text-[13px] w-24 xl:w-28 cursor-pointer">
-                                <option value="-1" data-flag="random" ${!matchedCountry ? 'selected' : ''}>${esc(tr().countries.Random || 'Random')}</option>
+                              <select data-sk-country="${safeSkSeatId}" class="inline-select h-6 pl-2 text-[13px] ${countryWidth} cursor-pointer">
+                                <option value="-1" data-flag="random" ${!matchedCountry && !pickedSide ? 'selected' : ''}>${esc(tr().countries.Random || 'Random')}</option>
+                                ${sidePools.map((pool) => {
+                                  const selected = pickedSide === pool;
+                                  if (!selected && !pool.indices.length) return '';
+                                  return `<option value="${pool.value}" data-flag="random" ${selected ? 'selected' : ''} ${pool.indices.length ? '' : 'disabled'}>${esc(tr().countries[pool.label])}</option>`;
+                                }).join('')}
                                 ${countries
                                   .map((c) => {
                                     const fl = resolveSkirmishCountryFlag(c);
@@ -445,13 +458,9 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
           </div>
         </div>
         <div data-scroll-key="sk-more-options-scroll" class="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3 text-xs">
-          ${cheats !== undefined || originalAi !== undefined ? `
+          ${cheats !== undefined ? `
             <div class="recessed-panel rounded-[3px] px-3.5 py-2 space-y-2">
-              ${originalAi !== undefined ? `<div>
-                ${renderSkSwitch('sk-original-ai', playText('originalAI'), originalAi)}
-                <p class="text-[12px] text-[#98bbde]">${esc(state.engine.savingSkirmishRules ? playText('check') : playText('aiHelp'))}</p>
-              </div>` : ''}
-              ${cheats !== undefined ? renderSkSwitch('sk-cheats', playText('cheats'), cheats) : ''}
+              ${renderSkSwitch('sk-cheats', playText('cheats'), cheats)}
             </div>` : ''}
           <div class="recessed-panel rounded-[3px] p-3.5">
             <label class="flex items-center justify-between gap-3 min-w-0 text-[#98bce4]">
@@ -513,7 +522,7 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
     renderAll();
   });
   document.getElementById('sk-presets')?.addEventListener('click', () =>
-    openRulePresets(modes.map(m => m.id), renderAll, ctx.setOriginalAi));
+    openRulePresets(modes.map(m => m.id), renderAll));
   document.getElementById('sk-more-options-btn')?.addEventListener('click', () => {
     sk.moreOptionsOpen = true;
     renderAll();
@@ -524,7 +533,6 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
   });
   document.getElementById('sk-more-options-reset')?.addEventListener('click', () => {
     const wasFfa = sk.gameMode === 2;
-    if (originalAi) void ctx.setOriginalAi(false);
     sk.cheats = false;
     sk.gameMode = modes.some(m => m.id === 1) ? 1 : modes[0].id;
     sk.techLevel = 10;
@@ -557,7 +565,7 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
   });
   document.getElementById('sk-team-menu')?.addEventListener('change', (e) => {
     const sel = e.target as HTMLSelectElement;
-    const val = sel.value as TeamToolId | '';
+    const val = sel.value as SkirmishTeamToolId | '';
     sel.value = '';
     if (val) {
       applySkirmishTeamTool(val, mapWaypoints, isFfaMode ? 0 : maxTeams, hdForMap?.markers ?? []);
@@ -595,7 +603,9 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
     };
   });
   stage.querySelectorAll<HTMLSelectElement>('[data-sk-country]').forEach((el) => {
+    el.title = el.selectedOptions[0]?.textContent ?? '';
     el.onchange = () => {
+      el.title = el.selectedOptions[0]?.textContent ?? '';
       const s = sk.seats.find((x) => x.id === el.dataset.skCountry);
       if (s) {
         s.sideIndex = Number(el.value);
@@ -744,11 +754,6 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
       if (rerender) renderAll();
     };
   };
-  const ai = stage.querySelector<HTMLInputElement>('#sk-original-ai');
-  if (ai) {
-    ai.disabled = busy;
-    ai.onchange = () => { void ctx.setOriginalAi(ai.checked); };
-  }
   wireSkSwitch('sk-cheats', (v) => { sk.cheats = v; });
   wireSkSwitch('sk-opt-short', (v) => {
     sk.shortGame = v;

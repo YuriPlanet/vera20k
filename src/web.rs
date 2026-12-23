@@ -349,6 +349,19 @@ pub fn remove_mod(folder: &str) -> Result<u32, JsValue> {
     Ok(crate::util::file_system::forget_tree(path) as u32)
 }
 
+/// The launcher's content decoder (`vera:decoder@1.0`) and the session blob it reads its keys
+/// from, for the encrypted maps and mods the next games and probes read: call it before them,
+/// between launches as other imports. A later call replaces the decoder and its keys.
+#[wasm_bindgen]
+pub fn set_content_decoder(decoder: Vec<u8>, session: Vec<u8>) -> Result<(), JsValue> {
+    idle("Set the content decoder")?;
+    crate::app::content_decoder::install_replacing(crate::util::content_crypt::Handoff {
+        decoder,
+        session,
+    })
+    .map_err(|message| JsValue::from_str(&message))
+}
+
 /// The mod the next `start_spawn`, `start_game` or `probe` plays: a folder
 /// imported with `import_mod_file`, or none for the original game. It reads
 /// as VERA.INI's `[Paths] Mod` does on the desktop (app::mods).
@@ -647,10 +660,10 @@ pub fn can_start_spawn() -> bool {
 
 fn read_spawn(
     spawn_ini: String,
-) -> Result<crate::app::frontend::cncnet_spawn::SpawnRequest, JsValue> {
+) -> Result<crate::app::frontend::spawn_ini::SpawnRequest, JsValue> {
     let path = format!("{SPAWN_DIRECTORY}/spawn.ini");
     crate::util::file_system::import_file(&path, spawn_ini.into_bytes());
-    crate::app::frontend::cncnet_spawn::SpawnRequest::read(std::path::Path::new(&path))
+    crate::app::frontend::spawn_ini::SpawnRequest::read(std::path::Path::new(&path))
         .map_err(|error| JsValue::from_str(&format!("{error:#}")))
 }
 
@@ -693,9 +706,10 @@ pub fn probe(map_name: Option<String>) -> Result<String, JsValue> {
         // The mod `set_mod` chose, as VERA.INI names it on the desktop.
         crate::app::mods::launch_mod(&config.paths, None)
             .map_err(|message| JsValue::from_str(&message))?,
-        // The Ares setting the browser's VERA.INI holds, as its start reads it.
+        // The extension settings the browser's VERA.INI holds, as its start reads them.
         profile.ares(),
         profile.kratos(),
+        profile.phobos(),
         None,
     )
     .map_err(error)?;
@@ -719,7 +733,7 @@ pub fn probe_start(spawn_name: String) -> Result<String, JsValue> {
         )));
     }
     let request =
-        crate::app::frontend::cncnet_spawn::SpawnRequest::read_preview(std::path::Path::new(&path))
+        crate::app::frontend::spawn_ini::SpawnRequest::read_preview(std::path::Path::new(&path))
             .map_err(error)?;
     let config = crate::util::config::GameConfig::load().map_err(error)?;
     let profile = crate::app::spawn_probe::existing_profile(config.paths.settings_dir());
@@ -729,6 +743,7 @@ pub fn probe_start(spawn_name: String) -> Result<String, JsValue> {
         &profile,
         crate::app::mods::launch_mod(&config.paths, None)
             .map_err(|message| JsValue::from_str(&message))?,
+        None,
         None,
         request,
     )
@@ -751,6 +766,7 @@ pub fn probe_art() -> Result<String, JsValue> {
         &profile,
         crate::app::mods::launch_mod(&config.paths, None)
             .map_err(|message| JsValue::from_str(&message))?,
+        None,
         None,
     )
     .map_err(error)?;

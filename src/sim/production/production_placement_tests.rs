@@ -22,7 +22,57 @@ use crate::sim::world::Simulation;
 use super::tests::{
     build_catalog_rules, placement_radius_rules, spawn_structure, stamp_type_foundation,
 };
+
+mod refund_log_capture {
+    use std::sync::{Mutex, OnceLock};
+
+    static MESSAGES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    struct Logger;
+
+    impl log::Log for Logger {
+        fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+            metadata.level() <= log::Level::Warn
+        }
+
+        fn log(&self, record: &log::Record<'_>) {
+            if self.enabled(record.metadata()) {
+                MESSAGES
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(record.args().to_string());
+            }
+        }
+
+        fn flush(&self) {}
+    }
+
+    static LOGGER: Logger = Logger;
+
+    pub(super) fn install() {
+        static ONCE: OnceLock<()> = OnceLock::new();
+        ONCE.get_or_init(|| {
+            let _ = log::set_logger(&LOGGER);
+            log::set_max_level(log::LevelFilter::Warn);
+        });
+    }
+
+    pub(super) fn mark() -> usize {
+        MESSAGES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
+    }
+
+    pub(super) fn messages_since(mark: usize) -> Vec<String> {
+        let messages = MESSAGES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        messages[mark.min(messages.len())..].to_vec()
+    }
+}
 use crate::rules::art_data::ArtRegistry;
+use crate::sim::game_entity::GameEntityFixtures;
 use crate::sim::mission::MissionType;
 use crate::sim::world::cost_of;
 
@@ -792,6 +842,49 @@ fn free_unit_search_asks_wheel_ground_whatever_the_free_units_speed_type() {
 }
 
 #[test]
+fn refinery_refund_warning_names_a_repeated_house_by_its_stored_name() {
+    use crate::sim::house_state::HouseState;
+    use crate::util::native_x87::NativeF32Bits;
+
+    refund_log_capture::install();
+    let mut sim = placement_sim();
+    let rules = stock_refinery_completion_rules();
+    sim.session.set_binary_frame_for_test(0);
+    let country = sim.interner.intern("Americans");
+    let duplicate = sim.interner.intern("\0HOUSE:7:RefundOwner");
+    let mut house = HouseState::new(duplicate, 0, Some(country), true, 5000, 10);
+    house.initialize_scenario_name("RefundOwner");
+    sim.houses_mut_for_test().register(house);
+    let owner = sim.interner.resolve(duplicate).to_owned();
+    let marker = refund_log_capture::mark();
+    let mut grid = PathGrid::new(64, 64);
+    spawn_structure(&mut sim, &rules, 1, &owner, "GACNST", 14, 20);
+    let refinery_id = ready_and_place(&mut sim, &rules, &owner, "GAREFN", 20, 20);
+    block_building_foundation(&mut grid, &rules, "GAREFN", 20, 20);
+    // Every Wheel candidate is impassable for the Track free unit, so the
+    // primary cell and both fallback searches refuse it and it is refunded.
+    install_refinery_test_terrain_on(&mut sim, |cell| {
+        cell.speed_costs.track = Some(NativeF32Bits::POSITIVE_ZERO);
+        cell.base_speed_costs.track = Some(NativeF32Bits::POSITIVE_ZERO);
+    });
+    set_ticks_until_completion(&mut sim, refinery_id, 1);
+    let completion = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+    assert!(!completion.spawned_entities);
+    assert!(unit_ids(&sim, &owner, "CMIN").is_empty());
+    let warning = refund_log_capture::messages_since(marker)
+        .into_iter()
+        .find(|line| {
+            // Other tests of this process log the same refusal.
+            line.contains("could not place free unit") && line.contains("RefundOwner")
+        })
+        .expect("refused free unit must log its refund");
+    assert!(warning.contains("refunded"), "{warning}");
+    assert!(warning.contains("to RefundOwner"), "{warning}");
+    assert!(!warning.contains("HOUSE:") && !warning.contains('\0'), "{warning}");
+    assert_eq!(sim.house_display_name(duplicate), "RefundOwner");
+}
+
+#[test]
 fn place_ready_building_requires_base_normal_provider_within_adjacent_range() {
     let rules = placement_radius_rules();
 
@@ -1477,6 +1570,11 @@ fn a_hover_pad_grand_opening_spawns_its_pad_aircraft() {
         Some(plane.stable_id()),
         "HELLO links the aircraft to the pad"
     );
+    assert_eq!(
+        plane.seldom.radio_contacts.slot(0),
+        Some(pad),
+        "aircraft transmits HELLO to the pad so both sides hold the contact"
+    );
 }
 
 /// NPatch bug-fix item 49 (#2954): a manual PLACE from a war factory that is
@@ -1545,4 +1643,261 @@ fn npatch_manual_place_holds_an_unfinished_war_factory_product() {
 #[test]
 fn fix_original_bugs_manual_place_holds_an_unfinished_war_factory_product() {
     npatch_manual_place_holds_an_unfinished_war_factory_product_with(false, true);
+}
+
+/// Kratos `Allow*AsBaseNormal`: rules with one ground unit (`MTNK`), one
+/// jumpjet unit (`JETTANK`), one aircraft (`HORNET`) and one stock building.
+fn kratos_base_normal_rules(
+    combat: &str,
+    ground_extra: &str,
+    jumpjet_extra: &str,
+    aircraft_extra: &str,
+) -> RuleSet {
+    let ini = IniFile::from_str(&format!(
+        "[Countries]\n0=Americans\n1=Alliance\n2=Russians\n\
+         [InfantryTypes]\n0=SHOCK\n[VehicleTypes]\n0=MTNK\n1=JETTANK\n\
+         [AircraftTypes]\n0=HORNET\n[BuildingTypes]\n0=GACNST\n1=GAPOWR\n\
+         [CombatDamage]\n{combat}\n\
+         [GACNST]\nOwner=Americans,Alliance,Russians\nStrength=1000\nArmor=wood\n\
+         Foundation=2x2\nBaseNormal=yes\nFactory=BuildingType\n\
+         [GAPOWR]\nOwner=Americans,Alliance,Russians\nStrength=750\nArmor=wood\n\
+         Foundation=2x2\nAdjacent=0\n\
+         [SHOCK]\nOwner=Americans,Alliance,Russians\nStrength=100\nArmor=none\n\
+         Speed=4\nSpeedType=Foot\nLocomotor={{4A582744-9839-11D1-B709-00A024DDAFD1}}\n{ground_extra}\n\
+         [MTNK]\nOwner=Americans,Alliance,Russians\nStrength=300\nArmor=heavy\n\
+         Speed=6\nSpeedType=Track\nLocomotor={{4A582741-9839-11D1-B709-00A024DDAFD1}}\n{ground_extra}\n\
+         [JETTANK]\nOwner=Americans,Alliance,Russians\nStrength=300\nArmor=heavy\n\
+         Speed=8\nSpeedType=Track\nLocomotor={{92612C46-F71F-11D1-AC9F-006008055BB5}}\n{jumpjet_extra}\n\
+         [HORNET]\nOwner=Americans,Alliance,Russians\nStrength=200\nArmor=light\n\
+         Speed=14\nSpeedType=Fly\nLocomotor={{4A582746-9839-11D1-B709-00A024DDAFD1}}\n{aircraft_extra}\n\
+         [Clear]\nBuildable=yes\n"
+    ));
+    RuleSet::from_ini_with_fixed_art_for_test(
+        &ini,
+        &IniFile::from_str("[GACNST]\nFoundation=2x2\n[GAPOWR]\nFoundation=2x2\n"),
+    )
+    .expect("Kratos BaseNormal placement rules should parse")
+}
+
+fn register_test_owner(sim: &mut Simulation, owner: &str) -> crate::sim::intern::InternedId {
+    let owner_id = sim.interner.intern(owner);
+    sim.houses.get_or_register_for_test(owner_id, || {
+        crate::sim::house_state::HouseState::new(owner_id, 0, None, true, 50_000, 10)
+    });
+    owner_id
+}
+
+fn spawn_test_unit(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    type_id: &str,
+    owner: &str,
+    rx: u16,
+    ry: u16,
+) -> u64 {
+    register_test_owner(sim, owner);
+    sim.spawn_object(type_id, owner, rx, ry, 0, rules)
+        .unwrap_or_else(|| panic!("{type_id} should spawn"))
+}
+
+fn unit_ring_origins(sim: &Simulation, rules: &RuleSet, owner: &str) -> Vec<(u16, u16)> {
+    let owner_id = sim.interner.get(owner).expect("owner interned");
+    sim.build_area_origin_cells(&rules, owner_id, rules.object("GAPOWR").unwrap())
+}
+
+#[test]
+fn kratos_unit_base_normal_lends_its_cell_to_the_owner() {
+    let rules = kratos_base_normal_rules("AllowUnitAsBaseNormal=yes", "BaseNormal=yes", "", "");
+    let mut sim = placement_sim();
+    spawn_test_unit(&mut sim, &rules, "MTNK", "Americans", 12, 10);
+    let owner = sim.interner.get("Americans").unwrap();
+    assert_eq!(sim.build_area_provider_cells(&rules, owner), vec![(12, 10)]);
+
+    let obj = rules.object("GAPOWR").unwrap();
+    assert!(sim.is_within_build_area(&rules, "Americans", obj, 13, 10));
+    assert!(unit_ring_origins(&sim, &rules, "Americans").contains(&(13, 10)));
+    assert!(
+        !sim.is_within_build_area(&rules, "Russians", obj, 13, 10),
+        "an enemy unit lends no base area"
+    );
+    spawn_structure(&mut sim, &rules, 99, "Americans", "GACNST", 50, 50);
+    ready_building(&mut sim, &rules, "Americans", "GAPOWR");
+    assert!(
+        place_building(&mut sim, &rules, "Americans", "GAPOWR", (13, 10), None),
+        "authoritative placement admits the unit's build area"
+    );
+}
+
+#[test]
+fn kratos_unit_base_normal_needs_the_global_switch() {
+    let rules = kratos_base_normal_rules("", "BaseNormal=yes", "", "");
+    assert!(
+        rules.kratos(),
+        "the per-unit BaseNormal key turns Kratos on"
+    );
+    let mut sim = placement_sim();
+    spawn_test_unit(&mut sim, &rules, "MTNK", "Americans", 12, 10);
+    let owner = sim.interner.get("Americans").unwrap();
+    assert!(sim.build_area_provider_cells(&rules, owner).is_empty());
+    let obj = rules.object("GAPOWR").unwrap();
+    assert!(!sim.is_within_build_area(&rules, "Americans", obj, 13, 10));
+}
+
+#[test]
+fn kratos_unit_base_normal_ally_override_uses_kratos_can_be_base() {
+    let rules = kratos_base_normal_rules(
+        "AllowUnitAsBaseNormal=yes",
+        "BaseNormal=yes\nEligibileForAllyBuilding=yes",
+        "",
+        "",
+    );
+    let mut sim = placement_sim();
+    sim.session.game_options_mut_for_test().build_off_ally = false;
+    spawn_test_unit(&mut sim, &rules, "MTNK", "Alliance", 12, 10);
+    register_test_owner(&mut sim, "Americans");
+    mark_allied(&mut sim, "Americans", "Alliance");
+    let owner = sim.interner.get("Americans").unwrap();
+    assert_eq!(sim.build_area_provider_cells(&rules, owner), vec![(12, 10)]);
+    let obj = rules.object("GAPOWR").unwrap();
+    // Kratos CanBeBase tests EligibleForAllyBuilding directly, without the
+    // stock BuildOffAlly game option.
+    assert!(!sim.session.game_options().build_off_ally);
+    assert!(sim.is_within_build_area(&rules, "Americans", obj, 13, 10));
+    assert!(
+        !sim.is_within_build_area(&rules, "Russians", obj, 13, 10),
+        "a non-allied house cannot build there"
+    );
+}
+
+#[test]
+fn kratos_unit_base_normal_ally_requires_eligible() {
+    let rules = kratos_base_normal_rules("AllowUnitAsBaseNormal=yes", "BaseNormal=yes", "", "");
+    let mut sim = placement_sim();
+    spawn_test_unit(&mut sim, &rules, "MTNK", "Alliance", 12, 10);
+    register_test_owner(&mut sim, "Americans");
+    mark_allied(&mut sim, "Americans", "Alliance");
+    let owner = sim.interner.get("Americans").unwrap();
+    assert!(sim.build_area_provider_cells(&rules, owner).is_empty());
+    let obj = rules.object("GAPOWR").unwrap();
+    assert!(!sim.is_within_build_area(&rules, "Americans", obj, 13, 10));
+}
+
+#[test]
+fn kratos_aircraft_cannot_lend_base_area() {
+    let rules = kratos_base_normal_rules(
+        "AllowUnitAsBaseNormal=yes\nAllowJumpjetAsBaseNormal=yes",
+        "",
+        "",
+        "BaseNormal=yes\nEligibileForAllyBuilding=yes",
+    );
+    let mut sim = placement_sim();
+    spawn_test_unit(&mut sim, &rules, "HORNET", "Americans", 12, 10);
+    let owner = sim.interner.get("Americans").unwrap();
+    assert!(
+        sim.build_area_provider_cells(&rules, owner).is_empty(),
+        "mobile nodes exclude AircraftType"
+    );
+    let obj = rules.object("GAPOWR").unwrap();
+    assert!(!sim.is_within_build_area(&rules, "Americans", obj, 13, 10));
+}
+
+#[test]
+fn kratos_jumpjet_stationary_counts_but_moving_needs_the_jumpjet_switch() {
+    let moving_off =
+        kratos_base_normal_rules("AllowUnitAsBaseNormal=yes", "", "BaseNormal=yes", "");
+    let mut sim = placement_sim();
+    let unit = spawn_test_unit(&mut sim, &moving_off, "JETTANK", "Americans", 12, 10);
+    let owner = sim.interner.get("Americans").unwrap();
+    assert_eq!(
+        sim.build_area_provider_cells(&moving_off, owner),
+        vec![(12, 10)],
+        "a stationary jumpjet is an ordinary unit"
+    );
+    {
+        let entity = sim.substrate.entities.get_mut(unit).unwrap();
+        let runtime = entity
+            .locomotor
+            .as_mut()
+            .and_then(|loco| loco.jumpjet_runtime_mut())
+            .expect("jumpjet runtime");
+        *runtime = runtime.clone().with_moving_for_test(true);
+    }
+    assert!(
+        sim.build_area_provider_cells(&moving_off, owner).is_empty(),
+        "a moving jumpjet is excluded without AllowJumpjetAsBaseNormal"
+    );
+
+    let moving_on = kratos_base_normal_rules(
+        "AllowUnitAsBaseNormal=yes\nAllowJumpjetAsBaseNormal=yes",
+        "",
+        "BaseNormal=yes",
+        "",
+    );
+    let mut sim = placement_sim();
+    let unit = spawn_test_unit(&mut sim, &moving_on, "JETTANK", "Americans", 12, 10);
+    {
+        let entity = sim.substrate.entities.get_mut(unit).unwrap();
+        let runtime = entity
+            .locomotor
+            .as_mut()
+            .and_then(|loco| loco.jumpjet_runtime_mut())
+            .expect("jumpjet runtime");
+        *runtime = runtime.clone().with_moving_for_test(true);
+    }
+    let owner = sim.interner.get("Americans").unwrap();
+    assert_eq!(
+        sim.build_area_provider_cells(&moving_on, owner),
+        vec![(12, 10)]
+    );
+}
+
+#[test]
+fn kratos_jumpjet_switch_works_without_the_unit_switch() {
+    let rules = kratos_base_normal_rules("AllowJumpjetAsBaseNormal=yes", "", "BaseNormal=yes", "");
+    let mut sim = placement_sim();
+    let unit = spawn_test_unit(&mut sim, &rules, "JETTANK", "Americans", 12, 10);
+    {
+        let entity = sim.substrate.entities.get_mut(unit).unwrap();
+        let runtime = entity
+            .locomotor
+            .as_mut()
+            .and_then(|loco| loco.jumpjet_runtime_mut())
+            .expect("jumpjet runtime");
+        *runtime = runtime.clone().with_moving_for_test(true);
+    }
+    let owner = sim.interner.get("Americans").unwrap();
+    assert_eq!(sim.build_area_provider_cells(&rules, owner), vec![(12, 10)]);
+}
+
+#[test]
+fn kratos_mobile_provider_joins_batched_build_area_and_respects_bounds() {
+    let rules = kratos_base_normal_rules("AllowUnitAsBaseNormal=yes", "BaseNormal=yes", "", "");
+    let mut sim = placement_sim();
+    spawn_test_unit(&mut sim, &rules, "MTNK", "Americans", 12, 10);
+    let owner = sim.interner.get("Americans").unwrap();
+    let providers = |bounds| {
+        crate::sim::production::BuildAreaProviders::of_in_bounds(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.house_alliances,
+            &sim.houses,
+            &rules,
+            owner,
+            bounds,
+        )
+    };
+    let obj = rules.object("GAPOWR").unwrap();
+    let all = providers(None);
+    assert!(all.admits(obj, 13, 10));
+    assert!(!all.admits(obj, 20, 10));
+    let kept = providers(Some((12, 10, 12, 10)));
+    assert!(kept.admits(obj, 13, 10));
+    let excluded = providers(Some((13, 10, 13, 10)));
+    assert!(
+        !excluded.admits(obj, 13, 10),
+        "a mobile provider outside provider_bounds is not collected"
+    );
 }

@@ -4,7 +4,7 @@
 
 //! VERA20k client services layer (`vera20k-app-services`): LAN service,
 //! online HTTPS/relay live service, lobby phrase localization, services
-//! protocol vocabulary, and external spawn room / CnCNet spawn request codecs.
+//! protocol vocabulary, and external spawn room / spawn.ini request codecs.
 //!
 //! Sits strictly above `vera20k-app-match` and `vera20k-app-leaf` (`render`/
 //! `ui`/`audio`/`i18n` and the engine crates up to `vera20k-sim` and
@@ -59,7 +59,7 @@ pub mod app {
     pub mod frontend {
         pub use vera20k_app_leaf::app::frontend::*;
 
-        pub mod cncnet_spawn;
+        pub mod spawn_ini;
     }
 
     pub mod lan_service;

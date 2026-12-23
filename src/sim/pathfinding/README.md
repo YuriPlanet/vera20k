@@ -4,9 +4,9 @@ VERA20K uses [Corridor A*](#corridor-a) by default. The original pathfinder
 uses cell-level A* with the three-level [zone search](zone_search.rs). Cell admission and cost depend
 on direction, layer, the mover, occupancy, bridges and re-path urgency. The first
 node generated for a cell and layer owns it, even if a cheaper route appears later.
-The [path batch](../movement/path_batch.rs) also uses expansion counts to
-choose which re-paths get an answer this frame. An equally short path is therefore
-not sufficient evidence that a different search preserves stock play.
+The [path batch](../movement/path_batch.rs) selects requests by stable id
+within each urgency before work begins. Each search has its own expansion
+limit. Compare the route, arrival time and waits as well as path length.
 
 | Approach | Where it helps | Fit here |
 | --- | --- | --- |
@@ -156,14 +156,18 @@ the [search batch](../movement/path_batch.rs) when the order is accepted.
 The next movement pass can use the route immediately. It still checks
 the driver's live state, the batch budget and the path at the next cell.
 
-The [cell search](core.rs) starts inside the existing zone route. At the
+For a windowed ground route, the [zone search](zone_search.rs) stops one
+level above the finest zones. The corridor can widen into another legal
+cell. Strict routes and retries keep all three levels.
+
+The [cell search](core.rs) starts inside the selected zone route. At the
 edge it keeps untried directions on the heap, with a delay worth two ordinary
 steps. When one of those entries wins, the search opens up and continues
 from its existing frontier. A tank can take a clear side lane when a queue
 makes the direct approach expensive. Every step still needs the mover's
-permission. Both parts of a split expansion count against the batch budget.
+permission. Both parts of a split expansion count against the search limit.
 
-The [priority](corridor.rs) weights eight-way distance by 9/8. For trips
+The [priority](corridor.rs) weights eight-way distance by 7/4. For trips
 longer than eight cells, changing direction costs an extra 1/16 of a step
 to favor straighter approaches to a gap. These are preferences. A unit can
 still turn or wait, and two units can choose the same lane.
@@ -231,7 +235,7 @@ next opening in order. Other lanes keep their routes. At a diagonal
 crossing, the vehicle already moving across the corner gets priority even
 when the other vehicle's destination cell is empty.
 
-The [formation spread](../movement/group_destination.rs) keeps the
+The [formation spread](../formations/group_destination.rs) keeps the
 usual placement probes and the first claim on each slot. When two
 ground vehicles from separate cells would share a slot on a plain move,
 the later vehicle can use its original offset from the group anchor
@@ -274,12 +278,24 @@ search can finish a segment on the marked route once it has gained 24
 cells toward the destination. If the first queue would leave the unit no
 closer, the search continues to the destination. The unit keeps its order
 and plans again as the queue runs out. A moving blocker outside the
-positioning radius costs a short wait on a partial route retry. The driver
-still pays the full avoidance cost at a nearby urgent blockage outside
-the bridge queue described above. Once a
+positioning radius costs a short wait on a partial route retry. Once a
 sparse column is close to an entrance on a long route, local search
 finishes the approach. Vehicles leaving the column no longer change
 the tail's choice of entrance just by dropping out of the scan.
+
+On an urgent retry more than eight cells from its destination, a driver
+away from bridges can queue behind a moving column instead of driving
+around the obstacle. The vehicle ahead must be advancing toward a
+different slot near the driver's own destination, with a second such
+vehicle next to it. The column then costs two jammed steps. A single
+blocker, a shorter trip or a neighbour driving the other way still pays
+the full avoidance cost outside the bridge queue described above. So does
+a column that friendly traffic is about to meet head on. The driver
+follows the line of vehicles in front of the column for up to ten of
+them. A line that ends in a free cell, or at a stopped vehicle with no
+route, still has room to move on. With any other line, and a vehicle up
+to sixteen cells ahead travelling the other way, the driver does not
+queue. Both rules count the player's own vehicles and allies'.
 
 ## Coordinated moves and corners
 
@@ -292,6 +308,22 @@ budgets. A stalled vehicle stops setting the pace. The approach to a
 bridge, the deck and the final parking manoeuvre can use the full budget.
 Ordinary moves keep their own speeds.
 
+With Corridor A* enabled, a tracked or wheeled vehicle on a plain move
+[eases off](../movement/vehicle_follow.rs) when it closes on a slower
+vehicle of the same player on the same straight track, along rows,
+columns and diagonals. It reads the pace of up to three vehicles ahead,
+so the vehicles right behind a slower one slow down with it instead of
+stopping and starting. Beyond the nearest vehicle it counts only one in
+the very next cell that keeps driving straight on, so the second and
+third follower can still close up for a moment. Vehicles farther back
+still close up on the ones in front of them. The limit never adds speed.
+Turns, new destinations, the final positioning step and a stopped vehicle
+ahead keep the ordinary movement and blocked-path rules. A vehicle that
+has not been assigned to a file can merge into a bend that opens during a
+diagonal approach while it is more than half a movement queue from its
+destination. A vehicle waiting behind traffic starts following as soon as
+its lane is clearing, without asking for a new route.
+
 With Corridor A* enabled, [turn guidance](corner.rs) uses the outside
 faces of an obstacle to estimate the available lanes. The inside file
 turns first. Wider files travel farther before turning. The route costs
@@ -300,7 +332,7 @@ checks. A paced group making a small sideways adjustment on open terrain
 can line up early so vehicles reach their slots without a last-cell turn.
 
 When a whole group receives a single move to a clear right-angle exit,
-[slot assignment](../movement/formation_flow.rs) can rotate the footprint
+[slot assignment](../formations/formation_flow.rs) can rotate the footprint
 to match the turn. If the spread would leave vehicles sharing a position,
 it can look for a connected set of open cells around the click. Both
 operations check the proposed placements for every driver. Explicit line
@@ -358,16 +390,13 @@ orders to a cell on the deck keep their ordinary route search.
 
 A click can give every selected unit the same initial destination cell
 ([`click_command`](../../app/input/context_order/click_command.rs)).
-The [command scheduler](../world/command_schedule.rs) can spread a group
+The [group order handler](../world/group_orders.rs) can spread a group
 order across formation slots before individual units ask for a path.
 Sharing the middle of a route can still help when the final cells differ.
 
-The batch still plans a separate path per unit. Over the benchmark's 300 ticks
-the registrations are three quarters of all the search work: 236,000 of the
-323,000 expansions a tick are the registrations, the rest are the jam re-paths,
-and the batch answers about 106 of them a tick under its cap of 256. One shared
-reverse search per goal cell would replace a hundred of those searches with one,
-and each unit's path with a walk down its gradient.
+The batch plans a separate path per unit. The earlier 300-tick profile
+above used the previous scheduler. With a single shared goal cell, a
+reverse search could instead guide many units down the same gradient.
 
 The benchmark's march gives every unit a formation-offset destination, so
 few registrations share an exact goal. A field for a common passage could
@@ -398,13 +427,10 @@ bench=$(python -m tools.cargo_run --resolve sim-bench --profile release)
   --units 20000 --houses 30 --ticks 300 --frame-hashes target/scale/march.hashes
 ```
 
-Set `RA2_DIR` to the retail install. Preserve each build's `march.hashes` before
-running the other and compare every line as well as the batch's answer and deferral
-counts. Actual expansions can differ: they include cancelled speculative work, whose
-amount depends on worker progress. Compare those counts and frame times separately.
-Run the two builds in alternating pairs, not one after the other, and compare the
-fastest run of each: on a loaded machine the second build of a pair otherwise carries
-the machine's drift, and the load moves the frame time by up to 20%.
+Set `RA2_DIR` to the retail install. Preserve each run’s `march.hashes`
+and compare every line across thread counts on the same build. Check the
+batch’s answer counts, waits and expansions separately. Alternate builds
+and report all runs together so machine load is visible.
 
 For both planners, measure shared destinations and formation offsets separately.
 Exercise bridge layers and topology changes and measure arrival and queue delays.

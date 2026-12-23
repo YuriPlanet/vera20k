@@ -66,3 +66,7 @@ Source: `src/Ext/WarheadType/Hooks.cpp`, `src/Ext/WarheadType/Body.cpp`,
 - `sim/combat/receiver_call.rs`: the building receive prelude's self return.
 - `rules/ruleset/config_hash.rs`: the global and per-warhead values enter the
   multiplayer rules digest.
+
+## Known limitation
+
+`Psychedelic=yes` still does not affect the firer (or any unit on the firer's side), even when `AllowDamageOnSelf=yes` lets the blast damage it: the psychedelic stage excludes targets allied to the source house, which includes the firer itself.

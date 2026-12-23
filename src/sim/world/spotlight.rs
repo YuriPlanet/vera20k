@@ -27,16 +27,11 @@ use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::power_system::PowerStates;
-use crate::sim::projectile::ProjectileStore;
-use crate::sim::smudge_grid::SmudgeGrid;
-use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::object_has_trigger_tag;
 use crate::sim::vision::FogState;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::LogicVector;
 use crate::sim::world::gap_generator::building_operational_state;
 use crate::sim::world::gated::LifecycleTestEvents;
-use crate::sim::world::lifecycle::conceal_spotlight_logic;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::lifecycle::register_spotlight_logic;
 use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
@@ -64,21 +59,16 @@ pub(crate) struct Spotlight {
     target: Option<u64>,
     parent: Option<u64>,
     alive: bool,
-    #[serde(skip)]
-    in_logic_vector: bool,
 }
 impl Spotlight {
+    pub(super) fn alive(&self) -> bool {
+        self.alive
+    }
+    pub(crate) fn coord(&self) -> [i32; 3] {
+        self.coord
+    }
     pub(crate) fn stable_id(&self) -> u64 {
         self.stable_id
-    }
-    pub(super) fn in_logic_vector(&self) -> bool {
-        self.in_logic_vector
-    }
-    /// LogicClass membership: RegisterObject sets it (`0x0055BAC6`),
-    /// UnregisterObject clears it (`0x0055BB27`). Only the logic vector's
-    /// owner writes it, and a load rebuilds it from the saved vector.
-    pub(super) fn mark_logic_membership(&mut self, member: bool) {
-        self.in_logic_vector = member;
     }
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -106,11 +96,10 @@ impl SpotlightStore {
         if !self.order.is_empty() {
             b"building-light-objects-v1".hash(h);
             self.order.hash(h);
-            // The derived +98 flag is rebuilt from Logic after load.
             for id in &self.order {
-                let mut light = self.objects[id];
-                light.in_logic_vector = false;
-                light.hash(h);
+                self.objects[id].hash(h);
+                // The last byte of a saved light's digest was always zero.
+                false.hash(h);
             }
         }
     }
@@ -434,25 +423,14 @@ pub(super) fn spotlight_alive(
     spotlights: &crate::sim::world::spotlight::SpotlightStore,
     id: u64,
 ) -> Option<bool> {
-    spotlights.get(id).map(|l| l.alive)
+    spotlights.get(id).map(Spotlight::alive)
 }
 
 pub(super) fn finish_spotlight_retirement(
     substrate: &mut crate::sim::world::ObjectSubstrate,
-    terrain_objects: &mut TerrainObjectStore,
-    projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
-    smudge_grid: Option<&SmudgeGrid>,
     id: u64,
 ) {
-    conceal_spotlight_logic(
-        substrate,
-        terrain_objects,
-        projectiles,
-        waves,
-        smudge_grid,
-        id,
-    );
+    substrate.withdraw_non_actor(id);
     if let Some(light) = substrate.spotlights.get_mut(id) {
         light.alive = false;
     }
@@ -502,15 +480,11 @@ impl Simulation {
         construct_spotlight(
             &mut self.substrate,
             &self.interner,
-            &mut self.terrain_objects,
             self.object_placement_scope.depth(),
             &mut self.native_unique_ids,
             &mut self.lifecycle_test_events,
-            &mut self.projectiles,
-            &mut self.waves,
             self.map.resolved_terrain.as_ref(),
             &self.map.shared_cell_dummy,
-            self.map.smudge_grid.as_ref(),
             self.session.binary_frame(),
             parent_id,
             rules,
@@ -523,15 +497,11 @@ impl Simulation {
 pub(crate) fn construct_spotlight(
     substrate: &mut crate::sim::world::ObjectSubstrate,
     interner: &StringInterner,
-    terrain_objects: &mut TerrainObjectStore,
     object_placement_scope_depth: u32,
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
-    projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
-    smudge_grid: Option<&SmudgeGrid>,
     binary_frame: u32,
     parent_id: u64,
     rules: &RuleSet,
@@ -581,7 +551,6 @@ pub(crate) fn construct_spotlight(
         target: None,
         parent: Some(parent_id),
         alive: true,
-        in_logic_vector: false,
     };
     substrate.spotlights.objects.insert(id, light);
     substrate.spotlights.order.push(id);
@@ -591,16 +560,7 @@ pub(crate) fn construct_spotlight(
     // BuildingLightClass::GetLayer @ 0x004369F0 returns Air (3).
     crate::sim::world::Simulation::submit_object_display(&mut *substrate, id, DisplayLayer::AIR);
     // BuildingLightClass::Unlimbo @ 0x00437050 registers it with Logic;
-    // Limbo @ 0x00437030 is `conceal_spotlight_logic`.
-    register_spotlight_logic(
-        substrate,
-        terrain_objects,
-        lifecycle_test_events,
-        projectiles,
-        waves,
-        smudge_grid,
-        id,
-    );
+    register_spotlight_logic(substrate, lifecycle_test_events, id);
 }
 
 impl Simulation {
@@ -647,15 +607,7 @@ impl Simulation {
             && let Some(light_parent) = spotlight_parent(&self.substrate.spotlights, id)
         {
             self.notify_pointer_expired(id, context);
-            finish_spotlight_destruction(
-                &mut self.substrate,
-                &mut self.terrain_objects,
-                &mut self.projectiles,
-                &mut self.waves,
-                self.map.smudge_grid.as_ref(),
-                id,
-                light_parent,
-            );
+            finish_spotlight_destruction(&mut self.substrate, id, light_parent);
         }
     }
 }
@@ -681,21 +633,10 @@ pub(super) fn spotlight_parent(
 /// announcement ([`spotlight_parent`]).
 pub(super) fn finish_spotlight_destruction(
     substrate: &mut crate::sim::world::ObjectSubstrate,
-    terrain_objects: &mut TerrainObjectStore,
-    projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
-    smudge_grid: Option<&SmudgeGrid>,
     id: u64,
     parent: Option<u64>,
 ) {
-    conceal_spotlight_logic(
-        substrate,
-        terrain_objects,
-        projectiles,
-        waves,
-        smudge_grid,
-        id,
-    );
+    substrate.withdraw_non_actor(id);
     substrate.spotlights.objects.remove(&id);
     substrate.spotlights.order.retain(|&p| p != id);
     substrate
@@ -773,7 +714,7 @@ pub(crate) fn spotlight_object_coord(
     spotlights: &crate::sim::world::spotlight::SpotlightStore,
     id: u64,
 ) -> Option<[i32; 3]> {
-    spotlights.get(id).map(|l| l.coord)
+    spotlights.get(id).map(Spotlight::coord)
 }
 
 /// BuildingLightClass::SetBehaviour @ 0x00436BE0.

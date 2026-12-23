@@ -150,10 +150,10 @@ pub fn visit_starting_mtnk_concrete_attack(
     let native =
         crate::test_fixture::json("tools/spatial_oracle/anytown_damage/mission_test_vectors.json");
     let native = &native["seed0"];
-    let stages = [
-        native["impacts"][0]["overlay_before"].as_u64().unwrap() as u8,
-        native["impacts"][1]["overlay_after"].as_u64().unwrap() as u8,
-        native["impacts"][2]["overlay_after"].as_u64().unwrap() as u8,
+    let stages: [crate::rules::overlay_types::OverlayId; 3] = [
+        native["impacts"][0]["overlay_before"].as_u64().unwrap() as u16,
+        native["impacts"][1]["overlay_after"].as_u64().unwrap() as u16,
+        native["impacts"][2]["overlay_after"].as_u64().unwrap() as u16,
     ];
     let retail =
         std::path::PathBuf::from(std::env::var_os("RA2_DIR").expect("physical retail root"));
@@ -179,7 +179,10 @@ pub fn visit_starting_mtnk_concrete_attack(
     // Periodic frame hashes feed replay and sync checks, which nothing here
     // reads; an interval no tick reaches skips them (11-12% of each frame in
     // this unoptimized test build).
-    scene.runtime.simulation.hash_state_every(std::num::NonZeroU64::MAX);
+    scene
+        .runtime
+        .simulation
+        .hash_state_every(std::num::NonZeroU64::MAX);
     let owner = scene.sim().session().current_house().unwrap();
     let orders: Vec<_> = profile["commands"]
         .as_array()
@@ -469,11 +472,7 @@ pub fn visit_retail_high_bridge_stages(
             .bridge_facts
     };
     let live = |scene: &HeadlessScenario, point: (u16, u16)| {
-        *scene
-            .sim()
-            .overlay_grid()
-            .unwrap()
-            .cell(point.0, point.1)
+        *scene.sim().overlay_grid().unwrap().cell(point.0, point.1)
     };
     let loaded_target = facts(&scene, target);
     assert!(loaded_target.has_structural_bridge());
@@ -735,15 +734,10 @@ fn assert_repaired_ground_row(
     scene: &HeadlessScenario,
     width: std::ops::RangeInclusive<u16>,
     y: u16,
-    overlays: std::ops::RangeInclusive<u8>,
+    overlays: std::ops::RangeInclusive<crate::rules::overlay_types::OverlayId>,
 ) {
     for x in width {
-        let c = scene
-            .sim()
-            .resolved_terrain()
-            .unwrap()
-            .cell(x, y)
-            .unwrap();
+        let c = scene.sim().resolved_terrain().unwrap().cell(x, y).unwrap();
         assert!(
             scene
                 .sim()

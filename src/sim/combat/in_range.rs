@@ -54,7 +54,7 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::air_movement::{
-    flight_predicate_with, is_high_flying, queried_flight_height,
+    flight_predicate_with, is_high_flying, queried_flight_height_with_quiet,
 };
 use crate::sim::movement::ground_pose::{
     object_center_xy, object_get_coords, object_world_z_leptons, position_world_coord,
@@ -172,15 +172,15 @@ fn modified_weapon_range(
 pub(crate) struct RangeMemo {
     /// The attacker's and the target's [`queried_flight_height`]: `None`
     /// unread, `Some(None)` read through the Dummy.
-    attacker_height: Option<Option<i32>>,
-    target_height: Option<Option<i32>>,
+    attacker_high: Option<Option<bool>>,
+    target_high: Option<Option<bool>>,
     weapon_range: Option<i64>,
     /// [`reach_leptons`], by whether the target flies high.
     reach: Option<(bool, i64)>,
     elevation: Option<Option<(i32, i32)>>,
     coords: Option<Option<(i64, i64, i64)>>,
-    /// The flags of the cell under a target point (the bridge ceiling's).
-    ceiling: Option<((i64, i64), u32)>,
+    /// Whether the cell under a target point carries a structural bridge deck.
+    ceiling_bridge: Option<((i64, i64), bool)>,
 }
 
 #[cfg(test)]
@@ -251,7 +251,9 @@ impl RangeMemo {
 
     /// `ObjectClass::IsHighFlying @ 0x005F6B90` (`high`) or
     /// `ObjectClass::IsLowFlying @ 0x005F6B60` of the attacker or the target
-    /// through its kept height, and whether it read a kept height, or none.
+    /// through its kept flight classification, and whether it read a kept
+    /// value, or none.
+    #[inline]
     fn flies(
         &mut self,
         party: Party,
@@ -262,24 +264,65 @@ impl RangeMemo {
         high: bool,
     ) -> (bool, bool) {
         let slot = match party {
-            Party::Attacker => &mut self.attacker_height,
-            Party::Target => &mut self.target_height,
+            Party::Attacker => &mut self.attacker_high,
+            Party::Target => &mut self.target_high,
         };
         let mut quiet = true;
         let on_bridge = status.on_bridge();
+        let threshold = crate::util::lepton::HIGH_FLIGHT_THRESHOLD_LEPTONS as i32;
+        let eval_high = || -> (bool, bool) {
+            let Some(z) = entity.position.exact_z_leptons() else {
+                return (false, true);
+            };
+            if !on_bridge && let Some(cells) = cells {
+                let terrain = cells.terrain();
+                if (0..threshold).contains(&z) && terrain.level_span_min() >= 0 {
+                    let xy = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
+                    if cells.find_world(xy[0], xy[1]).is_some() {
+                        debug_assert_eq!(
+                            crate::sim::movement::air_movement::queried_flight_height(
+                                entity,
+                                false,
+                                Some(cells),
+                            ) >= threshold,
+                            false
+                        );
+                        return (false, true);
+                    }
+                } else if let Some(level) = terrain.uniform_flat_level() {
+                    let xy = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
+                    if cells.find_world(xy[0], xy[1]).is_some() {
+                        let height =
+                            z.wrapping_sub(crate::util::lepton::flat_ground_height_leptons(level));
+                        let is_high = height >= threshold;
+                        debug_assert_eq!(
+                            crate::sim::movement::air_movement::queried_flight_height(
+                                entity,
+                                false,
+                                Some(cells),
+                            ) >= threshold,
+                            is_high
+                        );
+                        return (is_high, true);
+                    }
+                }
+            }
+            let (height, is_quiet) = queried_flight_height_with_quiet(entity, on_bridge, cells);
+            (height >= threshold, is_quiet)
+        };
         let answer = flight_predicate_with(entity, status, Some((rules, interner)), high, || {
-            let height = match *slot {
-                Some(Some(height)) => height,
-                Some(None) => queried_flight_height(entity, on_bridge, cells),
+            let is_high = match *slot {
+                Some(Some(is_high)) => is_high,
+                Some(None) => eval_high().0,
                 None => {
-                    let height = queried_flight_height(entity, on_bridge, cells);
-                    let kept = Self::keeps(|| flight_height_is_quiet(entity, on_bridge, cells));
-                    *slot = Some(kept.then_some(height));
-                    height
+                    let (is_high, is_quiet) = eval_high();
+                    let kept = Self::keeps(|| is_quiet);
+                    *slot = Some(kept.then_some(is_high));
+                    is_high
                 }
             };
             quiet = matches!(slot, Some(Some(_)));
-            height
+            if is_high { threshold } else { 0 }
         });
         (answer, quiet)
     }
@@ -305,21 +348,34 @@ impl RangeMemo {
         drop
     }
 
-    /// The flags of the cell under the target point
-    /// (`MapClass::Get_CellClass_At_Coord @ 0x00565730`), kept when that cell
-    /// is real.
-    fn ceiling_flags(&mut self, (x, y): (i64, i64), cells: &NativeCellQuery<'_>) -> u32 {
-        if let Some((point, flags)) = self.ceiling
+    /// Whether the cell under the target point carries a structural bridge
+    /// deck, kept when that cell is real.
+    #[inline]
+    fn ceiling_has_structural_bridge(
+        &mut self,
+        (x, y): (i64, i64),
+        cells: &NativeCellQuery<'_>,
+    ) -> bool {
+        if let Some((point, has_bridge)) = self.ceiling_bridge
             && point == (x, y)
         {
-            return flags;
+            return has_bridge;
         }
-        let cell = cells.lookup_world(x as i32, y as i32);
-        let flags = cells.flags(cell);
-        if Self::keeps(|| matches!(cell, NativeCellIdentity::Real(_))) {
-            self.ceiling = Some(((x, y), flags));
+        let (has_bridge, is_real) = if !cells.terrain().has_bridge_height_flags()
+            && cells.find_world(x as i32, y as i32).is_some()
+        {
+            (false, true)
+        } else {
+            let cell = cells.lookup_world(x as i32, y as i32);
+            (
+                cells.flags(cell) & 0x100 != 0,
+                matches!(cell, NativeCellIdentity::Real(_)),
+            )
+        };
+        if Self::keeps(|| is_real) {
+            self.ceiling_bridge = Some(((x, y), has_bridge));
         }
-        flags
+        has_bridge
     }
 }
 
@@ -343,7 +399,13 @@ pub(crate) fn flight_height_is_quiet(
         debug_assert!(
             !cells
                 .dummy()
-                .detached_stamps(|| queried_flight_height(entity, on_bridge, Some(cells)))
+                .detached_stamps(|| {
+                    crate::sim::movement::air_movement::queried_flight_height(
+                        entity,
+                        on_bridge,
+                        Some(cells),
+                    )
+                })
                 .1,
             "a flight height called quiet stamped the Dummy"
         );
@@ -540,19 +602,27 @@ fn elevation_drop(
         }
         RangeTarget::Missing => return (None, quiet),
     };
-    let mut height = |[x, y]: [i32; 2]| {
-        let cell = cells.lookup(((x / 256) as i16, (y / 256) as i16));
-        quiet &= matches!(cell, NativeCellIdentity::Real(_));
-        let view = crate::sim::map::bridge_topology::CellBridgeView::from_query(cells, cell);
-        if view.is_anchor()
-            && let Some(deck) = cells.terrain().corrected_high_bridge_deck_at(cell)
-        {
-            return i32::from(deck);
-        }
-        view.effective_height()
+    let attacker_xy = object_center_xy(attacker);
+    let drop = if cells.terrain().uniform_flat_no_cliffs()
+        && cells.find_world(attacker_xy[0], attacker_xy[1]).is_some()
+        && cells.find_world(target_xy[0], target_xy[1]).is_some()
+    {
+        0
+    } else {
+        let mut height = |[x, y]: [i32; 2]| {
+            let cell = cells.lookup(((x / 256) as i16, (y / 256) as i16));
+            quiet &= matches!(cell, NativeCellIdentity::Real(_));
+            let view = crate::sim::map::bridge_topology::CellBridgeView::from_query(cells, cell);
+            if view.is_anchor()
+                && let Some(deck) = cells.terrain().corrected_high_bridge_deck_at(cell)
+            {
+                return i32::from(deck);
+            }
+            view.effective_height()
+        };
+        let firer_height = height(attacker_xy);
+        firer_height.wrapping_sub(height(target_xy)).max(0)
     };
-    let firer_height = height(object_center_xy(attacker));
-    let drop = firer_height.wrapping_sub(height(target_xy)).max(0);
 
     let model = &rules.elevation_model;
     // `IDIV` at `0x006F705A`/`0x006F71D6` faults on the constructor's
@@ -876,7 +946,7 @@ pub(crate) fn compute_range_target(
         // (`0x006F7336`) lifts a marked target under the deck there too, so a
         // cannon at the bridge's ground level can shell neither.
         let rise = (tz as i32).wrapping_sub(src.2 as i32);
-        let flags = memo.ceiling_flags((tx, ty), cells);
+        let has_bridge = memo.ceiling_has_structural_bridge((tx, ty), cells);
         // NPatch (NPExt bug-fix changelog item 84, issue #2948): the ceiling
         // consults the projectile's SubjectToCliffs=. A projectile that
         // ignores cliffs (the retail Ballistic, Lobbed and GrandCannonBall
@@ -884,7 +954,7 @@ pub(crate) fn compute_range_target(
         // levels up; native (0x006F74D7..0x006F7504) refuses regardless of
         // any flag.
         if !(rules.npatch_fixes() && !projectile.subject_to_cliffs)
-            && flags & 0x100 != 0
+            && has_bridge
             && i64::from(rise) >= 3 * LEPTONS_PER_LEVEL
         {
             return false;
@@ -1014,13 +1084,6 @@ fn range_target_coords_3d(
             let (rx, ry, sub_x, sub_y) = super::target_coords(target);
             let tx = i64::from(rx) * 256 + sub_x.to_num::<i64>();
             let ty = i64::from(ry) * 256 + sub_y.to_num::<i64>();
-            // Virtual+48 precedes +50. The predicate reads physical XY;
-            // Map queries use GetCoords (including a foundation centre).
-            let own_z = i64::from(object_world_z_leptons(
-                target,
-                target_status.on_bridge(),
-                Some(cells.terrain()),
-            ));
             let (low, quiet) = memo.flies(
                 Party::Target,
                 target,
@@ -1033,6 +1096,13 @@ fn range_target_coords_3d(
                 let (tz, ground_quiet) = ground_target_z(tx as i32, ty as i32, cells);
                 (tz.map(|tz| (tx, ty, tz)), quiet && ground_quiet)
             } else {
+                // `object_world_z_leptons` has no fallback-cell side effects,
+                // so compute it only when the target is not snapped to ground.
+                let own_z = i64::from(object_world_z_leptons(
+                    target,
+                    target_status.on_bridge(),
+                    Some(cells.terrain()),
+                ));
                 (Some((tx, ty, own_z)), quiet)
             }
         }
@@ -1092,17 +1162,29 @@ pub(crate) fn native_ground_target_z(x: i32, y: i32, cells: &NativeCellQuery<'_>
     ground_target_z(x, y, cells).0
 }
 
-/// [`native_ground_target_z`], and whether it read only real cells: both
-/// lookups are at `(x, y)`, so the second answers for the first too.
+/// [`native_ground_target_z`], and whether it read only real cells: a single
+/// lookup at `(x, y)` supplies both ground height and bridge flags.
+#[inline]
 fn ground_target_z(x: i32, y: i32, cells: &NativeCellQuery<'_>) -> (Option<i64>, bool) {
-    let Ok(ground) = crate::sim::movement::ground_pose::query_ground_height(
+    let terrain = cells.terrain();
+    if let Some(level) = terrain.uniform_flat_level()
+        && !terrain.has_bridge_height_flags()
+        && cells.find_world(x, y).is_some()
+    {
+        return (
+            Some(i64::from(crate::util::lepton::flat_ground_height_leptons(level))),
+            true,
+        );
+    }
+    let cell = cells.lookup_world(x, y);
+    let Ok(ground) = crate::sim::sim_geo::ground_height_in_cell(
         cells,
+        cell,
         crate::sim::components::DriveCoord { x, y, z: 0 },
     ) else {
         // Its cell is not known here, so nothing is kept.
         return (None, false);
     };
-    let cell = cells.lookup_world(x, y);
     let z = i64::from(if cells.flags(cell) & 0x100 != 0 {
         crate::sim::movement::ground_pose::deck_surface_z(cells, cell, ground)
     } else {
@@ -1113,20 +1195,27 @@ fn ground_target_z(x: i32, y: i32, cells: &NativeCellQuery<'_>) -> (Option<i64>,
 
 /// InRange6F7601 first reads source flags; only a structural span reaches
 /// Map578080 at6F7617. The source comparison is strict, the target inclusive.
+#[inline]
 fn native_source_under_bridge(
     src: (i64, i64, i64),
     target_z: i64,
     cells: &NativeCellQuery<'_>,
 ) -> bool {
-    let cell = cells.lookup_world(src.0 as i32, src.1 as i32);
+    let sx = src.0 as i32;
+    let sy = src.1 as i32;
+    if !cells.terrain().has_bridge_height_flags() && cells.find_world(sx, sy).is_some() {
+        return false;
+    }
+    let cell = cells.lookup_world(sx, sy);
     if cells.flags(cell) & 0x100 == 0 {
         return false;
     }
-    let Ok(ground) = crate::sim::movement::ground_pose::query_ground_height(
+    let Ok(ground) = crate::sim::sim_geo::ground_height_in_cell(
         cells,
+        cell,
         crate::sim::components::DriveCoord {
-            x: src.0 as i32,
-            y: src.1 as i32,
+            x: sx,
+            y: sy,
             z: 0,
         },
     ) else {
@@ -1284,7 +1373,7 @@ pub(crate) fn is_on_bridge_for_firing(
     let flags = |dx: i32, dy: i32| {
         let x = u16::try_from(i32::from(rx) + dx).ok()?;
         let y = u16::try_from(i32::from(ry) + dy).ok()?;
-        terrain.cell(x, y).map(|cell| cell.bridge_facts.raw_flags)
+        terrain.hot_cell_at(x, y).map(|cell| cell.raw_flags)
     };
     let Some(own) = flags(0, 0) else {
         return false;
@@ -1358,7 +1447,7 @@ pub(crate) fn assign_target_fire_teardown(
     let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
         return;
     };
-    if entity.seldom.fire_particle_system.system().is_none() {
+    if !entity.has_live_fire_particles() {
         return;
     }
     let Some(target) = entities.attack_target_at(slot).target() else {
@@ -2391,8 +2480,8 @@ mod tests {
                 } else if dummy_arms.is_empty() {
                     // Every read found a real cell, so all of them are kept.
                     assert!(
-                        matches!(memo.attacker_height, Some(Some(_)))
-                            && matches!(memo.target_height, Some(Some(_)))
+                        matches!(memo.attacker_high, Some(Some(_)))
+                            && matches!(memo.target_high, Some(Some(_)))
                             && matches!(memo.elevation, Some(Some(_)))
                             && matches!(memo.coords, Some(Some(_))),
                         "{name}, arcing {arcing}"

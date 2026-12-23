@@ -4,7 +4,6 @@
 //! the wall-overlay list and the random Country bound. The old `Fourth*`
 //! aliases are deliberately absent.
 
-use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::npatch_side_features::NpatchSideFeatures;
 use crate::util::npatch_launch::NpatchSetting;

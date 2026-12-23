@@ -193,7 +193,7 @@ impl ParasiteState {
 
 /// Per-unit parasite ownership, attached eater link, launch lock, paralysis,
 /// and reselect-after-limbo memo.
-#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Deserialize)]
 #[serde(from = "FootParasiteWire<ParasiteState>")]
 pub struct FootParasite {
     // Movement reads the clock for every driver. Ordinary units never
@@ -253,12 +253,25 @@ impl From<FootParasiteWire<ParasiteState>> for FootParasite {
     }
 }
 
+impl Default for FootParasite {
+    fn default() -> Self {
+        Self::UNLINKED
+    }
+}
+
 impl FootParasite {
-    pub fn new(construction_frame: u32) -> Self {
-        Self {
-            paralysis: CdTimer::started(construction_frame as i32, 0),
-            ..Self::default()
-        }
+    /// The record of an object nothing has linked: no class, no eater, no
+    /// launch lock, no reselect memo and a zeroed paralysis clock, which has
+    /// no time left. This is also the `Default` value.
+    pub const UNLINKED: Self = Self {
+        paralysis: CdTimer::from_raw(0, 0),
+        links: None,
+    };
+
+    /// Whether this is the [`Self::UNLINKED`] record, which an object can
+    /// hold without storing it.
+    pub fn is_unlinked(&self) -> bool {
+        self.links.is_none() && self.paralysis == Self::UNLINKED.paralysis
     }
 
     pub fn class(&self) -> Option<&ParasiteState> {

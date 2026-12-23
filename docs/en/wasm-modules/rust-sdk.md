@@ -337,7 +337,7 @@ module; a game refusal is `Err(Refused)`.
 | `add_passenger(transport, passenger)` | Boards at once if the transport would load it | v1 |
 | `set_property(target, prop, value)` | The action form of `set` | v1 |
 | `modify(target, prop, op, value, frames, group) -> Modifier`, `remove_modifiers(target, group, prop)` | Action forms of modifiers | v1 |
-| `detonate_weapon(at, weapon, source)` | Detonates a weapon at a cell or object without a projectile | v1 |
+| `detonate_weapon(at, weapon, source)` | Fully detonates a weapon at a cell or object without a flight, as a fired round would: damage, radiation, shrapnel, or the warhead's own effect on an object | v1 |
 | `detonate_warhead(at, warhead, damage)` | A warhead's area damage | v1 |
 | `fire_weapon(shooter, slot)`, `fire_weapon_at(shooter, slot, at)`, `fire_weapon_at_cell(shooter, slot, at)` | Fires weapon slot 0 or 1 now; `Refused` when it cannot fire (reloading, out of range) | v1 |
 | `launch_super_weapon(house, kind, at)` | Launches the house's superweapon | v1 |
@@ -363,7 +363,9 @@ comes from `TypeRef::new(NameKind::TeamType, lookup(NameKind::TeamType, name)?)`
 
 `Action::run(kind, target, &params)` and `Action::run_text(kind, target, text)` run any
 action number with raw `sys::ActionParams`; `Action::FIRE_WEAPON` ... `Action::SET_FACING`
-are the atomic numbers.
+are the atomic numbers. The stock functions above take a `Waypoint` only. From RFC 0.6.13
+the engine also takes a cell or an object there: until the SDK's functions do, pass that
+reference to `Action::run`, for example action 90 (`LightningStrike`) on a cell.
 
 ## Missions and house orders
 
@@ -443,7 +445,7 @@ fn start() {
 | `.and(kind)` | Another event; all must occur |
 | `.value(v)`, `.id(id)` | The latest event's arguments (a stock event's house index or amount, a type ID) |
 | `.where_prop(prop, op, value)`, `.where_other(..)`, `.where_house(..)`, `.where_var(var, op, value)` | Filter clauses on the latest event: on the subject, the other object, the trigger's house, a global variable |
-| `.bind(reference)` | An object, a TechnoType (every object of the type, including later ones), a weapon, warhead or projectile type (for `Fire`), or a cell (stock events 25 and 26) |
+| `.bind(reference)` | An object, a TechnoType (every object of the type, including later ones), a weapon, warhead or projectile type (for `Fire`), or a cell (stock events 25, 26 and 31) |
 | `.house(house)` | The trigger's house, instead of the subject's owner |
 | `.once()` | Fires once per instance |
 | `.disabled()` | Starts disabled |
@@ -501,14 +503,15 @@ Event kinds are constants of `Event`. Delivered events reach `on_events` as an
 | `PROMOTED` | `PromotedEvent`: `object`, `rank` (1 veteran, 2 elite) | v1 |
 | `EXPERIENCE_GAINED` | `ExperienceGainedEvent`: `object`, `victim`, `gain` | v1 |
 | `CLOAKED`, `DECLOAKED` | `CloakEvent`: `object` | v1 |
-| `COMMANDED` | `&EventRecord`: `value` the `Command`, `other`/`cell` the target, `value2` a serial per order | v1 |
+| `COMMANDED` | `&EventRecord`: `value` the `Command`, `other`/`cell` the target, `value2` a serial per order, `id` the `CommandIssuer` (0 `Player`, 1 `ClientModule` on local `SimEvent`, 2 `SimModule`) | v1 |
 | `ORDER_REFUSED` | `&EventRecord`: `subject` (0 for a house-wide order), `house`, `value` the `Command`, `value2` the reason (appendix 8.3 `RefuseReason`) | v1 |
 | `MODULE_EVENT` | `ModuleEventRecord` | v1 |
 | `PROPERTY_POLL`, `HOUSE_POWER_POLL`, `MODIFIER_COUNT_POLL`, `DISTANCE_POLL`, `VARIABLE_POLL` | `PollEvent`: `subject`, `reading` | v1 |
 | Stock events 1..61 (`ENTERED_BY`, `DESTROYED_BY_ANY_HOUSE`, `CREDITS_EXCEED`, `ELAPSED_TIME`, `COMES_NEAR_WAYPOINT`, ...) | `StockEvent`: `subject`, `other`, `house`, `bound_cell` | v1 |
 | Ares events 62..88 | `StockEvent` | only when Ares is on |
 | `MISSION_CHANGED` | `MissionChangedEvent` | later: not raised (`has_kind` 0) |
-| `HIT_BY_WARHEAD`, `SPAWN_FIRE`, `HIT_TARGET`, `PROJECTILE_INCOMING`, `HOUSE_TRANSFER`, `PRODUCTION_CANCELLED` | — | later: not raised |
+| `HIT_BY_WARHEAD`, `HIT_TARGET`, `PROJECTILE_INCOMING` | `&EventRecord` ([appendix 4.3](../rfcs/0001-wasm-extension-modules-api.md#43-new-delivered-events)) | preview, RFC 0.6.14 |
+| `SPAWN_FIRE`, `HOUSE_TRANSFER`, `PRODUCTION_CANCELLED` | — | later: not raised |
 
 The INI-only records `INI_ENTRY` and `INI_KEY` are delivered without a trigger
 ([INI registration](#ini-registration)).
@@ -673,7 +676,7 @@ let me = House(seat.unwrap_or(0)); // House(0) is no seat
 | `set` | `ControlDomains`, `IgnorePrerequisites` and `InstantProduction` on its own house, `Mission` on its own units, `Enabled` on its own triggers | Every other property and object |
 | `trigger_create` | Triggers whose actions are all `Module` deliveries, with no decision | Any other action, or a decision (`decide_key`) |
 | `trigger_remove`, `trigger_bind`, `trigger_unbind` | Its own triggers | Another module's triggers |
-| `action` | `AddMoney` on its own house | Every other action |
+| `action` | `AddMoney` on its own house; `AttachRoutine` and `DetachRoutine` on its own units (up to 512 per seat) | Every other action |
 | `modify`, `unmodify`, `var_set`, `rules_set`, `ini_register`, `send_notify` | | Always |
 
 The mod's and the map's modules cannot order, set missions on or claim a bot's house.
@@ -768,6 +771,7 @@ a watcher catching up) they don't run.
 | `client::find_page(&mut find, &mut out, after)` | A `Find` page restricted to what this player sees |
 | `ClientVar::new("Name")` | A simulation module's declared variable, read under its visibility: `get()` (global), `get_house(house)` (a private one only for this player's house), `get_object(object)` |
 | `client::var_get(scope, var)` | The raw read; scope 0 for a global variable |
+| `client::rules_get(section, key, buf)` | Raw INI value of `[section] key=` from the match's merged rules (RFC 0.6.6, follow-up wrapper in `YuriPlanet/wasm-sdk`); scenario, script, house-plan and map-pack sections answer `Err(Refused)` |
 
 Allies' objects show their `seen` properties only; a spy shows its disguise as the
 screen does; spectators read according to the room.
@@ -856,7 +860,7 @@ Effects on this machine only (`Local`, appendix 5.4):
 | `MapClick` | A map click that was no `Click` or `Dismiss` | `cell()`, `value` 0 left, 1 right |
 | `SelectionChanged` | The local selection changed; read it with `find_page` and a `Selected = 1` clause | — |
 | `Notify` | A simulation module's notification for this machine | `id`, `data()`, `from_map()`; compare with `NotifyName::is(event)` |
-| `SimEvent` | `Commanded`, `OrderRefused`, `TakeDamage`, `Killed`, `Birth` or `AttackedBy` of this player's objects or house | `sim_event() -> Option<&EventRecord>` (`other` is 0 when this player cannot see it) |
+| `SimEvent` | `Commanded`, `OrderRefused` (including locally dropped `client_send_order`), `TakeDamage`, `Killed`, `Birth` or `AttackedBy` of this player's objects or house | `sim_event() -> Option<&EventRecord>` (`Commanded.id` is `CommandIssuer`; `other` is 0 when this player cannot see it) |
 
 `ClientEventRecord` dereferences to `sys::ClientEventRecord` (`kind`, `source`,
 `reference`, `id`, `value`, `data`, `data_len`). `NotifyName::new("Name")` resolves a

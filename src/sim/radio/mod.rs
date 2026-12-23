@@ -13,10 +13,10 @@ use serde::{Deserialize, Serialize};
 mod civilian_tests;
 pub use vera20k_sim_world::sim::radio::contacts;
 pub mod receive;
-pub(crate) use vera20k_sim_world::sim::radio::tether;
 pub use contacts::Contacts;
 pub(crate) use receive::receive_radio;
 pub use tether::Tether;
+pub(crate) use vera20k_sim_world::sim::radio::tether;
 
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -772,6 +772,11 @@ pub struct RadioPayload {
     /// The bounded Find_Docking_Bay wide scan's native A8E7AC context.
     /// Only CAN_LOAD consumes it; it is a query argument, never saved state.
     ignore_dock_capacity: bool,
+    /// Phobos UnitReloadTemp::SeparateRepair: set only by the periodic
+    /// UnitReload repair loop, whose REPAIR_TICK is allowed to pay and heal
+    /// despite the building's custom repair rate.
+    #[serde(default)]
+    separate_repair: bool,
 }
 
 impl RadioPayload {
@@ -780,6 +785,17 @@ impl RadioPayload {
             ignore_dock_capacity: wide,
             ..Self::default()
         }
+    }
+
+    pub(crate) fn separate_repair() -> Self {
+        Self {
+            separate_repair: true,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn is_separate_repair(self) -> bool {
+        self.separate_repair
     }
 }
 

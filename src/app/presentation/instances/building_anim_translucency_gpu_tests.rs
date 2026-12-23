@@ -323,7 +323,7 @@ impl SlotScene {
                 actor_hot.status().in_limbo(),
                 &actor.position,
                 actor_hot.mission(),
-                actor.temporal.warp_target()
+                actor.temporal().warp_target()
             ))
         );
         if let Some((actor, _)) = actor {
@@ -451,7 +451,12 @@ impl SlotScene {
             );
         }
         self.assert_slot(slot, false);
-        let (plant, plant_hot) = self.scene.sim().entities().get_with_hot(self.plant).unwrap();
+        let (plant, plant_hot) = self
+            .scene
+            .sim()
+            .entities()
+            .get_with_hot(self.plant)
+            .unwrap();
         assert!(plant.building_art.actually_placed() && !plant.building_up(plant_hot.mission()));
         assert_eq!(
             self.scene
@@ -502,7 +507,7 @@ impl SlotScene {
         assert_eq!(anim.runtime().temporal_paused, erased);
         assert_eq!(anim.draw_runtime().forced_translucent, erased);
         assert!(sim.display_layers().layer_of(expected).is_some());
-        assert!(anim.in_logic_vector());
+        assert!(sim.in_logic_vector(expected));
     }
 
     pub(crate) fn resume_after_power_restoration(&mut self, released_slot: u64) -> u64 {
@@ -514,7 +519,7 @@ impl SlotScene {
         self.assert_slot(released_slot, false);
         let sim = self.scene.sim();
         let plant = sim.entities().get(self.plant).unwrap();
-        assert_eq!(plant.temporal.chain_head(), None);
+        assert_eq!(plant.temporal().chain_head(), None);
         // The sample is a transparent saved bool; its accessor is core-private.
         assert_eq!(
             serde_json::to_value(plant.building.building_last_operational).unwrap(),
@@ -591,7 +596,7 @@ impl SlotScene {
                 .entities()
                 .get(attacker)
                 .unwrap()
-                .temporal
+                .temporal()
                 .warp_target(),
             None
         );
@@ -637,13 +642,11 @@ impl SlotScene {
         );
         let record = frame.object(self.plant).unwrap();
         let viewer_id = sim.session().current_house();
-        let viewer = viewer_id.map(|id| sim.interner().resolve(id));
         let mut observer = super::super::helpers::observer_draw_context(
             sim.client_world(),
             building,
-            viewer,
             viewer_id,
-            Some(rules),
+            rules,
         );
         observer.drawn_voxel = Some(false);
         let color = HouseColorIndex(0); // add_human_house's launch color.
@@ -676,6 +679,7 @@ impl SlotScene {
             Some(rules),
             "GAPOWR",
             color,
+            None,
             light.building_body_tint_at(cell),
             attached_palette,
             light,
@@ -716,7 +720,7 @@ fn retail_cleg_attack_freezes_and_releases_power_plant_slot() {
             .entities()
             .get(attacker)
             .unwrap()
-            .temporal
+            .temporal()
             .warp_target()
             == Some(fixture.plant)
     });
@@ -728,7 +732,7 @@ fn retail_cleg_attack_freezes_and_releases_power_plant_slot() {
             .entities()
             .get(fixture.plant)
             .unwrap()
-            .temporal
+            .temporal()
             .chain_head(),
         Some(attacker)
     );
@@ -769,7 +773,7 @@ fn retail_cleg_attack_freezes_and_releases_power_plant_slot() {
                 .entities()
                 .get(attacker)
                 .unwrap()
-                .temporal
+                .temporal()
                 .warp_target()
                 .is_none()
         },
@@ -782,7 +786,7 @@ fn retail_cleg_attack_freezes_and_releases_power_plant_slot() {
             .entities()
             .get(fixture.plant)
             .unwrap()
-            .temporal
+            .temporal()
             .chain_head(),
         None
     );

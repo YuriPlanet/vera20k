@@ -51,7 +51,7 @@ fn retail_magnetic_wave_tracks_the_lifted_unit_then_the_live_firer_flh() {
         assert_eq!(wave.wave_type, 3);
         let (held, held_status) = sim.substrate.entities.get_with_status(target).unwrap();
         assert!(
-            held.lift.swap_active(),
+            held.lift().swap_active(),
             "the ordinary shot installs the lift"
         );
         let target_coord = crate::sim::movement::ground_pose::object_get_coords(
@@ -131,7 +131,7 @@ fn retail_magnetic_wave_tracks_the_lifted_unit_then_the_live_firer_flh() {
                     .contains(&id)
             );
             assert_eq!(
-                sim.substrate.entities.get(source).unwrap().lift.target(),
+                sim.substrate.entities.get(source).unwrap().lift().target(),
                 None
             );
             return;

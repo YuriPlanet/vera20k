@@ -1,6 +1,7 @@
 // Transport only: every binary WS message is one unchanged UDP datagram to the
-// listed relay its upgrade path names. Optional LAN signaling lives in
-// signal.mjs and never carries game datagrams.
+// listed relay its upgrade path names, or one the lobby names. Optional LAN
+// signaling lives in signal.mjs and never carries game datagrams.
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import dgram from 'node:dgram';
@@ -26,7 +27,44 @@ export const LIMITS = Object.freeze({
 // src/app/shell_wol/live_service/http.rs). The lobby's trust headers, such as
 // vera-gateway-key and vera-client-address, come only from this gateway.
 const FORWARDED_HEADERS = Object.freeze(['authorization', 'content-type', 'vera-version',
-  'vera-build', 'vera-quick-match', 'vera-host-handover', 'vera-watch-ai', 'vera-all-games', 'vera-language', 'vera-changes']);
+  'vera-build', 'vera-relay-federation', 'vera-quick-match', 'vera-host-handover', 'vera-watch-ai',
+  'vera-all-games', 'vera-password-watch', 'vera-language', 'vera-changes']);
+
+// Normalize a browser request path before matching and forwarding it upstream:
+// reject malformed %-escapes, encoded separators/NUL, backslashes, and empty
+// segments (`//`), resolve dot segments after percent-decoding, block every
+// `/v1/gateway` route, and re-encode each segment so upstream routers see the
+// exact normalized path we checked.
+export function normalizeLobbyPath(requestPath) {
+  if (typeof requestPath !== 'string' || !requestPath.startsWith('/v1/')) return null;
+  const rawPath = requestPath.split(/[?#]/, 1)[0];
+  if (rawPath.includes('//') || rawPath.includes('\\') || /%(?:2f|5c|00)/i.test(rawPath)) {
+    return null;
+  }
+  let parsed;
+  try { parsed = new URL(requestPath, 'http://gateway'); } catch { return null; }
+  if (parsed.origin !== 'http://gateway') return null;
+  let decoded;
+  try { decoded = decodeURIComponent(parsed.pathname); } catch { return null; }
+  if (decoded.includes('//') || decoded.includes('\\') || decoded.includes('\0')) {
+    return null;
+  }
+  const trailingSlash = decoded.endsWith('/');
+  const segments = [];
+  for (const part of decoded.split('/').slice(1)) {
+    if (part === '' || part === '.') continue;
+    if (part === '..') {
+      if (segments.length === 0) return null;
+      segments.pop();
+    } else {
+      segments.push(part);
+    }
+  }
+  if (segments[0] !== 'v1' || segments.length < 2) return null;
+  if (segments[1].toLowerCase() === 'gateway') return null;
+  const normalized = '/' + segments.map(encodeURIComponent).join('/') + (trailingSlash ? '/' : '');
+  return normalized + parsed.search;
+}
 
 function originUrl(value, allowLocalHttp = false) {
   const url = new URL(value);
@@ -69,12 +107,103 @@ function resolvedRelayEndpoint(value) {
   return first !== 0 && first < 224 ? endpoint : null;
 }
 
-// How often listed hostnames are resolved again, and how long an address a
-// name no longer resolves to stays admitted, so a running match on it can
-// still reconnect after the relay moves.
+// A relay the lobby names is a public unicast IPv4 address, so whoever can
+// add relays there cannot point the gateway into a private network or at a
+// loopback service: no private (10/8, 172.16/12, 192.168/16), shared
+// (100.64/10), loopback, link-local, IETF protocol (192.0.0/24) or
+// benchmarking (198.18/15) address. A local development lobby, over loopback
+// HTTP, may name loopback relays.
+export function publicRelayEndpoint(value, allowLoopback = false) {
+  const endpoint = typeof value === 'string' ? resolvedRelayEndpoint(value) : null;
+  if (!endpoint) return null;
+  const [a, b, c] = endpoint.host.split('.').map(Number);
+  if (a === 127) return allowLoopback ? endpoint : null;
+  const internal = a === 10 || (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254)
+    || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168) || (a === 192 && b === 0 && c === 0)
+    || (a === 198 && (b === 18 || b === 19));
+  return internal ? null : endpoint;
+}
+
+// How often listed hostnames are resolved again and the lobby's relays read,
+// and how long an address a name no longer resolves to, or the lobby no
+// longer names, stays admitted, so a running match on it can still reconnect
+// after the relay moves or goes.
 export const RELAY_REFRESH_MS = 60 * 1000;
 export const RELAY_RETIRED_MS = 2 * 60 * 60 * 1000;
 const RELAY_RESOLVE_TIMEOUT_MS = 5 * 1000;
+
+// The gateway's own read of the lobby's relays (services' lobby README,
+// "Adding a relay"): it names at most LOBBY_RELAYS_SENT addresses it forwards
+// to now, under the key it shares with the lobby and without a player's
+// address, and hears every relay the lobby knows.
+export const LOBBY_RELAYS_PATH = '/v1/gateway/relays';
+const LOBBY_RELAYS_SENT = 64;
+const LOBBY_READ_TIMEOUT_MS = 5 * 1000;
+const LOBBY_READ_BYTES = 64 * 1024;
+// The lobby goes by a read for three minutes, so the gateway names no address
+// it stops forwarding to sooner.
+export const LOBBY_TRUSTS_MS = 3 * 60 * 1000;
+// A failed read is tried again after this, then twice and four and eight
+// times as long, before the minute's reads take over: a gateway that just
+// started has not yet told the lobby what it forwards to, while the lobby may
+// still go by what the process before it said.
+export const LOBBY_RETRY_MS = 5 * 1000;
+const LOBBY_RETRIES = 4;
+
+// One read: the addresses the lobby names, or null when it gives no answer to go by.
+function readLobbyRelays(upstream, lobbyKey, forwarding, reads) {
+  return new Promise(resolve => {
+    let timer;
+    let request;
+    const finish = value => {
+      if (!reads.has(finish)) return;
+      reads.delete(finish);
+      clearTimeout(timer);
+      request?.destroy();
+      resolve(value);
+    };
+    reads.add(finish);
+    const body = Buffer.from(JSON.stringify({ relays: forwarding }));
+    const client = upstream.protocol === 'https:' ? https : http;
+    request = client.request({
+      protocol: upstream.protocol, hostname: upstream.hostname.replace(/^\[|\]$/g, ''), port: upstream.port,
+      path: LOBBY_RELAYS_PATH, method: 'POST', headers: {
+        'accept': 'application/json', 'content-type': 'application/json', 'content-length': body.length,
+        'user-agent': 'VERA20k-wasm-gateway', 'vera-gateway-key': lobbyKey,
+      },
+    }, response => {
+      if (response.statusCode !== 200) { finish(null); return; }
+      const chunks = [];
+      let bytes = 0;
+      response.on('data', chunk => {
+        bytes += chunk.length;
+        if (bytes > LOBBY_READ_BYTES) finish(null); else chunks.push(chunk);
+      });
+      response.on('end', () => {
+        let named = null;
+        try { named = JSON.parse(Buffer.concat(chunks).toString('utf8'))?.relays; } catch { /* no answer */ }
+        finish(Array.isArray(named) ? named : null);
+      });
+      response.on('error', () => finish(null));
+      response.on('aborted', () => finish(null));
+    });
+    timer = setTimeout(() => finish(null), LOBBY_READ_TIMEOUT_MS);
+    timer.unref?.();
+    request.on('error', () => finish(null));
+    request.end(body);
+  });
+}
+
+// The lobby can run one of the game's relay probes without a browser
+// origin. Its short-lived signature authorizes this exact primary route.
+// The usual route allowlist, connection and traffic limits still apply.
+function lobbyProbe(req, key, now) {
+  if (!key || req.headers.origin !== undefined || !req.url.startsWith('/game/primary/')) return false;
+  const signed = /^(\d{1,12})\.([0-9a-f]{64})$/.exec(req.headers['vera-relay-probe'] ?? '');
+  if (!signed || Math.abs(Math.floor(now / 1000) - Number(signed[1])) > 30) return false;
+  const mac = createHmac('sha256', key).update('VERA20k relay probe v1\0' + req.url + '\0' + signed[1]).digest();
+  return timingSafeEqual(mac, Buffer.from(signed[2], 'hex'));
+}
 
 const loopback = address => /^(::ffff:)?127\./.test(address ?? '') || address === '::1';
 
@@ -94,9 +223,10 @@ function shares(maximum) {
 
 export function createGateway({
   lobby, relays, legacyRelay, origins, allowHttp = false, clientIpHeader, lobbyKey, lanSignal,
-  resolve, now = () => Date.now(), refreshMs = RELAY_REFRESH_MS,
+  resolve, now = () => Date.now(), refreshMs = RELAY_REFRESH_MS, retryMs = LOBBY_RETRY_MS,
 }) {
   const upstream = originUrl(lobby, allowHttp);
+  let closing = false;
   // Every site that serves the game: a request is answered under its own origin.
   const allowed = new Set((Array.isArray(origins) ? origins : []).map(origin => {
     try { return originUrl(origin, true).origin; }
@@ -114,15 +244,41 @@ export function createGateway({
   for (const [relay, endpoint] of endpoints) {
     for (const channel of ['primary', 'alternate']) routes.set(`/game/${channel}/${relay}`, endpoint);
   }
+  if (lobbyKey !== undefined && !(typeof lobbyKey === 'string' && lobbyKey.length >= 32)) {
+    throw new Error('VERA_GATEWAY_KEY needs at least 32 characters');
+  }
   // A listed hostname admits the addresses it resolves to now, and for
   // RELAY_RETIRED_MS those it resolved to before: "ip:port" -> admitted until.
-  // A failed lookup keeps every address admitted as it was. Overlapping
-  // refreshes share one in-flight pass so slow lookups cannot clobber newer ones.
+  // With the lobby's key, so do the relays the lobby names, under LOBBY, which
+  // no hostname:port can be. A failed lookup or read keeps every address
+  // admitted as it was. Overlapping refreshes share one in-flight pass so slow
+  // lookups cannot clobber newer ones.
   const resolved = new Map();
+  const LOBBY = 'lobby';
   const current = new Map(names.map(name => [`${name.host}:${name.port}`, new Set()]));
+  if (lobbyKey) current.set(LOBBY, new Set());
   let ownResolver = null;
   let pendingRefresh = null;
   const lookup = host => (resolve ? resolve(host) : ownResolver.resolve4(host));
+  const admit = (name, found) => {
+    const retiredUntil = now() + RELAY_RETIRED_MS;
+    for (const address of current.get(name)) if (!found.has(address)) resolved.set(address, retiredUntil);
+    for (const address of found) resolved.set(address, Infinity);
+    current.set(name, found);
+  };
+  // What the gateway forwards to, as it tells the lobby: the listed addresses,
+  // then those admitted without end, then the retired ones it keeps for at
+  // least LOBBY_TRUSTS_MS more.
+  const forwarding = () => {
+    const at = now();
+    const admitted = [...resolved].filter(([, until]) => until - at >= LOBBY_TRUSTS_MS).sort(([, a], [, b]) => b - a);
+    return [...new Set([...endpoints.map(([relay]) => relay), ...admitted.map(([address]) => address)])]
+      .slice(0, LOBBY_RELAYS_SENT);
+  };
+  const lobbyReads = new Set();
+  const localLobby = upstream.protocol === 'http:';
+  let retries = 0;
+  let retryTimer = null;
   function refreshRelays() {
     if (pendingRefresh) return pendingRefresh;
     pendingRefresh = (async () => {
@@ -132,12 +288,26 @@ export function createGateway({
         const found = new Set((Array.isArray(addresses) ? addresses : [])
           .map(ip => `${ip}:${port}`).filter(address => resolvedRelayEndpoint(address)));
         if (found.size === 0) return;
-        const name = `${host}:${port}`;
-        const retiredUntil = now() + RELAY_RETIRED_MS;
-        for (const address of current.get(name)) if (!found.has(address)) resolved.set(address, retiredUntil);
-        for (const address of found) resolved.set(address, Infinity);
-        current.set(name, found);
+        admit(`${host}:${port}`, found);
       }));
+      // The lobby gives a browser player an added relay only once this gateway
+      // has named it, so a read that admits an address is told back at once.
+      for (let read = 0; lobbyKey && !closing && read < 2; read++) {
+        const before = forwarding();
+        const named = await readLobbyRelays(upstream, lobbyKey, before, lobbyReads);
+        if (closing) break;
+        if (!named) {
+          if (retries < LOBBY_RETRIES && !retryTimer) {
+            retryTimer = setTimeout(() => { retryTimer = null; refreshRelays(); }, retryMs * 2 ** retries++);
+            retryTimer.unref?.();
+          }
+          break;
+        }
+        retries = 0;
+        const found = new Set(named.filter(address => publicRelayEndpoint(address, localLobby)));
+        admit(LOBBY, found);
+        if ([...found].every(address => before.includes(address))) break;
+      }
       // An address another name still resolves to stays admitted without end.
       for (const found of current.values()) for (const address of found) resolved.set(address, Infinity);
       const at = now();
@@ -158,9 +328,6 @@ export function createGateway({
     if (!endpoint) throw new Error('VERA_LEGACY_RELAY must be one of VERA_RELAYS (IPv4:port)');
     for (const channel of ['primary', 'alternate']) routes.set(`/game/${channel}`, endpoint);
   }
-  if (lobbyKey !== undefined && !(typeof lobbyKey === 'string' && lobbyKey.length >= 32)) {
-    throw new Error('VERA_GATEWAY_KEY needs at least 32 characters');
-  }
   const exchanges = new Set();
   const closeSockets = new Map();
   const networkSockets = shares(LIMITS.networkConnections);
@@ -176,7 +343,6 @@ export function createGateway({
   const handshakes = rateLimit(512);
   const signaling = lanSignal
     ? createSignaling({ origins: allowed, clientIpHeader, iceServers: lanSignal.iceServers }) : null;
-  let closing = false;
   const server = http.createServer({ maxHeaderSize: 16384 }, (req, res) => {
     if (closing) { res.writeHead(503).end(); return; }
     const origin = req.headers.origin;
@@ -186,7 +352,9 @@ export function createGateway({
       res.setHeader('Vary', 'Origin');
     }
     const requestPath = req.url ?? '';
-    if (!requestPath.startsWith('/v1/')) { res.writeHead(404).end(); return; }
+    // The gateway's own read of the relays is no player's, as the lobby reads its path.
+    const forwardPath = normalizeLobbyPath(requestPath);
+    if (forwardPath === null) { res.writeHead(404).end(); return; }
     if (req.method === 'OPTIONS') {
       const headers = (req.headers['access-control-request-headers'] ?? '')
         .split(',').map(header => header.trim().toLowerCase()).filter(Boolean);
@@ -256,11 +424,11 @@ export function createGateway({
         headers['vera-client-address'] = address;
       }
       const client = upstream.protocol === 'https:' ? https : http;
-      // Fixed authority; the request contributes only the existing /v1/ path.
+      // Fixed authority; the request contributes only the validated, normalized /v1/ path.
       // Node's request API does not follow redirects or rewrite JSON bodies.
       outgoing = client.request({
         protocol: upstream.protocol, hostname: upstream.hostname.replace(/^\[|\]$/g, ''),
-        port: upstream.port, path: requestPath, method: req.method, headers,
+        port: upstream.port, path: forwardPath, method: req.method, headers,
       }, response => {
         if (ended) { response.destroy(); return; }
         incoming = response;
@@ -305,7 +473,8 @@ export function createGateway({
     const relay = routeOf(req.url);
     const network = networkOf(req);
     // Only an admissible upgrade spends the gateway's handshake budget.
-    if (closing || !allowed.has(req.headers.origin) || !relay || network === null
+    if (closing || !relay || network === null
+      || (!allowed.has(req.headers.origin) && !lobbyProbe(req, lobbyKey, now()))
       || networkSockets.full(network) || closeSockets.size >= LIMITS.connections || !handshakes()) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
@@ -403,23 +572,27 @@ export function createGateway({
       ws.send(data, { binary: true }, error => { if (error) finish(); });
     });
   });
-  // Resolution starts only once every option is valid, so a refused
-  // configuration leaves no timer or resolver behind.
+  // Resolution and reads start only once every option is valid, so a refused
+  // configuration leaves no timer, resolver or request behind.
   if (names.length && !resolve) {
     ownResolver = new dns.promises.Resolver({ timeout: RELAY_RESOLVE_TIMEOUT_MS, tries: 2 });
   }
-  const refreshing = names.length ? refreshRelays() : Promise.resolve();
-  const refreshTimer = names.length ? setInterval(refreshRelays, refreshMs) : null;
+  const refreshes = names.length > 0 || Boolean(lobbyKey);
+  const refreshing = refreshes ? refreshRelays() : Promise.resolve();
+  const refreshTimer = refreshes ? setInterval(refreshRelays, refreshMs) : null;
   refreshTimer?.unref?.();
   return {
     server,
-    // Settles once the first resolution of the listed hostnames does.
+    // Settles once the first resolution of the listed hostnames, and the first
+    // read of the lobby's relays, do.
     ready: refreshing,
     refreshRelays,
     async close() {
       closing = true;
       if (refreshTimer) clearInterval(refreshTimer);
+      clearTimeout(retryTimer);
       ownResolver?.cancel();
+      for (const finish of lobbyReads) finish(null);
       for (const finish of closeSockets.values()) finish();
       for (const cleanup of exchanges) cleanup();
       signaling?.close();

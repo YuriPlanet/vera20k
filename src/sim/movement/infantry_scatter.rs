@@ -967,34 +967,7 @@ impl Simulation {
                 .as_ref()
                 .is_some_and(|state| state.is_prone())
         {
-            let answer = infantry_do_action(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &*self.team_script_vm,
-                &self.houses,
-                self.map.zone_grid.as_ref(),
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                self.map.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                &self.trigger_runtime,
-                id,
-                7,
-                false,
-                rules,
-            );
+            let answer = self.infantry_do_action(id, 7, false, rules);
             self.apply_call_follow_ups(rules, frame_effects);
             answer?;
         }

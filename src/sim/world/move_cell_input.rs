@@ -41,8 +41,6 @@ use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::gated::DebugTools;
-use crate::sim::world::object_entry::building_can_enter;
-use crate::sim::world::object_entry::mover_can_enter;
 use crate::sim::world::sim_map_services::map_size_diamond;
 use crate::sim::world::world_commands::local_takes_rally_point_with;
 use crate::sim::world::world_orders::control_projection;
@@ -159,6 +157,7 @@ impl Simulation {
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
             &self.substrate.entities,
+            &self.substrate.spawn_managers,
             &self.substrate.slave_managers,
             &self.interner,
             &self.terrain_objects,
@@ -235,6 +234,7 @@ pub fn cell_move_action(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -259,6 +259,7 @@ pub fn cell_move_action(
         occupancy,
         raw_occupation,
         entities,
+        spawn_managers,
         slave_managers,
         interner,
         terrain_objects,
@@ -295,7 +296,9 @@ impl Simulation {
             self.object_placement_scope_depth(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &self.substrate.entities, &self.substrate.slave_managers,
+            &self.substrate.entities,
+            &self.substrate.spawn_managers,
+            &self.substrate.slave_managers,
             &self.interner,
             &self.terrain_objects,
             &self.session,
@@ -323,6 +326,7 @@ pub fn cell_move_action_with(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -358,7 +362,9 @@ pub fn cell_move_action_with(
             object_placement_scope_depth,
             occupancy,
             raw_occupation,
-            entities, slave_managers,
+            entities,
+            spawn_managers,
+            slave_managers,
             interner,
             terrain_objects,
             session,
@@ -393,9 +399,17 @@ pub fn cell_move_action_with(
         Some(terrain),
         Some(&cells),
     );
-    let controllable =
-        local_techno_controllable_with(entities, interner, session, houses, control, id, rules);
-    let mut action = if entity.berserk.is_active()
+    let controllable = local_techno_controllable_with(
+        entities,
+        spawn_managers,
+        interner,
+        session,
+        houses,
+        control,
+        id,
+        rules,
+    );
+    let mut action = if entity.berserk().is_active()
         || status.is_warped_out()
         || entity.is_warping_in()
         || !controllable
@@ -408,12 +422,13 @@ pub fn cell_move_action_with(
             query,
             rules,
             || {
-                mover_can_enter(
+                crate::sim::world::entry_reads(
                     playfield_bounds,
                     object_placement_scope_depth,
                     occupancy,
                     raw_occupation,
-                    entities, slave_managers,
+                    entities,
+                    slave_managers,
                     interner,
                     terrain_objects,
                     session,
@@ -425,11 +440,13 @@ pub fn cell_move_action_with(
                     resolved_terrain,
                     overlays,
                     ares_firestorm,
+                    rules,
+                )
+                .mover_can_enter(
                     id,
                     clicked,
                     InfantryEntryArgs::REPAIR,
                     EntryQueryMode::CheckLocomotor,
-                    rules,
                 )
             },
         )?
@@ -546,6 +563,7 @@ fn building_cell_move_action(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -566,7 +584,15 @@ fn building_cell_move_action(
     rules: &RuleSet,
 ) -> Result<MoveAction, String> {
     if !local_takes_rally_point_with(
-        entities, interner, session, houses, control, id, viewer, rules,
+        entities,
+        spawn_managers,
+        interner,
+        session,
+        houses,
+        control,
+        id,
+        viewer,
+        rules,
     ) {
         return Ok(MoveAction::None);
     }
@@ -596,12 +622,13 @@ fn building_cell_move_action(
         query,
         rules,
         || {
-            building_can_enter(
+            crate::sim::world::entry_reads(
                 playfield_bounds,
                 object_placement_scope_depth,
                 occupancy,
                 raw_occupation,
-                entities, slave_managers,
+                entities,
+                slave_managers,
                 interner,
                 terrain_objects,
                 session,
@@ -613,10 +640,9 @@ fn building_cell_move_action(
                 resolved_terrain,
                 overlays,
                 ares_firestorm,
-                id,
-                clicked,
                 rules,
             )
+            .building_can_enter(id, clicked)
         },
     )
 }
@@ -996,7 +1022,7 @@ pub fn cell_attack_rung_admits_with(
     let Some((entity, status)) = entities.get_with_status(id) else {
         return false;
     };
-    if entity.berserk.is_active()
+    if entity.berserk().is_active()
         || status.is_warped_out()
         || entity.is_warping_in()
         || !control.can_order(entity.owner())
@@ -1154,11 +1180,7 @@ pub fn fires_at_terrain(
         // Infantry's vt+0xD0 answers the current player for no worn
         // house (`0x005226C0`); the asker's owner stands in for it.
         TargetKind::Entity(target_id) => entities.get(target_id).is_some_and(|target| {
-            target
-                .seldom
-                .disguise
-                .as_ref()
-                .is_some_and(|disguise| disguise.is_disguised())
+            target.active_disguise().is_some()
                 && target
                     .disguise_house(true, Some(entity.owner()), false)
                     .is_none()
@@ -1304,7 +1326,9 @@ impl Simulation {
             self.object_placement_scope_depth(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &self.substrate.entities, &self.substrate.slave_managers,
+            &self.substrate.entities,
+            &self.substrate.spawn_managers,
+            &self.substrate.slave_managers,
             &self.interner,
             &self.terrain_objects,
             &self.session,
@@ -1353,6 +1377,7 @@ pub fn cell_click_destination(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -1379,6 +1404,7 @@ pub fn cell_click_destination(
         occupancy,
         raw_occupation,
         entities,
+        spawn_managers,
         slave_managers,
         interner,
         terrain_objects,
@@ -1418,6 +1444,7 @@ impl Simulation {
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
             &self.substrate.entities,
+            &self.substrate.spawn_managers,
             &self.substrate.slave_managers,
             &self.interner,
             &self.terrain_objects,
@@ -1448,6 +1475,7 @@ pub fn cell_click_destination_with(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -1474,6 +1502,7 @@ pub fn cell_click_destination_with(
         occupancy,
         raw_occupation,
         entities,
+        spawn_managers,
         slave_managers,
         interner,
         terrain_objects,
@@ -1579,6 +1608,7 @@ pub fn cell_click_flashes_move(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -1603,6 +1633,7 @@ pub fn cell_click_flashes_move(
         occupancy,
         raw_occupation,
         entities,
+        spawn_managers,
         slave_managers,
         interner,
         terrain_objects,
@@ -1639,7 +1670,9 @@ impl Simulation {
             self.object_placement_scope_depth(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &self.substrate.entities, &self.substrate.slave_managers,
+            &self.substrate.entities,
+            &self.substrate.spawn_managers,
+            &self.substrate.slave_managers,
             &self.interner,
             &self.terrain_objects,
             &self.session,
@@ -1667,6 +1700,7 @@ pub fn cell_click_flashes_move_with(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -1692,6 +1726,7 @@ pub fn cell_click_flashes_move_with(
         occupancy,
         raw_occupation,
         entities,
+        spawn_managers,
         slave_managers,
         interner,
         terrain_objects,
@@ -1857,7 +1892,9 @@ impl Simulation {
             self.object_placement_scope_depth(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &self.substrate.entities, &self.substrate.slave_managers,
+            &self.substrate.entities,
+            &self.substrate.spawn_managers,
+            &self.substrate.slave_managers,
             &self.substrate.voxel_anims,
             &self.interner,
             &self.terrain_objects,
@@ -1919,6 +1956,7 @@ pub fn foot_object_class_action(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -1943,7 +1981,9 @@ pub fn foot_object_class_action(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities, slave_managers,
+        entities,
+        spawn_managers,
+        slave_managers,
         voxel_anims,
         interner,
         terrain_objects,
@@ -1980,7 +2020,9 @@ impl Simulation {
             self.object_placement_scope_depth(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &self.substrate.entities, &self.substrate.slave_managers,
+            &self.substrate.entities,
+            &self.substrate.spawn_managers,
+            &self.substrate.slave_managers,
             &self.substrate.voxel_anims,
             &self.interner,
             &self.terrain_objects,
@@ -2009,6 +2051,7 @@ pub fn foot_object_class_action_with(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -2041,7 +2084,9 @@ pub fn foot_object_class_action_with(
             object_placement_scope_depth,
             occupancy,
             raw_occupation,
-            entities, slave_managers,
+            entities,
+            spawn_managers,
+            slave_managers,
             voxel_anims,
             interner,
             terrain_objects,
@@ -2078,7 +2123,14 @@ pub fn foot_object_class_action_with(
         (EntityCategory::Unit | EntityCategory::Infantry, MoveAction::None)
             if human
                 && local_techno_controllable_with(
-                    entities, interner, session, houses, control, id, rules,
+                    entities,
+                    spawn_managers,
+                    interner,
+                    session,
+                    houses,
+                    control,
+                    id,
+                    rules,
                 ) =>
         {
             MoveAction::NoMove
@@ -2111,10 +2163,7 @@ fn worn_as_terrain(
 ) -> bool {
     entities.get(target).is_some_and(|target| {
         target
-            .seldom
-            .disguise
-            .as_ref()
-            .filter(|disguise| disguise.is_disguised())
+            .active_disguise()
             .and_then(|disguise| disguise.type_id())
             .is_some_and(|worn| {
                 rules
@@ -2132,6 +2181,7 @@ fn aircraft_object_class_action(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -2167,7 +2217,9 @@ fn aircraft_object_class_action(
             object_placement_scope_depth,
             occupancy,
             raw_occupation,
-            entities, slave_managers,
+            entities,
+            spawn_managers,
+            slave_managers,
             interner,
             terrain_objects,
             session,
@@ -2228,7 +2280,7 @@ pub fn object_coords_cell(
     terrain: Option<&ResolvedTerrainGrid>,
     target: u64,
 ) -> Option<(u16, u16)> {
-    let cells = terrain.map(NativeCellQuery::canonical);
+    let cells = terrain.map(NativeCellQuery::isolated);
     let coords = ground_pose::target_get_coords(
         TargetKind::Entity(target),
         entities,
@@ -2276,6 +2328,7 @@ pub fn object_move_click(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -2303,7 +2356,9 @@ pub fn object_move_click(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities, slave_managers,
+        entities,
+        spawn_managers,
+        slave_managers,
         voxel_anims,
         interner,
         terrain_objects,
@@ -2344,7 +2399,9 @@ impl Simulation {
             self.object_placement_scope_depth(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &self.substrate.entities, &self.substrate.slave_managers,
+            &self.substrate.entities,
+            &self.substrate.spawn_managers,
+            &self.substrate.slave_managers,
             &self.substrate.voxel_anims,
             &self.interner,
             &self.terrain_objects,
@@ -2376,6 +2433,7 @@ pub fn object_move_click_with(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -2410,7 +2468,9 @@ pub fn object_move_click_with(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities, slave_managers,
+        entities,
+        spawn_managers,
+        slave_managers,
         voxel_anims,
         interner,
         terrain_objects,
@@ -2440,7 +2500,7 @@ pub fn object_move_click_with(
         },
         MoveAction::Move => false,
     };
-    if refused || entity.berserk.is_active() {
+    if refused || entity.berserk().is_active() {
         return Ok(None);
     }
     let map = click_map(
@@ -2475,7 +2535,16 @@ pub fn object_move_click_with(
     {
         return Ok(None);
     }
-    if !local_techno_controllable_with(entities, interner, session, houses, control, id, rules) {
+    if !local_techno_controllable_with(
+        entities,
+        spawn_managers,
+        interner,
+        session,
+        houses,
+        control,
+        id,
+        rules,
+    ) {
         return Ok(None);
     }
     let raised = DriveCoord {

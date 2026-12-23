@@ -29,8 +29,8 @@ const ART: &str = "[TOWER]\nFoundation=1x1\n[GATE]\nFoundation=1x1\n[POST]\nFoun
      [FENCE]\nFoundation=1x1\n[GAWALL]\nFoundation=1x1\nToOverlay=GAWALL\n\
      [MODWALL]\nFoundation=1x1\nToOverlay=MODWALL\n";
 
-const GAWALL: u8 = 2;
-const MODWALL: u8 = 3;
+const GAWALL: crate::rules::overlay_types::OverlayId = 2;
+const MODWALL: crate::rules::overlay_types::OverlayId = 3;
 
 fn arena() -> (Simulation, RuleSet, OverlayTypeRegistry) {
     arena_from(RULES)
@@ -278,7 +278,9 @@ fn destroying_the_only_supporting_tower_disconnects_a_damaged_wall() {
 
 /// Places `ty` for the human house on its own GAWALL at (10, 10), beside a
 /// second own wall at (11, 10), and returns the two cells' overlays.
-fn overlays_after_placing_on_own_wall(ty: &str) -> [Option<u8>; 2] {
+fn overlays_after_placing_on_own_wall(
+    ty: &str,
+) -> [Option<crate::rules::overlay_types::OverlayId>; 2] {
     let (mut sim, rules, registry) = arena();
     let owner = sim.interner.get("Americans").unwrap();
     let grid = sim.map.overlay_grid.as_mut().unwrap();

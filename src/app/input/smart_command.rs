@@ -121,9 +121,10 @@ fn is_tesla_charger(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
     let Some(object) = object_of(sim, entity, rules) else {
         return false;
     };
-    object
-        .weapon_at(1)
-        .and_then(|name| rules.weapon(name))
+    entity
+        .module_weapon(1)
+        .and_then(|weapon| rules.weapon_at(weapon))
+        .or_else(|| rules.weapon(object.weapon_at(1)?))
         .and_then(|weapon| rules.weapon_warhead(weapon))
         .is_some_and(|warhead| warhead.electric_assault)
 }
@@ -430,10 +431,7 @@ fn plan_mode(sim: &Simulation, rules: &RuleSet, actors: &[Actor], mode: SmartMod
                 object.can_c4
                     && !object.invisible_in_game
                     && !object.is_1x1_with_undeploy()
-                    && !is_invulnerable(
-                        entity.invulnerability.as_ref(),
-                        sim.session().binary_frame(),
-                    )
+                    && !is_invulnerable(entity.invulnerability(), sim.session().binary_frame())
             });
             spread(actors, &targets, 1)
                 .into_iter()

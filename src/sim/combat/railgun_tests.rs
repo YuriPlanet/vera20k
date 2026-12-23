@@ -336,3 +336,104 @@ fn a_detached_railgun_never_holds_its_particle_system() {
         "only {shots} detached railgun shots in 64 ticks"
     );
 }
+
+/// Phobos `AmbientDamage.Warhead`/`AmbientDamage.IgnoreTarget` on the railgun
+/// line: hooks `0x70C862`/`0x70CA8B`/`0x70CBDA`. `AmbientDamage.Warhead=`
+/// replaces `Warhead=` on every line hit (HE is 35% against the MCV's heavy
+/// armour instead of RailShot2's 100%); `AmbientDamage.IgnoreTarget=yes`
+/// keeps the line off the weapon's main target; `[General] Phobos=no` keeps
+/// both keys dormant.
+#[test]
+fn phobos_railgun_ambient_warhead_and_ignore_target() {
+    let hit_health = |general: &str, weapon_extra: &str| -> Option<(i32, i32)> {
+        let patch = IniFile::from_str(&format!(
+            "{general}[MTNK]\nPrimary=LtRail\n\
+             [LtRail]\nDamage=0\nAmbientDamage=150\nROF=60\nRange=6\n\
+             Projectile=InvisibleLow\nSpeed=100\nWarhead=RailShot2\nAnim=GUNFIRE\n\
+             IsRailgun=true\nAttachedParticleSystem=SmallRailgunSys\nReport=BIGGGUN1\n{weapon_extra}"
+        ));
+        let patched = crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(&patch)?;
+        let rules = &patched.rules;
+        let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0x7A11_6A00);
+        sim.fog = FogState::new(32, 32);
+        let owner = sim.interner.intern("Americans");
+        sim.session.set_current_house_for_test(Some(owner));
+        intern_rule_type_ids(&mut sim.interner, rules);
+        sim.resolve_type_handles(rules);
+        let source = sim
+            .spawn_object("MTNK", "Americans", 16, 16, 64, rules)
+            .unwrap();
+        let target = sim
+            .spawn_object("SMCV", "Russians", 20, 16, 192, rules)
+            .unwrap();
+        let on_line = sim
+            .spawn_object("SMCV", "Russians", 18, 16, 192, rules)
+            .unwrap();
+        sim.fog.mark_visible_for_owner(owner, 20, 16);
+        assert!(sim.apply_command(
+            "Americans",
+            &Command::Attack {
+                attacker_id: source,
+                target_id: target
+            },
+            Some(rules),
+        ));
+        let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
+        let fired = (0..64).find(|_| {
+            sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
+            sim.fire_events
+                .iter()
+                .any(|shot| shot.attacker_id == source)
+        });
+        assert!(fired.is_some(), "the railgun Grizzly did not fire");
+        let health = |id| sim.substrate.entities.health(id).unwrap().current();
+        Some((health(target), health(on_line)))
+    };
+
+    let Some((target, line)) = hit_health("", "") else {
+        return;
+    };
+    assert_eq!((target, line), (850, 850), "stock RailShot2 on every hit");
+
+    let Some((target, line)) = hit_health("[General]\nPhobos=yes\n", "AmbientDamage.Warhead=HE\n")
+    else {
+        return;
+    };
+    assert!(
+        (1..150).contains(&(1000 - target)) && target == line,
+        "AmbientDamage.Warhead=HE replaced RailShot2 equally: target {target}, line {line}"
+    );
+
+    let Some((target, line)) = hit_health("", "AmbientDamage.IgnoreTarget=yes\n") else {
+        return;
+    };
+    assert_eq!(
+        (target, line),
+        (1000, 850),
+        "IgnoreTarget skips the main target and keeps the rest of the line"
+    );
+
+    let Some((target, line)) = hit_health(
+        "[General]\nPhobos=yes\n",
+        "AmbientDamage.Warhead=HE\nAmbientDamage.IgnoreTarget=yes\n",
+    ) else {
+        return;
+    };
+    assert_eq!(target, 1000, "the ignored target takes no ambient damage");
+    assert!(
+        (1..150).contains(&(1000 - line)),
+        "the rest of the line still takes the HE-scaled hit: {line}"
+    );
+
+    let Some((target, line)) = hit_health(
+        "[General]\nPhobos=no\n",
+        "AmbientDamage.Warhead=HE\nAmbientDamage.IgnoreTarget=yes\n",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        (target, line),
+        (850, 850),
+        "[General] Phobos=no keeps both keys dormant"
+    );
+}

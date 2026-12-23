@@ -33,6 +33,8 @@ pub enum ImeTarget {
     MainMenuConversionName,
     #[cfg(not(target_os = "android"))]
     InGameConversionName,
+    #[cfg(not(target_os = "android"))]
+    PlayProfiles,
     /// Android only: the focused `Edit` of a GUI page, whichever screen owns it
     /// (`app::input::ime`); the text goes to that screen's own input path. It
     /// takes the place of the desktop's per-screen targets.

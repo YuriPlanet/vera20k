@@ -174,7 +174,7 @@ fn positive_ripple_stops_and_lifts_shp_foot_before_the_voxel_gate() {
         let e = sim.substrate.entities.get_mut(id).unwrap();
         e.foot_speed
             .set_speed_fraction(crate::util::fixed_math::SIM_ONE);
-        assert!(e.rocking.is_none());
+        assert!(e.rocking().is_none());
     }
     apply_ion_blast_forces(
         &sim.substrate.occupancy,
@@ -198,7 +198,7 @@ fn positive_ripple_stops_and_lifts_shp_foot_before_the_voxel_gate() {
             crate::util::fixed_math::SIM_ZERO
         );
         assert_eq!(sim.entities().ion_blast_lift_pixels(id), 4);
-        assert!(e.rocking.is_none(), "the custom types have no loaded VXL");
+        assert!(e.rocking().is_none(), "the custom types have no loaded VXL");
     }
     sim.advance_tick(&[], Some(&rules), None, None, 33);
     assert!(
@@ -261,7 +261,7 @@ fn retail_loaded_tank_uses_the_shared_numeric_kernel_and_frame_table() {
         .iter()
         .map(|v| v.as_u64().unwrap() as u32)
         .collect();
-    assert_eq!(&e.rocking.as_ref().unwrap().native_bits()[..2], expected);
+    assert_eq!(&e.rocking().unwrap().native_bits()[..2], expected);
     assert_eq!(
         sim.entities().ion_blast_lift_pixels(e.stable_id()),
         native["lift"].as_i64().unwrap() as i8

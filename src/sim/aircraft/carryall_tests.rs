@@ -302,3 +302,95 @@ fn ares_carryall_keys_gate_the_tote() {
         Some(CarryallTote::Kept)
     );
 }
+
+#[test]
+fn stock_aircraft_entry_click_checks_dock_list_on_unit_repair_buildings() {
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[AircraftTypes]\n0=ORCA\n\
+         [BuildingTypes]\n0=HELIPAD\n1=DEPOT\n\
+         [ORCA]\nStrength=150\nSpeed=14\nDock=HELIPAD\nLandable=yes\n\
+         Locomotor={4A582746-9839-11D1-B709-00A024DDAFD1}\n\
+         [HELIPAD]\nStrength=800\nUnitRepair=yes\nHelipad=yes\nNumberOfDocks=1\n\
+         [DEPOT]\nStrength=800\nUnitRepair=yes\nNumberOfDocks=1\n",
+    ))
+    .unwrap();
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 60);
+    crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    let orca = sim.spawn_object("ORCA", "Americans", 12, 10, 0, &rules).unwrap();
+    let helipad = sim
+        .spawn_object("HELIPAD", "Americans", 16, 10, 0, &rules)
+        .unwrap();
+    let depot = sim
+        .spawn_object("DEPOT", "Americans", 22, 10, 0, &rules)
+        .unwrap();
+    let control = sim.control_projection();
+
+    assert_eq!(
+        sim.entry_click_action_with(
+            &control,
+            orca,
+            helipad,
+            crate::sim::world::EntryBaseAction::Select,
+            &rules
+        ),
+        Some(crate::sim::world::EntryClickAction::Enter),
+        "stock aircraft targeting a UnitRepair=yes building in its Dock= list gets Enter"
+    );
+    assert_eq!(
+        sim.entry_click_action_with(
+            &control,
+            orca,
+            depot,
+            crate::sim::world::EntryBaseAction::Select,
+            &rules
+        ),
+        Some(crate::sim::world::EntryClickAction::NoEnter),
+        "stock aircraft targeting a UnitRepair=yes building outside its Dock= list gets NoEnter"
+    );
+}
+
+#[test]
+fn aircraft_unload_passengers_clears_destination_and_target_like_megamission() {
+    let mut fx = Fixture::new("", "");
+    let carryall = fx.spawn("CARRY", 15, 15);
+    let tank = fx.spawn("TANK", 18, 15);
+    fx.order(Command::MoveToObject {
+        entity_id: carryall,
+        target_id: tank,
+    });
+    assert!(fx.run_until(1500, |sim| carried(sim, carryall, tank)));
+    fx.order(Command::Move {
+        entity_id: carryall,
+        target_rx: 24,
+        target_ry: 15,
+    });
+    assert!(fx.run_until(5, |sim| {
+        sim.substrate
+            .entities
+            .get(carryall)
+            .unwrap()
+            .navigation
+            .nav_com()
+            .is_some()
+    }));
+
+    fx.order(Command::UnloadPassengers {
+        transport_id: carryall,
+    });
+    assert!(
+        fx.sim
+            .substrate
+            .entities
+            .get(carryall)
+            .unwrap()
+            .navigation
+            .nav_com()
+            .is_none(),
+        "aircraft UnloadPassengers must clear destination via the megamission path"
+    );
+    assert!(
+        fx.run_until(600, |sim| !sim.substrate.entities.in_limbo(tank)),
+        "aircraft UnloadPassengers must promote and unload cargo"
+    );
+}

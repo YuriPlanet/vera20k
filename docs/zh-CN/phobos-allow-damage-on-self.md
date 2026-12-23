@@ -42,3 +42,7 @@ AllowDamageOnSelf=            ; 布尔，默认取 [General]
 - `sim/combat/combat_aoe.rs`：地面/桥面与空中两条来源准入；空中修复只在 Phobos 开启时运行。
 - `sim/combat/receiver_call.rs`：建筑受击前置里的自伤返回。
 - `rules/ruleset/config_hash.rs`：全局值与按弹头值进入多人规则摘要。
+
+## 已知限制
+
+即使 `AllowDamageOnSelf=yes` 允许爆炸伤害开火者，`Psychedelic=yes` 仍不会作用于开火者（或与开火者同所属方的任何单位）：狂暴效果阶段会排除与来源所属方结盟的目标，其中也包括开火者自身。

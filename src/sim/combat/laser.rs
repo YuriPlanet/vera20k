@@ -244,7 +244,7 @@ fn laser_follow(
                 interner,
             )
             .map_or_else(Flh::default, |record| record.flh);
-            let source_hot = entities.hot_of(source.stable_id());
+            let source_hot = entities.core_of(source.stable_id());
             let world = super::fire_coord::fire_coordinate(
                 entities,
                 interner,
@@ -254,7 +254,7 @@ fn laser_follow(
                 rules,
                 &super::fire_coord::FireSource::of_entity(
                     source,
-                    source_hot.map_or_default(crate::sim::entity_store::HotRow::body_facing),
+                    source_hot.map_or_default(crate::sim::entity_store::HotCore::body_facing),
                     source_hot.and_then(|hot| hot.attack_target().target()),
                 ),
                 object,
@@ -402,7 +402,7 @@ pub(crate) fn create_with_options<'w>(
             (from, 0)
         } else {
             let object = interner.object_type(source.type_ref(), rules)?;
-            let source_hot = entities.hot_of(source.stable_id());
+            let source_hot = entities.core_of(source.stable_id());
             let from = super::fire_coord::fire_coordinate(
                 entities,
                 interner,
@@ -412,7 +412,7 @@ pub(crate) fn create_with_options<'w>(
                 rules,
                 &super::fire_coord::FireSource::of_entity(
                     source,
-                    source_hot.map_or_default(crate::sim::entity_store::HotRow::body_facing),
+                    source_hot.map_or_default(crate::sim::entity_store::HotCore::body_facing),
                     source_hot.and_then(|hot| hot.attack_target().target()),
                 ),
                 object,
@@ -429,9 +429,17 @@ pub(crate) fn create_with_options<'w>(
                     source_hot.is_some_and(|hot| hot.status().on_bridge()),
                     from,
                     super::fire_coord::EffectDepthProjection::ClampedBuilding,
+                    true,
                 ),
             )
         };
+    // Phobos `LaserZAdjust=` (`Ext/WeaponType/Body.cpp:130`, hook
+    // `0x6FD3FD`, `Misc/Hooks.LaserDraw.cpp:56-62`): adds to SpawnLaser's
+    // ZAdjust, whether it came from the building projection or the
+    // explicit-source arm. Prism support beams (`support_beam`) and
+    // simulated firing lasers (`create_effect`) never pass this constructor.
+    let z_adjust = z_adjust
+        .wrapping_add(weapon.laser_z_adjust(rules.phobos(), rules.phobos_globals.laser_z_adjust));
     let to = super::fire_coord::effect_target_coordinate(
         entities,
         interner,
@@ -534,68 +542,78 @@ pub(crate) fn create_effect(
     }
 }
 
-impl crate::sim::world::Simulation {
-    /// Resolve one tracked laser for the presentation owner. This reads the
-    /// simulation only; the caller owns the clearance of a converted shooter,
-    /// as Phobos does once `ShooterType` differs from the creation type.
-    pub fn laser_tracking_update(
-        &self,
-        rules: &RuleSet,
-        follow: &LaserFollow,
-    ) -> LaserTrackingUpdate {
-        let mut clear_shooter = false;
-        let from = follow.shooter.and_then(|id| {
-            let (slot, source) = self.substrate.entities.get_in_hot_slot(id)?;
-            if follow.stop_on_firer_convert
-                && follow
-                    .original_type
-                    .is_some_and(|original| original != source.type_ref())
-            {
-                clear_shooter = true;
-                return None;
-            }
-            let object = self.interner.object_type(source.type_ref(), rules)?;
-            let hot = self.substrate.entities.hot_at(slot);
-            let world = super::fire_coord::fire_coordinate(
-                &self.substrate.entities,
-                &self.interner,
-                &self.terrain_objects,
-                self.map.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                rules,
-                &super::fire_coord::FireSource::of_entity(
-                    source,
-                    hot.body_facing(),
-                    hot.attack_target().target(),
-                ),
-                object,
-                follow.weapon_index,
-                follow.frozen_burst_index,
-                follow.local_flh,
-            )
-            .coord;
-            Some(ProjectileCoord::new(
-                world.x.wrapping_add(follow.saved_offset.x),
-                world.y.wrapping_add(follow.saved_offset.y),
-                world.z.wrapping_add(follow.saved_offset.z),
-            ))
-        });
-        let to = follow.target.and_then(|target| {
-            super::fire_coord::effect_target_coordinate(
-                &self.substrate.entities,
-                &self.interner,
-                &self.terrain_objects,
-                self.map.resolved_terrain.as_ref(),
-                &self.map.shared_cell_dummy,
-                rules,
-                target,
-            )
-        });
-        LaserTrackingUpdate {
-            from,
-            to,
-            clear_shooter,
+/// Resolve one tracked laser for the presentation owner. This reads the
+/// simulation's owners only; the caller owns the clearance of a converted
+/// shooter, as Phobos does once `ShooterType` differs from the creation type.
+/// `shared_cell_dummy` is the map's fallback cell
+/// (`Simulation::effective_shared_cell_dummy`) and `binary_frame` the
+/// session's frame.
+#[allow(clippy::too_many_arguments)]
+pub fn laser_tracking_update(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    binary_frame: u32,
+    rules: &RuleSet,
+    follow: &LaserFollow,
+) -> LaserTrackingUpdate {
+    // Presentation-only laser tracking reads the live simulation; keep any
+    // off-map lookups off the simulation's canonical fallback cell.
+    let _detached = shared_cell_dummy.detach();
+    let mut clear_shooter = false;
+    let from = follow.shooter.and_then(|id| {
+        let (slot, source) = entities.get_in_hot_slot(id)?;
+        if follow.stop_on_firer_convert
+            && follow
+                .original_type
+                .is_some_and(|original| original != source.type_ref())
+        {
+            clear_shooter = true;
+            return None;
         }
+        let object = interner.object_type(source.type_ref(), rules)?;
+        let hot = entities.hot_at(slot);
+        let world = super::fire_coord::fire_coordinate(
+            entities,
+            interner,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            rules,
+            &super::fire_coord::FireSource::of_entity(
+                source,
+                hot.body_facing(),
+                hot.attack_target().target(),
+            ),
+            object,
+            follow.weapon_index,
+            follow.frozen_burst_index,
+            follow.local_flh,
+        )
+        .coord;
+        Some(ProjectileCoord::new(
+            world.x.wrapping_add(follow.saved_offset.x),
+            world.y.wrapping_add(follow.saved_offset.y),
+            world.z.wrapping_add(follow.saved_offset.z),
+        ))
+    });
+    let to = follow.target.and_then(|target| {
+        super::fire_coord::effect_target_coordinate(
+            entities,
+            interner,
+            terrain_objects,
+            terrain,
+            shared_cell_dummy,
+            rules,
+            target,
+        )
+    });
+    LaserTrackingUpdate {
+        from,
+        to,
+        clear_shooter,
     }
 }
 

@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::rules::object_type::FactoryType;
-use crate::sim::commander_state::Strategy;
+use crate::sim::commander_state::{Strategy, TeamPosture, TeamRole};
+use crate::sim::vera_commander::team::TeamBrief;
 
 const REASSESS: u32 = 600;
 const CONFIRM_LOSS: u32 = 180;
@@ -180,7 +181,7 @@ pub(super) fn formation_ready(
 
 /// Receipts are observable even when all income is spent between thinks.
 /// A building sale during a last stand is not evidence of working miners.
-pub(super) fn income_active(
+pub(crate) fn income_active(
     view: &View,
     sim: &Simulation,
     rules: &RuleSet,
@@ -230,6 +231,10 @@ fn income_sources(
     income
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the think's inputs, kept explicit"
+)]
 pub(in super::super) fn assess(
     sim: &Simulation,
     rules: &RuleSet,
@@ -237,6 +242,7 @@ pub(in super::super) fn assess(
     profiles: &Profiles,
     memory: &Memory,
     state: &mut ArmyState,
+    team_brief: Option<TeamBrief>,
     log: &mut Vec<String>,
 ) {
     let Some(house) = sim.houses().get(&view.owner) else {
@@ -258,11 +264,7 @@ pub(in super::super) fn assess(
     if plan.approach == Approach::LastStand {
         return;
     }
-    let strength = |ty, hp: i32| {
-        profiles.get(ty).map_or(0, |p| {
-            i64::from(p.cost.max(0)) * i64::from(hp.clamp(0, p.hp.max(1))) / i64::from(p.hp.max(1))
-        })
-    };
+    let strength = |ty, hp| profiles.get(ty).map_or(0, |p| p.value(hp));
     let mut outlook = Outlook {
         repulsed: state.distrust >= 20 || !state.stalled.is_empty(),
         ..Default::default()
@@ -315,7 +317,6 @@ pub(in super::super) fn assess(
     }
     for ally in &view.allies {
         if near_base(view, ally.cell)
-            && view.sight.sees(ally.cell)
             && let Some(p) = profiles.get(ally.type_id)
             && p.kind.fights()
         {
@@ -333,11 +334,27 @@ pub(in super::super) fn assess(
             }
         }
     }
+    // An army can include units from several houses. Resolve its owners
+    // once instead of looking up every member for every enemy building.
+    let mut deployments = BTreeMap::<_, Vec<_>>::new();
+    for group in &state.groups {
+        if group.value < 2500 || view.frame.saturating_sub(group.seen) > 150 {
+            continue;
+        }
+        for id in &group.members {
+            if let Some(unit) = memory.objects.get(id) {
+                let places = deployments.entry(unit.owner).or_default();
+                if places.last() != Some(&group.cell) {
+                    places.push(group.cell);
+                }
+            }
+        }
+    }
     for contact in memory.objects.values() {
         let Some(p) = profiles.get(contact.type_id) else {
             continue;
         };
-        let value = strength(contact.type_id, contact.hp);
+        let value = p.value(contact.hp);
         if p.kind.fights() {
             outlook.enemy += value;
         } else if p.kind == Kind::Defense {
@@ -346,16 +363,10 @@ pub(in super::super) fn assess(
             outlook.intact_front = true;
             if view.frame.saturating_sub(contact.seen) < 300
                 && !outlook.exposed
-                && state.groups.iter().any(|g| {
-                    g.value >= 2500
-                        && view.frame.saturating_sub(g.seen) <= 150
-                        && distance_sq(g.cell, contact.cell) > 40 * 40
-                        && g.members.iter().any(|id| {
-                            memory
-                                .objects
-                                .get(id)
-                                .is_some_and(|c| c.owner == contact.owner)
-                        })
+                && deployments.get(&contact.owner).is_some_and(|places| {
+                    places
+                        .iter()
+                        .any(|&cell| distance_sq(cell, contact.cell) > 40 * 40)
                 })
             {
                 outlook.exposed = enemy_near(memory, profiles, contact.cell, 12, true).value < 1500;
@@ -364,6 +375,39 @@ pub(in super::super) fn assess(
     }
     let previous = plan.approach;
     outlook.update(plan, view.frame);
+    if plan.approach != Approach::LastStand
+        && let Some(brief) = team_brief
+    {
+        match (brief.posture, brief.role) {
+            // Only the Anchor (whose own base is under fire) shifts into Defend;
+            // Responders keep their macro, tech, and SaveForBest intact while
+            // their existing field units march over to relieve the Anchor.
+            (TeamPosture::Defend, TeamRole::Anchor) if outlook.force < 20000 => {
+                if plan.approach != Approach::Defend {
+                    plan.approach = Approach::Defend;
+                    plan.since = view.frame;
+                }
+            }
+            // During shared Buildup without local danger, favor Develop over
+            // premature solo Raid/Counter flips so allies macro up together.
+            (TeamPosture::Buildup, _)
+                if outlook.danger < 1500
+                    && matches!(plan.approach, Approach::Raid | Approach::Counter) =>
+            {
+                plan.approach = Approach::Develop;
+                plan.since = view.frame;
+            }
+            // A 3+ ally Flank wing leans into fast pressure when not defending or sieging.
+            (TeamPosture::Assault, TeamRole::Flank)
+                if outlook.danger < 1500
+                    && matches!(plan.approach, Approach::Develop) =>
+            {
+                plan.approach = Approach::Raid;
+                plan.since = view.frame;
+            }
+            _ => {}
+        }
+    }
     if previous != plan.approach {
         log.push(format!(
             "strategy: {:?} to {:?}, army {}, local threat {}, known enemy {}, defenses {}, losses {}, credits {}, income {}",

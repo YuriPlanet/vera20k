@@ -20,6 +20,9 @@ struct Fake {
     actions: Vec<(i32, i64, String, Vec<u8>)>,
     messages: Vec<Vec<u8>>,
     storage: Vec<(String, Vec<u8>)>,
+    rules: Vec<(String, String, String)>,
+    refused_sections: Vec<String>,
+    rules_unsupported: bool,
 }
 
 impl ClientHost for Fake {
@@ -106,6 +109,25 @@ impl ClientHost for Fake {
             self.storage.push((key.to_owned(), data.to_vec()));
         }
         Ok(Status::Ok)
+    }
+
+    fn rules_get(&mut self, section: &str, key: &str) -> Result<(Option<String>, Status), Invalid> {
+        if self.rules_unsupported {
+            return Ok((None, Status::Unsupported));
+        }
+        if self
+            .refused_sections
+            .iter()
+            .any(|hidden| hidden.eq_ignore_ascii_case(section))
+        {
+            return Ok((None, Status::Refused));
+        }
+        let value = self
+            .rules
+            .iter()
+            .find(|(s, k, _)| s == section && k == key)
+            .map(|(_, _, v)| v.clone());
+        Ok((value, Status::Ok))
     }
 }
 
@@ -505,4 +527,226 @@ fn decorations_markers_and_status_templates_reach_the_host() {
     let kinds: Vec<i32> = host.created.iter().map(|(kind, _, _)| *kind).collect();
     assert_eq!(kinds, [8, 9]);
     assert_eq!(host.logs, ["Name=Hp"]);
+}
+
+#[test]
+fn client_budget_left_works_in_init_and_tracks_shared_render_frame_budget() {
+    let sim_only = r#"(module (import "vera:client@1.0" "budget_left" (func (result i32))))"#;
+    assert!(load(sim_only).is_err());
+    let client_only =
+        r#"(module (import "vera:sim@1.0" "client_budget_left" (func (result i32))))"#;
+    assert!(SimModule::load(&wat::parse_str(client_only).unwrap(), Limits::MAP).is_err());
+
+    let wat = r#"(module
+      (import "vera:client@1.0" "client_budget_left" (func $budget_left (result i32)))
+      (@custom "vera.delivery" "\01\00\04\00\00\00\04\00\00")
+      (memory (export "memory") 1)
+      (func (export "client_init")
+        (i32.store (i32.const 0) (call $budget_left)))
+      (func (export "client_on_events") (param i32 i32)
+        (i32.store (i32.const 4) (call $budget_left)))
+      (func (export "client_on_render") (param f32 f32)
+        (i32.store (i32.const 8) (call $budget_left))))"#;
+    let bytes = wat::parse_str(wat).expect("test WAT parses");
+    let frame_budget = 20_000u64;
+    let mut module =
+        ClientModule::load(&bytes, Limits::MAP, frame_budget).expect("module loads");
+    let mut host = Fake::default();
+
+    module.init(&mut host).expect("client_init runs");
+    let init_left = memory_i32(&module, 0) as u64;
+    assert!(init_left < crate::client::CLIENT_ONE_TIME_BUDGET);
+    assert!(init_left > crate::client::CLIENT_ONE_TIME_BUDGET - 200);
+
+    module.begin_frame();
+    let event = ClientEvent {
+        kind: client_event::CLICK,
+        source: Source::Mod,
+        reference: 0,
+        id: -1,
+        value: -1,
+        data: Vec::new(),
+    };
+    module.events(&mut host, &[event]).expect("events run");
+    module.render(&mut host, 0.016, 1.0).expect("render runs");
+
+    let after_events = memory_i32(&module, 4) as u64;
+    let after_render = memory_i32(&module, 8) as u64;
+    assert!(after_events < frame_budget);
+    assert!(after_render < after_events);
+    assert_eq!(after_events - after_render, crate::HOST_CALL_COST + 4);
+}
+
+#[test]
+fn client_rules_get_reads_rules_enforces_init_bounds_truncation_and_budget() {
+    let sim_only = r#"(module (import "vera:client@1.0" "rules_get" (func (param i32 i32 i32 i32 i32 i32 i32) (result i32))))"#;
+    assert!(load(sim_only).is_err());
+    let client_only = r#"(module (import "vera:sim@1.0" "client_rules_get" (func (param i32 i32 i32 i32 i32 i32 i32) (result i32))))"#;
+    assert!(SimModule::load(&wat::parse_str(client_only).unwrap(), Limits::MAP).is_err());
+
+    let wat = r#"(module
+      (import "vera:client@1.0" "client_rules_get"
+        (func $rules_get (param i32 i32 i32 i32 i32 i32 i32) (result i32)))
+      (import "vera:client@1.0" "client_budget_left" (func $budget_left (result i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 100) "MTNK")
+      (data (i32.const 110) "Prerequisite")
+      (data (i32.const 130) "Empty")
+      (data (i32.const 140) "Missing")
+      (data (i32.const 150) "Units")
+      (data (i32.const 160) "0")
+      (data (i32.const 200) "ZZZZZZZZ")
+      (func (export "client_init")
+        ;; status at 0, len_out at 4
+        (i32.store (i32.const 0)
+          (call $rules_get (i32.const 100) (i32.const 4) (i32.const 110) (i32.const 12)
+                           (i32.const 200) (i32.const 8) (i32.const 4))))
+      (func (export "client_on_start")
+        ;; Available in client_on_start too: status@64, len@68, out@230
+        (i32.store (i32.const 64)
+          (call $rules_get (i32.const 100) (i32.const 4) (i32.const 110) (i32.const 12)
+                           (i32.const 230) (i32.const 8) (i32.const 68))))
+      (func (export "client_on_render") (param f32 f32)
+        ;; 1) Exact fit ("GAWEAP", 6 bytes) into out=210 cap=8 -> status@8, len@12, budget before@16 after@20
+        (i32.store (i32.const 16) (call $budget_left))
+        (i32.store (i32.const 8)
+          (call $rules_get (i32.const 100) (i32.const 4) (i32.const 110) (i32.const 12)
+                           (i32.const 210) (i32.const 8) (i32.const 12)))
+        (i32.store (i32.const 20) (call $budget_left))
+        ;; 2) Truncation (cap=3 < 6) into out=200 (sentinel "ZZZZZZZZ") -> status@24, len@28
+        (i32.store (i32.const 24)
+          (call $rules_get (i32.const 100) (i32.const 4) (i32.const 110) (i32.const 12)
+                           (i32.const 200) (i32.const 3) (i32.const 28)))
+        ;; 3) Probe with cap=0, out=0 -> status@32, len@36
+        (i32.store (i32.const 32)
+          (call $rules_get (i32.const 100) (i32.const 4) (i32.const 110) (i32.const 12)
+                           (i32.const 0) (i32.const 0) (i32.const 36)))
+        ;; 4) Empty value -> status@40, len@44
+        (i32.store (i32.const 40)
+          (call $rules_get (i32.const 100) (i32.const 4) (i32.const 130) (i32.const 5)
+                           (i32.const 220) (i32.const 4) (i32.const 44)))
+        ;; 5) Missing key -> status@48, len@52
+        (i32.store (i32.const 48)
+          (call $rules_get (i32.const 100) (i32.const 4) (i32.const 140) (i32.const 7)
+                           (i32.const 200) (i32.const 8) (i32.const 52)))
+        ;; 6) Refused section -> status@56, len@60
+        (i32.store (i32.const 56)
+          (call $rules_get (i32.const 150) (i32.const 5) (i32.const 160) (i32.const 1)
+                           (i32.const 200) (i32.const 8) (i32.const 60)))))"#;
+    let mut module = load(wat).expect("module loads");
+    let mut host = Fake {
+        rules: vec![
+            ("MTNK".into(), "Prerequisite".into(), "GAWEAP".into()),
+            ("MTNK".into(), "Empty".into(), String::new()),
+            ("Units".into(), "0".into(), "Americans,MTNK".into()),
+        ],
+        refused_sections: vec!["Units".into()],
+        ..Fake::default()
+    };
+
+    module.init(&mut host).expect("client_init runs");
+    assert_eq!(memory_i32(&module, 0), Status::Unsupported as i32);
+    assert_eq!(memory_i32(&module, 4), -1);
+
+    module.start(&mut host).expect("client_on_start runs");
+    assert_eq!(memory_i32(&module, 64), Status::Ok as i32);
+    assert_eq!(memory_i32(&module, 68), 6);
+    let mut start_buf = [0u8; 6];
+    assert!(module.read_memory(230, &mut start_buf));
+    assert_eq!(&start_buf, b"GAWEAP");
+
+    module.begin_frame();
+    module.render(&mut host, 0.016, 1.0).expect("render runs");
+
+    // 1) Hit
+    assert_eq!(memory_i32(&module, 8), Status::Ok as i32);
+    assert_eq!(memory_i32(&module, 12), 6);
+    let mut buf = [0u8; 6];
+    assert!(module.read_memory(210, &mut buf));
+    assert_eq!(&buf, b"GAWEAP");
+    // Budget charged: 50 (rules_get) + 4 (sec) + 12 (key) + 6 (val) + 50 (second budget_left) + ops
+    let before = memory_i32(&module, 16) as u64;
+    let after = memory_i32(&module, 20) as u64;
+    assert!(before > after);
+    assert!(before - after >= crate::HOST_CALL_COST * 2 + 4 + 12 + 6);
+
+    // 2) Truncated (out untouched)
+    assert_eq!(memory_i32(&module, 24), Status::Ok as i32);
+    assert_eq!(memory_i32(&module, 28), 6);
+    let mut sentinel = [0u8; 8];
+    assert!(module.read_memory(200, &mut sentinel));
+    assert_eq!(&sentinel, b"ZZZZZZZZ");
+
+    // 3) Probe cap=0
+    assert_eq!(memory_i32(&module, 32), Status::Ok as i32);
+    assert_eq!(memory_i32(&module, 36), 6);
+
+    // 4) Empty value
+    assert_eq!(memory_i32(&module, 40), Status::Ok as i32);
+    assert_eq!(memory_i32(&module, 44), 0);
+
+    // 5) Missing key
+    assert_eq!(memory_i32(&module, 48), Status::NotFound as i32);
+    assert_eq!(memory_i32(&module, 52), -1);
+
+    // 6) Refused section
+    assert_eq!(memory_i32(&module, 56), Status::Refused as i32);
+    assert_eq!(memory_i32(&module, 60), -1);
+    assert!(module.read_memory(200, &mut sentinel));
+    assert_eq!(&sentinel, b"ZZZZZZZZ");
+
+    // 7) Unsupported outside client_init (when host has no merged rules) writes -1
+    host.rules_unsupported = true;
+    module.begin_frame();
+    module.render(&mut host, 0.016, 1.0).expect("render runs");
+    assert_eq!(memory_i32(&module, 8), Status::Unsupported as i32);
+    assert_eq!(memory_i32(&module, 12), -1);
+    host.rules_unsupported = false;
+
+    // Invalid arguments fault the module: negative cap, OOB out, non-UTF-8 key.
+    for bad in [
+        r#"(module
+          (import "vera:client@1.0" "client_rules_get"
+            (func $r (param i32 i32 i32 i32 i32 i32 i32) (result i32)))
+          (memory (export "memory") 1)
+          (func (export "client_on_render") (param f32 f32)
+            (drop (call $r (i32.const 0) (i32.const 1) (i32.const 0) (i32.const 1)
+                           (i32.const 0) (i32.const -1) (i32.const 16)))))"#,
+        r#"(module
+          (import "vera:client@1.0" "client_rules_get"
+            (func $r (param i32 i32 i32 i32 i32 i32 i32) (result i32)))
+          (memory (export "memory") 1)
+          (func (export "client_on_render") (param f32 f32)
+            (drop (call $r (i32.const 0) (i32.const 1) (i32.const 0) (i32.const 1)
+                           (i32.const 65532) (i32.const 16) (i32.const 16)))))"#,
+        r#"(module
+          (import "vera:client@1.0" "client_rules_get"
+            (func $r (param i32 i32 i32 i32 i32 i32 i32) (result i32)))
+          (memory (export "memory") 1)
+          (data (i32.const 0) "\ff\fe")
+          (func (export "client_on_render") (param f32 f32)
+            (drop (call $r (i32.const 0) (i32.const 2) (i32.const 0) (i32.const 1)
+                           (i32.const 32) (i32.const 8) (i32.const 16)))))"#,
+    ] {
+        let mut bad_mod = load(bad).expect("bad module loads");
+        bad_mod.begin_frame();
+        assert!(matches!(
+            bad_mod.render(&mut host, 0.016, 1.0),
+            Err(Fault::Invalid(_))
+        ));
+    }
+}
+
+/// Validates a client module on disk through the real `ClientModule::load`
+/// boundary (feature allowlist, `vera:client@1.0` imports, metering rewrite,
+/// and `Limits::PLAYER`) when CI sets `VERA20K_VALIDATE_CLIENT_WASM`.
+#[test]
+fn validate_client_module_from_env() {
+    let Ok(path) = std::env::var("VERA20K_VALIDATE_CLIENT_WASM") else {
+        return;
+    };
+    let bytes = std::fs::read(&path)
+        .unwrap_or_else(|err| panic!("failed to read VERA20K_VALIDATE_CLIENT_WASM ({path}): {err}"));
+    ClientModule::load(&bytes, Limits::PLAYER, crate::client::CLIENT_FRAME_BUDGET)
+        .unwrap_or_else(|err| panic!("bundled client Wasm module {path} rejected by engine: {err}"));
 }

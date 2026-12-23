@@ -74,15 +74,15 @@ use vera20k_wasm_ext::{
     NAME_ACTION_KIND, NAME_ANIM, NAME_COUNTRY, NAME_MODULE_EVENT, NAME_NOTIFY,
     NAME_PARTICLE_SYSTEM, NAME_PROJECTILE, NAME_PROPERTY, NAME_STRING, NAME_SUPER_WEAPON,
     NAME_TEAM_TYPE, NAME_TECHNO_TYPE, NAME_VARIABLE, NAME_VOXEL_ANIM, NAME_WARHEAD, NAME_WEAPON,
-    Order, Query, SCOPE_CELLS, SCOPE_HOUSES, SCOPE_MODIFIERS, SCOPE_OBJECTS, SCOPE_SUPER_WEAPONS,
-    SCOPE_TYPES, SimHost, SimModule, Status, TABLE_ACTION, TABLE_NAME_KIND, TABLE_PROPERTY,
-    TABLE_SCOPE, property_name,
+    Order, Query, SCOPE_CELLS, SCOPE_HOUSES, SCOPE_MODIFIERS, SCOPE_OBJECTS, SCOPE_PROJECTILES,
+    SCOPE_SUPER_WEAPONS, SCOPE_TYPES, SimHost, SimModule, Status, TABLE_ACTION, TABLE_NAME_KIND,
+    TABLE_PROPERTY, TABLE_SCOPE, property_name,
 };
 
 // Re-export pure state types and submodules from `vera20k-sim::sim::ext_state`.
 pub use crate::sim::ext_state::{
-    BOT_FRAME_BUDGET, ClientNotify, ClientOutbox, ClientSimEvent, DecideAsk, Decided, DynHasher,
-    ExtDriverVTable, ExtModules, ExtRuntimeBackend, ExtRuntimeSlot, FIRST_DECLARED_VAR,
+    BOT_FRAME_BUDGET, BotHelp, ClientNotify, ClientOutbox, ClientSimEvent, DecideAsk, Decided,
+    DynHasher, ExtDriverVTable, ExtModules, ExtRuntimeBackend, ExtRuntimeSlot, FIRST_DECLARED_VAR,
     FRAME_BUDGET, HOUSE_REF_BIT, LOG_KEPT, MAP_FRAME_BUDGET, MAX_ORDERS_PER_FRAME,
     MAX_UNITS_PER_FRAME, MIN_BUDGET, MODULE_HANDLE_BIT, Modifier, ModifierOp, ModifierStore,
     ModuleEvent, ModuleOffer, ModuleSource, ONCE_BUDGET, PageDigests, PendingOrder, REF_GLOBAL,
@@ -94,6 +94,7 @@ pub use crate::sim::ext_state::{
 };
 
 pub mod actions;
+mod bots;
 mod cells;
 pub mod chains;
 pub mod claims;
@@ -108,12 +109,14 @@ pub mod messages;
 pub mod orders;
 pub mod projectiles;
 mod props;
+mod random;
 mod rules;
 mod supers;
 mod triggers;
 mod writes;
 
 pub use actions::{ActionContext, run_action};
+pub use bots::{BOT_NONE, BOT_PLAYING, BOT_STOPPED, BOT_WAITING};
 pub use orders::{CheckedOrder, check_client_order};
 pub use props::{View, type_property};
 use rules::check_notify_collision;
@@ -124,7 +127,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::{CountryIdx, RuleSet};
 use crate::sim::cell_rect::PlayfieldBounds;
-use crate::sim::entity_store::{EntityStore, HotStatus};
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
@@ -169,8 +172,9 @@ pub const ACTION_ADD_MONEY: i32 = actions::ADD_MONEY;
 pub(crate) struct Slot {
     pub(crate) source: ModuleSource,
     /// A bot's file name, for what the players are told (RFC 0001 6j);
-    /// `None` for the mod's and the map's.
-    pub(crate) name: Option<String>,
+    /// `None` for the mod's and the map's. Shared, so a call lends it to
+    /// [`bots::CallingBot`] without a copy.
+    pub(crate) name: Option<std::sync::Arc<str>>,
     /// A bot's code, as the SHA-256 of its bytes: a cache of
     /// `module.bytes()` made when the slot is (not saved), which the state
     /// hash reads so games that run different bot code never start together
@@ -292,6 +296,12 @@ pub(crate) struct ExtRuntime {
     /// (frame, notifications sent) per source, for
     /// [`MAX_NOTIFIES_PER_FRAME`].
     pub(crate) notify_count: [(u32, u32); 2],
+    /// What each bot did for its own house ([`BotHelp`]), in slot order.
+    pub(crate) bot_help: Vec<(ModuleSource, BotHelp)>,
+    /// The bots whose calls run, outermost first, each slot out of
+    /// [`Self::slots`] meanwhile ([`SimExtRuntime::with_ext_module`]), for
+    /// the `Bot*` house properties ([`bots`]).
+    pub(crate) calling: Vec<bots::CallingBot>,
 }
 
 impl ExtRuntimeBackend for ExtRuntime {
@@ -310,12 +320,16 @@ impl ExtRuntimeBackend for ExtRuntime {
         self.slots.iter().map(|s| s.last_frame_ops).collect()
     }
 
+    fn bot_help(&self) -> Vec<(ModuleSource, BotHelp)> {
+        self.bot_help.clone()
+    }
+
     fn snapshot_slots(&self) -> Vec<SavedSlot> {
         self.slots
             .iter()
             .map(|slot| SavedSlot {
                 source: slot.source,
-                name: slot.name.clone(),
+                name: slot.name.as_deref().map(str::to_owned),
                 bytes: slot.module.bytes().to_vec(),
                 state: slot.module.state(),
                 rng: slot.rng.clone(),
@@ -347,6 +361,13 @@ impl ExtRuntimeBackend for ExtRuntime {
             slot.source.hash(&mut h);
             if let Some(digest) = slot.code_digest {
                 digest.hash(&mut h);
+                // Its file name too, which `BotFile` reads (RFC 0001 6j):
+                // launches that name a seat's file differently differ at
+                // the start check, as different code does.
+                slot.name.hash(&mut h);
+                // BotFrameOps is visible to other simulation modules and
+                // survives a save, including after the bot has stopped.
+                slot.last_frame_ops.hash(&mut h);
             }
             slot.started.hash(&mut h);
             slot.disabled.is_some().hash(&mut h);
@@ -424,8 +445,8 @@ pub static DRIVER: ExtDriverVTable = ExtDriverVTable {
         sim.apply_module_offer_impl(rules, effects, handle, holder, offer);
     },
     take_due_orders: orders::take_due_orders,
-    raise_command_outcome: |sim, rules, effects, command, outcome| {
-        sim.raise_module_command_outcome_impl(rules, effects, command, outcome);
+    raise_command_outcome: |sim, rules, effects, sender, command, outcome| {
+        sim.raise_module_command_outcome_impl(rules, effects, sender, command, outcome);
     },
     receive_message: messages::receive_module_message,
     restore: restore_ext_modules,
@@ -611,6 +632,24 @@ impl Host<'_, '_> {
         }
     }
 
+    /// Counts a call with which the calling bot helped its own house
+    /// ([`BotHelp`]); nothing for the mod's and the map's modules.
+    fn count_bot_help(&mut self, count: impl FnOnce(&mut BotHelp)) {
+        if !self.source.is_bot() {
+            return;
+        }
+        let source = self.source;
+        let helped = &mut ext_runtime_mut(self.sim.ext_modules_mut()).bot_help;
+        let at = match helped.binary_search_by_key(&source, |(source, _)| *source) {
+            Ok(at) => at,
+            Err(at) => {
+                helped.insert(at, (source, BotHelp::default()));
+                at
+            }
+        };
+        count(&mut helped[at].1);
+    }
+
     /// Compare the full reference so a high house index cannot alias the
     /// bot's seat when a 32-bit host decodes it into a `usize`.
     fn is_seat_house(&self, reference: i64) -> bool {
@@ -651,6 +690,7 @@ impl Host<'_, '_> {
             occupancy: self.sim.occupancy(),
             raw_occupation: self.sim.raw_cell_occupation(),
             entities: self.sim.entities(),
+            spawn_managers: self.sim.spawn_managers(),
             miners: self.sim.miners(),
             bombs: self.sim.bombs(),
             voxel_anims: self.sim.voxel_anims(),
@@ -663,6 +703,7 @@ impl Host<'_, '_> {
             fog: self.sim.fog(),
             alliances: self.sim.house_alliances(),
             projectiles: self.sim.projectiles(),
+            logic: self.sim.logic(),
             active_wave_links: self.sim.active_wave_links(),
             teams: self.sim.team_script_vm(),
             houses: self.sim.houses(),
@@ -693,6 +734,7 @@ pub struct Reader<'a> {
     pub(crate) occupancy: &'a OccupancyGrid,
     pub(crate) raw_occupation: &'a RawCellOccupationGrid,
     pub(crate) entities: &'a EntityStore,
+    pub(crate) spawn_managers: &'a crate::sim::spawn_manager::SpawnManagerStore,
     pub(crate) miners: &'a crate::sim::miner::MinerStore,
     pub(crate) bombs: &'a crate::sim::bomb::BombList,
     pub(crate) voxel_anims: &'a VoxelAnimStore,
@@ -705,6 +747,7 @@ pub struct Reader<'a> {
     pub(crate) fog: &'a FogState,
     pub(crate) alliances: &'a HouseAlliances,
     pub(crate) projectiles: &'a ProjectileStore,
+    pub(crate) logic: &'a crate::sim::world::LogicVector,
     pub(crate) active_wave_links: &'a ActiveWaveLinks,
     pub(crate) teams: &'a dyn TeamRoster,
     pub(crate) houses: &'a Houses,
@@ -788,6 +831,7 @@ pub fn has_kind(rules: &RuleSet, table: i32, id: i32) -> bool {
                 | SCOPE_TYPES
                 | SCOPE_MODIFIERS
                 | SCOPE_SUPER_WEAPONS
+                | SCOPE_PROJECTILES
         ),
         _ => false,
     }
@@ -947,7 +991,7 @@ impl SimHost for Host<'_, '_> {
     }
 
     fn random(&mut self, lo: i32, hi: i32) -> i32 {
-        self.rng.next_range_i32_inclusive(lo, hi)
+        random::module_random(self.rng, lo, hi)
     }
 
     /// Appendix 1.1 `log`: a line in the in-game log. It goes to the game's
@@ -1055,7 +1099,14 @@ impl SimHost for Host<'_, '_> {
             match name {
                 "ControlDomains" => return self.write_control_domains(index, value),
                 "IgnorePrerequisites" | "InstantProduction" => {
-                    return self.write_house_controls(index, name, value);
+                    let written = self.write_house_controls(index, name, value);
+                    if value != 0 && matches!(written, Ok(Status::Ok)) {
+                        self.count_bot_help(|help| match name {
+                            "IgnorePrerequisites" => help.ignore_prerequisites += 1,
+                            _ => help.instant_production += 1,
+                        });
+                    }
+                    return written;
                 }
                 _ => {}
             }
@@ -1067,7 +1118,22 @@ impl SimHost for Host<'_, '_> {
             && self.sim.entities().get(id).is_none()
             && self.sim.projectiles().get(id).is_some()
         {
-            return Ok(self.write_projectile_property(id, name, value));
+            if name == "Target" {
+                use crate::sim::combat::module_projectile::in_flight;
+                decode_ref(value)?;
+                return Ok(
+                    if !in_flight(self.sim.projectiles(), self.sim.logic(), id) {
+                        Status::Gone
+                    } else if self.sim.retarget_module_projectile(id, value) {
+                        Status::Ok
+                    } else {
+                        Status::Refused
+                    },
+                );
+            }
+            let now = self.sim.session().binary_frame();
+            let modules = self.sim.ext_modules_mut();
+            return Ok(projectiles::write_property(modules, id, now, name, value));
         }
         if let Some(Ref::Object(id)) = decode_ref(reference)?
             && self.sim.entities().get(id).is_some()
@@ -1081,6 +1147,7 @@ impl SimHost for Host<'_, '_> {
                 "Online" => return Ok(self.write_online(id, value)),
                 "DoorOpen" => return self.write_door(id, value),
                 "ImageOverride" => return self.write_image_override(id, value),
+                "TurretFacing" => return self.write_turret_facing(id, value),
                 _ => {}
             }
         }
@@ -1154,6 +1221,11 @@ impl SimHost for Host<'_, '_> {
         if !stat.admits(op, value) {
             return Ok((0, Status::Refused));
         }
+        if matches!(stat, Stat::PrimaryWeapon | Stat::SecondaryWeapon)
+            && self.rules.weapon_at(value as u32).is_none()
+        {
+            return Ok((0, Status::NotFound));
+        }
         let frame = self.sim.session().binary_frame();
         let modifier = Modifier {
             target,
@@ -1218,9 +1290,19 @@ impl SimHost for Host<'_, '_> {
         params: &ActionParams,
         text: &str,
     ) -> Result<(i64, Status), Invalid> {
-        // A bot runs one action: `AddMoney` on its own house (RFC 0001 6j).
-        if self.source.is_bot() && (kind != ACTION_ADD_MONEY || !self.is_seat_house(target)) {
-            return Ok((0, Status::Refused));
+        // A bot runs `AddMoney` on its own house and `AttachRoutine` /
+        // `DetachRoutine` on its own units (RFC 0001 6j; seat ownership is
+        // checked inside `attach_routine` / `detach_routine` after parameter
+        // validation so bots and non-bots share identical error semantics).
+        if self.source.is_bot() {
+            let allowed = match kind {
+                ACTION_ADD_MONEY => self.is_seat_house(target),
+                actions::ATTACH_ROUTINE | actions::DETACH_ROUTINE => true,
+                _ => false,
+            };
+            if !allowed {
+                return Ok((0, Status::Refused));
+            }
         }
         let context = ActionContext {
             rules: self.rules,
@@ -1230,7 +1312,34 @@ impl SimHost for Host<'_, '_> {
             trigger_house: None,
             source: self.source,
         };
-        run_action(self.sim, kind, target, params, context)
+        let done = run_action(self.sim, kind, target, params, context);
+        if kind == ACTION_ADD_MONEY && matches!(done, Ok((_, Status::Ok))) {
+            self.count_bot_help(|help| {
+                help.add_money += 1;
+                help.add_money_credits = help.add_money_credits.saturating_add(params.value);
+            });
+        }
+        done
+    }
+
+    fn create_projectile(
+        &mut self,
+        origin: i64,
+        params: &ActionParams,
+        spec: &vera20k_wasm_ext::decide::ProjectileSpec,
+    ) -> Result<(i64, Status), Invalid> {
+        if self.source.is_bot() {
+            return Ok((0, Status::Refused));
+        }
+        let context = ActionContext {
+            rules: self.rules,
+            overlay_registry: self.overlay_registry,
+            frame_effects: &mut *self.frame_effects,
+            text: "",
+            trigger_house: None,
+            source: self.source,
+        };
+        actions::create_projectile(self.sim, origin, params, spec, context)
     }
 
     fn trigger_create(
@@ -1394,6 +1503,9 @@ const READABLE: &[&str] = &[
     "OnMap",
     "UnderConstruction",
     "Parasite",
+    // Bridges (props.rs, cells.rs; RFC 0001 0.6.0).
+    "OnBridge",
+    "BridgeDeck",
     // Objects past the first set (props.rs).
     "Cloaked",
     "NearbyEnemyCount",
@@ -1489,6 +1601,13 @@ const READABLE: &[&str] = &[
     "AutomationAllowed",
     // The house a bot plays (RFC 0001 6j, `Host::get`).
     "SeatHouse",
+    // The bot playing a house (RFC 0001 6j, 0.6.10; bots.rs). A house's
+    // `Difficulty` shares the global entry above.
+    "BotStatus",
+    "BotSeat",
+    "BotFile",
+    "BotDigest",
+    "BotFrameOps",
     // Cells (cells.rs): Zone.<MovementZone>, Obstructed, Passable.<SpeedType>.
     "Zone.Normal",
     "Zone.Crusher",
@@ -1533,6 +1652,7 @@ impl Reader<'_> {
             SCOPE_TYPES => self.find_types(query, cap),
             SCOPE_MODIFIERS => self.find_modifiers(query, cap),
             SCOPE_SUPER_WEAPONS => self.find_super_weapons(query, cap),
+            SCOPE_PROJECTILES => self.find_projectiles(query, cap),
             _ => Ok((FindPage::default(), Status::Unsupported)),
         }
     }
@@ -1702,6 +1822,16 @@ impl Reader<'_> {
                 Some(object) => entity.immunity_flags(object, self.rules),
                 None => return (0, Status::Unsupported),
             },
+            // The weapon the object's own slot holds now, -1 for none.
+            "PrimaryWeapon" | "SecondaryWeapon" => match object() {
+                Some(object) => {
+                    let slot = i32::from(name == "SecondaryWeapon");
+                    crate::sim::combat::combat_weapon::own_weapon(entity, object, slot, self.rules)
+                        .and_then(|record| self.rules.weapon_index(record.weapon_id?))
+                        .map_or(-1, i64::from)
+                }
+                None => return (0, Status::NotFound),
+            },
             _ => match Stat::wired_property(name) {
                 Some(stat) => entity.effective_stat(stat),
                 None => return self.more_object_property(entity, status, name),
@@ -1718,17 +1848,32 @@ impl Reader<'_> {
         let Some(house) = self.houses.get(&id) else {
             return (0, Status::Gone);
         };
+        if let Some(answer) = self.bot_property(index, name) {
+            return answer;
+        }
         let power = self.power_states.get(&id);
         let (output, drain) = power.map_or((0, 0), |p| p.effective_totals());
         let value = match name {
             "Index" => index as i64,
-            "Money" => i64::from(house.economy().credits()),
+            "Money" => i64::from(house.economy().available_money()),
             "PowerOutput" => i64::from(output),
             "PowerDrain" => i64::from(drain),
             "LowPower" => i64::from(power.is_some_and(|p| p.low_power())),
             "IsDefeated" => i64::from(house.is_defeated()),
             "IsHuman" => i64::from(house.is_human()),
             "TechLevel" => i64::from(house.tech_level()),
+            // `Difficulty` (appendix 8.3): 0 easy, 1 normal, 2 hard. A
+            // computer's native row is hardest first; a house a player
+            // controls holds the campaign menu row itself (Easy is row 0),
+            // as the global `Difficulty` reads it (`trigger_difficulty`).
+            "Difficulty" => {
+                let row = house.difficulty().table_index() as i64;
+                if house.is_controlled_by_human(self.session.rule_policy()) {
+                    row
+                } else {
+                    2 - row
+                }
+            }
             "ControlDomains" => self.ext_modules.claims().mask(index),
             "IgnorePrerequisites" => i64::from(u32::try_from(index).is_ok_and(|i| {
                 self.ext_modules
@@ -1965,6 +2110,32 @@ impl Host<'_, '_> {
         Ok(self.sim.set_module_door(id, open, self.rules))
     }
 
+    /// `TurretFacing` (appendix 7.1, 0.6.14): starts the turret's turn to
+    /// `value`, 0..=255, at its own rate and within `TurretTurnLimit`. A
+    /// building's turret is its body facing. The next aim or idle return
+    /// takes over once the turn is done. `Unsupported` without a turret.
+    fn write_turret_facing(&mut self, id: u64, value: i64) -> Result<Status, Invalid> {
+        let Ok(facing) = u8::try_from(value) else {
+            return Err(Invalid(format!("TurretFacing {value}")));
+        };
+        let frame = self.sim.session().binary_frame();
+        let (_, status) = {
+            let reader = self.reader();
+            let Some((entity, _)) = reader.entities.get_with_status(id) else {
+                return Ok(Status::Gone);
+            };
+            reader.more_object_property(
+                entity,
+                reader.entities.status(id).unwrap_or_default(),
+                "TurretFacing",
+            )
+        };
+        if status == Status::Ok {
+            self.sim.turn_module_turret(id, facing, frame);
+        }
+        Ok(status)
+    }
+
     /// `ImageOverride` (appendix 7.1): 0 draws the object as itself; a
     /// TechnoType of its own category draws it as that type. A building,
     /// another category or a non-TechnoType answers `Refused`.
@@ -2011,11 +2182,11 @@ impl Host<'_, '_> {
             _ if self.sim.entities().get(id).is_none() => return Ok(Status::Gone),
             _ => return Err(Invalid(format!("rank {value} is not a Rank"))),
         };
-        Ok(if self.sim.set_rank(id, rank) {
-            Status::Ok
-        } else {
-            Status::Gone
-        })
+        let Some(veterancy) = self.sim.veterancy_mut(id) else {
+            return Ok(Status::Gone);
+        };
+        veterancy.set_rank(rank);
+        Ok(Status::Ok)
     }
 }
 
@@ -2047,19 +2218,27 @@ impl Reader<'_> {
 /// within `radius` leptons of the cell's center, or in the rectangle of
 /// cells from it.
 fn in_area(entity: &GameEntity, area: Area, cx: u16, cy: u16) -> bool {
+    let position = &entity.position;
+    point_in_area(
+        crate::sim::movement::ground_pose::position_world_xy(position),
+        (i32::from(position.rx()), i32::from(position.ry())),
+        area,
+        cx,
+        cy,
+    )
+}
+
+/// [`in_area`] for a point at `x`, `y` leptons in cell `rx`, `ry`.
+fn point_in_area([x, y]: [i32; 2], (rx, ry): (i32, i32), area: Area, cx: u16, cy: u16) -> bool {
     match area {
         Area::Map => true,
         Area::Circle { radius, .. } => {
-            let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
             let dx = i64::from(x) - (i64::from(cx) * 256 + 128);
             let dy = i64::from(y) - (i64::from(cy) * 256 + 128);
             dx * dx + dy * dy <= i64::from(radius) * i64::from(radius)
         }
         Area::Rect { width, height, .. } => {
-            let (rx, ry) = (
-                i64::from(entity.position.rx()),
-                i64::from(entity.position.ry()),
-            );
+            let (rx, ry) = (i64::from(rx), i64::from(ry));
             let (cx, cy) = (i64::from(cx), i64::from(cy));
             (cx..cx + i64::from(width)).contains(&rx) && (cy..cy + i64::from(height)).contains(&ry)
         }
@@ -2329,6 +2508,7 @@ impl SimExtRuntime for Simulation {
         self.decide_production_allowed(rules);
         self.revert_ext_module_conversions(rules, frame_effects);
         self.maintain_ext_module_anims(rules);
+        self.step_ext_module_routines(rules, overlay_registry, frame_effects);
         self.fire_deferred_module_triggers(rules, frame_effects);
         self.poll_module_events(rules, frame_effects);
         self.raise_module_timers(rules, frame_effects);
@@ -2459,6 +2639,11 @@ impl SimExtRuntime for Simulation {
         f: impl FnOnce(&mut SimModule, &mut Host<'_, '_>) -> R,
     ) -> R {
         let mut slot = ext_slots_mut(self.ext_modules_mut()).remove(index);
+        let calling = bots::CallingBot::of(&slot);
+        let pushed = calling.is_some();
+        ext_runtime_mut(self.ext_modules_mut())
+            .calling
+            .extend(calling);
         let rules_ini = self.ext_modules_mut().lend_rules_ini();
         let source = slot.source;
         let mut host = Host {
@@ -2477,6 +2662,9 @@ impl SimExtRuntime for Simulation {
         // removes a slot for good, so `index` is where this one was.
         let at = index.min(ext_slots(self.ext_modules()).len());
         ext_slots_mut(self.ext_modules_mut()).insert(at, slot);
+        if pushed {
+            ext_runtime_mut(self.ext_modules_mut()).calling.pop();
+        }
         self.ext_modules_mut().return_rules_ini(rules_ini);
         result
     }
@@ -2509,7 +2697,7 @@ fn insert_ext_slot(
         position,
         Slot {
             source,
-            name,
+            name: name.map(std::sync::Arc::from),
             code_digest: bot_code_digest(source, &module),
             module,
             rng,
@@ -2548,7 +2736,7 @@ pub fn restore_ext_modules(
             .map_err(|e| format!("{:?} module: {e}", saved.source))?;
         ext_slots_mut(ext_modules).push(Slot {
             source: saved.source,
-            name: saved.name,
+            name: saved.name.map(std::sync::Arc::from),
             code_digest: bot_code_digest(saved.source, &module),
             module,
             rng: saved.rng,

@@ -444,7 +444,6 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
         &sim.map.resolved_terrain,
         AIRCRAFT,
         &rules,
-        None,
     );
 
     let owner = sim.substrate.entities.get(AIRCRAFT).unwrap().owner();
@@ -546,7 +545,7 @@ fn stop_fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
     let enemy = sim.interner.intern("Russians");
     let entity = sim.substrate.entities.get_mut(AIRCRAFT).unwrap();
     if let Some(pitch) = input["pitch"].as_f64() {
-        entity.flight_attitude =
+        *entity.flight_attitude_mut() =
             serde_json::from_value(serde_json::json!({ "pitch": SimFixed::from_num(pitch) }))
                 .unwrap();
     }
@@ -986,6 +985,7 @@ fn fly_stop_matches_native_rows() {
             &sim.substrate.occupancy,
             &sim.substrate.raw_cell_occupation,
             &sim.substrate.entities,
+            &sim.substrate.spawn_managers,
             &sim.substrate.voxel_anims,
             &sim.interner,
             &sim.terrain_objects,

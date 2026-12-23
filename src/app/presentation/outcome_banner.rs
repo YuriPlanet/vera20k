@@ -187,12 +187,16 @@ fn result_view(kind: HouseOutcomeKind, campaign: bool) -> (usize, &'static str) 
 }
 
 pub fn visible_verdict(match_state: PresentationMatch<'_>) -> Option<HouseOutcomeKind> {
-    if match_state
-        .sim_runtime
-        .presentation()
-        .is_some_and(|presentation| {
-            crate::app::match_runtime::scenario_exit::watching_only_ai(&presentation.simulation)
-        })
+    if match_state.is_watching()
+        || match_state
+            .sim_runtime
+            .presentation()
+            .is_some_and(|presentation| {
+                presentation.simulation.session().is_observer_view()
+                    || crate::app::match_runtime::scenario_exit::watching_only_ai(
+                        &presentation.simulation,
+                    )
+            })
     {
         return None;
     }

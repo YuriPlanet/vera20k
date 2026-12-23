@@ -116,6 +116,7 @@ pub struct ReplayStartOptions {
     pub every_frame_network: bool,
     pub quick_coop_starts: bool,
     pub personal_rules: crate::rules::personal_rules::PersonalRules,
+    pub phobos_setting: Option<crate::util::phobos_launch::PhobosSetting>,
     pub campaign_carry_over: Option<crate::sim::campaign_carry_over::CampaignCarryOver>,
 }
 
@@ -127,8 +128,16 @@ pub struct ReplayStartup {
     version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room_inis: Option<crate::rules::room_inis::RecordedRoomRules>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    phobos_setting: Option<crate::util::phobos_launch::PhobosSetting>,
     #[serde(default)]
     native_id_prefix: Option<u32>,
+    /// Opening unit IDs depend on when each house received its support units.
+    #[serde(default)]
+    per_house_starting_armies: bool,
+    /// Map marks influence both the initial hash and later random draws.
+    #[serde(default)]
+    direct_map_smudges: bool,
     /// Raw computer slots that used either VERA commander at frame zero.
     /// A replay from before the commander has none and uses the old team AI.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -148,6 +157,10 @@ pub struct ReplayStartup {
 impl ReplayStartup {
     pub fn map_sha256(&self) -> &str {
         &self.map_sha256
+    }
+
+    pub fn phobos_setting(&self) -> Option<crate::util::phobos_launch::PhobosSetting> {
+        self.phobos_setting
     }
 
     pub fn blueprint(&self) -> &MatchStartBlueprint {
@@ -173,6 +186,15 @@ impl ReplayStartup {
 
     pub fn recorded_game_mode(&self) -> crate::sim::scenario_session::ScenarioGameMode {
         self.session().game_mode()
+    }
+
+    pub fn smudge_placement(&self) -> crate::sim::smudge_grid::MapSmudgePlacement {
+        use crate::sim::smudge_grid::MapSmudgePlacement;
+        if self.direct_map_smudges {
+            MapSmudgePlacement::Authored
+        } else {
+            MapSmudgePlacement::LegacyReplay
+        }
     }
 
     pub fn rule_policy(&self) -> crate::rules::rule_policy::RulePolicy {
@@ -205,8 +227,14 @@ impl ReplayStartup {
         &self,
         map_file: &str,
     ) -> Result<crate::sim::scenario_bootstrap::MatchLaunchDescriptor> {
-        self.blueprint
-            .launch_descriptor(map_file, &self.vera_commander_slots)
+        let launch = self
+            .blueprint
+            .launch_descriptor(map_file, &self.vera_commander_slots)?;
+        Ok(if self.per_house_starting_armies {
+            launch
+        } else {
+            launch.with_legacy_base_order_for_replay()
+        })
     }
 
     pub fn map_name(&self) -> &str {
@@ -268,10 +296,14 @@ impl ReplayStartup {
             "invalid replay tick duration"
         );
         let every_frame_network = options.every_frame_network;
+        let phobos_setting = options.phobos_setting;
         let blueprint = MatchStartBlueprint::capture(launch, sim.session(), options)?;
         Ok(Self {
             version: REPLAY_STARTUP_VERSION,
+            per_house_starting_armies: true,
+            direct_map_smudges: true,
             room_inis: None,
+            phobos_setting,
             vera_commander_slots: match launch {
                 ReplayLaunchInput::MapHouses(_) => Vec::new(),
                 ReplayLaunchInput::Slots(session) => session

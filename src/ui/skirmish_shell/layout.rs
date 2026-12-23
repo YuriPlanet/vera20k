@@ -127,33 +127,58 @@ pub const TITLE_STATIC: u16 = 0x694;
 pub const GAME_TYPE_STATIC: u16 = 0x6EC;
 pub const MAP_LABEL_STATIC: u16 = 0x5A8;
 pub const HEADINGS: u16 = 0x7500;
-/// VERA's Quick Team Setup and Bulk Seat Actions lists under the options
-/// ([`place_menus`]); gamemd's `0x102` has neither.
+/// VERA's Quick Team Setup, Bulk Seat Actions, and Play Profile switcher lists
+/// under the options ([`place_menus`]); gamemd's `0x102` has none of these.
 pub const TEAM_MENU: u16 = 0x7105;
 pub const SEAT_MENU: u16 = 0x7106;
 /// VERA's Switch Layout, the tile under Setups, on the wide pages alone.
 pub const LAYOUT_SWITCH: u16 = 0x7107;
+/// VERA's Play Profile quick switcher above the optional setup tools.
+pub const PROFILE_MENU: u16 = 0x7108;
+/// VERA's Co-pilot module switcher beside the Play Profile switcher.
+pub const COPILOT_MENU: u16 = 0x7109;
 /// The options under the player rows, which a longer list moves down: the
-/// option boxes, the sliders and the sliders' headings, and VERA's two lists.
-const OPTIONS: [u16; 13] = [
-    0x54E, 0x693, 0x696, 0x69A, 0x69D, 0x529, 0x511, 0x50C, 0x7505, 0x7506, 0x7507, TEAM_MENU,
+/// option boxes, the sliders and the sliders' headings, and VERA's menus.
+const OPTIONS: [u16; 15] = [
+    0x54E,
+    0x693,
+    0x696,
+    0x69A,
+    0x69D,
+    0x529,
+    0x511,
+    0x50C,
+    0x7505,
+    0x7506,
+    0x7507,
+    TEAM_MENU,
     SEAT_MENU,
+    PROFILE_MENU,
+    COPILOT_MENU,
 ];
 
-/// VERA's two lists under the options: their top, in DLU, the options'
-/// next line past Build Off Ally (227 DLU), and each one's width in pixels,
-/// one the shell has face art for (`combo_face_207`).
+/// VERA's menus under the options: their top, in DLU, the options' next line
+/// past Build Off Ally (227 DLU), the second row's pitch in 800x600 pixels
+/// (keeps the bottom row clear of the status line even on 13-row maps), and
+/// each one's width in pixels, one the shell has face art for (`combo_face_207`).
 const MENU_TOP_DLU: i32 = 242;
+const SETUP_TOOLS_DY: i32 = 28;
 const MENU_W: i32 = 207;
 
-/// Quick Team Setup and Bulk Seat Actions on the options' next line, one
-/// under each of their columns: Quick Team Setup under Short Game's, Bulk
-/// Seat Actions under Build Off Ally's.
+/// Profile and Co-pilot stay in the top row. The optional team and seat
+/// tools appear together underneath, keeping the selector under the pointer.
 fn place_menus(statics: &mut crate::ui::shell::layout::RectTable) {
     let top = dlu_rect(0, MENU_TOP_DLU, 0, 0).y;
-    for (menu, under) in [(TEAM_MENU, 0x54E), (SEAT_MENU, 0x69D)] {
+    for (menu, under) in [(PROFILE_MENU, 0x54E), (COPILOT_MENU, 0x69D)] {
         let x = statics.get(under).map_or(0, |rect| rect.x);
         statics.insert(menu, RectPx::new(x, top, MENU_W, COMBO_FACE_H));
+    }
+    for (menu, under) in [(TEAM_MENU, 0x54E), (SEAT_MENU, 0x69D)] {
+        let x = statics.get(under).map_or(0, |rect| rect.x);
+        statics.insert(
+            menu,
+            RectPx::new(x, top + SETUP_TOOLS_DY, MENU_W, COMBO_FACE_H),
+        );
     }
 }
 
@@ -358,36 +383,11 @@ impl AdvancedField {
         Self::Wild,
     ];
 
-    /// Sliders on a page. The dialog has room for the original seven rows.
+    /// Rows a tab has room for: the dialog's seven.
     pub const PAGE_SIZE: usize = 7;
-    pub const PAGE_COUNT: usize = 2;
 
     pub const fn row(self) -> usize {
         self as usize
-    }
-
-    /// The page this slider is on: the original seven first, then VERA's.
-    pub const fn page(self) -> usize {
-        self.row() / Self::PAGE_SIZE
-    }
-
-    /// The row within the page, used to index the seven dialog control rects.
-    pub const fn page_row(self) -> usize {
-        self.row() % Self::PAGE_SIZE
-    }
-
-    /// The Advanced view's native vertical scrollbar, to the right of the
-    /// reusable slider windows. Its span is exactly the sliders' span, so it
-    /// stays aligned at every page scale.
-    pub fn advanced_scrollbar_rect(layout: &RandomMapSetupLayout) -> RectPx {
-        let first = layout.advanced_control_rects[0];
-        let last = layout.advanced_control_rects[Self::PAGE_SIZE - 1];
-        RectPx::new(
-            first.x + first.w + 4,
-            first.y,
-            ListMetrics::scaled(layout.scale).scrollbar_w,
-            last.y + last.h - first.y,
-        )
     }
 
     /// The row label: the string table's own names where it has one.
@@ -426,20 +426,18 @@ pub enum RandomMapSetupControl {
     Save0x6c3,
     Delete0x6c4,
     Cancel0x5c0,
-    /// VERA: switches the option rows between the original controls and
-    /// the Advanced sliders.
-    AdvancedToggle,
-    /// VERA: one of the Advanced view's sliders.
+    /// VERA: a tab of the strip over the option rows
+    /// (`state::random_map_tabs`).
+    Tab(super::state::RandomMapTab),
+    /// VERA: one of the sliders of the tab on show.
     Advanced(AdvancedField),
-    /// VERA: the vertical scrollbar that pages the Advanced sliders.
-    AdvancedScrollbar,
     /// VERA: writes the generated map as a `.yrm` file.
     ExportMap,
     /// VERA: turns Fair Starts on or off.
     FairStartsToggle,
     /// VERA: applies the next ready-made option set.
     PresetCycle,
-    /// VERA: a row of the Extras view, top down from 0.
+    /// VERA: a choice or tool row of the tab on show, top down from 0.
     ExtrasRow(usize),
     /// Ares' Urban Areas box (`ARES_CHK_RMG_URBAN_AREAS`, Ares' dialog 261).
     /// Hit-tested only when Ares.dll is loaded (the game is read the Ares
@@ -519,9 +517,26 @@ impl RandomMapSetupLayout {
     /// VERA's layout key for the progress meter at retail control 0x639.
     pub const PROGRESS_BAR: u16 = 0x7452;
 
-    /// What stands under the option rows, by id: Surprise Me, Generate, the
-    /// progress text, VERA's report and bar, and Ares' Urban Areas.
-    const UNDER_OPTIONS: [u16; 6] = [0x621, 0x620, 0x6C6, 0x7451, Self::PROGRESS_BAR, 5000];
+    /// VERA's tab strip over the option rows, one id a tab in strip order.
+    pub const TABS: [u16; 6] = [0x7460, 0x7461, 0x7462, 0x7463, 0x7464, 0x7465];
+
+    /// What stands round the option rows, by id: Surprise Me, Generate, the
+    /// progress text, VERA's report and bar, Ares' Urban Areas and VERA's
+    /// tabs.
+    const UNDER_OPTIONS: [u16; 12] = [
+        0x621,
+        0x620,
+        0x6C6,
+        0x7451,
+        Self::PROGRESS_BAR,
+        5000,
+        Self::TABS[0],
+        Self::TABS[1],
+        Self::TABS[2],
+        Self::TABS[3],
+        Self::TABS[4],
+        Self::TABS[5],
+    ];
 
     /// Whether this is VERA's wide page ([`compute_wide_random_map_setup_layout`]).
     pub fn is_wide(&self) -> bool {
@@ -531,7 +546,6 @@ impl RandomMapSetupLayout {
     /// VERA: the one ground behind the wide page's options and what stands
     /// under them, in any of its views, a little larger than them all.
     pub fn options_ground(&self) -> RectPx {
-        let scrollbar = AdvancedField::advanced_scrollbar_rect(self);
         // A combo's rect runs down over its list; only the face shows.
         let faces = self.control_rects.map(|rect| combo_face_rect(rect, self.scale));
         let parts = (self.label_rects.into_iter())
@@ -540,7 +554,7 @@ impl RandomMapSetupLayout {
             .chain(self.advanced_control_rects)
             .chain(Self::UNDER_OPTIONS.map(|id| self.rect(id)));
         let pad = (8.0 * self.scale.factor()).round() as i32;
-        parts.fold(scrollbar, RectPx::union).outset(pad)
+        parts.reduce(RectPx::union).unwrap_or_default().outset(pad)
     }
 
     /// Control `id`'s rect ([`Self::rects`]).
@@ -687,7 +701,7 @@ const WIDE_PREVIEW_H: i32 = 273;
 /// two lists.
 const WIDE_BOX_PITCH: i32 = 28;
 const WIDE_SLIDERS_Y: i32 = 215;
-const WIDE_MENUS_Y: [i32; 2] = [312, 344];
+const WIDE_MENUS_Y: [i32; 4] = [312, 344, 376, 408];
 
 /// VERA's wide `0x102` (`[VERA] WideMainMenu=`), eight rows at every map size
 /// ([`SkirmishShellState::shown_rows`](super::SkirmishShellState::shown_rows)):
@@ -730,7 +744,10 @@ pub fn compute_wide_layout(screen_w: u32, screen_h: u32) -> Option<SkirmishShell
     for id in [0x529, 0x511, 0x50C, 0x7505, 0x7506, 0x7507] {
         place(id, &|rect| rect.translate(slide_x, slide_y));
     }
-    for (id, y) in [TEAM_MENU, SEAT_MENU].into_iter().zip(WIDE_MENUS_Y) {
+    for (id, y) in [PROFILE_MENU, TEAM_MENU, SEAT_MENU, COPILOT_MENU]
+        .into_iter()
+        .zip(WIDE_MENUS_Y)
+    {
         place(id, &|rect| RectPx::new(options, y, rect.w, rect.h));
     }
 
@@ -965,7 +982,16 @@ impl SkirmishShellLayout {
     fn with_rows(mut self, rows: usize) -> Self {
         let shown = shown_player_rows(rows);
         let pitch = self.rows.side_combos[1].y - self.rows.side_combos[0].y;
-        let dy = (shown - SKIRMISH_ROW_COUNT) as i32 * pitch;
+        // Keep the options band (including both rows of menus) clear of the 32 px
+        // lower status strip (`SHELL_BASE_H - 32 = 568`) even on 13-row maps.
+        const LOWER_STRIP_TOP: i32 = SHELL_BASE_H - 32;
+        const LOWER_STRIP_GAP: i32 = 3;
+        let tools_bottom = self
+            .statics
+            .get(TEAM_MENU)
+            .map_or(0, |rect| rect.y + rect.h);
+        let max_dy = (LOWER_STRIP_TOP - LOWER_STRIP_GAP - tools_bottom).max(0);
+        let dy = ((shown - SKIRMISH_ROW_COUNT) as i32 * pitch).min(max_dy);
         for id in OPTIONS {
             if let Some(rect) = self.statics.get(id) {
                 self.statics.insert(id, rect.translate(0, dy));

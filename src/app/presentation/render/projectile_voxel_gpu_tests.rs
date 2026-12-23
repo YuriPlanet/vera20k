@@ -124,7 +124,7 @@ fn stock_flat_torpedo_pose_upload_and_surface_replay_match_original_pixels() {
                     )
                 }));
                 sim.projectiles_mut_for_test().redirect(id, velocity);
-                let matrix = projectile_voxel_matrix(velocity).unwrap();
+                let matrix = projectile_voxel_matrix(velocity.native()).unwrap();
                 let matrix_bits: Vec<_> = (0..3)
                     .flat_map(|row| (0..4).map(move |col| matrix.col(col)[row].to_bits()))
                     .collect();
@@ -434,7 +434,8 @@ fn kirov_voxel_pose_upload_and_retained_replay_survive_a_changed_second_frame() 
                 .unwrap()
                 .set_velocity_for_test(velocity);
             cache.begin_frame();
-            let matrix = crate::render::vxl_raster::projectile_voxel_matrix(velocity).unwrap();
+            let matrix =
+                crate::render::vxl_raster::projectile_voxel_matrix(velocity.native()).unwrap();
             let (expected, _) = model
                 .render_matrix(
                     matrix,
@@ -466,10 +467,10 @@ fn kirov_voxel_pose_upload_and_retained_replay_survive_a_changed_second_frame() 
                 [1000; 3],
                 None,
                 sim.resolved_terrain().unwrap(),
-                crate::app::presentation::instances::TacticalAdmission {
-                    corner: cam,
-                    size: size.map(|n| n as f32),
-                },
+                crate::app::presentation::instances::LocalTacticalView::from_corner_size(
+                    cam,
+                    size.map(|n| n as f32),
+                ),
                 DepthAxis::NONE,
                 &order,
                 &mut planned,

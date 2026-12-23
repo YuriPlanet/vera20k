@@ -192,6 +192,7 @@ impl Simulation {
     pub fn scatter_key_command(&self, id: u64, rules: &RuleSet) -> Option<Command> {
         scatter_key_command(
             &self.substrate.entities,
+            &self.substrate.spawn_managers,
             &self.interner,
             &self.session,
             &self.houses,
@@ -205,14 +206,23 @@ impl Simulation {
 /// IsActive test or miner exception. All retained entities are Technos.
 pub fn scatter_key_command(
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     interner: &StringInterner,
     session: &ScenarioSession,
     houses: &Houses,
     id: u64,
     rules: &RuleSet,
 ) -> Option<Command> {
-    local_techno_controllable(entities, interner, session, houses, id, rules)
-        .then_some(Command::Scatter { entity_id: id })
+    local_techno_controllable(
+        entities,
+        spawn_managers,
+        interner,
+        session,
+        houses,
+        id,
+        rules,
+    )
+    .then_some(Command::Scatter { entity_id: id })
 }
 
 impl Simulation {
@@ -1042,6 +1052,7 @@ impl Simulation {
             self.playfield_size_height(),
             &self.substrate.occupancy,
             &self.substrate.entities,
+            &self.substrate.spawn_managers,
             &self.substrate.miners,
             &self.substrate.slave_managers,
             &self.bombs,
@@ -1069,6 +1080,7 @@ pub fn area_guard_key_command(
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     bombs: &crate::sim::bomb::BombList,
@@ -1091,15 +1103,30 @@ pub fn area_guard_key_command(
     // the player's own controllable actor, the miner arm included.
     if rules.ares()
         && (!player_can_order_actor
-            || !local_techno_controllable(entities, interner, session, houses, id, rules))
+            || !local_techno_controllable(
+                entities,
+                spawn_managers,
+                interner,
+                session,
+                houses,
+                id,
+                rules,
+            ))
     {
         return None;
     }
     if actor.category() == EntityCategory::Structure {
         return None;
     }
-    let ordinary = local_techno_controllable(entities, interner, session, houses, id, rules)
-        && local_techno_is_active(entities, interner, session, houses, id, rules);
+    let ordinary = local_techno_controllable(
+        entities,
+        spawn_managers,
+        interner,
+        session,
+        houses,
+        id,
+        rules,
+    ) && local_techno_is_active(entities, interner, session, houses, id, rules);
     let mut miner = actor.category() == EntityCategory::Unit
         && (slave_managers.get(id).is_some() || actor.is_harvester(miners.get(id)));
     // NPATCH (NPExt bug-fix changelog item 10, issue #2955): the native

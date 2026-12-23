@@ -162,6 +162,8 @@ fn visit_lines(row: &Value, index: usize) -> (Vec<SurfaceLine>, Vec<bool>, Vec<u
                 phase: integer(&bolt["phase"]),
                 alternate_color: bolt["alternate"].as_bool().unwrap(),
                 colors: [None; 3],
+                disable: [false; 3],
+                arcs: 8,
             };
             let admitted = draw.lines(
                 viewport(&row["input"]),
@@ -478,6 +480,8 @@ fn ares_bolt_colors_replace_their_strand_palette_words() {
         phase: 0,
         alternate_color: false,
         colors: [Some([255, 0, 0]), None, Some([0, 0, 255])],
+        disable: [false; 3],
+        arcs: 8,
     };
     let input = serde_json::json!({ "camera": [0, 0], "clip": [-10000, -10000, 20000, 20000] });
     assert!(
@@ -493,4 +497,94 @@ fn ares_bolt_colors_replace_their_strand_palette_words() {
             crate::render::surface_line::SurfaceLineBlend::Replace(0x001F),
         ]
     );
+}
+
+/// Phobos `Bolt.Arcs=` (hook `0x4C20BC`): zero draws the straight unsplit
+/// bolt with no Main draw, a smaller positive bound stops subdivision early,
+/// and a value beyond the native 8-entry pending stack clamps to 8.
+/// `Bolt.Disable1..3` skips only that strand's SurfaceLine, leaving
+/// subdivision and Main untouched.
+#[test]
+fn phobos_arcs_bound_subdivision_and_disable_skips_strands() {
+    let seed = native()["draw_cases"][0]["visits"][0]["rng_before"]["main"]
+        .as_str()
+        .unwrap();
+    let input = serde_json::json!({
+        "camera": [0, 0],
+        "clip": [-10000, -10000, 20000, 20000]
+    });
+    let run = |arcs: i32, disable: [bool; 3]| {
+        let main: MainRng = SimRng::from_native_state_hex_for_test(seed).into();
+        let before = main.native_state_hex();
+        let mut lines = Vec::new();
+        let draw = ElectricBoltDraw {
+            from: ProjectileCoord::new(1280, 1280, 0),
+            to: ProjectileCoord::new(2280, 1280, 0),
+            z_adjust: 0,
+            phase: 0,
+            alternate_color: false,
+            colors: [None; 3],
+            disable,
+            arcs,
+        };
+        assert!(
+            draw.lines(viewport(&input), palette(), &mut main.draws(), |line| {
+                lines.push(line)
+            })
+        );
+        (lines, main.native_state_hex(), before)
+    };
+    let (straight, straight_state, before) = run(0, [false; 3]);
+    assert_eq!(straight.len(), 3);
+    assert_eq!(
+        straight_state, before,
+        "Bolt.Arcs=0 takes no subdivision Main draw"
+    );
+    assert!(
+        straight
+            .iter()
+            .all(|line| { line.from == straight[0].from && line.to == straight[0].to })
+    );
+    let (depth2, ..) = run(2, [false; 3]);
+    let (depth8, state8, _) = run(8, [false; 3]);
+    let (depth30, state30, _) = run(30, [false; 3]);
+    assert!(depth2.len() > 3 && depth2.len() < depth8.len());
+    assert_eq!(depth30.len(), depth8.len());
+    assert_eq!(state30, state8, "arcs beyond the 8-entry stack clamp to 8");
+
+    // Disable1 skips the first outer strand (colour 1), Disable2 the second
+    // outer (colour 2) and Disable3 the centre (palette colour 15). Each
+    // drawn piece emits [strand 1, strand 2, strand 0]; compare subdivided
+    // geometry so the two outer strands are distinguishable.
+    assert_eq!(depth8.len() % 3, 0);
+    let expected = |slot: usize| {
+        depth8
+            .iter()
+            .skip(slot)
+            .step_by(3)
+            .copied()
+            .collect::<Vec<_>>()
+    };
+    let (first_outer, first_state, _) = run(8, [false, true, true]);
+    let (second_outer, second_state, _) = run(8, [true, false, true]);
+    let (center, center_state, _) = run(8, [true, true, false]);
+    assert_eq!(
+        first_outer,
+        expected(0),
+        "Disable2/3 keep the first outer strand"
+    );
+    assert_eq!(
+        second_outer,
+        expected(1),
+        "Disable1/3 keep the second outer strand"
+    );
+    assert_eq!(center, expected(2), "Disable1/2 keep the centre strand");
+    assert_eq!(
+        [first_state, second_state, center_state],
+        [state8.clone(), state8.clone(), state8.clone()],
+        "disabled strands keep the subdivision Main draws"
+    );
+    let (none, none_state, _) = run(8, [true; 3]);
+    assert!(none.is_empty());
+    assert_eq!(none_state, state8, "all strands disabled still subdivides");
 }

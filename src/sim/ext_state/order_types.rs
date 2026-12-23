@@ -6,7 +6,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
-use crate::sim::command::Command;
+use crate::sim::command::{Command, MegaMissionTarget};
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::mission::MissionType;
@@ -66,12 +66,75 @@ pub enum OrderCommand {
     Harvest(u16, u16),
     /// A factory kind, an index of `FACTORY_KINDS` (2..5).
     TakeProduct(u32),
+    /// A Planning Mode waypoint (`PlanWaypoint`): the command the waypoint
+    /// gives, its target the waypoint.
+    PlanWaypoint(WaypointCommand),
+    /// A Planning Mode click on the waypoint at a cell (`PlanConnect`).
+    PlanConnectCell(u16, u16),
+    /// A Planning Mode click on the waypoint on an object (`PlanConnect`).
+    PlanConnectObject(u64),
+    /// Leaving Planning Mode (`PlanCommit`).
+    PlanCommit,
+}
+
+/// The command a Planning Mode waypoint gives (`OrderCommand::PlanWaypoint`).
+/// Kept flat and non-recursive so saved order queues cannot nest arbitrarily
+/// deep and can only carry commands valid at a waypoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum WaypointCommand {
+    Move(u16, u16),
+    MoveToObject(u64),
+    Attack(u64),
+    AttackMove(u16, u16),
+    GuardObject(u64),
+    GuardArea(u16, u16),
+    CaptureBuilding(u64),
+    PlantC4(u64),
+    ForceAttackCell(u16, u16),
+    Enter(u64),
+    Harvest(u16, u16),
+}
+
+impl WaypointCommand {
+    pub const fn into_order_command(self) -> OrderCommand {
+        match self {
+            Self::Move(x, y) => OrderCommand::Move(x, y),
+            Self::MoveToObject(id) => OrderCommand::MoveToObject(id),
+            Self::Attack(id) => OrderCommand::Attack(id),
+            Self::AttackMove(x, y) => OrderCommand::AttackMove(x, y),
+            Self::GuardObject(id) => OrderCommand::Guard(Some(id)),
+            Self::GuardArea(x, y) => OrderCommand::GuardArea(x, y),
+            Self::CaptureBuilding(id) => OrderCommand::CaptureBuilding(id),
+            Self::PlantC4(id) => OrderCommand::PlantC4(id),
+            Self::ForceAttackCell(x, y) => OrderCommand::ForceAttackCell(x, y),
+            Self::Enter(id) => OrderCommand::Enter(id),
+            Self::Harvest(x, y) => OrderCommand::Harvest(x, y),
+        }
+    }
+
+    pub const fn from_order_command(command: &OrderCommand) -> Option<Self> {
+        Some(match *command {
+            OrderCommand::Move(x, y) => Self::Move(x, y),
+            OrderCommand::MoveToObject(id) => Self::MoveToObject(id),
+            OrderCommand::Attack(id) => Self::Attack(id),
+            OrderCommand::AttackMove(x, y) => Self::AttackMove(x, y),
+            OrderCommand::Guard(Some(id)) => Self::GuardObject(id),
+            OrderCommand::GuardArea(x, y) => Self::GuardArea(x, y),
+            OrderCommand::CaptureBuilding(id) => Self::CaptureBuilding(id),
+            OrderCommand::PlantC4(id) => Self::PlantC4(id),
+            OrderCommand::ForceAttackCell(x, y) => Self::ForceAttackCell(x, y),
+            OrderCommand::Enter(id) => Self::Enter(id),
+            OrderCommand::Harvest(x, y) => Self::Harvest(x, y),
+            _ => return None,
+        })
+    }
 }
 
 /// One command as module events describe it (appendix 4.3 `Commanded` and
 /// `OrderRefused`, 4.5 `CommandAllowed`): its appendix 8.3 number, its
 /// actors (none for a house-wide command), the target object and cell,
 /// and for a house-wide command the type it names (−1 for none).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandRequest {
     pub number: i32,
     pub actors: Vec<u64>,
@@ -253,6 +316,25 @@ pub fn command_request(
             let (other, cell) = token(destination);
             request(25, entity_id, other, cell)
         }
+        // Capture / Sabotage clicks (including dispatched planned legs).
+        Command::MegaMission {
+            entity_id,
+            mission: MissionType::Capture,
+            ref destination,
+            ..
+        } => {
+            let (other, cell) = token(destination);
+            request(17, entity_id, other, cell)
+        }
+        Command::MegaMission {
+            entity_id,
+            mission: MissionType::Sabotage,
+            ref destination,
+            ..
+        } => {
+            let (other, cell) = token(destination);
+            request(18, entity_id, other, cell)
+        }
         // The harvest click: the cell as the destination.
         Command::MegaMission {
             entity_id,
@@ -264,6 +346,21 @@ pub fn command_request(
             request(26, entity_id, other, cell)
         }
         Command::PlaceProducedMobile { .. } => house(27, None, -1),
+        // Planning Mode's append, connect and commit; a path's own
+        // dispatches and node deletes have no number.
+        Command::PlanningRecord { ref record } => {
+            let (number, actor, target) = crate::sim::world::planning_record_request(record)?;
+            let (other, cell) = match target {
+                MegaMissionTarget::Object { id } => (u64::try_from(id).ok()?, None),
+                // The cell words go bit for bit, as the MEGAMISSION arm's.
+                MegaMissionTarget::Cell { x, y } => (0, Some((x as u16, y as u16))),
+                MegaMissionTarget::Null => (0, None),
+            };
+            match actor {
+                Some(actor) => request(number, actor, other, cell),
+                None => house(number, cell, -1),
+            }
+        }
         Command::SynchronizedRecord { ref record } => {
             let command = house_record_command(
                 playfield_bounds,

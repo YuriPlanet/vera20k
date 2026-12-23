@@ -136,7 +136,8 @@ PlayableCountries=9
 ```
 
 `OverlayWalls` assigns each wall overlay to the Side at the same index. List decimal
-indices from 0 to 255. An empty or invalid entry rejects the whole override and keeps
+indices from 0 to 65534, the overlay ids a working game can register. `65535` is the
+no-overlay sentinel and rejects the list like any invalid entry. An empty or invalid entry rejects the whole override and keeps
 the previous mapping. Sides beyond the end of a valid list use the stock GAWALL,
 NAWALL, Yuri-wall and fourth-wall fallbacks. The same list also
 answers ordinary wall queries and spark collision. `SideGateOne/Two` are side-indexed gate

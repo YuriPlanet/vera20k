@@ -14,6 +14,10 @@ use winit::keyboard::{Key, KeyLocation, ModifiersState};
 #[test]
 #[ignore = "slow; paired retail local-loss and Cheer histories"]
 fn actual_local_loss_refuses_eligible_cheer_without_consuming_the_input_clock() {
+    crate::test_fixture::on_game_stack(paired_cheer_histories);
+}
+
+fn paired_cheer_histories() {
     let Some((root, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;
     };

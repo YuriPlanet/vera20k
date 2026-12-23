@@ -28,6 +28,9 @@ import {
   pickFreeColorIndex,
   skirmishSeatStrength,
   TEAM_PRESET_IDS,
+  TEAM_SIDE_PRESETS,
+  planTeamSides,
+  type SkirmishTeamToolId,
   type ColorEntry,
   type SeatActionId,
   type SeatActionItem,
@@ -220,6 +223,7 @@ export const DEMO_RULE_TAG_LOCALIZATIONS: Record<string, { th: string; vi: strin
   '90 FPS Fast': { th: 'ความเร็วสูง 90 FPS', vi: 'Tốc độ cao 90 FPS' },
   'MCV Repacks': { th: 'พับรถฐาน MCV ได้', vi: 'Thu gọn được MCV' },
   'Password Required': { th: 'ต้องใช้รหัสผ่าน', vi: 'Yêu cầu mật khẩu' },
+  'In Progress': { th: 'กำลังแข่งขัน', vi: 'Đang diễn ra' },
   'Watching Off': { th: 'ปิดการเข้าชม', vi: 'Tắt khán giả' },
   'Mod: Mental Omega 3.3.6': { th: 'ม็อด: Mental Omega 3.3.6', vi: 'Mod: Mental Omega 3.3.6' },
   'Ares On': { th: 'เปิดส่วนเสริม Ares', vi: 'Bật Ares' },
@@ -568,7 +572,8 @@ export function mapLiveMatchToRoom(m: LobbyMatchSummary, status: 'watch' | 'runn
             : 'Other Version'
           : m.keyed
             ? 'Password Required'
-            : 'Watching Off',
+            : 'In Progress',
+      ...(status === 'watch' && m.keyed ? ['Password Required'] : []),
     ],
     rulesZh: [
       rawMap ? `地图：${rawMap}` : status === 'watch' ? '直播中继对局' : '进行中的对局',
@@ -583,7 +588,8 @@ export function mapLiveMatchToRoom(m: LobbyMatchSummary, status: 'watch' | 'runn
             : '不同版本'
           : m.keyed
             ? '需要密码'
-            : '关闭观战',
+            : '对战进行中',
+      ...(status === 'watch' && m.keyed ? ['需要密码'] : []),
     ],
     rulesDe: [
       rawMap ? `Karte: ${rawMap}` : status === 'watch' ? 'Live-Relay-Match' : 'Laufendes Match',
@@ -598,7 +604,8 @@ export function mapLiveMatchToRoom(m: LobbyMatchSummary, status: 'watch' | 'runn
             : 'Andere Version'
           : m.keyed
             ? 'Passwort erforderlich'
-            : 'Zuschauen aus',
+            : 'Läuft',
+      ...(status === 'watch' && m.keyed ? ['Passwort erforderlich'] : []),
     ],
     previewTeams: [
       { title: 'Team A', titleZh: '队伍 A', titleDe: 'Team A', slots: teamA },
@@ -630,6 +637,10 @@ export function clearLiveRoomState(): void {
   rm.qmAutoStarted = false;
   rm.stagingDigest = '';
   rm.randomMapMeta = null;
+  rm.seed = 4242;
+  rm.seedFromHostOptions = false;
+  rm.autoReady = true;
+  rm.startSuppressedAutoReady = false;
   state.activeRoom.joined = false;
   state.activeRoom.optionsTab = 'options';
   state.activeRoom.closedSeats = 0;
@@ -869,6 +880,7 @@ export function setActiveRoomGameMode(modeId: number): void {
   r.mode = mode.name;
   state.online.room.localMapProbe = null;
   state.online.room.localMapProbeModeId = null;
+  r.allowSpectators = mode.observers_allowed;
   if (mode.requires_bases) r.options.bases = true;
   if (!onlineMode.allowsAi) {
     r.seats = r.seats.filter((s) => !s.isAi);
@@ -1391,6 +1403,9 @@ export function deduplicateSkirmishColors(): void {
 
 export function clampSkirmishSeatsToMap(mapWaypoints: number): void {
   const sk = state.skirmish;
+  // A map can expose starts 1 and 4 even though it has just two pins.
+  const markers = state.hdPreviews[sk.mapPath]?.markers;
+  const validStarts = markers?.length ? new Set(markers.map((pin) => pin.n)) : null;
   const maxSeats = getSkirmishMaxSeats();
   const maxTeams = getSkirmishMaxTeams();
   // Never delete seats when switching to a smaller map — only enforce the 120-house engine ceiling.
@@ -1408,7 +1423,7 @@ export function clampSkirmishSeatsToMap(mapWaypoints: number): void {
     });
   }
   for (const s of sk.seats) {
-    if (s.start > mapWaypoints) s.start = 0;
+    if (validStarts ? !validStarts.has(s.start) : s.start > mapWaypoints) s.start = 0;
     if (needsTeamRemap && s.team >= 0) {
       s.team = teamMap.get(s.team) ?? 0;
     }
@@ -1459,10 +1474,14 @@ export function formatToolRefusal(refusal: ToolRefusal): string {
       return r.noFreeTeam;
     case 'mode-needs-teams':
       return r.modeNeedsTeams;
+    case 'map-starts-needed':
+      return r.mapStartsNeeded;
+    case 'starts-aligned':
+      return r.startsAligned;
   }
 }
 
-export function formatTeamToolLabel(tool: TeamToolId, refusal: ToolRefusal | null): string {
+export function formatTeamToolLabel(tool: SkirmishTeamToolId, refusal: ToolRefusal | null): string {
   const tt = tr().teamTools;
   let base: string;
   switch (tool) {
@@ -1486,6 +1505,12 @@ export function formatTeamToolLabel(tool: TeamToolId, refusal: ToolRefusal | nul
       break;
     case 'ai-teams-4':
       base = tt.aiTeamsN(4);
+      break;
+    case 'west-east':
+      base = tt.westEast;
+      break;
+    case 'north-south':
+      base = tt.northSouth;
       break;
     case 'free-for-all':
       base = tt.freeForAll;
@@ -1524,20 +1549,25 @@ export function renderTeamMenuOptionsHtml(
   seats: readonly TeamSeatView[],
   mustAlly: boolean,
   maxTeams: number,
-  includeCoreTools = true
+  includeCoreTools = true,
+  skirmish?: { picks: readonly number[]; spawns: readonly SpawnPoint[] }
 ): string {
   const tt = tr().teamTools;
   const refusals = getTeamToolRefusals(seats, mustAlly, maxTeams);
-  const opt = (tool: TeamToolId) => {
-    const ref = refusals[tool];
-    return `<option value="${tool}" ${ref ? 'disabled' : ''}>${esc(formatTeamToolLabel(tool, ref))}</option>`;
-  };
+  const option = (tool: SkirmishTeamToolId, ref: ToolRefusal | null) =>
+    `<option value="${tool}" ${ref ? 'disabled' : ''}>${esc(formatTeamToolLabel(tool, ref))}</option>`;
+  const opt = (tool: TeamToolId) => option(tool, refusals[tool]);
+  const sides = skirmish ? TEAM_SIDE_PRESETS.map((tool) => {
+    const plan = planTeamSides(tool, skirmish.spawns, skirmish.picks, maxTeams);
+    return option(tool, plan.ok ? null : plan.refusal);
+  }).join('') : '';
   // The list shows its full name, as VERA's own Skirmish page and rooms do.
   return `
     <option value="" selected disabled>${esc(tt.quickTeamSetup)}</option>
     ${includeCoreTools ? `${opt('starts')}${opt('colors')}${opt('balance')}` : ''}
     <optgroup label="${esc(tt.quickTeamsHeading)}">
-      ${TEAM_PRESET_IDS.map((p) => opt(p)).join('')}
+      ${TEAM_PRESET_IDS.map(opt).join('')}
+      ${sides}
     </optgroup>
   `;
 }

@@ -4,7 +4,6 @@
 
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::cloak_disguise::DisguiseRuntime;
 use crate::sim::command::{Command, CommandEnvelope};
 #[cfg(feature = "phobos")]
 use crate::sim::flashing::flash_selected_for_current_player;
@@ -163,9 +162,7 @@ fn a_unit_disguised_without_a_house_stays_dark_to_the_enemy_player() {
             .entities
             .get_mut(id)
             .unwrap()
-            .seldom
-            .disguise
-            .get_or_insert_with(|| DisguiseRuntime::new(0))
+            .disguise_mut_for_test()
             .acquire(0, worn, None);
     }
     Simulation::flash_object(
@@ -229,9 +226,7 @@ fn a_building_flashes_unless_its_raw_disguise_flag_is_up() {
         .entities
         .get_mut(power)
         .unwrap()
-        .seldom
-        .disguise
-        .get_or_insert_with(|| DisguiseRuntime::new(0))
+        .disguise_mut_for_test()
         .acquire(0, None, Some(americans));
     Simulation::flash_object(
         &sim.interner,

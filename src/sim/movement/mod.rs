@@ -36,25 +36,24 @@
 use crate::map::entities::EntityCategory;
 #[cfg(any(test, feature = "test-support"))]
 use crate::map::houses::HouseAllianceMap;
-use crate::map::resolved_terrain::ResolvedTerrainGrid;
-use crate::rules::locomotor_type::{LocomotorKind, MovementZone, SpeedType};
-use crate::sim::cell_rect::PlayfieldBounds;
+use crate::rules::locomotor_type::{LocomotorKind, MovementZone};
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::entity_store::EntityStore;
+#[cfg(any(test, feature = "test-support"))]
 use crate::sim::pathfinding::PathGrid;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::rng::SimRng;
+pub(super) use vera20k_sim_world::sim::movement::movement_state::PathfindingContext;
 
 // --- Internal submodules ---
-pub mod at_coord;
+pub use vera20k_sim_movement_core::sim::movement::at_coord;
 mod building_coordinate;
 pub(crate) use building_coordinate::exit_coordinate as building_exit_coordinate;
 pub(crate) use building_coordinate::{factory_exit_track_coordinate, war_factory_exit_cell};
 mod cell_contact;
-mod drive_locomotion;
+use vera20k_sim_movement_core::sim::movement::drive_locomotion;
 mod foot_approach;
 pub(crate) use foot_approach::{
     ApproachBatch, ApproachThreatMemoCache, answer_batched_approaches, approach_target_is_noop,
@@ -62,14 +61,11 @@ pub(crate) use foot_approach::{
 mod foot_coordinate;
 pub mod foot_mark;
 pub mod foot_path;
-pub(crate) use foot_path::foot_can_reach_navigation_cell;
 #[cfg(all(test, tests_sim_movement))]
 mod foot_path_window_tests;
 #[cfg(all(test, tests_sim_movement))]
 mod navcom_threat_tests;
 pub(crate) use drive_locomotion::drive_do_turn;
-#[cfg(test)] // shared by test groups
-pub(crate) mod approach_oracle_seam;
 pub(crate) use foot_path::Code2Chain;
 #[cfg(any(test, feature = "test-support"))]
 pub use foot_path::FindPathResult;
@@ -79,6 +75,8 @@ pub use foot_path::coord_cell;
 pub(crate) use track_fresh::{ProcessMovementArgs};
 pub use track_fresh::BlockingObject;
 mod foot_range_stop;
+#[cfg(test)] // shared by test groups
+pub(crate) use vera20k_sim_movement_core::sim::movement::approach_oracle_seam;
 mod foot_speed;
 pub mod ground_pose;
 pub mod infantry_action;
@@ -86,18 +84,19 @@ pub use vera20k_sim_world::sim::movement::infantry_entry;
 mod infantry_jumpjet_destination;
 mod infantry_scatter;
 pub(crate) mod locomotor_owner;
-pub(crate) use vera20k_sim_world::sim::movement::locomotor_ready;
-mod locomotor_turn;
 pub(crate) use locomotor_turn::locomotor_do_turn;
 #[cfg(any(test, feature = "test-support"))]
 pub use locomotor_turn::locomotor_do_turn_for_test;
+use vera20k_sim_movement_core::sim::movement::locomotor_turn;
 mod mech;
 pub(crate) use mech::MechHead;
 pub mod motion_query;
 pub use vera20k_sim_world::sim::movement::movement_bridge;
 pub(crate) mod movement_commands;
-mod movement_path;
-mod movement_step;
+use vera20k_sim_movement_core::sim::movement::movement_path;
+#[cfg(all(test, tests_sim_movement))]
+mod movement_core_world_tests;
+use vera20k_sim_movement_core::sim::movement::movement_step;
 pub mod movement_tick;
 mod nav_list;
 pub mod navcom;
@@ -106,15 +105,14 @@ pub(crate) mod parallel_pass;
 pub(crate) use navcom::set_walk_destination_coord;
 pub use navcom::{building_dock_cell, building_dock_coordinate, nav_target_coordinate};
 #[cfg(test)] // shared by test groups
-pub(crate) mod fresh_oracle_seam;
+pub(crate) use vera20k_sim_movement_core::sim::movement::fresh_oracle_seam;
 pub mod path_batch;
 pub use path_batch::PathBatchStats;
-pub mod path_markers;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use path_markers::fixture_path_replay;
+pub use vera20k_sim_movement_core::sim::movement::path_markers;
 mod per_cell;
 pub use per_cell::PerCellReason;
-pub(crate) mod ready_producer;
 mod scatter;
 #[cfg(any(test, feature = "test-support"))]
 pub use infantry_scatter::answered_process;
@@ -124,19 +122,18 @@ mod burrowing;
 #[cfg(all(test, tests_sim_movement))]
 mod burrowing_tests;
 mod scatter_cell;
-pub mod slope_transition;
+pub use vera20k_sim_movement_core::sim::movement::slope_transition;
 mod track_continuation;
 mod track_fresh;
+pub(crate) use vera20k_sim_movement_core::sim::movement::track_head;
 use vera20k_sim_world::sim::movement::track_fresh_dispatch;
-pub(crate) mod track_head;
 mod track_host;
 mod track_path;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use teleport_chrono::ChronoAnswer;
 pub(crate) use teleport_chrono::ChronoWalk;
-pub(crate) use track_path::SetterForceReassign;
+pub use vera20k_sim_movement_core::sim::movement::track_process;
 pub(crate) use walk_path::FailedWalkStage;
-pub mod track_process;
 mod track_speed;
 pub(crate) mod track_turn;
 pub use vera20k_sim_world::sim::movement::tunnel_movement;
@@ -151,11 +148,12 @@ mod walk_step;
 
 // --- Movement-related modules (public API) ---
 pub mod air_movement;
+pub(crate) mod blockers;
 pub mod bump_crush;
-pub mod drive_track;
+pub use vera20k_sim_formations::sim::group_destination;
+pub use vera20k_sim_movement_core::sim::movement::drive_track;
 pub use vera20k_sim_world::sim::movement::facing_class;
 pub use vera20k_sim_world::sim::movement::fly_height;
-pub use vera20k_sim_world::sim::movement::group_destination;
 pub mod hover;
 pub mod jumpjet_movement;
 pub mod locomotion;
@@ -203,7 +201,6 @@ pub(crate) use foot_path::foot_is_in_same_zone_as;
 pub(crate) use foot_path::foot_path_request_runs;
 #[cfg(any(test, feature = "test-support"))]
 pub use foot_path::foot_path_zone_precheck;
-pub(crate) use foot_path::foot_stop_driver;
 #[cfg(any(test, feature = "test-support"))]
 pub use foot_speed::current_speed_for_test;
 pub(crate) use infantry_scatter::infantry_destination_inputs_available;
@@ -234,8 +231,6 @@ pub(crate) use track_path::set_unit_null_destination;
 pub(crate) use track_path::unit_setter_receiver;
 pub(crate) use tunnel_process::tunnel_cell_allows_burrowing;
 pub(crate) use tunnel_process::tunnel_move_to;
-#[cfg(test)]
-pub(crate) use walk_host::finish_walk_navigation;
 pub(crate) use walk_host::run_walk_boundary;
 pub(crate) use walk_path::infantry_stop_driver;
 pub(crate) use walk_path::walk_stop_moving;
@@ -244,26 +239,13 @@ pub(crate) use walk_path::walk_stop_moving;
 // Types — shared across movement submodules
 // ---------------------------------------------------------------------------
 
-/// Read-only grid/terrain environment for pathfinding and movement decisions.
-#[derive(Clone, Copy)]
-pub(super) struct PathfindingContext<'a> {
-    pub path_grid: Option<&'a PathGrid>,
-    pub zone_grid: Option<&'a ZoneGrid>,
-    pub resolved_terrain: Option<&'a ResolvedTerrainGrid>,
-    pub playfield_bounds: Option<PlayfieldBounds>,
-    pub blocker_neighbor_counts: Option<&'a crate::sim::pathfinding::BlockerNeighborCounts>,
-}
-
 /// Snapshot of mover properties taken before the inner movement loop.
 /// Avoids repeated `entities.get()` calls and survives across the mutable/immutable
 /// borrow boundary (lines ~211–920 hold `&mut GameEntity`, lines ~920–1230 release
 /// the borrow for `&EntityStore` lookups).
 pub(super) struct MoverSnapshot {
     pub category: EntityCategory,
-    pub speed_type: Option<SpeedType>,
     pub movement_zone: MovementZone,
-    pub omni_crusher: bool,
-    pub regular_crusher: bool,
     /// The installed locomotor's active kind.
     pub locomotor_kind: Option<LocomotorKind>,
     /// Native AStar hierarchy admission reads the stored TechnoClass+0x3D5

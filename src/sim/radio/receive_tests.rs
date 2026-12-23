@@ -104,7 +104,7 @@ fn infantry_output_link(weapons_factory: bool) -> (Simulation, crate::rules::rul
         .set_cell_marked_for_test(true);
     let owner = sim.intern("Americans");
     let type_ref = sim.intern("E1");
-    let (mut infantry, mut infantry_hot) = GameEntity::new_at_frame_with_hot_for_test(
+    let (mut infantry, mut infantry_hot) = GameEntity::new_at_frame_for_test(
         1,
         15,
         16,
@@ -559,7 +559,7 @@ fn unit_transport_can_enter_matches_original_radio_controls() {
                 .insert("RUSSIANS".into(), ["AMERICANS".into()].into());
         }
         let carrier_type = sim.intern("TRAN");
-        let (mut carrier, mut carrier_hot) = GameEntity::new_at_frame_with_hot_for_test(
+        let (mut carrier, mut carrier_hot) = GameEntity::new_at_frame_for_test(
             1,
             10,
             10,
@@ -589,7 +589,7 @@ fn unit_transport_can_enter_matches_original_radio_controls() {
             .entities
             .insert_with_hot_for_test(carrier, carrier_hot);
         let passenger_type = sim.intern("E1");
-        let (mut passenger, passenger_hot) = GameEntity::new_at_frame_with_hot_for_test(
+        let (mut passenger, passenger_hot) = GameEntity::new_at_frame_for_test(
             2,
             10,
             10,
@@ -609,10 +609,10 @@ fn unit_transport_can_enter_matches_original_radio_controls() {
             0,
         );
         if input["controlled"].as_bool().unwrap_or(false) {
-            passenger.seldom.mind_control = MindControlLink::controlled_by_for_test(99);
+            *passenger.seldom.mind_control = MindControlLink::controlled_by_for_test(99);
         }
         if input["parasite"].as_bool().unwrap_or(false) {
-            passenger.parasite.set_eater_for_test(Some(99));
+            passenger.parasite_mut().set_eater_for_test(Some(99));
         }
         if input["controlling"].as_bool().unwrap_or(false)
             || input["empty_controller"].as_bool().unwrap_or(false)
@@ -701,7 +701,7 @@ fn ares_aircraft_transport_refuses_a_disallowed_passenger() {
     let mut sim = Simulation::with_seed(31);
     let own = sim.intern("Americans");
     let plane_type = sim.intern("SHAD");
-    let (mut plane, plane_hot) = GameEntity::new_at_frame_with_hot_for_test(
+    let (mut plane, plane_hot) = GameEntity::new_at_frame_for_test(
         1,
         10,
         10,
@@ -722,7 +722,7 @@ fn ares_aircraft_transport_refuses_a_disallowed_passenger() {
         .insert_with_hot_for_test(plane, plane_hot);
     for (id, name) in [(2, "E1"), (3, "E2")] {
         let gi_type = sim.intern(name);
-        let (gi, gi_hot) = GameEntity::new_at_frame_with_hot_for_test(
+        let (gi, gi_hot) = GameEntity::new_at_frame_for_test(
             id,
             11,
             10,
@@ -737,9 +737,7 @@ fn ares_aircraft_transport_refuses_a_disallowed_passenger() {
             false,
             0,
         );
-        sim.substrate
-            .entities
-            .insert_with_hot_for_test(gi, gi_hot);
+        sim.substrate.entities.insert_with_hot_for_test(gi, gi_hot);
     }
     assert_eq!(
         super::can_load_query(
@@ -767,4 +765,90 @@ fn ares_aircraft_transport_refuses_a_disallowed_passenger() {
         ),
         RadioResponse::Negatory
     );
+}
+
+/// Phobos `TechnoClass_ReceiveCommand_Repair`: a `UnitReload` building with
+/// `Units.RepairRate` skips an ordinary REPAIR_TICK and pays/heals only the
+/// periodic arm's SeparateRepair tick, with the building's step and percent.
+#[test]
+fn custom_unit_repair_terms_suppress_the_stock_tick_and_price_the_periodic_one() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+    use crate::sim::intern::StringInterner;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\nRepairStep=10\nRepairPercent=1\n\
+         [BuildingTypes]\n0=GAPILE\n1=GAFAST\n2=GADEF\n\
+         [GAPILE]\nUnitReload=yes\nUnits.RepairRate=0.02\n\
+         Units.RepairStep=40\nUnits.RepairPercent=2\nUnits.UseRepairCost=yes\n\
+         [GAFAST]\nUnitReload=yes\nUnits.RepairRate=0.02\n\
+         Units.RepairStep=40\nUnits.RepairPercent=2\nUnits.UseRepairCost=no\n\
+         [GADEF]\nUnitReload=yes\nUnits.RepairRate=0.02\n\
+         Units.RepairStep=40\nUnits.RepairPercent=2\n\
+         [VehicleTypes]\n0=HARV\n[HARV]\nStrength=1000\nCost=1000\n\
+         [InfantryTypes]\n0=E1\n[E1]\nStrength=125\nCost=100\n",
+    ))
+    .expect("custom unit repair rules");
+    assert!(rules.phobos());
+    let mut interner = StringInterner::new();
+    let building_id = interner.intern("GAPILE");
+    let free_id = interner.intern("GAFAST");
+    let default_id = interner.intern("GADEF");
+    let vehicle_id = interner.intern("HARV");
+    let infantry_id = interner.intern("E1");
+    let building = interner.object_type(building_id, &rules).expect("GAPILE");
+    let free = interner.object_type(free_id, &rules).expect("GAFAST");
+    let default = interner.object_type(default_id, &rules).expect("GADEF");
+    let vehicle = interner.object_type(vehicle_id, &rules).expect("HARV");
+    let infantry = interner.object_type(infantry_id, &rules).expect("E1");
+    assert_eq!(building.phobos_units_repair_rate, Some(f64::from(0.02_f32)));
+    assert_eq!(building.phobos_units_repair_step, Some(40));
+    assert_eq!(building.phobos_units_repair_percent, Some(2.0));
+    assert_eq!(building.phobos_units_use_repair_cost, Some(true));
+    assert_eq!(free.phobos_units_use_repair_cost, Some(false));
+
+    let stock = super::unit_repair_terms(&rules, Some(building), false, vehicle, false);
+    assert!(stock.suppressed);
+    assert_eq!((stock.heal, stock.cost), (1, 0));
+
+    let separate = super::unit_repair_terms(&rules, Some(building), false, vehicle, true);
+    assert!(!separate.suppressed);
+    assert_eq!(separate.heal, 40);
+    // Cost 1000 / (Strength 1000 / step 40) * 2 = 80.
+    assert_eq!(separate.cost, 80);
+
+    let free_special = super::unit_repair_terms(&rules, Some(free), false, vehicle, true);
+    assert_eq!((free_special.heal, free_special.cost), (40, 0));
+    // GAFAST leaves UseRepairCost=false: both categories are free.
+    let free_infantry = super::unit_repair_terms(&rules, Some(free), true, infantry, true);
+    assert_eq!((free_infantry.heal, free_infantry.cost), (40, 0));
+    // GADEF leaves UseRepairCost unset: infantry pays nothing by default,
+    // while a vehicle pays the custom percentage.
+    let default_infantry = super::unit_repair_terms(&rules, Some(default), true, infantry, true);
+    assert_eq!((default_infantry.heal, default_infantry.cost), (40, 0));
+    let default_vehicle = super::unit_repair_terms(&rules, Some(default), false, vehicle, true);
+    assert_eq!((default_vehicle.heal, default_vehicle.cost), (40, 80));
+
+    // A `[General] Phobos=no` master switch keeps the authored keys inert.
+    let mut off = rules.clone();
+    off.set_phobos_for_test(false);
+    assert!(!off.phobos());
+    let stock_off = super::unit_repair_terms(&off, Some(default), false, vehicle, true);
+    assert!(!stock_off.suppressed);
+    assert_eq!(stock_off.heal, 10);
+
+    // Negative Units.RepairRate disables repairs and must mark `disabled` so
+    // techno_repair_tick replies Negatory instead of Roger (preventing pad lock).
+    let neg_rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [BuildingTypes]\n0=GANEG\n\
+         [GANEG]\nUnitReload=yes\nUnits.RepairRate=-1.0\n\
+         [VehicleTypes]\n0=HARV\n[HARV]\nStrength=1000\nCost=1000\n",
+    ))
+    .expect("negative repair rate rules");
+    let neg_id = interner.intern("GANEG");
+    let neg_building = interner.object_type(neg_id, &neg_rules).expect("GANEG");
+    let neg_terms = super::unit_repair_terms(&neg_rules, Some(neg_building), false, vehicle, false);
+    assert!(neg_terms.disabled);
+    assert!(neg_terms.suppressed);
 }

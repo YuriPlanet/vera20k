@@ -292,11 +292,8 @@ fn delete_passenger(
         crate::sim::movement::ground_pose::object_get_coords(entity, status.on_bridge(), terrain)
     });
     let location = entities.get_with_status(transport).map(|(entity, status)| {
-        let location = crate::sim::movement::ground_pose::object_location(
-            entity,
-            status.on_bridge(),
-            terrain,
-        );
+        let location =
+            crate::sim::movement::ground_pose::object_location(entity, status.on_bridge(), terrain);
         crate::sim::anim_class::AnimWorldCoord {
             x: location.x,
             y: location.y,
@@ -326,6 +323,7 @@ fn delete_passenger(
                 call_follow_ups.push(CallFollowUp::SpawnOwnedAnim {
                     type_name,
                     coord: location,
+                    delay: 0,
                     owner_house: owner,
                     owner_object: Some(transport),
                     invoker: Some(transport),
@@ -378,7 +376,7 @@ fn delete_passenger(
         // 50 and `ExitUnit`.
         let eater = entities
             .get(poor_guy)
-            .and_then(|passenger| passenger.parasite.eater());
+            .and_then(|passenger| passenger.parasite().eater());
         if let Some(eater) = eater {
             money_to_give = money_to_give.wrapping_add(refund_amount(
                 entities,
@@ -436,7 +434,7 @@ fn delete_passenger(
         }
     } else if let Some(eater) = entities
         .get(poor_guy)
-        .and_then(|passenger| passenger.parasite.eater())
+        .and_then(|passenger| passenger.parasite().eater())
     {
         suppress_and_detach_parasite(entities, call_follow_ups, session, eater);
     }
@@ -505,7 +503,9 @@ fn scaled_refund(
     use crate::util::native_x87::{MaskedX87Chop53 as X, NativeF64Bits};
     let (Some(house), Some(factors)) = (
         houses.get(&owner),
-        Simulation::house_cost_factors(houses, owner),
+        houses
+            .get(&owner)
+            .map(|house| house.cost_factors_for(object)),
     ) else {
         return 0;
     };
@@ -532,8 +532,10 @@ fn suppress_and_detach_parasite(
     eater: u64,
 ) {
     let frame = session.binary_frame();
-    if let Some(entity) = entities.get_mut(eater) {
-        entity.parasite.suppress_parasite(frame, 50);
+    if let Some(entity) = entities.get_mut(eater)
+        && let Some(parasite) = entity.parasite_if_stored_mut()
+    {
+        parasite.suppress_parasite(frame, 50);
     }
     call_follow_ups.push(CallFollowUp::ParasiteExit { owner: eater });
 }

@@ -322,9 +322,9 @@
   white-space:normal; overflow-wrap:anywhere; text-align:start;
 }
 [data-room-status-for]:empty { display:none; }
-[data-readiness] { color:#ffaba6; }
-[data-readiness=syncing], [data-readiness=mapNeeded] { color:#ffd483; }
-[data-readiness=downloading] { color:#86d3ff; }
+:is([data-room-status-for],[data-room-seat-ready],[data-room-guest-status])[data-readiness]:not([data-readiness=ready]) { color:#ffaba6; }
+:is([data-room-status-for],[data-room-seat-ready],[data-room-guest-status]):is([data-readiness=syncing],[data-readiness=mapNeeded],[data-readiness=notReady]) { color:#ffd483; }
+:is([data-room-status-for],[data-room-seat-ready],[data-room-guest-status])[data-readiness=downloading] { color:#86d3ff; }
 [data-room-seat-ready][data-readiness]:not([data-readiness=ready]) { background-color:currentColor; }
 #main-stage [data-room-seat-row] > :last-child > :last-child { width:26px; flex:none; }
 @container roster (width < 605px) {

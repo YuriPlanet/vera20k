@@ -137,7 +137,7 @@ pub(super) fn final_plan(
     tuning: &BrainTuning,
     state: &ArmyState,
 ) -> Plan {
-    let planned = production::planning_enemy(memory, profiles, tuning, sim);
+    let planned = production::planning_enemy(view, memory, profiles, tuning, sim);
     let situation = production::Situation {
         approach: Approach::LastStand,
         enemy: planned.whole,
@@ -352,7 +352,7 @@ pub(super) fn fund(
             budget.income
         ));
         strategy.expecting_refund = true;
-        orders.push(vec![Command::SellBuilding { entity_id: sale.id }]);
+        orders.push([Command::SellBuilding { entity_id: sale.id }]);
     }
 }
 

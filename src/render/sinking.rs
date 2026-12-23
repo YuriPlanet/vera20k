@@ -15,23 +15,17 @@ pub struct SinkingWaterlines {
 }
 
 impl SinkingWaterlines {
-    /// `world_bottom` is the bottom of the native composite raster rectangle,
-    /// not the atlas allocation. Its anchor already includes Object.Z. Native
-    /// cached coordinates include a128px center; native_draw_bounds removes it.
-    /// The first capture leaves this draw unclipped, even after writing +3CA.
-    /// A retained positive row clips regardless of the current sinking byte.
-    pub fn unit_draw(&mut self, id: u64, sinking: bool, world_bottom: i32) -> Option<i16> {
-        if let Some(row) = self.retained_clip(id) {
+    /// Only a native raster rectangle can establish a waterline. The
+    /// capture itself draws unclipped. A positive row keeps clipping after
+    /// sinking ends, including draws with only fallback geometry.
+    pub fn unit_draw(&mut self, id: u64, sinking: bool, world_bottom: Option<i32>) -> Option<i16> {
+        if let Some(row) = self.rows.get(&id).copied().filter(|&row| row > 0) {
             return Some(row);
         }
-        if sinking {
-            self.rows.insert(id, world_bottom as i16);
+        if sinking && let Some(bottom) = world_bottom {
+            self.rows.insert(id, bottom as i16);
         }
         None
-    }
-
-    pub fn retained_clip(&self, id: u64) -> Option<i16> {
-        self.rows.get(&id).copied().filter(|&row| row > 0)
     }
 
     pub fn saved(&self) -> Vec<(u64, i16)> {
@@ -85,12 +79,25 @@ pub mod tests {
         cache.unit_draw(
             1,
             n("sinking") != 0,
-            n("camera_world_y")
-                .wrapping_add(n("draw_y"))
-                .wrapping_add(n("raster_y"))
-                .wrapping_sub(128)
-                .wrapping_add(n("raster_height")),
+            Some(
+                n("camera_world_y")
+                    .wrapping_add(n("draw_y"))
+                    .wrapping_add(n("raster_y"))
+                    .wrapping_sub(128)
+                    .wrapping_add(n("raster_height")),
+            ),
         )
+    }
+
+    #[test]
+    fn fallback_geometry_only_uses_a_waterline_already_captured() {
+        let mut history = SinkingWaterlines::default();
+        assert_eq!(history.unit_draw(10, true, None), None);
+        assert!(history.saved().is_empty());
+        assert_eq!(history.unit_draw(10, true, Some(90)), None);
+        assert_eq!(history.unit_draw(10, false, None), Some(90));
+        assert_eq!(history.unit_draw(10, true, Some(240)), Some(90));
+        assert_eq!(history.saved(), [(10, 90)]);
     }
 
     #[test]

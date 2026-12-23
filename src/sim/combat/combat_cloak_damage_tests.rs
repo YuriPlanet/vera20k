@@ -25,6 +25,7 @@ use crate::map::houses::HouseAllianceMap;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::cloak_disguise::CloakRuntime;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_state::HouseState;
 use crate::sim::intern::test_interner;
 use crate::sim::shield::ShieldState;
 

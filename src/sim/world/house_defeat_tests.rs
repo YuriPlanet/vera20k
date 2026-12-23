@@ -313,6 +313,32 @@ fn a_watcher_on_the_observers_view_hears_no_verdict() {
     };
     assert_eq!(verdicts(false), 1);
     assert_eq!(verdicts(true), 0);
+
+    let (mut replay_sim, replay_owners) = sim_with_houses(&[0, 1]);
+    replay_sim.session.set_game_mode(ScenarioGameMode::Wol);
+    replay_sim.session.install_network_timing(10);
+    replay_sim
+        .session
+        .set_current_house_for_test(Some(replay_owners[0]));
+    for (index, owner) in replay_owners.iter().enumerate() {
+        let house = replay_sim.houses.get_mut(owner).unwrap();
+        house.set_is_human_for_test(index == 0);
+        house
+            .tracking_mut_for_test()
+            .set_for_test(i32::from(index == 0), &[], (0, 0, 0), &[]);
+    }
+    replay_sim.session.enter_replay_observer_view();
+    replay_sim.check_defeat(None, None);
+    assert!(replay_sim.houses[&replay_owners[0]].has_won());
+    assert_eq!(
+        replay_sim
+            .sound_events
+            .iter()
+            .filter(|event| matches!(event, SimSoundEvent::MatchOutcome { .. }))
+            .count(),
+        0,
+        "replay observer mode must suppress personal victory/defeat voice lines"
+    );
 }
 
 #[test]
@@ -688,7 +714,7 @@ fn ares_normal_defeat_gate_matches_executed_object_array_controls() {
                     .lifecycle_mut_for_test()
                     .set_in_limbo_for_test(object["limbo"].as_bool().unwrap());
                 if object["parasite"] == true {
-                    entity.parasite.allocate_class(100);
+                    entity.parasite_mut().allocate_class(100);
                 }
             }
         }
@@ -800,7 +826,7 @@ fn native_blowup_subsets_corpus() {
                     })
                     .collect();
                 for &(victim, _) in &nodes {
-                    sim.substrate
+                    *sim.substrate
                         .entities
                         .get_mut(victim)
                         .unwrap()
@@ -901,7 +927,7 @@ fn native_blowup_all_corpus() {
                 entity.set_type_ref_for_test(sim.interner.intern("TANK"));
                 entity.set_category_for_test(EntityCategory::Unit);
                 if let Some(original) = object["trigger_owner"].as_u64() {
-                    entity.seldom.mind_control = MindControlLink::controlled_by_house_for_test(
+                    *entity.seldom.mind_control = MindControlLink::controlled_by_house_for_test(
                         owner,
                         houses[original as usize],
                     );
@@ -930,7 +956,7 @@ fn native_blowup_all_corpus() {
                     })
                     .collect();
                 for &(victim, _) in &nodes {
-                    sim.substrate
+                    *sim.substrate
                         .entities
                         .get_mut(victim)
                         .unwrap()

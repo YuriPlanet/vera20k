@@ -7,7 +7,6 @@
 
 use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
 use crate::sim::bridge_state::*;
-use crate::sim::overlay_grid::OverlayCell;
 
 fn make_bridge_terrain() -> ResolvedTerrainGrid {
     const BRIDGE_SET_START: u16 = 100;

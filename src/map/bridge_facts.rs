@@ -273,7 +273,9 @@ impl BridgeCellFacts {
     }
 }
 
-pub fn high_bridge_stamp_for_overlay(id: u8) -> Option<(BridgeStampFamily, u8)> {
+pub fn high_bridge_stamp_for_overlay(
+    id: crate::rules::overlay_types::OverlayId,
+) -> Option<(BridgeStampFamily, u8)> {
     match id {
         0x18 => Some((BridgeStampFamily::Nesw, 0)),
         0x19 => Some((BridgeStampFamily::Nesw, 6)),

@@ -27,9 +27,8 @@ pub const CREATE_OBSERVE: u16 = 0x71F;
 pub const CREATE_NAME: u16 = 0x7FF0;
 /// VERA's online popup's Ranked game box (no gamemd control).
 pub const CREATE_RANKED: u16 = 0x7FF1;
-/// VERA's online popup's Max players trackbar and Allow spectators box.
+/// VERA's online popup's Max players trackbar.
 pub const CREATE_PLAYERS: u16 = 0x7FE0;
-pub const CREATE_SPECTATORS: u16 = 0x7FE1;
 /// VERA's online popup: an online setting's title, which shows its
 /// control's help and whose press gives an edit the keys, is the control's
 /// id with this bit.
@@ -44,11 +43,10 @@ pub const STATUS: u16 = 0x695;
 /// `0xC3`'s boxes and their captions; VERA's online popup shows each
 /// caption as a title left of its box ([`TITLE`] + the box's index) and
 /// the box's value beside it.
-pub const BOXES: [(u16, &str); 5] = [
+pub const BOXES: [(u16, &str); 4] = [
     (CREATE_CLAN, "GUI:BattleClanTournament"),
     (CREATE_LIMIT, "WOL:LimitScreenResolution"),
     (CREATE_OBSERVE, "GUI:Observe"),
-    (CREATE_SPECTATORS, "VERA:AllowSpectators"),
     (CREATE_RANKED, "VERA:RankedGame"),
 ];
 pub const TITLE: u16 = 0x7FD8;
@@ -60,8 +58,7 @@ const ROOM_NAME_LIMIT: i32 = 24;
 const PASSWORD_LIMIT: usize = 8;
 
 /// Executed `0x6040B0` help of `0xC3`; `0xE1` has none. VERA's Ranked game
-/// box says when the lobby ranks a room's games, and its Allow spectators box
-/// says when others may watch them.
+/// box says when the lobby ranks a room's games.
 pub fn create_tooltip_key(control: u16) -> Option<&'static str> {
     Some(match control & !LABEL {
         POPUP_OK => "STT:WOLNewGameOK",
@@ -69,7 +66,6 @@ pub fn create_tooltip_key(control: u16) -> Option<&'static str> {
         CREATE_CLAN => "STT:WOLNewGameClanTournament",
         CREATE_LIMIT => "STT:WOLLimitScreenResolution",
         POPUP_PASSWORD => "STT:WOLNewGamePassword",
-        CREATE_SPECTATORS => "VERA:WatchingHelp",
         CREATE_RANKED => "VERA:RankedGameHelp",
         _ => return None,
     })
@@ -83,7 +79,7 @@ pub enum WolPopupAction {
         clan: bool,
         limit: bool,
         observe: bool,
-        /// VERA's online popup's Max players and Allow spectators.
+        /// VERA's online popup's Max players limit.
         room: Option<RoomLimits>,
         /// VERA's online popup's Room name, trimmed and not empty.
         name: Option<String>,
@@ -120,7 +116,7 @@ impl WolLobbyPopup {
 
 /// The popup's widgets: OK and Cancel, the password NewEdit and for `0xC3`
 /// its boxes (toggled on the press); VERA's online popup adds its room's
-/// limits, name, Ranked game and Watching, and its settings' titles. The
+/// Max players, name, and Ranked game, and its settings' titles. The
 /// statics come last: they take no pointer.
 fn popup_spec(create: bool, room: Option<RoomLimits>) -> NodeSpec {
     let online = room.is_some();
@@ -170,11 +166,7 @@ fn popup_spec(create: bool, room: Option<RoomLimits>) -> NodeSpec {
                     .with(Prop::Rejected, Value::Text(c1)),
             )
             .child(checkbox(CREATE_RANKED))
-            .children(crate::ui::room_limits::widgets(
-                limits,
-                CREATE_PLAYERS,
-                CREATE_SPECTATORS,
-            ))
+            .children(crate::ui::room_limits::widgets(limits, CREATE_PLAYERS))
             .children(
                 [
                     CREATE_CLAN,
@@ -182,7 +174,6 @@ fn popup_spec(create: bool, room: Option<RoomLimits>) -> NodeSpec {
                     CREATE_OBSERVE,
                     POPUP_PASSWORD,
                     CREATE_NAME,
-                    CREATE_SPECTATORS,
                     CREATE_RANKED,
                 ]
                 .map(|id| {
@@ -241,7 +232,6 @@ pub fn create_rect(layout: &WolCreateGameLayout, id: u16) -> Option<RectPx> {
         CREATE_NAME => layout.name.map(|(_, rect)| rect),
         CREATE_RANKED => layout.ranked,
         CREATE_PLAYERS => layout.room.map(|room| room.players),
-        CREATE_SPECTATORS => layout.room.map(|room| room.spectators),
         _ => None,
     }?;
     if id & LABEL == 0 {
@@ -348,7 +338,7 @@ impl WolLobbyState {
         self.popup.is_some() && self.flag(id, Prop::Checked) == Some(true)
     }
 
-    /// VERA's Max players and Allow spectators as the popup shows them.
+    /// VERA's Max players as the popup shows it.
     pub fn room_limits(&self) -> Option<RoomLimits> {
         let players = self
             .popup
@@ -356,7 +346,6 @@ impl WolLobbyState {
             .and(self.int(CREATE_PLAYERS, Prop::Pos))?;
         Some(RoomLimits {
             players: players as u8,
-            spectators: self.popup_checked(CREATE_SPECTATORS),
         })
     }
 
@@ -469,11 +458,8 @@ mod tests {
         let mut wide = create(1024, true, 3, false, None);
         assert!(!wide.popup_enabled(CREATE_LIMIT) && wide.popup_enabled(CREATE_CLAN));
         assert!(!wide.popup_checked(CREATE_LIMIT));
-        // VERA's online popup carries its room's limits (including Allow spectators) to OK.
-        let limits = RoomLimits {
-            players: 5,
-            spectators: false,
-        };
+        // VERA's online popup carries its Max players limit to OK.
+        let limits = RoomLimits { players: 5 };
         let mut modern = create(
             1024,
             false,
@@ -489,19 +475,17 @@ mod tests {
                 ..
             }) if room == limits
         ));
-        // Its Allow spectators and Ranked game boxes toggle; the native popup has neither.
-        assert!(toggle(&mut modern, CREATE_SPECTATORS));
+        // Its Ranked game box toggles; the native popup does not have it.
         assert!(toggle(&mut modern, CREATE_RANKED));
         assert!(matches!(
             modern.popup_activate(POPUP_OK),
             Some(WolPopupAction::CreateConfirmed {
-                room: Some(RoomLimits { players: 5, spectators: true }),
+                room: Some(RoomLimits { players: 5 }),
                 ranked: Some(false),
                 ..
             })
         ));
         assert!(!toggle(&mut wide, CREATE_RANKED));
-        assert!(!toggle(&mut wide, CREATE_SPECTATORS));
     }
 
     #[test]

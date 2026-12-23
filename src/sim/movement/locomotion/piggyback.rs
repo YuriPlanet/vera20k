@@ -29,7 +29,7 @@ use std::ops::Deref;
 
 use crate::rules::locomotor_type::LocomotorKind;
 
-use super::super::drive_state::{DriveRuntime, ShipRuntime, TrackStateMutation};
+use super::super::drive_state::{DriveRuntime, ShipRuntime, TrackRuntime, ship};
 use super::super::locomotor::LocomotorState;
 use super::super::track_state::TrackFamily;
 
@@ -199,7 +199,7 @@ pub enum LocomotorRuntimePayload {
     Teleport(Box<super::super::teleport_state::TeleportRuntime>),
     Rocket(Box<super::super::rocket_movement::RocketRuntime>),
     Hover(Box<super::super::hover_state::HoverRuntime>),
-    Ship(ShipRuntime),
+    Ship(#[serde(with = "ship")] ShipRuntime),
     Fly(Box<super::super::fly_height::FlyRuntime>),
     Jumpjet(Box<super::super::jumpjet_state::JumpjetRuntime>),
     Tunnel(Box<super::super::tunnel_movement::TunnelRuntime>),
@@ -266,18 +266,6 @@ impl StashedLocomotor {
         self.0.rebind_type_caches(object);
     }
 
-    /// Forward typed private-storage operations without exposing the boxed
-    /// object's mutable state or dispatching its suspended Process.
-    pub fn apply_track_state_mutation(
-        &mut self,
-        family: TrackFamily,
-        mutation: TrackStateMutation,
-    ) -> bool {
-        self.0.apply_track_state_mutation(family, mutation)
-    }
-
-    /// A suspended warp Teleport finishing its own Process step
-    /// ([`LocomotorState::warp_teleport_mut`]).
     pub fn warp_teleport_mut(
         &mut self,
     ) -> Option<&mut super::super::teleport_state::TeleportRuntime> {
@@ -290,22 +278,6 @@ impl StashedLocomotor {
         self.0.teleport_process_stop();
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn install_drive_state_for_test(
-        &mut self,
-        retained: Option<super::super::drive_state::DriveLocomotionRuntime>,
-    ) -> bool {
-        self.0.install_drive_state_for_test(retained)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn install_ship_state_for_test(
-        &mut self,
-        retained: Option<super::super::drive_state::ShipLocomotionRuntime>,
-    ) -> bool {
-        self.0.install_ship_state_for_test(retained)
-    }
-
     /// The suspended object, for fixtures. Production writes only a suspended
     /// warp Teleport's state ([`Self::warp_teleport_mut`]).
     #[cfg(any(test, feature = "test-support"))]
@@ -315,6 +287,19 @@ impl StashedLocomotor {
 }
 
 impl LocomotorState {
+    /// Traverse the chain without granting mutable access to the
+    /// suspended object outside its owner. Stop at the first matching kind.
+    pub(in crate::sim::movement) fn selected_track_mut(
+        &mut self,
+        family: TrackFamily,
+    ) -> Option<&mut TrackRuntime> {
+        let mut current = self;
+        while TrackFamily::from_kind(current.active_kind()) != Some(family) {
+            current = &mut current.piggyback_mut()?.0;
+        }
+        current.installed_track_mut()
+    }
+
     /// WalkLocomotionClass::Is_Ok_To_End @ 0x0075C8E0 reads the movement
     /// and Process bytes, the stash and the Foot's lift latch.
     pub fn walk_can_end(&self) -> bool {

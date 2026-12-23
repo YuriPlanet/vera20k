@@ -194,10 +194,11 @@ pub(super) fn infantry_c4_action_with(
     }
     let actor = sim.entities().get(actor_id)?;
     let target = sim.entities().get(hover.stable_id)?;
+    let actor_obj = sim.interner().object_type(actor.type_ref(), rules)?;
     if actor.category() != EntityCategory::Infantry
         || target.category() != EntityCategory::Structure
         || !control.can_order(actor.owner())
-        || !sim.interner().object_type(actor.type_ref(), rules)?.c4
+        || !crate::sim::combat::veterancy::holds_c4(actor.veterancy.rank_kind(), actor_obj)
     {
         return None;
     }

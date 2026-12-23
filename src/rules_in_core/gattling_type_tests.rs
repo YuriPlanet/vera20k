@@ -42,14 +42,14 @@ fn gattling_pass_gate_rejects_disabled_thresholds_in_the_live_consumer() {
     let id = sim
         .spawn_object("GTNK", "Americans", 10, 10, 0, &rules)
         .unwrap();
-    *sim.entity_mut_for_test(id).unwrap().gattling = GattlingState::from_fields(0, 7, false);
+    *sim.entity_mut_for_test(id).unwrap().gattling_mut() = GattlingState::from_fields(0, 7, false);
     sim.unit_fire_update_tail(
         id,
         UnitFireOutcome::Code(FireError::Rearm),
         &rules,
         &mut FrameEffects::default(),
     );
-    let state = *sim.entities().get(id).unwrap().gattling;
+    let state = *sim.entities().get(id).unwrap().gattling();
     assert_eq!((state.stage(), state.value()), (1, 8));
 }
 

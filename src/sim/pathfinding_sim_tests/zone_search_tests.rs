@@ -11,8 +11,8 @@ use crate::sim::pathfinding::zone_search::native_path_entry::{
 };
 use crate::sim::pathfinding::zone_search::*;
 use crate::sim::pathfinding::{
-    BlockerNeighborCounts, HierarchyGate, MoverSearchFacts, RouteProgress, SearchEntryQuery,
-    SearchFootEntry, SearchMarkerOverlay, WalkableEntry, find_layered_path_marker,
+    BlockerNeighborCounts, HierarchyGate, MoverSearchFacts, RouteProgress, SearchMarkerOverlay,
+    find_layered_path_marker,
 };
 use crate::map::bridge_facts::{
     BRIDGE_FLAG_DIRECTION_ZERO, BRIDGE_FLAG_STRUCTURAL, BRIDGE_FLAG_TRANSITION,
@@ -28,8 +28,7 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::movement::foot_path_zone_precheck;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::Simulation;
-use crate::sim::world::foot_can_enter;
-use crate::sim::world::infantry_can_enter;
+
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::install_fixture_path_grid;
 
@@ -156,7 +155,7 @@ fn wrapper_rejection_precedes_the_marker_transaction() {
                 foot_entry: &MarkerBoundary,
                 urgency: 2,
             },
-            Some(&counts),
+            Some(counts.view(None)),
             None,
         );
         assert_eq!(
@@ -259,7 +258,7 @@ fn caller_count_bridge_detour(
             Some(mz),
             Some(&terrain),
             None,
-            counts,
+            counts.map(|plane| plane.view(None)),
             true,
             None,
         )
@@ -294,10 +293,10 @@ fn caller_count_bridge_detour(
         goal,
         Some((
             HierarchyGate {
-                level0_zones: level0,
-                marked_level0: precheck.marked(0),
-                blocker_neighbor_counts: &zero_counts,
-                level0_route: precheck.route(0),
+                route_zones: level0,
+                marked_zones: precheck.marked(0),
+                blocker_neighbor_counts: zero_counts.view(None),
+                zone_route: precheck.route(0),
             },
             &mut RouteProgress {
                 index: 0,
@@ -322,7 +321,7 @@ fn caller_count_bridge_detour(
     // and the plain search takes the shortcut.
     assert_eq!(route(Some(&zero_counts)), Some(ordinary));
     let mut live_counts = BlockerNeighborCounts::new(6, 4);
-    live_counts.add_single_cell_neighbor_source(0, 2);
+    crate::sim::pathfinding::BlockerSource::Cell(0, 2).add_to(&mut live_counts);
     let marked = route(Some(&live_counts)).expect("neighbor escape admits marked bridge detour");
     assert!(
         marked
@@ -443,29 +442,13 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
         .unwrap()
         .native_cell_identity((5, 0));
     assert_eq!(
-        infantry_can_enter(
-            sim.playfield_bounds(),
-            sim.object_placement_scope_depth(),
-            &sim.test_parts().substrate.occupancy,
-            &sim.test_parts().substrate.raw_cell_occupation,
-            &sim.test_parts().substrate.entities, &sim.test_parts().substrate.slave_managers,
-            &sim.test_parts().interner,
-            &sim.test_parts().terrain_objects,
-            &sim.test_parts().session,
-            &sim.test_parts().debug_tools,
-            &sim.test_parts().fog,
-            &sim.test_parts().house_alliances,
-            &*sim.test_parts().team_script_vm,
-            &sim.test_parts().houses,
-            sim.test_parts().map.resolved_terrain.as_ref(),
-            sim.test_parts().map.overlay_grid.as_ref(),
-            &sim.test_parts().ares_firestorm,
-            engineer_id,
-            target_cell,
-            crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
-            &rules,
-        )
-        .expect("Capture target admission uses the live Building NavCom"),
+        sim.entry_reads(&rules)
+            .infantry_can_enter(
+                engineer_id,
+                target_cell,
+                crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR
+            )
+            .expect("Capture target admission uses the live Building NavCom"),
         crate::sim::movement::infantry_entry::InfantryEntryClass::Clear
     );
 
@@ -509,33 +492,17 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
     ] {
         let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
         assert_eq!(
-            foot_can_enter(
-                sim.playfield_bounds(),
-                sim.object_placement_scope_depth(),
-                &sim.test_parts().substrate.occupancy,
-                &sim.test_parts().substrate.raw_cell_occupation,
-                &sim.test_parts().substrate.entities, &sim.test_parts().substrate.slave_managers,
-                &sim.test_parts().interner,
-                &sim.test_parts().terrain_objects,
-                &sim.test_parts().session,
-                &sim.test_parts().debug_tools,
-                &sim.test_parts().fog,
-                &sim.test_parts().house_alliances,
-                &*sim.test_parts().team_script_vm,
-                &sim.test_parts().houses,
-                sim.test_parts().map.resolved_terrain.as_ref(),
-                sim.test_parts().map.overlay_grid.as_ref(),
-                &sim.test_parts().ares_firestorm,
-                engineer_id,
-                terrain.native_cell_identity(candidate),
-                crate::sim::movement::infantry_entry::InfantryEntryArgs {
-                    direction,
-                    height: 4,
-                    previous_cell: Some(terrain.native_cell_identity(previous)),
-                },
-                &rules,
-            )
-            .expect("live Capture corridor admission"),
+            sim.entry_reads(&rules)
+                .foot_can_enter(
+                    engineer_id,
+                    terrain.native_cell_identity(candidate),
+                    crate::sim::movement::infantry_entry::InfantryEntryArgs {
+                        direction,
+                        height: 4,
+                        previous_cell: Some(terrain.native_cell_identity(previous)),
+                    }
+                )
+                .expect("live Capture corridor admission"),
             0,
             "physical corridor {previous:?} -> {candidate:?}"
         );
@@ -625,7 +592,7 @@ fn tube_hierarchy_gate_uses_raw_invalid_labels_and_goal_bridge_flag() {
             Some(MovementZone::Normal),
             Some(terrain),
             None,
-            Some(&counts),
+            Some(counts.view(None)),
             true,
             None,
         )
@@ -798,6 +765,121 @@ fn tube_hierarchy_dword_zone_query_matches_original_executable() {
     }
 }
 
+/// Amphibious movers cross open water: both the `Amphibious` row (row 5:
+/// Ground/Beach/Water pass, Wall/Building block) and `AmphibiousDestroyer`
+/// (row 3, carried by `TANY`, which also admits Wall/Building) keep land and
+/// open water in one connected zone, so the cell A* finds the 4-cell route.
+/// The `Normal` row splits the shores at the water strip and is rejected at
+/// the zone entry precheck.
+#[test]
+fn amphibious_row_crosses_open_water() {
+    let terrain = crate::sim::pathfinding::zone_map::terrain_from_zone_classes(
+        4,
+        1,
+        &[
+            zone_class::GROUND,
+            zone_class::WATER,
+            zone_class::WATER,
+            zone_class::GROUND,
+        ],
+        &[0; 4],
+    );
+    let grid = PathGrid::from_resolved_terrain(&terrain);
+    let zones =
+        ZoneGrid::build_with_native_bridge_geometry(&grid, &terrain, &[], 4, 1, Some((4, 1)));
+    let counts = BlockerNeighborCounts::new(4, 1);
+    let search = |mz| {
+        find_layered_path_zoned_marker_detailed(
+            &grid,
+            (0, 0),
+            MovementLayer::Ground,
+            (3, 0),
+            Some(&zones),
+            mz,
+            Some(mz),
+            Some(&terrain),
+            None,
+            Some(counts.view(None)),
+            MoverSearchFacts {
+                urgency: 0,
+                foot_entry: &crate::sim::pathfinding::WalkableEntry::new(&grid),
+            },
+            true,
+            None,
+        )
+        .map(|path| path.len())
+    };
+    assert_eq!(
+        search(MovementZone::Amphibious),
+        Ok(4),
+        "the Amphibious row reaches the far shore"
+    );
+    assert_eq!(
+        search(MovementZone::AmphibiousDestroyer),
+        Ok(4),
+        "the AmphibiousDestroyer row reaches the far shore"
+    );
+    assert_eq!(
+        search(MovementZone::Normal),
+        Err(PathSearchFailure::NativeEntryRejected),
+        "the Normal row rejects split water labels at the zone entry precheck"
+    );
+}
+
+/// The same `zone_class::BUILDING` cell (partially-blocking terrain class),
+/// read across zone passability rows: `Infantry` (row 7) and
+/// `AmphibiousDestroyer` (row 3) admit the cell into the ground zone, whereas
+/// `Amphibious` (row 5) marks it blocked and rejects the search at entry.
+#[test]
+fn infantry_row_admits_a_building_goal_that_the_amphibious_row_blocks() {
+    let terrain = crate::sim::pathfinding::zone_map::terrain_from_zone_classes(
+        2,
+        1,
+        &[zone_class::GROUND, zone_class::BUILDING],
+        &[0; 2],
+    );
+    let grid = PathGrid::from_resolved_terrain(&terrain);
+    let zones =
+        ZoneGrid::build_with_native_bridge_geometry(&grid, &terrain, &[], 2, 1, Some((2, 1)));
+    let counts = BlockerNeighborCounts::new(2, 1);
+    let search = |mz| {
+        find_layered_path_zoned_marker_detailed(
+            &grid,
+            (0, 0),
+            MovementLayer::Ground,
+            (1, 0),
+            Some(&zones),
+            mz,
+            Some(mz),
+            Some(&terrain),
+            None,
+            Some(counts.view(None)),
+            MoverSearchFacts {
+                urgency: 0,
+                foot_entry: &crate::sim::pathfinding::WalkableEntry::new(&grid),
+            },
+            true,
+            None,
+        )
+        .map(|path| path.len())
+    };
+    assert_eq!(
+        search(MovementZone::Infantry),
+        Ok(2),
+        "the Infantry row admits the building-class cell"
+    );
+    assert_eq!(
+        search(MovementZone::AmphibiousDestroyer),
+        Ok(2),
+        "the AmphibiousDestroyer row admits the building-class cell"
+    );
+    assert_eq!(
+        search(MovementZone::Amphibious),
+        Err(PathSearchFailure::NativeEntryRejected),
+        "the Amphibious row rejects the building-class cell at the zone entry precheck"
+    );
+}
+
 #[test]
 fn tube_hierarchy_native_entry_prefix_matches_original_executable() {
     let cases: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
@@ -963,7 +1045,7 @@ fn water_rows_reject_split_labels_before_the_cell_astar() {
             Some(mz),
             Some(&terrain),
             None,
-            Some(&counts),
+            Some(counts.view(None)),
             MoverSearchFacts {
                 urgency: 0,
                 foot_entry: &crate::sim::pathfinding::WalkableEntry::new(&grid),

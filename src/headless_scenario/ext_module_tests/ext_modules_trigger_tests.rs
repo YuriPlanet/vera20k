@@ -487,9 +487,9 @@ fn a_killed_watch_leaves_the_duel_as_it_plays() {
     use crate::sim::command::{Command, CommandEnvelope};
     use crate::sim::mission::MissionType;
 
-    /// The parts of `state_hash` that hold the modules and their triggers
-    /// (and the object counter beside them, compared on its own).
-    const MODULE_PARTS: [&str; 2] = ["fold_before_fog", "trigger_live"];
+    /// The parts of `state_hash` that hold the modules and their triggers.
+    /// The object counter has a part of its own, compared every frame.
+    const MODULE_PARTS: [&str; 2] = ["ext_modules", "trigger_live"];
     const IDLE: &str = r#"(module
   (memory (export "memory") 1)
   (func (export "on_scenario_start")))"#;

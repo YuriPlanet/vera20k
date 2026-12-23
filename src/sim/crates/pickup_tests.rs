@@ -117,7 +117,10 @@ fn place_registered_crate(
     };
 }
 
-fn overlay_at(sim: &Simulation, cell: (i16, i16)) -> Option<u8> {
+fn overlay_at(
+    sim: &Simulation,
+    cell: (i16, i16),
+) -> Option<crate::rules::overlay_types::OverlayId> {
     sim.map
         .overlay_grid
         .as_ref()
@@ -1433,10 +1436,7 @@ fn heal_base_crate_restores_the_owners_buildings() {
         vec![(180, 400)],
         "native HealCrate playback precedes every healing receiver"
     );
-    assert_eq!(
-        sim.substrate.entities.health(own).unwrap().current(),
-        1000
-    );
+    assert_eq!(sim.substrate.entities.health(own).unwrap().current(), 1000);
     assert_eq!(
         sim.substrate.entities.health(theirs).unwrap().current(),
         400
@@ -1470,7 +1470,11 @@ fn heal_base_no_scatter_off_scatters_a_full_health_receiver() {
         &mut crate::sim::world::FrameEffects::default()
     ));
     let (unit, unit_core) = sim.substrate.entities.get_with_core(actor).expect("actor");
-    assert_eq!(unit_core.health().current(), 300, "a full receiver stays full");
+    assert_eq!(
+        unit_core.health().current(),
+        300,
+        "a full receiver stays full"
+    );
     assert!(
         unit.navigation.nav_com().is_some(),
         "zero HealBase damage scatters the full-health unit"

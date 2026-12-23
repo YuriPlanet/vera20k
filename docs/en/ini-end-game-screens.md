@@ -87,7 +87,7 @@ cropped from the wallpapers to fill the dialog.
 
 ## The beat, in order
 
-With `Custom End Game Movie` **on** and a beaten computer commander that has a
+With `CustomEndGameMovie=yes` and a beaten computer commander that has a
 losing clip:
 
 1. the last opponent falls: the verdict's card goes up in the banner slot — the
@@ -128,14 +128,18 @@ stop on the frame it is published.
 
 ## Switches
 
-Three toggles in Options, stored as `[VERA]` keys in `VERA.INI`, all on by
-default:
+Three keys under `[VERA]` in `VERA.INI`, all `no` by default. No menu shows
+them. Close the game, set the ones you want to `yes`, then start it again:
 
-| Option | `[VERA]` key | What it controls |
-|---|---|---|
-| Custom End Game Banner | `CustomEndGameBanner=` | the card and its theme |
-| Custom End Game Score | `CustomEndGameScore=` | the score page's background and theme |
-| Custom End Game Movie | `CustomEndGameMovie=` | whether the card and score page wait for the losing commander's clip |
+| `[VERA]` key | What it controls |
+|---|---|
+| `CustomEndGameBanner=` | the card and its theme |
+| `CustomEndGameScore=` | the score page's background and theme |
+| `CustomEndGameMovie=` | whether the card and score page wait for the losing commander's clip |
+
+A mod that ships end-game screens can turn them on for its players: set the same
+keys to `true` under `"settings"` in its
+[`veraprofile.json`](play-profiles.md#mod-shipped-play-profiles).
 
 None of them changes the simulation: the result is published on the same frame
 whatever they say.

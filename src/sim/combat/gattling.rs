@@ -66,7 +66,6 @@
 //! (`world::techno_ai::building_gattling_tests`).
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
-use crate::rules::gattling_type::GattlingStages;
 use crate::sim::combat::fire_error::FireError;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -209,9 +208,7 @@ pub(crate) fn unit_fire_update_tail(
         let obj = interner.object_type(entity.type_ref(), rules)?;
         Some((
             obj.is_gattling,
-            crate::sim::combat::combat_weapon::weapon_for_index(obj, entity.veterancy.rank(), 0)
-                .and_then(|record| record.weapon_id)
-                .is_some(),
+            crate::sim::combat::combat_weapon::own_primary_named(entity, obj, rules),
         ))
     }) else {
         return;
@@ -259,7 +256,7 @@ pub(crate) fn unit_fire_update_tail(
         }
     }
     if entities.get(id).is_some_and(|entity| {
-        unit_turret_anim_advances(is_gattling, outcome, entity.gattling.value())
+        unit_turret_anim_advances(is_gattling, outcome, entity.gattling().value())
     }) && let Some(counter) = entities.turret_anim_frame_mut(id)
     {
         counter.advance();
@@ -318,14 +315,13 @@ pub(crate) fn gattling_increase(
     let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
         return;
     };
-    let veterancy = entity.veterancy.rank();
     let elite = is_elite(entity);
     let world = crate::sim::world::Simulation::movement_sound_world(entity);
-    let mut state = *entity.gattling;
+    let mut state = *entity.gattling();
     // None for no record or one with no weapon named; Some(None) for a
     // name the rules do not hold.
     let weapon = |index: i32| {
-        crate::sim::combat::combat_weapon::weapon_for_index(obj, veterancy, index)
+        crate::sim::combat::combat_weapon::own_weapon(entity, obj, index, rules)
             .filter(|record| record.weapon_id.is_some())
             .map(|record| record.weapon(rules))
     };
@@ -361,14 +357,15 @@ pub(crate) fn gattling_increase(
         },
         || main_rng.next_u32(),
     );
+    let report = effects.report.and_then(|report| {
+        weapon(report.weapon_index)
+            .flatten()?
+            .report_item(report.item as usize)
+    });
     if let Some(entity) = entities.get_mut(id) {
-        entity.gattling = crate::util::sparse::Sparse::from_value(state);
+        entity.set_gattling(state);
     }
-    if let Some(report) = effects.report
-        && let Some(sound) = weapon(report.weapon_index)
-            .flatten()
-            .and_then(|weapon| weapon.report_item(report.item as usize))
-    {
+    if let Some(sound) = report {
         sounds.emit(crate::sim::world::SimSoundEvent::GattlingLoop {
             owner,
             sound_id: rules.sound_name(sound),
@@ -444,7 +441,7 @@ pub(crate) fn gattling_update(
         return;
     };
     let elite = is_elite(entity);
-    let mut state = *entity.gattling;
+    let mut state = *entity.gattling();
     state.update(&obj.gattling_stages, elite, ticks, || {
         // Update70E013 reaches Release406060 before latch/value writes,
         // including an already cleared handle. The sound owner validates
@@ -470,7 +467,7 @@ pub(crate) fn gattling_update(
         );
     });
     if let Some(entity) = entities.get_mut(id) {
-        entity.gattling = crate::util::sparse::Sparse::from_value(state);
+        entity.set_gattling(state);
     }
 }
 
@@ -482,7 +479,7 @@ pub(crate) fn gattling_stop_sale_loop(
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     id: u64,
 ) {
-    let Some(mut state) = entities.get(id).map(|entity| *entity.gattling) else {
+    let Some(mut state) = entities.get(id).map(|entity| *entity.gattling()) else {
         return;
     };
     if !state.report_latched() {
@@ -494,7 +491,7 @@ pub(crate) fn gattling_stop_sale_loop(
         });
     });
     if let Some(entity) = entities.get_mut(id) {
-        entity.gattling = crate::util::sparse::Sparse::from_value(state);
+        entity.set_gattling(state);
     }
 }
 
@@ -515,7 +512,7 @@ pub(crate) fn gattling_limbo(
     let Some(entity) = entities.get(id) else {
         return;
     };
-    let mut state = *entity.gattling;
+    let mut state = *entity.gattling();
     state.limbo(|| {
         // TechnoLimbo6F6C6B releases4A4 before6F6C76 clears the latch.
         // Nested cleanup retains the frame rules even when it needs none.
@@ -541,7 +538,7 @@ pub(crate) fn gattling_limbo(
         );
     });
     if let Some(entity) = entities.get_mut(id) {
-        entity.gattling = crate::util::sparse::Sparse::from_value(state);
+        entity.set_gattling(state);
     }
 }
 

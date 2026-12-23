@@ -305,6 +305,9 @@ impl AbortReturnInput {
                         == crate::ui::shell::pause_menu::PauseMenuTemplate::Internet;
                     if internet {
                         use crate::ui::main_menu_dialogs::options::{Category, LauncherButton};
+                        host.owners_mut()
+                            .settings
+                            .set_active_profile_id(crate::util::play_profiles::ADVANCED_PROFILE_ID);
                         let rect = layout
                             .button(PauseMenuButton::GameControls)
                             .context("missing Game Controls")?;
@@ -692,7 +695,7 @@ impl AbortReturnInput {
                         "leave_result": if destructs { 3 } else { 2 }, "destruct_queued": destructs}),
                     );
                     route.push(json!({"frame": frame, "action": "EXIT queued", "queued_at_tick": sim.session().tick(),
-                        "execute_tick": exit.execute_tick, "owner": sim.interner().resolve(exit.owner),
+                        "execute_tick": exit.execute_tick, "owner": sim.house_display_name(exit.owner),
                         "owner_native_unique_id": sim.houses().get(&exit.owner).and_then(|house| house.native_unique_id()),
                         "modal_closed": !owners.match_state.paused(), "diagnostic_simulation_freeze": false,
                         "quit_requested": sim.quit_requested()}));

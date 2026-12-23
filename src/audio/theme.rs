@@ -13,19 +13,20 @@
 //! `Queue_Song` `0x00720B20`, `Play_Song` `0x00720BB0`, `Stop` `0x00720EA0`,
 //! `AI` `0x007209D0` (audio pump `0x00406F70`, every screen, > 33 ms).
 //!
-//! VERA presentation extension: append available, normal RA2 `THEME.INI`
-//! entries after the unchanged YR catalog. Native YR never merges that file.
-//! YR keeps every existing index and wins case-insensitive key collisions;
-//! both catalogs use the same native readers, scan, playlist and player.
-//! A larger playlist intentionally changes shuffle ranges and rejection draws
-//! on the existing shared Main RNG; it does not introduce another RNG owner.
-//! User-requested YR parity exception: preserve this expanded gameplay playlist
-//! during future parity work unless the user explicitly asks to change it.
-//! A player who picks Original YR Style (`[VERA] YROriginalStyle=yes`, off by
-//! default) hears only the edition's own songs: the appended entries stay in
-//! the catalog, so `From_Name` and trigger operands resolve the same for every
-//! player, but `Is_Allowed` refuses them and shuffle draws over the native
-//! range ([`ThemeRuntime::set_edition_songs_only`]).
+//! VERA presentation extension: append the other edition's available, normal
+//! theme entries after the unchanged catalog (RA2's `THEME.INI` after YR's
+//! `THEMEMD.INI`, YR's after RA2's in RA2 Mode). Native never merges them.
+//! The edition keeps every existing index and wins case-insensitive key
+//! collisions; both catalogs use the same native readers, scan, playlist and
+//! player. The appended entries always stay in the catalog, so `From_Name`
+//! and trigger operands resolve the same for every player.
+//! By default each edition plays only its own songs, as native does:
+//! `Is_Allowed` refuses the appended entries and shuffle draws over the native
+//! range. A player who ticks Mix Edition Playlists
+//! (`[VERA] MixEditionPlaylists=yes`) hears both editions' songs; the larger
+//! playlist then changes shuffle ranges and rejection draws on the existing
+//! shared Main RNG, without another RNG owner
+//! ([`ThemeRuntime::set_edition_songs_only`]).
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -336,6 +337,9 @@ pub struct ThemeAllowContext {
 #[derive(Debug)]
 pub struct ThemeRuntime {
     catalog: Option<ThemeCatalog>,
+    /// The main menu's song, chosen once with the catalog
+    /// ([`select_menu_theme`]).
+    menu_theme_index: Option<i32>,
     /// Player-supplied in-match BGM, indexed once from `musics/` at startup.
     /// `None` keeps the retail playlist exactly as gamemd drives it.
     custom_music: Option<Arc<CustomMusicLibrary>>,
@@ -359,8 +363,9 @@ pub struct ThemeRuntime {
     /// Whether Start_Scenario owns the pending slot (scenario reset cancel).
     scenario_owns_pending: bool,
     allow_context: ThemeAllowContext,
-    /// VERA: leave the appended RA2 songs out of the playlist. Local
-    /// presentation only; set from Original YR Style on every audio pump.
+    /// VERA: leave the other edition's appended songs out of the playlist.
+    /// On by default, as native; local presentation only, set from Mix
+    /// Edition Playlists on every audio pump.
     edition_songs_only: bool,
 }
 
@@ -368,6 +373,7 @@ impl Default for ThemeRuntime {
     fn default() -> Self {
         Self {
             catalog: None,
+            menu_theme_index: None,
             custom_music: None,
             custom_music_in_match: false,
             resolved_sides: Vec::new(),
@@ -378,9 +384,36 @@ impl Default for ThemeRuntime {
             shuffle: false,
             scenario_owns_pending: false,
             allow_context: ThemeAllowContext::default(),
-            edition_songs_only: false,
+            edition_songs_only: true,
         }
     }
+}
+
+/// The menu theme: `INTRO`, or where a mod's `INTRO` cannot play, the first
+/// playable normal song of the mod's own list. The other game's songs, which
+/// Mix Edition Playlists adds after that list, never stand in.
+fn select_menu_theme(
+    catalog: &ThemeCatalog,
+    mod_selected: bool,
+    mut can_play: impl FnMut(&str) -> bool,
+) -> i32 {
+    let intro = catalog.from_name(MENU_THEME_SECTION);
+    let intro_track = catalog.entry(intro).map(|entry| entry.sound.as_str());
+    if !mod_selected || intro_track.is_some_and(|sound| !sound.is_empty() && can_play(sound)) {
+        return intro;
+    }
+    catalog
+        .entries()
+        .iter()
+        .take(catalog.edition_len())
+        .enumerate()
+        .find(|(index, entry)| {
+            *index as i32 != intro
+                && entry.normal
+                && !entry.sound.is_empty()
+                && can_play(&entry.sound)
+        })
+        .map_or(intro, |(index, _)| index as i32)
 }
 
 impl ThemeRuntime {
@@ -408,7 +441,7 @@ impl ThemeRuntime {
     }
 
     /// Catalog load `0x00720590` + scan `0x007207F0`, once per process, with
-    /// the requested RA2 gameplay playlist extension appended afterwards.
+    /// the other edition's songs appended afterwards.
     /// ReadINI, then Scan `0x007207F0` behind the gate every Theme entry
     /// point shares (an output device and no `-X…Q`).
     pub fn initialize_catalog(&mut self, assets: &AssetManager, gates: ThemeGates) {
@@ -419,6 +452,22 @@ impl ThemeRuntime {
             } else {
                 catalog.without_scan()
             };
+            let opus = Arc::clone(catalog.opus_sounds());
+            let menu_theme_index = select_menu_theme(&catalog, assets.mod_selected(), |sound| {
+                gates.launcher_audio_available
+                    && !gates.startup_suppressed
+                    && prepare_track(sound, assets, &opus).is_some()
+            });
+            if assets.mod_selected()
+                && menu_theme_index != catalog.from_name(MENU_THEME_SECTION)
+                && let Some(entry) = catalog.entry(menu_theme_index)
+            {
+                log::info!(
+                    "Mod menu music: INTRO unavailable; using theme '{}'",
+                    entry.key
+                );
+            }
+            self.menu_theme_index = Some(menu_theme_index);
             self.resolved_sides = vec![-1; catalog.entries().len()];
             self.catalog = Some(catalog);
         }
@@ -513,13 +562,14 @@ impl ThemeRuntime {
         }
     }
 
-    /// Whether only the edition's own songs play (Original YR Style). The
-    /// catalog keeps every entry; this only narrows what may play.
+    /// Whether only the edition's own songs play (Mix Edition Playlists
+    /// off). The catalog keeps every entry; this only narrows what may play.
     pub fn set_edition_songs_only(&mut self, on: bool) {
         self.edition_songs_only = on;
     }
 
-    /// An appended RA2 song the player left out with Original YR Style.
+    /// An appended song of the other edition, left out unless the player
+    /// mixes the editions' playlists.
     fn left_out(&self, index: i32) -> bool {
         self.edition_songs_only
             && self.catalog.as_ref().is_some_and(|catalog| {
@@ -647,7 +697,14 @@ impl ThemeRuntime {
         draw_main: &mut impl FnMut(i32, i32) -> i32,
     ) -> i32 {
         let count = hi - lo;
-        if prev >= lo && (self.entry_repeats(prev) || self.global_repeat) {
+        if count <= 0 {
+            return THEME_NONE;
+        }
+        if prev >= lo
+            && prev < hi
+            && !self.left_out(prev)
+            && (self.entry_repeats(prev) || self.global_repeat)
+        {
             return prev;
         }
         if self.shuffle {
@@ -771,6 +828,13 @@ impl ThemeRuntime {
         self.play_song(selected, gates, physical, &mut prepare)
     }
 
+    /// The song the main menu plays: `INTRO`, or a mod's stand-in for one it
+    /// cannot play.
+    pub fn menu_theme(&self) -> i32 {
+        self.menu_theme_index
+            .unwrap_or_else(|| self.from_name(MENU_THEME_SECTION))
+    }
+
     /// `Main__PrepareSession @ 0x0052D9A0`: `Play(From_Name("INTRO"))`.
     pub fn play_menu_theme(
         &mut self,
@@ -778,7 +842,11 @@ impl ThemeRuntime {
         gates: ThemeGates,
         physical: MusicOutputState,
     ) -> ThemeAction {
-        self.play_track(MENU_THEME_SECTION, assets, gates, physical)
+        self.initialize_catalog(assets, gates);
+        let index = self.menu_theme();
+        let opus = self.opus_sounds();
+        let mut prepare = |stem: &str| prepare_track(stem, assets, &opus);
+        self.play_song(index, gates, physical, &mut prepare)
     }
 
     /// `ScenarioClass__Start_Scenario @ 0x00683AB0` after `Read_Scenario`:
@@ -846,10 +914,9 @@ impl ThemeRuntime {
         // Lobby randomization shares the AUTO outlet; keep it on the retail
         // playlist even when a match's custom music was active.
         self.custom_music_in_match = false;
-        let intro = self.from_name(MENU_THEME_SECTION);
         let mut action = ThemeAction::default();
         let mut physical = physical;
-        if self.current_song() == intro {
+        if self.current_song() == self.menu_theme() {
             let queued = self.queue_song(THEME_HOLD, gates, physical);
             physical = physical.after(&queued);
             action = action.then(queued);
@@ -872,11 +939,10 @@ impl ThemeRuntime {
     ) -> ThemeAction {
         let mut action = ThemeAction::default();
         if lobby_music {
-            let intro = self.from_name(MENU_THEME_SECTION);
             let (playing, settled) = self.still_playing(physical);
             let physical = physical.after(&settled);
             action = action.then(settled);
-            if !playing || self.current_song() == intro {
+            if !playing || self.current_song() == self.menu_theme() {
                 let stopped = self.stop(gates, false, physical);
                 let physical = physical.after(&stopped);
                 action = action.then(stopped);
@@ -1333,8 +1399,9 @@ mod tests {
     }
 
     #[test]
-    fn appended_ra2_songs_play_without_original_yr_style() {
-        let theme = edition_and_ra2_runtime();
+    fn mixed_edition_playlists_play_the_appended_songs() {
+        let mut theme = edition_and_ra2_runtime();
+        theme.set_edition_songs_only(false);
         assert_eq!(shuffle_range(&theme), (0, 3));
         let keys: Vec<_> = theme
             .selectable_tracks()
@@ -1344,9 +1411,8 @@ mod tests {
     }
 
     #[test]
-    fn original_yr_style_plays_only_the_editions_songs() {
-        let mut theme = edition_and_ra2_runtime();
-        theme.set_edition_songs_only(true);
+    fn each_edition_plays_only_its_own_songs_by_default() {
+        let theme = edition_and_ra2_runtime();
         // Native's own draw range, and the RA2 songs refused.
         assert_eq!(shuffle_range(&theme), (0, 1));
         let keys: Vec<_> = theme
@@ -1359,6 +1425,52 @@ mod tests {
         assert_eq!(theme.from_name("Tension"), 3);
     }
 
+    #[test]
+    fn unticking_mix_edition_playlists_does_not_repeat_appended_song() {
+        let mut theme = edition_and_ra2_runtime();
+        theme.set_score_options(true, false);
+        theme.set_edition_songs_only(false);
+        assert_eq!(
+            theme.next_song(2, &mut no_draw),
+            2,
+            "with mixing enabled, repeat replays the appended song"
+        );
+        theme.set_edition_songs_only(true);
+        assert_eq!(
+            theme.next_song(2, &mut no_draw),
+            0,
+            "once mixing is unticked, repeat must not keep replaying a disallowed appended song"
+        );
+    }
+
+    #[test]
+    fn empty_primary_edition_catalog_does_not_play_appended_song() {
+        let song = |key: &str| ThemeEntry {
+            key: key.into(),
+            sound: key.into(),
+            name_key: String::new(),
+            duration_seconds: 0,
+            scenario: 0,
+            normal: true,
+            repeat: false,
+            side_name: None,
+            available: true,
+        };
+        let catalog = ThemeCatalog::from_edition_and_appended_for_test(
+            Vec::new(),
+            vec![song("Grinder"), song("Tension")],
+        );
+        let mut theme = ThemeRuntime {
+            resolved_sides: vec![-1; catalog.entries().len()],
+            catalog: Some(catalog),
+            ..Default::default()
+        };
+        theme.set_score_options(false, true);
+        assert_eq!(theme.next_song(THEME_NONE, &mut no_draw), THEME_NONE);
+        theme.set_edition_songs_only(false);
+        assert_eq!(shuffle_range(&theme), (0, 1));
+    }
+
     fn prepared(stem: &str) -> Option<PreparedTrack> {
         Some(PreparedTrack::decoded(
             stem.to_string(),
@@ -1369,6 +1481,31 @@ mod tests {
 
     fn no_draw(_low: i32, _high: i32) -> i32 {
         panic!("this Theme path must not draw Main")
+    }
+
+    #[test]
+    fn mod_menu_uses_first_playable_normal_theme_when_intro_is_silent() {
+        let mut entries = catalog_from_ini(&IniFile::from_str(
+            "[Themes]\n1=INTRO\n2=MenuSong\n3=MatchSong\n\
+             [INTRO]\nSound=nothing\nNormal=no\nRepeat=yes\n\
+             [MenuSong]\nSound=MenuSong\nNormal=yes\n\
+             [MatchSong]\nSound=MatchSong\nNormal=yes\n",
+        ));
+        for entry in &mut entries {
+            entry.available = !entry.sound.eq_ignore_ascii_case("nothing");
+        }
+        let catalog = ThemeCatalog::from_entries_for_test(entries);
+
+        assert_eq!(
+            select_menu_theme(&catalog, true, |sound| sound == "MenuSong"),
+            catalog.from_name("MenuSong"),
+            "mods with a silent INTRO should use their first playable normal theme"
+        );
+        assert_eq!(
+            select_menu_theme(&catalog, false, |_| true),
+            catalog.from_name("INTRO"),
+            "vanilla keeps its exact INTRO choice"
+        );
     }
 
     #[test]
@@ -1390,6 +1527,17 @@ mod tests {
         // No stream plays: Stop(0), then Queue(-2).
         let action = theme.wol_lobby_music_rule(true, gates(true), MusicOutputState::Idle);
         assert!(action.stop_output);
+        assert_eq!(theme.slots().pending, THEME_AUTO);
+    }
+
+    #[test]
+    fn lobby_music_replaces_a_mods_stand_in_menu_song_like_intro() {
+        let mut theme = stock_runtime();
+        theme.menu_theme_index = Some(1);
+        let mut ok = |stem: &str| prepared(stem);
+        theme.play_song(1, gates(true), MusicOutputState::Idle, &mut ok);
+        let action = theme.wol_lobby_music_rule(true, gates(true), MusicOutputState::Playing);
+        assert!(action.stop_output, "the menu song gives way to lobby music");
         assert_eq!(theme.slots().pending, THEME_AUTO);
     }
 
@@ -1475,6 +1623,11 @@ mod tests {
             "Normal=no omits Name lookup"
         );
         assert_eq!(theme.entries()[2].name_key, "THEME:Grinder");
+        assert!(
+            !theme.is_allowed(2),
+            "YR plays only its own songs by default"
+        );
+        theme.set_edition_songs_only(false);
         assert!(
             theme.is_allowed(2),
             "RA2 reaches the existing playlist owner"

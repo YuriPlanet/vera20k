@@ -151,11 +151,7 @@ fn fixture(row: &Value) -> (Simulation, RuleSet, OverlayTypeRegistry, u64, Optio
         y: 2624,
         z: 260,
     });
-    let (e, mut hot) = sim
-        .substrate
-        .entities
-        .hot_slot_mut_for_test(id)
-        .unwrap();
+    let (e, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
     e.position.set_rx_for_test((current.x / 256) as u16);
     e.position.set_ry_for_test((current.y / 256) as u16);
     e.position
@@ -334,7 +330,10 @@ fn compare(sim: &Simulation, id: u64, other: Option<u64>, expected: &Value, row:
         ("nav", json!(nav(e.navigation.nav_com()))),
         (
             "target",
-            json!(native_target(sim.substrate.entities.attack_target_of(id), other)),
+            json!(native_target(
+                sim.substrate.entities.attack_target_of(id),
+                other
+            )),
         ),
         (
             "suspended_nav",
@@ -349,7 +348,10 @@ fn compare(sim: &Simulation, id: u64, other: Option<u64>, expected: &Value, row:
         ),
         ("mission", json!(e_hot.mission().current().raw())),
         ("queued_mission", json!(e_hot.mission().queued().raw())),
-        ("suspended_mission", json!(e_hot.mission().suspended().raw())),
+        (
+            "suspended_mission",
+            json!(e_hot.mission().suspended().raw()),
+        ),
         ("rng", json!(sim.scenario_rng.native_state_hex())),
     ] {
         assert_eq!(actual, expected[key], "{key}: {}", row["input"]);

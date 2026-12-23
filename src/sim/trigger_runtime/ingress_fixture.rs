@@ -11,7 +11,7 @@ use crate::sim::world::Simulation;
 /// The registry index of TriggerType `id`, without registering a missing one.
 pub fn trigger_type_index(sim: &Simulation, id: &str) -> usize {
     sim.trigger_runtime
-        .definitions
+        .tables()
         .trigger_types
         .iter()
         .position(|typ| typ.id == id)

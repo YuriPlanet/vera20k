@@ -1,8 +1,6 @@
 use super::*;
 use crate::sim::house_state::HouseState;
 use crate::sim::mission::MissionId;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::lifecycle::register_live_object;
 use crate::sim::world::world_commands::records::encode_deploy_record;
 
 #[test]
@@ -146,15 +144,7 @@ fn gi_event09_queues_unload_and_reaches_the_existing_infantry_handler() {
         MissionId::from_known(MissionType::Unload)
     );
     sim.mission_host_promote(id, sim.session.binary_frame(), &rules);
-    assert!(register_live_object(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.lifecycle_test_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        id
-    ));
+    assert!(sim.register_live_object(id));
     sim.advance_tick(&[], Some(&rules), None, None, 66);
     assert_eq!(
         sim.entities()

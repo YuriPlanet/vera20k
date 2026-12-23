@@ -15,6 +15,10 @@
 //! - `BuildingClass::How_Many_Survivors @ 0x00451330`, the building crew pick
 //!   `0x0044EB10` and `TechnoClass::GetCrew @ 0x00707D20`.
 //!
+//! Where a producer gives its infantry a human house's mission or the
+//! computer's Hunt, a house whose `Forces` a Wasm module claims (RFC 0001
+//! 6i) takes the human arm (VERA; `crew_takes_human_mission`).
+//!
 //! Infantry placement is `CellClass::PlaceInfantryInCell @ 0x00481180` on the
 //! cell's ground with the live Gate (`Simulation::place_infantry_in_ground_cell`).
 //! Crew and passengers then dispatch `Scatter(&EmptyCoord, 1, 0)` through the
@@ -59,12 +63,6 @@
 //!     retains the previous cloak state. Ordinary in-playfield MTNK
 //!     passengers do not meet this gate; cloakable passengers at the map
 //!     edge remain a separate placement limitation.
-//!   - The selection hand-over reads `HouseClass::IsHumanPlayer
-//!     @ 0x0050B6F0` as "owned by the local player". That is its skirmish
-//!     arm. In a campaign it admits any house with IsHuman (`+0x1EC`) or
-//!     PlayerControl (`+0x1ED`). Trigger: a selected unit of a
-//!     player-controlled allied campaign house dying. Effect: its escapees
-//!     and crewman stay unselected. Frequency: rare.
 //!   - A foreign open-topped escapee's Assign_Target(NULL) runs
 //!     `InfantryClass::Assign_Target`'s head (`0x0051B203..0x0051B24F`).
 //!     The head clears the fire latch `+0x68D`, then forces Deployed,
@@ -110,7 +108,7 @@ use crate::rules::object_type::FactoryType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
-use crate::sim::ext_modules::ModuleEvent;
+use crate::sim::ext_modules::{ExtModules, ModuleEvent, module_claims};
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
@@ -122,7 +120,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::WorldMap;
-use crate::sim::world::foot_can_enter;
+
 use crate::sim::world::infantry_unlimbo_position;
 use crate::sim::world::kill_passengers;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
@@ -143,70 +141,6 @@ pub(crate) use ares_survivors::ares_survivor_spot;
 /// PlaceInfantryInCell takes its centre row draw.
 const SURVIVOR_REQUEST_X: i32 = 0x80;
 const SURVIVOR_REQUEST_Y: i32 = 0xA4;
-
-/// A building's HasBeenCaptured byte, `BuildingClass+0x6E3`. The
-/// BuildingClass constructor clears it (`0x0043B96C`) and every
-/// `BuildingClass::ChangeOwner` sets it (`0x00448723`, [`Self::mark`]). The
-/// survivor count, the survivor roll and the building crew pick read it.
-/// Hashed and persisted (v194).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct HasBeenCaptured {
-    set: bool,
-}
-
-impl HasBeenCaptured {
-    /// The building has changed owner.
-    pub(crate) const fn is_set(self) -> bool {
-        self.set
-    }
-
-    /// `BuildingClass::ChangeOwner`'s write (`0x00448723`).
-    pub(crate) fn mark(&mut self) {
-        self.set = true;
-    }
-
-    /// Install a fixture's byte.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_for_test(&mut self, set: bool) {
-        self.set = set;
-    }
-}
-
-/// A building's NoSurvivor byte, `BuildingClass+0x6E0`. The constructor
-/// clears it (`0x0043B95A`) and DestructionEffects sets it from the killing
-/// ReceiveDamage's IgnoreDefenses (`0x00441EFC..0x00441F0B`, [`Self::mark`]).
-/// With Ares, or under Fix Original Gameplay Bugs, Mission_Selling's stage-1
-/// tail sets it once the sale's survivors are out
-/// (BuildingClass_Mi_Selling_Crew 1005C530, hook 0x44A8A2).
-/// How_Many_Survivors (`0x00451334`), SpawnSurvivors' absorbed passengers
-/// (`0x00442F2A`) and Mission_Selling (`0x0044A4CA`) read it, and the frame CRC
-/// hashes it (`0x00454407`). A building that outlives its killing blow at
-/// Health 0 keeps it for its Update's second SpawnSurvivors (`0x004400D4`).
-/// Hashed and persisted (v453).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct NoSurvivor {
-    set: bool,
-}
-
-impl NoSurvivor {
-    /// No survivor leaves the building.
-    pub(crate) const fn is_set(self) -> bool {
-        self.set
-    }
-
-    /// DestructionEffects' write (`0x00441F0B`).
-    pub(crate) fn mark(&mut self) {
-        self.set = true;
-    }
-
-    /// Install a fixture's byte.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_for_test(&mut self, set: bool) {
-        self.set = set;
-    }
-}
 
 /// The building's foundation cells in `vt+0x108(0)` list order (the order
 /// Phase B walks), from its origin cell.
@@ -263,7 +197,7 @@ impl CrewUnlimbo {
 /// What `UnitClass::ReceiveDamage` holds for a dying transport's passenger
 /// block: the killing call's attacker (arg4, credited for each passenger that
 /// dies) and IgnoreDefenses (arg5), and whether the unit was selected by the
-/// local player on entry (`0x00737C98..0x00737CB6`: IsSelected `+0x83` and
+/// human player on entry (`0x00737C98..0x00737CB6`: IsSelected `+0x83` and
 /// `HouseClass::IsHumanPlayer @ 0x0050B6F0`), before the kill's Destroy
 /// callback (`ObjectClass::Detach_All @ 0x005F5280`) deselected it.
 #[derive(Clone, Copy, Debug)]
@@ -337,7 +271,7 @@ impl Simulation {
     }
 
     /// `BuildingClass::How_Many_Survivors @ 0x00451330`: zero when
-    /// [`NoSurvivor`] (`+0x6E0`), uncrewed or owned by a house outside the
+    /// [`NoSurvivor`](vera20k_sim_world::sim::crew_survival_state::NoSurvivor) (`+0x6E0`), uncrewed or owned by a house outside the
     /// three sides; otherwise the refund over the side's divisor (doubled once
     /// captured), clamped to 1..5.
     pub fn building_survivor_count(&self, rules: &RuleSet, building_id: u64) -> i32 {
@@ -353,7 +287,7 @@ impl Simulation {
 }
 
 /// `BuildingClass::How_Many_Survivors @ 0x00451330`: zero when
-/// [`NoSurvivor`] (`+0x6E0`), uncrewed or owned by a house outside the
+/// [`NoSurvivor`](vera20k_sim_world::sim::crew_survival_state::NoSurvivor) (`+0x6E0`), uncrewed or owned by a house outside the
 /// three sides; otherwise the refund over the side's divisor (doubled once
 /// captured), clamped to 1..5.
 pub fn building_survivor_count(
@@ -396,7 +330,10 @@ pub fn building_survivor_count(
     } else {
         divisor
     };
-    let Some(factors) = Simulation::house_cost_factors(houses, entity.owner()) else {
+    let Some(factors) = houses
+        .get(&entity.owner())
+        .map(|house| house.cost_factors_for(object))
+    else {
         return 0;
     };
     let refund = crate::sim::production::type_refund(
@@ -414,7 +351,7 @@ impl Simulation {
     /// `BuildingClass::SpawnSurvivors @ 0x00442D90`: from DestructionEffects
     /// for a dying building still on the map, and again from Update after
     /// the Limbo of one that outlived its killing blow (`0x004400D4`). Its
-    /// [`NoSurvivor`] byte holds the killing call's IgnoreDefenses; a C4
+    /// [`NoSurvivor`](vera20k_sim_world::sim::crew_survival_state::NoSurvivor) byte holds the killing call's IgnoreDefenses; a C4
     /// expiry passes it set (`0x00440345`). `commit_cell_smudge` places one
     /// foundation cell's scorch/crater mark through the smudge owner, after
     /// that cell's survivor roll.
@@ -602,7 +539,12 @@ impl Simulation {
             });
             let mission = if enemy_planter.is_some() {
                 MissionType::Attack
-            } else if owner_is_human(&self.session, &self.houses, owner) {
+            } else if crew_takes_human_mission(
+                &self.session,
+                &self.houses,
+                &self.ext_modules,
+                owner,
+            ) {
                 MissionType::Move
             } else {
                 MissionType::Hunt
@@ -752,7 +694,8 @@ impl Simulation {
                     },
                 );
             }
-            let Some((building, building_status)) = self.substrate.entities.get_with_status(building_id)
+            let Some((building, building_status)) =
+                self.substrate.entities.get_with_status(building_id)
             else {
                 break 'placement;
             };
@@ -826,7 +769,7 @@ impl Simulation {
                     self.scatter(passenger, None, CREW_SCATTER, rules, registry, effects),
                 );
             }
-            if !owner_is_human(&self.session, &self.houses, owner) {
+            if !crew_takes_human_mission(&self.session, &self.houses, &self.ext_modules, owner) {
                 self.substrate
                     .queue_crew_mission(passenger, MissionType::Hunt);
             }
@@ -943,16 +886,18 @@ impl Simulation {
             id,
             self.scatter(id, None, CREW_SCATTER, rules, registry, effects),
         );
-        let mission = if owner_is_human(&self.session, &self.houses, owner) {
-            MissionType::Guard
-        } else {
-            MissionType::Hunt
-        };
+        let mission =
+            if crew_takes_human_mission(&self.session, &self.houses, &self.ext_modules, owner) {
+                MissionType::Guard
+            } else {
+                MissionType::Hunt
+            };
         self.substrate.queue_crew_mission(id, mission);
         if selected_by_player {
             // `0x0073835E`: Select (vt+0x14C) inherits the current voice latch.
             techno_select(
                 &mut self.substrate.entities,
+                &self.substrate.spawn_managers,
                 &mut self.substrate.call_follow_ups,
                 &self.interner,
                 &self.session,
@@ -1122,27 +1067,10 @@ impl Simulation {
         let code = match self.map.resolved_terrain.as_ref() {
             Some(terrain) => {
                 let cell = terrain.native_cell_identity((rx as i16, ry as i16));
-                foot_can_enter(
-                    self.playfield_bounds(),
-                    self.object_placement_scope_depth(),
-                    &self.substrate.occupancy,
-                    &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities, &self.substrate.slave_managers,
-                    &self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &self.fog,
-                    &self.house_alliances,
-                    &*self.team_script_vm,
-                    &self.houses,
-                    self.map.resolved_terrain.as_ref(),
-                    self.map.overlay_grid.as_ref(),
-                    &self.ares_firestorm,
+                self.entry_reads(rules).foot_can_enter(
                     passenger,
                     cell,
                     crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
-                    rules,
                 )
             }
             None => Err("no map cells".into()),
@@ -1268,7 +1196,12 @@ impl Simulation {
             );
             // `0x00738143..0x0073816E`: a computer passenger joins the unit's Team
             // (`TeamClass::Add_Member @ 0x006EA500`), or Hunts without one.
-            if !owner_is_human(&self.session, &self.houses, passenger_owner) {
+            if !crew_takes_human_mission(
+                &self.session,
+                &self.houses,
+                &self.ext_modules,
+                passenger_owner,
+            ) {
                 match self.team_script_vm.team_of(unit_id) {
                     Some(team_id) => {
                         let playfield_bounds = self.playfield_bounds();
@@ -1308,6 +1241,7 @@ impl Simulation {
             if dying.selected_by_player {
                 techno_select(
                     &mut self.substrate.entities,
+                    &self.substrate.spawn_managers,
                     &mut self.substrate.call_follow_ups,
                     &self.interner,
                     &self.session,
@@ -1814,6 +1748,27 @@ fn ares_techno_crew_type(
         .side_crew(side_index)
         .map(|value| value.map(str::to_owned))
         .unwrap_or_else(|| rules.general.technician.clone())
+}
+
+/// Whether `owner`'s survivors, crewmen and escaping passengers take a
+/// human house's arm (Move, Guard or nothing) instead of the computer's
+/// Hunt or Team: its house is a human player's, or a Wasm module claims
+/// its `Forces` (RFC 0001 6i). Such a house places its units by order as
+/// a player does; sending them hunting is the native AI's decision.
+/// Without a claim the gate costs one emptiness check.
+fn crew_takes_human_mission(
+    session: &ScenarioSession,
+    houses: &Houses,
+    ext_modules: &ExtModules,
+    owner: InternedId,
+) -> bool {
+    owner_is_human(session, houses, owner)
+        || module_claims(
+            houses,
+            ext_modules,
+            owner,
+            vera20k_wasm_ext_abi::DOMAIN_FORCES,
+        )
 }
 
 impl crate::sim::world::ObjectSubstrate {

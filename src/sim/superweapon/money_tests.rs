@@ -234,3 +234,221 @@ fn superweapon_money_saved_wallet_and_charge_do_not_repeat_settlement() {
 
 #[path = "money_two_stage_tests.rs"]
 mod two_stage_tests;
+
+#[test]
+fn paid_battery_checks_funds_and_charges_once_per_activation() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = rules(
+        "[SuperWeaponTypes]\n5=Boost\n[Boost]\nType=Battery\nRechargeTime=1\n\
+         IsPowered=no\nMoney.Amount=-800\nSW.Unstoppable=yes\nSW.ChargeToDrainRatio=.2\n",
+    );
+    for credits in [799, 800, 2000] {
+        let (mut sim, owner) = world(&rules, credits, true);
+        let id = ready(&mut sim, &rules, owner, "Boost", false);
+        let launched = credits >= 800;
+        assert_eq!(fire(&mut sim, &rules, owner, id, (0, 0)), launched);
+        assert!(!fire(&mut sim, &rules, owner, id, (0, 0)));
+        let instance = &sim.super_weapons[&owner][&id];
+        assert_eq!(instance.charge_drain_state(), if launched { 2 } else { 1 });
+        assert_eq!(instance.ares_launch_count, i32::from(launched));
+        assert_eq!(
+            sim.houses[&owner].economy().credits(),
+            credits - 800 * i32::from(launched)
+        );
+    }
+}
+
+#[test]
+fn a_paid_battery_can_be_stopped_without_another_fee_or_reward() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    for amount in [-100, 100] {
+        let rules = rules(&format!(
+            "[BuildingTypes]\n0=TOWER\n[TOWER]\nStrength=500\n\
+             [SuperWeaponTypes]\n5=Boost\n[Boost]\nType=Battery\nRechargeTime=1\n\
+             IsPowered=no\nMoney.Amount={amount}\nSW.Unstoppable=no\nBattery.Overpower=TOWER\n"
+        ));
+        let (mut sim, owner) = world(&rules, 100, true);
+        let id = ready(&mut sim, &rules, owner, "Boost", false);
+        assert!(fire(&mut sim, &rules, owner, id, (0, 0)));
+        assert!(sim.power_states.get(&owner).unwrap().overpowers("TOWER"));
+        let views = superweapon::superweapon_views_for_owner(&sim, &rules, &owner);
+        let view = views.iter().find(|view| view.type_id == id).unwrap();
+        assert!(view.can_fire && view.can_afford && view.ares_refusal.is_none());
+        assert!(fire(&mut sim, &rules, owner, id, (0, 0)));
+        assert!(!sim.power_states.get(&owner).unwrap().overpowers("TOWER"));
+        assert_eq!(sim.super_weapons[&owner][&id].charge_drain_state(), 1);
+        assert_eq!(sim.super_weapons[&owner][&id].ares_launch_count, 1);
+        assert_eq!(sim.houses[&owner].economy().credits(), 100 + amount);
+    }
+}
+
+fn paid_boost(extra: &str) -> RuleSet {
+    rules(&format!(
+        "[SuperWeaponTypes]\n5=Boost\n[Boost]\nType=Battery\nRechargeTime=1\n\
+         IsPowered=no\nMoney.Amount=-100\nSW.Unstoppable=no\nSW.ChargeToDrainRatio=.5\n{extra}"
+    ))
+}
+
+#[test]
+fn paid_battery_reset_keeps_the_charge_drain_click_and_converts_elapsed_time() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = paid_boost("");
+    let (mut sim, owner) = world(&rules, 100, true);
+    let id = ready(&mut sim, &rules, owner, "Boost", false);
+    superweapon::reset_super(
+        &sim.interner,
+        &sim.session,
+        &mut sim.substrate,
+        &mut sim.sound_events,
+        &mut sim.super_weapons,
+        &rules,
+        owner,
+        "Boost",
+    );
+    sim.session.set_binary_frame_for_test(140);
+    let instance = &sim.super_weapons[&owner][&id];
+    assert!(!instance.is_ready());
+    assert_eq!(instance.charge_drain_state(), 1);
+    let views = superweapon::superweapon_views_for_owner(&sim, &rules, &owner);
+    let view = views.iter().find(|view| view.type_id == id).unwrap();
+    assert!(view.can_fire && view.ares_refusal.is_none());
+    assert!(fire(&mut sim, &rules, owner, id, (0, 0)));
+    let instance = &sim.super_weapons[&owner][&id];
+    assert_eq!(instance.charge_drain_state(), 2);
+    assert_eq!(instance.charge_remaining(140), 20);
+    assert_eq!(sim.houses[&owner].economy().credits(), 0);
+}
+
+#[test]
+fn paid_battery_stop_is_shared_by_direct_and_selected_fire() {
+    use superweapon::SuperWeaponTargetSource::{Automatic, Manual, SelectedAutomatic};
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = paid_boost("");
+    for source in [None, Some(Manual), Some(Automatic), Some(SelectedAutomatic)] {
+        let (mut sim, owner) = world(&rules, 100, false);
+        let id = ready(&mut sim, &rules, owner, "Boost", false);
+        let effects = &mut FrameEffects::default();
+        assert!(sim.fire_super_weapon(&rules, owner, id, (0, 0), None, effects, false));
+        let stopped = match source {
+            None => sim.fire_super_weapon(&rules, owner, id, (0, 0), None, effects, false),
+            Some(Automatic) => superweapon::ai_fire::fire_extension_automatic(
+                &mut sim, &rules, owner, id, None, None, effects, false,
+            ),
+            Some(source) => sim.fire_super_weapon_selected(
+                &rules,
+                owner,
+                id,
+                None,
+                (0, 0),
+                None,
+                effects,
+                source,
+                None,
+            ),
+        };
+        assert!(stopped);
+        let instance = &sim.super_weapons[&owner][&id];
+        assert_eq!(instance.charge_drain_state(), 1);
+        assert_eq!(instance.ares_launch_count, 1);
+        assert_eq!(sim.houses[&owner].economy().credits(), 0);
+    }
+}
+
+#[test]
+fn paid_battery_manual_stop_obeys_the_same_policy_as_the_cameo() {
+    use superweapon::AresCameoRefusal::{CannotFire, ManualFireDisabled};
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    for (policy, refusal) in [
+        (
+            "SW.AutoFire=yes\nSW.ManualFire=no\n",
+            Some(ManualFireDisabled),
+        ),
+        (
+            "SW.UseAITargeting=yes\nSW.AITargeting=Offensive\n",
+            Some(CannotFire),
+        ),
+        ("SW.UseAITargeting=yes\nSW.AITargeting=NoTarget\n", None),
+    ] {
+        let rules = paid_boost(policy);
+        let (mut sim, owner) = world(&rules, 100, true);
+        let id = ready(&mut sim, &rules, owner, "Boost", false);
+        let effects = &mut FrameEffects::default();
+        assert!(sim.fire_super_weapon(&rules, owner, id, (0, 0), None, effects, false));
+        let views = superweapon::superweapon_views_for_owner(&sim, &rules, &owner);
+        let view = views.iter().find(|view| view.type_id == id).unwrap();
+        assert!(view.can_fire && view.can_afford);
+        assert_eq!(view.constraints_blocked, refusal == Some(CannotFire));
+        assert_eq!(view.ares_refusal, refusal);
+        assert_eq!(fire(&mut sim, &rules, owner, id, (0, 0)), refusal.is_none());
+        if refusal.is_some() {
+            assert_eq!(sim.super_weapons[&owner][&id].charge_drain_state(), 2);
+            // A script can still issue an explicit stop without a new target.
+            assert!(sim.fire_super_weapon(&rules, owner, id, (0, 0), None, effects, false));
+        }
+        assert_eq!(sim.super_weapons[&owner][&id].charge_drain_state(), 1);
+        assert_eq!(sim.houses[&owner].economy().credits(), 0);
+    }
+}
+
+#[test]
+fn paid_battery_settles_before_synchronous_launch_listeners() {
+    use crate::sim::ext_modules::{ExtDriverVTable, ModuleOffer, ModuleSource};
+    use crate::sim::trigger_runtime::{ModuleTrigger, TriggerScope};
+    use vera20k_wasm_ext_abi::triggers::{
+        EVENT_SUPER_WEAPON_LAUNCHED, EventDef, Repeat, TriggerDef,
+    };
+
+    // Model an immediate AddMoney(-1) action at the module boundary. If
+    // the listener runs first, the second affordability check loses the fee.
+    static DRIVER: ExtDriverVTable = ExtDriverVTable {
+        run_phase: |_, _, _, _| {},
+        decide: |_, _, _| Default::default(),
+        raise_event: |_, _, _, _| {},
+        apply_offer: |sim, _, _, _, _, offer| {
+            if let ModuleOffer::SuperWeaponLaunched { house: Some(h), .. } = offer {
+                sim.add_credits(sim.houses.order()[h as usize], -1);
+            }
+        },
+        take_due_orders: |_, _, _, _, _, _, _, _| Vec::new(),
+        raise_command_outcome: |_, _, _, _, _, _| {},
+        receive_message: |_, _, _, _, _, _| Ok(()),
+        restore: |_, _, _, _| Ok(()),
+    };
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = rules(
+        "[SuperWeaponTypes]\n5=Boost\n[Boost]\nType=Battery\nRechargeTime=1\n\
+         IsPowered=no\nMoney.Amount=-100\n",
+    );
+    let (mut sim, owner) = world(&rules, 100, true);
+    let id = ready(&mut sim, &rules, owner, "Boost", false);
+    let def = TriggerDef {
+        house: -1,
+        repeat: Repeat::Repeating,
+        difficulty: 0b111,
+        flags: 0,
+        decide_key: -1,
+        events: vec![EventDef {
+            kind: EVENT_SUPER_WEAPON_LAUNCHED,
+            op: 0,
+            id: 0,
+            value: 0,
+            interval: 0,
+            clauses: Vec::new(),
+        }],
+        actions: Vec::new(),
+    };
+    let listener = ModuleTrigger::new(
+        ModuleSource::Map,
+        &def,
+        None,
+        TriggerScope::Global,
+        vec![],
+        0,
+    );
+    sim.trigger_runtime
+        .module_triggers_mut()
+        .create(1, listener);
+    sim.attach_ext_driver(&DRIVER);
+    assert!(fire(&mut sim, &rules, owner, id, (0, 0)));
+    assert_eq!(sim.houses[&owner].economy().credits(), -1);
+}

@@ -23,15 +23,7 @@ use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::combat::CombatLightRequest;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::particles::ParticleSystemStore;
-#[cfg(all(test, tests_sim_p_s))]
-use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
-#[cfg(all(test, tests_sim_p_s))]
-use crate::sim::smudge_grid::SmudgeGrid;
-#[cfg(all(test, tests_sim_p_s))]
-use crate::sim::terrain_object::TerrainObjectStore;
-#[cfg(all(test, tests_sim_p_s))]
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -359,7 +351,9 @@ pub(crate) fn tick_particle_system(
         );
         sim.substrate.particle_systems.reinsert_after_tick(sys);
         finish_system_visit(&mut sim.substrate, id);
-        sim.apply_call_follow_ups(rules, context.effects());
+        if !sim.substrate.call_follow_ups.is_empty() {
+            sim.apply_call_follow_ups(rules, context.effects());
+        }
         return true;
     }
     // Firestorm 2.0 `ParticleSystemClass::AI_Web` 0x005A7170 walks its
@@ -401,7 +395,9 @@ pub(crate) fn tick_particle_system(
         sim.substrate.particle_systems.reinsert_after_tick(sys);
     }
     finish_system_visit(&mut sim.substrate, id);
-    sim.apply_call_follow_ups(rules, context.effects());
+    if !sim.substrate.call_follow_ups.is_empty() {
+        sim.apply_call_follow_ups(rules, context.effects());
+    }
     true
 }
 
@@ -436,11 +432,15 @@ pub(super) fn finish_system_visit(object_substrate: &mut ObjectSubstrate, id: u6
     // this returns.
     let retires = sys.done_spawning && sys.holds_no_particles();
     if retires {
-        object_substrate
-            .call_follow_ups
-            .push(crate::sim::world::CallFollowUp::Teardown(
-                crate::sim::world::Teardown::RetireParticleSystem { id },
-            ));
+        if super::is_presented_particle_id(id) {
+            object_substrate.particle_systems.retire_presented(id);
+        } else {
+            object_substrate
+                .call_follow_ups
+                .push(crate::sim::world::CallFollowUp::Teardown(
+                    crate::sim::world::Teardown::RetireParticleSystem { id },
+                ));
+        }
     }
 }
 
@@ -549,8 +549,45 @@ fn tick_spark(
 /// reverse. A failed collision query retires just that child, as it does
 /// for the same particle when attached to a different kind of system.
 fn tick_spark_children(sys: &mut ParticleSystem, sim: &mut Simulation, rules: &RuleSet) {
+    let mut cached_gravity: Option<Result<crate::util::native_x87::NativeF32Bits, SparkKernelError>> =
+        None;
     for particle in &mut sys.particles {
+        let pt = rules.particle_type(particle.type_id);
+        if pt.behaves_like == ParticleBehavesLike::Spark {
+            let gravity = *cached_gravity
+                .get_or_insert_with(|| gravity_as_stored_f32(rules.general.gravity));
+            let result = (|| -> Result<(), SparkSystemTickError> {
+                let motion = begin_particle_tick(particle, gravity?)?;
+                let collision = SparkCollisionWorld::new(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
+                    rules,
+                )?
+                .query(motion)?;
+                finish_particle_tick(
+                    particle,
+                    motion,
+                    collision,
+                    pt.color_speed,
+                    pt.color_list.len(),
+                    particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng),
+                )?;
+                Ok(())
+            })();
+            if let Err(error) = result {
+                retire_refused(particle, &error);
+            }
+            continue;
+        }
         tick_particle(particle, sim, rules, sys.owner_house, sys.owner_entity);
+    }
+
+    if super::is_presented_particle_id(sys.stable_id) {
+        sys.particles.retain(|p| !p.marked_for_deletion);
+        return;
     }
 
     // Native container cleanup walks backward so removals cannot perturb the
@@ -565,7 +602,9 @@ fn tick_spark_children(sys: &mut ParticleSystem, sim: &mut Simulation, rules: &R
                 &mut sim.substrate.particle_systems,
                 particle,
             );
-            sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
+            if !sim.substrate.call_follow_ups.is_empty() {
+                sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
+            }
         }
     }
 }
@@ -613,9 +652,7 @@ mod tests {
                     &mut sim.native_unique_ids,
                     &mut sim.lifecycle_test_events,
                     &mut sim.projectiles,
-                    &mut sim.waves,
                     sim.map.resolved_terrain.as_ref(),
-                    sim.map.smudge_grid.as_ref(),
                     &mut sim.alpha_shapes,
                     rules.ps_type_id_by_name("HOST").unwrap(),
                     IVec3::ZERO,
@@ -663,11 +700,11 @@ mod tests {
                     crate::sim::world::UninitContext::new(&rules),
                 ));
                 assert!(
-                    !sim.entities().get(targets[0]).unwrap().berserk.is_active(),
+                    !sim.entities().get(targets[0]).unwrap().berserk().is_active(),
                     "{behavior}: the source house protects its ally from Psychedelic"
                 );
                 assert!(
-                    sim.entities().get(targets[1]).unwrap().berserk.is_active(),
+                    sim.entities().get(targets[1]).unwrap().berserk().is_active(),
                     "{behavior}: the enemy control must reach the same real damage receiver"
                 );
             }
@@ -694,23 +731,15 @@ mod tests {
 
     fn insert_live_system(
         substrate: &mut ObjectSubstrate,
-        terrain_objects: &mut TerrainObjectStore,
         lifecycle_test_events: &mut LifecycleTestEvents,
-        projectiles: &mut ProjectileStore,
-        waves: &mut WaveStore,
-        smudge_grid: Option<&SmudgeGrid>,
         mut system: ParticleSystem,
     ) -> u64 {
         let stable_id = substrate.allocate_stable_id();
         system.stable_id = stable_id;
         substrate.particle_systems.insert(system);
         assert!(crate::sim::world::reveal_particle_system(
-            &mut *substrate,
-            &mut *terrain_objects,
-            &mut *lifecycle_test_events,
-            &mut *projectiles,
-            &mut *waves,
-            smudge_grid,
+            substrate,
+            lifecycle_test_events,
             stable_id
         ));
         stable_id
@@ -739,11 +768,7 @@ mod tests {
         let mut sim = Simulation::new();
         let id = insert_live_system(
             &mut sim.substrate,
-            &mut sim.terrain_objects,
             &mut sim.lifecycle_test_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
             fake_system(ParticleSystemTypeId(0), 1),
         );
 
@@ -764,20 +789,12 @@ mod tests {
         let mut sim = Simulation::new();
         let retiring = insert_live_system(
             &mut sim.substrate,
-            &mut sim.terrain_objects,
             &mut sim.lifecycle_test_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
             fake_system(ParticleSystemTypeId(0), 1),
         );
         let successor = insert_live_system(
             &mut sim.substrate,
-            &mut sim.terrain_objects,
             &mut sim.lifecycle_test_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
             fake_system(ParticleSystemTypeId(0), 3),
         );
 
@@ -804,11 +821,7 @@ mod tests {
         let mut sim = Simulation::new();
         insert_live_system(
             &mut sim.substrate,
-            &mut sim.terrain_objects,
             &mut sim.lifecycle_test_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
             fake_system(ParticleSystemTypeId(0), -1),
         );
         // -1 → -2, never == 0; marked stays false; survives.
@@ -827,11 +840,7 @@ mod tests {
         let mut sim = Simulation::new();
         insert_live_system(
             &mut sim.substrate,
-            &mut sim.terrain_objects,
             &mut sim.lifecycle_test_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
             fake_system(ParticleSystemTypeId(0), 100),
         );
         tick_particle_systems(&mut sim, &rules);
@@ -879,15 +888,7 @@ mod tests {
         let mut system = fake_system(ParticleSystemTypeId(0), -1);
         system.done_spawning = true;
         system.particles.push(particle);
-        let id = insert_live_system(
-            &mut sim.substrate,
-            &mut sim.terrain_objects,
-            &mut sim.lifecycle_test_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
-            system,
-        );
+        let id = insert_live_system(&mut sim.substrate, &mut sim.lifecycle_test_events, system);
         tick_particle_systems(&mut sim, rules);
         sim.substrate.pending_delete.contains_object(&id)
     }

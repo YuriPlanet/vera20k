@@ -44,6 +44,12 @@ pub struct CombatDamageDefaults {
     /// Signed, unclamped destroyable-cliff chance compared against one
     /// Scenario RandomRanged(0,99) draw. Native constructor default is 100.
     pub collapse_chance: i32,
+    /// Phobos `[CombatDamage] AdjacentWallDamage=` (`Valueable<int>`, default
+    /// 200): the damage `CellClass::DamageWall` passes to each cardinal wall
+    /// neighbour at the penultimate damage level. Defined at
+    /// `Ext/Rules/Body.h:357`, read at `Ext/Rules/Body.cpp:448`; the native
+    /// `push 200` at `0x480EA8` is replaced by the Phobos hook.
+    pub adjacent_wall_damage: i32,
     /// VERA's `TerrainDeformation=`: warheads with `Deform=` may lower the
     /// ground they explode on (see `docs/en/terrain-deformation.md`). gamemd
     /// still reads `Deform=` and `DeformThreshhold=` but nothing uses them,
@@ -79,6 +85,11 @@ pub struct CombatDamageDefaults {
     /// centre cell instead of the object itself; building targets keep the
     /// object so its multi-cell footprint still decides the hit.
     pub phobos_missile_spawn_attack_cell: bool,
+    /// Phobos `[CombatDamage] Parasite.DisableParticleSystem=`
+    /// (`Valueable<bool>`, default false): skips the non-culling parasite
+    /// bite's particle system. A warhead's own nullable
+    /// `Parasite.DisableParticleSystem` overrides this value.
+    pub parasite_disable_particle_system: bool,
     /// `RailgunDamageRadius=`: the most a Techno may sit from a railgun line
     /// and still be hit. `RulesClass::Constructor` writes 0x80
     /// (`0x00665CDE`); `ReadCombatDamage` (`0x0066BC18..0x0066BC31`) reads a
@@ -105,6 +116,14 @@ pub struct CombatDamageDefaults {
     /// allied building cell in the rings within it
     /// (`TechnoClass::ThreatAvoidance_Modifier @ 0x006F79A0`).
     pub fire_supress: i32,
+    /// Kratos `[CombatDamage] AllowAnimDamageTakeOverByKratos=` (default
+    /// yes): when the Kratos extension is active, every animation frame's
+    /// damage goes through Kratos's anim damage rules instead of stock/Ares.
+    pub allow_anim_damage_take_over_by_kratos: bool,
+    /// Kratos `[CombatDamage] AllowDamageIfDebrisHitWater=` (CommonStatus
+    /// default yes): a Kratos-driven anim/bounce landing in water still runs
+    /// Kratos's `Explosion_Damage(true)` before the splash.
+    pub allow_damage_if_debris_hit_water: bool,
     /// `Incoming=` (`RulesClass+0x16C0`), read through `ReadSpeed @
     /// 0x00474810` at `0x0066CF24` with the current value as its default; the
     /// constructor writes 0 (`0x006674EA`). Stock `10` reads as 25. An
@@ -155,6 +174,27 @@ pub struct CombatDamageDefaults {
     /// default true): whether an EMP-locked bomb uses the custom ratio
     /// instead of losing all current Health.
     pub phobos_falling_down_allow_emp: bool,
+    /// Phobos `[CombatDamage] Temporal.ApplyVersus=` (`Valueable<bool>`,
+    /// default false): whether the Temporal chain helper damage kernel
+    /// applies the warhead's `Verses`, deployed and prone modifiers.
+    pub temporal_apply_versus: bool,
+    /// Phobos `[CombatDamage] Temporal.ApplyMultiplier=` (`Valueable<bool>`,
+    /// default false): whether the Temporal chain helper damage applies
+    /// firepower and target armor multipliers.
+    pub temporal_apply_multiplier: bool,
+    /// Phobos `[CombatDamage] Psychedelic.StackingMode=` (`Valueable<enum>`,
+    /// default `override`): how Psychedelic durations combine with the
+    /// target's current berserk timer when no per-warhead value overrides it.
+    pub psychedelic_stacking_mode: crate::rules::phobos_psychedelic::PsychedelicStackingMode,
+    /// Phobos `[CombatDamage] AnimDamage.DealtByInvoker=` (`Valueable<bool>`,
+    /// default false): animation damage is credited to the animation's invoker
+    /// (and that invoker's house when it is still known) when the animation
+    /// type does not override it.
+    pub anim_damage_dealt_by_invoker: bool,
+    /// Phobos `[CombatDamage] AnimDamage.ApplyFirepowerMult=` (`Valueable<bool>`,
+    /// default false): animation damage is multiplied by the invoker's current
+    /// firepower multiplier, once per animation loop or damage delay.
+    pub anim_damage_apply_firepower_mult: bool,
     /// `TiberiumExplosive=` (`RulesClass+0x17E5`, ReadBool over the current
     /// value at `0x0066CE7E`; constructor false). Stock UnitClass::
     /// Death_Explosion only sums a dead local with it; Ares 1004BD90 (hook
@@ -232,6 +272,9 @@ impl CombatDamageDefaults {
             tiberium_explosion_damage: 100,
             max_damage: section.read_int("MaxDamage", 1000),
             collapse_chance: section.read_int("CollapseChance", 100),
+            adjacent_wall_damage: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_int("AdjacentWallDamage", 200)
+            }),
             terrain_deformation: section.read_bool("TerrainDeformation", false),
             deform_lowest_level: section
                 .read_int("DeformLowestLevel", DEFORM_LOWEST_LEVEL)
@@ -242,10 +285,9 @@ impl CombatDamageDefaults {
             auto_death_technos_exist_allow_limboed: crate::rules::phobos_switch::phobos_read(
                 || section.read_bool("AutoDeath.TechnosExist.AllowLimboed", false),
             ),
-            auto_death_technos_dont_exist_allow_limboed:
-                crate::rules::phobos_switch::phobos_read(|| {
-                    section.read_bool("AutoDeath.TechnosDontExist.AllowLimboed", false)
-                }),
+            auto_death_technos_dont_exist_allow_limboed: crate::rules::phobos_switch::phobos_read(
+                || section.read_bool("AutoDeath.TechnosDontExist.AllowLimboed", false),
+            ),
             auto_death_on_owner_change_ignore_revert_on_exit:
                 crate::rules::phobos_switch::phobos_read(|| {
                     section.read_bool("AutoDeath.OnOwnerChange.IgnoreRevertOnExit", false)
@@ -256,10 +298,17 @@ impl CombatDamageDefaults {
             phobos_missile_spawn_attack_cell: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("MissileSpawnAttackCell", true)
             }),
+            parasite_disable_particle_system: false,
             railgun_damage_radius: section.read_int("RailgunDamageRadius", 0x80),
             ballistic_scatter: section.read_range("BallisticScatter", 0x100),
             crush: section.read_range("Crush", 0x180),
             fire_supress: section.read_range("FireSupress", 0x100),
+            allow_anim_damage_take_over_by_kratos: crate::rules::kratos_switch::kratos_read(|| {
+                section.read_bool("AllowAnimDamageTakeOverByKratos", true)
+            }),
+            allow_damage_if_debris_hit_water: crate::rules::kratos_switch::kratos_read(|| {
+                section.read_bool("AllowDamageIfDebrisHitWater", true)
+            }),
             incoming: section.read_speed("Incoming", 0),
             open_topped_warp_distance: section.read_int("OpenToppedWarpDistance", 5),
             death_weapon: None,
@@ -276,6 +325,25 @@ impl CombatDamageDefaults {
             }),
             phobos_falling_down_allow_emp: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("FallingDownDamage.AllowEMP", true)
+            }),
+            temporal_apply_versus: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("Temporal.ApplyVersus", false)
+            }),
+            temporal_apply_multiplier: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("Temporal.ApplyMultiplier", false)
+            }),
+            psychedelic_stacking_mode: crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::phobos_psychedelic::read_stacking_mode(
+                    section,
+                    "Psychedelic.StackingMode",
+                    crate::rules::phobos_psychedelic::PsychedelicStackingMode::default(),
+                )
+            }),
+            anim_damage_dealt_by_invoker: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_bool("AnimDamage.DealtByInvoker", false)
+            }),
+            anim_damage_apply_firepower_mult: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_bool("AnimDamage.ApplyFirepowerMult", false)
             }),
             tiberium_explosive: crate::rules::ares_switch::ares_way()
                 && section.read_bool("TiberiumExplosive", false),
@@ -306,6 +374,7 @@ impl Default for CombatDamageDefaults {
             tiberium_explosion_damage: 100,
             max_damage: 1000,
             collapse_chance: 100,
+            adjacent_wall_damage: 200,
             terrain_deformation: false,
             deform_lowest_level: DEFORM_LOWEST_LEVEL,
             auto_death_allow_limboed: true,
@@ -314,10 +383,13 @@ impl Default for CombatDamageDefaults {
             auto_death_on_owner_change_ignore_revert_on_exit: false,
             phobos_warhead_prevent_scatter: false,
             phobos_missile_spawn_attack_cell: true,
+            parasite_disable_particle_system: false,
             railgun_damage_radius: 0x80,
             ballistic_scatter: 0x100,
             crush: 0x180,
             fire_supress: 0x100,
+            allow_anim_damage_take_over_by_kratos: true,
+            allow_damage_if_debris_hit_water: true,
             incoming: 0,
             open_topped_warp_distance: 5,
             death_weapon: None,
@@ -329,6 +401,12 @@ impl Default for CombatDamageDefaults {
             phobos_falling_down_damage: 1.0,
             phobos_falling_down_damage_water: None,
             phobos_falling_down_allow_emp: true,
+            temporal_apply_versus: false,
+            temporal_apply_multiplier: false,
+            psychedelic_stacking_mode:
+                crate::rules::phobos_psychedelic::PsychedelicStackingMode::Override,
+            anim_damage_dealt_by_invoker: false,
+            anim_damage_apply_firepower_mult: false,
             tiberium_explosive: false,
             ivan_warhead: None,
             ivan_damage: 100,

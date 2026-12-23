@@ -28,6 +28,9 @@ fn secondary_for(
     campaign_installed: bool,
     sim: Option<&crate::sim::world::Simulation>,
 ) -> AbortSecondary {
+    if sim.is_some_and(|sim| sim.session().is_watching() || sim.session().replay_observer()) {
+        return AbortSecondary::Hidden;
+    }
     let live_humans = sim.map_or(0, |sim| {
         sim.houses()
             .values()
@@ -262,6 +265,29 @@ mod tests {
             secondary_for(SessionMode::Campaign, true, Some(&sim)),
             AbortSecondary::Restart
         );
+        // Live watchers and replay observers must never get the player Observe
+        // button, which would try to self-destruct and clear the modal latch.
+        let mut watching_sim = Simulation::new();
+        let w_ids = names.map(|name| watching_sim.intern(name));
+        for (index, id) in w_ids.iter().enumerate() {
+            watching_sim.houses_mut_for_test().register(HouseState::new(
+                *id,
+                index as i32,
+                None,
+                index < 2,
+                0,
+                10,
+            ));
+        }
+        watching_sim
+            .session_mut_for_test()
+            .set_current_house_for_test(Some(w_ids[0]));
+        watching_sim.install_watcher();
+        assert_eq!(
+            secondary(&watching_sim, SessionMode::Wol),
+            AbortSecondary::Hidden
+        );
+
         // A defeated peer leaves one live human: the AI House never counts.
         sim.houses_mut_for_test()
             .get_mut(&ids[1])

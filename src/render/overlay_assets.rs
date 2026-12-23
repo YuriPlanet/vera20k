@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::rules::overlay_types::{NO_OVERLAY_ID, OverlayId, OverlayTypeRegistry};
 
 /// Optional debug remap for problematic resource overlays.
 ///
@@ -53,15 +53,15 @@ fn tiberium_id_offset() -> isize {
 /// the shifted target also resolves to TIB*/GEM*. This avoids shifting bridges/rocks.
 pub fn resolve_overlay_name_for_render(
     reg: &OverlayTypeRegistry,
-    overlay_id: u8,
+    overlay_id: OverlayId,
 ) -> Option<String> {
     let base_name = reg.name(overlay_id)?;
-    let mut resolved_id: u8 = overlay_id;
+    let mut resolved_id: OverlayId = overlay_id;
     let offset = tiberium_id_offset();
     if offset != 0 && is_resource_overlay_name(base_name) {
         let shifted = overlay_id as isize + offset;
-        if (0..=u8::MAX as isize).contains(&shifted) {
-            let shifted_id = shifted as u8;
+        if (0..=NO_OVERLAY_ID as isize - 1).contains(&shifted) {
+            let shifted_id = shifted as OverlayId;
             if let Some(candidate) = reg.name(shifted_id)
                 && is_resource_overlay_name(candidate)
             {
@@ -78,9 +78,10 @@ pub fn resolve_overlay_name_for_render(
 /// `DrawOverlay_Shadow @ 0x0047F510` take the type straight from
 /// `OverlayTypeClass::Array[Cell+0x44]`, so every identity a cell can hold,
 /// authored or written at runtime, resolves here; nothing is pre-selected.
-pub fn render_overlay_names(reg: &OverlayTypeRegistry) -> BTreeMap<u8, String> {
-    (0..=u8::MAX)
+pub fn render_overlay_names(reg: &OverlayTypeRegistry) -> BTreeMap<OverlayId, String> {
+    (0..reg.len().min(usize::from(NO_OVERLAY_ID)))
         .filter_map(|overlay_id| {
+            let overlay_id = overlay_id as OverlayId;
             Some((
                 overlay_id,
                 resolve_overlay_name_for_render(reg, overlay_id)?,

@@ -22,7 +22,6 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
-use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::foot_navigation_coordinate;
 use crate::sim::movement::infantry_action::infantry_do_action;
 use crate::sim::movement::locomotor::MovementLayer;
@@ -46,40 +45,6 @@ use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::shorten_passive_scan_timer;
 use crate::sim::world::{SimSoundEvent, Simulation};
-
-/// Techno `+0x2A4`, a deployed infantryman's crush immunity, which the crush
-/// test reads (`movement::bump_crush`). Construction clears it. The
-/// deployment completion of an infantryman whose type is not
-/// `DeployedCrushable=` grants it after the Deployed request ([`Self::grant`],
-/// `0x00520B4E`) and revokes it after the Ready request ([`Self::revoke`],
-/// `0x00520BAD`), even when the requested sequence refuses. It is retained
-/// independently of Doing.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct CrushImmunity(u8);
-
-impl CrushImmunity {
-    /// A fixture's raw byte.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn from_raw(raw: u8) -> Self {
-        Self(raw)
-    }
-
-    /// The raw byte.
-    pub(crate) const fn get(self) -> u8 {
-        self.0
-    }
-
-    /// The Deployed completion's store of 1 (`0x00520B4E`).
-    pub(crate) fn grant(&mut self) {
-        self.0 = 1;
-    }
-
-    /// The Ready completion's store of 0 (`0x00520BAD`).
-    pub(crate) fn revoke(&mut self) {
-        self.0 = 0;
-    }
-}
 
 /// Event9 DEPLOY4C76BC..4C7812. MCV conversion, simple deployment, the
 /// deploy-fire arm, Unit transports, garrison Buildings and a tank bunker's
@@ -113,6 +78,7 @@ pub(crate) fn issue_order(
             status.is_object_alive()
                 && !status.in_limbo()
             && e.seldom.tether.partner().is_none()
+            && e.emp_remaining() <= 0
             // Event9 has no occupant/cargo gate. Selection730B28 owns the
             // garrison D admission; an accepted Building event may be empty.
             && (matches!(e.category(), EntityCategory::Structure | EntityCategory::Infantry)
@@ -125,9 +91,8 @@ pub(crate) fn issue_order(
     }) {
         return false;
     }
-    // Event9 checks the current cell's slope before the Techno70C620 terrain
-    // projection query. It does not test health/dying. EMP504 has no active
-    // state producer in this engine yet.
+    // Deploy checks the current cell's slope before the terrain projection
+    // query. It does not test health/dying, and active EMP is gated above.
     if crate::sim::movement::ground_pose::event_hidden_flat_cell(
         &sim.substrate.entities,
         sim.map.resolved_terrain.as_ref(),
@@ -169,48 +134,9 @@ pub(crate) fn issue_order(
     // actor's class setter takes a null destination (`0x004C77F8`, Building
     // `0x00455D50` / Unit `0x00741970`) and a null target (`0x004C7804`)
     // before Queue_Mission(Unload) (`0x004C7812`).
-    crate::sim::radio::transmit_object_message_to_contact(
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.house_alliances,
-        &sim.houses,
-        &sim.ares_tunnels,
-        &sim.terrain_objects,
-        sim.map.resolved_terrain.as_ref(),
-        sim.session.binary_frame(),
-        &mut sim.lifecycle_test_events,
-        id,
-        crate::sim::radio::RadioMessage::Break,
-        rules,
-    );
+    sim.transmit_object_message_to_contact(id, crate::sim::radio::RadioMessage::Break, rules);
     // Queue's same-mission guard keeps the handler and timer on a repeated D.
-    assign_null_destination(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &mut sim.scenario_rng,
-        &sim.fog,
-        &sim.house_alliances,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &*sim.team_script_vm,
-        &sim.houses,
-        sim.map.zone_grid.as_ref(),
-        &sim.map.path_grid,
-        &sim.map.resolved_terrain,
-        &sim.map.shared_cell_dummy,
-        sim.map.overlay_grid.as_ref(),
-        &sim.ares_firestorm,
-        &sim.ares_tunnels,
-        &sim.trigger_runtime,
-        id,
-        rules,
-    );
+    sim.assign_null_destination(id, rules);
     sim.apply_call_follow_ups(rules, effects);
     let _ = sim.assign_target_represented(id, None, rules, effects);
     sim.mission_queue_exact(
@@ -253,6 +179,18 @@ pub(crate) fn own_map_cell(
 ) -> Option<(u16, u16)> {
     let coord = foot_navigation_coordinate(entities, terrain, id).ok()?;
     packed_map_cell(terrain, coord.x, coord.y)
+}
+
+/// A Building's own cell: BuildingClass::GetCell reads its Location directly
+/// (a building has no Foot locomotor), then MapClass::Get_CellClass
+/// (`0x005657A0`) resolves the cell through [`packed_map_cell`]. None without
+/// terrain.
+pub(crate) fn building_own_map_cell(
+    entity: &crate::sim::game_entity::GameEntity,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) -> Option<(u16, u16)> {
+    let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
+    packed_map_cell(terrain, x, y)
 }
 
 /// `MapClass::Get_CellClass @ 0x005657A0` for world XY divided by 256
@@ -305,6 +243,7 @@ impl Simulation {
                 let subject = crate::sim::combat::fire_error_world::FireSubject {
                     occupancy: &self.substrate.occupancy,
                     entities: &self.substrate.entities,
+                    spawn_managers: &self.substrate.spawn_managers,
                     bombs: &self.bombs,
                     voxel_anims: &self.substrate.voxel_anims,
                     interner: &self.interner,
@@ -489,10 +428,11 @@ pub fn can_deploy_slash_unload(
                 return false;
             }
             if object.deploys_into.is_some()
-                && (entity.parasite.eater().is_some()
+                && (entity.parasite().eater().is_some()
                     || (crate::sim::mcv_deploy::deploys_into(interner, entity, rules)
                         .is_some_and(|yard| yard.construction_yard)
-                        && entity.seldom.mind_control.controller().is_some()))
+                        && entity.seldom.mind_control.controller().is_some()
+                        && !(rules.phobos() && rules.general.allow_deploy_controlled_mcv)))
             {
                 return false;
             }
@@ -1009,34 +949,7 @@ impl Simulation {
         let mut delay = -1;
         if (27..=30).contains(&doing) {
             if object.undeploy_delay <= -1 {
-                let undeploy = infantry_do_action(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &mut self.scenario_rng,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &*self.team_script_vm,
-                    &self.houses,
-                    self.map.zone_grid.as_ref(),
-                    &self.map.path_grid,
-                    &self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    self.map.overlay_grid.as_ref(),
-                    &self.ares_firestorm,
-                    &self.trigger_runtime,
-                    id,
-                    31,
-                    true,
-                    rules,
-                );
+                let undeploy = self.infantry_do_action(id, 31, true, rules);
                 // Sim-scale deviation (notes wait for the world caller):
                 // what Do_Action leaves (a zero-health re-entry's notes, a Wasm
                 // `DeployAllowed` deploy) applies when Mission_Unload (0x0051F6E0) has
@@ -1055,29 +968,7 @@ impl Simulation {
             // The forced Do_Action(Deploy 0x1B), once the Wasm module
             // `DeployAllowed` (veto, `ext_modules::control`) allows it:
             // Mission_Unload holds the world and asks first.
-            infantry_do_action(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &*self.team_script_vm,
-                &self.houses,
-                self.map.zone_grid.as_ref(),
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                self.map.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                &self.trigger_runtime,
+            self.infantry_do_action(
                 id,
                 crate::sim::movement::infantry_action::DO_DEPLOY,
                 true,
@@ -1086,7 +977,7 @@ impl Simulation {
             //70E120 uses the SprayAttack selector70DD70, not GetCurrentWeapon
             //70E1A0. The shared owner forwards it through GetWeapon70E140.
             let actor = self.substrate.entities.get(id).expect("same Unload actor");
-            let (_, deployed_weapon) = combat_weapon::deploy_weapon(object, actor.veterancy.rank());
+            let (_, deployed_weapon) = combat_weapon::deploy_weapon(actor, object, rules);
             let area_fire = deployed_weapon
                 .and_then(|(weapon, _)| rules.weapon(weapon))
                 .is_some_and(|weapon| weapon.area_fire);

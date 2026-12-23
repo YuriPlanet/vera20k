@@ -121,7 +121,12 @@ fn far_failure_stops_walk_clears_target_and_queues_guard_for_a_human_house() {
     assert!(e.navigation.nav_com().is_none());
     assert!(crate::sim::movement::motion_query::is_moving(&e) != Some(true));
     // 0x4D4149 Assign_Target(NULL).
-    assert!(sim.substrate.entities.attack_target_of(e.stable_id()).is_none());
+    assert!(
+        sim.substrate
+            .entities
+            .attack_target_of(e.stable_id())
+            .is_none()
+    );
     // A Clear current cell answers 0 at 0x51DBAC.
     assert!(!e.infantry.as_ref().unwrap().cell_entry_blocked());
     // The failure tail never touches +64C; the oracle far row keeps 10.

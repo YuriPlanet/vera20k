@@ -12,8 +12,9 @@ use crate::map::entities::EntityCategory;
 use crate::map::map_file::{self, MapFile};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::theater;
-use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::rules::overlay_types::{OverlayId, OverlayTypeRegistry};
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::game_entity::EntityStoreFixtures;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
@@ -332,7 +333,7 @@ fn retail_dustbowl_gapowr_blocked_then_valid_placement_oracle() {
         .get_with_status(provider_id)
         .expect("spawned provider retained");
     assert!(provider_status.cell_marked());
-    assert!(provider.seldom.in_logic_vector.is_member());
+    assert!(sim.in_logic_vector(provider_id));
     assert_eq!(provider.seldom.type_facts.foundation().name(), "4x4");
 
     // This placement oracle starts after the yard's construction lifecycle.
@@ -389,7 +390,7 @@ fn retail_dustbowl_gapowr_blocked_then_valid_placement_oracle() {
     assert!(held_status.in_limbo() && !held_status.cell_marked());
 
     let blocked_cells = rect_cells(fixture.blocked, 2, 2);
-    let overlay_before: BTreeMap<(u16, u16), (Option<u8>, u8)> = blocked_cells
+    let overlay_before: BTreeMap<(u16, u16), (Option<OverlayId>, u8)> = blocked_cells
         .iter()
         .map(|cell| {
             let overlay = sim
@@ -520,7 +521,7 @@ fn retail_dustbowl_gapowr_blocked_then_valid_placement_oracle() {
     assert_eq!(placed_hot.health().current(), 750);
     assert_eq!(rules.object("GAPOWR").unwrap().strength, 750);
     assert!(placed_status.cell_marked());
-    assert!(placed.seldom.in_logic_vector.is_member());
+    assert!(sim.in_logic_vector(placed_id));
     assert!(placed.building_up(placed_hot.mission()));
     assert_eq!(
         placed_id, held_id,

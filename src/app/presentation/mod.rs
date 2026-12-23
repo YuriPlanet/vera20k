@@ -28,6 +28,8 @@ pub(crate) mod frame_scene;
 pub mod house_ui;
 pub mod instances;
 pub(crate) mod ion_blasts;
+pub(crate) mod kratos_damage_text;
+pub(crate) mod kratos_health_text;
 pub mod lasers;
 pub mod left_sw_bar;
 pub mod line_trails;
@@ -68,7 +70,6 @@ pub mod unit_motion;
 /// Upgrade symbols under units and the pop-up of a gain.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub mod upgrade_icons;
-pub mod watcher_offer;
 pub mod window_ui;
 pub mod world;
 
@@ -91,3 +92,6 @@ pub mod lighting;
 
 #[cfg(all(test, tests_app_presentation))]
 mod lighting_gpu_tests;
+
+#[cfg(all(test, tests_app_presentation))]
+mod placement_preview_tests;

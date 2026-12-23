@@ -507,7 +507,7 @@ fn retail_building_slot_matches_original_temporal_translucency() {
             .entities()
             .get(attacker)
             .unwrap()
-            .temporal
+            .temporal()
             .warp_target()
             == Some(fixture.plant)
     });
@@ -547,7 +547,7 @@ fn retail_building_slot_matches_original_temporal_translucency() {
                 .entities()
                 .get(attacker)
                 .unwrap()
-                .temporal
+                .temporal()
                 .warp_target()
                 .is_none()
         },

@@ -1191,11 +1191,16 @@ impl GuardZoneState {
                             .entities()
                             .mission(id)
                             .and_then(|mission| mission.current().known()),
-                        height: air_movement::current_fly_height(
-                            entity,
-                            sim.entities().on_bridge(id),
-                            sim.resolved_terrain(),
-                        ),
+                        height: {
+                            let cells = sim
+                                .resolved_terrain()
+                                .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
+                            air_movement::queried_flight_height(
+                                entity,
+                                sim.entities().on_bridge(id),
+                                cells.as_ref(),
+                            )
+                        },
                         is_moving: motion_query::is_moving(entity) == Some(true),
                         finite_ammo,
                         ammo_current,

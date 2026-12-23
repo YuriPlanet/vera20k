@@ -26,8 +26,10 @@ pub struct MessageEnv<'a> {
     pub shell_rules: &'a crate::app::shell_rules::ShellRules,
     pub house_colors: &'a crate::map::houses::HouseColorMap,
     pub now_ms: u64,
+    pub replay_playback: bool,
     pub lane: crate::app::presentation::sidebar_surface::MessageLaneView,
     pub detailed_eva_text: bool,
+    pub campaign_faction_colors: bool,
     /// VERA's experimental chat box: None while it is off, else what the
     /// top-left area keeps.
     pub chat_box: Option<crate::ui::main_menu_dialogs::options::ChatBoxTopLeft>,
@@ -76,6 +78,7 @@ impl<'a> MessageEnv<'a> {
             shell_rules,
             house_colors,
             now_ms: match_diagnostics.presentation_now_ms(diag, sim_runtime),
+            replay_playback: match_diagnostics.is_replay_playback(),
             lane: crate::app::presentation::sidebar_surface::message_lane_view(
                 platform,
                 renderer,
@@ -84,7 +87,8 @@ impl<'a> MessageEnv<'a> {
                 settings,
                 scroll_text,
             ),
-            detailed_eva_text: settings.detailed_eva_text(),
+            detailed_eva_text: detailed_eva_text_from_settings(settings),
+            campaign_faction_colors: settings.campaign_faction_colors(),
             chat_box: chat_box_mode(settings),
             chat_box_top_left: settings.chat_box_top_left(),
         }
@@ -121,10 +125,16 @@ impl<'a> MessageEnv<'a> {
             rules: self.active_rules(sim_runtime),
             house_colors: self.house_colors,
             now_ms: self.now_ms,
+            replay_playback: self.replay_playback,
             lane: self.lane,
             detailed_eva_text: self.detailed_eva_text,
+            campaign_faction_colors: self.campaign_faction_colors,
         }
     }
+}
+
+fn detailed_eva_text_from_settings(settings: &RetailOptionsProfile) -> bool {
+    settings.effective_detailed_eva_text()
 }
 
 /// Borrowed context for posting and updating in-match messages (`Layer::Messages`).
@@ -135,8 +145,10 @@ pub struct MessageCtx<'a> {
     pub rules: Option<&'a crate::rules::ruleset::RuleSet>,
     pub house_colors: &'a crate::map::houses::HouseColorMap,
     pub now_ms: u64,
+    pub replay_playback: bool,
     pub lane: crate::app::presentation::sidebar_surface::MessageLaneView,
     pub detailed_eva_text: bool,
+    pub campaign_faction_colors: bool,
 }
 
 impl<'a> MessageCtx<'a> {
@@ -166,6 +178,7 @@ impl<'a> MessageCtx<'a> {
             rules,
             house_colors,
             now_ms: match_diagnostics.presentation_now_ms(diag, sim_runtime),
+            replay_playback: match_diagnostics.is_replay_playback(),
             lane: crate::app::presentation::sidebar_surface::message_lane_view(
                 platform,
                 renderer,
@@ -174,7 +187,8 @@ impl<'a> MessageCtx<'a> {
                 settings,
                 scroll_text,
             ),
-            detailed_eva_text: settings.detailed_eva_text(),
+            detailed_eva_text: detailed_eva_text_from_settings(settings),
+            campaign_faction_colors: settings.campaign_faction_colors(),
         }
     }
 
@@ -361,7 +375,7 @@ pub fn post_trigger_message(
     sounds: &mut UiSounds,
     csf_key: &str,
 ) {
-    let Some((rgb, timeout)) = trigger_message_style(ctx.sim_runtime) else {
+    let Some((rgb, timeout)) = trigger_message_style(ctx) else {
         return;
     };
     post_localized_message(
@@ -389,7 +403,7 @@ pub fn post_module_message(
     text: &str,
     rgb: Option<[f32; 3]>,
 ) {
-    let Some((side_rgb, timeout)) = trigger_message_style(ctx.sim_runtime) else {
+    let Some((side_rgb, timeout)) = trigger_message_style(ctx) else {
         return;
     };
     let resolved = strings
@@ -411,10 +425,8 @@ pub fn post_module_message(
 }
 
 /// TAction11's row style: the scenario side's colour and MessageDelay.
-fn trigger_message_style(
-    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
-) -> Option<([f32; 3], Option<u64>)> {
-    let runtime = sim_runtime.runtime()?;
+fn trigger_message_style(ctx: &MessageCtx<'_>) -> Option<([f32; 3], Option<u64>)> {
+    let runtime = ctx.sim_runtime.runtime()?;
     // The selected campaign opening keeps its startup player/country. The
     // existing House owner supplies that side; a later scenario-side change
     // independent of the current House remains a separate retained-field gap.
@@ -441,7 +453,12 @@ fn trigger_message_style(
         trigger_message_rgb(&rules.color_schemes, side, rules.skirmish_colors())
     };
     let timeout = message_delay_timeout_ms(rules.general.message_delay_minutes);
-    Some((rgb, timeout))
+    Some((
+        ctx.sim_runtime
+            .campaign_text_color(ctx.campaign_faction_colors)
+            .unwrap_or(rgb),
+        timeout,
+    ))
 }
 
 fn message_delay_buckets(delay: crate::util::native_x87::NativeF64Bits) -> i32 {
@@ -1485,6 +1502,26 @@ fn grey_rgb(rules: &crate::rules::ruleset::RuleSet) -> [f32; 3] {
         })
 }
 
+/// Spectator chat colour: "LightGrey" (matching retail observer lines),
+/// falling back to "Grey" or white when rules lack it.
+pub fn observer_chat_rgb(rules: Option<&crate::rules::ruleset::RuleSet>) -> [f32; 3] {
+    let Some(rules) = rules else {
+        return MESSAGE_RGB_SYSTEM;
+    };
+    crate::rules::color_scheme::scheme_entry_by_name(&rules.color_schemes, "LightGrey")
+        .and_then(|entry| u8::try_from(entry).ok())
+        .map_or_else(
+            || grey_rgb(rules),
+            |entry| {
+                crate::rules::house_colors::house_text_rgb(
+                    &rules.color_schemes,
+                    crate::rules::house_colors::HouseColorIndex(entry),
+                )
+                .map(|channel| f32::from(channel) / 255.0)
+            },
+        )
+}
+
 /// A row in `GadgetClass::GetColorScheme` (`0x004E12D0`, "Grey"), flags
 /// 0x16, `MessageDelay * 900`; `text` is a CSF key when `strings` is `Some`.
 fn post_grey_row(
@@ -1540,6 +1577,13 @@ pub fn post_chat_command_answer(
     post_grey_row(ctx, None, sounds, text, false);
 }
 
+/// Silent grey HUD notice for local chat feedback (e.g., watcher chat mute
+/// toggle or local send cooldown) without playing notification audio.
+pub fn post_silent_grey_notice(ctx: &mut MessageCtx<'_>, text: &str) {
+    let mut sounds = UiSounds::default();
+    post_grey_row(ctx, None, &mut sounds, text, true);
+}
+
 /// VERA: what online play and a replay are doing, as silent Grey rows
 /// ([`crate::ui::messages::MessageList::show_notice`]): the game server
 /// connection, the shared pause and the replay. Each frame of a match brings
@@ -1569,8 +1613,7 @@ pub fn show_status_notices(
         ctx.sim_runtime,
         now_u32,
         pass_lapsed,
-    )
-    .map(crate::i18n::tr);
+    );
     let pause = pause_status.map(crate::i18n::tr);
     let replay_ms = if match_diagnostics.playback_playing() {
         delay_ms
@@ -1582,10 +1625,28 @@ pub fn show_status_notices(
     let now = ctx.now_ms;
     let font = ctx.bit_font;
     let list = &mut ctx.messages.list;
-    for (slot, text, timeout_ms) in [
-        (NoticeSlot::Network, network, None),
-        (NoticeSlot::Pause, pause, None),
-        (NoticeSlot::Replay, replay, replay_ms),
+    let network_cadence = network
+        .as_ref()
+        .map_or(crate::ui::messages::NoticeCadence::Settled, |n| n.cadence);
+    for (slot, text, cadence, timeout_ms) in [
+        (
+            NoticeSlot::Network,
+            network.map(|n| n.text),
+            network_cadence,
+            None,
+        ),
+        (
+            NoticeSlot::Pause,
+            pause,
+            crate::ui::messages::NoticeCadence::Settled,
+            None,
+        ),
+        (
+            NoticeSlot::Replay,
+            replay,
+            crate::ui::messages::NoticeCadence::Settled,
+            replay_ms,
+        ),
     ] {
         let post = text
             .as_deref()
@@ -1596,7 +1657,9 @@ pub fn show_status_notices(
                 timeout_ms,
                 silent: true,
             });
-        list.show_notice(slot, post.as_ref(), now, &|s| font.text_width(s) as i32);
+        list.show_notice_with_cadence(slot, post.as_ref(), cadence, now, &|s| {
+            font.text_width(s) as i32
+        });
     }
 }
 
@@ -2584,6 +2647,70 @@ mod tests {
             expected(25),
             "TextLabel falls back to runtime0 for an invalid scheme"
         );
+    }
+
+    #[test]
+    fn message_ctx_enables_detailed_eva_text_when_compensation_is_active() {
+        let mut settings = RetailOptionsProfile::default();
+        assert!(!settings.detailed_eva_text());
+        assert!(!detailed_eva_text_from_settings(&settings));
+
+        settings.choose_eva_notification_compensation(2);
+        assert!(!settings.detailed_eva_text());
+        assert!(detailed_eva_text_from_settings(&settings));
+
+        let glyphs: Vec<_> = (0x20u16..=0x7E).map(|cp| (cp, 5)).collect();
+        let bit_font = crate::render::bit_font::tests::make_test_font(&glyphs, 5);
+        let sim_runtime = crate::app::match_runtime::sim_host::SimHost::without_drivers_for_test();
+        let house_colors = crate::map::houses::HouseColorMap::new();
+        let lane = crate::app::presentation::sidebar_surface::MessageLaneView {
+            x: 0,
+            y: 0,
+            width: 600,
+            typing: false,
+        };
+
+        let rules =
+            crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::empty())
+                .unwrap();
+        let mut off_settings = RetailOptionsProfile::default();
+        off_settings.choose_eva_notification_compensation(0);
+        let mut off_messages = MatchMessagesState::default();
+        let mut off_ctx = MessageCtx {
+            messages: &mut off_messages,
+            bit_font: &bit_font,
+            sim_runtime: &sim_runtime,
+            rules: Some(&rules),
+            house_colors: &house_colors,
+            now_ms: 0,
+            replay_playback: false,
+            lane,
+            detailed_eva_text: detailed_eva_text_from_settings(&off_settings),
+            campaign_faction_colors: false,
+        };
+        off_ctx.sync_view();
+        assert!(!off_ctx.detailed_eva_text);
+        let mut sounds = UiSounds::default();
+        post_eva_new_construction(&mut off_ctx, &mut sounds);
+        assert!(off_messages.list.messages().is_empty());
+
+        let mut on_messages = MatchMessagesState::default();
+        let mut on_ctx = MessageCtx {
+            messages: &mut on_messages,
+            bit_font: &bit_font,
+            sim_runtime: &sim_runtime,
+            rules: Some(&rules),
+            house_colors: &house_colors,
+            now_ms: 0,
+            replay_playback: false,
+            lane,
+            detailed_eva_text: detailed_eva_text_from_settings(&settings),
+            campaign_faction_colors: false,
+        };
+        on_ctx.sync_view();
+        assert!(on_ctx.detailed_eva_text);
+        post_eva_new_construction(&mut on_ctx, &mut sounds);
+        assert_eq!(on_messages.list.messages().len(), 1);
     }
 }
 

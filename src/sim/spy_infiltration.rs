@@ -64,7 +64,7 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::owner_is_human;
-use crate::sim::world::reset_shroud_for_owner;
+use crate::sim::world::shroud_refresh::house_maps;
 use crate::util::native_x87::NativeF32Bits;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -120,61 +120,6 @@ pub struct AresInfiltrationArms {
     pub production_revealed: bool,
     /// `SpyEffect.RevealRadar`.
     pub radar_revealed: bool,
-}
-
-/// A building's DisplayProductionTo (`BuildingClass+0x210`, Ares
-/// `IndexBitfield<HouseClass*>`): the houses whose spies entered it with
-/// `SpyEffect.RevealProduction` or `SpyEffect.RevealRadar`. Ares'
-/// infiltration adds them ([`ares_infiltrated_by`]), the
-/// building's destruction clears them (`BuildingClass_Destroy_OldSpy1`, hook
-/// `0x0044161C`) and a change of owner drops the new owner
-/// (`BuildingClass_ChangeOwnership_OldSpy1`/`2`, hooks `0x00448312` and
-/// `0x00448D95`). The selected-building status text reads it (Ares
-/// `BuildingClass_DrawVisible`, hook `0x0043E7B0`).
-///
-/// RESIDUAL: Ares' `UpdateDisplayTo` (`0x0044F7A0`) also folds the bits of
-/// `SpyEffect.RevealRadar` buildings, and the `SpyEffect.KeepRadar` houses
-/// of HouseExt `RadarPersist` (`+0x44`), into the owner's RadarVisibleTo
-/// (`HouseClass+0x54E4`), which the RevealArea gate (`0x00567AC1`,
-/// `0x0056757F`) reads to map the owner's reveals for those houses. VERA
-/// keeps no RadarVisibleTo (`vision::reveal_admits`), so a radar spy sees
-/// nothing of the owner's sight. Trigger: a spy entering a
-/// `SpyEffect.RevealRadar=` building; no retail type sets it.
-///
-/// RESIDUAL: `DrawHealthBar @ 0x006F64A0`'s pip arm tests the bit at the
-/// player's HouseType index (`Type+0x34`), which Ares' house-index bits
-/// match only where the two indices agree; VERA leaves that arm out, so a
-/// spied building's pips stay hidden. Presentation only.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct DisplayProductionTo(std::collections::BTreeSet<InternedId>);
-
-impl DisplayProductionTo {
-    pub(crate) fn contains(&self, house: InternedId) -> bool {
-        self.0.contains(&house)
-    }
-
-    fn add(&mut self, house: InternedId) {
-        self.0.insert(house);
-    }
-
-    /// `0x0044161C`: the destroyed building shows nothing any more.
-    pub(crate) fn clear(&mut self) {
-        self.0.clear();
-    }
-
-    /// `0x00448312`, `0x00448D95`: the new owner's bit goes.
-    pub(crate) fn remove(&mut self, house: InternedId) {
-        self.0.remove(&house);
-    }
-
-    /// Folded only while a house is in it.
-    pub(crate) fn hash_state(&self, hasher: &mut impl std::hash::Hasher) {
-        if !self.0.is_empty() {
-            std::hash::Hash::hash(b"ares-display-production-to-v1", hasher);
-            std::hash::Hash::hash(&self.0, hasher);
-        }
-    }
 }
 
 /// The cash arm's take (`0x00457422..0x00457445`): the owner's
@@ -276,26 +221,25 @@ pub(crate) fn infiltrate_building(
             .get(&owner)
             .is_some_and(|house| house.spy_sat_active());
         if !owner_spy_sat {
-            reset_shroud_for_owner(
+            house_maps(
                 playfield_bounds,
                 playfield_size_height,
                 object_placement_scope_depth,
-                &mut *substrate,
+                substrate,
                 interner,
                 session,
-                &mut *fog,
+                fog,
                 alliances,
-                &mut *houses,
+                houses,
                 reveal_viewers,
                 path_grid_slot,
                 resolved_terrain,
-                &mut *native_allocated_cell_cursor_slot,
-                &mut *dirty_cells,
-                &mut *power_states,
+                native_allocated_cell_cursor_slot,
+                dirty_cells,
+                power_states,
                 triggers,
-                owner,
-                rules,
-            );
+            )
+            .set_explored(owner, false, rules);
         }
         InfiltrationEffect::Radar { owner_spy_sat }
     } else if object.power > 0 {
@@ -412,7 +356,7 @@ fn announce_infiltration(
 ///   `*Veterancy` keys, then House+1FC
 ///   ([`crate::sim::house_state::HouseState::grant_ares_spy_veterancy`]).
 /// - `RevealProduction` and `RevealRadar`: the spy's house joins the
-///   building's [`DisplayProductionTo`].
+///   building's [`DisplayProductionTo`](vera20k_sim_world::sim::spy_infiltration_state::DisplayProductionTo).
 ///
 /// No arm draws random numbers or detaches anything; the power outage,
 /// the Super's timers and the C4 fuse are its timer writes.
@@ -451,26 +395,25 @@ pub(crate) fn ares_infiltrated_by(
     };
     if spy.reset_radar {
         if !spy_sat(&*houses_owner) {
-            reset_shroud_for_owner(
+            house_maps(
                 playfield_bounds,
                 playfield_size_height,
                 object_placement_scope_depth,
-                &mut *substrate,
+                substrate,
                 interner,
                 session,
-                &mut *fog,
+                fog,
                 alliances,
-                &mut *houses_owner,
+                houses_owner,
                 reveal_viewers,
                 path_grid_slot,
                 resolved_terrain,
-                &mut *native_allocated_cell_cursor_slot,
-                &mut *dirty_cells,
-                &mut *power_states,
+                native_allocated_cell_cursor_slot,
+                dirty_cells,
+                power_states,
                 triggers,
-                owner,
-                rules,
-            );
+            )
+            .set_explored(owner, false, rules);
         }
         arms.radar_reset = Some(spy_sat(&*houses_owner));
     }
@@ -569,7 +512,7 @@ pub(crate) fn ares_infiltrated_by(
         .get_mut(&infiltrator)
         .is_some_and(|house| house.grant_ares_spy_veterancy(veterancy));
     // RevealProduction, then RevealRadar: both add the spy's house to
-    // DisplayProductionTo ([`DisplayProductionTo`] has the radar
+    // DisplayProductionTo ([`DisplayProductionTo`](vera20k_sim_world::sim::spy_infiltration_state::DisplayProductionTo) has the radar
     // residual).
     arms.production_revealed = spy.reveal_production;
     arms.radar_revealed = spy.reveal_radar;

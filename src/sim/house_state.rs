@@ -14,9 +14,9 @@ use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::economy::Economy;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
-use vera20k_sim_world::sim::snapshot::retired_driver::{Discarded, SavedDriverPolicy};
 use crate::sim::timer::CdTimer;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
+use vera20k_sim_world::sim::snapshot::retired_driver::{Discarded, SavedDriverPolicy};
 
 /// Native per-house AI difficulty index stored by `HouseClass`.
 ///
@@ -656,6 +656,13 @@ pub struct HouseState {
     /// so it changes nothing, in every game a player starts.
     #[serde(default)]
     bench_handicap: BenchHandicap,
+    /// VERA: a launch's bot seat (RFC 0001 6j) plays this house. Derived
+    /// from the module claims, which own it (`HouseClaim::bot_seat`): the
+    /// launch sets it from the seat, and every claim sync, a load's
+    /// included, rewrites it ([`crate::sim::houses::Houses::mark_bot_seats`]).
+    /// Not saved.
+    #[serde(skip)]
+    bot_seat: bool,
     /// Original House scalar difficulty fields. All seven biases begin at1.0
     /// and both delays at0.0; the shared SetDifficulty owner replaces them.
     #[serde(default)]
@@ -1399,12 +1406,26 @@ impl HouseState {
     }
 
     /// The House factors TechnoType `Cost_Of` (`0x00711F00`) reads: its
-    /// country's `Cost*Mult=` and its FactoryPlant products.
+    /// country's `Cost*Mult=` and its FactoryPlant products. The restricted
+    /// plant factor is neutral until a target type resolves it.
     pub fn cost_factors(&self) -> crate::rules::ruleset::HouseCostFactors {
         crate::rules::ruleset::HouseCostFactors {
             country: self.country_cost_mults.0,
             factory_plant: self.base_projection.factory_plant_factors(),
+            restricted_factory_plant: crate::util::native_x87::NativeF32Bits::ONE,
         }
+    }
+
+    /// [`Self::cost_factors`] with the Phobos restricted-plant factor for
+    /// `object`: the target-type-dependent half of `Cost_Of` (`0x711F39`).
+    pub(crate) fn cost_factors_for(
+        &self,
+        object: &crate::rules::object_type::ObjectType,
+    ) -> crate::rules::ruleset::HouseCostFactors {
+        let mut factors = self.cost_factors();
+        factors.restricted_factory_plant =
+            self.base_projection.restricted_factory_plant_factor(object);
+        factors
     }
 
     // ---- Sub-owners: their own operations carry the rules ----------------
@@ -1745,7 +1766,7 @@ impl HouseState {
     }
 
     /// Whether VERA AI's commander owns this house's unit orders and suppresses
-    /// native computer auto-hijacks (`RespondToBaseAttack` and idle `AreaGuard`).
+    /// automatic base responses, idle patrols and stock MCV regroups.
     pub(crate) fn commander_controls_units(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
         self.plays_commander()
             && self
@@ -1762,6 +1783,30 @@ impl HouseState {
                 .ai_rules(rules)
                 .vera_brain_tuning()
                 .is_some_and(|tuning| tuning.smart_macro)
+    }
+
+    /// Whether VERA AI's commander holds each kind of base defense to a
+    /// count the threat it has seen sets (`TowerCaps=`,
+    /// `sim::ai_tower_caps`).
+    pub(crate) fn commander_caps_towers(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        self.plays_commander()
+            && self
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .is_some_and(|tuning| tuning.tower_caps)
+    }
+
+    /// Whether VERA AI's commander leaves tank bunkers (`Bunker=`) out of
+    /// its base defenses (`SkipTankBunkers=`).
+    pub(crate) fn commander_skips_tank_bunkers(
+        &self,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> bool {
+        self.plays_commander()
+            && self
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .is_some_and(|tuning| tuning.skip_tank_bunkers)
     }
 
     /// Whether VERA AI's commander expands with MCVs, relocates MCVs to reach
@@ -1794,10 +1839,48 @@ impl HouseState {
         policy.vera_commander_player_rules() && self.plays_commander()
     }
 
+    /// Whether a launch's bot seat (RFC 0001 6j) plays this house, also
+    /// once its bot has stopped.
+    pub fn bot_seat(&self) -> bool {
+        self.bot_seat
+    }
+
+    /// Seats (or unseats) a bot for this house: its launch slot at the
+    /// launch, then its seat's claim ([`crate::sim::houses::Houses::mark_bot_seats`]).
+    pub(crate) fn seat_bot(&mut self, bot_seat: bool) {
+        self.bot_seat = bot_seat;
+    }
+
+    /// A bot seat's house plays the player's economy (RFC 0001 6j): no
+    /// `AIVirtualPurifiers=`, `RefundPercent=` on sales, no
+    /// `MultiplayerAICM=` opening grant, no `CompEasyBonus=` step and the
+    /// player's `[Normal]` combat row. A bot helps its house only through
+    /// its own calls (`AddMoney`, `InstantProduction`,
+    /// `IgnorePrerequisites`). Its selected difficulty still indexes the AI
+    /// tables native AI reads in any domain the bot leaves to it. Older
+    /// saves and recorded launches keep the computer's economy.
+    pub(crate) fn bot_uses_player_economy(&self, policy: RulePolicy) -> bool {
+        policy.bot_seat_player_economy() && self.bot_seat && !self.is_human
+    }
+
+    /// A computer house on the player's economy: Brutal VERA on player
+    /// rules, or a bot seat's house.
+    pub(crate) fn computer_uses_player_economy(&self, policy: RulePolicy) -> bool {
+        self.commander_uses_player_rules(policy) || self.bot_uses_player_economy(policy)
+    }
+
     /// Eligibility, prices and unit rules shared by a player and Brutal VERA.
     /// The commander still owns its AI orders and never gains player control.
     pub(crate) fn uses_player_rules(&self, policy: RulePolicy) -> bool {
         self.is_controlled_by_human(policy) || self.commander_uses_player_rules(policy)
+    }
+
+    /// Economy, capture-keep, disguise, build-limit, crate and repair rules
+    /// shared by a human player, Brutal VERA and a bot seat's house, regardless
+    /// of the launch difficulty on a bot seat. Keeps legacy AI prerequisite
+    /// skipping separate so a stopped bot's native AI handover keeps working.
+    pub fn uses_player_economy_or_combat_rules(&self, policy: RulePolicy) -> bool {
+        self.uses_player_rules(policy) || self.bot_uses_player_economy(policy)
     }
 
     /// Select the controller when a new game seats this house. Loading a
@@ -2931,21 +3014,22 @@ impl HouseState {
         }
     }
 
-    /// Lend the spatial threat grid out, leaving none
-    /// ([`crate::sim::house_threat::HouseSpatialThreat::none`]).
-    pub(crate) fn take_spatial_threat(&mut self) -> crate::sim::house_threat::HouseSpatialThreat {
-        std::mem::replace(
+    /// A frame needs the commander seat and house rules. The enemy
+    /// observations and threat plane stay with the live simulation.
+    pub(crate) fn presentation_copy(&mut self) -> Self {
+        let grid = std::mem::replace(
             &mut self.spatial_threat,
             crate::sim::house_threat::HouseSpatialThreat::none(),
-        )
-    }
-
-    /// Give back the grid [`Self::take_spatial_threat`] lent out.
-    pub(crate) fn restore_spatial_threat(
-        &mut self,
-        grid: crate::sim::house_threat::HouseSpatialThreat,
-    ) {
+        );
+        let memory = self
+            .vera_commander_mut()
+            .map(|ai| std::mem::take(&mut ai.memory));
+        let copy = self.clone();
+        if let Some(memory) = memory {
+            self.vera_commander_mut().expect("same commander").memory = memory;
+        }
         self.spatial_threat = grid;
+        copy
     }
 
     pub(crate) fn configure_spatial_threat_grid(&mut self, grid: crate::map::cell_index::CellGrid) {
@@ -2983,6 +3067,16 @@ impl HouseState {
     /// skipped ([`crate::sim::house_threat::HouseSpatialThreat`]'s `adjust`).
     pub fn adjust_spatial_threat(&mut self, cell: (i16, i16), delta: i32, ares: bool) {
         self.spatial_threat.adjust(cell, delta, ares);
+        self.spatial_threat_generation = self.spatial_threat_generation.wrapping_add(1);
+    }
+
+    /// [`Self::adjust_spatial_threat`] with the per-cell kernel shared across
+    /// all receiver Houses of one publication.
+    pub(crate) fn adjust_spatial_threat_with_kernel(
+        &mut self,
+        kernel: &crate::sim::house_threat::ThreatAdjustKernel,
+    ) {
+        self.spatial_threat.apply_kernel(kernel);
         self.spatial_threat_generation = self.spatial_threat_generation.wrapping_add(1);
     }
 
@@ -3071,7 +3165,8 @@ impl HouseState {
     /// keeps its current deadline: restarting it would push the next team out by
     /// the new row's full delay, which a downgrade must not do. Later restarts
     /// read the new row. A VERA profile also takes its own `RepairDelay=` for
-    /// the new row, as [`Self::play_ai_profile`] installs it at launch. Leaving
+    /// the new row, as [`Self::play_ai_profile`] installs it at launch, and a
+    /// bot seat's house keeps the player's `[Normal]` row. Leaving
     /// Hard drops the Brutal VERA commander, a Hard-only seat; returning to Hard
     /// does not reseat it, because the seat's previous team AI is not retained.
     pub(crate) fn set_difficulty_live(
@@ -3082,7 +3177,9 @@ impl HouseState {
         policy: RulePolicy,
     ) {
         self.write_difficulty_row(difficulty, &rules.general, country, policy);
-        if self.ai_profile != crate::rules::vera_ai::AiProfile::Original {
+        if self.bot_uses_player_economy(policy) {
+            self.play_player_difficulty_row(&rules.general, country, policy);
+        } else if self.ai_profile != crate::rules::vera_ai::AiProfile::Original {
             let ai = self.ai_rules(rules);
             if let Some(&delay) = ai
                 .vera_repair_delay()
@@ -3108,6 +3205,22 @@ impl HouseState {
         frame: i32,
     ) {
         self.set_difficulty(difficulty, general, country, policy, array_index, frame);
+    }
+
+    /// The row a human plays (`ScenarioClass::Create_Houses` passes every
+    /// human with difficulty 1, `0x00688132`): the seven multipliers and both
+    /// delays of `[Normal]`. The difficulty enum, and the AI tables and team
+    /// timer it indexes, stay as selected.
+    pub(crate) fn play_player_difficulty_row(
+        &mut self,
+        general: &crate::rules::ruleset::GeneralRules,
+        country: crate::rules::ruleset::CountryDifficultyBiases,
+        policy: RulePolicy,
+    ) {
+        let row = general.difficulty_rows[HouseDifficulty::Normal.table_index()];
+        self.set_difficulty_multipliers(HouseDifficulty::Normal, general, country, policy);
+        self.difficulty_biases.repair_delay = NativeF64Bits::from_bits(row.repair_delay.to_bits());
+        self.difficulty_biases.build_delay = NativeF64Bits::from_bits(row.build_delay.to_bits());
     }
 
     /// The seven gameplay multipliers. AI decision timers use the selected
@@ -3489,6 +3602,7 @@ impl HouseState {
             ai_profile: crate::rules::vera_ai::AiProfile::Original,
             vera_commander: Default::default(),
             bench_handicap: BenchHandicap::default(),
+            bot_seat: false,
             multiplay_passive: false,
             retired_controller: Default::default(),
             retired_policy: Default::default(),
@@ -4630,5 +4744,14 @@ impl HouseState {
     /// [`Self::set_ai_triggers_active`] for a fixture's house.
     pub fn set_ai_triggers_active_for_test(&mut self, active: bool) {
         self.set_ai_triggers_active(active)
+    }
+}
+
+impl crate::rules::ruleset::HouseCostFactorSource for HouseState {
+    fn factors_for(
+        &self,
+        object: &crate::rules::object_type::ObjectType,
+    ) -> crate::rules::ruleset::HouseCostFactors {
+        self.cost_factors_for(object)
     }
 }

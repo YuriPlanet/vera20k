@@ -168,6 +168,10 @@ pub const RENDERED_SHELL_SLIDES: &[SlideDialogSpec] = &[
         crate::ui::mods_shell::DIALOG.0,
         crate::ui::mods_shell::PAGE.stacked.len() as u32,
     ),
+    SlideDialogSpec::new(
+        crate::ui::play_profiles_shell::DIALOG.0,
+        crate::ui::play_profiles_shell::PAGE.stacked.len() as u32,
+    ),
     SlideDialogSpec::new(0x02BC, 2),
     SlideDialogSpec::new(0x0112, 1),
     SlideDialogSpec::new(0x0117, 0),

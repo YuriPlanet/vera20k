@@ -256,7 +256,7 @@ fn saved_cell_anim_keeps_its_debited_fraction_timer_and_type_reference() {
 #[test]
 #[ignore = "slow; CI runs it"]
 fn no_effects_accumulates_and_next_clears_the_same_retained_owner() {
-    use std::hash::{DefaultHasher, Hash, Hasher};
+    use std::hash::{DefaultHasher, Hasher};
     let Some(mut scene) = retail_scene("[Fire2]\nCellSpread=1\nPercentAtMax=1\n") else {
         return;
     };
@@ -281,7 +281,7 @@ fn no_effects_accumulates_and_next_clears_the_same_retained_owner() {
     );
     let hash = |anim: &AnimObject| {
         let mut hash = DefaultHasher::new();
-        anim.hash(&mut hash);
+        anim.hash_state(scene.sim.in_logic_vector(anim.stable_id()), &mut hash);
         hash.finish()
     };
     let mut other_fraction = anim.clone();
@@ -316,6 +316,7 @@ fn no_effects_accumulates_and_next_clears_the_same_retained_owner() {
         "FIRE3",
         &scene.rules,
         None,
+        Some(&scene.sim.houses),
     );
     let anim = scene.sim.anim(scene.anim).unwrap();
     assert_eq!(anim.damage_accumulator, NativeF64Bits::POSITIVE_ZERO);
@@ -412,7 +413,6 @@ fn attached_heal_anim_weapon_never_damages_nearby_objects() {
         &mut sim.lifecycle_test_events,
         &mut sim.sound_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &mut sim.map.resolved_terrain,
         &sim.map.shared_cell_dummy,
         &mut sim.map.overlay_grid,
@@ -422,6 +422,7 @@ fn attached_heal_anim_weapon_never_damages_nearby_objects() {
         &rules,
         AnimClassSpawnDescriptor::new(anim_type, rx, ry, sx, sy, z),
         world,
+        None,
     )
     .unwrap();
     set_anim_owner_object(

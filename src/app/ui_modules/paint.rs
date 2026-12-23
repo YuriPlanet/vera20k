@@ -853,7 +853,7 @@ mod tests {
             .unwrap();
         assert_ne!(tree.looks(), key, "a backdrop write asks for a redraw");
         assert_eq!(
-            tree.get(&gui, words, prop("Backdrop")).unwrap(),
+            tree.get(&gui, Source::Mod, words, prop("Backdrop")).unwrap(),
             (0, Status::Ok)
         );
         let (runs, _) = paint(&tree, &gui);
@@ -966,7 +966,8 @@ mod tests {
         tree.set_bytes(&mut gui, Source::Mod, MapUi::Overlay, image, prop("Art"), b"spin.png")
             .unwrap();
         let get = |tree: &UiTree, gui: &Gui, name: &str| {
-            tree.get_with(gui, image, prop(name), Some(&pictures)).unwrap()
+            tree.get_with(gui, Source::Mod, image, prop(name), Some(&pictures))
+                .unwrap()
         };
         let set = |tree: &mut UiTree, gui: &mut Gui, name: &str, value: i64| {
             let pictures = Some(&pictures);
@@ -1008,17 +1009,23 @@ mod tests {
         let key = phase(&mut tree, 1_200);
         assert_eq!(phase(&mut tree, 1_240), key, "still frame 0");
         assert_ne!(phase(&mut tree, 1_260), key, "frame 1");
-        let mut events = Vec::new();
         tree.set_clock(1_340);
         tree.end_art(&gui, &pictures);
-        tree.take_events(&mut events);
-        assert!(events.is_empty(), "frame 2 still shows");
+        let events = tree.take_events();
+        assert!(events[Source::Mod as usize].is_empty(), "frame 2 still shows");
         tree.set_clock(1_360);
         tree.end_art(&gui, &pictures);
         tree.end_art(&gui, &pictures);
-        tree.take_events(&mut events);
-        let ended: Vec<_> = events.iter().map(|event| (event.kind, event.reference)).collect();
+        let events = tree.take_events();
+        let ended: Vec<_> = events[Source::Mod as usize]
+            .iter()
+            .map(|event| (event.kind, event.reference))
+            .collect();
         assert_eq!(ended, [(client_event::ART_ENDED, image)], "once");
+        assert!(
+            events[Source::Player as usize].is_empty(),
+            "player co-pilot must not receive mod ArtEnded events"
+        );
         tree.set_clock(5_000);
         assert_eq!(get(&tree, &gui, "ArtFrame"), (2, Status::Ok), "the last held");
         // `ArtLoop` written after the end plays it once more from the start.
@@ -1026,15 +1033,15 @@ mod tests {
         assert_eq!(get(&tree, &gui, "ArtFrame"), (0, Status::Ok));
         tree.set_clock(5_200);
         tree.end_art(&gui, &pictures);
-        events.clear();
-        tree.take_events(&mut events);
-        assert_eq!(events.len(), 1, "ended again");
+        let events = tree.take_events();
+        assert_eq!(events[Source::Mod as usize].len(), 1, "ended again");
         // A text has no animation.
         let (text, _) = tree
             .create(&mut gui, Source::Mod, MapUi::Overlay, node_kind::TEXT, 0, &[])
             .unwrap();
         assert_eq!(
-            tree.get_with(&gui, text, prop("ArtFrame"), Some(&pictures)).unwrap(),
+            tree.get_with(&gui, Source::Mod, text, prop("ArtFrame"), Some(&pictures))
+                .unwrap(),
             (0, Status::Unsupported)
         );
     }

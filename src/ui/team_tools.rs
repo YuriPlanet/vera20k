@@ -14,6 +14,9 @@ use crate::skirmish_launch::{AiDifficulty, LaunchTeam};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TeamTool {
     Starts,
+    /// Skirmish only: fill the active computers' starts, in seat order, from
+    /// the starts the player does not already hold.
+    AiStartsInOrder,
     Colors,
     Balance,
     Preset(TeamPreset),
@@ -24,6 +27,7 @@ impl TeamTool {
     pub fn code(self) -> i32 {
         match self {
             Self::Starts => 1,
+            Self::AiStartsInOrder => 6,
             Self::Colors => 2,
             Self::Balance => 3,
             Self::Preset(TeamPreset::PlayersVsAi) => 4,
@@ -32,10 +36,15 @@ impl TeamTool {
         }
     }
     pub fn from_code(code: i32) -> Option<Self> {
-        [Self::Starts, Self::Colors, Self::Balance]
-            .into_iter()
-            .chain(PRESETS.map(Self::Preset))
-            .find(|tool| tool.code() == code)
+        [
+            Self::Starts,
+            Self::AiStartsInOrder,
+            Self::Colors,
+            Self::Balance,
+        ]
+        .into_iter()
+        .chain(PRESETS.map(Self::Preset))
+        .find(|tool| tool.code() == code)
     }
 }
 
@@ -301,6 +310,7 @@ pub fn presets_heading() -> String {
 pub fn team_tool_text(tool: TeamTool, refusal: Option<ToolRefusal>) -> String {
     let text = match tool {
         TeamTool::Starts => crate::i18n::tr("VERA:TeamStarts"),
+        TeamTool::AiStartsInOrder => crate::i18n::tr("VERA:AiStartsInOrder"),
         TeamTool::Colors => crate::i18n::tr("VERA:TeamColors"),
         TeamTool::Balance => crate::i18n::tr("VERA:BalanceTeams"),
         TeamTool::Preset(TeamPreset::PlayersVsAi) => crate::i18n::tr("VERA:PlayersVsAi"),
@@ -512,6 +522,17 @@ mod tests {
     const A: LaunchTeam = LaunchTeam::Team(0);
     const B: LaunchTeam = LaunchTeam::Team(1);
     const NONE: LaunchTeam = LaunchTeam::None;
+
+    /// The Skirmish-only ordered start action has its own item code so a
+    /// room menu never confuses it with the shared team tools.
+    #[test]
+    fn ai_starts_in_order_keeps_its_own_item_code() {
+        assert_eq!(TeamTool::AiStartsInOrder.code(), 6);
+        assert_eq!(
+            TeamTool::from_code(TeamTool::AiStartsInOrder.code()),
+            Some(TeamTool::AiStartsInOrder)
+        );
+    }
 
     /// Five AIs in two teams: three on Team A, two on Team B, in seat
     /// order. The player keeps Team A, with its AIs. Four teams of AIs need

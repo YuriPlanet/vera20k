@@ -3,6 +3,7 @@
 use super::*;
 use crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::OccupancyGridFixtures;
 use crate::sim::trigger_runtime::attach_object_trigger_tag;
 use crate::sim::trigger_runtime::classify_map_triggers;
 use crate::sim::trigger_runtime::initialize_trigger_definitions;
@@ -382,8 +383,7 @@ fn a_battle_fortress_crushing_a_tank_plays_its_death_explosion() {
         .entities
         .get(fortress)
         .unwrap()
-        .rocking
-        .as_ref()
+        .rocking()
         .unwrap();
     assert_eq!(rocking.native_bits()[3], 0xbd4c_cccd);
 }

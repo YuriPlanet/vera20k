@@ -289,10 +289,6 @@ registered object list as `phobos-auto-death-objects-v1`.
   `ScenarioExt::AutoDeathObjects` and start their countdown at delivery
   (`Ext/SWType/FireSuperWeapon.cpp:161-168`); VERA has no limbo-delivery
   superweapon owner, so that registration is absent with it.
-- `PassengerDeletion` refunds through VERA `Simulation::house_cost_factors`.
-  The Phobos restricted factory-plant multiplier is part of that owner in
-  Phobos but has no VERA owner yet, so a house with a restricted plant can
-  refund a different amount until that chain lands.
 - VERA has no foot select-box owner to gate: Phobos `0x6D9076` also
   applies `HealthBar.Hide` to a selected mobile, and the building select box
   already follows it, but mobiles draw no VERA box of their own.

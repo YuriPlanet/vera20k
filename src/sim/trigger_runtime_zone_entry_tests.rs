@@ -344,7 +344,7 @@ fn zone_entry_observes_destructor_changes_to_the_shared_map_cursor() {
         .iter()
         .map(|&tag| {
             let type_index = sim.trigger_runtime.tag(tag).unwrap().type_index;
-            sim.trigger_runtime.definitions.tag_types[type_index]
+            sim.trigger_runtime.tables().tag_types[type_index]
                 .id
                 .as_str()
         })

@@ -200,7 +200,7 @@ fn all03_authored_nuke_order_preserves_current_timer_and_recharges_at_override()
         let power = sim.power_states.house_mut(owner);
         power.set_total_drain_for_test(0);
         power.set_is_low_power_for_test(false);
-        let tag_type = sim.trigger_runtime.definitions.tag_type(tag_name).unwrap();
+        let tag_type = sim.trigger_runtime.tag_type_for_test(tag_name).unwrap();
         let tag = shared_trigger_tag(
             &sim.session,
             &mut sim.scenario_rng,
@@ -285,7 +285,7 @@ fn all03_authored_nuke_order_preserves_current_timer_and_recharges_at_override()
                 }
                 _ if stage.starts_with("execute") => {
                     let action =
-                        sim.trigger_runtime.definitions.trigger_types[typ].actions[ordinal].clone();
+                        sim.trigger_runtime.tables().trigger_types[typ].actions[ordinal].clone();
                     let parsed = crate::map::actions::parse_actions(
                         &crate::rules::ini_parser::IniFile::from_str(&format!(
                             "[Actions]\nROW=1,{}\n",

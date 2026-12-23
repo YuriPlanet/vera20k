@@ -12,11 +12,12 @@ fn search(
         .flat_map(|y| (0..width).map(move |_| if y == start.1 { 1 } else { 2 }))
         .collect();
     let graph = ZoneLevelGraph::new(2).with_cell_zone_ids(zones, width, height);
+    let blockers = BlockerNeighborCounts::new(width, height);
     let gate = HierarchyGate {
-        level0_zones: &graph,
-        marked_level0: &MarkedZones::from_iter([1]),
-        blocker_neighbor_counts: &BlockerNeighborCounts::new(width, height),
-        level0_route: &[1],
+        route_zones: &graph,
+        marked_zones: &MarkedZones::from_iter([1]),
+        blocker_neighbor_counts: blockers.view(None),
+        zone_route: &[1],
     };
     astar_search_along_route_in::<_, true>(
         grid,
@@ -88,11 +89,12 @@ fn drivers_can_continue_straight_across_a_bending_zone() {
             })
             .collect();
         let graph = ZoneLevelGraph::new(2).with_cell_zone_ids(zones, 24, 16);
+        let blockers = BlockerNeighborCounts::new(24, 16);
         let gate = HierarchyGate {
-            level0_zones: &graph,
-            marked_level0: &MarkedZones::from_iter([1]),
-            blocker_neighbor_counts: &BlockerNeighborCounts::new(24, 16),
-            level0_route: &[1],
+            route_zones: &graph,
+            marked_zones: &MarkedZones::from_iter([1]),
+            blocker_neighbor_counts: blockers.view(None),
+            zone_route: &[1],
         };
         let driver = Driver { grid, peer };
         let path = astar_search_along_route_in::<_, true>(
@@ -551,6 +553,167 @@ fn an_urgent_retry_only_counts_on_a_distant_driver_clearing_a_different_slot() {
 }
 
 #[test]
+fn an_urgent_retry_prices_a_moving_column_below_a_long_detour() {
+    struct Line {
+        ahead: (u16, u16),
+        other: Option<(u16, u16)>,
+        closed: bool,
+        opposing: bool,
+    }
+
+    impl SearchFootEntry for Line {
+        fn corridor_driver(&self) -> bool {
+            true
+        }
+
+        fn corridor_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
+            match (layer, pos) {
+                (MovementLayer::Ground, (4, 18)) => Some(self.ahead),
+                (MovementLayer::Ground, (3, 17)) => self.other,
+                (MovementLayer::Ground, (3, 19)) if self.opposing => Some((0, 19)),
+                _ => None,
+            }
+        }
+
+        fn classify(&self, query: SearchEntryQuery) -> Result<u8, String> {
+            Ok(match query.candidate {
+                SearchEntryCandidate::CopiedCoord((4, 18)) if !self.closed => 2,
+                SearchEntryCandidate::CopiedCoord((4, 1..=35)) => 7,
+                _ => 0,
+            })
+        }
+
+        fn code2_chain_jams(&self, _: (u16, u16), _: MovementLayer) -> Result<bool, String> {
+            Ok(false)
+        }
+    }
+
+    let grid = PathGrid::new(32, 37);
+    let goal = (25, 18);
+    let through = |ahead, other, closed, opposing| {
+        let line = Line {
+            ahead,
+            other,
+            closed,
+            opposing,
+        };
+        let path = search(&grid, (3, 18), goal, &line).unwrap();
+        assert_eq!(path.last().map(|p| (p.rx, p.ry)), Some(goal));
+        path.iter().any(|p| (p.rx, p.ry) == (4, 18))
+    };
+    let adjacent = Some((25, 17));
+    assert!(through((25, 19), adjacent, false, false));
+    assert!(!through((25, 19), None, false, false));
+    assert!(!through((25, 19), Some((3, 17)), false, false));
+    assert!(!through((1, 18), adjacent, false, false));
+    assert!(!through((4, 18), adjacent, false, false));
+    assert!(!through(goal, adjacent, false, false));
+    assert!(!through((25, 19), adjacent, true, false));
+    assert!(!through((25, 19), adjacent, false, true));
+}
+
+#[test]
+fn an_urgent_retry_leaves_a_column_that_opposing_traffic_has_stopped() {
+    struct Lane {
+        /// A friendly vehicle heading west.
+        opposing: Option<(u16, u16)>,
+        /// Destination of a second vehicle on the lane's row.
+        along: Option<(u16, u16)>,
+        /// Whether the traffic in front of the column is jammed.
+        jammed: bool,
+        /// An allied player's vehicle heading west.
+        ally: Option<(u16, u16)>,
+        /// Whether the vehicles in front of the column can be followed.
+        readable: bool,
+    }
+
+    impl SearchFootEntry for Lane {
+        fn corridor_driver(&self) -> bool {
+            true
+        }
+
+        fn corridor_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
+            match (layer, pos) {
+                (MovementLayer::Ground, (4, 18)) => Some((25, 19)),
+                (MovementLayer::Ground, (3, 17)) => Some((25, 17)),
+                (MovementLayer::Ground, (12, 18)) if self.along.is_some() => self.along,
+                (MovementLayer::Ground, cell) if Some(cell) == self.opposing => Some((0, cell.1)),
+                _ => None,
+            }
+        }
+
+        fn corridor_traffic(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
+            self.corridor_peer(pos, layer).or_else(|| {
+                (layer == MovementLayer::Ground && Some(pos) == self.ally).then_some((0, pos.1))
+            })
+        }
+
+        fn classify(&self, query: SearchEntryQuery) -> Result<u8, String> {
+            Ok(match query.candidate {
+                SearchEntryCandidate::CopiedCoord((4, 18)) => 2,
+                SearchEntryCandidate::CopiedCoord((4, 1..=35)) => 7,
+                _ => 0,
+            })
+        }
+
+        fn code2_chain_jams(&self, cell: (u16, u16), layer: MovementLayer) -> Result<bool, String> {
+            assert_eq!((cell, layer), ((4, 18), MovementLayer::Ground));
+            if self.readable {
+                Ok(self.jammed)
+            } else {
+                Err("the line ahead cannot be followed".into())
+            }
+        }
+    }
+
+    let grid = PathGrid::new(32, 37);
+    let goal = (25, 18);
+    let queues_beside = |opposing, along, jammed, ally| {
+        let lane = Lane {
+            opposing,
+            along,
+            jammed,
+            ally,
+            readable: true,
+        };
+        let path = search(&grid, (3, 18), goal, &lane).unwrap();
+        assert_eq!(path.last().map(|p| (p.rx, p.ry)), Some(goal));
+        path.iter().any(|p| (p.rx, p.ry) == (4, 18))
+    };
+    let queues = |opposing, along, jammed| queues_beside(opposing, along, jammed, None);
+    // One-way traffic queues whatever the vehicles ahead are doing.
+    assert!(queues(None, None, true));
+    assert!(queues(None, Some((25, 20)), true));
+    // An opposing vehicle ahead matters once the column has nowhere to go.
+    assert!(queues(Some((12, 18)), None, false));
+    assert!(!queues(Some((12, 18)), None, true));
+    assert!(!queues(Some((19, 30)), None, true));
+    // Beyond the scan or behind the driver it does not.
+    assert!(queues(Some((20, 18)), None, true));
+    assert!(queues(Some((1, 18)), None, true));
+    // An ally's vehicle counts like the player's own.
+    assert!(queues_beside(None, None, false, Some((12, 18))));
+    assert!(!queues_beside(None, None, true, Some((12, 18))));
+    assert!(queues_beside(None, None, true, Some((20, 18))));
+    // One driving the other way right beside the driver always counts.
+    assert!(!queues_beside(None, None, false, Some((3, 19))));
+    assert!(!queues_beside(Some((2, 19)), None, false, None));
+    // A line that cannot be followed fails the search, as an unreadable
+    // cell does.
+    let unreadable = Lane {
+        opposing: None,
+        along: None,
+        jammed: true,
+        ally: None,
+        readable: false,
+    };
+    assert!(matches!(
+        search(&grid, (3, 18), goal, &unreadable),
+        Err(PathSearchFailure::CellEntryUnavailable(_))
+    ));
+}
+
+#[test]
 fn a_moving_bridge_queue_can_beat_a_long_retreat_on_an_urgent_retry() {
     struct Ramp {
         slot: (u16, u16),
@@ -612,6 +775,115 @@ fn widening_keeps_the_budget_and_does_not_restart_a_cancelled_search() {
     let result = search(&grid, (2, 32), (60, 32), &Cancellable);
     assert_eq!(result, Err(PathSearchFailure::Stopped));
     assert_eq!(search_steps() - before, u64::from(PROGRESS_STRIDE));
+}
+
+/// A bounded corridor search that its limit stops answers with the stretch
+/// to the cell nearest the goal it has expanded on its coarse route, when
+/// that cell is at least four cells nearer the goal than the start. Without
+/// a window, without a bound, or short of that progress, it fails as any
+/// stopped search does.
+#[test]
+fn a_stopped_corridor_search_answers_with_its_nearest_stretch() {
+    struct Bounded {
+        window: Option<u16>,
+        bounded: bool,
+    }
+    impl SearchFootEntry for Bounded {
+        fn corridor_window(&self) -> Option<u16> {
+            self.window
+        }
+        fn classify(&self, query: SearchEntryQuery) -> Result<u8, String> {
+            Ok(match query.candidate {
+                SearchEntryCandidate::CopiedCoord((40, _)) => 7,
+                _ => 0,
+            })
+        }
+        fn keeps_searching(&self, expanded: u32) -> bool {
+            assert_eq!(expanded, PROGRESS_STRIDE);
+            false
+        }
+        fn bounded_search(&self) -> bool {
+            self.bounded
+        }
+    }
+    // A wall as high as the map stands between the start and the goal, so
+    // the search floods its own side until its limit stops it. The trip is
+    // too short for a refined window to end the search first, and only the
+    // start's row lies on the coarse route.
+    let grid = PathGrid::new(64, 64);
+    let goal = (45, 32);
+    let stop = |start, window, bounded| {
+        let before = search_steps();
+        let found = search(&grid, start, goal, &Bounded { window, bounded });
+        assert_eq!(search_steps() - before, u64::from(PROGRESS_STRIDE));
+        found
+    };
+    let path = stop((2, 32), Some(24), true).expect("the stretch to the wall");
+    assert_eq!(path.first().map(|s| (s.rx, s.ry)), Some((2, 32)));
+    assert_eq!(path.last().map(|s| (s.rx, s.ry)), Some((39, 32)));
+    assert!(
+        path.iter()
+            .all(|s| s.ry == 32 && s.layer == MovementLayer::Ground)
+    );
+    assert_eq!(stop((2, 32), None, true), Err(PathSearchFailure::Stopped));
+    assert_eq!(
+        stop((2, 32), Some(24), false),
+        Err(PathSearchFailure::Stopped)
+    );
+    // The wall is three cells nearer the goal than this start.
+    assert_eq!(
+        stop((36, 32), Some(24), true),
+        Err(PathSearchFailure::Stopped)
+    );
+}
+
+/// A re-path that takes its route a queue at a time follows a moving
+/// friendly more than a positioning radius ahead whatever its trip's length,
+/// where a search without a window, or one with that friendly nearer, goes
+/// the long way round. The trip here is too short for a refined window.
+#[test]
+fn a_short_corridor_repath_queues_behind_distant_traffic() {
+    struct Traffic<'a> {
+        grid: &'a PathGrid,
+        window: Option<u16>,
+    }
+    impl SearchFootEntry for Traffic<'_> {
+        fn corridor_window(&self) -> Option<u16> {
+            self.window
+        }
+        fn classify(&self, query: SearchEntryQuery) -> Result<u8, String> {
+            match query.candidate {
+                SearchEntryCandidate::CopiedCoord((14, 4)) => Ok(2),
+                _ => WalkableEntry::new(self.grid).classify(query),
+            }
+        }
+    }
+    // A wall across the map with a moving friendly in its near gap and a
+    // far gap the long way round.
+    let mut grid = PathGrid::new(30, 34);
+    for y in 0..34 {
+        if y != 4 && y != 30 {
+            grid.set_blocked(14, y, true);
+        }
+    }
+    let goal = (22, 4);
+    let through = |start, window| {
+        let path = search(
+            &grid,
+            start,
+            goal,
+            &Traffic {
+                grid: &grid,
+                window,
+            },
+        )
+        .unwrap();
+        assert_eq!(path.last().map(|s| (s.rx, s.ry)), Some(goal));
+        path.iter().any(|s| (s.rx, s.ry) == (14, 4))
+    };
+    assert!(through((2, 4), Some(24)), "the friendly twelve cells ahead");
+    assert!(!through((2, 4), None), "no window");
+    assert!(!through((8, 4), Some(24)), "the friendly six cells ahead");
 }
 
 #[test]
@@ -715,11 +987,12 @@ fn a_tube_is_offered_once_even_when_its_entrance_is_on_the_boundary() {
         5,
         3,
     );
+    let blockers = BlockerNeighborCounts::new(5, 3);
     let gate = HierarchyGate {
-        level0_zones: &graph,
-        marked_level0: &MarkedZones::from_iter([1]),
-        blocker_neighbor_counts: &BlockerNeighborCounts::new(5, 3),
-        level0_route: &[1],
+        route_zones: &graph,
+        marked_zones: &MarkedZones::from_iter([1]),
+        blocker_neighbor_counts: blockers.view(None),
+        zone_route: &[1],
     };
     let tube = Tube(Cell::new(0));
     let path = astar_search_along_route_in::<_, true>(
@@ -961,7 +1234,7 @@ mod bridge {
                     urgency: 1,
                     foot_entry: &driver,
                 },
-                Some(&BlockerNeighborCounts::new(48, 48)),
+                Some(BlockerNeighborCounts::new(48, 48).view(None)),
                 None,
             )
             .unwrap();
@@ -1334,4 +1607,32 @@ fn an_alley_behind_a_solid_row_does_not_redirect_the_approach() {
     let path = search(&grid, (7, 26), (31, 3), &entry).unwrap();
     assert!(entry.scanned.get());
     assert!(path.iter().all(|p| grid.is_walkable(p.rx, p.ry)));
+}
+
+/// On flat grids whose rows start anywhere in a closed-list word, the
+/// corridor opens around a wall to its one gap, each step to a free
+/// neighbour, and a repeated search takes the same route.
+#[test]
+fn the_corridor_finds_the_gap_on_rows_of_any_width() {
+    for width in [63, 64, 65, 250] {
+        let mut grid = PathGrid::new(width, 17);
+        let wall = width / 2;
+        for y in 0..16 {
+            grid.set_blocked(wall, y, true);
+        }
+        let (start, goal) = ((2, 8), (width - 3, 8));
+        let path = route(&grid, start, goal).unwrap();
+        let cells: Vec<_> = path.iter().map(|step| (step.rx, step.ry)).collect();
+        assert_eq!(cells.first(), Some(&start), "width {width}");
+        assert_eq!(cells.last(), Some(&goal), "width {width}");
+        assert!(cells.contains(&(wall, 16)), "width {width}: the gap");
+        for step in cells.windows(2) {
+            let dx = step[0].0.abs_diff(step[1].0);
+            let dy = step[0].1.abs_diff(step[1].1);
+            assert_eq!(dx.max(dy), 1, "width {width}: {step:?}");
+            let (x, y) = step[1];
+            assert!(grid.is_walkable(x, y), "width {width}: {step:?}");
+        }
+        assert_eq!(path, route(&grid, start, goal).unwrap(), "width {width}");
+    }
 }

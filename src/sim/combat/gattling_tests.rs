@@ -373,7 +373,7 @@ fn original_unit_fire_update_rows() {
             .expect("spawn GTNK");
         {
             let entity = sim.substrate.entities.get_mut(id).unwrap();
-            *entity.gattling = GattlingState::from_fields(
+            *entity.gattling_mut() = GattlingState::from_fields(
                 i32_of(&field("unit", "stage")),
                 i32_of(&field("unit", "value")),
                 int(&field("unit", "latch")) != 0,
@@ -399,17 +399,17 @@ fn original_unit_fire_update_rows() {
         );
         let entity = sim.substrate.entities.get(id).unwrap();
         assert_eq!(
-            i64::from(entity.gattling.value()),
+            i64::from(entity.gattling().value()),
             int(&row["value"]),
             "{name}: value"
         );
         assert_eq!(
-            i64::from(entity.gattling.stage()),
+            i64::from(entity.gattling().stage()),
             int(&row["stage"]),
             "{name}: stage"
         );
         assert_eq!(
-            entity.gattling.report_latch(),
+            entity.gattling().report_latch(),
             int(&row["latch"]) != 0,
             "{name}: latch"
         );
@@ -573,7 +573,7 @@ fn a_gattling_tank_boards_with_its_spin_reset() {
             .entities
             .get_mut_with_mission(spin.tank)
             .unwrap();
-        *tank.gattling = GattlingState::from_fields(2, 600, true);
+        *tank.gattling_mut() = GattlingState::from_fields(2, 600, true);
         tank.navigation
             .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::object(hover)));
         tank_mission.set_current_for_test(
@@ -605,9 +605,9 @@ fn a_gattling_tank_boards_with_its_spin_reset() {
         .unwrap();
     let (tank, tank_hot) = spin.sim.substrate.entities.get_with_hot(spin.tank).unwrap();
     assert!(tank.passenger_role().is_inside_transport());
-    assert_eq!((tank.gattling.stage(), tank.gattling.value()), (0, 0));
+    assert_eq!((tank.gattling().stage(), tank.gattling().value()), (0, 0));
     assert_eq!(tank_hot.mission().ai_counter(), 0);
-    assert!(!tank.gattling.report_latch());
+    assert!(!tank.gattling().report_latch());
     let owner = super::gattling_sound_owner(spin.tank);
     assert!(spin.sim.sound_events.iter().any(|event| matches!(
         event,
@@ -628,7 +628,7 @@ fn gattling_state_round_trips_and_is_hashed() {
         .entities
         .get_mut(spin.tank)
         .unwrap()
-        .gattling = GattlingState::from_fields(1, 321, true);
+        .gattling_mut() = GattlingState::from_fields(1, 321, true);
     let bytes = crate::sim::snapshot::GameSnapshot::save(&spin.sim, 0, 0, "gattling", 0);
     let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
         .expect("snapshot")
@@ -637,15 +637,15 @@ fn gattling_state_round_trips_and_is_hashed() {
         .restore_after_snapshot_load()
         .expect("gattling snapshot restores");
     let tank = restored.substrate.entities.get(spin.tank).unwrap();
-    assert_eq!((tank.gattling.stage(), tank.gattling.value()), (1, 321));
-    assert!(!tank.gattling.report_latch());
+    assert_eq!((tank.gattling().stage(), tank.gattling().value()), (1, 321));
+    assert!(!tank.gattling().report_latch());
     let hashed = restored.state_hash();
     *restored
         .substrate
         .entities
         .get_mut(spin.tank)
         .unwrap()
-        .gattling = GattlingState::from_fields(1, 322, false);
+        .gattling_mut() = GattlingState::from_fields(1, 322, false);
     assert_ne!(restored.state_hash(), hashed, "the value is hashed");
 }
 
@@ -693,7 +693,7 @@ fn npatch_sale_stops_a_looping_gattling_report() {
     let id = sim
         .spawn_object("GTNK", "Americans", 10, 10, 0, &rules)
         .expect("spawn GTNK");
-    *sim.substrate.entities.get_mut(id).unwrap().gattling =
+    *sim.substrate.entities.get_mut(id).unwrap().gattling_mut() =
         GattlingState::from_fields(1, 600, true);
     gattling_stop_sale_loop(&mut sim.substrate.entities, &mut sim.sound_events, id);
     assert!(
@@ -701,7 +701,7 @@ fn npatch_sale_stops_a_looping_gattling_report() {
             .entities
             .get(id)
             .unwrap()
-            .gattling
+            .gattling()
             .report_latched()
     );
     assert!(sim.sound_events.iter().any(|event| matches!(
@@ -743,7 +743,7 @@ fn gattling_sale_switch_controls_immediate_report_loop_release() {
         let id = sim
             .spawn_object("YAGNTC", "Americans", 10, 10, 0, &rules)
             .expect("spawn YAGNTC");
-        *sim.substrate.entities.get_mut(id).unwrap().gattling =
+        *sim.substrate.entities.get_mut(id).unwrap().gattling_mut() =
             GattlingState::from_fields(1, 600, true);
         sim.sound_events.clear_for_test();
         begin_selling(
@@ -762,7 +762,7 @@ fn gattling_sale_switch_controls_immediate_report_loop_release() {
             .entities
             .get(id)
             .unwrap()
-            .gattling
+            .gattling()
             .report_latched();
         let released = sim.sound_events.iter().any(|event| {
             matches!(

@@ -1,8 +1,7 @@
 //! Original gamemd.exe TeamClass::Script_Scout006EE800 (script action48).
 
-use crate::sim::team_script_vm::passes::SimTeamCoordinateMove;
-use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::{FrameEffects, NearbyArgs, NearbyFootprint, PassabilityArgs, RuleSet, Simulation};
+use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
@@ -10,6 +9,8 @@ use crate::sim::mission::MissionType;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::team_script_vm::actions::canonical_team_cell;
 use crate::sim::team_script_vm::actions::team_leader;
+use crate::sim::team_script_vm::passes::SimTeamCoordinateMove;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 
 /// The scout-houses action over the world.
 pub(crate) trait SimTeamScoutHouses {
@@ -84,17 +85,18 @@ impl SimTeamScoutHouses for Simulation {
                     .scout_house = Some(peer);
                 // 6EE8CD..6EE935 reads BuildingClass::Array, filtering only
                 // owner. Dead and limbo entries still belong to this pool.
-                let buildings: Vec<_> = (0..self.entities().building_registry_len())
-                    .filter_map(|index| self.entities().building_registry_at(index))
-                    .filter(|&id| self.entities().get(id).is_some_and(|e| e.owner() == peer))
-                    .collect();
-                if buildings.is_empty() {
+                let count = self
+                    .entities()
+                    .owned_ids(peer, EntityCategory::Structure)
+                    .len();
+                if count == 0 {
                     mark = Some(peer);
                 } else {
-                    let index = self.scenario_random_i32(0, buildings.len() as i32 - 1);
-                    let building = self
-                        .entities()
-                        .get(buildings[index as usize])
+                    let index = self.scenario_random_i32(0, count as i32 - 1) as usize;
+                    let entities = self.entities();
+                    let id = entities.owned_ids(peer, EntityCategory::Structure)[index];
+                    let building = entities
+                        .get(id)
                         .expect("the pool keeps only Buildings that exist");
                     // 6EE9E1..6EEA21 uses Location, signed /256 (not GetCoords).
                     let location = position_world_coord(&building.position);

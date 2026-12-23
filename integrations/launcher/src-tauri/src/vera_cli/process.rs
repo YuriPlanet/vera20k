@@ -642,6 +642,7 @@ pub fn spawn_engine_managed(
         None,
         mode,
         label,
+        None,
     )
 }
 
@@ -659,6 +660,7 @@ pub fn spawn_engine_managed_with_room(
     room_json: Option<&str>,
     mode: &str,
     label: &str,
+    player: Option<(&crate::lobby_v4::rejoin::PlayerLaunch, bool)>,
 ) -> Result<LaunchResponse, String> {
     let exe_path = Path::new(vera_bin);
     if !exe_path.is_file() {
@@ -737,6 +739,15 @@ pub fn spawn_engine_managed_with_room(
     }
 
     let mut cmd = Command::new(vera_bin);
+    let rejoin_dir = crate::lobby_v4::rejoin::directory();
+    let match_id = player.and_then(|(launch, fresh)| {
+        if fresh && launch.save(&rejoin_dir).is_err() {
+            // An unwritable profile must not stop the room starting.
+            return None;
+        }
+        cmd.env(vera20k_util::util::match_rejoin::DIRECTORY_ENV, &rejoin_dir);
+        launch.start["match_id"].as_str().map(str::to_owned)
+    });
     game_directory(&mut cmd, vera_bin, ra2_dir);
     launch_settings(&mut cmd, &launcher_cfg.player_name, &launcher_cfg.engine_settings);
     cmd.current_dir(&work_dir);
@@ -762,6 +773,9 @@ pub fn spawn_engine_managed_with_room(
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
+            if let (Some(id), Some((_, true))) = (&match_id, player) {
+                vera20k_util::util::match_rejoin::forget(&rejoin_dir, id);
+            }
             cleanup_staged_files(&work_dir, staged_spawn, staged_map, use_bundle_dir);
             running.cancel_reservation();
             return Err(format!("Failed to launch VERA20k: {e}"));
@@ -800,10 +814,8 @@ pub fn spawn_engine_managed_with_room(
     let spawn_ini_owned = spawn_ini_text.map(String::from);
 
     std::thread::spawn(move || {
-        let exit_code = match child.wait() {
-            Ok(status) => status.code().unwrap_or(1),
-            Err(_) => 1,
-        };
+        let status = child.wait().ok();
+        let exit_code = status.as_ref().and_then(|s| s.code()).unwrap_or(1);
 
         let was_stopped = running_clone.release_and_take_stopped(pid);
         let report_bytes = fs::read(work_dir_clone.join("spawn_result.json")).ok();
@@ -829,6 +841,13 @@ pub fn spawn_engine_managed_with_room(
                 })
         };
 
+        if let Some(id) = &match_id {
+            if matches!(result_str.as_str(), "won" | "lost" | "draw")
+                || (result_str == "quit" && exit_code == 0)
+            {
+                vera20k_util::util::match_rejoin::forget(&rejoin_dir, id);
+            }
+        }
         let reason = if was_stopped {
             None
         } else {
@@ -874,6 +893,11 @@ pub fn spawn_engine_managed_with_room(
 
         let is_failure =
             !was_stopped && (result_str == "failed" || !COMPLETED_EXITS.contains(&exit_code));
+        if mode_owned == "online" && !watch {
+            if let Some(counts) = app_clone.try_state::<crate::launcher_counts::Counts>() {
+                counts.online_exit(was_stopped, is_failure, result_str == "disconnected", status);
+            }
+        }
         let log_tail = if is_failure {
             crate::diagnostics::save_failure_snapshot(
                 pid,

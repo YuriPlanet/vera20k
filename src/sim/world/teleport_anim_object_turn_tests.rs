@@ -9,6 +9,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::sim::cell_neighbors::foot_neighbors_after_unlimbo;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity::GameEntityFixtures;
 use crate::sim::house_threat::spatial_threat_after_unlimbo;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::teleport_movement::{TeleportPhase, TeleportState};
@@ -89,7 +90,6 @@ fn install_destination_cells(sim: &mut Simulation, rules: &RuleSet) {
         sim.map.resolved_terrain.as_ref(),
         1,
         rules,
-        None,
     );
     foot_neighbors_after_unlimbo(
         &mut sim.substrate,
@@ -197,6 +197,50 @@ fn relocation_constructs_departure_and_arrival_warp_anims_in_the_mover_turn() {
             "the art section's own Rate=, through the one AnimType rule"
         );
     }
+}
+
+#[test]
+fn phobos_type_warp_anim_lists_drive_both_ends_of_a_relocation() {
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\nWarpIn=WARPOUT\nWarpOut=WARPOUT\n\n\
+         [InfantryTypes]\n0=CLEG\n\n\
+         [CLEG]\nStrength=100\nSpeed=4\nSensorsSight=1\nSpeedType=Foot\n\
+         MovementZone=Infantry\nWarpOut=WDOUT1,WDOUT2\nWarpIn=WIN1\n\n\
+         [Clear]\nFoot=100%\n",
+    ))
+    .unwrap();
+    let mut art = ArtRegistry::from_ini(&IniFile::from_str(
+        "[WDOUT1]\nFlat=yes\nRate=120\n[WDOUT2]\nFlat=yes\nRate=120\n\
+         [WIN1]\nFlat=yes\nRate=120\n",
+    ));
+    for name in ["WDOUT1", "WDOUT2", "WIN1"] {
+        art.bind_anim_frame_count_for_test(name, 13);
+    }
+    rules.replace_art_registry_for_test(art);
+
+    let mut sim = relocating_legionnaire((8, 9));
+    let departure = [sim.intern("WDOUT1"), sim.intern("WDOUT2")];
+    let arrival = sim.intern("WIN1");
+    sim.advance_live_object_turn(1, &rules, &mut techno_ai::ObjectAiCtx::default())
+        .unwrap();
+
+    let anims: Vec<_> = sim
+        .substrate
+        .anims
+        .iter()
+        .map(|(_, anim)| anim)
+        .filter(|anim| departure.contains(&anim.type_id()) || anim.type_id() == arrival)
+        .collect();
+    assert_eq!(anims.len(), 2, "one departure list pick and one arrival");
+    let departure_count = anims
+        .iter()
+        .filter(|anim| departure.contains(&anim.type_id()))
+        .count();
+    let arrival_count = anims
+        .iter()
+        .filter(|anim| anim.type_id() == arrival)
+        .count();
+    assert_eq!((departure_count, arrival_count), (1, 1));
 }
 
 #[test]
@@ -310,14 +354,11 @@ fn teleport_target_loss_and_pointer_expiry_match_native_controls() {
             shot.target = ProjectileTarget::Entity(1);
             admit_projectile(
                 &mut sim.substrate,
-                &mut sim.terrain_objects,
                 &mut sim.lifecycle_outputs,
                 &mut sim.lifecycle_test_events,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 sim.map.resolved_terrain.as_ref(),
                 &sim.map.shared_cell_dummy,
-                sim.map.smudge_grid.as_ref(),
                 sim.session.binary_frame(),
                 99,
                 shot,
@@ -430,7 +471,14 @@ fn retail_cmin_teleport_preserves_departure_cell_through_guidance_and_snapshot()
         ProjectileVelocity::new(1, 0, 0),
     )
     .unwrap();
-    admit_fired_bullet(&mut sim, &rules, weapon, bullet_id, bullet);
+    admit_fired_bullet(
+        &mut sim,
+        &rules,
+        weapon.range_leptons,
+        bullet_id,
+        bullet,
+        false,
+    );
     let original = sim.projectiles.get(bullet_id).unwrap().clone();
 
     sim.advance_live_object_turn(1, &rules, &mut techno_ai::ObjectAiCtx::default())

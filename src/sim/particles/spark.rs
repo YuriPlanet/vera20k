@@ -7,10 +7,11 @@ use glam::IVec3;
 use thiserror::Error;
 
 use super::Particle;
+use crate::rules::overlay_types::OverlayId;
 use crate::sim::rng::SimRng;
 use crate::util::native_random::RANDOM_RANGED_UNIT_SCALE;
 use crate::util::native_x87::{
-    NativeF32Bits, NativeF64Bits, NativeX87Error, X87Chop53, X87Ordering, X87Value,
+    NativeF32Bits, NativeF64Bits, NativeX87Error, X87Chop53, X87Ordering,
 };
 
 const ASCENDING_BRIDGE_DELETE_OFFSET: i32 = 20;
@@ -25,7 +26,7 @@ pub struct SparkCollisionFacts {
     pub slope_matrix: Option<[NativeF32Bits; 12]>,
     pub bridge_z: Option<i32>,
     pub accepted_building: bool,
-    pub wall_overlay_id: Option<u8>,
+    pub wall_overlay_id: Option<OverlayId>,
     /// NPatch `OverlayWalls=` classifies the overlay as a wall even when it is
     /// not one of the stock wall ids. The world resolves the registry list
     /// once and carries the answer here; the spark kernel stays rules-free.

@@ -298,7 +298,7 @@ fn snapshot(
     json!({
         "second":second,"health":actor_hot.health().current(),"alive":u8::from(actor_status.is_object_alive()),
         "marked":u8::from(actor_status.cell_marked()),"limbo":u8::from(actor_status.in_limbo()),
-        "on_bridge":u8::from(actor_status.on_bridge()),"sink":u8::from(actor.sinking.is_active()),
+        "on_bridge":u8::from(actor_status.on_bridge()),"sink":u8::from(actor.sinking().is_active()),
         "ground_head":object_name(cell_objects(&sim.test_parts().substrate.occupancy, &sim.test_parts().terrain_objects, current,MovementLayer::Ground).next(),actors),
         "object_next":object_name(next_cell_object(sim.playfield_bounds(), sim.playfield_size_height(), &sim.test_parts().substrate.occupancy, &sim.test_parts().substrate.entities, &sim.test_parts().terrain_objects, sim.test_parts().map.resolved_terrain.as_ref(), CellObjectMember::Entity(actors[0])),actors),
         "deferred_count":actors.iter().filter(|id| sim.test_parts().substrate.pending_delete.contains_object(id)).count(),

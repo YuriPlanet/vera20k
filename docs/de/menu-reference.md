@@ -37,7 +37,7 @@ Launch
     │   │   ├─ Sliders: Game Speed (incl. 90 ticks/s and Unlimited), Credits (5000–10000, plus 30000 and 100000), Unit Count
     │   │   ├─ Checkboxes: Short Game, MCV Repacks, Crates Appear, Super Weapons, Build Off Ally
     │   │   │     【all of the above in [Skirmish]; the rows in SkirmishSetups.ini】
-    │   │   ├─ Quick Team Setup list: Team Starts, Team Colors, Balance teams, Players vs AI, AIs in 2/3/4 teams, No teams;
+    │   │   ├─ Quick Team Setup list: Team Starts, KI-Starts der Reihe nach verteilen, Team Colors, Balance teams, Players vs AI, AIs in 2/3/4 teams, No teams;
     │   │   │     Bulk Seat Actions list: Fill with AI (Easy/Normal/Hard/random), Open closed seats, Remove all AI (VERA)
     │   │   ├─ Map preview (click enlarges)
     │   │   ├─ Start Game / Back
@@ -114,8 +114,8 @@ Launch
 | Seite | Einstellungen【Speicher】 |
 |---|---|
 | **Anzeige** | Zoom【[VERA] Zoom】, Anzeige (Monitor)【[VERA] Display】, Grafik-API【[VERA] GraphicsAPI】*(Nur Windows, nächster Start)*, Farbsehen【[VERA] ColorVisionMode】, Team-Farbstärke 1–10【[VERA] HouseColorStrength】*(in einer Übereinstimmung gesperrt)*, Visuelle Details (Niedrig/Hoch)【[Optionen] DetailLevel】, Vollbild【[VERA] Vollbild】, VSync【[VERA] VSync】*(nicht im Web-Build)*, Hohe Aktualisierungsrate im Kampf【[VERA] HighRefreshRateInBattle】*(nicht im Web-Build)*, Original 4:3-Form【[VERA] OriginalShape】, Leistungsstatistiken *(nicht gespeichert)* |
-| **Spieloptionen** | Schwierigkeitsgrad【[Optionen] Schwierigkeit】*(in einem Spiel gesperrt)*, Umschalt-Klick-Stapelwarteschlange【[VERA] ShiftQueue】, Bauproduktionswarteschlange【[VERA] BuildingProductionQueue】*(nächstes Spiel)*, Original-KI【[VERA] OriginalAI】*(nächstes Scharmützel; [VERA-KI](vera-ai.md))*, Automatische Reparatur【[VERA] AutoRepair】, Ares (Auto/Ein/Aus)【[VERA] Ares】*(nächster Start)*, Benutzerdefiniertes Endspiel-Banner / Ergebnis / Film【[VERA] CustomEndGameBanner / Score / Movie】, Commander Clips【[VERA] CommanderFeedback】 |
-| **UI-Optionen** | Seitenleistengröße (Normal/Groß/XL)【[VERA] Seitenleiste】, Seitenleistenspalten 2–5【[VERA] Seitenleistenspalten】, HD-Radar【[VERA] HdRadar】, Glatte Seitenleiste【[VERA] SmoothSidebar】, Gesundheitsleisten (Original/Alle Einheiten/Alle Einheiten nicht voll)【[VERA] Gesundheitsleisten】, Tooltips【[Optionen] ToolTips】, Ziellinien【[Optionen] UnitActionLines】, Versteckte Objekte anzeigen【[Options] ShowHidden】, Kompakte Super-Timer【[VERA] CompactSuperTimers】, Gruppierte Super-Timer【[VERA] GroupedSuperTimers】, Detaillierter EVA-Text【[VERA] DetailliertEvaText】, Komforthilfe【[VERA] ConvenienceHelp】; Schaltfläche: Layout bearbeiten *(nur Übereinstimmung)* |
+| **Spieloptionen** | Schwierigkeitsgrad【[Optionen] Schwierigkeit】*(in einem Spiel gesperrt)*, Umschalt-Klick-Stapelwarteschlange【[VERA] ShiftQueue】, Bauproduktionswarteschlange【[VERA] BuildingProductionQueue】*(nächstes Spiel)*, Automatische Reparatur【[VERA] AutoRepair】, Ares (Auto/Ein/Aus)【[VERA] Ares】*(nächster Start)* |
+| **UI-Optionen** | Seitenleistengröße (Normal/Groß/XL)【[VERA] Seitenleiste】, Seitenleistenspalten 2–5【[VERA] Seitenleistenspalten】, HD-Radar【[VERA] HdRadar】, Glatte Seitenleiste【[VERA] SmoothSidebar】, Gesundheitsleisten (Original/Alle/Nur beschädigte)【[VERA] Gesundheitsleisten】, Tooltips【[Optionen] ToolTips】, Ziellinien【[Optionen] UnitActionLines】, Versteckte Objekte anzeigen【[Options] ShowHidden】, Kompakte Super-Timer【[VERA] CompactSuperTimers】, Gruppierte Super-Timer【[VERA] GroupedSuperTimers】, Detaillierter EVA-Text【[VERA] DetailliertEvaText】, Komforthilfe【[VERA] ConvenienceHelp】; Schaltfläche: Layout bearbeiten *(nur Übereinstimmung)* |
 | **Audiooptionen** | Musiklautstärke【[Audio] ScoreVolume】, Tonlautstärke【[Audio] SoundVolume】, Sprachlautstärke【[Audio] VoiceVolume】 |
 | **Steuerelemente** | Scrollrate【[Optionen] ScrollRate】, Rechtsklick-Befehle【[VERA] RightClickOrders】, Minimap-Beacons【[VERA] MinimapBeacons】, Mausrad-Zoom【[VERA] MouseWheelZoom】, Cursor am Fenster sperren【[VERA] LockCursor】 |
 | **Allgemein** | Sprache【[VERA] Sprache】, Ursprünglicher YR-Stil【[VERA] YROriginalStyle】, Glatte Online-Menüs【[VERA] SmoothOnlineMenus】, HD-Kartenvorschauen【[VERA] HdMapPreviews】*(nicht im Web-Build)*, VERA-Symbol【[VERA] VeraIcon】, Einführung überspringen【[VERA] SkipIntro】*(nächster Start)*, Zeichenfolgentasten anzeigen【[VERA] ShowStringKeys】; Schaltfläche: Nach Updates suchen *(in einem Match gesperrt, nicht im Web-Build)* |
@@ -201,7 +201,6 @@ Entfernen Sie hier ein Element, sobald es repariert ist.
 
 - Ares, Skip Intro, Original YR Style, HD Map Previews und Smooth Online Menus können in einem Match geändert werden, haben dort aber keine Wirkung.
 - Der Schwierigkeitsgrad ist in einem Match immer ausgegraut.
-- Commander Clips sind nur im Scharmützel von Bedeutung, werden aber auch im LAN-Menü im Spiel angezeigt.
 - Leistungsstatistiken, Show String Keys und Skip Intro sind entwicklerorientiert, befinden sich jedoch in den Player-Menüs.
 - Die 4 versteckten Codes des Hauptmenüs (PENGO, THETEAM, HIRES, TOGGLE) geben einen Ton ab, haben aber keine Wirkung.
 

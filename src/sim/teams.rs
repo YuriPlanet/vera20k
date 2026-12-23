@@ -21,7 +21,6 @@
 //! - Names only world parts and plain values; never the team scripts.
 
 use std::any::Any;
-use std::hash::Hasher;
 
 use serde::{Deserialize, Serialize};
 
@@ -56,6 +55,7 @@ use crate::sim::world::TypeTechLevels;
 use crate::sim::world::WorldMap;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
+use crate::util::state_hasher::FrameHasher;
 
 mod arrival;
 mod definitions;
@@ -244,7 +244,7 @@ pub trait TeamRoster: Any + Send + Sync {
     fn teams_in_order(&self) -> Box<dyn Iterator<Item = &dyn TeamView> + '_>;
     /// Whether a live team still names the shared Dummy cell.
     fn retains_dummy_cell(&self, terrain: &ResolvedTerrainGrid) -> bool;
-    fn hash_state(&self, current_frame: i32, hasher: &mut dyn Hasher);
+    fn hash_state(&self, current_frame: i32, hasher: &mut FrameHasher);
 
     /// Latch the member's team's leaving-map byte.
     fn mark_member_team_leaving_map(&mut self, entity_id: u64);
@@ -259,9 +259,6 @@ pub trait TeamRoster: Any + Send + Sync {
     fn pointer_expired(&mut self, expired: u64, all: bool) -> bool;
     /// Detach70D554..70D57B: clear the teams' matching targets.
     fn detach_target(&mut self, target: TargetKind, terrain: Option<&ResolvedTerrainGrid>);
-    /// Refresh the cache of teams on script action 3 before the object turn.
-    fn sync_action3_cache(&mut self);
-
     /// The TeamTypes, TaskForces, ScriptTypes and AITriggerTypes the teams
     /// are built from and run by.
     fn definitions(&self) -> &TeamDefinitions;

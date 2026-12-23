@@ -374,7 +374,7 @@ fn build_relay_spawn_ini_inner(
             .and_then(|x| x.get("role"))
             .map(|r| r.as_str() == Some("Observer"))
             .unwrap_or(false);
-        // Spectators must never carry a start location or team (`cncnet_spawn.rs:691,780`).
+        // Spectators must never carry a start location or team (`src/app/frontend/spawn_ini.rs`).
         let start = if is_observer {
             -2
         } else {

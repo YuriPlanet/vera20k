@@ -243,6 +243,7 @@ impl PreparedSavedGame {
             theater.extension,
             theater_name,
             rules,
+            map.house_colors(),
             Some(&theater.iso_palette),
             Some(&theater.unit_palette),
             Some(&theater.tiberium_palette),
@@ -254,6 +255,7 @@ impl PreparedSavedGame {
             )),
         );
         let mut presentation = init_helpers::finish_presentation_assets(
+            false,
             gpu,
             batch,
             assets,

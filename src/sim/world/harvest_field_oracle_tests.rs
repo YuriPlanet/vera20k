@@ -31,6 +31,7 @@ use crate::sim::miner::MinerState;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::rng::SimRng;
 use crate::sim::tiberium::test_support;
+use crate::sim::vision_fixtures::FogStateFixtures;
 use serde_json::Value;
 
 /// Rows whose supplied answers the Rust scene does not reproduce.
@@ -492,7 +493,7 @@ fn scan_for_tiberium_matches_the_original_ring_scan() {
     let corpus = corpus();
     for (row, context) in rows(&corpus, "scan") {
         let input = &row["input"];
-        let mut s = row_scene(input);
+        let s = row_scene(input);
         compare_reach(&s, row, &context);
         let found = crate::sim::miner::ore_scan::scan_for_tiberium(
             s.sim.playfield_bounds(),

@@ -56,10 +56,14 @@ pub(crate) fn evaluate_late_gates(g: &ImmunityInputs) -> DamageGate {
     {
         return DamageGate::Nullified { clear_damage: true };
     }
-    // 9. Psychedelic/MindControl: allied -> 0; psionics-immune -> 0; building ->
-    //    0; else MindControlled (0 HP, return-code-1 marker).
+    // 9. Psychedelic/MindControl: allied -> 0 (unless Phobos
+    //    `AllowBerzerkOnAllies`); psionics-immune -> 0; building -> 0; else
+    //    MindControlled (0 HP, return-code-1 marker).
     if g.psychedelic {
-        if g.source_house_is_allied || g.psionics_immune || g.target_is_building {
+        if (g.source_house_is_allied && !g.allow_berzerk_on_allies)
+            || g.psionics_immune
+            || g.target_is_building
+        {
             return DamageGate::Nullified {
                 clear_damage: false,
             };

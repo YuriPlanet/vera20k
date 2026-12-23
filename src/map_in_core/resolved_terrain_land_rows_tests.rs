@@ -153,14 +153,14 @@ fn fractional_retail_land_row_reaches_rhino_entry_and_drive() {
         )
         .expect("Rhino enters the fractional Clear row");
     assert_eq!(
-        sim.mover_can_enter(
-            tank,
-            (13, 12),
-            InfantryEntryArgs::REPAIR,
-            EntryQueryMode::CheckLocomotor,
-            rules,
-        )
-        .unwrap(),
+        sim.entry_reads(rules)
+            .mover_can_enter(
+                tank,
+                (13, 12),
+                InfantryEntryArgs::REPAIR,
+                EntryQueryMode::CheckLocomotor
+            )
+            .unwrap(),
         0
     );
     assert!(sim.set_unit_destination(
@@ -225,7 +225,7 @@ fn scenario_overlay_wall_flags_bind_with_the_grid() {
             false,
             0,
         );
-        for id in 0..=u8::MAX {
+        for id in 0u16..=u16::from(u8::MAX) {
             assert_eq!(
                 grid.overlay_passability(i32::from(id)),
                 registry.flags(id).map(|flags| OverlayPassability {

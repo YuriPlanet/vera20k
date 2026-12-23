@@ -40,7 +40,7 @@ Buffer 钩子通过 ParseList（`1005B340` 及其实例化）读取规则里的�
 | `0x47243F` | `1005C680` | 被占领的电脑建筑排队 Guard，不做命运抽取 | 已移植：`capture_manager::decide_unit_fate` |
 | `0x4748A0` | `1005CC40` | ReadPip 不再受“默认值当索引”的失真影响；按整数取值 | 已移植：`IniSection::read_pip`（`rules/ini_value.rs`）；负整数保留当前帧 |
 | `0x4759D4` | `1005CD00` | 越界边的 WriteEdge | 不适用：INI 写入器 |
-| `0x47F9A4` | `1005C6F0` | 墙壁按所有者颜色绘制 | 表现层 |
+| `0x47F9A4` | `1005C6F0` | 墙壁按所有者颜色绘制 | 已移植（表现层）：`app::presentation::instances::overlays` 与 `render::overlay_atlas` 的墙体阵营色重映射 |
 | `0x483BF1`, `0x565215` | `1006ADE0`, `1006AEC0` | 加载的存档保留补给箱：`CellClass::Load` 不再清除 CRATE 或 WCRATE 覆盖物（179、242），Map 的无初始化构造函数也不再清空箱子槽位（#895374，`Misc/Savegame.cpp`） | 等价：每局都保留存档里的补给箱（VERA 不设开关修复的存档错误；`Simulation::restore_map_authority_after_user_load`、`crates::runtime` 测试） |
 | `0x48A4F9` | `1005D070` | 负伤害包按绝对值选择爆炸 | 已移植：`detonation_anim::select_with_context` |
 | `0x4B5EB0`, `0x4B5F9E`, `0x4B619F` | `1005C8B0`, `1005C890`, `1005C870` | 空投舱拖尾无武器时的烟雾、报告除零、未设置时没有 AtmosphereEntry 动画 | 超级武器：DropPod 移动器（`0x004B5B70`、`0x004B6040`）尚无移植 |
@@ -69,7 +69,7 @@ Buffer 钩子通过 ParseList（`1005B340` 及其实例化）读取规则里的�
 | `0x5F698F` | `1005CE70` | GetCell 跳过重复查找 | 不适用：无行为变化 |
 | `0x5F77F0` | `1005CE80` | 格 SHP 用 `delete` 释放 | 不适用：内存 |
 | `0x621B80` | `1005C720` | FillRect 裁剪到表面 | 表现层 |
-| `0x62A2F8` | `1005CF20` | 受害者向上两级死亡时，寄生体会像炸弹一样从受害者身上掉落 | 已移植：`parasite::parasite_pointer_expired`（无测试：寄生体夹具） |
+| `0x62A2F8` | `1005CF20` | 受害者向上两级死亡时，寄生体会像炸弹一样从受害者身上掉落 | 已移植：`parasite::ares_bomb_drop`（无测试：寄生体夹具） |
 | `0x62C2ED`, `0x62CDE8` | `1005CFE0`, `1005CFA0` | 毒气与火焰粒子把 Techno 所有者及其阵营记为攻击者 | 已移植：`particles::gas`、`particles::fire`（无测试：仅归属） |
 | `0x65D8FB`, `0x65EC4A` | `1005D170` | 增援（动作 7、80、107）需要已存在的阵营，而不是多人局中被击败的 `Player@X` | 已移植：`team_script_vm::reinforcements`（无测试） |
 | `0x671152` | `1005D040` | PrismSupportModifier | 先前已移植（`ruleset`） |

@@ -54,30 +54,35 @@ fn scene() -> (Simulation, RuleSet) {
         };
         let (rx, ry, sx, sy, z) = world.to_cell_sub_z();
         let kind = sim.test_parts_mut().interner.intern(name);
-        { let __h_0_object_placement_scope_depth = sim.object_placement_scope_depth(); let __tp = sim.test_parts_owners_mut(); let __tp_map = __tp.map.test_parts_mut(); spawn_anim_at_world(
-            __h_0_object_placement_scope_depth,
-            __tp.substrate,
-            __tp.interner,
-            __tp.terrain_objects,
-            &*__tp.ore_growth_config,
-            __tp.ore_growth_state,
-            &*__tp.session,
-            __tp.scenario_rng,
-            __tp.native_unique_ids,
-            __tp.lifecycle_test_events,
-            __tp.sound_events,
-            __tp.projectiles,
-            __tp.waves,
-            __tp_map.resolved_terrain,
-            &*__tp_map.shared_cell_dummy,
-            __tp_map.overlay_grid,
-            __tp_map.smudge_grid,
-            __tp.dirty_cells,
-            __tp.alpha_shapes,
-            &rules,
-            AnimClassSpawnDescriptor::new(kind, rx, ry, sx, sy, z),
-            world,
-        ) }
+        {
+            let __h_0_object_placement_scope_depth = sim.object_placement_scope_depth();
+            let __tp = sim.test_parts_owners_mut();
+            let __tp_map = __tp.map.test_parts_mut();
+            spawn_anim_at_world(
+                __h_0_object_placement_scope_depth,
+                __tp.substrate,
+                __tp.interner,
+                __tp.terrain_objects,
+                &*__tp.ore_growth_config,
+                __tp.ore_growth_state,
+                &*__tp.session,
+                __tp.scenario_rng,
+                __tp.native_unique_ids,
+                __tp.lifecycle_test_events,
+                __tp.sound_events,
+                __tp.projectiles,
+                __tp_map.resolved_terrain,
+                &*__tp_map.shared_cell_dummy,
+                __tp_map.overlay_grid,
+                __tp_map.smudge_grid,
+                __tp.dirty_cells,
+                __tp.alpha_shapes,
+                &rules,
+                AnimClassSpawnDescriptor::new(kind, rx, ry, sx, sy, z),
+                world,
+                None,
+            )
+        }
         .unwrap();
     }
     (sim, rules)

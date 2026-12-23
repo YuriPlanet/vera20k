@@ -793,7 +793,6 @@ fn fly_takeoff_phase_matches_native_display_reordering_and_gates() {
             &sim.map.resolved_terrain,
             1,
             &rules,
-            None,
         );
         Simulation::submit_entity_display(
             &sim.interner,
@@ -801,7 +800,6 @@ fn fly_takeoff_phase_matches_native_display_reordering_and_gates() {
             &sim.map.resolved_terrain,
             peer,
             &rules,
-            None,
         );
         let rng = sim.scenario_rng.logical_state();
         let admitted = sim.complete_fly_phase(
@@ -876,7 +874,6 @@ fn fly_nonlandable_phase_matches_native_without_display_resubmission() {
             &sim.map.resolved_terrain,
             1,
             &rules,
-            None,
         );
         Simulation::submit_entity_display(
             &sim.interner,
@@ -884,7 +881,6 @@ fn fly_nonlandable_phase_matches_native_without_display_resubmission() {
             &sim.map.resolved_terrain,
             peer,
             &rules,
-            None,
         );
         let rng = sim.scenario_rng.logical_state();
         assert!(!sim.complete_fly_phase(
@@ -947,7 +943,6 @@ fn fly_nonlandable_production_tick_replaces_landing_target_and_restores() {
         &sim.map.resolved_terrain,
         1,
         &rules,
-        None,
     );
     sim.tick_air_movement_with_cell_lists_one(
         1,
@@ -1016,7 +1011,7 @@ fn fly_landing_state_hashes_and_restores_active_and_stashed_instances() {
             let (mut changed, _) = destination_fixture(&row);
             let e = changed.substrate.entities.get_mut(1).unwrap();
             if field == "pitch" {
-                e.flight_attitude = serde_json::from_value(serde_json::json!({
+                *e.flight_attitude_mut() = serde_json::from_value(serde_json::json!({
                     "pitch": SimFixed::lit("0.25")
                 }))
                 .unwrap();
@@ -1081,7 +1076,7 @@ fn fly_landing_state_hashes_and_restores_active_and_stashed_instances() {
             }
             let source = changed.substrate.entities.get(1).unwrap();
             let copy = restored.substrate.entities.get(1).unwrap();
-            assert_eq!(source.flight_attitude, copy.flight_attitude);
+            assert_eq!(source.flight_attitude(), copy.flight_attitude());
             assert_eq!(
                 source.locomotor.as_ref().unwrap().fly_runtime(),
                 copy.locomotor.as_ref().unwrap().fly_runtime()

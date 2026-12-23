@@ -318,7 +318,7 @@ pub fn usage_text() -> String {
         "  -WIN            No effect: full screen is a choice on the Options page.",
         "  -NOAUDIO        Disable music and sound output.",
         "  -ra2            Play original Red Alert 2.",
-        "  -SPAWN          Start an offline CnCNet session from ./spawn.ini.",
+        "  -SPAWN          Start an external launch session from ./spawn.ini.",
         "  --settings-dir <dir>  Read and save VERA.INI in this folder.",
         "  --mod <folder>  Play with the mod in that folder of Mods.",
         "  --no-mod        Play the original game, whatever VERA.INI says.",

@@ -1,8 +1,11 @@
 //! Phobos warhead critical hits through the production detonation path.
 
-use super::world_receiver::{ReceiverRun, apply_area_damage_in_run, commit_projectiles};
+use super::world_receiver::{
+    ReceiverRun, apply_area_damage_in_run, commit_entities, commit_projectiles,
+};
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::combat::EntityDamageEvent;
 use crate::sim::movement::ground_pose::object_get_coords;
 use crate::sim::projectile::{
     ProjectileCoord, ProjectileDetonation, ProjectileDetonationReason, ProjectilePayload,
@@ -68,7 +71,11 @@ fn detonation(
 ) -> ProjectileDetonation {
     let coords = {
         let (target, status) = sim.entities().get_with_status(target).expect("target");
-        object_get_coords(target, status.on_bridge(), sim.map.resolved_terrain.as_ref())
+        object_get_coords(
+            target,
+            status.on_bridge(),
+            sim.map.resolved_terrain.as_ref(),
+        )
     };
     ProjectileDetonation {
         projectile_id: target,
@@ -288,6 +295,66 @@ fn crit_immune_ability_and_target_filter_stop_the_crit() {
     );
 }
 
+/// `Crit.AffectsTarget` follows Phobos `IsStrange`: a 1x1 `UndeploysInto`
+/// building passes the `units` bit, while an ordinary building passes only
+/// the `buildings` bit.
+#[test]
+fn crit_affects_target_classifies_strange_buildings_as_units() {
+    let probe = |filter: &str, building: &str| {
+        let ini = format!(
+            "[Countries]\n0=Americans\n1=Russians\n\
+             [VehicleTypes]\n0=FIRER\n\
+             [BuildingTypes]\n0=PLAIN\n1=STRANGE\n\
+             [WeaponTypes]\n0=GUN\n\
+             [GUN]\nDamage=0\nRange=5\nROF=20\nWarhead=WH\n\
+             [Warheads]\n0=WH\n\
+             [WH]\nCrit.Chance=1.0\nCrit.ExtraDamage=50\n\
+             Crit.AffectsTarget={filter}\n\
+             [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\n\
+             [PLAIN]\nStrength=1000\nArmor=none\n\
+             [STRANGE]\nStrength=1000\nArmor=none\nUndeploysInto=FIRER\n"
+        );
+        let rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &crate::sim::arena_fixture::clear_ground_ini(&ini),
+            &IniFile::from_str("[PLAIN]\nFoundation=1x1\n[STRANGE]\nFoundation=1x1\n"),
+        )
+        .expect("rules");
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_1E);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        sim.resolve_type_handles(&rules);
+        let firer = sim
+            .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+            .expect("firer");
+        let target = sim
+            .spawn_object(building, "Russians", 22, 20, 0, &rules)
+            .expect("building");
+        let before = health(&sim, target);
+        shoot(&mut sim, &rules, "WH", firer, target, 0);
+        before - health(&sim, target)
+    };
+
+    assert_eq!(
+        probe("units", "STRANGE"),
+        50,
+        "a strange building satisfies the units bit"
+    );
+    assert_eq!(
+        probe("units", "PLAIN"),
+        0,
+        "an ordinary building does not satisfy the units bit"
+    );
+    assert_eq!(
+        probe("buildings", "PLAIN"),
+        50,
+        "an ordinary building satisfies the buildings bit"
+    );
+    assert_eq!(
+        probe("buildings", "STRANGE"),
+        0,
+        "a strange building does not satisfy the buildings bit"
+    );
+}
+
 /// `Crit.ActiveChanceAnims` picks one entry with a `RandomRanged(0, len-1)`
 /// draw after the crit and `ReturnWarhead` buffers.
 #[test]
@@ -435,6 +502,303 @@ fn crit_affected_target_anims_keep_the_ordinary_damage_animation() {
         Some("NORMAL".to_owned()),
         "the crit list belongs to the affected targets"
     );
+}
+
+/// `Crit.AnimOnAffectedTargets` spawns the crit animation with the firer as
+/// its Phobos Invoker, so `Damage.DealtByInvoker` and
+/// `Damage.ApplyFirepowerMult` reach the firer's rank multiplier. A null
+/// source id still leaves the resolved house in `InvokerHouse`.
+#[test]
+fn crit_anim_on_affected_targets_keeps_the_phobos_invoker_and_house() {
+    use crate::rules::art_data::ArtRegistry;
+    use crate::sim::world::FrameEffects;
+
+    let rules_ini = IniFile::from_str(
+        "[General]\nPhobos=yes\nVeteranCombat=2\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [VehicleTypes]\n0=FIRER\n1=TARGET\n\
+         [WeaponTypes]\n0=GUN\n\
+         [GUN]\nDamage=0\nRange=5\nROF=20\nWarhead=WH\n\
+         [Warheads]\n0=WH\n1=AWH\n\
+         [WH]\nCrit.Chance=1.0\nCrit.AnimList=CRITANIM\nCrit.AnimOnAffectedTargets=yes\n\
+         AffectsAllies=no\nCellSpread=0\nPercentAtMax=1\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [AWH]\nAffectsAllies=no\nCellSpread=0\nPercentAtMax=1\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Animations]\n0=CRITANIM\n\
+         [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\nVeteranAbilities=FIREPOWER\n\
+         [TARGET]\nStrength=500\nArmor=none\nSpeed=6\n",
+    );
+    let art_ini = IniFile::from_str(
+        "[CRITANIM]\nDamage=10\nDamage.Delay=1\nDamage.DealtByInvoker=yes\n\
+         Damage.ApplyFirepowerMult=yes\nWarhead=AWH\nRate=100\nLoopCount=-1\n",
+    );
+    let build = || {
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini).unwrap();
+        assert!(rules.phobos());
+        let mut art = ArtRegistry::from_ini(&art_ini);
+        art.bind_anim_frame_count_for_test("CRITANIM", 8);
+        rules.install_art_fixture(art);
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_1E);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        sim.resolve_type_handles(&rules);
+        let firer = sim
+            .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+            .expect("firer");
+        let target = sim
+            .spawn_object("TARGET", "Russians", 22, 20, 0, &rules)
+            .expect("target");
+        sim.substrate
+            .entities
+            .get_mut(firer)
+            .unwrap()
+            .veterancy
+            .set_veteran();
+        (sim, rules, firer, target)
+    };
+
+    let (mut sim, rules, firer, target) = build();
+    let firer_house = sim.entities().get(firer).unwrap().owner();
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+    let anim = sim
+        .anims()
+        .find(|(_, anim)| sim.interner.resolve(anim.type_id()) == "CRITANIM")
+        .map(|(id, _)| *id)
+        .expect("crit animation spawned");
+    assert_eq!(
+        sim.anim(anim).unwrap().invoker(),
+        Some(firer),
+        "ApplyCrit stores the source as the Phobos Invoker"
+    );
+    assert_eq!(
+        sim.anim(anim).unwrap().invoker_house(),
+        Some(firer_house),
+        "InvokerHouse is the source house"
+    );
+    let baseline = health(&sim, target);
+    assert_eq!(
+        baseline, 499,
+        "the Crit.AnimOnAffectedTargets no-warhead path floors its 0 extra damage to 1"
+    );
+    sim.session_mut_for_test().set_binary_frame_for_test(100);
+    let mut effects = FrameEffects::empty();
+    // First visit clears the animation's first-AI guard; the next one is its
+    // first damage frame.
+    sim.visit_anim(anim, &rules, None, &mut effects).unwrap();
+    sim.visit_anim(anim, &rules, None, &mut effects).unwrap();
+    assert_eq!(
+        health(&sim, target),
+        baseline - 20,
+        "10 damage times the invoker's veteran FIREPOWER 2"
+    );
+
+    let (mut sim, rules, firer, target) = build();
+    let house = sim.entities().get(firer).unwrap().owner();
+    let warhead = rules.warhead("WH").expect("warhead");
+    let warhead_ref = sim.interner.intern("WH");
+    let impact = detonation(&mut sim, "WH", firer, target, 0).impact;
+    let mut run = ReceiverRun::default();
+    let mut effects = super::effects::DeathEffects::default();
+    super::crit::detonate(
+        &mut sim,
+        &mut run,
+        &rules,
+        None,
+        warhead,
+        warhead_ref,
+        crate::sim::combat::RAD_NO_ATTACKER,
+        Some(house),
+        impact,
+        Some(target),
+        Some(&[]),
+        &mut effects,
+    );
+    run.finish();
+    let anim = sim
+        .anims()
+        .find(|(_, anim)| sim.interner.resolve(anim.type_id()) == "CRITANIM")
+        .map(|(id, _)| *id)
+        .expect("crit animation with null invoker spawned");
+    assert_eq!(
+        sim.anim(anim).unwrap().invoker(),
+        None,
+        "RAD_NO_ATTACKER has no Techno invoker"
+    );
+    assert_eq!(
+        sim.anim(anim).unwrap().invoker_house(),
+        Some(house),
+        "SetInvoker keeps the resolved house even when the invoker is null"
+    );
+}
+
+#[test]
+fn crit_active_chance_anims_keep_the_phobos_invoker_and_house() {
+    use crate::rules::art_data::ArtRegistry;
+
+    let rules_ini = IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [VehicleTypes]\n0=FIRER\n1=TARGET\n\
+         [WeaponTypes]\n0=GUN\n\
+         [GUN]\nDamage=0\nRange=5\nROF=20\nWarhead=WH\n\
+         [Warheads]\n0=WH\n\
+         [WH]\nCrit.Chance=1.0\nCrit.ActiveChanceAnims=CHANCED\n\
+         AffectsAllies=no\nCellSpread=0\nPercentAtMax=1\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Animations]\n0=CHANCED\n\
+         [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\n\
+         [TARGET]\nStrength=500\nArmor=none\nSpeed=6\n",
+    );
+    let art_ini = IniFile::from_str("[CHANCED]\nRate=100\nLoopCount=-1\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini).unwrap();
+    assert!(rules.phobos());
+    let mut art = ArtRegistry::from_ini(&art_ini);
+    art.bind_anim_frame_count_for_test("CHANCED", 8);
+    rules.install_art_fixture(art);
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_1E);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    let firer = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("firer");
+    let target = sim
+        .spawn_object("TARGET", "Russians", 22, 20, 0, &rules)
+        .expect("target");
+    let firer_house = sim.entities().get(firer).unwrap().owner();
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+    let anim = sim
+        .anims()
+        .find(|(_, anim)| sim.interner.resolve(anim.type_id()) == "CHANCED")
+        .map(|(id, _)| *id)
+        .expect("Crit.ActiveChanceAnims animation spawned");
+    assert_eq!(
+        sim.anim(anim).unwrap().invoker(),
+        Some(firer),
+        "ActiveChanceAnims passes the detonation source as Phobos Invoker"
+    );
+    assert_eq!(
+        sim.anim(anim).unwrap().invoker_house(),
+        Some(firer_house),
+        "ActiveChanceAnims passes the resolved house as InvokerHouse"
+    );
+
+    let (mut sim, rules, firer, target) = {
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini).unwrap();
+        let mut art = ArtRegistry::from_ini(&art_ini);
+        art.bind_anim_frame_count_for_test("CHANCED", 8);
+        rules.install_art_fixture(art);
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_1F);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        sim.resolve_type_handles(&rules);
+        let firer = sim
+            .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+            .expect("firer");
+        let target = sim
+            .spawn_object("TARGET", "Russians", 22, 20, 0, &rules)
+            .expect("target");
+        (sim, rules, firer, target)
+    };
+    let house = sim.entities().get(firer).unwrap().owner();
+    let warhead = rules.warhead("WH").expect("warhead");
+    let warhead_ref = sim.interner.intern("WH");
+    let impact = detonation(&mut sim, "WH", firer, target, 0).impact;
+    let mut run = ReceiverRun::default();
+    let mut effects = super::effects::DeathEffects::default();
+    super::crit::detonate(
+        &mut sim,
+        &mut run,
+        &rules,
+        None,
+        warhead,
+        warhead_ref,
+        crate::sim::combat::RAD_NO_ATTACKER,
+        Some(house),
+        impact,
+        Some(target),
+        Some(&[]),
+        &mut effects,
+    );
+    run.finish();
+    let anim = sim
+        .anims()
+        .find(|(_, anim)| sim.interner.resolve(anim.type_id()) == "CHANCED")
+        .map(|(id, _)| *id)
+        .expect("ActiveChanceAnims animation with null source spawned");
+    assert_eq!(
+        sim.anim(anim).unwrap().invoker(),
+        None,
+        "RAD_NO_ATTACKER has no Techno invoker"
+    );
+    assert_eq!(
+        sim.anim(anim).unwrap().invoker_house(),
+        Some(house),
+        "ActiveChanceAnims keeps the resolved house with a null invoker"
+    );
+}
+
+#[test]
+fn crit_anim_list_create_all_keeps_the_phobos_invoker_and_house() {
+    use crate::rules::art_data::ArtRegistry;
+
+    let rules_ini = IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [VehicleTypes]\n0=FIRER\n1=TARGET\n\
+         [WeaponTypes]\n0=GUN\n\
+         [GUN]\nDamage=0\nRange=5\nROF=20\nWarhead=WH\n\
+         [Warheads]\n0=WH\n\
+         [WH]\nCrit.Chance=1.0\nCrit.AnimList=CRITONE,CRITTWO\n\
+         Crit.AnimOnAffectedTargets=yes\nCrit.AnimList.CreateAll=yes\n\
+         AffectsAllies=no\nCellSpread=0\nPercentAtMax=1\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Animations]\n0=CRITONE\n1=CRITTWO\n\
+         [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\n\
+         [TARGET]\nStrength=500\nArmor=none\nSpeed=6\n",
+    );
+    let art_ini =
+        IniFile::from_str("[CRITONE]\nRate=100\nLoopCount=-1\n[CRITTWO]\nRate=100\nLoopCount=-1\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini).unwrap();
+    assert!(rules.phobos());
+    let mut art = ArtRegistry::from_ini(&art_ini);
+    art.bind_anim_frame_count_for_test("CRITONE", 8);
+    art.bind_anim_frame_count_for_test("CRITTWO", 8);
+    rules.install_art_fixture(art);
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_20);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    let firer = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("firer");
+    let target = sim
+        .spawn_object("TARGET", "Russians", 22, 20, 0, &rules)
+        .expect("target");
+    let firer_house = sim.entities().get(firer).unwrap().owner();
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+    let mut spawned = Vec::new();
+    for (id, anim) in sim.anims() {
+        let name = sim.interner.resolve(anim.type_id());
+        if name == "CRITONE" || name == "CRITTWO" {
+            spawned.push((name.to_owned(), *id));
+        }
+    }
+    spawned.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        spawned
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>(),
+        ["CRITONE", "CRITTWO"],
+        "CreateAll spawns every Crit.AnimList entry"
+    );
+    for (name, id) in spawned {
+        let anim = sim.anim(id).unwrap();
+        assert_eq!(
+            anim.invoker(),
+            Some(firer),
+            "{name} keeps the firer as its Phobos Invoker"
+        );
+        assert_eq!(
+            anim.invoker_house(),
+            Some(firer_house),
+            "{name} keeps the resolved house as InvokerHouse"
+        );
+    }
 }
 
 /// `Crit.Warhead` is read with `Read<true>`: a warhead only the key names is
@@ -644,4 +1008,343 @@ fn special_impacts_check_the_rank_of_each_neighbor() {
     };
     assert_eq!(power(target), 2.0);
     assert_eq!(power(veteran), 1.0);
+}
+
+fn direct_damage(sim: &mut Simulation, rules: &RuleSet, attacker: u64, target: u64, damage: i32) {
+    let warhead = sim.interner.intern("WH");
+    let source_house = sim.entities().get(attacker).map(|entity| entity.owner());
+    let event = EntityDamageEvent::area(target, damage, 0, attacker, source_house, warhead);
+    let mut run = ReceiverRun::default();
+    let mut pings = Vec::new();
+    commit_entities(sim, &mut run, &[event], None, rules, None, &mut pings);
+    run.finish();
+}
+
+fn set_health(sim: &mut Simulation, id: u64, health: i32) {
+    sim.substrate
+        .entities
+        .health_mut_for_test(id)
+        .unwrap()
+        .set_for_test(health);
+}
+
+fn register_passive_neutral(sim: &mut Simulation) {
+    let name = sim.interner.intern("Neutral");
+    let mut house = crate::sim::house_state::HouseState::new(name, 2, Some(name), false, 0, 10);
+    house.make_multiplay_passive();
+    sim.register_house(house);
+}
+
+/// `TechnoExt::IsHealthInThreshold`: `(above, below]`; `above` is strict for
+/// positive health and inclusive for non-positive health; zero health with
+/// zero strength passes unconditionally; positive health over zero strength is
+/// native `inf` and misses every finite upper bound.
+#[test]
+fn warhead_health_threshold_matches_native_interval_boundaries() {
+    use super::health_in_threshold;
+
+    assert!(!health_in_threshold(500, 1000, 0.5, 0.75));
+    assert!(health_in_threshold(501, 1000, 0.5, 0.75));
+    assert!(health_in_threshold(750, 1000, 0.5, 0.75));
+    assert!(!health_in_threshold(751, 1000, 0.5, 0.75));
+    assert!(health_in_threshold(0, 1000, 0.0, 1.0));
+    assert!(!health_in_threshold(0, 1000, 0.1, 1.0));
+    assert!(health_in_threshold(-50, 1000, -0.1, 1.0));
+    assert!(health_in_threshold(0, 0, 2.0, -1.0));
+    assert!(health_in_threshold(-1, 0, 2.0, -1.0));
+    assert!(!health_in_threshold(1, 0, 0.0, 1.0));
+}
+
+/// ReceiveDamage gate for both percent keys: full health passes `AffectsAbove`
+/// and fails `AffectsBelow`; equality with the lower bound fails `AffectsAbove`
+/// (strict `>`); refusal zeroes the hook input and native's low-damage floor
+/// leaves one point.
+#[test]
+fn receive_damage_gate_enforces_health_bounds_and_native_floor() {
+    let (mut sim, rules, firer, target) =
+        scene("", "AffectsBelowPercent=0.5\n", "", "", "Russians");
+    direct_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(health(&sim, target), 499, "full health is above 50%");
+    set_health(&mut sim, target, 200);
+    direct_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(health(&sim, target), 100, "40% passes below 50%");
+
+    let (mut sim, rules, firer, target) =
+        scene("", "AffectsAbovePercent=0.5\n", "", "", "Russians");
+    direct_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(health(&sim, target), 400, "100% passes above 50%");
+    set_health(&mut sim, target, 250);
+    direct_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(health(&sim, target), 249, "equality fails strict above");
+    set_health(&mut sim, target, 251);
+    direct_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(health(&sim, target), 151, "50.2% passes above 50%");
+}
+
+/// ReceiveDamage gate runs before the native `IgnoreDefenses` branch: a
+/// refused direct call zeroes the hook input and skips the floor, so health
+/// stays unchanged.
+#[test]
+fn receive_damage_gate_applies_to_ignore_defenses_calls() {
+    let (mut sim, rules, firer, target) =
+        scene("", "AffectsBelowPercent=0.5\n", "", "", "Russians");
+    let warhead = sim.interner.intern("WH");
+    let source_house = sim.entities().get(firer).map(|entity| entity.owner());
+    let event = EntityDamageEvent::direct_receiver(
+        target,
+        100,
+        0,
+        firer,
+        source_house,
+        warhead,
+        crate::sim::combat::ReceiverCallFlags {
+            ignore_defenses: true,
+            arg6: false,
+        },
+    );
+    let mut run = ReceiverRun::default();
+    let mut pings = Vec::new();
+    commit_entities(&mut sim, &mut run, &[event], None, &rules, None, &mut pings);
+    run.finish();
+    assert_eq!(health(&sim, target), 500);
+}
+
+/// ReceiveDamage gate honours `AffectsVeterancy`: a veteran fails the rookie
+/// mask and takes the floor point, a rookie passes and takes the full hit.
+#[test]
+fn receive_damage_gate_enforces_affects_veterancy() {
+    let (mut sim, rules, firer, target) =
+        scene("", "AffectsVeterancy=rookie\n", "", "", "Russians");
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .veterancy
+        .set_veteran();
+    direct_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(health(&sim, target), 499);
+    set_health(&mut sim, target, 500);
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .veterancy
+        .set_rookie();
+    direct_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(health(&sim, target), 400);
+}
+
+/// ReceiveDamage gate honours `AffectsNeutral`: `no` filters a passive neutral
+/// target even when it is not an ally, but leaves an ordinary enemy untouched.
+#[test]
+fn receive_damage_gate_enforces_affects_neutral() {
+    for (warhead, neutral, expected) in [
+        ("AffectsNeutral=yes\n", true, 400),
+        ("AffectsNeutral=no\n", true, 499),
+        ("AffectsNeutral=no\n", false, 400),
+    ] {
+        let (mut sim, rules, firer, target) = scene("", warhead, "", "", "Russians");
+        if neutral {
+            let owner = sim.entities().get(target).unwrap().owner();
+            sim.houses.get_mut(&owner).unwrap().make_multiplay_passive();
+        }
+        direct_damage(&mut sim, &rules, firer, target, 100);
+        assert_eq!(
+            health(&sim, target),
+            expected,
+            "{warhead} neutral={neutral}"
+        );
+    }
+}
+
+/// A refused ReceiveDamage skips the Phobos shield stage too: the target still
+/// takes native's one-point floor and the shield stays full.
+#[test]
+fn receive_damage_refusal_skips_shield_and_keeps_one_point_floor() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "AffectsBelowPercent=0.5\nCellSpread=0\nPercentAtMax=1\n",
+        "ShieldType=TestShield\n",
+        "[ShieldTypes]\n0=TestShield\n[TestShield]\nStrength=100\nInitialStrength=100\nArmor=none\n",
+        "Russians",
+    );
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .seldom
+        .shield = Some(Box::new(crate::sim::shield::ShieldState::new(
+        "TestShield".to_owned(),
+        100,
+        100,
+    )));
+    direct_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(health(&sim, target), 499);
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(target)
+            .unwrap()
+            .seldom
+            .shield
+            .as_ref()
+            .unwrap()
+            .hp(),
+        100
+    );
+}
+
+/// `WarheadTypeExt::CanTargetHouse` and `CanAffectTarget` run for every
+/// CellSpread target, not only special impacts: an ordinary detonation attaches
+/// the Phobos effect only to targets that pass both percent bounds, the
+/// veterancy mask and `AffectsNeutral`.
+#[test]
+fn ordinary_cell_spread_pass_honors_all_trigger_bounds() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "CellSpread=2\nAffectsBelowPercent=0.5\nAffectsAbovePercent=0.1\n\
+         AffectsVeterancy=rookie\nAffectsNeutral=no\nAttachEffect.AttachTypes=MARK\n",
+        "",
+        "[AttachEffectTypes]\n0=MARK\n[MARK]\nDuration=30\nFirepowerMultiplier=2\n",
+        "Russians",
+    );
+    set_health(&mut sim, target, 200);
+    let low_rookie = sim
+        .spawn_object("TARGET", "Russians", 23, 20, 0, &rules)
+        .unwrap();
+    set_health(&mut sim, low_rookie, 200);
+    let high_rookie = sim
+        .spawn_object("TARGET", "Russians", 21, 20, 0, &rules)
+        .unwrap();
+    let low_veteran = sim
+        .spawn_object("TARGET", "Russians", 22, 21, 0, &rules)
+        .unwrap();
+    set_health(&mut sim, low_veteran, 200);
+    sim.substrate
+        .entities
+        .get_mut(low_veteran)
+        .unwrap()
+        .veterancy
+        .set_veteran();
+    let too_low_rookie = sim
+        .spawn_object("TARGET", "Russians", 23, 21, 0, &rules)
+        .unwrap();
+    set_health(&mut sim, too_low_rookie, 40);
+    register_passive_neutral(&mut sim);
+    let neutral = sim
+        .spawn_object("TARGET", "Neutral", 21, 21, 0, &rules)
+        .unwrap();
+    set_health(&mut sim, neutral, 200);
+    shoot(&mut sim, &rules, "WH", firer, target, 10);
+    let power = |id| {
+        sim.entities()
+            .get(id)
+            .unwrap()
+            .phobos_stat_multipliers()
+            .firepower
+    };
+    assert_eq!(power(target), 2.0, "40% rookie passes both bounds");
+    assert_eq!(power(low_rookie), 2.0, "neighbor passes both bounds");
+    assert_eq!(power(high_rookie), 1.0, "full health fails below 50%");
+    assert_eq!(power(low_veteran), 1.0, "veteran fails rookie mask");
+    assert_eq!(power(too_low_rookie), 1.0, "8% fails above 10%");
+    assert_eq!(power(neutral), 1.0, "neutral fails AffectsNeutral=no");
+}
+
+/// `AffectsNeutral=yes` lets a neutral target through the ordinary
+/// CellSpread per-target pass, even when it is neither owner nor enemy.
+#[test]
+fn ordinary_cell_spread_allows_neutral_when_affects_neutral_is_yes() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "CellSpread=2\nAffectsNeutral=yes\nAttachEffect.AttachTypes=MARK\n",
+        "",
+        "[AttachEffectTypes]\n0=MARK\n[MARK]\nDuration=30\nFirepowerMultiplier=2\n",
+        "Russians",
+    );
+    register_passive_neutral(&mut sim);
+    let neutral = sim
+        .spawn_object("TARGET", "Neutral", 21, 21, 0, &rules)
+        .unwrap();
+    set_health(&mut sim, neutral, 200);
+    shoot(&mut sim, &rules, "WH", firer, target, 10);
+    let power = sim
+        .entities()
+        .get(neutral)
+        .unwrap()
+        .phobos_stat_multipliers()
+        .firepower;
+    assert_eq!(power, 2.0);
+}
+
+/// Even with `AffectsNeutral=yes`, an allied neutral target still obeys
+/// `AffectsAllies`: `no` rejects it while `yes` accepts it.
+#[test]
+fn ordinary_cell_spread_allied_neutral_obeys_affects_allies() {
+    for (allies, expected) in [("yes", 2.0), ("no", 1.0)] {
+        let warhead = format!(
+            "CellSpread=2\nAffectsNeutral=yes\nAffectsAllies={allies}\n\
+             AttachEffect.AttachTypes=MARK\n"
+        );
+        let (mut sim, rules, firer, target) = scene(
+            "",
+            &warhead,
+            "",
+            "[AttachEffectTypes]\n0=MARK\n[MARK]\nDuration=30\nFirepowerMultiplier=2\n",
+            "Russians",
+        );
+        register_passive_neutral(&mut sim);
+        sim.house_alliances.as_map_mut_for_test().insert(
+            "AMERICANS".to_owned(),
+            std::collections::BTreeSet::from(["NEUTRAL".to_owned()]),
+        );
+        let neutral = sim
+            .spawn_object("TARGET", "Neutral", 21, 21, 0, &rules)
+            .unwrap();
+        set_health(&mut sim, neutral, 200);
+        shoot(&mut sim, &rules, "WH", firer, target, 10);
+        let power = sim
+            .entities()
+            .get(neutral)
+            .unwrap()
+            .phobos_stat_multipliers()
+            .firepower;
+        assert_eq!(power, expected, "AffectsAllies={allies}");
+    }
+}
+
+/// `EffectsRequireVerses` (default true) gates Phobos per-target effects: a
+/// target whose armor has 0% Verses gets no AttachEffect under the default,
+/// while `EffectsRequireVerses=no` applies it without changing native damage.
+#[test]
+fn effects_require_verses_gates_phobos_per_target_effects() {
+    let sections = "[AttachEffectTypes]\n0=MARK\n[MARK]\nDuration=30\nFirepowerMultiplier=2\n";
+    for (warhead, expected_power) in [
+        (
+            "EffectsRequireVerses=yes\nVerses=0%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             AttachEffect.AttachTypes=MARK\n",
+            1.0,
+        ),
+        (
+            "EffectsRequireVerses=no\nVerses=0%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             AttachEffect.AttachTypes=MARK\n",
+            2.0,
+        ),
+    ] {
+        let (mut sim, rules, firer, target) = scene("", warhead, "", sections, "Russians");
+        let before = health(&sim, target);
+        shoot(&mut sim, &rules, "WH", firer, target, 40);
+        let power = sim
+            .entities()
+            .get(target)
+            .unwrap()
+            .phobos_stat_multipliers()
+            .firepower;
+        assert_eq!(power, expected_power, "{warhead}");
+        assert_eq!(
+            health(&sim, target),
+            before,
+            "{warhead} leaves the native damage unchanged"
+        );
+    }
 }

@@ -138,6 +138,11 @@ pub struct ProjectileType {
     /// Phobos `ClusterScatter.Min=`/`Max=` (`Valueable<Leptons>`).
     pub cluster_scatter_min: i32,
     pub cluster_scatter_max: i32,
+    /// Phobos `BulletTypeExt::BallisticScatter_Min/Max` (`Nullable<Leptons>`):
+    /// the Inviso flak hook at `0x4687F8` reads these separately from Ares's
+    /// `BulletTypeExt` scatter bounds (which FireAt's scatter hooks read).
+    pub(crate) phobos_ballistic_scatter_min: Option<i32>,
+    pub(crate) phobos_ballistic_scatter_max: Option<i32>,
     /// Number of shrapnel fragments on impact. (+0x2B8) Its magnitude is at
     /// most [`SHRAPNEL_COUNT_LIMIT`].
     pub shrapnel_count: i32,
@@ -441,6 +446,19 @@ impl ProjectileType {
         }
     }
 
+    /// `BallisticScatter.Min/Max` override for the Phobos `0x4687F8` Inviso
+    /// flak hook: unset bounds keep the hook's `0` and
+    /// `[CombatDamage] BallisticScatter=` defaults. These are the Phobos
+    /// `Nullable<Leptons>` values, separate from the Ares `BulletTypeExt`
+    /// bounds FireAt reads.
+    pub fn phobos_flak_scatter_bounds(&self, ballistic_scatter: i32) -> (i32, i32) {
+        (
+            self.phobos_ballistic_scatter_min.unwrap_or(0),
+            self.phobos_ballistic_scatter_max
+                .unwrap_or(ballistic_scatter),
+        )
+    }
+
     /// The type's own `Gravity=` value, independent of the switch. The
     /// configuration identity hashes authored keys even while Phobos is off.
     pub(crate) fn authored_gravity(&self) -> Option<NativeF64Bits> {
@@ -479,6 +497,12 @@ impl ProjectileType {
         section: &IniSection,
         image_section: Option<&IniSection>,
     ) -> Self {
+        let phobos_ballistic_scatter_min = crate::rules::phobos_switch::phobos_read(|| {
+            section.read_phobos_nullable_leptons("BallisticScatter.Min", None)
+        });
+        let phobos_ballistic_scatter_max = crate::rules::phobos_switch::phobos_read(|| {
+            section.read_phobos_nullable_leptons("BallisticScatter.Max", None)
+        });
         let mut result = Self {
             id: id.to_string(),
             alpha_image: section.read_object_alpha_image(""),
@@ -523,6 +547,8 @@ impl ProjectileType {
             cluster_scatter_max: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_leptons("ClusterScatter.Max", 0x200)
             }),
+            phobos_ballistic_scatter_min,
+            phobos_ballistic_scatter_max,
             shrapnel_count: section
                 .read_int("ShrapnelCount", 0)
                 .clamp(-SHRAPNEL_COUNT_LIMIT, SHRAPNEL_COUNT_LIMIT),
@@ -565,9 +591,12 @@ impl ProjectileType {
             bullet_type_ext: if crate::rules::ares_switch::ares_way() {
                 crate::rules::ares_bullet_type::BulletTypeExtRules::from_section(section)
             } else {
-                crate::rules::ares_bullet_type::BulletTypeExtRules::from_phobos_scatter_only(
-                    section,
-                )
+                // Keep the Ares FireAt fallback fields populated for a game
+                // that enables Ares by keys without shipping `ares.mix`.
+                let mut ext = crate::rules::ares_bullet_type::BulletTypeExtRules::default();
+                ext.ballistic_scatter_min = phobos_ballistic_scatter_min;
+                ext.ballistic_scatter_max = phobos_ballistic_scatter_max;
+                ext
             },
             image: None,
             image_loads: Vec::new(),
@@ -850,18 +879,76 @@ mod tests {
             4 * crate::util::lepton::LEPTONS_PER_CELL_I32
         );
         assert_eq!(
-            proj.bullet_type_ext.ballistic_scatter_min,
+            proj.phobos_ballistic_scatter_min,
             Some(crate::util::lepton::LEPTONS_PER_CELL_I32)
         );
         assert!(
-            proj.bullet_type_ext.ballistic_scatter_max.is_some(),
-            "Phobos reads the Ares-owned scatter fields when Ares is off"
+            proj.phobos_ballistic_scatter_max.is_some(),
+            "Phobos reads its own Ares-owned scatter fields when Ares is off"
+        );
+        assert_eq!(
+            proj.bullet_type_ext.ballistic_scatter_min,
+            proj.phobos_ballistic_scatter_min
+        );
+        assert_eq!(
+            proj.bullet_type_ext.ballistic_scatter_max,
+            proj.phobos_ballistic_scatter_max
         );
         assert_eq!(proj.shrapnel_affects_ground, Some(true));
         assert_eq!(proj.shrapnel_affects_buildings, Some(true));
         assert_eq!(proj.shrapnel_ignore_hit_buildings, Some(true));
         assert_eq!(proj.shrapnel_use_weapon_targeting, Some(true));
         assert_eq!(proj.shrapnel_obey_warhead_trigger_conditions, Some(false));
+    }
+
+    #[test]
+    fn ares_and_phobos_scatter_bounds_use_their_own_nullable_parsers() {
+        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+        use crate::rules::ruleset::RuleSet;
+
+        let base = IniFile::from_str(
+            "[General]\nPhobos=yes\n\
+             [VehicleTypes]\n0=UNIT\n\
+             [UNIT]\nPrimary=GUN\n\
+             [GUN]\nProjectile=SHOT\nRange=4\n\
+             [SHOT]\nBallisticScatter.Min=1\nBallisticScatter.Max=2\n",
+        );
+        let mut layers = RulesLayerStack::new(base).with_ares_mix(true);
+        layers.push(
+            RulesLayerKind::Scenario,
+            IniFile::from_str(
+                "[SHOT]\nBallisticScatter.Min=<default>\nBallisticScatter.Max=none\n",
+            ),
+        );
+        let rules = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
+        assert!(rules.ares(), "ares.mix turns Ares on");
+        assert!(rules.phobos());
+        let shot = rules.projectile("SHOT").unwrap();
+        assert_eq!(
+            shot.bullet_type_ext.ballistic_scatter_min,
+            Some(crate::util::lepton::LEPTONS_PER_CELL_I32),
+            "Ares Nullable keeps the previous value on <default>"
+        );
+        assert_eq!(
+            shot.bullet_type_ext.ballistic_scatter_max,
+            Some(2 * crate::util::lepton::LEPTONS_PER_CELL_I32),
+            "Ares Nullable keeps the previous value on none"
+        );
+        assert_eq!(shot.phobos_ballistic_scatter_min, None);
+        assert_eq!(shot.phobos_ballistic_scatter_max, None);
+        let default_max = rules.combat_damage.ballistic_scatter;
+        assert_eq!(
+            shot.phobos_flak_scatter_bounds(default_max),
+            (0, default_max)
+        );
+        assert_eq!(
+            shot.bullet_type_ext
+                .launch_scatter_bounds(true, default_max),
+            (
+                crate::util::lepton::LEPTONS_PER_CELL_I32,
+                2 * crate::util::lepton::LEPTONS_PER_CELL_I32
+            )
+        );
     }
 }
 

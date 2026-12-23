@@ -1,6 +1,6 @@
 import type { SkirmishPreset } from '../backend/tauriBridge';
 import { persistConfig } from '../state/persistence';
-import { currentDefaults, isSpeed, skirmishSpeed } from '../state/matchDefaults';
+import { isSpeed, skirmishSpeed } from '../state/matchDefaults';
 import { esc, state, tr } from '../state/store';
 import { offlineSpeedLabel } from '../ui/matchChoices';
 import { playText as t } from './playText';
@@ -26,7 +26,7 @@ function describe(rules: SkirmishPreset) {
   ].filter(Boolean).join(' · ');
 }
 
-export function openRulePresets(modes: number[], render: () => void, setOriginalAi: (enabled: boolean) => Promise<void>) {
+export function openRulePresets(modes: number[], render: () => void) {
   const dialog = document.createElement('dialog');
   dialog.className = 'rule-presets floating-glass';
   dialog.setAttribute('aria-labelledby', 'preset-title');
@@ -91,7 +91,6 @@ export function openRulePresets(modes: number[], render: () => void, setOriginal
     if (previousMode !== preset.gameMode) alignSkirmishTeams();
     if (reset) {
       state.skirmish.cheats = false;
-      if (currentDefaults()?.originalAi) void setOriginalAi(false);
     }
     void persistConfig();
     dialog.close();

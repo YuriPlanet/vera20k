@@ -241,7 +241,7 @@ fn vehicle_passenger_escape_matches_native_caller_scatter() {
             .unwrap();
             let (entity, mission) = sim.substrate.entities.get_mut_with_mission(id).unwrap();
             assert_eq!(
-                entity.seldom.mega_mission,
+                *entity.seldom.mega_mission,
                 crate::sim::mission::mega_mission::MegaMission::default(),
                 "{name}: Rust Foot constructor has no saved mission or payload"
             );

@@ -4,7 +4,7 @@
 
 use super::{DecodedRelayGrant, LiveService, wire};
 use crate::app::external_launch::ExternalMatchResult;
-use crate::app::frontend::cncnet_spawn::SpawnExpectations;
+use crate::app::frontend::spawn_ini::SpawnExpectations;
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::spawn_room::{self, SpawnRoom};

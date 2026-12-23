@@ -96,6 +96,11 @@ fn traced_on_a_game_stack() -> u32 {
 pub fn traced_snapshot_layout() -> u32 {
     let description = save_codec::layout::describe::<GameSnapshot>()
         .unwrap_or_else(|error| panic!("cannot describe the snapshot layout: {error}"));
+    layout_id(&description)
+}
+
+/// The id of the layout that `description` describes.
+fn layout_id(description: &str) -> u32 {
     let digest = crate::util::sha256::sha256_bytes(description.as_bytes());
     u32::from_le_bytes([digest[0], digest[1], digest[2], digest[3]]) | 0x8000_0000
 }
@@ -732,6 +737,7 @@ impl GameSnapshot {
         crate::sim::game_entity::clear_legacy_bomb_decode();
         crate::sim::game_entity::clear_legacy_miner_decode();
         crate::sim::game_entity::clear_legacy_slave_manager_decode();
+        crate::sim::game_entity::clear_legacy_spawn_manager_decode();
         let mut snapshot = Self::decode_world(bytes)?;
         snapshot.install_manager_stores();
         Ok(snapshot)
@@ -762,6 +768,7 @@ impl GameSnapshot {
             previous,
             &mut Vec::new(),
             &mut removed,
+            &mut Vec::new(),
         )?;
         Ok(removed)
     }
@@ -782,8 +789,42 @@ impl GameSnapshot {
             previous,
             &mut inserted,
             &mut Vec::new(),
+            &mut Vec::new(),
         )?;
         Ok(inserted)
+    }
+
+    /// Write this snapshot as a historical layout wrote it, additionally
+    /// dropping `extra_absent_fields` so a test can prove a missing history
+    /// entry fails instead of relying on the table under test.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn serialize_previous_for_test(
+        &self,
+        layout: u32,
+        extra_absent_fields: &'static [(&'static str, &'static [&'static str])],
+    ) -> Result<Option<Vec<u8>>, SnapshotError> {
+        let Some(base) = migration::previous_layout(layout) else {
+            return Ok(None);
+        };
+        let mut absent_fields = base.absent_fields.to_vec();
+        for &entry in extra_absent_fields {
+            if !absent_fields.contains(&entry) {
+                absent_fields.push(entry);
+            }
+        }
+        let absent_fields: &'static _ = Box::leak(absent_fields.into_boxed_slice());
+        let previous = save_codec::PreviousLayout {
+            absent_fields,
+            ..base
+        };
+        let mut bytes = save_codec::serialize_previous(self, &previous)?;
+        let preamble = save_codec::serialize(&GameSnapshotPreamble {
+            product_magic: SNAPSHOT_PRODUCT_MAGIC,
+            envelope_version: SNAPSHOT_ENVELOPE_VERSION,
+            layout,
+        })?;
+        bytes[..preamble.len()].copy_from_slice(&preamble);
+        Ok(Some(bytes))
     }
 
     /// Put the saved manager tables into the stores and rebuild every entity
@@ -877,6 +918,7 @@ impl GameSnapshot {
         crate::sim::game_entity::clear_legacy_bomb_decode();
         crate::sim::game_entity::clear_legacy_miner_decode();
         crate::sim::game_entity::clear_legacy_slave_manager_decode();
+        crate::sim::game_entity::clear_legacy_spawn_manager_decode();
         let mut snapshot = Self::decode_world(bytes)?;
         Self::validate_admitted(&mut snapshot)?;
         snapshot.install_manager_stores();
@@ -1016,6 +1058,9 @@ impl GameSnapshotHeader {
 
 #[cfg(all(test, tests_sim_snapshot))]
 mod tests;
+
+#[cfg(test)] // shared by test groups
+mod frozen_saves;
 
 // These files were written by the stock desktop release configurations.
 #[cfg(all(test, tests_release_save_tests, not(feature = "phobos")))]

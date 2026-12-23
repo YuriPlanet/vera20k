@@ -84,13 +84,13 @@ from the retained Country identity. `File.LoadScreenPAL` and the loading text
 color bind before Full_Init; the background filename and `LoadScreenText` labels
 bind after its second primary Country read and before Type reset. The loading
 attempt retains that resolved palette until it retires, instead of reopening a
-later Country palette. CnCNet's offline route admits Countries through the same
+later Country palette. The `-SPAWN` offline route admits Countries through the same
 reader without replaying cached shell settings or consuming a PortPool RNG draw.
 Campaign, observer and generated-map presentation retain their existing paths;
 country row flags and status use the country presentation chain, and this
 support does not certify whole-frame parity.
 
-For offline CnCNet campaign launches using the game's BATTLEMD catalog, VERA passes the client's explicit `Scenario`
+For offline `-SPAWN` campaign launches using the game's BATTLEMD catalog, VERA passes the client's explicit `Scenario`
 independently of campaign record 0, as the upstream spawner's
 `StartScenario(ScenarioName, 1, 0)` call does. The retained first record supplies its real CD,
 final movie and continuation identity even when its authored Scenario differs. `CampaignID`
@@ -100,6 +100,15 @@ game keeps the Side 0/1 admission. This does not change named campaigns in VERA'
 The [native prefix controls](../../tools/input_oracle/campaign_start_prefix.md) demonstrate
 filename/index/CD independence; they do not certify the installed legacy mod spawner,
 complete mission loading or all downstream campaign extensions.
+
+In Yuri's Revenge, **Single Player → New Campaign** shows the
+[campaign list](https://ares-developers.github.io/Ares-docs/ui-features/campaignlist.html)
+when `[UISettings] CampaignList=yes` appears in `uimd.ini` or a file it includes.
+The menu accepts `[#include]` and `[$Include]`. If both are present, `[$Include]` wins.
+With Ares set to Auto, this works even without `ares.mix` or Ares gameplay keys.
+It leaves gameplay unchanged. The list uses `[Battles]` in `battlemd.ini` and hides
+`DebugOnly=yes` entries unless `ShowDebugCampaigns=yes`. RA2 mode and launcher
+mission lists keep their own menus.
 
 When a mod supplies a launcher mission list, a matching `Scenario` starts the
 listed mission with its CD and final movie. Disabled missions are refused.

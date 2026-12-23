@@ -206,6 +206,7 @@ fn ra2_a_computer_on_the_humans_team_stays_its_ally() {
         commander: None,
         ai_profile: crate::rules::vera_ai::AiProfile::Vera,
         previous_vera: false,
+        bot_seat: false,
     };
     let mut sim = Simulation::with_seed(9);
     sim.session
@@ -263,6 +264,7 @@ fn computer_paranoid_needs_allies_allowed_and_no_computer_team() {
         commander: None,
         ai_profile: crate::rules::vera_ai::AiProfile::Vera,
         previous_vera: false,
+        bot_seat: false,
     };
     for (human_team, computer_team, paranoid_runs) in [
         (LaunchTeam::Team(0), LaunchTeam::None, true),
@@ -504,10 +506,7 @@ fn ally_matrix_answers_as_the_graph_through_ally_writes() {
     );
     sim.apply_call_follow_ups_for_test(&rules);
     assert!(
-        sim.house_alliances
-            .matrix
-            .get()
-            .is_some_and(Option::is_some),
+        sim.house_alliances.matrix_built_for_test(),
         "a write between two rows keeps the matrix"
     );
     agree(&sim, &ids);
@@ -566,7 +565,7 @@ fn a_detached_copy_keeps_the_built_matrix() {
     let interner = sim.interner.clone();
     let copy = sim.house_alliances.detached(&sim.interner, &interner);
     assert!(
-        copy.matrix.get().is_some_and(Option::is_some),
+        copy.matrix_built_for_test(),
         "the copy starts with the matrix built"
     );
     assert!(
@@ -1048,4 +1047,90 @@ fn asker_allies_matches_house_alliances_across_ffa_asymmetric_and_unindexed_hous
             );
         }
     }
+}
+
+#[test]
+fn repeated_scenario_house_names_keep_separate_diplomacy_and_paranoid_groups() {
+    let rules = rules();
+    let (mut sim, ids) = sim_with(
+        &rules,
+        &[
+            ("Player", "Americans", true),
+            ("GDI", "Russians", false),
+            ("\0HOUSE:1:GDI", "Russians", false),
+            ("Nod", "Russians", false),
+        ],
+    );
+    sim.houses
+        .get_mut(&ids[2])
+        .unwrap()
+        .initialize_scenario_name("GDI");
+
+    assert_eq!(
+        super::maps_keyed_like(&sim.interner, &sim.houses, ids[1]),
+        BTreeSet::from([ids[1]])
+    );
+    assert_eq!(
+        super::maps_keyed_like(&sim.interner, &sim.houses, ids[2]),
+        BTreeSet::from([ids[2]])
+    );
+
+    paranoid(&mut sim, &rules);
+    assert_eq!(allies(&sim, "Player"), set(&[]));
+    assert_eq!(allies(&sim, "GDI"), set(&["\0HOUSE:1:GDI", "NOD"]));
+    assert_eq!(allies(&sim, "\0HOUSE:1:GDI"), set(&["GDI", "NOD"]));
+    assert_eq!(allies(&sim, "NOD"), set(&["GDI", "\0HOUSE:1:GDI"]));
+    for id in &ids[1..=2] {
+        assert_eq!(sim.houses[id].grudge_scores().get(&ids[0]), Some(&1));
+        assert_eq!(sim.houses[id].enemy_house(), Some(ids[0]));
+    }
+}
+
+#[test]
+fn make_ally_keys_repeated_scenario_houses_by_internal_identity() {
+    let rules = rules();
+    let (mut sim, ids) = sim_with(
+        &rules,
+        &[
+            ("Player", "Americans", true),
+            ("GDI", "Americans", false),
+            ("\0HOUSE:1:GDI", "Americans", false),
+            ("Nod", "Russians", false),
+        ],
+    );
+    sim.houses
+        .get_mut(&ids[2])
+        .unwrap()
+        .initialize_scenario_name("GDI");
+    make_ally(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &*sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        ids[1],
+        ids[2],
+        &rules,
+        None,
+        &mut FrameEffects::default(),
+        false,
+    );
+    sim.apply_call_follow_ups_for_test(&rules);
+    assert_eq!(allies(&sim, "GDI"), set(&["\0HOUSE:1:GDI"]));
+    assert_eq!(allies(&sim, "\0HOUSE:1:GDI"), set(&[]));
+    assert_eq!(allies(&sim, "NOD"), set(&[]));
+    assert_eq!(allies(&sim, "PLAYER"), set(&[]));
 }

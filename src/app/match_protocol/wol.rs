@@ -75,6 +75,9 @@ pub struct WolLoginAccepted {
     /// VERA: the lobby turns the in-match chat box on in its matches
     /// (`chat_box`, docs/en/lobby-protocol.md "Chat box").
     pub chat_box: bool,
+    /// VERA: the lobby carries the host's call for Accept
+    /// (`start_prompt`, docs/en/lobby-protocol.md "Start prompt").
+    pub start_prompt: bool,
 }
 
 /// One ladder record (`0x6C` bytes) of the ladder sink

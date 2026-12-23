@@ -75,7 +75,7 @@ python -m tools.end_game_cards --sources <ra3-art-dir> --out <game-dir>
 
 ## 时序
 
-在 `Custom End Game Movie` **开启**、且被击败的电脑指挥官有一段失败片段时：
+在 `CustomEndGameMovie=yes`、且被击败的电脑指挥官有一段失败片段时：
 
 1. 最后一名对手倒下：结局判定的卡片在横幅槽中升起——规则集指定了国家就用该国自己的图片，否则用原版图片——同时片段在雷达窗口开始播放。两者共占屏幕：卡片居中于战术视图，片段在旁边的雷达窗口播放；
 2. 战场继续按原版的 `SavourDelay` 运行，随后结果发布、战场停止；无论开关关闭、回放还是无头运行，都停在同一帧。结果自己的台词（“你胜利了”或“你已失败”）在没有片段挡路时立刻说出；
@@ -92,13 +92,15 @@ python -m tools.end_game_cards --sources <ra3-art-dir> --out <game-dir>
 
 ## 开关
 
-“选项”里的三个切换，以 `[VERA]` 键存进 `VERA.INI`，默认全开：
+`VERA.INI` 的 `[VERA]` 下有三个键，默认均为 `no`，任何菜单都不显示它们。请先退出游戏，把需要的键设为 `yes`，再重新启动：
 
-| 选项 | `[VERA]` 键 | 控制什么 |
-|---|---|---|
-| 自定义结局横幅 | `CustomEndGameBanner=` | 卡片及其主题 |
-| 自定义结算画面 | `CustomEndGameScore=` | 结算画面的背景与主题 |
-| 自定义结局动画 | `CustomEndGameMovie=` | 卡片与结算画面是否等待失败指挥官的片段 |
+| `[VERA]` 键 | 控制什么 |
+|---|---|
+| `CustomEndGameBanner=` | 卡片及其主题 |
+| `CustomEndGameScore=` | 结算画面的背景与主题 |
+| `CustomEndGameMovie=` | 卡片与结算画面是否等待失败指挥官的片段 |
+
+自带结局画面的模组可以替玩家开启它们：在其 `veraprofile.json` 的 `"settings"` 中把相同的键设为 `true`。
 
 三者都不改变模拟：无论怎么设置，结果都在同一帧发布。
 

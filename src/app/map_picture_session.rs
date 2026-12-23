@@ -7,8 +7,8 @@
 //! map's own preview ([`super::placement`]), its ore and gem fields marked
 //! ([`resource_fields`]); `--area view` keeps all of it unmarked, with the
 //! start markers' JSON when asked ([`write_markers`]). Either is
-//! written as a PNG. Nothing here touches simulation state; the process ends
-//! with the picture.
+//! written as a PNG. Once a static scene is captured, the helper can retire
+//! its actors. The process ends with the picture.
 
 use anyhow::{Context, Result, bail, ensure};
 
@@ -34,6 +34,26 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 const SETTLE_FRAMES: u32 = 2;
 const PUMP_INTERVAL: Duration = Duration::from_millis(1);
 
+/// Client scripts can query movement zones even during a frozen capture.
+/// Keep full scenario initialization and callbacks for maps with scripts or UI.
+fn preview_purpose(
+    ini: &crate::rules::ini_parser::IniFile,
+    static_art: bool,
+) -> crate::sim::runtime::ScenarioPurpose {
+    use crate::sim::runtime::ScenarioPurpose;
+    if static_art
+        && ini.section(crate::map::ext_module_pack::SECTION).is_none()
+        && !ini.section_names().iter().any(|name| {
+            crate::app::ui_modules::is_map_layout_section(name)
+                || ini.section_or_empty(name).is_present("Picture")
+        })
+    {
+        ScenarioPurpose::MapPicture
+    } else {
+        ScenarioPurpose::Play
+    }
+}
+
 struct Plan {
     tiles: Vec<Tile>,
     canvas: Canvas,
@@ -50,7 +70,7 @@ pub(crate) struct MapPictureSession {
     request: MapPictureRequest,
     started_at: Instant,
     /// `[Header]`'s preview rectangle, when the map has one.
-    header: Option<WorldRect>,
+    header: Option<crate::map::preview::PreviewSourceBounds>,
     /// For the menus' picture, the map's `[Map]` rectangles and its own
     /// preview, when it has one.
     own: Option<(MapHeader, DecodedPreview)>,
@@ -85,6 +105,8 @@ impl MapPictureSession {
     pub(crate) fn prepare(
         &mut self,
         platform: &mut crate::app::PlatformState,
+        batch: &mut crate::render::batch::BatchRenderer,
+        picture_art: bool,
         config: &crate::app::config::Config,
         maps: &crate::app::maps::Maps,
         process_assets: &mut crate::app::process_assets::ProcessAssets,
@@ -98,6 +120,7 @@ impl MapPictureSession {
             self.request.map(),
             assets,
         )?;
+        let mod_active = assets.mod_selected();
         let (_, sha256) = loaded
             .source
             .physical_identity()
@@ -108,9 +131,7 @@ impl MapPictureSession {
             self.request.map()
         );
         self.header =
-            crate::map::scenario_menu::preview_source_bounds_from_verified_source(&loaded.ini)
-                .as_ref()
-                .and_then(WorldRect::of_preview_bounds);
+            crate::map::scenario_menu::preview_source_bounds_from_verified_source(&loaded.ini);
         if self.request.area() == PictureArea::Preview {
             let preview = crate::map::preview::decode_preview_image_from_ini(&loaded.ini)
                 .inspect_err(|error| log::warn!("{}'s own preview: {error}", self.request.map()))
@@ -138,7 +159,16 @@ impl MapPictureSession {
             source: crate::app::match_bootstrap::MatchSeedSource::Controlled,
             seed_authority_certifying: false,
         };
-        platform.capture.start_map_picture();
+        let purpose = preview_purpose(
+            &loaded.ini,
+            !mod_active && !picture_art && !crate::render::hd_art::pack_available(),
+        );
+        let world_only = purpose == crate::sim::runtime::ScenarioPurpose::MapPicture;
+        if world_only {
+            batch.use_static_preview_atlases();
+        }
+        platform.capture.start_map_picture(world_only, purpose);
+        log::info!("Map preview: world only={world_only}");
         Ok(LoadingRequest::unverified_legacy_skirmish(session, seed))
     }
 
@@ -165,6 +195,25 @@ impl MapPictureSession {
         }
         if self.plan.is_none() {
             self.plan = Some(self.plan(platform, renderer, screen, match_state, settings)?);
+            if platform.capture.scenario_purpose()
+                == crate::sim::runtime::ScenarioPurpose::MapPicture
+            {
+                let world_only = platform.capture.world_only_preview();
+                let host = &mut match_state.sim_runtime;
+                if world_only {
+                    let frame = match_state
+                        .match_presentation
+                        .frame(host)
+                        .context("map picture requires an object frame")?;
+                    frame.display_members(
+                        &host
+                            .runtime()
+                            .context("missing map picture world")?
+                            .simulation,
+                    );
+                }
+                host.freeze_map_picture(world_only);
+            }
             // The battle starts with the cursor at the battlefield's centre
             // (`loading::transitions`); it rests on the sidebar instead,
             // outside every frame's battlefield.
@@ -209,11 +258,12 @@ impl MapPictureSession {
         let view = crate::app::input::camera::tactical_view_area(&match_state.sim_runtime)
             .and_then(WorldRect::of_view_area)
             .context("the loaded map has no visible area")?;
+        let fallback = view.preview_fallback(self.header.as_ref());
         let (fallback, candidates) = match (self.request.area(), &self.own) {
             (PictureArea::View, _) => (view, Vec::new()),
-            (PictureArea::Preview, None) => (self.header.unwrap_or(view), Vec::new()),
+            (PictureArea::Preview, None) => (fallback, Vec::new()),
             (PictureArea::Preview, Some((map, preview))) => (
-                self.header.unwrap_or(view),
+                fallback,
                 placement::candidates(map, view, (preview.width, preview.height)),
             ),
         };
@@ -283,6 +333,7 @@ impl MapPictureSession {
     /// Keep this frame once it has settled at its place and draws whole.
     pub(crate) fn observe_after_render(
         &mut self,
+        world_only_preview: bool,
         frontend: &crate::app::frontend::state::FrontendState,
         match_state: &crate::app::match_runtime::state::MatchState,
         output: &GameRenderOutput,
@@ -290,13 +341,17 @@ impl MapPictureSession {
         if self.plan.is_none() || *frontend.chrome.screen() != GameScreen::InGame {
             return Ok(false);
         }
-        if self.settle_frames < SETTLE_FRAMES {
+        // The hidden frame pump waits for atlas publication. Once the
+        // first view has settled, moving across a frozen scene requires
+        // no extra draws. The interactive sidebar is absent in this path.
+        if (!world_only_preview || self.next_tile == 0) && self.settle_frames < SETTLE_FRAMES {
             self.settle_frames += 1;
             return Ok(false);
         }
-        self.readback_armed = output
-            .drawn_sidebar_view(&match_state.match_presentation)
-            .is_some()
+        self.readback_armed = (world_only_preview
+            || output
+                .drawn_sidebar_view(&match_state.match_presentation)
+                .is_some())
             && !match_state.paused()
             && !frontend.main_menu_dialog_open();
         Ok(self.readback_armed)
@@ -495,4 +550,29 @@ fn write_markers(
         "start_markers": markers});
     std::fs::write(path, serde_json::to_vec(&json)?)
         .with_context(|| format!("write {}", path.display()))
+}
+
+#[cfg(all(test, tests_app))]
+mod tests {
+    use super::preview_purpose;
+    use crate::rules::ini_parser::IniFile;
+    use crate::sim::runtime::ScenarioPurpose::{MapPicture, Play};
+
+    #[test]
+    fn scripted_map_previews_keep_full_scenario_initialization() {
+        let plain = IniFile::from_str("[Map]\nTheater=TEMPERATE\n");
+        assert_eq!(preview_purpose(&plain, true), MapPicture);
+        assert_eq!(preview_purpose(&plain, false), Play);
+        for section in [
+            "[VeraWasm]\nMapUI=Overlay",
+            "[VeraUI.Score]\nVisible=yes",
+            "[MTNK]\nPicture=tank.png",
+        ] {
+            assert_eq!(
+                preview_purpose(&IniFile::from_str(section), true),
+                Play,
+                "{section}"
+            );
+        }
+    }
 }

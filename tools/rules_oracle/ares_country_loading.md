@@ -56,7 +56,7 @@ Color binding `6847B7 -> 1002F8F0` captures the Country's signed index for
 The process Rules owner supplies two observations from the same retained
 Country identity. Color and the resolved PAL bind before Full_Init's E_multi;
 its second primary Country body (687451) then supplies the filename and CSF
-labels for first Draw687588, before TypeReset6876AC. Direct CnCNet and tactical
+labels for first Draw687588, before TypeReset6876AC. Direct `-SPAWN` and tactical
 capture adapters share PrepareSession's Country master/body admission without
 cached shell settings or a PortPool RNG draw. The owner retains E_multi's
 constructor chronology behind one move-only attempt ticket until the real

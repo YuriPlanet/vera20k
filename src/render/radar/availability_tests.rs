@@ -3,8 +3,10 @@
 
 use super::*;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::house_state::HouseState;
-use crate::sim::world::{ClientWorld, FrameEffects, Simulation, TacticalRadarBoundary, TickLane};
+use crate::sim_runtime::house_state::HouseState;
+use crate::sim_runtime::world::{
+    ClientWorld, FrameEffects, Simulation, TacticalRadarBoundary, TickLane,
+};
 
 struct RadarBoundary {
     radar: RadarPresentation,
@@ -47,7 +49,7 @@ fn retail_local_defeat_delivers_radar_off_then_on_in_one_house_frame() {
         sim.intern_rule_type_ids(&rules);
         sim.resolve_type_handles(&rules);
         sim.session_mut_for_test().set_game_mode(
-            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
+            crate::sim::scenario_session_state::ScenarioGameMode::from_legacy_nonzero(true),
         );
         sim.session_mut_for_test()
             .game_options_mut_for_test()
@@ -63,7 +65,7 @@ fn retail_local_defeat_delivers_radar_off_then_on_in_one_house_frame() {
         }
         sim.session_mut_for_test()
             .set_current_house_for_test(Some(owners[0]));
-        crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+        crate::sim_runtime::arena_fixture::flat_ground(&mut sim, &rules);
         let buildings: Vec<Vec<u64>> = [("Americans", 4), ("British", 20)]
             .into_iter()
             .map(|(country, y)| {
@@ -79,7 +81,7 @@ fn retail_local_defeat_delivers_radar_off_then_on_in_one_house_frame() {
         };
         frame(&mut sim, &rules, &mut boundary);
         frame(&mut sim, &rules, &mut boundary);
-        assert!(crate::sim::radar::has_radar_for_owner(
+        assert!(crate::sim_runtime::radar::has_radar_for_owner(
             &sim,
             &rules,
             "Americans"
@@ -120,7 +122,7 @@ fn retail_local_defeat_delivers_radar_off_then_on_in_one_house_frame() {
                 .iter()
                 .all(|&id| sim.entities().get(id).is_none())
         );
-        assert!(crate::sim::radar::has_radar_for_owner(
+        assert!(crate::sim_runtime::radar::has_radar_for_owner(
             &sim,
             &rules,
             "Americans"

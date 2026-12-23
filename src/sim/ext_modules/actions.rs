@@ -23,7 +23,7 @@
 //! | 1011 | `ClearTarget` | `Simulation::assign_target_represented(None)` (Assign_Target `0x006FCDB0`) |
 //! | 1012 | `ClearDisguise` | `Simulation::clear_disguise`, the class ClearDisguise (Unit `0x00746720`) |
 //! | 1013 | `ClearMindControl` | `Simulation::free_unit` on the controller (CaptureManagerClass::FreeUnit `0x00471FF0`) |
-//! | 1014 | `AddExperience` | `Simulation::award_experience` (VeterancyClass::Add `0x0074FF50`) as for a kill worth `value`, at the object's own Cost (no house cost factor), only for a `Trainable=` type |
+//! | 1014 | `AddExperience` | `veterancy::award_experience` (VeterancyClass::Add `0x0074FF50`) as for a kill worth `value`, at the object's own Cost (no house cost factor), only for a `Trainable=` type |
 //! | 1015 | `AddMoney` | `credit_income::add_credits` |
 //! | 1016 | `AllowType` | `Simulation::set_module_type_allowed`: the house's forbidden types (`held::ActionHeld`), which CanBuild (`production::can_build`, `0x004F7870`) refuses like a room ban; 1 lifts the module's forbid |
 //! | 1017 | `SetOwner` | `Simulation::change_owner_with_rules` |
@@ -33,8 +33,11 @@
 //! | 1022 | `Modify` | `SimHost::modify`, the modifier store's one entry |
 //! | 1023 | `RemoveModifiers` | `Simulation::remove_module_modifier_group` for the calling module's origin |
 //! | 1024 | `SetVar` | `write_module_var`, the writer `var_set` uses (`Simulation::set_module_var` for a declared variable, `Simulation::set_scenario_variable` for a Red Alert 2 one): global scope ignores the target, house scope takes the `House` target (0 the trigger house), object scope the target object |
-//! | 1025 | `DetonateWeapon` | `Simulation::detonate_weapon_at_cell`, stock action 42's owner (DoExplosionAt `0x006E2390`) at a cell, with the optional source for credit |
+//! | 1025 | `DetonateWeapon` | `Simulation::detonate_weapon_at_cell`: a bullet of the weapon exploding in place, with its radiation and shrapnel, and the optional source for credit. Stock action 42 (DoExplosionAt `0x006E2390`) stays area damage only |
 //! | 1026 | `DetonateWarhead` | `Simulation::detonate_warhead_at`, Apply_area_damage (`0x00489280`) at the cell center |
+//! | 1027 | `CreateProjectile` | `Simulation::admit_module_projectile`: the launch of a `Fire` plan's entry and every bullet's admission (BulletClass::Fire `0x00468670`), no part of FireAt. Code only: `extra` holds its `ProjectileSpec` ([`create_projectile`]) |
+//! | 1028 | `DetonateProjectile` | `module_projectile::detonation`: the detonation of a flight visit (`commit_projectile_detonations`) where the bullet is, then its UnInit |
+//! | 1029 | `RemoveProjectile` | `Simulation::retire_non_entity_object`: UnInit without a detonation |
 //! | 1030 | `EndFor` | `Simulation::flag_house_to_win` / `flag_house_to_lose` (`0x004FC9E0` / `0x004FCBD0`) |
 //! | 1031 | `SetScore` | `Simulation::set_house_score` (`+0x54E8`) |
 //! | 1032 | `AddScore` | `Simulation::add_house_score`, as the kill and capture awards add |
@@ -42,6 +45,8 @@
 //! | 1042 | `RaiseEvent` | `Simulation::raise_module_event` for an object event, `offer_module_event` to each global trigger for a global one (`ini_names`) |
 //! | 1034 | `Convert` | `Simulation::convert_for_module`: `convert_techno_type` (Ares ConvertToType `0x10043650`); a positive `value2` converts back through it after that many frames (`held::ActionHeld`); ends the object's `Push` |
 //! | 1035 | `Push` | `Simulation::start_module_push`, the forced-motion owner `motion` keeps: `value` leptons toward (negative: away from) `cell` over `value2` frames, each frame a module step at the object's locomotor Process; Units and Infantry on Drive, Ship, Walk, Mech or Hover, not warping |
+//! | 1043 | `AttachRoutine` | `ExtModules::attach_routine`: stores a deterministic per-unit micro routine (`Retreat`, `Kite`, `SpyApproach`, `AirSplit`) in `ActionHeld::routines`, stepped once per frame during the module phase via `Simulation::step_ext_module_routines` and issuing house orders (`apply_routine_command`) |
+//! | 1044 | `DetachRoutine` | `ExtModules::detach_routine`: removes the routine attached by this module origin on the object (`id` matching `RoutineKind`, or -1 for any kind) |
 //! | 1046 | `DetachAnim` | `Simulation::detach_module_anims`: `destroy_anim_with_context` on the animations this origin's `AttachAnim` keeps on the object (`held::ActionHeld`), of AnimType `id` or every one for -1 |
 //! | 1045 | `SetFacing` | `Simulation::module_set_facing`: the active locomotor's Do_Turn (ILocomotion `+0x4C`, `movement::locomotor_do_turn`) toward body facing `value` (0..255) |
 //!
@@ -52,9 +57,6 @@
 //!   turns, searches an exit cell and ejects the cargo head one per 14..16
 //!   frames. No native operation takes a named passenger out; `SetMission`
 //!   with `Unload` orders the mission.
-//! - `CreateProjectile`, `DetonateProjectile`, `RemoveProjectile`: not
-//!   wired; projectile references are read (`ext_modules::projectiles`) and
-//!   a `Fire` decision's plan launches bullets, but no action does yet.
 //! - The team actions (`CreateTeamUnlimited`, `DisbandTeam`,
 //!   `AddTeamMember`, `RemoveTeamMember`): teams are numbered by the team
 //!   VM's own counter, not the shared creation counter, so a team has no
@@ -103,9 +105,10 @@
 //! | 131 | `House` target, `id` TechnoType inline name, `value` duration |
 //! | 92, 93 / 148 / 149 | Ares: `House` target / `value` / object target as the Spring actor |
 //!
-//! A waypoint comes from the target or, for a `House` target, `cell`, and
-//! must be a waypoint reference: the executor addresses waypoints, so a cell
-//! or object reference answers `Unsupported`.
+//! A waypoint comes from the target or, for a `House` target, `cell`. A cell
+//! reference, or an object's cell, works as well: the executor addresses
+//! waypoints, so the call carries the cell as a waypoint of its own
+//! (`StockActionCall::cell`). A cell off the map is `NotFound`.
 //!
 //! These stock actions call the executor's owners directly for an object
 //! target, since the executor walks the live trigger's tagged objects:
@@ -123,6 +126,7 @@
 //! - 15 (a trigger flag), 39, 49, 50 (unavailable);
 //! - Ares actions without Ares.
 
+use vera20k_wasm_ext::decide::ProjectileSpec;
 use vera20k_wasm_ext::{ActionParams, Invalid, SimHost, Status, VarScope, property_name};
 
 use super::modifiers::Stat;
@@ -134,14 +138,17 @@ use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
+use crate::sim::combat::module_projectile::{self, ProjectileAnchor};
+use crate::sim::combat::veterancy::award_experience;
 use crate::sim::components::DriveCoord;
 use crate::sim::ext_modules::write_module_var;
 use crate::sim::intern::InternedId;
 use crate::sim::rng::SimRng;
+use crate::sim::trigger_runtime::TriggerEffect;
 use crate::sim::trigger_runtime::stock_definition;
 use crate::sim::trigger_runtime::stock_team_type_name;
 use crate::sim::trigger_runtime::{StockActionCall, StockReference, StockReferenceKind};
-use crate::sim::world::{FrameEffects, Simulation, UninitContext};
+use crate::sim::world::{FrameEffects, Simulation, UninitContext, entity_object_type};
 
 /// Atomic action IDs (appendix 5.3 order from 1000; open question 5).
 pub const FIRE_WEAPON: i32 = 1000;
@@ -170,17 +177,22 @@ pub const REMOVE_MODIFIERS: i32 = 1023;
 pub const SET_VAR: i32 = vera20k_wasm_ext::triggers::ACTION_SET_VAR;
 pub const DETONATE_WEAPON: i32 = 1025;
 pub const DETONATE_WARHEAD: i32 = 1026;
+pub const CREATE_PROJECTILE: i32 = vera20k_wasm_ext::triggers::ACTION_CREATE_PROJECTILE;
+pub const DETONATE_PROJECTILE: i32 = 1028;
+pub const REMOVE_PROJECTILE: i32 = 1029;
 pub const END_FOR: i32 = 1030;
 pub const SET_SCORE: i32 = 1031;
 pub const ADD_SCORE: i32 = 1032;
 pub const LOG: i32 = 1033;
 pub const CONVERT: i32 = 1034;
 pub const PUSH: i32 = 1035;
+pub const ATTACH_ROUTINE: i32 = 1043;
+pub const DETACH_ROUTINE: i32 = 1044;
 pub const SET_FACING: i32 = 1045;
 pub const DETACH_ANIM: i32 = 1046;
 pub const RAISE_EVENT: i32 = vera20k_wasm_ext::triggers::ACTION_RAISE_EVENT;
 
-const ATOMIC: [i32; 35] = [
+const ATOMIC: [i32; 40] = [
     FIRE_WEAPON,
     LAUNCH_SUPER_WEAPON,
     SPAWN_ANIM,
@@ -207,12 +219,17 @@ const ATOMIC: [i32; 35] = [
     SET_VAR,
     DETONATE_WEAPON,
     DETONATE_WARHEAD,
+    CREATE_PROJECTILE,
+    DETONATE_PROJECTILE,
+    REMOVE_PROJECTILE,
     END_FOR,
     SET_SCORE,
     ADD_SCORE,
     LOG,
     CONVERT,
     PUSH,
+    ATTACH_ROUTINE,
+    DETACH_ROUTINE,
     SET_FACING,
     DETACH_ANIM,
     RAISE_EVENT,
@@ -254,6 +271,23 @@ pub fn run_action(
         run.stock(kind, target)
     };
     match result {
+        Ok(handle) => Ok((handle, Status::Ok)),
+        Err(Stop::Status(status)) => Ok((0, status)),
+        Err(Stop::Invalid(invalid)) => Err(invalid),
+    }
+}
+
+/// `CreateProjectile` from `origin` with `spec`: `other` is credited, and
+/// `value` is the launch speed in leptons per frame, 0 for the weapon's.
+pub(super) fn create_projectile(
+    sim: &mut Simulation,
+    origin: i64,
+    params: &ActionParams,
+    spec: &ProjectileSpec,
+    ctx: ActionContext<'_, '_>,
+) -> Result<(i64, Status), Invalid> {
+    let mut run = Run { sim, params, ctx };
+    match run.create_projectile(origin, spec) {
         Ok(handle) => Ok((handle, Status::Ok)),
         Err(Stop::Status(status)) => Ok((0, status)),
         Err(Stop::Invalid(invalid)) => Err(invalid),
@@ -517,7 +551,8 @@ impl Run<'_, '_, '_, '_> {
         }
     }
 
-    /// A cell: a cell reference, a waypoint's cell or an object's cell.
+    /// A cell: a cell reference, a waypoint's cell or the cell of an object,
+    /// a projectile in flight included.
     fn cell(&self, reference: i64) -> Act<(u16, u16)> {
         match decode(reference)? {
             Target::Cell(x, y) => Ok((x, y)),
@@ -527,24 +562,40 @@ impl Run<'_, '_, '_, '_> {
             },
             Target::Object(id) => match self.sim.entities().get(id) {
                 Some(entity) => Ok((entity.position.rx(), entity.position.ry())),
-                None => status(Status::Gone),
+                None => {
+                    let Some(projectile) = self.sim.projectiles().get(id) else {
+                        return status(Status::Gone);
+                    };
+                    let position = projectile.position();
+                    match (
+                        u16::try_from(position.x.div_euclid(256)),
+                        u16::try_from(position.y.div_euclid(256)),
+                    ) {
+                        (Ok(x), Ok(y)) => Ok((x, y)),
+                        _ => status(Status::NotFound),
+                    }
+                }
             },
             Target::None => invalid("an action needs a cell".into()),
             other => invalid(format!("{other:?} is not a cell")),
         }
     }
 
-    /// A stock waypoint operand: a waypoint reference that names a waypoint.
-    fn waypoint(&self, reference: i64) -> Act<i32> {
+    /// A stock waypoint operand of `call`: a waypoint reference that names a
+    /// waypoint, or a cell on the map or an object's cell, which `call`
+    /// carries.
+    fn waypoint(&self, reference: i64, call: &mut StockActionCall) -> Act<i32> {
         match decode(reference)? {
             Target::Waypoint(number) if self.sim.session().waypoint_cell(number).is_some() => {
                 Ok(number)
             }
             Target::Waypoint(_) => status(Status::NotFound),
-            // The executor addresses waypoints; a plain cell has none.
-            Target::Cell(..) | Target::Object(_) => status(Status::Unsupported),
-            Target::None => invalid("a stock action needs a waypoint".into()),
-            other => invalid(format!("{other:?} is not a waypoint")),
+            Target::Cell(..) | Target::Object(_) => {
+                call.cell = Some(self.map_cell(reference)?);
+                Ok(StockActionCall::CELL_WAYPOINT)
+            }
+            Target::None => invalid("a stock action needs a cell or waypoint".into()),
+            other => invalid(format!("{other:?} is not a cell or waypoint")),
         }
     }
 
@@ -685,6 +736,39 @@ impl Run<'_, '_, '_, '_> {
                 }
             }
             DETONATE_WARHEAD => self.detonate_warhead(target),
+            DETONATE_PROJECTILE | REMOVE_PROJECTILE => {
+                let id = match decode(target)? {
+                    Target::None => return status(Status::Gone),
+                    Target::Object(id) => id,
+                    other => return invalid(format!("{other:?} is not a projectile")),
+                };
+                let (rules, overlays) = (self.ctx.rules, self.ctx.overlay_registry);
+                let effects = &mut *self.ctx.frame_effects;
+                let (projectiles, logic) = (self.sim.projectiles(), self.sim.logic());
+                let Some(detonation) = module_projectile::detonation(projectiles, logic, id) else {
+                    return status(Status::Gone);
+                };
+                if kind == DETONATE_PROJECTILE
+                    && self.sim.commit_projectile_detonations(
+                        rules,
+                        overlays,
+                        &[detonation],
+                        effects,
+                    )
+                {
+                    self.sim
+                        .publish_trigger_effects([TriggerEffect::BridgeStateChanged]);
+                }
+                let context = UninitContext::new(rules).with_effects(effects);
+                let retired = self.sim.retire_non_entity_object(id, context);
+                match retired || kind == DETONATE_PROJECTILE {
+                    true => Ok(0),
+                    false => status(Status::Gone),
+                }
+            }
+            // Its `ProjectileSpec` comes from module memory, so a trigger
+            // cannot run it (`trigger_create` answers `Unsupported`).
+            CREATE_PROJECTILE => status(Status::Unsupported),
             END_FOR => {
                 let owner = self.house(target)?;
                 let rules = self.ctx.rules;
@@ -783,6 +867,8 @@ impl Run<'_, '_, '_, '_> {
                         .start_module_push(id, cell, self.params.value, self.params.value2),
                 )
             }
+            ATTACH_ROUTINE => self.attach_routine(target),
+            DETACH_ROUTINE => self.detach_routine(target),
             SET_FACING => {
                 let id = self.object(target)?;
                 let Ok(facing) = u8::try_from(self.params.value) else {
@@ -988,6 +1074,195 @@ impl Run<'_, '_, '_, '_> {
         }
     }
 
+    /// AttachRoutine (1043): attaches an engine-side micro routine to a live
+    /// mobile unit (`ActionHeld::routines`). Non-bot modules cannot attach
+    /// routines to a bot seat's units; bots reach only their own units.
+    fn attach_routine(&mut self, target: i64) -> Act<i64> {
+        use crate::sim::ext_state::routines::{
+            HeldRoutine, MAX_ROUTINE_HOLD_FRAMES, MAX_ROUTINE_RADIUS_CELLS, RoutineKind,
+            RoutineParams, RoutinePhase,
+        };
+        let id = self.object(target)?;
+        let Some(kind) = RoutineKind::from_id(self.params.id) else {
+            return invalid(format!("unknown RoutineKind {}", self.params.id));
+        };
+        let defaults = RoutineParams::default();
+        let health_floor = match self.params.arg {
+            -1 => 0,
+            0 => defaults.health_floor,
+            1..=1000 => self.params.arg as u16,
+            other => return invalid(format!("AttachRoutine health_floor {other}")),
+        };
+        let standoff_cells = match self.params.arg2 {
+            0 => defaults.standoff_cells,
+            v if v > 0 && v <= i32::from(MAX_ROUTINE_RADIUS_CELLS) => v as u16,
+            other => return invalid(format!("AttachRoutine standoff_cells {other}")),
+        };
+        let radius_cells = match self.params.value {
+            0 => defaults.radius_cells,
+            v if v > 0 && v <= i64::from(MAX_ROUTINE_RADIUS_CELLS) => v as u16,
+            other => return invalid(format!("AttachRoutine radius_cells {other}")),
+        };
+        let hold_frames = match self.params.value2 {
+            0 => defaults.hold_frames,
+            v if v > 0 && v <= i64::from(MAX_ROUTINE_HOLD_FRAMES) => v as u32,
+            other => return invalid(format!("AttachRoutine hold_frames {other}")),
+        };
+        let post = match self.params.cell {
+            0 => None,
+            cell => {
+                let (x, y) = self.map_cell(cell)?;
+                let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) else {
+                    return status(Status::Refused);
+                };
+                Some((x, y))
+            }
+        };
+        let other_target = if kind == RoutineKind::SpyApproach {
+            match self.params.other {
+                0 => None,
+                other => Some(self.object(other)?),
+            }
+        } else {
+            None
+        };
+        let Some((entity, entity_status)) = self.sim.entities().get_with_status(id) else {
+            return status(Status::Gone);
+        };
+        if !entity_status.is_object_alive() || entity_status.in_limbo() {
+            return status(Status::Refused);
+        }
+        if !entity.category().is_foot() {
+            return status(Status::Refused);
+        }
+        if kind == RoutineKind::AirSplit && entity.category() != EntityCategory::Aircraft {
+            return status(Status::Refused);
+        }
+        if matches!(kind, RoutineKind::SpyApproach | RoutineKind::Kite)
+            && entity.category() == EntityCategory::Aircraft
+        {
+            return status(Status::Refused);
+        }
+        let initial_ammo = entity.ammo().map_or(-1, |a| a.current());
+        let Some(owner_state) = self.sim.houses().get(&entity.owner()) else {
+            return status(Status::Gone);
+        };
+        // RFC 0001 6i / 6g: same house eligibility as `order` — only undefeated
+        // computer houses (no human or campaign player-controlled houses).
+        if owner_state.is_human() || owner_state.player_control() || owner_state.is_defeated() {
+            return status(Status::Refused);
+        }
+        let Some(house_index) = self.sim.houses().index_of(entity.owner()) else {
+            return status(Status::Gone);
+        };
+        // RFC 0001 6j: bots reach only their own seat's units; non-bot modules
+        // cannot drive a bot seat's units.
+        match self.ctx.source {
+            ModuleSource::Bot(seat) => {
+                if self.sim.ext_modules().claims().bot_house(seat) != Some(house_index) {
+                    return status(Status::Refused);
+                }
+            }
+            _ => {
+                if self.sim.ext_modules().claims().is_bot_house(house_index) {
+                    return status(Status::Refused);
+                }
+            }
+        }
+        if kind == RoutineKind::SpyApproach {
+            let Some(target_id) = other_target else {
+                return status(Status::Refused);
+            };
+            if self.sim.entities().get(target_id).is_none() {
+                return status(Status::Gone);
+            }
+            if !self
+                .sim
+                .can_capture_or_infiltrate_building(id, target_id, self.ctx.rules)
+            {
+                return status(Status::Refused);
+            }
+        }
+        let Some(house) = u32::try_from(house_index).ok() else {
+            return status(Status::Refused);
+        };
+        // Deterministically stagger initial step across up to 4 frames when
+        // cadence > 1 so bulk attaches spread work across frames.
+        let initial_wait = if hold_frames <= 1 {
+            0
+        } else {
+            (id as u32) % hold_frames.min(4)
+        };
+        let initial_wave = if kind == RoutineKind::AirSplit {
+            id as u32
+        } else {
+            0
+        };
+        let routine = HeldRoutine::new(
+            kind,
+            self.ctx.source,
+            house,
+            RoutineParams {
+                health_floor,
+                standoff_cells,
+                radius_cells,
+                hold_frames,
+            },
+            RoutinePhase {
+                wait: initial_wait,
+                target: other_target,
+                post,
+                wave: initial_wave,
+                last_ammo: initial_ammo,
+                ..Default::default()
+            },
+        );
+        if self.sim.ext_modules_mut().attach_routine(id, routine) {
+            Ok(0)
+        } else {
+            status(Status::Refused)
+        }
+    }
+
+    /// DetachRoutine (1044): detaches the routine attached by this module on
+    /// `target` (`params.id` matching `RoutineKind`, or -1 for any kind).
+    fn detach_routine(&mut self, target: i64) -> Act<i64> {
+        use crate::sim::ext_state::routines::RoutineKind;
+        let id = self.object(target)?;
+        let kind = match self.params.id {
+            -1 => None,
+            k => match RoutineKind::from_id(k) {
+                Some(kind) => Some(kind),
+                None => return invalid(format!("unknown RoutineKind {k}")),
+            },
+        };
+        let Some(entity) = self.sim.entities().get(id) else {
+            return status(Status::Gone);
+        };
+        let house_index = self.sim.houses().index_of(entity.owner());
+        match self.ctx.source {
+            ModuleSource::Bot(seat) => {
+                let Some(seat_house) = self.sim.ext_modules().claims().bot_house(seat) else {
+                    return status(Status::Refused);
+                };
+                if house_index != Some(seat_house) {
+                    return status(Status::Refused);
+                }
+            }
+            _ => {
+                if house_index.is_some_and(|idx| self.sim.ext_modules().claims().is_bot_house(idx))
+                {
+                    return status(Status::Refused);
+                }
+            }
+        }
+        let _ = self
+            .sim
+            .ext_modules_mut()
+            .detach_routine(id, kind, self.ctx.source);
+        Ok(0)
+    }
+
     /// AttachAnim: one pass of animation `id` (its array index, as
     /// `SpawnAnim` takes) attached to the object, as team script action 51
     /// attaches one to each member. `value2` other than 0 keeps it looping
@@ -1085,11 +1360,20 @@ impl Run<'_, '_, '_, '_> {
         if points < 0 {
             return invalid(format!("negative experience {points}"));
         }
-        if self.sim.award_experience(id, points, self.ctx.rules) {
-            Ok(0)
-        } else {
-            status(Status::Refused)
+        let rules = self.ctx.rules;
+        let object = self
+            .sim
+            .entities()
+            .get(id)
+            .and_then(|entity| entity_object_type(self.sim.interner(), entity, rules))
+            .filter(|object| object.trainable);
+        let Some(object) = object else {
+            return status(Status::Refused);
+        };
+        if let Some(veterancy) = self.sim.veterancy_mut(id) {
+            award_experience(veterancy, object, points, rules);
         }
+        Ok(0)
     }
 
     /// SpawnAnim: stock action 41's owner at a cell.
@@ -1111,10 +1395,19 @@ impl Run<'_, '_, '_, '_> {
         }
     }
 
-    /// DetonateWeapon: stock action 42's owner at a cell, crediting the
-    /// source.
+    /// DetonateWeapon: a full detonation of the weapon at a cell, crediting
+    /// the source. An object target on the map is the warhead's target too.
     fn detonate_weapon(&mut self, target: i64) -> Act<i64> {
         let cell = self.map_cell(target)?;
+        let object = match decode(target)? {
+            Target::Object(id) => self
+                .sim
+                .entities()
+                .get_with_status(id)
+                .filter(|(_, status)| status.is_object_alive() && !status.in_limbo())
+                .map(|_| id),
+            _ => None,
+        };
         let rules = self.ctx.rules;
         let Some(weapon) = u32::try_from(self.params.id)
             .ok()
@@ -1124,10 +1417,15 @@ impl Run<'_, '_, '_, '_> {
         };
         let source = self.source()?;
         // The damage lands before the module reads on.
-        if self
-            .sim
-            .detonate_weapon_at_cell(rules, weapon, cell, source, self.ctx.frame_effects)
-        {
+        if self.sim.detonate_weapon_at_cell(
+            rules,
+            self.ctx.overlay_registry,
+            weapon,
+            cell,
+            object,
+            source,
+            self.ctx.frame_effects,
+        ) {
             Ok(0)
         } else {
             status(Status::Refused)
@@ -1162,12 +1460,11 @@ impl Run<'_, '_, '_, '_> {
             _ => return status(Status::Refused),
         };
         if fail {
-            let entry = self.sim.mover_can_enter(
+            let entry = self.sim.entry_reads(rules).mover_can_enter(
                 id,
                 cell,
                 InfantryEntryArgs::REPAIR,
                 EntryQueryMode::CheckLocomotor,
-                rules,
             );
             if entry != Ok(0) {
                 return status(Status::Refused);
@@ -1362,6 +1659,46 @@ impl Run<'_, '_, '_, '_> {
         Ok(placed as i64)
     }
 
+    /// CreateProjectile (0.6.14): a bullet of the spec at the anchor.
+    fn create_projectile(&mut self, origin: i64, spec: &ProjectileSpec) -> Act<i64> {
+        let rules = self.ctx.rules;
+        let anchor = match decode(origin)? {
+            Target::Object(_) => ProjectileAnchor::Object(self.object(origin)?),
+            _ => {
+                let (x, y) = self.map_cell(origin)?;
+                ProjectileAnchor::Cell(x as u16, y as u16)
+            }
+        };
+        let known = |id: i32, found: fn(&RuleSet, u32) -> bool| {
+            u32::try_from(id).is_ok_and(|id| found(rules, id))
+        };
+        if !known(spec.projectile_type, |rules, id| {
+            rules.projectile_at(id).is_some()
+        }) {
+            return invalid(format!("no projectile {}", spec.projectile_type));
+        }
+        if spec.weapon != -1 && !known(spec.weapon, |rules, id| rules.weapon_at(id).is_some()) {
+            return invalid(format!("no weapon {}", spec.weapon));
+        }
+        super::decode_ref(spec.target)?;
+        let speed = self.value_i32("CreateProjectile speed")?;
+        if speed < 0 {
+            return invalid(format!("CreateProjectile speed {speed}"));
+        }
+        let source = self.source()?;
+        match self.sim.admit_module_projectile(
+            rules,
+            anchor,
+            spec,
+            source,
+            speed,
+            self.ctx.frame_effects,
+        ) {
+            Some(id) => Ok(id as i64),
+            None => status(Status::Refused),
+        }
+    }
+
     /// DetonateWarhead: Apply_area_damage at the cell center.
     fn detonate_warhead(&mut self, target: i64) -> Act<i64> {
         let cell = self.cell(target)?;
@@ -1447,25 +1784,29 @@ impl Run<'_, '_, '_, '_> {
                     call.reference = Some(StockReference::Team(team));
                 }
                 if waypoint {
-                    call.waypoint = Some(self.waypoint(self.place(target))? as u32);
+                    call.waypoint = Some(self.waypoint(self.place(target), &mut call)? as u32);
                 }
                 call.value = Some(self.value_i32("value")?);
             }
-            Operands::Waypoint => call.waypoint = Some(self.waypoint(self.place(target))? as u32),
-            Operands::WaypointValue => call.value = Some(self.waypoint(self.place(target))?),
+            Operands::Waypoint => {
+                call.waypoint = Some(self.waypoint(self.place(target), &mut call)? as u32);
+            }
+            Operands::WaypointValue => {
+                call.value = Some(self.waypoint(self.place(target), &mut call)?);
+            }
             Operands::WaypointId { house } => {
-                call.waypoint = Some(self.waypoint(self.place(target))? as u32);
+                call.waypoint = Some(self.waypoint(self.place(target), &mut call)? as u32);
                 call.value = Some(params.id);
                 if house && params.house != 0 {
                     call.house = Some(self.house(params.house)?);
                 }
             }
             Operands::WaypointOperand => {
-                call.waypoint = Some(self.waypoint(self.place(target))? as u32);
+                call.waypoint = Some(self.waypoint(self.place(target), &mut call)? as u32);
                 call.value = Some(self.value_i32("value")?);
             }
             Operands::WaypointHouse { type_name } => {
-                call.waypoint = Some(self.waypoint(self.place(target))? as u32);
+                call.waypoint = Some(self.waypoint(self.place(target), &mut call)? as u32);
                 call.house = Some(self.house(params.house)?);
                 if type_name {
                     let name = techno_type(self.ctx.rules, params.id)?.id.clone();
@@ -1497,7 +1838,7 @@ impl Run<'_, '_, '_, '_> {
             Operands::HouseWaypoint => {
                 call.house = Some(self.house(target)?);
                 if matches!(kind, 128 | 135 | 137 | 140) {
-                    call.waypoint = Some(self.waypoint(params.cell)? as u32);
+                    call.waypoint = Some(self.waypoint(params.cell, &mut call)? as u32);
                 }
             }
             Operands::HouseType => {
@@ -1582,3 +1923,15 @@ impl Run<'_, '_, '_, '_> {
         if done { Ok(0) } else { status(Status::Refused) }
     }
 }
+
+#[cfg(all(test, tests_sim_ext))]
+#[path = "routine_tests.rs"]
+mod routine_tests;
+
+#[cfg(all(test, tests_sim_ext))]
+#[path = "stock_cell_tests.rs"]
+mod stock_cell_tests;
+
+#[cfg(all(test, tests_sim_ext))]
+#[path = "detonate_weapon_tests.rs"]
+mod detonate_weapon_tests;

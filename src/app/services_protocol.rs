@@ -224,8 +224,8 @@ pub enum WolServiceRequest {
     },
     /// VERA online: the running matches the player can watch.
     ListMatches,
-    /// VERA online: the lobby's `watch` of a listed match.
-    Watch { match_id: String },
+    /// VERA online: the lobby's `watch` of a listed match (with optional room password).
+    Watch { match_id: String, key: String },
 }
 
 impl std::fmt::Debug for WolServiceRequest {

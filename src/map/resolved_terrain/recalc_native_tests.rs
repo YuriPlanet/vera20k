@@ -578,6 +578,7 @@ fn run_bridge_catalog_native_group(group: &serde_json::Value, files: &[Vec<u8>])
         let cached_variant = grid.cells[index].variant;
         grid.cells[index].variant = u8::MAX;
         let selected = grid.tactical_draw_variant(16, 16).unwrap();
+        assert_eq!(grid.tactical_draw_tile(16, 16).unwrap().0.variant, selected);
         assert_eq!(grid.cells[index].variant, u8::MAX);
         grid.cells[index].variant = cached_variant;
         assert_eq!(
@@ -677,6 +678,21 @@ fn tactical_tmp_catalog_without_bridge_family_keeps_current_tile_selection() {
     // Original ordinary2 corpus at (16,16), sub0 chooses pristine0.
     assert_eq!(grid.tactical_draw_variant(16, 16), Some(0));
     assert_eq!(grid.cell(16, 16).unwrap().variant, 7);
+
+    // One shared tile record must still yield both artwork variants.
+    let mut picture = grid.clone();
+    picture.freeze_map_picture();
+    assert!(picture.is_picture());
+    let mut seen = std::collections::BTreeSet::new();
+    for y in 0..17 {
+        for x in 0..17 {
+            let expected = grid.tactical_draw_tile(x, y).unwrap();
+            seen.insert(expected.0.variant);
+            assert_eq!(picture.tactical_draw_tile(x, y), Some(expected));
+            assert_eq!(picture.tactical_draw_variant(x, y), Some(expected.0.variant));
+        }
+    }
+    assert_eq!(seen, [0, 1].into_iter().collect());
 }
 
 #[test]
@@ -773,5 +789,92 @@ fn recalc_resident_bridge_cell_is_noop_matches_fixed_point_and_clone() {
     assert!(
         !grid.recalc_resident_bridge_cell_is_noop(interior, overlay, &registry, None),
         "mutated cell must immediately report recalc needed"
+    );
+}
+
+#[test]
+fn recalc_noop_memo_tracks_overlay_registry_bounds_and_concurrent_reads() {
+    let mut grid = bridge_constructor_terrain();
+    let base_registry = OverlayTypeRegistry::from_ini(
+        &IniFile::from_str("[OverlayTypes]\n0=O0\n[O0]\nLand=Clear\n"),
+        None,
+    );
+    let wall_registry = OverlayTypeRegistry::from_ini(
+        &IniFile::from_str("[OverlayTypes]\n0=O0\n[O0]\nLand=Wall\nWall=yes\n"),
+        None,
+    );
+    let empty_overlay = FinalizedOverlayCell::default();
+    let clear_overlay = FinalizedOverlayCell::from_parts(0, 0);
+    let interior = grid.index(16, 16).unwrap();
+    let bounds_inside = Some(PlayfieldBounds::from_normalized_local_size(
+        16, 0, 0, 16, 16,
+    ));
+    let bounds_outside = Some(PlayfieldBounds::from_normalized_local_size(
+        16, 2, 20, 12, 1,
+    ));
+    assert!(bounds_inside.unwrap().contains_height_aware_packed(16, 16, 6, 0));
+    assert!(!bounds_outside.unwrap().contains_height_aware_packed(16, 16, 6, 0));
+
+    // Reconcile under empty overlay and inside bounds.
+    grid.recalc_resident_bridge_cell(interior, empty_overlay, -1, &base_registry, bounds_inside)
+        .expect("reconcile interior cell");
+    assert!(grid.recalc_resident_bridge_cell_is_noop(
+        interior,
+        empty_overlay,
+        &base_registry,
+        bounds_inside,
+    ));
+    // Repeated parallel reads hit the lock-free memo consistently.
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                for _ in 0..16 {
+                    assert!(grid.recalc_resident_bridge_cell_is_noop(
+                        interior,
+                        empty_overlay,
+                        &base_registry,
+                        bounds_inside,
+                    ));
+                }
+            });
+        }
+    });
+    // Changing playfield bounds flips outside_playfield and must report false.
+    assert!(
+        !grid.recalc_resident_bridge_cell_is_noop(
+            interior,
+            empty_overlay,
+            &base_registry,
+            bounds_outside,
+        ),
+        "bounds change must not return stale memoized true"
+    );
+    // Changing overlay identity to an overlay with different flags must be detected.
+    assert!(
+        !grid.recalc_resident_bridge_cell_is_noop(
+            interior,
+            clear_overlay,
+            &wall_registry,
+            bounds_inside,
+        ),
+        "wall overlay under a different registry must not return stale memoized true"
+    );
+    // Reconcile under clear_overlay and verify overlay state/registry changes still validate.
+    grid.recalc_resident_bridge_cell(interior, clear_overlay, -1, &base_registry, bounds_inside)
+        .expect("reconcile under clear overlay");
+    assert!(grid.recalc_resident_bridge_cell_is_noop(
+        interior,
+        clear_overlay,
+        &base_registry,
+        bounds_inside,
+    ));
+    assert!(
+        !grid.recalc_resident_bridge_cell_is_noop(
+            interior,
+            clear_overlay,
+            &wall_registry,
+            bounds_inside,
+        ),
+        "switching overlay registry must invalidate cached overlay answer"
     );
 }

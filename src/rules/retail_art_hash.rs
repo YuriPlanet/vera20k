@@ -128,7 +128,7 @@ fn bare_scheduler_anim_roots(rules: &RuleSet) -> Vec<String> {
     );
     roots.extend(
         (0..overlay_registry.len())
-            .filter_map(|index| u8::try_from(index).ok())
+            .filter_map(|index| crate::rules::overlay_types::OverlayId::try_from(index).ok())
             .filter_map(|id| overlay_registry.flags(id))
             .filter(|flags| flags.tiberium)
             .filter_map(|flags| flags.cell_anim.as_deref())

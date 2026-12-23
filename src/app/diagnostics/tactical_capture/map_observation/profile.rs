@@ -38,7 +38,8 @@ pub(super) struct MapPresentationProfile {
     /// Optional mouse-wheel view distance (`MouseWheelZoom=`), as the
     /// multiple of the stock view the battlefield shows: any value whose
     /// camera zoom (1 / `wheel_zoom`) lies in the wheel's range
-    /// (`camera::MIN_ZOOM`..=`camera::MAX_ZOOM`, so 0.25 to 2). An f64, so the
+    /// (`camera::MIN_ZOOM`..=`camera::MAX_ZOOM`). The battlefield and viewport
+    /// determine the farthest distance after loading. An f64, so the
     /// receipt echoes the profile's decimal exactly (an f32 0.8 reads back as
     /// 0.800000011920929).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -113,13 +114,21 @@ impl MapPresentationProfile {
                 break;
             }
             let (input, world) = match_state.camera_mut();
-            camera::animate_zoom(platform, renderer, screen, input, world, settings);
+            camera::animate_zoom(
+                platform,
+                renderer,
+                screen,
+                input,
+                world,
+                settings,
+                camera::ZoomClock::ExactStep,
+            );
         }
         let zoom = match_state.input.zoom_level();
         ensure!(
             camera::zoom_settled(match_state.input) && (zoom - target).abs() <= 1e-6,
             "presentation.wheel_zoom settled at zoom {zoom}, not {target} \
-             (the GPU's texture limit can raise the minimum zoom)"
+             (the view stops at the playable map edges)"
         );
         Ok(())
     }
@@ -1068,6 +1077,16 @@ impl MapCaptureProfile {
 
     pub(super) fn observe_owners(&self) -> &[String] {
         self.observe_owners.as_deref().unwrap_or_default()
+    }
+
+    /// Profile owner selectors name loaded Houses. Repeated `[Houses]` entries
+    /// keep distinct internal owner keys but share the stored scenario name,
+    /// so a stored-name selector watches every matching House while an
+    /// explicit identity-key selector still watches its own key.
+    pub(super) fn observes_owner(&self, key: &str, display_name: &str) -> bool {
+        self.observe_owners()
+            .iter()
+            .any(|watch| watch == key || watch == display_name)
     }
 
     pub(super) fn terrain_cells(&self) -> &[[u16; 2]] {

@@ -147,6 +147,7 @@ export function renderWatchLive(stage: HTMLElement, ctx: WatchLiveViewContext): 
                     <div class="absolute top-3 left-3 flex items-center gap-2">
                       <span class="px-2 py-0.5 rounded-[2px] text-xs font-mono font-bold bg-[#9a1b1b]/90 border border-[#ff6b6b] text-white">${esc((w.delaySeconds ?? 0) === 0 ? t.live0s : `${w.delaySeconds}s`)}</span>
                       <span class="px-2 py-0.5 rounded-[2px] text-xs font-mono bg-[#061224]/85 border border-[#52a8ff]/45 text-[#c8e4ff]">${esc(w.elapsed || '00:00')}</span>
+                      ${w.locked ? `<span class="px-2 py-0.5 rounded-[2px] text-xs font-mono bg-[#2b1e06]/90 border border-[#f59e0b]/60 text-[#fde68a]">${esc(L('Password', '需要密码', 'Passwort', 'รหัสผ่าน', 'Mật khẩu'))}</span>` : ''}
                     </div>
                   </div>
                   <div class="watch-actions">

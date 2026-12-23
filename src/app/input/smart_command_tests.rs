@@ -68,7 +68,7 @@ fn add_entity(
         .object(name)
         .unwrap_or_else(|| panic!("missing type {name}"));
     let owner = sim.intern("Americans");
-    let (mut entity, hot) = GameEntity::new_at_frame_with_hot_for_test(
+    let (mut entity, hot) = GameEntity::new_at_frame_for_test(
         id,
         cell_x,
         cell_y,

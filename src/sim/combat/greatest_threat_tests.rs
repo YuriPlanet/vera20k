@@ -5,26 +5,26 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::threat_posed::live_threat_posed;
 use crate::sim::intern::test_interner;
 
-/// The scan's ally memo remembers as many owners as it has room for and
-/// answers any further owner by asking again, with the same answer.
+/// Pre-resolved `AskerAllies` answers exact alliance queries for arbitrary
+/// house counts without fixed-size cache overflow.
 #[test]
-fn ally_memo_asks_again_for_owners_past_its_room() {
+fn asker_allies_answers_exact_alliances_across_many_houses() {
     let mut interner = test_interner();
-    let owners: Vec<_> = (0..=OwnerMemo::OWNERS)
+    let owners: Vec<_> = (0..32)
         .map(|index| interner.intern(&format!("House{index}")))
         .collect();
-    let mut memo = OwnerMemo::default();
-    let mut asks = 0;
-    for _ in 0..2 {
-        for (index, &owner) in owners.iter().enumerate() {
-            let ally = memo.answer(owner, || {
-                asks += 1;
-                index % 3 == 0
-            });
-            assert_eq!(ally, index % 3 == 0);
-        }
+    let allies: std::collections::BTreeSet<String> = (0..32)
+        .filter(|index| index % 3 == 0)
+        .map(|index| format!("HOUSE{index}"))
+        .collect();
+    let alliances = HouseAlliances::new(crate::map::houses::HouseAllianceMap::from([(
+        "HOUSE0".to_owned(),
+        allies,
+    )]));
+    let row = alliances.asker_allies(&interner, owners[0]);
+    for (index, &owner) in owners.iter().enumerate() {
+        assert_eq!(row.is_allied(owner), index == 0 || index % 3 == 0);
     }
-    assert_eq!(asks, OwnerMemo::OWNERS + 2);
 }
 
 /// A Hunt's flat walk loads and scores only the objects its id and owner

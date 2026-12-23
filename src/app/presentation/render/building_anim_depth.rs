@@ -195,7 +195,6 @@ mod tests {
                     parent(id),
                     [PlannedBuildingPieceInstance {
                         kind: BuildingPieceKind::Body,
-                        z_bias: 0,
                         policy: BlitPolicy::opaque(SpriteEncoding::Plain),
                         target: ObjectTexture::ShpPage(0),
                         instance: body(),

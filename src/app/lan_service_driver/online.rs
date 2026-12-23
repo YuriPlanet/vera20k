@@ -17,7 +17,7 @@ pub(crate) fn begin_direct_spawn(
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &mut crate::app::process_assets::ProcessAssets,
     launch: crate::skirmish_launch::SkirmishLaunchSession,
-    direct: crate::app::frontend::cncnet_spawn::DirectSpawn,
+    direct: crate::app::frontend::spawn_ini::DirectSpawn,
     seed: u32,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(

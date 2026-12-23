@@ -9,7 +9,6 @@ use crate::sim::world::{FrameEffects, Simulation};
 #[cfg(any(test, feature = "test-support"))]
 use super::LifecycleTestEvent;
 use super::{LifecycleOutput, UninitContext};
-use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::infantry_stop_driver;
 use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::world::ObjectSubstrate;
@@ -434,11 +433,10 @@ impl Simulation {
                         arg6: true,
                     },
                 );
-                let nested = crate::sim::combat::world_receiver::commit_entities(
+                let (nested, _) = crate::sim::combat::world_receiver::commit_receiver(
                     self,
                     run,
-                    &[event],
-                    Some(false),
+                    event.into(),
                     rules,
                     overlay_registry,
                     &mut under_attack_events,
@@ -480,33 +478,7 @@ impl Simulation {
         };
         let category = entity.category();
         debug_assert!(category.is_foot());
-        assign_null_destination(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &*self.team_script_vm,
-            &self.houses,
-            self.map.zone_grid.as_ref(),
-            &self.map.path_grid,
-            &self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            &self.ares_tunnels,
-            &self.trigger_runtime,
-            stable_id,
-            context.rules,
-        );
+        self.assign_null_destination(stable_id, context.rules);
         self.apply_call_follow_ups(context.rules, context.effects());
         if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
             entity.clear_live_path_head();
@@ -644,33 +616,7 @@ impl Simulation {
                 self.substrate.clear_spawn_manager_target(stable_id);
             }
         }
-        assign_null_destination(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &*self.team_script_vm,
-            &self.houses,
-            self.map.zone_grid.as_ref(),
-            &self.map.path_grid,
-            &self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            &self.ares_tunnels,
-            &self.trigger_runtime,
-            stable_id,
-            context.rules,
-        );
+        self.assign_null_destination(stable_id, context.rules);
         self.apply_call_follow_ups(context.rules, context.effects());
         if !self.substrate.entities.contains(stable_id) {
             return;
@@ -696,7 +642,7 @@ impl Simulation {
             .substrate
             .entities
             .get(stable_id)
-            .is_some_and(|entity| entity.category().is_foot() && entity.lift.swap_active());
+            .is_some_and(|entity| entity.category().is_foot() && entity.lift().swap_active());
         if !foot_lifted {
             crate::sim::spawn_manager::kill_all_spawns_with_context(
                 self,

@@ -17,6 +17,24 @@ use super::{BuildCategory, DOCK_CONTACT_LIMIT, FactoryType, HouseMasks, Infantry
 use super::{InfantryInfiltration, InfantryPips, ObjectCategory, ObjectType, PipScale};
 
 impl ObjectType {
+    /// Phobos per-type targeting cadence for `kind` and the owner's side, or
+    /// `None` when the type leaves the key unset and inherits `[General]`.
+    #[inline]
+    pub fn targeting_delay(
+        &self,
+        kind: crate::rules::targeting_delay::TargetingDelayKind,
+        human: bool,
+    ) -> Option<i32> {
+        self.targeting_delays.delays.delay(kind, human)
+    }
+
+    /// Phobos `TechnoTypeExt::DistributeTargetingFrame`; `None` inherits
+    /// `[General] DistributeTargetingFrame=`.
+    #[inline]
+    pub fn distribute_targeting_frame(&self) -> Option<bool> {
+        self.targeting_delays.distribute_targeting_frame
+    }
+
     /// Phobos `TechnoTypeExt::SelfHealGainType`, resolved to the stock arm it
     /// replaces. An absent key keeps the original class default: Infantry and
     /// organic Units use the infantry arm; other Units use the unit arm;
@@ -38,6 +56,128 @@ impl ObjectType {
     #[inline]
     pub fn threat_coefficients(&self) -> super::threat_coefficients::ThreatCoefficients {
         self.threat_coefficients
+    }
+
+    /// Phobos `TechnoTypeExt::ChronoTrigger`: whether the Teleport delay
+    /// scales with distance. With Phobos off, or when the type leaves the key
+    /// unset, this is `[General] ChronoTrigger=`.
+    pub fn chrono_trigger(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        if !rules.phobos() {
+            return rules.general.chrono_trigger;
+        }
+        self.phobos_chrono_trigger
+            .unwrap_or(rules.general.chrono_trigger)
+    }
+
+    /// Phobos `TechnoTypeExt::ChronoDistanceFactor`, defaulting to
+    /// `[General] ChronoDistanceFactor=`.
+    pub fn chrono_distance_factor(&self, rules: &crate::rules::ruleset::RuleSet) -> i32 {
+        if !rules.phobos() {
+            return rules.general.chrono_distance_factor;
+        }
+        self.phobos_chrono_distance_factor
+            .unwrap_or(rules.general.chrono_distance_factor)
+    }
+
+    /// Phobos `TechnoTypeExt::ChronoMinimumDelay`, defaulting to
+    /// `[General] ChronoMinimumDelay=`.
+    pub fn chrono_minimum_delay(&self, rules: &crate::rules::ruleset::RuleSet) -> i32 {
+        if !rules.phobos() {
+            return rules.general.chrono_minimum_delay;
+        }
+        self.phobos_chrono_minimum_delay
+            .unwrap_or(rules.general.chrono_minimum_delay)
+    }
+
+    /// Phobos `TechnoTypeExt::ChronoRangeMinimum`, defaulting to
+    /// `[General] ChronoRangeMinimum=`.
+    pub fn chrono_range_minimum(&self, rules: &crate::rules::ruleset::RuleSet) -> i32 {
+        if !rules.phobos() {
+            return rules.general.chrono_range_minimum;
+        }
+        self.phobos_chrono_range_minimum
+            .unwrap_or(rules.general.chrono_range_minimum)
+    }
+
+    /// Phobos `TechnoTypeExt::ChronoDelay` (native `0x719973`): the post-warp
+    /// lock stored at `+0x284`; unset follows `[General] ChronoDelay=`.
+    pub fn chrono_delay(&self, rules: &crate::rules::ruleset::RuleSet) -> i32 {
+        if !rules.phobos() {
+            return rules.general.chrono_delay;
+        }
+        self.phobos_chrono_delay
+            .unwrap_or(rules.general.chrono_delay)
+    }
+
+    /// Phobos `TechnoTypeExt::ChronoSpherePreDelay` (native `0x7197E4`):
+    /// frames before a Chronosphere warp starts. Phobos off keeps the stock
+    /// 60-frame state-0 timer.
+    pub fn chrono_sphere_pre_delay(&self, rules: &crate::rules::ruleset::RuleSet) -> i32 {
+        if !rules.phobos() {
+            return 60;
+        }
+        self.phobos_chrono_sphere_pre_delay
+            .unwrap_or(rules.general.phobos_chrono_sphere_pre_delay)
+    }
+
+    /// Phobos `TechnoTypeExt::ChronoSphereDelay` (native `0x719BD9`): extra
+    /// warp-in frames after the Chronosphere state machine. Phobos off has
+    /// none.
+    pub fn chrono_sphere_delay(&self, rules: &crate::rules::ruleset::RuleSet) -> i32 {
+        if !rules.phobos() {
+            return 0;
+        }
+        self.phobos_chrono_sphere_delay
+            .unwrap_or(rules.general.phobos_chrono_sphere_delay)
+    }
+
+    /// Phobos departure animations: `Chronoshift.WarpOut` first for a
+    /// Chronosphere warp, then `WarpOut`. `None` means the stock
+    /// `[General] WarpOut=`. Multiple names pick one draw in the caller.
+    pub fn warp_out_anims(
+        &self,
+        rules: &crate::rules::ruleset::RuleSet,
+        chronoshift: bool,
+    ) -> Option<&[String]> {
+        if !rules.phobos() {
+            return None;
+        }
+        let chronoshift_list = if chronoshift {
+            (!self.phobos_chronoshift_warp_out.is_empty())
+                .then_some(self.phobos_chronoshift_warp_out.as_slice())
+        } else {
+            None
+        };
+        chronoshift_list
+            .or((!self.phobos_warp_out.is_empty()).then_some(self.phobos_warp_out.as_slice()))
+    }
+
+    /// Phobos arrival animations: `Chronoshift.WarpIn` first for a
+    /// Chronosphere warp, then `WarpIn`. `None` means the stock global:
+    /// `[General] WarpOut=` with Phobos off, `[General] WarpIn=` with it on.
+    pub fn warp_in_anims(
+        &self,
+        rules: &crate::rules::ruleset::RuleSet,
+        chronoshift: bool,
+    ) -> Option<&[String]> {
+        if !rules.phobos() {
+            return None;
+        }
+        let chronoshift_list = if chronoshift {
+            (!self.phobos_chronoshift_warp_in.is_empty())
+                .then_some(self.phobos_chronoshift_warp_in.as_slice())
+        } else {
+            None
+        };
+        chronoshift_list
+            .or((!self.phobos_warp_in.is_empty()).then_some(self.phobos_warp_in.as_slice()))
+    }
+
+    /// Phobos `TechnoTypeExt::WarpAway`: the Temporal erasure list. `None`
+    /// leaves Ares' warhead key and the stock `[General] WarpAway=` in charge.
+    pub fn warp_away_anims(&self, rules: &crate::rules::ruleset::RuleSet) -> Option<&[String]> {
+        (rules.phobos() && !self.phobos_warp_away.is_empty())
+            .then_some(self.phobos_warp_away.as_slice())
     }
 
     /// Phobos `TechnoTypeExt::MakesWake`: whether the active locomotor leaves a
@@ -608,8 +748,9 @@ impl ObjectType {
 
     /// Phobos `BuildingClass_Mission_Unload_DeployFire` reaches its arm only
     /// when the building is neither a `GapGenerator=`, nor a `Factory=` (whose
-    /// primary-factory self action owns the click). Actual passengers keep the
-    /// stock unload arm ahead of it; an empty `Passengers=` capacity does not.
+    /// primary-factory self action owns the click). An absorber building with
+    /// actual cargo runs the stock absorber arm ahead of it; other passengers
+    /// and an empty `Passengers=` capacity do not block DeployFire.
     pub fn building_deploy_fire_admitted(&self) -> bool {
         self.deploy_fire && !self.gap_generator && !self.has_factory()
     }
@@ -916,6 +1057,20 @@ impl ObjectType {
             .or(rules.general.parasite_allow_water_exit)
     }
 
+    /// Phobos `BuildingRadioLink.SyncOwner`: the type's nullable value, else
+    /// `[General]`'s. True keeps the stock take-along. Only a game with Phobos
+    /// switched on reads the key; the stock answer is true.
+    pub fn building_radio_link_sync_owner(
+        &self,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> bool {
+        if !rules.phobos() {
+            return true;
+        }
+        self.phobos_building_radio_link_sync_owner
+            .unwrap_or(rules.general.phobos_building_radio_link_sync_owner)
+    }
+
     /// Phobos `TiltsWhenCrushes.Vehicles`: the type's value, else the stock
     /// `TiltsWhenCrushes=` byte. Only a game with Phobos switched on reads the
     /// Phobos key; without it the stock byte answers as before.
@@ -1042,6 +1197,27 @@ impl ObjectType {
     /// Phobos `HealthBar.Hide=`.
     pub fn health_bar_hide(&self) -> bool {
         self.health_bar_hide
+    }
+
+    /// Resolved Kratos `HealthText.*` settings for this type.
+    pub fn kratos_health_text(&self) -> &crate::rules::kratos_health_text::HealthTextData {
+        &self.kratos_health_text
+    }
+
+    /// Kratos `BuildingRange.*` for this type (buildings only; other
+    /// categories hold the defaults).
+    pub fn kratos_building_range(
+        &self,
+    ) -> &crate::rules::kratos_building_range::KratosBuildingRangeData {
+        &self.kratos_building_range
+    }
+
+    /// Kratos `AircraftAttitude.*` for this type (aircraft only; other
+    /// categories hold the defaults).
+    pub fn kratos_aircraft_attitude(
+        &self,
+    ) -> &crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeData {
+        &self.kratos_aircraft_attitude
     }
 
     /// Phobos `HealthBar.HidePips=`.
@@ -1417,6 +1593,27 @@ impl ObjectType {
     /// loss; 1.0 is the stock curve.
     pub const fn power_plant_damage_factor(&self) -> f64 {
         self.power_plant_damage_factor
+    }
+
+    /// Phobos `ExcludeFromMultipleFactoryBonus=`.
+    pub const fn exclude_from_multiple_factory_bonus(&self) -> bool {
+        self.exclude_from_multiple_factory_bonus
+    }
+
+    /// Phobos `FactoryPlant.AllowTypes=`, in authored order.
+    pub fn factory_plant_allow_types(&self) -> &[String] {
+        &self.factory_plant_allow_types
+    }
+
+    /// Phobos `FactoryPlant.DisallowTypes=`, in authored order.
+    pub fn factory_plant_disallow_types(&self) -> &[String] {
+        &self.factory_plant_disallow_types
+    }
+
+    /// Phobos `FactoryPlant.MaxCount=`; a negative value means no per-type
+    /// limit.
+    pub const fn factory_plant_max_count(&self) -> i32 {
+        self.factory_plant_max_count
     }
 
     /// Building GetSensorRange4566B0. The caller supplies retained+268 and
@@ -2136,11 +2333,13 @@ impl ObjectType {
     /// Phobos `AircraftTypeClass_CanUseWaypoint` (`0x0041CB50` vtable
     /// `0x7E2908`): an Aircraft accepts planning waypoints only with
     /// extended missions; Infantry and Vehicle types keep the stock true.
-    pub fn can_use_waypoint(&self, extended: bool) -> bool {
+    /// A Building follows Phobos `[General] BuildingWaypoints=` (the
+    /// `BuildingTypeClass_CanUseWaypoint` vtable `0x7E4610`), default false.
+    pub fn can_use_waypoint(&self, extended: bool, buildings: bool) -> bool {
         match self.category {
             ObjectCategory::Aircraft => extended,
             ObjectCategory::Infantry | ObjectCategory::Vehicle => true,
-            _ => false,
+            ObjectCategory::Building => buildings,
         }
     }
 
@@ -2500,5 +2699,19 @@ impl ObjectType {
     /// `10041560`): a `CloningFacility=` building answers true.
     fn ares_cloning_facility(&self) -> bool {
         self.production.cloning_facility()
+    }
+
+    /// Phobos `DroppodTypeClass` values this type authored.
+    pub fn phobos_drop_pod(&self) -> &crate::rules::object_type::PhobosDropPod {
+        &self.phobos_drop_pod
+    }
+
+    /// Replace this type's `DroppodTypeClass` values with those a reached
+    /// Rules pass read.
+    pub(crate) fn project_phobos_drop_pod(
+        &mut self,
+        drop_pod: crate::rules::object_type::PhobosDropPod,
+    ) {
+        self.phobos_drop_pod = drop_pod;
     }
 }

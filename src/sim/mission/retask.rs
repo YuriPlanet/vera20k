@@ -115,7 +115,7 @@ pub(crate) fn begin_megamission_retask(
     if let Some(entity) = substrate.entities.get_mut(id) {
         if break_tether {
             // `0x004C7342`.
-            entity.seldom.tether.release();
+            entity.release_tether();
         }
         // `0x004C7353`.
         entity.clear_pending_entry();

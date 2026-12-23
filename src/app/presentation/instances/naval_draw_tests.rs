@@ -52,10 +52,7 @@ fn anchor_in(
     unit_draw_anchor(
         &record,
         record.pose.screen,
-        crate::app::presentation::instances::TacticalAdmission {
-            corner: camera,
-            size: viewport,
-        },
+        crate::app::presentation::instances::LocalTacticalView::from_corner_size(camera, viewport),
         [camera[0], camera[1], viewport[0], viewport[1]],
         shadow_anchor,
     )
@@ -140,9 +137,8 @@ fn a_ships_rolled_hull_and_turret_turn_together_and_grapple_snaps() {
     });
     body_facing.snap(0x2000, 0);
     ship.barrel_facing.as_mut().unwrap().snap(0x1000, 0);
-    ship.rocking = Some(Box::default());
-    ship.rocking
-        .as_mut()
+    ship.set_rocking(Some(crate::sim::rocking::RockingState::default()));
+    ship.rocking_if_stored_mut()
         .unwrap()
         .set_angle_sideways(crate::util::fixed_math::SimFixed::from_num(-0.5));
     let current = ObjectRecord::of_test_in_with_hot(
@@ -206,7 +202,7 @@ fn offscreen_first_sinking_draw_survives_descent_camera_pan_and_save_load() {
         let anchor = anchor_in(&entity, native_camera(input), viewport, None)
             .expect("original Unit DrawIt admits this offscreen or camera-panned anchor");
         let bounds = composite_draw_bounds([(entry, anchor)]);
-        let clip = bounds.unit_waterline(&mut cache, entity.stable_id(), true);
+        let clip = cache.unit_draw(entity.stable_id(), true, bounds.raster_bottom());
         let expected = step["output"]["waterline_after"].as_i64().unwrap() as i16 + 15;
         assert_eq!(cache.saved(), [(entity.stable_id(), expected)]);
         let native_clips = !step["output"]["calls"].as_array().unwrap().is_empty();
@@ -336,10 +332,13 @@ fn retail_aegis_raster_and_parent_waterline_match_original_ship_draw() {
         let bounds = composite_draw_bounds([(entry, [0.0, 1200.0])]);
         let [_, y, _, height] = bounds.native.unwrap();
         let mut cache = SinkingWaterlines::default();
-        assert_eq!(cache.unit_draw(1, true, y + height), None);
+        assert_eq!(cache.unit_draw(1, true, Some(y + height)), None);
         let expected = row["first_clip"]["waterline_after"].as_i64().unwrap() as i16;
         assert_eq!(cache.saved(), [(1, expected)]);
-        assert_eq!(cache.unit_draw(1, true, y + height + 50), Some(expected));
+        assert_eq!(
+            cache.unit_draw(1, true, Some(y + height + 50)),
+            Some(expected)
+        );
         eprintln!(
             "AEGIS facing{facing} native rectangle {rect:?}, raster bytes match, retained waterline{expected}"
         );

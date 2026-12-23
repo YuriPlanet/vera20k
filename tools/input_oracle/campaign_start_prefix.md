@@ -25,13 +25,11 @@ retains FIRST/CD 2. OTHER.MAP with index 1 retains SECOND/CD 1. A null or empty
 filename instead uses the selected record's Scenario. The actual index write at
 `683B0A` and CD lookup at `683B86` are required execution points.
 
-This matches the external call shape in official
-[yrpp-spawner Spawner.cpp](https://github.com/CnCNet/yrpp-spawner/blob/de64f070815b5c9d0fdd13e721072da5d6a87933/src/Spawner/Spawner.cpp#L304):
-its campaign route passes an explicit filename, action flag 1 and index 0.
-The [client selector](https://github.com/CnCNet/xna-cncnet-client/blob/3a5c4c6acd641dabc4c74be0367fc0e08daf3ec9/DXMainClient/DXGUI/Campaign/CampaignSelector.cs#L416-L419)
-writes its own selected Scenario; its catalog identity is not an engine record
-index. These pinned sources are a launch adapter contract, not evidence about
-any installed legacy mod's spawner DLL.
+This matches the external `-SPAWN` call shape: the campaign route passes an
+explicit filename, action flag 1 and index 0, and an external launcher writes
+its own selected Scenario whose catalog identity is not an engine record index.
+This documents the launch adapter contract, not evidence about any installed
+legacy mod's spawner DLL.
 
 ## Substitutions and limits
 
@@ -51,7 +49,7 @@ end-of-mission consumer. Invalid indexes and absent records are not executed;
 VERA rejects an absent first record before reading a seed rather than claiming
 unchecked native pointers provide a valid fallback.
 
-`cncnet_campaign_spawn_native_start_prefix_keeps_filename_index_and_cd_independent`
+`campaign_spawn_native_start_prefix_keeps_filename_index_and_cd_independent`
 consumes these native outputs through the one Rust startup constructor. Other
 focused adapter controls preserve the first record through explicit loose-file
 startup, restart and continuation, retain named menu selection, reject an empty

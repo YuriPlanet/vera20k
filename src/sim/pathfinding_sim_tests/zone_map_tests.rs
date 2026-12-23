@@ -12,17 +12,6 @@ use crate::sim::pathfinding::PathGrid;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::rebuild_zone_grid;
 
-fn water_row_terrain(width: u16) -> ResolvedTerrainGrid {
-    let cells = (0..width)
-        .map(|rx| ResolvedTerrainCell {
-            land_type: crate::sim::pathfinding::passability::LandType::Water.as_index(),
-            zone_type: 4,
-            ..crate::map::resolved_terrain::test_flat_cell(rx, 0)
-        })
-        .collect();
-    ResolvedTerrainGrid::from_cells(width, 1, cells)
-}
-
 fn clear_beach_water_row_terrain() -> ResolvedTerrainGrid {
     let land_types = [
         crate::sim::pathfinding::passability::LandType::Clear.as_index(),

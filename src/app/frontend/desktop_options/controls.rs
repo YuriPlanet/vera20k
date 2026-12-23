@@ -20,11 +20,17 @@ pub(super) struct Devices {
     pub screens: Vec<Value>,
     pub(super) monitors: Vec<(String, String)>,
     pub(super) outputs: Vec<(String, String)>,
+    pub(super) copilots: Vec<String>,
     pub(super) max_zoom: Vec<Zoom>,
 }
 
 impl Devices {
-    pub fn new(displays: &[Display], width: u32, height: u32) -> Self {
+    pub fn new(
+        displays: &[Display],
+        width: u32,
+        height: u32,
+        copilots_dirs: &[std::path::PathBuf],
+    ) -> Self {
         let mut monitors = vec![(String::new(), tr("VERA:GraphicsApiAuto"))];
         let mut screens = Vec::new();
         let mut max_zoom = Vec::new();
@@ -63,10 +69,12 @@ impl Devices {
                 .filter(|o| !o.id.contains(['\r', '\n', '\0']))
                 .map(|o| (o.id, o.name)),
         );
+        let copilots = crate::bot_files::list_wasm_files_in_dirs(copilots_dirs);
         Self {
             screens,
             monitors,
             outputs,
+            copilots,
             max_zoom,
         }
     }
@@ -118,6 +126,8 @@ fn list(id: List, p: &mut Profile, change: Option<&Value>, devices: &Devices) ->
         };
     }
     match id {
+        // Switching profiles is an action on the game's Options page, outside ROWS.
+        List::Profile => bail!("Play Profiles must be switched in the game"),
         List::Zoom => field!(
             p.zoom(),
             devices.max_zoom.clone(),
@@ -244,6 +254,39 @@ fn list(id: List, p: &mut Profile, change: Option<&Value>, devices: &Devices) ->
                 |v| p.choose_language(v.0),
             )
         }
+        List::Copilot => {
+            let saved = p.copilot();
+            let current = devices
+                .copilots
+                .iter()
+                .find(|file| file.eq_ignore_ascii_case(saved))
+                .cloned()
+                .unwrap_or_else(|| saved.to_owned());
+            let mut all_files = devices.copilots.clone();
+            if !current.is_empty()
+                && !all_files
+                    .iter()
+                    .any(|file| file.eq_ignore_ascii_case(&current))
+            {
+                all_files.push(current.clone());
+            }
+            let options = std::iter::once((String::new(), tr("VERA:CopilotOff"))).chain(
+                all_files.iter().map(|f| {
+                    (
+                        f.clone(),
+                        crate::bot_files::copilot_display_label(f, &all_files),
+                    )
+                }),
+            );
+            select(
+                (current, String::new()),
+                options,
+                change,
+                |v| v.0.clone(),
+                |v| v.1.clone(),
+                |v| p.choose_copilot(v.0),
+            )
+        }
     }
 }
 
@@ -254,7 +297,7 @@ pub(super) fn match_defaults(profile: &Profile) -> Value {
     let speed = crate::sim::game_options::clamp_game_speed(profile.game_speed());
     json!({
         "gameSpeed":speed, "difficulty":difficulty,
-        "offlineCheats":profile.skirmish_cheats(), "originalAi":profile.original_ai()
+        "offlineCheats":profile.skirmish_cheats()
     })
 }
 
@@ -269,9 +312,29 @@ fn slider(id: Slider, p: &mut Profile, pos: u8, change: Option<&Value>) -> Resul
             i32::from(p.house_color_strength()),
             "",
         ),
+        WheelZoomStep => (
+            i32::from(ui::WHEEL_ZOOM_STEP_MIN),
+            i32::from(ui::WHEEL_ZOOM_STEP_MAX),
+            1,
+            i32::from(p.wheel_zoom_step()),
+            "%",
+        ),
+        WheelZoomSmoothness => (
+            i32::from(ui::WHEEL_ZOOM_SMOOTHNESS_MIN),
+            i32::from(ui::WHEEL_ZOOM_SMOOTHNESS_MAX),
+            1,
+            i32::from(p.wheel_zoom_smoothness()),
+            "",
+        ),
+        EvaNotificationCompensation => (
+            i32::from(ui::EVA_NOTIFICATION_COMPENSATION_MIN),
+            i32::from(ui::EVA_NOTIFICATION_COMPENSATION_MAX),
+            1,
+            i32::from(p.eva_notification_compensation()),
+            "",
+        ),
         Detail => (0, 1, 1, i32::from(pos), ""),
         Scroll => (0, 6, 1, i32::from(pos), ""),
-        Difficulty => (0, 2, 1, i32::from(pos), ""),
         GameSpeed => (
             0,
             crate::ui::shell::game_speed::MAX_POSITION,
@@ -302,11 +365,13 @@ fn slider(id: Slider, p: &mut Profile, pos: u8, change: Option<&Value>) -> Resul
                 p.store_volume(channel, n as f32 / 100.);
             }
             HouseColorStrength => p.choose_house_color_strength(n as u8),
+            WheelZoomStep => p.choose_wheel_zoom_step(n as u8),
+            WheelZoomSmoothness => p.choose_wheel_zoom_smoothness(n as u8),
+            EvaNotificationCompensation => p.choose_eva_notification_compensation(n as u8),
             Detail => {
                 p.choose_detail_level(n * 2);
             }
             Scroll => p.choose_scroll_rate(6 - n),
-            Difficulty => p.choose_difficulty(n),
             GameSpeed => p.choose_game_speed(SpeedContext::Offline.stored_speed(n)),
             SidebarColumns => unreachable!(),
         }
@@ -316,7 +381,6 @@ fn slider(id: Slider, p: &mut Profile, pos: u8, change: Option<&Value>) -> Resul
     };
     let names: &[&str] = match id {
         Detail => &["Low", "High"],
-        Difficulty => &["Easy", "Normal", "Hard"],
         Scroll => &[
             "Slowest", "Slower", "Slow", "Medium", "Fast", "Faster", "Fastest",
         ],
@@ -330,6 +394,7 @@ fn slider(id: Slider, p: &mut Profile, pos: u8, change: Option<&Value>) -> Resul
             "90/s",
             "Unlimited",
         ],
+        EvaNotificationCompensation => &["Off", "Low", "Medium", "High"],
         _ => &[],
     };
     Ok(
@@ -343,6 +408,17 @@ pub(super) fn edit(
     devices: &Devices,
 ) -> Result<(Profile, Vec<Value>)> {
     let mut p = before.clone();
+    // Older desktop clients can still submit a campaign preference. The
+    // launcher reads it through match defaults, outside the settings rows.
+    const LEGACY_DIFFICULTY: &str = "Difficulty";
+    if let Some(value) = changes.get(LEGACY_DIFFICULTY) {
+        let level = value
+            .as_i64()
+            .and_then(|v| i32::try_from(v).ok())
+            .filter(|level| (0..=crate::ui::campaign_shell::DIFFICULTY_MAX).contains(level))
+            .context("Invalid campaign difficulty")?;
+        p.choose_difficulty(level);
+    }
     let values = launcher_values_from_profile(&p);
     let labels = ui::LauncherOptionsLabels::resolve(&|_| None);
     let mut rows = vec![];
@@ -422,7 +498,7 @@ pub(super) fn edit(
     ensure!(
         changes
             .keys()
-            .all(|k| rows.iter().any(|r| r["id"] == k.as_str())),
+            .all(|k| k == LEGACY_DIFFICULTY || rows.iter().any(|r| r["id"] == k.as_str())),
         "Unknown game option"
     );
     Ok((p, rows))

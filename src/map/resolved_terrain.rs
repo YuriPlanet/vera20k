@@ -35,6 +35,7 @@ use crate::map::theater::{self, TheaterData, TileKey, TilesetLookup};
 use crate::map::tile_variant_selector::TileVariantSelectionContext;
 use crate::map::tube_facts::{NativeTubeCellIndex, TubeFact, TubeId};
 use crate::map::tubes::NativeMapTubeReceipt;
+use crate::rules::overlay_types::OverlayId;
 use crate::rules::overlay_types::{
     OverlayTypeFlags, OverlayTypeRegistry, clears_tiberium_on_slope, retained_overlay_land,
     uses_early_recalc_land_branch,
@@ -85,13 +86,14 @@ pub use cell_recalc::{
 };
 use cliffs::DestroyableCliffCatalog;
 pub use ice::IceTiles;
-pub use native_cell::DetachedRun;
+pub use native_cell::{CanonicalAttachRun, CanonicalWriteGuard, DetachedRun};
 pub use native_cell::SavedSharedCellDummy;
 pub use native_cell::{CellClassProjectionView, NativeAllocatedCellCursor, NativeLocalCellCursor};
 pub use native_cell::{NativeCellQuery, SharedCellDummy, SharedCellDummySnapshot};
 use recalc_catalog::BridgeRecalcCatalog;
 pub use recalc_catalog::BridgeRecalcCatalogError;
 pub use saved_terrain::{SavedCellLandValues, SavedTerrainError, SavedTerrainTemplate};
+pub use terrain_cells::HotTerrainCell;
 #[cfg(any(test, feature = "test-support"))]
 pub use tests::{
     bridge_constructor_terrain, install_bridge_batch_test_catalog,
@@ -100,7 +102,6 @@ pub use tests::{
     install_tunnel_repair_test_catalog, install_water_repair_test_catalog,
     install_water_repair_test_catalog_with_rules,
 };
-pub use terrain_cells::HotTerrainCell;
 pub use tubes::NativeTubeRegistryBindError;
 
 /// Exact overlay portion of RecalcZoneType. `Some(GROUND)` is the terminal
@@ -195,6 +196,11 @@ pub(crate) fn recalc_zone_type_for_wheel_block(
     } else if terrain_object_occupation == Some(7) {
         zone_class::WALL
     } else if terrain_object_occupation.is_some() {
+        // `RecalcZoneType @ 0x00483C80` picks the Building column from the
+        // cell's Terrain pointer, not from its occupation dword, so a Phobos
+        // `IsPassable` Terrain whose bits `0x71C110` zeroed still lands here.
+        // Passability comes from `CellClass_CheckPassability @ 0x483DDF`,
+        // which reads the zeroed bits, not from this cached zone.
         zone_class::BUILDING
     } else {
         zone_class::GROUND
@@ -233,7 +239,7 @@ pub enum BridgeDirection {
 impl BridgeDirection {
     /// The direction of a bridge overlay class: BRIDGE1/BRIDGEB1 (24/237) run
     /// EW, BRIDGE2/BRIDGEB2 (25/238) NS, and every other bridge overlay is low.
-    pub fn from_overlay_id(overlay_id: u8) -> Self {
+    pub fn from_overlay_id(overlay_id: OverlayId) -> Self {
         match overlay_id {
             24 | 237 => Self::EastWest,
             25 | 238 => Self::NorthSouth,
@@ -255,7 +261,7 @@ pub struct BridgeLayer {
 impl BridgeLayer {
     /// A high deck sits four levels above `level` (HighBridgeHeight=4); a low
     /// deck sits at ground level.
-    pub fn for_overlay(overlay_id: u8, level: u8) -> Self {
+    pub fn for_overlay(overlay_id: OverlayId, level: u8) -> Self {
         let direction = BridgeDirection::from_overlay_id(overlay_id);
         let deck_level = match direction {
             BridgeDirection::Low => level,
@@ -268,7 +274,7 @@ impl BridgeLayer {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ResolvedTerrainCell {
     pub rx: u16,
     pub ry: u16,
@@ -320,6 +326,10 @@ pub struct ResolvedTerrainCell {
     /// Full current-theater occupation dword for a present terrain object.
     /// Low bits1/2/4 decide blockage; only raw7 selects the WALL zone.
     pub terrain_object_occupation: Option<i32>,
+    /// Phobos terrain `MinimapColor=`: replaces the stock 200,200,160
+    /// terrain-object color in `CellClass::GetRadarColor` (`0x0047C060`).
+    #[serde(default)]
+    pub terrain_object_minimap_color: Option<[u8; 3]>,
     pub overlay_blocks: bool,
     /// Explicit terminal overlay result used by RecalcZoneType. In particular,
     /// `Some(GROUND)` preserves IsRubble priority across later mutations.
@@ -523,7 +533,8 @@ pub fn scheduler_anim_roots(
     //Overlay Mark's CellAnim must already use the ordinary bound Anim owner.
     roots.extend(
         (0..overlay_registry.len())
-            .filter_map(|index| u8::try_from(index).ok())
+            .filter_map(|index| OverlayId::try_from(index).ok())
+            .filter(|&id| id != crate::rules::overlay_types::NO_OVERLAY_ID)
             .filter_map(|id| overlay_registry.flags(id))
             .filter(|flags| flags.tiberium)
             .filter_map(|flags| flags.cell_anim.as_deref())
@@ -944,12 +955,14 @@ pub struct ResolvedTerrainGrid {
     /// Selected TMP subimage-pointer validity, aligned with `cells`. Black
     /// header RGB remains valid and therefore cannot be used as the sentinel.
     radar_color_valid: crate::util::synced::Synced<Vec<bool>>,
+    /// Keep the uncommon damaged sibling off the dense grid. Most cells
+    /// have no damaged artwork, including all slots outside the diamond.
     /// Parsed first sibling TMP radar metadata for pristine cells whose
     /// subimage advertises damaged data. `None` means native VariantCount is
     /// below two (or the sibling could not be loaded), so bit 0x2000 wraps to
     /// the pristine chain head instead of inventing a damaged color.
     damaged_radar_metadata: crate::util::synced::Synced<
-        Vec<Option<Result<RadarColorMetadata, BridgeRecalcCatalogError>>>,
+        Vec<Option<Box<Result<RadarColorMetadata, BridgeRecalcCatalogError>>>>,
     >,
     tube_facts: Vec<TubeFact>,
     /// Exact signed `CellClass+0x116` authority aligned with `cells`.
@@ -1200,6 +1213,7 @@ pub fn test_flat_cell(rx: u16, ry: u16) -> ResolvedTerrainCell {
         ground_walk_blocked: false,
         terrain_object_blocks: false,
         terrain_object_occupation: None,
+        terrain_object_minimap_color: None,
         overlay_blocks: false,
         overlay_zone_type: None,
         outside_playfield: false,
@@ -1256,8 +1270,8 @@ fn overlay_passability_flags(registry: Option<&OverlayTypeRegistry>) -> Vec<Over
     let Some(registry) = registry else {
         return Vec::new();
     };
-    // `OverlayCell` stores the `+0x44` identity as a byte.
-    (0..=u8::MAX)
+    // `OverlayCell` stores the `+0x44` identity as a word in the wide format.
+    (0..u16::MAX)
         .map_while(|id| registry.flags(id))
         .map(|flags| OverlayPassability {
             wall: flags.wall,
@@ -1276,11 +1290,72 @@ struct SyncedTerrain {
     native_allocated: Option<crate::util::synced::Synced<Vec<bool>>>,
     radar_color_valid: crate::util::synced::Synced<Vec<bool>>,
     damaged_radar_metadata: crate::util::synced::Synced<
-        Vec<Option<Result<RadarColorMetadata, BridgeRecalcCatalogError>>>,
+        Vec<Option<Box<Result<RadarColorMetadata, BridgeRecalcCatalogError>>>>,
     >,
 }
 
 impl ResolvedTerrainGrid {
+    /// Freeze once, after the last scenario writer. The allocation mask,
+    /// hot column, fixed-slot identities and variant catalog remain live.
+    pub fn freeze_map_picture(&mut self) {
+        if self.cells.is_picture() {
+            self.cells.finish_picture();
+        } else if self.cells.len() == usize::from(self.width) * usize::from(self.height)
+            && let Some(cells) = self.cells.picture(self.width)
+        {
+            self.cells = cells;
+        }
+        self.track_recalc_clean = Default::default();
+        self.destroyable_cliff_catalog = None;
+        self.deformation_catalog = None;
+        self.ice_catalog = None;
+    }
+
+    /// The placement pass needs the pre-placement terrain while it writes
+    /// into the live one. Avoid another full grid during picture startup.
+    pub fn picture_placement_snapshot(&mut self) -> Self {
+        let Some(cells) = self.cells.picture(self.width) else {
+            return self.clone();
+        };
+        let live = std::mem::take(&mut self.cells);
+        let mut copy = self.clone();
+        self.cells = live;
+        copy.cells = cells;
+        copy
+    }
+
+    /// Whether this grid stores row-major slots in a shared attribute table.
+    pub fn is_picture(&self) -> bool {
+        self.cells.is_picture()
+    }
+
+    /// The same order and allocation as iter(), without materializing any
+    /// positioned terrain records for lighting or shroud.
+    pub fn surface_cells(&self) -> impl Iterator<Item = ((u16, u16), HotTerrainCell)> {
+        (0..self.cells.len())
+            .filter(|&i| self.is_allocated(i))
+            .map(|i| (self.cells.coord(i), self.hot_cell(i)))
+    }
+
+    /// The attributes do not carry the position for picture tiles.
+    pub(crate) fn tile_attributes(
+        &self,
+    ) -> impl Iterator<Item = ((u16, u16), &ResolvedTerrainCell)> {
+        (0..self.cells.len())
+            .filter(|&i| self.is_allocated(i))
+            .map(|i| {
+                (
+                    self.cells.coord(i),
+                    self.cells.attributes(i).expect("real slot"),
+                )
+            })
+    }
+
+    pub fn heights(&self) -> impl Iterator<Item = ((u16, u16), u8)> {
+        self.surface_cells()
+            .map(|(coord, cell)| (coord, cell.level))
+    }
+
     fn take_synced(&mut self) -> SyncedTerrain {
         SyncedTerrain {
             cells: std::mem::take(&mut self.cells),
@@ -1468,6 +1543,10 @@ impl ResolvedTerrainGrid {
     }
 
     #[inline]
+    pub fn slot_count(&self) -> usize {
+        self.cells.len()
+    }
+
     pub fn width(&self) -> u16 {
         self.width
     }
@@ -1517,12 +1596,12 @@ impl ResolvedTerrainGrid {
 
     pub fn current_tile_radar_metadata(&self, rx: u16, ry: u16) -> Option<RadarColorMetadata> {
         let index = self.index(rx, ry)?;
-        let cell = self.cells.get(index)?;
+        let cell = self.cells.attributes(index)?;
         if cell.bridge_facts.raw_flags & super::bridge_pavement::DAMAGED_PAVEMENT != 0
             && let Some(metadata) = self
                 .damaged_radar_metadata
                 .get(index)
-                .and_then(Option::as_ref)
+                .and_then(Option::as_deref)
         {
             // A non-null invalid native RGB pointer has no available color.
             // Preserve that boundary instead of displaying pristine or gray.
@@ -1543,7 +1622,7 @@ impl ResolvedTerrainGrid {
         metadata: RadarColorMetadata,
     ) {
         let index = self.index(rx, ry).expect("test damaged-radar cell exists");
-        self.damaged_radar_metadata[index] = Some(Ok(metadata));
+        self.damaged_radar_metadata[index] = Some(Box::new(Ok(metadata)));
     }
 
     #[inline]
@@ -1657,10 +1736,32 @@ impl ResolvedTerrainGrid {
         self.index(rx, ry).and_then(|i| self.cells.get(i))
     }
 
+    /// A single exact record, including fixed-slot aliases, without borrowing
+    /// the entire simulation array for a draw-depth query.
+    #[inline]
+    pub fn draw_cell_at(&self, index: usize) -> &ResolvedTerrainCell {
+        &self.cells[index]
+    }
+
+    /// A picture shares every field except the position. Callers supply the
+    /// position separately, including when choosing a coordinate-based tile.
+    #[inline]
+    pub fn draw_attributes(&self, rx: u16, ry: u16) -> Option<&ResolvedTerrainCell> {
+        self.cells.attributes(self.index(rx, ry)?)
+    }
+
     /// Dense 8-byte hot terrain projection for real storage `index`.
     #[inline]
     pub fn hot_cell(&self, index: usize) -> HotTerrainCell {
         self.cells.hot_cell(index)
+    }
+
+    /// Checked 8-byte hot terrain projection for allocated `(rx, ry)`,
+    /// returning `None` on out-of-bounds or sparse/partial terrain grids.
+    #[inline]
+    pub fn hot_cell_at(&self, rx: u16, ry: u16) -> Option<HotTerrainCell> {
+        let index = self.index(rx, ry)?;
+        self.cells.get_hot(index)
     }
 
     /// Hot `(level, slope_type)` lookup for allocated `(rx, ry)` without
@@ -1675,6 +1776,61 @@ impl ResolvedTerrainGrid {
     /// Flush any direct non-shadowed cell mutations into the dense hot column.
     pub fn refresh_hot_cells(&mut self) {
         self.cells.refresh_hot();
+    }
+
+    /// Whether any cell in the grid may have `LandType::Water` (conservatively
+    /// `true` while unrefreshed direct mutations or a cell shadow are active).
+    #[inline]
+    pub fn has_water(&self) -> bool {
+        self.cells.summary().has_water
+    }
+
+    /// Single terrain level shared by every cell when the grid is non-empty
+    /// and has no sloped cells (`None` when levels vary, slopes exist, or
+    /// unrefreshed direct mutations are pending).
+    #[inline]
+    pub fn uniform_flat_level(&self) -> Option<u8> {
+        self.cells.summary().uniform_flat_level()
+    }
+
+    /// Whether no pair of real cells can form a cliff (`>= 4` level step)
+    /// under either signed or unsigned level rules, and no cell has a
+    /// bridge-deck height flag.
+    #[inline]
+    pub fn no_cliffs(&self) -> bool {
+        self.cells.summary().no_cliffs()
+    }
+
+    /// Whether every cell shares one flat level with zero slopes and zero
+    /// bridge-deck height flags.
+    #[inline]
+    pub fn uniform_flat_no_cliffs(&self) -> bool {
+        self.cells.summary().uniform_flat_no_cliffs()
+    }
+
+    /// Whether any cell may carry a structural or anchor bridge-deck flag.
+    #[inline]
+    pub fn has_bridge_height_flags(&self) -> bool {
+        self.cells.summary().any_bridge_height_flag
+    }
+
+    /// Whether every cell `(x, y)` inside `[x_min..=x_max] x [y_min..=y_max]`
+    /// resolves to a real allocated cell without stamping the shared fallback
+    /// cell.
+    #[inline]
+    pub fn rect_all_allocated(&self, x_min: i32, y_min: i32, x_max: i32, y_max: i32) -> bool {
+        if x_min < 0 || y_min < 0 || x_min > x_max || y_min > y_max {
+            return false;
+        }
+        if x_max >= i32::from(self.width) || y_max >= i32::from(self.height) {
+            return false;
+        }
+        if self.native_allocated.is_none() {
+            return usize::from(self.width) * usize::from(self.height) <= self.cells.len();
+        }
+        self.interior_cells().is_some_and(|interior| {
+            interior.rect_all_allocated(x_min as u16, y_min as u16, x_max as u16, y_max as u16)
+        })
     }
 
     pub fn radar_color_valid(&self, rx: u16, ry: u16) -> bool {
@@ -1746,9 +1902,7 @@ impl ResolvedTerrainGrid {
     /// zero. They only widen while the grid lives.
     pub fn level_span(&self) -> LevelSpan {
         debug_assert!(
-            self.cells
-                .iter()
-                .all(|cell| self.level_span.contains(cell.level)),
+            (0..self.cells.len()).all(|i| self.level_span.contains(self.hot_cell(i).level)),
             "a cell level was written past set_cell_level"
         );
         self.level_span
@@ -1862,6 +2016,13 @@ impl ResolvedTerrainGrid {
             .iter()
             .enumerate()
             .filter_map(|(index, cell)| self.is_allocated(index).then_some(cell))
+    }
+
+    /// A loaded map has an allocation mask for its Size diamond. Rectangular
+    /// terrain grids have no such boundary, even if a local view is set.
+    #[inline]
+    pub fn has_size_diamond(&self) -> bool {
+        self.native_allocated.is_some()
     }
 
     /// Whether the cell at storage `index` is allocated, one [`Self::iter`]
@@ -1983,6 +2144,7 @@ mod mutation_epoch_tests {
             ResolvedTerrainGrid::from_cells(1, 1, vec![ResolvedTerrainCell::clear_for_test(0, 0)]);
         let before = grid.mutation_epoch();
         grid.set_terrain_object_occupation((0, 0), Some(1));
+        grid.set_terrain_object_minimap_color((0, 0), Some([12, 34, 56]));
         assert!(
             grid.mutation_epoch() > before,
             "occupation write must bump the epoch"
@@ -1990,6 +2152,11 @@ mod mutation_epoch_tests {
         assert!(grid.cell(0, 0).unwrap().terrain_object_blocks);
         let marked = grid.mutation_epoch();
         grid.set_terrain_object_occupation((0, 0), None);
+        assert_eq!(
+            grid.cell(0, 0).unwrap().terrain_object_minimap_color,
+            None,
+            "clearing the occupant clears its radar color"
+        );
         assert!(
             grid.mutation_epoch() > marked,
             "occupation clear must bump the epoch"
@@ -1998,6 +2165,44 @@ mod mutation_epoch_tests {
         let stable = grid.mutation_epoch();
         grid.set_terrain_object_occupation((5, 5), Some(1));
         assert_eq!(grid.mutation_epoch(), stable);
+    }
+
+    /// Phobos `IsPassable` keeps the Terrain in the cell but zeroes its bits
+    /// (`0x71C110`), and the cell reads as completely passable (`0x483DDF`).
+    /// `RecalcZoneType @ 0x00483C80` still files the cell under Building,
+    /// because that column comes from the Terrain pointer and not its dword;
+    /// only the passability readers consult the zeroed bits.
+    #[test]
+    fn zero_terrain_occupation_keeps_the_building_zone_but_stops_blocking() {
+        let mut grid =
+            ResolvedTerrainGrid::from_cells(1, 1, vec![ResolvedTerrainCell::clear_for_test(0, 0)]);
+        let land_zone = grid.cell(0, 0).unwrap().zone_type;
+        assert_eq!(land_zone, zone_class::GROUND);
+
+        grid.set_terrain_object_occupation((0, 0), Some(0));
+        let cell = grid.cell(0, 0).unwrap();
+        assert_eq!(
+            cell.terrain_object_occupation,
+            Some(0),
+            "the cell must still report a Terrain for the radar colour"
+        );
+        assert!(!cell.terrain_object_blocks);
+        assert!(!cell.ground_walk_blocked);
+        assert_eq!(cell.zone_type, zone_class::BUILDING);
+
+        grid.set_terrain_object_occupation((0, 0), Some(4));
+        assert_eq!(grid.cell(0, 0).unwrap().zone_type, zone_class::BUILDING);
+        grid.set_terrain_object_occupation((0, 0), Some(7));
+        assert_eq!(grid.cell(0, 0).unwrap().zone_type, zone_class::WALL);
+    }
+
+    #[test]
+    fn hot_cell_at_returns_none_on_partial_grid_without_panicking() {
+        let grid =
+            ResolvedTerrainGrid::from_cells(4, 4, vec![ResolvedTerrainCell::clear_for_test(0, 0)]);
+        assert!(grid.hot_cell_at(0, 0).is_some());
+        assert!(grid.hot_cell_at(3, 3).is_none());
+        assert!(grid.hot_cell_at(4, 0).is_none());
     }
 }
 

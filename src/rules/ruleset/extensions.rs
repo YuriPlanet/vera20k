@@ -285,7 +285,6 @@ impl RuleSet {
     }
 
     /// Phobos Iron Curtain / Force Shield organics, tint and deploy settings.
-    #[cfg(feature = "phobos")]
     pub fn invulnerability_globals(
         &self,
     ) -> &crate::rules::invulnerability_rules::InvulnerabilityGlobals {

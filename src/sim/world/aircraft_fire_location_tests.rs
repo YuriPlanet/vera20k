@@ -8,8 +8,6 @@ use crate::sim::vision::OwnerVisibility;
 use crate::sim::world::aircraft_move::aircraft_find_attack_cell;
 use crate::sim::world::fly_landing::foot_land_zone_clear;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::sim_object_admission::set_logic_order_for_test;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_state_access::set_next_stable_object_id_for_test;
@@ -238,11 +236,7 @@ fn fixture_with_art(input: &Value, art: &IniFile) -> (Simulation, RuleSet) {
                 100,
             );
             assert!(manager.is_some());
-            sim.substrate
-                .entities
-                .get_mut(4)
-                .unwrap()
-                .install_spawn_manager(manager.unwrap());
+            sim.substrate.spawn_managers.install(4, *manager.unwrap());
         }
         if input.get("blocker_cells").is_some() {
             // Let Mark(DOWN) publish the native packet's explicit ground-list
@@ -403,7 +397,7 @@ pub(super) fn reengagement_fixture_with_art(input: &Value, art: &IniFile) -> (Si
             .then(|| NavTargetRef::cell(32, 32)),
     );
     entity
-        .lift
+        .lift_mut()
         .set_swap_active_for_test(input["swap"].as_bool().unwrap_or(false));
     if input["open_transport"].as_bool().unwrap_or(false) {
         entity.set_passenger_role_for_test(PassengerRole::inside_for_test(4, true));
@@ -431,18 +425,44 @@ pub(super) fn reengagement_fixture_with_art(input: &Value, art: &IniFile) -> (Si
         || unreachable!(),
     );
     entity.locomotor = Some(loco);
-    set_logic_order_for_test(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        vec![1],
-    );
+    sim.set_logic_order_for_test(vec![1]);
     (sim, rules)
 }
 
-pub(super) fn assert_reengagement(sim: &mut Simulation, row: &Value) {
+// Compare the entire world except for the temporary shared destination.
+// Stock loads clear it even if the next attack leaves navigation untouched.
+fn assert_stock_aircraft_state(live: &Simulation, restored: &Simulation) {
+    let mut expected = live.clone();
+    let nav = &mut expected.substrate.entities.get_mut(1).unwrap().navigation;
+    nav.clear_nav_com_aux();
+    let loaded_nav = &restored.substrate.entities.get(1).unwrap().navigation;
+    assert_eq!(loaded_nav.nav_com_aux(), None);
+    assert_eq!(expected.state_hash(), restored.state_hash());
+}
+
+pub(super) fn check_aircraft_dispatch(
+    live: &mut Simulation,
+    row: &Value,
+    dispatch: impl Fn(&mut Simulation),
+) {
+    let saved = GameSnapshot::save(live, 0, 0, "aircraft dispatch", 0);
+    let mut restored = GameSnapshot::load(&saved).unwrap().sim;
+    restored.restore_after_snapshot_load().unwrap();
+    // Use the same random stream to isolate the mission and navigation state.
+    restored.scenario_rng = live.scenario_rng.clone();
+
+    let nav = &live.substrate.entities.get(1).unwrap().navigation;
+    assert_eq!(nav.nav_com_aux(), Some(NavTargetRef::Object { id: 2 }));
+    assert_stock_aircraft_state(live, &restored);
+
+    dispatch(live);
+    assert_reengagement(live, row, row["aux"].as_bool().unwrap());
+    dispatch(&mut restored);
+    assert_reengagement(&mut restored, row, false);
+    assert_stock_aircraft_state(live, &restored);
+}
+
+fn assert_reengagement(sim: &mut Simulation, row: &Value, expected_aux: bool) {
     let (entity, hot) = sim.substrate.entities.get_with_hot(1).unwrap();
     let nav = match entity.navigation.nav_com() {
         Some(NavTargetRef::Cell { rx, ry }) => json!([rx, ry]),
@@ -459,7 +479,7 @@ pub(super) fn assert_reengagement(sim: &mut Simulation, row: &Value) {
     let fields = json!({
         "state": sub_state,
         "delay": hot.mission().dispatch_timer().delay(),
-        "nav": nav, "aux": entity.navigation.nav_com_aux().is_some(),
+        "nav": nav,
         "ammo": entity.ammo().unwrap().current(),
         "pending": entity.ammo().unwrap().release_pending(),
         "latch": entity.mission_leaf.as_aircraft().unwrap().action_latch() != 0,
@@ -469,6 +489,12 @@ pub(super) fn assert_reengagement(sim: &mut Simulation, row: &Value) {
         "blocked_timer": [path.blocked_timer().start_frame(), path.blocked_timer().duration()],
         "retry": path.retries_left(), "blocked": path.path_blocked(),
     });
+    assert_eq!(
+        entity.navigation.nav_com_aux(),
+        expected_aux.then_some(NavTargetRef::Object { id: 2 }),
+        "{} aux",
+        row["input"]
+    );
     for (key, value) in fields.as_object().unwrap() {
         assert_eq!(value, &row[key], "{} {key}", row["input"]);
     }
@@ -489,22 +515,13 @@ fn aircraft_reengagement_matches_original_through_production_dispatch() {
     assert_eq!(rows.len(), 16);
     for row in rows {
         let (mut sim, rules) = reengagement_fixture(&row["input"]);
-        let saved = GameSnapshot::save(&sim, 0, 0, "aircraft re-engagement", 0);
-        let mut restored = GameSnapshot::load(&saved).unwrap().sim;
-        restored.restore_after_snapshot_load().unwrap();
-        // The snapshot envelope's seed-reset policy is independent of the
-        // persisted mission/navigation inputs compared in this fixture.
-        restored.scenario_rng = sim.scenario_rng.clone();
-        assert_eq!(sim.state_hash(), restored.state_hash());
-        for world in [&mut sim, &mut restored] {
+        check_aircraft_dispatch(&mut sim, &row, |world| {
             crate::sim::aircraft::tick_aircraft_missions(world, &rules);
             let hash = world.state_hash();
             // A second same-frame call must respect the native returned delay.
             crate::sim::aircraft::tick_aircraft_missions(world, &rules);
             assert_eq!(world.state_hash(), hash);
-            assert_reengagement(world, &row);
-        }
-        assert_eq!(sim.state_hash(), restored.state_hash());
+        });
     }
 }
 
@@ -524,14 +541,7 @@ fn aircraft_reengagement_reserves_in_logic_order_and_ignores_inactive_objects() 
             sim.substrate.entities.insert_pair((other, hot));
         }
         set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 10);
-        set_logic_order_for_test(
-            &mut sim.substrate,
-            &mut sim.terrain_objects,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
-            order.clone(),
-        );
+        sim.set_logic_order_for_test(order.clone());
         crate::sim::aircraft::tick_aircraft_missions(&mut sim, &rules);
         let (first, first_hot) = sim.substrate.entities.get_with_hot(order[0]).unwrap();
         assert_eq!(selected(first.navigation.nav_com()), base["nav"]);
@@ -602,6 +612,7 @@ fn fire_location_live_inputs_and_rng_match_original_search() {
             sim.playfield_bounds(),
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.spawn_managers,
             &sim.substrate.voxel_anims,
             &sim.interner,
             &sim.terrain_objects,
@@ -660,6 +671,7 @@ fn fire_location_reads_restored_reservations_cargo_and_current_house() {
                     world.playfield_bounds(),
                     &world.substrate.occupancy,
                     &world.substrate.entities,
+                    &world.substrate.spawn_managers,
                     &world.substrate.voxel_anims,
                     &world.interner,
                     &world.terrain_objects,
@@ -696,6 +708,7 @@ fn a_live_objects_cell_nav_com_holds_its_cell_against_a_landing_aircraft() {
             sim.playfield_bounds(),
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.spawn_managers,
             &sim.interner,
             sim.map.resolved_terrain.as_ref(),
             1,
@@ -711,6 +724,7 @@ fn a_live_objects_cell_nav_com_holds_its_cell_against_a_landing_aircraft() {
             sim.playfield_bounds(),
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.spawn_managers,
             &sim.interner,
             sim.map.resolved_terrain.as_ref(),
             1,
@@ -805,10 +819,7 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
         .unwrap();
     let hornet = sim
         .substrate
-        .entities
-        .get(carrier)
-        .unwrap()
-        .spawn_manager()
+        .spawn_manager(carrier)
         .as_ref()
         .unwrap()
         .slots()[0]
@@ -816,10 +827,7 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
         .unwrap();
     assert_eq!(
         sim.substrate
-            .entities
-            .get(carrier)
-            .unwrap()
-            .spawn_manager()
+            .spawn_manager(carrier)
             .as_ref()
             .unwrap()
             .slots()
@@ -894,11 +902,16 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
     let (ship_entity, ship_status) = sim.substrate.entities.get_with_status(ship).unwrap();
     assert!(ship_status.cell_marked());
     assert!(!ship_status.on_bridge());
-    assert!(ship_entity.spawn_manager().is_none());
+    assert!(
+        sim.substrate
+            .spawn_manager(ship_entity.stable_id())
+            .is_none()
+    );
     assert!(!aircraft_cell_free_for_landing(
         sim.playfield_bounds(),
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.interner,
         sim.map.resolved_terrain.as_ref(),
         hornet,
@@ -923,7 +936,7 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
     );
     sim.commit_noncombat_aoe_hits(&rules, None, &[hit], &mut FrameEffects::default());
     let (retained, retained_core) = sim.substrate.entities.get_with_core(ship).unwrap();
-    assert!(retained.sinking.is_active());
+    assert!(retained.sinking().is_active());
     assert_eq!(retained_core.health().current(), 1);
     assert!(retained_core.status().is_object_alive() && !retained_core.status().in_limbo());
     assert!(!retained_core.status().cell_marked());
@@ -932,6 +945,7 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
         sim.playfield_bounds(),
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.interner,
         sim.map.resolved_terrain.as_ref(),
         hornet,
@@ -946,6 +960,7 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
             &sim.substrate.occupancy,
             &sim.substrate.raw_cell_occupation,
             &sim.substrate.entities,
+            &sim.substrate.spawn_managers,
             &sim.substrate.voxel_anims,
             &sim.interner,
             &sim.terrain_objects,
@@ -966,6 +981,7 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
             &sim.substrate.occupancy,
             &sim.substrate.raw_cell_occupation,
             &sim.substrate.entities,
+            &sim.substrate.spawn_managers,
             &sim.substrate.voxel_anims,
             &sim.interner,
             &sim.terrain_objects,

@@ -45,6 +45,7 @@ pub(super) fn new_runner(
         refresh_at: None,
         deferred: None,
         joining: None,
+        watching_key: None,
         matches: Vec::new(),
         watch_list_stale: false,
         visit: None,
@@ -228,6 +229,7 @@ pub(in crate::app::shell_wol) fn buddy_dialog_opens(wol: Option<&mut WolVisit>) 
         lobby.covered = false;
         lobby.ui.close_popup();
         lobby.joining = None;
+        lobby.watching_key = None;
     }
 }
 

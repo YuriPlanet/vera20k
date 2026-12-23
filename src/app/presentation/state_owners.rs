@@ -10,8 +10,13 @@ use crate::app::presentation::layout_parts::{PartsHuds, StockParts};
 use crate::app::presentation::outcome_banner::{
     BannerHuds, EndGameBanner, OutcomeBannerPresentation,
 };
-use crate::app::presentation::sidebar_build::{AresStatusTexts, CameoStatusLabels, ChromePaint, SidebarHuds};
-use crate::app::presentation::state::{StatusTexts, TouchHudRects, relation_house_colors, team_house_colors};
+use crate::app::presentation::render::draw_plan_lowering::PlannedObjects;
+use crate::app::presentation::sidebar_build::{
+    AresStatusTexts, CameoStatusLabels, ChromePaint, SidebarHuds,
+};
+use crate::app::presentation::state::{
+    StatusTexts, TouchHudRects, relation_house_colors, team_house_colors,
+};
 use crate::app::presentation::text_hud::TextHud;
 use crate::map::houses::{HouseColorMap, HouseRoster};
 use crate::map::overlay::{OverlayEntry, TerrainObject};
@@ -113,6 +118,15 @@ impl MatchAtlases {
             software_cursor,
             ra2_shell_cursor,
         }
+    }
+
+    pub(crate) fn install_shell_cursors(
+        &mut self,
+        software_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
+        ra2_shell_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
+    ) {
+        self.software_cursor = software_cursor;
+        self.ra2_shell_cursor = ra2_shell_cursor;
     }
 
     pub(crate) fn install_world_atlases(&mut self, install: WorldAtlasInstall) {
@@ -219,7 +233,10 @@ impl MatchAtlases {
         miss
     }
 
-    #[allow(clippy::too_many_arguments, reason = "entity atlas growth requires map/world inputs")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "entity atlas growth requires map/world inputs"
+    )]
     pub(crate) fn admit_and_grow(
         &mut self,
         sim: &crate::sim::world::Simulation,
@@ -376,9 +393,7 @@ impl MatchAtlases {
         self.shroud_buffer.as_mut()
     }
 
-    pub fn software_cursor(
-        &self,
-    ) -> Option<&crate::app::presentation::render::SoftwareCursor> {
+    pub fn software_cursor(&self) -> Option<&crate::app::presentation::render::SoftwareCursor> {
         self.software_cursor.as_ref()
     }
 }
@@ -389,8 +404,8 @@ pub struct MapTerrainPresentation {
     terrain_grid: Option<TerrainDrawGrid>,
     overlays: crate::app::presentation::overlay_index::OverlayRenderIndex,
     terrain_objects: Vec<TerrainObject>,
-    overlay_names: BTreeMap<u8, String>,
-    overlay_radar_colors: HashMap<(u8, u8), [u8; 3]>,
+    overlay_names: BTreeMap<crate::rules::overlay_types::OverlayId, String>,
+    overlay_radar_colors: HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
     theater_name: String,
     theater_ext: String,
 }
@@ -416,8 +431,8 @@ impl MapTerrainPresentation {
         terrain_grid: Option<TerrainGrid>,
         overlays: Vec<OverlayEntry>,
         terrain_objects: Vec<TerrainObject>,
-        overlay_names: BTreeMap<u8, String>,
-        overlay_radar_colors: HashMap<(u8, u8), [u8; 3]>,
+        overlay_names: BTreeMap<crate::rules::overlay_types::OverlayId, String>,
+        overlay_radar_colors: HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
         theater_name: String,
         theater_ext: String,
     ) {
@@ -439,8 +454,14 @@ impl MapTerrainPresentation {
     }
 
     pub fn terrain_rect(&self) -> Option<(f32, f32, f32, f32)> {
-        self.terrain_grid()
-            .map(|grid| (grid.origin_x, grid.origin_y, grid.world_width, grid.world_height))
+        self.terrain_grid().map(|grid| {
+            (
+                grid.origin_x,
+                grid.origin_y,
+                grid.world_width,
+                grid.world_height,
+            )
+        })
     }
 
     pub fn overlays(&self) -> &crate::app::presentation::overlay_index::OverlayRenderIndex {
@@ -457,11 +478,15 @@ impl MapTerrainPresentation {
         &self.terrain_objects
     }
 
-    pub(crate) fn overlay_names(&self) -> &BTreeMap<u8, String> {
+    pub(crate) fn overlay_names(
+        &self,
+    ) -> &BTreeMap<crate::rules::overlay_types::OverlayId, String> {
         &self.overlay_names
     }
 
-    pub fn overlay_radar_colors(&self) -> &HashMap<(u8, u8), [u8; 3]> {
+    pub fn overlay_radar_colors(
+        &self,
+    ) -> &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]> {
         &self.overlay_radar_colors
     }
 
@@ -543,10 +568,7 @@ impl HouseColorPresentation {
         self.team_by_owner.is_some()
     }
 
-    pub fn ensure_team_by_owner(
-        &mut self,
-        build: impl FnOnce() -> HashMap<String, Option<u8>>,
-    ) {
+    pub fn ensure_team_by_owner(&mut self, build: impl FnOnce() -> HashMap<String, Option<u8>>) {
         if self.team_colors && self.team_by_owner.is_none() {
             self.team_by_owner = Some(build());
         }
@@ -620,11 +642,17 @@ impl RadarPresentation {
 
     pub(crate) fn paint_radar_movie_parts_mut(
         &mut self,
-    ) -> (&mut crate::app::radar_movie::RadarMovies, Option<&mut RadarAnimState>) {
+    ) -> (
+        &mut crate::app::radar_movie::RadarMovies,
+        Option<&mut RadarAnimState>,
+    ) {
         (&mut self.radar_movies, self.radar_anim.as_mut())
     }
 
-    #[allow(clippy::too_many_arguments, reason = "radar animation install forwards GPU + source metadata")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "radar animation install forwards GPU + source metadata"
+    )]
     pub(crate) fn install_or_replace_radar_anim(
         &mut self,
         device: &wgpu::Device,
@@ -778,7 +806,6 @@ pub struct SidebarPresentation {
     sw_sidebar: crate::app::presentation::sw_sidebar::SwSidebarState,
     per_factory_bar: crate::app::presentation::per_factory_bar::PerFactoryBarState,
     left_sw_bar: crate::app::presentation::left_sw_bar::LeftSwBarState,
-    watcher_offer: crate::app::presentation::watcher_offer::WatcherOfferHud,
     touch_hud_rects: TouchHudRects,
 }
 
@@ -809,15 +836,38 @@ impl SidebarPresentation {
             },
             per_factory_bar: Default::default(),
             left_sw_bar: Default::default(),
-            watcher_offer: Default::default(),
             touch_hud_rects: Default::default(),
         }
     }
 
-    pub(crate) fn active_tab_and_gadgets_mut(
+    /// Apply one reconcile pass's native initialization/AddCameo/Recalculate
+    /// transitions, then keep the active tab valid for the current layout.
+    /// The experimental six-tab split counts, availability and empty-subtab
+    /// fallback are decided by the retained strips, not by the render path or
+    /// the view builder.
+    pub(crate) fn apply_cameo_transitions(
         &mut self,
-    ) -> (&mut SidebarTab, &mut SidebarGadgetState) {
-        (&mut self.active_sidebar_tab, &mut self.sidebar_gadget_state)
+        transitions: crate::ui::sidebar::cameo_order::CameoTransitions,
+    ) {
+        let six_tabs = self.sidebar_layout_spec.six_tabs;
+        self.sidebar_projection.model.set_six_tabs(six_tabs);
+        for tab in SidebarTab::all() {
+            if let Some(disabled) = transitions.tab_button_disabled(tab) {
+                self.sidebar_gadget_state
+                    .set_tab_disabled(tab.tab_index(), disabled);
+            }
+        }
+        if let Some(destination) = transitions.active_tab_destination() {
+            self.active_sidebar_tab = destination;
+        }
+        self.normalize_active_tab(six_tabs);
+    }
+
+    fn normalize_active_tab(&mut self, six_tabs: bool) {
+        self.active_sidebar_tab = self
+            .sidebar_projection
+            .model
+            .six_tab_active_tab(self.active_sidebar_tab, six_tabs);
     }
 
     pub(crate) fn layout_spec_and_gadgets_mut(
@@ -860,7 +910,7 @@ impl SidebarPresentation {
     }
 
     pub fn reset_tab_and_bars(&mut self) {
-        self.active_sidebar_tab = SidebarTab::default_active_tab();
+        self.set_active_tab(SidebarTab::default_active_tab());
         self.per_factory_bar.reset();
     }
 
@@ -939,7 +989,7 @@ impl SidebarPresentation {
     }
 
     pub fn set_active_tab(&mut self, tab: SidebarTab) {
-        self.active_sidebar_tab = tab;
+        self.active_sidebar_tab = tab.normalize(self.sidebar_layout_spec.six_tabs);
     }
 
     pub(crate) fn layout_spec(&self) -> &SidebarChromeLayoutSpec {
@@ -948,6 +998,8 @@ impl SidebarPresentation {
 
     pub(crate) fn set_layout_spec(&mut self, spec: SidebarChromeLayoutSpec) {
         self.sidebar_layout_spec = spec;
+        self.sidebar_projection.model.set_six_tabs(spec.six_tabs);
+        self.normalize_active_tab(spec.six_tabs);
     }
 
     pub fn match_layouts(&self) -> &MatchLayoutFile {
@@ -1024,18 +1076,6 @@ impl SidebarPresentation {
         &mut self.left_sw_bar
     }
 
-    pub fn watcher_offer(
-        &self,
-    ) -> &crate::app::presentation::watcher_offer::WatcherOfferHud {
-        &self.watcher_offer
-    }
-
-    pub fn watcher_offer_mut(
-        &mut self,
-    ) -> &mut crate::app::presentation::watcher_offer::WatcherOfferHud {
-        &mut self.watcher_offer
-    }
-
     pub(crate) fn left_sw_bar_and_labels_mut(
         &mut self,
     ) -> (
@@ -1057,7 +1097,6 @@ impl SidebarPresentation {
     }
 
     #[cfg(any(
-        test,
         target_os = "android",
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
     ))]
@@ -1223,9 +1262,7 @@ impl MatchEffectsPresentation {
         self.narrative_sync = Default::default();
     }
 
-    pub fn frame_cache(
-        &self,
-    ) -> &crate::app::presentation::frame_cache::PresentationFrameCache {
+    pub fn frame_cache(&self) -> &crate::app::presentation::frame_cache::PresentationFrameCache {
         &self.frame_cache
     }
 
@@ -1239,9 +1276,7 @@ impl MatchEffectsPresentation {
         &self.unit_motion
     }
 
-    pub fn unit_motion_mut(
-        &mut self,
-    ) -> &mut crate::app::presentation::unit_motion::UnitMotion {
+    pub fn unit_motion_mut(&mut self) -> &mut crate::app::presentation::unit_motion::UnitMotion {
         &mut self.unit_motion
     }
 
@@ -1253,9 +1288,7 @@ impl MatchEffectsPresentation {
         &mut self.lighting
     }
 
-    pub fn line_trails_mut(
-        &mut self,
-    ) -> &mut crate::app::presentation::line_trails::LineTrails {
+    pub fn line_trails_mut(&mut self) -> &mut crate::app::presentation::line_trails::LineTrails {
         &mut self.line_trails
     }
 
@@ -1271,15 +1304,11 @@ impl MatchEffectsPresentation {
         &self.talk_bubble
     }
 
-    pub fn talk_bubble_mut(
-        &mut self,
-    ) -> &mut crate::app::presentation::talk_bubble::TalkBubble {
+    pub fn talk_bubble_mut(&mut self) -> &mut crate::app::presentation::talk_bubble::TalkBubble {
         &mut self.talk_bubble
     }
 
-    pub fn electric_bolts(
-        &self,
-    ) -> &crate::app::presentation::electric_bolts::ElectricBolts {
+    pub fn electric_bolts(&self) -> &crate::app::presentation::electric_bolts::ElectricBolts {
         &self.electric_bolts
     }
 
@@ -1289,9 +1318,7 @@ impl MatchEffectsPresentation {
         &mut self.electric_bolts
     }
 
-    pub fn radiation_beams(
-        &self,
-    ) -> &crate::app::presentation::radiation_beams::RadiationBeams {
+    pub fn radiation_beams(&self) -> &crate::app::presentation::radiation_beams::RadiationBeams {
         &self.radiation_beams
     }
 
@@ -1353,17 +1380,11 @@ impl MatchEffectsPresentation {
         )
     }
 
-    pub(crate) fn take_pixel_fx(&mut self) -> PixelFxCells {
-        std::mem::take(&mut self.pixel_fx)
+    pub(crate) fn pixel_fx_mut(&mut self) -> &mut PixelFxCells {
+        &mut self.pixel_fx
     }
 
-    pub(crate) fn return_pixel_fx(&mut self, pixel_fx: PixelFxCells) {
-        self.pixel_fx = pixel_fx;
-    }
-
-    pub fn combat_lights(
-        &self,
-    ) -> &crate::app::presentation::combat_lights::CombatLightRuntime {
+    pub fn combat_lights(&self) -> &crate::app::presentation::combat_lights::CombatLightRuntime {
         &self.combat_lights
     }
 
@@ -1373,9 +1394,7 @@ impl MatchEffectsPresentation {
         &mut self.combat_lights
     }
 
-    pub fn screen_shake(
-        &self,
-    ) -> &crate::app::presentation::screen_shake::ScreenShakeState {
+    pub fn screen_shake(&self) -> &crate::app::presentation::screen_shake::ScreenShakeState {
         &self.screen_shake
     }
 
@@ -1385,9 +1404,7 @@ impl MatchEffectsPresentation {
         &mut self.screen_shake
     }
 
-    pub fn target_lines(
-        &self,
-    ) -> &crate::app::presentation::target_lines::TargetLineState {
+    pub fn target_lines(&self) -> &crate::app::presentation::target_lines::TargetLineState {
         &self.target_lines
     }
 
@@ -1437,9 +1454,7 @@ impl MatchEffectsPresentation {
         self.chrono_screen = Default::default();
     }
 
-    pub fn scenario_pause(
-        &self,
-    ) -> &crate::app::match_runtime::scenario_pause::ScenarioPauseClock {
+    pub fn scenario_pause(&self) -> &crate::app::match_runtime::scenario_pause::ScenarioPauseClock {
         &self.scenario_pause
     }
 
@@ -1456,9 +1471,7 @@ impl MatchEffectsPresentation {
         self.scenario_pause = pause;
     }
 
-    pub fn narrative_sync(
-        &self,
-    ) -> &crate::app::match_runtime::narrative_sync::NarrativeSync {
+    pub fn narrative_sync(&self) -> &crate::app::match_runtime::narrative_sync::NarrativeSync {
         &self.narrative_sync
     }
 
@@ -1625,6 +1638,7 @@ pub struct MatchHudTrees {
     minimap_hud: crate::app::presentation::picture_hud::AreaHud,
     chrome_paint: ChromePaint,
     sidebar_huds: SidebarHuds,
+    object_scratch: PlannedObjects,
     cached_cell_body_instances: Vec<SpriteInstance>,
     cached_terrain_instances: TerrainInstances,
 }
@@ -1641,6 +1655,7 @@ impl MatchHudTrees {
             minimap_hud: Default::default(),
             chrome_paint: Default::default(),
             sidebar_huds: Default::default(),
+            object_scratch: PlannedObjects::default(),
             cached_cell_body_instances: Vec::new(),
             cached_terrain_instances: TerrainInstances::default(),
         }
@@ -1710,6 +1725,15 @@ impl MatchHudTrees {
 
     pub(crate) fn return_sidebar_huds(&mut self, huds: SidebarHuds) {
         self.sidebar_huds = huds;
+    }
+
+    pub(crate) fn take_object_scratch(&mut self) -> PlannedObjects {
+        std::mem::take(&mut self.object_scratch)
+    }
+
+    pub(crate) fn return_object_scratch(&mut self, plan: PlannedObjects) {
+        debug_assert!(plan.is_empty());
+        self.object_scratch = plan;
     }
 
     pub(crate) fn take_cell_body_scratch(&mut self) -> Vec<SpriteInstance> {

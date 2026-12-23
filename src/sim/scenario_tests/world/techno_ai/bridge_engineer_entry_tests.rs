@@ -71,7 +71,7 @@ fn capture_probe(
         "movement_zone": object.movement_zone.matrix_row(), "speed_type":format!("{:?}",object.speed_type),
         "position":actor.position, "on_bridge":actor_status.on_bridge(), "in_playfield":actor_status.in_playfield(),
         "mission_only":actor.is_mission_only(), "lifecycle":actor_status.lifecycle(),
-        "tube":actor.low_bridge_tube_state, "locomotor":actor.locomotor,
+        "tube":actor.low_bridge_tube_state(), "locomotor":actor.locomotor,
         "mission":actor_hot.mission(), "navigation":actor.navigation,
         "team_present":sim.test_parts().team_script_vm.team_for_member(engineer).is_some(),
         "navigation_coord":navigation_coord, "destination_coord":destination,

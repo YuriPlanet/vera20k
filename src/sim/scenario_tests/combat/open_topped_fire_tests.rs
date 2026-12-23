@@ -714,7 +714,7 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
                     .entities
                     .get(rider)
                     .unwrap()
-                    .temporal
+                    .temporal()
                     .is_warping_someone()
             {
                 assert!(
@@ -745,7 +745,7 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
             retail_frame(&mut fortress.scenario, pending.take().into_iter().collect());
             let sim = fortress.scenario.sim();
             let (actor, actor_hot) = sim.test_parts().substrate.entities.get_with_hot(rider).unwrap();
-            if actor.temporal.warp_target() == Some(target) {
+            if actor.temporal().warp_target() == Some(target) {
                 assert!(!actor.is_warping_in());
                 let (victim, victim_hot) =
                     sim.test_parts().substrate.entities.get_with_hot(target).unwrap();
@@ -784,7 +784,7 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
                         native_stop["mission"].as_i64().unwrap()
                     );
                     assert_eq!(
-                        actor.temporal.warp_target().is_some(),
+                        actor.temporal().warp_target().is_some(),
                         native_stop["temporal_target"].as_u64().unwrap() != 0
                     );
                     assert_eq!(
@@ -812,7 +812,7 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
                     !release_by_moving,
                     "the range-release scenario must preserve a living victim"
                 );
-                assert!(!actor.temporal.is_warping_someone());
+                assert!(!actor.temporal().is_warping_someone());
                 completed = true;
                 break;
             }
@@ -826,7 +826,7 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
                         .substrate
                         .entities
                         .attack_target(actor.stable_id()),
-                    actor.temporal.warp_target(),
+                    actor.temporal().warp_target(),
                     actor.foot_speed.applied_fraction(),
                     actor.mission_leaf.as_infantry().map(|leaf| leaf.doing())
                 );

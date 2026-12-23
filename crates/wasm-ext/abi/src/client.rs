@@ -82,6 +82,11 @@ pub const CLIENT_IMPORTS: &[(&str, &str)] = &[
         "(key: ptr, key_len: i32, data: ptr, data_len: i32) -> status",
     ),
     ("client_status", "(ptr, len: i32) -> status"),
+    ("client_budget_left", "() -> i32"),
+    (
+        "client_rules_get",
+        "(sec: ptr, sec_len: i32, key: ptr, key_len: i32, out: ptr, cap: i32, len_out: ptr) -> status",
+    ),
 ];
 
 /// Client event kinds (appendix 4.6), the `kind` of a [`ClientEventRecord`].
@@ -149,6 +154,13 @@ pub const CLIENT_CURSOR: i64 = 3;
 pub enum Source {
     Mod = 0,
     Map = 1,
+    /// Player-installed co-pilot (`Copilots/<name>.wasm`, RFC 0001 6i / 10).
+    Player = 2,
+}
+
+impl Source {
+    pub const COUNT: usize = 3;
+    pub const ALL: [Self; Self::COUNT] = [Self::Mod, Self::Map, Self::Player];
 }
 
 /// One client event before it is laid out for `client_on_events`. The
@@ -280,4 +292,9 @@ pub trait ClientHost {
     /// removed when it has no elements. `Refused` over the limits or for a
     /// key the source may not use; `Invalid` for text that does not parse.
     fn status_template(&mut self, text: &str) -> Result<Status, Invalid>;
+    /// Raw INI string value of `[section] key=` from the match's merged rules
+    /// (`client_rules_get`), restricted to non-scenario rules sections.
+    /// `None` with `Ok` answers `NotFound`; hidden scenario/script sections
+    /// answer `Refused`.
+    fn rules_get(&mut self, section: &str, key: &str) -> Result<(Option<String>, Status), Invalid>;
 }

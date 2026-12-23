@@ -390,10 +390,7 @@ fn assert_primary_native_state(
             native["flags"],
             "{context}: actor{id} flags"
         );
-        assert_eq!(
-            u8::from(entity.seldom.selection.is_selected()),
-            native["selected"]
-        );
+        assert_eq!(u8::from(hot.is_selected()), native["selected"]);
         assert_eq!(u8::from(status.cell_marked()), native["marked"]);
         let timer = mission.dispatch_timer();
         assert_eq!(
@@ -512,7 +509,7 @@ fn manual_primary_native_histories_preserve_retained_flags_consumers_and_streams
             // full Unlimbo. Native overlapping 5x3 footprints are not a
             // claim about ordinary placement, occupancy or scene loading.
             supply_primary_actor_flags(&mut sim, id, &case["initial"]["actors"][index]["flags"]);
-            let (entity, status) = sim
+            let (_, status) = sim
                 .substrate
                 .entities
                 .get_mut_with_status_for_test(id)
@@ -520,7 +517,7 @@ fn manual_primary_native_histories_preserve_retained_flags_consumers_and_streams
             status
                 .lifecycle_mut_for_test()
                 .set_cell_marked_for_test(true);
-            entity.seldom.selection.set_selected_for_test(false);
+            sim.substrate.entities.set_selected_for_test(id, false);
             append_house_base_building_for_test(&sim.substrate, &mut sim.houses, id);
             if actor["primary"].as_u64() == Some(1) {
                 sim.production.mark_primary_factory(id);
@@ -588,11 +585,7 @@ fn manual_primary_native_histories_preserve_retained_flags_consumers_and_streams
                         for &selected in &ids {
                             sim.substrate
                                 .entities
-                                .get_mut(selected)
-                                .unwrap()
-                                .seldom
-                                .selection
-                                .set_selected_for_test(selected == id);
+                                .set_selected_for_test(selected, selected == id);
                         }
                         let admitted = can_select_factory_primary(
                             &sim.substrate.entities,

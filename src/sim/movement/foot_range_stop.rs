@@ -50,12 +50,41 @@ pub(super) fn foot_per_cell_range_stop(
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
 ) -> bool {
-    let Some(actor) = entities.get(id) else {
+    let Some((actor, hot)) = entities.get_with_hot(id) else {
         return false;
     };
+    let Some(target) = hot.attack_target().target() else {
+        return false;
+    };
+    let TargetKind::Entity(target_id) = target else {
+        return false;
+    };
+    let Some(target_entity) = entities.get(target_id) else {
+        return false;
+    };
+    if target_entity.category() == EntityCategory::Structure {
+        return false;
+    }
+    let Some(actor_type) = interner.object_type(actor.type_ref(), rules) else {
+        return false;
+    };
+    let mission = hot.mission();
+    let admits = range_stop_admits(actor, mission);
+    // Actual target coordinate, independent of any retained locomotor head.
+    let xyz = ground_pose::position_world_coord(&target_entity.position);
+    let target_cell = ((xyz.x / 256) as i16, (xyz.y / 256) as i16);
+    // When the target cell is a real map cell (or OpenTopped measures 3-D
+    // distance directly), the range check cannot stamp the fallback cell, so
+    // non-admitted missions and queued moves can return before weapon selection
+    // and line-of-fire checks.
+    if !admits
+        && (actor_type.open_topped
+            || resolved_terrain
+                .is_none_or(|terrain| terrain.native_fixed_cell_index(target_cell.0, target_cell.1).is_some()))
+    {
+        return false;
+    }
     let reached = (|| {
-        let target = entities.attack_target_of(id)?;
-        let actor_type = interner.object_type(actor.type_ref(), rules)?;
         let (index, selected) = foot_target_weapon(
             entities,
             interner,
@@ -69,16 +98,6 @@ pub(super) fn foot_per_cell_range_stop(
             target,
             rules,
         )?;
-        let TargetKind::Entity(target_id) = target else {
-            return None;
-        };
-        let target_entity = entities.get(target_id)?;
-        if target_entity.category() == EntityCategory::Structure {
-            return None;
-        }
-        // Foot+4F0 ->4D9FF0->41BDD0->5F65A0 returns actual owner XYZ,
-        // independently of its retained locomotor head or destination.
-        let xyz = ground_pose::position_world_coord(&target_entity.position);
         if actor_type.open_topped {
             let own = ground_pose::position_world_coord(&actor.position);
             let distance = crate::util::native_x87::distance_3d_leptons(
@@ -91,7 +110,7 @@ pub(super) fn foot_per_cell_range_stop(
             return Some(distance < range);
         }
         let terrain = resolved_terrain?;
-        let cell = terrain.native_cell_identity(((xyz.x / 256) as i16, (xyz.y / 256) as i16));
+        let cell = terrain.native_cell_identity(target_cell);
         // Reuse the existing range/source owners with the SAME weapon;
         // selecting again against a Cell would change the native slot. An
         // empty slot is never in range (0x006F7237), after the lookup.
@@ -112,11 +131,7 @@ pub(super) fn foot_per_cell_range_stop(
         )
     })()
     .unwrap_or(false);
-    if !reached {
-        return false;
-    }
-    let mission = entities.mission(actor.stable_id()).unwrap_or_default();
-    range_stop_admits(actor, mission)
+    reached && admits
 }
 
 /// The range stop's gates after its measurement: Rescue, Area Guard, Attack

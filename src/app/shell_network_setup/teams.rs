@@ -71,7 +71,13 @@ fn refused_newest_option(session: &mut MatchSession) -> Option<&'static str> {
         return None;
     }
     let mut options = session.network_setup()?.options.clone();
-    let line = if options.host_rules.fix_original_bugs {
+    let line = if options.host_rules.automation_allowed {
+        options.host_rules.automation_allowed = false;
+        "VERA:AllowAutomationNotTaken"
+    } else if options.host_rules.unit_rebalance {
+        options.host_rules.unit_rebalance = false;
+        "VERA:UnitRebalanceNotTaken"
+    } else if options.host_rules.fix_original_bugs {
         options.host_rules.fix_original_bugs = false;
         "VERA:FixOriginalBugsNotTaken"
     } else if options.host_rules.retail_pathfinding {
@@ -532,10 +538,26 @@ mod tests {
         launch.options.host_rules.building_production_queue = true;
         launch.options.host_rules.superweapon_limit = 7;
         launch.options.host_rules.fix_original_bugs = true;
+        launch.options.host_rules.unit_rebalance = true;
         launch.options.host_rules.retail_pathfinding = true;
+        launch.options.host_rules.automation_allowed = true;
         let mut room = MatchSession::default();
         room.enter_network(NetworkReturnContext::Wol);
         room.accept_network_setup(launch, true, None, true).unwrap();
+        assert_eq!(
+            refused_newest_option(&mut room),
+            Some("VERA:AllowAutomationNotTaken")
+        );
+        let options = &room.network_setup().unwrap().options;
+        assert!(!options.host_rules.automation_allowed);
+        assert!(options.host_rules.unit_rebalance);
+        assert_eq!(
+            refused_newest_option(&mut room),
+            Some("VERA:UnitRebalanceNotTaken")
+        );
+        let options = &room.network_setup().unwrap().options;
+        assert!(!options.host_rules.unit_rebalance);
+        assert!(options.host_rules.fix_original_bugs);
         assert_eq!(
             refused_newest_option(&mut room),
             Some("VERA:FixOriginalBugsNotTaken")

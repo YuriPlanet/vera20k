@@ -352,6 +352,7 @@ fn facts(input: &Value, ares: bool) -> FireFacts {
             bunkered: flag(&t["bunkered"]),
             sinking: flag(&t["sinking"]),
             crashing: flag(&t["crashing"]),
+            untargetable: false,
             tethered: flag(&t["docked"]),
             health: crate::sim::combat::Health::new(int(&t["health"])),
             parasite_lock_until: int(&t["parasite_lock_until"]),

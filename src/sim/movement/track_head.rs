@@ -7,7 +7,7 @@
 use super::locomotor::LocomotorState;
 use super::track_process::TrackFamily;
 use crate::sim::components::DriveCoord;
-use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity_state::GameEntity;
 use crate::util::direction_tables::lepton::LEPTON_DELTAS;
 
 /// Drive4AFB80 / Ship69F290 IsMoving and their readiness head-presence input.
@@ -16,30 +16,26 @@ use crate::util::direction_tables::lepton::LEPTON_DELTAS;
 /// caller is testing a suspended Drive. Orders, power and track cursors are
 /// not inputs. Original comparisons: locomotor_moving.{py,json,meta.json}.
 #[inline]
-pub(crate) fn motion_state_with_loco(
+pub fn motion_state_with_loco(
     entity: &GameEntity,
     loco: Option<&LocomotorState>,
     family: TrackFamily,
 ) -> (bool, bool) {
-    let (destination, head) = loco.map_or((None, None), |loco| {
-        (loco.track_destination(family), loco.track_head(family))
-    });
-    let nonnull = |c: &DriveCoord| c.x != 0 || c.y != 0 || c.z != 0;
-    let head = head.filter(nonnull);
-    let current = super::ground_pose::position_world_xy(&entity.position);
-    (
-        destination.is_some_and(|c| nonnull(&c)) || head.is_some_and(|c| [c.x, c.y] != current),
-        head.is_some(),
-    )
+    loco.and_then(|loco| loco.track_motion(family))
+        .map_or((false, false), |motion| {
+            motion.motion_at(crate::sim::movement::position::position_world_xy(
+                &entity.position,
+            ))
+        })
 }
 
 #[inline]
-pub(crate) fn motion_state(entity: &GameEntity, family: TrackFamily) -> (bool, bool) {
+pub fn motion_state(entity: &GameEntity, family: TrackFamily) -> (bool, bool) {
     motion_state_with_loco(entity, entity.locomotor.as_ref(), family)
 }
 
 /// One original direction-table addition; no terrain or cell-center sampling.
-pub(super) fn offset_head(base: DriveCoord, direction: u8) -> DriveCoord {
+pub fn offset_head(base: DriveCoord, direction: u8) -> DriveCoord {
     let (dx, dy) = LEPTON_DELTAS[usize::from(direction & 7)];
     DriveCoord {
         x: base.x.wrapping_add(dx),
@@ -50,7 +46,7 @@ pub(super) fn offset_head(base: DriveCoord, direction: u8) -> DriveCoord {
 
 /// Publish the selected descriptor and cursor on the active locomotor,
 /// preserving its residual. The immutable tables project its coordinates.
-pub(super) fn accept_fresh_progress(loco: &mut LocomotorState, turn_index: usize) {
+pub fn accept_fresh_progress(loco: &mut LocomotorState, turn_index: usize) {
     let Some(mut progress) = select_fresh_progress(loco, turn_index) else {
         return;
     };
@@ -65,7 +61,7 @@ pub(super) fn accept_fresh_progress(loco: &mut LocomotorState, turn_index: usize
 /// Drive ProcessMovement4B4016..4B4034 / Ship twin: the turn table selector
 /// (+58) and the reversed byte (+60 = 0), written before the crate question
 /// and the second candidate, so every later arm of the same call sees them.
-pub(super) fn select_fresh_progress(
+pub fn select_fresh_progress(
     loco: &mut LocomotorState,
     turn_index: usize,
 ) -> Option<crate::sim::components::TrackProgress> {
@@ -80,26 +76,23 @@ pub(super) fn select_fresh_progress(
 /// Outer Process admission (Drive4B055A..576, mirrored Ship): the class
 /// valid byte and selector are authoritative, independent of head coordinates.
 /// This is distinct from querying a non-null committed coordinate below.
-pub(super) fn active_track_family(
-    entity: &GameEntity,
-) -> Option<super::track_process::TrackFamily> {
+pub fn active_track_family(entity: &GameEntity) -> Option<super::track_process::TrackFamily> {
     let loco = entity.locomotor.as_ref()?;
     let family = TrackFamily::from_kind(loco.active_kind())?;
-    let valid = loco.track_valid(family)?;
-    let selector = loco.track_progress(family)?.turn_index();
-    (valid && selector != -1).then_some(family)
+    loco.track_motion(family)?.active().then_some(family)
 }
 
 /// The active Drive/Ship selector and retained head identify a committed segment.
 /// Native callbacks may clear the head while leaving a selector installed.
-pub(crate) fn committed_track_head(entity: &GameEntity) -> Option<DriveCoord> {
+pub fn committed_track_head(entity: &GameEntity) -> Option<DriveCoord> {
     let loco = entity.locomotor.as_ref()?;
     let family = TrackFamily::from_kind(loco.active_kind())?;
-    let head = loco.track_head(family)?;
-    let track = loco.track_progress(family)?;
-    (track.turn_index() >= 0).then_some(head)
+    let motion = loco.track_motion(family)?;
+    motion
+        .head_to()
+        .filter(|_| motion.track().turn_index() >= 0)
 }
 
-#[cfg(all(test, tests_sim_movement))]
+#[cfg(all(test, tests_sim_movement_core))]
 #[path = "track_head_tests.rs"]
 mod tests;

@@ -11,6 +11,7 @@ import {
   buildFallbackSpawns,
   computeColorsByTeam,
   computePresetTeams,
+  planTeamSides,
   computeSharedTeamStarts,
   computeStartsByTeam,
   countStartsNeeded,
@@ -154,6 +155,83 @@ describe('VERA20k team & bulk seat tools parity', () => {
     expect(t0Shared.size).toBe(4);
     expect(t1Shared.size).toBe(4);
     for (const c of t0Shared) expect(t1Shared.has(c)).toBe(false);
+  });
+
+  it('splits the picked map positions, regardless of seat order or waypoint numbers', () => {
+    const markers = [
+      { n: 1, x: 90, y: 80 }, { n: 2, x: 10, y: 20 },
+      { n: 3, x: 10, y: 80 }, { n: 4, x: 90, y: 20 },
+    ];
+    const picks = [4, 3, 1, 2];
+    expect(planTeamSides('west-east', markers, picks, 2)).toEqual({
+      ok: true, starts: picks, teams: [1, 0, 1, 0],
+    });
+    expect(planTeamSides('north-south', markers, picks, 2)).toEqual({
+      ok: true, starts: picks, teams: [0, 1, 1, 0],
+    });
+  });
+
+  it('keeps unique picks and fills Auto, stale and duplicate starts from opposite edges', () => {
+    const markers = Array.from({ length: 8 }, (_, i) => ({ n: i + 1, x: 10 * i, y: 50 }));
+    const plan = planTeamSides('west-east', markers, [7, 0, 7, 99, 2], 15);
+    expect(plan).toEqual({ ok: true, starts: [7, 1, 3, 8, 2], teams: [1, 0, 0, 1, 0] });
+    expect(planTeamSides('west-east', [...markers].reverse(), [7, 0, 7, 99, 2], 15)).toEqual(plan);
+    expect(planTeamSides('west-east', markers, [0, 0], 2)).toEqual({
+      ok: true, starts: [1, 8], teams: [0, 1],
+    });
+  });
+
+  it('keeps picks on an uneven map and breaks center-line ties by the other axis, then the pin number', () => {
+    const markers = [
+      { n: 1, x: 90, y: 10 }, { n: 2, x: 50, y: 90 },
+      { n: 3, x: 50, y: 10 }, { n: 4, x: 10, y: 90 },
+    ];
+    const picks = [1, 2, 3, 4];
+    expect(planTeamSides('west-east', markers, picks, 2)).toEqual({
+      ok: true, starts: picks, teams: [1, 1, 0, 0],
+    });
+    expect(planTeamSides('west-east', markers, [3, 2], 2)).toEqual({
+      ok: false, refusal: 'starts-aligned',
+    });
+  });
+
+  it('uses the opposite edge for Auto when the fixed middle pin is tied with an edge', () => {
+    const markers = [
+      { n: 1, x: 10, y: 50 }, { n: 2, x: 90, y: 10 }, { n: 3, x: 90, y: 90 },
+    ];
+    const rotated = markers.map(({ n, x, y }) => ({ n, x: y, y: x }));
+    const expected = { ok: true, starts: [2, 1], teams: [1, 0] };
+    expect(planTeamSides('west-east', markers, [2, 0], 2)).toEqual(expected);
+    expect(planTeamSides('north-south', rotated, [2, 0], 2)).toEqual(expected);
+    expect(planTeamSides('west-east', markers, [2, 3], 2)).toEqual({
+      ok: false, refusal: 'starts-aligned',
+    });
+  });
+
+  it('handles a 120-player map deterministically, including ties on the split axis', () => {
+    const markers = Array.from({ length: 120 }, (_, i) => ({
+      n: 120 - i, x: (i % 12) * 8, y: Math.floor(i / 12) * 10,
+    }));
+    const plan = planTeamSides('north-south', markers, Array(120).fill(0), 2);
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+    expect(new Set(plan.starts).size).toBe(120);
+    expect(plan.teams.filter((team) => team === 0)).toHaveLength(60);
+    plan.starts.forEach((start, i) => {
+      expect(plan.teams[i]).toBe(markers[120 - start].y < 50 ? 0 : 1);
+    });
+    expect(planTeamSides('north-south', [...markers].reverse(), plan.starts, 2)).toEqual(plan);
+  });
+
+  it('refuses unsuitable starts and modes instead of inventing positions', () => {
+    const pair = [{ n: 1, x: 10, y: 20 }, { n: 2, x: 90, y: 20 }];
+    expect(planTeamSides('west-east', pair, [0], 2)).toEqual({ ok: false, refusal: 'no-ai' });
+    expect(planTeamSides('west-east', pair, [0, 0], 0)).toEqual({ ok: false, refusal: 'no-free-team' });
+    for (const markers of [[], [pair[0]], [pair[0], pair[0]], [pair[0], { ...pair[1], x: NaN }]]) {
+      expect(planTeamSides('west-east', markers, [0, 0], 2)).toEqual({ ok: false, refusal: 'map-starts-needed' });
+    }
+    expect(planTeamSides('north-south', pair, [0, 0], 2)).toEqual({ ok: false, refusal: 'starts-aligned' });
+    expect(planTeamSides('west-east', pair, [0, 0, 0], 2)).toEqual({ ok: false, refusal: 'map-starts-needed' });
   });
 
   it('clusters teammates close together and separates enemies with distance-based Team Starts', () => {

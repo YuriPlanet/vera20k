@@ -23,6 +23,9 @@ use vera20k_gui::shell::combobox::ComboPopup;
 use vera20k_gui::shell::list::{ListMetrics, ListScrollPart, ShellListGeometry};
 use vera20k_gui::shell::trackbar::TrackbarRange;
 
+mod campaign;
+pub use campaign::CampaignLayout;
+
 pub const VISIBLE_SETUP_ROWS: usize = 8;
 /// The most rows and headers VERA's roster ([`SetupDialog::modern`]) shows
 /// at once ([`roster_page`]), and the controls it numbers by them.
@@ -177,6 +180,9 @@ const ROSTER_W: i32 = 751;
 const ROSTER_CELLS: [(i32, i32); 5] = [(52, 202), (258, 244), (506, 74), (584, 74), (662, 74)];
 const ROSTER_CAPTION_W: i32 = 240;
 const ROSTER_ADD_AI: (i32, i32) = (258, 155);
+/// The gap a header keeps between its caption and the part after it: Add AI
+/// in the full layout, else the Join (or Watch) button.
+const ROSTER_CAPTION_GAP: i32 = ROSTER_ADD_AI.0 - ROSTER_CAPTION_W;
 /// Where a roster row's lists begin: the status, rank and ping slots fill the
 /// row's fixed gutter before it, and only the lists narrow with the column.
 const ROSTER_ROW_LEFT: i32 = 52;
@@ -615,6 +621,8 @@ pub const BUILDING_QUEUE: u16 = 0x7F13;
 /// The room's Fix Original Gameplay Bugs ([`HostRules`](crate::skirmish_launch::HostRules)).
 pub const FIX_ORIGINAL_BUGS: u16 = 0x7F1C;
 pub const VERA_PATHFINDING: u16 = 0x7F1D;
+/// The room's Unit Rebalance ([`HostRules`](crate::skirmish_launch::HostRules)).
+pub const UNIT_REBALANCE: u16 = 0x7F20;
 /// The room's Superweapon Limit, a trackbar in VERA's Game Options only
 /// ([`HostRules`](crate::skirmish_launch::HostRules)).
 pub const SUPERWEAPON_LIMIT: u16 = 0x7F14;
@@ -651,7 +659,7 @@ pub const SESSION_CHECKBOX_LABELS: [&str; 5] = {
         labels::NO_HARVESTER_AUTO_ATTACK_LABEL,
     ]
 };
-pub const ROOM_CHECKBOXES: [u16; 9] = [
+pub const ROOM_CHECKBOXES: [u16; 10] = [
     BRIDGES,
     ALLYING,
     NO_YURI,
@@ -661,10 +669,11 @@ pub const ROOM_CHECKBOXES: [u16; 9] = [
     TERRAIN_DEFORMATION,
     BUILDING_QUEUE,
     FIX_ORIGINAL_BUGS,
+    UNIT_REBALANCE,
 ];
 /// Their labels in VERA's language files; the retail string table has none
 /// for them.
-pub const ROOM_CHECKBOX_LABELS: [&str; 9] = [
+pub const ROOM_CHECKBOX_LABELS: [&str; 10] = [
     "VERA:DestroyableBridges",
     "VERA:InGameAllying",
     "VERA:NoYuri",
@@ -674,6 +683,7 @@ pub const ROOM_CHECKBOX_LABELS: [&str; 9] = [
     "VERA:TerrainDeformation",
     "VERA:BuildingProductionQueue",
     crate::ui::skirmish_shell::game_options::FIX_ORIGINAL_BUGS_LABEL,
+    crate::ui::skirmish_shell::game_options::UNIT_REBALANCE_LABEL,
 ];
 /// The trackbars VERA's room moves into Game Options; Difficulty stays.
 pub const OPTION_TRACKBARS: [u16; 3] = [SPEED, CREDITS, UNITS];
@@ -1248,7 +1258,7 @@ pub struct SetupView {
     /// [`SESSION_CHECKBOXES`]' states.
     pub session_checks: [bool; 5],
     /// [`ROOM_CHECKBOXES`]' states.
-    pub room_checks: [bool; 9],
+    pub room_checks: [bool; 10],
     pub vera_pathfinding: bool,
     /// Indexed by the row on the page, up to [`SetupDialog::rows_per_page`].
     pub row_icons: [Option<SetupRowIcon>; MODERN_SETUP_ROWS],
@@ -1319,7 +1329,7 @@ impl SetupView {
             BACK | CHAT | CHAT_LOG | GAME_OPTIONS => true,
             LOBBY => self.lobby_enabled,
             START => self.dialog.host && self.start_rules_ready && self.players_ready,
-            CHOOSE_MAP => self.dialog.host && !self.campaign,
+            CHOOSE_MAP => self.dialog.host && (!self.campaign || self.dialog.wol()),
             PAGE => self.dialog.wol(),
             PREVIOUS_ROWS => self.first_row > 0,
             NEXT_ROWS => self.first_row + self.page_len < self.row_count,
@@ -1370,6 +1380,7 @@ pub enum SetupAction {
     ToggleReady,
     Back,
     ChooseMap,
+    UseMission(crate::ui::skirmish_shell::map_browser::MissionPick),
     Select {
         control: u16,
         value: i32,
@@ -1717,6 +1728,7 @@ const OPTION_LABELS: [(u16, &str); 3] = [
 
 #[derive(Debug, Clone)]
 pub struct MultiplayerSetupLayout {
+    pub campaign: Option<CampaignLayout>,
     pub page: MenuPageLayout,
     /// Whether VERA's send key sits beside the room's chat edit, narrowing
     /// that edit. Off keeps the native room layout.
@@ -1770,7 +1782,7 @@ pub struct MultiplayerSetupLayout {
     /// [`SESSION_CHECKBOXES`], on Game Options' first page.
     pub session_checkboxes: [RectPx; 5],
     /// [`ROOM_CHECKBOXES`], on Game Options' second page.
-    pub room_checkboxes: [RectPx; 9],
+    pub room_checkboxes: [RectPx; 10],
     /// [`TECH_LEVEL`]'s label, on Game Options' first page.
     pub tech_level_label: RectPx,
     /// [`SUPERWEAPON_LIMIT`]'s label, on Game Options' second page.
@@ -1857,6 +1869,7 @@ impl MultiplayerSetupLayout {
         // C9's at 166.
         let icon_y = |row: usize| 36 + row as i32 * 26;
         let mut layout = Self {
+            campaign: None,
             page,
             touch_send: true,
             roster: false,
@@ -1890,7 +1903,7 @@ impl MultiplayerSetupLayout {
             chat_log: at(CHAT_LOG),
             checkboxes: CHECKBOXES.map(at),
             session_checkboxes: [RectPx::new(0, 0, 0, 0); 5],
-            room_checkboxes: [RectPx::new(0, 0, 0, 0); 9],
+            room_checkboxes: [RectPx::new(0, 0, 0, 0); 10],
             tech_level_label: RectPx::new(0, 0, 0, 0),
             superweapon_limit_label: RectPx::new(0, 0, 0, 0),
             team_bar: None,
@@ -1950,6 +1963,9 @@ impl MultiplayerSetupLayout {
     /// team bar.
     pub fn wide_ground(&self) -> RectPx {
         let pad = (4.0 * self.page.scale.factor()).round() as i32;
+        if let Some(panels) = self.campaign {
+            return self.page.scale.scale_rect(panels.ground()).outset(pad);
+        }
         let (area, log, edit) = (self.roster_area, self.chat_log, self.chat);
         let labels = self.labels.iter().map(|(_, rect)| rect.y);
         let y = labels.chain([area.y]).min().unwrap_or(area.y);
@@ -2107,8 +2123,9 @@ impl MultiplayerSetupLayout {
             *checkbox = column(false, 154, index as i32);
         }
         // The second page: Destroyable Bridges, In-game Allying, Terrain
-        // Deformation and Building Production Queue, then the four bans and,
-        // in the wider column its label needs, Fix Original Gameplay Bugs.
+        // Deformation, Building Production Queue and Unit Rebalance on the
+        // left, then the four bans and, in the wider column its label needs,
+        // Fix Original Gameplay Bugs on the right.
         let more = |left, index| column(left, 70, index);
         self.room_checkboxes = [
             more(true, 0),
@@ -2120,6 +2137,7 @@ impl MultiplayerSetupLayout {
             more(true, 2),
             more(true, 3),
             more(false, 4),
+            more(true, 4),
         ];
         self.game_options = Some(GameOptionsLayout {
             dialog: popup(0, 0, options.w, options.h),
@@ -2305,6 +2323,9 @@ impl MultiplayerSetupLayout {
 
     /// Where VERA's roster's entries fit ([`roster_page`]).
     pub fn roster_frame(&self) -> RosterFrame {
+        if let Some(panels) = self.campaign {
+            return panels.roster_frame();
+        }
         RosterFrame {
             bottom: self.roster_bottom,
             pairs: self.roster && self.roster_columns.pairs(),
@@ -2313,7 +2334,7 @@ impl MultiplayerSetupLayout {
     /// VERA's team bar for the room: with or without teams, and with or
     /// without the host's Room size ([`Self::arrange_team_bar`]).
     pub fn fit_team_bar(&mut self, dialog: SetupDialog, teams: bool, room_size: bool) {
-        if self.roster {
+        if self.roster && self.campaign.is_none() {
             self.arrange_team_bar(teams, dialog.host, room_size);
         }
     }
@@ -2326,6 +2347,10 @@ impl MultiplayerSetupLayout {
         places: &[RosterPlace],
         headers: &[Option<SetupHeader>; MODERN_SETUP_ROWS],
     ) {
+        if let Some(panels) = self.campaign {
+            panels.arrange_rows(self, places);
+            return;
+        }
         let scale = self.page.scale;
         let rect = |x, y, w, h| scale.scale_rect(RectPx::new(x, y, w, h));
         if places.iter().any(|place| place.span != RosterSpan::Full) {
@@ -2339,19 +2364,29 @@ impl MultiplayerSetupLayout {
             let columns = self.roster_columns.span(place.span);
             let (x, y) = (columns.x, place.y);
             if place.header {
-                self.combos[position][0] = rect(x, y, columns.caption_w, ROSTER_HEADER_H);
                 let (dx, w) = columns.add_ai;
                 // The Join (or Watch) button: as wide as its word, kept just
                 // inside the group box's right edge, centred on the header.
-                let label = headers
-                    .get(position)
-                    .and_then(|header| header.as_ref())
-                    .and_then(|header| header.join.as_deref());
+                let header = headers.get(position).and_then(|header| header.as_ref());
+                let label = header.and_then(|header| header.join.as_deref());
                 let join_w = columns.join_w(label);
                 let join_x = x + columns.w + ROSTER_BOX_MARGIN.0 + ROSTER_BOX_RIGHT_EXTRA
                     - ROSTER_JOIN_INSET
                     - join_w;
                 let join_y = y + (ROSTER_HEADER_H - ROSTER_JOIN_H).div_euclid(2);
+                // A box with Add AI (a team's or the one box) keeps its
+                // caption before it. Any other caption, such as the
+                // spectators', runs on to the
+                // button, or to the column's end where there is none, so a
+                // half column does not squeeze it.
+                let caption_w = match header.map(|header| header.group) {
+                    None | Some(SetupGroup::Team(_) | SetupGroup::Players) => columns.caption_w,
+                    Some(_) => {
+                        let end = label.map_or(x + columns.w, |_| join_x - ROSTER_CAPTION_GAP);
+                        (end - x).max(columns.caption_w)
+                    }
+                };
+                self.combos[position][0] = rect(x, y, caption_w, ROSTER_HEADER_H);
                 self.header_controls[position] = (
                     rect(join_x, join_y, join_w, ROSTER_JOIN_H),
                     rect(x + dx, y, w, ROSTER_HEADER_H),
@@ -2602,6 +2637,9 @@ impl MultiplayerSetupLayout {
     }
     /// Whether the chat drawer is open over the roster.
     pub fn chat_log_expanded(&self) -> bool {
+        if self.campaign.is_some() {
+            return false;
+        }
         let resting_height = self
             .page
             .scale
@@ -2899,7 +2937,9 @@ fn painted_rect(
     let icon = |row: usize| view.row_icons[row].as_ref();
     let rect = match id {
         ROSTER_PAGE_LINE => (view.pages.len() > 1).then_some(layout.roster_page_label),
-        TEAM_BAR_BOX => layout.team_bar.filter(|_| view.team_bar()),
+        TEAM_BAR_BOX => layout
+            .team_bar
+            .filter(|_| layout.campaign.is_none() && view.team_bar()),
         TEAMS_CAPTION => bar(TEAM_COUNT).map(|_| layout.teams_label),
         ROOM_SIZE_CAPTION => bar(ROOM_SIZE).map(|_| layout.room_size_label),
         COOPERATIVE_TEXT => view
@@ -2913,7 +2953,7 @@ fn painted_rect(
             .contains(&id) =>
         {
             let (_, x) = DIFFICULTY_WORDS[usize::from(id - DIFFICULTY_LABEL)];
-            (view.cooperative || view.campaign)
+            (view.cooperative || view.campaign && layout.campaign.is_none())
                 .then(|| layout.page.scale.scale_rect(RectPx::new(x, 190, 75, 20)))
         }
         id => {
@@ -3288,6 +3328,15 @@ fn props(
                     // Keep the name clear of the status, rank and ping icons.
                     props.push((Prop::TextInset, Value::Rect(layout.name_inset(view, row))));
                 }
+                SetupColumn::Country if layout.campaign.is_some() => {
+                    // A reused Side cell may still have the previous map's flag inset.
+                    let inset = if opens {
+                        RectPx::new(5, 0, COMBO_ARROW_RESERVE + 2, 0)
+                    } else {
+                        RectPx::default()
+                    };
+                    props.push((Prop::TextInset, Value::Rect(inset)));
+                }
                 SetupColumn::Country
                     if view
                         .row_icons
@@ -3631,6 +3680,9 @@ pub fn tooltip_key(dialog: SetupDialog, control: u16) -> Option<String> {
             }
             .into(),
         );
+    }
+    if control == UNIT_REBALANCE {
+        return Some(game_options::UNIT_REBALANCE_HELP.into());
     }
     let host = dialog.host;
     if control == AUTO_READY {

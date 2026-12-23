@@ -180,7 +180,12 @@ pub fn build_minimap_overlay_data(
 mod tests {
     use super::*;
 
-    fn entry(rx: u16, ry: u16, id: u8, frame: u8) -> OverlayEntry {
+    fn entry(
+        rx: u16,
+        ry: u16,
+        id: crate::rules::overlay_types::OverlayId,
+        frame: u8,
+    ) -> OverlayEntry {
         OverlayEntry {
             rx,
             ry,

@@ -1,6 +1,5 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
-use crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum;
 use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::snapshot::GameSnapshot;
 
@@ -57,52 +56,17 @@ fn pending_group_assignment_survives_save_and_commits_as_local_ingress() {
         "native assigns no EventClass slot"
     );
     assert_eq!(sim.entities().get(second).unwrap().object_group(), -1);
-    assert_eq!(
-        projected_control_groups(
-            &sim.substrate.entities,
-            &sim.session,
-            &sim.houses,
-            &sim.pending_commands,
-            &sim.local_commands
-        )[1],
-        [second, enemy]
-    );
+    assert_eq!(sim.projected_control_groups()[1], [second, enemy]);
 
     let bytes = GameSnapshot::save(&sim, 0, 0, "group-ingress", 0);
     let mut loaded = GameSnapshot::load(&bytes).unwrap().sim;
     loaded.restore_after_snapshot_load().unwrap();
     assert_eq!(loaded.entities().get(first).unwrap().object_group(), 0);
-    assert_eq!(
-        projected_control_groups(
-            &loaded.substrate.entities,
-            &loaded.session,
-            &loaded.houses,
-            &loaded.pending_commands,
-            &loaded.local_commands
-        )[1],
-        [second, enemy]
-    );
+    assert_eq!(loaded.projected_control_groups()[1], [second, enemy]);
     let pending = take_due_commands(&loaded.session, &mut loaded.pending_commands);
     assert_eq!(pending, [command]);
     let rng_before = loaded.scenario_rng.clone();
-    let checksum_before = compute_retail_multiplayer_checksum(
-        &loaded.substrate.logic,
-        &loaded.substrate.display,
-        &loaded.substrate.entities,
-        &loaded.substrate.anims,
-        &loaded.substrate.voxel_anims,
-        &loaded.substrate.spotlights,
-        &loaded.substrate.particle_systems,
-        &loaded.terrain_objects,
-        &mut loaded.scenario_rng,
-        &loaded.projectiles,
-        &loaded.waves,
-        &loaded.houses,
-        loaded.map.smudge_grid.as_ref(),
-        loaded.session.binary_frame(),
-    )
-    .unwrap()
-    .value;
+    let checksum_before = loaded.retail_multiplayer_checksum().unwrap().value;
     loaded.scenario_rng = rng_before;
     let hash_before = loaded.state_hash();
     assert_eq!(
@@ -122,24 +86,7 @@ fn pending_group_assignment_survives_save_and_commits_as_local_ingress() {
         "Group participates in replay state"
     );
     assert_eq!(
-        compute_retail_multiplayer_checksum(
-            &loaded.substrate.logic,
-            &loaded.substrate.display,
-            &loaded.substrate.entities,
-            &loaded.substrate.anims,
-            &loaded.substrate.voxel_anims,
-            &loaded.substrate.spotlights,
-            &loaded.substrate.particle_systems,
-            &loaded.terrain_objects,
-            &mut loaded.scenario_rng,
-            &loaded.projectiles,
-            &loaded.waves,
-            &loaded.houses,
-            loaded.map.smudge_grid.as_ref(),
-            loaded.session.binary_frame()
-        )
-        .unwrap()
-        .value,
+        loaded.retail_multiplayer_checksum().unwrap().value,
         checksum_before,
         "native frame checksum excludes local Group"
     );
@@ -188,14 +135,5 @@ fn network_group_assignment_leaves_the_shared_group_to_every_peer() {
     );
     assert_eq!(sim.entities().get(unit).unwrap().object_group(), -1);
     assert_eq!(sim.state_hash(), hash_before);
-    assert_eq!(
-        projected_control_groups(
-            &sim.substrate.entities,
-            &sim.session,
-            &sim.houses,
-            &sim.pending_commands,
-            &sim.local_commands
-        )[1],
-        [unit]
-    );
+    assert_eq!(sim.projected_control_groups()[1], [unit]);
 }

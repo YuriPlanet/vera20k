@@ -22,7 +22,7 @@ pub const SKIRMISH_AI_SLOT_COUNT: usize = SKIRMISH_PLAYER_SLOT_COUNT - 1;
 /// VERA seats up to thirty players in a network room: its rooms page their
 /// roster, and its lobbies list a colour for each
 /// ([`crate::rules::skirmish_colors`]).
-pub const NETWORK_PLAYER_SLOT_COUNT: usize = 30;
+pub use vera20k_values::values::NETWORK_PLAYER_SLOT_COUNT;
 // The most player rows a Skirmish map may seat. The rules own it: their House
 // selectors (`<Player @ A>` and on) count one per row.
 pub use crate::rules::native_processing::SKIRMISH_MAX_SLOT_COUNT;
@@ -248,7 +248,7 @@ impl SkirmishLaunchMode {
     }
 
     /// Stock YR `MPModesMD.ini` row `id` after its override INI, the one
-    /// versioned copy of the retail rows. Fixed launches (headless, CnCNet
+    /// versioned copy of the retail rows. Fixed launches (headless, external
     /// spawn) take their row here. A test pins every row to the retail
     /// roster.
     pub fn stock(id: i32) -> Option<Self> {
@@ -642,6 +642,10 @@ pub struct HostRules {
     /// options that carry it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fix_original_bugs: bool,
+    /// Optional Unit Rebalance rules overlay. Left out while off, so a room
+    /// without it sends the exact rules it sent before the setting.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unit_rebalance: bool,
     /// The room host can opt into original movement for this match.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub retail_pathfinding: bool,
@@ -666,6 +670,7 @@ impl HostRules {
             && self.superweapon_limit == 0
             && !self.building_production_queue
             && !self.fix_original_bugs
+            && !self.unit_rebalance
             && !self.retail_pathfinding
             && self.wasm_budget == 0
             && !self.automation_allowed
@@ -682,6 +687,7 @@ impl HostRules {
             superweapon_limit: own.superweapon_limit(),
             building_production_queue: own.building_production_queue(),
             fix_original_bugs: own.fix_original_bugs(),
+            unit_rebalance: own.unit_rebalance(),
             // Every room starts on VERA20K, independent of the host's
             // last skirmish. Retail makes an online game unranked.
             retail_pathfinding: false,
@@ -702,6 +708,7 @@ impl HostRules {
         rules.set_superweapon_limit(i32::from(self.superweapon_limit));
         rules.set_building_production_queue(self.building_production_queue);
         rules.set_fix_original_bugs(self.fix_original_bugs);
+        rules.set_unit_rebalance(self.unit_rebalance);
         rules.set_wasm_budget(self.wasm_budget);
         rules.set_automation_allowed(self.automation_allowed);
         Ok(rules)
@@ -1171,9 +1178,9 @@ pub struct SkirmishLaunchSession {
     /// so a launch without such seats serializes as before.
     pub mod_ai_slots: Vec<u8>,
     /// Explicit Original AI overrides for comparisons and recorded seats.
-    /// New Brutal seats already use Original AI without an override.
+    /// New Easy, Medium and Brutal seats already use Original AI.
     pub original_ai_slots: Vec<u8>,
-    /// Historical Hard seats played by the earlier VERA commander. Only
+    /// Historical seats played by the earlier VERA commander. Only
     /// replays and controlled comparisons request this profile.
     pub legacy_commander_slots: Vec<u8>,
     /// VERA seats that use the pre-commander team AI. Historical replays
@@ -1514,8 +1521,8 @@ impl SkirmishLaunchSession {
         }
     }
 
-    /// The selected controller, before applying campaign or match-wide
-    /// restrictions. Both Brutal and VERA AI index the Hard difficulty row.
+    /// Fresh matches use the selected opponent. Recorded and benchmark
+    /// seats can explicitly reproduce an older controller.
     pub fn computer_profile(&self, opponent: &SkirmishAiSlot) -> crate::rules::vera_ai::AiProfile {
         use crate::rules::vera_ai::AiProfile;
         let slot = opponent.raw_slot_index;
@@ -1526,9 +1533,8 @@ impl SkirmishLaunchSession {
             return AiProfile::Vera;
         }
         match opponent.difficulty {
-            AiDifficulty::Hard => AiProfile::Original,
+            AiDifficulty::Easy | AiDifficulty::Normal | AiDifficulty::Hard => AiProfile::Original,
             AiDifficulty::Vera => AiProfile::Adaptive,
-            AiDifficulty::Normal | AiDifficulty::Easy => AiProfile::Vera,
         }
     }
 
@@ -1565,6 +1571,37 @@ impl SkirmishLaunchSession {
             }
         }
         self.bot_seats = seats;
+        Ok(())
+    }
+
+    /// Copy per-seat AI controller overrides and Wasm bot assignments from
+    /// `source` onto a resolved launch session built from the same opponent
+    /// rows. Exhaustively matches every field on [`SkirmishLaunchSession`] so
+    /// adding a new field requires deciding whether it carries across shell
+    /// resolution.
+    pub fn copy_ai_controller_metadata_from(&mut self, source: &Self) -> Result<(), String> {
+        let Self {
+            mode: _,
+            selected_map_file: _,
+            humans: _,
+            local_player_index: _,
+            ai_player_count: _,
+            opponents: _,
+            recorded_house_roster: _,
+            options: _,
+            mod_ai_slots,
+            original_ai_slots,
+            legacy_commander_slots,
+            previous_vera_slots,
+            bot_seats,
+        } = source;
+        self.mod_ai_slots = mod_ai_slots.clone();
+        self.original_ai_slots = original_ai_slots.clone();
+        self.legacy_commander_slots = legacy_commander_slots.clone();
+        self.previous_vera_slots = previous_vera_slots.clone();
+        if !bot_seats.is_empty() {
+            self.set_bot_seats(bot_seats.clone())?;
+        }
         Ok(())
     }
 
@@ -2100,6 +2137,28 @@ mod tests {
         assert!(!older.personal_rules().unwrap().fix_original_bugs());
     }
 
+    #[test]
+    fn a_room_carries_its_hosts_unit_rebalance() {
+        let mut own = crate::rules::personal_rules::PersonalRules::default();
+        own.set_unit_rebalance(true);
+        let shared = HostRules::from_own(&own);
+        assert!(!shared.is_empty());
+        assert_eq!(
+            serde_json::to_value(&shared).unwrap(),
+            serde_json::json!({"unit_rebalance": true})
+        );
+        let played = shared.personal_rules().unwrap();
+        assert!(played.unit_rebalance());
+        assert_eq!(played.compatibility_crc(), own.compatibility_crc());
+        assert_ne!(
+            played.compatibility_crc(),
+            crate::rules::personal_rules::PersonalRules::default().compatibility_crc()
+        );
+        let older: HostRules =
+            serde_json::from_value(serde_json::json!({"terrain_deformation": true})).unwrap();
+        assert!(!older.personal_rules().unwrap().unit_rebalance());
+    }
+
     /// The per-factory queues are offline only: a room built from its host's
     /// own rules leaves them out, so every player's match plays stock
     /// factories.
@@ -2110,6 +2169,22 @@ mod tests {
         let shared = HostRules::from_own(&own);
         assert!(shared.is_empty());
         assert!(!shared.personal_rules().unwrap().per_factory_queues());
+    }
+
+    #[test]
+    fn a_room_leaves_out_its_hosts_production_queue_limit() {
+        let mut own = crate::rules::personal_rules::PersonalRules::default();
+        own.set_production_queue_limit(1000);
+        let shared = HostRules::from_own(&own);
+        assert!(shared.is_empty());
+        assert_eq!(
+            shared.personal_rules().unwrap().production_queue_limit(),
+            None
+        );
+        own.set_building_production_queue(true);
+        let played = HostRules::from_own(&own).personal_rules().unwrap();
+        assert!(played.building_production_queue());
+        assert_eq!(played.production_queue_limit(), None);
     }
 
     #[test]

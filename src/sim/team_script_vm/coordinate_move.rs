@@ -84,6 +84,7 @@ impl SimTeamCoordinateMove for Simulation {
                 .is_some_and(|terrain| terrain.native_fixed_cell_index(x, y).is_some()),
         };
         let mut cached_focus: Option<Option<(DriveCoord, Option<(i32, i32)>)>> = None;
+        let mut hover_memo = None;
         'walk: {
             let mut finished = true;
             let mut found = false;
@@ -277,9 +278,8 @@ impl SimTeamCoordinateMove for Simulation {
                         };
                         entity = sent;
                     }
-                    let balloon_hover = self
-                        .object_type(entity.type_ref(), rules)
-                        .is_some_and(|object| object.balloon_hover);
+                    let balloon_hover =
+                        balloon_hovers(&mut hover_memo, self.interner(), entity.type_ref(), rules);
                     let resend = entity.navigation.nav_com().is_some_and(|nav| {
                         !nav.same_pointer(focus.target_kind().into(), self.resolved_terrain())
                             && (balloon_hover
@@ -345,9 +345,8 @@ impl SimTeamCoordinateMove for Simulation {
                         },
                     );
                 if nav.is_some() {
-                    let balloon_hover = self
-                        .object_type(entity.type_ref(), rules)
-                        .is_some_and(|object| object.balloon_hover);
+                    let balloon_hover =
+                        balloon_hovers(&mut hover_memo, self.interner(), entity.type_ref(), rules);
                     if !aircraft_on_it && !(balloon_hover && distance < stray) {
                         finished = false;
                     }
@@ -381,6 +380,27 @@ impl SimTeamCoordinateMove for Simulation {
         let mission = team_quarry_mission(self.team_script_vm().vm(), team_id, quarry);
         self.direct_greatest_threat(rules, registry, leader, mission)
     }
+}
+
+/// Whether `type_ref`'s type has `BalloonHover=`. `memo` keeps the last
+/// type asked: the move walk asks twice for a member it sends on, and the
+/// members of a team mostly share a type.
+fn balloon_hovers(
+    memo: &mut Option<(InternedId, bool)>,
+    interner: &StringInterner,
+    type_ref: InternedId,
+    rules: &RuleSet,
+) -> bool {
+    if let Some((asked, hovers)) = *memo
+        && asked == type_ref
+    {
+        return hovers;
+    }
+    let hovers = interner
+        .object_type(type_ref, rules)
+        .is_some_and(|object| object.balloon_hover);
+    *memo = Some((type_ref, hovers));
+    hovers
 }
 
 /// What [`Simulation::team_quarry_threat`] asks for: `Quarry_To_Threat`'s mask

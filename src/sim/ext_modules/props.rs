@@ -21,6 +21,7 @@
 //! | `Destination` | NavCom (`Foot+0x5A4`, `NavigationState::nav_com`): a cell or object reference, 0 for none (always for buildings) |
 //! | `WeaponReady` | the rearm timer (`RearmTimer`) has run out; while it runs GetFireError answers Rearm (`0x006FC94F`) |
 //! | `OnMap` | IsAlive (`Object+0x90`) and not InLimbo (`Object+0x81`): an object in its factory, a transport or a garrison is in limbo. An object on its death sequence, or an infantry corpse, keeps IsAlive until it is removed |
+//! | `OnBridge` | OnBridge (`Object+0x8C`, `ObjectStatus::on_bridge`): the object stands on a high bridge's deck. Low bridges lie on the ground, so an object crossing one reads 0 (the cell's `BridgeDeck` reads 2) |
 //! | `Deployed` | the native deployed state (`GameEntity::is_fully_deployed`: Unit `+0x6E0`, infantry Doing 28..30) |
 //! | `UnderConstruction` | a building whose BState (`Building+0x534`) is 0, the build-up animation |
 //! | `Parasite` | ParasiteEatingMe (`Foot+0x694`): the object whose parasite holds it, 0 for none |
@@ -278,12 +279,7 @@ impl Reader<'_> {
                 Some(_) => return (0, Status::Unsupported),
             },
             "DisguiseType" | "DisguiseOwner" => {
-                let Some(disguise) = entity
-                    .seldom
-                    .disguise
-                    .as_ref()
-                    .filter(|disguise| disguise.is_disguised())
-                else {
+                let Some(disguise) = entity.active_disguise() else {
                     return (0, Status::Ok);
                 };
                 if name == "DisguiseOwner" {
@@ -344,10 +340,12 @@ impl Reader<'_> {
             // building it garrisons, or anything else that holds it off
             // the map.
             "OnMap" => i64::from(status.is_object_alive() && !status.in_limbo()),
+            // The deck layer of a high bridge; a low bridge is ground.
+            "OnBridge" => i64::from(status.on_bridge()),
             "UnderConstruction" => i64::from(
                 entity.category() == EntityCategory::Structure && entity.in_construction_bstate(),
             ),
-            "Parasite" => entity.parasite.eater().map_or(0, |eater| eater as i64),
+            "Parasite" => entity.parasite().eater().map_or(0, |eater| eater as i64),
             "Cloaked" => i64::from(entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())),
             "NearbyEnemyCount" => self.nearby_enemy_count(entity, |other, _| Some(other.owner())),
             "TargetInRange" | "CanFireAtTarget" => match self.entities.attack_target_of(id) {
@@ -356,6 +354,7 @@ impl Reader<'_> {
                     let (in_range, can_fire) = target_check(
                         self.occupancy,
                         self.entities,
+                        self.spawn_managers,
                         self.bombs,
                         self.voxel_anims,
                         self.interner,
@@ -559,6 +558,11 @@ impl Reader<'_> {
         reference: Ref,
         name: &str,
     ) -> Result<Option<Result<String, Status>>, Invalid> {
+        if let Ref::House(index) = reference
+            && let Some(text) = self.bot_text(index, name)
+        {
+            return Ok(Some(text));
+        }
         Ok(Some(match (reference, name) {
             (Ref::Type { kind, id }, "Name") => match type_name(self.rules, kind, id)? {
                 Some(text) => Ok(text.to_owned()),
@@ -618,6 +622,7 @@ impl Reader<'_> {
         let (error, no_damage, in_range) = engage_check(
             self.occupancy,
             self.entities,
+            self.spawn_managers,
             self.bombs,
             self.voxel_anims,
             self.interner,

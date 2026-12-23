@@ -310,10 +310,8 @@ pub fn allocate_seed_file_name(
 
 /// Read a saved seed's options.
 ///
-/// MapSeedClass load slot 0x00597A30 overlays the current record: missing keys
-/// retain the player's working values. The setup caller at 0x005969B1 then
-/// synchronizes controls through 0x00596E50, which normalizes the record.
-/// See RANDOM_MAP_SAVED_SEED_SLOTS_GHIDRA_REPORT.md sections 3.5 and 3.6.
+/// Missing ordinary settings keep the current values. The neutral sliders
+/// are omitted when off, so loading a seed restores those to zero instead.
 #[cfg(any(test, feature = "test-support"))]
 pub fn load_saved_seed(
     path: &Path,
@@ -434,6 +432,68 @@ mod tests {
             "delete removes the entry"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn chooser_and_editor_load_the_same_neutral_sliders() {
+        let maps = crate::util::test_fixture::TestDirectory::new("saved-neutral-sliders");
+        let editor = RmgOptions {
+            seed: 5,
+            tech_building_amount: 13,
+            derelict_amount: 100,
+            damage_amount: 31,
+            civilian_amount: 47,
+            animal_amount: 57,
+            wild_amount: 83,
+            ..Default::default()
+        };
+        let plain = RmgOptions {
+            seed: 251,
+            num_players: 4,
+            tiberium: 35,
+            description: "Four corners".into(),
+            ..Default::default()
+        };
+        let mixed = RmgOptions {
+            tech_building_amount: 80,
+            damage_amount: 60,
+            animal_amount: 10,
+            ..plain.clone()
+        };
+        let file = SavedSeedFile::in_random_maps("SAVE0010.SED".into());
+        for (saved, action) in [(&plain, SeedWrite::New), (&mixed, SeedWrite::Overwrite)] {
+            write_browser_seed(maps.path(), &file, saved, false, action).unwrap();
+            for current in [&RmgOptions::default(), &editor] {
+                let loaded = read_browser_seed(maps.path(), &file, current, "", false).unwrap();
+                assert_eq!(&loaded, saved);
+            }
+        }
+    }
+
+    #[test]
+    fn partial_seeds_keep_ordinary_defaults_but_clear_omitted_neutral_sliders() {
+        let current = RmgOptions {
+            width: 3,
+            vegetation: 44,
+            urban_areas: true,
+            derelict_amount: 100,
+            wild_amount: 50,
+            ..Default::default()
+        };
+        let legacy =
+            options_from_bytes(b"[RandomMap]\nSeed=0\n", &current, "Legacy", true).unwrap();
+        assert_eq!((legacy.derelict_amount, legacy.wild_amount), (0, 0));
+        assert_eq!((legacy.width, legacy.vegetation), (3, 44));
+        assert!(legacy.urban_areas);
+
+        let bytes = b"[RandomMap]\nSeed=0\nVeraDerelicts=0\nVeraAnimals=150\n";
+        let loaded = options_from_bytes(bytes, &current, "Earlier map", true).unwrap();
+        assert_eq!((loaded.width, loaded.vegetation), (3, 44));
+        assert!(loaded.urban_areas);
+        assert_eq!(loaded.description, "Earlier map");
+        assert_eq!(loaded.derelict_amount, 0);
+        assert_eq!(loaded.animal_amount, 100);
+        assert_eq!(loaded.wild_amount, 0);
     }
 
     #[test]

@@ -45,10 +45,9 @@ fn main() {
 /// builds play together (docs/en/Networking.md, "Build check"). A package version
 /// alone cannot identify two different development builds. Hash portable
 /// source inputs (`network_build::add_source`), never paths on the build
-/// machine, retail data, credentials or timestamps, and every enabled Cargo
-/// feature but the test groups, the browser's thread pool and the Android
-/// library's fallback fonts (`network_build::add_features`). The same source
-/// and features therefore give the same hash on every platform.
+/// machine, retail data, credentials or timestamps. `network_build::add_features`
+/// counts enabled features except for test selection and specific platform
+/// capabilities that leave multiplayer gameplay unchanged.
 fn multiplayer_build_identity() {
     use sha2::{Digest, Sha256};
     use std::path::{Path, PathBuf};

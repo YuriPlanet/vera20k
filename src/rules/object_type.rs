@@ -36,8 +36,12 @@ use crate::rules::terrain_rules::LandType;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::NativeF64Bits;
 
+mod phobos_drop_pod;
 mod queries;
 mod reader;
+
+pub use phobos_drop_pod::PhobosDropPod;
+pub use phobos_drop_pod::ResolvedDropPod;
 
 use crate::rules::threat_coefficients;
 
@@ -53,20 +57,7 @@ pub(crate) fn read_object_theater_flags(
     )
 }
 
-/// Which type registry an object belongs to.
-///
-/// Determines which `[XxxTypes]` section listed this object and affects
-/// which game behaviors apply (e.g., only buildings have power, only
-/// infantry can garrison).
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
-)]
-pub enum ObjectCategory {
-    Infantry,
-    Vehicle,
-    Aircraft,
-    Building,
-}
+pub use vera20k_values::values::production_types::ObjectCategory;
 
 /// Phobos `EdgeType`: which map edge a reinforcement aircraft spawns from or
 /// retreats to.
@@ -768,6 +759,15 @@ pub struct ObjectType {
     health_bar_permanent: bool,
     /// Phobos `HealthBar.Hide=`: draw no health bar, pips or shield bar.
     health_bar_hide: bool,
+    /// Kratos `HealthText.*`: resolved `[AudioVisual]` defaults plus this
+    /// section's overrides, read by `kratos_health_text`.
+    kratos_health_text: crate::rules::kratos_health_text::HealthTextData,
+    /// Kratos `BuildingRange.*`: resolved `[AudioVisual]` defaults plus this
+    /// building section's overrides; non-buildings keep the defaults.
+    kratos_building_range: crate::rules::kratos_building_range::KratosBuildingRangeData,
+    /// Kratos `AircraftAttitude.*`: resolved `[AudioVisual]` defaults plus
+    /// this aircraft section's overrides; non-aircraft keep the defaults.
+    kratos_aircraft_attitude: crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeData,
     /// Phobos `HealthBar.HidePips=`: hide a building's health pips, keeping
     /// the bracket, shield bar and pip scale.
     health_bar_hide_pips: bool,
@@ -1090,6 +1090,11 @@ pub struct ObjectType {
     pub forbid_parallel_ai_queues: bool,
     /// Phobos `TargetZoneScanType=` ([`TargetZoneScanType`]).
     pub target_zone_scan_type: TargetZoneScanType,
+    /// Phobos per-type targeting cadence: the six `AI*`/`Player*` delay keys
+    /// and `DistributeTargetingFrame=`
+    /// ([`TargetingDelayOverrides`](crate::rules::targeting_delay::TargetingDelayOverrides)).
+    /// A set delay wins over the global one; an unset key inherits it.
+    pub targeting_delays: crate::rules::targeting_delay::TargetingDelayOverrides,
     /// `[BuildingTypes] AIPlanningCount=` — the NPSE count of plan nodes a
     /// computer house's base plan gives this building. The techno reader
     /// extension chain reads it with the current field as its default and
@@ -1196,9 +1201,45 @@ pub struct ObjectType {
     /// with. Its other consumer, the NoQueueUpToEnter admission rewrite, is
     /// not ported.
     pub phobos_passengers_by_size: bool,
+
+    // -- Phobos custom Chrono/Teleport settings --
+    /// Phobos `TechnoTypeExt::WarpOut` (`ValueableVector<AnimTypeClass*>`):
+    /// the teleport departure animations for this type; empty falls back to
+    /// `[General] WarpOut=`. Multiple entries pick one with one RNG draw.
+    pub phobos_warp_out: Vec<String>,
+    /// Phobos `TechnoTypeExt::WarpIn`: the teleport arrival animations;
+    /// empty falls back to `[General] WarpIn=` (stock `WarpOut=` with Phobos
+    /// off).
+    pub phobos_warp_in: Vec<String>,
+    /// Phobos `TechnoTypeExt::Chronoshift_WarpOut`: the Chronosphere
+    /// departure animations; empty falls back to this type's `WarpOut`.
+    pub phobos_chronoshift_warp_out: Vec<String>,
+    /// Phobos `TechnoTypeExt::Chronoshift_WarpIn`: the Chronosphere arrival
+    /// animations; empty falls back to this type's `WarpIn`.
+    pub phobos_chronoshift_warp_in: Vec<String>,
+    /// Phobos `TechnoTypeExt::WarpAway`: the Temporal-erasure animations;
+    /// empty falls back to Ares' warhead `Temporal.WarpAway=` and then
+    /// `[General] WarpAway=`.
+    pub phobos_warp_away: Vec<String>,
+    /// Phobos `TechnoTypeExt::ChronoTrigger` (`Nullable<bool>`): whether the
+    /// teleport delay scales with distance; `None` inherits `[General]`.
+    pub phobos_chrono_trigger: Option<bool>,
+    /// Phobos `TechnoTypeExt::ChronoDistanceFactor` (`Nullable<int>`).
+    pub phobos_chrono_distance_factor: Option<i32>,
+    /// Phobos `TechnoTypeExt::ChronoMinimumDelay` (`Nullable<int>`).
+    pub phobos_chrono_minimum_delay: Option<i32>,
+    /// Phobos `TechnoTypeExt::ChronoRangeMinimum` (`Nullable<int>`).
+    pub phobos_chrono_range_minimum: Option<i32>,
+    /// Phobos `TechnoTypeExt::ChronoDelay` (`Nullable<int>`): the post-warp
+    /// lock `+0x284`, defaulting to `[General] ChronoDelay=`.
+    pub phobos_chrono_delay: Option<i32>,
+    /// Phobos `TechnoTypeExt::ChronoSpherePreDelay` (`Nullable<int>`).
+    pub phobos_chrono_sphere_pre_delay: Option<i32>,
+    /// Phobos `TechnoTypeExt::ChronoSphereDelay` (`Nullable<int>`): extra
+    /// warp-in frames after a Chronosphere warp.
+    pub phobos_chrono_sphere_delay: Option<i32>,
     /// Phobos `TechnoTypeExt` Iron Curtain / Force Shield overrides
     /// (`IronCurtain.*`, `ForceShield.*`).
-    #[cfg(feature = "phobos")]
     pub phobos_invulnerability: crate::rules::invulnerability_rules::PhobosInvulnerability,
     /// Rules LeptonMindControlOffset: Type+3DC ctor710D28=70, read714145.
     pub lepton_mind_control_offset: i32,
@@ -1491,6 +1532,23 @@ pub struct ObjectType {
     /// Whether the turret anim is a VXL model (TurretAnimIsVoxel=, default false).
     /// When false, the TurretAnim is an SHP animation in the building's slot 9.
     pub turret_anim_is_voxel: bool,
+    /// Phobos `TurretAnim.IdleFrames` (`BuildingTypeExt`): idle frames per
+    /// facing. Default 1; `0` skips the idle block.
+    pub turret_anim_idle_frames: i32,
+    /// Phobos `TurretAnim.LowPowerIdleFrames`: low-power idle frames per
+    /// facing. Default 0; `0` falls back to the idle block.
+    pub turret_anim_low_power_idle_frames: i32,
+    /// Phobos `TurretAnim.FiringFrames`: firing frames per facing. Default 0.
+    pub turret_anim_firing_frames: i32,
+    /// Phobos `TurretAnim.LowPowerFiringFrames`: low-power firing frames per
+    /// facing. Default 0.
+    pub turret_anim_low_power_firing_frames: i32,
+    /// Phobos `TurretAnim.IdleRate`: idle animation frame delay in game
+    /// frames. Default 1.
+    pub turret_anim_idle_rate: i32,
+    /// Phobos `TurretAnim.FiringRate`: firing animation frame delay in game
+    /// frames. Default 1.
+    pub turret_anim_firing_rate: i32,
     /// Pixel X offset for building turret placement (TurretAnimX=).
     pub turret_anim_x: i32,
     /// Pixel Y offset for building turret placement (TurretAnimY=).
@@ -1565,6 +1623,11 @@ pub struct ObjectType {
     /// BuildingTypeExt's rubble and repair keys, projected from the retained
     /// rules reader (`rules::ares_building_type`).
     building_type_ext: crate::rules::ares_building_type::BuildingTypeExtRules,
+    /// Phobos `BuildingTypeExt::Cloning_Powered` (`Cloning.Powered=`, Building
+    /// only, default true): a `Cloning=yes` building needs power and to be
+    /// operational before `BuildingExt::KickOutClone` produces a copy. False
+    /// keeps only the source's alive/limbo/warped-out checks.
+    pub cloning_powered: bool,
     /// TechnoTypeExt Experience.* and Promote.* (TypeExt+17B..+1B0,
     /// +503..+540), projected from the retained rules reader
     /// (`rules::ares_veterancy`).
@@ -2397,6 +2460,12 @@ pub struct ObjectType {
     /// selected dock, and Jumpjet State 1 (`0x54BC99`) treats the building as a
     /// factory even without the stock factory flags.
     pub phobos_barracks_exit_cell: Option<[i32; 2]>,
+    /// Phobos `BuildingTypeExt::BuildingRadioLink_SyncOwner=`
+    /// (`Ext/BuildingType/Body.cpp:730`): `Nullable<bool>`; `None` inherits
+    /// `[General] BuildingRadioLink.SyncOwner`. `false` makes the
+    /// `BuildingClass::SetOwiningHouse` hook (`0x4485DB`, skip `0x4486C8`)
+    /// leave a ROGER contact in place, then continue with the next contact.
+    pub phobos_building_radio_link_sync_owner: Option<bool>,
 
     // -- Cursor / interaction capability flags --
     // These drive which cursor is shown when hovering this unit/building.
@@ -3001,6 +3070,24 @@ pub struct ObjectType {
     /// Whether this building reloads ammo for docked aircraft (UnitReload=yes in rules.ini).
     /// Used by Airfields (GAAIRC, NAAIRC).
     pub unit_reload: bool,
+    /// Phobos `BuildingTypeExt::Units_RepairRate`: the repair-service cadence
+    /// in game minutes for `UnitRepair=`, `UnitReload=`, `Hospital=` and
+    /// `Armory=` buildings. `None` keeps the stock rate at the caller: Rules
+    /// `URepairRate` for UnitRepair, `ReloadRate` for UnitReload's periodic
+    /// arm, and `IRepairRate` for Hospital and Armory. A negative value on
+    /// `UnitReload` suppresses its repair arm but leaves reloading active.
+    pub phobos_units_repair_rate: Option<f64>,
+    /// Phobos `BuildingTypeExt::Units_RepairStep`: Strength restored per paid
+    /// repair tick. `None` keeps the recipient's stock step: `IRepairStep`
+    /// for infantry, Rules `RepairStep` otherwise.
+    pub phobos_units_repair_step: Option<i32>,
+    /// Phobos `BuildingTypeExt::Units_RepairPercent`: the repair-cost
+    /// multiplier, defaulting to Rules `RepairPercent`.
+    pub phobos_units_repair_percent: Option<f64>,
+    /// Phobos `BuildingTypeExt::Units_UseRepairCost`: whether a repair tick
+    /// pays. `None` keeps the stock category default: false for infantry,
+    /// true for every other recipient.
+    pub phobos_units_use_repair_cost: Option<bool>,
     /// Whether this building is a helipad (Helipad=yes in rules.ini).
     pub helipad: bool,
     /// Signed BuildingType+1780 (`NumberOfDocks`), constructor45E28A default1.
@@ -3088,6 +3175,8 @@ pub struct ObjectType {
     /// ReadBool default across reached rules layers. Executed controls:
     /// tools/input_oracle/selection_navigation.{json,meta.json,md}.
     pub is_selectable_combatant: bool,
+    /// Add at the head of the selection, as decided on the last actor read.
+    pub select_at_front: bool,
 
     /// `CanBeHidden=` (TechnoType `+0x724`): constructor `0x00711229` writes
     /// true; ReadINI (`0x007121EB..0x00712202`) reads it with ReadBool from
@@ -3199,6 +3288,17 @@ pub struct ObjectType {
     /// `DebrisMaximums=` CSV, positionally paired with `debris_types`: the cap
     /// on how many of each type may be thrown. 36 stock sections.
     pub debris_maximums: Vec<i32>,
+    /// Phobos `TechnoTypeExt::DebrisMinimums` (`DebrisMinimums=` CSV,
+    /// positionally paired with `debris_maximums`): the floor on how many of
+    /// each type a limited pass throws. Missing entries repeat the last
+    /// minimum, or zero when no minimum was supplied.
+    pub debris_minimums: Vec<i32>,
+    /// Phobos `TechnoTypeExt::DebrisTypes_Limit` (`DebrisTypes.Limit=`, nullable):
+    /// one pass over `debris_types` instead of the stock restart, so a type can
+    /// never throw more than its pair allows. Unset defaults to
+    /// `min(DebrisTypes.Count, DebrisMaximums.Count) > 1`, evaluated where the
+    /// block runs because the two lists are read separately.
+    pub debris_types_limit: Option<bool>,
     /// `DebrisAnims=` CSV of `[Animations]` ids — the SHP half of the debris a
     /// death throws, as distinct from the VXL half above. 166 stock sections,
     /// all of them `[BuildingTypes]`.
@@ -3352,6 +3452,23 @@ pub struct ObjectType {
     /// health-scaling factor for a power plant's output, default 1.0 (the
     /// stock curve).
     power_plant_damage_factor: f64,
+    /// Phobos `ExcludeFromMultipleFactoryBonus=` (`Valueable<bool>`, default
+    /// false): a `Factory=` building with this set stays in the House's raw
+    /// factory counters but is removed from `GetFactoryCount` (Phobos hook
+    /// `0x00500910`), so it does not grant a `MultipleFactory=` speed bonus.
+    exclude_from_multiple_factory_bonus: bool,
+    /// Phobos `FactoryPlant.AllowTypes=`: TechnoType IDs this plant applies
+    /// to. An empty list allows every type not named by
+    /// `FactoryPlant.DisallowTypes=`.
+    factory_plant_allow_types: Vec<String>,
+    /// Phobos `FactoryPlant.DisallowTypes=`: TechnoType IDs this plant does
+    /// not apply to.
+    factory_plant_disallow_types: Vec<String>,
+    /// Phobos `FactoryPlant.MaxCount=`: how many buildings of this type may
+    /// contribute, `-1` (the default) for no limit.
+    factory_plant_max_count: i32,
+    /// Phobos `DroppodTypeClass` overrides for a non-Building type.
+    pub phobos_drop_pod: PhobosDropPod,
 }
 
 /// One entry of the native ability table.

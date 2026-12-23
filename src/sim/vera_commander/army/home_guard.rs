@@ -4,9 +4,11 @@
 
 use super::{
     ArmyState, GUARD_MOST_PERCENT, Orders, fighting_profile, force_of, out_with_attack,
-    unit_reaches,
+    reachable_near, unit_reaches,
 };
+use crate::rules::locomotor_type::MovementZone;
 use crate::rules::vera_ai::BrainTuning;
+use crate::sim::intern::InternedId;
 use crate::sim::vera_commander::model::{Force, Profile, Profiles, distance_sq};
 use crate::sim::vera_commander::view::{Memory, Own, View};
 use crate::sim::world::Simulation;
@@ -17,8 +19,32 @@ const AIR_GUARD_STAND: i32 = 5;
 /// that its air guard counts: one that came at its base.
 const AIR_GUARD_REACH: i32 = 20;
 
-/// The enemy aircraft it remembers last seeing within `AIR_GUARD_REACH`
-/// of `base_buildings`: their worth, their profiles and those cells. A jet
+/// How far from its own buildings, in cells, it last saw an enemy aircraft
+/// that its anti-aircraft ships count (`AirGuardShips=`): one on its way
+/// in, a Kirov seen over the water before it arrives.
+const AIR_GUARD_SHIPS_REACH: i32 = 40;
+
+/// Its buildings in its base, apart from those on the water: those within
+/// `RallyDistance=` and `BaseRadius=` of its middle.
+fn base_buildings(
+    view: &View,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+) -> Vec<(u64, (u16, u16))> {
+    let home = tuning.rally_distance + tuning.base_radius;
+    view.own
+        .iter()
+        .filter(|object| {
+            object.kind.building()
+                && profiles.get(object.type_id).is_some_and(|p| !p.naval)
+                && distance_sq(object.cell, view.base_center) <= home * home
+        })
+        .map(|object| (object.id, object.cell))
+        .collect()
+}
+
+/// The enemy aircraft it remembers last seeing within `reach` of
+/// `base_buildings`: their worth, their profiles and those cells. A jet
 /// that struck and flew off counts too (its sighting is `lost` once its
 /// own objects see the cell empty), until `MemoryFrames=` pass.
 fn remembered_fliers<'a>(
@@ -26,6 +52,7 @@ fn remembered_fliers<'a>(
     memory: &Memory,
     profiles: &'a Profiles,
     base_buildings: &[(u64, (u16, u16))],
+    reach: i32,
 ) -> (Force, Vec<&'a Profile>, Vec<(u16, u16)>) {
     let mut force = Force::default();
     let mut kinds: Vec<&Profile> = Vec::new();
@@ -34,9 +61,10 @@ fn remembered_fliers<'a>(
         if object.building || !view.enemies.contains(&object.owner) {
             continue;
         }
-        if !base_buildings.iter().any(|&(_, cell)| {
-            distance_sq(cell, object.cell) <= AIR_GUARD_REACH * AIR_GUARD_REACH
-        }) {
+        if !base_buildings
+            .iter()
+            .any(|&(_, cell)| distance_sq(cell, object.cell) <= reach * reach)
+        {
             continue;
         }
         let Some(profile) = profiles.get(object.type_id) else {
@@ -96,36 +124,16 @@ pub(super) fn post_air_guard(
     if tuning.air_guard_percent <= 0 || tuning.turtle {
         return Vec::new();
     }
-    let home = tuning.rally_distance + tuning.base_radius;
-    let base_buildings: Vec<(u64, (u16, u16))> = view
-        .own
-        .iter()
-        .filter(|object| {
-            object.kind.building()
-                && profiles.get(object.type_id).is_some_and(|p| !p.naval)
-                && distance_sq(object.cell, view.base_center) <= home * home
-        })
-        .map(|object| (object.id, object.cell))
-        .collect();
+    let base_buildings = base_buildings(view, profiles, tuning);
     if base_buildings.is_empty() {
         return Vec::new();
     }
-    let (fliers, kinds, cells) = remembered_fliers(view, memory, profiles, &base_buildings);
+    let (fliers, kinds, cells) =
+        remembered_fliers(view, memory, profiles, &base_buildings, AIR_GUARD_REACH);
     if fliers.is_empty() {
         return Vec::new();
     }
-    let Some(post) = base_buildings
-        .iter()
-        .min_by_key(|&&(id, bcell)| {
-            let near = cells
-                .iter()
-                .map(|&cell| distance_sq(cell, bcell))
-                .min()
-                .unwrap_or(i32::MAX);
-            (near, id)
-        })
-        .map(|&(_, cell)| cell)
-    else {
+    let Some(post) = nearest_building(&base_buildings, &cells) else {
         return Vec::new();
     };
     let most = force_of(land, profiles).value * GUARD_MOST_PERCENT / 100;
@@ -151,7 +159,12 @@ pub(super) fn post_air_guard(
             break;
         }
         // Never past `GUARD_MOST_PERCENT` of the army.
-        let worth = force_of(&[unit], profiles).value;
+        let worth = crate::sim::vera_commander::model::unit_value(
+            profiles,
+            unit.type_id,
+            unit.hp,
+            &unit.cargo,
+        );
         if value + worth > most {
             continue;
         }
@@ -177,6 +190,174 @@ pub(super) fn post_air_guard(
     kept.into_iter().map(|unit| unit.id).collect()
 }
 
+/// Of `base_buildings`, the one nearest one of `cells`.
+fn nearest_building(
+    base_buildings: &[(u64, (u16, u16))],
+    cells: &[(u16, u16)],
+) -> Option<(u16, u16)> {
+    base_buildings
+        .iter()
+        .min_by_key(|&&(id, bcell)| {
+            let near = cells
+                .iter()
+                .map(|&cell| distance_sq(cell, bcell))
+                .min()
+                .unwrap_or(i32::MAX);
+            (near, id)
+        })
+        .map(|&(_, cell)| cell)
+}
+
+/// The enemy aircraft it remembers near its base (`AirDefense=`): last
+/// seen within `AIR_GUARD_REACH` of its buildings there, as its air guard
+/// counts them. Their worth; nothing without them.
+pub(crate) fn air_raid(
+    view: &View,
+    memory: &Memory,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+) -> Force {
+    let base_buildings = base_buildings(view, profiles, tuning);
+    remembered_fliers(view, memory, profiles, &base_buildings, AIR_GUARD_REACH).0
+}
+
+/// Where the threat to its base comes from (`AirGuardShips=`): the enemy
+/// aircraft it remembers within `AIR_GUARD_SHIPS_REACH` of its buildings,
+/// the nearest to its middle; else the enemy building nearest its middle.
+pub(super) fn threat_from(
+    view: &View,
+    memory: &Memory,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+    enemy_buildings: &[(u64, (u16, u16), InternedId)],
+) -> Option<(u16, u16)> {
+    let base_buildings = base_buildings(view, profiles, tuning);
+    let (_, _, cells) = remembered_fliers(
+        view,
+        memory,
+        profiles,
+        &base_buildings,
+        AIR_GUARD_SHIPS_REACH,
+    );
+    cells
+        .into_iter()
+        .min_by_key(|&cell| (distance_sq(cell, view.base_center), cell))
+        .or_else(|| {
+            enemy_buildings
+                .iter()
+                .map(|&(_, cell, _)| cell)
+                .min_by_key(|&cell| (distance_sq(cell, view.base_center), cell))
+        })
+}
+
+/// With `AirGuardShips=` and `AirGuardPercent=`, while it remembers enemy
+/// aircraft within `AIR_GUARD_SHIPS_REACH` of its base, it keeps ships that
+/// hit them on the water by the building nearest where it last saw one,
+/// worth that share of them, at most `GUARD_MOST_PERCENT` of its navy, the
+/// nearest first. A Kirov that comes the way the navy left meets them
+/// there. Returns them; the navy goes on without them.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the commander's inputs, kept explicit"
+)]
+pub(super) fn post_air_guard_ships(
+    sim: &Simulation,
+    view: &View,
+    memory: &Memory,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+    state: &mut ArmyState,
+    orders: &mut Orders,
+    naval: &[&Own],
+    log: &mut Vec<String>,
+) -> Vec<u64> {
+    if !tuning.air_guard_ships || tuning.air_guard_percent <= 0 || tuning.turtle {
+        return Vec::new();
+    }
+    let base_buildings = base_buildings(view, profiles, tuning);
+    let (fliers, kinds, cells) = remembered_fliers(
+        view,
+        memory,
+        profiles,
+        &base_buildings,
+        AIR_GUARD_SHIPS_REACH,
+    );
+    if fliers.is_empty() {
+        return Vec::new();
+    }
+    let Some(post) = nearest_building(&base_buildings, &cells) else {
+        return Vec::new();
+    };
+    let most = force_of(naval, profiles).value * GUARD_MOST_PERCENT / 100;
+    let want = (fliers
+        .value
+        .saturating_mul(i64::from(tuning.air_guard_percent))
+        / 100)
+        .min(most);
+    // The water by the post, where each ship reaches it.
+    let mut candidates: Vec<(&Own, (u16, u16))> = naval
+        .iter()
+        .copied()
+        .filter(|ship| {
+            fighting_profile(profiles, ship)
+                .is_some_and(|p| kinds.iter().any(|kind| p.rate_vs(kind) > 0))
+        })
+        .filter_map(|ship| {
+            let water = reachable_near(
+                sim,
+                MovementZone::Water,
+                ship.cell,
+                post,
+                AIR_GUARD_SHIPS_WATER,
+            )?;
+            Some((ship, water))
+        })
+        .collect();
+    candidates.sort_by_key(|&(ship, water)| (distance_sq(ship.cell, water), ship.id));
+    let mut kept: Vec<(&Own, (u16, u16))> = Vec::new();
+    let mut value = 0;
+    for (ship, water) in candidates {
+        if value >= want {
+            break;
+        }
+        let worth = crate::sim::vera_commander::model::unit_value(
+            profiles,
+            ship.type_id,
+            ship.hp,
+            &ship.cargo,
+        );
+        if value + worth > most {
+            continue;
+        }
+        value += worth;
+        kept.push((ship, water));
+    }
+    for &(ship, water) in &kept {
+        if distance_sq(ship.cell, water) > AIR_GUARD_STAND * AIR_GUARD_STAND {
+            orders.attack_move(state, &[ship], water);
+        }
+    }
+    if !kept.is_empty() && view.frame % 900 < tuning.think_frames.max(1) as u32 {
+        log.push(format!(
+            "{} anti-aircraft ships worth {} guard its base by {:?} against {} remembered enemy aircraft worth {}",
+            kept.len(),
+            value,
+            post,
+            cells.len(),
+            fliers.value
+        ));
+    }
+    kept.into_iter().map(|(ship, _)| ship.id).collect()
+}
+
+/// How far from the building it guards, in cells, its anti-aircraft ships
+/// look for water.
+const AIR_GUARD_SHIPS_WATER: i32 = 14;
+
 #[cfg(all(test, tests_sim_commander))]
 #[path = "home_guard_tests.rs"]
 mod tests;
+
+#[cfg(all(test, tests_sim_commander))]
+#[path = "air_guard_ships_tests.rs"]
+mod ship_tests;

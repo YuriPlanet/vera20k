@@ -2,7 +2,11 @@
 //! `0x00415EE0`, one call per row, through [`fire_at`].
 
 use super::*;
+use crate::sim::intern::InternedId;
 use crate::sim::movement::air_movement::current_fly_speed;
+use crate::sim::projectile::ProjectileVelocity;
+use crate::sim::projectile::launch::{AircraftBulletCourse, aircraft_bullet_velocity};
+use crate::sim::world::HumanPlayerClients;
 use crate::util::native_x87::NativeF64Bits;
 use serde_json::{Value, json};
 
@@ -26,6 +30,93 @@ fn bits(velocity: ProjectileVelocity) -> Value {
             .native()
             .map(|axis| format!("{:016x}", axis.bits()))
     )
+}
+
+/// The bullet TechnoClass::FireAt answered: its type's `ROT=` and `+0xE8`.
+#[derive(Clone, Copy)]
+struct AircraftShot {
+    rot: i32,
+    velocity: ProjectileVelocity,
+}
+
+/// What Fire_At asks and does, as a test answers it.
+trait FireAtHost {
+    fn carries_passenger(&mut self) -> bool;
+    fn kicks_out_passengers(&mut self, _weapon_index: Option<i32>) -> bool {
+        true
+    }
+    fn drop_payload(&mut self);
+    fn techno_fire_at(&mut self) -> Option<AircraftShot>;
+    fn apparent_speed(&mut self) -> i32;
+    fn facing(&mut self) -> u16;
+    fn coords(&mut self) -> ProjectileCoord;
+    fn target_coords(&mut self) -> ProjectileCoord;
+    fn weapon0_speed(&mut self) -> i32;
+    fn set_velocity(&mut self, velocity: ProjectileVelocity);
+    fn player_clients(&mut self) -> HumanPlayerClients;
+    fn location(&mut self) -> ProjectileCoord;
+    fn is_shrouded(&mut self, client: InternedId, point: ProjectileCoord) -> bool;
+    fn reveal_area(&mut self, client: InternedId, final_pass: bool);
+    fn seat_map_walk(&mut self, _client: InternedId) -> Option<DetachedRun> {
+        None
+    }
+    fn destroy_after_firing(&mut self) -> bool;
+    fn uninit(&mut self);
+}
+
+/// One Fire_At as the receiver runs it (`combat::aircraft_release::shoot`),
+/// over `host`'s answers.
+fn fire_at(host: &mut impl FireAtHost, weapon_index: Option<i32>) {
+    let carries = host.carries_passenger();
+    if drops_payload(weapon_index, carries, |index| {
+        host.kicks_out_passengers(index)
+    }) {
+        host.drop_payload();
+        return;
+    }
+    let shot = host.techno_fire_at();
+    for act in fire_at_acts(shot.map(|shot| shot.rot)) {
+        match act {
+            FireAtAct::LevelCourse => {
+                let course = AircraftBulletCourse::Level {
+                    apparent_speed: host.apparent_speed(),
+                    facing: host.facing(),
+                };
+                host.set_velocity(aircraft_bullet_velocity(shot.unwrap().velocity, course));
+            }
+            FireAtAct::TargetCourse => {
+                let course = AircraftBulletCourse::AtTarget {
+                    from: host.coords(),
+                    to: host.target_coords(),
+                    speed: host.weapon0_speed(),
+                };
+                host.set_velocity(aircraft_bullet_velocity(shot.unwrap().velocity, course));
+            }
+            FireAtAct::AskShroud => {
+                for &client in host.player_clients().iter() {
+                    let seat = host.seat_map_walk(client);
+                    let location = host.location();
+                    let host = std::cell::RefCell::new(&mut *host);
+                    let shrouded = shrouded_client(
+                        seat,
+                        location,
+                        || host.borrow_mut().target_coords(),
+                        |point| host.borrow_mut().is_shrouded(client, point),
+                    );
+                    if let Some(_client_map) = shrouded {
+                        for final_pass in ShroudedClient::PASSES {
+                            host.borrow_mut().reveal_area(client, final_pass);
+                        }
+                    }
+                }
+            }
+            FireAtAct::Expire => {
+                if host.destroy_after_firing() {
+                    host.uninit();
+                }
+            }
+        }
+    }
 }
 
 /// Answers each call from the row and logs it as the oracle logs the native
@@ -53,7 +144,10 @@ impl FireAtHost for Recorder {
         self.input["bullet"]
             .as_bool()
             .unwrap()
-            .then(|| AircraftShot::new(int(&self.input["rot"]), self.velocity))
+            .then(|| AircraftShot {
+                rot: int(&self.input["rot"]),
+                velocity: self.velocity,
+            })
     }
 
     fn apparent_speed(&mut self) -> i32 {
@@ -150,7 +244,7 @@ fn fire_at_matches_the_original() {
             shroud_calls: 0,
             calls: Vec::new(),
         };
-        fire_at(&mut host);
+        fire_at(&mut host, None);
         assert_eq!(json!(host.calls), row["calls"], "{name}");
         assert_eq!(bits(host.velocity), row["velocity"], "{name}");
     }
@@ -175,10 +269,10 @@ impl FireAtHost for SeatProbes {
     fn drop_payload(&mut self) {}
     fn techno_fire_at(&mut self) -> Option<AircraftShot> {
         let zero = NativeF64Bits::from_bits(0);
-        Some(AircraftShot::new(
-            2,
-            ProjectileVelocity::from_native([zero; 3]),
-        ))
+        Some(AircraftShot {
+            rot: 2,
+            velocity: ProjectileVelocity::from_native([zero; 3]),
+        })
     }
     fn apparent_speed(&mut self) -> i32 {
         0
@@ -209,10 +303,7 @@ impl FireAtHost for SeatProbes {
         false
     }
     fn reveal_area(&mut self, _client: InternedId, _final_pass: bool) {}
-    fn seat_map_walk(
-        &mut self,
-        client: InternedId,
-    ) -> Option<crate::map::resolved_terrain::DetachedRun> {
+    fn seat_map_walk(&mut self, client: InternedId) -> Option<DetachedRun> {
         (client == self.seat).then(|| self.dummy.detach())
     }
     fn destroy_after_firing(&mut self) -> bool {
@@ -223,8 +314,8 @@ impl FireAtHost for SeatProbes {
 
 /// A seat's map is a client of its own house's shots (`Own(seat)`), but its
 /// shroud probes stamp a copy of the Dummy private to its walk
-/// (`FireAtHost::seat_map_walk`): the shared Dummy keeps the player's last
-/// probe, its target, where it would stand without the seat.
+/// ([`shrouded_client`]): the shared Dummy keeps the player's last probe, its
+/// target, where it would stand without the seat.
 #[test]
 fn a_seat_client_leaves_the_dummy_where_the_player_left_it() {
     let mut interner = crate::sim::intern::StringInterner::new();
@@ -235,7 +326,7 @@ fn a_seat_client_leaves_the_dummy_where_the_player_left_it() {
         probes: Vec::new(),
         target_calls: 0,
     };
-    fire_at(&mut host);
+    fire_at(&mut host, None);
     let per_client = SHROUD_PROBES.len() + 1;
     assert_eq!(host.probes.len(), 2 * per_client);
     assert!(
@@ -249,4 +340,120 @@ fn a_seat_client_leaves_the_dummy_where_the_player_left_it() {
     });
     assert_ne!(player_target, seat_target);
     assert_eq!(host.dummy.snapshot().coord, player_target);
+}
+
+/// Phobos `AircraftClass_Fire_KickOutPassengers @ 0x00415EEE`: a weapon that
+/// keeps its passengers does not take Fire_At's passenger branch and fires.
+#[test]
+fn passenger_kickout_switch_lets_the_shoot_run() {
+    struct Host {
+        passenger: bool,
+        kick: bool,
+        calls: Vec<&'static str>,
+        seen_weapon_index: Option<Option<i32>>,
+    }
+
+    impl FireAtHost for Host {
+        fn carries_passenger(&mut self) -> bool {
+            self.calls.push("carries");
+            self.passenger
+        }
+
+        fn kicks_out_passengers(&mut self, weapon_index: Option<i32>) -> bool {
+            self.seen_weapon_index = Some(weapon_index);
+            self.calls.push("kick");
+            self.kick
+        }
+
+        fn drop_payload(&mut self) {
+            self.calls.push("drop");
+        }
+
+        fn techno_fire_at(&mut self) -> Option<AircraftShot> {
+            self.calls.push("fire");
+            None
+        }
+
+        fn apparent_speed(&mut self) -> i32 {
+            unreachable!()
+        }
+
+        fn facing(&mut self) -> u16 {
+            unreachable!()
+        }
+
+        fn coords(&mut self) -> ProjectileCoord {
+            unreachable!()
+        }
+
+        fn target_coords(&mut self) -> ProjectileCoord {
+            unreachable!()
+        }
+
+        fn weapon0_speed(&mut self) -> i32 {
+            unreachable!()
+        }
+
+        fn set_velocity(&mut self, _velocity: ProjectileVelocity) {
+            unreachable!()
+        }
+
+        fn player_clients(&mut self) -> HumanPlayerClients {
+            HumanPlayerClients::None
+        }
+
+        fn location(&mut self) -> ProjectileCoord {
+            unreachable!()
+        }
+
+        fn is_shrouded(&mut self, _client: InternedId, _point: ProjectileCoord) -> bool {
+            unreachable!()
+        }
+
+        fn reveal_area(&mut self, _client: InternedId, _final_pass: bool) {
+            unreachable!()
+        }
+
+        fn destroy_after_firing(&mut self) -> bool {
+            false
+        }
+
+        fn uninit(&mut self) {
+            unreachable!()
+        }
+    }
+
+    let mut stock = Host {
+        passenger: true,
+        kick: true,
+        calls: Vec::new(),
+        seen_weapon_index: None,
+    };
+    fire_at(&mut stock, None);
+    assert_eq!(stock.calls, ["carries", "kick", "drop"]);
+    assert_eq!(stock.seen_weapon_index, Some(None));
+
+    let mut held = Host {
+        passenger: true,
+        kick: false,
+        calls: Vec::new(),
+        seen_weapon_index: None,
+    };
+    fire_at(&mut held, Some(1));
+    assert_eq!(held.calls, ["carries", "kick", "fire"]);
+    assert_eq!(
+        held.seen_weapon_index,
+        Some(Some(1)),
+        "the hook reads the shot's own SelectWeapon index"
+    );
+
+    let mut empty = Host {
+        passenger: false,
+        kick: false,
+        calls: Vec::new(),
+        seen_weapon_index: None,
+    };
+    fire_at(&mut empty, None);
+    assert_eq!(empty.calls, ["carries", "fire"]);
+    assert_eq!(empty.seen_weapon_index, None);
 }

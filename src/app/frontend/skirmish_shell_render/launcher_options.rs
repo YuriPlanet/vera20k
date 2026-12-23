@@ -235,16 +235,22 @@ pub fn render_launcher_options(
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
     let now = Instant::now();
-    let category = main_menu
-        .options_dialog()
-        .expect("launcher active")
-        .category();
+    let (category, plan, has_mods) = {
+        let dialog = main_menu.options_dialog().expect("launcher active");
+        (
+            dialog.category(),
+            dialog.menu_plan(),
+            dialog.has_installed_mods(),
+        )
+    };
     let layout = crate::app::frontend::shell_layout::launcher_options_layout(
         platform,
         renderer,
         chrome.screen(),
         settings,
         category,
+        plan,
+        has_mods,
     );
     if let Some(dialog) = main_menu.options_dialog_mut() {
         dialog.shell_sync(&layout);
@@ -282,8 +288,12 @@ pub fn render_launcher_options(
         );
         let status_text = main_menu
             .options_dialog()
-            .and_then(|dialog| dialog.shell_status_help())
-            .map(|key| strings.text(key))
+            .and_then(|dialog| {
+                dialog
+                    .hovered_profile_description()
+                    .map(str::to_owned)
+                    .or_else(|| dialog.shell_status_help().map(|key| strings.text(key)))
+            })
             .unwrap_or_default();
         let status = crate::app::frontend::menu_page_render::paint_shell_status_line(
             chrome.status_line_mut(),

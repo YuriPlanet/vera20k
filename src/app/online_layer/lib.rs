@@ -92,7 +92,7 @@ pub mod app {
 
     pub mod frontend {
         pub use vera20k_app_frontend::app::frontend::*;
-        pub use vera20k_app_services::app::frontend::cncnet_spawn;
+        pub use vera20k_app_services::app::frontend::spawn_ini;
 
         pub mod online_owners;
         pub mod online_shell_render;

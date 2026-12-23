@@ -350,7 +350,6 @@ pub fn install_status_self_heal(
 /// Explicit drawing-consumer prior, using the existing private cargo setter.
 /// It establishes no harvesting, movement, deposit or full native lifecycle.
 pub fn install_status_miner_cargo(
-    entity: &crate::sim::game_entity::GameEntity,
     object: &crate::rules::object_type::ObjectType,
     rules: &RuleSet,
     ore: usize,
@@ -376,7 +375,7 @@ pub fn install_status_miner_cargo(
 /// Explicit Foot+694 prior for an object-action consumer comparison. Actual
 /// attachment, detachment and parasite AI remain with the parasite owner.
 pub fn install_action_infestation(entity: &mut crate::sim::game_entity::GameEntity, owner: u64) {
-    entity.parasite.set_eater_for_test(Some(owner));
+    entity.parasite_mut().set_eater_for_test(Some(owner));
 }
 
 /// Explicit retained-count prior for a drawing comparison. Capture and release

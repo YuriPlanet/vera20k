@@ -12,10 +12,39 @@ use std::collections::hash_map::Entry;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize};
 
-use super::{TeamScriptState, TeamTarget};
+use super::{TeamMember, TeamScriptState, TeamTarget};
 use crate::sim::paged_index::PagedIndex;
 use crate::util::lookup_hash::LookupMap;
 use crate::util::small_ids::SmallIds;
+use std::num::NonZeroU32;
+
+/// Save only the stable team ID. A member can reach the same team
+/// directly while its slot still matches. Loading or closing gaps
+/// never makes a stale slot point to a different team.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(super) struct Membership {
+    team: u64,
+    #[serde(skip, default = "first_slot")]
+    slot: NonZeroU32,
+}
+
+fn first_slot() -> NonZeroU32 {
+    NonZeroU32::MIN
+}
+
+impl Membership {
+    fn at(team: u64, index: usize) -> Self {
+        Self {
+            team,
+            slot: NonZeroU32::new(index as u32 + 1).expect("team slot fits an index"),
+        }
+    }
+}
+
+const _: () = assert!(size_of::<Option<Membership>>() == size_of::<Option<u64>>());
+
+pub(super) type MemberTeams = PagedIndex<Membership>;
 
 /// Live teams in id order. Ids rise with construction, so that is
 /// TeamClass::Array order. Saved as the map of teams by id.
@@ -45,6 +74,7 @@ use crate::util::small_ids::SmallIds;
 pub(super) struct TeamArray {
     slots: Vec<Slot>,
     slot_of: PagedIndex<u32>,
+    members: MemberTeams,
     named: NamedObjects,
     /// The ways to a team for writing taken so far: the last one's stamp.
     writes: u64,
@@ -62,6 +92,10 @@ struct Slot {
     team: Option<TeamScriptState>,
     /// The stamp of the last way to this team for writing.
     written: u64,
+    /// Objects last indexed into `NamedObjects::by_object` for this team.
+    indexed_names: Option<Names>,
+    /// Whether `id` is currently queued in `NamedObjects::unread`.
+    names_queued: bool,
 }
 
 /// The gaps the array keeps beyond as many as it has teams before it closes
@@ -125,9 +159,7 @@ type NamedBy = SmallIds<3>;
 struct NamedObjects {
     /// The teams that name each object, by object.
     by_object: LookupMap<u64, NamedBy>,
-    /// What each team names. Only looked up.
-    by_team: LookupMap<u64, Names>,
-    /// The teams marked unread since they were read, some more than once.
+    /// The teams marked unread since they were read.
     unread: Vec<u64>,
     /// Every team is unread: after a load, a walk of all for writing, or
     /// more marks than there are teams.
@@ -135,29 +167,8 @@ struct NamedObjects {
 }
 
 impl NamedObjects {
-    /// Mark team `id` of `teams` unread.
-    fn mark(&mut self, id: u64, teams: usize) {
-        if self.all_unread || self.unread.last() == Some(&id) {
-            return;
-        }
-        if self.unread.len() >= teams {
-            self.mark_all();
-        } else {
-            self.unread.push(id);
-        }
-    }
-
-    fn mark_all(&mut self) {
-        self.all_unread = true;
-        self.unread.clear();
-    }
-
-    /// Team `team` now names `now` (nothing once it is gone).
-    fn read(&mut self, team: u64, now: Option<Names>) {
-        let before = match now {
-            Some(names) => self.by_team.insert(team, names),
-            None => self.by_team.remove(&team),
-        };
+    /// Update `by_object` as team `team` transitions from `before` to `now`.
+    fn update(&mut self, team: u64, before: Option<Names>, now: Option<Names>) {
         if before == now {
             return;
         }
@@ -201,9 +212,62 @@ fn team_at<'a>(
 }
 
 impl TeamArray {
+    pub(super) fn team_of(&self, member: u64) -> Option<u64> {
+        Some(self.members.get(&member)?.team)
+    }
+
+    #[inline]
+    pub(super) fn of_member(&self, member: u64) -> Option<&TeamScriptState> {
+        let binding = self.members.get(&member)?;
+        self.get_by_hint(binding.slot.get() as usize - 1, binding.team)
+    }
+
+    pub(super) fn memberships(&self) -> &MemberTeams {
+        &self.members
+    }
+
+    pub(super) fn restore_members(&mut self, links: MemberTeams) {
+        self.members = links;
+        self.index_from(0);
+    }
+
+    pub(super) fn link_member(&mut self, id: u64, member: TeamMember) {
+        let Some(team) = self.get_mut(&id) else {
+            return;
+        };
+        team.members.insert(0, member);
+        let slot = *self.slot_of.get(&id).expect("a live team has a slot");
+        self.members
+            .insert(member.id, Membership::at(id, slot as usize));
+    }
+
+    fn forget_member(&mut self, id: u64, member: u64) {
+        if self.team_of(member) == Some(id) {
+            self.members.remove(&member);
+        }
+    }
+
+    pub(super) fn unlink_member(&mut self, id: u64, member: u64) -> Option<TeamMember> {
+        let team = self.get_mut(&id)?;
+        let at = team.members.iter().position(|m| m.id == member)?;
+        let record = team.members.remove(at);
+        self.forget_member(id, member);
+        Some(record)
+    }
+
     #[inline]
     pub(super) fn get(&self, id: &u64) -> Option<&TeamScriptState> {
         team_at(&self.slots, &self.slot_of, id)
+    }
+
+    #[inline]
+    pub(super) fn get_by_hint(&self, hint: usize, id: u64) -> Option<&TeamScriptState> {
+        if let Some(slot) = self.slots.get(hint)
+            && slot.id == id
+        {
+            return slot.team.as_ref();
+        }
+        self.get(&id)
     }
 
     /// Only the ordered part of a team pass needs these notifications.
@@ -248,6 +312,53 @@ impl TeamArray {
         Some((slot.team.as_ref()?, slot.written.max(self.all_written)))
     }
 
+    #[inline]
+    pub(super) fn stamped_by_hint(&self, hint: usize, id: u64) -> Option<(&TeamScriptState, u64)> {
+        if let Some(slot) = self.slots.get(hint)
+            && slot.id == id
+        {
+            return Some((slot.team.as_ref()?, slot.written.max(self.all_written)));
+        }
+        self.stamped(id)
+    }
+
+    #[inline]
+    pub(super) fn write_stamp_by_hint(&self, hint: usize, id: u64) -> Option<u64> {
+        if let Some(slot) = self.slots.get(hint)
+            && slot.id == id
+        {
+            slot.team.as_ref()?;
+            return Some(slot.written.max(self.all_written));
+        }
+        self.write_stamp(&id)
+    }
+
+    #[inline]
+    fn mark_named_slot(&mut self, index: usize) {
+        if self.named.all_unread {
+            return;
+        }
+        if self.slots[index].names_queued {
+            return;
+        }
+        let id = self.slots[index].id;
+        if self.named.unread.len() >= self.slot_of.len().max(SPARE_GAPS) {
+            self.mark_named_all();
+            return;
+        }
+        self.slots[index].names_queued = true;
+        self.named.unread.push(id);
+    }
+
+    fn mark_named_all(&mut self) {
+        for id in self.named.unread.drain(..) {
+            if let Some(&idx) = self.slot_of.get(&id) {
+                self.slots[idx as usize].names_queued = false;
+            }
+        }
+        self.named.all_unread = true;
+    }
+
     /// Reacquire the mission target only when the old focus was lost.
     /// A read of an existing focus does not invalidate the team's plans
     /// or queue a pointer-index refresh.
@@ -257,19 +368,26 @@ impl TeamArray {
         require_member: bool,
     ) -> Option<&TeamScriptState> {
         let index = *self.slot_of.get(&id)? as usize;
-        let slot = &mut self.slots[index];
-        let team = slot.team.as_mut()?;
-        if require_member && team.members.is_empty() {
-            return None;
+        let updated = {
+            let slot = &mut self.slots[index];
+            let team = slot.team.as_mut()?;
+            if require_member && team.members.is_empty() {
+                return None;
+            }
+            if team.focus.is_none() && team.mission_target.is_some() {
+                team.focus = team.mission_target;
+                Self::wake_turn(&mut self.turn_wakes, index);
+                self.writes += 1;
+                slot.written = self.writes;
+                true
+            } else {
+                false
+            }
+        };
+        if updated {
+            self.mark_named_slot(index);
         }
-        if team.focus.is_none() && team.mission_target.is_some() {
-            team.focus = team.mission_target;
-            Self::wake_turn(&mut self.turn_wakes, index);
-            self.writes += 1;
-            slot.written = self.writes;
-            self.named.mark(id, self.slot_of.len());
-        }
-        Some(team)
+        self.slots[index].team.as_ref()
     }
 
     /// The center pass owns just these two fields. A move between cells
@@ -283,41 +401,73 @@ impl TeamArray {
         let Some(&index) = self.slot_of.get(&id) else {
             return;
         };
-        let slot = &mut self.slots[index as usize];
-        let Some(team) = slot.team.as_mut() else {
-            return;
-        };
-        if team.zone == zone && team.closest_member == closest {
+        self.publish_center_at(index as usize, zone, closest);
+    }
+
+    #[inline]
+    pub(super) fn publish_center_by_hint(
+        &mut self,
+        hint: usize,
+        id: u64,
+        zone: Option<TeamTarget>,
+        closest: Option<u64>,
+    ) {
+        if let Some(slot) = self.slots.get(hint)
+            && slot.id == id
+        {
+            self.publish_center_at(hint, zone, closest);
             return;
         }
-        let names = Names::of(team);
-        team.zone = zone;
-        team.closest_member = closest;
-        Self::wake_turn(&mut self.turn_wakes, index as usize);
-        self.writes += 1;
-        slot.written = self.writes;
-        if names != Names::of(team) {
-            self.named.mark(id, self.slot_of.len());
+        self.publish_center(id, zone, closest);
+    }
+
+    fn publish_center_at(
+        &mut self,
+        index: usize,
+        zone: Option<TeamTarget>,
+        closest: Option<u64>,
+    ) {
+        let names_changed = {
+            let slot = &mut self.slots[index];
+            let Some(team) = slot.team.as_mut() else {
+                return;
+            };
+            if team.zone == zone && team.closest_member == closest {
+                return;
+            }
+            let names = Names::of(team);
+            team.zone = zone;
+            team.closest_member = closest;
+            Self::wake_turn(&mut self.turn_wakes, index);
+            self.writes += 1;
+            slot.written = self.writes;
+            names != Names::of(team)
+        };
+        if names_changed {
+            self.mark_named_slot(index);
         }
     }
 
     pub(super) fn get_mut(&mut self, id: &u64) -> Option<&mut TeamScriptState> {
         let index = *self.slot_of.get(id)? as usize;
-        let slot = self.slots.get_mut(index)?;
-        debug_assert!(
-            !crate::sim::live_read_check_enabled() || slot.id == *id,
-            "team {id}'s slot holds team {}",
-            slot.id
-        );
-        let team = slot.team.as_mut()?;
-        self.writes += 1;
-        slot.written = self.writes;
+        {
+            let slot = self.slots.get_mut(index)?;
+            debug_assert!(
+                !crate::sim::live_read_check_enabled() || slot.id == *id,
+                "team {id}'s slot holds team {}",
+                slot.id
+            );
+            slot.team.as_ref()?;
+            self.writes += 1;
+            slot.written = self.writes;
+        }
         Self::wake_turn(&mut self.turn_wakes, index);
-        self.named.mark(*id, self.slot_of.len());
-        Some(team)
+        self.mark_named_slot(index);
+        self.slots[index].team.as_mut()
     }
 
     /// Monotonic write counter bumped on every team mutation, insert, or remove.
+    #[cfg(test)]
     #[inline]
     pub(super) fn writes(&self) -> u64 {
         self.writes
@@ -342,11 +492,15 @@ impl TeamArray {
         self.finish_turns();
         self.writes += 1;
         let written = self.writes;
-        let replaced = match self.slot_of.get(&id) {
-            Some(&slot) => self.slots.get_mut(slot as usize).and_then(|slot| {
-                slot.written = written;
-                slot.team.replace(team)
-            }),
+        let (slot_idx, replaced) = match self.slot_of.get(&id) {
+            Some(&slot) => {
+                let idx = slot as usize;
+                let replaced = self.slots.get_mut(idx).and_then(|slot| {
+                    slot.written = written;
+                    slot.team.replace(team)
+                });
+                (idx, replaced)
+            }
             None => {
                 let place = match self.slots.last() {
                     Some(last) if last.id >= id => self.slots.partition_point(|slot| slot.id < id),
@@ -357,29 +511,58 @@ impl TeamArray {
                     Some(gap) if gap.id == id => {
                         gap.team = Some(team);
                         gap.written = written;
+                        gap.indexed_names = None;
+                        gap.names_queued = false;
                     }
                     _ => {
                         let team = Some(team);
-                        self.slots.insert(place, Slot { id, team, written });
+                        self.slots.insert(
+                            place,
+                            Slot {
+                                id,
+                                team,
+                                written,
+                                indexed_names: None,
+                                names_queued: false,
+                            },
+                        );
                     }
                 }
                 self.index_from(place);
-                None
+                (place, None)
             }
         };
-        self.named.mark(id, self.slot_of.len());
+        if let Some(old) = &replaced {
+            for member in old.members() {
+                self.forget_member(id, member);
+            }
+        }
+        let link = Membership::at(id, slot_idx);
+        for member in self.slots[slot_idx].team.as_ref().unwrap().members() {
+            self.members.insert(member, link);
+        }
+        self.mark_named_slot(slot_idx);
         replaced
     }
 
     /// Remove team `id`, which names nothing from here on.
     pub(super) fn remove(&mut self, id: &u64) -> Option<TeamScriptState> {
-        let slot = self.slot_of.remove(id)? as usize;
-        let team = self.slots.get_mut(slot)?.team.take();
-        Self::wake_turn(&mut self.turn_wakes, slot);
-        if team.is_some() {
+        let slot_idx = self.slot_of.remove(id)? as usize;
+        let (team, before_names) = {
+            let slot = self.slots.get_mut(slot_idx)?;
+            let team = slot.team.take();
+            let before_names = slot.indexed_names.take();
+            slot.names_queued = false;
+            (team, before_names)
+        };
+        Self::wake_turn(&mut self.turn_wakes, slot_idx);
+        if let Some(team) = &team {
+            for member in team.members() {
+                self.forget_member(*id, member);
+            }
             self.writes = self.writes.wrapping_add(1);
         }
-        self.named.read(*id, None);
+        self.named.update(*id, before_names, None);
         if self.slots.len() > 2 * self.slot_of.len() + SPARE_GAPS {
             self.finish_turns();
             self.slots.retain(|slot| slot.team.is_some());
@@ -392,8 +575,14 @@ impl TeamArray {
     /// Note the slot of every team from slot `first` on.
     fn index_from(&mut self, first: usize) {
         for (slot, held) in self.slots.iter().enumerate().skip(first) {
-            if held.team.is_some() {
+            if let Some(team) = &held.team {
                 self.slot_of.insert(held.id, slot as u32);
+                // Preserve the saved owner if a member is named by two teams.
+                for member in team.members() {
+                    if self.team_of(member) == Some(held.id) {
+                        self.members.insert(member, Membership::at(held.id, slot));
+                    }
+                }
             }
         }
     }
@@ -418,60 +607,193 @@ impl TeamArray {
         self.iter().map(|(_, team)| team)
     }
 
+    #[cfg(test)]
     pub(super) fn values_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut TeamScriptState> {
-        self.named.mark_all();
+        self.mark_named_all();
         self.writes += 1;
         self.finish_turns();
         self.all_written = self.writes;
         self.slots.iter_mut().filter_map(|slot| slot.team.as_mut())
     }
 
-    /// The teams `PointerExpired` of `expired` changes, in team order: those
-    /// that keep it as their centre, closest member, mission target or move
-    /// target, and with `all` those whose list it heads.
-    pub(super) fn naming(&mut self, expired: u64, all: bool) -> Vec<u64> {
+    /// Clear matching mission-target and focus references across live teams
+    /// without marking unrelated teams unread.
+    pub(super) fn detach_target(
+        &mut self,
+        target: TeamTarget,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        scratch: &mut Vec<u64>,
+    ) {
+        match target {
+            TeamTarget::Object(target_id) => {
+                self.read_unread();
+                scratch.clear();
+                if let Some(by) = self.named.by_object.get(&target_id) {
+                    scratch.extend(by.iter());
+                }
+                if scratch.is_empty() {
+                    return;
+                }
+                if scratch.len() > 1 {
+                    scratch.sort_unstable();
+                }
+                let expected = Some(TeamTarget::Object(target_id));
+                for &team_id in scratch.iter().rev() {
+                    let Some(&index) = self.slot_of.get(&team_id) else {
+                        continue;
+                    };
+                    let idx = index as usize;
+                    let slot = &mut self.slots[idx];
+                    let Some(team) = slot.team.as_mut() else {
+                        continue;
+                    };
+                    let mut modified = false;
+                    if team.mission_target == expected {
+                        team.mission_target = None;
+                        modified = true;
+                    }
+                    if team.focus == expected {
+                        team.focus = None;
+                        modified = true;
+                    }
+                    if modified {
+                        self.writes += 1;
+                        slot.written = self.writes;
+                        Self::wake_turn(&mut self.turn_wakes, idx);
+                        let now = Some(Names::of(team));
+                        let before = std::mem::replace(&mut slot.indexed_names, now);
+                        self.named.update(team_id, before, now);
+                    }
+                }
+                scratch.clear();
+            }
+            TeamTarget::Cell { x, y } => {
+                let target_fixed = terrain.map(|t| t.native_fixed_cell_index(x, y));
+                let matches = |held: TeamTarget| match held {
+                    TeamTarget::Cell { x: hx, y: hy } => match (terrain, target_fixed) {
+                        (Some(terrain), Some(expected)) => {
+                            terrain.native_fixed_cell_index(hx, hy) == expected
+                        }
+                        _ => hx == x && hy == y,
+                    },
+                    TeamTarget::Object(_) => false,
+                };
+                for (idx, slot) in self.slots.iter_mut().enumerate().rev() {
+                    let Some(team) = slot.team.as_mut() else {
+                        continue;
+                    };
+                    let mut modified = false;
+                    if team.mission_target.is_some_and(matches) {
+                        team.mission_target = None;
+                        modified = true;
+                    }
+                    if team.focus.is_some_and(matches) {
+                        team.focus = None;
+                        modified = true;
+                    }
+                    if modified {
+                        self.writes += 1;
+                        slot.written = self.writes;
+                        Self::wake_turn(&mut self.turn_wakes, idx);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Fill `out` with the teams that pointer expiry of `expired` changes, in
+    /// team order, reusing the caller's buffer.
+    pub(super) fn naming_into(&mut self, expired: u64, all: bool, out: &mut Vec<u64>) {
+        out.clear();
         self.read_unread();
-        let named = &self.named;
-        let mut naming = Vec::new();
-        if let Some(by) = named.by_object.get(&expired) {
-            naming.extend(by.iter().filter(|team| {
-                named
-                    .by_team
+        if let Some(by) = self.named.by_object.get(&expired) {
+            out.extend(by.iter().filter(|team| {
+                self.slot_of
                     .get(team)
+                    .and_then(|&idx| self.slots.get(idx as usize))
+                    .and_then(|slot| slot.indexed_names)
                     .is_some_and(|names| names.holds(expired, all))
             }));
-            naming.sort_unstable();
+            if out.len() > 1 {
+                out.sort_unstable();
+            }
         }
         debug_assert!(
             !crate::sim::live_read_check_enabled()
-                || naming.iter().copied().eq(self
+                || out.iter().copied().eq(self
                     .iter()
                     .filter(|(_, team)| TeamScriptState::clone(team).forget(expired, all).0)
                     .map(|(&id, _)| id)),
-            "the teams naming {expired} are not the {naming:?} their index lists"
+            "the teams naming {expired} are not the {out:?} their index lists"
         );
+    }
+
+    /// Apply expiry of `expired` to `team_id`, updating the named-object index
+    /// in place.
+    pub(super) fn forget_expired(
+        &mut self,
+        team_id: u64,
+        expired: u64,
+        all: bool,
+    ) -> Option<(bool, bool)> {
+        let index = *self.slot_of.get(&team_id)? as usize;
+        let (named, left_list) = {
+            let slot = self.slots.get_mut(index)?;
+            let team = slot.team.as_mut()?;
+            let (named, left_list) = team.forget(expired, all);
+            if !named {
+                return Some((false, false));
+            }
+            self.writes += 1;
+            slot.written = self.writes;
+            if !self.named.all_unread && !slot.names_queued {
+                let now = Some(Names::of(team));
+                let before = std::mem::replace(&mut slot.indexed_names, now);
+                self.named.update(team_id, before, now);
+            }
+            (named, left_list)
+        };
+        if left_list {
+            self.forget_member(team_id, expired);
+        }
+        Self::wake_turn(&mut self.turn_wakes, index);
+        Some((named, left_list))
+    }
+
+    #[cfg(test)]
+    pub(super) fn naming(&mut self, expired: u64, all: bool) -> Vec<u64> {
+        let mut naming = Vec::new();
+        self.naming_into(expired, all, &mut naming);
         naming
     }
 
     /// Bring the index of named objects up to the teams marked unread.
     fn read_unread(&mut self) {
-        let named = &mut self.named;
-        if named.all_unread {
-            named.all_unread = false;
-            for slot in &self.slots {
-                if let Some(team) = &slot.team {
-                    named.read(slot.id, Some(Names::of(team)));
-                }
+        if self.named.all_unread {
+            self.named.all_unread = false;
+            for slot in &mut self.slots {
+                slot.names_queued = false;
+                let now = slot.team.as_ref().map(Names::of);
+                let before = std::mem::replace(&mut slot.indexed_names, now);
+                self.named.update(slot.id, before, now);
             }
             return;
         }
-        let mut unread = std::mem::take(&mut named.unread);
+        if self.named.unread.is_empty() {
+            return;
+        }
+        let mut unread = std::mem::take(&mut self.named.unread);
         for id in unread.drain(..) {
-            let team = team_at(&self.slots, &self.slot_of, &id);
-            named.read(id, team.map(Names::of));
+            if let Some(&idx) = self.slot_of.get(&id) {
+                let slot = &mut self.slots[idx as usize];
+                slot.names_queued = false;
+                let now = slot.team.as_ref().map(Names::of);
+                let before = std::mem::replace(&mut slot.indexed_names, now);
+                self.named.update(id, before, now);
+            }
         }
         // The emptied list keeps its allocation.
-        named.unread = unread;
+        self.named.unread = unread;
     }
 }
 
@@ -505,10 +827,12 @@ impl<'de> Deserialize<'de> for TeamArray {
                 id,
                 team,
                 written: 0,
+                indexed_names: None,
+                names_queued: false,
             }
         }));
         array.index_from(0);
-        array.named.mark_all();
+        array.mark_named_all();
         Ok(array)
     }
 }
@@ -521,6 +845,51 @@ mod tests {
     fn team(id: u64) -> TeamScriptState {
         let name = InternedId::from_index(1);
         TeamScriptState::new(id, name, None, None, name, 0)
+    }
+
+    #[test]
+    fn membership_keeps_stable_ids_when_the_slots_move() {
+        let mut teams = TeamArray::default();
+        for id in (1..=90).rev() {
+            let mut row = team(id);
+            row.members.push(TeamMember {
+                id: id + 100,
+                initiated: true,
+            });
+            teams.insert(id, row);
+        }
+        let mut before = PagedIndex::default();
+        for id in 1..=90 {
+            before.insert(id + 100, id);
+            assert_eq!(teams.of_member(id + 100).unwrap().id, id);
+        }
+        let legacy = crate::util::save_codec::serialize(&before).unwrap();
+        assert_eq!(
+            legacy,
+            crate::util::save_codec::serialize(teams.memberships()).unwrap()
+        );
+        teams.restore_members(crate::util::save_codec::deserialize(&legacy).unwrap());
+        for id in 1..=60 {
+            teams.remove(&id);
+        }
+        assert!(teams.slot_count() < 90);
+        for id in 1..=90 {
+            assert_eq!(
+                teams.of_member(id + 100).map(|team| team.id),
+                (id > 60).then_some(id)
+            );
+        }
+        teams.link_member(
+            65,
+            TeamMember {
+                id: 190,
+                initiated: false,
+            },
+        );
+        teams.unlink_member(90, 190);
+        assert_eq!(teams.of_member(190).unwrap().id, 65);
+        teams.unlink_member(65, 190);
+        assert_eq!(teams.of_member(190), None);
     }
 
     #[test]
@@ -735,5 +1104,49 @@ mod tests {
                 .write_stamp(&2)
                 .is_some_and(|stamp| Some(stamp) != after[1])
         );
+    }
+
+    #[test]
+    fn detaching_a_target_preserves_unrelated_references() {
+        let mut array = TeamArray::default();
+        for id in 1..=5 {
+            let mut t = team(id);
+            t.mission_target = Some(TeamTarget::Object(500));
+            t.focus = Some(TeamTarget::Cell { x: 4, y: 5 });
+            array.insert(id, t);
+        }
+
+        let mut scratch = Vec::new();
+        array.detach_target(TeamTarget::Object(500), None, &mut scratch);
+        assert!(array.naming(500, false).is_empty());
+        for id in 1..=5 {
+            assert_eq!(array[&id].mission_target, None);
+            assert_eq!(array[&id].focus, Some(TeamTarget::Cell { x: 4, y: 5 }));
+        }
+
+        array.detach_target(TeamTarget::Cell { x: 4, y: 5 }, None, &mut scratch);
+        for id in 1..=5 {
+            assert_eq!(array[&id].focus, None);
+        }
+
+        array.get_mut(&2).unwrap().zone = Some(TeamTarget::Object(700));
+        assert_eq!(array.naming(700, false), [2]);
+        assert_eq!(array.forget_expired(2, 700, false), Some((true, false)));
+        assert!(array.naming(700, false).is_empty());
+    }
+
+    #[test]
+    fn repeated_writes_deduplicate_without_spilling_into_full_scan() {
+        let mut array = TeamArray::default();
+        for id in 1..=4 {
+            array.insert(id, team(id));
+        }
+        array.read_unread();
+        for _ in 0..50 {
+            array.get_mut(&1).unwrap().cursor += 1;
+            array.get_mut(&2).unwrap().cursor += 1;
+        }
+        assert!(!array.named.all_unread);
+        assert_eq!(array.named.unread, [1, 2]);
     }
 }

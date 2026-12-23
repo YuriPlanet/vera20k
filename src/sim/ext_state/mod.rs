@@ -12,12 +12,12 @@
 use std::any::Any;
 use std::hash::{Hash, Hasher};
 
-use vera20k_wasm_ext_abi::{Limits, ModuleState, PAGE_BYTES};
+use vera20k_wasm_ext_abi::{ModuleState, PAGE_BYTES};
 
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::command::{CommandEnvelope, CommandRefusal};
+use crate::sim::command::{CommandEnvelope, CommandRefusal, CommandSender};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
@@ -25,6 +25,8 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::{FrameEffects, Simulation};
+
+pub use vera20k_sim_world::sim::ext_state::ext_state_state::ModuleSource;
 
 pub mod claims;
 pub mod client_outbox;
@@ -39,6 +41,7 @@ pub mod motion;
 pub mod order_types;
 pub mod paths;
 pub mod projectiles;
+pub mod routines;
 pub mod unit_ai;
 pub mod vars;
 
@@ -48,16 +51,18 @@ pub use client_outbox::{ClientNotify, ClientOutbox, ClientSimEvent};
 pub(crate) use control::{
     crush_allowed_ask, deploy_allowed_ask, destination_set_answer, destination_set_ask,
     fire_allowed_ask, harvest_cell_answer, harvest_cell_ask, module_decides_deploy,
-    module_target_before, retaliate_ask,
+    module_target_before, retaliate_ask, target_changed_answer, target_changed_ask,
 };
 pub(crate) use decide::{
     CommandAdmission, command_admission, command_allowed_asks, defeat_ask,
-    module_grants_production, module_refuses_production, production_queued_ask,
+    module_grants_production, module_refuses_production, obeying_actors, production_queued_ask,
 };
 pub use decide::{DecideAsk, Decided};
+pub(crate) use event_types::ModuleShot;
 pub use event_types::{ModuleEvent, ModuleOffer};
 pub(crate) use event_types::{
-    raise_module_global_stock_event, raise_module_line_events, raise_module_super_weapon_launched,
+    module_bridge_offers, raise_module_global_stock_event, raise_module_line_events,
+    raise_module_super_weapon_launched,
 };
 pub use held::{ext_module_door, ext_module_image, ext_module_images};
 pub(crate) use held::{ext_module_forbids, ext_module_ignores_prerequisites};
@@ -154,56 +159,21 @@ pub const fn cell_ref(x: u16, y: u16) -> i64 {
     (REF_CELL << REF_KIND_SHIFT) | ((x as i64) << 16) | y as i64
 }
 
-/// Where a module came from (RFC section 2); mod modules run first, then
-/// the map's, then the bots in seat order.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
-)]
-pub enum ModuleSource {
-    Mod,
-    Map,
-    /// The bot module on computer seat `n` (the launch seat's
-    /// `raw_slot_index`), RFC 0001 6j: it plays that seat's house only.
-    Bot(u8),
-}
-
-impl ModuleSource {
-    /// The sandbox limits of a module from this source.
-    #[inline]
-    pub const fn limits(self) -> Limits {
-        match self {
-            Self::Mod => Limits::MOD,
-            Self::Map => Limits::MAP,
-            Self::Bot(_) => Limits::BOT,
-        }
-    }
-
-    /// Whether it is a seat's bot module.
-    #[inline]
-    pub const fn is_bot(self) -> bool {
-        matches!(self, Self::Bot(_))
-    }
-
-    /// The source in random-stream seeds: mod 0 and map 1 as before bots
-    /// existed, the bot on seat `n` 2 + `n`.
-    #[inline]
-    pub const fn tag(self) -> u64 {
-        match self {
-            Self::Mod => 0,
-            Self::Map => 1,
-            Self::Bot(seat) => 2 + seat as u64,
-        }
-    }
-
-    /// The client modules' source (RFC 10); a bot has none.
-    #[inline]
-    pub const fn client_source(self) -> Option<vera20k_wasm_ext_abi::Source> {
-        match self {
-            Self::Mod => Some(vera20k_wasm_ext_abi::Source::Mod),
-            Self::Map => Some(vera20k_wasm_ext_abi::Source::Map),
-            Self::Bot(_) => None,
-        }
-    }
+/// How often a bot helped its own house (RFC 0001 6j) with the calls that
+/// change its economy or production rules, for headless evaluations
+/// (`sim-bench --bot`) to show what a result rests on. Only calls that
+/// returned `Ok` count, and of the writes only those of a non-zero value. Neither saved nor hashed: a loaded game counts
+/// from its load.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BotHelp {
+    /// `AddMoney` actions on its house.
+    pub add_money: u64,
+    /// The credits those actions asked for, a negative amount subtracting.
+    pub add_money_credits: i64,
+    /// `set` of `IgnorePrerequisites` to 1 on its house.
+    pub ignore_prerequisites: u64,
+    /// `set` of `InstantProduction` to a non-zero mask on its house.
+    pub instant_production: u64,
 }
 
 /// One module as a save holds it.
@@ -429,6 +399,9 @@ pub trait ExtRuntimeBackend: Send + Sync {
     fn is_empty(&self) -> bool;
     fn status(&self) -> Vec<(ModuleSource, Option<String>)>;
     fn last_frame_ops(&self) -> Vec<u64>;
+    /// Each bot's [`BotHelp`] so far, in slot order; bots that never
+    /// helped their house are left out.
+    fn bot_help(&self) -> Vec<(ModuleSource, BotHelp)>;
     fn snapshot_slots(&self) -> Vec<SavedSlot>;
     fn slot_checksum_digests(&self) -> Vec<u32>;
     fn hash_slots(&self, hasher: &mut dyn Hasher);
@@ -497,6 +470,7 @@ impl ExtRuntimeSlot {
 pub type TakeDueOrdersFn = fn(
     &EntityStore,
     &StringInterner,
+    &ScenarioSession,
     &mut Houses,
     &mut ExtModules,
     u32,
@@ -527,6 +501,7 @@ pub struct ExtDriverVTable {
         &mut Simulation,
         &RuleSet,
         &mut FrameEffects<'_>,
+        CommandSender,
         &CommandEnvelope,
         Result<(), CommandRefusal>,
     ),
@@ -615,6 +590,9 @@ pub struct ExtModules {
     /// (`Simulation::write_live_rule`): the phase's end gives every house's
     /// builds the new rate once. Never saved: a save falls between phases.
     live_rates_pending: bool,
+    /// Transient spatial-grid and per-frame visibility scratch buffers for
+    /// `Simulation::step_ext_module_routines`. Never saved or hashed.
+    routine_scratch: routines::RoutineScratch,
 }
 
 /// What a save holds: the modules, the modifiers and the variable values
@@ -741,6 +719,7 @@ impl ExtModules {
     ) {
         self.claims.release(source);
         self.messages.clear(source);
+        self.held.remove_routines_of(source);
         self.keep_log(reason.clone());
         triggers.module_triggers_mut().remove_source(source);
         trigger_effects
@@ -761,6 +740,33 @@ impl ExtModules {
         &self.held
     }
 
+    pub(crate) fn held_mut(&mut self) -> &mut held::ActionHeld {
+        &mut self.held
+    }
+
+    /// Attaches an engine-side micro routine (`AttachRoutine`, 1043).
+    pub fn attach_routine(&mut self, object: u64, routine: routines::HeldRoutine) -> bool {
+        self.held.attach_routine(object, routine)
+    }
+
+    /// Detaches an engine-side micro routine (`DetachRoutine`, 1044).
+    pub fn detach_routine(
+        &mut self,
+        object: u64,
+        kind: Option<routines::RoutineKind>,
+        origin: ModuleSource,
+    ) -> bool {
+        self.held.detach_routine(object, kind, origin)
+    }
+
+    pub(crate) fn take_routine_scratch(&mut self) -> routines::RoutineScratch {
+        std::mem::take(&mut self.routine_scratch)
+    }
+
+    pub(crate) fn restore_routine_scratch(&mut self, scratch: routines::RoutineScratch) {
+        self.routine_scratch = scratch;
+    }
+
     /// Registered INI names and the string table ([`ini_names`]).
     pub fn ini(&self) -> &ini_names::IniNames {
         &self.ini
@@ -773,6 +779,11 @@ impl ExtModules {
     /// House domain claims ([`claims`]).
     pub fn claims(&self) -> &claims::DomainClaims {
         &self.claims
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn claims_mut_for_test(&mut self) -> &mut claims::DomainClaims {
+        &mut self.claims
     }
 
     /// Per-projectile module data and paths ([`projectiles`]).
@@ -839,6 +850,12 @@ impl ExtModules {
         self.rules_ini = Some(rules_ini);
     }
 
+    /// The merged rules text kept for `rules_get`, when simulation modules are
+    /// installed.
+    pub fn rules_ini(&self) -> Option<&IniFile> {
+        self.rules_ini.as_ref()
+    }
+
     /// Lends the merged rules text out for one module call, which cannot
     /// read it through `self` while it holds the world;
     /// [`Self::return_rules_ini`] puts it back.
@@ -874,6 +891,14 @@ impl ExtModules {
         self.runtime
             .get()
             .map_or_else(Vec::new, ExtRuntimeBackend::last_frame_ops)
+    }
+
+    /// Each bot's [`BotHelp`] so far, in slot order; bots that never
+    /// helped their house are left out.
+    pub fn bot_help(&self) -> Vec<(ModuleSource, BotHelp)> {
+        self.runtime
+            .get()
+            .map_or_else(Vec::new, ExtRuntimeBackend::bot_help)
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -958,11 +983,13 @@ impl ExtModules {
         let motions = (!self.motions.is_empty()).then(|| fnv1a(self.motions.state_bytes()));
         let messages = (!self.messages.is_empty()).then(|| fnv1a(self.messages.state_bytes()));
         // The house production controls (0.3.0), which CanBuild and the
-        // Factory sweep read.
+        // Factory sweep read, and attached micro routines (0.6.5).
         let controls = self.held.house_controls_bytes().map(fnv1a);
+        let routines = self.held.routines_bytes().map(|bytes| fnv1a(bytes.into_iter()));
         modules
             .chain(held.then(|| fnv1a(self.held_state_bytes())))
             .chain(controls)
+            .chain(routines)
             .chain(ini)
             .chain(claims)
             .chain(projectiles)
@@ -1180,6 +1207,23 @@ impl Simulation {
         }
     }
 
+    /// A module's write to a bullet's `Target`
+    /// ([`module_projectile::retarget`]).
+    ///
+    /// [`module_projectile::retarget`]: crate::sim::combat::module_projectile::retarget
+    pub fn retarget_module_projectile(&mut self, id: u64, reference: i64) -> bool {
+        crate::sim::combat::module_projectile::retarget(
+            &mut self.projectiles,
+            &self.substrate.logic,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
+            id,
+            reference,
+        )
+    }
+
     /// Raise an object event for bound module triggers and client forwarding.
     #[inline]
     pub fn raise_module_event(
@@ -1217,6 +1261,7 @@ impl Simulation {
         &mut self,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
+        sender: CommandSender,
         command: &CommandEnvelope,
         outcome: Result<(), CommandRefusal>,
     ) {
@@ -1228,7 +1273,7 @@ impl Simulation {
             return;
         }
         if let Some(vtable) = self.ext_driver.vtable() {
-            (vtable.raise_command_outcome)(self, rules, frame_effects, command, outcome);
+            (vtable.raise_command_outcome)(self, rules, frame_effects, sender, command, outcome);
         }
     }
 
@@ -1247,6 +1292,7 @@ impl Simulation {
             Some(vtable) => (vtable.take_due_orders)(
                 &self.substrate.entities,
                 &self.interner,
+                &self.session,
                 &mut self.houses,
                 &mut self.ext_modules,
                 binary_frame,

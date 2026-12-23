@@ -8,6 +8,7 @@
 mod action_kinds;
 pub mod client;
 pub mod decide;
+pub mod decoder;
 mod event_kinds;
 pub mod sections;
 pub mod triggers;
@@ -78,6 +79,7 @@ pub const IMPORTS: &[(&str, &str)] = &[
         "ini_register",
         "(kind: i32, section: i32, name: ptr, len: i32, key: i32, out: ptr) -> status",
     ),
+    ("budget_left", "() -> i32"),
 ];
 
 /// `IniKind` (RFC 0001 appendix 8.3, enum 23): what `ini_register`
@@ -177,7 +179,8 @@ pub const SCOPE_CELLS: i32 = 2;
 pub const SCOPE_TYPES: i32 = 3;
 pub const SCOPE_MODIFIERS: i32 = 7;
 pub const SCOPE_SUPER_WEAPONS: i32 = 8;
-pub const SCOPES: i32 = 9;
+pub const SCOPE_PROJECTILES: i32 = 9;
+pub const SCOPES: i32 = 10;
 
 /// Every property name of appendix section 7, deduplicated (properties with
 /// the same name share an ID), in order of first appearance; the ID is the
@@ -277,6 +280,20 @@ pub const PROPERTIES: &[&str] = &[
     "OnMap",
     // 0.5.0: 7.8 global, the house a bot module plays (RFC 0001 6j)
     "SeatHouse",
+    // 0.6.0: 7.1 objects and 7.6 cells, bridges: whether the object stands
+    // on a high bridge's deck, and the cell's standing bridge deck
+    "OnBridge",
+    "BridgeDeck",
+    // 0.6.10: 7.5 houses, the bot module playing the house (RFC 0001 6j):
+    // its state, seat, file, code digest and latest `on_frame` operations
+    "BotStatus",
+    "BotSeat",
+    "BotFile",
+    "BotDigest",
+    "BotFrameOps",
+    // 0.6.14: 7.2 modifiable properties, a unit's turret
+    "TurretIdleFacing",
+    "TurretTurnLimit",
 ];
 
 /// `Domain` (appendix 8.3, enum 25): the bits of a house's `ControlDomains`.
@@ -301,11 +318,35 @@ pub mod refuse_reason {
     pub const RATE_LIMITED: i64 = 10;
 }
 
+/// `CommandIssuer` (appendix 8.3, enum 28): `Commanded`'s `id`.
+pub mod command_issuer {
+    /// Player input (or, in the simulation, a local client module's order
+    /// arriving on the player's command stream).
+    pub const PLAYER: i32 = 0;
+    /// A local client module's `client_send_order`, tagged locally on
+    /// `SimEvent` delivery (never enters simulation state or wire format).
+    pub const CLIENT_MODULE: i32 = 1;
+    /// A simulation or bot module's `order` (or house-order commander).
+    pub const SIM_MODULE: i32 = 2;
+}
+
 /// `EngageResult` (appendix 8.3, enum 27): the `Engage` property.
 pub const ENGAGE_OK: i64 = 0;
 pub const ENGAGE_ILLEGAL: i64 = 1;
 pub const ENGAGE_OUT_OF_RANGE: i64 = 2;
 pub const ENGAGE_NO_DAMAGE: i64 = 3;
+
+/// `RoutineKind` (appendix 8.3, enum 29): `AttachRoutine` (1043) and `DetachRoutine` (1044) `id`.
+pub mod routine_kind {
+    /// Break off a hurt unit to a rally post or away from the nearest threat.
+    pub const RETREAT: i32 = 0;
+    /// Engage, step back while weapon reloads, then re-engage.
+    pub const KITE: i32 = 1;
+    /// Hold a spy/capturer clear of nearby hostiles, then capture the target building.
+    pub const SPY_APPROACH: i32 = 2;
+    /// Rotate an aircraft's attack target across nearby threats to split fire.
+    pub const AIR_SPLIT: i32 = 3;
+}
 
 /// Factory kinds of the `Factory.<Kind>.*` properties and `TakeProduct`'s
 /// value (appendix 7.5, 8.3), in that order.
@@ -577,7 +618,7 @@ pub const MAX_NOTIFY_BYTES: usize = 256;
 pub const MAX_NOTIFIES_PER_FRAME: u32 = 256;
 /// Largest client message (RFC 15.4, `client_send_message`). It always
 /// fits a valid delivery area, which holds at least one 120-byte record.
-pub const MAX_MESSAGE_BYTES: usize = 96;
+pub use vera20k_values::values::MAX_MESSAGE_BYTES;
 /// Messages one player sends one source per frame, and in any
 /// [`MESSAGE_WINDOW`] frames (RFC 15.4).
 pub const MESSAGES_PER_FRAME: usize = 2;
@@ -632,7 +673,8 @@ pub struct ActionParams {
     pub house: i64,
     pub other: i64,
     /// `text` and `extra`: pointer and length into module memory. The
-    /// sandbox reads `text` for `action`; `extra` is not used yet.
+    /// sandbox reads `text` for `action`, and `extra` for
+    /// [`triggers::ACTION_CREATE_PROJECTILE`] ([`SimHost::create_projectile`]).
     pub text: i32,
     pub text_len: i32,
     pub extra: i32,
@@ -781,6 +823,16 @@ pub trait SimHost {
         params: &ActionParams,
         text: &str,
     ) -> Result<(i64, Status), Invalid>;
+    /// Runs action [`triggers::ACTION_CREATE_PROJECTILE`] with `params.extra`
+    /// read as `spec`; returns the projectile or 0, and the status.
+    fn create_projectile(
+        &mut self,
+        _origin: i64,
+        _params: &ActionParams,
+        _spec: &decide::ProjectileSpec,
+    ) -> Result<(i64, Status), Invalid> {
+        Ok((0, Status::Unsupported))
+    }
     /// Creates a trigger (`trigger_create`); returns its handle or 0, and
     /// the status. A host without triggers answers `Unsupported`.
     fn trigger_create(&mut self, _def: &TriggerDef) -> Result<(i64, Status), Invalid> {
@@ -852,6 +904,11 @@ impl Limits {
 
     /// Bot modules (RFC 0001 6j): 32 MiB each.
     pub const BOT: Self = Self {
+        memory_bytes: 32 << 20,
+    };
+
+    /// Player-installed co-pilot client modules (RFC 0001 6i / 10): 32 MiB.
+    pub const PLAYER: Self = Self {
         memory_bytes: 32 << 20,
     };
 

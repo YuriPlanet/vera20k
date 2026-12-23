@@ -119,7 +119,9 @@ building, which later ring fragments skip. `IgnoreHitBuildings` stops later
 fragments from targeting a multi-cell building already hit by this emission.
 `UseWeaponTargeting` replaces the stock ally test with the shrapnel weapon's
 own `LegalTarget`, `Verses`, `CanTargetHouses`, `CanTarget` health/veterancy and
-AttachEffect gates. Phobos derives `SkipWeaponPicking` for a weapon whose
+AttachEffect gates. `IsStrange` buildings (`ConsideredVehicle=yes` or a
+1x1 `UndeploysInto` building) use the `units` bit, while ordinary buildings use
+`buildings`. Phobos derives `SkipWeaponPicking` for a weapon whose
 `CanTarget`, `CanTargetHouses`, health range, `CanTargetVeterancy`,
 `CanTarget.DriverKilled` and AttachEffect lists all hold their defaults; such a
 weapon keeps `LegalTarget` and `Verses` but skips the rest, including cell

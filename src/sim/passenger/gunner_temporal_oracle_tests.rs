@@ -249,7 +249,7 @@ fn install_temporal_boundary(sim: &mut Simulation, actors: &Actors, native: &Val
             .entities
             .get_mut(actors.id(role))
             .unwrap()
-            .temporal = serde_json::from_value(json!({"link": link, "head": null})).unwrap();
+            .set_temporal(serde_json::from_value(json!({"link": link, "head": null})).unwrap());
     }
     let head = native["link"]["victim_head"]
         .as_bool()
@@ -287,24 +287,24 @@ fn assert_state(sim: &Simulation, actors: &Actors, native: &Value, label: &str) 
             "{label} {role} rearm"
         );
         assert_eq!(
-            actor.temporal.has_link(),
+            actor.temporal().has_link(),
             expected["temporal"].as_bool().unwrap(),
             "{label} {role} manager"
         );
         let target = (owner == Some(role) && native["link"]["target"].as_bool().unwrap())
             .then_some(actors.victim);
         assert_eq!(
-            actor.temporal.warp_target(),
+            actor.temporal().warp_target(),
             target,
             "{label} {role} target"
         );
         assert_eq!(
-            actor.temporal.chain_head(),
+            actor.temporal().chain_head(),
             None,
             "{label} source is not a victim"
         );
         if owner == Some(role) {
-            let serialized = serde_json::to_value(&actor.temporal).unwrap();
+            let serialized = serde_json::to_value(actor.temporal()).unwrap();
             assert!(serialized["link"]["prev"].is_null());
             assert!(serialized["link"]["next"].is_null());
             assert_eq!(
@@ -332,12 +332,12 @@ fn assert_state(sim: &Simulation, actors: &Actors, native: &Value, label: &str) 
         .unwrap()
         .then(|| actors.id(owner.expect("native victim head has an owner")));
     assert_eq!(
-        victim.temporal.chain_head(),
+        victim.temporal().chain_head(),
         expected_head,
         "{label} victim head owner"
     );
     assert_eq!(
-        victim.temporal.is_warped(),
+        victim.temporal().is_warped(),
         native["link"]["victim_warped"].as_bool().unwrap(),
         "{label} warped flag"
     );

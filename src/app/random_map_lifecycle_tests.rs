@@ -1,11 +1,10 @@
-use super::RandomMapGenerationRetention;
 use super::frontend::skirmish_session::{MultiplayerShellRuntime, skirmish_global_defaults};
 use super::loading::pump::{LoadingProgressSink, LoadingRequest};
 use super::shell_random_map::{
-    RandomMapRulesPreparation, RandomMapUpdate, accept_random_map_setup_owners,
-    begin_random_map_generation_owners, cancel_random_map_setup_owners,
-    finish_random_map_generation_owners, prepare_random_map_generation,
-    spawn_random_map_generation_worker,
+    RandomMapGenerationRetention, RandomMapRulesPreparation, RandomMapUpdate,
+    accept_random_map_setup_owners, begin_random_map_generation_owners,
+    cancel_random_map_setup_owners, finish_random_map_generation_owners,
+    prepare_random_map_generation, spawn_random_map_generation_worker,
 };
 use crate::map::rmg::{RmgConstructionPhase, RmgConstructionTrace, RmgOptions, RmgRng};
 use crate::skirmish_launch::{
@@ -130,6 +129,11 @@ fn lifecycle_preview(color: [u8; 3]) -> crate::map::rmg::preview::PreviewImage {
 #[test]
 #[ignore = "requires RA2_DIR with installed retail RA2/YR assets"]
 fn gsi_04_12_random_map_ui_to_sed_launch_lifecycle_converges() {
+    // The preview and direct launch both load the full map and rules.
+    crate::test_fixture::on_game_stack(compare_generated_and_direct_launches);
+}
+
+fn compare_generated_and_direct_launches() {
     let retail_dir = std::path::PathBuf::from(
         std::env::var("RA2_DIR").expect("set RA2_DIR to the active-retail YR directory"),
     );

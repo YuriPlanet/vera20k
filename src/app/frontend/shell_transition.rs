@@ -100,14 +100,19 @@ fn new_wave(
     if kind == ShellSlideKind::Score && ctx.replays.result().is_some() {
         column.top_buttons += 1;
     }
-    // VERA's wide page has Switch Layout under Setups.
-    if kind == ShellSlideKind::Skirmish && ctx.skirmish_shell_state.is_wide() {
-        column.top_buttons += 1;
+    if kind == ShellSlideKind::Skirmish {
+        column.top_buttons = ctx
+            .skirmish_shell_state
+            .visible_top_button_count(ctx.skirmish_shell_state.is_wide());
     }
     if kind == ShellSlideKind::Options
         && let Some(dialog) = ctx.main_menu.options_dialog()
         && let Some((top_buttons, button_above_back)) =
-            crate::ui::main_menu_dialogs::options::shell::launcher_slide_column(dialog.category())
+            crate::ui::main_menu_dialogs::options::shell::launcher_slide_column_for(
+                dialog.category(),
+                dialog.menu_plan(),
+                dialog.has_installed_mods(),
+            )
     {
         column.top_buttons = top_buttons;
         column.button_above_back = button_above_back;
@@ -650,6 +655,7 @@ pub fn current_shell_slide_target(
         ShellRoute::MovieList => ShellSlideKind::MovieList,
         ShellRoute::Replays => ShellSlideKind::Replays,
         ShellRoute::Mods => ShellSlideKind::Mods,
+        ShellRoute::PlayProfiles => ShellSlideKind::PlayProfiles,
         ShellRoute::Campaign => ShellSlideKind::Campaign,
         ShellRoute::LoadSavedGame => ShellSlideKind::LoadSavedGame,
         ShellRoute::Wol => match wol_page? {
@@ -865,6 +871,14 @@ mod tests {
             top_and_bottom(ShellSlideKind::Mods),
             (
                 crate::ui::mods_shell::PAGE.stacked.len() as u32,
+                true,
+                false
+            )
+        );
+        assert_eq!(
+            top_and_bottom(ShellSlideKind::PlayProfiles),
+            (
+                crate::ui::play_profiles_shell::PAGE.stacked.len() as u32,
                 true,
                 false
             )

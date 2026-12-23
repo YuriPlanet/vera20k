@@ -30,8 +30,6 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::ares_tunnel::ares_tunnel_has_room;
 use crate::sim::ares_tunnel::ares_tunnel_type;
-use crate::sim::building_art::clear_building_anim_slot;
-use crate::sim::building_art::set_building_anim_slot;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::NavTargetRef;
 use crate::sim::dirty_cells::DirtyCells;
@@ -45,7 +43,6 @@ use crate::sim::mission::authority::mission_host_promote;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ScatterFlags;
-use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::navcom::navigation_target_coordinate;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -313,63 +310,9 @@ fn building_receive(
                         object.strength,
                         rules.general.condition_yellow,
                     );
-                    clear_building_anim_slot(
-                        &mut sim.substrate,
-                        &mut sim.terrain_objects,
-                        &mut sim.fog,
-                        &mut sim.sound_events,
-                        &mut sim.projectiles,
-                        &mut sim.waves,
-                        &mut sim.expiry_listeners,
-                        sim.map.smudge_grid.as_ref(),
-                        &mut sim.alpha_shapes,
-                        building,
-                        7,
-                    );
-                    clear_building_anim_slot(
-                        &mut sim.substrate,
-                        &mut sim.terrain_objects,
-                        &mut sim.fog,
-                        &mut sim.sound_events,
-                        &mut sim.projectiles,
-                        &mut sim.waves,
-                        &mut sim.expiry_listeners,
-                        sim.map.smudge_grid.as_ref(),
-                        &mut sim.alpha_shapes,
-                        building,
-                        18,
-                    );
-                    set_building_anim_slot(
-                        sim.object_placement_scope_depth(),
-                        &mut sim.substrate,
-                        &mut sim.interner,
-                        &sim.building_upgrade_art_names,
-                        &mut sim.terrain_objects,
-                        &sim.ore_growth_config,
-                        &mut sim.ore_growth_state,
-                        &sim.session,
-                        &mut sim.scenario_rng,
-                        &mut sim.native_unique_ids,
-                        &mut sim.fog,
-                        &mut sim.lifecycle_test_events,
-                        &mut sim.sound_events,
-                        &mut sim.projectiles,
-                        &mut sim.waves,
-                        &mut sim.expiry_listeners,
-                        &mut sim.map.resolved_terrain,
-                        &sim.map.shared_cell_dummy,
-                        &mut sim.map.overlay_grid,
-                        &mut sim.map.smudge_grid,
-                        &mut sim.dirty_cells,
-                        &sim.power_states,
-                        &mut sim.alpha_shapes,
-                        building,
-                        8,
-                        damaged,
-                        false,
-                        0,
-                        rules,
-                    );
+                    sim.clear_building_anim_slot(building, 7);
+                    sim.clear_building_anim_slot(building, 18);
+                    sim.set_building_anim_slot(building, 8, damaged, false, 0, rules);
                 }
             }
             let _ = techno_receive(
@@ -630,6 +573,13 @@ pub(crate) enum CanLoad {
     AskOccupied,
 }
 
+fn accepts_miner(
+    building: &crate::rules::object_type::ObjectType,
+    unit: &crate::rules::object_type::ObjectType,
+) -> bool {
+    building.dock_unload && unit.harvester || building.weeder && unit.weeder
+}
+
 /// CAN_LOAD0F, Building43C2D0: common admission, then class/type arm.
 /// The refinery scanner and pending depot entry use this same receiver.
 /// Effective mission43C310, body43C34C, contacts43C35A, Naval/Balloon/online
@@ -848,10 +798,7 @@ pub(crate) fn can_load(
             RadioResponse::Negatory
         });
     }
-    if unit.category() == EntityCategory::Unit
-        && (building_type.dock_unload && unit_type.harvester
-            || building_type.weeder && unit_type.weeder)
-    {
+    if unit.category() == EntityCategory::Unit && accepts_miner(building_type, unit_type) {
         // Native passenger-head+118 is never filled by a refinery unload.
         return CanLoad::Answer(RadioResponse::Roger);
     }
@@ -1032,6 +979,20 @@ fn building_docking(
     let Some(object) = sim.object_type(building.type_ref(), rules) else {
         return RadioResponse::None;
     };
+    // A unit can inherit a miner's Enter in Planning Mode without the
+    // CAN_LOAD click check. Refuse it before HELLO reserves the pad and
+    // DOCK_NOW queues its own Unload (0x0043C788..0x0043C7B2).
+    if object.dock_unload
+        && rules.checks_refinery_docking()
+        && sim.substrate.entities.get(from).is_some_and(|unit| {
+            unit.category() == EntityCategory::Unit
+                && sim
+                    .object_type(unit.type_ref(), rules)
+                    .is_some_and(|ty| !accepts_miner(object, ty))
+        })
+    {
+        return RadioResponse::Negatory;
+    }
     // UnitRepair43C814..849 asks the existing contact whether its
     // signed Health/Strength is full before any HELLO or movement probe.
     // Firestorm 2.0's depot asks it message 0x20 (`BuildingClass::
@@ -1095,9 +1056,9 @@ fn building_docking(
     } else {
         DOCK_PAD_OFFSET
     };
-    // Building43C882/43CB0C..CBC0: Hospital bypasses the general dock's
-    // HELLO/NeedToMove arm. Full contacts may release a finished patient.
-    if object.hospital {
+    // Hospitals and Armories bypass the general dock HELLO/NeedToMove arm.
+    // Full contacts may release a finished patient or trainee.
+    if object.hospital || object.armory() {
         if !building.seldom.radio_contacts.has_free_or(from) {
             let capacity = building.seldom.radio_contacts.capacity();
             for slot in 0..capacity {
@@ -1672,20 +1633,7 @@ fn unit_hold_still(
                 rules,
             );
         }
-        crate::sim::radio::transmit_object_message_to_contact(
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.house_alliances,
-            &sim.houses,
-            &sim.ares_tunnels,
-            &sim.terrain_objects,
-            sim.map.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
-            &mut sim.lifecycle_test_events,
-            unit,
-            RadioMessage::Tether,
-            rules,
-        );
+        sim.transmit_object_message_to_contact(unit, RadioMessage::Tether, rules);
     }
     RadioResponse::Roger
 }
@@ -1711,7 +1659,7 @@ fn unit_want_ride(
     if status.is_warped_out() {
         return RadioResponse::None;
     }
-    let in_tube = entity.low_bridge_tube_state.is_some();
+    let in_tube = entity.low_bridge_tube_state().is_some();
     if let Some(terrain) = resolved_terrain
         && let Ok(coord) = navigation_target_coordinate(
             entities,
@@ -1792,9 +1740,11 @@ fn unit_docking(
     };
     let moving = crate::sim::movement::motion_query::is_moving(transport) == Some(true);
     if (moving || transport.navigation.nav_com().is_some())
-        && sim.substrate.entities.mission(unit).is_some_and(|mission| {
-            mission.current() == MissionId::from_known(MissionType::Move)
-        })
+        && sim
+            .substrate
+            .entities
+            .mission(unit)
+            .is_some_and(|mission| mission.current() == MissionId::from_known(MissionType::Move))
     {
         return RadioResponse::Negatory;
     }
@@ -1994,7 +1944,7 @@ pub(crate) fn unit_can_enter_radio(
         })
         .is_some()
         || passenger.seldom.mind_control.is_mind_controlled()
-        || passenger.parasite.eater().is_some()
+        || passenger.parasite().eater().is_some()
         || passenger
             .capture_manager()
             .is_some_and(|manager| manager.has_any())
@@ -2298,20 +2248,7 @@ fn aircraft_receive(
             );
             let airfield = sim.aircraft_nearest_friendly_airfield_cell(aircraft, rules);
             sim.assign_aircraft_destination(aircraft, Some(airfield), rules, effects);
-            crate::sim::radio::transmit_object_message_to_contact(
-                &mut sim.substrate,
-                &sim.interner,
-                &sim.house_alliances,
-                &sim.houses,
-                &sim.ares_tunnels,
-                &sim.terrain_objects,
-                sim.map.resolved_terrain.as_ref(),
-                sim.session.binary_frame(),
-                &mut sim.lifecycle_test_events,
-                aircraft,
-                RadioMessage::Break,
-                rules,
-            );
+            sim.transmit_object_message_to_contact(aircraft, RadioMessage::Break, rules);
             foot_receive(sim, aircraft, sender, msg, payload, rules, effects)
         }
         RadioMessage::CanDock if transport.passengers <= transport.cargo => {
@@ -2902,8 +2839,47 @@ fn foot_object_arms(
         RadioMessage::IsOccupied => {
             foot_is_occupied(&substrate.occupancy, &substrate.entities, foot, sender)
         }
-        // 0x11 has no represented sender.
-        RadioMessage::IsUnitLinked => RadioResponse::None,
+        RadioMessage::IsUnitLinked => {
+            let enter = MissionId::from_known(MissionType::Enter);
+            let loading = substrate
+                .entities
+                .mission(foot)
+                .is_some_and(|mission| mission.current() == enter || mission.queued() == enter);
+            if loading {
+                let _ = techno_object_arms(
+                    substrate,
+                    interner,
+                    alliances,
+                    houses,
+                    ares_tunnels,
+                    terrain_objects,
+                    terrain,
+                    binary_frame,
+                    lifecycle_test_events,
+                    foot,
+                    sender,
+                    msg,
+                    rules,
+                );
+                RadioResponse::Roger
+            } else {
+                techno_object_arms(
+                    substrate,
+                    interner,
+                    alliances,
+                    houses,
+                    ares_tunnels,
+                    terrain_objects,
+                    terrain,
+                    binary_frame,
+                    lifecycle_test_events,
+                    foot,
+                    sender,
+                    msg,
+                    rules,
+                )
+            }
+        }
         _ => techno_object_arms(
             substrate,
             interner,
@@ -3050,33 +3026,7 @@ fn foot_run_away(sim: &mut Simulation, foot: u64, rules: &RuleSet, effects: &mut
             entity.navigation.nav_com() == Some(NavTargetRef::object(contact))
         });
     if aimed_at_contact {
-        assign_null_destination(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.debug_tools,
-            &mut sim.scenario_rng,
-            &sim.fog,
-            &sim.house_alliances,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &*sim.team_script_vm,
-            &sim.houses,
-            sim.map.zone_grid.as_ref(),
-            &sim.map.path_grid,
-            &sim.map.resolved_terrain,
-            &sim.map.shared_cell_dummy,
-            sim.map.overlay_grid.as_ref(),
-            &sim.ares_firestorm,
-            &sim.ares_tunnels,
-            &sim.trigger_runtime,
-            foot,
-            rules,
-        );
+        sim.assign_null_destination(foot, rules);
         sim.apply_call_follow_ups(rules, effects);
     }
     let mission = |sim: &Simulation| {
@@ -3197,7 +3147,7 @@ fn techno_receive(
     techno: u64,
     sender: Option<u64>,
     msg: RadioMessage,
-    _payload: RadioPayload,
+    payload: RadioPayload,
     rules: &RuleSet,
     effects: &mut FrameEffects<'_>,
 ) -> RadioResponse {
@@ -3219,6 +3169,8 @@ fn techno_receive(
             power_states,
             triggers,
             techno,
+            sender,
+            payload.is_separate_repair(),
             rules,
             effects,
         ),
@@ -3308,13 +3260,16 @@ fn techno_object_arms(
         }
         // Object5F5339..5382: inherited health query used by depot DOCKING.
         RadioMessage::IsRepairing => {
-            let Some((core, object)) = substrate.entities.get_with_core(techno).and_then(
-                |(entity, core)| {
-                    interner
-                        .object_type(entity.type_ref(), rules)
-                        .map(|object| (core, object))
-                },
-            ) else {
+            let Some((core, object)) =
+                substrate
+                    .entities
+                    .get_with_core(techno)
+                    .and_then(|(entity, core)| {
+                        interner
+                            .object_type(entity.type_ref(), rules)
+                            .map(|object| (core, object))
+                    })
+            else {
                 return RadioResponse::None;
             };
             if core.health().is_full(object.strength) {
@@ -3493,6 +3448,8 @@ fn techno_repair_tick(
     power_states: &mut PowerStates,
     triggers: &TriggerRuntime,
     techno: u64,
+    sender: Option<u64>,
+    separate_repair: bool,
     rules: &RuleSet,
     effects: &mut FrameEffects<'_>,
 ) -> RadioResponse {
@@ -3531,17 +3488,37 @@ fn techno_repair_tick(
         return RadioResponse::Negatory;
     }
     let strength = object.strength;
+    let infantry = entity.category() == EntityCategory::Infantry;
+    let sender_object = if rules.phobos() {
+        sender
+            .and_then(|sender| substrate.entities.get(sender))
+            .filter(|entity| entity.category() == EntityCategory::Structure)
+            .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+    } else {
+        None
+    };
+    let repair = unit_repair_terms(rules, sender_object, infantry, object, separate_repair);
+    // Phobos `Units.RepairRate < 0`: repair is disabled on this UnitReload
+    // building, so reply Negatory instead of Roger so reloaded aircraft release.
+    if repair.disabled {
+        return RadioResponse::Negatory;
+    }
+    // Phobos TechnoClass_ReceiveCommand_Repair 0x6F4D1A: a UnitReload
+    // building with Units.RepairRate >= 0 skips the effects of an ordinary
+    // REPAIR_TICK; only its periodic arm's SeparateRepair sends pay and heal.
+    // Still release when the owner cannot afford a repair step so damaged
+    // aircraft are not trapped on the pad when out of credits.
+    if repair.suppressed {
+        let periodic_cost = unit_repair_terms(rules, sender_object, infantry, object, true).cost;
+        if crate::sim::credit_income::available_money(&*houses, entity.owner()) < periodic_cost {
+            return RadioResponse::InsufficientFunds;
+        }
+        return RadioResponse::Roger;
+    }
     // InfantryType5247A0/524790 override the shared Techno6F4CD7 getters:
     // zero cost and signed Rules+16D8 IRepairStep. Techno6F4D1C clamps the
     // virtual heal result to at least1 for every category.
-    let (cost, heal) = if entity.category() == EntityCategory::Infantry {
-        (0, rules.general.infantry_repair_step)
-    } else {
-        (
-            crate::sim::production::repair_step_cost(rules, object),
-            rules.general.repair_step,
-        )
-    };
+    let (cost, heal) = (repair.cost, repair.heal);
     let heal = heal.max(1);
     let owner = entity.owner();
     if crate::sim::credit_income::available_money(&*houses, owner) < cost {
@@ -3554,7 +3531,7 @@ fn techno_repair_tick(
         return RadioResponse::None;
     };
     health.heal(heal);
-    let eater = entity.parasite.eater();
+    let eater = entity.parasite().eater();
     if let Some(est) = substrate.entities.estimated_health_mut(techno) {
         est.add_repair(heal);
     }
@@ -3590,6 +3567,77 @@ fn techno_repair_tick(
         RadioResponse::RepairComplete
     } else {
         RadioResponse::Roger
+    }
+}
+
+/// The heal and payment terms of one REPAIR_TICK, after
+/// `TechnoClass_ReceiveCommand_Repair @ 0x006F4D1A` with Phobos 0x6F4D1A.
+struct UnitRepairTerms {
+    heal: i32,
+    cost: i32,
+    suppressed: bool,
+    disabled: bool,
+}
+
+fn unit_repair_terms(
+    rules: &RuleSet,
+    building: Option<&crate::rules::object_type::ObjectType>,
+    infantry: bool,
+    recipient: &crate::rules::object_type::ObjectType,
+    separate_repair: bool,
+) -> UnitRepairTerms {
+    let building = building.filter(|_| rules.phobos());
+    let custom_step = building.and_then(|building| building.phobos_units_repair_step);
+    let custom_percent = building.and_then(|building| building.phobos_units_repair_percent);
+    let custom_use_cost = building.and_then(|building| building.phobos_units_use_repair_cost);
+    if let Some(rate) = building
+        .filter(|building| building.unit_reload)
+        .and_then(|building| building.phobos_units_repair_rate)
+    {
+        if rate < 0.0 {
+            return UnitRepairTerms {
+                heal: 1,
+                cost: 0,
+                suppressed: true,
+                disabled: true,
+            };
+        }
+        if !separate_repair {
+            return UnitRepairTerms {
+                heal: 1,
+                cost: 0,
+                suppressed: true,
+                disabled: false,
+            };
+        }
+    }
+    let step = custom_step.unwrap_or(if infantry {
+        rules.general.infantry_repair_step
+    } else {
+        rules.general.repair_step
+    });
+    let use_repair_cost = custom_use_cost.unwrap_or(!infantry);
+    let cost = if !use_repair_cost {
+        0
+    } else if building.is_some() {
+        let percent = custom_percent.unwrap_or(rules.general.repair_percent);
+        // Phobos' 0x6F4D1A computes `Cost / (Strength / (double)step)` under
+        // binary64 and multiplies by RepairPercent, then truncates; it clamps
+        // the result to at least one. A zero step makes the divisor infinite
+        // and the one-credit floor still applies.
+        let steps = f64::from(recipient.strength) / f64::from(step);
+        let share = f64::from(rules.type_cost(recipient)) / steps;
+        ((share * percent) as i32).max(1)
+    } else if infantry {
+        0
+    } else {
+        crate::sim::production::repair_step_cost(rules, recipient)
+    };
+    UnitRepairTerms {
+        heal: step.max(1),
+        cost,
+        suppressed: false,
+        disabled: false,
     }
 }
 
@@ -3696,7 +3744,7 @@ fn techno_tether(
         );
     }
     if let Some(entity) = substrate.entities.get_mut(techno) {
-        entity.seldom.tether.attach(from);
+        entity.attach_tether(from);
     }
     transmit_object_message(
         substrate,
@@ -3746,7 +3794,7 @@ fn techno_untether(
             RadioMessage::Untether,
         );
     }
-    entity.seldom.tether.release();
+    entity.release_tether();
     if let Some(from) = sender {
         transmit_object_message(
             substrate,

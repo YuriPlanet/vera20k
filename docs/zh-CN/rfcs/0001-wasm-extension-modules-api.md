@@ -392,7 +392,7 @@ bytes: u32,               // 投递区的字节数
 | # | 函数 | 签名 | 语义 | 可用于 |
 | --- | --- | --- | --- | --- |
 | 1 | `frame` | `() -> i32` | 当前帧号；不会失败，直接返回值，没有状态 | all、decide |
-| 2 | `random` | `(lo: i32, hi: i32, out: ptr) -> i32` | 写入 `[lo, hi]` 的 `i32` 整数，取自模块随机流；在 `on_decide` 中取自按当前这条请求派生的子流（键见 [RFC 4](0001-wasm-extension-modules.md#4-确定性)），不改变主随机流；`lo > hi` 为非法参数；0.1.0 在 `vera_init` 和 `on_rules` 中写入 0 并返回 `Ok` | all、decide |
+| 2 | `random` | `(lo: i32, hi: i32, out: ptr) -> i32` | 写入 `[lo, hi]` 的 `i32` 整数（跨度可达整个 `i32` 范围），取自模块随机流；在 `on_decide` 中取自按当前这条请求派生的子流（键见 [RFC 4](0001-wasm-extension-modules.md#4-确定性)），不改变主随机流；`lo > hi` 为非法参数；0.1.0 在 `vera_init` 和 `on_rules` 中写入 0 并返回 `Ok` | all、decide |
 | 3 | `log` | `(ptr, len)` | 写一行游戏内日志 | init、rules、all、decide |
 | 4 | `has_kind` | `(table: i32, id: i32) -> i32` | 表 `table`（`Table`）中的 `id` 可用为 1，未知或本局关闭为 0 | init、rules、all、decide |
 | 5 | `lookup` | `(kind: i32, ptr, len, out: ptr) -> i32` | 名字解析为 `i32` ID（8.1）写入 `out`；没有时为 −1 和 `NotFound` | init、rules、all、decide |
@@ -415,6 +415,7 @@ bytes: u32,               // 投递区的字节数
 | 22 | `send_notify` | `(to: i64, id: i32, ptr, len) -> i32` | 通知所属方 `to` 的玩家；`to` 为 0 时发给观战者；超出大小或每帧条数为 `Refused` | all |
 | 23 | `order` | `(house: i64, ptr, len) -> i32` | 为电脑所属方 `house` 排入一条标准玩家指令（`Order`），下一帧执行，像该所属方的玩家输入一样校验（[RFC 6g](0001-wasm-extension-modules.md#6g-所属方指令)） | all |
 | 24 | `ini_register` | `(kind: i32, section: i32, name: ptr, len, key: i32, out: ptr) -> i32` | 注册一个 INI 名字（`IniKind`，[RFC 6h](0001-wasm-extension-modules.md#6h-ini-注册)）；`section` 对 `Key` 为 `IniSection`，对 `Event` 为 0 对象事件、1 全局事件，对 `Registry` 为 0；`key` 为处理函数的分派键（`Event` 忽略）；`out` 写入 `i32`：`Event` 为事件 ID，其他为 0。名字已被注册或以 `Vera.` 开头为 `Refused`；名字不合法、超过数量上限或不在初始化函数中调用为非法参数 | init |
+| 25 | `budget_left` | `() -> i32` | 扣除本次调用的 50 次运算费用后，当前调用剩余的运算次数（余量不足则触发故障，上限钳制为 `i32::MAX`）。读取加载时改写插入的共享运算计量器，每个运行时结果一致；不会失败，直接返回值，没有状态。0.6.3 之前没有 | init、rules、all、decide |
 
 - `on_rules` 中对类型引用和全局规则引用的 `set` 等于以值的 INI 文本调用 `rules_set`（0.1.0 未实现：返回 `Unsupported`）；`get` 读到本层之前处理过的值。触发器、动作、变量、修饰器、`find` 和其他引用的读写返回 `Unsupported`。
 - 写入函数：`set`、`modify`、`unmodify`、`rules_set`、`var_set`、`trigger_create`、`trigger_remove`、`trigger_bind`、`trigger_unbind`、`action`、`send_notify`、`order`、`ini_register`。
@@ -466,8 +467,10 @@ bytes: u32,               // 投递区的字节数
 | 19 | `client_storage_read` | `(key: ptr, key_len, out: ptr, cap: i32, len_out: ptr) -> i32` | 读模块来源的存储，长度（`i32`）写进 `len_out`；没有为 −1 和 `NotFound`（[RFC 10](0001-wasm-extension-modules.md#10-客户端模块)） |
 | 20 | `client_storage_write` | `(key: ptr, key_len, data: ptr, data_len) -> i32` | 写存储；`data_len` 为 0 时删除该键；键 1..64 字节 ASCII，值 ≤ 16 KiB，每个来源 ≤ 256 个键、键和值合计 ≤ 256 KiB；超出为 `Refused`，存储不变 |
 | 21 | `client_status` | `(ptr, len) -> i32` | 注册、替换或移除本来源的一个战场状态模板，内容是它的 INI 段的键，`Name=` 在最前（[状态模板](../wasm-modules/status-templates.md)）。同名模板替换旧的；没有 `ElementN=` 的移除它。键无法解析、名字找不到或超出限制时返回 `Refused` 并记录原因；不是 UTF-8 的文本是无效参数。0.2.0 之前没有 |
+| 22 | `client_budget_left` | `() -> i32` | 扣除本次调用的 50 次运算费用后，当前调用剩余的运算次数（余量不足则触发故障，上限钳制为 `i32::MAX`）。在 `client_init` 与 `client_on_start` 中报告一次性预算余量，在 `client_on_events` 与 `client_on_render` 中报告整个渲染帧共享预算的余量（事件处理需为 `client_on_render` 留出余量）；不会失败，直接返回值，没有状态。0.6.3 之前没有 |
+| 23 | `client_rules_get` | `(sec: ptr, sec_len, key: ptr, key_len, out: ptr, cap: i32, len_out: ptr) -> i32` | 从当前对局合并规则中读取 `[sec] key=` 的原始 INI 字符串（无模拟模块和读档后均可用）。提前校验 `out..out+cap` 边界；长度（`i32`）写进 `len_out`，缺失为 −1 和 `NotFound`，受屏蔽的地图场景/脚本/小队/基地规划/内嵌包段或键为 −1 和 `Refused`，`client_init` 中或对局无合并规则文本时为 −1 和 `Unsupported`（均不写 `out`）。0.6.6 之前没有 |
 
-`client_init` 中只可用 `client_lookup`、`client_name_of`、`client_has_kind`、`client_log`。
+`client_init` 中只可用 `client_lookup`、`client_name_of`、`client_has_kind`、`client_log`、`client_budget_left`。
 
 ### 2.2 导出
 
@@ -477,8 +480,8 @@ bytes: u32,               // 投递区的字节数
 | --- | --- | --- |
 | `client_init` | `()` | SDK 从顶层代码生成；第一次其他调用之前一次 |
 | `client_on_start` | `()` | 对局界面建好、INI 布局读完后一次；重新加入的玩家在追赶完成后一次 |
-| `client_on_render` | `(dt: f32, alpha: f32)` | 每个渲染帧一次；`dt`、`alpha` 只用于显示 |
-| `client_on_events` | `(ptr, count: i32)` | 每个渲染帧一次，在 `client_on_render` 之前；`ClientEventRecord`（4.6） |
+| `client_on_render` | `(dt: f32, alpha: f32)` | 通常每个渲染帧调用一次。如果模拟帧耗时超过帧间隔，就在两个模拟帧之间调用。`dt` 是距上次调用的秒数，上限为 1.0。首次调用和追帧结束后的第一次调用时，`dt` 为 0。`dt` 和 `alpha` 只用于显示。 |
+| `client_on_events` | `(ptr, count: i32)` | 有事件时，在 `client_on_render` 之前；`ClientEventRecord`（4.6） |
 
 ## 3. SDK 对应
 
@@ -527,7 +530,7 @@ bytes: u32,               // 投递区的字节数
 
 ### 4.1 原版事件 0..61
 
-类型 `R` 投递，`H` House 标签轮询，`L` Logic 标签轮询；字段 `S` subject，`O` other，`Hs` house；“持久”表示写入持久状态。H、L 均为全局绑定；R 默认绑定对象，例外见表。除 0、24、31、33、51、53、54、59 为 `later` 外都是 `v1`，不可决定。
+类型 `R` 投递，`H` House 标签轮询，`L` Logic 标签轮询；字段 `S` subject，`O` other，`Hs` house；“持久”表示写入持久状态。H、L 均为全局绑定；R 默认绑定对象，例外见表。除 0、24、33、51、53、54、59 为 `later` 外都是 `v1`，不可决定。
 
 | # | API 名称 | 参数 | 类型 | 字段 | 绑定例外及备注 |
 | --- | --- | --- | --- | --- | --- |
@@ -562,7 +565,7 @@ bytes: u32,               // 投递区的字节数
 | 28 | `GlobalIsClear` | `value` 0..49 | L | — |  |
 | 29 | `DestroyedByAnythingNotInfiltrate` | 忽略 | R | S、O |  |
 | 30 | `LowPower` | `value` 所属方 | H | Hs |  |
-| 31 | `BridgeDestroyed` | 忽略 | R | `cell` | 绑定格子 |
+| 31 | `BridgeDestroyed` | 忽略 | R | `cell` | 绑定格子。0.6.0：坍塌遍历的桥段上每个绑定格子都触发（高桥和低桥都是，未塌的格子也算），在该格的地图 CellTag 之后；`cell` 和 `holder` 为该格。一次坍塌可能重复触发，桥段已有缺口时桥头堡被毁也会再次触发，与地图 CellTag 相同。修复不触发 |
 | 32 | `BuildingExists` | `value` BuildingType 下标 | H | Hs | 持久 |
 | 33 | `SelectedByPlayer` | 忽略 | R | S | 联机不引发；客户端形式 `SelectionChanged`（4.6） |
 | 34 | `ComesNearWaypoint` | `value` 路径点 | R | S | 0x500 lepton 以内 |
@@ -632,27 +635,27 @@ bytes: u32,               // 投递区的字节数
 
 修饰器事件按目标绑定：对象绑定该对象；所属方为全局事件，填 `house`。
 
-在安全点引发；`对象+武器` 也可绑定到武器、弹头或抛射体类型（[RFC 6a](0001-wasm-extension-modules.md#6a-触发器事件筛选子句和动作)）。层级属于投递形式；决定形式只有 `TakeDamage` 为 `v1`，`Fire`、`FatalDamage` 的为 `preview`，`TargetChanged` 的为 `later`。1037、1038 保留（`OnBehavior`、`OnBehaviorExpire`）。1044 起与 4.5 共用一套编号。
+在安全点引发；`对象+武器` 也可绑定到武器、弹头或抛射体类型（[RFC 6a](0001-wasm-extension-modules.md#6a-触发器事件筛选子句和动作)）。层级属于投递形式；决定形式只有 `TakeDamage` 为 `v1`，`Fire`、`FatalDamage`、`TargetChanged` 的为 `preview`。1037、1038 保留（`OnBehavior`、`OnBehaviorExpire`）。1044 起与 4.5 共用一套编号。
 
 | # | 事件 | 字段 | 引发时机 | 绑定 | 决定时机 → 结果（— 为不可决定） | 层级 |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1000 | `TakeDamage` | `other` 来源（可为 0），`value` 结算后的正伤害：已经过护甲倍率、免疫、距离衰减、主体护甲的 Verses、上限、建筑最小值和 Ares 处决；投递时已按受击前生命截断，决定时尚未截断；`id` 弹头，`x`、`y`、`z` 主体位置（lepton） | 伤害提交后 | 对象 | 伤害提交前，且只在这个值大于 0 时 → 截断前的最终伤害（钳制到 0..2^31−1）；零伤害和治疗不询问 | v1 |
-| 1001 | `HitByWarhead` | `id` 弹头，`value` 最终伤害，`other` 来源，`x`、`y`、`z` 主体位置（lepton） | 伤害被接收后；免疫的命中不算 | 对象 | — | later |
+| 1001 | `HitByWarhead` | 0.6.14：`id` 弹头，`value` 最终伤害（治疗为负），`other` 来源，`x`、`y`、`z` 主体位置（lepton） | 伤害被接收后；免疫的命中不算。把步兵缠住的 `Webby=` 命中不引发；`Damage=0` 的范围弹头不查找对象，也不引发 | 对象+武器 | — | preview |
 | 1002 | `AttackedBy` | `other` 攻击者，`value` 武器槽位（−1 无），`projectile`（可为 0） | 开火步骤后，在目标上 | 对象 | — | v1 |
 | 1003 | `FatalDamage` | `other` 攻击者（可为 0），`value` 伤害，`id` 弹头，`x`、`y`、`z` 主体位置（lepton） | 致命伤害提交后、死亡流程前；死亡流程重新检查。没有伤害提交的死亡（碾压、超时空抹除、坠毁、乘客和奴隶在内部死亡、摔落）在记录击杀前引发，`value` 为剩余生命值，`id` 为 −1；出售不算死亡 | 对象 | 受伤流程的死亡分支入口，其中任何效果之前 → 死亡方案（下表的位）；不经受伤流程的死亡不询问 | v1 |
 | 1004 | `Killed` | `other` 击杀者（可为 0），`id` 致死弹头（无为 −1），`x`、`y`、`z` 死亡位置（lepton） | 击杀记录后 | 对象 | — | v1 |
 | 1005 | `Fire` | `other` 目标（可为 0），`cell` 目标格子（总会填入），`value` 武器槽位，`id` 武器，`projectile`（可为 0） | 射击完成后 | 对象+武器 | 射出前：发射有解、弹体负载已建好之后 → 射击方案条数（0..16）；方案是结果区中的 `ProjectileSpec` 数组，首环收到原生射击的一条（[RFC 9](0001-wasm-extension-modules.md#9-示例抛射体弹道)） | v1 |
 | 1006 | `SpawnFire` | `other` 子机，`value` 武器槽位，`projectile`；目标在 `cell` 或子机的 `Target` 属性 | 子机射击后 | 对象 | — | later |
-| 1007 | `HitTarget` | `other` 目标，`value` 伤害，`id` 武器，`projectile` | 伤害提交后，在开火者上 | 对象+武器 | — | later |
-| 1008 | `TargetChanged` | `other` 新目标对象（清除或格子目标为 0），`cell` 其格子（清除时为 0） | 目标设定函数改变了目标后，或引擎直接写目标后（新对象的初始目标除外） | 对象 | 在对象的回合里设定目标前；并行的索敌预答不引发 → 选中的目标引用（0 不选）；不能攻击的目标用原生结果；候选用 `find` 读 | v1 |
-| 1009 | `ProjectileIncoming` | `projectile`，`other` 发射者（可为 0） | 抛射体被接纳后 | 对象 | — | later |
+| 1007 | `HitTarget` | 0.6.14：`other` 目标，`value` 伤害，`id` 武器，`projectile` | 伤害提交后，在开火者上。不经抛射体的伤害（轨道炮线、光束、波、辐射）不引发 | 对象+武器 | — | preview |
+| 1008 | `TargetChanged` | `other` 新目标对象（清除或格子目标为 0），`cell` 其格子（清除时为 0） | 目标设定函数改变了目标后，或引擎直接写目标后（新对象的初始目标除外） | 对象 | 0.6.14：目标设定函数写入与当前不同的目标之前；清除目标不询问，引擎直接写目标和并行的索敌预答也不询问；索敌每次提出对象当前没有的目标时都会再问。`value` 为原生目标的引用 → 选中的目标引用，对象或格子（0 不选）；已消失的对象、地图外的格子、对象根本不能攻击的目标（不看射程）用原生结果；候选用 `find` 读 | v1 |
+| 1009 | `ProjectileIncoming` | 0.6.14：`projectile`，`other` 发射者（可为 0） | 抛射体被接纳后，在目标对象上；包括普通射击、射击方案、破片、空爆子弹和 `CreateProjectile` | 对象 | — | preview |
 | 1010 | `Detonated` | 在来源上（`subject` 和 `other`，可为 0）。`projectile`（投递时读出为不存在），`cell`，`id` 弹头，`x`、`y`、`z` 引爆点（lepton） | 发射出的抛射体整个引爆（含集束）后；死亡武器、动画武器等没有抛射体的引爆不引发 | 对象+武器 | — | v1 |
 | 1011 | `Birth` | `other` 生产者或来源（可为 0），`value` 生产时间（−1 无） | 对象放置后（生产、增援、生成、部署或收起、幸存者、乘员和飞行员；`other` 为它们来自的建筑或载具） | 对象 | — | v1 |
 | 1012 | `TransportEntered` | 在乘客（`subject`）上；`other` 载具或建筑，`value` 已占空间，`value2` 1 驻军 / 0 载员 | 进入完成后 | 对象 | — | v1 |
 | 1013 | `TransportExited` | 同 `TransportEntered`（进驻：`value` 为里面剩下的进驻者数） | 离开完成后；进驻者在内部被移除时也引发（移除前） | 对象 | — | v1 |
 | 1014 | `PassengerAdded` | 在载具或建筑（`subject`）上；`other` 乘客，`value` 已占空间，`value2` 驻军标志 | 同 `TransportEntered` | 对象 | — | v1 |
 | 1015 | `PassengerRemoved` | 同 `PassengerAdded` | 同 `TransportExited` | 对象 | — | v1 |
-| 1016 | `Commanded` | 在单位（`subject`）上；`value` 指令（`Command`），`other` 目标对象（可为 0），`cell` 目标格子（可为 0），`value2` 指令序号（一次点击下给多个单位的同一条指令共用） | 模拟执行绑定对象的玩家或 AI 指令后 | 对象 | — | v1 |
+| 1016 | `Commanded` | 在单位（`subject`）上；`value` 指令（`Command`），`other` 目标对象（可为 0），`cell` 目标格子（可为 0），`value2` 指令序号（一次点击下给多个单位的同一条指令共用），`id` 发起方（`CommandIssuer`：0 `Player`、本地 `SimEvent` 投递中为 1 `ClientModule`、2 `SimModule`；0.6.4） | 模拟执行绑定对象的玩家或 AI 指令后 | 对象 | — | v1 |
 | 1017 | `Crushed` | `other` 碾压者，`x`、`y`、`z` 位置（lepton） | 确定碾压后、记录被碾者的击杀前 | 对象 | — | v1 |
 | 1018 | `HouseTransfer` | `house` 新所属方，`value` 1 为心控 | 转移前；转移重新检查 | 对象 | — | later |
 | 1019 | `HouseTransferred` | `house` 原所属方，`value` 1 为心控 | 转移后 | 对象 | — | v1 |
@@ -669,7 +672,7 @@ bytes: u32,               // 投递区的字节数
 | 1053 | `ExperienceGained` | `other` 被击杀者，`value` 获得的经验（百分之一等级，即 `Experience` 的单位） | 击杀经验发放后，每个获得者一次 | 对象 | — | v1 |
 | 1054 | `Cloaked` | — | 隐形完成后 | 对象 | — | v1 |
 | 1055 | `Decloaked` | — | 显形完成后 | 对象 | — | v1 |
-| 1043 | `OrderRefused` | `subject` 被拒绝的单位（所属方级指令为 0），`house` 发出指令的所属方，`value` 指令（`Command`），`value2` 原因（`RefuseReason`），`other`、`cell` 指令的目标，`id` 所属方级指令的类型（其他为 −1）（[RFC 6i](0001-wasm-extension-modules.md#6i-驱动所属方)） | 指令在执行步骤中被拒绝后，每个单位一次，所属方级指令一次 | 全局 | — | v1 |
+| 1043 | `OrderRefused` | `subject` 被拒绝的单位（所属方级指令为 0），`house` 发出指令的所属方，`value` 指令（`Command`），`value2` 原因（`RefuseReason`），`other`、`cell` 指令的目标，`id` 所属方级指令的类型（其他为 −1）（[RFC 6i](0001-wasm-extension-modules.md#6i-驱动所属方)）。当 `client_send_order` 已接受的指令未能进入本地命令流时，也会在本地作为 `SimEvent` 投递给发送它的客户端模块（本地命令槽满时为 `RateLimited`，其余为 `Other`；0.6.4） | 指令在执行步骤中被拒绝后，每个单位一次，所属方级指令一次 | 全局 | — | v1 |
 
 `FatalDamage` 的死亡方案（决定形式的结果，`native` 为引擎自己的方案）：
 
@@ -737,7 +740,7 @@ bytes: u32,               // 投递区的字节数
 | 4 | `MapClick` | `ref` 格子，`value` 0 左键 / 1 右键 | 在地图上点击；已产生 `Click` 或 `Dismiss` 的点击除外 | 总是；光标 `CaptureMapClick` 为 1 时点击不再传给游戏 |
 | 5 | `SelectionChanged` | — | 本地选择变化；用带 `Selected=1` 子句的 `client_find` 读取 | 总是 |
 | 6 | `Notify` | `source`，`id` 通知 ID，`data`、`data_len` | 发给本机的通知到达（[RFC 10](0001-wasm-extension-modules.md#10-客户端模块)） | 总是 |
-| 7 | `SimEvent` | `data`、`data_len`：投递区中的一条 `EventRecord` | 本方对象为主体的 `Commanded`、`OrderRefused`、`TakeDamage`、`Killed`、`Birth`、`AttackedBy`，以及发给本方的所属方事件；本玩家看不到的 `other` 填 0；追帧期间不投递（[RFC 10](0001-wasm-extension-modules.md#10-客户端模块)） | 总是 |
+| 7 | `SimEvent` | `data`、`data_len`：投递区中的一条 `EventRecord` | 本方对象为主体的 `Commanded`、`OrderRefused`、`TakeDamage`、`Killed`、`Birth`、`AttackedBy`，以及发给本方的所属方事件，并包含 `client_send_order` 未能进入命令流时本地排入的 `OrderRefused`（0.6.4）；`Commanded.id` 携带 `CommandIssuer`（与本机 `client_send_order` 匹配时为 1 `ClientModule`）；本玩家看不到的 `other` 填 0；追帧期间不投递（[RFC 10](0001-wasm-extension-modules.md#10-客户端模块)） | 总是 |
 | 8 | `PlacementEnded` | `id` 建筑的 TechnoType ID，`value` 已点击格子（指令已交给模拟）为 1，取消为 0 | 本地的建筑放置结束，无论由谁开始（0.3.0）；重试会再次进入、再次结束 | 总是 |
 
 ### 4.7 开局投递记录
@@ -766,7 +769,7 @@ enum ActionTarget { Subject = 0, Other = 1, TagHolder = 2, Projectile = 3, House
 
 ### 5.2 原版动作 0..145
 
-参数为 `ActionParams` 字段；原版用路径点处，API 用 `cell` 中的格子或路径点引用。
+参数为 `ActionParams` 字段；原版用路径点处，API 接受路径点引用、格子引用或对象（取其所在格子），写在目标中；目标为 `House` 时写在 `cell` 中。普通格子从 0.6.13 起可用，此前返回 `Unsupported`。地图外的格子返回 `NotFound`。
 
 版本 1 的层级见[第 9 节](#9-版本-1-清单)。
 
@@ -814,7 +817,7 @@ enum ActionTarget { Subject = 0, Other = 1, TagHolder = 2, Projectile = 3, House
 | 39 | — | — | — | 不开放 |
 | 40 | `SetVisibleMapArea` | 格子（左上角） | `value` 宽，`value2` 高 | |
 | 41 | `PlayAnimAt` | 格子 | `id` 动画 | Ares `MakeInfantry=` 所属规则 |
-| 42 | `DetonateWeaponAt` | 格子 | `id` 武器 | 同 `DetonateWeapon`，无来源 |
+| 42 | `DetonateWeaponAt` | 格子 | `id` 武器 | 原版触发动作：只有范围伤害、爆炸动画和闪光，没有辐射和碎片，无来源。完整引爆用 `DetonateWeapon` |
 | 43 | `PlayVoxelAnimAt` | 格子 | `id` 体素动画 | |
 | 44 | `IonStormStart` | — | `value` 持续时间 | 风暴进行中为 `Refused` |
 | 45 | `IonStormStop` | — | — | 无风暴为 `Refused` |
@@ -930,12 +933,12 @@ Ares 动作（未启用 Ares 时为 `Unsupported`）：
 
 ### 5.3 原子动作
 
-编号是标识，只在末尾追加；1041 保留（`ApplyEffect`），1043、1044 保留（`AttachRoutine`、`DetachRoutine`，引擎侧微操例程，later）。“仅代码”动作通过 `action` 传变长数据。未注明返回句柄的动作值为 0，状态随调用返回。`Modify`、`RemoveModifiers` 对所属方属性（0.3.0：`BuildTimeMultiplier`）取所属方，其余取对象。
+编号是标识，只在末尾追加；1041 保留（`ApplyEffect`）。“仅代码”动作通过 `action` 传变长数据。未注明返回句柄的动作值为 0，状态随调用返回。`Modify`、`RemoveModifiers` 对所属方属性（0.3.0：`BuildTimeMultiplier`）取所属方，其余取对象。
 
 | # | 名称 | 目标 | 参数 | 语义及非零返回值 | 随机数 | 层级 |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1000 | `FireWeapon` | 对象（射手） | `id` 武器，为 −1 时用 `value` 武器槽位（默认 0 主武器）；瞄准 `cell`，否则 `other`，否则当前目标，都没有为 `Gone` | 开火；当前无法开火为 `Refused` | native | v1 |
-| 1001 | `LaunchSuperWeapon` | `House` | `id` 超级武器类型，`cell`（必需，缺少为非法参数） | 发射该所属方的超级武器 | native | v1 |
+| 1001 | `LaunchSuperWeapon` | `House` | `id` 超级武器类型，`cell`（必需，缺少为非法参数） | 发射该所属方的超级武器。对正在生效、设置了 `Money.Amount` 的 `Type=Battery`，它会关闭效果并返回成功；设置了 `SW.Unstoppable=yes` 时返回 `Refused` | native | v1 |
 | 1002 | `SpawnAnim` | 格子 | `id` 动画 | 创建动画 | native | v1 |
 | 1003 | `AttachAnim` | 对象 | `id` 动画，`value2` 帧数（0 播一遍；正数循环这么多帧；负数直到 `DetachAnim`） | 把动画附着在对象上（同小队脚本动作 51）。保持的动画像 Phobos AttachEffect 的动画一样循环，跟着对象走；对象在运输工具里或完全隐身时拿掉，出来后再挂上；对象离开游戏时一起消失。一场对局最多可保持 65,536 个动画，达到上限后新的保持请求返回 `Refused` | native | preview |
 | 1004 | `Remove` | 对象 | — | 移除：不死亡、无幸存者、不计击杀 | none | v1 |
@@ -959,16 +962,16 @@ Ares 动作（未启用 Ares 时为 `Unsupported`）：
 | 1022 | `Modify` | 对象或 `House` | `id` 属性，`arg` 运算（`ModifierOp`），`arg2` 组，`value` 值，`value2` 帧数；`other` 来源（可选） | 加修饰器，同 `modify`；返回修饰器 | none | v1 |
 | 1023 | `RemoveModifiers` | 对象或 `House` | `arg2` 组；`id` 非 −1 时只限该属性 | 移除本模块来源在该组的修饰器 | none | v1 |
 | 1024 | `SetVar` | 对象、`House` 或 — | `id` 变量，`value` 值 | 写变量：对象作用域取目标对象，所属方作用域取 `House` 目标（为 0 时同 `ActionParams.house`），全局作用域忽略目标；同 `var_set` | none | v1 |
-| 1025 | `DetonateWeapon` | 格子 | `id` 武器；`other` 来源（可选） | 在格子中心直接引爆武器，不生成抛射体 | native | v1 |
+| 1025 | `DetonateWeapon` | 格子 | `id` 武器；`other` 来源（可选） | 在格子中心直接引爆一发该武器，没有飞行过程。从 0.6.12 起为完整引爆：范围伤害、辐射（`RadLevel`）和抛射体的 `ShrapnelWeapon`，条件与正常开火命中相同。目标是对象时，它就是弹头的目标：`MindControl`、`Temporal` 等自带效果的弹头作用于该对象，不再造成范围伤害，目标是普通格子时则不起作用。`Parasite` 不会寄生，`Airburst` 和 `Cluster` 不会增加弹数。只要范围伤害时用 `DetonateWarhead` | native | v1 |
 | 1026 | `DetonateWarhead` | 格子 | `id` 弹头，`value` 伤害；`other` 来源（可选） | 弹头范围伤害 | native | v1 |
-| 1027 | `CreateProjectile` | 对象或格子（起点） | `extra` 一个 `ProjectileSpec`；`other` 来源（击杀和经验归属，可为 0） | 从 `origin` 给出的位置创建抛射体，失败为 0；仅代码；返回抛射体 | native | later |
-| 1028 | `DetonateProjectile` | `Projectile` | — | 立即引爆 | native | later |
-| 1029 | `RemoveProjectile` | `Projectile` | — | 移除，不引爆 | none | later |
+| 1027 | `CreateProjectile` | 对象或格子（起点） | 0.6.14：`extra` 一个 `ProjectileSpec`；`other` 来源（击杀和经验归属，可为 0）；`value` 发射速度，lepton 每帧（0 用武器的速度） | 从 `origin` 给出的位置创建抛射体，失败为 0；没有武器（−1）时必须给 `value`，不造成伤害，仍引发 `Detonated`；仅代码；返回抛射体 | native | preview |
+| 1028 | `DetonateProjectile` | `Projectile` | — | 0.6.14：在当前位置立即引爆 | native | preview |
+| 1029 | `RemoveProjectile` | `Projectile` | — | 0.6.14：移除，不引爆 | none | preview |
 | 1030 | `EndFor` | `House` | `arg` 结果（`Outcome`） | 让该所属方胜利或失败 | none | v1 |
 | 1031 | `SetScore` | `House` | `value` 分数 | 设定分数 | none | v1 |
 | 1032 | `AddScore` | `House` | `value` 分数 | 增加分数 | none | v1 |
 | 1033 | `Log` | — | `text` | 写一行游戏内日志 | none | v1 |
-| 1034 | `Convert` | 对象 | `id` 类型，`value2` 帧数（0 永久；大于 0 时到期变回） | 改变类型，同 Ares 类型转换；与传送和运动互斥 | native | v1 |
+| 1034 | `Convert` | 对象 | `id` 类型，`value2` 帧数（0 永久；大于 0 时到期变回） | 改变类型，同 Ares 类型转换；启用 Phobos 时，奴隶、子机池和类型自带的 Phobos AttachEffect 也随新类型更新（0.6.11）；与传送和运动互斥 | native | v1 |
 | 1035 | `Push` | 对象 | `cell` 方向目标，`value` 距离（lepton；负数为远离；至多 2,048；0 结束推动），`value2` 帧数（1..255；0 或负数为每 64 lepton 一帧） | 沿地面推动使用 Drive、Ship、Walk、Mech 或 Hover 移动方式的车辆或步兵，叠加到它自己的移动上：每帧在移动方式的处理处、没有进行中的一步时，按 `MoveFrame` 一步的方式移动一份距离；某一步被拒绝时推动结束。新的推动替换旧的；传送、变形或离开游戏时结束。进行中时存档并计入哈希。其他对象和正在传送时为 `Refused`；不抛起 | native | preview |
 | 1036 | `Module` | 不限 | `id` 分派键；`text` 参数文本（可省略） | 运行模块动作，在模块阶段排队；记录的 `target` 为触发器中的目标选择，`args` 为参数文本的字符串 ID；具名节写作 `Action=Wasm:name` 或 `Action=Wasm:name(目标,文本)`，地图写作动作 1036（不带参数） | none | v1 |
 | 1037 | `CreateTeamUnlimited` | `House` | `id` TeamType | 启动小队，不受 Max 限制（同脚本动作 18）；返回小队 | native | later |
@@ -976,6 +979,8 @@ Ares 动作（未启用 Ares 时为 `Unsupported`）：
 | 1039 | `AddTeamMember` | 对象 | `other` 小队 | 加入小队，执行准入检查 | none | later |
 | 1040 | `RemoveTeamMember` | 对象 | — | 离开所在小队 | none | later |
 | 1042 | `RaiseEvent` | 对象（对象事件）或不限（全局事件） | `id` 事件 ID；`other`、`value`、`value2`、`house` 写入记录 | 引发模块事件 `ModuleEvent`（[RFC 6h](0001-wasm-extension-modules.md#6h-ini-注册)）；对象事件的目标不是存在的对象为 `Gone`；事件 ID 未注册为非法参数；INI 写作 `RaiseEvent(目标,事件名,value,value2)` | none | v1 |
+| 1043 | `AttachRoutine` | 对象 | `id` `RoutineKind`（0 `Retreat`、1 `Kite`、2 `SpyApproach`、3 `AirSplit`）；`arg` 血量下限千分比（0 默认 250，−1 关闭下限——对 `Retreat` 为无条件撤退至集结点或脱离威胁，`1..=1000`）；`arg2` 保持距离格数（0 默认 3，`1..=64`）；`value` 威胁扫描半径格数（0 默认 8，`1..=64`）；`value2` 步进间隔帧数（0 默认 15，`1..=600`）；`cell` 可选撤退集结点（`Retreat`/`Kite`，地图外返回 `NotFound`）；`other` 目标建筑（`SpyApproach` 必填，其余种类忽略）（仅代码） | 为单位挂载确定性的引擎侧微操例程（0.6.5，[RFC 6i](0001-wasm-extension-modules.md#6i-驱动所属方)），仅替换同模块来源原有例程，拒绝覆盖其他来源的例程；对建筑、`Kite`/`SpyApproach` 的飞行器、`AirSplit` 的非飞行器、`SpyApproach` 不合法的占领/渗透目标、人类/玩家控制/已战败所属方、违反机器人座位隔离或达到每来源 512 例程上限时为 `Refused`；未知 `RoutineKind` 或超界参数为非法参数 | none | preview |
+| 1044 | `DetachRoutine` | 对象 | `id` `RoutineKind`，或 −1 表示任意种类（仅代码） | 移除本模块来源在该对象上挂载且匹配 `id`（或 −1）的微操例程，未命中时幂等返回 `Ok(0)`（0.6.5）；对象不存在为 `Gone`，其他机器人座位的单位（或机器人座位以外的单位）为 `Refused`，−1 以外的未知 `RoutineKind` 为非法参数 | none | preview |
 | 1046 | `DetachAnim` | 对象 | `id` 动画，−1 表示全部（只限代码；INI 写一个动画名） | 移除本模块来源的 `AttachAnim` 在该对象上保持的动画 | none | preview |
 | 1045 | `SetFacing` | 对象 | `value` 车体朝向 0..255 | 通过当前移动方式转动车体（移动方式按转速转动的就转动，直接设定的就设定）；没有移动方式时为 `Refused` | none | preview |
 
@@ -1116,6 +1121,9 @@ AI 文档的读写层次见 [RFC 6d](0001-wasm-extension-modules.md#6d-ai)。运
 | 230 | 7.1 对象（0.2.0） | 230 `ImageOverride` |
 | 231..234 | 0.3.0：7.2 可修饰、7.5 所属方、7.7 类型 | 231 `BuildTimeMultiplier`, 232 `IgnorePrerequisites`, 233 `InstantProduction`, 234 `ProductionQueued` |
 | 240 | 0.5.0：7.8 全局引用（RFC 6j；235..239 见英文版） | 240 `SeatHouse` |
+| 241..242 | 0.6.0：7.1 对象、7.6 地格 | 241 `OnBridge`、242 `BridgeDeck` |
+| 243..247 | 0.6.10：7.5 所属方（RFC 6j） | 243 `BotStatus`、244 `BotSeat`、245 `BotFile`、246 `BotDigest`、247 `BotFrameOps` |
+| 248..249 | 0.6.14：7.2 可修饰属性 | 248 `TurretIdleFacing`、249 `TurretTurnLimit` |
 
 `TargetArmor`（7.2，preview）没有 ID：0.1.0 未实现。
 
@@ -1157,15 +1165,16 @@ AI 文档的读写层次见 [RFC 6d](0001-wasm-extension-modules.md#6d-ai)。运
 | `Cloaked` | bool | R | own | v1 | 完全隐形（隐形中、显形中读 0） |
 | `Moving` | bool | R | own | v1 |  |
 | `Facing` | int 0..255 | R | own | v1 | 车体朝向，刻度同地图单位的朝向和脚本动作 `ForceFacing` |
-| `TurretFacing` | int 0..255 | R | own | v1 | 炮塔朝向，刻度同 `Facing`；没有炮塔为 `Unsupported` |
+| `TurretFacing` | int 0..255 | W | own | v1 | 炮塔朝向，刻度同 `Facing`；没有炮塔为 `Unsupported`。写入（0.6.14，preview）让炮塔以自己的转速转向该方向，不超出 `TurretTurnLimit`；对象下一次瞄准或回正时接管。机器人写入为 `Refused` |
 | `Armor` | id（`Armor`） | R | own | v1 |  |
 | `Online` | bool | W | own | v1 | 建筑；同原版动作 61、62 |
 | `Destination` | ref | R | own | v1 | 移动目的地（格子或对象），没有为 0 |
 | `WeaponReady` | bool | R | own | v1 | 主武器冷却完毕 |
 | `Deployed` | bool | R | own | v1 | 已部署 |
+| `OnBridge` | bool | R | seen | v1 | 0.6.0。对象站在高桥桥面上（原生 OnBridge 标志）。低桥铺在地面上，所以从低桥上经过的对象读 0；它所在格的 `BridgeDeck` 读 2 |
 | `UnderConstruction` | bool | R | seen | v1 | 建筑正在建造动画中 |
 | `Parasite` | ref | R | own | v1 | 附着在它身上的寄生单位，没有为 0 |
-| `ControlGroup` | int | R | 客户端专用 | v1（阶段 2） | 本地编队号，没有为 −1；模拟中为 `Unsupported` |
+| `ControlGroup` | int | R | 客户端专用 | v1（阶段 2） | 本方对象的本地编队数字 `0..9`（0.6.4 起由模拟层实时投影接入），未编组、非本方对象或观战者为 −1；模拟中为 `Unsupported` |
 | `Visible` | bool | R（视点） | own | v1 | 视点所属方此刻能看到它：迷雾、隐形和侦测与该玩家的客户端一致（[RFC 6i](0001-wasm-extension-modules.md#6i-驱动所属方)） |
 | `Engage` | enum `EngageResult` | R（视点为对象，派生·高） | own | v1 | 视点对象作为射手能否打击它；视点须是对象，否则为 `Unsupported`；复用引擎的开火许可和伤害判定 |
 | `Selected` | bool | R | 客户端专用 | v1（阶段 2） | 本地选择；模拟中为 `Unsupported` |
@@ -1198,15 +1207,17 @@ AI 文档的读写层次见 [RFC 6d](0001-wasm-extension-modules.md#6d-ai)。运
 | `DamageReceivedExtra` | int | 0 | 加、乘、覆盖 | 受伤固定加值 | — | later |
 | `ReflectDamagePercent` | fixed | 0 | 加 | 反弹伤害 | `ReflectDamage`、`ReflectDamage.*` | later |
 | `RevengeWeapon` | id（武器） | −1 | 覆盖 | 复仇武器 | `RevengeWeapon`、`RevengeWeapon.*` | later |
-| `PrimaryWeapon`、`SecondaryWeapon` | id（武器） | 类型的武器 | 覆盖 | 替换武器 | — | later |
+| `PrimaryWeapon`、`SecondaryWeapon` | id（武器） | 类型的武器 | 覆盖；规则里没有的 ID 返回 `NotFound` | 0.6.14：替换对象自身该槽位的武器，任何等级都一样，作用于选武器、射程、开火和连发；炮口位置仍用类型的。读取得到当前使用的武器，没有为 −1。驻军、炮手（`WeaponCount=`）和 0、1 以外的蓄力槽位不变。武器需要对象没有的管理器时（心灵控制、超时空抹除、寄生、子机、空袭），该功能不起作用 | — | preview |
 | `Unkillable` | bool | 0 | 覆盖 | 阻止死亡 | `Unkillable` | later（0.1.0：仅 Phobos 构建可用） |
 | `Cloakable` | bool | 类型的 `Cloakable` | 覆盖 | 隐形 | `Cloakable` | v1 |
 | `ForceDecloak` | bool | 0 | 覆盖 | 隐形 | `ForceDecloak` | v1 |
 | `DisableWeapons` | bool | 0 | 覆盖 | 禁止开火 | `DisableWeapons` | v1 |
-| `DisableTargeting` | bool | 0 | 覆盖 | 停止索敌 | — | later |
-| `Selectable` | bool | 1 | 覆盖 | 为 0 时无法被选中 | — | later |
-| `IgnoreOrders` | bool | 0 | 覆盖 | 无视玩家指令 | — | later |
-| `Targetable` | bool | 1 | 覆盖 | 为 0 时不可被选为目标 | — | later |
+| `DisableTargeting` | bool | 0 | 覆盖 | 0.6.14：对象不再自己选目标，也不还击；已有的目标和攻击指令不受影响 | — | preview |
+| `Selectable` | bool | 1 | 覆盖 | 0.6.14：为 0 时取消选中，并且无法被选中 | — | preview |
+| `IgnoreOrders` | bool | 0 | 覆盖 | 0.6.14：无视玩家和模块的指令。指令中属于它的部分以 `IgnoresOrders` 拒绝，其余单位照常执行。已在执行的计划路径，其后续各段不受影响 | — | preview |
+| `Targetable` | bool | 1 | 覆盖 | 0.6.14：为 0 时不会被索敌选中，也不能被指令攻击或开火；已在飞行的抛射体和范围伤害仍会命中 | — | preview |
+| `TurretIdleFacing` | int 0..255 | −1（无） | 覆盖 | 0.6.14：单位炮塔的静止方向，从车体朝向顺时针计，刻度同 `Facing`。没有修饰器时读到 −1，炮塔按原生行为回正（朝目的地，否则朝车体） | — | preview |
+| `TurretTurnLimit` | int 0..128 | 128 | 覆盖 | 0.6.14：单位炮塔与车体向两侧的最大夹角，刻度同 `Facing`；128 不限制，0 把炮塔固定在前方。静止的单位会转动车体，使目标进入限位；车体转动时带着炮塔走。坦克碉堡里的单位、已部署的单位和车体固定的类型不转动车体。建筑没有车体，不受影响 | — | preview |
 | `PenetratesForceShield` | bool | 0 | 覆盖 | 穿透力场护盾 | `PenetratesForceShield` | later |
 | `ImmunityFlags` | mask | 类型的免疫（`ImmuneToPsionics=`、`ImmuneToRadiation=`、`ImmuneToPoison=`、`ImmuneToPsionicWeapons=`、`Warpable=no`；有 Ares 时加上等级能力、`ImmuneToEMP=` 及其默认值和 `ImmuneToBerserk=`；无 Ares 时狂暴随 `ImmuneToPsionics=`） | 仅覆盖，位 0..6；其他操作或其他位返回 `Refused` | 免疫位：0 心灵控制、1 辐射、2 毒素、3 心灵、4 超时空、5 EMP、6 狂暴。覆盖逐位取代各处判定算出的免疫，因此也能去掉免疫：0 心灵控制的夺取、心灵控制器（超武）、Ares 永久心控和绑架后的所属方；1、2、3 辐射、毒素、心灵弹头的受伤判定，1 也包括辐射场伤害；4 超时空军团兵的抹除和超时空传送的 `Warpable=` 判定；5 Ares EMP；6 Psychedelic（狂暴）判定和毒气的开火判定 | —（`ArmorMultiplier.AllowWarheads` 倍率为 0 可覆盖一部分） | preview |
 | `TintColor` | int（`0xRRGGBB`） | 0 | 只能覆盖，其他操作或多余的位返回 `Refused` | 染色，所有观看者一样；客户端为 `seen`。它的 RGB565 字和 Phobos 护盾、AttachEffect 的染色按位或 | `Tint.Color` | preview |
@@ -1252,7 +1263,7 @@ Phobos 键为 `—` 的属性随模块功能开启（[RFC 14](0001-wasm-extensio
 
 ### 7.4 抛射体
 
-全部 `preview`。抛射体引用是对象句柄（种类 0），与单位共用创建序号；`find` 不列出抛射体。
+全部 `preview`。抛射体引用是对象句柄（种类 0），与单位共用创建序号。`find` 用范围 `Projectiles` 列出它们（0.6.14，[8.2](#82-搜索范围find)）。
 
 | 属性 | 值 | 读写 | 客户端 |
 | --- | --- | --- | --- |
@@ -1261,7 +1272,7 @@ Phobos 键为 `—` 的属性随模块功能开启（[RFC 14](0001-wasm-extensio
 | `X`、`Y`、`Z` | lepton | R | seen |
 | `VX`、`VY`、`VZ` | fixed：速度，定点数（16 位小数），lepton 每帧 | R | own |
 | `Source` | ref | R | own |
-| `Target` | ref | R | own |
+| `Target` | ref；写入（0.6.14）接受对象或格子，0 为 `Refused` | W | own |
 | `Data0`、`Data1` | int：16 字节模块数据，`Data0` 为第 0..7 字节，`Data1` 为第 8..15 字节，小端序；存档并计入哈希 | W | sim |
 
 ### 7.5 所属方
@@ -1289,6 +1300,12 @@ Phobos 键为 `—` 的属性随模块功能开启（[RFC 14](0001-wasm-extensio
 | `Factory.<Kind>.Queued` | int | R | own | v1 | 队列中的条目数 |
 | `Relation` | enum `Relation` | R（视点） | all | v1 | 盟友和敌人用带 `Relation` 子句的 `find` 列出 |
 | `PowerOutage` | bool | R | own | later | 可修饰（7.2） |
+| `Difficulty` | enum `Difficulty` | R | all | preview | 0.6.10：该所属方实际使用的难度（0 简单、1 普通、2 困难）：电脑座位为其等级，对局中有不止一个人类且 `CompEasyBonus=` 开启时再难一档（机器人座位从不加档）；战役玩家的所属方读到所选难度，与全局属性一致。与全局属性共用 ID（7.8） |
+| `BotStatus` | int | R | sim | preview | 0.6.10（[RFC 6j](0001-wasm-extension-modules.md#6j-机器人座位)“读取座位”）：0 没有机器人在玩该所属方，1 机器人已入座、还没跑第一帧，2 正在玩，3 已停止。通常由原生 AI 接管，RFC 0.5.3 之前的存档可能保留已停止机器人的控制权 |
+| `BotSeat` | int | R | sim | preview | 0.6.10：座位的 `raw_slot_index`（玩家看到的是座位号 + 1），机器人停止后不变；没有机器人时为 −1 |
+| `BotFile` | string | R | sim | preview | 0.6.10：机器人的文件名，与启动信息一致。没有机器人时返回 `NotFound`；槽位尚未保存文件名的旧存档中返回 `Unsupported` |
+| `BotDigest` | string | R | sim | preview | 0.6.10：机器人字节的 SHA-256，64 位小写十六进制。没有机器人时返回 `NotFound` |
+| `BotFrameOps` | int | R | sim | preview | 0.6.10：机器人上一次成功完成的 `on_frame` 所用的运算次数，来自各运行时计数一致的加载期计量器；第一帧之前和没有机器人时为 0 |
 
 ### 7.6 格子
 
@@ -1305,6 +1322,7 @@ Phobos 键为 `—` 的属性随模块功能开启（[RFC 14](0001-wasm-extensio
 | `Waypoint` | int | R | all | v1 | 该格的路径点编号，没有为 −1 |
 | `Zone.<MovementZone>` | int | R | all | v1 | 该移动区域下的连通编号：两格编号相等即可达；每个 `MovementZone` 一个 |
 | `Obstructed` | bool | R | seen | v1 | 被建筑、墙或不可通过的覆盖物占据 |
+| `BridgeDeck` | int | R | seen | v1 | 0.6.0。该格上立着的桥：1 为高桥桥面（地格的结构桥标志，坍塌时清除、修复时重新设置），2 为低桥（未坍塌的木制或水泥低桥构件；桥头构件读 0），0 为无。高桥桥面即使压在低桥构件上也读 1。坍塌遍历到绑定格子所在桥段时，该格收到原版事件 31；塌了哪些格子要读 `BridgeDeck` |
 
 ### 7.7 类型与规则
 
@@ -1524,7 +1542,7 @@ Ares 和 Phobos 的键尚未分类。
 
 | # | 范围 | 结果 | 顺序 | 客户端 |
 | --- | --- | --- | --- | --- |
-| 0 | `Objects` | 单位和建筑的句柄（0.1.0 不列出抛射体） | 创建序号 | seen |
+| 0 | `Objects` | 单位和建筑的句柄（抛射体用范围 9） | 创建序号 | seen |
 | 1 | `Houses` | 所属方句柄 | 所属方数组顺序 | all |
 | 2 | `Cells` | 格子引用 | 格子下标（先 y 后 x） | 本玩家能看到的格子 |
 | 3 | `Types` | `type` 为种类通配引用时为该名字种类的全部类型引用，为具体类型时只有它，为 0 时为非法参数（如带 `Buildable=1` 子句列出可建造类型，带 `Category` 子句筛选步兵、载具、飞行器或建筑） | 类型 ID | all |
@@ -1533,6 +1551,7 @@ Ares 和 Phobos 的键尚未分类。
 | 6 | `Tags` | 标签句柄 | 创建序号 | sim |
 | 7 | `Modifiers` | 修饰器句柄 | 加入顺序 | sim |
 | 8 | `SuperWeapons` | 超级武器句柄 | 创建序号 | own |
+| 9 | `Projectiles` | 0.6.14：抛射体句柄；`type` 为抛射体类型，`owner` 为来源的所属方 | 创建序号 | sim |
 
 ### 8.3 枚举
 
@@ -1554,7 +1573,7 @@ Ares 和 Phobos 的键尚未分类。
 | 11 | `Layer` | `Underground`、`Surface`、`Ground`、`Air`、`Top`（水面是地形类型，不是层） |
 | 12 | `LandType` | `Clear`、`Road`、`Water`、`Rock`、`Wall`、`Tiberium`、`Beach`、`Rough`、`Ice`、`Railroad`、`Tunnel`、`Weeds` |
 | 13 | `SpeedType` | INI 键 `SpeedType` 的取值；每个对应一个 `Passable.<SpeedType>` 格子属性 |
-| 14 | `Difficulty` | `Easy`、`Normal`、`Hard`（全局引用的 `Difficulty` 属性；触发器难度用 `TriggerDef.difficulty` 掩码） |
+| 14 | `Difficulty` | `Easy`、`Normal`、`Hard`（全局引用和所属方的 `Difficulty` 属性；触发器难度用 `TriggerDef.difficulty` 掩码） |
 | 15 | `TagRepeat` | 0 `OneTimeOr`、1 `OneTimeAnd`、2 `Repeating`（原版标签的重复类型） |
 | 16 | `Rank` | 0 `Rookie`、1 `Veteran`、2 `Elite` |
 | 17 | `Outcome` | 0 `Win`、1 `Lose` |
@@ -1568,6 +1587,8 @@ Ares 和 Phobos 的键尚未分类。
 | 25 | `Domain` | 位：0 `Production`、1 `Forces`、2 `Abilities`、3 `SuperWeapons`（[RFC 6i](0001-wasm-extension-modules.md#6i-驱动所属方)） |
 | 26 | `RefuseReason` | 0 `Other`、1 `Gone`、2 `IgnoresOrders`、3 `IllegalTarget`、4 `Prerequisite`、5 `CannotAfford`、6 `QueueFull`、7 `CannotPlace`、8 `NotReady`、9 `Vetoed`（`CommandAllowed` 或 `ProductionQueued` 否决）、10 `RateLimited` |
 | 27 | `EngageResult` | 0 `Ok`、1 `Illegal`、2 `OutOfRange`、3 `NoDamage` |
+| 28 | `CommandIssuer` | 0 `Player`、1 `ClientModule`（本机 `client_send_order` 在 `SimEvent` 投递时尽力本地标记）、2 `SimModule`（模拟模块的 `order`、挂载的微操例程或 VERA AI 指挥官）（`Commanded.id`，0.6.4） |
+| 29 | `RoutineKind` | 0 `Retreat`、1 `Kite`、2 `SpyApproach`、3 `AirSplit`（`AttachRoutine` 1043 / `DetachRoutine` 1044 的 `id`，0.6.5） |
 
 **指令**（`Command`，`Order` 的字段，用于 `order` 和 `client_send_order`）；`—` 的字段为 0，不符合本表的指令为 `Refused`；层级见第 9 节：
 
@@ -1601,8 +1622,13 @@ Ares 和 Phobos 的键尚未分类。
 | 25 | `Enter` | 对象 | — | 单位 |
 | 26 | `Harvest` | 格子 | — | 采矿车 |
 | 27 | `TakeProduct` | — | 工厂种类（`Factory.<Kind>` 的序号：0 `Building` … 5 `Aircraft`） | 无 |
+| 28 | `PlanWaypoint` | `value` 中的命令所要的目标；`Guard` 为对象或格子 | 路点的命令：0 `Move`、1 `MoveToObject`、3 `Attack`、4 `AttackMove`、5 `Guard`、17 `CaptureBuilding`、18 `PlantC4`、21 `ForceAttackCell`、25 `Enter` 或 26 `Harvest` | 单位 |
+| 29 | `PlanConnect` | 该所属方已计划的路点所在的格子或对象 | — | 单位 |
+| 30 | `PlanCommit` | — | — | 无 |
 
-`Scatter` 让单位向旁边让开一小段，和散开键一样。`TogglePrimaryFactory` 切换工厂的主工厂标记，和点击一座非主工厂一样。`Enter` 登上运输载具，或进入碉堡、维修厂、矿石精炼厂、回收厂（Grinder），和点击目标一样。
+`UndeployBuilding` 把建筑收回成它的 `UndeploysInto=` 单位，和玩家点击收起一样。建造厂只为其所属方的玩家收起，且只在多人对局、开启基地车重新部署时；模块认领了该所属方的 `Production` 时（机器人在自己座位上就是如此），`order` 算作该玩家的指令（0.6.8）。`Scatter` 让单位向旁边让开一小段，和散开键一样。`TogglePrimaryFactory` 切换工厂的主工厂标记，和点击一座非主工厂一样。`Enter` 登上运输载具，或进入碉堡、维修厂、矿石精炼厂、回收厂（Grinder），和点击目标一样。
+
+`PlanWaypoint`、`PlanConnect` 和 `PlanCommit` 是玩家的计划模式，只用于 `order`（[RFC 第 6g 节](0001-wasm-extension-modules.md#6g-所属方指令)）。`PlanWaypoint` 在每个单位的路径上加一个路点，和在计划模式中用 `value` 里的命令点击一样：单位在那里执行这条命令，然后走向下一个路点。`PlanConnect` 是点击一个已计划的路点：在单位自己的路径上就在那里闭合成循环，没有路径的单位则从这个路点起加入那条路径。`PlanCommit` 退出计划模式：所属方的路径开始执行。
 
 ## 9. 版本 1 清单
 
@@ -1610,8 +1636,9 @@ Ares 和 Phobos 的键尚未分类。
 
 | 表 | `v1` | `later` 或随阶段 2 |
 | --- | --- | --- |
-| 模拟导入 | 全部 24 个（`send_notify` 随阶段 2 加入） | — |
+| 模拟导入 | 全部 25 个（`send_notify` 随阶段 2 加入，`budget_left` 随 0.6.3 加入） | — |
 | 模拟导出 | 全部 7 个（`on_message` 随阶段 2 加入） | — |
+| 客户端导入 | 全部 23 个（`client_status` 随 0.2.0 加入，`client_budget_left` 随 0.6.3 加入，`client_rules_get` 随 0.6.6 加入） | — |
 | 原版和 Ares 动作 | 1、2、4、5、7、8、10..12、14、16..18、20..35、41..48、51、53..73、76..80、82..90、92..97、100..110、112、114..118、125、127..129、131..145、148、149 | 其余 |
 | TechnoType 属性 | `Name`、`Category`、`Buildable`、`Strength`、`Cost`、`Points`、`Soylent`、`Speed`、`ROT`、`Crushable`、`Selfhealing`、`Explodes`、`Power`、`Sight`、`Ammo`、`InitialAmmo`、`Storage`、`Passengers`、`SizeLimit`、`TechLevel` | 其余 |
 | Weapon 属性 | `Name`、`Damage`、`ROF`、`Burst`、`MinimumRange`、`Range` | 其余 |

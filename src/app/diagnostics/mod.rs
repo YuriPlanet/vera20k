@@ -2,6 +2,7 @@
 //! shell/tactical capture harnesses. Match-lifetime diagnostic replay lives
 //! in `app::match_diagnostics`.
 
+#[cfg(feature = "telemetry-dashboard")]
 pub(crate) use vera20k_app_presentation::app::diagnostics::debug_overlays;
 #[cfg(feature = "video")]
 pub(crate) use vera20k_app_tactical_capture::app::diagnostics::replay_video;

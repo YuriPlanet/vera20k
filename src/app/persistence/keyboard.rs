@@ -88,9 +88,9 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
-    fn cncnet_profile_keyboard_startup_keeps_the_initial_system_keys() {
+    fn external_profile_keyboard_startup_keeps_the_initial_system_keys() {
         let root =
-            std::env::temp_dir().join(format!("vera-cncnet-keyboard-{}", std::process::id()));
+            std::env::temp_dir().join(format!("vera-external-keyboard-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let bytes = b"[Hotkey]\nStopObject=88\n";
         std::fs::write(root.join("VERA.INI"), bytes).unwrap();

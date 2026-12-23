@@ -142,7 +142,7 @@ fn stock_airburst_tail_matches_native_children_rng_and_cleanup() {
         );
         assert_eq!(child.arm_timer().start_frame(), 100);
         assert_eq!(child.arm_timer().duration(), 0);
-        assert!(child.in_logic_vector());
+        assert!(world.in_logic_vector(child.id()));
     }
     assert_eq!(
         world.scenario_rng.native_state_hex(),

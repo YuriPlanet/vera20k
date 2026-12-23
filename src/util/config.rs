@@ -67,6 +67,54 @@ pub struct GameConfig {
     pub gameplay: GameplayConfig,
     /// Local player profile (name pre-filled into skirmish/multiplayer setup).
     pub profile: ProfileConfig,
+    /// How finished diagnostic replay segments are retained on disk.
+    pub replay: ReplayConfig,
+}
+
+/// How finished diagnostic replay segments under `replays/` are retained.
+///
+/// The engine always writes each segment as plain JSON first. This setting
+/// only controls what happens to *older* segments afterwards: gzip them and
+/// delete the oldest. It is app-owned bookkeeping, never simulation input.
+///
+/// `[VERA] CompressReplays=` is explicit so a player can keep every finished
+/// match plainly readable. When compression is off no primary segment in the
+/// `replays/` root is archived or deleted, so the newest one is always
+/// identifiable by its file name and modification time. The separate `replays/recent/` history
+/// index (used by the in-game replay list) is unaffected and stays compressed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReplayConfig {
+    /// Gzip older segments and prune beyond `keep_segments`, or keep every
+    /// segment as plain JSON. Defaults to `true` for compatibility.
+    pub compress: bool,
+    /// Total segments kept when `compress` is on (gzip included).
+    pub keep_segments: usize,
+    /// Newest segments left as plain JSON when `compress` is on.
+    pub keep_plain_segments: usize,
+}
+
+impl Default for ReplayConfig {
+    fn default() -> Self {
+        Self {
+            compress: true,
+            keep_segments: 20,
+            keep_plain_segments: 5,
+        }
+    }
+}
+
+impl ReplayConfig {
+    /// Clamp counts to a safe range: at least one segment is kept, and the
+    /// plain count never exceeds the total. Applied at load time so a bad
+    /// hand-edited value cannot delete the segment just written.
+    pub fn normalized(mut self) -> Self {
+        self.keep_segments = self.keep_segments.max(1);
+        // Keep at least the newest segment plain: the replay-history archive
+        // reads that exact .json path right after the flush, so gzipping it
+        // here would make the archive step fail.
+        self.keep_plain_segments = self.keep_plain_segments.clamp(1, self.keep_segments);
+        self
+    }
 }
 
 /// Local player profile settings.
@@ -181,6 +229,31 @@ impl PathsConfig {
         self.settings_dir.join("Bots")
     }
 
+    /// Player-installed co-pilot client modules (`ui.wasm`, RFC 0001 6i / 10).
+    pub fn copilots_dir(&self) -> PathBuf {
+        if cfg!(all(
+            feature = "wasm",
+            target_arch = "wasm32",
+            target_os = "unknown"
+        )) {
+            return PathBuf::from(WEB_COPILOTS_DIR);
+        }
+        self.settings_dir.join("Copilots")
+    }
+
+    /// Co-pilot module search folders in priority order: the player's writable
+    /// [`Self::copilots_dir`] first, then any read-only bundled `Copilots/`
+    /// resource folder shipped beside the packaged application.
+    pub fn copilots_dirs(&self) -> Vec<PathBuf> {
+        let user = self.copilots_dir();
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        let bundled = bundled_copilots_dir()
+            .filter(|dir| resolved_directory(dir) != resolved_directory(&user));
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let bundled: Option<PathBuf> = None;
+        std::iter::once(user).chain(bundled).collect()
+    }
+
     /// VERA's own pictures of maps for the setup screens' previews, by each
     /// map's SHA-256 (`app::map_picture`).
     pub fn map_pictures_dir(&self) -> PathBuf {
@@ -220,6 +293,16 @@ pub const WEB_MODS_DIR: &str = "/mods";
 /// The browser build's Bots folder (`PathsConfig::bots_dir`).
 pub const WEB_BOTS_DIR: &str = "/bots";
 
+/// The browser build's Copilots folder (`PathsConfig::copilots_dir`).
+pub const WEB_COPILOTS_DIR: &str = "/copilots";
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn bundled_copilots_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let program = exe.parent()?;
+    crate::util::platform_dir::packaged_resource_dir(program, "Copilots")
+}
+
 /// Shared by packaged and direct launches. No writable setting defaults to
 /// the retail installation, even when VERA's executable is installed there.
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -240,9 +323,19 @@ pub fn default_settings_dir() -> Result<PathBuf> {
         .context("no Android data directory: android_main must call entry::adopt_android_data_dir")
 }
 
+#[cfg(target_os = "horizon")]
+pub fn default_settings_dir() -> Result<PathBuf> {
+    // Horizon has no HOME; the Switch shell sets platform_dir to the selected
+    // SD profile folder before the engine starts.
+    Ok(crate::util::platform_dir::get()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("sdmc:/switch/vera20k")))
+}
+
 #[cfg(not(any(
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
-    target_os = "android"
+    target_os = "android",
+    target_os = "horizon"
 )))]
 pub fn default_settings_dir() -> Result<PathBuf> {
     if cfg!(target_os = "windows") {
@@ -273,10 +366,24 @@ fn linux_data_home(xdg_data_home: Option<std::ffi::OsString>, home: &Path) -> Pa
         .unwrap_or_else(|| home.join(".local/share"))
 }
 
+/// Whether `path` names a place of its own rather than one under another.
+///
+/// Horizon spells the SD card's root `sdmc:/`, which `Path::is_absolute` does
+/// not recognise: it only knows a leading `/`. Keeping `sdmc:` rooted stops
+/// `join_folder` from doubling it into `sdmc:/switch/vera20k/sdmc:/game`.
+fn is_rooted(path: &Path) -> bool {
+    path.is_absolute()
+        || path.to_str().is_some_and(|text| {
+            text.as_bytes()
+                .get(..6)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"sdmc:/"))
+        })
+}
+
 /// Join a rebased path even before a first-run profile directory exists.
 /// A parent component after a real symlink must retain its filesystem meaning.
 fn join_folder(base: &Path, path: &Path) -> PathBuf {
-    if path.is_absolute() {
+    if is_rooted(path) {
         return path.to_owned();
     }
     let mut result = base.to_owned();
@@ -392,6 +499,9 @@ impl GameConfig {
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     pub fn load_with_game(game: Option<&Path>) -> Result<Self> {
         let working = std::env::current_dir()?;
+        #[cfg(target_os = "horizon")]
+        let exe = working.join("vera20k-client.nro");
+        #[cfg(not(target_os = "horizon"))]
         let exe = std::env::current_exe()?;
         // The launcher sets these only in the game child's environment.
         // Never patch the player's saved profile for one match.
@@ -435,7 +545,15 @@ impl GameConfig {
     pub fn path() -> Option<PathBuf> {
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         return Some(profile_path(&default_settings_dir().ok()?));
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        #[cfg(target_os = "horizon")]
+        {
+            let working = std::env::current_dir().ok()?;
+            return Self::path_for(&working, &working.join("vera20k-client.nro")).ok();
+        }
+        #[cfg(not(any(
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+            target_os = "horizon"
+        )))]
         Self::path_for(
             &std::env::current_dir().ok()?,
             &std::env::current_exe().ok()?,
@@ -464,7 +582,9 @@ impl GameConfig {
         let source = ProfileSource::locate(working, executable)?;
         #[cfg(target_os = "android")]
         let fallback = android_unconfigured_asset_root()?;
-        #[cfg(not(target_os = "android"))]
+        #[cfg(target_os = "horizon")]
+        let fallback = PathBuf::from("sdmc:/game");
+        #[cfg(not(any(target_os = "android", target_os = "horizon")))]
         let fallback = retail_asset_root_from_executable(executable)?;
         let mut config = Self::read_profile(
             &source.directory,
@@ -700,12 +820,12 @@ impl ProfileSource {
         if let Some(dir) = std::env::var_os("VERA20K_SETTINGS_DIR").filter(|p| !p.is_empty()) {
             return Self::discover(vec![working.join(dir)], default_settings_dir());
         }
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "horizon"))]
         let beside = {
             let _ = executable;
             default_settings_dir()?
         };
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "horizon")))]
         let beside = retail_asset_root_from_executable(executable)?;
         let mut folders = vec![working.to_owned(), beside];
         folders.dedup();
@@ -728,7 +848,7 @@ impl ProfileSource {
             // an installation without an available platform data directory.
             if (directory.join("Cargo.toml").is_file()
                 || default.is_err()
-                || cfg!(target_os = "android"))
+                || cfg!(any(target_os = "android", target_os = "horizon")))
                 && (fs::exists(directory.join(legacy::ORIGINAL))
                     || fs::exists(directory.join(legacy::OLD_FILE)))
             {
@@ -753,7 +873,7 @@ pub fn android_unconfigured_asset_root() -> Result<PathBuf> {
 }
 
 /// Return the directory that retail `WinMain` makes its file-search root.
-#[cfg(any(not(target_os = "android"), test))]
+#[cfg(any(not(any(target_os = "android", target_os = "horizon")), test))]
 fn retail_asset_root_from_executable(executable: &Path) -> Result<PathBuf> {
     executable
         .parent()
@@ -1667,5 +1787,69 @@ mod tests {
         assert_eq!(cfg.ini.profile, IniProfile::Custom);
 
         println!("VERA20K_FORCE_RA2_CHILD=done");
+    }
+
+    #[test]
+    fn sdmc_paths_are_treated_as_rooted_when_joining() {
+        assert!(is_rooted(Path::new("sdmc:/game")));
+        assert!(is_rooted(Path::new("SDMC:/switch/vera20k")));
+        assert!(!is_rooted(Path::new("sdmc:relative")));
+        assert!(!is_rooted(Path::new("saves/slot.bin")));
+        assert_eq!(
+            join_folder(Path::new("sdmc:/switch/vera20k"), Path::new("sdmc:/game")),
+            Path::new("sdmc:/game")
+        );
+    }
+
+    #[test]
+    fn replay_retention_defaults_and_explicit_values() {
+        // No key: compatibility defaults.
+        let cfg = StartupIni::new(b"")
+            .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+            .unwrap();
+        assert_eq!(
+            cfg.replay,
+            ReplayConfig {
+                compress: true,
+                keep_segments: 20,
+                keep_plain_segments: 5,
+            }
+        );
+
+        // Explicit off plus custom counts.
+        let cfg = StartupIni::new(
+            b"[VERA]\nCompressReplays=no\nReplayKeepSegments=50\nReplayKeepPlain=40\n",
+        )
+        .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+        .unwrap();
+        assert_eq!(
+            cfg.replay,
+            ReplayConfig {
+                compress: false,
+                keep_segments: 50,
+                keep_plain_segments: 40,
+            }
+        );
+
+        // Counts are clamped so a bad value cannot delete the just-written
+        // segment or leave more "plain" than "total".
+        let cfg = StartupIni::new(b"[VERA]\nReplayKeepSegments=0\nReplayKeepPlain=9\n")
+            .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+            .unwrap();
+        assert_eq!(cfg.replay.keep_segments, 1);
+        assert_eq!(cfg.replay.keep_plain_segments, 1);
+        // keep_plain has a floor of 1 so the just-written segment stays plain
+        // for the replay-history archive step.
+        let cfg = StartupIni::new(b"[VERA]\nReplayKeepPlain=0\n")
+            .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+            .unwrap();
+        assert_eq!(cfg.replay.keep_plain_segments, 1);
+
+        // A bad boolean is rejected, not silently defaulted.
+        assert!(
+            StartupIni::new(b"[VERA]\nCompressReplays=maybe\n")
+                .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+                .is_err()
+        );
     }
 }

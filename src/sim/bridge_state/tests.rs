@@ -86,7 +86,10 @@ fn high_record_fixture(
     terrain
 }
 
-fn render_overlay(overlay: Option<u8>, state_byte: u8) -> OverlayCell {
+fn render_overlay(
+    overlay: Option<crate::rules::overlay_types::OverlayId>,
+    state_byte: u8,
+) -> OverlayCell {
     OverlayCell {
         overlay_id: overlay,
         overlay_data: state_byte,

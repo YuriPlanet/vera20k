@@ -62,7 +62,8 @@ mod projectiles;
 pub(crate) use projectiles::*;
 
 mod particles;
-pub(crate) use particles::*;
+#[cfg(feature = "perf")]
+pub(crate) use particles::ParticleBuildStats;
 pub use particles::ParticleDrawObservation;
 
 mod voxel_anims;

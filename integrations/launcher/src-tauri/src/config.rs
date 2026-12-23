@@ -318,6 +318,8 @@ pub struct LauncherConfig {
     #[serde(default = "default_true")]
     pub auto_check_updates: bool,
     #[serde(default)]
+    pub share_launcher_counts: bool,
+    #[serde(default)]
     pub skipped_engine_version: Option<String>,
     #[serde(default)]
     pub skipped_launcher_version: Option<String>,
@@ -420,6 +422,7 @@ impl Default for LauncherConfig {
             favorite_replays: Vec::new(),
             saved_map_seeds: Vec::new(),
             auto_check_updates: true,
+            share_launcher_counts: false,
             skipped_engine_version: None,
             skipped_launcher_version: None,
             discord_rpc_enabled: false,
@@ -558,9 +561,18 @@ fn config_file_path() -> PathBuf {
     app_config_dir().join("config.json")
 }
 
+// Native window and updater changes must read the latest saved settings
+// inside the same critical section as their write. Otherwise a stale copy
+// can undo a reporting opt-out made in the settings window.
+static CONFIG_IO: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn load_config() -> LauncherConfig {
-    let path = config_file_path();
-    if let Ok(raw) = fs::read_to_string(&path) {
+    let _guard = CONFIG_IO.lock().unwrap_or_else(|e| e.into_inner());
+    read_settings(&config_file_path())
+}
+
+fn read_settings(path: &Path) -> LauncherConfig {
+    if let Ok(raw) = fs::read_to_string(path) {
         if let Ok(mut cfg) = serde_json::from_str::<LauncherConfig>(&raw) {
             // Auto-heal missing or invalid paths on startup if a local install exists.
             let needs_bin = cfg
@@ -604,13 +616,28 @@ pub fn load_config() -> LauncherConfig {
 }
 
 pub fn save_config(cfg: &LauncherConfig) -> Result<(), String> {
-    let dir = app_config_dir();
-    fs::create_dir_all(&dir).map_err(|e| format!("Failed to create config dir: {e}"))?;
+    let _guard = CONFIG_IO.lock().map_err(|_| "Settings unavailable")?;
+    write_settings(&config_file_path(), cfg)
+}
+
+pub fn update_config(edit: impl FnOnce(&mut LauncherConfig)) -> Result<(), String> {
+    update_settings(&config_file_path(), edit)
+}
+
+fn update_settings(path: &Path, edit: impl FnOnce(&mut LauncherConfig)) -> Result<(), String> {
+    let _guard = CONFIG_IO.lock().map_err(|_| "Settings unavailable")?;
+    let mut cfg = read_settings(path);
+    edit(&mut cfg);
+    write_settings(path, &cfg)
+}
+
+fn write_settings(path: &Path, cfg: &LauncherConfig) -> Result<(), String> {
+    let dir = path.parent().ok_or("Missing config directory")?;
+    fs::create_dir_all(dir).map_err(|e| format!("Failed to create config dir: {e}"))?;
     let mut normalized = cfg.clone();
     // Preserve persisted window_bounds when frontend saveConfig() omits them.
     if normalized.window_bounds.is_none() {
-        let existing_path = config_file_path();
-        if let Ok(raw) = fs::read_to_string(&existing_path) {
+        if let Ok(raw) = fs::read_to_string(path) {
             if let Ok(existing) = serde_json::from_str::<LauncherConfig>(&raw) {
                 normalized.window_bounds = existing.window_bounds;
             }
@@ -629,7 +656,7 @@ pub fn save_config(cfg: &LauncherConfig) -> Result<(), String> {
     normalized.menu_music_volume = clamp_menu_music_volume(normalized.menu_music_volume);
     let json = serde_json::to_string_pretty(&normalized)
         .map_err(|e| format!("Failed to serialize config: {e}"))?;
-    fs::write(config_file_path(), json).map_err(|e| format!("Failed to write config: {e}"))
+    fs::write(path, json).map_err(|e| format!("Failed to write config: {e}"))
 }
 
 /// Validates a Yuri's Revenge retail folder by checking for `ra2md.mix` (case-insensitive).
@@ -1166,6 +1193,40 @@ mod tests {
     }
 
     #[test]
+    fn native_settings_updates_keep_the_latest_opt_out_under_the_write_lock() {
+        let dir = std::env::temp_dir().join(format!("launcher-settings-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("config.json");
+        let binary = dir.join("game");
+        fs::write(&binary, []).unwrap();
+        fs::write(dir.join("ra2md.mix"), []).unwrap();
+        let cfg = LauncherConfig {
+            share_launcher_counts: true,
+            vera_bin: Some(binary.to_string_lossy().into_owned()),
+            ra2_dir: Some(dir.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        write_settings(&path, &cfg).unwrap();
+        update_settings(&path, |c| c.share_launcher_counts = false).unwrap();
+        update_settings(&path, |c| {
+            assert!(CONFIG_IO.try_lock().is_err());
+            assert!(!c.share_launcher_counts);
+            c.window_bounds = Some(WindowBounds {
+                width: 1200,
+                height: 800,
+                x: 10,
+                y: 30,
+                maximized: false,
+            });
+        })
+        .unwrap();
+        let saved = read_settings(&path);
+        assert!(!saved.share_launcher_counts);
+        assert_eq!(saved.window_bounds.unwrap().width, 1200);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn older_config_json_defaults_hide_on_launch_to_false() {
         let raw = r#"{"veraBin":null,"ra2Dir":null,"playerName":"Halvor","uiLang":"en","translateLang":"EN","activeMod":null}"#;
         let cfg: LauncherConfig = serde_json::from_str(raw).unwrap();
@@ -1225,6 +1286,7 @@ mod tests {
         assert_eq!(normalize_ui_lang_opt("sv_SE").as_deref(), Some("sv"));
         assert!(cfg.saved_map_seeds.is_empty());
         assert!(cfg.auto_check_updates);
+        assert!(!cfg.share_launcher_counts);
         assert!(cfg.skipped_engine_version.is_none());
         assert!(cfg.skipped_launcher_version.is_none());
         assert!(!cfg.discord_rpc_enabled);

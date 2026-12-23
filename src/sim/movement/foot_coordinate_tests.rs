@@ -149,7 +149,7 @@ fn world_queries_match_all_original_foot_coordinate_rows_and_snapshot() {
                 vec![],
                 vec![TubeFact::explicit((0, 0), exit, 0, vec![0])],
             ));
-            e.low_bridge_tube_state = Some(Box::new(LowBridgeTubeMovementState::for_test(
+            e.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
                 TubeId(0),
                 0,
                 NULL_COORD,
@@ -219,7 +219,7 @@ fn hover_reads_its_location_z_and_at_coord_ignores_tube_exit() {
     e.position.set_exact_z_leptons_for_test(None);
     e.position.set_z_for_test(1);
     assert_eq!(navigation_coordinate(&e, None).unwrap().z, 104);
-    e.low_bridge_tube_state = Some(Box::new(LowBridgeTubeMovementState::for_test(
+    e.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
         TubeId(0),
         0,
         NULL_COORD,
@@ -309,7 +309,7 @@ fn missing_foot_receiver_is_an_error_and_tube_does_not_hide_missing_descriptor()
     let mut e = entity(1, LocomotorKind::Drive, NULL_COORD, NULL_COORD);
     e.locomotor = None;
     assert!(navigation_coordinate(&e, None).is_err());
-    e.low_bridge_tube_state = Some(Box::new(LowBridgeTubeMovementState::for_test(
+    e.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
         TubeId(0),
         0,
         NULL_COORD,

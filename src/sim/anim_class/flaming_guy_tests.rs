@@ -161,7 +161,6 @@ fn scene(rules: &RuleSet, input: &Value) -> (Simulation, AnimId) {
         &mut sim.lifecycle_test_events,
         &mut sim.sound_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &mut sim.map.resolved_terrain,
         &sim.map.shared_cell_dummy,
         &mut sim.map.overlay_grid,
@@ -174,6 +173,7 @@ fn scene(rules: &RuleSet, input: &Value) -> (Simulation, AnimId) {
             ..AnimClassSpawnDescriptor::new(ty, rx, ry, sx, sy, z)
         },
         coord,
+        None,
     )
     .expect("reader-bound FLAMEGUY constructor");
     (sim, id)
@@ -417,7 +417,7 @@ fn admission_reads_wall_flag_and_raw_plane_without_reserving_a_cell() {
 
 fn anim_hash(anim: &AnimObject) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    anim.hash_before_display(&mut hasher);
+    anim.hash_state(true, &mut hasher);
     hasher.finish()
 }
 
@@ -436,9 +436,7 @@ fn runner_destination_progress_and_fall_survive_serde_and_affect_world_hash() {
         .expect("runner owns retained state");
     assert!(retained.destination.is_some() && retained.fall.falling());
     let encoded = serde_json::to_vec(&before).unwrap();
-    let mut restored: AnimObject = serde_json::from_slice(&encoded).unwrap();
-    // Normal load reconstructs this skipped cache from the LogicVector.
-    restored.set_in_logic_vector_for_test(before.in_logic_vector);
+    let restored: AnimObject = serde_json::from_slice(&encoded).unwrap();
     assert_eq!(restored.flaming_guy, before.flaming_guy);
     assert_eq!(anim_hash(&restored), anim_hash(&before));
     for mutation in 0..4 {
@@ -591,16 +589,13 @@ fn stock_oil_derrick_death_weapon_produces_a_running_flameguy_in_master_frames()
         }
     }
     let actor_state = |id| {
-        sim.substrate
-            .entities
-            .core_of(id)
-            .map(|core| {
-                (
-                    core.health().current(),
-                    core.status().is_object_alive(),
-                    format!("{:?}", core.attack_target()),
-                )
-            })
+        sim.substrate.entities.core_of(id).map(|core| {
+            (
+                core.health().current(),
+                core.status().is_object_alive(),
+                format!("{:?}", core.attack_target()),
+            )
+        })
     };
     let (id, _) = first_runner.unwrap_or_else(|| {
         panic!(

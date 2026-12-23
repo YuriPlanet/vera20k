@@ -174,13 +174,7 @@ fn held_infantry_survives_launch(name: &str) {
     let marked = sim
         .spawn_object_at_height("E1", "Americans", 1, 1, 0, 0, &rules)
         .unwrap();
-    assert!(
-        sim.substrate
-            .entities
-            .status(marked)
-            .unwrap()
-            .cell_marked()
-    );
+    assert!(sim.substrate.entities.status(marked).unwrap().cell_marked());
     assert!(sim.substrate.entities.in_limbo(held));
     assert!(!sim.substrate.occupancy.contains_entity(0, 0, held));
     assert!(!sim.substrate.occupancy.contains_entity(0, 0, twin));
@@ -214,9 +208,7 @@ fn held_infantry_survives_launch(name: &str) {
         );
         assert!(!status.is_dying());
         assert!(
-            status.in_limbo()
-                && !status.cell_marked()
-                && !object.seldom.in_logic_vector.is_member()
+            status.in_limbo() && !status.cell_marked() && !sim.in_logic_vector(object.stable_id())
         );
     }
     assert!(
@@ -235,14 +227,7 @@ fn held_infantry_survives_launch(name: &str) {
             .collect::<Vec<_>>(),
         before_factory
     );
-    production::validate_restored_factory_state(
-        &sim.substrate.entities,
-        &sim.substrate.slave_managers,
-        &sim.interner,
-        &sim.production,
-        &rules,
-    )
-    .unwrap();
+    sim.validate_restored_factory_state(&rules).unwrap();
 }
 
 #[cfg(tests_sim_superweapon)]
@@ -278,8 +263,16 @@ fn animated_mutation_victim_retires(explosion: bool) {
         sim.substrate.entities.infantry_sprite_pose(victim),
         Some((-1, 0))
     );
-    assert!(object.animation.is_none(), "Doing owns the Infantry pose");
-    assert!(object_status.cell_marked() && object.seldom.in_logic_vector.is_member());
+    assert!(
+        sim.substrate
+            .entities
+            .hot_of(victim)
+            .unwrap()
+            .animation()
+            .is_none(),
+        "Doing owns the Infantry pose",
+    );
+    assert!(object_status.cell_marked() && sim.in_logic_vector(object.stable_id()));
     launch_command(&mut sim, &rules, "GM", 5, 5);
     // InfDeath 9's admitted arm UnInits the victim inside its receiver
     // (`0x005185F1`); no death sequence keeps a corpse.
@@ -322,7 +315,7 @@ fn infantry_effect_only_cleanup_follows_recursive_deaths() {
     assert_eq!(uninit_order, [child, parent]);
     for id in [parent, child] {
         let (entity, status) = sim.substrate.entities.get_with_status(id).unwrap();
-        assert!(status.in_limbo() && !entity.seldom.in_logic_vector.is_member());
+        assert!(status.in_limbo() && !sim.in_logic_vector(entity.stable_id()));
     }
     sim.advance_tick(&[], Some(&rules), None, None, 100);
     assert!(!sim.substrate.entities.contains(parent));
@@ -464,7 +457,7 @@ fn iron_curtain_command_selects_deck_members_and_overlapping_foundation() {
                 .entities
                 .get(id)
                 .unwrap()
-                .invulnerability
+                .invulnerability()
                 .is_some(),
             "selected member {id}"
         );
@@ -475,7 +468,7 @@ fn iron_curtain_command_selects_deck_members_and_overlapping_foundation() {
                 .entities
                 .get(id)
                 .unwrap()
-                .invulnerability
+                .invulnerability()
                 .is_none(),
             "excluded member {id}"
         );
@@ -656,7 +649,7 @@ fn iron_curtain_command_observes_native_deck_order_after_nested_bridge_drop_in()
     let (recipient, recipient_core) = sim.substrate.entities.get_with_core(tank).unwrap();
     assert!(!recipient_core.status().on_bridge() && recipient_core.health().current() > 0);
     assert!(
-        recipient.invulnerability.is_none(),
+        recipient.invulnerability().is_none(),
         "native deck traversal prepends tank after boomer; current boomer then has no successor"
     );
     let ground = sim

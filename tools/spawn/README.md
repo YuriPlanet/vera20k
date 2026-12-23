@@ -68,9 +68,9 @@ directories (docs/en/spawn.md). Nothing here is used by ordinary play.
   pages' simulation worker (`set_simulation_thread`, docs/en/sim-thread.md
   "The browser"); it is off by default.
 * `BROWSERS=1` (browser mode) makes only those sources pages and starts the
-  others as desktop clients: a mixed room. The desktop build must match the
-  package's features (`--no-default-features --features wasm-net`, set with
-  `VERA20K_BIN`), or the relay refuses the start (`AgreementMismatch`).
+  others as desktop clients. Set `VERA20K_BIN` to a normal desktop build
+  (`--no-default-features`) from the same source as the online package.
+  A different build ID still fails at the relay (`AgreementMismatch`).
   `MOD=FOLDER` (any mode) copies a mod folder into every player's `Mods` and
   plays it; pages import it (`import_mod_file`, `set_mod`). The pages'
   summary goes to `OUT/browsers.log`.
@@ -164,9 +164,11 @@ countries as the game does.
 Even without these keys, players whose builds or rules differ cannot play together.
 A relay launch ends at its start with `agreement_mismatch`. The launcher notes
 below cover direct launches.
-`[Settings] Ares=Auto|On|Off` replaces the player's [Ares setting](../../docs/en/ares.md#the-ares-setting)
-for that launch (an unknown value plays Auto); the probe does not read spawn.ini, so
-pass the same with `--ares <Auto|On|Off>`, or it reports VERA.INI's.
+`[Settings] Ares=Auto|On|Off` and `[Settings] Phobos=Auto|On|Off` replace the player's
+[Ares setting](../../docs/en/ares.md#the-ares-setting) and
+[Phobos setting](../../docs/en/phobos.md#the-phobos-switch) for that launch (an unknown value
+plays Auto); the probe does not read spawn.ini, so pass the same with `--ares <Auto|On|Off>`
+and `--phobos <Auto|On|Off>`, or it reports VERA.INI's.
 `[Settings] GameMode` selects an `MPModesMD.ini` row by id (default 1): a network
 launch takes a stock row, and a one-human launch any row of the `MPModesMD.ini` the
 game loaded, or row 1 when the id has none, so a

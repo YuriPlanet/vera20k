@@ -9,7 +9,6 @@ use std::collections::HashMap;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::overlay_grid::OverlayGrid;
-use crate::sim::runtime::SimRuntime;
 
 use super::helpers::{
     OverlayClassification, current_cell_radar_source, minimap_overlay_datum,
@@ -46,15 +45,6 @@ impl<'a> CurrentRadarCellAuthority<'a> {
         self.resolved_terrain
     }
 
-    /// Production presentation wiring after the restored simulation commits.
-    pub fn from_runtime(runtime: &'a SimRuntime) -> Self {
-        Self::new(
-            runtime.simulation.resolved_terrain(),
-            runtime.simulation.overlay_grid(),
-            Some(&runtime.resources.rules),
-        )
-    }
-
     /// Current tile branch of `CellClass::GetRadarColor @ 0x0047C060`.
     /// Bit 0x2000 selects the first sibling TMP only when the pristine
     /// subimage advertised damaged data and the sibling entered the native
@@ -87,15 +77,16 @@ impl<'a> CurrentRadarCellAuthority<'a> {
         rx: u16,
         ry: u16,
         structural_bridge_color: [u8; 3],
-        overlay_radar_colors: &HashMap<(u8, u8), [u8; 3]>,
+        overlay_radar_colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
     ) -> Option<([u8; 3], OverlayClassification)> {
-        let terrain_object_present = self
-            .resolved_terrain
-            .and_then(|terrain| terrain.cell(rx, ry))
-            .is_some_and(|cell| cell.terrain_object_occupation.is_some());
         let resolved_cell = self
             .resolved_terrain
-            .and_then(|terrain| terrain.cell(rx, ry));
+            .and_then(|terrain| terrain.draw_attributes(rx, ry));
+        let terrain_object_present =
+            resolved_cell.is_some_and(|cell| cell.terrain_object_occupation.is_some());
+        let terrain_object_color = resolved_cell
+            .and_then(|cell| cell.terrain_object_minimap_color)
+            .unwrap_or([200, 200, 160]);
         // `CellClass+0x140 & 0x100` is the live structural-color branch in
         // `CellClass::GetRadarColor @ 0x0047C060`. Keep it independent from
         // the immutable high-family routing fact: a saved collapse clears the
@@ -135,6 +126,7 @@ impl<'a> CurrentRadarCellAuthority<'a> {
         });
         current_cell_radar_source(
             terrain_object_present,
+            terrain_object_color,
             structural_bridge_present,
             overlay,
             structural_bridge_color,

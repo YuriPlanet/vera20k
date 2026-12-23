@@ -293,7 +293,7 @@ impl<'a> SparkCollisionWorld<'a> {
     fn wall_overlay_for_selection(
         &self,
         selection: &SelectedSparkCell<'_>,
-    ) -> Result<Option<u8>, SparkWorldError> {
+    ) -> Result<Option<crate::rules::overlay_types::OverlayId>, SparkWorldError> {
         match &selection.cell {
             CellRef::Dummy { .. } => Ok(None),
             CellRef::Real(cell) => {

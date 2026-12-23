@@ -1,20 +1,9 @@
-//! Fair-vision ground-structure avoidance for VERA AI movement orders.
-//!
-//! Moving a ground unit onto a non-allied structure (including a
-//! `MultiplayPassive` civilian building or neutral bunker) hits
-//! `Can_Enter_Cell == 5` (`MOVE_DESTROYABLE`) and triggers
-//! `Override_Mission(Attack)` until the structure is destroyed. Moving onto an
-//! impassable own/allied building cell hits `Can_Enter_Cell == 7` and stalls.
-//!
-//! This module keeps ground `Move`, cell `AttackMove`, and land `SetRally`
-//! destinations off known blocking structures while strictly obeying VERA AI's
-//! fair-vision contract (`View::knows_static_cell`): passive structures under
-//! shroud, Fog of War, or a hostile Gap Generator are never inspected, and
-//! enemy-owned structures are never probed.
+//! Keep movement and rally destinations off impassable allied buildings
+//! and neutral structures that would trigger an unwanted attack.
 
 use super::Reach;
 use super::super::model::{Profiles, distance_sq};
-use super::super::view::{Memory, Own, View};
+use super::super::view::{Own, View};
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::object_type::FactoryType;
@@ -67,10 +56,8 @@ pub(crate) struct StructureAvoidance<'a> {
     zone_grid: Option<&'a ZoneGrid>,
     playfield_bounds: Option<PlayfieldBounds>,
     map_size: (u16, u16),
-    fog_of_war: bool,
     rules: &'a RuleSet,
     view: &'a View,
-    memory: &'a Memory,
     profiles: &'a Profiles,
 }
 
@@ -79,7 +66,6 @@ impl<'a> StructureAvoidance<'a> {
         sim: &'a Simulation,
         rules: &'a RuleSet,
         view: &'a View,
-        memory: &'a Memory,
         profiles: &'a Profiles,
     ) -> Self {
         Self {
@@ -91,10 +77,8 @@ impl<'a> StructureAvoidance<'a> {
             zone_grid: sim.zone_grid(),
             playfield_bounds: sim.playfield_bounds(),
             map_size: (sim.session().map_width(), sim.session().map_height()),
-            fog_of_war: sim.session().game_options().fog_of_war,
             rules,
             view,
-            memory,
             profiles,
         }
     }
@@ -103,8 +87,7 @@ impl<'a> StructureAvoidance<'a> {
     /// live `MultiplayPassive` structure — either `TargetKind::Entity` (e.g.
     /// after an evacuated garrison reverted to Neutral) or `TargetKind::Cell`
     /// (from `Drive`/`Walk`/`Hover` `Override_Mission(Attack, cell)` on a
-    /// `MOVE_DESTROYABLE` blocker). Reading a unit's own active target never
-    /// leaks fog of war.
+    /// `MOVE_DESTROYABLE` blocker).
     pub(crate) fn unit_attacking_passive_structure(&self, unit_id: u64) -> bool {
         match self.entities.attack_target_of(unit_id) {
             Some(TargetKind::Entity(target_id)) => self.is_live_passive_structure(target_id),
@@ -168,7 +151,7 @@ impl<'a> StructureAvoidance<'a> {
                         .alliances
                         .is_allied(self.interner, owner, building.owner()));
             if !passive && !allied {
-                // Enemy structures are never probed here so fog of war holds.
+                // Attack orders may deliberately enter an enemy footprint.
                 continue;
             }
             if let Some(bt) = obj
@@ -188,13 +171,7 @@ impl<'a> StructureAvoidance<'a> {
                 continue;
             }
             if passive {
-                if self
-                    .view
-                    .knows_static_cell((x, y), self.memory, self.fog_of_war)
-                {
-                    return GroundCellBlock::PassiveStructure;
-                }
-                continue;
+                return GroundCellBlock::PassiveStructure;
             }
             if let Some(bt) = obj {
                 if bt.gate {
@@ -226,6 +203,22 @@ impl<'a> StructureAvoidance<'a> {
 
     pub(crate) fn cell_blocks_ground_move(&self, cell: (u16, u16), infantry: bool) -> bool {
         self.classify_cell(cell.0, cell.1, infantry).is_blocked()
+    }
+
+    /// Quick check whether `cell` currently holds any live ground structure at
+    /// all. When false (the vast majority of move destinations), no unit in a
+    /// group needs per-unit obstacle snapping.
+    #[inline]
+    pub(crate) fn cell_has_ground_structure(&self, cell: (u16, u16)) -> bool {
+        self.occupancy.get(cell.0, cell.1).is_some_and(|cell_occ| {
+            cell_occ.iter_layer(MovementLayer::Ground).any(|occ| {
+                self.entities
+                    .get_with_core(occ.entity_id)
+                    .is_some_and(|(e, core)| {
+                        e.category() == EntityCategory::Structure && core.is_alive()
+                    })
+            })
+        })
     }
 
     /// Whether every producer in `producer_ids` is a non-naval ground factory.

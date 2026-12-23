@@ -174,7 +174,7 @@ impl TacticalCaptureSession {
                 .iter()
                 .map(|(slot, house_id)| {
                     let house = sim.houses().get(house_id);
-                    json!({"slot": slot, "house": sim.interner().resolve(*house_id),
+                    json!({"slot": slot, "house": sim.house_display_name(*house_id),
                     "waypoint": sim.session().mp_start_waypoints().get(slot),
                     "country": house.and_then(|h| h.country()).map(|c| sim.interner().resolve(c)),
                     "human": house.map(|h| h.is_human()), "difficulty": house.map(|h| h.difficulty())})
@@ -1123,7 +1123,7 @@ impl TacticalCaptureSession {
                         pending_before.len()
                     })
                     .map(|envelope| MapGestureCommandReceipt {
-                        owner: sim.interner().resolve(envelope.owner).to_owned(),
+                        owner: sim.house_display_name(envelope.owner).to_owned(),
                         execute_tick: envelope.execute_tick,
                         payload: envelope.payload,
                     })

@@ -142,7 +142,6 @@ use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::superweapon::psychic_dominator::PsychicDominatorState;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -725,7 +724,6 @@ pub(super) fn process(
                     &mut sim.sound_events,
                     &mut sim.lighting_sources,
                     &mut sim.projectiles,
-                    &mut sim.waves,
                     &mut sim.houses,
                     &mut sim.map,
                     &mut sim.dirty_cells,
@@ -763,7 +761,6 @@ pub(super) fn process(
                         &mut sim.lifecycle_test_events,
                         &mut sim.sound_events,
                         &mut sim.projectiles,
-                        &mut sim.waves,
                         &mut sim.map.resolved_terrain,
                         &sim.map.shared_cell_dummy,
                         &mut sim.map.overlay_grid,
@@ -792,7 +789,6 @@ pub(super) fn process(
                         &mut sim.lifecycle_test_events,
                         &mut sim.sound_events,
                         &mut sim.projectiles,
-                        &mut sim.waves,
                         &mut sim.map.resolved_terrain,
                         &sim.map.shared_cell_dummy,
                         &mut sim.map.overlay_grid,
@@ -979,7 +975,6 @@ fn scatter(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -1032,7 +1027,6 @@ fn scatter(
                 lifecycle_test_events,
                 sounds,
                 projectiles,
-                waves,
                 resolved_terrain,
                 shared_cell_dummy,
                 overlay_grid,
@@ -1130,7 +1124,6 @@ pub(crate) fn create_cloud_bolt(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -1155,7 +1148,6 @@ pub(crate) fn create_cloud_bolt(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -1183,7 +1175,6 @@ fn create_cloud_bolt_on(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -1211,7 +1202,6 @@ fn create_cloud_bolt_on(
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             resolved_terrain,
             shared_cell_dummy,
             overlay_grid,
@@ -1267,7 +1257,6 @@ fn create_cloud_bolt_on(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -1349,7 +1338,6 @@ pub(super) fn ground_strike(
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
             &mut sim.map.overlay_grid,
@@ -1419,7 +1407,6 @@ pub(super) fn ground_strike(
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &mut sim.houses,
                 &sim.effect_anims,
                 &mut sim.map.resolved_terrain,
@@ -1445,15 +1432,21 @@ pub(super) fn ground_strike(
     let mut bridge_changed = false;
     if let Some(warhead) = warhead {
         let warhead_ref = sim.interner.intern(&general.lightning_warhead);
-        sim.combat_light_requests
-            .emit(crate::sim::combat::CombatLightRequest::Impact {
-                target_id: None,
-                damage: general.lightning_damage,
-                warhead_ref,
-                coord: coordinate,
-                force_create: false,
-                flags: 0,
-            });
+        if crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
+            rules.phobos(),
+            Some(warhead),
+            &mut sim.main_rng,
+        ) {
+            sim.combat_light_requests
+                .emit(crate::sim::combat::CombatLightRequest::Impact {
+                    target_id: None,
+                    damage: general.lightning_damage,
+                    warhead_ref,
+                    coord: coordinate,
+                    force_create: false,
+                    flags: 0,
+                });
+        }
         // The striking instance's house.
         let house = sim.lightning_storm.instance(slot).owner;
         bridge_changed = crate::sim::combat::world_receiver::apply_area_damage(
@@ -1514,7 +1507,6 @@ pub(super) fn ground_strike(
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
             &mut sim.map.overlay_grid,
@@ -1631,9 +1623,7 @@ impl LightningStorm {
         }
     }
 
-    pub fn globals_for_test(
-        &self,
-    ) -> (bool, bool, i32, i32, i32, (i16, i16), Option<InternedId>) {
+    pub fn globals_for_test(&self) -> (bool, bool, i32, i32, i32, (i16, i16), Option<InternedId>) {
         (
             self.active,
             self.time_to_end,

@@ -74,7 +74,7 @@ pub(super) fn damage_incoming_ask<'r>(
         || (warhead.poison && target.module_immune(Immunity::Poison, type_immunity.poison));
     let curtained = incoming > 0
         && crate::sim::superweapon::invulnerability::is_invulnerable(
-            target.invulnerability.as_ref(),
+            target.invulnerability(),
             current_tick as u32,
         );
     if immune || curtained || (allied_attacker && !warhead.affects_allies) {

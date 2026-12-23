@@ -124,6 +124,7 @@ pub fn present_blank(
 pub fn encode_native_loading_frame(
     renderer: &RendererState,
     native: &NativeLoadingScreenState,
+    elapsed: Option<u64>,
     scale: ShellScale,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
@@ -144,6 +145,7 @@ pub fn encode_native_loading_frame(
         native.text_rgb,
         [renderer.gpu.config().width, renderer.gpu.config().height],
         scale,
+        elapsed,
     );
     encode_native_loading_plan(
         &renderer.gpu,
@@ -455,9 +457,7 @@ fn build_native_loading_instances(
         push_campaign_loading_chrome(
             &mut instances,
             &campaign.layout,
-            atlas
-                .background
-                .expect("campaign atlas has its required background"),
+            atlas.background,
             atlas.title_bar,
             atlas.progress_background,
             atlas.solid_texel,
@@ -558,12 +558,12 @@ fn push_loading_participant_row(
 }
 
 /// DrawLoading552F65..553057: unscaled frame0 at the three executed rectangle
-/// origins. Missing title/bar shapes fill the original black background
+/// origins. A missing picture, title or bar fills the original black background
 /// (4E8120 initializesA83CD9..DB), with no country layers.
 fn push_campaign_loading_chrome(
     out: &mut Vec<SpriteInstance>,
     layout: &CampaignLoadingLayout,
-    background: LoadingScreenEntry,
+    background: Option<LoadingScreenEntry>,
     title_bar: Option<LoadingScreenEntry>,
     progress_background: Option<LoadingScreenEntry>,
     solid_texel: LoadingScreenEntry,
@@ -571,7 +571,7 @@ fn push_campaign_loading_chrome(
 ) {
     for (entry, rect) in [
         (title_bar, layout.title),
-        (Some(background), layout.body),
+        (background, layout.body),
         (progress_background, layout.bar),
     ] {
         if let Some(entry) = entry {
@@ -658,6 +658,29 @@ pub fn push_progress_meter(
     }
 }
 
+mod widescreen;
+
+pub fn campaign_wide(scale: ShellScale, [w, h]: [u32; 2]) -> bool {
+    is_wide(scale) && h > 0 && (w as f32 / h as f32 - 16. / 9.).abs() <= 0.035
+}
+
+pub fn active_campaign_layout(
+    native: &NativeLoadingScreenState,
+    font: &BitFont,
+    scale: ShellScale,
+    size: [u32; 2],
+) -> bool {
+    campaign_wide(scale, size)
+        && native
+            .atlas
+            .as_ref()
+            .is_some_and(|a| a.wide_campaign.is_some() && a.wide_picture.is_none())
+        && native
+            .campaign_presentation
+            .as_ref()
+            .is_some_and(|c| widescreen::fits(font, c))
+}
+
 fn build_native_loading_frame_plan(
     font: &BitFont,
     atlas: &LoadingScreenAtlas,
@@ -669,7 +692,26 @@ fn build_native_loading_frame_plan(
     text_rgb: [f32; 3],
     render_size: [u32; 2],
     scale: ShellScale,
+    elapsed: Option<u64>,
 ) -> NativeLoadingFramePlan {
+    if let Some(c) = campaign
+        && let Some(art) = atlas.wide_campaign
+        && atlas.wide_picture.is_none()
+        && campaign_wide(scale, render_size)
+        && let Some(plan) = widescreen::plan(
+            font,
+            c,
+            art.page,
+            art.meter,
+            art.aperture,
+            text_rgb.map(|v| (v * 255.).round() as u8),
+            progress,
+            render_size,
+            elapsed,
+        )
+    {
+        return plan;
+    }
     let authored = loading_authored_size(render_size, scale);
     let mut instances = build_native_loading_instances(
         atlas,
@@ -823,6 +865,7 @@ pub fn present_native_loading(
         text_rgb,
         render_size,
         scale,
+        None,
     );
     encode_native_loading_plan(
         gpu,
@@ -1147,7 +1190,7 @@ mod tests {
                 push_campaign_loading_chrome(
                     &mut instances,
                     &CampaignLoadingLayout::for_authored_size(size),
-                    background,
+                    Some(background),
                     Some(title),
                     Some(bar),
                     solid,

@@ -42,7 +42,6 @@ use crate::sim::world::CallFollowUps;
 #[cfg(all(test, tests_sim_h_o))]
 use crate::sim::world::Simulation;
 use crate::sim::world::WorldMap;
-use crate::sim::world::foot_can_enter;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 
@@ -923,7 +922,7 @@ pub(crate) fn harvest_reach(
 /// playfield (`0x00578460(cell, 1)`); the mover can reach its zone
 /// ([`HarvestReach`]); it is Tiberium land; and the class's own
 /// Can_Enter_Cell answers MOVE_OK (`vt+0x1AC(cell, -1, -1, 0, 1)`,
-/// [`Simulation::foot_can_enter`](crate::sim::world::Simulation::foot_can_enter)). Answers the cell.
+/// [`EntryReadContext::foot_can_enter`](crate::sim::world::EntryReadContext::foot_can_enter)). Answers the cell.
 ///
 /// The zone and ground queries may stamp shared Dummy. Preserve native
 /// order: candidate playfield, campaign/current-player ground/shroud gate,
@@ -1015,7 +1014,7 @@ fn is_cell_harvestable(
         return None;
     }
     let cell = (packed.0 as u16, packed.1 as u16);
-    let code = foot_can_enter(
+    let code = crate::sim::world::entry_reads(
         playfield_bounds,
         object_placement_scope_depth,
         occupancy,
@@ -1033,10 +1032,12 @@ fn is_cell_harvestable(
         resolved_terrain,
         overlays,
         ares_firestorm,
+        rules,
+    )
+    .foot_can_enter(
         id,
         native_cell,
         crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
-        rules,
     )
     .ok()?;
     (code == 0).then_some(cell)

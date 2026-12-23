@@ -8,9 +8,15 @@ and the default Auto setting enables it when a game's data calls for it.
 
 Kratos plays in a game whose rules, art, mode or map hold a key that only a Kratos reader reads
 (`src/rules/kratos_switch.rs`). The prone firing reader uses the final infantry Image after rules, mode and map overrides. Its ART reads
-travel with the processed rules; the answer is decided once, when the Rules are projected, and
-stored with them, so a save, a replay and every player in an online match reach it again from
-the same files. The log names the deciding key, e.g.
+travel with the processed rules; the dedicated AnimType ART keys (`Damage.InitDelay`,
+`Damage.KillByCreater`, `Warhead.PlayAnim`, `Weapon.AllowDamage`, `WakeAnimOnWater`,
+`ExpireAnimOnWater`) are read when the ART registry
+is installed, after the Rules projection, and can still turn Auto on unless `[General] Kratos=`
+or the launch setting decides. Startup rules also scan the fixed ART snapshot for these keys, so
+the multiplayer rules digest and rules parts carry that answer before a match installs the
+registry. The answer is stored with the Rules, so a save, a replay and
+every player in an online match reach it again from the same files. The log names the deciding
+key, e.g.
 `Kratos plays in this game: [GI] PrimaryCrawlingFLH is a Kratos key`, so a modder can see why.
 
 A key that a stock, Ares or Phobos reader also reads in that section does not turn Kratos on:
@@ -49,128 +55,21 @@ Kratos, as if it shipped the extension; with the player's setting Off VERA refus
 says how to turn Kratos back on. The setting is read at start, like the Ares one, and the rules
 a game loads carry it, so a save, a replay and every peer reach the same answer.
 
-## Prone firing offset
+## Supported features
 
-Kratos PP v0.2.4 changes the muzzle of infantry whose final rules leave `Fearless=no`.
-Use these three keys in the ART section named by the infantry type's final `Image=`.
-Each can enable Auto.
-
-```ini
-[GI]
-PrimaryCrawlingFLH=20,0,20
-ElitePrimaryCrawlingFLH=30,0,20
-SecondaryCrawlingFLH=0,0,20
-```
-
-The three numbers are forward, lateral and vertical offsets in leptons. While standing,
-the infantry uses its named primary or secondary fire coordinate. While prone, an
-omitted coordinate defaults to the matching standing offset with height 20. Elite rank
-selects the elite offsets even when the unit still uses its ordinary gun.
-
-For the elite secondary weapon, v0.2.4 reads `EliteSecondaryFireFLH` for both stances.
-Giving that key an explicit height also sets the prone height. If omitted, the prone
-offset uses `SecondaryFireFLH` with height 20. The similarly named
-`EliteSecondaryCrawlingFLH` has no effect in this release. Only weapon slots 0 and 1
-use these rules. [Upstream ART reader](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/TechnoType/CrawlingFLHData.h#L19-L39)
-
-VERA resolves the offset for each shooter when calculating its projectile, muzzle
-animation and positioned report sound. Infantry sharing a type can stand and crawl
-independently. [Upstream stance and rank selection](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/TechnoType/CrawlingFLH.cpp#L17-L90)
-
-## Warhead payout
-
-`ShowMeTheMoney` on a `[WarheadType]` credits the attacking house every time that warhead's
-area damage runs, before any victim is chosen:
-
-```ini
-[MONEY]
-CellSpread=2
-ShowMeTheMoney=250
-```
-
-A negative value charges the house instead. The payout happens once per area damage, so a
-CellSpread explosion does not pay per victim. It needs an attacking house: an area damage
-without one pays nothing.
-
-Kratos runs it from its `MapClass::DamageArea` hook (`0x489280`, the payout at `0x489286`,
-[source](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Hooks/MapExtHook.cpp)): `VERA`
-reads the key into `WarheadType::show_me_the_money` and pays at the start of
-`world_receiver::collect_area_at`, the shared `0x489280` entry, so direct callers, damage
-transactions and a bullet's detonation all pay. The floating `+$` text is not ported: VERA
-has no damage-text owner, so `ShowMeTheMoneyDisplay` is not read and does not turn the
-switch on.
-
-## Anti-air-only projectile
-
-`AAOnly=yes` on a `[ProjectileType]` section (the bullet) refuses every shot at a target that
-is not in the air:
-
-```ini
-[MissileAA]
-AA=yes
-AAOnly=yes
-```
-
-Kratos runs the check at its `TechnoClass_CanFire` hook (`0x6FC339`, whose refusal returns
-`0x6FCB7E` = ILLEGAL): the shot stops when the target is not in the air, the firer's
-`LandTargeting` is not `1` (`Land_Not_OK`, which the original refuses on land) and the
-projectile has `AA=yes`. Without `AA=yes` the key does nothing, as in Kratos
-([source](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/TechnoType/Status/CanFireCheck.cpp)).
-
-VERA reads the key into `ProjectileType::aa_only` and answers it in `sim::combat::fire_error`,
-beside the Phobos and Ares arms of the same hook. It is one flag on a type the original already
-has, so it lives in that type's reader instead of a module of its own.
-
-## Weapon money gate
-
-`NoMoneyNoTalk` on a `[WeaponType]` keeps the shot from starting until the firing house holds
-that much money; a negative value refuses while the house holds more than its magnitude:
-
-```ini
-[GoldShell]
-NoMoneyNoTalk=1000
-```
-
-`DontNeedMoney=yes` on the same section skips the test. The value is read every time the shot
-is asked for, so a house that earns the money can fire on the next attempt.
-
-Kratos runs it in `TechnoStatus::CanFire_CheckWeapon` at its `TechnoClass::CanFire` hook
-(`0x6FC339`, refusal `0x6FCB7E` = ILLEGAL), and its AE can supply the value instead
-(`src/Ext/TechnoType/Status/CanFireCheck.cpp`). VERA reads the two weapon keys inside
-`kratos_read` and answers them in `sim::combat::fire_error` beside the other arms of that
-hook. The AttachEffect that supplies a value is not ported: only the weapon's own key counts.
-
-## Frozen types
-
-`Wreck=yes` on a `[TechnoType]` marks a type as an unusable wreck: it never moves, never looks
-for a target and never spins its turret.
-
-```ini
-[HTNK_HULK]
-Wreck=yes
-```
-
-In Kratos the key is one of three sources of a per-techno `Freezing` byte
-(`src/Ext/TechnoType/Status/Freeze.cpp`), next to a live `Freeze` script and a
-`VectorFreezeActive` latch. `Freezing` then clears the techno's targets and stops it every
-update (`TechnoStatus::OnUpdate_Freeze`), answers yes to `TechnoClass::IsUnderEMP` (`0x70EFD0`),
-and makes the engine's locomotion and facing hooks refuse to advance it (`0x4CCBB3`, `0x54AED0`,
-`0x6622E0`, and the turret-spin arm at `0x736A95`).
-
-VERA derives the status from the type in `rules::kratos_freeze`, which is exact for `Wreck`: a
-wreck is frozen for as long as it exists, so no per-unit flag or save field is needed. The
-per-unit sources will arrive with their own owners and add a runtime input there rather than a
-second status. Three owners read it today:
-
-- `world::object_turn` — the ground and air locomotor Process return before doing any work, so
-  the object keeps its coordinate, heading and pending route;
-- `world::techno_ai::target_scan` — the object neither scans for a target nor retaliates;
-- `movement::turret::facing_update` — a `TurretSpins` type skips the spin arm, exactly as the
-  `0x736A95` hook's jump to `0x736AD5` does, so the ordinary idle path still runs.
-
-RESIDUAL: `TechnoClass::IsUnderEMP` is not gated, so code that asks that one predicate directly
-(EMP sparkles, deploy, navcom) still sees the object as operable. The movement arms above cover
-every place the original refuses to advance a frozen techno, which is what the key is for.
+- [Prone firing offset](kratos-prone-firing-offset.md) (`PrimaryCrawlingFLH`, `ElitePrimaryCrawlingFLH`, `SecondaryCrawlingFLH`)
+- [Warhead payout](kratos-warhead-payout.md) (`ShowMeTheMoney`)
+- [Anti-air-only projectile](kratos-aa-only-projectile.md) (`AAOnly`)
+- [Weapon money gate](kratos-weapon-money-gate.md) (`NoMoneyNoTalk`, `DontNeedMoney`)
+- [Frozen types](kratos-frozen-types.md) (`Wreck`)
+- [Animation damage takeover](kratos-animation-damage.md) (`AllowAnimDamageTakeOverByKratos`, `Damage.*`, `Weapon.*`, `Warhead.PlayAnim`)
+- [Allow AI attack friendlies](kratos-ai-attack-friendlies.md) (`AllowAIAttackFriendlies`)
+- [Debris water behavior, animation damage and VXL debris](kratos-debris-water-and-vxl.md) (`AllowDamageIfDebrisHitWater`, `WakeAnimOnWater`, `ExpireAnimOnWater`, `AllowMakeVoxelDebrisByKratos`)
+- [Mobile base nodes](kratos-mobile-base-nodes.md) (`AllowUnitAsBaseNormal`, `AllowJumpjetAsBaseNormal`, `AllowStandAsBaseNormal`, `BaseNormal`, `EligibileForAllyBuilding`)
+- [Health text](kratos-health-text.md) (`HealthText.*`)
+- [Building range](kratos-building-range.md) (`BuildingRange.Mode`, `BuildingRange.Color`, `BuildingRange.Dashed`, `BuildingRange.SHP`, `BuildingRange.ZeroFrameIndex`)
+- [Aircraft pitch and spawn taking-off/landing facing](kratos-aircraft-attitude.md) (`DisableAircraftAutoPitch`, `SpawnTakingOffDir`, `SpawnLandingDir`)
+- [Damage text](kratos-damage-text.md) (`DamageText.*`)
 
 ## Original project and authors
 
@@ -200,6 +99,36 @@ The features ported here originate with:
 - Frozen types (`Wreck`) -
   **双杀步枪 (ChrisLv_CN)**, `src/Ext/TechnoType/Status/Freeze.cpp` and
   `src/Hooks/TechnoExtHook.cpp`.
+- Animation damage takeover (`AllowAnimDamageTakeOverByKratos`, `Damage.*`, `Warhead.PlayAnim`,
+  `Weapon.AllowDamage`) -
+  **双杀步枪 (ChrisLv_CN)**, `src/Ext/AnimType/AnimStatus.cpp`, `src/Ext/Helper/Status.cpp`,
+  `src/Hooks/AnimExtHook.cpp` and `src/Hooks/BulletExtHook.cpp`.
+- AI attacking friendlies (`AllowAIAttackFriendlies`) -
+  **双杀步枪 (ChrisLv_CN)**, `src/Ext/Common/CommonStatus.h` and
+  `src/Hooks/StandExtHook.cpp`.
+- Debris water behavior, animation damage and VXL debris (`AllowDamageIfDebrisHitWater`,
+  `AllowAnimDamageTakeOverByKratos`, `WakeAnimOnWater`, `ExpireAnimOnWater`,
+  `Weapon.AllowDamage`, `Warhead.PlayAnim`, `AllowMakeVoxelDebrisByKratos`) -
+  **双杀步枪 (ChrisLv_CN)**, `src/Hooks/AnimExtHook.cpp`,
+  `src/Ext/AnimType/AnimStatus.cpp`, `src/Ext/AnimType/AnimDamageData.h`,
+  `src/Hooks/TechnoExtHook.cpp`, `src/Hooks/BulletExtHook.cpp` and
+  `src/Ext/Common/ExpandAnimsManager.cpp`.
+- Mobile base nodes (`AllowUnitAsBaseNormal`, `AllowJumpjetAsBaseNormal`,
+  `AllowStandAsBaseNormal`, `BaseNormal`, `EligibileForAllyBuilding`) -
+  **双杀步枪 (ChrisLv_CN)**, `src/Ext/TechnoType/BaseNormalData.h`,
+  `src/Ext/TechnoType/BaseNormal.cpp` and `src/Hooks/MapExtHook.cpp`.
+- Health text (`HealthText.*`) -
+  **双杀步枪 (ChrisLv_CN)**, `src/Ext/TechnoType/HealthTextData.h`,
+  `src/Ext/TechnoType/HealthText.cpp`, `src/Ext/Common/PrintTextData.h`,
+  `src/Ext/Common/PrintTextManager.cpp` and `src/Hooks/TechnoExtHook.cpp`.
+- Building range (`BuildingRange.*`) -
+  **双杀步枪 (ChrisLv_CN)**, `src/Ext/TechnoType/BuildingRangeData.h` and
+  `src/Hooks/MapExtHook.cpp`.
+- Damage text (`DamageText.*`) -
+  **双杀步枪 (ChrisLv_CN)**, `src/Ext/TechnoType/DamageTextData.h`,
+  `src/Ext/TechnoType/DamageText.cpp`, `src/Ext/Common/PrintTextData.h`,
+  `src/Ext/Common/PrintTextManager.cpp`, `src/Hooks/TechnoExtHook.cpp` and
+  `src/Hooks/GScreenHook.cpp`.
 
 ## VERA20K porting credits
 
@@ -208,7 +137,12 @@ requests that carried each chain:
 
 - **1372704087** — the Kratos switch, the prone firing offset (`CrawlingFLH`), the warhead
   payout (`ShowMeTheMoney`), the anti-air-only projectile (`AAOnly`), the weapon money gate
-  (`NoMoneyNoTalk`) and frozen types (`Wreck`).
+(`NoMoneyNoTalk`), frozen types (`Wreck`), animation damage takeover, the AI friendly-target
+  switch (`AllowAIAttackFriendlies`), debris water behavior/VXL debris
+  (`AllowDamageIfDebrisHitWater`, `WakeAnimOnWater`, `ExpireAnimOnWater`,
+  `AllowMakeVoxelDebrisByKratos`), mobile base nodes (`Allow*AsBaseNormal`, non-building
+  `BaseNormal`/`EligibileForAllyBuilding`), health text (`HealthText.*`), and
+  building range (`BuildingRange.*`).
 
 简体中文：[Kratos 扩展支持](../zh-CN/kratos.md) · [扩展支持与原作者](../zh-CN/credits.md).
 

@@ -227,7 +227,7 @@ impl FireWorld for LiveFire<'_> {
                 );
             }
             CellObjectMember::Terrain(id) => {
-                sim.commit_direct_terrain_damage_receiver(
+                sim.commit_direct_damage_receiver(
                     rules,
                     self.0.registry(),
                     TerrainDamageEvent {
@@ -239,8 +239,8 @@ impl FireWorld for LiveFire<'_> {
                         distance_leptons: hit.distance,
                         warhead_ref: hit.warhead,
                         near_center_ic_isolation_eligible: false,
+                        ignore_defenses: false,
                     },
-                    false,
                     self.0.effects(),
                 );
             }
@@ -263,14 +263,10 @@ pub(super) fn tick_system_with(
     let (owner, owner_house) = (sys.owner_entity, sys.owner_house);
     // 0x0062F9AE..0x0062F9CF: each particle's AI (0x0062CE40) and move
     // (0x0062D5E0), last first.
-    let Some(walk) = sim
-        .substrate
-        .particle_systems
-        .take_reverse_walk(system, |_| true)
-    else {
+    let Some(walk) = sim.substrate.particle_systems.take_walk(system, |_| true) else {
         return;
     };
-    for &(index, id) in &walk {
+    for (index, &id) in walk.iter().enumerate().rev() {
         let Some(mut p) = sim.particle_systems().particle_for_tick(system, index, id) else {
             continue;
         };
@@ -297,11 +293,11 @@ pub(super) fn tick_system_with(
     let Some(marked) = sim
         .substrate
         .particle_systems
-        .take_reverse_walk(system, |p| p.marked_for_deletion)
+        .take_walk(system, |p| p.marked_for_deletion)
     else {
         return;
     };
-    for &(_, id) in &marked {
+    for &id in marked.iter().rev() {
         let particle = sim
             .substrate
             .particle_systems
@@ -333,9 +329,12 @@ pub(super) fn tick_system_with(
         return;
     };
     let mut swept = false;
+    // 0x0062FA41: Phobos skips the whole rotating-owner block, including
+    // SetLocation and the "aim swung" byte its spawn cadence reads.
+    let adjust_target_coords = rules.particle_system_adjust_target_coords_on_rotation(sys.type_id);
     match facts {
         Some(OwnerFacts { alive: true, sweep }) => {
-            if let Some(sweep) = sweep {
+            if let Some(sweep) = sweep.filter(|_| adjust_target_coords) {
                 // 0x0062FB66..0x0062FB84, then SetLocation (vt+0x1B4).
                 sys.target_coords = sweep_target(sweep);
                 sys.coords = sweep.flh;

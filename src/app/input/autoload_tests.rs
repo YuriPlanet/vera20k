@@ -131,7 +131,7 @@ fn add(sim: &mut Simulation, rules: &RuleSet, id: u64, name: &str, x: u16) {
     } else {
         EntityCategory::Unit
     };
-    let (entity, hot) = GameEntity::new_at_frame_with_hot_for_test(
+    let (entity, hot) = GameEntity::new_at_frame_for_test(
         id,
         x,
         10,

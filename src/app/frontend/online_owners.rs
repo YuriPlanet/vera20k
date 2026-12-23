@@ -66,10 +66,6 @@ impl OnlineRoomPrefsOwner {
         self.room_limits.players = players;
     }
 
-    pub fn set_room_spectators(&mut self, spectators: bool) {
-        self.room_limits.spectators = spectators;
-    }
-
     pub fn wol_room_name(&self) -> Option<&str> {
         self.wol_room_name.as_deref()
     }

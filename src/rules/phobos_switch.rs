@@ -26,14 +26,23 @@
 //! (`[AudioVisual] FlyNoWobbles` and an AircraftType's `FlyNoWobbles`), the
 //! aircraft attack scatter switch (`[General] AircraftFiringForceScatter` and
 //! an AircraftType's `FiringForceScatter`), an AircraftType's
-//! `CurleyShuffle` or `IsALoaner`, the
+//! `CurleyShuffle` or `IsALoaner`, the chrono teleport keys (`[General]
+//! ChronoSparkleDisplayDelay`, `ChronoSparkleBuildingDisplayPositions` and
+//! `ChronoSpherePreDelay`/`ChronoSphereDelay`, and a TechnoType's warp
+//! animation lists with its `Chrono*` delay overrides), the
 //! sinking rules (`[General] Sinkable`/`SinkSpeed`/`Sinkable.SquidGrab` and a
 //! VehicleType's same keys), the image swap (`[General] ArtImageSwap`), the
 //! airstrike flare colours
 //! (`[AudioVisual] AirstrikeLineColor`, `AirstrikeLineZAdjust`, and a
 //! TechnoType's `LaserTargetColor` and `AirstrikeLineColor`), and airstrike
 //! target eligibility (a TechnoType's
-//! `AllowAirstrike` and a WarheadType's `AirstrikeTargets`), and the
+//! `AllowAirstrike` and a WarheadType's `AirstrikeTargets`), the airburst,
+//! splits and shrapnel projectile extensions (their `[CombatDamage]`/
+//! `[AudioVisual]` globals and `[Projectiles]` keys), the weapon combat
+//! keys (`[CombatDamage] ROF.RandomDelay` and a WeaponType's
+//! `ROF.RandomDelay`, `DiskLaser.Radius`, `Bolt.Disable1`..`3`, `Bolt.Arcs`,
+//! `AmbientDamage.Warhead` and `AmbientDamage.IgnoreTarget`, plus
+//! `[General] AmbientDamage.IgnoreTarget`), and the
 //! alternate fire FLH space/carrier gates and ports (`[General]` and a
 //! TechnoType's `AlternateFLH.OnTurret`, `AlternateFLH.ApplyVehicle` and
 //! ports from `AlternateFLH5` on), and the live
@@ -53,15 +62,30 @@
 //! and optional self-damage (`[General] AllowDamageOnSelf` and a WarheadType's
 //! `AllowDamageOnSelf`, with the airborne `DamageSelf` fix), optional warhead
 //! decloaking (`[General] DecloakDamagedTargets` and a WarheadType's
-//! `DecloakDamagedTargets`), the armed building guard retry (`[General]
+//! `DecloakDamagedTargets`), local-only screen shake (`[General]
+//! ShakeIsLocal` and a WarheadType's `ShakeIsLocal`), warhead rocker amplitude
+//! (`Rocker.AmplitudeMultiplier` and `Rocker.AmplitudeOverride`), the parasite
+//! grapple, particle and culling overrides (`[AudioVisual]
+//! Parasite.GrappleAnim`, `[CombatDamage] Parasite.DisableParticleSystem`, and
+//! a WarheadType's `Parasite.ParticleSystem`, `Parasite.DisableParticleSystem`,
+//! `Parasite.CullingTarget` and `Parasite.GrappleAnim`), the warhead Jumpjet
+//! overrides (a WarheadType's `JumpjetTurnRate`, `JumpjetSpeed`, `JumpjetClimb`,
+//! `JumpjetCrash`, `JumpjetHeight`, `JumpjetAccel`, `JumpjetWobbles`,
+//! `JumpjetNoWobbles` and `JumpjetDeviation`), the armed
+//! building guard retry (`[General]
 //! BuildingGuardRetryDelay` and a BuildingType's `GuardRetryDelay`), the
 //! building start direction (`[General]
 //! BuildingStartFacing`/`BuildingStartFacing.Random` and a BuildingType's
 //! `StartFacing`/`StartFacing.Random`), the aircraft pose direction split
 //! (`[AudioVisual] PoseDir.Production`/`PoseDir.Field`), the target-selection
 //! over-optimisation switch (`[General] DisableOveroptimizationInTargeting`), the repair step
-//! cost precision (`[General] FixRepairStepCost`), the ready-to-next-mission
-//! moving check (`[General] ReadyToNextMission.MovingCheck`), the unit
+//! cost precision (`[General] FixRepairStepCost`), the controlled MCV deploy
+//! and radial ring visibility (`[General] AllowDeployControlledMCV`,
+//! `[AudioVisual] RadialIndicatorVisibility`), the ready-to-next-mission
+//! moving check (`[General] ReadyToNextMission.MovingCheck`), building
+//! waypoints (`[General] BuildingWaypoints`), cloning power
+//! (a BuildingType's `Cloning.Powered`) and the building burst charge
+//! (a BuildingType ART's `IsAnimDelayedBurst`), the unit
 //! destroy-animation pick (`[General] DestroyAnim.Random` and a TechnoType's
 //! `DestroyAnim.Random`), the optional
 //! superweapon sidebar (`[GlobalControls]` and `[AudioVisual]` sidebar keys and
@@ -75,7 +99,12 @@
 //! and `InsigniaType`/`InsigniaType.WeaponN`/`InsigniaType.PassengersN`; the
 //! Ares-compatible base `Insignia`/`InsigniaFrame` keys and
 //! `Insignia.ShowEnemy` turn neither switch on), the custom ore spawners (a
-//! TerrainType's `SpawnsTiberium.*` keys), the custom harvester gather
+//! TerrainType's `SpawnsTiberium.*` keys), `IsAnimated` terrains that do not
+//! spawn Tiberium and their `AnimationLength`/`HasDamagedFrames`, a
+//! TerrainType's `DestroyAnim`/`DestroySound`, the terrain passability,
+//! buildability and crumbling keys (a TerrainType's `IsPassable`,
+//! `CanBeBuiltOn`, `HasCrumblingFrames`, `CrumblingSound` and `MinimapColor`, `[General]`
+//! `Tibtree.*`/`Terrain.*` and `[AudioVisual] ConditionYellow.Terrain`), the custom harvester gather
 //! animations (a VehicleType's `OreGathering.Anims`, `OreGathering.Tiberiums`
 //! and `OreGathering.FramesPerDir`), the custom paradrop missions (`[General]`
 //! `ParadropMission`/`AIParadropMission` and a TechnoType's nullable
@@ -94,7 +123,10 @@
 //! VehicleType's `Ammo.AddOnDeploy`), the weapon recoil suppression (a
 //! WeaponType's `TurretRecoil.Suppress`), the
 //! per-projectile gravity (a
-//! `[Projectiles]` entry's `Gravity=`), custom explosion behaviour (`[General]
+//! `[Projectiles]` entry's `Gravity=`), custom cluster scatter and Inviso
+//! flak scatter bounds (a `[Projectiles]` entry's `ClusterScatter.Min`/
+//! `ClusterScatter.Max` and `BallisticScatter.Min`/`BallisticScatter.Max`),
+//! custom explosion behaviour (`[General]
 //! Explodes.KillPassengers`/`Explodes.DuringBuildup` and a TechnoType's
 //! `Explodes.KillPassengers` or BuildingType's `Explodes.DuringBuildup`), the
 //! building considered-vehicle override (a BuildingType's `ConsideredVehicle`),
@@ -109,9 +141,13 @@
 //! `WeaponGroupAsN`), custom landing directions (a BuildingType's
 //! `AircraftDockingDir`/`AircraftDockingDirN`, an AircraftType's `LandingDir`,
 //! and `[AudioVisual] AircraftDockingDir.DefaultToPoseDir`, with a BuildingType
-//! ART override of that default), a BuildingType's `DisableDamageSound`,
-//! custom barracks exit
-//! cells (a BuildingType's `BarracksExitCell`), and the power plant
+//! ART override of that default), a BuildingType's `DisableDamageSound`, the
+//! SHP building turret animation frame blocks (a BuildingType's
+//! `TurretAnim.IdleFrames`, `LowPowerIdleFrames`, `FiringFrames`,
+//! `LowPowerFiringFrames`, `IdleRate` and `FiringRate`), custom barracks exit
+//! cells (a BuildingType's `BarracksExitCell`), building radio-link owner sync
+//! (`[General] BuildingRadioLink.SyncOwner` and a BuildingType's same key), and
+//! the power plant
 //! enhancers (a BuildingType's `PowerPlantEnhancer.*` keys and
 //! `PowerPlant.DamageFactor`,
 //! and `[AudioVisual] ShowPowerPlantEnhancerRange`), and the grinder
@@ -141,12 +177,52 @@
 //! `CreateAnimsOnZeroDamage`/`Conventional.IgnoreUnits` and `[AudioVisual]`
 //! `WarheadAnimZAdjust` fallbacks), the powered spawner blackout (a
 //! BuildingType's `Powered.KillSpawns`) and the missile target cell
-//! (`[CombatDamage] MissileSpawnAttackCell`), the beacon placement options
+//! (`[CombatDamage] MissileSpawnAttackCell`), voxel debris and the
+//! VoxelAnim water/trailer block (a TechnoType's `DebrisMinimums` and
+//! `DebrisTypes.Limit`, a WarheadType's `DebrisAnims`,
+//! `DebrisTypes.Limit` and `DebrisMinimums`, with `[General]`/WarheadType
+//! `Debris.Conventional`, and a VoxelAnimType's `Trailer.SpawnDelay`,
+//! `ExplodeOnWater`, `Warhead.Detonate`, `WakeAnim`, `SplashAnims`,
+//! `SplashAnims.PickRandom` and `ExtraShadow`, plus an AnimType's
+//! `Crater.DestroyTiberium` with `[General] AnimCraterDestroyTiberium` and
+//! `DetachedReport`), the beacon placement options
 //! (`[General] AllowBeaconHotKeyInSinglePlayer`/`AutoRemoveEarliestBeacon`),
 //! and the custom overpower thresholds (a BuildingType's
 //! `Overpower.KeepOnline`/`Overpower.ChargeWeapon` and a WarheadType's
-//! `ElectricAssaultLevel`). `AllowParallelAIQueues`, which Ares reads too, turns
-//! neither switch on.
+//! `ElectricAssaultLevel`), the Iron Curtain / Force Shield organic
+//! outcomes, extra tint and deploy carry (`[CombatDamage]` and `[AudioVisual]`
+//! curtain keys and a TechnoType's `IronCurtain.*`/`ForceShield.*`
+//! overrides), and the custom unit-repair buildings (a BuildingType's
+//! `Units.RepairRate`/`Units.RepairStep`/`Units.RepairPercent`/
+//! `Units.UseRepairCost`), and the per-side/per-type targeting delays with
+//! `DistributeTargetingFrame` (`[General]` and a TechnoType's six
+//! `...TargetingDelay` keys and its own switch), the custom electric-bolt
+//! visuals (`[AudioVisual] EBoltZAdjust`/`EBoltZAdjust.ClampInitialDepthForBuilding`
+//! and a WeaponType's `Bolt.Disable1`/`Bolt.Disable2`/`Bolt.Disable3`/
+//! `Bolt.Arcs`/`Bolt.Duration`/`Bolt.FollowFLH`/`EBoltZAdjust`/
+//! `EBoltZAdjust.ClampInitialDepthForBuilding`), and the particle keys (a
+//! ParticleSystemType's `AdjustTargetCoordsOnRotation` and a ParticleType's
+//! `Gas.MaxDriftSpeed`), the weapon firing-sequence, charge-turret and
+//! passenger keys (a WeaponType's `FireOnce.ResetSequence`,
+//! `ChargeTurret.Delays` and `KickOutPassengers`, plus `[General]`
+//! `AircraftWeapon.KickOutPassengers`), the firing-anim update
+//! (`[AudioVisual] FiringAnim.Update` and a WeaponType's `Anim.Update`),
+//! the laser Z adjust (`[AudioVisual] LaserZAdjust` and a WeaponType's
+//! `LaserZAdjust`), and the warhead combat-light rules
+//! (`[AudioVisual] CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored`
+//! and a WarheadType's `CombatLightDetailLevel`,
+//! `CombatLightDetailLevel.CheckColored`, `CombatLightChance` and `CLIsBlack`),
+//! and the Temporal/Psychedelic options (`[CombatDamage] Temporal.ApplyVersus`,
+//! `Temporal.ApplyMultiplier` and `Psychedelic.StackingMode`, and a
+//! WarheadType's `Temporal.ApplyVersus`, `Temporal.ApplyMultiplier` and
+//! `Psychedelic.StackingMode`). Phobos also reads the Ares-owned
+//! `Damage.Deployed` through its own parser for Temporal helpers; that read is
+//! kept out of the switch recorder so the Ares key still belongs to Ares.
+//! Phobos also turns on from the mind-control threat delay (`[General]` and a
+//! WarheadType's `MindControl.ThreatDelay`), nonprovocative warheads
+//! (`Nonprovocative`) and allied berserk
+//! (`[CombatDamage] AllowBerzerkOnAllies`), whereas `AllowParallelAIQueues`,
+//! which Ares reads too, turns neither switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
 //! key: the shared locomotor resolver notes `[Locomotor] Alias` when it selects
 //! one, and the resolver's owner clears the aliases again if the master switch
@@ -187,6 +263,14 @@ use crate::util::phobos_launch::PhobosSetting;
 pub fn phobos_read<T>(read: impl FnOnce() -> T) -> T {
     let _phobos = crate::rules::ares_switch::phobos_reads();
     read()
+}
+
+/// Read a Phobos-owned copy of a key another extension also owns without
+/// recording the key: a shared Ares/Phobos input must not decide either
+/// switch on its own. Used for `Damage.Deployed`, which Phobos's Temporal
+/// hook reads independently of Ares.
+pub(crate) fn phobos_shared_key_read<T>(read: impl FnOnce() -> T) -> T {
+    crate::rules::ares_switch::record(read).0
 }
 
 /// Note that a `Locomotor=` value selected a Phobos semantic alias rather than
@@ -240,6 +324,22 @@ impl PhobosInputs {
             .collect();
         keys.insert(Self::marker());
         Self { keys, setting }
+    }
+
+    /// [`Self::from_passes`] plus the Phobos keys in the fixed ART file.
+    /// `ArtRegistry` is bound after the Rules projection, so its `phobos_read`
+    /// calls are not in the projection's [`KeyReads`]. Scan the ART file here
+    /// so a type's ART key alone still selects Phobos.
+    pub fn from_passes_with_art(
+        reads: &KeyReads,
+        setting: PhobosSetting,
+        art: &crate::rules::ini_parser::IniFile,
+    ) -> Self {
+        let mut inputs = Self::from_passes(reads, setting);
+        if let Some(key) = art_phobos_input(art) {
+            inputs.keys.insert(key);
+        }
+        inputs
     }
 
     /// Whether these layers were processed after the master switches existed.
@@ -303,5 +403,168 @@ impl PhobosInputs {
                 },
             },
         }
+    }
+}
+
+/// The Phobos keys this repository reads from the fixed ART file, in the order
+/// the switch prefers naming one in the log. Each is read by the image
+/// registry rather than the Rules passes, so this scan is the only place a
+/// mod's ART-only setting can turn Phobos on.
+const ART_PHOBOS_KEYS: &[&str] = &[
+    // A BuildingType's burst charge.
+    "IsAnimDelayedBurst",
+    // The VXL shadow and light overrides a TechnoType's ART carries.
+    "TurretShadow",
+    "ShadowIndices",
+    "ShadowIndex.Frame",
+    "ShadowIndices.Frame",
+    "ShadowSizeCharacteristicHeight",
+    // A BuildingType ART override of the pose-direction landing default.
+    "AircraftDockingDir.DefaultToPoseDir",
+    // AnimTypeExt fire spawning and water-impact keys.
+    "ConstrainFireAnimsToCellSpots",
+    "FireAnimDisallowedLandTypes",
+    "AttachFireAnimsToParent",
+    "SmallFireCount",
+    "SmallFireAnims",
+    "SmallFireChances",
+    "SmallFireDistances",
+    "LargeFireCount",
+    "LargeFireAnims",
+    "LargeFireChances",
+    "LargeFireDistances",
+    "ExplodeOnWater",
+    "Warhead.Detonate",
+    "WakeAnim",
+    "SplashAnims",
+    "SplashAnims.PickRandom",
+    "ExtraShadow",
+    // AnimTypeExt layer/position and Phobos-only damage options. `Weapon=` and
+    // `Damage.Delay=` are shared with Ares/Kratos and deliberately excluded.
+    "Layer.UseObjectLayer",
+    "AttachedAnimPosition",
+    "Damage.DealtByInvoker",
+    "Damage.ApplyOncePerLoop",
+    "Damage.ApplyFirepowerMult",
+    // AnimTypeExt crater tiberium destruction and detached start cue.
+    "Crater.DestroyTiberium",
+    "DetachedReport",
+    // AnimTypeExt appearance keys: palette, tiled geometry, cloaked
+    // translucency. The Translucency keyframe family is matched by prefix in
+    // `art_phobos_input`; the stock `Translucency=` key alone selects nothing.
+    "AltPalette.ApplyLighting",
+    "AltPalette.UseInvokerFallback",
+    "TheaterPalette",
+    "Tiled.Interval",
+    "Tiled.AlignToCenter",
+    "Translucency.Cloaked",
+    "Translucency.Interpolation",
+];
+
+fn art_phobos_key_prefix(key: &str) -> bool {
+    const PREFIXES: &[&str] = &["Translucency.Keyframe", "Translucency.Cloaked.Keyframe"];
+    PREFIXES.iter().any(|prefix| {
+        key.as_bytes()
+            .get(..prefix.len())
+            .is_some_and(|bytes| bytes.eq_ignore_ascii_case(prefix.as_bytes()))
+    })
+}
+
+/// The first `(section, key)` in `art` whose key a Phobos ART reader owns.
+fn art_phobos_input(art: &crate::rules::ini_parser::IniFile) -> Option<(String, String)> {
+    if let Some(found) = ART_PHOBOS_KEYS.iter().find_map(|wanted| {
+        art.section_names().into_iter().find_map(|name| {
+            art.section(&name)
+                .and_then(|section| section.keys().find(|key| key.eq_ignore_ascii_case(wanted)))
+                .map(|key| (name.to_string(), key.to_owned()))
+        })
+    }) {
+        return Some(found);
+    }
+    art.section_names().into_iter().find_map(|name| {
+        art.section(&name).and_then(|section| {
+            section
+                .keys()
+                .find(|key| art_phobos_key_prefix(key))
+                .map(|key| (name.to_string(), key.to_owned()))
+        })
+    })
+}
+
+#[cfg(all(test, tests_rules_o_z))]
+mod tests {
+    use super::*;
+    use crate::rules::ini_parser::IniFile;
+
+    /// A mod that writes only a TechnoType's Phobos ART keys still selects the
+    /// extension: `ArtRegistry` is bound after the Rules passes, so the ART
+    /// scan is the only reader that can see them. Stock's own `ShadowIndex=`
+    /// selects nothing.
+    #[test]
+    fn art_only_phobos_keys_select_the_extension() {
+        let art = IniFile::from_str(
+            "[MTNK]\nShadowIndices=1,2\nShadowIndices.Frame=3,-1\nTurretShadow=yes\n",
+        );
+        assert_eq!(
+            art_phobos_input(&art),
+            Some(("MTNK".to_owned(), "TurretShadow".to_owned()))
+        );
+        let inputs =
+            PhobosInputs::from_passes_with_art(&KeyReads::default(), PhobosSetting::Auto, &art);
+        assert!(inputs.decide(None, &KeyReads::default()));
+
+        let bare = IniFile::from_str("[MTNK]\nShadowIndex=3\n");
+        assert_eq!(art_phobos_input(&bare), None);
+        assert!(
+            !PhobosInputs::from_passes_with_art(&KeyReads::default(), PhobosSetting::Auto, &bare)
+                .decide(None, &KeyReads::default())
+        );
+
+        // The player's Off setting wins over a mod's ART key.
+        assert!(
+            !PhobosInputs::from_passes_with_art(&KeyReads::default(), PhobosSetting::Off, &art)
+                .decide(None, &KeyReads::default())
+        );
+    }
+
+    #[test]
+    fn multibyte_art_key_prefix_does_not_slice_inside_a_character() {
+        // 21 UTF-8 bytes: an old byte slice at the 20-byte prefix length
+        // would land inside a three-byte character and panic.
+        let key = "译".repeat(7);
+        assert_eq!(key.len(), 21);
+        assert!(!art_phobos_key_prefix(&key));
+    }
+
+    #[test]
+    fn phobos_anim_appearance_keys_select_phobos_but_stock_translucency_does_not() {
+        for key in [
+            "AltPalette.ApplyLighting",
+            "AltPalette.UseInvokerFallback",
+            "TheaterPalette",
+            "Tiled.Interval",
+            "Tiled.AlignToCenter",
+            "Translucency.Cloaked",
+            "Translucency.Interpolation",
+            "Translucency.Keyframe0.Percentage",
+            "Translucency.Cloaked.Keyframe0.Value",
+        ] {
+            let art = IniFile::from_str(&format!("[ANIM]\n{key}=1\n"));
+            assert!(
+                art_phobos_input(&art).is_some(),
+                "{key} is a Phobos AnimTypeExt key"
+            );
+            assert!(
+                PhobosInputs::from_passes_with_art(&KeyReads::default(), PhobosSetting::Auto, &art)
+                    .decide(None, &KeyReads::default()),
+                "{key} must turn Phobos on"
+            );
+        }
+        let stock = IniFile::from_str("[ANIM]\nTranslucency=50\n");
+        assert_eq!(art_phobos_input(&stock), None);
+        assert!(
+            !PhobosInputs::from_passes_with_art(&KeyReads::default(), PhobosSetting::Auto, &stock)
+                .decide(None, &KeyReads::default())
+        );
     }
 }

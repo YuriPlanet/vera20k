@@ -301,14 +301,12 @@ impl Default for AffectedVeterancy {
 }
 
 /// `read<AffectedVeterancy>` for a named key, keeping `ALL` when absent.
+/// Folds every retained Rules pass: an empty, invalid or unknown token keeps
+/// the value from the previous pass, as Phobos' `Valueable` read does.
 pub(crate) fn read_affected_veterancy(key: &str, section: &IniSection) -> AffectedVeterancy {
-    let mut value = AffectedVeterancy::default();
-    if let Some(raw) = section.read_name(key, 2048)
-        && let Some(parsed) = AffectedVeterancy::parse(raw)
-    {
-        value = parsed;
-    }
-    value
+    section.read_string_with(key, 2048, AffectedVeterancy::default(), |current, raw| {
+        AffectedVeterancy::parse(raw).unwrap_or(current)
+    })
 }
 
 /// Phobos `WeaponTypeExt`'s target filters (`CanTarget`, its health range

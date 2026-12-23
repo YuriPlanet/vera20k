@@ -116,6 +116,7 @@ fn random_loop_delay_skips_detail_until_real_anim_ai_restarts_it() {
                         house_color: HouseColorIndex(0),
                     },
                     ShpSpriteEntry {
+                        custom_palette: false,
                         uv_origin: [0.; 2],
                         uv_size: [1.; 2],
                         pixel_size: [8.; 2],

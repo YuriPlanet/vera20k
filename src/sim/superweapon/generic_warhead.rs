@@ -29,7 +29,6 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::superweapon::lightning_storm::LightningStorm;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -148,12 +147,12 @@ pub(super) fn detonate(
     session: &ScenarioSession,
     object_placement_scope: &ObjectPlacementScope,
     rng: &mut SimRng,
+    main_rng: &mut SimRng,
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     combat_light_requests: &mut FrameChannel<CombatLightRequest>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     effect_anims: &EffectAnims,
     map: &mut WorldMap,
@@ -198,7 +197,6 @@ pub(super) fn detonate(
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             houses,
             effect_anims,
             &mut map.resolved_terrain,
@@ -211,12 +209,15 @@ pub(super) fn detonate(
             effect,
         );
     }
-    combat_light_requests.emit(CombatLightRequest::Impact {
-        target_id: None,
-        damage: blast.damage,
-        warhead_ref: blast.warhead_ref,
-        coord: blast.impact,
-        force_create: false,
-        flags: 0,
-    });
+    if CombatLightRequest::phobos_flash_chance_passes(rules.phobos(), Some(blast.warhead), main_rng)
+    {
+        combat_light_requests.emit(CombatLightRequest::Impact {
+            target_id: None,
+            damage: blast.damage,
+            warhead_ref: blast.warhead_ref,
+            coord: blast.impact,
+            force_create: false,
+            flags: 0,
+        });
+    }
 }

@@ -92,7 +92,7 @@ fn stop_qualifies(
             && sim
                 .entities()
                 .get(id)
-                .is_some_and(|entity| entity.berserk.is_active()))
+                .is_some_and(|entity| entity.berserk().is_active()))
 }
 
 /// The Stop walk, then its cue `PlayGlobal(Rules+720, 0x2000, 1.0)`
@@ -469,7 +469,7 @@ pub(super) fn deploy_key_commands(
             }) && sim
                 .entities()
                 .get(id)
-                .is_some_and(|entity| !entity.berserk.is_active())
+                .is_some_and(|entity| !entity.berserk().is_active())
                 && !(mixed && deployed(id) == Some(true))
         })
         .filter_map(|id| deploy_key_command_with(sim, &control, rules, id, local_owner))

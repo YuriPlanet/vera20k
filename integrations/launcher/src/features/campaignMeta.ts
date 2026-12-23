@@ -1144,7 +1144,7 @@ export function normalizeProbeCampaigns(raw: readonly ProbeCampaign[]): ProbeCam
 /**
  * Organizes `--probe` campaigns for the Campaign UI:
  * - Multi-mission campaigns (like Retail YR's Allied/Soviet 7-mission chains) keep their native campaign tabs.
- * - Flat single-mission mod catalogs (like Mental Omega's 70+ CNCNet `client_campaigns()` rows) are
+ * - Flat single-mission mod catalogs (like Mental Omega's 70+ client `client_campaigns()` rows) are
  *   automatically grouped by faction/track (`Allied`, `Soviet`, `Epsilon`, `Foehn`, `Special Ops`, ...)
  *   so the header stays clean and all missions browse cleanly in the left panel.
  */

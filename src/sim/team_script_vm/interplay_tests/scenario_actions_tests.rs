@@ -1863,6 +1863,73 @@ fn phobos_attack_action_10000_target_type_33_reads_the_linked_bridge() {
     );
 }
 
+#[test]
+fn phobos_attack_team_action_obeys_mind_control_threat_delay() {
+    use crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch;
+
+    let Some(retail) =
+        retail_battle_rules_with_map_patch(&IniFile::from_str("[HTNK]\nTargetZoneScanType=any\n"))
+    else {
+        return;
+    };
+    let mut rules = retail.rules;
+    rules.set_phobos_for_test(true);
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x10000, 32);
+    crate::sim::team_script_vm::attach(&mut sim);
+    intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
+    sim.resolve_type_handles(&rules);
+    sim.session_mut_for_test().set_binary_frame_for_test(100);
+    let hunter = sim
+        .spawn_object("HTNK", "Russians", 10, 16, 64, &rules)
+        .expect("tank on land");
+    let victim = sim
+        .spawn_object("MTNK", "Russians", 12, 16, 0, &rules)
+        .expect("future mind-controlled victim");
+    let controller = sim
+        .spawn_object("YURI", "Americans", 30, 30, 0, &rules)
+        .expect("enemy mind-control controller");
+    assert!(sim.capture_unit_with_threat_delay_for_test(
+        controller,
+        victim,
+        120,
+        &rules,
+        None,
+        &mut FrameEffects::default(),
+    ));
+    assert_eq!(
+        sim.entities().get(victim).unwrap().owner(),
+        sim.intern("Americans"),
+        "the victim is now an enemy of the team's house"
+    );
+    let owner = sim.entities().get(hunter).unwrap().owner();
+    let script = sim
+        .interner_mut_for_test()
+        .intern("PHOBOS-THREAT-DELAY-SCRIPT");
+    let team = sim
+        .team_script_vm_mut()
+        .vm_mut()
+        .create_team(owner, script, vec![hunter], 0);
+    let target = |sim: &mut Simulation| {
+        sim.team_action_phobos_attack(team, 10000, 17, &rules, None, &mut FrameEffects::default());
+        sim.team_script_vm()
+            .vm()
+            .team(team)
+            .unwrap()
+            .mission_target_for_test()
+    };
+    assert_eq!(
+        target(&mut sim),
+        None,
+        "the AI attack team skips the victim during MindControl.ThreatDelay"
+    );
+    sim.session_mut_for_test().set_binary_frame_for_test(220);
+    assert_eq!(
+        target(&mut sim),
+        Some(TeamTarget::Object(victim)),
+        "once the threat frame arrives the AI attack team may select the victim"
+    );
+}
+
 /// Phobos' `RepeatAttackCloserThreat` (10010) is one of its own attack
 /// missions. Its `GreatestThreat` walk must apply `TargetZoneScanType=`: the
 /// `any` tank takes the Destroyer across the water, while the default `same`

@@ -177,6 +177,54 @@ fn a_hunter_sees_a_hostile_admitted_during_the_pass_at_its_next_run() {
     );
 }
 
+#[test]
+fn tethered_scanners_use_the_live_turn_and_a_new_link_invalidates_a_pick() {
+    let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &fixture.rules;
+    let (mut sim, hunter) = hunting_tank_scene(rules);
+    let partner = sim
+        .spawn_object("MTNK", "Americans", 14, 12, 0, rules)
+        .unwrap();
+    batch_target_scans(&mut sim.scan_batch);
+    sim.substrate
+        .entities
+        .get_mut(hunter)
+        .unwrap()
+        .attach_tether(partner);
+    sim.answer_batched_work(rules, None);
+    assert!(
+        sim.scan_batch
+            .as_ref()
+            .unwrap()
+            .answer_for(hunter)
+            .is_none()
+    );
+    finish_batched_scans(&mut sim.scan_batch);
+    sim.substrate
+        .entities
+        .get_mut(hunter)
+        .unwrap()
+        .release_tether();
+    sim.answer_batched_work(rules, None);
+    assert!(
+        sim.scan_batch
+            .as_ref()
+            .unwrap()
+            .answer_for(hunter)
+            .is_some()
+    );
+    sim.substrate
+        .entities
+        .get_mut(hunter)
+        .unwrap()
+        .attach_tether(partner);
+    let used = batched_scans_used(sim.scan_batch.as_ref());
+    let _ = run_mission(&mut sim, rules, hunter);
+    assert_eq!(batched_scans_used(sim.scan_batch.as_ref()), used);
+}
+
 /// A hit during the pass can move the hunter's house's enemy (ReceiveDamage
 /// `0x00701E68` -> `HouseClass::UpdateAngerNodes @ 0x00504790`), whose
 /// objects `Calculate_Threat_Score @ 0x0070CD10` favours with
@@ -473,6 +521,7 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
     let taken = take_batched_scan(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -511,6 +560,7 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
     let rejected = take_batched_scan(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -544,11 +594,12 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
         .entities
         .get_mut_with_rearm_timer(scanner)
         .unwrap();
-    entity.rearm_after_fire(rearm_timer, 100, 30);
+    entity.rearm_after_fire(rearm_timer, 100, 30, &[], 0);
     run_direct(&mut sim);
     let rearm_unmoved = take_batched_scan(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -584,6 +635,7 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
     let rearm_moved = take_batched_scan(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -612,9 +664,8 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
     // Negative control: Hunt picks beyond weapon range by design
     // (`check_range == false`), so a rearming Foot Hunt scan still reuses its
     // out-of-range batched pick even if the pick moves further away.
-    sim.plan_team_patrols(&rules, None, |_, reads| {
-        let answer = reads.unwrap().direct(scanner, ScanMission::Hunt);
-        ((), PatrolScans(answer.into_iter().collect()))
+    sim.plan_team_patrols(&rules, None, |_, reads, scans| {
+        scans.push_answer_for_test(reads.unwrap().direct(scanner, ScanMission::Hunt));
     });
     sim.substrate
         .entities
@@ -625,6 +676,7 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
     let hunt_taken = take_batched_scan(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -683,9 +735,10 @@ fn rearming_scanner_rejects_moved_batched_pick_beyond_weapon_range() {
         .spawn_object_at_height("FLYER", "Russians", 30, 20, 0, 5, &rules)
         .unwrap();
     Simulation::aircraft_tracker_add(&sim.session, &mut sim.substrate, flyer);
-    sim.substrate
-        .display
-        .submit(flyer, Some(crate::sim::world::display_layers::DisplayLayer::TOP));
+    sim.substrate.display.submit(
+        flyer,
+        Some(crate::sim::world::display_layers::DisplayLayer::TOP),
+    );
     on_mission(&mut sim, turret, MissionType::Guard);
     on_mission(&mut sim, flyer, MissionType::Sleep);
     // Keep the turret actively rearming so GetFireError returns Rearm before T61.
@@ -694,7 +747,7 @@ fn rearming_scanner_rejects_moved_batched_pick_beyond_weapon_range() {
         .entities
         .get_mut_with_rearm_timer(turret)
         .unwrap();
-    entity.rearm_after_fire(rearm_timer, 100, 16);
+    entity.rearm_after_fire(rearm_timer, 100, 16, &[], 0);
     batch_target_scans(&mut sim.scan_batch);
     let scan_coord = {
         let (e, status) = sim.substrate.entities.get_with_status(turret).unwrap();
@@ -711,6 +764,7 @@ fn rearming_scanner_rejects_moved_batched_pick_beyond_weapon_range() {
         take_batched_scan(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.spawn_managers,
             &sim.bombs,
             &sim.substrate.voxel_anims,
             &sim.interner,
@@ -770,5 +824,100 @@ fn rearming_scanner_rejects_moved_batched_pick_beyond_weapon_range() {
     assert!(
         take_one(&mut sim).is_none(),
         "rearming scanner must reject a batched pick that moved out of weapon range"
+    );
+}
+
+#[test]
+fn harvester_can_guard_area_require_target_scan_obeys_threat_delay() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::retail_ini_fixture::{
+        retail_battle_rules, retail_battle_rules_with_map_patch,
+    };
+    use crate::sim::capture_manager::CaptureManagerState;
+
+    let Some(base) = retail_battle_rules() else {
+        return;
+    };
+    let weapon = base
+        .rules
+        .object("MTNK")
+        .and_then(|object| object.weapon_list.first().cloned().flatten())
+        .expect("retail MTNK has a primary weapon");
+    let Some(fixture) = retail_battle_rules_with_map_patch(&IniFile::from_str(&format!(
+        "[HARV]\nHarvester.CanGuardArea=yes\nHarvester.CanGuardArea.RequireTarget=yes\nPrimary={weapon}\n"
+    ))) else {
+        return;
+    };
+    let mut rules = fixture.rules;
+    rules.set_phobos_for_test(true);
+    let harv = rules.object("HARV").unwrap();
+    assert!(harv.harvester_can_guard_area);
+    assert!(harv.harvester_can_guard_area_require_target);
+    assert!(harv.weapon_list.first().is_some_and(Option::is_some));
+
+    let run =
+        |frame: u32| -> bool {
+            let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 626);
+            sim.session.set_game_mode(ScenarioGameMode::Skirmish);
+            sim.session.set_binary_frame_for_test(100);
+            let harvester = sim
+                .spawn_object("HARV", "Americans", 12, 12, 0, &rules)
+                .unwrap();
+            let victim = sim
+                .spawn_object("MTNK", "Americans", 13, 12, 0, &rules)
+                .unwrap();
+            let controller = sim
+                .spawn_object("MTNK", "Russians", 30, 30, 0, &rules)
+                .unwrap();
+            sim.substrate
+                .entities
+                .get_mut(controller)
+                .unwrap()
+                .set_capture_manager_for_test(Box::new(
+                    CaptureManagerState::with_victims_for_test(1, false, &[]),
+                ));
+            let original_owner = sim.substrate.entities.get(victim).unwrap().owner();
+            let controller_owner = sim.substrate.entities.get(controller).unwrap().owner();
+            assert_ne!(original_owner, controller_owner);
+            assert!(sim.capture_unit_with_ring(
+                controller,
+                victim,
+                None,
+                120,
+                &rules,
+                None,
+                &mut FrameEffects::default(),
+            ));
+            assert_eq!(
+                sim.substrate.entities.get(victim).unwrap().owner(),
+                controller_owner,
+                "capture changes owner"
+            );
+            crate::sim::arena_fixture::discover(&mut sim, victim);
+            on_mission(&mut sim, harvester, MissionType::AreaGuard);
+            sim.session.set_binary_frame_for_test(frame);
+            super::super::mission_handlers::dispatch_foot_mission(
+                &mut sim,
+                harvester,
+                &rules,
+                &mut ObjectAiCtx::default(),
+            )
+            .unwrap();
+            sim.substrate
+                .entities
+                .mission(harvester)
+                .unwrap()
+                .current()
+                .known()
+                == Some(MissionType::AreaGuard)
+        };
+
+    assert!(
+        !run(100),
+        "during ThreatDelay the RequireTarget scan is empty and queues Harvest"
+    );
+    assert!(
+        run(220),
+        "on the threat frame the RequireTarget scan finds the controlled enemy and keeps AreaGuard"
     );
 }

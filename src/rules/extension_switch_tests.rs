@@ -125,6 +125,25 @@ fn the_global_default_keys_select_phobos() {
     );
 }
 
+/// `[CombatDamage] AdjacentWallDamage=` replaces the native `push 200` at
+/// `0x00480EA8`, so it plays only with Phobos on; stock keeps 200.
+#[test]
+fn adjacent_wall_damage_follows_the_phobos_switch() {
+    let on = rules_with_phobos(
+        "[CombatDamage]\nAdjacentWallDamage=500\n",
+        PhobosSetting::On,
+    );
+    assert_eq!(on.adjacent_wall_damage(), 500);
+    let defaulted = rules_with_phobos("", PhobosSetting::On);
+    assert_eq!(defaulted.adjacent_wall_damage(), 200);
+    let off = rules_with_phobos(
+        "[CombatDamage]\nAdjacentWallDamage=500\n",
+        PhobosSetting::Off,
+    );
+    assert!(!off.phobos());
+    assert_eq!(off.adjacent_wall_damage(), 200);
+}
+
 /// The launch setting is the outer answer: an Off setting keeps Phobos off
 /// even when the mod sets `MissingCameo`, so the renderer draws the stock
 /// placeholder rather than the configured file.
@@ -588,6 +607,44 @@ fn the_phobos_switch_keeps_art_image_swap_from_leaking_through() {
     );
 }
 
+/// Phobos `AnimTypeExt::LoadFromINI` reads `CustomPalette=` unconditionally
+/// (`Ext/AnimType/Body.cpp:81`), but the key is a shared Ares name: reading the
+/// raw name must neither enable Phobos under Auto nor expose the Ares switch
+/// field when Ares is off.
+#[test]
+fn the_phobos_switch_keeps_tiled_custom_palette_from_leaking_through() {
+    fn rules(setting: PhobosSetting) -> RuleSet {
+        let art = IniFile::from_str("[TILED]\nTiled=yes\nCustomPalette=axes~~~.pal\n");
+        let processed = RulesLayerStack::new(IniFile::from_str("[General]\n"))
+            .with_phobos_setting(setting)
+            .process_with_fixed_art(&art)
+            .unwrap();
+        let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+        rules
+    }
+
+    for (setting, enabled) in [
+        (PhobosSetting::Auto, false),
+        (PhobosSetting::Off, false),
+        (PhobosSetting::On, true),
+    ] {
+        let rules = rules(setting);
+        assert_eq!(rules.phobos(), enabled);
+        assert!(!rules.ares(), "CustomPalette must not turn Ares on");
+        let config = rules
+            .art()
+            .anim_runtime_config("TILED")
+            .expect("TILED anim");
+        assert_eq!(config.phobos_custom_palette(), Some("axes~~~.pal"));
+        assert_eq!(
+            config.custom_palette(),
+            None,
+            "the raw Phobos read must not populate the Ares-only palette field"
+        );
+    }
+}
+
 /// `DamagedSpeed` is read during the rules pass, before the projection that
 /// decides `RuleSet::phobos`. An Off setting or `[General] Phobos=no` must keep
 /// its per-type and global values out of the movement chain.
@@ -755,4 +812,356 @@ fn the_harvester_keys_select_phobos_and_read_their_values() {
     assert_eq!(harv.harvester_dump_amount, None);
     assert_eq!(stock.general.phobos_harvester_dump_amount, 0.0);
     assert!(!stock.general.phobos_harvester_scan_after_unload);
+}
+
+/// The eight engine bugfixes that Phobos also applies activate whenever Phobos
+/// plays, even when Fix Original Gameplay Bugs is off, and stay off when
+/// Phobos is disabled and Fix Original Gameplay Bugs is off.
+#[test]
+fn phobos_enables_its_original_bug_fixes() {
+    let all_eight = |rules: &RuleSet| {
+        [
+            rules.retaliation_keeps_equal_threat_target(),
+            rules.rounds_deploy_health(),
+            rules.lands_off_map_fly_wreck(),
+            rules.refuses_lift_from_bunker(),
+            rules.detaches_destroyed_wall_targets(),
+            rules.stop_keeps_aircraft_pad(),
+            rules.chrono_walk_skips_dead_owner_mark(),
+            rules.counts_cell_infantry_for_owner_reset(),
+        ]
+    };
+
+    let stock = rules_with("");
+    assert!(!stock.phobos());
+    assert!(!stock.fixes_original_bugs());
+    assert_eq!(all_eight(&stock), [false; 8]);
+
+    let by_data = rules_with("[General]\nPhobos=yes\n");
+    assert!(by_data.phobos());
+    assert!(!by_data.fixes_original_bugs());
+    assert_eq!(all_eight(&by_data), [true; 8]);
+
+    let by_launch_on = rules_with_phobos("", PhobosSetting::On);
+    assert!(by_launch_on.phobos());
+    assert!(!by_launch_on.fixes_original_bugs());
+    assert_eq!(all_eight(&by_launch_on), [true; 8]);
+
+    let by_launch_off = rules_with_phobos("[General]\nPhobos=yes\n", PhobosSetting::Off);
+    assert!(!by_launch_off.phobos());
+    assert!(!by_launch_off.fixes_original_bugs());
+    assert_eq!(all_eight(&by_launch_off), [false; 8]);
+
+    let by_fix_switch = rules_with_phobos("[General]\nFixOriginalBugs=yes\n", PhobosSetting::Off);
+    assert!(!by_fix_switch.phobos());
+    assert!(by_fix_switch.fixes_original_bugs());
+    assert_eq!(all_eight(&by_fix_switch), [true; 8]);
+}
+
+/// `ROF.RandomDelay`, `DiskLaser.Radius`, `Bolt.Disable1..3`/`Bolt.Arcs` and
+/// `AmbientDamage.Warhead`/`AmbientDamage.IgnoreTarget` are Phobos' own keys:
+/// any one selects the extension, the constructor defaults stay stock, and
+/// the accessors hand back stock values whenever the switch is off.
+#[test]
+fn phobos_weapon_combat_keys_are_runtime_phobos_features() {
+    use crate::rules::ini_parser::ini_value::PartialIntPair;
+
+    let defaults = rules_with(
+        "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=100\nPrimary=GUN\n\
+         [Warheads]\n0=WH\n[WH]\n[GUN]\nDamage=10\nWarhead=WH\n",
+    );
+    assert!(!defaults.phobos());
+    let gun = defaults.weapon("GUN").unwrap();
+    assert_eq!(
+        defaults.general.rof_random_delay,
+        PartialIntPair {
+            low: 0,
+            high: 2,
+            values: 2,
+        }
+    );
+    assert_eq!(gun.rof_random_delay, None);
+    assert_eq!(gun.disk_laser_radius(true), 240.0);
+    assert_eq!(gun.phobos_bolt_disable, [false; 3]);
+    assert_eq!(gun.phobos_bolt_arcs, 8);
+    assert_eq!(gun.ambient_damage_warhead(&defaults), Some("WH"));
+    assert!(!defaults.phobos_globals.ambient_damage_ignore_target);
+    assert!(!gun.ambient_damage_ignore_target(true, false));
+
+    let ini = "[CombatDamage]\nROF.RandomDelay=5\n\
+               [General]\nAmbientDamage.IgnoreTarget=yes\n\
+               [VehicleTypes]\n0=TANK\n[TANK]\nStrength=100\nPrimary=GUN\nSecondary=PLAIN\n\
+               [Warheads]\n0=WH\n1=WH2\n[WH]\n[WH2]\n\
+               [GUN]\nDamage=10\nWarhead=WH\nROF.RandomDelay=1,4\n\
+               DiskLaser.Radius=320\nBolt.Disable1=yes\nBolt.Disable3=yes\nBolt.Arcs=12\n\
+               AmbientDamage.Warhead=WH2\nAmbientDamage.IgnoreTarget=no\n\
+               [PLAIN]\nDamage=1\nWarhead=WH\n";
+    let rules = rules_with(ini);
+    assert!(rules.phobos(), "the weapon combat keys select Phobos");
+    assert_eq!(
+        rules.general.rof_random_delay,
+        PartialIntPair {
+            low: 5,
+            high: 2,
+            values: 1,
+        },
+        "a single global value keeps the constructor's high field and reads as single"
+    );
+    assert!(rules.general.rof_random_delay.is_single());
+    assert!(rules.phobos_globals.ambient_damage_ignore_target);
+    let gun = rules.weapon("GUN").unwrap();
+    assert_eq!(
+        gun.rof_random_delay,
+        Some(PartialIntPair {
+            low: 1,
+            high: 4,
+            values: 2,
+        })
+    );
+    assert_eq!(gun.disk_laser_radius(true), 320.0);
+    assert_eq!(gun.disk_laser_radius(false), 240.0);
+    assert_eq!(gun.phobos_bolt_disable, [true, false, true]);
+    assert_eq!(gun.phobos_bolt_arcs, 12);
+    assert_eq!(gun.ambient_damage_warhead(&rules), Some("WH2"));
+    assert!(
+        !gun.ambient_damage_ignore_target(true, true),
+        "a weapon's own no overrides the global yes"
+    );
+    let plain = rules.weapon("PLAIN").unwrap();
+    assert_eq!(
+        plain.ambient_damage_warhead(&rules),
+        Some("WH"),
+        "an unset AmbientDamage.Warhead inherits Warhead"
+    );
+    assert!(
+        plain.ambient_damage_ignore_target(true, true),
+        "an unset AmbientDamage.IgnoreTarget inherits [General]"
+    );
+
+    let cleared = rules_with(
+        "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=100\nPrimary=GUN\n\
+         [Warheads]\n0=WH\n[WH]\n\
+         [GUN]\nDamage=10\nWarhead=WH\nROF.RandomDelay=none\n\
+         AmbientDamage.Warhead=none\nAmbientDamage.IgnoreTarget=yes\n",
+    );
+    let gun = cleared.weapon("GUN").unwrap();
+    assert_eq!(gun.rof_random_delay, None, "none clears the weapon range");
+    assert_eq!(
+        gun.ambient_damage_warhead(&cleared),
+        Some("WH"),
+        "none clears the ambient warhead back to Warhead"
+    );
+    assert_eq!(gun.phobos_ambient_damage_ignore_target, Some(true));
+
+    let unknown = rules_with(
+        "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=100\nPrimary=GUN\n\
+         [GUN]\nDamage=10\nWarhead=WH\nAmbientDamage.Warhead=Missing\n",
+    );
+    assert_eq!(
+        unknown
+            .weapon("GUN")
+            .unwrap()
+            .ambient_damage_warhead(&unknown),
+        Some("WH"),
+        "Find leaves an unknown name unset, so the weapon keeps Warhead="
+    );
+
+    let off = rules_with(
+        "[General]\nPhobos=no\n\
+         [CombatDamage]\nROF.RandomDelay=5\n\
+         [VehicleTypes]\n0=TANK\n[TANK]\nStrength=100\nPrimary=GUN\n\
+         [Warheads]\n0=WH\n[WH]\n\
+         [GUN]\nDamage=10\nWarhead=WH\nROF.RandomDelay=1,4\n\
+         DiskLaser.Radius=320\nBolt.Disable1=yes\nBolt.Arcs=12\n\
+         AmbientDamage.Warhead=WH\nAmbientDamage.IgnoreTarget=yes\n",
+    );
+    assert!(!off.phobos(), "[General] Phobos=no keeps the keys dormant");
+    let gun = off.weapon("GUN").unwrap();
+    assert_eq!(gun.disk_laser_radius(off.phobos()), 240.0);
+    assert_eq!(gun.ambient_damage_warhead(&off), Some("WH"));
+    assert!(!gun.ambient_damage_ignore_target(off.phobos(), true));
+}
+
+/// Vanilla mods sometimes write `ForbidParallelAIQueues.*=no` defensively to
+/// suppress Phobos queue changes without opting into Phobos. Only enabling a
+/// forbid switch (`=yes`) should activate Phobos auto-detection.
+#[test]
+fn forbid_parallel_ai_queues_only_selects_phobos_when_enabled() {
+    use crate::rules::object_type::ObjectCategory;
+
+    let vanilla_defensive = rules_with(
+        "[GlobalControls]\n\
+         AllowParallelAIQueues=yes\n\
+         ForbidParallelAIQueues.Infantry=no\n\
+         ForbidParallelAIQueues.Vehicle=no\n\
+         ForbidParallelAIQueues.Navy=no\n\
+         ForbidParallelAIQueues.Aircraft=no\n\
+         ForbidParallelAIQueues.Building=no\n\
+         [VehicleTypes]\n0=TANK\n\
+         [TANK]\nStrength=300\nForbidParallelAIQueues=no\n",
+    );
+    assert!(
+        !vanilla_defensive.phobos(),
+        "default-off ForbidParallelAIQueues keys must not turn Phobos on"
+    );
+    assert!(!vanilla_defensive.parallel_ai_queues_act());
+    assert!(!vanilla_defensive.object("TANK").unwrap().forbid_parallel_ai_queues);
+
+    for (key, category, naval) in [
+        ("ForbidParallelAIQueues.Infantry", ObjectCategory::Infantry, false),
+        ("ForbidParallelAIQueues.Vehicle", ObjectCategory::Vehicle, false),
+        ("ForbidParallelAIQueues.Navy", ObjectCategory::Vehicle, true),
+        ("ForbidParallelAIQueues.Aircraft", ObjectCategory::Aircraft, false),
+        ("ForbidParallelAIQueues.Building", ObjectCategory::Building, false),
+    ] {
+        let enabled = rules_with(&format!("[GlobalControls]\n{key}=yes\n"));
+        assert!(enabled.phobos(), "{key}=yes must turn Phobos on");
+        assert!(enabled.parallel_ai_queues_act());
+        assert!(enabled.parallel_ai_queues().forbids_category(category, naval));
+    }
+
+    let per_type = rules_with(
+        "[VehicleTypes]\n0=TANK\n\
+         [TANK]\nStrength=300\nForbidParallelAIQueues=yes\n",
+    );
+    assert!(
+        per_type.phobos(),
+        "per-type ForbidParallelAIQueues=yes must turn Phobos on"
+    );
+    assert!(per_type.object("TANK").unwrap().forbid_parallel_ai_queues);
+
+    // A later scenario layer clearing a base layer's =yes back to =no keeps
+    // Phobos off under Auto.
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[GlobalControls]\nForbidParallelAIQueues.Infantry=yes\n",
+    ));
+    layers.push(
+        crate::rules::native_processing::RulesLayerKind::Scenario,
+        IniFile::from_str("[GlobalControls]\nForbidParallelAIQueues.Infantry=no\n"),
+    );
+    let overridden = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
+    assert!(
+        !overridden.phobos(),
+        "a scenario clearing ForbidParallelAIQueues back to no must not turn Phobos on"
+    );
+
+    let master_off = rules_with(
+        "[General]\nPhobos=no\n\
+         [GlobalControls]\nForbidParallelAIQueues.Infantry=yes\n",
+    );
+    assert!(!master_off.phobos());
+    assert!(!master_off.parallel_ai_queues_act());
+
+    // Non-vehicle categories and per-type layer override (`=yes` -> `=no`).
+    for (list, id) in [
+        ("InfantryTypes", "INF1"),
+        ("AircraftTypes", "AIR1"),
+        ("BuildingTypes", "BLD1"),
+    ] {
+        let off_type = rules_with(&format!(
+            "[{list}]\n0={id}\n[{id}]\nStrength=100\nForbidParallelAIQueues=no\n"
+        ));
+        assert!(!off_type.phobos(), "{list} ForbidParallelAIQueues=no stays off");
+        assert!(!off_type.object(id).unwrap().forbid_parallel_ai_queues);
+
+        let on_type = rules_with(&format!(
+            "[{list}]\n0={id}\n[{id}]\nStrength=100\nForbidParallelAIQueues=yes\n"
+        ));
+        assert!(on_type.phobos(), "{list} ForbidParallelAIQueues=yes turns Phobos on");
+        assert!(on_type.object(id).unwrap().forbid_parallel_ai_queues);
+    }
+
+    let mut per_type_layers = RulesLayerStack::new(IniFile::from_str(
+        "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=300\nForbidParallelAIQueues=yes\n",
+    ));
+    per_type_layers.push(
+        crate::rules::native_processing::RulesLayerKind::Scenario,
+        IniFile::from_str("[TANK]\nForbidParallelAIQueues=no\n"),
+    );
+    let per_type_cleared =
+        RuleSet::from_processed_rules(&per_type_layers.process().unwrap()).unwrap();
+    assert!(!per_type_cleared.phobos());
+    assert!(!per_type_cleared.object("TANK").unwrap().forbid_parallel_ai_queues);
+
+    // AllowParallelAIQueues=no combined with ForbidParallelAIQueues.*=no/yes,
+    // and PhobosSetting::On paired with =no.
+    let gate_off_no = rules_with(
+        "[GlobalControls]\nAllowParallelAIQueues=no\nForbidParallelAIQueues.Infantry=no\n",
+    );
+    assert!(!gate_off_no.phobos());
+    assert!(!gate_off_no.parallel_ai_queues().allows_parallel());
+
+    let gate_off_yes = rules_with(
+        "[GlobalControls]\nAllowParallelAIQueues=no\nForbidParallelAIQueues.Infantry=yes\n",
+    );
+    assert!(gate_off_yes.phobos());
+    assert!(!gate_off_yes.parallel_ai_queues_act());
+
+    let forced_on = rules_with_phobos(
+        "[GlobalControls]\nForbidParallelAIQueues.Infantry=no\n",
+        PhobosSetting::On,
+    );
+    assert!(forced_on.phobos());
+    assert!(
+        !forced_on
+            .parallel_ai_queues()
+            .forbids_category(ObjectCategory::Infantry, false)
+    );
+
+    // An unrecognized boolean token on its own falls back to false (does not
+    // trigger Phobos). In a two-layer override (`=yes` then `=invalid`),
+    // `read_bool` retains the prior `true` value and keeps Phobos active.
+    let invalid_token = rules_with("[GlobalControls]\nForbidParallelAIQueues.Infantry=invalid\n");
+    assert!(!invalid_token.phobos());
+    assert!(
+        !invalid_token
+            .parallel_ai_queues()
+            .forbids_category(ObjectCategory::Infantry, false)
+    );
+    let mut invalid_over_yes = RulesLayerStack::new(IniFile::from_str(
+        "[GlobalControls]\nForbidParallelAIQueues.Infantry=yes\n",
+    ));
+    invalid_over_yes.push(
+        crate::rules::native_processing::RulesLayerKind::Scenario,
+        IniFile::from_str("[GlobalControls]\nForbidParallelAIQueues.Infantry=invalid\n"),
+    );
+    let retained_yes =
+        RuleSet::from_processed_rules(&invalid_over_yes.process().unwrap()).unwrap();
+    assert!(retained_yes.phobos());
+    assert!(
+        retained_yes
+            .parallel_ai_queues()
+            .forbids_category(ObjectCategory::Infantry, false)
+    );
+
+    // Cross-extension check: default-off `ForbidParallelAIQueues.*=no` does not
+    // turn Ares on either, and leaves an explicit Ares key's detection intact.
+    assert!(!vanilla_defensive.ares());
+    let ares_with_defensive_no = rules_with(
+        "[General]\nAres=yes\n\
+         [GlobalControls]\nForbidParallelAIQueues.Infantry=no\n",
+    );
+    assert!(ares_with_defensive_no.ares());
+    assert!(!ares_with_defensive_no.phobos());
+
+    // Save/reload roundtrip preserves the auto-detection decision for both =no and =yes.
+    for (val, expected) in [("no", false), ("yes", true)] {
+        let processed = RulesLayerStack::new(IniFile::from_str(&format!(
+            "[GlobalControls]\nForbidParallelAIQueues.Building={val}\n"
+        )))
+        .process()
+        .unwrap();
+        let bytes = crate::util::save_codec::serialize(&processed).unwrap();
+        let reloaded =
+            RuleSet::from_processed_rules(&crate::util::save_codec::deserialize(&bytes).unwrap())
+                .unwrap();
+        assert_eq!(reloaded.phobos(), expected, "roundtrip ={val}");
+        assert_eq!(
+            reloaded
+                .parallel_ai_queues()
+                .forbids_category(ObjectCategory::Building, false),
+            expected,
+            "roundtrip category ={val}"
+        );
+    }
 }

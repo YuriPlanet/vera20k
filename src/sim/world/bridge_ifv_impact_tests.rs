@@ -82,11 +82,11 @@ fn retail_rules(native: &Value) -> Option<(RuleSet, OverlayTypeRegistry)> {
         .iter()
         .enumerate()
     {
-        assert_eq!(overlays.name(index as u8), name.as_str());
+        assert_eq!(overlays.name(index as u16), name.as_str());
     }
     for layer in initial["overlay_types"]["read_layers"].as_array().unwrap() {
         let flags = overlays
-            .flags(layer["index"].as_u64().unwrap() as u8)
+            .flags(layer["index"].as_u64().unwrap() as u16)
             .unwrap();
         assert_eq!(json!(flags.wall), layer["wall"]);
         assert_eq!(json!(flags.land.as_index()), layer["land"]);
@@ -174,11 +174,12 @@ fn native_ifv_bridge_impact_orders_live_selection_debris_ids_and_rng() {
         if name == "collapsed" {
             // Same original HighBridgeBody576BA0 priming boundary as native:
             // 9 -> 15, without a preceding AreaDamage admission or effect.
-            let result = crate::sim::world::bridge_orchestrator::BridgeDamageDrivers::new(
-                &mut world,
-                &rules,
-                crate::sim::world::FrameEffects::default(),
-            )
+            let result = crate::sim::world::bridge_orchestrator::BridgeDamageDrivers {
+                sim: &mut world,
+                rules: &rules,
+                collapsed: false,
+                frame_effects: crate::sim::world::FrameEffects::default(),
+            }
             .publication()
             .run_state_machine((10, 20), Family::High);
             let body: Value = serde_json::from_str(crate::test_fixture::text(
@@ -238,14 +239,11 @@ fn native_ifv_bridge_impact_orders_live_selection_debris_ids_and_rng() {
         // Motion fields below are inert: this test never calls Bullet AI.
         admit_projectile(
             &mut world.substrate,
-            &mut world.terrain_objects,
             &mut world.lifecycle_outputs,
             &mut world.lifecycle_test_events,
             &mut world.projectiles,
-            &mut world.waves,
             world.map.resolved_terrain.as_ref(),
             &world.map.shared_cell_dummy,
-            world.map.smudge_grid.as_ref(),
             world.session.binary_frame(),
             stable_id,
             ProjectileSpawn {

@@ -1,5 +1,6 @@
 """Check the scale benchmark's reading of sim-bench and its launch folder."""
 
+import argparse
 import tempfile
 import unittest
 from pathlib import Path
@@ -58,6 +59,72 @@ class ScaleBenchTests(unittest.TestCase):
         self.assertTrue(steady['repeatable'])
         self.assertEqual((noisy['spread_percent'], noisy['repeatable']), (20.0, False))
 
+    def test_unrounded_spread_must_meet_limit(self):
+        with mock.patch('builtins.print'):
+            result = scale_bench.summarize('tick', [{'ms': 100}, {'ms': 105.04}], ('ms',), 5.0)
+        self.assertFalse(result['repeatable'])
+
+    def test_large_battle_checks_activity_in_a_separate_run_of_the_same_game(self):
+        args = argparse.Namespace(large=True, adaptive=False, ticks=3000, pools=(None, 4), runs=1, spread=5.0, wait_seconds=1)
+        output = SIM_OUTPUT.replace('19800', '72123')
+        audit = ('battle_houses strategy_houses=29 strategy_turns=725 team_houses=5 team_checks=7\n'
+                 'battle_audit ticks=2700 min_mobile=72100 min_houses=30 '
+                 'moving_mean=11111.0 targeting_mean=22222.3 shots_mean=222.4\n')
+        timed = mock.Mock(returncode=0, stdout=output)
+        checked = mock.Mock(returncode=0, stdout=output + audit, stderr='')
+        with mock.patch.object(scale_bench, 'quiet_machine'), mock.patch.object(scale_bench, 'note_run'), \
+                mock.patch('builtins.print'), mock.patch.object(scale_bench.subprocess, 'run') as run:
+            run.side_effect = [timed, timed, checked]
+            result = scale_bench.time_sim(Path('sim-bench'), Path('battle.map'), args)
+            self.assertEqual(result['audit']['min_mobile'], 72100)
+            self.assertEqual(result['audit']['targeting'], 22222.3)
+            self.assertEqual(result['audit']['strategy_houses'], 29)
+            self.assertEqual(result['audit']['team_checks'], 7)
+            for i, call in enumerate(run.call_args_list):
+                command = call.args[0]
+                self.assertEqual(command[command.index('--battle-units') + 1], '70000')
+                self.assertEqual('--battle-audit' in command, i == 2)
+                self.assertNotIn('--difficulty', command)
+            for bad in (output, output + audit.replace('houses=30', 'houses=29'),
+                        output + audit.replace('72100', '69999'),
+                        output + audit.replace('2700', '2699'), output.replace('012345', '112345') + audit):
+                checked.stdout = bad
+                run.side_effect = [timed, timed, checked]
+                with self.assertRaises(scale_bench.BenchError):
+                    scale_bench.time_sim(Path('sim-bench'), Path('battle.map'), args)
+
+    def test_adaptive_checks_the_actual_roster_in_timings_and_activity_audit(self):
+        args = argparse.Namespace(large=True, adaptive=True, ticks=3000, pools=(None,), runs=1,
+                                  spread=5.0, wait_seconds=1)
+        roster = 'battle_roster human=1 computers=29 original=0 vera=0 adaptive=29 commanders=29\n'
+        output = SIM_OUTPUT.replace('19800', '72123')
+        audit = ('battle_ai thinking=29 thinks=5220 min_thinks=180\n'
+                 'battle_audit ticks=2700 min_mobile=72100 min_houses=30 '
+                 'moving_mean=11111.0 targeting_mean=22222.3 shots_mean=222.4\n')
+        with mock.patch.object(scale_bench, 'quiet_machine'), mock.patch.object(scale_bench, 'note_run'), \
+                mock.patch('builtins.print'), mock.patch.object(scale_bench.subprocess, 'run') as run:
+            timed = mock.Mock(returncode=0, stdout=roster + output)
+            checked = mock.Mock(returncode=0, stdout=roster + output + audit)
+            run.side_effect = [timed, checked]
+            result = scale_bench.time_sim(Path('sim-bench'), Path('battle.map'), args)
+            self.assertEqual(result['all_threads']['runs'][0]['roster']['adaptive'], 29)
+            self.assertEqual(result['audit']['thinking'], 29)
+            self.assertEqual(result['audit']['thinks'], 5220)
+            for call in run.call_args_list:
+                command = call.args[0]
+                self.assertEqual(command[command.index('--difficulty') + 1], 'vera')
+                self.assertEqual(command[command.index('--computers') + 1], '29')
+                self.assertIn('70000', command)
+            for bad in ('', roster.replace('adaptive=29', 'adaptive=28'), roster.replace('commanders=29', 'commanders=0')):
+                checked.stdout = bad + output + audit
+                run.side_effect = [timed, checked]
+                with self.assertRaisesRegex(scale_bench.BenchError, 'Adaptive'):
+                    scale_bench.time_sim(Path('sim-bench'), Path('battle.map'), args)
+            checked.stdout = roster + output + audit.replace('thinking=29', 'thinking=28')
+            run.side_effect = [timed, checked]
+            with self.assertRaisesRegex(scale_bench.BenchError, 'think'):
+                scale_bench.time_sim(Path('sim-bench'), Path('battle.map'), args)
+
     def test_pools_reads_every_thread_and_counts(self):
         self.assertEqual(scale_bench.pools('all,4'), (None, 4))
         self.assertEqual(scale_bench.pools('4'), (4,))
@@ -72,6 +139,10 @@ class ScaleBenchTests(unittest.TestCase):
             source.write_text('[Basic]\nName=Battle\n', encoding='ascii')
             folder = scale_bench_client.launch_folder(Path(scratch) / 'client', source)
             spawn = (folder / 'spawn.ini').read_text(encoding='ascii')
+            fixed = scale_bench_client.launch_folder(Path(scratch) / 'pinned', source, fixed_starts=True)
+            pinned = (fixed / 'spawn.ini').read_text(encoding='ascii')
+            self.assertEqual(pinned, spawn + '[SpawnLocations]\n' + ''.join(
+                f'Multi{n + 1}={n}\n' for n in range(30)))
             self.assertEqual((folder / 'spawnmap.ini').read_text(encoding='ascii'), '[Basic]\nName=Battle\n')
             self.assertEqual((folder / 'VERA.INI').read_bytes(), b'[Paths]\nGameDir=/retail "yr"\n')
         self.assertIn('PlayerCount=1\nAIPlayers=29\n', spawn)
@@ -79,6 +150,29 @@ class ScaleBenchTests(unittest.TestCase):
         for section in ('[HouseHandicaps]', '[HouseCountries]', '[HouseColors]'):
             rows = spawn.split(section + '\n')[1].split('[')[0].splitlines()
             self.assertEqual([row.split('=')[0] for row in rows], [f'Multi{n}' for n in range(2, 31)])
+
+    def test_large_views_share_the_launch_and_use_distinct_camera_cells(self):
+        args = argparse.Namespace(large=True, adaptive=True, ticks=900, runs=2, spread=5.0,
+                                  wait_seconds=1, no_build=True)
+        ini = scale_bench_client.spawn_ini(adaptive=True)
+        seats = ini.split('[HouseHandicaps]')[1].split('[')[0].strip().splitlines()
+        self.assertEqual(seats, [f'Multi{i}=3' for i in range(2, 31)])
+        with mock.patch.object(scale_bench, 'built_binary'), mock.patch.object(scale_bench, 'note_run'), \
+                mock.patch.object(scale_bench_client, 'launch_folder') as launch, \
+                mock.patch.object(scale_bench_client, 'client_run') as run:
+            run.side_effect = lambda *a, **kw: {'fewest_mobile': 71000}
+            report = scale_bench_client.time_client(Path('battle.map'), args, mock.MagicMock(),
+                                                    lambda name, rows, *_: rows)
+            self.assertEqual(list(report), ['busy', 'quiet'])
+            self.assertNotEqual(report['busy'][0]['camera'], report['quiet'][0]['camera'])
+            for name in report:
+                self.assertEqual(report[name][0]['camera'], report[name][1]['camera'])
+            self.assertEqual(launch.call_count, 4)
+            self.assertTrue(all(call.kwargs['adaptive'] and call.kwargs['fixed_starts'] for call in launch.call_args_list))
+            self.assertTrue(all(call.args[2] == (300, 1200) for call in run.call_args_list))
+            run.side_effect = lambda *a, **kw: {'fewest_mobile': 69999}
+            with self.assertRaises(scale_bench.BenchError):
+                scale_bench_client.time_client(Path('battle.map'), args, mock.MagicMock(), mock.Mock())
 
     def test_a_client_run_needs_its_frame_cost_up_to_the_last_frame(self):
         with tempfile.TemporaryDirectory() as scratch:

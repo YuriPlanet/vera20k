@@ -1775,7 +1775,8 @@ pub fn paint_gui_into(
                         super::chrome::push_solid_rect(out, atlas, rect, fill, depth);
                     }
                     if selected {
-                        let width = font.text_width(&edit.painted_text()) as i32;
+                        let width = (font.text_width(&edit.painted_text()) as i32)
+                            .min(scale.base_rect(field).w.max(0));
                         let at =
                             scale.derive_rect(field, |f| RectPx::new(f.x, f.y + 2, width, f.h - 4));
                         super::chrome::push_solid_rect(

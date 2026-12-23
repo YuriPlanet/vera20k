@@ -163,6 +163,68 @@ fn vehicle_parachute_canopy_binds_through_the_production_load() {
     assert!(rules.art().scheduler_anim_types().contains("VEHCHUTE"));
 }
 
+/// Phobos AttachEffect animations are constructed from `Animation=`,
+/// `CumulativeAnimations=` and `ArmorMultiplier.HitAnim=`. An ART `Image=`
+/// alias needs the same physical frame bounds as any other animation
+/// root (#6798), including when only an AttachEffect names it.
+#[test]
+fn phobos_attach_effect_animations_bind_through_their_image_alias() {
+    let root = TestRoot::new();
+    std::fs::write(
+        root.path().join("MININUKE.SHP"),
+        shp_with_undecodable_pixels(6),
+    )
+    .expect("write aliased AttachEffect animation SHP");
+    let assets = AssetManager::from_loose_root_for_test(root.path());
+    let art = IniFile::from_str(
+        "[MININUKE]\nNormalized=yes\n\
+         [defenseaewp2an]\nImage=MININUKE\n\
+         [CUMUL]\nImage=MININUKE\n[HITA]\nImage=MININUKE\n[HITB]\nImage=MININUKE\n",
+    );
+    // Reserve the second animation for the unrelated electrocution fallback.
+    let source = "[BuildingTypes]\n0=GAPILE\n\
+         [GAPILE]\nStrength=500\nFactory=InfantryType\nAttachEffect.AttachTypes=defenseae0\n\
+         [Animations]\n0=FILLER\n1=ELECTRO\n629=defenseaewp2an\n630=CUMUL\n631=HITA\n632=HITB\n\
+         [AttachEffectTypes]\n3=defenseae0\n\
+         [defenseae0]\nDuration=1000\nAnimation=defenseaewp2an\n\
+         CumulativeAnimations=CUMUL\nArmorMultiplier.HitAnim=HITA,HITB\n";
+    let names = ["DEFENSEAEWP2AN", "CUMUL", "HITA", "HITB"];
+    let off_ini = IniFile::from_str(&format!("[General]\nPhobos=no\n{source}"));
+    let mut off = RuleSet::from_ini_with_fixed_art_for_test(&off_ini, &art).unwrap();
+    off.install_art_data(ArtRegistry::from_ini(&art));
+    assert!(!off.phobos());
+    let off_roots = tolerant_anim_class_roots(&off);
+    for name in names {
+        assert!(
+            !off_roots.iter().any(|root| root == name),
+            "{name} bound while Phobos is disabled"
+        );
+    }
+
+    let ini = IniFile::from_str(source);
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art)
+        .expect("production retained Rules/ART reads");
+    rules.install_art_data(ArtRegistry::from_ini(&art));
+    assert!(rules.phobos());
+
+    let roots = tolerant_anim_class_roots(&rules);
+    for name in names {
+        assert!(
+            roots.iter().any(|root| root == name),
+            "{name} missing from {roots:?}"
+        );
+    }
+    rules.bind_anim_class_assets(&roots, &assets, "TEM", "TEMPERATE");
+    for name in names {
+        let config = rules
+            .art()
+            .anim_runtime_config(name)
+            .unwrap_or_else(|| panic!("{name} config"));
+        assert_eq!(config.raw_shp_frame_count, Some(6), "{name} bound frames");
+        assert_eq!(config.end, 6, "{name} resolved End");
+    }
+}
+
 /// A root whose SHP is missing stays a real null-image Anim, and a bound root's
 /// `Next=` chain is bound with it. Retail art names building animations
 /// (`[CAARAY] ActiveAnim=CAARAY_A`) whose sprites never shipped.

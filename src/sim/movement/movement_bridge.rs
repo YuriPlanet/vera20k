@@ -409,12 +409,6 @@ mod tests {
 //   +0xEC is `ObjectClass::DropIn` 0x005F4160 and the byte it zeroes at
 //   `this+0x8C` is OnBridge.
 //
-// ShouldBeOnBridge instead adjusts the mover's OnBridge byte by the ground
-// height at its navigation coordinate and feeds the source-side on-bridge
-// argument of `MapClass::Can_Reach_Zone` 0x0056D100. It is ported as
-// `ground_pose::navigation_should_be_on_bridge`; its consumers include
-// `foot_path::query_foot_zone` (Foot 0x004D38DB and the Infantry
-// `Movement_Actions` recovery 0x005210E9 through
-// `foot_can_reach_navigation_cell`, plus Walk 0x0075B163), `foot_approach.rs`,
-// `move_cell_input.rs` and the Per_Cell zone block 0x004D8B66..0x004D8CA5
-// (0x004D8BE6) in `sim/trigger_runtime.rs`.
+// Navigation determines the source bridge layer separately from the
+// current occupation. See `ground_pose::navigation_should_be_on_bridge`
+// and `foot_path::actor_can_reach_navigation_cell`.

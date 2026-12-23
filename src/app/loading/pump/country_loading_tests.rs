@@ -22,10 +22,10 @@ fn fixture() -> (TestDirectory, ProcessAssets, LoadingSession) {
     );
     assets.initialize_sources_if_needed(&manager).unwrap();
     assets.return_from_loading(manager);
-    let request = crate::app::frontend::cncnet_spawn::SpawnRequest::parse(
+    let request = crate::app::frontend::spawn_ini::SpawnRequest::parse(
         "[Settings]\nScenario=fixture.map\nSide=1\nColor=0\nSpecialHouseIsAlly=No\nAIPlayers=1\nSeed=77\n[HouseHandicaps]\nMulti2=1\n[HouseCountries]\nMulti2=0\n[HouseColors]\nMulti2=1\n[SpawnLocations]\nMulti1=0\nMulti2=1\n",
     ).unwrap();
-    let crate::app::frontend::cncnet_spawn::SpawnGame::Skirmish(launch) = request.game else {
+    let crate::app::frontend::spawn_ini::SpawnGame::Skirmish(launch) = request.game else {
         panic!("Battle");
     };
     assert!(
@@ -67,7 +67,7 @@ fn prepare_map(session: &mut LoadingSession) {
     );
     let stage = std::mem::replace(
         &mut session.stage,
-        LoadingStage::Selected(LoadingRequest::generic_map_load("unused")),
+        LoadingStage::Selected(Box::new(LoadingRequest::generic_map_load("unused"))),
     );
     let LoadingStage::Selected(request) = stage else {
         panic!("selected");
@@ -103,6 +103,7 @@ fn network_replays_skip_outgoing_country_prefix_rules() {
             ),
             game_mode: mode,
             native_id_prefix: 0,
+            smudge_placement: Default::default(),
             seed: crate::app::match_bootstrap::MatchSeed {
                 value: 77,
                 source: crate::app::match_bootstrap::MatchSeedSource::SavedScenario,

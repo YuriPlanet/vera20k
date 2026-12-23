@@ -114,6 +114,21 @@ fn wheel_zoom_viewport_tracks_visible_world_extents() {
 }
 
 #[test]
+fn whole_map_overview_outline_stays_inside_the_radar_content() {
+    let surface = NativeRadarSurfaceGeometry::from_raw_rect(0, 0, 300, 180).unwrap();
+    let (w, h) = surface.generated_size();
+    for center in [(0, 0), (150, 90), (299, 179)] {
+        assert_eq!(
+            native_viewport_rect(surface, center, 1272, 868, 0.035),
+            NativeRadarRect { x: 0, y: 0, w, h },
+        );
+    }
+    let partial = native_viewport_rect(surface, (140, 50), 632, 570, 0.15);
+    assert_eq!((partial.y, partial.h), (0, h));
+    assert!(partial.w < w && partial.x >= 0 && partial.x + partial.w <= w);
+}
+
+#[test]
 fn native_viewport_rect_stores_vertical_divisor_and_preserves_oversize_branch_order() {
     let tiny = NativeRadarSurfaceGeometry::from_raw_rect(0, 0, 19, 10).unwrap();
     assert_eq!(tiny.generated_size(), (140, 73));

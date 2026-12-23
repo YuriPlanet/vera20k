@@ -70,6 +70,15 @@ impl RulesPassProcessor {
                     "ExpireSound",
                     member.anim_references.expire_sound.take(),
                 );
+                // Phobos `AnimTypeExt::LoadFromINIFile`: `DetachedReport=`
+                // reads through `ValueableIdx<VocClass>` (ReadString2048 +
+                // `VocClass::FindIndex @ 0x007514D0`); empty or unknown
+                // names keep the prior signed ID (constructor -1).
+                member.anim_references.detached_report = fixed_sounds.read_phobos_reference(
+                    section,
+                    "DetachedReport",
+                    member.anim_references.detached_report.take(),
+                );
                 // AnimTypeRead427D1B admits the inherited Object read, then
                 //427D9D..427DDD supplies its own theater flags and image call.
                 // This retains the existing fresh/unowned read projection;
@@ -507,6 +516,57 @@ impl RulesPassProcessor {
                         0x80,
                     );
                 }
+                {
+                    // Phobos `WarheadTypeExt::Parasite.*` reads against the
+                    // retained WarheadExt values (`Body.cpp:350..353`). Every
+                    // pass re-reads only its own layer, so an absent or
+                    // rejected token keeps the prior pass's live value.
+                    let mut state = self
+                        .families
+                        .get(&RulesTypeFamily::Warhead)
+                        .and_then(|members| members.get(index))
+                        .map_or_else(
+                            super::processed_type::WarheadParasiteReadState::default,
+                            |member| member.warhead_parasite.clone(),
+                        );
+                    let _phobos = crate::rules::ares_switch::phobos_reads();
+                    state.read_pass(
+                        raw,
+                        |name| {
+                            self.find_existing(RulesTypeFamily::ParticleSystem, name)
+                                .map(|found| {
+                                    self.families[&RulesTypeFamily::ParticleSystem][found]
+                                        .native_stored_id
+                                        .clone()
+                                })
+                        },
+                        |name| {
+                            self.find_existing(RulesTypeFamily::Animation, name)
+                                .map(|found| {
+                                    self.families[&RulesTypeFamily::Animation][found]
+                                        .native_stored_id
+                                        .clone()
+                                })
+                        },
+                    );
+                    self.family_mut(RulesTypeFamily::Warhead)[index].warhead_parasite = state;
+                }
+                {
+                    // Phobos `WarheadTypeExt::Jumpjet*` reads against the
+                    // retained WarheadExt values (`Body.cpp:355..363`). Every
+                    // pass re-reads only its own layer, so an absent or
+                    // rejected token keeps the prior pass's live value.
+                    let mut state = self
+                        .families
+                        .get(&RulesTypeFamily::Warhead)
+                        .and_then(|members| members.get(index))
+                        .map_or_else(
+                            crate::rules::jumpjet_params::JumpjetOverride::default,
+                            |member| member.warhead_jumpjet,
+                        );
+                    state.read_pass(raw);
+                    self.family_mut(RulesTypeFamily::Warhead)[index].warhead_jumpjet = state;
+                }
             }
             if ares_way {
                 let sparkle = pass
@@ -664,19 +724,32 @@ impl RulesPassProcessor {
                             // against the registry as it stands at this point.
                             // Move the state out to read it through the
                             // registry's immutable lookups.
+                            let destroy_anim = crate::rules::phobos_switch::phobos_read(|| {
+                                self.resolve_existing_list_from(
+                                    &raw,
+                                    "DestroyAnim",
+                                    RulesTypeFamily::Animation,
+                                    2048,
+                                )
+                            });
                             let mut state = self.family_mut(family)[index]
                                 .terrain_type_read_state
                                 .take()
                                 .expect("the Terrain read pass above retained its state");
-                            state.read_phobos_pass(&raw, |name| {
-                                self.find_existing(RulesTypeFamily::Particle, name).map(
-                                    |particle| {
-                                        self.families[&RulesTypeFamily::Particle][particle]
-                                            .native_stored_id
-                                            .clone()
-                                    },
-                                )
-                            });
+                            state.read_phobos_pass(
+                                &raw,
+                                |name| {
+                                    self.find_existing(RulesTypeFamily::Particle, name).map(
+                                        |particle| {
+                                            self.families[&RulesTypeFamily::Particle][particle]
+                                                .native_stored_id
+                                                .clone()
+                                        },
+                                    )
+                                },
+                                destroy_anim,
+                                |name| fixed_sounds.get(name).map(|entry| entry.id.clone()),
+                            );
                             self.family_mut(family)[index].terrain_type_read_state = Some(state);
                         }
                     }

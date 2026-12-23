@@ -50,11 +50,6 @@ impl ZoneGrid {
         word
     }
 
-    /// Start expensive work alongside the other independent world digests.
-    pub fn warm_navigation_history(&self) {
-        self.history_digest();
-    }
-
     pub(super) fn compute_navigation_history_hash(&self) -> u64 {
         self.digest_regions(self.base_topology.zone_ids.len() >= CELLS)
     }

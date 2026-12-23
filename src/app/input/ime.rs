@@ -51,6 +51,7 @@ use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
 #[cfg(not(target_os = "android"))]
 use crate::app::maps::Maps;
+use crate::app::shell_saved_games::SavedGameInput;
 use crate::ui::shell::geom::RectPx;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::Ime;
@@ -396,6 +397,21 @@ fn edit_target<R>(
                 )
             },
         ),
+        (
+            ImeTarget::PlayProfiles,
+            crate::app::shell_play_profiles::ime_edit_rect(
+                &renderer.gpu,
+                frontend.chrome.screen(),
+                frontend.chrome.shell_route(),
+                &frontend.play_profiles,
+                dialogs,
+                shell_layout,
+                crate::app::frontend::shell_transition::blocks_shell_input(
+                    &frontend.slide_context(),
+                    exit,
+                ),
+            ),
+        ),
     ]
     .into_iter()
     .find_map(|(target, rect)| rect.map(|rect| (target, rect)))
@@ -582,7 +598,7 @@ pub(crate) fn pointer_button_opens_keyboard<R>(
 }
 
 #[cfg(target_os = "horizon")]
-pub(crate) fn cancel_pointer(ime: &mut crate::app::state::platform::ime::ImeState) {
+pub(crate) fn cancel_pointer(ime: &mut crate::app::types::ImeState) {
     ime.set_horizon_pointer_edit(None);
 }
 
@@ -679,8 +695,7 @@ struct GuiEdit {
     text: String,
     /// The caret, in characters, as `Prop::Caret` holds it.
     caret: usize,
-    /// The edit's rectangle in window pixels; zero for the Choose Map search
-    /// line, which the host paints itself.
+    /// The edit's rectangle in window pixels.
     rect: RectPx,
     /// The edit hides its text (a password box).
     secret: bool,
@@ -712,6 +727,8 @@ enum GuiScreen {
     /// The Mods page's name dialog (New Mod, Rename Mod), which focuses its
     /// edit when it opens.
     ModName,
+    /// The Play Profiles page's inline search / rename edit bar.
+    PlayProfiles,
 }
 
 #[cfg(target_os = "android")]
@@ -729,6 +746,7 @@ impl GuiScreen {
                 | Self::WolLobby
                 | Self::Skirmish
                 | Self::ChooseMap
+                | Self::PlayProfiles
         )
     }
 }
@@ -802,6 +820,11 @@ fn gui_screen(state: &AppState) -> Option<(GuiScreen, &vera20k_gui::Gui)> {
         InputLayer::Screen(ScreenPage::Wol) => Some((GuiScreen::WolPages, shell.gui())),
         InputLayer::Screen(ScreenPage::Mods) if state.frontend.mods.name_dialog().is_some() => {
             Some((GuiScreen::ModName, shell.gui()))
+        }
+        // The page's one edit box (search, or the rename draft) is always
+        // there while it is open.
+        InputLayer::Screen(ScreenPage::PlayProfiles) if state.frontend.play_profiles.is_open() => {
+            Some((GuiScreen::PlayProfiles, shell.gui()))
         }
         InputLayer::Screen(ScreenPage::LoadSavedGame) => Some((
             GuiScreen::LoadSavedGame,
@@ -915,11 +938,26 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
         return;
     };
     match screen {
-        GuiScreen::LanLobby => crate::app::online_driver::lan::key_press(state, code, text),
-        GuiScreen::SetupRoom => crate::app::online_driver::setup::key_press(state, code, text),
+        GuiScreen::LanLobby => {
+            crate::app::online_driver::lan::route(
+                state,
+                crate::app::shell_lan::LanInput::Press(code, text),
+            );
+        }
+        GuiScreen::SetupRoom => {
+            crate::app::online_driver::setup::route(
+                state,
+                crate::app::input::multiplayer_setup::SetupInput::Press(code, text),
+            );
+        }
         // The WOL pages route the key to the top page's own input path.
         GuiScreen::WolPages | GuiScreen::WolLobby => {
-            crate::app::App::handle_wol_key(state, code, true, text)
+            let key = crate::app::online_driver::wol::WolCall::Key {
+                code,
+                pressed: true,
+                text,
+            };
+            crate::app::online_driver::wol::route(state, key);
         }
         GuiScreen::Skirmish => {
             // The page's own key path takes a physical code; a soft keyboard's
@@ -1001,7 +1039,10 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
         }
         GuiScreen::ChooseMap => match code {
             Some(winit::keyboard::KeyCode::Backspace) => {
-                crate::app::App::choose_map_search_backspace(state);
+                crate::app::App::choose_map(
+                    state,
+                    crate::app::shell_driver::ChooseMapInput::Backspace,
+                );
             }
             _ => {
                 if let Some(text) = text {
@@ -1048,7 +1089,7 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
         // The saved-game loop takes the key on the menu's page and in the
         // in-game dialog alike.
         GuiScreen::LoadSavedGame | GuiScreen::InGameSavedGame => {
-            crate::app::App::saved_game_key(state, code, text)
+            crate::app::App::saved_game_input(state, SavedGameInput::Key { code, text })
         }
         GuiScreen::ModName => {
             let on_mods_page = crate::app::input::precedence::route_page(
@@ -1071,6 +1112,42 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
                 code,
                 text,
             );
+        }
+        GuiScreen::PlayProfiles => {
+            if let Some(action) = crate::app::shell_play_profiles::handle_play_profiles_key(
+                &mut state.platform,
+                &state.config,
+                &mut state.renderer,
+                &mut state.shell_art,
+                &mut state.shell_layout,
+                &mut state.frontend.skirmish_shell_state,
+                &mut state.frontend.multiplayer_shell_runtime,
+                &mut state.match_state.match_presentation,
+                &mut state.frontend.play_profiles,
+                &mut state.dialogs,
+                &mut state.process_assets,
+                &state.strings,
+                &mut state.settings,
+                code,
+                text,
+            ) {
+                crate::app::shell_play_profiles::finish_play_profiles_action(
+                    &state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.main_menu,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.frontend.play_profiles,
+                    &mut state.dialogs,
+                    &state.process_assets,
+                    &state.strings,
+                    &state.audio,
+                    &state.settings,
+                    action,
+                );
+            }
         }
     }
 }
@@ -1254,33 +1331,27 @@ fn commit(state: &mut AppState, text: &str) {
         Some(ImeTarget::InGameChat) => crate::app::input_driver::chat_commit_text(state, text),
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::LanLobbyChat) => {
-            crate::app::online_driver::lan::key_press(state, None, Some(text))
+            crate::app::online_driver::lan::route(
+                state,
+                crate::app::shell_lan::LanInput::Press(None, Some(text)),
+            );
         }
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::SetupChat) => {
-            crate::app::online_driver::setup::key_press(state, None, Some(text))
+            crate::app::online_driver::setup::route(
+                state,
+                crate::app::input::multiplayer_setup::SetupInput::Press(None, Some(text)),
+            );
         }
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::WolLobbyEdit) => {
-            crate::app::online_driver::wol::lobby_key_press(state, None, Some(text))
+            crate::app::online_driver::wol::route(
+                state,
+                crate::app::online_driver::wol::WolCall::LobbyKey(None, Some(text)),
+            );
         }
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::ChooseMapSearch) => {
-            #[cfg(target_os = "horizon")]
-            {
-                let seed = state.platform.ime.take_horizon_seed();
-                if text == seed {
-                    return;
-                }
-                let clear_len = state
-                    .frontend
-                    .skirmish_shell_state
-                    .choose_map_modal()
-                    .map_or(0, |modal| modal.search.chars().count());
-                for _ in 0..clear_len {
-                    crate::app::App::choose_map_search_backspace(state);
-                }
-            }
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
                     state.frontend.chrome.shell_route(),
@@ -1308,6 +1379,34 @@ fn commit(state: &mut AppState, text: &str) {
                         | crate::app::input::precedence::ScreenPage::Skirmish
                 )
             );
+            #[cfg(target_os = "horizon")]
+            {
+                let seed = state.platform.ime.take_horizon_seed();
+                if text == seed {
+                    return;
+                }
+                crate::app::shell_skirmish::choose_map_search_input(
+                    &state.platform,
+                    &state.renderer,
+                    &state.frontend.chrome,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.dialogs,
+                    &state.maps,
+                    on_choose_map_screen,
+                    vera20k_gui::InputEvent::Key(vera20k_gui::Key::End),
+                );
+                let clear_len = state
+                    .frontend
+                    .skirmish_shell_state
+                    .choose_map_modal()
+                    .map_or(0, |modal| modal.search.chars().count());
+                for _ in 0..clear_len {
+                    crate::app::App::choose_map(
+                        state,
+                        crate::app::shell_driver::ChooseMapInput::Backspace,
+                    );
+                }
+            }
             crate::app::shell_skirmish::choose_map_search_text(
                 &state.platform,
                 &state.renderer,
@@ -1333,21 +1432,22 @@ fn commit(state: &mut AppState, text: &str) {
             // text length so a USB-moved caret never leaves trailing text, and
             // password fields (whose `seed` stays empty) clear completely.
             let clear_len = wol_edit_char_len(&state.dialogs, dialog, control);
-            crate::app::App::handle_wol_key(
+            let key = |code, text| crate::app::online_driver::wol::WolCall::Key {
+                code,
+                pressed: true,
+                text,
+            };
+            crate::app::online_driver::wol::route(
                 state,
-                Some(winit::keyboard::KeyCode::End),
-                true,
-                None,
+                key(Some(winit::keyboard::KeyCode::End), None),
             );
             for _ in 0..clear_len {
-                crate::app::App::handle_wol_key(
+                crate::app::online_driver::wol::route(
                     state,
-                    Some(winit::keyboard::KeyCode::Backspace),
-                    true,
-                    None,
+                    key(Some(winit::keyboard::KeyCode::Backspace), None),
                 );
             }
-            crate::app::App::handle_wol_key(state, None, true, Some(text));
+            crate::app::online_driver::wol::route(state, key(None, Some(text)));
         }
         #[cfg(target_os = "horizon")]
         Some(ImeTarget::SkirmishPlayerName) => {
@@ -1383,18 +1483,47 @@ fn commit(state: &mut AppState, text: &str) {
                         .map_or(0, |browser| browser.edit().units.len()),
                     _ => 0,
                 };
-                crate::app::App::saved_game_key(state, Some(winit::keyboard::KeyCode::End), None);
+                let key = |code: winit::keyboard::KeyCode| SavedGameInput::Key {
+                    code: Some(code),
+                    text: None,
+                };
+                crate::app::App::saved_game_input(state, key(winit::keyboard::KeyCode::End));
                 for _ in 0..clear_len {
-                    crate::app::App::saved_game_key(
+                    crate::app::App::saved_game_input(
                         state,
-                        Some(winit::keyboard::KeyCode::Backspace),
-                        None,
+                        key(winit::keyboard::KeyCode::Backspace),
                     );
                 }
             }
             #[cfg(not(target_os = "horizon"))]
             let _ = target;
-            crate::app::App::saved_game_key(state, None, Some(text));
+            crate::app::App::saved_game_input(
+                state,
+                SavedGameInput::Key {
+                    code: None,
+                    text: Some(text),
+                },
+            );
+        }
+        #[cfg(not(target_os = "android"))]
+        Some(ImeTarget::PlayProfiles) => {
+            let _ = crate::app::shell_play_profiles::handle_play_profiles_key(
+                &mut state.platform,
+                &state.config,
+                &mut state.renderer,
+                &mut state.shell_art,
+                &mut state.shell_layout,
+                &mut state.frontend.skirmish_shell_state,
+                &mut state.frontend.multiplayer_shell_runtime,
+                &mut state.match_state.match_presentation,
+                &mut state.frontend.play_profiles,
+                &mut state.dialogs,
+                &mut state.process_assets,
+                &state.strings,
+                &mut state.settings,
+                None,
+                Some(text),
+            );
         }
         #[cfg(target_os = "android")]
         Some(ImeTarget::Gui) => gui_key(state, None, Some(text)),

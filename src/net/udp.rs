@@ -22,7 +22,7 @@ use std::io;
 use std::net::UdpSocket;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::ops::{Deref, DerefMut};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle, Thread};
 use std::time::Duration;
@@ -99,6 +99,9 @@ use crate::util::time::Instant;
 pub(super) struct ReceivedOrderEvent {
     pub event: vera20k_relay_protocol::OrderEvent,
     pub received_at: Instant,
+    /// True on the final entry unpacked from one `PACK` datagram, so a
+    /// catching-up watcher can count how many `PACK`s answered its `PULL`.
+    pub pack_end: bool,
 }
 
 /// Original UDP port data at841F30/841F38. The alternate socket is a separate
@@ -768,6 +771,20 @@ impl LanUdpTransport {
     pub fn relay_ready(&self) -> bool {
         self.lock().relay_ready()
     }
+
+    /// Recheck an apparently established route when Ready has stopped
+    /// getting a status. Leave a handshake or renewal already in flight alone.
+    pub(super) fn retry_relay_start(&mut self) {
+        let mut io = self.lock();
+        if let Some(route) = active_relay(&mut io.relay)
+            && route.session.is_ready()
+            && route.renewing.is_none()
+        {
+            route.session.forget_readiness();
+            route.last_probe = None;
+        }
+    }
+
     pub fn relay_source(&self) -> Option<u8> {
         self.lock().relay_source()
     }
@@ -951,12 +968,30 @@ impl LanUdpTransport {
             .map(|route| route.session.link_stats())
     }
 
-    pub fn pull_ordering(&mut self, next_sequence: u64) -> io::Result<()> {
+    /// Active hop generation on the relay route, incremented on hop renewal.
+    pub fn relay_hop_session(&self) -> Option<u32> {
+        self.lock()
+            .relay
+            .as_ref()
+            .map(|route| route.hop_generation)
+    }
+
+    pub fn pull_ordering(&mut self, next_sequence: u64) -> io::Result<Option<(u32, u64)>> {
+        let mut marker = None;
         self.send_ordering(|route, now_ms| {
             route
                 .session
-                .pull_ordering_at(next_sequence, now_ms, &mut route.encoded)
-        })
+                .pull_ordering_at(next_sequence, now_ms, &mut route.encoded)?;
+            marker = vera20k_relay_protocol::envelope::peek(
+                vera20k_relay_protocol::envelope::Direction::Up,
+                &route.encoded,
+            )
+            .ok()
+            .filter(|header| header.session != 0)
+            .map(|header| (route.hop_generation, u64::from(header.sequence)));
+            Ok(())
+        })?;
+        Ok(marker)
     }
 
     pub fn control_ordering_pause(
@@ -1151,11 +1186,19 @@ impl Drop for LanUdpTransport {
     }
 }
 
+static NEXT_RELAY_HOP_GENERATION: AtomicU32 = AtomicU32::new(1);
+
+fn next_relay_hop_generation() -> u32 {
+    NEXT_RELAY_HOP_GENERATION.fetch_add(1, Ordering::Relaxed)
+}
+
 /// Only the physical route changes. Reliable delivery, endpoint lookup and
 /// all game bytes retain their existing owners above this authenticated layer.
 struct RelayRoute {
     address: SocketAddrV4,
     session: ClientSession,
+    /// Monotonic counter incremented on every relay route creation and hop renewal.
+    hop_generation: u32,
     renewing: Option<ClientSession>,
     // `(last_attempt_ms, attempts)` for fast renewal handshake retries while
     // `renewing` is pending, independent of `session`'s keepalive cadence.
@@ -1187,7 +1230,10 @@ enum RelayClock {
 }
 
 // One relay datagram may pack a turn's or a whole repair page's entries.
-const ORDERING_INBOX_EVENTS: usize = 1024;
+/// Holds up to four full watcher `PULL` replies (each up to 1,021 events:
+/// one `STATUS` plus 4×255 `PACK` entries) without dropping records while a
+/// catch-up simulation slice runs.
+const ORDERING_INBOX_EVENTS: usize = 4096;
 
 impl RelayRoute {
     /// `at` on the session's millisecond clock.
@@ -1202,10 +1248,18 @@ impl RelayRoute {
         self.clock_ms(Instant::now())
     }
 
-    fn push_ordering(&mut self, event: vera20k_relay_protocol::OrderEvent, received_at: Instant) {
+    fn push_ordering(
+        &mut self,
+        event: vera20k_relay_protocol::OrderEvent,
+        received_at: Instant,
+        pack_end: bool,
+    ) {
         if self.ordering_inbox.len() < ORDERING_INBOX_EVENTS {
-            self.ordering_inbox
-                .push_back(ReceivedOrderEvent { event, received_at });
+            self.ordering_inbox.push_back(ReceivedOrderEvent {
+                event,
+                received_at,
+                pack_end,
+            });
         }
     }
 }
@@ -1226,6 +1280,7 @@ struct PeerProbe {
     endpoint: SocketAddrV4,
     sequence: u32,
     elapsed: Option<u32>,
+    replacements: u8,
 }
 
 impl std::fmt::Debug for RelayRoute {
@@ -1409,6 +1464,7 @@ impl UdpIo {
         self.relay = Some(RelayRoute {
             address,
             session,
+            hop_generation: next_relay_hop_generation(),
             renewing: None,
             renewing_probe: None,
             encoded: Vec::with_capacity(vera20k_relay_protocol::MAX_DATAGRAM),
@@ -1560,10 +1616,46 @@ impl UdpIo {
                     endpoint,
                     sequence,
                     elapsed: None,
+                    replacements: 0,
                 })
                 .collect(),
         );
         Ok(())
+    }
+
+    /// A reliable attempt expires after about 10 s. The lobby waits 30 s.
+    /// Reuse the freed slot for a new measurement, with its own sequence
+    /// and first-send time. A late ACK of the old attempt cannot time it.
+    fn discard_failed_global_sends(&mut self) -> usize {
+        let Some(probes) =
+            active_relay(&mut self.relay).and_then(|route| route.peer_probes.as_mut())
+        else {
+            return self.global.discard_failed_sends();
+        };
+        let mut retry = Vec::new();
+        let mut failed = self.global.discard_failed_with(|destination, sequence| {
+            if let Some(index) = probes.iter().position(|p| {
+                p.elapsed.is_none()
+                    && p.replacements < 2
+                    && p.sequence == sequence
+                    && destination == GlobalDestination::direct(p.endpoint)
+            }) {
+                retry.push(index);
+            }
+        });
+        for index in retry {
+            if let Some(probe) = probes.get_mut(index)
+                && let Some(sequence) = self
+                    .global
+                    .send_reliable_batch(&[], &[probe.endpoint])
+                    .and_then(|batch| batch.sequences().next())
+            {
+                probe.sequence = sequence;
+                probe.replacements += 1;
+                failed -= 1;
+            }
+        }
+        failed
     }
 
     /// One actual round-trip measurement per remote canonical source, in ms.
@@ -1915,7 +2007,7 @@ impl UdpIo {
                 &mut report,
             );
         }) {
-            report.discarded_global_sends = self.global.discard_failed_sends();
+            report.discarded_global_sends = self.discard_failed_global_sends();
         }
         while let Some(response) = self.global.pop_response_time() {
             if let Some(probes) = self
@@ -2059,6 +2151,7 @@ fn drain_socket(
                             continue;
                         }
                         route.session = next;
+                        route.hop_generation = next_relay_hop_generation();
                         route.last_response = Some(now_ticks);
                         // The renewed hop subscribes at once (spec §4.7); for
                         // non-ordering routes (raw DATA staging) or pre-start
@@ -2107,13 +2200,14 @@ fn drain_socket(
             match route.session.receive_at(&bytes[..length], received_ms) {
                 Ok(ServerEvent::Ordering(event)) => {
                     route.last_response = Some(now_ticks);
-                    route.push_ordering(event, received_at);
+                    route.push_ordering(event, received_at, false);
                     continue;
                 }
                 Ok(ServerEvent::OrderingPack(events)) => {
                     route.last_response = Some(now_ticks);
-                    for event in events {
-                        route.push_ordering(event, received_at);
+                    let len = events.len();
+                    for (index, event) in events.into_iter().enumerate() {
+                        route.push_ordering(event, received_at, index + 1 == len);
                     }
                     continue;
                 }
@@ -2439,6 +2533,7 @@ impl LanUdpTransport {
             route.ordering_inbox.push_back(ReceivedOrderEvent {
                 event,
                 received_at: Instant::now(),
+                pack_end: false,
             });
         }
     }

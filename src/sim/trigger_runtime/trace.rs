@@ -4,6 +4,7 @@
 
 use super::{EVENT_ANY, TagEventInput, TriggerRuntime};
 use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::trigger_runtime::dispatch::trigger_action_context;
 use crate::sim::world::{FrameEffects, Simulation};
@@ -196,13 +197,13 @@ pub(super) fn trace_spring(
             .tag(tag)
             .expect("the Tag was found live just above")
             .type_index;
-        (tag, runtime.definitions.tag_types[tag_type].id.clone())
+        (tag, runtime.tables().tag_types[tag_type].id.clone())
     });
     let record = TriggerSpringRecord {
         seq: 0,
         parent: None,
         binary_frame,
-        trigger: runtime.definitions.trigger_types[type_index].id.clone(),
+        trigger: runtime.tables().trigger_types[type_index].id.clone(),
         tag,
         forced: input.force,
         raised_kind: input.kind,
@@ -286,7 +287,9 @@ pub(super) fn trace_predicate(
         .as_ref()
         .expect("callers trace a live Trigger")
         .type_index;
-    let kind = runtime.definitions.trigger_types[type_index].events[ordinal]
+    let kind = runtime
+        .definitions
+        .event(type_index, ordinal)
         .condition
         .kind;
     if REPLAYED_EVENT_KINDS.contains(&kind)
@@ -318,6 +321,7 @@ impl Simulation {
         record_trigger_springs(
             &self.interner,
             &mut self.trigger_runtime,
+            &self.houses,
             self.session.binary_frame(),
             on,
         )
@@ -330,6 +334,7 @@ impl Simulation {
 pub fn record_trigger_springs(
     interner: &StringInterner,
     triggers: &mut crate::sim::trigger_runtime::TriggerRuntime,
+    houses: &Houses,
     binary_frame: u32,
     on: bool,
 ) {
@@ -346,7 +351,12 @@ pub fn record_trigger_springs(
     let houses = runtime
         .house_tags
         .iter()
-        .map(|(&house, tags)| (interner.resolve(house).to_owned(), tags.clone()))
+        .map(|(&house, tags)| {
+            (
+                houses.display_name(house, interner).to_owned(),
+                tags.clone(),
+            )
+        })
         .collect();
     let init = TriggerTraceEvent::Init {
         seq: 0,
@@ -406,8 +416,11 @@ impl Simulation {
         rules: &crate::rules::ruleset::RuleSet,
         trigger_id: &str,
     ) -> Option<usize> {
-        let source = self.trigger_runtime.definitions.trigger_type(trigger_id)?;
-        let actions: Vec<_> = self.trigger_runtime.definitions.trigger_types[source]
+        let source = self
+            .trigger_runtime
+            .definitions
+            .change(|tables| tables.trigger_type(trigger_id))?;
+        let actions: Vec<_> = self.trigger_runtime.tables().trigger_types[source]
             .actions
             .iter()
             .filter(|action| matches!(action.entry.kind, 23..=27 | 103))
@@ -416,6 +429,7 @@ impl Simulation {
         if actions.is_empty() {
             return None;
         }
+        let _canonical = self.effective_shared_cell_dummy().attach_canonical();
         let mut effects = Vec::new();
         for action in &actions {
             if !self.apply_live_trigger_action(
@@ -449,7 +463,7 @@ impl TriggerRuntime {
         let live = self.tag(tag).expect("callers trace a live Tag");
         TraceTag {
             tag,
-            tag_type: self.definitions.tag_types[live.type_index].id.clone(),
+            tag_type: self.tables().tag_types[live.type_index].id.clone(),
             refs: live.refs,
             triggers: live
                 .triggers
@@ -458,7 +472,7 @@ impl TriggerRuntime {
                     let live = self
                         .trigger(trigger)
                         .expect("a live Tag chains only live Triggers");
-                    let id = self.definitions.trigger_types[live.type_index].id.clone();
+                    let id = self.tables().trigger_types[live.type_index].id.clone();
                     (trigger, id, live.enabled)
                 })
                 .collect(),

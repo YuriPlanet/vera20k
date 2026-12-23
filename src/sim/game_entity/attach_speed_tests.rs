@@ -1,7 +1,6 @@
 //! Native executed speed values through the retained reader and production
 //! attachment/crate/getter owners; a separate bounded Drive integration.
-use super::*;
-use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+use crate::rules::ruleset::RuleSet;
 use crate::sim::game_entity::attach_effect::receiver::apply_ares_attach_effect_detonation;
 use crate::sim::game_entity::attach_effect::receiver::limbo_ares_attach_effects;
 use crate::sim::game_entity::attach_effect::receiver::update_ares_attach_effects;
@@ -67,7 +66,10 @@ fn area_damage_attaches_the_warheads_ares_effect() {
     let warhead_ref = sim.interner.intern("SLOW");
     let warhead = rules.warhead("SLOW").unwrap();
     assert_eq!(
-        sim.entities().get(target).unwrap().effect_speed_multiplier(),
+        sim.entities()
+            .get(target)
+            .unwrap()
+            .effect_speed_multiplier(),
         1.0,
         "nothing is attached before the detonation"
     );
@@ -89,7 +91,7 @@ fn area_damage_attaches_the_warheads_ares_effect() {
             .seldom
             .ares
             .attach_effects
-            .entries
+            .entries()
             .len(),
         1,
         "the area detonation recorded the warhead's AttachEffect"
@@ -353,9 +355,9 @@ fn attached_speed_native_histories_include_crates_refresh_expiry_and_discard() {
                         .seldom
                         .ares
                         .attach_effects
-                        .entries
+                        .entries()
                         .iter()
-                        .map(|e| e.remaining)
+                        .map(|e| e.remaining())
                         .collect::<Vec<_>>()
                 ),
                 step["remaining"],
@@ -403,8 +405,8 @@ fn attached_speed_parent_bullet_reaches_drive_and_validated_snapshot() {
             .seldom
             .ares
             .attach_effects
-            .entries[0]
-            .remaining,
+            .entries()[0]
+            .remaining(),
         60
     );
     assert_eq!(
@@ -490,8 +492,8 @@ fn attached_speed_parent_bullet_reaches_drive_and_validated_snapshot() {
                         .seldom
                         .ares
                         .attach_effects
-                        .entries[0]
-                        .remaining,
+                        .entries()[0]
+                        .remaining(),
                     60 - visit as i32,
                     "one attachment update per admitted Drive visit"
                 );
@@ -517,8 +519,8 @@ fn attached_speed_parent_bullet_reaches_drive_and_validated_snapshot() {
             .seldom
             .ares
             .attach_effects
-            .entries[0]
-            .remaining,
+            .entries()[0]
+            .remaining(),
         44
     );
 }

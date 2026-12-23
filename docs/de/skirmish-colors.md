@@ -92,7 +92,7 @@ Ein Spielraum schreibt den Namen jedes Teams in die Farbe seiner Spieler: die Fa
 - `ui/skirmish_shell/state/combos.rs`: Die Liste, die jedes Farbfeld zeigt (`available_color_choices`).
 - `app/frontend/skirmish_shell_render/controls.rs`: die Farbfelder (`house_color_tint`) und die Farbe eines Teamnamens (`team_caption_tint`).
 - `ui/team_tools.rs`: Bereiche der Teamfarben (`colors_by_team`), die von Gefechts- und Spielräumen verwendet werden.
-- `app/frontend/cncnet_spawn.rs`: die Farben, die ein `spawn.ini` benennen kann (`color`), und `app/spawn_probe.rs` die Liste, die `--probe` meldet (`color_names`).
+- `app/frontend/spawn_ini.rs`: die Farben, die ein `spawn.ini` benennen kann (`color`), und `app/spawn_probe.rs` die Liste, die `--probe` meldet (`color_names`).
 
 ## Reste
 

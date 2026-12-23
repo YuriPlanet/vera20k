@@ -116,7 +116,7 @@ fn ifv_scene_for(rules: &RuleSet, modes: &[(u64, &str, i32)]) -> Simulation {
 }
 
 fn ifv_click(rules: &RuleSet, sim: &Simulation, clicked: u64, client: bool) -> Vec<u64> {
-    compute_type_select_click_mutation_with_playfield(
+    compute_type_select_click_mutation(
         sim.entities(),
         &[1, 2, 3],
         &[],
@@ -126,7 +126,6 @@ fn ifv_click(rules: &RuleSet, sim: &Simulation, clicked: u64, client: bool) -> V
         Some(rules),
         Some(sim.interner()),
         client,
-        false,
     )
     .select
 }
@@ -188,7 +187,7 @@ fn ifv_t_tap_selects_units_in_the_same_mode_group() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let rules = ifv_rules("yes", "");
     let sim = ifv_scene(&rules, &[(1, 0), (2, 0), (3, 1)]);
-    let tap = compute_type_select_tap_with_playfield(
+    let tap = compute_type_select_tap(
         sim.entities(),
         &[1, 2, 3],
         &[1, 2, 3],
@@ -198,7 +197,6 @@ fn ifv_t_tap_selects_units_in_the_same_mode_group() {
         Some(&rules),
         Some(sim.interner()),
         true,
-        false,
         false,
     );
     assert_eq!(
@@ -227,7 +225,7 @@ fn ifv_group_filter_matches_the_phobos_global_ifv_groups() {
             (4, "IFV_B", 0),
         ],
     );
-    let tap = compute_type_select_tap_with_playfield(
+    let tap = compute_type_select_tap(
         sim.entities(),
         &[1, 2, 3, 4],
         &[1, 2, 3, 4],
@@ -237,7 +235,6 @@ fn ifv_group_filter_matches_the_phobos_global_ifv_groups() {
         Some(&rules),
         Some(sim.interner()),
         true,
-        false,
         false,
     );
     // `IFVGroups` is one set for the whole operation: IFV_A's default mode
@@ -295,7 +292,7 @@ fn shift_t_click_replaces_a_selected_enemy(ares_way: bool) {
     let ares = rules.ares();
     assert_eq!(ares, ares_way);
     let sim = scene();
-    let click = compute_type_select_click_mutation_with_playfield(
+    let click = compute_type_select_click_mutation(
         sim.entities(),
         &[1, 2, 3, 4, 5, 6],
         &[5],
@@ -304,7 +301,6 @@ fn shift_t_click_replaces_a_selected_enemy(ares_way: bool) {
         Some("me"),
         Some(&rules),
         Some(sim.interner()),
-        false,
         false,
     );
     assert!(click.clear && click.deselect.is_empty());

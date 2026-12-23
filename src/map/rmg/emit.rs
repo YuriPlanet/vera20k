@@ -120,10 +120,22 @@ pub fn populate(
         });
 
         if cell.overlay != -1 {
+            // The id space ends at 0xFFFE; 0xFFFF is the word-pack no-overlay
+            // sentinel. A rules registry past that leaves the cell bare
+            // instead of stopping the generated map.
+            let Some(overlay_id) =
+                crate::rules::overlay_types::OverlayId::try_from(cell.overlay).ok()
+            else {
+                log::warn!(
+                    "RMG overlay type {} does not fit the 16-bit overlay id space; cell ({rx}, {ry}) left bare",
+                    cell.overlay
+                );
+                continue;
+            };
             map_file.overlays.push(OverlayEntry {
                 rx,
                 ry,
-                overlay_id: cell.overlay as u8,
+                overlay_id,
                 frame: cell.density,
             });
             overlay_cells.push((rx, ry, cell.density));

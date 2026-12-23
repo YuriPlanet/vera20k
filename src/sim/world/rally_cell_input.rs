@@ -248,7 +248,7 @@ fn factory_rally_cell(
     // still reaches the announcement (`0x00443A89` -> `0x00443A2B`),
     // which the click owner plays. It also queues the following SELL.
     let redeploy_yard = object.construction_yard
-        && can_redeploy_construction_yard_from_input(session, houses, entity, control);
+        && can_redeploy_construction_yard_from_input(session, houses, entity, control, rules);
     Ok(if redeploy_yard {
         object_coords_cell(entities, voxel_anims, terrain_objects, resolved_terrain, id)
     } else {

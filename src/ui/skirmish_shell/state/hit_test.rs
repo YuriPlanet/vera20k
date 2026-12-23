@@ -90,6 +90,10 @@ pub fn status_help_key_for_hover(target: SkirmishHoverTarget) -> Option<&'static
             id: id @ SkirmishComboId::Color(_),
             item,
         } => status_help_key_for_color_item(item).or_else(|| status_help_key_for_combo(id)),
+        SkirmishHoverTarget::ComboItem {
+            id: SkirmishComboId::ProfileMenu,
+            item: SkirmishComboItem::CustomizeProfiles,
+        } => Some("VERA:ProfilesHelp"),
         SkirmishHoverTarget::ComboItem { id, .. } => status_help_key_for_combo(id),
     }
 }
@@ -134,8 +138,7 @@ pub fn status_help_key_for_random_map_setup(control: RandomMapSetupControl) -> &
         C::Save0x6c3 => "STT:GenerateButtonSaveMap",
         C::Delete0x6c4 => "STT:GenerateButtonDeleteMap",
         C::Cancel0x5c0 => "STT:GenerateButtonCancel",
-        C::AdvancedToggle => "VERA:RandomMapAdvancedHelp",
-        C::AdvancedScrollbar => "VERA:RandomMapScrollHelp",
+        C::Tab(tab) => tab.help(),
         C::ExportMap => "VERA:RandomMapExportHelp",
         C::FairStartsToggle => "VERA:RandomMapFairStartsHelp",
         C::PresetCycle => "VERA:RandomMapPresetHelp",
@@ -173,6 +176,8 @@ fn status_help_key_for_combo(id: SkirmishComboId) -> Option<&'static str> {
         SkirmishComboId::Team(_) => Some("STT:HostComboTeam"),
         SkirmishComboId::TeamMenu => Some("VERA:QuickTeamSetupHelp"),
         SkirmishComboId::SeatMenu => Some("VERA:BulkSeatActionsHelp"),
+        SkirmishComboId::ProfileMenu => Some("VERA:ProfileMenuHelp"),
+        SkirmishComboId::CopilotMenu => Some("VERA:CopilotHelp"),
     }
 }
 

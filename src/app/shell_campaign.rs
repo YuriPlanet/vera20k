@@ -74,31 +74,44 @@ pub fn open_campaign_page(
     );
 }
 
-/// What the dialog offers: when Ares plays in the front end, what `uimd.ini`'s
-/// `[UISettings]` asks for (its campaign list or campaign buttons); otherwise
-/// the stock emblems, and under `-ra2` original RA2's emblems.
+/// The campaign list can be the mod's only Ares setting. Read it even when
+/// the gameplay rules found no Ares keys, without changing the game's rules
+/// or enabling custom emblems for a UI-only mod.
 fn campaign_menu(
     frontend_rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
 ) -> CampaignMenu {
     use crate::rules::ares_ui_settings::CampaignMenuSettings;
     use crate::ui::campaign_shell::ares_list::AresCampaignList;
-    let ares = frontend_rules.is_some_and(crate::rules::ruleset::RuleSet::ares)
-        && !crate::util::ra2_launch::enabled()
-        && process_assets.client_campaigns().is_none();
-    match process_assets.manager() {
-        Some(assets) if ares => {
-            let uimd = crate::rules::retail_sources::select_uimd(assets);
-            let settings =
-                CampaignMenuSettings::from_uimd(uimd.as_ref(), |image| assets.contains(image));
-            if settings.list.list() {
-                let campaigns = process_assets.campaigns();
-                CampaignMenu::AresList(AresCampaignList::new(settings.list, campaigns))
-            } else {
-                CampaignMenu::ares(settings.buttons)
-            }
-        }
-        _ => CampaignMenu::Stock,
+    use crate::util::ares_launch::AresSetting;
+
+    let Some(assets) = process_assets.manager() else {
+        return CampaignMenu::Stock;
+    };
+    if crate::util::ra2_launch::enabled()
+        || process_assets.client_campaigns().is_some()
+        || assets.ares_setting() == AresSetting::Off
+    {
+        return CampaignMenu::Stock;
+    }
+
+    let ares = frontend_rules.is_some_and(crate::rules::ruleset::RuleSet::ares);
+    if !ares && frontend_rules.is_some_and(|rules| rules.general.ares_enabled == Some(false)) {
+        return CampaignMenu::Stock;
+    }
+
+    let uimd = crate::rules::retail_sources::select_campaign_uimd(assets);
+    let settings =
+        CampaignMenuSettings::from_uimd(uimd.as_ref(), |image| ares && assets.contains(image));
+    if settings.list.list() {
+        CampaignMenu::AresList(AresCampaignList::new(
+            settings.list,
+            process_assets.campaigns(),
+        ))
+    } else if ares {
+        CampaignMenu::ares(settings.buttons)
+    } else {
+        CampaignMenu::Stock
     }
 }
 
@@ -134,8 +147,9 @@ pub fn ensure_campaign_art(
     let menu = campaign_shell.state().map(CampaignShellState::menu);
     let slider = menu.map_or(layout.slider, |menu| layout.slider_rect(menu));
     let base = layout.scale.base_rect(slider);
+    // An Ares list has four empty slots. It needs no stock emblem art or palettes.
     let ares = menu
-        .filter(|menu| matches!(menu, CampaignMenu::Ares { .. }))
+        .filter(|menu| !matches!(menu, CampaignMenu::Stock))
         .map(|menu| {
             std::array::from_fn(|slot| {
                 menu.ares_button(slot).map(|button| {
@@ -591,4 +605,169 @@ pub fn poll_campaign(
         play_campaign_voice(process_assets, sfx_player, campaign.menu(), slot);
     }
     deadline
+}
+
+#[cfg(all(test, tests_app_frontend_pages))]
+mod tests {
+    use super::*;
+    use crate::app::shell_rules::ShellRules;
+    use crate::assets::asset_manager::{
+        AssetManager, MediaArchiveMode, test_support::audio_test_install,
+    };
+    use crate::map::source::test_support::TestDirectory;
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+    use crate::ui::campaign_shell::{compute_layout, nodes};
+    use crate::ui::game_screen::GameScreen;
+    use crate::util::ares_launch::AresSetting;
+
+    fn mod_assets(dir: &TestDirectory, setting: AresSetting) -> ProcessAssets {
+        let install = audio_test_install("campaign-menu");
+        let media = MediaArchiveMode::STOCK_DIGITAL;
+        let manager = AssetManager::with_mod_and_ares(
+            install.path(),
+            Some(dir.path()),
+            media,
+            setting,
+            &Default::default(),
+        )
+        .unwrap();
+        let mut assets = ProcessAssets::new(media, false);
+        assets.return_from_loading(manager);
+        assets
+    }
+
+    #[test]
+    fn included_campaign_list_selects_the_visible_battle_without_ares_gameplay() {
+        let dir = TestDirectory::new("campaign-list");
+        dir.write(
+            "uimd.ini",
+            b";;Ares-only section\r\n[#include]\r\n1=uiExtra.ini\r\n\
+              ;;Phobos-only section\r\n[$Include]\r\n1=uiExtra.ini\r\n",
+        );
+        dir.write("uiExtra.ini", b"[UISettings]\r\nCampaignList=yes\r\n");
+        dir.write(
+            "battlemd.ini",
+            b"[Battles]\n1=FIRST\n2=TEST\n3=NEXT\n\
+              [FIRST]\nScenario=first.map\n[TEST]\nDebugOnly=yes\nScenario=test.map\n\
+              [NEXT]\nDescription=Name:Next\nScenario=next.map\n",
+        );
+        let mut assets = mod_assets(&dir, AresSetting::Auto);
+        let rules = ShellRules::new(Some(RuleSet::from_ini(&IniFile::empty()).unwrap()));
+        assert!(!rules.rules().unwrap().ares());
+        let mut shell = CampaignShellOwner::default();
+        let mut dialogs = DialogController::default();
+        let profile = RetailOptionsProfile::default();
+        open_campaign_page(
+            &mut ShellChromeOwner::new(GameScreen::MainMenu, ShellRoute::SinglePlayer),
+            &mut MainMenuOwner::new(None),
+            &mut shell,
+            &mut dialogs,
+            &rules,
+            &profile,
+            &mut assets,
+        );
+
+        let state = shell.state().unwrap();
+        let menu = state.menu();
+        assert_eq!(menu.list().expect("campaign list").campaigns(), &[0, 2]);
+        assert_eq!(state.enabled(), Some((LOAD_BUTTON, false)));
+        let layout = compute_layout(800, 600);
+        menu_page::sync_nodes(
+            &mut dialogs,
+            CAMPAIGN_DIALOG,
+            || nodes(menu),
+            |id| layout.control_rect(menu, id),
+            state.enabled().as_slice(),
+        );
+        let list = find_family_list(&dialogs, CAMPAIGN_DIALOG).unwrap();
+        let row = dialogs.gui().list_geometry(list).unwrap().row(1);
+        for down in [None, Some(true), Some(false)] {
+            dialogs.on_input(crate::app::input::dialog_page::event_at(
+                row.x + row.w / 2,
+                row.y + row.h / 2,
+                down,
+            ));
+        }
+        let selected = selected_mission(&dialogs, &shell, &assets).expect("second visible row");
+        let start = prepare_campaign_startup(&shell, &assets, &profile, selected).unwrap();
+        assert_eq!(start.campaign_index(), 2);
+        assert_eq!(start.scenario(), "NEXT.MAP");
+    }
+
+    #[test]
+    fn auto_reads_either_include_and_keeps_phobos_precedence() {
+        let dir = TestDirectory::new("campaign-includes");
+        dir.write("uiExtra.ini", b"[UISettings]\nCampaignList=yes\n");
+        dir.write("buttons.ini", b"[UISettings]\nCampaignList=no\n");
+        for section in ["#include", "$Include"] {
+            dir.write(
+                "uimd.ini",
+                format!("[{section}]\n1=uiExtra.ini\n").as_bytes(),
+            );
+            let assets = mod_assets(&dir, AresSetting::Auto);
+            assert!(
+                campaign_menu(Some(RuleSet::empty_for_test()), &assets)
+                    .list()
+                    .is_some(),
+                "{section}"
+            );
+        }
+        dir.write(
+            "uimd.ini",
+            b"[#include]\n1=uiExtra.ini\n[$Include]\n1=buttons.ini\n",
+        );
+        let assets = mod_assets(&dir, AresSetting::Auto);
+        assert_eq!(
+            campaign_menu(Some(RuleSet::empty_for_test()), &assets),
+            CampaignMenu::Stock
+        );
+    }
+
+    #[test]
+    fn campaign_list_respects_explicit_opt_outs_and_other_menus() {
+        let dir = TestDirectory::new("campaign-mode");
+        dir.write("uimd.ini", b"[UISettings]\nCampaignList=yes\n");
+        let rules = Some(RuleSet::empty_for_test());
+        let off = mod_assets(&dir, AresSetting::Off);
+        assert_eq!(campaign_menu(rules, &off), CampaignMenu::Stock);
+
+        let auto = mod_assets(&dir, AresSetting::Auto);
+        let disabled = RuleSet::from_ini(&IniFile::from_str("[General]\nAres=no\n")).unwrap();
+        assert_eq!(campaign_menu(Some(&disabled), &auto), CampaignMenu::Stock);
+        assert!(campaign_menu(rules, &auto).list().is_some());
+        crate::util::ra2_launch::set_override(true);
+        let ra2 = campaign_menu(rules, &auto);
+        crate::util::ra2_launch::clear_override();
+        assert_eq!(ra2, CampaignMenu::Stock);
+
+        let client = auto.with_resources(crate::assets::mod_definition::ResourceConfig {
+            client_install: Some(
+                crate::assets::client_install::ClientInstall {
+                    maps: vec![],
+                    modes: vec![],
+                    campaigns: Some(vec![]),
+                    theme: Default::default(),
+                }
+                .into(),
+            ),
+            ..Default::default()
+        });
+        assert_eq!(campaign_menu(rules, &client), CampaignMenu::Stock);
+    }
+
+    #[test]
+    fn without_a_list_the_game_keeps_its_usual_emblems() {
+        let dir = TestDirectory::new("campaign-emblems");
+        let assets = mod_assets(&dir, AresSetting::Auto);
+        assert_eq!(
+            campaign_menu(Some(RuleSet::empty_for_test()), &assets),
+            CampaignMenu::Stock
+        );
+        let enabled = RuleSet::from_ini(&IniFile::from_str("[General]\nAres=yes\n")).unwrap();
+        assert!(matches!(
+            campaign_menu(Some(&enabled), &assets),
+            CampaignMenu::Ares { .. }
+        ));
+    }
 }

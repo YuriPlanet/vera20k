@@ -48,7 +48,11 @@ fn scene_with(patch: &str) -> Option<(Simulation, RuleSet)> {
     Some((sim, rules))
 }
 
-fn rock(sim: &mut Simulation, rules: &RuleSet, cell: (u16, u16)) -> u8 {
+fn rock(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    cell: (u16, u16),
+) -> crate::rules::overlay_types::OverlayId {
     let registry = rules.overlay_registry();
     let overlay = registry.id_for_name("TROCK05").unwrap();
     sim.with_object_placement_scope(|sim| {
@@ -118,7 +122,7 @@ fn queued_retail_mtnk_ground_attack_reaches_exploding_rock() {
         bullet |= sim.projectiles().iter().any(|(_, projectile)| {
             projectile.source_id() == tank
                 && projectile.target() == ProjectileTarget::Cell { rx: 12, ry: 12 }
-                && projectile.in_logic_vector()
+                && sim.in_logic_vector(projectile.id())
         });
         if sim
             .overlay_grid()
@@ -140,6 +144,7 @@ fn queued_retail_mtnk_ground_attack_reaches_exploding_rock() {
         selected_weapon_fire_error(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.spawn_managers,
             &sim.bombs,
             &sim.substrate.voxel_anims,
             &sim.interner,
@@ -340,7 +345,7 @@ fn retail_barrel_death_checks_cardinal_overlay_before_arming_its_death_fuse() {
     );
     assert_eq!(fire.draw_flags(), 0x600);
     assert_eq!(fire.z_adjust(), 0);
-    assert!(fire.in_logic_vector());
+    assert!(sim.in_logic_vector(fire.stable_id()));
 }
 
 #[test]
@@ -396,9 +401,7 @@ fn a_tire_bouncing_onto_an_ammo_crate_hits_without_a_warhead() {
         &mut sim.native_unique_ids,
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &sim.map.resolved_terrain,
-        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         tire,
         rules.voxel_anim_type(tire),
@@ -490,9 +493,7 @@ fn retail_voxel_contact_cap_survives_snapshot_and_piece_retirement() {
         &mut sim.native_unique_ids,
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &sim.map.resolved_terrain,
-        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         type_id,
         kind,

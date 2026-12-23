@@ -354,7 +354,11 @@ fn test_bridge_collapse_kills_ground_unit_under_destroyed_cell() {
         .get_with_hot(id)
         .expect("ground unit retained until pending deletion drains");
     let status = hot.status();
-    assert_eq!(hot.health().current(), 0, "kill_ground_occupants_at zeroed HP");
+    assert_eq!(
+        hot.health().current(),
+        0,
+        "kill_ground_occupants_at zeroed HP"
+    );
     assert!(
         status.is_dying(),
         "direct receiver completed death before returning"
@@ -416,7 +420,7 @@ fn concrete_damage_fixture(
         .unwrap() as u8;
     for row in native["input"]["cells"].as_array().unwrap() {
         let (x, y) = concrete_damage_fixture_coord(row);
-        let overlay = row[5].as_u64().unwrap() as u8;
+        let overlay = row[5].as_u64().unwrap() as u16;
         // The common cell starts with placeholder Clear fields. Bind its
         // pristine catalog attributes before the overlay's early Land branch.
         // install_ordinary_repair_test_catalog supplies TMP byte+29=11;
@@ -488,7 +492,7 @@ fn assert_concrete_damage_result(sim: &Simulation, native: &serde_json::Value) {
     use crate::rules::terrain_rules::LandType;
     for row in native["result"]["final"].as_array().unwrap() {
         let (x, y) = concrete_damage_fixture_coord(row);
-        let expected = row[2].as_u64().unwrap() as u8;
+        let expected = row[2].as_u64().unwrap() as u16;
         let cell = sim
             .map
             .resolved_terrain
@@ -635,7 +639,7 @@ fn test_structural_bridge_collapse_preserves_dynamic_navigation_and_snapshot() {
         // Move_To before any frame-final projection rebuild; its Process
         // searches the live grid.
         let unit = sim.substrate.entities.get_mut(2).unwrap();
-        unit.seldom.mega_mission = crate::sim::mission::mega_mission::MegaMission::attack_move(
+        *unit.seldom.mega_mission = crate::sim::mission::mega_mission::MegaMission::attack_move(
             Some(crate::sim::combat::TargetKind::Cell(6, 3)),
         );
         assert!(foot_continue_mega_mission(

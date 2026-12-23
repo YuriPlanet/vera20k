@@ -81,15 +81,19 @@ impl NewEdit {
             .collect()
     }
 
+    fn is_surrogate_pair(units: &[u16], at: usize) -> bool {
+        at + 1 < units.len()
+            && (0xD800..0xDC00).contains(&units[at])
+            && (0xDC00..0xE000).contains(&units[at + 1])
+    }
+
     /// Removes the unit before the caret; a surrogate pair goes whole, so
     /// a character outside the BMP never leaves half of itself behind.
     pub fn backspace(&mut self) {
         if self.caret == 0 {
             return;
         }
-        let pair = self.caret >= 2
-            && (0xDC00..0xE000).contains(&self.units[self.caret - 1])
-            && (0xD800..0xDC00).contains(&self.units[self.caret - 2]);
+        let pair = self.caret >= 2 && Self::is_surrogate_pair(&self.units, self.caret - 2);
         let start = self.caret - if pair { 2 } else { 1 };
         self.units.drain(start..self.caret);
         self.caret = start;
@@ -97,15 +101,29 @@ impl NewEdit {
 
     pub fn delete(&mut self) {
         if self.caret < self.units.len() {
-            self.units.remove(self.caret);
+            let len = if Self::is_surrogate_pair(&self.units, self.caret) {
+                2
+            } else {
+                1
+            };
+            self.units.drain(self.caret..self.caret + len);
         }
     }
 
     pub fn left(&mut self) {
-        self.caret = self.caret.saturating_sub(1);
+        if self.caret >= 2 && Self::is_surrogate_pair(&self.units, self.caret - 2) {
+            self.caret -= 2;
+        } else {
+            self.caret = self.caret.saturating_sub(1);
+        }
     }
+
     pub fn right(&mut self) {
-        self.caret = (self.caret + 1).min(self.units.len());
+        if Self::is_surrogate_pair(&self.units, self.caret) {
+            self.caret += 2;
+        } else {
+            self.caret = (self.caret + 1).min(self.units.len());
+        }
     }
     pub fn home(&mut self) {
         self.caret = 0;
@@ -208,5 +226,23 @@ mod tests {
         edit.caret = 2;
         edit.backspace();
         assert_eq!(edit.units, [0x61]);
+    }
+
+    #[test]
+    fn left_right_and_delete_step_over_surrogate_pairs_whole() {
+        let mut edit = NewEdit::default();
+        for unit in "a\u{1F600}b".encode_utf16() {
+            edit.insert_unit_filtered(unit, 0, false, &[]);
+        }
+        assert_eq!(edit.caret, 4);
+        edit.left();
+        assert_eq!(edit.caret, 3);
+        edit.left();
+        assert_eq!(edit.caret, 1, "left skips the whole surrogate pair");
+        edit.right();
+        assert_eq!(edit.caret, 3, "right skips the whole surrogate pair");
+        edit.left();
+        edit.delete();
+        assert_eq!((edit.display_text().as_str(), edit.caret), ("ab", 1));
     }
 }

@@ -13,6 +13,7 @@ use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ModuleEvent;
+use crate::sim::ext_modules::module_bridge_offers;
 use crate::sim::ext_modules::raise_module_global_stock_event;
 use crate::sim::ext_modules::raise_module_line_events;
 use crate::sim::houses::Houses;
@@ -96,7 +97,7 @@ impl Simulation {
         }
         #[cfg(any(test, feature = "dev-overlays"))]
         let trace_house = |sim: &mut Self, end: bool| {
-            let house = sim.interner.resolve(house).to_owned();
+            let house = sim.house_display_name(house).to_owned();
             Self::trace_event(
                 &mut sim.trigger_runtime,
                 sim.session.binary_frame(),
@@ -280,7 +281,7 @@ impl Simulation {
         while let Some(slot) = ordinal {
             if let Some(&tag) = self.trigger_runtime.logic_tags.get(slot) {
                 let repeating = self.trigger_runtime.tag(tag).is_some_and(|live| {
-                    self.trigger_runtime.definitions.tag_types[live.type_index].repeat == 2
+                    self.trigger_runtime.tables().tag_types[live.type_index].repeat == 2
                 });
                 let raised = self.dispatch_live_tag_event(
                     tag,
@@ -335,6 +336,7 @@ impl Simulation {
     /// 51A51C use this same funnel.
     /// Returns whether the caller had a nonnull Tag, independently of whether
     /// an action fired. Pickup481A7F skips its Alive reread without a Tag.
+    #[inline]
     pub(crate) fn dispatch_object_tag_event(
         &mut self,
         subject: u64,
@@ -343,6 +345,11 @@ impl Simulation {
         source: Option<u64>,
         context: crate::sim::world::UninitContext<'_>,
     ) -> bool {
+        if self.trigger_runtime.object_tag(subject).is_none()
+            && !self.trigger_runtime.has_any_module_listener()
+        {
+            return false;
+        }
         self.dispatch_object_tag_input(
             subject,
             TagEventInput {
@@ -361,11 +368,10 @@ impl Simulation {
         input: TagEventInput,
         mut context: crate::sim::world::UninitContext<'_>,
     ) -> bool {
-        let tag = self
-            .trigger_runtime
-            .attachments
-            .get(&TagAttachment::Object(subject))
-            .copied();
+        let tag = self.trigger_runtime.object_tag(subject);
+        if tag.is_none() && !self.trigger_runtime.has_any_module_listener() {
+            return false;
+        }
         if let Some(tag) = tag {
             let mut effects = Vec::new();
             self.dispatch_live_tag_event(
@@ -457,7 +463,7 @@ pub(crate) fn dispatch_airborne_cell_tag_event(
         if !entity.category().is_foot() {
             return;
         }
-        let Some(terrain) = context.terrain().or(resolved_terrain) else {
+        let Some(terrain) = resolved_terrain else {
             return;
         };
         let cells = NativeCellQuery::canonical(terrain);
@@ -508,22 +514,42 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        let Some(&tag) = self.trigger_runtime.cell_tags.get(&cell) else {
+        if let Some(&tag) = self.trigger_runtime.cell_tags.get(&cell) {
+            let mut effects = Vec::new();
+            self.dispatch_live_tag_event(
+                tag,
+                TagEventInput {
+                    kind: EVENT_BRIDGE_COLLAPSED,
+                    ..Default::default()
+                },
+                &mut effects,
+                rules,
+                overlay_registry,
+                frame_effects,
+            );
+            self.publish_trigger_effects(effects);
+        }
+        // Wasm module triggers bound to this cell (event 31, RFC 0001
+        // appendix 4.1), after the map's. The shared dummy has no cell.
+        if !self.trigger_runtime.module_listens(EVENT_BRIDGE_COLLAPSED)
+            || !matches!(cell, crate::map::cell_index::NativeCellIdentity::Real(_))
+        {
+            return;
+        }
+        let Some(coord) = self
+            .map
+            .resolved_terrain
+            .as_ref()
+            .map(|terrain| terrain.native_cell_coord(cell))
+        else {
             return;
         };
-        let mut effects = Vec::new();
-        self.dispatch_live_tag_event(
-            tag,
-            TagEventInput {
-                kind: EVENT_BRIDGE_COLLAPSED,
-                ..Default::default()
-            },
-            &mut effects,
-            rules,
-            overlay_registry,
-            frame_effects,
-        );
-        self.publish_trigger_effects(effects);
+        let (Ok(x), Ok(y)) = (u16::try_from(coord.0), u16::try_from(coord.1)) else {
+            return;
+        };
+        for (handle, holder, offer) in module_bridge_offers(&self.trigger_runtime, (x, y)) {
+            self.apply_module_offer(rules, frame_effects, handle, holder, offer);
+        }
     }
 }
 
@@ -576,9 +602,25 @@ impl Simulation {
         let cell = crate::sim::movement::coord_cell(
             crate::sim::movement::ground_pose::position_world_coord(&entity.position),
         );
-        let Some(terrain) = context.terrain().or(self.map.resolved_terrain.as_ref()) else {
+        let Some(terrain) = self.map.resolved_terrain.as_ref() else {
             return;
         };
+        let trigger_count = self.trigger_runtime.tables().trigger_types.len();
+        let has_event24 = match self.trigger_runtime.has_event24_cache {
+            Some((len, has)) if len == trigger_count => has,
+            _ => {
+                let has = self.trigger_runtime.tables().any_trigger_has_event(24);
+                self.trigger_runtime.has_event24_cache = Some((trigger_count, has));
+                has
+            }
+        };
+        if self.trigger_runtime.cell_tags.is_empty()
+            && !has_event24
+            && terrain.native_fixed_cell_index(cell.0, cell.1).is_some()
+        {
+            self.trigger_runtime.map_cursor = self.trigger_runtime.map_tags.len() as i32;
+            return;
+        }
         let mut identity = NativeCellQuery::canonical(terrain).lookup(cell);
         let direct_tag = (terrain.native_cell_flags(identity) & 0x500 == 0 || status.on_bridge())
             .then(|| self.trigger_runtime.cell_tags.get(&identity).copied())
@@ -647,24 +689,22 @@ impl Simulation {
         //looking up the live attachment at every slot. Input Location is
         //re-read for every callback while the traversal uses the initial XY.
         for kind in [25, 26] {
-            let Some(terrain) = context.terrain().or(self.map.resolved_terrain.as_ref()) else {
+            let Some(terrain) = self.map.resolved_terrain.as_ref() else {
                 break;
             };
             let flag = if kind == 25 { 0x100000 } else { 0x200000 };
             if terrain.native_cell_flags(identity) & flag == 0 {
                 continue;
             }
-            let bounds = crate::sim::cell_rect::native_start_bounds_from_session(
-                self.session(),
-                terrain,
-            );
+            let bounds =
+                crate::sim::cell_rect::native_start_bounds_from_session(self.session(), terrain);
             let count = if kind == 25 {
                 bounds.width
             } else {
                 bounds.height
             };
             for offset in 0..count {
-                let Some(terrain) = context.terrain().or(self.map.resolved_terrain.as_ref()) else {
+                let Some(terrain) = self.map.resolved_terrain.as_ref() else {
                     break;
                 };
                 let queried = if kind == 25 {
@@ -686,7 +726,7 @@ impl Simulation {
                 };
                 if !self
                     .trigger_runtime
-                    .definitions
+                    .tables()
                     .has_event(live.type_index, kind)
                 {
                     continue;
@@ -716,6 +756,10 @@ impl Simulation {
         // A83DBC cursor. Actions may detach a tag, destroy one (adjusting this
         // cursor), or enter another cell synchronously. Neither a snapshot of
         // the vector nor a local index preserves those callbacks' behavior.
+        if !has_event24 {
+            self.trigger_runtime.map_cursor = self.trigger_runtime.map_tags.len() as i32;
+            return;
+        }
         self.trigger_runtime.map_cursor = 0;
         while let Some(&tag) = self
             .trigger_runtime
@@ -724,7 +768,7 @@ impl Simulation {
         {
             let attached = self.trigger_runtime.tag(tag).and_then(|live| {
                 self.trigger_runtime
-                    .definitions
+                    .tables()
                     .has_event(live.type_index, 24)
                     .then_some(live.attached_cell)
             });
@@ -755,7 +799,7 @@ impl Simulation {
                         )
                         .ok()?
                     };
-                    let terrain = context.terrain().or(self.map.resolved_terrain.as_ref())?;
+                    let terrain = self.map.resolved_terrain.as_ref()?;
                     let cells = NativeCellQuery::canonical(terrain);
                     let destination_bridge =
                         crate::sim::movement::ground_pose::navigation_should_be_on_bridge(
@@ -842,9 +886,7 @@ pub(super) fn trigger_action_context(
         incoming_house: resolve_trigger_house(
             interner,
             houses,
-            triggers.definitions.trigger_types[type_index]
-                .owner
-                .as_deref(),
+            triggers.tables().trigger_types[type_index].owner.as_deref(),
             rules,
         ),
     }
@@ -853,14 +895,30 @@ pub(super) fn trigger_action_context(
 /// Resources shared by a live Tag dispatch, its nested Force calls, and
 /// a dispatch resumed after a campaign movie.
 pub(super) struct TriggerDispatch<'a, 'frame> {
-    pub(super) world: &'a mut Simulation,
-    pub(super) effects: &'a mut Vec<TriggerEffect>,
-    pub(super) rules: &'a crate::rules::ruleset::RuleSet,
-    pub(super) overlay_registry: Option<&'a crate::rules::overlay_types::OverlayTypeRegistry>,
-    pub(super) frame_effects: &'a mut FrameEffects<'frame>,
+    world: &'a mut Simulation,
+    effects: &'a mut Vec<TriggerEffect>,
+    rules: &'a crate::rules::ruleset::RuleSet,
+    overlay_registry: Option<&'a crate::rules::overlay_types::OverlayTypeRegistry>,
+    frame_effects: &'a mut FrameEffects<'frame>,
 }
 
 impl<'a, 'frame> TriggerDispatch<'a, 'frame> {
+    pub(super) fn new(
+        world: &'a mut Simulation,
+        effects: &'a mut Vec<TriggerEffect>,
+        rules: &'a crate::rules::ruleset::RuleSet,
+        overlay_registry: Option<&'a crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &'a mut FrameEffects<'frame>,
+    ) -> Self {
+        Self {
+            world,
+            effects,
+            rules,
+            overlay_registry,
+            frame_effects,
+        }
+    }
+
     fn spring_live_trigger(&mut self, index: usize, input: TagEventInput) -> bool {
         //7265C0 deliberately does not call RegisterEvent. Force22 springs
         // directly, but disabled/pending instances still reject it.
@@ -908,7 +966,7 @@ impl<'a, 'frame> TriggerDispatch<'a, 'frame> {
             input,
             ..
         } = cursor;
-        let count = self.world.trigger_runtime.definitions.trigger_types[type_index]
+        let count = self.world.trigger_runtime.tables().trigger_types[type_index]
             .actions
             .len();
         for ordinal in cursor.ordinal..count {
@@ -933,7 +991,7 @@ impl<'a, 'frame> TriggerDispatch<'a, 'frame> {
             // the copy means moving `RuntimeEvent::retained_house` out of
             // `RuntimeDefinitions`, which changes the saved snapshot layout
             // and the order `hash_definitions` feeds the state hash.
-            let action = self.world.trigger_runtime.definitions.trigger_types[type_index].actions
+            let action = self.world.trigger_runtime.tables().trigger_types[type_index].actions
                 [ordinal]
                 .clone();
             #[cfg(any(test, feature = "dev-overlays"))]
@@ -1079,12 +1137,7 @@ impl<'a, 'frame> TriggerDispatch<'a, 'frame> {
         let cell = input.cell;
         if cursor.detach_attachment {
             if let Some(object) = object
-                && self
-                    .world
-                    .trigger_runtime
-                    .attachments
-                    .get(&TagAttachment::Object(object))
-                    == Some(&index)
+                && self.world.trigger_runtime.object_tag(object) == Some(index)
             {
                 self.world
                     .trigger_runtime
@@ -1174,28 +1227,22 @@ impl Simulation {
         if self.buildup_bypass_active() || tag.pending || tag.dispatch_guard {
             return false;
         }
-        let repeat = self.trigger_runtime.definitions.tag_types[tag.type_index].repeat;
+        let repeat = self.trigger_runtime.tables().tag_types[tag.type_index].repeat;
         self.trigger_runtime.tags[index]
             .as_mut()
             .expect("the Tag was read live just above")
             .dispatch_guard = true;
-        TriggerDispatch {
-            world: self,
-            effects,
-            rules,
-            overlay_registry,
-            frame_effects,
-        }
-        .run_tag_dispatch(TagCursor {
-            index,
-            input,
-            repeat,
-            position: 0,
-            fired: false,
-            detach_attachment: false,
-            detach_all: false,
-            retire_trigger: None,
-        })
+        TriggerDispatch::new(self, effects, rules, overlay_registry, frame_effects)
+            .run_tag_dispatch(TagCursor {
+                index,
+                input,
+                repeat,
+                position: 0,
+                fired: false,
+                detach_attachment: false,
+                detach_all: false,
+                retire_trigger: None,
+            })
     }
 
     /// The 50 Scenario global values, read as the campaign carry-over record
@@ -1242,6 +1289,12 @@ pub fn dev_set_scenario_global(
     set: bool,
 ) {
     Simulation::set_trigger_variable(session, &mut *rng, &mut *triggers, true, index, set);
+}
+
+enum PollDispatch {
+    Skip,
+    Once,
+    All,
 }
 
 impl Simulation {
@@ -1326,7 +1379,7 @@ impl Simulation {
                         .trigger(live)
                         .expect("a live Tag chains only live Triggers")
                         .type_index;
-                    if trigger_runtime.definitions.trigger_types[typ]
+                    if trigger_runtime.tables().trigger_types[typ]
                         .events
                         .iter()
                         .any(|e| events.contains(&e.condition.kind) && e.condition.value == index)
@@ -1367,6 +1420,75 @@ impl Simulation {
         effects
     }
 
+    /// Of the stock poll kinds, only crate pickup depends on the incoming
+    /// kind, and it is always tried first when admitted. A failed dispatch
+    /// can therefore cover later polls if its writes cannot change them.
+    fn stock_poll_dispatch(&self, tag_index: usize) -> PollDispatch {
+        let Some(tag) = self.trigger_runtime.tag(tag_index) else {
+            return PollDispatch::Skip;
+        };
+        if tag.pending || tag.dispatch_guard {
+            return PollDispatch::Skip;
+        }
+        let tables = self.trigger_runtime.tables();
+        // Repeat-on-all and unknown modes can register successfully without
+        // firing. Each registration can reset a timer and consume randomness.
+        if !matches!(tables.tag_types[tag.type_index].repeat, 0 | 2) {
+            return PollDispatch::All;
+        }
+        let frame = self.session.binary_frame() as i32;
+        let mut dispatch = PollDispatch::Skip;
+        for &live_index in &tag.triggers {
+            let Some(live) = self.trigger_runtime.trigger(live_index) else {
+                continue;
+            };
+            if !live.enabled || live.pending {
+                continue;
+            }
+            let Some(trigger_type) = tables.trigger_types.get(live.type_index) else {
+                return PollDispatch::All;
+            };
+            // Completion bits wrap. A later event can complete an earlier
+            // failed condition for the next poll. Check every linked trigger.
+            if trigger_type.events.len() > u32::BITS as usize {
+                return PollDispatch::All;
+            }
+            // A restored crate condition can carry a house. If it matches
+            // only the first poll, a later poll can forward a different one.
+            if self.trigger_runtime.dirty[3]
+                && trigger_type
+                    .events
+                    .iter()
+                    .any(|event| event.condition.kind == 50 && event.retained_house.is_some())
+            {
+                return PollDispatch::All;
+            }
+            if matches!(dispatch, PollDispatch::Once) {
+                continue;
+            }
+            let mut all_completed = true;
+            for (ordinal, event) in trigger_type.events.iter().enumerate() {
+                // Even a completed event can forward its retained house.
+                if event.retained_house.is_some() {
+                    dispatch = PollDispatch::Once;
+                    break;
+                }
+                if live.completed & (1u32 << ordinal) != 0 {
+                    continue;
+                }
+                all_completed = false;
+                if !matches!(event.condition.kind, 13 | 51) || live.timer.expired(frame) {
+                    dispatch = PollDispatch::Once;
+                    break;
+                }
+            }
+            if all_completed {
+                dispatch = PollDispatch::Once;
+            }
+        }
+        dispatch
+    }
+
     fn run_trigger_poll(
         &mut self,
         effects: &mut Vec<TriggerEffect>,
@@ -1374,11 +1496,24 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
+        let ares = rules.ares_form();
+        // Keep the full poll loop for Ares, while a movie is waiting (each
+        // dispatch queues its own continuation), and while the dev trigger
+        // trace is recording the native call sequence.
+        #[cfg(any(test, feature = "dev-overlays"))]
+        let traced = self.trigger_runtime.trace.is_some();
+        #[cfg(not(any(test, feature = "dev-overlays")))]
+        let traced = false;
         while let Some(&tag) = self
             .trigger_runtime
             .logic_tags
             .get(self.trigger_runtime.logic_cursor as usize)
         {
+            let mut dispatch = if ares || traced || self.trigger_runtime.movie.waiting {
+                PollDispatch::All
+            } else {
+                self.stock_poll_dispatch(tag)
+            };
             for kind in [50, 27, 28, 36, 37, 45, 46, 13, 51, 14] {
                 let admit = match kind {
                     50 => self.trigger_runtime.dirty[3],
@@ -1388,20 +1523,35 @@ impl Simulation {
                     14 => self.session.scenario_timer_elapsed(),
                     _ => true,
                 };
-                if admit
-                    && self.dispatch_live_tag_event(
-                        tag,
-                        TagEventInput {
-                            kind,
-                            ..Default::default()
-                        },
-                        effects,
-                        rules,
-                        overlay_registry,
-                        frame_effects,
-                    )
+                if !admit {
+                    continue;
+                }
+                if matches!(dispatch, PollDispatch::Skip) {
+                    // The test trace records admitted kinds, including those
+                    // that do not need an actual dispatch.
+                    #[cfg(any(test, feature = "test-support"))]
+                    self.trigger_runtime.dispatch_trace.push((tag, kind));
+                    continue;
+                }
+                #[cfg(any(test, feature = "test-support"))]
                 {
+                    self.trigger_runtime.poll_dispatch_calls += 1;
+                }
+                if self.dispatch_live_tag_event(
+                    tag,
+                    TagEventInput {
+                        kind,
+                        ..Default::default()
+                    },
+                    effects,
+                    rules,
+                    overlay_registry,
+                    frame_effects,
+                ) {
                     break;
+                }
+                if matches!(dispatch, PollDispatch::Once) {
+                    dispatch = PollDispatch::Skip;
                 }
             }
             if self.trigger_runtime.movie.waiting {
@@ -1441,13 +1591,8 @@ impl Simulation {
             std::mem::take(&mut self.trigger_runtime.movie.continuations).into_iter();
         while let Some((depth, continuation)) = continuations.next() {
             self.trigger_runtime.spring_depth = depth;
-            let mut dispatch = TriggerDispatch {
-                world: self,
-                effects: &mut effects,
-                rules,
-                overlay_registry,
-                frame_effects,
-            };
+            let mut dispatch =
+                TriggerDispatch::new(self, &mut effects, rules, overlay_registry, frame_effects);
             match continuation {
                 MovieContinuation::Spring(cursor) => {
                     dispatch.run_spring_actions(cursor);

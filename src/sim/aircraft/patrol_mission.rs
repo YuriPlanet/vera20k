@@ -313,6 +313,7 @@ impl PatrolHost for WorldPatrol<'_> {
             self.sim.playfield_bounds(),
             &self.sim.substrate.occupancy,
             &self.sim.substrate.entities,
+            &self.sim.substrate.spawn_managers,
             &self.sim.substrate.voxel_anims,
             &self.sim.interner,
             &self.sim.terrain_objects,

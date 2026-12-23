@@ -16,7 +16,7 @@
 //!   (`0x00719827..0x00719936`).
 //! - 3: Update_Position again, on the nearby cell the blocked search chose
 //!   (-> 4 when it lands), and `+0x284` takes `[General] ChronoDelay=`
-//!   (`0x00719948..0x00719983`).
+//!   (`0x00719948..0x00719983`), or the Phobos type override when enabled.
 //! - 4: [Update_Position](chrono_place) moves the occupation and
 //!   the Marked coordinate, then SetLocation there, SetHeight(0) and
 //!   Mark(DOWN); -> 5 (`0x00719998..0x007199E9`).
@@ -44,7 +44,8 @@
 //!
 //! Techno `+0x284` is written on a blocked landing (state 3), so an
 //! unblocked landing warps in after the object's previous blocked landing's
-//! delay, 0 for the first.
+//! delay, 0 for the first. With Phobos the type's `ChronoDelay=`, else
+//! `[General] ChronoDelay=`, supplies that value.
 //!
 //! Scenario draws: TimerCheck's scan when no target is held (`RandomRanged(0,
 //! 2)` in Retaliate_And_Scan, the ShortenPassiveScanTimer draw) and the
@@ -89,16 +90,14 @@ use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs}
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::foot_mark::foot_mark_put;
-use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::movement::ground_pose::set_object_height;
 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
-use crate::sim::movement::teleport_movement::teleport_warp_out;
+use crate::sim::movement::teleport_movement::teleport_warp_anim;
 use crate::sim::movement::teleport_movement::{ChronoWarp, WarpSound};
 use crate::sim::movement::track_host::force_track;
-use crate::sim::movement::track_path::assign_null_destination;
 use crate::sim::movement::walk_head::foot_force_immediate_destination;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::occupancy::OccupancyGrid;
@@ -119,7 +118,7 @@ use crate::sim::world::WorldMap;
 use crate::sim::world::begin_living_ship_sinking;
 use crate::sim::world::cell_objects;
 use crate::sim::world::gated::LifecycleTestEvents;
-use crate::sim::world::mover_can_enter;
+
 use crate::sim::world::next_cell_object;
 use crate::sim::world::{FrameAdvanceError, FrameEffects, ObjectAiCtx, Simulation};
 
@@ -155,7 +154,7 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             Some((rules, &self.interner)),
         ) || crate::sim::superweapon::invulnerability::is_invulnerable(
-            actor.invulnerability.as_ref(),
+            actor.invulnerability(),
             self.session.binary_frame(),
         ) || actor.chrono_warp_latch()
             || status.is_warped_out()
@@ -393,6 +392,10 @@ impl Simulation {
             return Ok(bridge_state_changed);
         };
         let frame = self.session.binary_frame();
+        // Reinforcement starts at a pending state 3 and never runs state 0's
+        // Chronosphere pre-delay, so Phobos' `IsBeingChronoSphered` never
+        // turns on for it and state 7 leaves `LastWarpInDelay` alone.
+        let reinforcement = warp.pending_state() != 0;
         // Original719304..719342 precedes both the ordinary movement and
         // Chronosphere arms. Reinforcement's pending3 transfers on one visit;
         // the next visit runs state3. WarpingIn alone instead runs TimerCheck.
@@ -408,11 +411,24 @@ impl Simulation {
         }
         match warp.state() {
             0 => {
+                // 7197E4: Phobos replaces the stock 60-frame ECX with the
+                // type's ChronoSpherePreDelay (global when the type is unset).
+                let pre_delay = self
+                    .substrate
+                    .entities
+                    .get(id)
+                    .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
+                    .map(|object| object.chrono_sphere_pre_delay(rules))
+                    .unwrap_or(if rules.phobos() {
+                        rules.general.phobos_chrono_sphere_pre_delay
+                    } else {
+                        CHRONO_WARP_OUT_FRAMES
+                    });
                 if let Some((entity, status)) = self.substrate.entities.get_mut_with_status(id) {
                     status.enter_warp_out(); // 7197D0
                     if let Some(warp) = entity.chrono_warp_mut() {
                         warp.set_bytes(true, false);
-                        warp.start_timer(frame, CHRONO_WARP_OUT_FRAMES);
+                        warp.start_timer(frame, pre_delay);
                         warp.set_state(1);
                     }
                 }
@@ -421,7 +437,7 @@ impl Simulation {
                 self.teleport_timer_check(id, rules, ctx);
             }
             2 => {
-                teleport_warp_out(
+                teleport_warp_anim(
                     self.object_placement_scope_depth(),
                     &mut self.substrate,
                     &mut self.interner,
@@ -434,7 +450,6 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.map.resolved_terrain,
                     &self.map.shared_cell_dummy,
                     &mut self.map.overlay_grid,
@@ -442,22 +457,12 @@ impl Simulation {
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     id,
+                    false,
+                    true,
                     rules,
+                    Some(&self.houses),
                 );
-                foot_mark_remove(
-                    self.playfield_bounds(),
-                    &mut self.substrate,
-                    &self.interner,
-                    &mut self.lifecycle_test_events,
-                    &mut self.map.zone_grid,
-                    &mut self.map.path_grid,
-                    &self.map.structure_navigation_cells,
-                    &mut self.map.resolved_terrain,
-                    &mut self.map.overlay_grid,
-                    id,
-                    rules,
-                    registry,
-                );
+                self.foot_mark_remove(id, rules, registry);
                 Self::teleport_warp_sound(
                     &mut self.interner,
                     &self.substrate,
@@ -608,33 +613,7 @@ impl Simulation {
                     entity.seldom.drop_credit.forget();
                     entity.set_archive_target(None);
                 }
-                assign_null_destination(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &mut self.scenario_rng,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &*self.team_script_vm,
-                    &self.houses,
-                    self.map.zone_grid.as_ref(),
-                    &self.map.path_grid,
-                    &self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    self.map.overlay_grid.as_ref(),
-                    &self.ares_firestorm,
-                    &self.ares_tunnels,
-                    &self.trigger_runtime,
-                    id,
-                    rules,
-                );
+                self.assign_null_destination(id, rules);
                 self.apply_call_follow_ups(rules, &mut ctx.effects);
                 let delay = self
                     .substrate
@@ -644,7 +623,7 @@ impl Simulation {
                 if let Some(warp) = self.substrate.chrono_warp_mut(id) {
                     warp.start_timer(frame, delay);
                 }
-                teleport_warp_out(
+                teleport_warp_anim(
                     self.object_placement_scope_depth(),
                     &mut self.substrate,
                     &mut self.interner,
@@ -657,7 +636,6 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.map.resolved_terrain,
                     &self.map.shared_cell_dummy,
                     &mut self.map.overlay_grid,
@@ -665,46 +643,30 @@ impl Simulation {
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     id,
+                    true,
+                    true,
                     rules,
+                    Some(&self.houses),
                 );
                 if let Some(warp) = self.substrate.chrono_warp_mut(id) {
                     warp.set_state(6);
                 }
             }
             7 => {
+                let object = self
+                    .substrate
+                    .entities
+                    .get(id)
+                    .and_then(|entity| self.interner.object_type(entity.type_ref(), rules));
+                let post_delay = chrono_sphere_post_delay(object, rules, reinforcement);
                 if let Some(warp) = self.substrate.chrono_warp_mut(id) {
                     warp.set_warping_in(false);
                 }
                 if let Some(entity) = self.substrate.entities.get_mut(id) {
+                    entity.seldom.warp_in_extra_delay.keep_until(post_delay);
                     entity.set_archive_target(None);
                 }
-                assign_null_destination(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &mut self.scenario_rng,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &*self.team_script_vm,
-                    &self.houses,
-                    self.map.zone_grid.as_ref(),
-                    &self.map.path_grid,
-                    &self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    self.map.overlay_grid.as_ref(),
-                    &self.ares_firestorm,
-                    &self.ares_tunnels,
-                    &self.trigger_runtime,
-                    id,
-                    rules,
-                );
+                self.assign_null_destination(id, rules);
                 self.apply_call_follow_ups(rules, &mut ctx.effects);
                 if let Some(runtime) = self
                     .substrate
@@ -858,7 +820,8 @@ pub(crate) enum ChronoAnswer {
     /// State 2's call (`0x0071991D`): -> 4 when the owner landed, else -> 3.
     WarpOut,
     /// State 3's call (`0x00719967`): -> 4 when the owner landed; then
-    /// `+0x284` takes `[General] ChronoDelay=`, landed or not.
+    /// `+0x284` takes the Phobos type override, else `[General] ChronoDelay=`,
+    /// landed or not.
     Retry,
 }
 
@@ -884,6 +847,26 @@ pub(crate) struct ChronoWalk {
     answer: ChronoAnswer,
 }
 
+/// Phobos `ChronoSphereDelay` at state 7's latch: a reinforcement did not
+/// enter through state 0, so it takes no post-warp freeze. The type value,
+/// else the Phobos global, supplies the frames.
+pub(crate) fn chrono_sphere_post_delay(
+    object: Option<&crate::rules::object_type::ObjectType>,
+    rules: &RuleSet,
+    reinforcement: bool,
+) -> i32 {
+    if reinforcement {
+        return 0;
+    }
+    object
+        .map(|object| object.chrono_sphere_delay(rules))
+        .unwrap_or(if rules.phobos() {
+            rules.general.phobos_chrono_sphere_delay
+        } else {
+            0
+        })
+}
+
 /// The calling state's use of Update_Position's answer `landed`
 /// ([`ChronoAnswer`]): states 2 and 3 of `TeleportLocomotionClass::Process`
 /// after their calls (`0x0071991D`, `0x00719967`).
@@ -892,7 +875,7 @@ fn chrono_answer(
     id: u64,
     answer: ChronoAnswer,
     landed: bool,
-    rules: &RuleSet,
+    chrono_delay: i32,
 ) {
     match answer {
         ChronoAnswer::WarpOut => {
@@ -905,10 +888,7 @@ fn chrono_answer(
                 warp.set_state(4);
             }
             if let Some(entity) = substrate.entities.get_mut(id) {
-                entity
-                    .seldom
-                    .chrono_warp_delay
-                    .store(rules.general.chrono_delay);
+                entity.seldom.chrono_warp_delay.store(chrono_delay);
             }
         }
     }
@@ -1126,7 +1106,13 @@ pub(crate) fn chrono_walk_resume(
         walk,
         rules,
     ) {
-        chrono_answer(&mut *substrate, walk.id, walk.answer, landed, rules);
+        let chrono_delay = substrate
+            .entities
+            .get(walk.id)
+            .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+            .map(|object| object.chrono_delay(rules))
+            .unwrap_or(rules.general.chrono_delay);
+        chrono_answer(&mut *substrate, walk.id, walk.answer, landed, chrono_delay);
     }
 }
 
@@ -1321,7 +1307,7 @@ fn chrono_walk_tail(
                 hot.status().is_object_alive()
                     && !hot.status().in_limbo()
                     && hot.health().current() > 0
-                    && !entity.sinking.is_active()
+                    && !entity.sinking().is_active()
             })
     {
         return true;
@@ -1376,7 +1362,7 @@ fn ares_chrono_make_room(
                 Some(other),
                 entity.category() == EntityCategory::Infantry,
                 crate::sim::superweapon::invulnerability::is_invulnerable(
-                    entity.invulnerability.as_ref(),
+                    entity.invulnerability(),
                     frame,
                 ) || !crushable,
                 foot(entity.category()),
@@ -1388,9 +1374,12 @@ fn ares_chrono_make_room(
         Some(id)
     } else if !protected && object_infantry && owner_infantry {
         other.filter(|&other| {
-            entities.get_with_status(other).is_some_and(|(entity, status)| {
-                super::ground_pose::object_get_coords(entity, status.on_bridge(), terrain) == coord
-            })
+            entities
+                .get_with_status(other)
+                .is_some_and(|(entity, status)| {
+                    super::ground_pose::object_get_coords(entity, status.on_bridge(), terrain)
+                        == coord
+                })
         })
     } else if protected {
         Some(id)
@@ -1428,10 +1417,8 @@ fn chrono_telefrag(
     let Some((entity, status)) = entities.get_with_status(other) else {
         return;
     };
-    let iron_curtained = crate::sim::superweapon::invulnerability::is_invulnerable(
-        entity.invulnerability.as_ref(),
-        frame,
-    );
+    let iron_curtained =
+        crate::sim::superweapon::invulnerability::is_invulnerable(entity.invulnerability(), frame);
     if !iron_curtained && entity.category() == EntityCategory::Infantry && owner_infantry {
         let at = super::ground_pose::object_get_coords(entity, status.on_bridge(), terrain);
         if at == coord {
@@ -1615,7 +1602,7 @@ impl Simulation {
                     && !(rules.ares() && other == id)
                     && self.substrate.entities.get(other).is_some_and(|entity| {
                         crate::sim::superweapon::invulnerability::is_invulnerable(
-                            entity.invulnerability.as_ref(),
+                            entity.invulnerability(),
                             frame,
                         )
                     })
@@ -1704,37 +1691,22 @@ impl Simulation {
             );
             return;
         }
-        let code = mover_can_enter(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities, &self.substrate.slave_managers,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &self.fog,
-            &self.house_alliances,
-            &*self.team_script_vm,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            id,
-            (cx, cy),
-            InfantryEntryArgs {
-                direction: -1,
-                height: -1,
-                previous_cell: None,
-            },
-            EntryQueryMode::CheckLocomotor,
-            rules,
-        )
-        .unwrap_or_else(|error| {
-            log::debug!("chrono warp {id} entry at ({cx}, {cy}): {error}");
-            0
-        });
+        let code = self
+            .entry_reads(rules)
+            .mover_can_enter(
+                id,
+                (cx, cy),
+                InfantryEntryArgs {
+                    direction: -1,
+                    height: -1,
+                    previous_cell: None,
+                },
+                EntryQueryMode::CheckLocomotor,
+            )
+            .unwrap_or_else(|error| {
+                log::debug!("chrono warp {id} entry at ({cx}, {cy}): {error}");
+                0
+            });
         if code != 7 && !naval_out_of_place {
             return;
         }

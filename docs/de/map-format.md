@@ -39,7 +39,28 @@ Die Breite plus Höhe bestimmt auch, wie die Overlay-Pakete angeordnet sind:
 
 Wählen Sie das Layout ausschließlich anhand der Größe aus, niemals anhand der Position der Überlagerungen. Eine Karte von 300 × 300 verwendet das erweiterte Layout, selbst wenn sich ihr gesamtes Erz unterhalb von Zelle 512 befindet.
 
-Beide Pakete enthalten wie im Original ein Byte pro Zelle: den Overlay-Typ in `[OverlayPack]` (255 für keine), den Frame in `[OverlayDataPack]`. Die Kodierung bleibt unverändert (LCW-Blöcke, Base64 über nummerierte Zeilen). Schreiben Sie `NewINIFormat=4`. VERA20k liest keine Zwei-Byte-Overlay-Typen (`NewINIFormat=5`): Ein solches Paket ist doppelt so groß wie VERA20k erwartet und wird verworfen, sodass die Karte ohne Overlays geladen wird. Eine Karte kann höchstens 255 Overlay-Typen verwenden.
+Die Kodierung beider Pakete bleibt unverändert (LCW-Blöcke, Base64 über
+nummerierte Zeilen). `[OverlayDataPack]` enthält weiterhin ein Byte pro Zelle:
+den Frame. `[OverlayPack]` enthält den Overlay-Typ, und `[Basic] NewINIFormat`
+bestimmt seine Breite:
+
+| `NewINIFormat` | `[OverlayPack]` | Overlay-Typen |
+| --- | --- | --- |
+| 4 oder niedriger | ein Byte pro Zelle, 255 für keine | 0 bis 254, dazu 255 für keine |
+| 5 oder höher | zwei Bytes pro Zelle, Little-Endian, 65535 für keine | 0 bis 65534, dazu 65535 für keine |
+
+`[OverlayTypes]` in `rulesmd.ini` darf bis zu 65535 Typen registrieren, nummeriert
+wie bisher. Eine ID über 254 braucht das Zwei-Byte-Paket, eine solche Karte
+schreibt also `NewINIFormat=5`; darunter schreiben Sie wie im Original
+`NewINIFormat=4` und das Ein-Byte-Paket. VERA20k entnimmt die Breite allein
+`NewINIFormat`, ignoriert die Byte-Anzahl, die manche Werkzeuge zusätzlich
+schreiben, und schreibt beim Export nur dann `NewINIFormat=5`, wenn die Karte
+wirklich einen Typ über 254 platziert; eine gewöhnliche Karte behält also das
+ursprüngliche Paket.
+
+Ältere Karteneditoren und Fremdwerkzeuge lesen das Zwei-Byte-Paket nicht und
+können eine Karte mit Typen über 254 nicht speichern; verwenden Sie für solche
+Karten einen Editor, der `NewINIFormat=5` kennt.
 
 `[IsoMapPack5]` bleibt unverändert: Jeder Zellendatensatz enthält bereits sein eigenes 16-Bit-`rx` und `ry`. Auch die Objektlisten (`[Structures]`, `[Units]`, `[Infantry]`, `[Aircraft]`) und `[Smudge]` bleiben unverändert, da sie X und Y als separate Zahlen schreiben.
 

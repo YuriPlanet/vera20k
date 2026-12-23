@@ -89,12 +89,8 @@ impl ResolvedTheaterInputs {
             morphable,
             trig: Some(TrigTable::embedded()),
             // 0xFF is the overlay pack's "none".
-            fences: [&extras.farm_fence, &extras.town_fence].map(|name| {
-                overlays
-                    .id_for_name(name)
-                    .filter(|&id| id != u8::MAX)
-                    .map(i32::from)
-            }),
+            fences: [&extras.farm_fence, &extras.town_fence]
+                .map(|name| overlays.id_for_name(name).map(i32::from)),
         }
     }
 
@@ -662,6 +658,7 @@ mod tests {
     use crate::map::rmg::phases::shore::{SubTile, TileBlock};
     use crate::map::theater::TheaterCliffRanges;
     use crate::rules::ini_parser::IniFile;
+    use crate::rules::overlay_types::OverlayId;
     use crate::rules::terrain_rules::LandType;
 
     struct OneByOne(TileBlock);
@@ -832,7 +829,7 @@ mod tests {
             )
             .into_parts();
             let tiles: Vec<i32> = g.map_file.cells.iter().map(|c| c.tile_index).collect();
-            let overlays: Vec<(u16, u16, u8)> = g
+            let overlays: Vec<(u16, u16, OverlayId)> = g
                 .map_file
                 .overlays
                 .iter()
@@ -853,7 +850,11 @@ mod tests {
         );
     }
 
-    type Projection = (Vec<i32>, Vec<(u16, u16, u8, u8)>, Vec<(u8, u16, u16)>);
+    type Projection = (
+        Vec<i32>,
+        Vec<(u16, u16, OverlayId, u8)>,
+        Vec<(u8, u16, u16)>,
+    );
 
     /// The comparable content of a generated map: what the emitter projected
     /// plus the start positions.

@@ -6,14 +6,14 @@ use std::fmt::Write;
 
 use serde_json::Value;
 
-use super::sidebar_projection::{SidebarModel, SidebarProjectionState, cameo_candidates};
+use super::sidebar_projection::{SidebarProjectionState, cameo_candidates};
 use crate::assets::csf_file::{CsfFile, test_csf};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::production::{BuildOption, ProductionCategory, all_build_options_for_owner};
 use crate::sim::world::{LifecycleOutput, Simulation};
-use crate::ui::sidebar::cameo_order::{Cameo, CameoId, CameoReconcile};
+use crate::ui::sidebar::cameo_order::{CameoId, CameoReconcile};
 use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
 use crate::ui::sidebar::{
     ArmedSidebarEntry, SidebarAction, SidebarChromeLayoutSpec, SidebarTab, SidebarView,

@@ -25,17 +25,14 @@ pub struct RealCellBridgeFlags0x1180 {
 
 impl RealCellBridgeFlags0x1180 {
     fn from_grid(grid: &ResolvedTerrainGrid) -> Self {
-        let flags_or_unallocated = grid
-            .cells
-            .iter()
-            .enumerate()
-            .map(|(index, cell)| {
+        let flags_or_unallocated = (0..grid.slot_count())
+            .map(|index| {
                 if grid
                     .native_allocated
                     .as_deref()
                     .is_none_or(|mask| mask.get(index).copied().unwrap_or(false))
                 {
-                    (cell.bridge_facts.raw_flags & RETAINED_CELLCLASS_BRIDGE_FLAG_MASK) as u16
+                    (grid.hot_cell(index).raw_flags & RETAINED_CELLCLASS_BRIDGE_FLAG_MASK) as u16
                 } else {
                     UNALLOCATED_REAL_CELL_BRIDGE_FLAGS
                 }
@@ -429,7 +426,12 @@ impl ResolvedTerrainGrid {
     /// Project a runtime bridge-overlay identity write into the bridge layer
     /// and deck that pathing and bridge damage read. OverlayGrid owns the
     /// identity itself; a non-bridge identity changes nothing here.
-    pub fn set_runtime_overlay_bridge_identity(&mut self, rx: u16, ry: u16, overlay_id: u8) {
+    pub fn set_runtime_overlay_bridge_identity(
+        &mut self,
+        rx: u16,
+        ry: u16,
+        overlay_id: crate::rules::overlay_types::OverlayId,
+    ) {
         if !crate::rules::overlay_types::is_bridge_overlay_index(overlay_id) {
             return;
         }

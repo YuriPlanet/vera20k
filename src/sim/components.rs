@@ -18,77 +18,13 @@ use crate::util::fixed_math::SimFixed;
 
 pub use crate::sim::movement::position::Position;
 pub use crate::sim::movement::nav_state::NavigationState;
+pub use crate::sim::nav_target_ref::NavTargetRef;
 
 // MissionCom, MissionLeaf and the private GameEntity body own retained
 // construction and sale state.
 pub use crate::sim::building_construction::BuildingDown;
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::sim::building_construction::BuildingUp;
-
-/// A NavCom-family pointer: NavCom (`Foot+0x5A4`), its auxiliary slot
-/// (`+0x5A0`), SuspendedNavCom (`+0x5A8`) and the NavQueue and navigation-list
-/// entries.
-///
-/// In gamemd each is an untagged `AbstractClass*`. The Foot setter
-/// (`FootClass::Set_Destination_Internal @ 0x004D94B0`) stores its argument
-/// as given (`0x004D9510`), and readers ask the pointee for its kind or
-/// compare pointers: `AircraftClass::Mission_Enter @ 0x00419C80` compares
-/// NavCom with `+0x6CC` (`0x00419D25`) and calls NavCom's What_Am_I
-/// (virtual `+0x2C`, `0x00419D2F`) to test for a Building (6).
-///
-/// So there is one representation per pointee kind. A Cell is named by its
-/// cell. An Object, a Techno or a Terrain, is named by its stable ID; every
-/// object store draws from one ID namespace (`Simulation::allocate_stable_id`,
-/// and snapshot restore rejects an ID that two registries claim), so the ID
-/// alone says which store holds the object and what kind it is.
-///
-/// Derived coordinate equality compares cells by coordinates. Consumers that
-/// require native allocation identity (including Aircraft AI's dummy clear)
-/// use `TargetKind::cell_identity` after conversion; see the remaining
-/// `Per_Cell_Process` residual in `movement::per_cell`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub enum NavTargetRef {
-    /// A `CellClass*`, by its cell.
-    Cell { rx: u16, ry: u16 },
-    /// An `ObjectClass*`, by stable ID: a Techno in the entity store or a
-    /// Terrain object.
-    Object { id: u64 },
-}
-
-impl NavTargetRef {
-    pub fn cell(rx: u16, ry: u16) -> Self {
-        Self::Cell { rx, ry }
-    }
-
-    pub fn object(id: u64) -> Self {
-        Self::Object { id }
-    }
-
-    /// Compare retained Abstract pointers without querying or restamping Map.
-    /// Distinct missing-coordinate tokens name the one CellClass Dummy;
-    /// packed fixed-stride aliases also name the same allocated Cell.
-    pub fn same_pointer(
-        self,
-        other: Self,
-        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    ) -> bool {
-        match (self, other, terrain) {
-            (Self::Cell { rx: ax, ry: ay }, Self::Cell { rx: bx, ry: by }, Some(terrain)) => {
-                terrain.native_fixed_cell_index(ax as i16, ay as i16)
-                    == terrain.native_fixed_cell_index(bx as i16, by as i16)
-            }
-            _ => self == other,
-        }
-    }
-
-    /// The object this names; a Cell names none.
-    pub const fn object_id(self) -> Option<u64> {
-        match self {
-            Self::Object { id } => Some(id),
-            Self::Cell { .. } => None,
-        }
-    }
-}
 
 /// Persistent Foot path state. The FootClass constructor 0x004D31E0 anchors
 /// both timers at the current frame (0x4D3320, 0x4D335B), stores +64C = 10
@@ -149,15 +85,18 @@ impl FootPathRuntime {
         }
     }
 
-    /// Find_Path's urgency on the code-2 ladders (Walk 0x0075B979, Drive/Ship
-    /// 0x4B36BC..0x4B36EF): 2 once the latched blockage timer has expired,
-    /// else 1.
-    pub fn code2_urgency(&self, frame: u32) -> u8 {
-        if self.path_blocked && self.blocked_timer.expired(frame as i32) {
+    /// Infantry and vehicles share the blockage grace period. Start it
+    /// on the first refusal. Only retry after the movement timer expires.
+    pub fn blocked_search(&mut self, frame: u32, grace: i32) -> Option<u8> {
+        self.latch_blockage(frame, grace);
+        if !self.movement_timer.expired(frame as i32) {
+            return None;
+        }
+        Some(if self.blocked_timer.expired(frame as i32) {
             2
         } else {
             1
-        }
+        })
     }
 
     /// `Foot+0x640`/`+0x648`, the movement timer.
@@ -699,6 +638,29 @@ pub struct BunkerWallAnimEvent {
 mod tests {
     use super::*;
     use crate::sim::movement::drive_state::DriveLocomotionRuntime;
+
+    #[test]
+    fn walk_speed_checks_the_stored_fraction_before_rounding() {
+        use crate::util::native_x87::NativeF64Bits;
+        for (bits, positive) in [
+            (0, false),
+            ((-0.0_f64).to_bits(), false),
+            ((-1.0_f64).to_bits(), false),
+            (1, true),
+            (1.0_f64.to_bits(), true),
+            (f64::INFINITY.to_bits(), true),
+            (0x7ff8_0000_0000_0001, false),
+        ] {
+            let speed = FootSpeedState {
+                applied_fraction: NativeF64Bits::from_bits(bits),
+                ..Default::default()
+            };
+            let bytes = crate::util::save_codec::serialize(&speed).unwrap();
+            let saved: FootSpeedState = crate::util::save_codec::deserialize(&bytes).unwrap();
+            assert_eq!(saved, speed);
+            assert_eq!(saved.speed_fraction_is_positive(), positive);
+        }
+    }
 
     #[test]
     fn test_types_are_send_sync() {

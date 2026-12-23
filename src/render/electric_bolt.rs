@@ -51,6 +51,13 @@ pub struct ElectricBoltDraw {
     /// and returned by the colour 1/2/3 hooks (10056190 at 0x4C24BE, 100561B0
     /// at 0x4C25CB, 100561D0 at 0x4C26CF) in place of the palette words.
     pub colors: [Option<[u8; 3]>; 3],
+    /// Phobos `Bolt.Disable1..3=` (`Ext/EBolt/Hooks.cpp:67-95`): `[0]` skips
+    /// the first outer strand, `[1]` the second outer, `[2]` the centre.
+    pub disable: [bool; 3],
+    /// Phobos `Bolt.Arcs=` (`Ext/EBolt/Hooks.cpp:57-65`, hook `0x4C20BC`):
+    /// the signed subdivision-depth bound replacing stock's 8. Values above
+    /// the 8-entry pending stack are clamped to it.
+    pub arcs: i32,
 }
 
 /// Pending second half of a split. Each triplet stores center, side1, side2;
@@ -127,8 +134,9 @@ impl ElectricBoltDraw {
             color(0, outer_color),
             color(1, outer_color),
         ];
+        let split_depth = usize::try_from(self.arcs).unwrap_or(0).min(pending.len());
         loop {
-            while current.length > 64 && depth < pending.len() {
+            while current.length > 64 && depth < split_depth {
                 // The original uses ADD/SAR, including negative odd sums and
                 // signed32 overflow, for all three midpoint coordinates.
                 let mut middle: [[i32; 3]; 3] = std::array::from_fn(|strand| {
@@ -206,7 +214,14 @@ impl ElectricBoltDraw {
                 current.z_adjust[1] = middle_z;
             }
             // 4C2512,4C2627,4C270D: both outer strands precede the center.
-            for strand in [1, 2, 0] {
+            for (strand, disabled) in [
+                (1usize, self.disable[0]),
+                (2, self.disable[1]),
+                (0, self.disable[2]),
+            ] {
+                if disabled {
+                    continue;
+                }
                 let from = current.from[strand];
                 let to = current.to[strand];
                 emit(SurfaceLine {

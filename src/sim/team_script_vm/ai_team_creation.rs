@@ -841,7 +841,8 @@ fn factories_admit(
             && (!ares
                 || object.is_some_and(|obj| {
                     houses.get(&owner).is_some_and(|house| {
-                        rules.ares_ai_bypasses_build_limit(house.difficulty().table_index())
+                        !house.uses_player_economy_or_combat_rules(session.rule_policy())
+                            && rules.ares_ai_bypasses_build_limit(house.difficulty().table_index())
                     }) || crate::sim::production::ares_build_limit_remaining(
                         entities, interner, houses, rules, owner, obj,
                     ) >= entry.count
@@ -852,10 +853,10 @@ fn factories_admit(
         if !allow_recruits_without_factory {
             return false;
         }
-        (0..entities.foot_registry_len())
+        entities
+            .values()
             .rev()
-            .filter_map(|index| entities.foot_registry_at(index))
-            .filter_map(|id| entities.get(id))
+            .filter(|entity| entity.category().is_foot())
             .any(|foot| {
                 foot.owner() == owner
                     && teams

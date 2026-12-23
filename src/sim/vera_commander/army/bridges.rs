@@ -16,7 +16,7 @@ const BLOWN_HUT_CELLS: i32 = 16;
 const DECK_SHUN: i32 = 3;
 
 /// Whether `cell` is part of a bridge's deck.
-fn deck_at(sim: &Simulation, cell: (u16, u16)) -> bool {
+pub(super) fn deck_at(sim: &Simulation, cell: (u16, u16)) -> bool {
     sim.resolved_terrain()
         .and_then(|terrain| terrain.cell(cell.0, cell.1))
         .is_some_and(|cell| cell.bridge_facts.has_structural_bridge())
@@ -112,8 +112,7 @@ pub(super) fn blow_bridges(
         let Some(profile) = profiles.get(enemy.type_id) else {
             continue;
         };
-        let worth = i64::from(profile.cost) * i64::from(enemy.hp.clamp(0, profile.hp))
-            / i64::from(profile.hp.max(1));
+        let worth = profile.value(enemy.hp);
         if let Some(bridge) = bridges
             .iter_mut()
             .find(|bridge| bridge.0.contains(&enemy.cell))
@@ -276,6 +275,7 @@ pub(super) fn engineers(
     orders: &mut Orders<'_>,
     dangers: Option<&Dangers>,
     home_reach: Option<Reach>,
+    mends: &super::reach::Mends,
     log: &mut Vec<String>,
 ) {
     let safe = |cell: (u16, u16)| {
@@ -287,7 +287,6 @@ pub(super) fn engineers(
     };
     let frame = view.frame;
     let cut_off = state.land_reach == Some(false);
-    let fog_of_war = sim.session().game_options().fog_of_war;
     follow_engineer_trips(sim, profiles, state, view, log);
     // While the land army cannot reach the enemy, the broken bridges its
     // engineers cannot get to alive: the army clears the ground around the
@@ -327,13 +326,19 @@ pub(super) fn engineers(
             .filter(|hut| !hut_given_up(state, hut.0, frame))
             .filter(|hut| safe(hut.1) && engineer_reaches(sim, profiles, engineer, hut.1, 2))
             .collect();
+        // The bridge that opens the most first (`MendRoutes=`): the way to
+        // the enemy, then a way to ore.
         hut_candidates.sort_by_key(|hut| {
             (
                 current_trip != Some(hut.0),
+                mends.rank(hut.0),
                 distance_sq(hut.1, engineer.cell),
                 hut.0,
             )
         });
+        let route_hut = hut_candidates
+            .iter()
+            .any(|hut| mends.rank(hut.0) < 2);
         let mut tech_candidates: Vec<(u64, (u16, u16))> = view
             .tech
             .iter()
@@ -428,53 +433,18 @@ pub(super) fn engineers(
             false
         };
 
-        let try_fogged_trip = |state: &mut ArmyState,
-                               orders: &mut Orders<'_>,
-                               claimed_tech: &mut Vec<u64>,
-                               claimed_huts: &mut Vec<u64>|
-         -> bool {
-            // Under Fog of War, a passing scout may leave the target cell after
-            // an engineer already set out; move safely toward it (never issuing
-            // `CaptureBuilding` on an unseen target) until the engineer sees it.
-            if !fog_of_war {
-                return false;
-            }
-            let Some(trip) = state.hut_trips.get(&engineer.id).cloned() else {
-                return false;
-            };
-            if view.sight.sees(trip.cell)
-                || claimed_tech.contains(&trip.hut)
-                || claimed_huts.contains(&trip.hut)
-                || hut_given_up(state, trip.hut, frame)
-                || !safe(trip.cell)
-                || !engineer_reaches(sim, profiles, engineer, trip.cell, 3)
-            {
-                return false;
-            }
-            if engineer_moves_toward(sim, profiles, state, orders, dangers, engineer, trip.cell) {
-                claimed_tech.push(trip.hut);
-                claimed_huts.push(trip.hut);
-                return true;
-            }
-            false
-        };
-
-        if cut_off {
+        // A bridge that joins its home to ore goes before a tech building
+        // too (`MendRoutes=`).
+        if cut_off || route_hut {
             let (sent_hut, hut_blocked) =
                 try_huts(state, orders, &mut claimed_huts, &mut blocked, log);
             if sent_hut || hut_blocked {
-                continue;
-            }
-            if try_fogged_trip(state, orders, &mut claimed_tech, &mut claimed_huts) {
                 continue;
             }
             if try_tech(state, orders, &mut claimed_tech, log) {
                 continue;
             }
         } else {
-            if try_fogged_trip(state, orders, &mut claimed_tech, &mut claimed_huts) {
-                continue;
-            }
             if try_tech(state, orders, &mut claimed_tech, log) {
                 continue;
             }
@@ -639,7 +609,7 @@ pub(super) const HUT_SHUN_FRAMES: u32 = 9000;
 /// gone, or it came no nearer for [`HUT_STALL_FRAMES`].
 #[cfg(all(test, tests_sim_commander))]
 pub(super) fn follow_hut_trips(state: &mut ArmyState, view: &View, log: &mut Vec<String>) {
-    follow_trips(state, view, false, |_| false, |_| false, |_, _| false, log);
+    follow_trips(state, view, |_| false, |_| false, log);
 }
 
 fn follow_engineer_trips(
@@ -649,11 +619,9 @@ fn follow_engineer_trips(
     view: &View,
     log: &mut Vec<String>,
 ) {
-    let fog_of_war = sim.session().game_options().fog_of_war;
     follow_trips(
         state,
         view,
-        fog_of_war,
         |target_id| {
             sim.entities()
                 .get(target_id)
@@ -669,28 +637,6 @@ fn follow_engineer_trips(
                     })
             })
         },
-        |target_id, cell| {
-            // Only consulted when the engineer is already dead/consumed under
-            // Fog of War to distinguish mission success vs loss in logs.
-            sim.entities()
-                .get_with_hot(target_id)
-                .is_some_and(|(entity, hot)| {
-                    hot.is_alive()
-                        && !hot.status().in_limbo()
-                        && profiles.get(entity.type_ref()).is_some_and(|profile| {
-                        (profile.capturable_tech
-                            && !sim.house_alliances().is_allied(
-                                sim.interner(),
-                                view.owner,
-                                entity.owner(),
-                            ))
-                            || (profile.bridge_hut
-                                && crate::sim::world::bridge_orchestrator::bridge_hut_can_repair(
-                                    sim, cell,
-                                ))
-                    })
-            })
-        },
         log,
     );
 }
@@ -698,10 +644,8 @@ fn follow_engineer_trips(
 fn follow_trips(
     state: &mut ArmyState,
     view: &View,
-    fog_of_war: bool,
     is_tech_target: impl Fn(u64) -> bool,
     is_active_repair: impl Fn(u64) -> bool,
-    fog_still_open_when_gone: impl Fn(u64, (u16, u16)) -> bool,
     log: &mut Vec<String>,
 ) {
     let frame = view.frame;
@@ -709,6 +653,11 @@ fn follow_trips(
         .hut_fails
         .retain(|&(_, at)| frame.saturating_sub(at) < HUT_SHUN_FRAMES);
     for (engineer, mut trip) in std::mem::take(&mut state.hut_trips) {
+        // Older saves can have a trip to scout an empty bridge bank.
+        if trip.hut & (1u64 << 63) != 0 {
+            state.orders.remove(&engineer);
+            continue;
+        }
         let active_hut = view.huts.iter().any(|hut| hut.0 == trip.hut);
         let active_tech = view.tech.iter().any(|tech| tech.0 == trip.hut);
         let active_repair = !active_hut && !active_tech && is_active_repair(trip.hut);
@@ -720,17 +669,8 @@ fn follow_trips(
                     .own
                     .iter()
                     .any(|b| b.id == trip.hut && b.kind.building()));
-        let unit = view.own.iter().find(|unit| unit.id == engineer);
-        let fogged_trip = fog_of_war
-            && !active_hut
-            && !active_tech
-            && !is_own_building
-            && !view.sight.sees(trip.cell);
-        let active = active_hut
-            || active_tech
-            || active_repair
-            || (fogged_trip
-                && (unit.is_some() || fog_still_open_when_gone(trip.hut, trip.cell)));
+        let unit = view.unit(engineer);
+        let active = active_hut || active_tech || active_repair;
         let frames = frame.saturating_sub(trip.since);
         match (active, unit) {
             // Taken for other work: its way there is over.
@@ -899,60 +839,5 @@ pub(super) fn engineer_goes(
         Some(turn) => orders.move_to(state, &[engineer], turn),
         None => orders.capture(state, engineer, id),
     }
-    true
-}
-
-/// Moves `engineer` safely toward `cell` (never issuing `CaptureBuilding`),
-/// returning whether a survivable way exists.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the think's inputs, kept explicit"
-)]
-fn engineer_moves_toward(
-    sim: &Simulation,
-    profiles: &Profiles,
-    state: &mut ArmyState,
-    orders: &mut Orders<'_>,
-    dangers: Option<&Dangers>,
-    engineer: &Own,
-    cell: (u16, u16),
-) -> bool {
-    let dest = if sim.zone_grid().is_some() {
-        let Some(reach) = reach_of(sim, profiles, engineer) else {
-            return false;
-        };
-        let Some(spot) = reach_cell(sim, reach, cell, 3) else {
-            return false;
-        };
-        spot
-    } else {
-        cell
-    };
-    let Some(dangers) = dangers else {
-        orders.move_to(state, &[engineer], dest);
-        return true;
-    };
-    let Some(own) = profiles.get(engineer.type_id) else {
-        return false;
-    };
-    let fire = dangers.fire_at(profiles, own);
-    let reach = reach_of(sim, profiles, engineer);
-    let Some(way) = route::find(
-        sim,
-        dangers,
-        &fire,
-        i64::from(engineer.hp),
-        reach,
-        engineer.cell,
-        dest,
-        &[],
-    ) else {
-        return false;
-    };
-    if way.lost >= ENGINEER_LOSS {
-        return false;
-    }
-    let step = way.next_from(engineer.cell, ROUTE_NEAR).unwrap_or(dest);
-    orders.move_to(state, &[engineer], step);
     true
 }

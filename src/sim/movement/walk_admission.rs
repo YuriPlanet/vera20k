@@ -63,7 +63,7 @@ use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
 use crate::sim::world::WorldMap;
 use crate::sim::world::cell_overlay;
-use crate::sim::world::foot_can_enter;
+
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::util::fixed_math::SIM_ZERO;
@@ -179,23 +179,7 @@ impl Simulation {
             let height = ground_pose::query_object_cell_height(&cells, physical, on_bridge);
             (height, cells.lookup(packed))
         };
-        let code = foot_can_enter(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities, &self.substrate.slave_managers,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &self.fog,
-            &self.house_alliances,
-            &*self.team_script_vm,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
+        let code = self.entry_reads(rules).foot_can_enter(
             id,
             cell,
             InfantryEntryArgs {
@@ -203,7 +187,6 @@ impl Simulation {
                 height,
                 previous_cell: None,
             },
-            rules,
         )?;
         self.finish_walk_admission_response(
             request,
@@ -559,11 +542,11 @@ impl Simulation {
             .entities
             .get_mut(id)
             .ok_or("retired Walk code2 owner")?;
-        let Some(urgency) = walk_code2_gate(
-            actor.navigation.path_runtime_mut(),
-            frame,
-            rules.general.blockage_path_delay_ticks,
-        ) else {
+        let Some(urgency) = actor
+            .navigation
+            .path_runtime_mut()
+            .blocked_search(frame, rules.general.blockage_path_delay_ticks)
+        else {
             return Ok(());
         };
         let destination = super::path_batch::code2_ladder_destination(actor)
@@ -571,10 +554,10 @@ impl Simulation {
         // A batched re-path waits for the next frame's batch as if the +640
         // timer still ran (`path_batch`, a sim-scale deviation), unless it
         // heads for the Foot's own cell.
-        if Self::defer_path_search(
+        if super::path_batch::defer_path_search_in(
             &mut self.path_batch,
-            &self.map.resolved_terrain,
-            &self.map.overlay_grid,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             &self.substrate.entities,
             id,
             super::path_batch::WaitingRequest::Code2Ladder { urgency },
@@ -632,33 +615,7 @@ impl Simulation {
                 )?;
                 self.apply_call_follow_ups(rules, frame_effects);
             } else {
-                assign_null_destination(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &mut self.scenario_rng,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &*self.team_script_vm,
-                    &self.houses,
-                    self.map.zone_grid.as_ref(),
-                    &self.map.path_grid,
-                    &self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    self.map.overlay_grid.as_ref(),
-                    &self.ares_firestorm,
-                    &self.ares_tunnels,
-                    &self.trigger_runtime,
-                    id,
-                    rules,
-                );
+                self.assign_null_destination(id, rules);
                 self.apply_call_follow_ups(rules, frame_effects);
             }
         } else {
@@ -1006,22 +963,6 @@ impl crate::sim::world::ObjectSubstrate {
     }
 }
 
-/// Walk code 2 (0x0075B8A9..0x0075B979): the first refusal latches Foot+6B7
-/// and starts the BlockagePathDelay grace (+668); a running +640 movement
-/// delay waits; otherwise Find_Path runs with urgency 2 once the grace has
-/// expired, else 1.
-pub(super) fn walk_code2_gate(
-    runtime: &mut crate::sim::components::FootPathRuntime,
-    frame: u32,
-    blockage_delay: i32,
-) -> Option<u8> {
-    runtime.latch_blockage(frame, blockage_delay);
-    if !runtime.movement_timer().expired(frame as i32) {
-        return None;
-    }
-    Some(runtime.code2_urgency(frame))
-}
-
 /// Whether the Walk owner's vt+0x548 changes `actor` (Infantry `0x00521B20`,
 /// Unit `0x004DBA30`); see [`ObjectSubstrate::walk_owner_clear_doing`](crate::sim::world::ObjectSubstrate::walk_owner_clear_doing).
 pub(super) fn walk_doing_to_clear(actor: &crate::sim::game_entity::GameEntity) -> bool {
@@ -1135,7 +1076,7 @@ mod tests {
                 n("movement_start"),
                 n("movement_duration"),
             ));
-            let urgency = super::walk_code2_gate(&mut runtime, frame as u32, n("configured_grace"));
+            let urgency = runtime.blocked_search(frame as u32, n("configured_grace"));
             assert_eq!(urgency.is_some(), b("repath"), "{case}");
             if let Some(urgency) = urgency {
                 assert_eq!(
