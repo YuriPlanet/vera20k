@@ -979,7 +979,7 @@ fn fly_process_rests(
     if loco.is_powered()
         && entity.category() == EntityCategory::Aircraft
         && object.is_some_and(|object| !object.landable)
-        && (!state.cruise_mode() || state.target_height() != flight_level)
+        && (!state.cruise_mode() || state.flight_level() != flight_level)
     {
         return false;
     }
