@@ -654,6 +654,7 @@ fn translucent_fog_extends_mobile_sight_only_in_a_local_skirmish_on_known_ground
     );
     assert!(!hidden(&sim, near) && hidden(&sim, far));
     assert!(!hidden(&sim, building) && !sim.fog().is_object_fogged(viewer, building));
+    assert!(sim.fog().simulation_sight(viewer).is_object_fogged(building));
     assert!(!sim.fog().is_cell_revealed(viewer, 28, 32));
     assert!(!sim.fog().is_cell_visible(viewer, 28, 32));
 

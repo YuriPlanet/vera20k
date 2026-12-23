@@ -544,13 +544,12 @@ fn sight(view: &ClientView<'_>, entity: &GameEntity, status: HotStatus) -> Sight
         sim.interner(),
         sim.session(),
         sim.houses(),
-        sim.fog(),
+        sim.fog().client_sight(viewer),
         sim.house_alliances(),
         sim.resolved_terrain(),
         rules,
         entity,
         status,
-        viewer,
     ) {
         return Sight::Unseen;
     }

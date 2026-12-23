@@ -12,6 +12,35 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::movement::ground_pose_state;
 use crate::util::lepton::{CELL_CENTER_LEPTON_I32 as HALF, LEPTONS_PER_CELL_I32 as CELL};
 
+// Look up the stock height check by offset. The smooth disc visits cells
+// in row order, while the reveal walk stores them in rings.
+const LIMIT: i32 = super::MAX_SIGHT_RANGE as i32;
+const SIDE: usize = (2 * LIMIT + 1) as usize;
+const OBSTRUCTION_STEPS: [[Option<(i8, i8)>; SIDE]; SIDE] = {
+    let mut steps = [[None; SIDE]; SIDE];
+    let mut i = 0;
+    while i < super::REVEAL_MIRROR.len() {
+        let (x, y) = super::REVEAL_SPIRAL[i];
+        steps[(y as i32 + LIMIT) as usize][(x as i32 + LIMIT) as usize] =
+            Some(super::REVEAL_MIRROR[i]);
+        i += 1;
+    }
+    steps
+};
+
+fn obstruction_step(dx: i32, dy: i32, ares: bool) -> (i32, i32) {
+    if !ares
+        && dx.abs() <= LIMIT
+        && dy.abs() <= LIMIT
+        && let Some((x, y)) = OBSTRUCTION_STEPS[(dy + LIMIT) as usize][(dx + LIMIT) as usize]
+    {
+        return (i32::from(x), i32::from(y));
+    }
+    // Ares and the additional fringe beyond the stock walk step one
+    // cell toward the viewer on each nonzero axis.
+    (-dx.signum(), -dy.signum())
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct UnitFog {
     pub(super) viewer: Option<InternedId>,
@@ -50,6 +79,7 @@ impl UnitFog {
         z: i32,
         sight: u16,
         levels: Option<super::CellLevels<'_>>,
+        ares: bool,
     ) {
         // Work in leptons throughout so e.g. Sight=6 reaches exactly 7.5
         // cells. The falloff around that boundary is for shading only.
@@ -85,8 +115,9 @@ impl UnitFog {
                 // Use the same obstruction gate as the sight walk, aligned
                 // to the source's ground position on the flat fog lattice.
                 if let Some(levels) = levels {
-                    let ox = rx + lift + 2 - (rx - cx / CELL).signum();
-                    let oy = ry + lift + 2 - (ry - cy / CELL).signum();
+                    let (mx, my) = obstruction_step(rx - cx / CELL, ry - cy / CELL, ares);
+                    let ox = rx + lift + 2 + mx;
+                    let oy = ry + lift + 2 + my;
                     if levels.blocks_sight([ox, oy], [width, height], viewer_level) {
                         continue;
                     }
@@ -152,6 +183,7 @@ impl FogState {
                 z,
                 super::sight_radius(source.radius, rules.ares()),
                 levels,
+                rules.ares(),
             );
         }
 
@@ -243,7 +275,14 @@ mod tests {
         for offset in -HALF..=HALF {
             let mut fog = field();
             // The target at 20.5 is exactly 7.5 cells away at offset 0.
-            fog.add([32; 2], [13 * CELL + offset, 16 * CELL + HALF], 0, 6, None);
+            fog.add(
+                [32; 2],
+                [13 * CELL + offset, 16 * CELL + HALF],
+                0,
+                6,
+                None,
+                false,
+            );
             let value = fog.strength[16 * 32 + 20];
             assert_eq!(value >= 128, offset >= 0);
             light.push(value);
@@ -260,15 +299,31 @@ mod tests {
         levels[18 * 32 + 23] = 4;
         let grid = Some(super::super::CellLevels::Plane(&levels));
         let at = [13 * CELL + HALF, 16 * CELL + HALF];
-        fog.add([32; 2], at, 0, 8, grid);
+        fog.add([32; 2], at, 0, 8, grid, false);
         assert_eq!(fog.strength[16 * 32 + 22], 0);
         assert!(fog.strength[16 * 32 + 23] >= 128);
         // Four levels shift the sight footprint two cells up both axes.
-        fog.add([32; 2], at.map(|v| v + 2 * CELL), 416, 8, grid);
+        fog.add([32; 2], at.map(|v| v + 2 * CELL), 416, 8, grid, false);
         assert!(fog.strength[16 * 32 + 22] >= 128);
         let combined = fog.strength.clone();
-        fog.add([32; 2], at, 0, 8, grid);
+        fog.add([32; 2], at, 0, 8, grid, false);
         assert_eq!(fog.strength, combined);
+    }
+
+    #[test]
+    fn off_axis_cliffs_follow_the_same_obstruction_as_the_reveal_walk() {
+        let at = [20 * CELL + HALF; 2];
+        for (blocker_x, ares) in [(23, false), (22, true)] {
+            let mut levels = vec![0; 32 * 32];
+            levels[15 * 32 + blocker_x] = 4;
+            let grid = Some(super::super::CellLevels::Plane(&levels));
+            let mut fog = field();
+            fog.add([32; 2], at, 0, 8, grid, ares);
+            assert_eq!(fog.strength[12 * 32 + 21], 0);
+            fog.add([32; 2], at, 0, 8, grid, !ares);
+            assert!(fog.strength[12 * 32 + 21] >= 128);
+        }
+        assert_eq!(obstruction_step(12, -1, false), (-1, 1));
     }
 
     #[test]

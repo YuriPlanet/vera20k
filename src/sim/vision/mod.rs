@@ -1695,7 +1695,7 @@ impl FogState {
     /// Whether the client draws a frozen picture instead of the live object.
     /// The local sight override never removes the underlying freeze flag.
     pub fn is_object_fogged(&self, viewer: InternedId, id: u64) -> bool {
-        self.fogged_live_objects.contains(&(viewer, id)) && !self.unit_fog.shows_live(viewer, id)
+        self.client_sight(viewer).is_object_fogged(id)
     }
 
     pub fn set_object_fogged(&mut self, viewer: InternedId, id: u64, fogged: bool) {
@@ -2214,6 +2214,25 @@ impl FogState {
             .is_some_and(|s| s.is_gap_covered(rx, ry))
     }
 
+    /// Visibility for simulation scripts and AI, even if a client is drawing
+    /// the same house with extra sight over explored terrain.
+    pub fn simulation_sight(&self, viewer: InternedId) -> ObjectSight<'_> {
+        ObjectSight {
+            fog: self,
+            viewer,
+            units: None,
+        }
+    }
+
+    /// Visibility for the screen, input and local interface modules.
+    pub fn client_sight(&self, viewer: InternedId) -> ObjectSight<'_> {
+        ObjectSight {
+            fog: self,
+            viewer,
+            units: Some(&self.unit_fog),
+        }
+    }
+
     /// Whether the viewer sees objects at this map cell. Sight and hostile
     /// gaps are written to the flat shroud lattice. Look up the cell at its
     /// floor height, as MapClass::IsShrouded (0x00586360) does. Under fog of
@@ -2226,24 +2245,8 @@ impl FogState {
         current_sight_only: bool,
         terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     ) -> bool {
-        let Some(view) = self.by_owner.get(&viewer) else {
-            return false;
-        };
-        let required = if current_sight_only {
-            FLAG_VISIBLE
-        } else {
-            FLAG_REVEALED
-        };
-        let shown = |x, y| {
-            view.index(x, y).is_some_and(|i| {
-                let flags = view.cells[i];
-                flags & (required | FLAG_GAP_COVERED) == required
-                    || (current_sight_only && self.unit_fog.at(viewer, i, flags) >= 128)
-            })
-        };
-        on_shroud_lattice(terrain, (rx, ry), shown, || {
-            !current_sight_only && self.is_dummy_ground_unshrouded(viewer)
-        })
+        self.client_sight(viewer)
+            .shows_objects_at(rx, ry, current_sight_only, terrain)
     }
 
     /// Returns true if the cell is covered by a friendly gap generator for this owner.
@@ -3484,6 +3487,62 @@ pub fn coordinate_is_shrouded(
     open: &impl Fn(crate::map::cell_index::NativeCellIdentity) -> Result<bool, String>,
 ) -> Result<bool, String> {
     raised_cells_all(cells, point, |cell| open(cell).map(|open| !open))
+}
+
+/// The house and sight source are chosen together for each object query.
+/// Simulation queries always use the underlying sight and freeze flags.
+#[derive(Clone, Copy)]
+pub struct ObjectSight<'a> {
+    fog: &'a FogState,
+    viewer: InternedId,
+    units: Option<&'a unit_fog::UnitFog>,
+}
+
+impl<'a> ObjectSight<'a> {
+    pub fn viewer(self) -> InternedId {
+        self.viewer
+    }
+
+    pub fn fog(self) -> &'a FogState {
+        self.fog
+    }
+
+    pub fn is_object_fogged(self, id: u64) -> bool {
+        self.fog.fogged_live_objects.contains(&(self.viewer, id))
+            && !self
+                .units
+                .is_some_and(|units| units.shows_live(self.viewer, id))
+    }
+
+    pub fn shows_objects_at(
+        self,
+        rx: u16,
+        ry: u16,
+        current_sight_only: bool,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    ) -> bool {
+        let Some(view) = self.fog.by_owner.get(&self.viewer) else {
+            return false;
+        };
+        let required = if current_sight_only {
+            FLAG_VISIBLE
+        } else {
+            FLAG_REVEALED
+        };
+        let shown = |x, y| {
+            view.index(x, y).is_some_and(|i| {
+                let flags = view.cells[i];
+                flags & (required | FLAG_GAP_COVERED) == required
+                    || (current_sight_only
+                        && self
+                            .units
+                            .is_some_and(|units| units.at(self.viewer, i, flags) >= 128))
+            })
+        };
+        on_shroud_lattice(terrain, (rx, ry), shown, || {
+            !current_sight_only && self.fog.is_dummy_ground_unshrouded(self.viewer)
+        })
+    }
 }
 
 /// Read one ground position through the same elevation projection for

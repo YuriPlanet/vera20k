@@ -216,6 +216,48 @@ fn under_fog_of_war_explored_ground_out_of_sight_hides_enemies() {
 }
 
 #[test]
+fn local_fog_sight_shows_the_tank_to_the_interface_only() {
+    use crate::sim::scenario_session::ScenarioGameMode;
+    use crate::sim::vision::SightAdmission;
+
+    let mut scene = scene();
+    let scout = scene.own_tank;
+    let target = scene.seen_tank as i64;
+    let sim = scene.sim_mut();
+    let viewer = sim.intern("Americans");
+    sim.session_mut_for_test().set_game_mode(ScenarioGameMode::Skirmish);
+    sim.session_mut_for_test().game_options_mut_for_test().fog_of_war = true;
+    // (10, 10) is more than eight but less than ten cells from (4, 4).
+    sim.fog_mut_for_test().retain_sight_admission(
+        scout,
+        viewer,
+        SightAdmission {
+            latched: true,
+            owner: viewer,
+            origin: (4, 4, 0),
+            radius: 8,
+            cells: vec![(4, 4)],
+        },
+        false,
+    );
+    let visible = |view: &ClientView<'_>| {
+        view.reader()
+            .read_in(target, prop("Visible"), view.own_view())
+            .unwrap()
+    };
+    assert!(!sees_object(&scene.player(), target));
+    assert_eq!(visible(&scene.player()), (0, Status::Ok));
+    scene.runtime.simulation.prepare_skirmish_unit_fog(
+        "Americans",
+        &scene.runtime.resources.rules,
+    );
+    let local = scene.player();
+    assert!(sees_object(&local, target));
+    assert_eq!(status(&local, target, "Type"), Status::Ok);
+    assert_eq!(visible(&local), (0, Status::Ok));
+}
+
+#[test]
 fn an_allys_objects_show_like_any_seen_object() {
     let scene = scene();
     let view = scene.player();
