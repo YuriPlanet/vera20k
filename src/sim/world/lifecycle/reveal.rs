@@ -135,7 +135,7 @@ fn unlimbo_z(
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     stable_id: u64,
     position: RevealPosition,
-    mut context: UninitContext<'_>,
+    context: UninitContext<'_>,
 ) -> Option<i32> {
     use crate::sim::movement::ground_pose::ground_surface_z_at;
 
@@ -166,7 +166,7 @@ fn unlimbo_z(
             .exact_z_leptons()
             .or(entity.position.exact_z_leptons());
     }
-    let terrain = context.terrain().or(resolved_terrain)?;
+    let terrain = resolved_terrain?;
     let ground_z = ground_surface_z_at(xy, false, Some(terrain), None)?;
     match entity.category() {
         EntityCategory::Structure => return Some(ground_z),
@@ -174,12 +174,7 @@ fn unlimbo_z(
             let object = aircraft_type?;
             return Some(
                 if !entity.is_mission_only()
-                    && reveal_position_is_in_playfield(
-                        playfield_bounds,
-                        resolved_terrain,
-                        position,
-                        context.reborrow(),
-                    )
+                    && reveal_position_is_in_playfield(playfield_bounds, resolved_terrain, position)
                 {
                     ground_z
                 } else {
@@ -500,7 +495,6 @@ impl Simulation {
             &mut self.substrate.entities,
             self.map.resolved_terrain.as_ref(),
             stable_id,
-            context.reborrow(),
         );
         // `ObjectClass::Unlimbo` walks the techno's occupy list after Mark
         // and layer/Logic submission, then calls `CellClass::Trigger_Veins`
@@ -660,7 +654,7 @@ impl Simulation {
                 self.playfield_bounds(),
                 &self.substrate.entities,
                 stable_id,
-                context.terrain().or(self.map.resolved_terrain.as_ref()),
+                self.map.resolved_terrain.as_ref(),
             ) == Some(false)
             && let Some(entity) = self.substrate.entities.get_mut(stable_id)
         {
@@ -677,7 +671,6 @@ impl Simulation {
                 self.map.resolved_terrain.as_ref(),
                 stable_id,
                 context.rules(),
-                context.terrain(),
             );
         }
         // Ares 3.0 TechnoClass_Put_1/_2 (1004EDE0, hooks 0x6F6D0E and
@@ -721,9 +714,9 @@ impl Simulation {
         // This precedes display/Logic exposure and must not run on either
         // failed placement path above.
         let reveal_slope = self.substrate.entities.get(stable_id).and_then(|entity| {
-            context
-                .terrain()
-                .or(self.map.resolved_terrain.as_ref())?
+            self.map
+                .resolved_terrain
+                .as_ref()?
                 .cell(entity.position.rx(), entity.position.ry())
                 .map(|cell| cell.slope_type)
         });
@@ -947,7 +940,7 @@ impl Simulation {
                 let height = crate::sim::movement::air_movement::current_fly_height(
                     entity,
                     hot.status().on_bridge(),
-                    context.terrain().or(self.map.resolved_terrain.as_ref()),
+                    self.map.resolved_terrain.as_ref(),
                 );
                 entity.finish_aircraft_unlimbo(
                     hot.stage_mut(),
@@ -978,7 +971,7 @@ impl Simulation {
                 )
             })
         {
-            let terrain = context.terrain().or(self.map.resolved_terrain.as_ref());
+            let terrain = self.map.resolved_terrain.as_ref();
             let deck = crate::sim::movement::ground_pose::ground_surface_z_at(
                 [coord.x, coord.y],
                 true,
@@ -1037,7 +1030,7 @@ impl Simulation {
                     let _seat = crate::sim::world::seat_map_walk(
                         &self.session,
                         &self.houses,
-                        context.terrain().or(self.map.resolved_terrain.as_ref()),
+                        self.map.resolved_terrain.as_ref(),
                         viewer,
                     );
                     freeze_building_in_fog(
@@ -1132,7 +1125,6 @@ impl Simulation {
                 &self.map.resolved_terrain,
                 stable_id,
                 false,
-                context.reborrow(),
             );
             light_building_at_unlimbo(
                 &mut self.substrate.entities,
@@ -1258,7 +1250,6 @@ impl Simulation {
                 &self.map.resolved_terrain,
                 stable_id,
                 context.rules,
-                context.terrain(),
             );
             #[cfg(any(test, feature = "test-support"))]
             trace_lifecycle_for_test(

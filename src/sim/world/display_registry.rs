@@ -378,7 +378,6 @@ impl Simulation {
         resolved_terrain: &Option<ResolvedTerrainGrid>,
         id: u64,
         rules: &RuleSet,
-        terrain: Option<&ResolvedTerrainGrid>,
     ) {
         let Some((entity, status)) = substrate.entities.get_with_status(id) else {
             return;
@@ -386,7 +385,7 @@ impl Simulation {
         let layer = entity_layer(
             entity,
             status,
-            terrain.or(resolved_terrain.as_ref()),
+            resolved_terrain.as_ref(),
             Some((rules, interner)),
         );
         Self::submit_entity_display_layer(substrate, id, layer);
@@ -413,7 +412,7 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
     ) {
-        Self::submit_entity_display(interner, substrate, resolved_terrain, id, rules, None);
+        Self::submit_entity_display(interner, substrate, resolved_terrain, id, rules);
         if !rules.phobos() {
             return;
         }
@@ -479,7 +478,6 @@ pub fn resubmit_entity_display_for_test(
         resolved_terrain,
         id,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
     );
 }
 

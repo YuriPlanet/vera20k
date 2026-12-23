@@ -146,7 +146,6 @@ impl RocketHost for RocketProcessHost<'_> {
             &self.sim.map.resolved_terrain,
             self.id,
             self.rules,
-            None,
         );
     }
     fn tracker_cell(&self) -> (i16, i16) {

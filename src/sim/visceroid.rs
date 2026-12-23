@@ -385,7 +385,6 @@ pub(crate) fn ares_visceroid_merge(
         resolved_terrain,
         other,
         rules,
-        None,
     );
     substrate
         .call_follow_ups

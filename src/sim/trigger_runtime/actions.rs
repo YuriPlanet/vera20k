@@ -1584,11 +1584,9 @@ impl Simulation {
                     std::ops::ControlFlow::Continue(area) => area,
                     std::ops::ControlFlow::Break(handled) => return handled,
                 };
-                while let Some(viewer) = area.conceal_next_map(
-                    &mut self.fog,
-                    self.map.resolved_terrain.as_ref(),
-                    &conceal_context,
-                ) {
+                while let Some(viewer) =
+                    area.conceal_next_map(&mut self.fog, self.map.resolved_terrain.as_ref())
+                {
                     self.update_shroud_edges(viewer, conceal_context.reborrow());
                 }
                 return true;
