@@ -92,7 +92,7 @@ fn units(draft: &LoadoutDraft) -> Vec<(String, u32)> {
 /// The players choosing, in House order.
 fn rows(sim: &Simulation, look: impl Fn(InternedId) -> (String, [f32; 3])) -> Vec<Row> {
     let loadouts = sim.session().dropship_loadouts();
-    sim.dropship_players()
+    sim.dropship_owners()
         .into_iter()
         .map(|house| {
             let draft = sim.dropship_picks(house);

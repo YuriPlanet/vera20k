@@ -972,28 +972,48 @@ impl crate::sim::world::Simulation {
         self.session.dropship_loadouts().draft(&self.houses, house)
     }
 
-    /// The players a loadout phase waits for and a delivery serves: human
-    /// Houses whose screen opens and that are still in the match. Observer
-    /// (spectator) Houses never choose a loadout and never hold the phase
-    /// open.
-    pub fn dropship_players(&self) -> Vec<InternedId> {
+    /// The players with a loadout: human Houses whose screen opens and that
+    /// are not defeated, one who left the match included. Observer
+    /// (spectator) Houses never choose a loadout.
+    pub fn dropship_owners(&self) -> Vec<InternedId> {
         let loadouts = self.session.dropship_loadouts();
         self.houses
             .order()
             .iter()
             .copied()
             .filter(|&house| {
-                self.houses.get(&house).is_some_and(|state| {
-                    // A lost connection only marks its House to die, and the
-                    // House update that ends it waits for the battle.
-                    state.is_human()
-                        && !state.left_game()
-                        && !state.is_defeated()
-                        && !state.is_to_die()
-                }) && !self.session.is_observer_house(house)
+                self.houses
+                    .get(&house)
+                    .is_some_and(|state| state.is_human() && !state.is_defeated())
+                    && !self.session.is_observer_house(house)
                     && loadouts.opens_at_start(house)
             })
             .collect()
+    }
+
+    /// The players a loadout phase waits for: the owners still in the match.
+    pub fn dropship_players(&self) -> Vec<InternedId> {
+        let mut players = self.dropship_owners();
+        players.retain(|house| {
+            self.houses.get(house).is_some_and(|state| {
+                // A lost connection only marks its House to die, and the
+                // House update that ends it waits for the battle.
+                !state.left_game() && !state.is_to_die()
+            })
+        });
+        players
+    }
+
+    /// The owners a delivery serves: a player who left keeps the loadout
+    /// confirmed for them, a House marked to die gets nothing.
+    fn dropship_receivers(&self) -> Vec<InternedId> {
+        let mut owners = self.dropship_owners();
+        owners.retain(|house| {
+            self.houses
+                .get(house)
+                .is_some_and(|state| !state.is_to_die())
+        });
+        owners
     }
 
     /// Opens the loadout phase before a match's first frame when a player has
@@ -1087,7 +1107,8 @@ impl crate::sim::world::Simulation {
     /// One completed phase frame: the players are ready once all committed,
     /// or when `DropshipCountdown` runs out ([`Self::dropship_choosing_limited`]),
     /// which accepts the picks each of the others had made; the phase closes
-    /// `DropshipStartCountdown` seconds later.
+    /// `DropshipStartCountdown` seconds later. The picks of a player who left
+    /// or lost the connection are accepted at once.
     pub(crate) fn step_dropship_phase(&mut self, rules: &RuleSet) {
         let Some(mut phase) = self.session.dropship_loadouts().phase else {
             return;
@@ -1097,16 +1118,21 @@ impl crate::sim::world::Simulation {
         phase.elapsed_ms += (1000 / self.dropship_frames_per_second()).max(1);
         let limited = self.dropship_choosing_limited(&rules.general);
         if let LoadoutCountdown::Choosing(left) = phase.countdown(&rules.general, limited) {
-            let pending: Vec<_> = self
-                .dropship_players()
+            let players = self.dropship_players();
+            let (pending, gone): (Vec<_>, Vec<_>) = self
+                .dropship_owners()
                 .into_iter()
                 .filter(|&house| !self.session.dropship_loadouts().has_committed(house))
-                .collect();
-            if pending.is_empty() || left == Some(0) {
-                for house in pending {
-                    let picks = self.dropship_picks(house).slot_picks();
-                    self.commit_dropship_slots(house, &picks, rules);
-                }
+                .partition(|house| players.contains(house));
+            let ready = pending.is_empty() || left == Some(0);
+            let accepted = gone
+                .into_iter()
+                .chain(pending.into_iter().filter(|_| ready));
+            for house in accepted {
+                let picks = self.dropship_picks(house).slot_picks();
+                self.commit_dropship_slots(house, &picks, rules);
+            }
+            if ready {
                 phase.ready_at_ms = Some(phase.elapsed_ms);
             }
         }
@@ -1159,7 +1185,7 @@ impl crate::sim::world::Simulation {
             return false;
         }
         let mut delivered = false;
-        for house in self.dropship_players() {
+        for house in self.dropship_receivers() {
             let Some(cell) = self.dropship_start_cell(house) else {
                 log::warn!(
                     "Dropship delivery: {} has no start to deliver to",
@@ -1230,7 +1256,7 @@ impl crate::sim::world::Simulation {
             return false;
         }
         let mut delivered = false;
-        for house in self.dropship_players() {
+        for house in self.dropship_receivers() {
             let loaded = |sim: &Self| {
                 !sim.session
                     .dropship_loadouts()

@@ -777,6 +777,39 @@ fn all_waits_for_a_player_alone_and_never_for_an_idle_one_among_several() {
 }
 
 #[test]
+fn a_player_who_leaves_or_loses_the_connection_is_confirmed_at_once() {
+    for lost in [false, true] {
+        let (mut sim, rules, one, two) =
+            phase_world("DropshipCountdown=30\nDropshipStartCountdown=0\n");
+        sim.draft_dropship_slots(two, &[0, 255, 1], &rules);
+        step(&mut sim, &rules, 1);
+        assert!(!sim.session.dropship_loadouts().has_committed(two));
+        if lost {
+            assert!(sim.flag_house_to_die(two));
+        } else {
+            sim.houses.get_mut(&two).unwrap().mark_left_game();
+        }
+        step(&mut sim, &rules, 1);
+        // The picks so far are confirmed while the other still chooses.
+        let loadouts = sim.session.dropship_loadouts();
+        assert!(loadouts.has_committed(two) && !loadouts.has_committed(one));
+        assert_eq!(loadouts.loadout(two, 0), &[e1(), mtnk()]);
+        assert!(choosing(&sim, &rules));
+        // Still listed. Only a House about to die gets no delivery.
+        assert_eq!(sim.dropship_owners(), [one, two]);
+        assert_eq!(sim.dropship_receivers().contains(&two), !lost);
+
+        sim.commit_dropship_loadout(one, &[e1()], &rules);
+        step(&mut sim, &rules, 1);
+        assert!(!sim.dropship_phase_active());
+        assert_eq!(
+            sim.session.dropship_loadouts().loadout(two, 0),
+            &[e1(), mtnk()]
+        );
+    }
+}
+
+#[test]
 fn a_defeated_player_neither_chooses_nor_gets_a_delivery() {
     let (mut sim, _, one, two) = phase_world("");
     assert_eq!(sim.dropship_players(), [one, two]);

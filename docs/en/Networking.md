@@ -1668,9 +1668,11 @@ frame after each change. A 0x38 record accepts the picks and spends the money.
 The players are ready when every human House still in the match, and not lost
 to a broken connection, has sent its 0x38 record, or when the countdown has
 run: the match then accepts the last draft of each of the others on that
-frame, so no client has to send anything in time. `DropshipWait=All` lifts the
-time limit only while one player chooses alone. The phase closes `DropshipStartCountdown` seconds later, and every peer
-enters the battle on the same frame. On closing, the trigger timers, the
+frame, so no client has to send anything in time. The last draft of a House
+whose player left or lost the connection is accepted on the next phase frame.
+`DropshipWait=All` lifts the time limit only while one player chooses alone.
+The phase closes `DropshipStartCountdown` seconds later, and every peer enters
+the battle on the same frame. On closing, the trigger timers, the
 Houses' start timers and the crate timers are delayed by the phase's length,
 and the elapsed-time trigger event and VERA AI count from the battle's first
 frame, so the battle times them as if the phase had not been. VERA AI and

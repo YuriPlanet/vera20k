@@ -498,8 +498,12 @@ sidebar hangar is shown scaled. The hint line uses
   still choose, and when everyone is ready a start countdown runs and every
   player enters the battle on the same frame. The time limit always holds
   when several players choose, so one who is away cannot hold the others up;
-  `DropshipWait=All` turns it off only for a player who chooses alone. A
-  player who leaves, loses the connection or is defeated is not waited for.
+  `DropshipWait=All` turns it off only for a player who chooses alone. The
+  picks of a player who leaves or loses the connection are confirmed as they
+  stand, at once. Quitting from the menu or losing the connection destroys the
+  House when the battle starts, so nothing arrives for it. Online, a player who
+  drops out can still reconnect, and until the server removes them the time
+  limit applies.
 - Map triggers count from the battle's start, so a "3 seconds" dropship comes
   3 seconds into the battle.
 - Observer (spectator) Houses and live watchers never choose a loadout:
