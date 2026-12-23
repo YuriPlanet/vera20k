@@ -110,14 +110,17 @@ struct LoadoutPhase {
 /// Where the loadout phase's shared countdown stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoadoutCountdown {
-    /// The players choose: milliseconds left, `None` with `DropshipWait=All`.
+    /// The players choose: milliseconds left, `None` for a player who
+    /// chooses alone with `DropshipWait=All`.
     Choosing(Option<u32>),
     /// Everyone is ready: milliseconds to the battle.
     Starting(u32),
 }
 
 impl LoadoutPhase {
-    fn countdown(&self, general: &GeneralRules) -> LoadoutCountdown {
+    /// `limited`: whether `DropshipCountdown` limits the choosing
+    /// ([`Simulation::dropship_choosing_limited`]).
+    fn countdown(&self, general: &GeneralRules, limited: bool) -> LoadoutCountdown {
         let left = |seconds: i32, since: u32| {
             (seconds.max(0) as u32)
                 .saturating_mul(1000)
@@ -127,9 +130,9 @@ impl LoadoutPhase {
             Some(ready) => {
                 LoadoutCountdown::Starting(left(general.dropship_start_countdown, ready))
             }
-            None => LoadoutCountdown::Choosing(
-                (!general.dropship_wait_all).then(|| left(general.dropship_countdown, 0)),
-            ),
+            None => {
+                LoadoutCountdown::Choosing(limited.then(|| left(general.dropship_countdown, 0)))
+            }
         }
     }
 }
@@ -744,11 +747,6 @@ impl DropshipLoadouts {
         index
     }
 
-    /// Where the shared countdown stands; `None` outside the loadout phase.
-    pub fn countdown(&self, general: &GeneralRules) -> Option<LoadoutCountdown> {
-        self.phase.map(|phase| phase.countdown(general))
-    }
-
     /// How many frames the closed loadout phase ran; 0 without one. The
     /// battle's first frame is this tick.
     pub const fn phase_length(&self) -> u32 {
@@ -1044,6 +1042,21 @@ impl crate::sim::world::Simulation {
             .unwrap_or_else(|| self.dropship_draft(house))
     }
 
+    /// Whether `DropshipCountdown` limits the choosing: always when several
+    /// players choose, so that nobody away from the keyboard holds the others
+    /// up. `DropshipWait=All` lifts the limit for a player alone.
+    fn dropship_choosing_limited(&self, general: &GeneralRules) -> bool {
+        !general.dropship_wait_all
+            || self.session.shares_houses()
+            || self.dropship_players().len() > 1
+    }
+
+    /// Where the shared countdown stands; `None` outside the loadout phase.
+    pub fn dropship_countdown(&self, general: &GeneralRules) -> Option<LoadoutCountdown> {
+        let phase = self.session.dropship_loadouts().phase?;
+        Some(phase.countdown(general, self.dropship_choosing_limited(general)))
+    }
+
     /// Whether the loadout phase holds the world this frame.
     pub fn dropship_phase_active(&self) -> bool {
         self.session.dropship_loadouts().phase.is_some()
@@ -1072,7 +1085,7 @@ impl crate::sim::world::Simulation {
     }
 
     /// One completed phase frame: the players are ready once all committed,
-    /// or, with `DropshipWait=Countdown`, when `DropshipCountdown` runs out,
+    /// or when `DropshipCountdown` runs out ([`Self::dropship_choosing_limited`]),
     /// which accepts the picks each of the others had made; the phase closes
     /// `DropshipStartCountdown` seconds later.
     pub(crate) fn step_dropship_phase(&mut self, rules: &RuleSet) {
@@ -1082,7 +1095,8 @@ impl crate::sim::world::Simulation {
         phase.frames += 1;
         // A frame's length as the pacer keeps it, in whole milliseconds.
         phase.elapsed_ms += (1000 / self.dropship_frames_per_second()).max(1);
-        if let LoadoutCountdown::Choosing(left) = phase.countdown(&rules.general) {
+        let limited = self.dropship_choosing_limited(&rules.general);
+        if let LoadoutCountdown::Choosing(left) = phase.countdown(&rules.general, limited) {
             let pending: Vec<_> = self
                 .dropship_players()
                 .into_iter()
@@ -1096,7 +1110,7 @@ impl crate::sim::world::Simulation {
                 phase.ready_at_ms = Some(phase.elapsed_ms);
             }
         }
-        let closes = phase.countdown(&rules.general) == LoadoutCountdown::Starting(0);
+        let closes = phase.countdown(&rules.general, limited) == LoadoutCountdown::Starting(0);
         let loadouts = self.session.dropship_loadouts_mut();
         if !closes {
             loadouts.phase = Some(phase);
@@ -1539,15 +1553,6 @@ impl LoadoutDraft {
                 slot.as_ref() == Some(ty) && self.origins[k] != SlotOrigin::Fixed
             })
             .is_some_and(|slot| self.remove(keys, rules, slot))
-    }
-
-    /// Sell everything (Esc).
-    pub fn sell_all(&mut self, keys: &DropshipLoadouts, rules: &RuleSet) -> bool {
-        let mut sold = false;
-        for slot in 0..self.slots.len() {
-            sold |= self.clear(keys, rules, slot).is_some();
-        }
-        sold
     }
 
     /// Pick up `slot`'s unit for a drag: it is refunded until it lands.

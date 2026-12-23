@@ -606,24 +606,25 @@ impl App {
         use crate::ui::pause_menu::InGameMenuState;
 
         let previous = match_state.menus.in_game_menu();
+        let next = previous.move_to(next, match_state.dropship_screen.is_some());
         if previous == next {
             return;
         }
         if previous == InGameMenuState::DropshipLoadout {
-            // A player who leaves the screen without continuing keeps the
-            // picks so far: the phase must not wait on a screen that is gone.
-            crate::app::dropship_screen::commit_picks_so_far(match_state);
-            match_state.dropship_screen = None;
-            // Leaving the loadout screen: its opening theme (`DropshipTheme`
-            // music when set, else the edition's `LOADING` track) gives way
-            // to the map's own `[Basic] Theme=` or the normal in-match list.
-            if let Some(assets) = process_assets.manager() {
-                let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-                audio.request_scenario_theme(
-                    match_state.map_meta.basic().theme.as_deref(),
-                    assets,
-                    now_ms,
+            if next.is_open() {
+                // The menu opens over the loadout screen, which keeps its
+                // picks; a unit in the hand goes back to its slot.
+                crate::app::dropship_screen::release_pointer(
+                    match_state.dropship_screen.as_mut(),
+                    match_state.sim_runtime.runtime(),
                 );
+            } else {
+                // A player who leaves the screen without continuing keeps the
+                // picks so far: the phase must not wait on a screen that is
+                // gone.
+                crate::app::dropship_screen::commit_picks_so_far(match_state);
+                match_state.dropship_screen = None;
+                Self::start_battle_theme(match_state, process_assets, audio);
             }
         }
         if !previous.is_open() && next.is_open() && !Self::state_machine_admits_modal(match_state) {
@@ -768,6 +769,24 @@ impl App {
             platform.frame_pacer.reset_for_immediate_frame();
         }
         platform.window.request_redraw();
+    }
+
+    /// The loadout screen is over: its opening theme (`DropshipTheme` music
+    /// when set, else the edition's `LOADING` track) gives way to the map's
+    /// own `[Basic] Theme=` or the normal in-match list.
+    pub(crate) fn start_battle_theme(
+        match_state: &MatchState,
+        process_assets: &ProcessAssets,
+        audio: &mut AppAudioRuntime,
+    ) {
+        if let Some(assets) = process_assets.manager() {
+            let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+            audio.request_scenario_theme(
+                match_state.map_meta.basic().theme.as_deref(),
+                assets,
+                now_ms,
+            );
+        }
     }
 
     /// `State_Machine @ 0x0048C8B0`'s admission of a requested modal

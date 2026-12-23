@@ -1463,27 +1463,6 @@ impl DropshipScreen {
         }
     }
 
-    /// Esc sells everything (PR 2270 `HandleInput`, `VK_ESCAPE`).
-    pub(crate) fn sell_all(
-        &mut self,
-        keys: &crate::sim::dropship_loadout::DropshipLoadouts,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) {
-        if self.committed || self.edit.is_some() {
-            return;
-        }
-        self.selected = None;
-        // A unit in the hand was refunded when it was lifted.
-        self.pressed = None;
-        let held = self
-            .drag
-            .take()
-            .is_some_and(|drag| drag.active && drag.source != DragSource::List);
-        if self.draft.sell_all(keys, rules) || held {
-            self.sound = Some(crate::app::ui_sound::UiSound::Sell);
-        }
-    }
-
     /// The wheel or the arrow keys scroll the list a row (two pictures).
     pub(crate) fn wheel(&mut self, lines: f32, size: [i32; 2]) {
         if self.edit.is_some() {
@@ -1750,7 +1729,8 @@ pub(crate) fn service(match_state: &mut crate::app::match_runtime::state::MatchS
 /// Where the players' shared wait stands, in the loadout phase's own time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Wait {
-    /// Choosing: seconds left (`DropshipWait=Countdown`) or none (`All`).
+    /// Choosing: seconds left, or none for a player alone with
+    /// `DropshipWait=All`.
     Choosing(Option<u32>),
     /// Waiting for this many other players.
     Others {
@@ -1782,7 +1762,7 @@ pub(crate) fn phase_wait(
     ready: Option<InternedId>,
 ) -> Wait {
     let loadouts = sim.session().dropship_loadouts();
-    let left = match loadouts.countdown(general) {
+    let left = match sim.dropship_countdown(general) {
         Some(LoadoutCountdown::Starting(left)) => return Wait::Starting(left.div_ceil(1000)),
         Some(LoadoutCountdown::Choosing(left)) => left,
         // The match's first frame opens the phase.
@@ -5292,7 +5272,6 @@ mod tests {
         s.committed = true;
         s.pointer(E1, SIZE, Some(true), &keys, &rules);
         s.pointer(E1, SIZE, Some(false), &keys, &rules);
-        s.sell_all(&keys, &rules);
         assert_eq!(ids(&s)[0], None);
         assert_eq!(s.draft.money(), 2000);
     }
@@ -5317,7 +5296,7 @@ mod tests {
     }
 
     #[test]
-    fn a_press_without_a_release_and_esc_leave_no_unit_in_the_hand() {
+    fn a_press_without_a_release_and_the_menu_leave_no_unit_in_the_hand() {
         let lifted = || {
             let (mut s, keys, rules) = screen(2000);
             s.draft.add(&keys, &rules, &s.candidates[0].clone());
@@ -5333,13 +5312,14 @@ mod tests {
         s.pointer(MTNK, SIZE, Some(false), &keys, &rules);
         assert_eq!(ids(&s)[..2], [Some("E1"), Some("MTNK")]);
         assert_eq!(s.draft.money(), 2000 - 200 - 700);
-        // Esc sells the unit in the hand with the rest.
+        // The menu opening over the screen puts the unit back, and the
+        // release that follows does nothing.
         let (mut s, keys, rules) = lifted();
-        s.sell_all(&keys, &rules);
-        assert!(s.sound.is_some());
+        s.cancel_drag(&keys, &rules);
         s.pointer(SLOT_7, SIZE, Some(false), &keys, &rules);
-        assert_eq!(s.draft.picks().count(), 0);
-        assert_eq!(s.draft.money(), 2000);
+        assert_eq!(ids(&s)[0], Some("E1"));
+        assert_eq!(s.draft.picks().count(), 1);
+        assert_eq!(s.draft.money(), 2000 - 200);
     }
 
     #[test]

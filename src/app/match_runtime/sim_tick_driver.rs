@@ -1233,11 +1233,10 @@ fn advance_in_game_runtime_mode(
         network_wait: state.match_state.network_wait.waiting(),
         network_dialog_open: state.match_state.network_wait.dialog_open(),
     });
-    // This online modal issues a gameplay record. Keep command admission and
-    // dispatch active while players choose, unlike the ordinary network menu.
-    if state.match_state.session_mode().is_network()
-        && state.match_state.menus.in_game_menu()
-            == crate::ui::pause_menu::InGameMenuState::DropshipLoadout
+    // The loadout screen issues gameplay records. Keep command admission and
+    // dispatch active while players choose, also with the menu over it, unlike
+    // the ordinary network menu.
+    if state.match_state.session_mode().is_network() && state.match_state.dropship_screen.is_some()
     {
         decision.tick_lane = TickLane::Ordinary;
     }

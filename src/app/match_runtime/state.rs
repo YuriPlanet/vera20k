@@ -449,10 +449,17 @@ impl MatchState {
         }
     }
 
-    /// Whether the open loadout screen sits over a running loadout phase.
-    pub(crate) fn dropship_phase_under_screen(&self) -> bool {
+    /// Whether the loadout screen is on top over a running loadout phase:
+    /// offline, the in-game menu over it pauses the countdown too.
+    fn dropship_phase_under_screen(&self) -> bool {
         self.menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::DropshipLoadout
-            && self.dropship_screen.is_some()
+            && self.choosing_dropship_loadout()
+    }
+
+    /// Whether the player's loadout screen is open, also under the in-game
+    /// menu, over a running loadout phase.
+    pub(crate) fn choosing_dropship_loadout(&self) -> bool {
+        self.dropship_screen.is_some()
             && self
                 .sim_runtime
                 .runtime()

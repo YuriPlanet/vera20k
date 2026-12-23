@@ -310,7 +310,9 @@ fn drag_and_drop_moves_swaps_shifts_and_sells_as_pr_2270_does() {
     // Right click on a picture sells the last one.
     assert!(draft.sell_last(keys, &rules, &e1()));
     assert_eq!(slots(&draft)[7], None);
-    assert!(draft.sell_all(keys, &rules));
+    for _ in 0..2 {
+        assert!(draft.remove(keys, &rules, 0));
+    }
     assert_eq!(draft.money(), 2000);
 }
 
@@ -631,7 +633,7 @@ fn step(sim: &mut Simulation, rules: &RuleSet, frames: u32) {
 
 fn choosing(sim: &Simulation, rules: &RuleSet) -> bool {
     matches!(
-        sim.session.dropship_loadouts().countdown(&rules.general),
+        sim.dropship_countdown(&rules.general),
         Some(LoadoutCountdown::Choosing(_))
     )
 }
@@ -660,10 +662,7 @@ fn offline_countdown_expires_at_the_stored_game_speed() {
 #[test]
 fn a_speed_change_keeps_the_countdown_in_real_seconds() {
     let (mut sim, rules, _, _) = phase_world("DropshipCountdown=5\nDropshipStartCountdown=0\n");
-    let left = |sim: &Simulation| {
-        let loadouts = sim.session.dropship_loadouts();
-        loadouts.countdown(&rules.general)
-    };
+    let left = |sim: &Simulation| sim.dropship_countdown(&rules.general);
     sim.session.game_options_mut_for_test().game_speed = 6;
     step(&mut sim, &rules, 25);
     assert_eq!(left(&sim), Some(LoadoutCountdown::Choosing(Some(2500))));
@@ -710,7 +709,7 @@ fn the_countdown_ends_the_wait_and_the_start_countdown_ends_the_phase() {
     assert!(choosing(&sim, &rules));
     step(&mut sim, &rules, 1);
     assert_eq!(
-        sim.session.dropship_loadouts().countdown(&rules.general),
+        sim.dropship_countdown(&rules.general),
         Some(LoadoutCountdown::Starting(2000))
     );
     step(&mut sim, &rules, 30);
@@ -728,7 +727,7 @@ fn the_countdown_ends_the_wait_and_the_start_countdown_ends_the_phase() {
 }
 
 #[test]
-fn the_countdowns_end_accepts_each_players_last_picks_and_all_waits() {
+fn the_countdowns_end_accepts_each_players_last_picks() {
     let (mut sim, rules, one, two) = phase_world("DropshipCountdown=5\nDropshipStartCountdown=0\n");
     sim.draft_dropship_slots(one, &[0, 255, 1], &rules);
     step(&mut sim, &rules, 76);
@@ -738,14 +737,31 @@ fn the_countdowns_end_accepts_each_players_last_picks_and_all_waits() {
     assert_eq!(loadouts.loadout(one, 0), &[e1(), mtnk()]);
     assert_eq!(credit_income::available_money(&sim.houses, one), 100);
     assert!(loadouts.has_committed(two) && loadouts.loadout(two, 0).is_empty());
+}
 
-    let (mut sim, rules, one, two) = phase_world("DropshipWait=All\nDropshipStartCountdown=0\n");
+#[test]
+fn all_waits_for_a_player_alone_and_never_for_an_idle_one_among_several() {
+    let all = "DropshipWait=All\nDropshipCountdown=5\nDropshipStartCountdown=0\n";
+    // Two players: the second never answers, and the countdown ends the wait.
+    let (mut sim, rules, one, two) = phase_world(all);
     sim.commit_dropship_loadout(one, &[e1()], &rules);
-    step(&mut sim, &rules, 10_000);
-    assert!(sim.dropship_phase_active(), "All waits for every player");
-    sim.houses.get_mut(&two).unwrap().mark_left_game();
+    step(&mut sim, &rules, 75);
+    assert!(choosing(&sim, &rules));
     step(&mut sim, &rules, 1);
-    assert!(!sim.dropship_phase_active(), "one who left counts as ready");
+    assert!(!sim.dropship_phase_active(), "an idle player holds no one");
+    assert!(sim.session.dropship_loadouts().has_committed(two));
+
+    // Alone, there is no limit.
+    let (mut sim, rules, one, two) = phase_world(all);
+    sim.houses.get_mut(&two).unwrap().mark_left_game();
+    step(&mut sim, &rules, 10_000);
+    assert_eq!(
+        sim.dropship_countdown(&rules.general),
+        Some(LoadoutCountdown::Choosing(None))
+    );
+    sim.commit_dropship_loadout(one, &[e1()], &rules);
+    step(&mut sim, &rules, 1);
+    assert!(!sim.dropship_phase_active());
 
     // A lost connection marks its House to die, which the House update does
     // not see before the battle.

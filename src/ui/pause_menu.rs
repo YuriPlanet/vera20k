@@ -93,6 +93,17 @@ impl InGameMenuState {
         !matches!(self, Self::Closed)
     }
 
+    /// Where a move from this state to `next` ends. The dropship loadout
+    /// screen stays open under the in-game menu (Esc), so closing the menu's
+    /// pages returns to it while `loadout_open`.
+    pub fn move_to(self, next: Self, loadout_open: bool) -> Self {
+        if next == Self::Closed && self != Self::DropshipLoadout && loadout_open {
+            Self::DropshipLoadout
+        } else {
+            next
+        }
+    }
+
     /// The battlefield keeps drawing under this modal: the modal pump's
     /// Main_Tick still blits the tactical surface (`0x004F4780` only changes
     /// its copy flag while `g_WSDialogCount` is nonzero), and the popup
@@ -208,6 +219,20 @@ mod tests {
         assert!(InGameMenuState::Keyboard.is_open());
         assert!(InGameMenuState::Diplomacy.is_open());
         assert!(InGameMenuState::MissionBriefing.is_open());
+    }
+
+    /// The menu over the loadout screen closes back to it; the loadout's own
+    /// end, and a menu that outlives it, close to the battle.
+    #[test]
+    fn closing_the_menu_over_the_loadout_screen_returns_to_it() {
+        use InGameMenuState::*;
+        assert_eq!(DropshipLoadout.move_to(Menu, true), Menu);
+        assert_eq!(Menu.move_to(AbortConfirm, true), AbortConfirm);
+        for page in [Menu, AbortConfirm, Surrender] {
+            assert_eq!(page.move_to(Closed, true), DropshipLoadout);
+            assert_eq!(page.move_to(Closed, false), Closed);
+        }
+        assert_eq!(DropshipLoadout.move_to(Closed, true), Closed);
     }
 
     /// Dialogs 0x73 and 0x10C have no cancel path: only Return closes them.

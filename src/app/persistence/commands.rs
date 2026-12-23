@@ -510,7 +510,7 @@ pub(crate) fn poll_autosave(
     // While the player chooses a dropship loadout, the match has yet to begin.
     let in_match = *screen == crate::ui::game_screen::GameScreen::InGame
         && frame.is_some()
-        && !match_state.dropship_phase_under_screen();
+        && !match_state.choosing_dropship_loadout();
     let single_player = match_state.session_mode().is_single_player();
     let now = crate::util::time::Instant::now();
     if !in_match {

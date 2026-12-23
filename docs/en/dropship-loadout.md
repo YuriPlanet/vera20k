@@ -61,8 +61,10 @@ as soon as the battle starts, whatever their dropship carries.
 3. Drag a bought unit onto another slot to move it, onto a taken slot to swap
    the two (across dropships too), or back onto the list to sell it. A click
    on a bought unit only selects it. Right-click a slot to sell its unit (the
-   dropship's later units move up), right-click a picture to sell the last
-   one of that unit, and press **Esc** to sell everything.
+   dropship's later units move up), and right-click a picture to sell the
+   last one of that unit. **Esc** opens the in-game menu; closing it returns
+   to the screen with the picks kept. In campaign and skirmish the countdown
+   waits while the menu is open; online it runs on.
 4. The wheel and the arrow keys scroll the list. Hover a picture or a slot
    for the unit's name, how many are left of its maximum and its cost.
    Frames show what a click or a drop does. On the list: green, a click buys
@@ -356,7 +358,7 @@ read as the screen type.
   The bottom command bar shows the Credits readout, a gold-trimmed Continue
   button, the "Press SPACE to continue" hint and the current status.
 - Everything works as in the other types: click or drag to buy, drag between
-  slots or ships, right-click to sell, **Esc** to sell everything, wheel and
+  slots or ships, right-click to sell, **Esc** for the in-game menu, wheel and
   arrow keys or the tray buttons to scroll, tooltips on hover, the selection
   countdown and start countdown, and ready marks with the wait timer
   online. Green, blue, red, yellow and violet keep the same meanings.
@@ -494,9 +496,10 @@ sidebar hangar is shown scaled. The hint line uses
   counts where it was. Space, Enter or Continue accepts at once. The picks are
   then locked, the bottom left shows each player's ready mark and how many
   still choose, and when everyone is ready a start countdown runs and every
-  player enters the battle on the same frame. `DropshipWait=All` turns the
-  time limit off and waits for every player. A player who leaves or is
-  defeated is not waited for.
+  player enters the battle on the same frame. The time limit always holds
+  when several players choose, so one who is away cannot hold the others up;
+  `DropshipWait=All` turns it off only for a player who chooses alone. A
+  player who leaves, loses the connection or is defeated is not waited for.
 - Map triggers count from the battle's start, so a "3 seconds" dropship comes
   3 seconds into the battle.
 - Observer (spectator) Houses and live watchers never choose a loadout:
@@ -514,8 +517,8 @@ sidebar hangar is shown scaled. The hint line uses
 
   | Key | Values (default) | Meaning |
   | --- | --- | --- |
-  | `DropshipWait` | `Countdown`, `All` (`Countdown`) | `Countdown` ends the wait when everyone is ready or the countdown runs out; the picks made so far count. `All` waits until every player continues (offline, until the local player continues); one who leaves counts as ready. |
-  | `DropshipCountdown` | 5 to 300 (60) | Real seconds to choose, with `Countdown`. A slow network or computer can make the wait longer, never shorter. |
+  | `DropshipWait` | `Countdown`, `All` (`Countdown`) | `Countdown` ends the wait when everyone is ready or the countdown runs out; the picks made so far count. `All` has no time limit for a player who chooses alone (campaign, skirmish); with several players it works as `Countdown`. |
+  | `DropshipCountdown` | 5 to 300 (60) | Real seconds to choose. A slow network or computer can make the wait longer, never shorter. |
   | `DropshipStartCountdown` | 0 to 10 (5) | Real seconds for the 5-4-3-2-1 before battle. 0 skips it. |
 
 - Computer players never buy a loadout, so a computer house's dropship teams
@@ -646,8 +649,8 @@ country or side section may set too.
 | `DropshipStyle` | Auto | Modern look and backdrop: `Auto`, `Flightline`, `CoastalAirbase`, `SignalCorps`, `RedAlert`, `WinterDepot`, `Dominion`, `PsiGrid`, `CliffsideDock`, `TransportHarbor` or `Hangar` (see [Modern styles and backdrops](#modern-styles-and-backdrops)). `Auto` picks by the player's side; unknown values use `Hangar`. `Legacy` and `Sidebar` ignore it. `DropshipRemasteredTheme` is the older look key, still accepted when `DropshipStyle` is absent. |
 | `DropshipTheme` | Auto | Opening music theme only; it never chooses a look. Absent, empty or `Auto` plays the active edition's `LOADING` music. Any other value names a music track from the active edition's theme file (RA2 Mode `THEME.INI`, Yuri's Revenge `THEMEMD.INI`), for example `Grinder`. |
 | `DropshipDelivery` | Default | `Default`, `Trigger`, `Paradrop` or `Chrono`: how the loadout reaches the battle (see [How the loadout arrives](#how-the-loadout-arrives)). |
-| `DropshipWait` | Countdown | `Countdown` ends the wait when everyone is ready or the timer runs out; `All` waits until every player presses Continue (offline, until the local player does; a player who leaves counts as ready). |
-| `DropshipCountdown` | 60 | Real seconds to choose, 5 to 300, with `DropshipWait=Countdown`. |
+| `DropshipWait` | Countdown | `Countdown` ends the wait when everyone is ready or the timer runs out; `All` has no time limit for a player who chooses alone (campaign, skirmish); with several players it works as `Countdown`. |
+| `DropshipCountdown` | 60 | Real seconds to choose, 5 to 300. |
 | `DropshipStartCountdown` | 5 | Real seconds for the 5-4-3-2-1 before battle, 0 to 10; 0 skips it. |
 
 ### Look and sound

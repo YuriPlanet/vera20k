@@ -835,15 +835,15 @@ pub struct GeneralRules {
     /// Historical VERA team and commander seats respect `[General] VeraAI=`.
     /// New skirmish opponents select their controller directly.
     pub vera_ai: bool,
-    /// VERA: `[General] DropshipWait=All` (default `Countdown`): the loadout
-    /// phase waits until every player presses Continue, with no
-    /// `DropshipCountdown`. Rules, mode INI and map set it
+    /// VERA: `[General] DropshipWait=All` (default `Countdown`): a player who
+    /// chooses alone has no `DropshipCountdown`. With several players it
+    /// changes nothing. Rules, mode INI and map set it
     /// ([docs/en/dropship-loadout.md]).
     pub dropship_wait_all: bool,
     /// VERA: `[General] DropshipDelivery=`. Rules, mode INI and map set it.
     pub dropship_delivery: DropshipDeliveryMode,
     /// VERA: `[General] DropshipCountdown=` seconds (default 60, clamped to
-    /// 5..=300): how long the players choose with `DropshipWait=Countdown`.
+    /// 5..=300): how long the players choose.
     /// Its end accepts the picks made so far.
     pub dropship_countdown: i32,
     /// VERA: `[General] DropshipStartCountdown=` seconds (default 5, clamped
