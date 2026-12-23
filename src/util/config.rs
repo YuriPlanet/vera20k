@@ -420,8 +420,8 @@ pub struct GraphicsConfig {
     /// Retained for sealed capture checks. Interactive sparkles follow the
     /// Options page's DetailLevel.
     pub extra_animations: bool,
-    /// Opt in to mist outside local skirmishes with Fog of War, which
-    /// always show mist regardless of this setting.
+    /// Opt in to translucent rendering outside matches that already use
+    /// mist. Fog of War enables mist in skirmish, LAN and online play.
     pub translucent_fog: bool,
     /// VERA presentation option: draw buildings on terrain level 15 and up at
     /// their tile row (`locomotor_visual::building_terrain_correction`). Off

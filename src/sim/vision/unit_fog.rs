@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
 
-//! Current sight over explored terrain in a local skirmish. This view is
+//! Current sight over explored terrain in skirmish and multiplayer. This view is
 //! rebuilt from admitted sources after the tick. It never writes exploration,
 //! discovery, the source counters or the retained sight radius.
 

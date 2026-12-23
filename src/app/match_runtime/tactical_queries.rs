@@ -51,14 +51,6 @@ pub enum CellVisibilityState {
     Shrouded,
 }
 
-/// Rebuild the local view on installation, restore and each committed tick.
-/// The same view is used for input, world drawing and the minimap.
-pub fn prepare_fog_view(sim: &mut Simulation, rules: &RuleSet, config: &Config, owner: &str) {
-    if sim.prepare_fog_view_for(owner) && config.translucent_fog_enabled(sim.session()) {
-        sim.prepare_skirmish_unit_fog(owner, rules);
-    }
-}
-
 /// Is `owner`'s object at `pos` shown to the local player? The one rule
 /// VERA's translucent fog and input picking (TypeSelect's screen stage,
 /// translucent pick concealment) share; callers keep their own

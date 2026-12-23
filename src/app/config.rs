@@ -57,10 +57,10 @@ impl Config {
         self.active_mod_profile.as_ref()
     }
 
-    /// Local skirmishes with Fog of War always use mist. The launch
-    /// preference still selects translucent rendering in other games.
+    /// The room or skirmish sets the default for every player. The local
+    /// preference can still enable translucent rendering in other games.
     pub fn translucent_fog_enabled(&self, session: &ScenarioSession) -> bool {
-        session.uses_local_skirmish_fog()
+        session.uses_match_fog()
             || self
                 .game_config
                 .as_ref()
