@@ -481,8 +481,8 @@ Alle sind v1 (Phase 2).
 | --- | --- | --- |
 | `client_init` | `()` | SDK-generiert aus Top-Level-Code. Einmal vor dem ersten weiteren Aufruf. |
 | `client_on_start` | `()` | Sobald die Match-Benutzeroberfläche erstellt und das INI-Layout geladen ist. Für einen wiedereintretenden Spieler einmal nach dem Aufholen. |
-| `client_on_render` | `(dt: f32, alpha: f32)` | Einmal pro Renderframe. `dt` und `alpha` dienen nur der Präsentation. |
-| `client_on_events` | `(ptr, count: i32)` | Einmal pro Renderframe vor `client_on_render`. Verwendet `ClientEventRecord` (4.6). |
+| `client_on_render` | `(dt: f32, alpha: f32)` | Einmal pro Renderframe; in Schlachten, deren Simulationsframes länger als ihr Intervall dauern, einmal pro Simulationsframe. `dt` ist die Zeit seit dem letzten Aufruf. `dt` und `alpha` dienen nur der Präsentation. |
+| `client_on_events` | `(ptr, count: i32)` | Vor `client_on_render`, wenn Ereignisse vorliegen. Verwendet `ClientEventRecord` (4.6). |
 
 ## 3. SDK-Zuordnungen <a id="3-sdk-mappings"></a>
 

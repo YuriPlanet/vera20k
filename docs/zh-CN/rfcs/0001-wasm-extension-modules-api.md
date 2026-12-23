@@ -480,8 +480,8 @@ bytes: u32,               // 投递区的字节数
 | --- | --- | --- |
 | `client_init` | `()` | SDK 从顶层代码生成；第一次其他调用之前一次 |
 | `client_on_start` | `()` | 对局界面建好、INI 布局读完后一次；重新加入的玩家在追赶完成后一次 |
-| `client_on_render` | `(dt: f32, alpha: f32)` | 每个渲染帧一次；`dt`、`alpha` 只用于显示 |
-| `client_on_events` | `(ptr, count: i32)` | 每个渲染帧一次，在 `client_on_render` 之前；`ClientEventRecord`（4.6） |
+| `client_on_render` | `(dt: f32, alpha: f32)` | 每个渲染帧一次；战斗大到模拟帧耗时超过其间隔时，每个模拟帧一次。`dt` 是距上次调用的时间；`dt`、`alpha` 只用于显示 |
+| `client_on_events` | `(ptr, count: i32)` | 有事件时，在 `client_on_render` 之前；`ClientEventRecord`（4.6） |
 
 ## 3. SDK 对应
 

@@ -466,7 +466,7 @@ fn in_game_input_and_local_passes_hold_the_process_dummy_detached() {
     const INPUT_DETACH: &str = "let _input = state.process_assets.shared_cell_dummy.detach();";
     const LASER_DETACH: &str = "let _laser = state.process_assets.shared_cell_dummy.detach();";
     const UI_MOD_DETACH: &str =
-        "let _ui_modules = state.process_assets.shared_cell_dummy.detach();";
+        "let _ui_modules = process_assets.shared_cell_dummy.detach();";
 
     let input_files = production_files_in(&["app/input_driver.rs"]);
     let (_, raw_input) = input_files.first().expect("app/input_driver.rs");
@@ -607,6 +607,24 @@ fn in_game_input_and_local_passes_hold_the_process_dummy_detached() {
         ui_block.contains("crate::app::in_game_dispatch::run_button_command("),
         "module command dispatch must stay inside the detached ui_modules block"
     );
+}
+
+/// Client modules read the live world, so a pass gives them the frame they are
+/// owed after it takes the last tick back and before it lends the next: with
+/// every tick lent, no picture finds the world home.
+#[test]
+fn a_pass_runs_owed_client_modules_before_it_lends_a_tick() {
+    let files = production_files_in(&["app/frame.rs"]);
+    let (_, text) = files.first().expect("app/frame.rs");
+    let once = &text[text
+        .find("fn service_match_runtime_once(")
+        .expect("one service pass")..];
+    let at = |call: &str| once.find(call).unwrap_or_else(|| panic!("{call}"));
+    let modules = at("ui_modules::FrameCall::BeforeTick");
+    assert!(at("sim_tick_driver::finish_threaded_frame(") < modules);
+    assert!(modules < at("sim_tick_driver::advance_in_game_runtime("));
+    // A picture is what leaves a frame owed.
+    assert!(text.contains("ui_modules::FrameCall::Picture"));
 }
 
 /// Every client startup path that installs `AppState` onto `App` must store a
