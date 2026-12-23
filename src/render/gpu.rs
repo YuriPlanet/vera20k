@@ -427,10 +427,6 @@ impl GpuContext {
             backend_options: chosen_backend_options,
             fxc_after_dxc,
         } = choose_adapter(&window, display, backends).await?;
-        log::info!(
-            "GPU startup phase: adapter selected at {:?}",
-            phase_timer.elapsed()
-        );
         // Browsers without a usable WebGPU adapter fall back to WebGL2. A
         // surface-less probe with the adapter options used below decides
         // first: a canvas given a WebGPU context can no longer create WebGL2.
@@ -482,6 +478,10 @@ impl GpuContext {
             .await
             .context("No suitable GPU adapter found — is a GPU available?")?;
 
+        log::info!(
+            "GPU startup phase: adapter selected at {:?}",
+            phase_timer.elapsed()
+        );
         let adapter_info = adapter.get_info();
         log::info!(
             "Using GPU adapter: {} ({:?}, driver {} {})",
@@ -1647,17 +1647,21 @@ async fn choose_adapter(
 ) -> Result<ChosenAdapter> {
     let phase_timer = crate::util::time::Instant::now();
     let backends = backends.with_env();
-    let first_backends = first_adapter_backends(
+    let base_options = env_backend_options();
+    let (surface_backends, (instance, surface)) = startup_surface(
         backends,
         cfg!(target_os = "windows"),
         wgpu::Backends::from_env().is_some(),
-    );
-    let split_vulkan_probe = first_backends != backends;
-    let base_options = env_backend_options();
-    let instance = instance_with(first_backends, &display, base_options.clone());
-    let surface = instance
-        .create_surface(window.clone())
-        .context("Failed to create wgpu surface from window")?;
+        |apis| {
+            let instance = instance_with(apis, &display, base_options.clone());
+            let surface = instance
+                .create_surface(window.clone())
+                .context("Failed to create wgpu surface from window")?;
+            Ok((instance, surface))
+        },
+    )?;
+    let split_vulkan_probe =
+        surface_backends == wgpu::Backends::VULKAN && surface_backends != backends;
     log::info!(
         "GPU startup phase: instance and surface at {:?}",
         phase_timer.elapsed()
@@ -1806,21 +1810,28 @@ async fn choose_adapter(
     })
 }
 
-/// On Windows, wgpu's primary set creates both Vulkan and DirectX 12
-/// instances before choosing. Vulkan is what wgpu chooses for a non-Intel
-/// card anyway, so the common start probes Vulkan alone first; DirectX 12 is
-/// built only when Vulkan finds no graphics card or the card is Intel
-/// (`choose_adapter`). A caller-chosen API and `WGPU_BACKEND` keep their
-/// exact backend set.
-fn first_adapter_backends(
+/// On an automatic Windows start, defer DirectX 12 until Vulkan needs
+/// a fallback. A missing Vulkan driver can fail surface creation before
+/// adapter selection even runs. Keep the instance and surface together
+/// and report which backends actually produced them.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn startup_surface<T>(
     backends: wgpu::Backends,
     windows: bool,
     env_override: bool,
-) -> wgpu::Backends {
-    if windows && !env_override && backends == wgpu::Backends::PRIMARY {
-        wgpu::Backends::VULKAN
-    } else {
-        backends
+    mut create: impl FnMut(wgpu::Backends) -> Result<T>,
+) -> Result<(wgpu::Backends, T)> {
+    if !windows || env_override || backends != wgpu::Backends::PRIMARY {
+        return Ok((backends, create(backends)?));
+    }
+    match create(wgpu::Backends::VULKAN) {
+        Ok(pair) => Ok((wgpu::Backends::VULKAN, pair)),
+        Err(error) => {
+            log::warn!("Vulkan surface unavailable ({error:#}), trying DirectX 12");
+            let pair = create(wgpu::Backends::DX12)
+                .with_context(|| format!("DirectX 12 surface failed after Vulkan ({error:#})"))?;
+            Ok((wgpu::Backends::DX12, pair))
+        }
     }
 }
 
@@ -2225,23 +2236,70 @@ mod tests {
 
     #[test]
     fn default_windows_starts_probe_vulkan_before_building_dx12() {
-        use super::first_adapter_backends;
-        assert_eq!(
-            first_adapter_backends(wgpu::Backends::PRIMARY, true, false),
-            wgpu::Backends::VULKAN
-        );
-        assert_eq!(
-            first_adapter_backends(wgpu::Backends::DX12, true, false),
-            wgpu::Backends::DX12
-        );
-        assert_eq!(
-            first_adapter_backends(wgpu::Backends::PRIMARY, true, true),
-            wgpu::Backends::PRIMARY
-        );
-        assert_eq!(
-            first_adapter_backends(wgpu::Backends::PRIMARY, false, false),
-            wgpu::Backends::PRIMARY
-        );
+        use wgpu::Backends;
+
+        let (apis, ()) = super::startup_surface(Backends::PRIMARY, true, false, |apis| {
+            assert_eq!(apis, Backends::VULKAN);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(apis, Backends::VULKAN);
+    }
+
+    #[test]
+    fn automatic_windows_start_recovers_from_a_missing_vulkan_surface() {
+        use wgpu::Backends;
+
+        let mut tried = Vec::new();
+        let (apis, surface) = super::startup_surface(Backends::PRIMARY, true, false, |apis| {
+            tried.push(apis);
+            if apis == Backends::VULKAN {
+                anyhow::bail!("no Vulkan surface");
+            }
+            Ok("DX12 surface")
+        })
+        .unwrap();
+        assert_eq!(tried, [Backends::VULKAN, Backends::DX12]);
+        assert_eq!(apis, Backends::DX12);
+        assert_eq!(surface, "DX12 surface");
+    }
+
+    #[test]
+    fn a_failed_directx_surface_reports_both_attempts() {
+        use wgpu::Backends;
+
+        let mut tried = Vec::new();
+        let error = super::startup_surface::<()>(Backends::PRIMARY, true, false, |apis| {
+            tried.push(apis);
+            if apis == Backends::VULKAN {
+                anyhow::bail!("missing driver");
+            }
+            anyhow::bail!("missing surface")
+        })
+        .unwrap_err();
+        assert_eq!(tried, [Backends::VULKAN, Backends::DX12]);
+        let message = format!("{error:#}");
+        assert!(message.contains("missing driver") && message.contains("missing surface"));
+    }
+
+    #[test]
+    fn surface_failure_keeps_explicit_backends_and_non_windows_defaults() {
+        use wgpu::Backends;
+
+        for (backends, windows, env_override) in [
+            (Backends::VULKAN, true, false),
+            (Backends::DX12, true, false),
+            (Backends::PRIMARY, true, true),
+            (Backends::PRIMARY, false, false),
+        ] {
+            let mut tried = Vec::new();
+            let result = super::startup_surface::<()>(backends, windows, env_override, |apis| {
+                tried.push(apis);
+                anyhow::bail!("no surface")
+            });
+            assert!(result.is_err());
+            assert_eq!(tried, [backends]);
+        }
     }
 
     /// Run one acquisition over `results`, the acquire answers in call order;

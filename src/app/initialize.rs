@@ -1062,7 +1062,10 @@ impl App {
                 .as_ref()
                 .and_then(|config| config.profile.player_name())
                 .map(str::to_owned);
-            let (startup_rules, startup_rules_projection) = if play_startup {
+            // Without a splash, input or a redraw can reach the menu before
+            // the next event-loop turn. Build the real shell before that.
+            let defer_shell = startup_splash.is_some();
+            let (startup_rules, startup_rules_projection) = if defer_shell {
                 (None, None)
             } else {
                 startup_asset_manager
@@ -1075,15 +1078,13 @@ impl App {
                     })
                     .unwrap_or((None, None))
             };
-            if !play_startup {
+            if !defer_shell {
                 crate::app::startup_timing::mark("startup rules loaded");
             }
-            // With the startup logo playing, the shell rules, map catalog and
-            // skirmish session load once the splash hold is on screen (native
-            // `Init_Game` runs its rules/type initialization inside that hold).
+            // With a splash, load the shell during its minimum display time.
             InitializationStep::pending(window.clone(), move || {
                 let mut deferred_startup = None;
-                let prepared = if play_startup {
+                let prepared = if defer_shell {
                     if let Some(assets) = startup_asset_manager.take() {
                         process_assets.return_from_loading(assets);
                     }
