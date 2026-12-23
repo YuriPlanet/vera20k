@@ -134,6 +134,7 @@ pub(crate) fn still_frame<R>(
                     .is_some_and(|radar| radar.housing_moving())
                 || crate::app::radar_movie::has_pending(&match_state.match_presentation)
                 || presentation.effects().chrono_screen().active()
+                || presentation.atlases().shroud_buffer().is_some_and(|shroud| shroud.is_fading())
                 || presentation.sidebar().power_bar_anim().in_motion()
                 || message_needs_draw(platform, match_state, diag)
                 || detail.threshold_wraps()

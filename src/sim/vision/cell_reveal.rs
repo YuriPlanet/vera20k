@@ -1279,6 +1279,7 @@ impl FogState {
             vis.is_some_and(|vis| {
                 let key = vis.readonly_visibility_cell(cell, terrain);
                 vis.map_cell_parts(key).1.objects_fogged
+                    && !self.unit_sees_cell(viewer, cell, terrain)
             })
         };
         if building.category() != crate::map::entities::EntityCategory::Structure {

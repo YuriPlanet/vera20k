@@ -144,6 +144,8 @@ EVA Notification Compensation is off by default and keeps the current audio path
 
 High refresh rate in battle is off by default. Turn it on in Display or set `HighRefreshRateInBattle=yes` under `[VERA]` in `VERA.INI`. With VSync on or off, the battlefield can draw at the monitor's refresh rate when drawing is fast enough. This can make unit movement smoother and use more GPU time.
 
+Set `TranslucentFog=yes` under `[VERA]` in `VERA.INI` and turn on **Fog of War** to see the fog edge move smoothly across the terrain. In local skirmishes with both settings enabled, infantry, vehicles and aircraft see 25% farther across explored ground. A unit with sight 8 can see enemies 10 cells away in fog and uncover 8 cells of unexplored terrain. Building sight and weapon range stay the same. `TranslucentFog` defaults to `no`.
+
 Set `GroupCreditsDigits=yes` under `[VERA]` in `VERA.INI` to group the sidebar money counter in threes (for example, `12 345 678`). The setting defaults to `no`.
 
 Four `[VERA]` keys in `VERA.INI` need a mod's or map's own data and have no menu control: `CustomEndGameBanner`, `CustomEndGameScore` and `CustomEndGameMovie` (default `no`, see [End-game screens](ini-end-game-screens.md)) and `CommanderFeedback` (default `yes`, see [Commander personalities](ini-commander-personalities.md)).

@@ -1110,6 +1110,25 @@ impl Simulation {
     pub fn prepare_fog_view_for(&mut self, owner: &str) -> bool {
         prepare_fog_view_for(&self.interner, &mut self.fog, owner)
     }
+
+    /// The optional local view shares the same sight for drawing and picking.
+    pub fn prepare_skirmish_unit_fog(&mut self, owner: &str, rules: &RuleSet) {
+        if self.session.game_mode() != crate::sim::scenario_session::ScenarioGameMode::Skirmish
+            || self.session.execution_topology().is_lockstep()
+        {
+            return;
+        }
+        if let Some(viewer) = self.interner.get(owner)
+            && self.effective_fog_of_war(Some(viewer))
+        {
+            self.fog.prepare_unit_fog(
+                viewer,
+                &self.substrate.entities,
+                self.map.resolved_terrain.as_ref(),
+                rules,
+            );
+        }
+    }
 }
 
 /// Tell the fog that presentation prepared a view for the named owner

@@ -378,13 +378,17 @@ pub(crate) fn commit_prepared_load(
         .model
         .restore_credits_counter(owner.as_deref(), committed.credits_counter);
     if let Some(owner) = owner {
-        state
+        let runtime = state
             .match_state
             .sim_runtime
             .write_sim(SimWrite::Lifecycle)
-            .expect("prepared saved game installs a runtime")
-            .simulation
-            .prepare_fog_view_for(&owner);
+            .expect("prepared saved game installs a runtime");
+        crate::app::match_runtime::tactical_queries::prepare_fog_view(
+            &mut runtime.simulation,
+            &runtime.resources.rules,
+            &state.config,
+            &owner,
+        );
     }
     if let Some(shroud) = state.match_state.match_presentation.atlases_mut().shroud_buffer_mut() {
         shroud.mark_stale();

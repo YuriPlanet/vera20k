@@ -106,7 +106,17 @@ pub(crate) fn build_fogged_instances(
         );
         near
     };
-    let snapshots = fogged_draw_order(sim.fog().fogged_objects().values(), viewer, near_view);
+    let fog = sim.fog();
+    let snapshots = fogged_draw_order(
+        fog.fogged_objects().values().filter(|record| {
+            !record
+                .occupied_cells
+                .iter()
+                .any(|&cell| fog.unit_sees_cell(viewer, cell, sim.resolved_terrain()))
+        }),
+        viewer,
+        near_view,
+    );
     let skips = renderer.unit_frame.zshape_skips();
     lower_fogged_object_pieces(
         snapshots

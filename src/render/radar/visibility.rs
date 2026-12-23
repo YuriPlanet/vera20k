@@ -360,31 +360,31 @@ fn radar_building_all_cells_fogged(
     object: Option<&crate::rules::object_type::ObjectType>,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> bool {
+    let fogged = |cell| {
+        fog.is_cell_object_fogged(viewer, cell, cells)
+            && !fog.unit_sees_cell(viewer, cell, cells.map(|query| query.terrain()))
+    };
     if let Some(object) = object {
-        fog.all_cells_object_fogged(
-            viewer,
-            object.foundation.cell_offsets().filter_map(|(dx, dy)| {
+        object
+            .foundation
+            .cell_offsets()
+            .filter_map(|(dx, dy)| {
                 Some((
                     position.rx().checked_add_signed(dx)?,
                     position.ry().checked_add_signed(dy)?,
                 ))
-            }),
-            cells,
-        )
+            })
+            .all(fogged)
     } else {
         let (width, height) = (foundation.0.min(32) as u16, foundation.1.min(32) as u16);
-        fog.all_cells_object_fogged(
-            viewer,
-            (0..height).flat_map(|dy| {
-                (0..width).map(move |dx| {
-                    (
-                        position.rx().wrapping_add(dx),
-                        position.ry().wrapping_add(dy),
-                    )
-                })
-            }),
-            cells,
-        )
+        (0..height).all(|dy| {
+            (0..width).all(|dx| {
+                fogged((
+                    position.rx().wrapping_add(dx),
+                    position.ry().wrapping_add(dy),
+                ))
+            })
+        })
     }
 }
 

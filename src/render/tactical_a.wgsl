@@ -44,17 +44,19 @@ fn block_world(position: vec2f) -> vec2f {
     );
 }
 @group(0) @binding(2) var<uniform> tactical_a_source: TacticalASource;
-fn tactical_a_at(position: vec2f) -> u32 {
-    // Fragment @builtin(position) is the rasterization point in framebuffer
-    // pixels, even when its user-defined field is named clip_position.
-    // https://www.w3.org/TR/WGSL/#builtin-values-position
-    if tactical_a_source.scale == 0.0 { return 127u; }
+fn tactical_a_pixel(position: vec2f) -> vec2i {
     // A reduced plane uses the camera's exact target grid, including its
     // rounding and fractional block shift. The other path is one-to-one.
     var pixel = vec2i(floor(position));
     if tactical_a_source.scale == 1.0 {
         pixel = vec2i(floor(block_world(position) + camera.camera_pos - tactical_a_source.origin));
     }
+    return pixel;
+}
+
+fn tactical_a_at(position: vec2f) -> u32 {
+    if tactical_a_source.scale == 0.0 { return 127u; }
+    let pixel = tactical_a_pixel(position);
     if any(pixel < vec2i(0)) || any(pixel >= vec2i(textureDimensions(tactical_a))) { return 127u; }
     let a = u32(round(textureLoad(tactical_a, pixel, 0).r * 255.0));
     return fog_lifted_a(a, tactical_a_source.fog_strength);
@@ -126,6 +128,64 @@ fn sample_smooth_lightmap(leptons: vec2f) -> vec4f {
     return mix(continuous, classic, CLASSIC_LIGHT_SHARE);
 }
 
+// Generate all four corners together. Integer lattice coordinates keep
+// the same contour on either side of the camera and across world zero.
+fn fog_noise(p: vec2f) -> f32 {
+    let base = bitcast<vec2u>(vec2i(floor(p)));
+    let x = base.x + vec4u(0u, 1u, 0u, 1u);
+    let y = base.y + vec4u(0u, 0u, 1u, 1u);
+    var h = (x * 1597334677u) ^ (y * 3812015801u);
+    h = (h ^ (h >> vec4u(16u))) * 2246822519u;
+    h = (h ^ (h >> vec4u(13u))) * 3266489917u;
+    let values = vec4f(h >> vec4u(8u)) * (2.0 / 16777215.0) - 1.0;
+    let f = fract(p);
+    let w = f * f * (3.0 - 2.0 * f);
+    let row = mix(values.xz, values.yw, vec2f(w.x));
+    return mix(row.x, row.y, w.y);
+}
+
+// Project two layers of mist into the isometric world. Broad folds bend
+// the smaller curls. Light comes across the folds from the upper left.
+// Nothing depends on the clock, frame rate, or position of the viewport.
+fn remembered_ground(rgb: vec3f, fog: f32, world: vec2f, height: f32) -> vec3f {
+    let p = world / vec2f(178.0, 89.0);
+    let turn = mat2x2f(vec2f(0.8, 0.6), vec2f(-0.6, 0.8));
+    let wind = fog_noise(p);
+    let swell = fog_noise(turn * p * 1.93 + vec2f(wind * 0.71, 7.25));
+    let fold = p * 4.27 + vec2f(swell, wind) * 1.1;
+    let body = fog_noise(fold);
+    let curl = fog_noise(turn * fold * 2.3 + vec2f(body, swell) * 0.83);
+    let shape = 0.46 * wind + 0.42 * swell + 0.30 * body + 0.14 * curl;
+    let cloud = smoothstep(-0.47, 0.48, shape);
+    let slope = body - fog_noise(fold - vec2f(0.26, 0.38));
+
+    // Only reshape the transition. The response is monotonic for a fixed
+    // pixel, even while a scout turns back into the same patch of ground.
+    let bend = clamp(1.8 * shape, -0.96, 0.96);
+    let front = fog + bend * fog * (1.0 - fog);
+    let veil = mix(front, smoothstep(0.025, 0.97, front), 0.56);
+    let fringe = 4.0 * veil * (1.0 - veil);
+
+    // Low ground catches more mist. Ease across several height levels so
+    // the art on a ramp and the next terrace never pick different colours.
+    let valley = 1.0 - 0.27 * smoothstep(0.0, 120.0, height);
+    let grey = dot(rgb, vec3f(0.2126, 0.7152, 0.0722));
+    let muted = mix(rgb, vec3f(grey), 0.22 * veil);
+    let sky = vec3f(0.34, 0.413, 0.53) + 0.37 * (grey - 0.40);
+    let thickness = valley * (0.12 + 0.16 * cloud) * veil;
+    let base = mix(muted, sky, thickness);
+
+    // Soft shadow under a fold and a diffuse silver crest. In the interior
+    // the smaller changes in light preserve ore, roads and painted detail.
+    let relief = (cloud - 0.5) * 0.107 + slope * 0.036;
+    let scatter = relief * veil + fringe * (0.078 * cloud - 0.013);
+    let light = scatter * valley * (0.55 + 0.72 * grey);
+    let mist = clamp(base + vec3f(0.91, 0.98, 1.08) * light, vec3f(0.0), vec3f(1.0));
+    // Retain a little more contrast at the sight boundary than across
+    // broad stretches of remembered terrain.
+    return mix(rgb, mist, 0.56 + 0.11 * fringe);
+}
+
 // Continuous encoded-sRGB lighting evaluation driven by the sub-cell lepton
 // lightmap, eliminating 53/27-row palette quantization and RGB565 truncation.
 fn smooth_lit_encoded(
@@ -148,10 +208,23 @@ fn smooth_lit_encoded(
     let delta = sample_smooth_lightmap(leptons);
     let base_intensity = f32(bitcast<i32>(light.w)) / 1000.0;
     let raw_intensity = clamp(base_intensity + delta.a, 0.0, 2.0);
-    let a_factor = a_f / 127.0;
     let is_scheme = (light.y >> 31u) != 0u;
     let is_plain = (light.y & 0x40000000u) != 0u;
     let n = light.x >> 24u;
+
+    // The optional second channel follows fog alone, independently of
+    // lighting and shroud. Preserve team colours and unlit palette entries.
+    var fog = 0.0;
+    if tactical_a_source.fog_strength < 1000u && !is_scheme && n > 1u && a_f < 127.0 {
+        let pixel = tactical_a_pixel(position);
+        if all(pixel >= vec2i(0)) && all(pixel < vec2i(textureDimensions(tactical_a))) {
+            fog = textureLoad(tactical_a, pixel, 0).g;
+        }
+    }
+    // The stock fog costs about 31 light levels after the translucent
+    // adjustment. Return a quarter and never lift lamps above neutral.
+    let lift = 0.25 * min(31.0 * fog, max(127.0 - a_f, 0.0));
+    let a_factor = (a_f + lift) / 127.0;
 
     // `PaletteLight` stores exact 16-bit fixed-point RGB (`65535 == 1.0`) in
     // `light.xyz & 0x3ffffu`, preserving both `ColorScheme` retints and
@@ -205,6 +278,9 @@ fn smooth_lit_encoded(
             ) / 255.0 * min(a_factor, 1.0);
             out = out + cw * (vec3f(1.0) - out);
         }
+    }
+    if fog > 0.0 {
+        out = remembered_ground(out, fog, snapped, ground_row - snapped.y);
     }
     return out;
 }
