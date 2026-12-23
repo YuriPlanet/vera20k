@@ -78,16 +78,20 @@ fn rocket_structural_bridge_floor_and_deck(
 }
 
 /// The host-owned writes a pure Rocket Process plan may publish: the runtime,
-/// one `FootClass::SetLocation`, one body facing, and a same-bucket
-/// AircraftTracker cell update. Any Mark, display, tracker add/remove/bucket
-/// move, animation, sound, light, damage or UnInit request rejects the plan so
-/// the ordered loop runs the full host.
+/// one `FootClass::SetLocation`, one body facing, and an AircraftTracker cell
+/// update (within-bucket retention, or a bucket append committed with the
+/// shared order counter). Any Mark, display, tracker add/remove, animation,
+/// sound, light, damage or UnInit request rejects the plan so the ordered loop
+/// runs the full host.
 #[derive(Debug, Clone)]
 pub(crate) struct RocketStepPlan {
     pub(crate) runtime: RocketRuntime,
     pub(crate) location: Option<DriveCoord>,
     pub(crate) facing: Option<u16>,
     pub(crate) tracker_cell: Option<(i16, i16)>,
+    /// Set when the tracker cell crosses its 20x20 bucket, which appends with
+    /// the shared `next_air_tracker_order` counter at commit.
+    pub(crate) tracker_bucket: Option<u16>,
 }
 
 struct RocketPlanHost<'a> {
@@ -101,6 +105,7 @@ struct RocketPlanHost<'a> {
     planned_location: Option<DriveCoord>,
     planned_facing: Option<u16>,
     planned_tracker_cell: Option<(i16, i16)>,
+    planned_tracker_bucket: Option<u16>,
 }
 
 impl RocketPlanHost<'_> {
@@ -239,13 +244,12 @@ impl RocketHost for RocketPlanHost<'_> {
             self.entry.session.map_width(),
             self.entry.session.map_height(),
         );
-        // AircraftTracker::Update4138C0 (0x004138C0) only rewrites the
-        // retained cell without consuming an order when the object stays in
-        // its current 20x20 bucket. A bucket change appends at the tail using
-        // the shared order counter, so it stays in the ordered loop.
+        // AircraftTracker::Update4138C0 (0x004138C0) rewrites the retained
+        // cell, and when the 20x20 bucket changes appends at the tail using the
+        // shared order counter. The commit consumes that counter only when no
+        // earlier mover was deferred.
         if entity.air_spatial_bucket() != Some(bucket) {
-            self.failed.set(true);
-            return;
+            self.planned_tracker_bucket = Some(bucket);
         }
         self.planned_tracker_cell = Some(cell);
     }
@@ -340,6 +344,7 @@ pub(crate) fn plan_rocket_step(
         planned_location: None,
         planned_facing: None,
         planned_tracker_cell: None,
+        planned_tracker_bucket: None,
     };
     let mut next = runtime.clone();
     rocket_movement::process(&mut next, block, cmisl, &ext, &mut host);
@@ -351,6 +356,7 @@ pub(crate) fn plan_rocket_step(
         location: host.planned_location,
         facing: host.planned_facing,
         tracker_cell: host.planned_tracker_cell,
+        tracker_bucket: host.planned_tracker_bucket,
     })
 }
 

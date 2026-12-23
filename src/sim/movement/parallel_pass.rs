@@ -49,6 +49,7 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::world::EnterOrderCounter;
 use crate::sim::world::EntryReadContext;
 use crate::sim::world::entity_object_type;
 #[cfg(all(test, tests_sim_combat_d_z))]
@@ -561,6 +562,7 @@ impl MovementScratch {
         ares_form: bool,
         follow_ups_clear: bool,
         binary_frame: u32,
+        air_tracker_order: &mut EnterOrderCounter,
         candidates: &mut [MoveCandidate],
     ) {
         let Self {
@@ -673,6 +675,21 @@ impl MovementScratch {
                             deferred.push(idx);
                             continue;
                         }
+                        // An AircraftTracker bucket move appends with the shared
+                        // order counter. Consume it here only when every earlier
+                        // mover was pure; a later serial mover still runs after
+                        // this commit and takes the next order, matching slot
+                        // order. If an earlier mover is deferred or a follow-up
+                        // is pending, leave the Rocket to the ordered loop.
+                        let rocket_bucket_move = matches!(
+                            update,
+                            PureMove::RocketStep { step } if step.tracker_bucket.is_some()
+                        );
+                        if rocket_bucket_move && (!follow_ups_clear || !deferred.is_empty()) {
+                            candidate.outcome = Motion::Skipped;
+                            deferred.push(idx);
+                            continue;
+                        }
                         if !apply_pure_one(
                             entities,
                             occupancy,
@@ -685,6 +702,7 @@ impl MovementScratch {
                             overlay_grid,
                             ares_form,
                             binary_frame,
+                            air_tracker_order,
                             candidate.id,
                             *slot,
                             update,
@@ -3122,6 +3140,7 @@ fn apply_pure_one(
     overlay_grid: Option<&OverlayGrid>,
     ares_form: bool,
     binary_frame: u32,
+    air_tracker_order: &mut EnterOrderCounter,
     id: u64,
     slot: EntitySlot,
     update: &PureMove,
@@ -3154,6 +3173,10 @@ fn apply_pure_one(
             };
             if !applied {
                 return false;
+            }
+            if let Some(bucket) = step.tracker_bucket {
+                let order = air_tracker_order.next();
+                entities.set_air_membership(id, Some(bucket), order);
             }
         }
         PureMove::HoverIdle { step } => {

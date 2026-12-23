@@ -119,6 +119,7 @@ impl Simulation {
             rules.ares_form(),
             follow_ups_clear,
             self.session.binary_frame(),
+            &mut self.substrate.next_air_tracker_order,
             candidates,
         );
         let deferred = scratch.deferred();

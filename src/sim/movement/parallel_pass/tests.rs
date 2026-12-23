@@ -36,6 +36,7 @@ fn commit(
         ares_form,
         follow_ups_clear,
         sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
         &mut candidates,
     );
     let admitted = candidates
@@ -1938,8 +1939,9 @@ fn active_rocket_cruise_updates_tracker_cell_pure_and_matches_serial() {
 }
 
 #[test]
-fn rocket_bucket_crossing_stays_deferred() {
+fn rocket_bucket_crossing_is_pure_and_matches_serial() {
     let (mut sim, rules, id) = rocket_cruise_fixture(29, 32);
+    let before_order = sim.substrate.next_air_tracker_order.current();
     let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
     let candidates = [MoveCandidate::new(id, slot, false)];
     let (admitted, deferred) = {
@@ -1948,11 +1950,154 @@ fn rocket_bucket_crossing_stays_deferred() {
         let mut rests = 0;
         commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
     };
-    assert_eq!(admitted, vec![false]);
     assert_eq!(
-        deferred,
-        vec![0],
-        "an AircraftTracker bucket move consumes the shared order and stays serial"
+        admitted,
+        vec![true],
+        "an AircraftTracker bucket move with no earlier deferred mover is pure"
+    );
+    assert!(
+        deferred.is_empty(),
+        "the bucket move must not enter the serial loop"
+    );
+    assert_eq!(
+        sim.substrate.next_air_tracker_order.current(),
+        before_order + 1,
+        "the bucket move must consume one shared order"
+    );
+    let actual = sim.substrate.entities.get(id).unwrap();
+    assert_eq!(actual.air_tracker_cell(), (30, 24));
+    let actual_runtime = actual.locomotor.as_ref().unwrap().rocket_runtime().unwrap();
+
+    let (mut serial, serial_rules, serial_id) = rocket_cruise_fixture(29, 32);
+    serial.process_rocket(
+        serial_id,
+        &serial_rules,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    let expected_runtime = expected
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .rocket_runtime()
+        .unwrap();
+    assert_eq!(
+        actual_runtime, expected_runtime,
+        "pure bucket crossing must match serial Process"
+    );
+    assert_eq!(actual.air_tracker_cell(), expected.air_tracker_cell());
+    assert_eq!(actual.air_spatial_bucket(), expected.air_spatial_bucket());
+    assert_eq!(
+        actual.air_spatial_enter_order(),
+        expected.air_spatial_enter_order(),
+        "pure bucket crossing must append with the same order"
+    );
+    assert_eq!(
+        sim.substrate.next_air_tracker_order.current(),
+        serial.substrate.next_air_tracker_order.current()
+    );
+    assert_eq!(
+        (
+            actual.position.rx(),
+            actual.position.ry(),
+            actual.position.exact_z_leptons()
+        ),
+        (
+            expected.position.rx(),
+            expected.position.ry(),
+            expected.position.exact_z_leptons()
+        )
+    );
+}
+
+fn spawn_moving_jumpjet(sim: &mut Simulation, rules: &RuleSet) -> u64 {
+    let id = sim
+        .spawn_object("ROCKETCRUISE", "Americans", 10, 10, 0, rules)
+        .expect("jumpjet placeholder");
+    let mut loco = LocomotorState::for_test_kind(LocomotorKind::Jumpjet);
+    let runtime = loco.jumpjet_runtime_mut().expect("jumpjet runtime");
+    runtime.link(&crate::rules::jumpjet_params::JumpjetParams {
+        turn_rate: 4,
+        speed: crate::util::fixed_math::SimFixed::from_num(14),
+        climb: 5.0,
+        crash: 5.0,
+        height: 500,
+        accel: 2.0,
+        wobbles: 0.15,
+        deviation: 40,
+        no_wobbles: false,
+    });
+    *runtime = runtime
+        .clone()
+        .with_phase_for_test(
+            crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_TRANSLATE,
+        )
+        .with_moving_for_test(true);
+    sim.substrate.entities.get_mut(id).unwrap().locomotor = Some(loco);
+    id
+}
+
+#[test]
+fn rocket_bucket_crossing_before_later_deferred_mover_is_pure() {
+    let (mut sim, rules, rocket_id) = rocket_cruise_fixture(29, 32);
+    let jumpjet_id = spawn_moving_jumpjet(&mut sim, &rules);
+    let jumpjet_slot = sim
+        .substrate
+        .entities
+        .get_in_hot_slot(jumpjet_id)
+        .unwrap()
+        .0;
+    let rocket_slot = sim.substrate.entities.get_in_hot_slot(rocket_id).unwrap().0;
+    let candidates = [
+        MoveCandidate::new(rocket_id, rocket_slot, false),
+        MoveCandidate::new(jumpjet_id, jumpjet_slot, false),
+    ];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(
+        admitted,
+        vec![true, false],
+        "a bucket move before a later deferred mover keeps its serial order"
+    );
+    assert_eq!(deferred, vec![1]);
+}
+
+#[test]
+fn rocket_bucket_crossing_after_earlier_deferred_mover_stays_deferred() {
+    let (mut sim, rules, rocket_id) = rocket_cruise_fixture(29, 32);
+    let jumpjet_id = spawn_moving_jumpjet(&mut sim, &rules);
+    let jumpjet_slot = sim
+        .substrate
+        .entities
+        .get_in_hot_slot(jumpjet_id)
+        .unwrap()
+        .0;
+    let rocket_slot = sim.substrate.entities.get_in_hot_slot(rocket_id).unwrap().0;
+    let candidates = [
+        MoveCandidate::new(jumpjet_id, jumpjet_slot, false),
+        MoveCandidate::new(rocket_id, rocket_slot, false),
+    ];
+    let before_order = sim.substrate.next_air_tracker_order.current();
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(
+        admitted,
+        vec![false, false],
+        "a bucket move after an earlier deferred mover waits for serial order"
+    );
+    assert_eq!(deferred, vec![0, 1]);
+    assert_eq!(
+        sim.substrate.next_air_tracker_order.current(),
+        before_order,
+        "the deferred bucket move must not consume its order during commit"
     );
 }
 
