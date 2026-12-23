@@ -1132,15 +1132,10 @@ fn hover_spin_tail(
     let drop = was_spinning
         && substrate.entities.get(id).is_some_and(|entity| {
             runtime(entity).is_some_and(|h| !h.is_shove_turning())
-                && resolved_terrain.as_ref().is_some_and(|terrain| {
-                    let cells = NativeCellQuery::canonical(terrain);
-                    let at = ground_pose::position_world_coord(&entity.position);
-                    let cell = cells.lookup_world(at.x, at.y);
-                    cells.land_type(cell) == 2
-                        && ground_pose::query_ground_height(&cells, at).is_ok_and(|floor| {
-                            at.z < floor.wrapping_add(GROUND_LEVEL_HEIGHT_LEPTONS)
-                        })
-                })
+                && hover_shove_end_drops(
+                    ground_pose::position_world_coord(&entity.position),
+                    resolved_terrain.as_ref(),
+                )
         });
     if drop {
         drop_as_bomb(
@@ -1163,6 +1158,20 @@ fn hover_spin_tail(
             crate::sim::world::UninitContext::new(rules).with_effects(effects),
         );
     }
+}
+
+/// `0x00514B49..0x00514C0C`: a shove turn that ends over water below
+/// floor+104 drops the Foot as a bomb. Shared by the serial tail and the pure
+/// planner so both decide from the same post-altitude location.
+fn hover_shove_end_drops(at: DriveCoord, terrain: Option<&ResolvedTerrainGrid>) -> bool {
+    let Some(terrain) = terrain else {
+        return false;
+    };
+    let cells = NativeCellQuery::canonical(terrain);
+    let cell = cells.lookup_world(at.x, at.y);
+    cells.land_type(cell) == 2
+        && ground_pose::query_ground_height(&cells, at)
+            .is_ok_and(|floor| at.z < floor.wrapping_add(GROUND_LEVEL_HEIGHT_LEPTONS))
 }
 
 impl Simulation {
@@ -1310,22 +1319,21 @@ impl Simulation {
     }
 }
 
-/// A stationary Hover whose Process tail is only the altitude controller:
-/// the runtime altitude step and `SetHeight` with its mark byte cleared.
+/// A stationary Hover whose Process tail is only the altitude controller and
+/// the shove-turn spin tail.
 #[derive(Debug, Clone)]
 pub(crate) struct HoverIdlePlan {
     pub(crate) runtime: HoverRuntime,
     pub(crate) height: i32,
     pub(crate) on_bridge: bool,
-    /// Body facing snap from a powered shove turn that stays spinning this
-    /// frame (514AE5..514B47).
+    /// Body facing snap from a powered shove turn (514AE5..514B47).
     pub(crate) facing: Option<u16>,
 }
 
 /// Plan `HoverLocomotionClass::Process` (0x00514310) for a stationary Hover.
-/// Shove turns that stay powered and keep spinning only step the shove
-/// counter and snap body facing; turns that stop, lose power, or remain moving
-/// take the serial Process.
+/// The altitude controller is pure, and a shove turn is pure unless ending it
+/// over water invokes `drop_as_bomb`; moving Hovers still take the serial
+/// Process.
 pub(crate) fn plan_hover_idle_step(
     entry: crate::sim::world::EntryReadContext<'_>,
     id: u64,
@@ -1354,21 +1362,38 @@ pub(crate) fn plan_hover_idle_step(
     let scenario_id = entity.native_unique_id();
     let mut next = hover.clone();
     let visible = next.altitude_step(height, climbing, scenario_id, frame as i32, powered, rules);
-    let facing = if hover.is_shove_turning() {
-        // 514AE5..514B47 runs after 513D20 set the altitude. Keep only turns
-        // that stay powered and do not reach shove_steps == 0 (whose water
-        // drop calls drop_as_bomb and is serial).
-        let powered_after = powered || visible > 0;
-        let steps = hover.shove_steps();
-        if !powered_after || steps.abs() <= 1 {
-            return None;
+    let mut post_position = entity.position;
+    post_position.set_height(status.on_bridge(), visible, terrain, None);
+    let at = ground_pose::position_world_coord(&post_position);
+    let was_spinning = hover.is_shove_turning();
+    let facing = if was_spinning {
+        // 514AE5..514B47 runs after 513D20 set the altitude. `hover_is_powered`
+        // reads the base power flag or the post-altitude GetHeight.
+        let post_height = if post_position.exact_z_leptons().is_some() {
+            let cells = terrain.map(NativeCellQuery::canonical);
+            super::super::air_movement::object_height_in_query(
+                at,
+                status.on_bridge(),
+                cells.as_ref(),
+            )
+        } else {
+            0
+        };
+        if powered || post_height > 0 {
+            let steps = hover.shove_steps();
+            let current = entry.entities.body_facing_current(id, frame)?;
+            next.pay_shove_steps(steps.signum());
+            Some(current.wrapping_add((steps << 8) as u16))
+        } else {
+            next.stop_shove_turning();
+            None
         }
-        let current = entry.entities.body_facing_current(id, frame)?;
-        next.pay_shove_steps(steps.signum());
-        Some(current.wrapping_add((steps << 8) as u16))
     } else {
         None
     };
+    if was_spinning && !next.is_shove_turning() && hover_shove_end_drops(at, terrain) {
+        return None;
+    }
     Some(HoverIdlePlan {
         runtime: next,
         height: visible,
