@@ -843,6 +843,7 @@ fn start_native_watchdog() {
                     None => {}
                 }
                 let backlog = crate::util::logging::log_queue_backlog();
+                crate::util::diagnostics::tick_watchdog(monotonic_millis());
                 if backlog > 0 {
                     let since = *log_backlog_since.get_or_insert(now);
                     let stalled_for = now.saturating_duration_since(since);

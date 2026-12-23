@@ -737,7 +737,12 @@ impl FramePassLog {
         let rested = since.is_none_or(|since| since >= Duration::from_secs(1));
         let first = self.frames <= Self::FIRST_FRAMES;
         let grew = (passes > self.max_passes || slower) && rested;
-        let due = since.is_some_and(|since| since >= Self::SUMMARY_EVERY);
+        let every = if crate::util::diagnostics::is_active() {
+            Duration::from_secs(5)
+        } else {
+            Self::SUMMARY_EVERY
+        };
+        let due = since.is_some_and(|since| since >= every);
         if let Some(ms) = gpu_ms {
             self.slowest_gpu_ms = self.slowest_gpu_ms.max(ms);
         }

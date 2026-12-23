@@ -65,6 +65,8 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 # Identify a moved directory by its volume and file index even after a drive-letter change.
 winapi-util = "=0.1.11"
+# Query the Windows Event Log directly for crash diagnostics.
+windows-sys = { version = "0.61", features = ["Win32_System_EventLog"] }
 
 [dev-dependencies]
 # Native binary64 test values must survive their JSON decimal transport exactly.

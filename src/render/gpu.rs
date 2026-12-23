@@ -1239,6 +1239,7 @@ pub fn lost_device() -> Option<&'static str> {
 fn watch_device_loss(device: &wgpu::Device) {
     device.set_device_lost_callback(move |reason, message| {
         log::error!("Graphics device lost ({reason:?}): {message}");
+        vera20k_util::util::diagnostics::request_system_events_for_current_run("GPU device lost");
         let _ = LOST_DEVICE.set(message);
     });
     let logged = std::sync::atomic::AtomicBool::new(false);

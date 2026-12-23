@@ -1,0 +1,1076 @@
+//! `--export-diagnostics`: builds a local, redacted diagnostics directory from
+//! what the game already wrote under `logs/`. Nothing is uploaded and the
+//! command prints exactly one JSON line to stdout on success.
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use flate2::read::GzDecoder;
+
+use super::mode;
+
+const ARCHIVE_LIMIT: usize = 5;
+const CRASH_RUN_LIMIT: usize = 3;
+const MAX_TEXT_FILE_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_ENV_VALUE_CHARS: usize = 240;
+
+/// What the CLI returns on success; printed as one JSON line.
+#[derive(Debug, Clone)]
+pub struct ExportReport {
+    pub exported_to: PathBuf,
+    pub files: Vec<String>,
+    pub size_bytes: u64,
+}
+
+/// Entry point used by `main` before the worker pool or logger starts.
+/// Returns `None` when `--export-diagnostics` was not requested.
+pub fn try_export_cli(args: &[OsString]) -> Option<i32> {
+    if !args.iter().any(|arg| arg == "--export-diagnostics") {
+        return None;
+    }
+    let parsed = match parse_export_args(args) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("error: {error}");
+            eprintln!("usage: vera20k --export-diagnostics [DIR] [--quiet] [--include-replay]");
+            return Some(2);
+        }
+    };
+    let log_dir = std::env::current_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join("logs");
+    match export_diagnostics(
+        &log_dir,
+        parsed.destination.as_deref(),
+        parsed.include_replay,
+    ) {
+        Ok(report) => {
+            let json = export_report_json(&report);
+            println!("{json}");
+            if !parsed.quiet {
+                eprintln!(
+                    "Exported {} files ({} bytes) to {}",
+                    report.files.len(),
+                    report.size_bytes,
+                    report.exported_to.display()
+                );
+            }
+            Some(0)
+        }
+        Err(error) => {
+            eprintln!("error: could not export diagnostics: {error}");
+            Some(1)
+        }
+    }
+}
+
+#[derive(Debug)]
+struct ExportArgs {
+    destination: Option<PathBuf>,
+    quiet: bool,
+    include_replay: bool,
+}
+
+fn parse_export_args(args: &[OsString]) -> Result<ExportArgs, String> {
+    let mut parsed = ExportArgs {
+        destination: None,
+        quiet: false,
+        include_replay: false,
+    };
+    let mut saw_export = false;
+    for raw in args {
+        let arg = raw.to_string_lossy();
+        match arg.as_ref() {
+            "--export-diagnostics" => {
+                if saw_export {
+                    return Err("--export-diagnostics was given more than once".to_owned());
+                }
+                saw_export = true;
+            }
+            "--quiet" => parsed.quiet = true,
+            "--include-replay" => parsed.include_replay = true,
+            other if other.starts_with('-') => {
+                return Err(format!(
+                    "unexpected option for --export-diagnostics: {other}"
+                ));
+            }
+            other => {
+                if parsed.destination.is_some() {
+                    return Err("only one output directory may be given".to_owned());
+                }
+                parsed.destination = Some(PathBuf::from(other));
+            }
+        }
+    }
+    if !saw_export {
+        return Err("--export-diagnostics was not given".to_owned());
+    }
+    Ok(parsed)
+}
+
+fn export_report_json(report: &ExportReport) -> String {
+    serde_json::json!({
+        "exported_to": report.exported_to,
+        "files": report.files,
+        "size_bytes": report.size_bytes,
+    })
+    .to_string()
+}
+
+pub fn export_diagnostics(
+    log_dir: &Path,
+    destination: Option<&Path>,
+    include_replay: bool,
+) -> Result<ExportReport, String> {
+    if !log_dir.is_dir() {
+        return Err(format!(
+            "log directory does not exist: {}",
+            log_dir.display()
+        ));
+    }
+    let destination = match destination {
+        Some(path) => path.to_path_buf(),
+        None => log_dir.join(default_directory_name()),
+    };
+    let destination = std::path::absolute(&destination)
+        .map_err(|error| format!("could not resolve output directory: {error}"))?;
+    std::fs::create_dir_all(&destination)
+        .map_err(|error| format!("could not create {}: {error}", destination.display()))?;
+
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
+    let mut writer = PackageWriter {
+        root: destination.clone(),
+        home,
+        files: BTreeMap::new(),
+    };
+
+    collect_logs(log_dir, &mut writer)?;
+    collect_sessions(log_dir, &mut writer)?;
+    collect_crashes(log_dir, &mut writer, include_replay)?;
+    if include_replay {
+        collect_replays(log_dir, &mut writer)?;
+    }
+    writer.write_text("environment.txt", &environment_summary())?;
+    writer.write_text("settings-summary.txt", &settings_summary(log_dir))?;
+    writer.write_text("README.txt", &package_readme(include_replay))?;
+
+    let files: Vec<String> = writer.files.keys().cloned().collect();
+    let size_bytes = writer.files.values().sum();
+    Ok(ExportReport {
+        exported_to: destination,
+        files,
+        size_bytes,
+    })
+}
+
+fn default_directory_name() -> String {
+    let timestamp = crate::util::logging::utc_timestamp(SystemTime::now());
+    let compact: String = timestamp
+        .chars()
+        .filter(|ch| *ch != '-' && *ch != ':')
+        .collect();
+    format!("diagnostics-{compact}")
+}
+
+struct PackageWriter {
+    root: PathBuf,
+    home: Option<PathBuf>,
+    files: BTreeMap<String, u64>,
+}
+
+impl PackageWriter {
+    fn write_text(&mut self, relative: &str, text: &str) -> Result<(), String> {
+        let sanitized = sanitize_text(text, self.home.as_deref());
+        self.write_bytes(relative, sanitized.as_bytes())
+    }
+
+    fn write_bytes(&mut self, relative: &str, bytes: &[u8]) -> Result<(), String> {
+        let path = self.root.join(relative);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+        }
+        std::fs::write(&path, bytes)
+            .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+        self.files
+            .insert(relative.replace('\\', "/"), bytes.len() as u64);
+        Ok(())
+    }
+
+    fn copy_file(&mut self, source: &Path, relative: &str) -> Result<(), String> {
+        let bytes = std::fs::read(source)
+            .map_err(|error| format!("could not read {}: {error}", source.display()))?;
+        if is_text_path(source) {
+            let text = String::from_utf8_lossy(&bytes);
+            self.write_text(relative, &text)
+        } else {
+            self.write_bytes(relative, &bytes)
+        }
+    }
+}
+
+fn is_text_path(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
+        return false;
+    };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "txt" | "log" | "json" | "md" | "ini" | "toml" | "xml" | "csv" | "yaml" | "yml"
+    )
+}
+
+fn modified_time(path: &Path) -> SystemTime {
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .unwrap_or(SystemTime::UNIX_EPOCH)
+}
+
+fn recent_files(dir: &Path, predicate: impl Fn(&Path) -> bool, limit: usize) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file() && predicate(path))
+        .collect();
+    files.sort_by_key(|path| std::cmp::Reverse(modified_time(path)));
+    files.truncate(limit);
+    files
+}
+
+fn collect_logs(log_dir: &Path, writer: &mut PackageWriter) -> Result<(), String> {
+    for name in ["ra2.log", "ra2-emergency.log"] {
+        let source = log_dir.join(name);
+        if source.is_file() {
+            writer.copy_file(&source, &format!("logs/{name}"))?;
+        }
+    }
+    let archives = recent_files(
+        log_dir,
+        |path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("ra2-") && name.ends_with(".log.gz"))
+        },
+        ARCHIVE_LIMIT,
+    );
+    for archive in archives {
+        let Some(name) = archive.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let output_name = name.strip_suffix(".gz").unwrap_or(name);
+        match read_gzip_text(&archive) {
+            Some(text) => writer.write_text(&format!("logs/{output_name}"), &text)?,
+            None => {
+                // Keep a broken archive as bytes so support can still inspect it.
+                writer.copy_file(&archive, &format!("logs/{name}"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn read_gzip_text(path: &Path) -> Option<String> {
+    let file = std::fs::File::open(path).ok()?;
+    let decoder = GzDecoder::new(file);
+    let mut bytes = Vec::new();
+    decoder
+        .take(MAX_TEXT_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_TEXT_FILE_BYTES {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn collect_sessions(log_dir: &Path, writer: &mut PackageWriter) -> Result<(), String> {
+    let Ok(entries) = std::fs::read_dir(log_dir) else {
+        return Ok(());
+    };
+    let mut sessions: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name == "session.json" || name.ends_with("-session.json"))
+        })
+        .collect();
+    sessions.sort();
+    for session in sessions {
+        if let Some(name) = session.file_name().and_then(|name| name.to_str()) {
+            writer.copy_file(&session, &format!("logs/{name}"))?;
+        }
+    }
+    Ok(())
+}
+
+fn collect_crashes(
+    log_dir: &Path,
+    writer: &mut PackageWriter,
+    include_replay: bool,
+) -> Result<(), String> {
+    let crashes = log_dir.join("crashes");
+    let Ok(entries) = std::fs::read_dir(&crashes) else {
+        return Ok(());
+    };
+    let mut runs: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    runs.sort_by_key(|path| std::cmp::Reverse(modified_time(path)));
+    runs.truncate(CRASH_RUN_LIMIT);
+    for run in runs {
+        let Some(run_name) = run.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        collect_crash_tree(&run, &format!("crashes/{run_name}"), writer)?;
+        if include_replay {
+            copy_replay_reference(&run, writer)?;
+        }
+    }
+    Ok(())
+}
+
+fn collect_crash_tree(
+    dir: &Path,
+    relative: &str,
+    writer: &mut PackageWriter,
+) -> Result<(), String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Ok(());
+    };
+    let mut entries: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
+    entries.sort();
+    for path in entries {
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let child_relative = format!("{relative}/{name}");
+        if meta.is_dir() {
+            collect_crash_tree(&path, &child_relative, writer)?;
+        } else if meta.is_file() {
+            writer.copy_file(&path, &child_relative)?;
+        }
+    }
+    Ok(())
+}
+
+fn collect_replays(log_dir: &Path, writer: &mut PackageWriter) -> Result<(), String> {
+    copy_replay_reference(log_dir, writer)
+}
+
+fn copy_replay_reference(dir: &Path, writer: &mut PackageWriter) -> Result<(), String> {
+    let reference = dir.join("replay.txt");
+    let Ok(text) = std::fs::read_to_string(&reference) else {
+        return Ok(());
+    };
+    let Some(path_line) = text.lines().find_map(|line| {
+        line.trim().strip_prefix("replay=").or_else(|| {
+            let trimmed = line.trim();
+            (!trimmed.is_empty() && !trimmed.contains('=')).then_some(trimmed)
+        })
+    }) else {
+        return Ok(());
+    };
+    let replay_path = PathBuf::from(path_line.trim());
+    let replay_path = if replay_path.is_absolute() {
+        replay_path
+    } else {
+        dir.join(&replay_path)
+    };
+    if !replay_path.is_file() {
+        return Ok(());
+    }
+    let Some(name) = replay_path.file_name().and_then(|name| name.to_str()) else {
+        return Ok(());
+    };
+    writer.write_bytes(
+        &format!("replays/{name}"),
+        &std::fs::read(&replay_path)
+            .map_err(|error| format!("could not read replay {}: {error}", replay_path.display()))?,
+    )
+}
+
+fn environment_summary() -> String {
+    let mut text = String::new();
+    text.push_str(&format!(
+        "generated_at_utc={}\n",
+        crate::util::logging::utc_timestamp(SystemTime::now())
+    ));
+    text.push_str(&format!("version={}\n", crate::util::version::GAME_VERSION));
+    text.push_str(&format!(
+        "build_hash={}\n",
+        option_env!("VERA20K_NETWORK_BUILD").unwrap_or("unknown")
+    ));
+    text.push_str(&format!("os={}\n", std::env::consts::OS));
+    text.push_str(&format!("arch={}\n", std::env::consts::ARCH));
+    text.push_str(&format!(
+        "diagnostic_mode={}\n",
+        if mode::is_active() {
+            "active"
+        } else {
+            "inactive"
+        }
+    ));
+    text.push_str(&format!("diagnostic_ttl_secs={}\n", mode::ttl_secs()));
+    for key in [
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XDG_SESSION_TYPE",
+        "SESSIONNAME",
+        "RUST_LOG",
+    ] {
+        if let Ok(value) = std::env::var(key) {
+            let value: String = value.chars().take(MAX_ENV_VALUE_CHARS).collect();
+            text.push_str(&format!("{key}={value}\n"));
+        }
+    }
+    text
+}
+
+fn find_vera_ini(log_dir: &Path) -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(parent) = log_dir.parent() {
+        candidates.push(parent.join("VERA.INI"));
+    }
+    candidates.push(log_dir.join("VERA.INI"));
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("VERA.INI"));
+    }
+    candidates.into_iter().find(|path| path.is_file())
+}
+
+fn settings_summary(log_dir: &Path) -> String {
+    let Some(path) = find_vera_ini(log_dir) else {
+        return "settings_source=VERA.INI\nnote=not found next to logs\n".to_owned();
+    };
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return "settings_source=VERA.INI\nnote=unreadable\n".to_owned();
+    };
+    format!(
+        "settings_source=VERA.INI\nsettings_fields=selected graphics/audio/network fields only\n{}",
+        summarize_settings(&text)
+    )
+}
+
+/// Keep only diagnostic graphics/audio/network fields from VERA.INI. Account
+/// names, handles, paths and any token-like keys are left out entirely.
+pub(crate) fn summarize_settings(ini: &str) -> String {
+    const ALLOWED_SECTIONS: &[&str] =
+        &["video", "graphics", "render", "display", "audio", "network"];
+    const SECRET_WORDS: &[&str] = &[
+        "user",
+        "name",
+        "handle",
+        "email",
+        "token",
+        "ticket",
+        "password",
+        "passwd",
+        "secret",
+        "account",
+        "credential",
+        "key",
+        "dir",
+        "path",
+    ];
+    let mut out = String::new();
+    let mut section = String::new();
+    let mut count = 0usize;
+    for raw in ini.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with(';') || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            section = line[1..line.len() - 1].trim().to_ascii_lowercase();
+            continue;
+        }
+        if !ALLOWED_SECTIONS.contains(&section.as_str()) || count >= 120 {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let lower_key = key.to_ascii_lowercase();
+        if key.is_empty() || SECRET_WORDS.iter().any(|word| lower_key.contains(word)) {
+            continue;
+        }
+        let value = value.trim();
+        out.push_str(&format!("[{section}] {key}={value}\n"));
+        count += 1;
+    }
+    if out.is_empty() {
+        out.push_str("note=no diagnostic settings found in the selected sections\n");
+    }
+    out
+}
+
+fn package_readme(include_replay: bool) -> String {
+    let replay_note = if include_replay {
+        "Replay files were included because --include-replay was given."
+    } else {
+        "Replay data is not included; a crash report records only its path."
+    };
+    format!(
+        "VERA20k diagnostics package\n\
+         \n\
+         Contents: current and recent logs, session records, recent crashes (up to {CRASH_RUN_LIMIT}),\n\
+         system.txt files, environment.txt and settings-summary.txt.\n\
+         {replay_note}\n\
+         \n\
+         Privacy: home-directory prefixes are replaced with ~; Authorization/Bearer values,\n\
+         launch tickets, relay grants and token/password fields are replaced with <redacted>.\n\
+         VERA.INI is not copied whole: only selected graphics/audio/network fields are kept.\n\
+         Minidumps are binary and are copied as-is; review the package before sharing it.\n\
+         Nothing is uploaded automatically.\n"
+    )
+}
+
+// --- Redaction -----------------------------------------------------------
+
+fn is_key_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'
+}
+
+fn find_ascii_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
+    let hay = haystack.as_bytes();
+    let needle = needle.as_bytes();
+    if needle.is_empty() || hay.len() < needle.len() {
+        return None;
+    }
+    (0..=hay.len() - needle.len()).find(|&index| {
+        hay[index..index + needle.len()]
+            .iter()
+            .zip(needle.iter())
+            .all(|(a, b)| a.eq_ignore_ascii_case(b))
+    })
+}
+
+fn is_value_delimiter(byte: u8) -> bool {
+    byte <= b' '
+        || matches!(
+            byte,
+            b'"' | b'\'' | b',' | b';' | b'&' | b'}' | b']' | b')' | b'<' | b'>'
+        )
+}
+
+fn redact_bearer_tokens(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(position) = find_ascii_case_insensitive(rest, "bearer") {
+        let preceding_ok = rest[..position]
+            .chars()
+            .next_back()
+            .is_none_or(|ch| !is_key_char(ch));
+        let after_word = &rest[position + "bearer".len()..];
+        if !preceding_ok || after_word.chars().next().is_some_and(|ch| is_key_char(ch)) {
+            out.push_str(&rest[..position + "bearer".len()]);
+            rest = after_word;
+            continue;
+        }
+        let bytes = after_word.as_bytes();
+        let mut token_start = 0;
+        while token_start < bytes.len()
+            && (bytes[token_start] == b' ' || bytes[token_start] == b'\t')
+        {
+            token_start += 1;
+        }
+        if token_start >= bytes.len() || is_value_delimiter(bytes[token_start]) {
+            out.push_str(&rest[..position + "bearer".len()]);
+            rest = after_word;
+            continue;
+        }
+        let mut token_end = token_start;
+        while token_end < bytes.len() && !is_value_delimiter(bytes[token_end]) {
+            token_end += 1;
+        }
+        out.push_str(&rest[..position + "bearer".len()]);
+        out.push_str(&after_word[..token_start]);
+        out.push_str("<redacted>");
+        rest = &after_word[token_end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn redact_authorization_line(line: &str) -> String {
+    let Some(position) = find_ascii_case_insensitive(line, "authorization") else {
+        return line.to_owned();
+    };
+    let after_key = position + "authorization".len();
+    let bytes = line.as_bytes();
+    let mut cursor = after_key;
+    if matches!(bytes.get(cursor), Some(b'"' | b'\'')) {
+        cursor += 1;
+    }
+    while matches!(bytes.get(cursor), Some(b' ' | b'\t')) {
+        cursor += 1;
+    }
+    if !matches!(bytes.get(cursor), Some(b':' | b'=')) {
+        return line.to_owned();
+    }
+    cursor += 1;
+    while matches!(bytes.get(cursor), Some(b' ' | b'\t')) {
+        cursor += 1;
+    }
+    if cursor >= bytes.len() {
+        return line.to_owned();
+    }
+    let mut output = String::with_capacity(line.len());
+    if matches!(bytes.get(cursor), Some(b'"' | b'\'')) {
+        let quote = bytes[cursor];
+        let value_start = cursor + 1;
+        if let Some(end_rel) = line[value_start..].find(quote as char) {
+            output.push_str(&line[..value_start]);
+            output.push_str("<redacted>");
+            output.push_str(&line[value_start + end_rel..]);
+            return output;
+        }
+    }
+    output.push_str(&line[..cursor]);
+    output.push_str("<redacted>");
+    output
+}
+
+fn redact_one_key(line: &str, key: &str, drop_key_name: bool) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(position) = find_ascii_case_insensitive(rest, key) {
+        let before_ok = rest[..position]
+            .chars()
+            .next_back()
+            .is_none_or(|ch| !is_key_char(ch));
+        let after_key = &rest[position + key.len()..];
+        let after_ok = after_key.chars().next().is_none_or(|ch| !is_key_char(ch));
+        if !before_ok || !after_ok {
+            out.push_str(&rest[..position + key.len()]);
+            rest = after_key;
+            continue;
+        }
+        let bytes = after_key.as_bytes();
+        let mut cursor = 0;
+        if matches!(bytes.get(cursor), Some(b'"' | b'\'')) {
+            cursor += 1;
+        }
+        while matches!(bytes.get(cursor), Some(b' ' | b'\t')) {
+            cursor += 1;
+        }
+        if !matches!(bytes.get(cursor), Some(b':' | b'=')) {
+            out.push_str(&rest[..position + key.len()]);
+            rest = after_key;
+            continue;
+        }
+        cursor += 1;
+        while matches!(bytes.get(cursor), Some(b' ' | b'\t')) {
+            cursor += 1;
+        }
+        let value_start = cursor;
+        let quote = match bytes.get(cursor) {
+            Some(b'"' | b'\'') => {
+                let quote = bytes[cursor];
+                cursor += 1;
+                Some(quote)
+            }
+            _ => None,
+        };
+        let key_slice = if drop_key_name {
+            "<redacted>"
+        } else {
+            &rest[position..position + key.len()]
+        };
+        if let Some(quote) = quote {
+            let Some(end_rel) = after_key[cursor..].find(quote as char) else {
+                // Unterminated quote: redact to end of line.
+                out.push_str(&rest[..position]);
+                out.push_str(key_slice);
+                out.push_str(&after_key[..value_start]);
+                out.push_str(&format!("{}<redacted>", quote as char));
+                rest = "";
+                continue;
+            };
+            let end = cursor + end_rel;
+            out.push_str(&rest[..position]);
+            out.push_str(key_slice);
+            out.push_str(&after_key[..value_start]);
+            out.push(quote as char);
+            out.push_str("<redacted>");
+            out.push(quote as char);
+            rest = &after_key[end + 1..];
+        } else {
+            let mut end = value_start;
+            while end < bytes.len() && !is_value_delimiter(bytes[end]) {
+                end += 1;
+            }
+            if end == value_start {
+                out.push_str(&rest[..position + key.len()]);
+                rest = after_key;
+                continue;
+            }
+            out.push_str(&rest[..position]);
+            out.push_str(key_slice);
+            out.push_str(&after_key[..value_start]);
+            out.push_str("<redacted>");
+            rest = &after_key[end..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn redact_named_keys(line: &str) -> String {
+    const KEYS: &[&str] = &[
+        "launch_ticket",
+        "relay_grant",
+        "access_token",
+        "refresh_token",
+        "password",
+        "passwd",
+        "token",
+        "ticket",
+        "grant",
+        "secret",
+        "cookie",
+        "credential",
+        "credentials",
+    ];
+    let mut line = line.to_owned();
+    for key in KEYS {
+        line = redact_one_key(&line, key, matches!(*key, "launch_ticket" | "relay_grant"));
+    }
+    line
+}
+
+fn is_path_boundary(byte: Option<&u8>) -> bool {
+    byte.is_none_or(|byte| {
+        byte.is_ascii_whitespace()
+            || matches!(
+                byte,
+                b'"' | b'\'' | b'(' | b'[' | b'{' | b'=' | b':' | b',' | b';' | b'/'
+            )
+    })
+}
+
+fn path_user_length(bytes: &[u8], start: usize, stop_at_slash: bool) -> Option<usize> {
+    let mut end = start;
+    while end < bytes.len() {
+        let byte = bytes[end];
+        if byte == b'\\'
+            || byte == b'/'
+            || (!stop_at_slash && is_value_delimiter(byte))
+            || (stop_at_slash && byte <= b' ')
+        {
+            break;
+        }
+        end += 1;
+    }
+    (end > start).then_some(end)
+}
+
+fn match_path_root(bytes: &[u8], index: usize) -> Option<usize> {
+    if !is_path_boundary(index.checked_sub(1).and_then(|i| bytes.get(i))) {
+        return None;
+    }
+    let tail = &bytes[index..];
+    // C:\Users\<name>, C:/Users/<name>, and JSON-escaped C:\\Users\\<name>
+    if tail.len() >= 9
+        && tail[0].is_ascii_alphabetic()
+        && tail[1] == b':'
+        && matches!(tail[2], b'\\' | b'/')
+    {
+        // Logs sometimes embed Windows paths in JSON, where each backslash
+        // is doubled. Skip any extra separators before the `Users` segment.
+        let mut users_start = 3;
+        while users_start < 8 && users_start < tail.len() && tail[users_start] == b'\\' {
+            users_start += 1;
+        }
+        if users_start + 6 <= tail.len()
+            && tail[users_start..users_start + 5].eq_ignore_ascii_case(b"Users")
+            && matches!(tail[users_start + 5], b'\\' | b'/')
+        {
+            let mut user_start = users_start + 6;
+            while user_start < tail.len() && tail[user_start] == b'\\' {
+                user_start += 1;
+            }
+            let user_end = path_user_length(bytes, index + user_start, false)?;
+            return Some(user_end - index);
+        }
+    }
+    // /home/<name> and /Users/<name>
+    for prefix in [b"/home/".as_slice(), b"/Users/".as_slice()] {
+        if tail.len() > prefix.len() && tail[..prefix.len()].eq_ignore_ascii_case(prefix) {
+            let user_start = prefix.len();
+            let user_end = path_user_length(bytes, index + user_start, true)?;
+            return Some(user_end - index);
+        }
+    }
+    None
+}
+
+fn redact_path_roots(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if let Some(length) = match_path_root(bytes, index) {
+            out.push('~');
+            index += length;
+            continue;
+        }
+        let Some(ch) = text[index..].chars().next() else {
+            break;
+        };
+        out.push(ch);
+        index += ch.len_utf8();
+    }
+    out
+}
+
+fn redact_exact_home(text: &str, home: Option<&Path>) -> String {
+    let Some(home) = home else {
+        return text.to_owned();
+    };
+    let Some(home) = home.to_str() else {
+        return text.to_owned();
+    };
+    let trimmed = home.trim_end_matches(['/', '\\']);
+    if trimmed.len() <= 1 || trimmed == "~" {
+        return text.to_owned();
+    }
+    text.replace(trimmed, "~")
+}
+
+/// Redact local paths and credentials before any text enters the package.
+pub(crate) fn sanitize_text(text: &str, home: Option<&Path>) -> String {
+    let mut lines = String::with_capacity(text.len());
+    for raw in text.split_inclusive('\n') {
+        let has_newline = raw.ends_with('\n');
+        let mut line = &raw[..raw.len() - usize::from(has_newline)];
+        let has_cr = line.ends_with('\r');
+        if has_cr {
+            line = &line[..line.len() - 1];
+        }
+        let line = redact_authorization_line(line);
+        let line = redact_bearer_tokens(&line);
+        let line = redact_named_keys(&line);
+        lines.push_str(&line);
+        if has_cr {
+            lines.push('\r');
+        }
+        if has_newline {
+            lines.push('\n');
+        }
+    }
+    let text = redact_exact_home(&lines, home);
+    redact_path_roots(&text)
+}
+
+#[cfg(all(test, tests_util))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_parser_accepts_directory_quiet_and_replay() {
+        let args: Vec<OsString> = [
+            "--export-diagnostics",
+            "out-dir",
+            "--quiet",
+            "--include-replay",
+        ]
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+        let parsed = parse_export_args(&args).expect("parse");
+        assert_eq!(parsed.destination, Some(PathBuf::from("out-dir")));
+        assert!(parsed.quiet);
+        assert!(parsed.include_replay);
+        let bad: Vec<OsString> = ["--export-diagnostics", "--bogus"]
+            .into_iter()
+            .map(OsString::from)
+            .collect();
+        assert!(parse_export_args(&bad).is_err());
+        assert!(try_export_cli(&[OsString::from("vera20k.exe")]).is_none());
+    }
+
+    #[test]
+    fn privacy_redaction_hides_home_paths_and_tokens() {
+        let input = "\
+C:\\Users\\Alice\\AppData\\Local\\VERA\\logs\\ra2.log\n\
+/home/alice/game/error.txt /Users/alice/Library/Logs\n\
+Authorization: Bearer super-secret-token\n\
+relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
+{\"password\":\"hunter2\",\"access_token\":\"tok-999\"}\n\
+{\"path\":\"C:\\\\Users\\\\Bob\\\\game\\\\ra2.log\"}\n";
+        let output = sanitize_text(input, Some(Path::new("C:\\Users\\Alice")));
+        assert!(!output.contains("Alice"));
+        assert!(!output.contains("alice"));
+        assert!(!output.contains("Bob"));
+        assert!(!output.contains("super-secret-token"));
+        assert!(!output.contains("grant-123"));
+        assert!(!output.contains("ticket-456"));
+        assert!(!output.contains("launch_ticket"));
+        assert!(!output.contains("relay_grant"));
+        assert!(!output.contains("abc123"));
+        assert!(!output.contains("hunter2"));
+        assert!(!output.contains("tok-999"));
+        assert!(output.contains("~\\AppData\\Local\\VERA\\logs\\ra2.log"));
+        assert!(output.contains("~/game/error.txt"));
+        assert!(output.contains("Authorization: <redacted>"));
+        assert!(output.contains("\"password\":\"<redacted>\""));
+    }
+
+    #[test]
+    fn settings_summary_keeps_only_safe_diagnostic_fields() {
+        let ini = "\
+[VERA]\nPlayerName=Alice\nZoom=150\n\
+[Audio]\nSoundVolume=0.735\nDeviceName=Speakers\n\
+[Video]\nRenderer=vulkan\nVSync=1\nResolutionWidth=1920\n\
+[Paths]\nGameDir=C:\\Users\\Alice\\game\n\
+[Network]\nRelayPort=8055\nToken=secret\n";
+        let summary = summarize_settings(ini);
+        assert!(summary.contains("[audio] SoundVolume=0.735"));
+        assert!(summary.contains("[video] Renderer=vulkan"));
+        assert!(summary.contains("[video] ResolutionWidth=1920"));
+        assert!(summary.contains("[network] RelayPort=8055"));
+        assert!(!summary.contains("Alice"));
+        assert!(!summary.contains("PlayerName"));
+        assert!(!summary.contains("GameDir"));
+        assert!(!summary.contains("Token"));
+        assert!(!summary.contains("DeviceName"));
+    }
+
+    #[test]
+    fn export_builds_redacted_package_with_expected_layout() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let log_dir = temp.path().join("logs");
+        std::fs::create_dir_all(log_dir.join("crashes/run-latest")).unwrap();
+        std::fs::write(
+            log_dir.join("ra2.log"),
+            "line\n[C:\\Users\\Alice\\game] Authorization: Bearer secret-token\n",
+        )
+        .unwrap();
+        std::fs::write(
+            log_dir.join("session.json"),
+            r#"{"clean":false,"log":"/home/alice/logs/ra2.log"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            log_dir.join("crashes/run-latest/report.txt"),
+            "run_id=run-latest\nsystem_events=pending\n",
+        )
+        .unwrap();
+        std::fs::write(log_dir.join("crashes/run-latest/minidump.dmp"), [0u8, 1, 2]).unwrap();
+        std::fs::write(
+            temp.path().join("VERA.INI"),
+            "[Audio]\nSoundVolume=0.5\n[VERA]\nPlayerName=Alice\n",
+        )
+        .unwrap();
+
+        let out = temp.path().join("export");
+        let report = export_diagnostics(&log_dir, Some(&out), false).expect("export");
+        assert_eq!(report.exported_to, std::path::absolute(&out).unwrap());
+        assert!(report.files.contains(&"logs/ra2.log".to_owned()));
+        assert!(report.files.contains(&"logs/session.json".to_owned()));
+        assert!(
+            report
+                .files
+                .contains(&"crashes/run-latest/report.txt".to_owned())
+        );
+        assert!(
+            report
+                .files
+                .contains(&"crashes/run-latest/minidump.dmp".to_owned())
+        );
+        assert!(report.files.contains(&"environment.txt".to_owned()));
+        assert!(report.files.contains(&"settings-summary.txt".to_owned()));
+        assert!(report.files.contains(&"README.txt".to_owned()));
+        let copied_log = std::fs::read_to_string(out.join("logs/ra2.log")).unwrap();
+        assert!(!copied_log.contains("secret-token"));
+        assert!(copied_log.contains("Authorization: <redacted>"));
+        let copied_session = std::fs::read_to_string(out.join("logs/session.json")).unwrap();
+        assert!(!copied_session.contains("/home/alice"));
+        let settings = std::fs::read_to_string(out.join("settings-summary.txt")).unwrap();
+        assert!(settings.contains("SoundVolume=0.5"));
+        assert!(!settings.contains("PlayerName"));
+        let json = export_report_json(&report);
+        assert!(json.starts_with("{\"exported_to\""));
+        assert!(json.contains("\"files\""));
+        assert!(json.contains("\"size_bytes\""));
+        assert!(report.size_bytes > 0);
+        assert!(report.files.iter().any(|file| out.join(file).is_file()));
+    }
+
+    #[test]
+    fn export_includes_gzip_archives_and_replay_only_when_asked() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let log_dir = temp.path().join("logs");
+        std::fs::create_dir_all(&log_dir).unwrap();
+        let archive = log_dir.join("ra2-2026-12-24_10-00-00.log.gz");
+        let mut encoder = flate2::write::GzEncoder::new(
+            std::fs::File::create(&archive).unwrap(),
+            flate2::Compression::default(),
+        );
+        use std::io::Write;
+        encoder
+            .write_all(b"archived C:\\Users\\Alice\\x\n")
+            .unwrap();
+        encoder.finish().unwrap();
+        let replay = temp.path().join("match.rep");
+        std::fs::write(&replay, b"REPLAYDATA").unwrap();
+        std::fs::write(
+            log_dir.join("replay.txt"),
+            format!("replay={}\n", replay.display()),
+        )
+        .unwrap();
+
+        let out1 = temp.path().join("out1");
+        let report1 = export_diagnostics(&log_dir, Some(&out1), false).expect("export");
+        assert!(
+            report1
+                .files
+                .contains(&"logs/ra2-2026-12-24_10-00-00.log".to_owned())
+        );
+        assert!(
+            !report1
+                .files
+                .iter()
+                .any(|file| file.starts_with("replays/"))
+        );
+        let archived =
+            std::fs::read_to_string(out1.join("logs/ra2-2026-12-24_10-00-00.log")).unwrap();
+        assert!(!archived.contains("Alice"));
+
+        let out2 = temp.path().join("out2");
+        let report2 = export_diagnostics(&log_dir, Some(&out2), true).expect("export");
+        assert!(report2.files.contains(&"replays/match.rep".to_owned()));
+        assert_eq!(
+            std::fs::read(out2.join("replays/match.rep")).unwrap(),
+            b"REPLAYDATA"
+        );
+    }
+
+    #[test]
+    fn missing_log_directory_is_an_error() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let error = export_diagnostics(&temp.path().join("nope"), None, false).unwrap_err();
+        assert!(error.contains("log directory does not exist"));
+    }
+}

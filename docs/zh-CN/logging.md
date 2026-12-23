@@ -43,8 +43,63 @@ VERA AI 的决策细节（`vera_ai`）已降为 debug，默认级别不可见；
 低频里程碑保留 info。依赖的 HTTP/WebSocket 客户端（`ureq`、`tungstenite`）即使
 设为 `trace` 也封顶在 info，不会记录凭据。
 
-`VERA_DIAGNOSTIC=1` 预留给后续诊断模式（限时的高频心跳与渲染统计）；当前版本
-尚未读取该变量。
+## 诊断模式
+
+设置 `VERA_DIAGNOSTIC=1` 或用 `--diagnostic` 启动，可临时开启高频诊断：watchdog
+每秒写一条 `heartbeat` INFO 日志（target 为 `diagnostic`），渲染 pass 汇总周期从
+60 秒降到 5 秒。需要更细的模块日志时再配合 `RUST_LOG`。
+
+诊断模式默认在 600 秒或新增 10 MB 日志后自动关闭，先到者生效。
+`VERA_DIAGNOSTIC_TTL=<秒>` 可覆盖时间上限，范围钳制为 30–3600 秒。关闭时日志会写
+`diagnostic mode auto-disabled after <N>s`；`session.json`、`meta.json`、崩溃报告和
+导出的诊断包都会记录诊断模式是否仍在生效（`"diagnostic"` / `diagnostic_mode=`）。
+该模式不改变游戏规则或联机内容。
+
+## 系统事件（`system.txt`）
+
+上次会话未正常退出时，下次启动会在后台 `diagnostics-<run>` 线程查询崩溃时间窗内
+的操作系统 GPU/显示事件：从上次日志最后写入前 60 秒到本次启动后 30 秒。本次会话
+发生 GPU device lost 时也会为当前运行触发一次收集。查询最多 10 秒、最多保留 200
+条匹配事件，不阻塞启动、不弹控制台黑框。
+
+- **Windows：** 首选 Event Log API（`EvtQuery`/`EvtRender`），失败时降级为
+  `wevtutil ... /f:xml`；provider 包括 `nvlddmkm`、`Display`、`dxgkrnl`、
+  `WHEA-Logger` 与 `Kernel-Power`。
+- **Linux：** `journalctl -k --since @<epoch> --until @<epoch>`（UTC），不可用时
+  退化读取 `/var/log/kern.log` 尾部并筛选 NVRM/Xid、amdgpu、i915、DRM、Wayland、
+  PipeWire 等行。
+- **macOS：** 通过 `log show` 查询 IOAccelerator/GPU/Metal/NVRM 消息；不支持
+  `--timezone utc` 时回退并注明时间戳时区。
+
+`logs/crashes/<run>/system.txt` 头部始终写明 UTC 查询窗口、数据源和状态。内容为匹配
+事件、明确的 `no matching events in the query window`，或带原因的
+`status=unavailable`（例如 permission denied）。没有匹配事件本身也是证据：某些驱动
+冻结不会留下 Xid/TDR，应结合 watchdog 行和 GPU 驱动版本判断。
+
+## 导出诊断包
+
+在 VERA20k 目录运行游戏可执行文件：
+
+```text
+vera20k --export-diagnostics [目录] [--quiet] [--include-replay]
+```
+
+不指定目录时输出到 `logs/diagnostics-<UTC>/`。成功时 stdout 只输出一行 JSON：
+
+```json
+{"exported_to":"...","files":["logs/ra2.log","..."],"size_bytes":12345}
+```
+
+人类可读摘要写到 stderr；`--quiet` 只抑制该摘要。失败时返回非零退出码、错误写到
+stderr，stdout 不输出任何半截 JSON。
+
+诊断包收集当前 `ra2.log`、最近最多 5 份 `.log.gz` 归档（解压并脱敏为文本）、存在时
+的 `ra2-emergency.log`、`session.json`/`*-session.json`、最近最多 3 个崩溃目录（含
+minidump）、环境信息、`VERA.INI` 中选定的图形/音频/网络字段，以及说明各文件用途的
+`README.txt`。只有指定 `--include-replay` 才复制 replay 文件，否则只保留记录路径。
+家目录前缀替换为 `~`；`Authorization`/`Bearer` 值、launch ticket、relay grant 以及
+token/password 字段替换为 `<redacted>`。二进制 minidump 按原样复制，分享前请自行
+检查。诊断包不会自动上传。
 
 ## 队列、刷盘与溢出
 
@@ -68,7 +123,13 @@ VERA AI 的决策细节（`vera_ai`）已降为 debug，默认级别不可见；
 ## 看报告时先查什么
 
 1. 在 `logs/ra2.log` 搜索 `watchdog`（哪个组件停滞、停了多久）以及 `dropped`、
-   `error queue overflowed`。
-2. 看 `logs/crashes/<latest>/report.txt` 的 `event`、`dump_status`、心跳 JSON 和
-   日志是否不完整标记。
-3. 查看冻结或退出前最后几行：`logs/ra2.log` 与 `ra2-tail.log`，并随报告一并附上。
+   `error queue overflowed`、`diagnostic mode auto-disabled`。
+2. 看 `logs/crashes/<latest>/report.txt` 的 `event`、`dump_status`、`diagnostic`、
+   心跳 JSON 和日志不完整标记。
+3. 打开 `logs/crashes/<latest>/system.txt`，核对 UTC 查询窗口、数据源和匹配到的
+   GPU/显示事件（或明确的无匹配/不可用原因），再对照 GPU 驱动版本、厂商修复和已知
+   Xid/TDR 报告。
+4. 查看冻结或退出前最后几行：`logs/ra2.log` 与 `ra2-tail.log`。提交问题时附上
+   `logs/ra2.log`、`logs/session.json`、`logs/crashes/<run>/report.txt` 与
+   `system.txt`，或者用 `--export-diagnostics` 在本地导出诊断包后手动附上（工具不会
+   自动上传）。

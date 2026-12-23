@@ -33,6 +33,9 @@ pub fn startup_refused() -> bool {
 /// main game copy owns `logs/ra2.lock`, startup is refused: the existing
 /// window is raised on Windows and callers exit non-zero without opening logs.
 pub fn init_logging() -> Option<PathBuf> {
+    // Main already resolved `--diagnostic`; this also covers Android and any
+    // other entry that reaches logging through the environment.
+    crate::util::diagnostics::configure_from_env_or_cli(false);
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     // A hidden map-picture run, which the menus start while the game is
     // running, keeps its own log beside the game's.

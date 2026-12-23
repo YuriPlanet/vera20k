@@ -52,9 +52,76 @@ default level; team coordinator posture changes remain info milestones.
 Dependency HTTP/WebSocket clients (`ureq`, `tungstenite`) are capped at info so
 credentials are never logged even under `trace`.
 
-`VERA_DIAGNOSTIC=1` is reserved for the planned diagnostic mode (high-frequency
-heartbeat/renderer statistics with a bounded duration); this build does not read
-it yet.
+## Diagnostic mode
+
+Set `VERA_DIAGNOSTIC=1` or start the game with `--diagnostic` for a bounded
+high-frequency session: the watchdog writes a `heartbeat` INFO line (target
+`diagnostic`) once a second, and renderer pass summaries drop from 60 seconds
+to 5 seconds while the mode is active. Combine it with `RUST_LOG` when a
+specific module needs more detail.
+
+The mode turns itself off after 600 seconds or 10 MB of new log output,
+whichever comes first. `VERA_DIAGNOSTIC_TTL=<seconds>` overrides the time limit
+and is clamped to 30–3600 seconds. The log records
+`diagnostic mode auto-disabled after <N>s` when it expires; `session.json`,
+`meta.json`, crash reports and exported packages record whether the mode is
+still active (`"diagnostic"` / `diagnostic_mode=`). It does not change gameplay
+or online traffic.
+
+## System events (`system.txt`)
+
+When the previous session did not exit cleanly, the next start spawns a
+background `diagnostics-<run>` thread that queries the OS for GPU/display
+events around the crash window: from 60 seconds before the previous log's last
+write to 30 seconds after startup. A GPU device loss during the current session
+triggers the same collection for that run. The query stops after 10 seconds,
+keeps at most 200 matching events and never blocks startup or opens a console
+window.
+
+- **Windows:** the Event Log API (`EvtQuery`/`EvtRender`) is preferred, with
+  `wevtutil ... /f:xml` as a fallback. Providers include `nvlddmkm`, `Display`,
+  `dxgkrnl`, `WHEA-Logger` and `Kernel-Power`.
+- **Linux:** `journalctl -k --since @<epoch> --until @<epoch>` (UTC) with
+  `/var/log/kern.log` as a fallback, filtered for NVRM/Xid, amdgpu, i915, DRM,
+  Wayland and PipeWire lines.
+- **macOS:** `log show` for IOAccelerator/GPU/Metal/NVRM messages, with a
+  fallback when `--timezone utc` is unavailable.
+
+`logs/crashes/<run>/system.txt` always starts with the UTC query window, source
+and status. It contains matching events, an explicit
+`no matching events in the query window`, or `status=unavailable` with the
+reason (for example permission denied). An empty file is evidence too: some
+driver freezes leave no Xid or TDR event, so pair it with the watchdog lines and
+GPU driver version.
+
+## Exporting a diagnostics package
+
+Run the game executable from the VERA20k folder:
+
+```text
+vera20k --export-diagnostics [DIR] [--quiet] [--include-replay]
+```
+
+Without `DIR`, the package is written to `logs/diagnostics-<UTC>/`. On success
+stdout is exactly one JSON line:
+
+```json
+{"exported_to":"...","files":["logs/ra2.log","..."],"size_bytes":12345}
+```
+
+A human-readable summary goes to stderr; `--quiet` suppresses only that
+summary. Errors exit non-zero, print to stderr and leave stdout empty.
+
+The package collects the current `ra2.log`, up to five recent `.log.gz`
+archives (unpacked as redacted text), `ra2-emergency.log` when present,
+`session.json`/`*-session.json`, up to three recent crash directories
+(including minidumps), environment information, selected graphics/audio/network
+fields from `VERA.INI`, and a `README.txt` describing each item. Replay files
+are copied only with `--include-replay`; otherwise only a recorded path is
+kept. Home-directory prefixes are rewritten as `~`; `Authorization`/`Bearer`
+values, launch tickets, relay grants and token/password fields become
+`<redacted>`. Binary minidumps are copied as-is, so review the package before
+sharing it. Nothing is uploaded automatically.
 
 ## Queue, flush and overflow
 
@@ -83,8 +150,16 @@ lines from the page's panic hook. Reloading the page clears it.
 ## First things to check in a report
 
 1. Search `logs/ra2.log` for `watchdog` (which component stalled and for how
-   long) and for `dropped` or `error queue overflowed`.
-2. Check `logs/crashes/<latest>/report.txt`: `event`, `dump_status`, heartbeat
-   JSON and whether the log was incomplete.
-3. Look for the last lines before the freeze or exit in `logs/ra2.log` and
-   `ra2-tail.log`; send those files with your report.
+   long) and for `dropped`, `error queue overflowed` or
+   `diagnostic mode auto-disabled`.
+2. Check `logs/crashes/<latest>/report.txt`: `event`, `dump_status`, `diagnostic`,
+   heartbeat JSON and whether the log was incomplete.
+3. Open `logs/crashes/<latest>/system.txt` and read its UTC window, source and
+   matched GPU/display events (or the explicit no-match/unavailable reason).
+   Then compare the GPU driver version with the vendor's fixes or known Xid/TDR
+   reports.
+4. Look for the last lines before the freeze or exit in `logs/ra2.log` and
+   `ra2-tail.log`. For an issue report, include `logs/ra2.log`,
+   `logs/session.json`, `logs/crashes/<run>/report.txt` and `system.txt`, or
+   attach the local `--export-diagnostics` package instead of uploading
+   anything automatically.

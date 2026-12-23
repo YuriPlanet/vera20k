@@ -60,6 +60,7 @@ pub struct RunStart {
     pub crash_dir: Option<PathBuf>,
     pub tail_path: Option<PathBuf>,
     pub warnings: Vec<String>,
+    system_events: Option<crate::util::diagnostics::SystemEventRequest>,
 }
 
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
@@ -115,6 +116,7 @@ fn build_meta_json(runtime: &Runtime) -> serde_json::Value {
         "arch": std::env::consts::ARCH,
         "pid": std::process::id(),
         "log_file": runtime.log_path.file_name().and_then(|n| n.to_str()),
+        "diagnostic": crate::util::diagnostics::is_active(),
         "executable": std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())),
         "gpu": gpu_json,
     })
@@ -137,7 +139,7 @@ fn build_session_json(runtime: &Runtime, clean: bool, ended_at: Option<&str>) ->
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
         "log_file": runtime.log_path.file_name().and_then(|n| n.to_str()),
-        "diagnostic": false,
+        "diagnostic": crate::util::diagnostics::is_active(),
         "environment": environment_summary(),
         "gpu": gpu.map(|gpu| serde_json::json!({
             "name": gpu.name,
@@ -370,8 +372,13 @@ fn build_report(runtime: &Runtime, event: &str, dump_status: &str, panic_summary
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
     let mut report = String::new();
+    let system_events = if runtime.crash_dir.join("system.txt").is_file() {
+        "written (see system.txt)"
+    } else {
+        "pending (collected on next startup when available)"
+    };
     report.push_str(&format!(
-        "run_id={}\nlog_name={}\nstarted_at={}\nversion={}\nbuild_hash={}\nos={}\narch={}\npid={}\nstatus={}\nevent={}\ndump_status={}\ntail_note=tail mirror is appended by the log writer and may miss the last buffered batch\nsystem_events=pending (collected on next startup when available)\nsystem_evidence={}\nreplay=none (only a replay path is recorded by default)\n",
+        "run_id={}\nlog_name={}\nstarted_at={}\nversion={}\nbuild_hash={}\nos={}\narch={}\npid={}\nstatus={}\nevent={}\ndump_status={}\ndiagnostic={}\ntail_note=tail mirror is appended by the log writer and may miss the last buffered batch\nsystem_events={}\nsystem_evidence={}\nreplay=none (only a replay path is recorded by default)\n",
         runtime.run_id,
         runtime.log_name,
         runtime.started_at,
@@ -383,6 +390,8 @@ fn build_report(runtime: &Runtime, event: &str, dump_status: &str, panic_summary
         if event == "panic" { "panic" } else { "crash" },
         event,
         dump_status,
+        crate::util::diagnostics::is_active(),
+        system_events,
         system_evidence_hint(),
     ));
     let integrity = crate::util::logging::log_integrity();
@@ -577,7 +586,19 @@ fn start_in(
 ) -> (Runtime, RunStart) {
     let session_path = session_path_for(log_dir, log_name);
     let crashes_dir = log_dir.join("crashes");
+    let now_epoch = now
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    let previous_last_seen = fs::metadata(log_path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(now_epoch, |since| since.as_secs());
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let previous_last_seen = now_epoch;
     let mut warnings = Vec::new();
+    let mut pending_system_events = None;
     if crashes_dir.exists() {
         warnings.extend(prune_crash_dirs(
             &crashes_dir,
@@ -590,6 +611,19 @@ fn start_in(
         PreviousSession::Unclean(run_id) => {
             warnings.push(format!("Previous run {run_id} did not exit cleanly"));
             ensure_previous_crash_artifacts(&crashes_dir, &run_id, log_name, &mut warnings);
+            let usable = !run_id.is_empty()
+                && !run_id.contains('/')
+                && !run_id.contains('\\')
+                && !run_id.contains("..");
+            if usable {
+                pending_system_events = Some(crate::util::diagnostics::SystemEventRequest {
+                    run_id: run_id.clone(),
+                    crash_dir: crashes_dir.join(&run_id),
+                    trigger: "unclean-session".to_owned(),
+                    window_start: previous_last_seen.saturating_sub(60),
+                    window_end: now_epoch.saturating_add(30),
+                });
+            }
         }
         PreviousSession::Corrupt(error) => {
             warnings.push(format!(
@@ -628,6 +662,7 @@ fn start_in(
         crash_dir: Some(runtime.crash_dir.clone()),
         tail_path: Some(runtime.tail_path.clone()),
         warnings: warnings.clone(),
+        system_events: pending_system_events,
     };
     *STARTUP_WARNINGS
         .lock()
@@ -637,9 +672,25 @@ fn start_in(
 
 /// Open the current run's session and crash directory before rotating the log.
 pub fn begin_run(log_dir: &Path, log_name: &str, log_path: &Path, now: SystemTime) -> RunStart {
-    let (runtime, start) = start_in(log_dir, log_name, log_path, now);
+    let (runtime, mut start) = start_in(log_dir, log_name, log_path, now);
+    let pending_events = start.system_events.take();
     let _ = RUNTIME.set(runtime);
+    if let Some(request) = pending_events {
+        crate::util::diagnostics::spawn_system_event_collection(request);
+    }
     start
+}
+
+/// Rewrite the session and metadata diagnostic flag after diagnostic mode
+/// disables itself; crash reports read the flag again when they are written.
+pub fn refresh_diagnostic_state() {
+    let Some(runtime) = RUNTIME.get() else {
+        return;
+    };
+    if !runtime.clean_marked.load(Ordering::Acquire) {
+        runtime.write_session(false);
+    }
+    runtime.write_meta();
 }
 
 /// Warnings gathered before the logger existed; log them once a logger is installed.
@@ -819,9 +870,23 @@ mod tests {
         let previous = dir.join("crashes/ra2-20260101T000000Z-99");
         assert!(previous.join("meta.json").exists());
         assert!(previous.join("report.txt").exists());
+        let request = start
+            .system_events
+            .as_ref()
+            .expect("unclean start should queue system event collection");
+        assert_eq!(request.run_id, "ra2-20260101T000000Z-99");
+        assert_eq!(request.trigger, "unclean-session");
+        assert_eq!(request.crash_dir, previous);
+        assert!(request.window_start <= request.window_end);
         let current: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&session).unwrap()).unwrap();
         assert_eq!(current["clean"], false);
+        assert_eq!(current["diagnostic"], false);
+        let meta: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(start.crash_dir.as_ref().unwrap().join("meta.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(meta["diagnostic"], false);
         assert_eq!(current["run_id"], start.run_id.unwrap());
         fs::remove_dir_all(dir).unwrap();
     }
@@ -912,6 +977,7 @@ mod tests {
                 .iter()
                 .all(|warning| !warning.contains("did not exit cleanly"))
         );
+        assert!(next_start.system_events.is_none());
         fs::remove_dir_all(dir).unwrap();
     }
 

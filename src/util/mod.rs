@@ -26,6 +26,7 @@ pub mod config;
 pub mod content_crypt;
 pub mod crash;
 pub mod device_identity;
+pub mod diagnostics;
 pub mod direction;
 pub mod direction_tables;
 pub mod display_insets;

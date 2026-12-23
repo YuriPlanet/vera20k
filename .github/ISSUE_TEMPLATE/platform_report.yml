@@ -31,4 +31,4 @@ body:
     id: attachments
     attributes:
       label: Screenshots, videos or logs (optional)
-      description: Drag files or paste links here. Remove personal details before posting.
+      description: Drag files or paste links here. Remove personal details before posting. Useful files include logs/ra2.log, logs/session.json, and logs/crashes/<run>/report.txt plus system.txt. `vera20k --export-diagnostics` builds a redacted local package; it is never uploaded automatically.

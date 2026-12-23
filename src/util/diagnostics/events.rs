@@ -1,0 +1,973 @@
+//! Recent OS events around a crash or a GPU device loss.
+//!
+//! Collection runs on a short-lived background thread and always writes a
+//! self-describing `system.txt`: either matching events or an explicit
+//! `unavailable` / `no matching events` reason. Timestamps in the header and
+//! query window are UTC.
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+use std::io::Read;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+use std::time::Instant;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use super::SystemEventRequest;
+
+const EVENT_LIMIT: usize = 200;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(any(windows, test))]
+const MAX_EVENT_CHARS: usize = 400;
+
+static CURRENT_RUN_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// A normalized batch returned by the platform query.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SystemEventBatch {
+    pub source: String,
+    pub events: Vec<String>,
+    pub truncated: bool,
+    /// Extra header note for fallbacks whose timestamps cannot be normalized.
+    pub note: Option<String>,
+}
+
+impl SystemEventBatch {
+    fn bounded(mut self) -> Self {
+        if self.events.len() > EVENT_LIMIT {
+            let keep_from = self.events.len() - EVENT_LIMIT;
+            self.events.drain(..keep_from);
+            self.truncated = true;
+        }
+        self
+    }
+}
+
+pub(crate) fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn utc_iso(epoch_secs: u64) -> String {
+    crate::util::logging::utc_timestamp(UNIX_EPOCH + Duration::from_secs(epoch_secs))
+}
+
+/// Collect in the background and patch the crash report's `system_events=`
+/// line. The background thread is named like the other service threads.
+pub fn spawn_system_event_collection(request: SystemEventRequest) {
+    let thread_name = format!("diagnostics-{}", request.run_id);
+    let spawned = std::thread::Builder::new()
+        .name(thread_name)
+        .spawn(move || {
+            let result = query_platform(request.window_start, request.window_end);
+            let (text, status, summary) = format_system_report(&request, result, unix_now());
+            let system_path = request.crash_dir.join("system.txt");
+            if let Err(error) = std::fs::write(&system_path, text) {
+                log::warn!(
+                    target: "diagnostics",
+                    "could not write {}: {error}",
+                    system_path.display()
+                );
+            }
+            update_report(&request.crash_dir, &status, &summary);
+        });
+    if let Err(error) = spawned {
+        log::warn!(target: "diagnostics", "could not start system-event collection: {error}");
+    }
+}
+
+/// Collect system events for the currently running session when the GPU
+/// device is lost. Only the first request per process does work.
+pub fn request_system_events_for_current_run(trigger: &str) {
+    if CURRENT_RUN_REQUESTED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let Some(crash_dir) = crate::util::crash::crash_directory() else {
+        CURRENT_RUN_REQUESTED.store(false, Ordering::Release);
+        return;
+    };
+    let Some(run_id) = crash_dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(str::to_owned)
+    else {
+        CURRENT_RUN_REQUESTED.store(false, Ordering::Release);
+        return;
+    };
+    let now = unix_now();
+    spawn_system_event_collection(SystemEventRequest {
+        run_id,
+        crash_dir,
+        trigger: trigger.to_owned(),
+        window_start: now.saturating_sub(60),
+        window_end: now.saturating_add(30),
+    });
+}
+
+/// Replace or append the report's system-event line without rewriting the
+/// rest of the crash report.
+fn update_report(crash_dir: &Path, status: &str, summary: &str) {
+    let report_path = crash_dir.join("report.txt");
+    let existing = std::fs::read_to_string(&report_path).unwrap_or_default();
+    let mut output = String::with_capacity(existing.len() + status.len() + summary.len() + 48);
+    let mut replaced = false;
+    let mut had_summary = false;
+    for line in existing.lines() {
+        if line.starts_with("system_events=") {
+            if !replaced {
+                output.push_str(status);
+                output.push('\n');
+                replaced = true;
+            }
+            continue;
+        }
+        if line.starts_with("system_summary=") {
+            if !had_summary {
+                output.push_str("system_summary=");
+                output.push_str(summary);
+                output.push('\n');
+                had_summary = true;
+            }
+            continue;
+        }
+        output.push_str(line);
+        output.push('\n');
+    }
+    if !replaced {
+        output.push_str(status);
+        output.push('\n');
+    }
+    if !had_summary {
+        output.push_str("system_summary=");
+        output.push_str(summary);
+        output.push('\n');
+    }
+    let _ = std::fs::write(report_path, output);
+}
+
+pub(crate) fn format_system_report(
+    request: &SystemEventRequest,
+    result: Result<SystemEventBatch, String>,
+    collected_at: u64,
+) -> (String, String, String) {
+    let mut text = String::new();
+    text.push_str("VERA20k system events\n");
+    let (ok, source, events, truncated, note) = match result {
+        Ok(batch) => {
+            let batch = batch.bounded();
+            (
+                true,
+                batch.source,
+                batch.events,
+                batch.truncated,
+                batch.note,
+            )
+        }
+        Err(reason) => (false, "none".to_owned(), Vec::new(), false, Some(reason)),
+    };
+    text.push_str(&format!(
+        "status={}\n",
+        if ok { "ok" } else { "unavailable" }
+    ));
+    if !ok {
+        text.push_str(&format!(
+            "reason={}\n",
+            note.as_deref().unwrap_or("unknown")
+        ));
+    }
+    text.push_str(&format!("run_id={}\n", request.run_id));
+    text.push_str(&format!("trigger={}\n", request.trigger));
+    text.push_str(&format!(
+        "window_start_utc={}\n",
+        utc_iso(request.window_start)
+    ));
+    text.push_str(&format!("window_end_utc={}\n", utc_iso(request.window_end)));
+    text.push_str(&format!("collected_at_utc={}\n", utc_iso(collected_at)));
+    text.push_str(&format!("source={source}\n"));
+    text.push_str("time_zone=UTC\n");
+    text.push_str(&format!("event_limit={EVENT_LIMIT}\n"));
+    text.push_str(&format!("events={}\n", events.len()));
+    text.push_str(&format!("truncated={truncated}\n"));
+    if ok && let Some(note) = note.as_deref() {
+        text.push_str(&format!("note={note}\n"));
+    }
+    text.push_str(&format!("no_matching_events={}\n", ok && events.is_empty()));
+    if ok && !events.is_empty() {
+        for event in &events {
+            text.push_str(event);
+            text.push('\n');
+        }
+    } else if ok {
+        text.push_str("no matching events in the query window\n");
+    } else {
+        text.push_str("system events unavailable; see reason above\n");
+    }
+
+    let (status, summary) = if ok {
+        let summary = events.first().map_or_else(
+            || "no matching events".to_owned(),
+            |first| truncate_chars(first, 160),
+        );
+        let status = format!(
+            "system_events=written source={source} events={} see system.txt",
+            events.len()
+        );
+        (status, summary)
+    } else {
+        let reason = note.as_deref().unwrap_or("unknown");
+        (
+            format!("system_events=unavailable reason={reason}"),
+            truncate_chars(reason, 160),
+        )
+    };
+    (text, status, summary)
+}
+
+fn truncate_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let mut out: String = text.chars().take(max.saturating_sub(3)).collect();
+    out.push_str("...");
+    out
+}
+
+#[cfg(any(windows, test))]
+fn collapse_whitespace(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(any(windows, test))]
+fn decode_xml_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find('<') {
+        out.push_str(&rest[..start]);
+        let Some(end) = rest[start..].find('>') else {
+            rest = "";
+            break;
+        };
+        rest = &rest[start + end + 1..];
+    }
+    out.push_str(rest);
+    let out = out
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&");
+    collapse_whitespace(&out)
+}
+
+#[cfg(any(windows, test))]
+fn attribute_value(xml: &str, tag_prefix: &str, attribute: &str) -> Option<String> {
+    let tag_start = xml.find(tag_prefix)?;
+    let tag_rest = &xml[tag_start + tag_prefix.len()..];
+    let tag_end = tag_rest.find('>').unwrap_or(tag_rest.len()).min(2048);
+    let header = &tag_rest[..tag_end];
+    let upper_header = header.to_ascii_lowercase();
+    let needle = format!("{}=", attribute.to_ascii_lowercase());
+    let pos = upper_header.find(&needle)?;
+    let after = &header[pos + needle.len()..];
+    let quote = after.chars().next()?;
+    if quote != '"' && quote != '\'' {
+        return None;
+    }
+    let value = &after[1..];
+    let end = value.find(quote)?;
+    Some(decode_xml_text(&value[..end]))
+}
+
+#[cfg(any(windows, test))]
+fn element_text(xml: &str, element: &str) -> Option<String> {
+    let open = format!("<{element}");
+    let close = format!("</{element}>");
+    let start = xml.find(&open)?;
+    let open_end = xml[start..].find('>')? + start + 1;
+    let end = xml[open_end..].find(&close)? + open_end;
+    let value = decode_xml_text(&xml[open_end..end]);
+    (!value.is_empty()).then_some(value)
+}
+
+#[cfg(any(windows, test))]
+fn event_data_values(xml: &str) -> Vec<String> {
+    let mut values = Vec::new();
+    let mut rest = xml;
+    loop {
+        let Some(start) = rest.find("<Data>") else {
+            break;
+        };
+        let body = &rest[start + "<Data>".len()..];
+        let Some(end) = body.find("</Data>") else {
+            break;
+        };
+        let value = decode_xml_text(&body[..end]);
+        if !value.is_empty() {
+            values.push(value);
+        }
+        rest = &body[end + "</Data>".len()..];
+    }
+    if values.is_empty() {
+        // Some providers emit `<Data Name="...">value</Data>`.
+        let mut rest = xml;
+        while let Some(start) = rest.find("<Data ") {
+            let Some(tag_end_rel) = rest[start..].find('>') else {
+                break;
+            };
+            let open_end = start + tag_end_rel + 1;
+            let body = &rest[open_end..];
+            let Some(end) = body.find("</Data>") else {
+                break;
+            };
+            let value = decode_xml_text(&body[..end]);
+            if !value.is_empty() {
+                values.push(value);
+            }
+            rest = &body[end + "</Data>".len()..];
+        }
+    }
+    values
+}
+
+/// Turn one Event Log XML fragment into a stable, single-line UTC entry.
+#[cfg(any(windows, test))]
+pub(crate) fn parse_event_xml(xml: &str) -> Option<String> {
+    let provider = attribute_value(xml, "<Provider", "Name");
+    let time = attribute_value(xml, "<TimeCreated", "SystemTime");
+    let event_id = element_text(xml, "EventID");
+    if provider.is_none() && time.is_none() && event_id.is_none() {
+        return None;
+    }
+    let mut message = event_data_values(xml).join(" ");
+    if message.chars().count() > MAX_EVENT_CHARS {
+        message = truncate_chars(&message, MAX_EVENT_CHARS);
+    }
+    let mut line = format!(
+        "{} provider={} event_id={}",
+        time.unwrap_or_else(|| "unknown-time".to_owned()),
+        provider.unwrap_or_else(|| "unknown-provider".to_owned()),
+        event_id.unwrap_or_else(|| "0".to_owned()),
+    );
+    if !message.is_empty() {
+        line.push(' ');
+        line.push_str(&message);
+    }
+    Some(line)
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn extract_event_fragments(xml: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = xml;
+    while let Some(start) = rest.find("<Event") {
+        let after_name = &rest[start + "<Event".len()..];
+        let looks_like_event = after_name
+            .chars()
+            .next()
+            .is_some_and(|c| c == '>' || c.is_whitespace());
+        if !looks_like_event {
+            rest = after_name;
+            continue;
+        }
+        let Some(end_rel) = rest[start..].find("</Event>") else {
+            break;
+        };
+        let end = start + end_rel + "</Event>".len();
+        out.push(rest[start..end].to_owned());
+        rest = &rest[end..];
+    }
+    out
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn xpath_query(start_epoch: u64, end_epoch: u64) -> String {
+    format!(
+        "*[System[TimeCreated[@SystemTime>='{}' and @SystemTime<='{}'] and \
+         (Provider[@Name='nvlddmkm'] or Provider[@Name='Display'] or \
+         Provider[@Name='dxgkrnl'] or Provider[@Name='WHEA-Logger'] or \
+         Provider[@Name='Kernel-Power'])]]",
+        utc_iso(start_epoch),
+        utc_iso(end_epoch)
+    )
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn event_line_matches(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    const TERMS: &[&str] = &[
+        "nvrm",
+        "nvidia",
+        "xid",
+        "amdgpu",
+        "radeon",
+        "i915",
+        "drm",
+        "wayland",
+        "pipewire",
+        "ioaccelerator",
+        "gpu",
+        "metal",
+        "display driver",
+    ];
+    TERMS.iter().any(|term| lower.contains(term))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+pub(crate) fn filter_event_lines(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && event_line_matches(line))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn tail_events(mut events: Vec<String>, limit: usize) -> (Vec<String>, bool) {
+    if events.len() > limit {
+        let keep_from = events.len() - limit;
+        events.drain(..keep_from);
+        (events, true)
+    } else {
+        (events, false)
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+fn query_platform(_start: u64, _end: u64) -> Result<SystemEventBatch, String> {
+    Err("system event collection is unavailable on this platform".to_owned())
+}
+
+#[cfg(windows)]
+fn query_platform(start: u64, end: u64) -> Result<SystemEventBatch, String> {
+    let query = xpath_query(start, end);
+    match query_windows_event_log_api(&query) {
+        Ok(batch) => Ok(batch),
+        Err(api_error) => match query_wevtutil(&query) {
+            Ok(batch) => Ok(batch),
+            Err(cli_error) => Err(format!(
+                "windows event log API: {api_error}; wevtutil: {cli_error}"
+            )),
+        },
+    }
+}
+
+#[cfg(windows)]
+mod windows_api {
+    use std::ffi::c_void;
+    use std::time::{Duration, Instant};
+
+    use windows_sys::Win32::Foundation::GetLastError;
+    use windows_sys::Win32::System::EventLog::{
+        EVT_HANDLE, EvtClose, EvtNext, EvtQuery, EvtQueryChannelPath, EvtQueryReverseDirection,
+        EvtQueryTolerateQueryErrors, EvtRender, EvtRenderEventXml,
+    };
+
+    use super::{SystemEventBatch, parse_event_xml};
+
+    struct EvtHandle(EVT_HANDLE);
+
+    impl Drop for EvtHandle {
+        fn drop(&mut self) {
+            if self.0 != 0 {
+                unsafe {
+                    EvtClose(self.0);
+                }
+            }
+        }
+    }
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn render_xml(event: EVT_HANDLE) -> Result<String, String> {
+        let mut used = 0u32;
+        let mut properties = 0u32;
+        let ok = unsafe {
+            EvtRender(
+                0,
+                event,
+                EvtRenderEventXml,
+                0,
+                std::ptr::null_mut(),
+                &mut used,
+                &mut properties,
+            )
+        };
+        if ok != 0 || used == 0 {
+            let error = unsafe { GetLastError() };
+            return Err(format!(
+                "EvtRender size query failed (windows error {error})"
+            ));
+        }
+        let mut buffer = vec![0u16; (used as usize).div_ceil(2) + 1];
+        let byte_len = (buffer.len() * 2) as u32;
+        let ok = unsafe {
+            EvtRender(
+                0,
+                event,
+                EvtRenderEventXml,
+                byte_len,
+                buffer.as_mut_ptr().cast::<c_void>(),
+                &mut used,
+                &mut properties,
+            )
+        };
+        if ok == 0 {
+            let error = unsafe { GetLastError() };
+            return Err(format!("EvtRender failed (windows error {error})"));
+        }
+        let words = (used as usize / 2).min(buffer.len());
+        let end = buffer[..words]
+            .iter()
+            .position(|&word| word == 0)
+            .unwrap_or(words);
+        Ok(String::from_utf16_lossy(&buffer[..end]))
+    }
+
+    pub(super) fn query(query: &str) -> Result<SystemEventBatch, String> {
+        let channel = wide("System");
+        let query_wide = wide(query);
+        let flags = EvtQueryChannelPath | EvtQueryReverseDirection | EvtQueryTolerateQueryErrors;
+        let result = unsafe { EvtQuery(0, channel.as_ptr(), query_wide.as_ptr(), flags) };
+        if result == 0 {
+            let error = unsafe { GetLastError() };
+            let label = if error == 5 {
+                "permission denied".to_owned()
+            } else {
+                format!("windows error {error}")
+            };
+            return Err(format!("EvtQuery failed ({label})"));
+        }
+        let _guard = EvtHandle(result);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut events = Vec::new();
+        let mut truncated = false;
+        let mut note = None;
+        while events.len() < super::EVENT_LIMIT {
+            let mut event: EVT_HANDLE = 0;
+            let mut returned = 0u32;
+            let ok = unsafe { EvtNext(result, 1, &mut event, 500, 0, &mut returned) };
+            if ok == 0 {
+                let error = unsafe { GetLastError() };
+                // ERROR_NO_MORE_ITEMS ends the query. ERROR_TIMEOUT just means
+                // no event arrived in this slice; keep polling until deadline.
+                if error == 259 {
+                    break;
+                }
+                if error == 1460 {
+                    if Instant::now() >= deadline {
+                        if events.is_empty() {
+                            return Err("EvtNext timed out after 10s".to_owned());
+                        }
+                        truncated = true;
+                        note = Some("query timed out after 10s".to_owned());
+                        break;
+                    }
+                    continue;
+                }
+                if events.is_empty() {
+                    return Err(format!("EvtNext failed (windows error {error})"));
+                }
+                truncated = true;
+                note = Some(format!("EvtNext stopped with windows error {error}"));
+                break;
+            }
+            if returned == 0 || event == 0 {
+                break;
+            }
+            let event_guard = EvtHandle(event);
+            let xml = render_xml(event_guard.0)?;
+            drop(event_guard);
+            if let Some(line) = parse_event_xml(&xml) {
+                events.push(line);
+            }
+            if Instant::now() >= deadline {
+                truncated = true;
+                note = Some("query timed out after 10s".to_owned());
+                break;
+            }
+        }
+        if events.len() >= super::EVENT_LIMIT {
+            truncated = true;
+        }
+        Ok(SystemEventBatch {
+            source: "windows-event-log-api".to_owned(),
+            events,
+            truncated,
+            note,
+        })
+    }
+}
+
+#[cfg(windows)]
+fn query_windows_event_log_api(query: &str) -> Result<SystemEventBatch, String> {
+    windows_api::query(query)
+}
+
+#[cfg(windows)]
+fn query_wevtutil(query: &str) -> Result<SystemEventBatch, String> {
+    let filter = format!("/q:{query}");
+    let result = run_command(
+        "wevtutil",
+        &["qe", "System", &filter, "/f:xml", "/rd:true", "/c:200"],
+        QUERY_TIMEOUT,
+        4 * 1024 * 1024,
+    )?;
+    if !result.success {
+        let detail = result.stderr.trim();
+        return Err(if detail.is_empty() {
+            "wevtutil exited with an error".to_owned()
+        } else {
+            format!("wevtutil: {}", truncate_chars(detail, 240))
+        });
+    }
+    let mut events = Vec::new();
+    for fragment in extract_event_fragments(&result.stdout) {
+        if let Some(line) = parse_event_xml(&fragment) {
+            events.push(line);
+        }
+    }
+    Ok(SystemEventBatch {
+        source: "wevtutil-xml".to_owned(),
+        events,
+        truncated: false,
+        note: None,
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn query_platform(start: u64, end: u64) -> Result<SystemEventBatch, String> {
+    let since = format!("@{start}");
+    let until = format!("@{end}");
+    let journal = run_command(
+        "journalctl",
+        &[
+            "-k",
+            "--no-pager",
+            "--utc",
+            "-o",
+            "short-iso",
+            "--since",
+            &since,
+            "--until",
+            &until,
+        ],
+        QUERY_TIMEOUT,
+        4 * 1024 * 1024,
+    );
+    match journal {
+        Ok(result) if result.success => {
+            let events = filter_event_lines(&result.stdout);
+            let (events, truncated) = tail_events(events, EVENT_LIMIT);
+            Ok(SystemEventBatch {
+                source: "journalctl-kernel".to_owned(),
+                events,
+                truncated,
+                note: None,
+            })
+        }
+        journal_result => {
+            let journal_error = match journal_result {
+                Ok(result) => format!(
+                    "journalctl exited with an error: {}",
+                    truncate_chars(result.stderr.trim(), 160)
+                ),
+                Err(error) => error,
+            };
+            match read_kernel_log_fallback() {
+                Ok(batch) => Ok(batch),
+                Err(kern_error) => Err(format!(
+                    "journalctl: {journal_error}; /var/log/kern.log: {kern_error}"
+                )),
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn read_kernel_log_fallback() -> Result<SystemEventBatch, String> {
+    let bytes = std::fs::read("/var/log/kern.log").map_err(|error| error.to_string())?;
+    // Keep the tail so a huge old log cannot dominate memory or the package.
+    let start = bytes.len().saturating_sub(2 * 1024 * 1024);
+    let text = String::from_utf8_lossy(&bytes[start..]);
+    let events = filter_event_lines(&text);
+    let (events, truncated) = tail_events(events, EVENT_LIMIT);
+    Ok(SystemEventBatch {
+        source: "var-log-kern.log".to_owned(),
+        events,
+        truncated,
+        note: Some("/var/log/kern.log fallback keeps the syslog timestamp format".to_owned()),
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn query_platform(start: u64, end: u64) -> Result<SystemEventBatch, String> {
+    let start_text = crate::util::logging::utc_timestamp(UNIX_EPOCH + Duration::from_secs(start))
+        .replace('T', " ")
+        .trim_end_matches('Z')
+        .to_owned();
+    let end_text = crate::util::logging::utc_timestamp(UNIX_EPOCH + Duration::from_secs(end))
+        .replace('T', " ")
+        .trim_end_matches('Z')
+        .to_owned();
+    let predicate = "(eventMessage CONTAINS[c] \"IOAccelerator\" OR \
+        eventMessage CONTAINS[c] \"GPU\" OR eventMessage CONTAINS[c] \"Metal\" OR \
+        eventMessage CONTAINS[c] \"NVRM\")";
+    let base = [
+        "show",
+        "--style",
+        "syslog",
+        "--start",
+        &start_text,
+        "--end",
+        &end_text,
+        "--predicate",
+        predicate,
+    ];
+    let mut args = base.to_vec();
+    args.splice(2..2, ["--timezone", "utc"]);
+    let result = run_command("log", &args, QUERY_TIMEOUT, 4 * 1024 * 1024);
+    let (result, note) = match result {
+        Ok(result) if result.success => (result, None),
+        _ => {
+            // Older macOS releases do not know --timezone; retry once.
+            let fallback = run_command("log", &base, QUERY_TIMEOUT, 4 * 1024 * 1024)?;
+            (
+                fallback,
+                Some("log show did not support --timezone utc; timestamps are local".to_owned()),
+            )
+        }
+    };
+    if !result.success {
+        let detail = result.stderr.trim();
+        return Err(if detail.is_empty() {
+            "log show exited with an error".to_owned()
+        } else {
+            format!("log show: {}", truncate_chars(detail, 240))
+        });
+    }
+    let events = filter_event_lines(&result.stdout);
+    let (events, truncated) = tail_events(events, EVENT_LIMIT);
+    Ok(SystemEventBatch {
+        source: "macos-log-show".to_owned(),
+        events,
+        truncated,
+        note,
+    })
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+struct CommandOutput {
+    success: bool,
+    stdout: String,
+    stderr: String,
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn decode_command_output(bytes: &[u8]) -> String {
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        return String::from_utf16_lossy(&units);
+    }
+    let looks_utf16 = bytes.len() >= 8
+        && bytes
+            .chunks_exact(2)
+            .take(64)
+            .filter(|pair| pair[1] == 0)
+            .count()
+            > bytes.len().min(128) / 8;
+    if looks_utf16 {
+        let units: Vec<u16> = bytes
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        return String::from_utf16_lossy(&units);
+    }
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn read_capped<R: std::io::Read>(mut reader: R, limit: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    let _ = reader.by_ref().take(limit as u64).read_to_end(&mut out);
+    out
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn run_command(
+    program: &str,
+    args: &[&str],
+    timeout: Duration,
+    max_bytes: usize,
+) -> Result<CommandOutput, String> {
+    use std::process::{Command, Stdio};
+
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("could not start {program}: {error}"))?;
+    let stdout_pipe = child
+        .stdout
+        .take()
+        .ok_or_else(|| format!("{program} stdout was not captured"))?;
+    let stderr_pipe = child
+        .stderr
+        .take()
+        .ok_or_else(|| format!("{program} stderr was not captured"))?;
+    let stdout_reader = std::thread::spawn(move || read_capped(stdout_pipe, max_bytes));
+    let stderr_reader =
+        std::thread::spawn(move || read_capped(stderr_pipe, max_bytes.min(64 * 1024)));
+    let deadline = Instant::now() + timeout;
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    timed_out = true;
+                    let _ = child.kill();
+                    break child
+                        .wait()
+                        .map_err(|error| format!("waiting for {program} failed: {error}"))?;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("waiting for {program} failed: {error}"));
+            }
+        }
+    };
+    let stdout = stdout_reader.join().unwrap_or_default();
+    let stderr = stderr_reader.join().unwrap_or_default();
+    if timed_out {
+        return Err(format!("{program} timed out after {}s", timeout.as_secs()));
+    }
+    Ok(CommandOutput {
+        success: status.success(),
+        stdout: decode_command_output(&stdout),
+        stderr: decode_command_output(&stderr),
+    })
+}
+
+#[cfg(all(test, tests_util))]
+mod tests {
+    use super::*;
+
+    fn request() -> SystemEventRequest {
+        SystemEventRequest {
+            run_id: "run-1".to_owned(),
+            crash_dir: std::path::PathBuf::from("unused"),
+            trigger: "unclean-session".to_owned(),
+            window_start: 1_796_742_000,
+            window_end: 1_796_742_900,
+        }
+    }
+
+    #[test]
+    fn xpath_query_uses_utc_window_and_gpu_providers() {
+        let query = xpath_query(1_796_742_000, 1_796_742_900);
+        assert!(query.contains("@SystemTime>='2026-12-08T"));
+        assert!(query.contains("Provider[@Name='nvlddmkm']"));
+        assert!(query.contains("Provider[@Name='Display']"));
+        assert!(query.contains("Provider[@Name='dxgkrnl']"));
+    }
+
+    #[test]
+    fn event_xml_parses_provider_id_time_and_data() {
+        let xml = r#"<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='Display'/><EventID Qualifiers='0'>4101</EventID><TimeCreated SystemTime='2026-12-08T11:00:00.0000000Z'/></System><EventData><Data>\Display driver nvlddmkm stopped responding &amp; recovered</Data><Data>extra</Data></EventData></Event>"#;
+        let line = parse_event_xml(xml).expect("event should parse");
+        assert!(line.starts_with("2026-12-08T11:00:00.0000000Z provider=Display event_id=4101"));
+        assert!(line.contains("stopped responding & recovered"));
+        assert!(line.contains("extra"));
+        assert!(!line.contains('\n'));
+    }
+
+    #[test]
+    fn event_fragments_skip_event_data_containers() {
+        let xml = "<Events><Event><EventData><Data>x</Data></EventData></Event><Event><System><EventID>1</EventID></System></Event></Events>";
+        let fragments = extract_event_fragments(xml);
+        assert_eq!(fragments.len(), 2);
+        assert!(fragments.iter().all(|f| f.starts_with("<Event>")));
+    }
+
+    #[test]
+    fn report_marks_empty_and_unavailable_windows_explicitly() {
+        let (text, status, summary) = format_system_report(
+            &request(),
+            Ok(SystemEventBatch {
+                source: "journalctl-kernel".to_owned(),
+                events: Vec::new(),
+                truncated: false,
+                note: None,
+            }),
+            1_796_743_000,
+        );
+        assert!(text.contains("status=ok"));
+        assert!(text.contains("window_start_utc=2026-12-08T"));
+        assert!(text.contains("time_zone=UTC"));
+        assert!(text.contains("no_matching_events=true"));
+        assert!(text.contains("no matching events in the query window"));
+        assert!(status.starts_with("system_events=written source=journalctl-kernel events=0"));
+        assert_eq!(summary, "no matching events");
+
+        let (text, status, _) = format_system_report(
+            &request(),
+            Err("permission denied".to_owned()),
+            1_796_743_000,
+        );
+        assert!(text.contains("status=unavailable"));
+        assert!(text.contains("reason=permission denied"));
+        assert!(status.contains("system_events=unavailable reason=permission denied"));
+    }
+
+    #[test]
+    fn event_filter_keeps_gpu_and_display_related_lines() {
+        let lines = filter_event_lines(
+            "Dec 08 11:00:01 host kernel: NVRM: Xid (PCI:0000:01:00): 79\n\
+             Dec 08 11:00:02 host kernel: unrelated USB message\n\
+             Dec 08 11:00:03 host wireplumber: pipewire graph changed\n",
+        );
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].contains("Xid"));
+        assert!(lines[1].contains("pipewire"));
+    }
+
+    #[test]
+    fn report_update_replaces_pending_line_and_appends_summary() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        std::fs::write(
+            dir.path().join("report.txt"),
+            "run_id=run-1\nstatus=finished\nsystem_events=pending (collected on next startup)\nnote=x\n",
+        )
+        .unwrap();
+        update_report(
+            dir.path(),
+            "system_events=written source=test events=0 see system.txt",
+            "no matching events",
+        );
+        let text = std::fs::read_to_string(dir.path().join("report.txt")).unwrap();
+        assert!(text.contains("system_events=written source=test events=0"));
+        assert!(!text.contains("pending"));
+        assert!(text.contains("system_summary=no matching events"));
+        assert!(text.contains("note=x"));
+    }
+}

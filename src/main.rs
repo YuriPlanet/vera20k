@@ -58,6 +58,7 @@ fn run() -> Result<i32> {
     }
     let mut args = Vec::new();
     let mut decoder_on_stdin = false;
+    let mut diagnostic_requested = false;
     let mut input = std::env::args_os().skip(1);
     while let Some(arg) = input.next() {
         if arg == vera20k::util::content_crypt::STDIN_FLAG {
@@ -67,6 +68,8 @@ fn run() -> Result<i32> {
                 .next()
                 .ok_or_else(|| anyhow::anyhow!("--settings-dir needs a folder"))?;
             vera20k::util::config::set_settings_dir(folder.into())?;
+        } else if arg == "--diagnostic" {
+            diagnostic_requested = true;
         } else {
             args.push(arg);
         }
@@ -93,6 +96,13 @@ fn run() -> Result<i32> {
             .ok_or_else(|| anyhow::anyhow!("--set-game-dir requires --settings-dir"))?;
         vera20k::util::config::select_game_folder(directory, &std::path::absolute(&args[1])?)?;
         return Ok(0);
+    }
+    vera20k::util::diagnostics::configure_from_env_or_cli(diagnostic_requested);
+    // `--export-diagnostics` reads what the game already wrote under logs/.
+    // Run it before the worker pool, logger and banner so stdout is one JSON line.
+    if args.iter().any(|arg| arg == "--export-diagnostics") {
+        let _app_bundle = vera20k::app::app_bundle::enter_data_folder();
+        return Ok(vera20k::util::diagnostics::try_export_cli(&args).unwrap_or(2));
     }
     // Before any switch below simulates: the pool's workers take simulation
     // items and need the game's stack (`sim::parallel::worker_pool`).

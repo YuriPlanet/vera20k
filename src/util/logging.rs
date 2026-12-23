@@ -361,6 +361,8 @@ struct QueueStats {
     enqueued: AtomicU64,
     /// Records processed by the writer (accepted minus still queued).
     written: AtomicU64,
+    /// Bytes of records and notices handed to the writer.
+    written_bytes: AtomicU64,
     /// Normal records dropped since the last `dropped N` summary.
     dropped: AtomicUsize,
     /// Normal records dropped for the lifetime of this logger.
@@ -712,6 +714,7 @@ fn run_writer(
         }
 
         if !records.is_empty() {
+            let batch_bytes_total: usize = records.iter().map(String::len).sum();
             match file.write_lines(&records) {
                 Ok(()) => write_error_reported = false,
                 Err(error) => {
@@ -732,6 +735,10 @@ fn run_writer(
             }
             written = written.saturating_add(lines as u64);
             queues.stats.written.store(written, Ordering::Relaxed);
+            queues
+                .stats
+                .written_bytes
+                .fetch_add(batch_bytes_total as u64, Ordering::Relaxed);
             crate::util::observability::bump_log_writer();
             dirty = true;
             if urgent {
@@ -1076,6 +1083,13 @@ pub fn log_integrity() -> LogIntegrity {
             dropped: stats.total_dropped.load(Ordering::Relaxed),
             error_overflow: stats.ever_error_overflow.load(Ordering::Relaxed),
         })
+}
+
+/// Bytes of log lines the file writer has accepted for this process.
+pub fn log_bytes_written() -> u64 {
+    LOG_QUEUE_STATS
+        .get()
+        .map_or(0, |stats| stats.written_bytes.load(Ordering::Relaxed))
 }
 
 /// Accepted records still waiting for the writer thread.
