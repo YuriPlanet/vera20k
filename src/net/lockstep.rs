@@ -130,7 +130,7 @@ pub fn wol_start_timing(
 
 /// The game-speed MaxAhead rows both network timing blocks share (`0xA8B550`).
 /// Anything outside 0..=5, negatives included, takes the slowest row (both
-/// jumps are unsigned `ja`). PreCalcFrameRate is owned by `sim::game_options`.
+/// jumps are unsigned `ja`). PreCalcFrameRate is `values::game_options`'s.
 /// VERA's 90-tick preset adds its own row, retaining the fastest native
 /// row's two-thirds of a second of lookahead (40/60, here 60/90).
 fn speed_frame_budget(game_speed: i32) -> (i32, i32) {

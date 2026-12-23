@@ -1116,7 +1116,7 @@ pub trait ShellCaptureHost {
     fn dispatch(&mut self, command: ShellCaptureCommand) -> Result<ShellCaptureReply>;
 
     /// Whether the root shell's match state still holds an open dropship
-    /// loadout screen (capture waits out the online loadout phase).
+    /// loadout screen (capture waits out the loadout phase).
     fn dropship_screen_open(&self) -> bool;
 }
 

@@ -1822,7 +1822,7 @@ fn a_lone_dropship_team_carries_its_house_loadout_once() {
     ];
     assert_eq!(sim.commit_dropship_loadout(house, &picks, &rules), 2);
     let team_type = sim.interner().get("TT").unwrap();
-    let mut spawn = |sim: &mut Simulation| {
+    let spawn = |sim: &mut Simulation| {
         sim.spawn_team_reinforcements(team_type, -1, &rules, None, &mut FrameEffects::default())
             .0
     };
@@ -1866,7 +1866,7 @@ fn phobos_action_901_brings_a_chosen_dropship_and_clears_it_unless_persistent() 
     let picks = vec![gi; 7];
     assert_eq!(sim.commit_dropship_loadout(house, &picks, &rules), 7);
     let team_type = sim.interner().get("TT").unwrap();
-    let mut fire = |sim: &mut Simulation, ship: i32, persistent: bool| {
+    let fire = |sim: &mut Simulation, ship: i32, persistent: bool| {
         sim.spawn_dropship_loadout_transport(
             team_type,
             ship,
@@ -1887,7 +1887,7 @@ fn phobos_action_901_brings_a_chosen_dropship_and_clears_it_unless_persistent() 
     assert_eq!(fire(&mut sim, 1, false), 2, "then it is gone");
     assert_eq!(fire(&mut sim, 5, false), 2, "no such dropship");
     // `OverwriteOwner` naming no House brings nothing and keeps the cargo.
-    let mut overwrite = |sim: &mut Simulation, owner: i32| {
+    let overwrite = |sim: &mut Simulation, owner: i32| {
         sim.spawn_dropship_loadout_transport(
             team_type,
             0,
@@ -2003,4 +2003,115 @@ fn a_dropship_team_or_action_901_brings_the_loadout_as_the_delivery_key_says() {
     assert_eq!(play("Trigger"), (vec![], vec![1]));
     assert_eq!(play("Paradrop"), (vec![], vec![]));
     assert_eq!(play("Chrono"), (vec![], vec![]));
+}
+
+/// A loadout's whole way on a map without a dropship: the choosing runs out,
+/// the engine's own dropship ([`crate::map::default_dropship`]) lands the
+/// first units at the player's start and, 600 frames later and after a save,
+/// the next ones. The player, who has nothing else, stays in the match.
+#[test]
+fn the_engines_dropships_land_a_loadout_one_after_the_other() {
+    use crate::sim::command::{Command, CommandEnvelope};
+    use crate::sim::snapshot::GameSnapshot;
+
+    let map = IniFile::from_str(
+        "[Countries]\n0=Americans\n[InfantryTypes]\n0=E1\n\
+         [E1]\nStrength=125\nSpeed=4\nTechLevel=1\nOwner=Americans\n\
+         [Basic]\nStartingDropships=2\nAllowableUnits=E1\n[Waypoints]\n0=50060\n\
+         [General]\nDropshipCountdown=1\nDropshipStartCountdown=0\n\
+         [Road]\nFoot=100%\nTrack=100%\nWheel=100%\nFloat=0%\nBuildable=yes\n",
+    );
+    let ini = crate::map::default_dropship::added_to(&map, []).expect("the dropship");
+    let rules = RuleSet::from_ini(&ini).unwrap();
+    let terrain_rules = TerrainRules::from_ini(&ini);
+    let input = serde_json::json!({"entries": [["E1", 1]], "origin": [60, 50]});
+    let mut sim = reinforcement_world(&rules, &terrain_rules, &input);
+    let teams =
+        TeamAiIniRegistry::from_sources(&IniFile::empty(), &ini, RulePolicy::stock_multiplayer());
+    sim.install_team_ai_registry(&teams, &rules);
+    let house = sim.interner().get("Americans").unwrap();
+    let session = sim.session_mut_for_test();
+    session.install_waypoints(&HashMap::from([(
+        0,
+        Waypoint {
+            index: 0,
+            rx: 60,
+            ry: 50,
+        },
+    )]));
+    session.start_slot_houses_mut_for_test().insert(0, house);
+    session.game_options_mut_for_test().short_game = false;
+    sim.read_map_dropship_loadouts(&crate::map::basic::parse_basic_section(&ini), &rules);
+    assert!(sim.uses_default_dropship(&rules));
+    // An enemy with nothing has lost, and the match ends at once.
+    let enemy = sim.interner().get("ENEMY").unwrap();
+    sim.houses_mut_for_test()
+        .get_mut(&enemy)
+        .unwrap()
+        .tracking_mut_for_test()
+        .set_buildings_for_test(1);
+    let run_until = |sim: &mut Simulation, end: u64| {
+        while sim.session().tick() < end {
+            let tick = sim.session().tick();
+            sim.advance_tick(&[], Some(&rules), None, None, 67);
+            assert_eq!(sim.session().tick(), tick + 1, "the match goes on");
+        }
+    };
+
+    let aboard = |sim: &Simulation| -> Vec<_> {
+        sim.entities()
+            .values()
+            .filter(|entity| sim.interner().resolve(entity.type_ref()) == "VERADROP")
+            .map(|entity| entity.passenger_role().passenger_count())
+            .collect()
+    };
+    let landed = |sim: &Simulation| {
+        sim.entities()
+            .values_with_status()
+            .filter(|(entity, status)| {
+                sim.interner().resolve(entity.type_ref()) == "E1"
+                    && !status.in_limbo()
+                    && entity.position.rx().abs_diff(60) < 8
+                    && entity.position.ry().abs_diff(50) < 8
+            })
+            .count()
+    };
+
+    // One GI in each dropship, never confirmed: the countdown accepts them.
+    let picks = vec![0, 255, 255, 255, 255, 0];
+    let draft = CommandEnvelope::new(house, 1, Command::DropshipDraft { picks });
+    sim.advance_tick(&[draft], Some(&rules), None, None, 67);
+    while sim.dropship_phase_active() {
+        assert!(sim.session().tick() < 400, "the countdown ends");
+        sim.advance_tick(&[], Some(&rules), None, None, 67);
+    }
+    let start = sim.session().tick();
+    assert_eq!(
+        start,
+        u64::from(sim.session().dropship_loadouts().phase_length())
+    );
+    // `reinforcement_world` starts at frame 1.
+    assert_eq!(sim.session().battle_frame(), 1);
+    assert!(aboard(&sim).is_empty());
+    sim.advance_tick(&[], Some(&rules), None, None, 67);
+    assert_eq!(aboard(&sim), [1]);
+    assert_eq!(sim.session().battle_frame(), 2);
+    run_until(&mut sim, start + 600);
+    assert_eq!(landed(&sim), 1);
+
+    *sim.overlay_grid_mut_for_test() = Some(crate::sim::overlay_grid::OverlayGrid::new(128, 128));
+    let terrain = sim.resolved_terrain().unwrap().clone();
+    let speeds = sim.terrain_speed_config().clone();
+    let saved = GameSnapshot::save(&sim, 0, 0, "dropships", 0);
+    let mut sim = GameSnapshot::load(&saved).unwrap().sim;
+    crate::sim::team_script_vm::attach(&mut sim);
+    sim.restore_after_snapshot_load().unwrap();
+    sim.rebuild_caches_after_load(terrain, speeds, &rules);
+    sim.restore_map_authority_after_snapshot_load(&rules, &OverlayTypeRegistry::empty(), None)
+        .unwrap();
+    sim.advance_tick(&[], Some(&rules), None, None, 67);
+    assert_eq!(aboard(&sim).iter().sum::<u32>(), 1, "the next dropship");
+    run_until(&mut sim, start + 1200);
+    assert_eq!(landed(&sim), 2);
+    assert!(!sim.houses().get(&house).unwrap().is_defeated());
 }

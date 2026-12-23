@@ -1287,17 +1287,13 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                 // the Replays page did not start.
                 let replaying = state.match_state.match_diagnostics.is_replay_playback()
                     || state.frontend.replays.playing();
-                let opening = state
-                    .match_state
-                    .sim_runtime
-                    .runtime()
-                    .and_then(|runtime| {
-                        // Observers, watchers and replays see every player's
-                        // picks over the match (`app::dropship_overlay`).
-                        (!replaying)
-                            .then(|| dropship_opening_house(&runtime.simulation))
-                            .flatten()
-                    });
+                let opening = state.match_state.sim_runtime.runtime().and_then(|runtime| {
+                    // Observers, watchers and replays see every player's
+                    // picks over the match (`app::dropship_overlay`).
+                    (!replaying)
+                        .then(|| dropship_opening_house(&runtime.simulation))
+                        .flatten()
+                });
                 if let Some(house) = opening {
                     let screen = state.match_state.sim_runtime.runtime().map(|runtime| {
                         // `DropshipType=Sidebar` draws the side's sidebar art.

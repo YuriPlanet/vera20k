@@ -376,9 +376,8 @@ impl SimTeamReinforcements for Simulation {
         // VERA `DropshipDelivery=Trigger` plays the action in every game;
         // Phobos keeps it to its own, offline. The engine's own dropship
         // comes when the map has none.
-        let default_dropship = crate::map::default_dropship::is_team_type(
-            self.interner().resolve(team_type),
-        );
+        let default_dropship =
+            crate::map::default_dropship::is_team_type(self.interner().resolve(team_type));
         if default_dropship && !self.uses_default_dropship(rules) {
             return true;
         }
@@ -431,8 +430,7 @@ impl SimTeamReinforcements for Simulation {
             }
             None => None,
         };
-        let Some(cargo) = self.take_dropship_ship(owner, ship, persistent)
-        else {
+        let Some(cargo) = self.take_dropship_ship(owner, ship, persistent) else {
             return true;
         };
         // The screen held this dropship to its `DropshipCarriers` aircraft.
@@ -440,7 +438,8 @@ impl SimTeamReinforcements for Simulation {
             .then(|| self.session().dropship_loadouts().carrier(owner, ship))
             .flatten()
             .map(str::to_owned);
-        self.spawn_team_reinforcements_with(
+        let kept = default_dropship.then(|| cargo.clone());
+        let (arrived, _) = self.spawn_team_reinforcements_with(
             team_type,
             -1,
             Some((cargo, carrier_owner, carrier)),
@@ -448,6 +447,11 @@ impl SimTeamReinforcements for Simulation {
             registry,
             effects,
         );
+        // The engine's own dropship found no way in: its units come by plane
+        // (`bring_default_dropships`).
+        if !arrived && let Some(cargo) = kept {
+            self.return_dropship_ship(owner, ship, cargo);
+        }
         true
     }
 
@@ -587,9 +591,8 @@ impl SimTeamReinforcements for Simulation {
         };
         // The engine's own dropship has no waypoint: it comes from its
         // House's edge, as the paradrop planes do.
-        let from_edge = crate::map::default_dropship::is_team_type(
-            self.interner().resolve(team_type),
-        );
+        let from_edge =
+            crate::map::default_dropship::is_team_type(self.interner().resolve(team_type));
         let origin = if from_edge {
             let (authored, waypoint) = self.houses().get(&owner).map_or((-1, 0), |house| {
                 (house.authored_edge(), house.waypoint_edge())
@@ -703,6 +706,10 @@ impl SimTeamReinforcements for Simulation {
                         .is_allied(self.interner(), owner, current)
             })
             .map(|_| origin);
+        // The engine's own dropship found no cell on the edge to enter by.
+        if from_edge && !placed {
+            return (false, None);
+        }
         //65DB9C returns true regardless of PlaceMembers' result. Ordinary
         //refusals use scalar cleanup; a failed Droppod carrier retains the
         //already constructed Team/member chain, as65DBF0/65DD08 do.

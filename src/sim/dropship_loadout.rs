@@ -19,6 +19,8 @@
 //!   the gap after each append (`0x0068A656..0x0068A6C8`), so only half the
 //!   missing entries are added and later lookups read past the vector. VERA
 //!   pads every missing entry ([`pad_maximums`]).
+//! - A name no rules know drops out of `AllowableUnits` alone, so the later
+//!   maximums would limit the wrong units. VERA drops its maximum too.
 //! - The screen counts each pick against its maximum, then `Add` checks and
 //!   counts it again on accept, so units bought up to their maximum are
 //!   dropped from the dropship. VERA counts each pick once ([`LoadoutDraft`]).
@@ -33,7 +35,7 @@
 
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::general::DropshipDeliveryMode;
-use crate::rules::ruleset::RuleSet;
+use crate::rules::ruleset::{GeneralRules, RuleSet};
 use crate::sim::credit_income;
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
@@ -48,6 +50,9 @@ pub const SLOTS_PER_DROPSHIP: usize = 5;
 /// `Dropship_Screen`'s `_minimum_cost`: without `AllowableUnits`, a type
 /// must cost more than this to be offered.
 const MINIMUM_COST: i32 = 10;
+/// The types a loadout record can name: its higher values are the empty
+/// slot, the fixed unit and the initial units ([`decode_slot_picks`]).
+const MAX_CANDIDATES: usize = 200;
 
 /// One unit type a loadout can carry: the registry and the type's ID.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -83,20 +88,50 @@ struct HouseLoadout {
     current: u8,
 }
 
-/// VERA: the online loadout phase. In a lockstep match the screens are part
-/// of the match: frames keep flowing so the players' loadout events travel,
-/// but no world Logic runs until every player is ready (or the countdown
-/// ran out) and the start countdown has passed. Then every timer that
-/// started with the scenario is delayed by the phase's length, so the
-/// battle times its triggers as if the phase had not been.
+/// VERA: the loadout phase. The screens are part of the match, offline too:
+/// frames keep flowing so the players' loadout events travel, but no world
+/// Logic runs until every player is ready (or the countdown ran out) and the
+/// start countdown has passed. Then every timer that started with the
+/// scenario is delayed by the phase's length, so the battle times its
+/// triggers as if the phase had not been.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
 )]
-pub struct LoadoutPhase {
+struct LoadoutPhase {
     /// Frames the phase has run.
-    pub frames: u32,
-    /// The phase frame at which every player was ready.
-    pub ready_at: Option<u32>,
+    frames: u32,
+    /// How long they took. Each counts its own length, so the countdowns
+    /// keep to real seconds when the match's speed changes.
+    elapsed_ms: u32,
+    /// `elapsed_ms` when every player was ready.
+    ready_at_ms: Option<u32>,
+}
+
+/// Where the loadout phase's shared countdown stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoadoutCountdown {
+    /// The players choose: milliseconds left, `None` with `DropshipWait=All`.
+    Choosing(Option<u32>),
+    /// Everyone is ready: milliseconds to the battle.
+    Starting(u32),
+}
+
+impl LoadoutPhase {
+    fn countdown(&self, general: &GeneralRules) -> LoadoutCountdown {
+        let left = |seconds: i32, since: u32| {
+            (seconds.max(0) as u32)
+                .saturating_mul(1000)
+                .saturating_sub(self.elapsed_ms.saturating_sub(since))
+        };
+        match self.ready_at_ms {
+            Some(ready) => {
+                LoadoutCountdown::Starting(left(general.dropship_start_countdown, ready))
+            }
+            None => LoadoutCountdown::Choosing(
+                (!general.dropship_wait_all).then(|| left(general.dropship_countdown, 0)),
+            ),
+        }
+    }
 }
 
 /// A House's pre-placed units, per dropship: fixed ones first, then the
@@ -109,7 +144,9 @@ pub struct Preset {
 }
 
 /// Where a slot's unit came from.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum SlotOrigin {
     /// Bought on the screen (or nothing there).
     #[default]
@@ -148,25 +185,6 @@ pub fn decode_slot_picks(picks: &[u8], candidates: &[LoadoutType]) -> Vec<SlotPi
         .collect()
 }
 
-/// Each player's picks as observers, watchers and replays see them during
-/// the loadout phase: the last 0x39 draft, then the accepted loadout.
-/// Presentation only: never saved, compared or hashed, so it cannot move
-/// the sync hash whoever sees it.
-#[derive(Debug, Clone, Default)]
-pub struct DraftPreviews(Vec<(InternedId, LoadoutDraft)>);
-
-impl PartialEq for DraftPreviews {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-impl Eq for DraftPreviews {}
-
-impl std::hash::Hash for DraftPreviews {
-    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
-}
-
 /// The scenario's loadout keys and every House's loadouts.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct DropshipLoadouts {
@@ -186,12 +204,14 @@ pub struct DropshipLoadouts {
         [Option<String>; MAX_DROPSHIPS],
         [i32; MAX_DROPSHIPS],
     )>,
-    /// The online loadout phase while it runs.
+    /// The loadout phase while it runs.
     #[serde(default)]
     phase: Option<LoadoutPhase>,
-    /// What observers see of each player's picks while the phase runs.
-    #[serde(skip)]
-    previews: DraftPreviews,
+    /// Each player's picks while the phase runs, in House order: the last
+    /// 0x39 draft, then the accepted loadout. The countdown's end accepts
+    /// the draft; observers, watchers and replays show it.
+    #[serde(default)]
+    drafts: Vec<(InternedId, LoadoutDraft)>,
     /// The closed phase's length in frames; 0 without one.
     #[serde(default)]
     phase_length: u32,
@@ -223,6 +243,11 @@ pub struct LoadoutSettings {
     add_unused_money: bool,
 }
 
+/// The most a budget or a price may be, so that no sum of refunds and
+/// purchases leaves `i32`.
+const MAX_BUDGET: i32 = 1_000_000_000;
+const MAX_PRICE: i32 = 10_000_000;
+
 impl LoadoutSettings {
     fn of(
         native_starting_dropships: Option<i32>,
@@ -235,7 +260,9 @@ impl LoadoutSettings {
                 .or(native_starting_dropships)
                 .unwrap_or(0)
                 .clamp(0, MAX_DROPSHIPS as i32) as u8,
-            budget: phobos.and_then(|phobos| phobos.budget()),
+            budget: phobos
+                .and_then(|phobos| phobos.budget())
+                .map(|budget| budget.min(MAX_BUDGET)),
             cost_multiplier_bits: if multiplier == 1.0 {
                 0
             } else {
@@ -265,9 +292,9 @@ impl LoadoutSettings {
         let cost = ty.cost(rules);
         let multiplier = self.cost_multiplier();
         if multiplier == 1.0 {
-            return cost;
+            return cost.clamp(-MAX_PRICE, MAX_PRICE);
         }
-        ((f64::from(cost) * multiplier).round() as i32).max(0)
+        ((f64::from(cost) * multiplier).round() as i32).clamp(0, MAX_PRICE)
     }
 }
 
@@ -277,8 +304,8 @@ impl LoadoutSettings {
 pub enum DropshipDelivery {
     /// No loadout applies: an ordinary team.
     Ordinary,
-    /// The next dropship is empty: no reinforcement, and the same dropship
-    /// stays next.
+    /// The next dropship is empty: no reinforcement. It stays the next one
+    /// unless a later one holds units.
     Empty,
     /// The next dropship's cargo; the House moves on to its next dropship.
     Cargo(Vec<LoadoutType>),
@@ -326,10 +353,9 @@ impl DropshipLoadouts {
                 (settings != scenario).then_some((house, settings))
             })
             .collect();
-        let resolve = |names: &[String], maximums: Option<&[i32]>| {
-            let allowable: Vec<LoadoutType> = names
-                .iter()
-                .filter_map(|name| rules.object(name))
+        let unit = |name: &String| {
+            rules
+                .object(name)
                 .filter(|object| {
                     matches!(
                         object.category,
@@ -337,10 +363,19 @@ impl DropshipLoadouts {
                     )
                 })
                 .map(LoadoutType::of)
-                .collect();
-            let maximums = pad_maximums(maximums.unwrap_or(&[]), allowable.len());
-            (allowable, maximums)
         };
+        let units =
+            |names: &[String]| -> Vec<LoadoutType> { names.iter().filter_map(unit).collect() };
+        // Each maximum belongs to the name at its place in the list, so a
+        // name that drops out takes its own along.
+        let resolve =
+            |names: &[String], maximums: Option<&[i32]>| -> (Vec<LoadoutType>, Vec<i32>) {
+                names
+                    .iter()
+                    .zip(pad_maximums(maximums.unwrap_or(&[]), names.len()))
+                    .filter_map(|(name, maximum)| Some((unit(name)?, maximum)))
+                    .unzip()
+            };
         // VERA `[General] DropshipAllowableUnits` replaces `[Basic]`'s list.
         let (allowable, maximums) = match keys.general_units() {
             Some(list) => resolve(&list.units, list.maximums.as_deref()),
@@ -349,26 +384,16 @@ impl DropshipLoadouts {
                 basic.allowable_unit_maximums.as_deref(),
             ),
         };
-        let resolve_names = |names: &[String]| -> Vec<LoadoutType> {
-            names
-                .iter()
-                .filter_map(|name| rules.object(name))
-                .filter(|object| {
-                    matches!(
-                        object.category,
-                        ObjectCategory::Infantry | ObjectCategory::Vehicle
-                    )
-                })
-                .map(LoadoutType::of)
-                .collect()
-        };
         let presets = house_types
             .iter()
             .filter_map(|&(house, country)| {
                 let names = keys.preset(country)?;
+                let resolved = |names: &Option<Vec<String>>| {
+                    names.as_ref().map(|names| units(names)).unwrap_or_default()
+                };
                 let preset = Preset {
-                    fixed: std::array::from_fn(|ship| resolve_names(&names.fixed[ship])),
-                    initial: std::array::from_fn(|ship| resolve_names(&names.initial[ship])),
+                    fixed: std::array::from_fn(|ship| resolved(&names.fixed[ship])),
+                    initial: std::array::from_fn(|ship| resolved(&names.initial[ship])),
                 };
                 Some((house, preset))
             })
@@ -380,6 +405,7 @@ impl DropshipLoadouts {
                 let carrier: [Option<String>; MAX_DROPSHIPS] = std::array::from_fn(|ship| {
                     names
                         .carriers
+                        .as_ref()?
                         .get(ship)
                         .and_then(|name| rules.object(name))
                         .filter(|object| object.category == ObjectCategory::Aircraft)
@@ -387,7 +413,8 @@ impl DropshipLoadouts {
                 });
                 // PR 2270 GetCarrierSizeLimit: 0 takes the carrier's own
                 // SizeLimit=, a missing entry is no limit.
-                let limits = std::array::from_fn(|ship| match names.limits.get(ship) {
+                let sizes = names.limits.unwrap_or_default();
+                let limits = std::array::from_fn(|ship| match sizes.get(ship) {
                     Some(0) => carrier[ship]
                         .as_deref()
                         .and_then(|id| rules.object(id))
@@ -417,7 +444,7 @@ impl DropshipLoadouts {
             house_settings,
             houses: Vec::new(),
             phase: None,
-            previews: DraftPreviews::default(),
+            drafts: Vec::new(),
             phase_length: 0,
         }
     }
@@ -542,6 +569,7 @@ impl DropshipLoadouts {
         self.settings(house)
             .budget
             .unwrap_or_else(|| credit_income::available_money(houses, house))
+            .min(MAX_BUDGET)
     }
 
     /// A fresh pick list for `house`'s screen.
@@ -632,9 +660,9 @@ impl DropshipLoadouts {
             }
         }
         let kept = draft.picks().count();
-        // Observers keep seeing the accepted slots, with the money left then.
+        // The accepted slots stay on show, with the money left then.
         if self.phase.is_some() {
-            self.set_preview(house, draft);
+            self.set_draft(house, draft);
         }
         self.insert_house(loadout);
         kept
@@ -653,51 +681,56 @@ impl DropshipLoadouts {
         rules: &RuleSet,
     ) -> LoadoutDraft {
         let mut draft = self.draft(houses, house);
-        let initials: Vec<(LoadoutType, u8)> = (0..draft.slots.len())
+        let initials: Vec<(LoadoutType, u8, usize)> = (0..draft.slots.len())
             .filter_map(|slot| match draft.origins[slot] {
-                SlotOrigin::Initial(n) => Some((draft.slots[slot].clone()?, n)),
+                SlotOrigin::Initial(n) => {
+                    Some((draft.slots[slot].clone()?, n, slot / SLOTS_PER_DROPSHIP))
+                }
                 _ => None,
             })
             .collect();
         for slot in 0..draft.slots.len() {
             draft.clear(self, rules, slot);
         }
+        // The initial units first, which no maximum refuses: the units
+        // bought count against the maximums after them, in any slot order.
         let mut used = Vec::new();
         for (slot, pick) in slots.iter().enumerate() {
-            match pick {
-                SlotPick::Bought(ty) if candidates.contains(ty) => {
-                    draft.place(self, rules, slot, ty);
-                }
-                SlotPick::Initial(n) if !used.contains(n) => {
-                    if let Some((ty, _)) = initials.iter().find(|(_, index)| index == n)
-                        && draft.slots.get(slot).is_some_and(Option::is_none)
-                        && draft.money >= draft.price(ty, rules)
-                    {
-                        draft.fill(self, rules, slot, ty);
-                        draft.origins[slot] = SlotOrigin::Initial(*n);
-                        used.push(*n);
-                    }
-                }
-                _ => {}
+            if let SlotPick::Initial(n) = pick
+                && !used.contains(n)
+                && let Some((ty, _, home)) = initials.iter().find(|(_, index, _)| index == n)
+                && draft.slots.get(slot).is_some_and(Option::is_none)
+                && (slot / SLOTS_PER_DROPSHIP == *home || draft.can_hold(slot, ty, rules))
+            {
+                draft.fill(self, rules, slot, ty);
+                draft.origins[slot] = SlotOrigin::Initial(*n);
+                used.push(*n);
+            }
+        }
+        for (slot, pick) in slots.iter().enumerate() {
+            if let SlotPick::Bought(ty) = pick
+                && candidates.contains(ty)
+            {
+                draft.place(self, rules, slot, ty);
             }
         }
         draft
     }
 
-    /// The picks observers see for `house` while the phase runs, if it has
-    /// sent any ([`DraftPreviews`]).
-    pub fn preview(&self, house: InternedId) -> Option<&LoadoutDraft> {
-        self.previews
-            .0
+    /// `house`'s last draft or accepted loadout while the phase runs, if it
+    /// has sent any.
+    pub fn sent_draft(&self, house: InternedId) -> Option<&LoadoutDraft> {
+        self.drafts
             .iter()
             .find(|(owner, _)| *owner == house)
             .map(|(_, draft)| draft)
     }
 
-    fn set_preview(&mut self, house: InternedId, draft: LoadoutDraft) {
-        match self.previews.0.iter_mut().find(|(owner, _)| *owner == house) {
-            Some(entry) => entry.1 = draft,
-            None => self.previews.0.push((house, draft)),
+    fn set_draft(&mut self, house: InternedId, draft: LoadoutDraft) {
+        let index = self.drafts.partition_point(|(owner, _)| *owner < house);
+        match self.drafts.get_mut(index) {
+            Some(entry) if entry.0 == house => entry.1 = draft,
+            _ => self.drafts.insert(index, (house, draft)),
         }
     }
 
@@ -711,9 +744,9 @@ impl DropshipLoadouts {
         index
     }
 
-    /// The online loadout phase while it runs.
-    pub const fn phase(&self) -> Option<LoadoutPhase> {
-        self.phase
+    /// Where the shared countdown stands; `None` outside the loadout phase.
+    pub fn countdown(&self, general: &GeneralRules) -> Option<LoadoutCountdown> {
+        self.phase.map(|phase| phase.countdown(general))
     }
 
     /// How many frames the closed loadout phase ran; 0 without one. The
@@ -776,26 +809,45 @@ impl DropshipLoadouts {
         })
     }
 
+    /// Dropship `ship`'s cargo, taken with [`Self::take_ship`], back aboard:
+    /// the aircraft that would bring it could not arrive.
+    pub fn return_ship(&mut self, house: InternedId, ship: usize, cargo: Vec<LoadoutType>) {
+        if let Some(aboard) = self
+            .houses
+            .iter_mut()
+            .find(|entry| entry.house == house)
+            .and_then(|entry| entry.ships.get_mut(ship))
+        {
+            *aboard = cargo;
+        }
+    }
+
     /// Tiberian Sun `Do_Reinforcements` for a team of one dropship class
     /// owned by `house`. Below its third dropship, an empty loadout refuses
     /// the reinforcement; a full one hands its cargo over and moves on.
     /// Tiberian Sun tested the human player's loadout for emptiness but
     /// delivered the team House's; VERA uses the team House's for both.
+    /// Its screen filled the slots in order, so an empty dropship was the
+    /// last one. Here a drag can leave one empty before a loaded one: it
+    /// misses its own landing only, and the next one brings the units.
     /// Off while `StartingDropships` is 0, as YR never delivers a loadout.
     pub fn take_next(&mut self, house: InternedId) -> DropshipDelivery {
         if !self.enabled() {
             return DropshipDelivery::Ordinary;
         }
-        // A House that has not committed yet keeps its screen's commit open:
-        // online the match runs behind the screen, so a reinforcement can come
-        // first. Its dropship is empty, and stays the next one.
+        // A House without a loadout has an empty dropship, which stays the
+        // next one: its screen's commit is still open.
         let Some(entry) = self.houses.iter_mut().find(|entry| entry.house == house) else {
             return DropshipDelivery::Empty;
         };
-        let Some(ship) = entry.ships.get(usize::from(entry.current)) else {
+        let current = usize::from(entry.current);
+        let Some(ship) = entry.ships.get(current) else {
             return DropshipDelivery::Ordinary;
         };
         if ship.is_empty() {
+            if entry.ships[current..].iter().any(|ship| !ship.is_empty()) {
+                entry.current += 1;
+            }
             return DropshipDelivery::Empty;
         }
         let cargo = ship.clone();
@@ -817,6 +869,18 @@ impl crate::sim::world::Simulation {
     /// ([`DropshipLoadouts::take_next`]), for the team scripts' reinforcements.
     pub fn take_dropship_delivery(&mut self, house: InternedId) -> DropshipDelivery {
         self.session.dropship_loadouts_mut().take_next(house)
+    }
+
+    /// [`DropshipLoadouts::return_ship`], for the team scripts' reinforcements.
+    pub fn return_dropship_ship(
+        &mut self,
+        house: InternedId,
+        ship: usize,
+        cargo: Vec<LoadoutType>,
+    ) {
+        self.session
+            .dropship_loadouts_mut()
+            .return_ship(house, ship, cargo);
     }
 
     /// Phobos action 901's cargo of dropship `ship` for `house`
@@ -857,12 +921,10 @@ impl crate::sim::world::Simulation {
     /// at the player's start: they cannot leave a dropship, a parachute or a
     /// warp there.
     pub fn dropship_candidates(&self, rules: &RuleSet, house: InternedId) -> Vec<LoadoutType> {
-        let mut types = self.session.dropship_loadouts().candidates(
-            rules,
-            &self.interner,
-            &self.houses,
-            house,
-        );
+        let mut types =
+            self.session
+                .dropship_loadouts()
+                .candidates(rules, &self.interner, &self.houses, house);
         let lands_at_start = match rules.general.dropship_delivery {
             DropshipDeliveryMode::Default => self.uses_default_dropship(rules),
             DropshipDeliveryMode::Trigger => false,
@@ -870,6 +932,17 @@ impl crate::sim::world::Simulation {
         };
         if lands_at_start {
             types.retain(|ty| ty.object(rules).is_none_or(|object| !object.naval));
+        }
+        if types.len() > MAX_CANDIDATES {
+            static TOLD: std::sync::Once = std::sync::Once::new();
+            TOLD.call_once(|| {
+                log::warn!(
+                    "Dropship loadout: {} units, and only the first {MAX_CANDIDATES} are \
+                     offered; name the units with DropshipAllowableUnits",
+                    types.len()
+                );
+            });
+            types.truncate(MAX_CANDIDATES);
         }
         types
     }
@@ -901,9 +974,10 @@ impl crate::sim::world::Simulation {
         self.session.dropship_loadouts().draft(&self.houses, house)
     }
 
-    /// The players a loadout phase waits for: human Houses whose screen
-    /// opens and that are still in the match. Observer (spectator) Houses
-    /// never choose a loadout and never hold the phase open.
+    /// The players a loadout phase waits for and a delivery serves: human
+    /// Houses whose screen opens and that are still in the match. Observer
+    /// (spectator) Houses never choose a loadout and never hold the phase
+    /// open.
     pub fn dropship_players(&self) -> Vec<InternedId> {
         let loadouts = self.session.dropship_loadouts();
         self.houses
@@ -911,10 +985,14 @@ impl crate::sim::world::Simulation {
             .iter()
             .copied()
             .filter(|&house| {
-                self.houses
-                    .get(&house)
-                    .is_some_and(|state| state.is_human() && !state.left_game())
-                    && !self.session.is_observer_house(house)
+                self.houses.get(&house).is_some_and(|state| {
+                    // A lost connection only marks its House to die, and the
+                    // House update that ends it waits for the battle.
+                    state.is_human()
+                        && !state.left_game()
+                        && !state.is_defeated()
+                        && !state.is_to_die()
+                }) && !self.session.is_observer_house(house)
                     && loadouts.opens_at_start(house)
             })
             .collect()
@@ -941,22 +1019,27 @@ impl crate::sim::world::Simulation {
         }
     }
 
-    /// Show `house`'s draft (positional 0x39 entries, as 0x38 carries them)
-    /// to observers. It moves no money and keeps no loadout.
-    pub(crate) fn preview_dropship_draft(&mut self, house: InternedId, picks: &[u8], rules: &RuleSet) {
+    /// Keep `house`'s picks so far (positional 0x39 entries, as 0x38 carries
+    /// them). They move no money until [`Self::commit_dropship_slots`].
+    pub(crate) fn draft_dropship_slots(
+        &mut self,
+        house: InternedId,
+        picks: &[u8],
+        rules: &RuleSet,
+    ) {
         let candidates = self.dropship_candidates(rules, house);
         let slots = decode_slot_picks(picks, &candidates);
         let loadouts = self.session.dropship_loadouts();
         let draft = loadouts.rebuild(&self.houses, house, &slots, &candidates, rules);
-        self.session.dropship_loadouts_mut().set_preview(house, draft);
+        self.session.dropship_loadouts_mut().set_draft(house, draft);
     }
 
-    /// What an observer's screen shows for `house`: its last draft or
-    /// accepted slots, else its fresh draft.
-    pub fn dropship_preview(&self, house: InternedId) -> LoadoutDraft {
+    /// `house`'s picks as the match knows them while the phase runs: its
+    /// last draft or accepted loadout, else its fresh draft.
+    pub fn dropship_picks(&self, house: InternedId) -> LoadoutDraft {
         self.session
             .dropship_loadouts()
-            .preview(house)
+            .sent_draft(house)
             .cloned()
             .unwrap_or_else(|| self.dropship_draft(house))
     }
@@ -974,7 +1057,7 @@ impl crate::sim::world::Simulation {
             || (self.session.tick() == 0 && loadouts.phase_length == 0 && loadouts.enabled())
     }
 
-    /// Shared match rate used for loadout countdowns. Network TIMING overrides
+    /// The match rate the loadout phase runs at. Network TIMING overrides
     /// the stored game speed; an invalid zero rate falls back to that speed.
     pub fn dropship_frames_per_second(&self) -> u32 {
         self.session
@@ -989,50 +1072,51 @@ impl crate::sim::world::Simulation {
     }
 
     /// One completed phase frame: the players are ready once all committed,
-    /// or, with `DropshipWait=Countdown`, when `DropshipCountdown` runs out
-    /// (a player whose picks did not arrive gets an empty loadout); the
-    /// phase closes `DropshipStartCountdown` seconds later.
+    /// or, with `DropshipWait=Countdown`, when `DropshipCountdown` runs out,
+    /// which accepts the picks each of the others had made; the phase closes
+    /// `DropshipStartCountdown` seconds later.
     pub(crate) fn step_dropship_phase(&mut self, rules: &RuleSet) {
         let Some(mut phase) = self.session.dropship_loadouts().phase else {
             return;
         };
         phase.frames += 1;
-        let second = self.dropship_frames_per_second();
-        if phase.ready_at.is_none() {
+        // A frame's length as the pacer keeps it, in whole milliseconds.
+        phase.elapsed_ms += (1000 / self.dropship_frames_per_second()).max(1);
+        if let LoadoutCountdown::Choosing(left) = phase.countdown(&rules.general) {
             let pending: Vec<_> = self
                 .dropship_players()
                 .into_iter()
                 .filter(|&house| !self.session.dropship_loadouts().has_committed(house))
                 .collect();
-            let general = &rules.general;
-            let expired = !general.dropship_wait_all
-                && phase.frames >= general.dropship_countdown.max(0) as u32 * second;
-            if pending.is_empty() || expired {
+            if pending.is_empty() || left == Some(0) {
                 for house in pending {
-                    self.commit_dropship_slots(house, &[], rules);
+                    let picks = self.dropship_picks(house).slot_picks();
+                    self.commit_dropship_slots(house, &picks, rules);
                 }
-                phase.ready_at = Some(phase.frames);
+                phase.ready_at_ms = Some(phase.elapsed_ms);
             }
         }
-        let start = rules.general.dropship_start_countdown.max(0) as u32 * second;
+        let closes = phase.countdown(&rules.general) == LoadoutCountdown::Starting(0);
         let loadouts = self.session.dropship_loadouts_mut();
-        match phase.ready_at {
-            Some(ready) if phase.frames >= ready + start => {
-                loadouts.phase = None;
-                loadouts.phase_length = phase.frames;
-                loadouts.previews = DraftPreviews::default();
-                // The world starts now: every timer the scenario started
-                // counts from here. RESIDUAL: ore/ice growth, fog regrowth,
-                // VERA AI plans and Wasm module timers count the phase.
-                let frames = phase.frames as i32;
-                self.trigger_runtime.delay_timers(frames);
-                for house in self.houses.values_mut() {
-                    house.delay_timers(frames);
-                }
-                self.map.crate_authority.delay_timers(frames);
-            }
-            _ => loadouts.phase = Some(phase),
+        if !closes {
+            loadouts.phase = Some(phase);
+            return;
         }
+        loadouts.phase = None;
+        loadouts.phase_length = phase.frames;
+        loadouts.drafts.clear();
+        // The world starts now: every timer the scenario started counts from
+        // here, and [`ScenarioSession::battle_frame`] leaves the phase out.
+        // RESIDUAL: ore/ice growth, fog regrowth and Wasm module timers
+        // count the phase.
+        //
+        // [`ScenarioSession::battle_frame`]: crate::sim::scenario_session::ScenarioSession::battle_frame
+        let frames = phase.frames as i32;
+        self.trigger_runtime.delay_timers(frames);
+        for house in self.houses.values_mut() {
+            house.delay_timers(frames);
+        }
+        self.map.crate_authority.delay_timers(frames);
     }
 
     /// `DropshipDelivery=Paradrop` and `Chrono`: on the battle's first frame,
@@ -1070,7 +1154,11 @@ impl crate::sim::world::Simulation {
                 continue;
             };
             for ship in 0..MAX_DROPSHIPS {
-                let cargo = self.session.dropship_loadouts().loadout(house, ship).to_vec();
+                let cargo = self
+                    .session
+                    .dropship_loadouts()
+                    .loadout(house, ship)
+                    .to_vec();
                 if cargo.is_empty() {
                     continue;
                 }
@@ -1130,7 +1218,10 @@ impl crate::sim::world::Simulation {
         let mut delivered = false;
         for house in self.dropship_players() {
             let loaded = |sim: &Self| {
-                !sim.session.dropship_loadouts().loadout(house, ship).is_empty()
+                !sim.session
+                    .dropship_loadouts()
+                    .loadout(house, ship)
+                    .is_empty()
             };
             if !loaded(self) {
                 continue;
@@ -1147,10 +1238,18 @@ impl crate::sim::world::Simulation {
                 .filter(|&id| self.team_script_vm.definitions().team_type(id).is_some());
             if let Some(team) = team {
                 self.dropship_transport(team, ship as i32, false, None, rules, registry, effects);
-            } else if let Some(cell) = self.dropship_start_cell(house) {
-                // The map text turned no loadout on (the count came from the
-                // rules), or a campaign names no landing: planes drop it.
-                let cargo = self.session.dropship_loadouts().loadout(house, ship).to_vec();
+            }
+            if loaded(self)
+                && let Some(cell) = self.dropship_start_cell(house)
+            {
+                // No team landed here: a campaign without a home waypoint, a
+                // module's rules turned the loadout on, or the dropship found
+                // no way in. Planes drop it.
+                let cargo = self
+                    .session
+                    .dropship_loadouts()
+                    .loadout(house, ship)
+                    .to_vec();
                 if crate::sim::superweapon::paradrop::drop_loadout(
                     self, rules, house, &cargo, cell, effects,
                 ) {
@@ -1214,11 +1313,9 @@ impl crate::sim::world::Simulation {
     ) -> usize {
         let candidates = self.dropship_candidates(rules, house);
         let houses = &mut self.houses;
-        let accepted = self
-            .session
+        self.session
             .dropship_loadouts_mut()
-            .commit(house, picks, &candidates, rules, houses);
-        accepted
+            .commit(house, picks, &candidates, rules, houses)
     }
 }
 
@@ -1245,7 +1342,7 @@ fn house_requirements_met(
 /// and `money` of `Dropship_Screen`. Slot `k` belongs to dropship `k / 5`;
 /// a slot may stay empty between picks, as Phobos PR 2270's drag and drop
 /// leaves them (`dropshipBayChosenUnitsLists`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct LoadoutDraft {
     /// The House the draft is for: its unit list counts the maximums.
     house: InternedId,

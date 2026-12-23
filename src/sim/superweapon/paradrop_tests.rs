@@ -1109,7 +1109,10 @@ fn a_dropship_loadout_paradrops_at_the_start_on_the_battles_first_frame() {
         true,
         1024,
     )
-    .replace("[E1]\n", "[Countries]\n0=Americans\n[E1]\nOwner=Americans\n")
+    .replace(
+        "[E1]\n",
+        "[Countries]\n0=Americans\n[E1]\nOwner=Americans\n",
+    )
     .replace("[E2]\n", "[E2]\nOwner=Americans\n");
     let (rules, mut sim, americans) =
         paradrop_world(RuleSet::from_ini(&IniFile::from_str(&text)).unwrap());
@@ -1139,7 +1142,11 @@ fn a_dropship_loadout_paradrops_at_the_start_on_the_battles_first_frame() {
     assert!(!sim.dropship_phase_active());
     assert_eq!(deliver(&mut sim), 0, "the phase's last frame is not over");
     sim.session.set_tick_for_test(1);
-    assert_eq!(deliver(&mut sim), 1, "one plane for the one filled dropship");
+    assert_eq!(
+        deliver(&mut sim),
+        1,
+        "one plane for the one filled dropship"
+    );
     let plane = planes(&sim)[0];
     assert_eq!(cargo(&sim, plane).len(), 3);
     let owner = sim.substrate.entities.get(plane).unwrap().owner();

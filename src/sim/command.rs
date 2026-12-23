@@ -563,9 +563,9 @@ pub const VERA_MODULE_MESSAGE_PAYLOAD_LEN: u8 = 2 + MODULE_MESSAGE_BYTES as u8;
 pub const VERA_DROPSHIP_LOADOUT_OPCODE: u8 = 0x38;
 /// Count followed by up to fifteen indices, with zero padding.
 pub const VERA_DROPSHIP_LOADOUT_PAYLOAD_LEN: u8 = 16;
-/// VERA-only: one House's dropship picks while it still chooses, for
-/// observers, live watchers and replays. Presentation only: it never moves
-/// money or loadouts and is outside the sync hash. Same body as 0x38.
+/// VERA-only: one House's dropship picks so far while it still chooses. It
+/// moves no money: the countdown's end accepts the last one, and observers,
+/// live watchers and replays show it. Same body as 0x38.
 pub const VERA_DROPSHIP_DRAFT_OPCODE: u8 = 0x39;
 /// The largest message (RFC 0001 15.4).
 pub const MODULE_MESSAGE_BYTES: usize = crate::sim::MAX_MESSAGE_BYTES;

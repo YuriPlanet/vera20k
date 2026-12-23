@@ -235,8 +235,8 @@ struct LogicRequest<'a> {
     ingress: &'a [CommandEnvelope],
     lane: TickLane,
     poll_triggers: bool,
-    /// VERA: the online dropship loadout phase holds the world; only the
-    /// command steps and the network tail run.
+    /// VERA: the dropship loadout phase holds the world; only the command
+    /// steps and the network tail run.
     loadout_phase: bool,
 }
 
@@ -458,7 +458,8 @@ impl Simulation {
                 finish_trigger_modules = false;
                 // The module phase follows the native Trigger poll, including
                 // a poll that continues on return from Play_Movie.
-                if !self.ext_modules.is_empty() {
+                // Modules start with the battle, not with the loadout phase.
+                if !request.loadout_phase && !self.ext_modules.is_empty() {
                     self.run_ext_module_phase(
                         inputs.rules,
                         inputs.overlay_registry,
@@ -1332,8 +1333,13 @@ impl Simulation {
             }
         };
         // Wasm modules' house orders follow the player commands in the same
-        // step (RFC 0001 section 6g). Without modules this does nothing.
-        if failure.is_none() && pass != Some(NetworkQueuePass::SkipDispatch) {
+        // step (RFC 0001 section 6g). Without modules this does nothing. While
+        // the players choose their dropship loadouts, neither these nor VERA
+        // AI's commanders play yet.
+        if failure.is_none()
+            && pass != Some(NetworkQueuePass::SkipDispatch)
+            && !self.dropship_phase_active()
+        {
             frame.spawned_entities |= self.run_ext_module_orders(rules, effects);
             if has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups) {
                 self.apply_world_follow_ups(rules, effects);
@@ -1464,7 +1470,7 @@ impl Simulation {
             );
         }
 
-        // VERA: one completed frame of the online dropship loadout phase.
+        // VERA: one completed frame of the dropship loadout phase.
         self.step_dropship_phase(inputs.rules);
         // The separate Rust session tick has no direct native field; preserve
         // its existing post-debug-validation relation.

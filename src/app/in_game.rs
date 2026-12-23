@@ -190,6 +190,7 @@ impl App {
             false,
         );
         state.match_state.menus.set_options_page_category(None);
+        state.match_state.dropship_screen = None;
         state.match_state.menus.set_in_game_menu(crate::ui::pause_menu::InGameMenuState::Closed);
         state.match_state.match_presentation.reset_dialog_ui();
         state.match_state.menus.reset_diplomacy_page();
@@ -608,7 +609,7 @@ impl App {
         if previous == next {
             return;
         }
-        if previous == InGameMenuState::DropshipLoadout && next != previous {
+        if previous == InGameMenuState::DropshipLoadout {
             // A player who leaves the screen without continuing keeps the
             // picks so far: the phase must not wait on a screen that is gone.
             crate::app::dropship_screen::commit_picks_so_far(match_state);

@@ -16,7 +16,7 @@ use anyhow::{Context, Result};
 use crate::assets::asset_manager::AssetManager;
 use crate::assets::pal_file::Palette;
 use crate::assets::pcx_file::PcxFile;
-use crate::assets::picture_file::{FrameStream, find_picture};
+use crate::assets::picture_file::{FrameStream, PictureError, find_picture};
 use crate::assets::shp_file::ShpFile;
 use crate::render::batch::{BatchRenderer, BatchTexture};
 use crate::render::gpu::GpuContext;
@@ -202,43 +202,17 @@ pub fn picture_piece(assets: &AssetManager, file: &str, label: &str) -> Option<C
         log::warn!("Could not load picture {file}: missing");
         return None;
     };
-    let mut stream = match FrameStream::new(bytes) {
-        Ok(stream) => stream,
-        Err(error) => {
-            log::warn!("Could not decode picture {found}: {error}");
-            return None;
-        }
-    };
-    let [width, height] = stream.size();
-    let rgba = match stream.next_frame() {
-        Some(Ok(rgba)) => rgba.to_vec(),
-        Some(Err(error)) => {
-            log::warn!("Could not decode picture {found}: {error}");
-            return None;
-        }
-        None => {
-            log::warn!("Could not decode picture {found}: no frames");
-            return None;
-        }
-    };
-    Some(ChromePiece {
-        label: label.to_ascii_lowercase(),
-        width,
-        height,
-        rgba,
-    })
+    embedded_picture_piece(bytes, label)
+        .map_err(|error| log::warn!("Could not decode picture {found}: {error}"))
+        .ok()
 }
 
-/// An embedded PNG, APNG or WebP picture, in full colour with its alpha.
-/// Used for artwork compiled into the program (for example a style backdrop).
-pub fn embedded_picture_piece(bytes: &[u8], label: &str) -> Option<ChromePiece> {
-    let mut stream = FrameStream::new(bytes).ok()?;
+/// [`picture_piece`] for a picture compiled into the program.
+pub fn embedded_picture_piece(bytes: &[u8], label: &str) -> Result<ChromePiece, PictureError> {
+    let mut stream = FrameStream::new(bytes)?;
     let [width, height] = stream.size();
-    let rgba = match stream.next_frame() {
-        Some(Ok(rgba)) => rgba.to_vec(),
-        _ => return None,
-    };
-    Some(ChromePiece {
+    let rgba = stream.next_frame().ok_or(PictureError::NoFrames)??.to_vec();
+    Ok(ChromePiece {
         label: label.to_ascii_lowercase(),
         width,
         height,

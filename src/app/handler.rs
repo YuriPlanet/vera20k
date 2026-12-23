@@ -287,6 +287,10 @@ impl App {
     /// routed to the region that captured it (the release that would free it
     /// was lost).
     pub(crate) fn release_in_game_pointer_state(match_state: &mut MatchState) {
+        crate::app::dropship_screen::release_pointer(
+            match_state.dropship_screen.as_mut(),
+            match_state.sim_runtime.runtime(),
+        );
         match_state.input.tactical_mouse_mut().reset_on_focus_loss();
         match_state.input.selection_state_mut().cancel_drag();
         // VERA right-click orders: a double-click cannot span a focus change.
@@ -2156,20 +2160,13 @@ impl App {
                             HotkeyCommand::LayoutEdit,
                         )
                     {
-                        if let Some(screen) = state
-                            .match_state
-                            .dropship_screen
-                            .as_mut()
-                        {
+                        if let Some(screen) = state.match_state.dropship_screen.as_mut() {
                             screen.toggle_layout_edit();
                         }
                         return;
                     }
                 }
-                if let Some(screen) = state
-                    .match_state
-                    .dropship_screen
-                    .as_mut()
+                if let Some(screen) = state.match_state.dropship_screen.as_mut()
                     && screen.editing_layout()
                 {
                     if is_escape {
@@ -2202,31 +2199,7 @@ impl App {
                 if fresh_press
                     && matches!(code, KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter)
                 {
-                    if !crate::app::dropship_screen::commit(&mut state.match_state) {
-                        return;
-                    }
-                    let source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    );
-                    Self::enter_in_game_menu_state(
-                        &mut state.platform,
-                        &state.config,
-                        &state.renderer,
-                        &mut state.shell_art,
-                        &mut state.frontend,
-                        &mut state.dialogs,
-                        &state.shell_layout,
-                        &mut state.match_state,
-                        source,
-                        &state.shell_rules,
-                        &state.process_assets,
-                        &state.strings,
-                        &mut state.audio,
-                        &state.persistence,
-                        &mut state.settings,
-                        InGameMenuState::Closed,
-                    );
+                    crate::app::dropship_screen::commit(&mut state.match_state);
                 }
                 return;
             }
@@ -2610,11 +2583,7 @@ impl App {
                     state.renderer.render_width(state.frontend.chrome.screen()) as i32,
                     state.renderer.render_height(state.frontend.chrome.screen()) as i32,
                 ];
-                if let Some(screen) = state
-                    .match_state
-                    .dropship_screen
-                    .as_mut()
-                {
+                if let Some(screen) = state.match_state.dropship_screen.as_mut() {
                     screen.wheel(lines, size);
                 }
             }

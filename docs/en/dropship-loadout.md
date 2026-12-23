@@ -12,7 +12,40 @@ with its cargo. Yuri's Revenge still reads the keys and still has the screen,
 but its screen is broken and its reinforcements never fill a dropship. VERA20K
 brings the whole Tiberian Sun path back, for campaign and skirmish maps.
 
-It is off unless a map sets `StartingDropships`. Stock maps play as before.
+It is off until a map, a mode or a mod's rules turn it on. Stock maps play as
+before.
+
+## Quick start
+
+One key on a skirmish or multiplayer map is enough:
+
+```ini
+[Basic]
+StartingDropships=1        ; 1 to 3 dropships, five slots each
+```
+
+Every player then picks from the units their country owns, and pays with their
+own credits. As the battle starts, [the engine's own
+dropship](#the-engines-own-dropship) lands the units at each player's start.
+Common additions:
+
+```ini
+[Basic]
+StartingDropships=2
+AllowableUnits=E1,E2,GGI,MTNK,HTNK,FV
+AllowableUnitMaximums=3,3,2
+
+[General]
+DropshipCountdown=45       ; seconds to choose
+DropshipDelivery=Paradrop  ; or Chrono, or Trigger
+```
+
+To turn it on for every map of a mode or mod, random maps too, put
+`DropshipCount=1` in `[General]` of the mode INI or `rulesmd.ini`.
+
+Leave each player something besides the loadout, such as the usual MCV. With
+**Short Game** on, a player without a building or an MCV is out of the match
+as soon as the battle starts, whatever their dropship carries.
 
 ## How it plays
 
@@ -20,8 +53,7 @@ It is off unless a map sets `StartingDropships`. Stock maps play as before.
    It shows the units the player may buy, their credits, and one group of
    five slots per dropship. The match waits behind the screen, and a
    countdown (60 seconds by default) limits choosing: when it runs out, the
-   picks made so far are accepted. It runs on the match clock, offline too
-   (see [Multiplayer](#multiplayer)).
+   picks made so far are accepted (see [Multiplayer](#multiplayer)).
 2. Click a unit's picture to buy it into the first free slot. Drag a picture
    onto a slot to buy it there: onto a taken slot it pushes that dropship's
    units down a slot, or, when the dropship is full or the money is short,
@@ -33,8 +65,11 @@ It is off unless a map sets `StartingDropships`. Stock maps play as before.
    one of that unit, and press **Esc** to sell everything.
 4. The wheel and the arrow keys scroll the list. Hover a picture or a slot
    for the unit's name, how many are left of its maximum and its cost.
-   Frames show what a click or a drop does: green, buy; blue, place, swap or
-   replace; red, sell or not possible; yellow, the last unit picked.
+   Frames show what a click or a drop does. On the list: green, a click buys
+   it; blue, it can only replace a unit; red, neither; yellow, the last unit
+   picked. On a slot while dragging: blue, the unit lands or swaps; red, it
+   replaces the unit there; violet, the dropship cannot carry it; no frame, it
+   costs too much. Otherwise red marks a unit that a right-click sells.
 5. Press **Space** or **Enter**, or click the hint, to start the mission
    (after the start countdown; online, once every player is ready).
 6. Each time a dropship reinforcement fires, the next dropship arrives with
@@ -42,12 +77,13 @@ It is off unless a map sets `StartingDropships`. Stock maps play as before.
 
 The interaction, frames, tooltip and lights come from FS-21's Phobos pull
 request 2270 ("Dropship Loadout"); VERA20K uses them with or without Phobos
-keys. They change only the player's own draft: the match receives the same
-single loadout event.
+keys. The picks are a draft until they are accepted: they cost nothing before
+that.
 
 ## The keys
 
-All keys go in the map's `[Basic]` section.
+These keys go in the map's `[Basic]` section. [VERA20K's own keys](#vera-keys)
+go in `[General]`.
 
 | Key | Values | Meaning |
 | --- | --- | --- |
@@ -59,7 +95,10 @@ All keys go in the map's `[Basic]` section.
 A listed unit appears only if the player's country could build it: its
 `Owner=` includes the country, `RequiredHouses=` and `ForbiddenHouses=` allow
 it, and any `RequiresStolen…Tech=` is met. The original screen checked
-`Owner=` alone and offered the rest too; VERA20K does not.
+`Owner=` alone and offered the rest too; VERA20K does not. The screen offers at
+most 200 units; name them in `AllowableUnits` when a mod has more. As in the
+original game, only the first 511 characters of an INI line are read, so a
+longer list loses its last units.
 
 `DropshipLoadout.Money` and the other `DropshipLoadout.*` keys come from
 Phobos's dropship work; see [Phobos dropship loadout](phobos-dropship-loadout.md)
@@ -102,18 +141,18 @@ start, with a team owned by `<Player @ A>`, `<Player @ B>` and so on.
 
 ### The engine's own dropship
 
-A map needs only `StartingDropships=1` (to `3`) in `[Basic]`. When no team on
-the map is one lone dropship, the engine sends its own: a dropship in the
-Nighthawk Transport's look flies in from the player's edge, lands at the
-player's start, unloads and leaves. The first comes as the battle starts, the
-next ones 600 frames apart. In a campaign it lands at waypoint 98, for the
-`[Basic] Player=` house. Where there is no such landing, or only the rules turn
-the loadout on, cargo planes drop it as `Paradrop` does. The screen offers no
-ships, `DropshipCarriers` still chooses the aircraft, and
+When no team on the map is one lone dropship, the engine sends its own: a
+dropship in the Nighthawk Transport's look flies in from the player's edge,
+lands at the player's start, unloads and leaves. The first comes as the battle
+starts, the next ones 600 frames apart (20 seconds at 30 frames a second). In
+a campaign it lands at waypoint 98, for the `[Basic] Player=` house; without
+that waypoint, cargo planes drop the loadout as `Paradrop` does. The screen
+offers no ships, `DropshipCarriers` still chooses the aircraft, and
 `DropshipOpenAtStart=no` delivers nothing.
 
-The aircraft is `VERADROP`. A map may change it in that section, for example
-its look or its strength; a key the map leaves out keeps the engine's value:
+The aircraft is `VERADROP`. A map, a mode or a mod may change it in that
+section, for example its look or its strength; a key they leave out keeps the
+engine's value:
 
 ```ini
 [VERADROP]
@@ -223,10 +262,12 @@ Fire trigger action **7, "Reinforcement (team)"**, or **80, "Reinforcement
 (team) [at waypoint]"**, once for each dropship. The first firing brings
 dropship 1, the second dropship 2, and so on.
 
-- If the next dropship is empty, the reinforcement does nothing and that
-  dropship stays next.
-- From the fourth firing on, the team arrives as an ordinary team: a lone
-  empty dropship.
+- If the next dropship is empty, that firing brings nothing. While a later
+  dropship has units, each firing still moves on by one dropship, so dropship 3
+  comes with the third firing.
+- Once dropship 3 has brought its units, later firings bring the team as an
+  ordinary one: a lone empty dropship. When dropship 3 has no units, firings
+  after the last loaded dropship bring nothing.
 
 ```ini
 [Triggers]
@@ -322,7 +363,7 @@ read as the screen type.
 - The 1024x768 layout is fitted and centred to the window, so it fills
   1024x768 and scales up on larger screens. The backdrop is centre-cropped to
   fill the window without stretching. `DropshipBackground=` and
-  `DropshipBackgroundPCX=` apply to Legacy only; the Legacy title, arrow,
+  `DropshipBackgroundPCX=` apply to Legacy and Sidebar only; the Legacy title, arrow,
   pilot-light and row-light SHPs are not used here.
 - Layout editing (**Edit Layout**) is not applied to Modern. Pressing its key
   leaves the screen in normal play and shows a short status note; switch to
@@ -339,16 +380,16 @@ highlight meanings stay the same.
 | `DropshipStyle=` | Side | Backdrop scene | Look |
 | --- | --- | --- | --- |
 | `Auto` (default) | player's side | that side's default look | Allied opens `Flightline`, Soviet opens `RedAlert`, Yuri opens `Dominion`. |
-| `Flightline` | Allied | `allied-flightline.png`: blue and gold aircraft hangar | Navy and steel-blue glass, gold accents. |
-| `CoastalAirbase` | Allied | `allied-coastal-airbase.png`: dusk coastal airbase | Sea-slate and teal glass, amber accents. |
-| `SignalCorps` | Soviet | `soviet-signal-corps.png`: olive field airbase | Olive glass, brass trim. |
-| `RedAlert` | Soviet | `soviet-red-alert.png`: charcoal and red industrial depot | Charcoal steel glass, red accents. |
-| `WinterDepot` | Soviet | `soviet-winter-depot.png`: snowbound rail depot | Icy steel-blue glass, red beacon accents. |
-| `Dominion` | Yuri | `yuri-dominion.png`: violet and gold underground chamber | Imperial violet glass, restrained gold trim. |
-| `PsiGrid` | Yuri | `yuri-psi-grid.png`: violet energy bay | Indigo-violet glass, psychic-green accents. |
-| `CliffsideDock` | Yuri | `yuri-cliffside-dock.png`: violet cliffside dock | Twilight plum glass, orchid trim, sea-green focus glow. |
-| `TransportHarbor` | Amphibious Transport concept | `amphibious-transport-harbor.png`: dusk harbor with a landing craft | Teal harbor glass, sunset-amber accents. |
-| `Hangar` | neutral | `dropship_remastered_hangar.png`: original hangar illustration | Navy and steel glass with gold trim. |
+| `Flightline` | Allied | `allied-flightline.webp`: blue and gold aircraft hangar | Navy and steel-blue glass, gold accents. |
+| `CoastalAirbase` | Allied | `allied-coastal-airbase.webp`: dusk coastal airbase | Sea-slate and teal glass, amber accents. |
+| `SignalCorps` | Soviet | `soviet-signal-corps.webp`: olive field airbase | Olive glass, brass trim. |
+| `RedAlert` | Soviet | `soviet-red-alert.webp`: charcoal and red industrial depot | Charcoal steel glass, red accents. |
+| `WinterDepot` | Soviet | `soviet-winter-depot.webp`: snowbound rail depot | Icy steel-blue glass, red beacon accents. |
+| `Dominion` | Yuri | `yuri-dominion.webp`: violet and gold underground chamber | Imperial violet glass, restrained gold trim. |
+| `PsiGrid` | Yuri | `yuri-psi-grid.webp`: violet energy bay | Indigo-violet glass, psychic-green accents. |
+| `CliffsideDock` | Yuri | `yuri-cliffside-dock.webp`: violet cliffside dock | Twilight plum glass, orchid trim, sea-green focus glow. |
+| `TransportHarbor` | Amphibious Transport concept | `amphibious-transport-harbor.webp`: dusk harbor with a landing craft | Teal harbor glass, sunset-amber accents. |
+| `Hangar` | neutral | `dropship_remastered_hangar.webp`: original hangar illustration | Navy and steel glass with gold trim. |
 
 `TransportHarbor` is an Amphibious Transport **concept backdrop only**. The
 Amphibious Transport is still not a unit that can be bought, built or
@@ -443,19 +484,24 @@ sidebar hangar is shown scaled. The hint line uses
 
 ## Multiplayer
 
-- The screen opens in campaign, skirmish and online games. Offline the match
-  runs the same loadout phase as online: the world is frozen, frames keep
-  counting at the speed's frame rate (so a countdown second lasts about a
-  real second at any game speed), and each pick is recorded, so a skirmish's
-  replay shows the choosing too. The screen counts `DropshipCountdown`
-  seconds while you choose ("Choose your units: N"); when it runs out, the
-  picks made so far are sent and the start countdown runs. Space, Enter or
-  Continue sends at once and starts the start countdown. `DropshipWait=All`
-  turns the selection timeout off and waits until you continue. Leaving
-  the screen any other way sends the picks made so far.
+- The screen opens in campaign, skirmish, LAN and online games, and the match
+  runs the same loadout phase in all of them: nothing moves, no trigger counts
+  and frames keep counting at the match's speed, while the countdown runs in
+  real seconds. Each pick is recorded as it is made, so a replay, a
+  skirmish's too, shows the choosing.
+- The screen shows the time left ("Choose your units: N"). When it runs out,
+  the match accepts the picks made so far; a unit still held by the mouse
+  counts where it was. Space, Enter or Continue accepts at once. The picks are
+  then locked, the bottom left shows each player's ready mark and how many
+  still choose, and when everyone is ready a start countdown runs and every
+  player enters the battle on the same frame. `DropshipWait=All` turns the
+  time limit off and waits for every player. A player who leaves or is
+  defeated is not waited for.
+- Map triggers count from the battle's start, so a "3 seconds" dropship comes
+  3 seconds into the battle.
 - Observer (spectator) Houses and live watchers never choose a loadout:
-  they are not counted as loadout players, do not receive an empty timeout
-  record, and cannot hold the online wait open. While the players choose,
+  they are not counted as loadout players and cannot hold the wait open. While
+  the players choose,
   they keep the match on screen, with their camera and keys, and an overlay
   at its top left lists every player: ready or still choosing, the credits
   left, the slots taken and a picture and count for each unit type picked,
@@ -463,24 +509,24 @@ sidebar hangar is shown scaled. The hint line uses
   takes no input and is gone when the battle begins. A replay of an online
   match or a skirmish shows the same overlay, and so does a watcher who
   joins while the players still choose.
-- Online, the match is frozen while players choose: nothing moves and no
-  trigger counts. Each player's picks travel as one command event. A player
-  who continues stays on the screen with the picks locked; the bottom left
-  shows each player's ready mark and "Ready, waiting for N players". When
-  everyone is ready, a start countdown runs and every player enters the battle
-  on the same frame. Map triggers count from the battle's start, so a
-  "3 seconds" dropship comes 3 seconds into the battle.
 - These keys, in `[General]` of the rules, the mode INI or the map, set the
   wait (VERA20K keys; they leave Phobos off):
 
   | Key | Values (default) | Meaning |
   | --- | --- | --- |
   | `DropshipWait` | `Countdown`, `All` (`Countdown`) | `Countdown` ends the wait when everyone is ready or the countdown runs out; the picks made so far count. `All` waits until every player continues (offline, until the local player continues); one who leaves counts as ready. |
-  | `DropshipCountdown` | 5 to 300 (60) | Real seconds to choose, with `Countdown`: counted in frames at the match's frame rate (offline the phase runs at that rate). A slow network can make the wait longer, never shorter. |
-  | `DropshipStartCountdown` | 0 to 10 (5) | Real seconds for the 5-4-3-2-1 before battle: counted in frames at the match's frame rate (offline the phase runs at that rate). 0 skips it. A slow network can make it longer, never shorter. |
+  | `DropshipCountdown` | 5 to 300 (60) | Real seconds to choose, with `Countdown`. A slow network or computer can make the wait longer, never shorter. |
+  | `DropshipStartCountdown` | 0 to 10 (5) | Real seconds for the 5-4-3-2-1 before battle. 0 skips it. |
+
 - Computer players never buy a loadout, so a computer house's dropship teams
   bring nothing.
-- The loadout is part of the saved game and of the match's sync check.
+- The loadout is part of the saved game and of the match's sync check. No
+  autosave is made while the player chooses.
+- Players in one match need the same rules files, look and sound keys
+  included: the check that lets them in compares the whole rules.
+- Players who share one House share its loadout. Each sees the others' changes
+  a moment later, the last change counts, and the first **Continue** accepts it
+  for all of them.
 
 ## Fixed from the original
 
@@ -492,39 +538,36 @@ sidebar hangar is shown scaled. The hint line uses
 | The credits shown are never charged. | The picks are paid for. |
 | Units bought up to their maximum are dropped from the dropship. | They ride. |
 | A short `AllowableUnitMaximums` list gives some units an invalid cost. | Missing maximums are `-1`. |
+| A name in `AllowableUnits` that no rules know gives the units after it the wrong maximums. | Each maximum stays with its own unit. |
 | `StartingDropships` above 3 crashes. | Counts as 3. |
 | The dropship is never filled in Yuri's Revenge. | Filled, from the team house's own loadout. |
 
 ## VERA keys
 
-> Implemented so far: `DropshipCount`, `DropshipMoney`,
-> `DropshipCostMultiplier`, `DropshipOpenAtStart`, `DropshipAddUnusedMoney`,
-> `DropshipAllowableUnits` and `DropshipAllowableUnitMaximums` (in `[General]`,
-> country and side sections; `[General]`'s list replaces `[Basic] AllowableUnits`,
-> a country's or side's replaces both for its players; a country's own beats
-> its side's), `Dropship1FixedUnits` to
-> `Dropship3FixedUnits` and `Dropship1InitialUnits` to `Dropship3InitialUnits`
-> (fixed units fill each dropship's first slots, drawn darkened, never sold or
-> moved; initial units follow them, free, and their price comes back when
-> sold), `DropshipCarriers` and `DropshipCarrierSizeLimit` (the aircraft that
-> brings each dropship, and the largest `Size=` it takes: 0 uses the carrier's
-> `SizeLimit=`, none or -1 is no limit; slots that cannot take a unit show a
-> violet frame), the look and sound keys below (presentation only, outside
-> the multiplayer rules check), and the online wait keys. Not yet: PCX
-> versions of the arrows, title, pilot and row lights, `DropshipListCameos`
-> (the Legacy list keeps 8 cells), `DropshipSlotsPerShip` (5 slots a dropship). The rest
-> of this list is still a plan.
->
-> Every Phobos pull request 2270 key (FS-21,
-> "Dropship Loadout") gets a plain VERA20K name that works without Phobos.
-> The Phobos `DropshipLoadout.*` names stay as aliases: they still switch
-> Phobos on and act as before. When both are set, the VERA name wins.
-> Credit for the design of every key below: FS-21, Phobos PR 2270.
+Every key of Phobos pull request 2270 (FS-21, "Dropship Loadout") that fits a
+loadout at the start of a game has a plain VERA20K name here that works without
+Phobos. Credit for the design of these keys: FS-21, Phobos PR 2270. The tables
+give the pull request's own name for each. VERA20K also reads five of those
+names, the ones in [Phobos dropship loadout](phobos-dropship-loadout.md); they
+switch Phobos on, and a VERA name beats them.
+
+Not there yet: PCX pictures for the arrows, title, pilot light and row lights,
+more than eight cells in the Legacy list, more than five slots a dropship, and
+the numbered `AllowableUnitsN` lists.
+
+- `[General]`'s unit list replaces `[Basic] AllowableUnits`; a country's or
+  side's replaces both for its players.
+- Fixed units fill each dropship's first slots, are drawn darkened, and are
+  never sold or moved. Initial units follow them, free; selling one pays its
+  price.
+- A `DropshipCarrierSizeLimit` of `0` uses the `SizeLimit=` of the aircraft
+  `DropshipCarriers` names for that dropship. Without such an aircraft, or with
+  none or `-1`, there is no limit. Slots that cannot take a unit show a violet frame.
+- A list may name as many units as a rules line can hold.
 
 Unless marked otherwise, a key is read from `[General]` in `rulesmd.ini`, the
 mode INI and the map, each later layer overriding the earlier. A country
 section (`[Americans]`) overrides `[General]` for that country's players.
-Superweapon keys go in the superweapon's own section.
 
 ### Per-side loadouts
 
@@ -540,7 +583,8 @@ side, so one block replaces repeating the same list in `[Americans]`,
   first three stock sides, `[Allied]`, `[Soviet]` and `[Yuri]` are also read
   as friendly names. If both sections exist, the `[Sides]`-named section wins
   key by key; for a list key such as `DropshipAllowableUnits`, its whole list
-  replaces the friendly one.
+  replaces the friendly one. `DropshipAllowableUnitMaximums` goes with the list
+  in its own section and does nothing without one.
 - **Priority:** country section > side section > `[General]` > `[Basic]`. A
   country's own key beats its side's, and a side beats `[General]` for that
   side's countries only. Countries with no matching side section keep the
@@ -569,12 +613,11 @@ DropshipAllowableUnits=E1,MTNK
 DropshipAllowableUnitMaximums=2,2
 ```
 
-Side gameplay keys join the multiplayer rules digest exactly like country
-keys; side look and sound keys stay presentation-only.
+Like country keys, side keys must be the same for every player in a match.
 
 ### Screen, money and units
 
-| VERA key | Phobos alias | Default | Meaning |
+| VERA key | PR 2270's name | Default | Meaning |
 | --- | --- | --- | --- |
 | `[Basic] StartingDropships` | `DropshipLoadout.StartingDropships` | 0 | Dropships, 0 to 3 (unchanged TS key). A country may set `DropshipCount`. |
 | `DropshipCount` | (country) `DropshipLoadout.StartingDropships` | `StartingDropships` | A country's own dropship count. |
@@ -594,6 +637,9 @@ Phobos numbers them from 0.
 
 ### Online and screen type (VERA only)
 
+These keys are read from `[General]` only, except `DropshipTheme`, which a
+country or side section may set too.
+
 | VERA key | Default | Meaning |
 | --- | --- | --- |
 | `DropshipType` | Modern | `Modern` (the full-window dark-glass layout; see [Modern style](#modern-style)), `Legacy` (the TS hangar art fitted to the window; `Classic` is still accepted), or `Sidebar` (the side's sidebar art; see [Sidebar style](#sidebar-style)). Case-insensitive; an unknown value uses `Modern`. `Remastered` is still accepted for `Modern`. When `DropshipType` is absent, an old `DropshipStyle=Legacy`, `Classic`, `Sidebar`, `Modern` or `Remastered` is read as the screen type. |
@@ -601,12 +647,12 @@ Phobos numbers them from 0.
 | `DropshipTheme` | Auto | Opening music theme only; it never chooses a look. Absent, empty or `Auto` plays the active edition's `LOADING` music. Any other value names a music track from the active edition's theme file (RA2 Mode `THEME.INI`, Yuri's Revenge `THEMEMD.INI`), for example `Grinder`. |
 | `DropshipDelivery` | Default | `Default`, `Trigger`, `Paradrop` or `Chrono`: how the loadout reaches the battle (see [How the loadout arrives](#how-the-loadout-arrives)). |
 | `DropshipWait` | Countdown | `Countdown` ends the wait when everyone is ready or the timer runs out; `All` waits until every player presses Continue (offline, until the local player does; a player who leaves counts as ready). |
-| `DropshipCountdown` | 60 | Real seconds to choose, 5 to 300, with `DropshipWait=Countdown`: counted in frames at the match's frame rate (offline the phase runs at that rate). A slow network can make the wait longer, never shorter. |
-| `DropshipStartCountdown` | 5 | Real seconds for the 5-4-3-2-1 before battle, 0 to 10: counted in frames at the match's frame rate (offline the phase runs at that rate); 0 skips it. A slow network can make it longer, never shorter. |
+| `DropshipCountdown` | 60 | Real seconds to choose, 5 to 300, with `DropshipWait=Countdown`. |
+| `DropshipStartCountdown` | 5 | Real seconds for the 5-4-3-2-1 before battle, 0 to 10; 0 skips it. |
 
 ### Look and sound
 
-| VERA key | Phobos alias | Default |
+| VERA key | PR 2270's name | Default |
 | --- | --- | --- |
 | `DropshipPalette` | `DropshipLoadout.Palette` | `DROPSHIP.PAL` |
 | `DropshipBackground` / `DropshipBackgroundPCX` | `.Background` / `.BackgroundPCX` | `DROP000n.SHP` / none. `DropshipBackground` takes an SHP (with `DROPSHIP.PAL`) or a PNG/WebP (full colour); `%d` is the dropship count. PCX wins. |
@@ -625,9 +671,16 @@ Phobos numbers them from 0.
 
 For the Legacy loadout screen, `DropshipBackground=` may name an SHP with
 `DROPSHIP.PAL` or a full-colour PNG/WebP; `%d` expands to the dropship count.
-An unreadable picture falls back to `DROP000n.SHP`. Sidebar uses the game's
-sidebar and Modern uses its built-in hangar illustration, rather than a
-background key.
+An unreadable picture falls back to `DROP000n.SHP`. Sidebar takes the same
+keys for its hangar, beside the game's sidebar. Modern uses its own built-in
+backdrop.
+
+### Texts
+
+The screen speaks the game's language. A mod may write its own words in its
+string table: `TXT_DROPSHIP_CREDITS` (`%d` is the money),
+`TXT_DROPSHIP_START_MISSION` (the "Press SPACE" line), `TXT_DROPSHIP_CONTINUE`,
+`TXT_DROPSHIP_AVAILABLE` and `TXT_DROPSHIP_COST`, PR 2270's names.
 
 ### Not planned for now
 

@@ -5,14 +5,16 @@
 //! statistics that VERA once had (#6319, after OpenRA's): one row a player in
 //! the player's colour with their state, credits and slots, then a picture
 //! and a count for each unit type picked. It reads the loadout phase and the
-//! draft previews ([`Simulation::dropship_preview`]) every frame, takes no
-//! input, and is gone when the battle begins.
+//! players' picks ([`Simulation::dropship_picks`]) every frame, takes no
+//! input, and is gone when the battle begins. The loadout screen's ready list
+//! shows the same players ([`players`]).
 
 use crate::app::diagnostics::performance_overlay::PanelPlacement;
 use crate::app::dropship_screen::{Wait, phase_wait};
 use crate::app::match_runtime::state::MatchState;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
+use crate::i18n::{tr, tr_fill};
 use crate::render::batch::{BatchRenderer, BatchTexture, CameraUniform, SpriteInstance};
 use crate::render::bit_font::BitFont;
 use crate::render::gpu::GpuContext;
@@ -39,15 +41,27 @@ const MIN_ICONS: usize = 5;
 
 /// One player's line.
 #[derive(Debug, Clone, PartialEq)]
-struct Row {
+pub(crate) struct Row {
     name: String,
     rgb: [f32; 3],
-    ready: bool,
+    pub(crate) ready: bool,
     credits: i32,
     taken: usize,
     slots: usize,
     /// Each unit type picked, in the order of its first slot, and how many.
     units: Vec<(String, u32)>,
+}
+
+impl Row {
+    /// The player's line in the loadout screen's ready list.
+    pub(crate) fn ready_line(&self) -> String {
+        let mark = if self.ready {
+            tr("VERA:RoomReady")
+        } else {
+            " ... ".to_owned()
+        };
+        format!("[{mark}] {}", self.name)
+    }
 }
 
 /// Whether this game watches the players choose rather than choosing: a
@@ -81,7 +95,7 @@ fn rows(sim: &Simulation, look: impl Fn(InternedId) -> (String, [f32; 3])) -> Ve
     sim.dropship_players()
         .into_iter()
         .map(|house| {
-            let draft = sim.dropship_preview(house);
+            let draft = sim.dropship_picks(house);
             let (name, rgb) = look(house);
             Row {
                 name,
@@ -96,15 +110,44 @@ fn rows(sim: &Simulation, look: impl Fn(InternedId) -> (String, [f32; 3])) -> Ve
         .collect()
 }
 
+/// The players choosing, in House order, by the names and colours this match
+/// shows them in.
+pub(crate) fn players(match_state: &MatchState, strings: &Strings) -> Vec<Row> {
+    let Some(runtime) = match_state.sim_runtime.runtime() else {
+        return Vec::new();
+    };
+    let sim = &runtime.simulation;
+    let rules = &runtime.resources.rules;
+    let computer = strings.text("TXT_COMPUTER");
+    let sources = crate::app::match_protocol::house_ui::HouseUiSources::new(
+        match_state.match_presentation.house_color_map(),
+        Some(rules),
+        strings.table(),
+        &computer,
+    );
+    rows(sim, |house| {
+        let country = sim.houses().get(&house).and_then(|state| state.country());
+        let name = sources.ui_name(sim, house, country, |country| {
+            crate::app::presentation::house_ui::country_display_name(
+                Some(rules),
+                strings.table(),
+                sim,
+                country,
+            )
+        });
+        let rgb = sources.text_rgb(sim, house).map(|c| f32::from(c) / 255.0);
+        (name, rgb)
+    })
+}
+
 /// The header: where the wait all players share stands.
 fn status(wait: &Wait) -> String {
-    match wait {
-        Wait::Choosing(Some(seconds)) if *seconds > 0 => {
-            format!("Dropship loadouts - choosing: {seconds}")
-        }
-        Wait::Starting(seconds) => format!("Dropship loadouts - starting in {seconds}"),
-        _ => "Dropship loadouts - choosing".to_owned(),
-    }
+    let stands = match wait {
+        Wait::Starting(seconds) => tr_fill("VERA:DropshipStarting", &[("seconds", seconds)]),
+        Wait::Choosing(Some(seconds)) => format!("{}: {seconds}", tr("VERA:DropshipChoosing")),
+        _ => tr("VERA:DropshipChoosing"),
+    };
+    format!("{} - {stands}", tr("VERA:DropshipLoadouts"))
 }
 
 /// The panel's sprites in window pixels, in the order they paint. `plates`
@@ -250,11 +293,11 @@ fn layout(
         p.row_background(y, width, ROW, row.rgb, 0.45);
         p.text(8.0, first, CREDITS_X - 16.0, &row.name, WHITE);
         let (state, state_rgb) = if row.ready {
-            ("Ready", GREEN)
+            ("VERA:RoomReady", GREEN)
         } else {
-            ("Choosing", WHITE)
+            ("VERA:DropshipChoosing", WHITE)
         };
-        p.text(8.0, first + line, CREDITS_X - 16.0, state, state_rgb);
+        p.text(8.0, first + line, CREDITS_X - 16.0, &tr(state), state_rgb);
         let credits_width = ICONS_X - CREDITS_X - 8.0;
         p.text(
             CREDITS_X,
@@ -267,7 +310,7 @@ fn layout(
             CREDITS_X,
             first + line,
             credits_width,
-            &format!("{}/{} units", row.taken, row.slots),
+            &format!("{}/{}", row.taken, row.slots),
             WHITE,
         );
         let shown = shown_units(row.units.len(), width - ICONS_X);
@@ -320,34 +363,13 @@ pub(crate) fn draw(
     if !sim.dropship_phase_active() || !watches(sim, replaying) {
         return None;
     }
-    let rules = &runtime.resources.rules;
-    let computer = strings.text("TXT_COMPUTER");
-    let sources = crate::app::match_protocol::house_ui::HouseUiSources::new(
-        match_state.match_presentation.house_color_map(),
-        Some(rules),
-        strings.table(),
-        &computer,
-    );
-    let rows = rows(sim, |house| {
-        let country = sim.houses().get(&house).and_then(|state| state.country());
-        let name = sources.ui_name(sim, house, country, |country| {
-            crate::app::presentation::house_ui::country_display_name(
-                Some(rules),
-                strings.table(),
-                sim,
-                country,
-            )
-        });
-        let rgb = sources.text_rgb(sim, house).map(|c| f32::from(c) / 255.0);
-        (name, rgb)
-    });
+    let rows = players(match_state, strings);
     if rows.is_empty() {
         return None;
     }
     // Whole pixels, x1 up to 1080p, as the observer statistics drew.
     let scale = (destination.height() as f32 / 1080.0).floor().max(1.0);
-    let top = placement.top
-        + renderer.performance_overlay.message_top() as f32 * placement.scale;
+    let top = placement.top + renderer.performance_overlay.message_top() as f32 * placement.scale;
     let atlas = match_state
         .match_presentation
         .atlases()
@@ -355,7 +377,7 @@ pub(crate) fn draw(
     let panel = layout(
         &renderer.bit_font,
         atlas,
-        &status(&phase_wait(sim, &rules.general, false)),
+        &status(&phase_wait(sim, &runtime.resources.rules.general, None)),
         &rows,
         [placement.left.round(), top.round()],
         placement.max_width,
@@ -463,8 +485,14 @@ mod tests {
         let mut sim = Simulation::with_seed(7);
         let ids = ["Ann", "Bob", "Watcher"].map(|name| sim.intern(name));
         for (index, id) in ids.into_iter().enumerate() {
-            sim.houses_mut_for_test()
-                .register(HouseState::new(id, index as i32, None, true, 1000, 10));
+            sim.houses_mut_for_test().register(HouseState::new(
+                id,
+                index as i32,
+                None,
+                true,
+                1000,
+                10,
+            ));
         }
         sim.read_map_dropship_loadouts(&basic, &rules);
         sim.session_mut_for_test()
@@ -532,12 +560,15 @@ mod tests {
     fn the_header_tells_the_shared_wait() {
         assert_eq!(
             status(&Wait::Choosing(Some(42))),
-            "Dropship loadouts - choosing: 42"
+            "Dropship loadouts - Choosing: 42"
         );
-        assert_eq!(status(&Wait::Choosing(None)), "Dropship loadouts - choosing");
+        assert_eq!(
+            status(&Wait::Choosing(None)),
+            "Dropship loadouts - Choosing"
+        );
         assert_eq!(
             status(&Wait::Starting(3)),
-            "Dropship loadouts - starting in 3"
+            "Dropship loadouts - Starting in 3"
         );
     }
 
@@ -575,7 +606,7 @@ mod tests {
         };
         let rows = [
             row(
-                "Charge",
+                "Player one",
                 [0.9, 0.1, 0.1],
                 false,
                 4300,
@@ -595,7 +626,13 @@ mod tests {
                     ("FV", 2),
                 ],
             ),
-            row("A player with a long name", [0.6, 0.2, 0.8], false, 10000, &[]),
+            row(
+                "A player with a long name",
+                [0.6, 0.2, 0.8],
+                false,
+                10000,
+                &[],
+            ),
         ];
         let panel = layout(
             &font,
@@ -672,7 +709,9 @@ mod tests {
             .unwrap();
         if let Some(path) = std::env::var_os("VERA20K_LOADOUT_OVERLAY_OUTPUT") {
             // The readback is BGRA.
-            pixels.chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2));
+            pixels
+                .chunks_exact_mut(4)
+                .for_each(|pixel| pixel.swap(0, 2));
             let kind = image::ColorType::Rgba8;
             image::save_buffer(path, &pixels, SIZE[0], SIZE[1], kind).unwrap();
         }

@@ -1222,6 +1222,14 @@ impl ScenarioSession {
         self.binary_frame
     }
 
+    /// VERA: the frames the battle has run, [`Self::binary_frame`] less the
+    /// closed dropship loadout phase. What a map or a plan times from the
+    /// match's start counts these.
+    pub fn battle_frame(&self) -> u32 {
+        self.binary_frame
+            .saturating_sub(self.dropship_loadouts.phase_length())
+    }
+
     // ---- Operations ------------------------------------------------------
 
     /// The late frame commit (Main_Tick's tail): the wrapping native frame

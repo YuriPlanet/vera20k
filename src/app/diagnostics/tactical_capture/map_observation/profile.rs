@@ -779,10 +779,10 @@ impl MapCaptureProfile {
             );
             ensure!(
                 loadout.pointer.len() <= 32
-                    && loadout
-                        .pointer
-                        .iter()
-                        .all(|step| matches!(step.button.as_str(), "move" | "down" | "up" | "right")),
+                    && loadout.pointer.iter().all(|step| matches!(
+                        step.button.as_str(),
+                        "move" | "down" | "up" | "right"
+                    )),
                 "dropship pointer takes at most 32 move/down/up/right steps"
             );
         }

@@ -93,25 +93,8 @@ pub(crate) fn in_game_pointer(
                 },
             )
             .unwrap_or(false);
-            if finish && crate::app::dropship_screen::commit(match_state) {
-                App::enter_in_game_menu_state(
-                    platform,
-                    config,
-                    renderer,
-                    shell_art,
-                    frontend,
-                    dialogs,
-                    shell_layout,
-                    match_state,
-                    rules_source,
-                    shell_rules,
-                    process_assets,
-                    strings,
-                    audio,
-                    persistence,
-                    settings,
-                    InGameMenuState::Closed,
-                );
+            if finish {
+                crate::app::dropship_screen::commit(match_state);
             }
         }
         InGameMenuState::Menu | InGameMenuState::GameControls => {

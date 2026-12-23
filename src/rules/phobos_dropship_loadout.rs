@@ -10,9 +10,8 @@
 //! `pHouseTypeExt->... .Get(ScenarioExt::Global()->...)` reads in
 //! `src/Misc/Hooks.DropshipLoadout.cpp`). Each is a Phobos read, so a
 //! `DropshipLoadout.*` key turns Phobos on (`rules::phobos_switch`), and they
-//! play only while Phobos does
-//! ([`crate::rules::ruleset::RuleSet::phobos_dropship_loadout`]). The screen and
-//! delivery are VERA's own Tiberian Sun port (`sim::dropship_loadout`).
+//! play only while Phobos does ([`DropshipLoadoutRules::country`]). The screen
+//! and delivery are VERA's own Tiberian Sun port (`sim::dropship_loadout`).
 //! Phobos's hook `Dropship_Loadout_Remake` at `0x00683D89` replaces
 //! Start_Scenario's call of `Dropship_Screen` and resumes at `0x00683D9C`; its
 //! `OpenAtStart` and `StartingDropships` decide whether the screen opens.
@@ -20,13 +19,12 @@
 //! VERA reads the same settings under plain names that leave Phobos off
 //! (`DropshipCount`, `DropshipMoney`, `DropshipCostMultiplier`,
 //! `DropshipOpenAtStart`, `DropshipAddUnusedMoney`) from `[General]` of the
-//! rules, mode INI and map, and from a country's section. A VERA name beats
-//! its Phobos alias at the same level, and a country beats `[General]`
-//! (docs/en/dropship-loadout.md, "VERA keys").
-//!
-//! Paused until PR 2270 merges: the SuperWeapon keys, the per-ship lists
-//! (fixed and initial units, `AllowableUnitsN`), carriers, art, position,
-//! palette, theme, EVA and sound keys (docs/en/phobos-dropship-loadout.md).
+//! rules, mode INI and map, from a side's section and from a country's. A VERA
+//! name beats its Phobos alias at the same level; a country beats its side,
+//! which beats `[General]` (docs/en/dropship-loadout.md, "VERA keys"). The unit
+//! lists, pre-placed units, carriers, look and sounds have VERA names alone:
+//! PR 2270's own names for them wait until it merges, as do its SuperWeapon
+//! keys (docs/en/phobos-dropship-loadout.md).
 
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
@@ -39,6 +37,10 @@ const MONEY: &str = "DropshipLoadout.Money";
 const COST_MULTIPLIER: &str = "DropshipLoadout.CostMultiplier";
 const OPEN_AT_START: &str = "DropshipLoadout.OpenAtStart";
 const ADD_UNUSED_MONEY: &str = "DropshipLoadout.AddUnusedMoneyToPlayer";
+
+/// The bytes read of a list, as `[Basic] AllowableUnits` has. A longer one
+/// would never arrive: the INI reader keeps 511 bytes of a line.
+const LIST_CAPACITY: usize = 0x200;
 
 /// The VERA names of the same five keys, in that order.
 const VERA_KEYS: [&str; 5] = [
@@ -135,8 +137,10 @@ impl DropshipLoadoutLayer {
     pub fn add_unused_money_to_player(&self) -> bool {
         self.add_unused_money_to_player.unwrap_or(false)
     }
+}
 
-    fn hash_into<H: Hasher>(&self, hasher: &mut H) {
+impl Hash for DropshipLoadoutLayer {
+    fn hash<H: Hasher>(&self, hasher: &mut H) {
         self.starting_dropships.hash(hasher);
         self.money.hash(hasher);
         self.cost_multiplier.map(f64::to_bits).hash(hasher);
@@ -147,7 +151,7 @@ impl DropshipLoadoutLayer {
 
 /// VERA's `DropshipAllowableUnits` and `DropshipAllowableUnitMaximums`, as
 /// `[Basic] AllowableUnits` and `AllowableUnitMaximums` read them (the TS
-/// list reader, 0x200 bytes; an integer list).
+/// list reader; an integer list).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct DropshipUnitList {
     pub units: Vec<String>,
@@ -156,7 +160,7 @@ pub struct DropshipUnitList {
 
 impl DropshipUnitList {
     fn read(section: &IniSection) -> Option<Self> {
-        let units = section.read_list("DropshipAllowableUnits", 0x200)?;
+        let units = section.read_list("DropshipAllowableUnits", LIST_CAPACITY)?;
         Some(Self {
             units: units.into_iter().map(str::to_string).collect(),
             maximums: section.read_int_list("DropshipAllowableUnitMaximums"),
@@ -166,26 +170,54 @@ impl DropshipUnitList {
 
 /// VERA's `Dropship1FixedUnits`..`Dropship3FixedUnits` and
 /// `Dropship1InitialUnits`..: unit names per dropship.
+/// `None` leaves a key to the layer below.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct DropshipPresetNames {
-    pub fixed: [Vec<String>; 3],
-    pub initial: [Vec<String>; 3],
+    pub fixed: [Option<Vec<String>>; 3],
+    pub initial: [Option<Vec<String>>; 3],
 }
 
 impl DropshipPresetNames {
-    fn read(section: &IniSection) -> Option<Self> {
-        let list = |key: String| -> Vec<String> {
-            section
-                .read_list(&key, 0x200)
-                .map(|tokens| tokens.into_iter().map(str::to_string).collect())
-                .unwrap_or_default()
-        };
-        let names = Self {
+    fn read(section: &IniSection) -> Self {
+        let list = |key: String| read_names(section, &key);
+        Self {
             fixed: std::array::from_fn(|ship| list(format!("Dropship{}FixedUnits", ship + 1))),
             initial: std::array::from_fn(|ship| list(format!("Dropship{}InitialUnits", ship + 1))),
-        };
-        (names != Self::default()).then_some(names)
+        }
     }
+
+    /// These units over `below`, key by key.
+    fn over(&self, below: &Self) -> Self {
+        let pick = |own: &[Option<Vec<String>>; 3], below: &[Option<Vec<String>>; 3]| {
+            std::array::from_fn(|ship| own[ship].clone().or_else(|| below[ship].clone()))
+        };
+        Self {
+            fixed: pick(&self.fixed, &below.fixed),
+            initial: pick(&self.initial, &below.initial),
+        }
+    }
+}
+
+/// The names `key` lists in `section`, when it has the key.
+fn read_names(section: &IniSection, key: &str) -> Option<Vec<String>> {
+    section
+        .read_list(key, LIST_CAPACITY)
+        .map(|tokens| tokens.into_iter().map(str::to_string).collect())
+}
+
+/// The country's layer over its side's over `[General]`'s; `None` when none
+/// sets a key.
+fn layered<T: Clone + Default + PartialEq>(
+    country: Option<&T>,
+    side: Option<&T>,
+    general: &T,
+    over: fn(&T, &T) -> T,
+) -> Option<T> {
+    let mut all = general.clone();
+    for layer in [side, country].into_iter().flatten() {
+        all = over(layer, &all);
+    }
+    (all != T::default()).then_some(all)
 }
 
 /// VERA's `DropshipCarriers` (aircraft per dropship) and
@@ -194,20 +226,26 @@ impl DropshipPresetNames {
 /// `DropshipLoadout.Carriers` and `.Carriers.SizeLimit`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct DropshipCarrierNames {
-    pub carriers: Vec<String>,
-    pub limits: Vec<i32>,
+    pub carriers: Option<Vec<String>>,
+    pub limits: Option<Vec<i32>>,
 }
 
 impl DropshipCarrierNames {
-    fn read(section: &IniSection) -> Option<Self> {
-        let carriers: Vec<String> = section
-            .read_list("DropshipCarriers", 0x200)
-            .map(|tokens| tokens.into_iter().map(str::to_string).collect())
-            .unwrap_or_default();
-        let limits = section
-            .read_int_list("DropshipCarrierSizeLimit")
-            .unwrap_or_default();
-        (!carriers.is_empty() || !limits.is_empty()).then_some(Self { carriers, limits })
+    fn read(section: &IniSection) -> Self {
+        Self {
+            carriers: read_names(section, "DropshipCarriers"),
+            limits: section
+                .read_int_list("DropshipCarrierSizeLimit")
+                .filter(|limits| !limits.is_empty()),
+        }
+    }
+
+    /// These carriers over `below`, key by key.
+    fn over(&self, below: &Self) -> Self {
+        Self {
+            carriers: self.carriers.clone().or_else(|| below.carriers.clone()),
+            limits: self.limits.clone().or_else(|| below.limits.clone()),
+        }
     }
 }
 
@@ -218,7 +256,7 @@ impl DropshipCarrierNames {
 /// `.DGreenLocationN`, `.SidebarCameoLocationN`, `.CameoLocationN`,
 /// `.Theme`, `.StartEVA` and the click and drag sounds. Presentation only:
 /// they stay out of the rules digest. `None` leaves the screen's default.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct DropshipLook {
     /// Sidebar hangar scale cap; `None` means Auto.
     pub hangar_scale: Option<i32>,
@@ -280,7 +318,7 @@ impl DropshipLook {
             pilot_light: name("DropshipPilotLight"),
             pilot_light_location: point("DropshipPilotLightLocation"),
             row_lights: section
-                .read_list("DropshipRowLights", 0x200)
+                .read_list("DropshipRowLights", LIST_CAPACITY)
                 .map(|tokens| tokens.into_iter().map(str::to_string).collect()),
             row_light_locations: std::array::from_fn(|row| {
                 point(&format!("DropshipRowLightLocation{}", row + 1))
@@ -348,7 +386,7 @@ impl DropshipLook {
 
 /// `[Basic]` and every country section that sets one of the keys, under
 /// their Phobos names, and `[General]` and the countries under VERA's.
-#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct DropshipLoadoutRules {
     basic: DropshipLoadoutLayer,
     /// Upper-cased country ID to its own keys; only countries that set one.
@@ -367,7 +405,7 @@ pub struct DropshipLoadoutRules {
     country_units: BTreeMap<String, DropshipUnitList>,
     /// `[General]`'s pre-placed units.
     #[serde(default)]
-    general_preset: Option<DropshipPresetNames>,
+    general_preset: DropshipPresetNames,
     /// A country's own pre-placed units.
     #[serde(default)]
     country_presets: BTreeMap<String, DropshipPresetNames>,
@@ -379,7 +417,7 @@ pub struct DropshipLoadoutRules {
     country_looks: BTreeMap<String, DropshipLook>,
     /// `[General]`'s carriers and size limits.
     #[serde(default)]
-    general_carriers: Option<DropshipCarrierNames>,
+    general_carriers: DropshipCarrierNames,
     /// A country's own carriers and size limits.
     #[serde(default)]
     country_carriers: BTreeMap<String, DropshipCarrierNames>,
@@ -510,16 +548,17 @@ impl DropshipLoadoutRules {
             {
                 side_units.insert(key.clone(), units);
             }
-            if let Some(preset) = canonical
-                .and_then(DropshipPresetNames::read)
-                .or_else(|| alias.and_then(DropshipPresetNames::read))
-            {
+            let preset = canonical.map(DropshipPresetNames::read).unwrap_or_default();
+            let preset = preset.over(&alias.map(DropshipPresetNames::read).unwrap_or_default());
+            if preset != DropshipPresetNames::default() {
                 side_presets.insert(key.clone(), preset);
             }
-            if let Some(carriers) = canonical
-                .and_then(DropshipCarrierNames::read)
-                .or_else(|| alias.and_then(DropshipCarrierNames::read))
-            {
+            let carriers = canonical
+                .map(DropshipCarrierNames::read)
+                .unwrap_or_default();
+            let carriers =
+                carriers.over(&alias.map(DropshipCarrierNames::read).unwrap_or_default());
+            if carriers != DropshipCarrierNames::default() {
                 side_carriers.insert(key.clone(), carriers);
             }
             let look = canonical.map(DropshipLook::read).unwrap_or_default();
@@ -601,24 +640,28 @@ impl DropshipLoadoutRules {
                     (look != DropshipLook::default()).then(|| (name.to_ascii_uppercase(), look))
                 })
                 .collect(),
-            general_carriers: ini.section("General").and_then(DropshipCarrierNames::read),
+            general_carriers: ini
+                .section("General")
+                .map(DropshipCarrierNames::read)
+                .unwrap_or_default(),
             country_carriers: country_names
                 .iter()
                 .filter_map(|name| {
-                    Some((
-                        name.to_ascii_uppercase(),
-                        DropshipCarrierNames::read(ini.section(name)?)?,
-                    ))
+                    let own = DropshipCarrierNames::read(ini.section(name)?);
+                    (own != DropshipCarrierNames::default())
+                        .then(|| (name.to_ascii_uppercase(), own))
                 })
                 .collect(),
-            general_preset: ini.section("General").and_then(DropshipPresetNames::read),
+            general_preset: ini
+                .section("General")
+                .map(DropshipPresetNames::read)
+                .unwrap_or_default(),
             country_presets: country_names
                 .iter()
                 .filter_map(|name| {
-                    Some((
-                        name.to_ascii_uppercase(),
-                        DropshipPresetNames::read(ini.section(name)?)?,
-                    ))
+                    let own = DropshipPresetNames::read(ini.section(name)?);
+                    (own != DropshipPresetNames::default())
+                        .then(|| (name.to_ascii_uppercase(), own))
                 })
                 .collect(),
             country_sides,
@@ -656,40 +699,35 @@ impl DropshipLoadoutRules {
         }
     }
 
-    /// The carriers a player of `country` uses: the country's own, else its
-    /// side's, else `[General]`'s.
-    pub fn carriers(&self, country: &str) -> Option<&DropshipCarrierNames> {
+    /// The carriers a player of `country` uses, if any key is set: the
+    /// country's own keys over its side's over `[General]`'s.
+    pub fn carriers(&self, country: &str) -> Option<DropshipCarrierNames> {
         let key = country.to_ascii_uppercase();
-        self.country_carriers
-            .get(&key)
-            .or_else(|| {
-                self.side_key(&key)
-                    .and_then(|side| self.side_carriers.get(side))
-            })
-            .or(self.general_carriers.as_ref())
+        let side = self.side_key(&key);
+        layered(
+            self.country_carriers.get(&key),
+            side.and_then(|side| self.side_carriers.get(side)),
+            &self.general_carriers,
+            DropshipCarrierNames::over,
+        )
     }
 
-    /// The pre-placed units a player of `country` gets: the country's own,
-    /// else its side's, else `[General]`'s.
-    pub fn preset(&self, country: &str) -> Option<&DropshipPresetNames> {
+    /// The pre-placed units a player of `country` gets, layered as
+    /// [`Self::carriers`].
+    pub fn preset(&self, country: &str) -> Option<DropshipPresetNames> {
         let key = country.to_ascii_uppercase();
-        self.country_presets
-            .get(&key)
-            .or_else(|| {
-                self.side_key(&key)
-                    .and_then(|side| self.side_presets.get(side))
-            })
-            .or(self.general_preset.as_ref())
+        let side = self.side_key(&key);
+        layered(
+            self.country_presets.get(&key),
+            side.and_then(|side| self.side_presets.get(side)),
+            &self.general_preset,
+            DropshipPresetNames::over,
+        )
     }
 
     /// The unit list `[General]` sets for every player, if any.
     pub fn general_units(&self) -> Option<&DropshipUnitList> {
         self.general_units.as_ref()
-    }
-
-    /// The unit list `country`'s own section sets, if any.
-    pub fn country_units(&self, country: &str) -> Option<&DropshipUnitList> {
-        self.country_units.get(&country.to_ascii_uppercase())
     }
 
     /// The unit list that applies to `country`: its own section's, else its
@@ -744,101 +782,31 @@ impl DropshipLoadoutRules {
             .over(self.scenario(phobos))
     }
 
-    /// The `[Basic]` keys.
-    pub const fn basic(&self) -> &DropshipLoadoutLayer {
-        &self.basic
-    }
-
-    /// The keys a player of `country` plays with: the country's own, then its
-    /// side's, then `[Basic]`'s.
-    pub fn for_country(&self, country: &str) -> DropshipLoadoutLayer {
-        let key = country.to_ascii_uppercase();
-        let own = self.vera_countries.get(&key).copied().unwrap_or_default();
-        let alias = self.countries.get(&key).copied().unwrap_or_default();
-        let side = self.side_key(&key).map(str::to_owned);
-        let side_own = side
-            .as_deref()
-            .and_then(|side| self.side_layers.get(side))
-            .copied()
-            .unwrap_or_default();
-        let side_alias = side
-            .as_deref()
-            .and_then(|side| self.side_alias_layers.get(side))
-            .copied()
-            .unwrap_or_default();
-        own.over(alias)
-            .over(side_own)
-            .over(side_alias)
-            .over(self.basic)
-    }
-
-    /// The rules digest part: nothing for a game that sets no key.
-    pub(crate) fn hash_into<H: Hasher>(&self, hasher: &mut H) {
-        // The look and sound keys are presentation: no part of the digest.
-        let has_side_gameplay = !self.side_layers.is_empty()
-            || !self.side_alias_layers.is_empty()
-            || !self.side_units.is_empty()
-            || !self.side_presets.is_empty()
-            || !self.side_carriers.is_empty();
-        let gameplay = Self {
+    /// Folds what a match plays into the rules digest: nothing when no key is
+    /// set, and never the look and sound keys. The Phobos names count only
+    /// while Phobos plays.
+    pub(crate) fn hash_into<H: Hasher>(&self, phobos: bool, hasher: &mut H) {
+        let mut played = Self {
             general_look: DropshipLook::default(),
             country_looks: BTreeMap::new(),
             side_looks: BTreeMap::new(),
-            country_sides: if has_side_gameplay {
-                self.country_sides.clone()
-            } else {
-                BTreeMap::new()
-            },
             ..self.clone()
         };
-        if gameplay == Self::default() {
-            return;
+        if !phobos {
+            played.basic = DropshipLoadoutLayer::default();
+            played.countries.clear();
+            played.side_alias_layers.clear();
         }
-        if has_side_gameplay {
-            b"vera-dropship-sides-v1".hash(hasher);
-            self.country_sides.hash(hasher);
-        }
-        b"phobos-dropship-loadout-v2".hash(hasher);
-        self.basic.hash_into(hasher);
-        for (name, layer) in &self.countries {
-            name.hash(hasher);
-            layer.hash_into(hasher);
-        }
-        // VERA's names; absent, the digest stays as before.
-        if self.general != DropshipLoadoutLayer::default() || !self.vera_countries.is_empty() {
-            b"vera-dropship-loadout-v1".hash(hasher);
-            self.general.hash_into(hasher);
-            for (name, layer) in &self.vera_countries {
-                name.hash(hasher);
-                layer.hash_into(hasher);
-            }
-        }
-        if self.general_units.is_some()
-            || !self.country_units.is_empty()
-            || !self.side_units.is_empty()
+        if played.side_layers.is_empty()
+            && played.side_alias_layers.is_empty()
+            && played.side_units.is_empty()
+            && played.side_presets.is_empty()
+            && played.side_carriers.is_empty()
         {
-            b"vera-dropship-units-v1".hash(hasher);
-            self.general_units.hash(hasher);
-            self.country_units.hash(hasher);
-            self.side_units.hash(hasher);
+            played.country_sides.clear();
         }
-        if self.general_carriers.is_some()
-            || !self.country_carriers.is_empty()
-            || !self.side_carriers.is_empty()
-        {
-            b"vera-dropship-carriers-v1".hash(hasher);
-            self.general_carriers.hash(hasher);
-            self.country_carriers.hash(hasher);
-            self.side_carriers.hash(hasher);
-        }
-        if self.general_preset.is_some()
-            || !self.country_presets.is_empty()
-            || !self.side_presets.is_empty()
-        {
-            b"vera-dropship-presets-v1".hash(hasher);
-            self.general_preset.hash(hasher);
-            self.country_presets.hash(hasher);
-            self.side_presets.hash(hasher);
+        if played != Self::default() {
+            played.hash(hasher);
         }
     }
 }
@@ -847,6 +815,16 @@ impl DropshipLoadoutRules {
 mod tests {
     use super::*;
 
+    fn empty_digest() -> u64 {
+        std::collections::hash_map::DefaultHasher::new().finish()
+    }
+
+    fn digest(rules: &DropshipLoadoutRules, phobos: bool) -> u64 {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        rules.hash_into(phobos, &mut hasher);
+        hasher.finish()
+    }
+
     #[test]
     fn stock_rules_add_nothing_to_the_digest_and_countries_override_basic() {
         let Some(retail) = crate::rules::retail_ini_fixture::retail_ini("rulesmd.ini") else {
@@ -854,20 +832,21 @@ mod tests {
         };
         let stock = DropshipLoadoutRules::from_ini(&retail);
         assert_eq!(stock, DropshipLoadoutRules::default());
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        let empty = hasher.clone().finish();
-        stock.hash_into(&mut hasher);
-        assert_eq!(hasher.finish(), empty, "a stock game's digest is unchanged");
+        assert_eq!(digest(&stock, true), digest(&stock, false));
+        assert_eq!(digest(&stock, true), empty_digest());
 
         let rules = DropshipLoadoutRules::from_ini(&IniFile::from_str(
             "[Countries]\n0=Americans\n1=Russians\n[Americans]\nDropshipLoadout.Money=500\n\
              [Russians]\nSide=Nod\n[Basic]\nDropshipLoadout.Money=1000\n\
              DropshipLoadout.CostMultiplier=2\n",
         ));
-        let american = rules.for_country("americans");
+        let american = rules.country("americans", true);
         assert_eq!(american.budget(), Some(500));
         assert_eq!(american.cost_multiplier(), 2.0);
-        assert_eq!(rules.for_country("Russians").budget(), Some(1000));
+        assert_eq!(rules.country("Russians", true).budget(), Some(1000));
+        // The Phobos names change a match only while Phobos plays.
+        assert_eq!(digest(&rules, false), empty_digest());
+        assert_ne!(digest(&rules, true), empty_digest());
     }
 
     #[test]
@@ -889,12 +868,9 @@ DropshipBuySound=BuyIt
         assert_eq!(look.title_location, Some([10, 20]));
         assert_eq!(look.slot_locations[5], Some([5, 6]));
         assert_eq!(rules.look("Russians").buy_sound.as_deref(), Some("BuyIt"));
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        let empty = hasher.clone().finish();
-        rules.hash_into(&mut hasher);
         assert_eq!(
-            hasher.finish(),
-            empty,
+            digest(&rules, true),
+            empty_digest(),
             "presentation keys leave the digest alone"
         );
     }
@@ -913,6 +889,8 @@ DropshipBuySound=BuyIt
         // Phobos on: the aliases fill what the VERA names leave.
         assert_eq!(rules.country("Americans", true).budget(), Some(500));
         assert_eq!(rules.scenario(true).budget(), Some(700));
+        // The VERA names join the digest without Phobos.
+        assert_ne!(digest(&rules, false), empty_digest());
     }
 
     #[test]
@@ -956,14 +934,12 @@ DropshipBuySound=BuyIt
         );
         // Presets and carriers follow the same side fallback.
         let preset = rules.preset("Alliance").expect("side preset");
-        assert_eq!(preset.fixed[0], ["MTNK"]);
-        assert_eq!(
-            rules.preset("Americans").map(|preset| &preset.fixed[0]),
-            Some(&vec!["MTNK".to_string()])
-        );
+        let mtnk = Some(vec!["MTNK".to_string()]);
+        assert_eq!(preset.fixed[0], mtnk);
+        assert_eq!(rules.preset("Americans").unwrap().fixed[0], mtnk);
         let carriers = rules.carriers("Alliance").expect("side carriers");
-        assert_eq!(carriers.carriers, ["ORCA"]);
-        assert_eq!(carriers.limits, [2]);
+        assert_eq!(carriers.carriers, Some(vec!["ORCA".to_string()]));
+        assert_eq!(carriers.limits, Some(vec![2]));
         // Look and sound keys: country over side over General, key by key.
         let alliance_look = rules.look("Alliance");
         assert_eq!(alliance_look.title.as_deref(), Some("GDI.SHP"));
@@ -976,6 +952,25 @@ DropshipBuySound=BuyIt
         // Phobos alias keys in a side section count only while Phobos plays.
         assert_eq!(rules.country("Russians", false).budget(), Some(900));
         assert_eq!(rules.country("Russians", true).budget(), Some(42));
+    }
+
+    #[test]
+    fn preplaced_units_and_carriers_layer_key_by_key() {
+        let rules = DropshipLoadoutRules::from_ini(&IniFile::from_str(
+            "[Countries]\n0=Americans\n1=French\n[Sides]\nGDI=Americans,French\n\
+             [General]\nDropship1FixedUnits=MTNK\nDropshipCarriers=VDROP\n\
+             [GDI]\nDropship2FixedUnits=HTNK\n[Allied]\nDropship3FixedUnits=E2\n\
+             [Americans]\nDropship2InitialUnits=E1\nDropshipCarrierSizeLimit=3\n",
+        ));
+        let names = |name: &str| Some(vec![name.to_string()]);
+        let preset = rules.preset("Americans").unwrap();
+        assert_eq!(preset.fixed, [names("MTNK"), names("HTNK"), names("E2")]);
+        assert_eq!(preset.initial, [None, names("E1"), None]);
+        let carriers = rules.carriers("Americans").unwrap();
+        assert_eq!(carriers.carriers, names("VDROP"));
+        assert_eq!(carriers.limits, Some(vec![3]));
+        assert_eq!(rules.preset("French").unwrap().initial, [None, None, None]);
+        assert!(DropshipLoadoutRules::default().preset("French").is_none());
     }
 
     #[test]
@@ -1006,11 +1001,7 @@ DropshipBuySound=BuyIt
     fn side_gameplay_keys_join_the_digest_and_side_looks_do_not() {
         let stock = "[Countries]\n0=Americans\n1=Alliance\n[Sides]\nGDI=Americans,Alliance\n";
         let base = format!("{stock}[General]\nDropshipMoney=700\n");
-        let digest = |rules: &DropshipLoadoutRules| {
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            rules.hash_into(&mut hasher);
-            hasher.finish()
-        };
+        let digest = |rules: &DropshipLoadoutRules| digest(rules, false);
         // Unrelated keys in side sections change nothing.
         let unrelated = DropshipLoadoutRules::from_ini(&IniFile::from_str(&format!(
             "{stock}[GDI]\nSidebar.GDIPositions=yes\n[Allied]\nSomeOtherModKey=1\n"

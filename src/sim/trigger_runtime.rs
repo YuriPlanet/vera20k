@@ -564,8 +564,8 @@ struct TriggerIndexes {
 }
 
 impl TriggerRuntime {
-    /// Every live trigger's timer counts `frames` later (the online dropship
-    /// loadout phase), so an elapsed-time event measures the battle only.
+    /// Every live trigger's timer counts `frames` later (the dropship loadout
+    /// phase), so an elapsed-time event measures the battle only.
     pub(crate) fn delay_timers(&mut self, frames: i32) {
         for trigger in self.triggers.iter_mut().flatten() {
             trigger.timer.delay(frames);

@@ -1596,9 +1596,8 @@ impl LiveLanCapture {
             *host.owners().frontend.chrome.screen() == GameScreen::InGame,
             "live LAN match left gameplay before completion"
         );
-        // A dropship map's online loadout phase holds the world behind the
-        // loadout screen: the scripted battle waits for it to end (its
-        // countdown sends the picks).
+        // A dropship map's loadout phase holds the world behind the loadout
+        // screen: the scripted battle waits for its countdown to end it.
         if host.dropship_screen_open()
             || host
                 .owners()

@@ -1881,42 +1881,24 @@ impl Simulation {
                 };
                 self.receive_ext_module_message(owner, *source, data)
             }
-            Command::DropshipLoadout { picks } => {
+            // The picks of a player still choosing in the loadout phase: the
+            // draft so far (0x39), and the ones they continue with (0x38).
+            Command::DropshipLoadout { picks } | Command::DropshipDraft { picks } => {
                 let Some(owner) = self.interner.key_id(command_owner) else {
                     return Err(CommandRefusal::Other);
                 };
-                if !self.houses.contains_key(&owner)
-                    || self
-                        .session
-                        .dropship_loadouts()
-                        .settings(owner)
-                        .starting_dropships()
-                        == 0
-                    || self.session.dropship_loadouts().has_committed(owner)
-                    || picks.len() > 15
-                {
-                    return Err(CommandRefusal::Other);
-                }
-                let candidates = self.dropship_candidates(rules, owner);
-                let selected =
-                    crate::sim::dropship_loadout::decode_slot_picks(picks, &candidates);
-                self.commit_dropship_slots(owner, &selected, rules);
-                Ok(())
-            }
-            Command::DropshipDraft { picks } => {
-                let Some(owner) = self.interner.key_id(command_owner) else {
-                    return Err(CommandRefusal::Other);
-                };
-                // Only a player still choosing during the phase previews.
-                if !self.houses.contains_key(&owner)
-                    || !self.dropship_phase_active()
+                if !self.dropship_phase_active()
                     || !self.dropship_players().contains(&owner)
                     || self.session.dropship_loadouts().has_committed(owner)
                     || picks.len() > 15
                 {
                     return Err(CommandRefusal::Other);
                 }
-                self.preview_dropship_draft(owner, picks, rules);
+                self.draft_dropship_slots(owner, picks, rules);
+                if matches!(cmd, Command::DropshipLoadout { .. }) {
+                    let slots = self.dropship_picks(owner).slot_picks();
+                    self.commit_dropship_slots(owner, &slots, rules);
+                }
                 Ok(())
             }
             Command::Destruct => {

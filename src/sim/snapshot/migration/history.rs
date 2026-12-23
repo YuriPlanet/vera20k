@@ -1209,6 +1209,25 @@ const HISTORY: &[Writer] = &[
         after: &[0x89D3_E5C3],
         adds: &[Variant("Command", "SelectGesture")],
     },
+    // The dropship loadout: its settings, each player's picks and what still
+    // has to arrive. Older games had none.
+    Writer {
+        layout: 0xF7A9_51FE,
+        after: &[0xE6BC_4DF9],
+        adds: &[
+            Fields("ScenarioSession", &["dropship_loadouts"]),
+            Fields(
+                "BasicSection",
+                &[
+                    "starting_dropships",
+                    "allowable_units",
+                    "allowable_unit_maximums",
+                ],
+            ),
+            Variant("Command", "DropshipLoadout"),
+            Variant("Command", "DropshipDraft"),
+        ],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

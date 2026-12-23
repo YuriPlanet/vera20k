@@ -1945,6 +1945,10 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         Some(ModalPage::NetworkWait) => {
             if !pressed {
                 state.match_state.input.cancel_tactical_drag();
+                crate::app::dropship_screen::release_pointer(
+                    state.match_state.dropship_screen.as_mut(),
+                    state.match_state.sim_runtime.runtime(),
+                );
                 crate::app::input::chrome_input::cancel(&mut state.match_state.match_presentation);
             }
             let mut sounds = UiSounds::default();

@@ -57,8 +57,8 @@ impl CdTimer {
     }
 
     /// Move a running timer's anchor `frames` later, as if those frames never
-    /// passed for it (the online dropship loadout phase). A paused timer keeps
-    /// its stored remainder.
+    /// passed for it (the dropship loadout phase). A paused timer keeps its
+    /// stored remainder.
     #[inline]
     pub fn delay(&mut self, frames: i32) {
         if self.start_frame != PAUSED_START_FRAME {

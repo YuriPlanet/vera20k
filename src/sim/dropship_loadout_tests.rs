@@ -55,6 +55,34 @@ fn keys_clamp_drop_unknown_names_and_pad_every_missing_maximum() {
     // gamemd's loop would stop after two -1s and leave CIV1 without one.
     assert_eq!(keys.maximums, [2, -1, -1, -1]);
     assert_eq!(pad_maximums(&[5, 0, 3], 2), [5, 0, 3]);
+    // The unknown name takes its own maximum along.
+    let (sim, _, _) = world(
+        "StartingDropships=1\nAllowableUnits=E1,NOPE,MTNK\nAllowableUnitMaximums=1,2,3\n",
+        0,
+    );
+    let keys = sim.session.dropship_loadouts();
+    assert_eq!(keys.allowable, [e1(), mtnk()]);
+    assert_eq!(keys.maximums, [1, 3]);
+}
+
+/// A record names a unit by its place among the offered ones, below its
+/// empty, fixed and initial values, so the list stops there.
+#[test]
+fn the_screen_offers_no_more_units_than_a_record_can_name() {
+    let units: String = (0..230)
+        .map(|n| format!("[U{n}]\nCost=100\nTechLevel=1\nOwner=Americans\n"))
+        .collect();
+    let names: String = (0..230).map(|n| format!("{n}=U{n}\n")).collect();
+    let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+        "[Countries]\n0=Americans\n[Americans]\nSide=GDI\n[InfantryTypes]\n{names}{units}"
+    )))
+    .unwrap();
+    let (mut sim, _, house) = world("StartingDropships=1\n", 1000);
+    assert_eq!(sim.dropship_candidates(&rules, house).len(), MAX_CANDIDATES);
+    sim.begin_dropship_phase();
+    let last = ty(ObjectCategory::Infantry, "U199");
+    sim.draft_dropship_slots(house, &[MAX_CANDIDATES as u8 - 1], &rules);
+    assert_eq!(sim.dropship_picks(house).slots()[0], Some(last));
 }
 
 #[test]
@@ -151,6 +179,12 @@ fn loadout_record_applies_to_its_issuing_house_once() {
             &mut effects,
         )
     };
+    assert_eq!(
+        apply(&mut sim),
+        Err(CommandRefusal::Other),
+        "picks count only while the players choose"
+    );
+    sim.begin_dropship_phase();
     assert_eq!(apply(&mut sim), Ok(()));
     // Index 255 names no candidate and drops out.
     assert_eq!(
@@ -192,10 +226,29 @@ fn delivery_takes_each_dropship_once_and_skips_an_empty_one() {
     );
 }
 
+/// A drag can leave a dropship empty before a loaded one.
+#[test]
+fn an_empty_dropship_misses_its_own_landing_only() {
+    let (mut sim, rules, house) = world("StartingDropships=3\n", 1000);
+    let mut slots = vec![SlotPick::Empty; SLOTS_PER_DROPSHIP];
+    slots.push(SlotPick::Bought(e1()));
+    assert_eq!(sim.commit_dropship_slots(house, &slots, &rules), 1);
+    assert_eq!(
+        sim.session_dropship_take_next(house),
+        DropshipDelivery::Empty
+    );
+    assert_eq!(
+        sim.session_dropship_take_next(house),
+        DropshipDelivery::Cargo(vec![e1()])
+    );
+    assert_eq!(
+        sim.session_dropship_take_next(house),
+        DropshipDelivery::Empty
+    );
+}
+
 #[test]
 fn a_dropship_called_before_the_commit_leaves_the_loadout_open() {
-    // Online the match runs behind the screen, so a 3-second reinforcement
-    // can come before the player's picks arrive.
     let (mut sim, rules, house) = world("StartingDropships=1\n", 1000);
     assert_eq!(
         sim.session_dropship_take_next(house),
@@ -286,7 +339,7 @@ fn a_record_keeps_each_pick_in_its_slots_dropship() {
 }
 
 #[test]
-fn the_online_wait_keys_default_and_clamp() {
+fn the_wait_keys_default_and_clamp() {
     let read = |general: &str| {
         let rules =
             RuleSet::from_ini(&IniFile::from_str(&format!("{RULES}[General]\n{general}"))).unwrap();
@@ -569,6 +622,20 @@ fn an_offline_match_runs_the_loadout_phase_too() {
     assert_eq!(sim.dropship_players(), vec![one, two]);
 }
 
+/// Steps the phase `frames` times.
+fn step(sim: &mut Simulation, rules: &RuleSet, frames: u32) {
+    for _ in 0..frames {
+        sim.step_dropship_phase(rules);
+    }
+}
+
+fn choosing(sim: &Simulation, rules: &RuleSet) -> bool {
+    matches!(
+        sim.session.dropship_loadouts().countdown(&rules.general),
+        Some(LoadoutCountdown::Choosing(_))
+    )
+}
+
 #[test]
 fn offline_countdown_expires_at_the_stored_game_speed() {
     for (speed, rate) in [(0, 60), (2, 30), (4, 15), (6, 10)] {
@@ -578,20 +645,34 @@ fn offline_countdown_expires_at_the_stored_game_speed() {
         assert!(sim.session.network_command_timing().is_none());
         assert_eq!(sim.dropship_frames_per_second(), rate);
         sim.commit_dropship_loadout(one, &[e1()], &rules);
-        for _ in 0..(5 * rate - 1) {
-            sim.step_dropship_phase(&rules);
-        }
-        assert!(sim.dropship_phase_active(), "speed {speed} expired early");
-        assert_eq!(
-            sim.session.dropship_loadouts().phase().unwrap().ready_at,
-            None
-        );
+        // Five real seconds of frames, each as long as the pacer makes it.
+        let frames = 5000_u32.div_ceil(1000 / rate);
+        step(&mut sim, &rules, frames - 1);
+        assert!(choosing(&sim, &rules), "speed {speed} expired early");
         assert!(!sim.session.dropship_loadouts().has_committed(two));
-        sim.step_dropship_phase(&rules);
+        step(&mut sim, &rules, 1);
         assert!(!sim.dropship_phase_active(), "speed {speed} did not expire");
-        assert_eq!(sim.session.dropship_loadouts().phase_length(), 5 * rate);
+        assert_eq!(sim.session.dropship_loadouts().phase_length(), frames);
         assert!(sim.session.dropship_loadouts().has_committed(two));
     }
+}
+
+#[test]
+fn a_speed_change_keeps_the_countdown_in_real_seconds() {
+    let (mut sim, rules, _, _) = phase_world("DropshipCountdown=5\nDropshipStartCountdown=0\n");
+    let left = |sim: &Simulation| {
+        let loadouts = sim.session.dropship_loadouts();
+        loadouts.countdown(&rules.general)
+    };
+    sim.session.game_options_mut_for_test().game_speed = 6;
+    step(&mut sim, &rules, 25);
+    assert_eq!(left(&sim), Some(LoadoutCountdown::Choosing(Some(2500))));
+    sim.session.game_options_mut_for_test().game_speed = 0;
+    assert_eq!(left(&sim), Some(LoadoutCountdown::Choosing(Some(2500))));
+    step(&mut sim, &rules, 2500_u32.div_ceil(16) - 1);
+    assert!(sim.dropship_phase_active());
+    step(&mut sim, &rules, 1);
+    assert!(!sim.dropship_phase_active());
 }
 
 #[test]
@@ -606,26 +687,16 @@ fn synchronized_network_rate_overrides_stored_game_speed() {
     sim.session.configure_sequenced_clock(45);
     assert_eq!(sim.dropship_frames_per_second(), 45);
     sim.commit_dropship_loadout(one, &[e1()], &rules);
-    for _ in 0..224 {
-        sim.step_dropship_phase(&rules);
-    }
+    // 22 ms a frame: 228 frames of choosing, then 91 to the start.
+    step(&mut sim, &rules, 227);
+    assert!(choosing(&sim, &rules));
+    step(&mut sim, &rules, 1);
+    assert!(!choosing(&sim, &rules));
+    step(&mut sim, &rules, 90);
     assert!(sim.dropship_phase_active());
-    assert_eq!(
-        sim.session.dropship_loadouts().phase().unwrap().ready_at,
-        None
-    );
-    sim.step_dropship_phase(&rules);
-    assert_eq!(
-        sim.session.dropship_loadouts().phase().unwrap().ready_at,
-        Some(225)
-    );
-    for _ in 0..89 {
-        sim.step_dropship_phase(&rules);
-    }
-    assert!(sim.dropship_phase_active());
-    sim.step_dropship_phase(&rules);
+    step(&mut sim, &rules, 1);
     assert!(!sim.dropship_phase_active());
-    assert_eq!(sim.session.dropship_loadouts().phase_length(), 315);
+    assert_eq!(sim.session.dropship_loadouts().phase_length(), 319);
 }
 
 #[test]
@@ -634,23 +705,22 @@ fn the_countdown_ends_the_wait_and_the_start_countdown_ends_the_phase() {
         phase_world("DropshipCountdown=10\nDropshipStartCountdown=2\n");
     sim.commit_dropship_loadout(one, &[e1()], &rules);
     // A slow player's picks still count when they arrive before the end.
-    for _ in 0..100 {
-        sim.step_dropship_phase(&rules);
-    }
+    step(&mut sim, &rules, 100);
     sim.commit_dropship_loadout(two, &[e1(), e1()], &rules);
-    sim.step_dropship_phase(&rules);
-    let phase = sim.session.dropship_loadouts().phase().unwrap();
-    assert_eq!(phase.ready_at, Some(101));
-    for _ in 0..29 {
-        sim.step_dropship_phase(&rules);
-    }
+    assert!(choosing(&sim, &rules));
+    step(&mut sim, &rules, 1);
+    assert_eq!(
+        sim.session.dropship_loadouts().countdown(&rules.general),
+        Some(LoadoutCountdown::Starting(2000))
+    );
+    step(&mut sim, &rules, 30);
     assert!(
         sim.dropship_phase_active(),
         "two seconds of start countdown"
     );
-    sim.step_dropship_phase(&rules);
+    step(&mut sim, &rules, 1);
     assert!(!sim.dropship_phase_active());
-    assert_eq!(sim.session.dropship_loadouts().phase_length(), 131);
+    assert_eq!(sim.session.dropship_loadouts().phase_length(), 132);
     assert_eq!(
         sim.session.dropship_loadouts().loadout(two, 0),
         &[e1(), e1()]
@@ -658,25 +728,47 @@ fn the_countdown_ends_the_wait_and_the_start_countdown_ends_the_phase() {
 }
 
 #[test]
-fn a_player_who_never_continues_is_ready_at_the_countdown_and_all_waits() {
+fn the_countdowns_end_accepts_each_players_last_picks_and_all_waits() {
     let (mut sim, rules, one, two) = phase_world("DropshipCountdown=5\nDropshipStartCountdown=0\n");
-    sim.commit_dropship_loadout(one, &[e1()], &rules);
-    for _ in 0..75 {
-        sim.step_dropship_phase(&rules);
-    }
-    // Countdown over: the missing player is committed empty, and the
-    // phase closes with no start countdown.
+    sim.draft_dropship_slots(one, &[0, 255, 1], &rules);
+    step(&mut sim, &rules, 76);
     assert!(!sim.dropship_phase_active());
-    assert!(sim.session.dropship_loadouts().has_committed(two));
+    // The picks so far are bought; the player who chose nothing has none.
+    let loadouts = sim.session.dropship_loadouts();
+    assert_eq!(loadouts.loadout(one, 0), &[e1(), mtnk()]);
+    assert_eq!(credit_income::available_money(&sim.houses, one), 100);
+    assert!(loadouts.has_committed(two) && loadouts.loadout(two, 0).is_empty());
+
     let (mut sim, rules, one, two) = phase_world("DropshipWait=All\nDropshipStartCountdown=0\n");
     sim.commit_dropship_loadout(one, &[e1()], &rules);
-    for _ in 0..10_000 {
-        sim.step_dropship_phase(&rules);
-    }
+    step(&mut sim, &rules, 10_000);
     assert!(sim.dropship_phase_active(), "All waits for every player");
     sim.houses.get_mut(&two).unwrap().mark_left_game();
-    sim.step_dropship_phase(&rules);
+    step(&mut sim, &rules, 1);
     assert!(!sim.dropship_phase_active(), "one who left counts as ready");
+
+    // A lost connection marks its House to die, which the House update does
+    // not see before the battle.
+    let (mut sim, rules, one, two) = phase_world("DropshipWait=All\nDropshipStartCountdown=0\n");
+    sim.commit_dropship_loadout(one, &[e1()], &rules);
+    assert!(sim.flag_house_to_die(two));
+    assert_eq!(sim.dropship_players(), [one]);
+    step(&mut sim, &rules, 1);
+    assert!(
+        !sim.dropship_phase_active(),
+        "a lost player is not waited for"
+    );
+}
+
+#[test]
+fn a_defeated_player_neither_chooses_nor_gets_a_delivery() {
+    let (mut sim, _, one, two) = phase_world("");
+    assert_eq!(sim.dropship_players(), [one, two]);
+    sim.houses
+        .get_mut(&two)
+        .unwrap()
+        .set_is_defeated_for_test(true);
+    assert_eq!(sim.dropship_players(), [one]);
 }
 
 #[test]
@@ -846,6 +938,35 @@ fn fixed_units_stay_and_initial_units_are_free_until_sold() {
 }
 
 #[test]
+fn a_record_cannot_pass_a_maximum_and_no_budget_overflows() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+        "{RULES}[Basic]\nStartingDropships=1\n[General]\nDropshipMoney=2147483647\n\
+         DropshipAllowableUnits=E1\nDropshipAllowableUnitMaximums=2\n\
+         Dropship1InitialUnits=E1\n"
+    )))
+    .unwrap();
+    let mut sim = Simulation::with_seed(7);
+    let one = sim.interner.intern("Americans");
+    sim.houses
+        .register(HouseState::new(one, 0, Some(one), true, 1000, 10));
+    let basic = parse_basic_section(&IniFile::from_str("[Basic]\nStartingDropships=1\n"));
+    sim.read_map_dropship_loadouts(&basic, &rules);
+    let candidates = sim.dropship_candidates(&rules, one);
+    let bought = || SlotPick::Bought(e1());
+    // The initial unit, named after the bought ones, still counts first.
+    let slots = [bought(), bought(), SlotPick::Initial(0)];
+    let loadouts = sim.session.dropship_loadouts();
+    let draft = loadouts.rebuild(&sim.houses, one, &slots, &candidates, &rules);
+    assert_eq!(
+        draft.slot_picks()[..3],
+        [bought(), SlotPick::Empty, SlotPick::Initial(0)]
+    );
+    // Selling the initial unit of an "unlimited" budget refunds it.
+    let sold = loadouts.rebuild(&sim.houses, one, &[], &candidates, &rules);
+    assert!(sold.money() > draft.money());
+}
+
+#[test]
 fn a_carriers_size_limit_keeps_large_units_out_of_its_dropship() {
     let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
         "{}[AircraftTypes]
@@ -992,6 +1113,8 @@ fn two_peers_applying_the_same_events_stay_in_sync() {
     };
     let (mut a, rules, us, them) = peer();
     let (mut b, _, _, _) = peer();
+    a.begin_dropship_phase();
+    b.begin_dropship_phase();
     assert_eq!(apply(&mut a, &rules, us, vec![0, 1]), Ok(()));
     assert_eq!(apply(&mut a, &rules, them, vec![0]), Ok(()));
     assert_eq!(apply(&mut b, &rules, them, vec![0]), Ok(()));
@@ -1030,18 +1153,21 @@ fn a_countrys_phobos_keys_override_basic_and_unused_budget_is_paid_out() {
     assert_eq!(credit_income::available_money(&sim.houses, house), 700);
 }
 
-/// A 0x39 draft shows a player's picks to observers while they choose: it
-/// moves no money, keeps no loadout and leaves the sync hash alone. The
-/// accepted picks replace it, and the closing phase drops every preview.
+/// A 0x39 draft keeps a player's picks so far, which observers see: it moves
+/// no money and accepts no loadout. Every peer and a save hold it. The
+/// accepted picks replace it, and the closing phase drops them all.
 #[test]
-fn draft_previews_show_picks_without_money_loadouts_or_hash() {
+fn drafts_keep_each_players_picks_until_the_phase_closes() {
     let (mut sim, rules, one, two) =
         phase_world("DropshipCountdown=10\nDropshipStartCountdown=0\n");
     let draft = |sim: &mut Simulation, house: InternedId, picks: &[u8]| {
         let record = sim
             .encode_dropship_draft_record(house, picks)
             .expect("an encodable draft");
-        assert_eq!(record.opcode(), crate::sim::command::VERA_DROPSHIP_DRAFT_OPCODE);
+        assert_eq!(
+            record.opcode(),
+            crate::sim::command::VERA_DROPSHIP_DRAFT_OPCODE
+        );
         let decoded = crate::sim::command::DropshipLoadoutRecord::decode_draft(&record).unwrap();
         assert!(crate::sim::command::DropshipLoadoutRecord::decode(&record).is_none());
         let mut effects = crate::sim::world::FrameEffects::default();
@@ -1058,18 +1184,21 @@ fn draft_previews_show_picks_without_money_loadouts_or_hash() {
     };
     let hash = sim.state_hash();
     assert_eq!(draft(&mut sim, one, &[0, 255, 1]), Ok(()));
-    let shown = sim.dropship_preview(one);
+    let shown = sim.dropship_picks(one);
     assert_eq!(shown.slots()[..3], [Some(e1()), None, Some(mtnk())]);
     assert_eq!(shown.money(), 100);
     assert_eq!(credit_income::available_money(&sim.houses, one), 1000);
     assert!(!sim.session.dropship_loadouts().has_committed(one));
-    assert_eq!(sim.state_hash(), hash, "a preview is outside the hash");
-    // A player who sent nothing shows the fresh draft.
-    assert_eq!(sim.dropship_preview(two), sim.dropship_draft(two));
+    assert_ne!(sim.state_hash(), hash, "the countdown's end reads it");
+    let saved: crate::sim::scenario_session::ScenarioSession =
+        save_codec::deserialize(&save_codec::serialize(&sim.session).unwrap()).unwrap();
+    assert_eq!(saved.dropship_loadouts(), sim.session.dropship_loadouts());
+    // A player who sent nothing has the fresh draft.
+    assert_eq!(sim.dropship_picks(two), sim.dropship_draft(two));
 
-    // The accepted picks replace the preview, with the money left then.
+    // The accepted picks replace the draft, with the money left then.
     sim.commit_dropship_loadout(one, &[mtnk()], &rules);
-    let shown = sim.dropship_preview(one);
+    let shown = sim.dropship_picks(one);
     assert_eq!(shown.slots()[0], Some(mtnk()));
     assert_eq!(shown.money(), 300);
     assert_eq!(
@@ -1081,7 +1210,7 @@ fn draft_previews_show_picks_without_money_loadouts_or_hash() {
     sim.commit_dropship_loadout(two, &[], &rules);
     sim.step_dropship_phase(&rules);
     assert!(!sim.dropship_phase_active());
-    assert!(sim.session.dropship_loadouts().preview(one).is_none());
+    assert!(sim.session.dropship_loadouts().sent_draft(one).is_none());
     assert_eq!(
         draft(&mut sim, two, &[0]),
         Err(CommandRefusal::Other),

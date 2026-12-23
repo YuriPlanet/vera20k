@@ -44,7 +44,8 @@ start would appear over the enemy base and be shot down in a skirmish.
 1. The loadout screen opens before the battlefield, with a visible cursor and
    the credits at 6000. Only the listed units the player's country owns show.
 2. Three GIs are accepted and a fourth GI is refused; the Guardian GI stops
-   at two, and credits never go below 0. Clicking a filled slot sells it back.
+   at two, and credits never go below 0. Right-clicking a filled slot sells it
+   back; a left click only selects it.
 3. Space, Enter or Continue starts the five-second start countdown, then the
    match. The house's own money is unchanged (the budget is separate).
 4. After 3 seconds a dropship flies in with the first five picks, lands at

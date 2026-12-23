@@ -65,23 +65,26 @@ Tiberian Sun delivery.
 
 The screen's drag and drop, frames, tooltip, title, pilot and row lights
 follow PR 2270 in every game, with or without Phobos keys
-([dropship loadout](dropship-loadout.md)).
+([dropship loadout](dropship-loadout.md)). A unit's own `UIDescription=`, a
+Phobos key that turns Phobos on, adds its text to the tooltip.
 
-## Paused until PR 2270 merges
+## Not read under their Phobos names
 
-These keys wait for Phobos to merge pull request 2270 under their Phobos names; those that fit a
-start-of-game loadout get VERA names first
-([VERA keys](dropship-loadout.md#vera-keys)):
+Pull request 2270 is not merged, so VERA20K reads only the keys above under
+Phobos's names. The rest of what fits a loadout at the start of a game works
+now under [VERA names](dropship-loadout.md#vera-keys): the carriers and their
+size limit, the fixed and initial units, a country's own unit lists, and the
+art, position, palette, theme, EVA and sound keys. These have no VERA name:
 
-- The SuperWeapon keys.
+- The SuperWeapon keys and `RememberPurchasedCargo`.
 - Trigger action 900, Open Dropship Loadout Window, and the screen opening
   during a mission.
-- `DropshipLoadout.Carriers` and `.Carriers.SizeLimit`.
-- `DropshipN.FixedUnits` and `.InitialUnits`, `RememberPurchasedCargo`.
-- A country's own `AllowableUnits` lists (the map's `[Basic]` lists apply to
-  every country).
-- `AllowableUnitsN` lists, and the art, position, palette, theme, EVA and
-  sound keys.
+- `AllowableUnitsN` lists.
+- PCX pictures for the arrows, title, pilot light and row lights (a PCX
+  background works).
+
+One price differs:
+
 - Phobos prices cameos with the house's actual cost (`GetActualCost`);
   VERA20K multiplies the raw `Cost=`.
 

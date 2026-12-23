@@ -1582,60 +1582,18 @@ command stream above is an intentional adaptation.
   target-House economic order. Record 0x34 carries a client module message with
   a source byte, a length byte and a 96-byte data field. Record 0x35 carries a
   per-building superweapon launch. Record 0x36 is Move Together and 0x37 the
-  planning batch. Record 0x38 carries one
-  player's dropship loadout as a count and up to fifteen candidate indices in
-  a 16-byte body. It is positional: entry `k` is slot `k` (dropship `k / 5`),
-  255 an empty slot, 254 the map's fixed unit kept in that slot, 200 + n the
-  dropship's initial unit n, and any value below 200 a candidate index. Record
-  0x39 has the same body and carries a player's picks while they still choose,
-  as a preview that every peer keeps outside the game state. The 0x33 body is a native House slot byte, an
-  inner economic opcode byte, and 21 bytes of inner payload with zero padding.
+  planning batch. Record 0x38 carries one player's dropship loadout as a count
+  and up to fifteen candidate indices in a 16-byte body. It is positional:
+  entry `k` is slot `k` (dropship `k / 5`), 255 an empty slot, 254 the map's
+  fixed unit kept in that slot, 200 + n the House's initial unit n, counted
+  from 0 across its dropships in order, and any value below 200 a candidate
+  index. Record 0x39 has the same body and carries a player's picks while they
+  still choose. The 0x33 body is a native House slot byte, an inner economic
+  opcode byte, and 21 bytes of inner payload with zero padding.
   The event header still authenticates the issuing source. The simulation
   requires FullControl over the target. Ordinary production, placement and
   superweapon records continue to use the source's primary House. The build
   check refuses peers with older codecs before play.
-
-### Dropship loadout phase
-
-On a map with a dropship loadout, a lockstep match opens with a loadout
-phase. Frames, the sync checksum and the network exchange run as always, but
-the frame runs only its command steps and Queue_AI: no trigger poll, no Logic,
-no House update. Each player's 0x38 record arrives in these frames. The phase
-reads `[General] DropshipWait`, `DropshipCountdown` and
-`DropshipStartCountdown` from the agreed rules. Online, the players are ready
-when every human House still in the match has committed, or, with
-`DropshipWait=Countdown`, when the synchronized countdown frames have run (a
-House without a record then commits empty). `DropshipWait=All` has no timeout.
-The phase closes `DropshipStartCountdown` seconds of synchronized frames
-later. Offline, `DropshipCountdown` is measured in real seconds while choosing
-and commits the picks so far at timeout; `DropshipWait=All` disables this
-selection timeout. The offline start countdown also uses real seconds. Every
-online peer decides from the same frames, so all enter the battle on the same
-frame. On closing, the trigger timers, the Houses' start timers and the crate
-timers are delayed by the phase's length, so the battle times them as if the
-phase had not been. Residual: ore and ice growth, fog regrowth, VERA AI plans
-and client-module timers count the phase. A client still choosing one second
-before the online countdown ends sends its picks so far. Observer Houses and
-live watchers never choose a loadout, are not counted as loadout players and
-do not hold the phase open. The phase is in the saved game and the sync hash;
-a replay plays it from its records.
-
-While a player chooses, their client sends a 0x39 draft record when the picks
-change, on the next frame after each change. Each peer lays it over that player's
-fresh draft, as 0x38 would, but keeps the result only as a preview: it moves no
-money, keeps no loadout, is not saved and is outside the sync hash. A 0x38
-commit replaces the preview, a draft from a player who has committed or from
-outside the phase is refused, and the previews are dropped when the phase
-closes. Observer Houses, live watchers and replays of the match show the
-previews of every player in an overlay over the match.
-
-### Dropship loadout compatibility
-
-A released game sends one 0x38 record per player when that player continues or
-the online countdown expires, and 0x39 drafts while they choose. The existing build check refuses a mixed room
-before play, so an older peer never receives 0x38 and never meets the phase.
-Rolling back the feature removes the online loadout screen and the phase
-again; dropship teams for human houses then bring nothing.
 - `649CA0` mirrors the local OutList before broadcasting it. Send failures do not
   undo that mirror; the reached native wait and recovery paths decide what
   happens next. Transport queues retain bytes, not gameplay decisions.
@@ -1692,6 +1650,50 @@ again; dropship teams for human houses then bring nothing.
   observations, and at most 4 games and 8 observations from one IPv4 address.
   While a list (or an address's share) is full, a new sender is ignored until a
   listed one stops sending and expires; listed rows keep refreshing.
+
+### Dropship loadout phase
+
+A match with a dropship loadout opens with a loadout phase, online, on LAN and
+offline alike. Frames, the sync checksum and the network exchange run as
+always, but the frame runs only its command steps and Queue_AI: no trigger
+poll, no Logic, no House update. The phase reads `[General] DropshipWait`,
+`DropshipCountdown` and `DropshipStartCountdown` from the agreed rules. Its
+clock adds each frame's length, in whole milliseconds, at the match's agreed
+rate, so every peer reads the same time from the same frames. A match that runs
+below that rate, as when a relay slows for a late computer, makes the countdown
+longer in real time, never shorter.
+
+While a player chooses, their client sends a 0x39 draft record on the next
+frame after each change. A 0x38 record accepts the picks and spends the money.
+The players are ready when every human House still in the match, and not lost
+to a broken connection, has sent its 0x38 record, or, with
+`DropshipWait=Countdown`, when the countdown has run: the match then accepts
+the last draft of each of the others on that frame, so no client has to send
+anything in time. `DropshipWait=All` has no time limit. The phase closes `DropshipStartCountdown` seconds later, and every peer
+enters the battle on the same frame. On closing, the trigger timers, the
+Houses' start timers and the crate timers are delayed by the phase's length,
+and the elapsed-time trigger event and VERA AI count from the battle's first
+frame, so the battle times them as if the phase had not been. VERA AI and
+modules start with the battle. Residual: ore and ice growth, fog regrowth and
+client-module timers count the phase.
+
+Players who share a House send records for the same loadout. The last 0x39
+draft and the first 0x38 count, whoever sent them, and each client shows a
+teammate's draft once none of its own is still on the way.
+
+The phase and the drafts are in the saved game and the sync hash; a replay
+plays them from its records. A record outside the phase, a draft from a player
+who has continued, and any record of an observer House are refused. Observer
+Houses and live watchers never choose a loadout, are not counted as loadout
+players and do not hold the phase open; they, and a replay, show every
+player's picks in an overlay over the match.
+
+### Dropship loadout compatibility
+
+The build check refuses a mixed room before play, so an older peer never
+receives these records and never meets the phase. Rolling back the feature
+removes the loadout screen and the phase again; dropship teams for human
+houses then bring nothing.
 
 ## Reproducible validation tools
 

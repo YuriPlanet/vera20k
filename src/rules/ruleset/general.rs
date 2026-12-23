@@ -23,7 +23,7 @@ pub const DROPSHIP_START_COUNTDOWN_DEFAULT: i32 = 5;
 
 /// VERA: `[General] DropshipDelivery=`, how a dropship loadout reaches the
 /// battle ([docs/en/dropship-loadout.md]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum DropshipDeliveryMode {
     /// Tiberian Sun's way: each reinforcement team of one lone dropship
     /// takes the next dropship's loadout.
@@ -835,23 +835,19 @@ pub struct GeneralRules {
     /// Historical VERA team and commander seats respect `[General] VeraAI=`.
     /// New skirmish opponents select their controller directly.
     pub vera_ai: bool,
-    /// VERA: `[General] DropshipWait=All` (default `Countdown`). Online, the
-    /// loadout phase then waits until every player presses Continue; offline,
-    /// the screen waits until the local player presses Continue. No
-    /// `DropshipCountdown` deadline applies. Rules, mode INI and map set it
+    /// VERA: `[General] DropshipWait=All` (default `Countdown`): the loadout
+    /// phase waits until every player presses Continue, with no
+    /// `DropshipCountdown`. Rules, mode INI and map set it
     /// ([docs/en/dropship-loadout.md]).
     pub dropship_wait_all: bool,
     /// VERA: `[General] DropshipDelivery=`. Rules, mode INI and map set it.
     pub dropship_delivery: DropshipDeliveryMode,
     /// VERA: `[General] DropshipCountdown=` seconds (default 60, clamped to
-    /// 5..=300): with `DropshipWait=Countdown`, offline the selection screen
-    /// accepts the picks made so far when it runs out; online the loadout
-    /// phase accepts every player's picks when its synchronized frames run out.
+    /// 5..=300): how long the players choose with `DropshipWait=Countdown`.
+    /// Its end accepts the picks made so far.
     pub dropship_countdown: i32,
     /// VERA: `[General] DropshipStartCountdown=` seconds (default 5, clamped
     /// to 0..=10): the countdown between everyone being ready and the battle.
-    /// Offline it runs after the local player continues or the selection
-    /// timeout commits; online it runs at the synchronized frame rate.
     pub dropship_start_countdown: i32,
     /// VERA: `[General] DropshipType=Sidebar` (default `Modern`): the
     /// loadout screen is drawn from the local side's sidebar art instead of
@@ -3678,7 +3674,7 @@ impl GeneralRules {
         let vera_ai = ini
             .section("General")
             .is_none_or(|s| s.read_bool("VeraAI", true));
-        // VERA keys of the online dropship loadout phase.
+        // VERA keys of the dropship loadout phase.
         let general_section = ini.section("General");
         let dropship_wait_all = general_section.is_some_and(|s| {
             s.read_string("DropshipWait", "Countdown", 32)

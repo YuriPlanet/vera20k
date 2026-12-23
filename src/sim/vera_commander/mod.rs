@@ -218,7 +218,7 @@ pub fn run_vera_commanders(
     rules: &RuleSet,
     effects: &mut FrameEffects<'_>,
 ) -> bool {
-    let frame = sim.session().binary_frame();
+    let frame = sim.session().battle_frame();
     let due: Vec<_> = sim
         .houses()
         .order()
@@ -779,7 +779,7 @@ fn think_with(
         None,
     );
     *memo = scratch.memo;
-    report(sim, owner, sim.session().binary_frame(), log);
+    report(sim, owner, sim.session().battle_frame(), log);
     groups
 }
 
@@ -820,7 +820,7 @@ fn think_and_route(
         None,
     );
     *routes = scratch.routes;
-    report(sim, owner, sim.session().binary_frame(), log);
+    report(sim, owner, sim.session().battle_frame(), log);
     groups
 }
 

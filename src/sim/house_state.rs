@@ -2216,9 +2216,9 @@ impl HouseState {
         self.ui_name = name;
     }
 
-    /// The House's own start timers count `frames` later (the online
-    /// dropship loadout phase): strategy, enemy search, team creation, EVA
-    /// funds, repair latch, fire sale, result and attack timers.
+    /// The House's own start timers count `frames` later (the dropship
+    /// loadout phase): strategy, enemy search, team creation, EVA funds,
+    /// repair latch, fire sale, result and attack timers.
     pub(crate) fn delay_timers(&mut self, frames: i32) {
         if let Some(construction) = self.native_construction.as_mut() {
             construction.attack_timer.delay(frames);

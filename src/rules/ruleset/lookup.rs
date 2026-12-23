@@ -2013,13 +2013,6 @@ impl RuleSet {
         &self.dropship_loadout
     }
 
-    /// Phobos `[Basic] DropshipLoadout.*` keys, while Phobos plays.
-    pub fn phobos_dropship_loadout(
-        &self,
-    ) -> Option<&crate::rules::phobos_dropship_loadout::DropshipLoadoutRules> {
-        self.phobos.then_some(&self.dropship_loadout)
-    }
-
     /// The `[GlobalControls]` parallel AI queue switches (Phobos extension).
     pub fn parallel_ai_queues(
         &self,
