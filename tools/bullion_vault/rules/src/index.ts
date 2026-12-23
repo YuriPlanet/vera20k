@@ -1,6 +1,7 @@
 import {
-  Action, Every, Find, House, HouseVar, Mission, NO_HANDLE, Prop, Rules, Status, Techno,
-  frame, get, lastStatus, onFrame, onMessage, random
+  Action, Event, Every, Find, House, HouseVar, Mission, NO_HANDLE, Op, ProductionAllowedDecision,
+  Prop, Rules, Status, Techno, Trigger, TypeRef, frame, get, lastStatus, onFrame, onMessage,
+  onScenarioStart, random
 } from "@vera20k/sdk";
 import {TCMarket, TCUsed, TCRenews, TCNext, TCSerial, TCReview, TCWake, TCLiftUntil} from "./generated/vars";
 import {TCInvested, TCPaid, TCDefault, TCRefused, TCIssued, TCRepaid, TCOverdue} from "./generated/notify";
@@ -30,6 +31,36 @@ function reject(me: House, reason: u8): void {
   refusal[0]=reason;
   TCRefused.send(me,refusal);
 }
+
+// RADAR also includes the Soviet radar and Yuri's Psychic Radar. Keep the
+// native country, tech level and build limit checks, then narrow this one
+// building to a completed Allied airfield. The US uses a separate HQ type.
+const airfields = Find.objects()
+  .where(Prop.OnMap, Op.Eq, 1)
+  .where(Prop.Health, Op.Gt, 0)
+  .where(Prop.UnderConstruction, Op.Eq, 0)
+  .where(Prop.Mission, Op.Ne, Mission.Selling);
+let alliedHQ: TypeRef = NO_HANDLE;
+let americanHQ: TypeRef = NO_HANDLE;
+
+function hasAirfield(me: House, kind: TypeRef): bool {
+  return kind != NO_HANDLE && airfields.ownedBy(me).ofType(kind).first() != NO_HANDLE;
+}
+
+function requireAirfield(d: ProductionAllowedDecision): void {
+  // Repeat a native refusal explicitly so direct orders and the sidebar agree.
+  if (d.native == 0 || (!hasAirfield(d.house, alliedHQ) && !hasAirfield(d.house, americanHQ))) {
+    d.setResult(0);
+  }
+}
+
+onScenarioStart((): void => {
+  const center = Rules.technoType("VTRDC");
+  if (center == NO_HANDLE) return;
+  alliedHQ = Rules.technoType("GAAIRC");
+  americanHQ = Rules.technoType("AMRADR");
+  Trigger.on(Event.ProductionAllowed).bind(center).decideSync(requireAirfield);
+});
 
 function validCenter(me: House, site: Techno): bool {
   if (me == NO_HANDLE || site == NO_HANDLE || House.isDefeated(me) || lastStatus() != Status.Ok) return false;
