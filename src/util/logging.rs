@@ -360,6 +360,12 @@ struct RollingFile {
     limit: u64,
     /// The clock used to stamp a slice; injectable so a test can pin the name.
     clock: fn() -> SystemTime,
+    /// Injectable slicer; production uses [`archive_live_log`].
+    archive: fn(&Path, &str, SystemTime) -> io::Result<Option<PathBuf>>,
+    /// After a failed slice, wait for `limit` new bytes before trying again
+    /// instead of retrying every write against the same busy file.
+    retry_after_len: u64,
+    rollover_error_reported: bool,
 }
 
 impl RollingFile {
@@ -382,6 +388,9 @@ impl RollingFile {
             len,
             limit,
             clock,
+            archive: archive_live_log,
+            retry_after_len: 0,
+            rollover_error_reported: false,
         })
     }
 
@@ -393,20 +402,29 @@ impl RollingFile {
             file.write_all(line)?;
             self.len += line.len() as u64;
         }
-        if self.len <= self.limit {
+        if self.len <= self.limit || self.len < self.retry_after_len {
             return Ok(());
         }
         // Close first: Windows refuses to rename a file still held open.
         self.file = None;
-        match archive_live_log(&self.path, &self.name, (self.clock)()) {
+        match (self.archive)(&self.path, &self.name, (self.clock)()) {
             Ok(Some(_)) => {
+                self.retry_after_len = 0;
+                self.rollover_error_reported = false;
                 if let Some(dir) = self.path.parent() {
                     prune_old_logs(dir, &self.name, KEPT_LOG_RUNS);
                 }
             }
-            Ok(None) => {}
+            Ok(None) => {
+                self.retry_after_len = 0;
+                self.rollover_error_reported = false;
+            }
             Err(error) => {
-                let _ = writeln!(io::stderr(), "Could not slice the live log: {error}");
+                self.retry_after_len = self.len.saturating_add(self.limit.max(1));
+                if !self.rollover_error_reported {
+                    self.rollover_error_reported = true;
+                    let _ = writeln!(io::stderr(), "Could not slice the live log: {error}");
+                }
             }
         }
         // Reopen in append mode: a failed slice leaves the old bytes in place
@@ -433,9 +451,10 @@ impl RollingFile {
     /// crosses the limit closes the slice exactly as [`Self::write_line`] does.
     fn write_lines(&mut self, lines: &[String]) -> io::Result<()> {
         let mut chunk = Vec::new();
+        let rollover_at = self.limit.max(self.retry_after_len);
         for line in lines {
             chunk.extend_from_slice(line.as_bytes());
-            if self.len.saturating_add(chunk.len() as u64) > self.limit {
+            if self.len.saturating_add(chunk.len() as u64) > rollover_at {
                 self.write_line(&chunk)?;
                 chunk.clear();
             }
@@ -1739,7 +1758,7 @@ fn normalize_crlf(text: &str) -> String {
 
 #[cfg(all(test, tests_util))]
 mod tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use log::{Level, LevelFilter};
@@ -1931,6 +1950,46 @@ mod tests {
         assert_eq!(kept.len(), 2);
         assert!(!dir.join("ra2-20260101T000000Z.log.gz").exists());
         assert!(dir.join("ra2-20260103T000000Z.log.gz").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    static FAILING_ARCHIVE_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+    fn failing_archive(
+        _path: &std::path::Path,
+        _name: &str,
+        _now: SystemTime,
+    ) -> std::io::Result<Option<std::path::PathBuf>> {
+        FAILING_ARCHIVE_CALLS.fetch_add(1, Ordering::Relaxed);
+        Err(std::io::Error::other("log file is busy"))
+    }
+
+    #[test]
+    fn a_failed_slice_backs_off_instead_of_retrying_every_write() {
+        let dir = std::env::temp_dir().join(format!("vera20k-log-retry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        FAILING_ARCHIVE_CALLS.store(0, Ordering::Relaxed);
+        let live = dir.join("ra2.log");
+        let mut file =
+            RollingFile::open_with_clock(live.clone(), "ra2".to_owned(), 8, pinned_time).unwrap();
+        file.archive = failing_archive;
+        file.write_line(b"123456789").unwrap();
+        assert_eq!(FAILING_ARCHIVE_CALLS.load(Ordering::Relaxed), 1);
+        // Failed slicing keeps the bytes in the live log and does not retry
+        // until another limit's worth of bytes has been written.
+        file.write_line(b"a").unwrap();
+        file.write_line(b"bcdefg").unwrap();
+        assert_eq!(
+            FAILING_ARCHIVE_CALLS.load(Ordering::Relaxed),
+            1,
+            "fewer than eight new bytes after the failure must not retry the slice"
+        );
+        file.write_line(b"h").unwrap();
+        assert_eq!(FAILING_ARCHIVE_CALLS.load(Ordering::Relaxed), 2);
+        file.write_line(b"i").unwrap();
+        assert_eq!(FAILING_ARCHIVE_CALLS.load(Ordering::Relaxed), 2);
+        assert_eq!(std::fs::read(&live).unwrap(), b"123456789abcdefghi");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -17,22 +17,26 @@ VERA20k folder (the working directory, or the app's data folder on Android):
   from the main game and from parallel helpers. Each helper run also writes its
   own `logs/crashes/<run>/` directory, so parallel services never share a log,
   rotate or prune each other's files, share a session, mark each other's runs as
-  crashed, or prune `logs/crashes/`; the main game owns crash retention and
-  previous-run recovery. The helper resolves diagnostic mode and installs native
-  crash handlers, but does not start the watchdog. `map-picture-*` logs,
-  emergency logs, archives and session markers older than seven days (including
-  the old fixed `map-picture.log`, `map-picture-emergency.log` and
-  `map-picture-session.json`) are removed by any later launch.
+  crashed, or prune `logs/crashes/`; helper crash directories do not count
+  against the main game's crash retention slots, and the main game owns global
+  crash retention and previous-run recovery. The helper resolves diagnostic mode
+  and installs native crash handlers; desktop helpers go through the shared
+  startup path and do start the watchdog, while the Android helper initializes
+  logging itself without starting it. `map-picture-*` logs, emergency logs,
+  archives and session markers older than seven days (including the old fixed
+  `map-picture.log`, `map-picture-emergency.log` and `map-picture-session.json`)
+  are removed by any later launch; expired `map-picture-*` crash directories are
+  removed by a later main-game or capture launch.
 - `logs/capture-<UTC>-<pid>.log`, `logs/capture-<UTC>-<pid>-emergency.log` and
   `logs/capture-<UTC>-<pid>-session.json` — capture harnesses (`--shell-capture`,
   `--tactical-capture`, `--replay-video`) use a fresh stream, emergency file and
   session per run, so parallel captures never rotate, truncate or prune
   `ra2.log` or its session. Capture runs never prune the main game's crash
-  directories; they only remove expired `capture-*` crash directories, and the
-  main game owns global crash retention. Capture log files older than seven
-  days are removed by any later launch; expired `capture-*` crash directories
-  are removed by a later capture launch, while the main game also applies its
-  global crash retention.
+  directories; `capture-*` and `map-picture-*` crash directories do not count
+  against the main game's retention slots, and the main game owns global crash
+  retention. Capture log files older than seven days are removed by any later
+  launch; expired `capture-*` and `map-picture-*` crash directories are removed
+  by a later main-game or capture launch.
 - `logs/session.json` and `logs/crashes/<run>/` — the current session marker
   and crash reports (`report.txt`, `meta.json`, `ra2-tail.log`, minidump on
   Windows where available). A session that did not exit cleanly is reported on
@@ -179,7 +183,8 @@ streams when present (`ra2.log` and legacy `map-picture.log`), up to four recent
 and capture logs), their emergency logs when present, up to five recent
 `.log.gz` archives in total
 (unpacked as redacted text), `session.json`/`*-session.json`, up to three
-recent crash directories (including minidumps), environment information,
+recent main crash directories (the current run first) and up to two
+helper/capture crash directories (including minidumps), environment information,
 selected graphics/audio/network fields from `VERA.INI`, and a `README.txt`
 describing each item. The payload is capped at 256 MiB; files that would
 exceed the cap are omitted and listed in `README.txt` (text evidence is kept

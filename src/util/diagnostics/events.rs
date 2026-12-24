@@ -153,6 +153,8 @@ fn update_report(crash_dir: &Path, status: &str, summary: &str) {
 }
 
 fn update_report_locked(crash_dir: &Path, status: &str, summary: &str) {
+    let status = collapse_whitespace(status);
+    let summary = collapse_whitespace(summary);
     let report_path = crash_dir.join("report.txt");
     let existing = std::fs::read_to_string(&report_path).unwrap_or_default();
     let mut output = String::with_capacity(existing.len() + status.len() + summary.len() + 48);
@@ -161,7 +163,7 @@ fn update_report_locked(crash_dir: &Path, status: &str, summary: &str) {
     for line in existing.lines() {
         if line.starts_with("system_events=") {
             if !replaced {
-                output.push_str(status);
+                output.push_str(&status);
                 output.push('\n');
                 replaced = true;
             }
@@ -170,7 +172,7 @@ fn update_report_locked(crash_dir: &Path, status: &str, summary: &str) {
         if line.starts_with("system_summary=") {
             if !had_summary {
                 output.push_str("system_summary=");
-                output.push_str(summary);
+                output.push_str(&summary);
                 output.push('\n');
                 had_summary = true;
             }
@@ -180,12 +182,12 @@ fn update_report_locked(crash_dir: &Path, status: &str, summary: &str) {
         output.push('\n');
     }
     if !replaced {
-        output.push_str(status);
+        output.push_str(&status);
         output.push('\n');
     }
     if !had_summary {
         output.push_str("system_summary=");
-        output.push_str(summary);
+        output.push_str(&summary);
         output.push('\n');
     }
     let _ = std::fs::write(report_path, output);
@@ -219,6 +221,14 @@ pub(crate) fn format_system_report(
             Some(reason),
         ),
     };
+    let source = collapse_whitespace(&source);
+    let time_zone = collapse_whitespace(&time_zone);
+    let note = note
+        .as_deref()
+        .map(collapse_whitespace)
+        .filter(|note| !note.is_empty());
+    let run_id = collapse_whitespace(&request.run_id);
+    let trigger = collapse_whitespace(&request.trigger);
     text.push_str(&format!(
         "status={}\n",
         if ok { "ok" } else { "unavailable" }
@@ -229,8 +239,8 @@ pub(crate) fn format_system_report(
             note.as_deref().unwrap_or("unknown")
         ));
     }
-    text.push_str(&format!("run_id={}\n", request.run_id));
-    text.push_str(&format!("trigger={}\n", request.trigger));
+    text.push_str(&format!("run_id={run_id}\n"));
+    text.push_str(&format!("trigger={trigger}\n"));
     text.push_str(&format!(
         "window_start_utc={}\n",
         utc_iso(request.window_start)
@@ -260,7 +270,7 @@ pub(crate) fn format_system_report(
     let (status, summary) = if ok {
         let summary = events.first().map_or_else(
             || "no matching events".to_owned(),
-            |first| truncate_chars(first, 160),
+            |first| truncate_chars(&collapse_whitespace(first), 160),
         );
         let status = format!(
             "system_events=written source={source} events={} see system.txt",
@@ -286,7 +296,6 @@ fn truncate_chars(text: &str, max: usize) -> String {
     out
 }
 
-#[cfg(any(windows, test))]
 fn collapse_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -1208,6 +1217,34 @@ mod tests {
         );
         assert!(local_text.contains("time_zone=local\n"));
         assert!(local_text.contains("note=timestamps are local\n"));
+    }
+
+    #[test]
+    fn multiline_collection_errors_stay_on_one_report_line() {
+        let reason = "wevtutil: line one\r\nline two\nstatus=injected";
+        let (text, status, summary) =
+            format_system_report(&request(), Err(reason.to_owned()), 1_796_743_000);
+        let one_line = "wevtutil: line one line two status=injected";
+        assert!(text.contains(&format!("reason={one_line}\n")));
+        assert_eq!(
+            status,
+            format!("system_events=unavailable reason={one_line}")
+        );
+        assert_eq!(summary, one_line);
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        std::fs::write(
+            dir.path().join("report.txt"),
+            "run_id=run-1\nstatus=finished\nsystem_events=pending\n",
+        )
+        .unwrap();
+        update_report(dir.path(), &status, &summary);
+        let report = std::fs::read_to_string(dir.path().join("report.txt")).unwrap();
+        assert!(report.lines().any(|line| line == status));
+        assert!(
+            !report.lines().any(|line| line == "status=injected"),
+            "newlines in stderr must not inject report fields"
+        );
     }
 
     #[test]

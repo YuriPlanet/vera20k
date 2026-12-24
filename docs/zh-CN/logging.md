@@ -12,18 +12,22 @@ VERA20k 每次运行写一份当前日志。桌面版与 Android 位于 VERA20k 
   与 `logs/map-picture-<UTC>-<pid>-session.json` —— 隐藏的 `--map-picture` 辅助进程
   每次运行使用独立的日志流、应急日志和会话文件，与主游戏及其他并行辅助进程相互
   隔离。每次辅助运行还写入独立的 `logs/crashes/<run>/`，因此并行服务不会共享日志、
-  互相轮转或清理文件、共享会话、互相标记异常或裁剪 `logs/crashes/`；全局崩溃目录
-  保留和上次未正常退出的恢复由主游戏负责。辅助进程会解析诊断模式并安装原生崩溃
-  处理器，但不启动 watchdog。超过 7 天的 `map-picture-*` 日志、应急日志、归档和
-  会话文件（包括旧版固定文件 `map-picture.log`、`map-picture-emergency.log` 与
-  `map-picture-session.json`）会在之后任意一次启动中清理。
+  互相轮转或清理文件、共享会话、互相标记异常或裁剪 `logs/crashes/`；辅助崩溃目录
+  不占主游戏的崩溃目录保留名额，全局崩溃目录保留和上次未正常退出的恢复由主游戏
+  负责。辅助进程会解析诊断模式并安装原生崩溃处理器；桌面辅助进程经共用启动入口
+  也会启动 watchdog，Android 辅助进程自行初始化日志，不启动 watchdog。超过 7 天的
+  `map-picture-*` 日志、应急日志、归档和会话文件（包括旧版固定文件
+  `map-picture.log`、`map-picture-emergency.log` 与 `map-picture-session.json`）
+  会在之后任意一次启动中清理；超过 7 天的 `map-picture-*` 崩溃目录由主游戏或捕获
+  启动清理。
 - `logs/capture-<UTC>-<pid>.log`、`logs/capture-<UTC>-<pid>-emergency.log` 与
   `logs/capture-<UTC>-<pid>-session.json` —— 捕获运行（`--shell-capture`、
   `--tactical-capture`、`--replay-video`）每次启动使用独立的日志流、应急日志和
   会话文件，因此并行捕获不会轮转、截断或清理 `ra2.log` 及其会话。捕获运行不裁剪
-  主游戏的崩溃目录，只清理超过 7 天的 `capture-*` 崩溃目录，全局崩溃目录保留由
-  主游戏负责。超过 7 天的捕获日志文件会在之后任意一次启动中清理；过期
-  `capture-*` 崩溃目录会在之后的捕获启动中清理，主游戏也会执行全局崩溃目录保留。
+  主游戏的崩溃目录；`capture-*` 与 `map-picture-*` 崩溃目录不占主游戏的崩溃目录
+  保留名额，全局崩溃目录保留由主游戏负责。超过 7 天的捕获日志文件会在之后任意
+  一次启动中清理；超过 7 天的 `capture-*` 与 `map-picture-*` 崩溃目录会在之后的
+  主游戏或捕获启动中清理。
 - `logs/session.json` 与 `logs/crashes/<run>/` —— 本次会话标记和崩溃报告
   （`report.txt`、`meta.json`、`ra2-tail.log`，Windows 可用时还有 minidump）。
   上次未正常退出的会话会在下次启动时报告。
@@ -143,7 +147,8 @@ stderr，stdout 不输出任何半截 JSON。
 `--export-diagnostics` 也会带上最近的辅助与捕获日志）、存在时各自的应急日志、
 最近最多 5 份 `.log.gz` 归档（合计，解压并脱敏为文本）、
 `session.json`/`*-session.json`、
-最近最多 3 个崩溃目录（含 minidump）、环境信息、`VERA.INI` 中选定的图形/音频/
+最近最多 3 个主游戏崩溃目录（当前会话优先）和最多 2 个辅助/捕获崩溃目录（含
+minidump）、环境信息、`VERA.INI` 中选定的图形/音频/
 网络字段，以及说明各文件用途的 `README.txt`。包内正文总量上限为 256 MiB；超出
 上限的文件会被省略并列出在 `README.txt` 中（优先保留文本证据，minidump 排在
 后面）。只有指定 `--include-replay` 才复制 replay 文件，并且同样受该上限约束；

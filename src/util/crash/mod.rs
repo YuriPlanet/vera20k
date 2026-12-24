@@ -30,9 +30,16 @@ pub const KEPT_CRASH_DIRS: usize = 10;
 pub const MAX_CRASH_BYTES: u64 = 200 * 1024 * 1024;
 /// Size cap for a single minidump file.
 pub const MAX_MINIDUMP_BYTES: u64 = 64 * 1024 * 1024;
-/// Capture-owned crash directories older than this are removed by a later
-/// capture start; the main game still applies the global count/size limits.
+/// Helper- and capture-owned crash directories older than this are removed by
+/// a later main-game or capture start. They never count toward the main game's
+/// crash count or size limits.
 const CAPTURE_CRASH_KEEP_SECS: u64 = 7 * 24 * 60 * 60;
+
+/// Whether a crash directory belongs to a helper or capture run rather than
+/// the main game. Those runs have their own expiry and export budget.
+pub(crate) fn is_auxiliary_crash_run(run_id: &str) -> bool {
+    run_id.starts_with("capture-") || run_id.starts_with("map-picture-")
+}
 
 /// GPU fields recorded in `meta.json` and `session.json` once graphics starts.
 #[derive(Clone, Debug, Default)]
@@ -321,10 +328,10 @@ fn directory_size(path: &Path) -> u64 {
     total
 }
 
-/// Remove only expired capture-owned crash directories. A capture may run in
-/// parallel with the main game or another capture, so this never touches main
-/// crash evidence or a recent capture run.
-fn prune_stale_capture_crash_dirs(dir: &Path, now: SystemTime) -> Vec<String> {
+/// Remove only expired helper- or capture-owned crash directories. A helper or
+/// capture may run in parallel with the main game or another auxiliary run, so
+/// this never touches main crash evidence or a recent auxiliary run.
+fn prune_stale_aux_crash_dirs(dir: &Path, now: SystemTime) -> Vec<String> {
     let mut warnings = Vec::new();
     let Ok(entries) = fs::read_dir(dir) else {
         return warnings;
@@ -338,7 +345,7 @@ fn prune_stale_capture_crash_dirs(dir: &Path, now: SystemTime) -> Vec<String> {
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if !name.starts_with("capture-") {
+        if !is_auxiliary_crash_run(name) {
             continue;
         }
         let Ok(metadata) = entry.metadata() else {
@@ -357,7 +364,7 @@ fn prune_stale_capture_crash_dirs(dir: &Path, now: SystemTime) -> Vec<String> {
         }
         if let Err(error) = fs::remove_dir_all(&path) {
             warnings.push(format!(
-                "could not remove expired capture crash directory {}: {error}",
+                "could not remove expired auxiliary crash directory {}: {error}",
                 path.display()
             ));
         }
@@ -379,6 +386,10 @@ fn prune_crash_dirs(
         .flatten()
         .filter_map(|entry| {
             let path = entry.path();
+            let name = path.file_name().and_then(|name| name.to_str())?;
+            if is_auxiliary_crash_run(name) {
+                return None;
+            }
             let meta = entry.metadata().ok()?;
             if !meta.is_dir() {
                 return None;
@@ -820,11 +831,14 @@ fn start_in_with(
                     MAX_CRASH_BYTES,
                     protect_previous.as_deref(),
                 ));
+                // Helper and capture directories have their own budget and
+                // expiry, so they never push main-game crash evidence out.
+                warnings.extend(prune_stale_aux_crash_dirs(&crashes_dir, now));
             }
         }
         CrashRetention::Helper => {}
         CrashRetention::Capture => {
-            warnings.extend(prune_stale_capture_crash_dirs(&crashes_dir, now));
+            warnings.extend(prune_stale_aux_crash_dirs(&crashes_dir, now));
         }
     }
     let started_at = crate::util::logging::utc_timestamp(now);
@@ -1273,29 +1287,62 @@ mod tests {
     }
 
     #[test]
-    fn capture_runs_prune_only_expired_capture_crash_directories() {
+    fn auxiliary_runs_prune_only_expired_auxiliary_crash_directories() {
         let dir = temp_log_dir("capture-crash-prune");
         let crashes = dir.join("crashes");
         let capture_dir = crashes.join("capture-20261224T112857Z-073-42");
+        let helper_dir = crashes.join("map-picture-20261224T112857Z-42");
         let main_dir = crashes.join("main-run-01");
         fs::create_dir_all(&capture_dir).unwrap();
+        fs::create_dir_all(&helper_dir).unwrap();
         fs::create_dir_all(&main_dir).unwrap();
         fs::write(capture_dir.join("report.txt"), b"capture").unwrap();
+        fs::write(helper_dir.join("report.txt"), b"helper").unwrap();
         fs::write(main_dir.join("report.txt"), b"main").unwrap();
 
         let now = SystemTime::now();
-        assert!(prune_stale_capture_crash_dirs(&crashes, now).is_empty());
+        assert!(prune_stale_aux_crash_dirs(&crashes, now).is_empty());
         assert!(
-            capture_dir.exists(),
-            "a recent capture crash directory stays"
+            capture_dir.exists() && helper_dir.exists(),
+            "recent auxiliary crash directories stay"
         );
 
         let expired = now + Duration::from_secs(CAPTURE_CRASH_KEEP_SECS + 1);
-        assert!(prune_stale_capture_crash_dirs(&crashes, expired).is_empty());
+        assert!(prune_stale_aux_crash_dirs(&crashes, expired).is_empty());
         assert!(!capture_dir.exists(), "an expired capture run is pruned");
+        assert!(!helper_dir.exists(), "an expired helper run is pruned");
         assert!(
             main_dir.exists(),
             "main crash directories are never touched"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn auxiliary_crash_directories_do_not_count_against_main_retention() {
+        let dir = temp_log_dir("aux-retention");
+        let crashes = dir.join("crashes");
+        let main_dir = crashes.join("ra2-20260101T000000Z-99");
+        fs::create_dir_all(&main_dir).unwrap();
+        fs::write(main_dir.join("report.txt"), b"main crash evidence").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        for index in 0..=KEPT_CRASH_DIRS {
+            let helper = crashes.join(format!("map-picture-20260102T0000{index:02}Z-{index}"));
+            fs::create_dir_all(&helper).unwrap();
+            fs::write(helper.join("report.txt"), b"helper").unwrap();
+        }
+        let capture = crashes.join("capture-20260102T000000Z-100");
+        fs::create_dir_all(&capture).unwrap();
+        fs::write(capture.join("report.txt"), b"capture").unwrap();
+
+        assert!(prune_crash_dirs(&crashes, KEPT_CRASH_DIRS, MAX_CRASH_BYTES, None).is_empty());
+        assert!(
+            main_dir.exists(),
+            "newer auxiliary directories must not consume main retention slots"
+        );
+        assert!(
+            crashes.join("map-picture-20260102T000000Z-0").exists() && capture.exists(),
+            "pruning main runs leaves auxiliary directories to their own expiry"
         );
         fs::remove_dir_all(dir).unwrap();
     }

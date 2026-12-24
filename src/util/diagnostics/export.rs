@@ -14,6 +14,9 @@ use super::mode;
 
 const ARCHIVE_LIMIT: usize = 5;
 const CRASH_RUN_LIMIT: usize = 3;
+/// Helper and capture crashes get their own small budget so recent map
+/// previews cannot push the main game's crash evidence out of the package.
+const AUX_CRASH_RUN_LIMIT: usize = 2;
 /// External `--export-diagnostics` runs have no in-process logger, so it also
 /// finds the most recently written capture and helper log streams from the
 /// logs folder.
@@ -453,6 +456,15 @@ fn collect_sessions(log_dir: &Path, writer: &mut PackageWriter) -> Result<(), St
     Ok(())
 }
 
+fn current_main_run_id(log_dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(log_dir.join("session.json")).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    value
+        .get("run_id")
+        .and_then(|run_id| run_id.as_str())
+        .map(str::to_owned)
+}
+
 fn collect_crashes(
     log_dir: &Path,
     writer: &mut PackageWriter,
@@ -462,20 +474,40 @@ fn collect_crashes(
     let Ok(entries) = std::fs::read_dir(&crashes) else {
         return Ok(());
     };
-    let mut runs: Vec<PathBuf> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
-        .collect();
-    runs.sort_by_key(|path| std::cmp::Reverse(modified_time(path)));
-    runs.truncate(CRASH_RUN_LIMIT);
-    let runs: Vec<(PathBuf, String)> = runs
-        .into_iter()
-        .filter_map(|run| {
-            let name = run.file_name().and_then(|name| name.to_str())?.to_owned();
-            Some((run, name))
-        })
-        .collect();
+    let mut main_runs: Vec<(PathBuf, String)> = Vec::new();
+    let mut auxiliary_runs: Vec<(PathBuf, String)> = Vec::new();
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(name) = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_owned)
+        else {
+            continue;
+        };
+        if crate::util::crash::is_auxiliary_crash_run(&name) {
+            auxiliary_runs.push((path, name));
+        } else {
+            main_runs.push((path, name));
+        }
+    }
+    let by_recent = |runs: &mut Vec<(PathBuf, String)>| {
+        runs.sort_by(|left, right| modified_time(&right.0).cmp(&modified_time(&left.0)));
+    };
+    by_recent(&mut main_runs);
+    by_recent(&mut auxiliary_runs);
+    if let Some(current) = current_main_run_id(log_dir)
+        && let Some(index) = main_runs.iter().position(|(_, name)| *name == current)
+    {
+        let current = main_runs.remove(index);
+        main_runs.insert(0, current);
+    }
+    main_runs.truncate(CRASH_RUN_LIMIT);
+    auxiliary_runs.truncate(AUX_CRASH_RUN_LIMIT);
+    let runs: Vec<(PathBuf, String)> = main_runs.into_iter().chain(auxiliary_runs).collect();
     // Collect every run's text evidence before any binary minidump, and copy
     // replays last, so a tight payload budget drops the largest optional data
     // first instead of another run's report.txt.
@@ -700,7 +732,8 @@ fn package_readme(
          \n\
          Contents: current and recent logs for ra2, map-picture and recent capture streams\n\
          (up to {ARCHIVE_LIMIT} archives total),\n\
-         session records, recent crashes (up to {CRASH_RUN_LIMIT}),\n\
+         session records, recent main crashes (up to {CRASH_RUN_LIMIT}),\n\
+         helper/capture crashes (up to {AUX_CRASH_RUN_LIMIT}),\n\
          system.txt files, environment.txt and settings-summary.txt.\n\
          {replay_note}\n\
          The package payload is capped at {cap_mib} MiB; files that would exceed it are omitted.\n\
@@ -1314,6 +1347,66 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         let text = std::fs::read_to_string(root.join("README.txt")).unwrap();
         assert!(text.contains("Omitted to keep the package under 1 MiB"));
         assert!(text.contains("- second.dmp (6 bytes)"));
+    }
+
+    #[test]
+    fn current_main_crash_and_auxiliary_budgets_are_kept_in_the_package() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let log_dir = temp.path().join("logs");
+        let crashes = log_dir.join("crashes");
+        let make_run = |name: &str| {
+            let dir = crashes.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("report.txt"), format!("run_id={name}\n")).unwrap();
+        };
+        let current = "ra2-20261224T100000Z-10";
+        make_run(current);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        for index in 0..3 {
+            make_run(&format!("ra2-20261224T11000{index}Z-{index}"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        for index in 0..4 {
+            make_run(&format!("map-picture-20261224T12000{index}Z-{index}"));
+        }
+        make_run("capture-20261224T120000Z-20");
+        make_run("capture-20261224T120001Z-21");
+        std::fs::write(
+            log_dir.join("session.json"),
+            format!(r#"{{"run_id":"{current}","clean":false}}"#),
+        )
+        .unwrap();
+        let mut writer = PackageWriter {
+            root: temp.path().join("pkg"),
+            home: None,
+            files: BTreeMap::new(),
+            bytes: 0,
+            limit: 1_000_000,
+            omitted: Vec::new(),
+            omitted_count: 0,
+        };
+        collect_crashes(&log_dir, &mut writer, false).unwrap();
+        assert!(
+            writer
+                .files
+                .contains_key(&format!("crashes/{current}/report.txt")),
+            "the current main run survives newer helper and main directories"
+        );
+        let main_runs = writer
+            .files
+            .keys()
+            .filter(|path| path.starts_with("crashes/ra2-") && path.ends_with("/report.txt"))
+            .count();
+        assert_eq!(main_runs, CRASH_RUN_LIMIT);
+        let auxiliary_runs = writer
+            .files
+            .keys()
+            .filter(|path| {
+                (path.starts_with("crashes/map-picture-") || path.starts_with("crashes/capture-"))
+                    && path.ends_with("/report.txt")
+            })
+            .count();
+        assert_eq!(auxiliary_runs, AUX_CRASH_RUN_LIMIT);
     }
 
     #[test]
