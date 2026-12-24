@@ -38,15 +38,14 @@ Launch
     │   │   ├─ Sliders: Game Speed (incl. 90 ticks/s and Unlimited), Credits (5000–10000, plus 30000 and 100000), Unit Count
     │   │   ├─ Checkboxes: Short Game, MCV Repacks, Crates Appear, Super Weapons, Build Off Ally
     │   │   │     【all of the above in [Skirmish]; the rows in SkirmishSetups.ini】
-    │   │   ├─ Profile dropdown (Basic, Advanced, saved profiles and Customize Profiles)
-    │   │   ├─ Optional setup helpers (Advanced or enabled in a [Play Profile](play-profiles.md))
+    │   │   ├─ Setup tools
     │   │   │     Quick Team Setup list (Team Starts, Assign AI starts in order, Team Colors, Balance teams, Players vs AI, AIs in 2/3/4 teams, No teams),
     │   │   │     Bulk Seat Actions list (Fill with AI, Open closed seats, Remove all AI),
     │   │   │     Setups button and, in widescreen, Switch Layout
     │   │   │     row numbers appear when the player roster scrolls past 8 rows
     │   │   ├─ Map preview (click enlarges)
     │   │   ├─ Start Game / Back
-    │   │   ├─ Game Options (Advanced shows all rules, Basic shows changed rules)
+    │   │   ├─ Game Options
     │   │   │     Tech Level (1–10)【[Skirmish] TechLevel】, Bases, Fog of War, Multi-Engineer, Harvester Truce, No Harvester Auto-Attack
     │   │   │     【[Skirmish] Bases / FogOfWar / MultiEngineer / HarvesterTruce / NoHarvesterAutoAttack】,
     │   │   │     Superweapon Limit (Off, 2–20)【[VERA] SuperweaponLimit】 with a dedicated final **Superweapons** page for per-weapon limits,
@@ -108,23 +107,18 @@ Launch
     ├─ Movies & Credits: Sneak Peeks, Play Movies → movie list (Play Movie/Back), View Credits, Main Menu
     │
     ├─ Options
-    │   ├─ Profile dropdown (switch immediately between Basic, Advanced and saved profiles)
-    │   │   Basic shows Visual Details, Zoom, Full Screen, Language, Tooltips,
-    │   │   Target Lines, See Hidden Objects, Scroll Rate and three volume sliders.
-    │   │   Advanced adds hardware controls, queue options, Enhancements, Experimental, Extensions and General.
+    │   ├─ Display, Game Options, UI Options and Audio Options
+    │   ├─ Enhancements, Experimental, Extensions and General
     │   ├─ Keyboard: category, command list, shortcut capture, Assign, Reset All【[Hotkey]】
     │   ├─ Mods (not in the web build): mod list, Use This Mod【VERA.INI [Paths] Mod; restarts】,
     │   │   Open Mods Folder, Check Files, New Mod
-    │   ├─ Profiles ([Play Profiles](play-profiles.md)) for Basic, Advanced, mod and custom profiles
-    │   │   Editing dropdown, search, one list with In menus (Shown / Hidden) and Value (click to change, right-click to go back), Use Profile【[VERA] ActiveProfile】
-    │   │   Copy Profile, Share / Import (clipboard share code or JSON, desktop), Delete / Reset Basic (2-click confirm), Rename (custom profiles)【PlayProfiles/*.veraprofile.json】
     │   ├─ Check for Updates → updater dialogs (checking / up to date / new version: Update, Skip Version, Later / download progress)
     │   └─ Main Menu (saves and returns)
     │
     ├─ Exit Game → confirmation (OK saves then quits / Cancel)
     │
     └─ Front-end Esc menu (VERA's own; Esc on the main menu, Single Player, Skirmish, Choose Map and similar pages)
-        Options, Exit Game (quits at once, no confirmation), Cancel, Full Screen, Language; Advanced (or the `system` group) adds Performance Stats and Set Window Size (desktop only)
+        Options, Exit Game (quits at once, no confirmation), Cancel, Full Screen, Language, Performance Stats and Set Window Size (desktop only)
 ```
 
 ### Options window (shared by the main menu and the match)
@@ -137,8 +131,6 @@ Launch
 | **Audio Options** | Output Device【[VERA] AudioOutput】*(not in the web build)*, Music Volume【[Audio] ScoreVolume】, Sound Volume【[Audio] SoundVolume】, Voice Volume【[Audio] VoiceVolume】, Mix Edition Playlists【[VERA] MixEditionPlaylists】*(off by default: Yuri's Revenge plays only `THEMEMD.INI`'s songs and RA2 Mode only `THEME.INI`'s; on, each also plays the other edition's songs)* |
 | **Controls** | Scroll Rate【[Options] ScrollRate】, Right-Click Orders【[VERA] RightClickOrders】, Minimap Beacons【[VERA] MinimapBeacons】, Mouse Wheel Zoom【[VERA] MouseWheelZoom】, Mouse Wheel Unit Queue【[VERA] ScrollWheelQueue】, Touch Controls【[VERA] TouchControls】*(Android only, next battle)*, Lock Cursor to Window【[VERA] LockCursorInMatch】*(during a match, freed while the in-game menu is open; the browser page's `?lock-cursor=on|off`, or `VERA20K_LOCK_CURSOR=on|off` when the game starts, sets it and saves it)* |
 | **General** | Language【[VERA] Language】, Original YR Style【[VERA] YROriginalStyle】, Smooth unit movement【[VERA] RenderInterpolation】, Smooth Online Menus【[VERA] SmoothOnlineMenus】, Widescreen Menus【[VERA] WideMainMenu】, HD Map Previews【[VERA] HdMapPreviews】*(not in the web build)*, VERA Icon【[VERA] VeraIcon】, Skip Intro【[VERA] SkipIntro】*(next launch)*, Show String Keys【[VERA] ShowStringKeys】; button: Check for Updates *(locked in a match, not in the web build)* |
-
-Zoom, Right-Click Orders, Mouse Wheel Zoom, Mouse Wheel Unit Queue, Shift-Click Batch Queue and Widescreen Menus are shared across [Play Profiles](play-profiles.md). Each profile can hide any of the five checkboxes. Zoom remains visible.
 
 EVA Notification Compensation is off by default and keeps the current audio path unchanged. Low (4 per 10s), Medium (2 per 10s) and High (1 per 10s) throttle EVA voice lines and paired alert sounds (such as the base-under-attack siren) to the listed per-10-seconds budget while radar pings and text notifications stay visible; any non-Off level effectively enables Detailed EVA Text. Victory and defeat lines, superweapon warnings and a map's scripted speech are never limited.
 
@@ -166,7 +158,7 @@ The Audio page's Output Device list picks where the music and sound play. Its fi
 
 ## 2. In a match
 
-With **Basic**, **Game Controls** keeps retail's **Sound**, **Keyboard**, and **Back** buttons (plus **Controls** on Android). With **Advanced** (or the `battle-menu` group enabled), campaign and skirmish show all seven tabs on the right and network matches keep the five shortcuts and full Options pages. **Sound** opens Themes and the volume sliders. Choose the output device beside Language in **General** on supported platforms.
+In campaign and skirmish, **Game Controls** shows seven tabs on the right. Network matches have five shortcuts and the full Options pages. **Sound** opens Themes and the volume sliders. Choose the output device beside Language in **General** on supported platforms.
 
 ```
 In a match

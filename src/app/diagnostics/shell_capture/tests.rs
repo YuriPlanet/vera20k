@@ -244,7 +244,7 @@ fn skirmish_in_game_menu_checkpoints_round_trip_with_the_game_budget() {
 }
 
 #[test]
-fn menu_capture_defaults_to_basic_and_accepts_one_advanced_profile_flag() {
+fn menu_capture_accepts_one_explicit_advanced_profile_flag() {
     for name in [
         "options-0xd5-steady",
         "skirmish-0x102-steady",

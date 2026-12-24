@@ -293,7 +293,8 @@ pub(super) fn run(
     let (after, rows) = controls::edit(&before, &request.changes, &devices)?;
     // Snapshot optional mod profile context read-only before `keyboard::edit`
     // consumes `active` (a packaged mod's prepared directory drops with it).
-    let mod_ctx = (request.writing() && !request.changes.is_empty())
+    let sync_profiles = before.play_profiles_enabled() && !request.changes.is_empty();
+    let mod_ctx = (sync_profiles && request.writing())
         .then(|| {
             active.as_ref().map(|m| {
                 let shipped =
@@ -310,7 +311,7 @@ pub(super) fn run(
         Value::Null
     };
     let save = request.writing() && output != bytes;
-    let profile_sync = if save && !request.changes.is_empty() {
+    let profile_sync = if save && sync_profiles {
         crate::app::persistence::play_profiles::prepare_external_options_edits_for_active_profile(
             &dir,
             mod_ctx.as_ref(),

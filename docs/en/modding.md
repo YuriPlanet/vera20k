@@ -222,7 +222,7 @@ folder — so any mod made to drop into a YR install works from its own folder h
 | `mod.ini` | Optional display metadata, custom INI/archive filenames, and `[Extensions]` requirements. See [`mod.ini`](#modini). |
 | `strings.ini`, `strings.<language>.ini` | Overrides individual game texts without replacing `ra2md.csf`. Client-only. See [Changing the game's text](#changing-the-games-text). |
 | `veraui.ini` | Custom match HUD layout and `[VeraStatus]` unit overlays. Client-only. See [interface layout](interface-layout.md). |
-| `veraprofile.json` | Optional recommended [Play Profile](play-profiles.md#mod-shipped-play-profiles) (Skirmish menu visibility, rules, HUD, and visual defaults) automatically activated when the mod launches and reverted when returning to vanilla. Client-only. |
+| `veraprofile.json` | Legacy [Play Profile](play-profiles.md). The game ignores this file when loading a mod. |
 | Modern media (`.png`/`.webp`, `.glb`, `.opus`, `.webm`) | Replaces classic sprites, models, audio, and fullscreen/radar movies. See [Art, 3D models, audio, movies, and UI](#art-3d-models-audio-movies-and-ui). |
 | `hd_art/pack/` | Client-only 2x/4x HD battlefield and sidebar art pack. See [HD art](hd-art.md). |
 | `widescreen/` | Widescreen menu, loading, and score screen PNGs. See [widescreen pictures](widescreen.md). |
