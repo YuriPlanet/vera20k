@@ -31,7 +31,7 @@ mod ground_fallout;
 pub mod live_publication;
 
 /// Rebuild the derived bridge record vector after a crate overlay mark batch.
-/// Returns true only when the record vector actually changed, so callers do
+/// Returns true only when the records or their source size change, so callers do
 /// not force a navigation rebuild for an ordinary crate that left every
 /// bridge endpoint untouched.
 pub fn refresh_bridge_runtime_after_crate_mark(
@@ -69,21 +69,24 @@ pub fn refresh_bridge_runtime_after_crate_mark(
     true
 }
 
-/// Whether any dirty overlay cell can affect the derived bridge endpoint scan.
-///
-/// The scan reads only high-bridge tile/subtile identity and the Tunnel land
-/// type. A crate mark changes the cell's overlay identity and its effective
-/// land type, so only a tunnel-backed cell (whose pristine `base_land_type` is
-/// Tunnel) or a high-bridge tile needs the scan rerun.
-pub fn crate_mark_can_change_bridge_records(
+/// A mod can supply a bridge overlay as its crate image. A bridge stamp
+/// changes structural flags along a span even on ordinary ground. Tunnel
+/// membership can also change when a mark replaces the underlying land.
+pub(super) fn crate_mark_can_change_bridge_records(
     terrain: &ResolvedTerrainGrid,
-    dirty_cells: &[(u16, u16)],
+    grid: &crate::sim::overlay_grid::OverlayGrid,
 ) -> bool {
-    dirty_cells.iter().any(|&(rx, ry)| {
-        terrain.cell(rx, ry).is_some_and(|cell| {
-            cell.base_land_type == crate::rules::terrain_rules::LandType::Tunnel.as_index()
-                || terrain.high_bridge_tile_offset(cell).is_some()
-        })
+    let tunnel = crate::rules::terrain_rules::LandType::Tunnel.as_index();
+    grid.pending_dirty_cells().iter().any(|&(rx, ry)| {
+        grid.cell(rx, ry)
+            .overlay_id
+            .and_then(crate::map::bridge_facts::high_bridge_stamp_for_overlay)
+            .is_some()
+            || terrain.cell(rx, ry).is_some_and(|cell| {
+                cell.base_land_type == tunnel
+                    || cell.land_type == tunnel
+                    || terrain.high_bridge_tile_offset(cell).is_some()
+            })
     })
 }
 
@@ -2137,20 +2140,57 @@ mod crate_bridge_refresh_tests {
             ),
             "an unchanged bridge record vector must not request a rebuild"
         );
+
+        // A stale connection must be removed even if the dimensions match.
+        use crate::sim::bridge_state::{BridgeEndpointRecord, BridgeRecordKind};
+        state
+            .as_mut()
+            .unwrap()
+            .test_set_endpoint_records(vec![BridgeEndpointRecord {
+                endpoint_a: (1, 2),
+                endpoint_b: (4, 2),
+                active: true,
+                bridge_kind: BridgeRecordKind::Low,
+            }]);
+        assert!(refresh_bridge_runtime_after_crate_mark(
+            Some(bounds),
+            Some(6),
+            Some(&terrain),
+            &mut state
+        ));
+        assert!(state.as_ref().unwrap().endpoint_records().is_empty());
+
+        // A change in source map dimensions must still publish the new records.
+        assert!(refresh_bridge_runtime_after_crate_mark(
+            Some(bounds),
+            Some(7),
+            Some(&terrain),
+            &mut state
+        ));
+        assert_eq!(state.unwrap().native_zone_source_size(), Some((6, 7)));
     }
 
     #[test]
     fn only_bridge_or_tunnel_cells_request_bridge_refresh() {
+        use crate::sim::overlay_grid::OverlayGrid;
+
         let mut terrain = test_grid(6, 6, test_flat_cell);
-        assert!(!crate_mark_can_change_bridge_records(
-            &terrain,
-            &[(1, 1), (4, 4)]
-        ));
-        terrain
-            .cell_mut_for_test(2, 2)
-            .expect("test cell")
-            .base_land_type = LandType::Tunnel.as_index();
-        assert!(crate_mark_can_change_bridge_records(&terrain, &[(2, 2)]));
-        assert!(!crate_mark_can_change_bridge_records(&terrain, &[(1, 1)]));
+        let mut grid = OverlayGrid::new(6, 6);
+        grid.place_overlay(1, 1, 10, 0);
+        grid.place_overlay(4, 4, 10, 0);
+        terrain.cell_mut_for_test(2, 2).unwrap().base_land_type = LandType::Tunnel.as_index();
+        assert!(!crate_mark_can_change_bridge_records(&terrain, &grid));
+        grid.place_overlay(2, 2, 10, 0);
+        assert!(crate_mark_can_change_bridge_records(&terrain, &grid));
+
+        let _ = grid.take_dirty_cells();
+        grid.place_overlay(1, 1, 0x18, 0);
+        assert!(crate_mark_can_change_bridge_records(&terrain, &grid));
+
+        let _ = grid.take_dirty_cells();
+        terrain.test_set_high_bridge_set_starts(Some(100), None);
+        terrain.cell_mut_for_test(4, 4).unwrap().final_tile_index = 100;
+        grid.place_overlay(4, 4, 10, 0);
+        assert!(crate_mark_can_change_bridge_records(&terrain, &grid));
     }
 }

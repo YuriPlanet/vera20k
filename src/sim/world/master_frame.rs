@@ -1010,20 +1010,13 @@ impl Simulation {
                             error.to_string(),
                         )
                     })?;
-                    if regen.visible != 0 && self.map.overlay_grid.as_ref().is_some_and(|grid| {
-                        self.map.resolved_terrain.as_ref().is_some_and(|terrain| {
-                            crate_mark_can_change_bridge_records(terrain, grid.pending_dirty_cells())
-                        })
-                    }) {
-                        // Native Mark mutates live CellClass land/zone/bridge
-                        // state synchronously. Rust's BridgeRuntimeState
-                        // records are a derived cache, so refresh them when a
-                        // marked cell can affect the bridge endpoint scan (a
-                        // tunnel-backed cell or a high-bridge tile), and let
-                        // the frame-boundary navigation seam republish only if
-                        // the records actually changed. Ordinary crate marks
-                        // must not rebuild whole-map bridge records or
-                        // navigation every regeneration tick.
+                    // Ordinary crates only need the incremental cell updates at
+                    // frame end. Rescan for tunnel changes and bridge stamps.
+                    if regen.visible != 0
+                        && let Some(grid) = self.map.overlay_grid.as_ref()
+                        && let Some(terrain) = self.map.resolved_terrain.as_ref()
+                        && crate_mark_can_change_bridge_records(terrain, grid)
+                    {
                         frame.bridge_state_changed |= refresh_bridge_runtime_after_crate_mark(
                             self.playfield_bounds(),
                             self.playfield_size_height(),

@@ -133,9 +133,6 @@ impl ObjectType {
         aircraft_attitude_globals: &crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeGlobals,
     ) -> Self {
         let armor = section.read_string("Armor", "none", 0x80);
-        let doggie = section.read_bool("Doggie", false);
-        let detection_distance = section.read_int("DetectionDistance", 0);
-        let can_beach = section.read_bool("CanBeach", false);
         let (locomotor, locomotor_alias) =
             crate::rules::locomotor_type::resolve_installed_kind_with_alias(
                 section.read_name("Locomotor", 0x80),
@@ -311,8 +308,7 @@ impl ObjectType {
             }),
             // Constructor empty; only the ordered Process owner reads it.
             dead_bodies: Vec::new(),
-            not_human: category == ObjectCategory::Infantry
-                && (section.read_bool("NotHuman", false) || doggie),
+            not_human: category == ObjectCategory::Infantry && section.read_bool("NotHuman", false),
             strength: section.read_int("Strength", 0),
             dont_score: section.read_bool("DontScore", false),
             nominal: section.read_bool("Nominal", false),
@@ -1192,9 +1188,13 @@ impl ObjectType {
             can_recalc_approach_target: section.read_bool("CanRecalcApproachTarget", true),
             // Default yes. The INI spelling really is "Aquire" — do not correct it.
             can_passive_acquire: section.read_bool("CanPassiveAquire", true),
-            doggie,
-            detection_distance,
-            can_beach,
+            doggie: category == ObjectCategory::Infantry && section.read_bool("Doggie", false),
+            detection_distance: if category == ObjectCategory::Infantry {
+                section.read_int("DetectionDistance", 0)
+            } else {
+                0
+            },
+            can_beach: category == ObjectCategory::Vehicle && section.read_bool("CanBeach", false),
             spray_attack: section.read_bool("SprayAttack", false),
             distributed_fire: section.read_bool("DistributedFire", false),
             vhp_scan: VhpScan::read_ini(section),
@@ -1401,7 +1401,7 @@ impl ObjectType {
             slave_reload_rate: section.read_int("SlaveReloadRate", 0),
             slaved: section.read_bool("Slaved", false),
             fearless: section.read_bool("Fearless", false),
-            fraidycat: doggie || section.read_bool("Fraidycat", false),
+            fraidycat: section.read_bool("Fraidycat", false),
             // InfantryTypeCtor5237A1; only the ordered retained reader
             // supplies Civilian, independently of Image or House identity.
             civilian: false,
