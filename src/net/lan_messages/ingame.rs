@@ -278,7 +278,8 @@ impl InGameChat<'_> {
         let unit = |index: usize| {
             self.text_bytes
                 .get(index * 2..index * 2 + 2)
-                .map_or(0, |bytes| u16::from_le_bytes([bytes[0], bytes[1]]))
+                .and_then(|bytes| bytes.try_into().ok())
+                .map_or(0, u16::from_le_bytes)
         };
         if self.text_units().count() >= CHAT_SCOPE_SLOT || unit(CHAT_SCOPE_SLOT) != CHAT_SCOPE_MAGIC
         {
@@ -362,7 +363,10 @@ impl LanMessage {
             (CHAT_SCOPE_SLOT + 1, scope.unit()),
         ] {
             let offset = CHAT_TEXT_OFFSET + slot * 2;
-            self.bytes[offset..offset + 2].copy_from_slice(&unit.to_le_bytes());
+            let Some(slot) = self.bytes.get_mut(offset..offset + 2) else {
+                return false;
+            };
+            slot.copy_from_slice(&unit.to_le_bytes());
         }
         true
     }
