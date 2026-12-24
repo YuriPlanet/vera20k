@@ -1274,13 +1274,12 @@ impl SimRoutineOracle<'_> {
                         &self.sim.interner,
                         &self.sim.session,
                         &self.sim.houses,
-                        &self.sim.fog,
+                        self.sim.fog.simulation_sight(self.actor_owner),
                         &self.sim.house_alliances,
                         self.sim.map.resolved_terrain.as_ref(),
                         self.rules,
                         entity,
                         status,
-                        self.actor_owner,
                     )
                 } else {
                     crate::sim::world::object_visible_on_known_cell(

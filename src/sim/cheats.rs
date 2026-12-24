@@ -44,6 +44,9 @@ pub struct CheatFlags {
     /// ore field never runs dry. Only the harvest path reads it; craters and
     /// other reduction sources still remove ore.
     pub infinite_ore: bool,
+    /// Repair the local house's damaged structures by one percent of their
+    /// strength each tick, free, while the switch is on.
+    pub auto_repair: bool,
     /// Percent of a refinery deposit a computer house is paid. `None` keeps the
     /// retail payment, so older payloads and snapshots decode unchanged.
     pub ai_income_pct: Option<u16>,
@@ -85,6 +88,7 @@ impl CheatFlags {
             || self.build_anywhere
             || self.instant_superweapons
             || self.infinite_ore
+            || self.auto_repair
             || self.ai_income_percent() != 100
     }
 }
@@ -964,6 +968,83 @@ impl Simulation {
         }
         if pending & 16 != 0 {
             self.house_maps().set_explored(owner, true, rules);
+        }
+    }
+
+    /// The paid repair assistant and the free trainer must never both
+    /// service the same house. Use the same admission at both call sites.
+    pub fn trainer_auto_repair_owner(&self) -> Option<InternedId> {
+        if !self.debug_tools.flags.auto_repair {
+            return None;
+        }
+        let owner = trainer_write_owner(&self.session, &self.debug_tools, &self.houses).ok()?;
+        (self.debug_tools.owner == Some(owner)).then_some(owner)
+    }
+
+    /// Called only from the master frame. Applying a chat setting immediately
+    /// must not grant an extra repair between ticks.
+    pub(crate) fn apply_debug_tools_tick(&mut self, rules: &crate::rules::ruleset::RuleSet) {
+        let Some(owner) = self.trainer_auto_repair_owner() else {
+            return;
+        };
+        let mut repaired = Vec::new();
+        let mut stopped = false;
+        let interner = &self.interner;
+        self.substrate.entities.for_each_entry_mut(
+            |cat| cat == crate::map::entities::EntityCategory::Structure,
+            |entry| {
+                let status = entry.status();
+                let health = entry.health();
+                let entity = entry.get();
+                if entity.owner() != owner
+                    || !status.is_object_alive()
+                    || status.is_dying()
+                    || !health.is_alive()
+                {
+                    return;
+                }
+                let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+                    return;
+                };
+                let strength = object.strength;
+                let current = health.current();
+                if current >= strength && !entity.building.repairing.is_on() {
+                    return;
+                }
+                let id = entry.id();
+                let (entity, mut hot) = entry.into_hot_mut();
+                // A paid order from before the toggle could still charge this
+                // tick, including on a building that is already at full health.
+                if entity.building.repairing.is_on() {
+                    entity.building.repairing.stop();
+                    stopped = true;
+                }
+                if current < strength {
+                    let step = (strength / 100).max(1);
+                    let next = current.saturating_add(step).min(strength);
+                    hot.health_mut().set(next);
+                    repaired.push((id, next - current, next == strength, strength));
+                }
+            },
+        );
+        if stopped || !repaired.is_empty() {
+            self.note_revision();
+        }
+        if !repaired.is_empty() {
+            Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, true);
+        }
+        // Refresh after the entity walk. Damage art can replace attached
+        // animations, which needs the other simulation owners.
+        for (id, amount, full, strength) in repaired {
+            if let Some(estimate) = self.substrate.entities.estimated_health_mut(id) {
+                if full {
+                    estimate.reset(strength);
+                } else {
+                    estimate.add_repair(amount);
+                }
+            }
+            self.refresh_building_damage_state(id, rules);
+            Self::retire_damage_smoke_after_heal(&self.interner, &mut self.substrate, id, rules);
         }
     }
 }
@@ -2289,6 +2370,165 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             sim.trainer_set_ai_difficulty("Computer1", HouseDifficulty::Easy, rules),
             Err(DebugToolsError::Unavailable)
         );
+    }
+
+    #[test]
+    fn auto_repair_heals_a_damaged_structure_each_tick() {
+        let rules =
+            crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+                "[BuildingTypes]\n0=GAPOWR\n[GAPOWR]\nStrength=1000\n",
+            ))
+            .unwrap();
+        let (mut sim, owner, _computer) = with_computer();
+        let own = sim
+            .spawn_object("GAPOWR", "Allies", 4, 4, 0, &rules)
+            .unwrap();
+        let enemy = sim
+            .spawn_object("GAPOWR", "Computer1", 8, 8, 0, &rules)
+            .unwrap();
+        let credits = sim.houses[&owner].economy().credits();
+        let damage = |sim: &mut Simulation, id: u64, health: i32| {
+            let (_, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
+            hot.health_mut().set(health);
+        };
+        for id in [own, enemy] {
+            damage(&mut sim, id, 500);
+        }
+        let health =
+            |sim: &Simulation, id: u64| sim.substrate.entities.health(id).unwrap().current();
+        // Begin at ConditionYellow with damage art, reserved damage and a
+        // paid wrench that would charge on frame zero.
+        sim.refresh_building_damage_state(own, &rules);
+        assert!(
+            sim.entities()
+                .get(own)
+                .unwrap()
+                .building_art
+                .damage_state_active()
+        );
+        sim.substrate
+            .entities
+            .estimated_health_mut(own)
+            .unwrap()
+            .reset(475);
+        sim.substrate
+            .entities
+            .get_mut(own)
+            .unwrap()
+            .building
+            .repairing
+            .start();
+        let repair = CheatFlags {
+            auto_repair: true,
+            ..Default::default()
+        };
+        sim.set_cheat_flags(repair).unwrap();
+        assert!(sim.trainer_modified());
+        assert_eq!(sim.trainer_auto_repair_owner(), Some(owner));
+        // The immediate apply after a flag change is not a tick.
+        sim.apply_debug_tools(&rules);
+        assert_eq!((health(&sim, own), health(&sim, enemy)), (500, 500));
+        sim.apply_debug_tools_tick(&rules);
+        assert_eq!((health(&sim, own), health(&sim, enemy)), (510, 500));
+        let (building, hot) = sim.substrate.entities.get_with_hot(own).unwrap();
+        assert!(!building.building_art.damage_state_active());
+        assert!(!building.building.repairing.is_on());
+        assert_eq!(hot.estimated_health().get(), 485);
+        sim.update_repair_and_power(
+            &rules,
+            own,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        assert_eq!(health(&sim, own), 510);
+        for _ in 0..60 {
+            sim.apply_debug_tools_tick(&rules);
+        }
+        assert_eq!((health(&sim, own), health(&sim, enemy)), (1000, 500));
+        assert_eq!(
+            sim.substrate.entities.estimated_health(own).unwrap().get(),
+            1000
+        );
+        assert_eq!(sim.houses[&owner].economy().credits(), credits);
+        // A destroyed building cannot be revived by the trainer.
+        damage(&mut sim, own, 0);
+        sim.apply_debug_tools_tick(&rules);
+        assert_eq!(health(&sim, own), 0);
+        // Switching the repair off stops the tick heal.
+        sim.set_cheat_flags(CheatFlags::default()).unwrap();
+        assert_eq!(sim.trainer_auto_repair_owner(), None);
+        damage(&mut sim, own, 900);
+        sim.apply_debug_tools_tick(&rules);
+        assert_eq!(health(&sim, own), 900);
+        // Changing session context revokes a previously enabled repair.
+        for context in [DebugSessionContext::Network, DebugSessionContext::Replay] {
+            sim.set_debug_session_context(DebugSessionContext::Offline);
+            sim.set_cheat_flags(repair).unwrap();
+            sim.set_debug_session_context(context);
+            assert!(!sim.cheat_flags().auto_repair);
+            assert_eq!(
+                sim.set_cheat_flags(repair),
+                Err(DebugToolsError::Unavailable)
+            );
+            sim.apply_debug_tools_tick(&rules);
+            assert_eq!(health(&sim, own), 900);
+        }
+    }
+
+    #[test]
+    fn auto_repair_prevents_an_iq_rule_from_restarting_paid_repairs() {
+        let rules =
+            crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+                "[General]\nRepairStep=8\nRepairPercent=15%\nRepairRate=.016\n\
+                 [IQ]\nRepairSell=0\n[AI]\nCreditReserve=0\n\
+                 [BuildingTypes]\n0=GAPOWR\n[GAPOWR]\nStrength=1000\nCost=800\n\
+                 Repairable=yes\nClickRepairable=yes\n",
+            ))
+            .unwrap();
+        let (mut sim, owner) = offline();
+        let kind = sim.interner.intern("GAPOWR");
+        let (mut building, hot) = GameEntity::new_at_frame_zero_for_test(
+            1,
+            4,
+            4,
+            0,
+            0,
+            owner,
+            crate::sim::combat::Health::new(500),
+            kind,
+            crate::map::entities::EntityCategory::Structure,
+            0,
+            5,
+            false,
+        );
+        building
+            .seldom
+            .ai_sell_repair
+            .set_ai_repairable_for_test(true);
+        sim.substrate.entities.insert_pair((building, hot));
+        let paid_step = |sim: &mut Simulation| {
+            sim.update_repair_and_power(
+                &rules,
+                1,
+                None,
+                &mut crate::sim::world::FrameEffects::default(),
+            );
+        };
+        let credits = sim.houses[&owner].economy().credits();
+        sim.set_cheat_flags(CheatFlags {
+            auto_repair: true,
+            ..Default::default()
+        })
+        .unwrap();
+        sim.apply_debug_tools_tick(&rules);
+        paid_step(&mut sim);
+        assert_eq!(sim.substrate.entities.health(1).unwrap().current(), 510);
+        assert_eq!(sim.houses[&owner].economy().credits(), credits);
+        // The same rule starts a paid repair again once the trainer is off.
+        sim.set_cheat_flags(CheatFlags::default()).unwrap();
+        paid_step(&mut sim);
+        assert_eq!(sim.substrate.entities.health(1).unwrap().current(), 518);
+        assert!(sim.houses[&owner].economy().credits() < credits);
     }
 
     #[test]

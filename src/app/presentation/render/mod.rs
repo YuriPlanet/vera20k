@@ -333,7 +333,6 @@ pub fn render_game<S>(
     );
 
     let local_owner = preferred_local_owner_name(state.match_state.sim_runtime);
-    let translucent_fog = state.config.translucent_fog_enabled();
     let sandbox = state.match_state.sandbox_full_visibility();
     // Effective viewport in world pixels — zoom shrinks what's visible.
     let z = state.match_state.input.zoom_level();
@@ -598,7 +597,9 @@ pub fn render_game<S>(
             state.renderer.batch_renderer.camera_uniform().zoom,
             cells.as_ref(),
             fog_options,
+            times.radar_ms,
         );
+        shroud_buf.animate_mist(state.renderer.gpu.queue(), view.session().uses_match_fog());
     }
 
     // One A plane feeds the world palette blitters, surface lines and A-gated
@@ -927,6 +928,8 @@ pub fn render_game<S>(
     let viewer = local_owner
         .as_deref()
         .and_then(|name| sim?.interner().get(name));
+    let translucent_fog =
+        sim.is_some_and(|sim| state.config.translucent_fog_enabled(sim.session()));
     // Use the same authoritative cell visibility as object admission. The
     // shaded screen A plane can include edge blends and height projection;
     // its brightness is not a separate visibility decision.

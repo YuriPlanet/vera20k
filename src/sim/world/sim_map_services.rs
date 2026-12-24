@@ -1103,19 +1103,31 @@ impl Simulation {
 }
 
 impl Simulation {
-    /// Tell the fog that presentation prepared a view for the named owner
-    /// (F10 boundary method: the app requests, sim owns the write). Bumps the
-    /// view generation render dirty-gates on. Returns false, and bumps
-    /// nothing, when the owner name is not interned yet.
+    /// Fixtures that only need a fresh generation without match sight.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn prepare_fog_view_for(&mut self, owner: &str) -> bool {
         prepare_fog_view_for(&self.interner, &mut self.fog, owner)
     }
+
+    /// Refresh drawing, picking and minimap sight for the same viewer.
+    /// Only match rules can grant longer sight, independent of local graphics.
+    pub fn prepare_match_fog_view(&mut self, owner: &str, rules: &RuleSet) {
+        let Some(viewer) = self.interner.get(owner) else {
+            return;
+        };
+        self.fog.bump_view_generation();
+        if self.session.uses_match_fog() && self.effective_fog_of_war(Some(viewer)) {
+            self.fog.prepare_unit_fog(
+                viewer,
+                &self.substrate.entities,
+                self.map.resolved_terrain.as_ref(),
+                rules,
+            );
+        }
+    }
 }
 
-/// Tell the fog that presentation prepared a view for the named owner
-/// (F10 boundary method: the app requests, sim owns the write). Bumps the
-/// view generation render dirty-gates on. Returns false, and bumps
-/// nothing, when the owner name is not interned yet.
+#[cfg(any(test, feature = "test-support"))]
 pub fn prepare_fog_view_for(interner: &StringInterner, fog: &mut FogState, owner: &str) -> bool {
     if interner.get(owner).is_none() {
         return false;

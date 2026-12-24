@@ -287,8 +287,8 @@ fn live_presentation_flags(
         surrender_menu_open: menus.in_game_menu() == InGameMenuState::Surrender,
         has_scenario_exit: scenario_exit.is_some(),
         scenario_exit_verdict: scenario_exit.and_then(|exit| exit.verdict()),
-        pointer_over_cheat_panel: false,
-        cheat_panel_dragging: cheat_panel.is_dragging(),
+        pointer_over_panel: false,
+        panel_dragged: cheat_panel.is_dragging(),
     }
 }
 
@@ -549,7 +549,7 @@ impl ShellMatchView<'_> {
             terrain_rect: self.match_presentation.map_view().terrain_rect(),
             scroll_rate: self.match_presentation.in_game_options().scroll_rate,
             is_replay: self.match_diagnostics.is_replay_playback(),
-            cheat_panel_dragging: self.cheat_panel.is_dragging(),
+            panel_dragged: self.cheat_panel.is_dragging(),
         }
     }
 
@@ -711,7 +711,7 @@ impl ShellMatchMut<'_> {
             terrain_rect: self.match_presentation.map_view().terrain_rect(),
             scroll_rate: self.match_presentation.in_game_options().scroll_rate,
             is_replay: self.match_diagnostics.is_replay_playback(),
-            cheat_panel_dragging: self.cheat_panel.is_dragging(),
+            panel_dragged: self.cheat_panel.is_dragging(),
         }
     }
 
@@ -722,7 +722,7 @@ impl ShellMatchMut<'_> {
             terrain_rect: self.match_presentation.map_view().terrain_rect(),
             scroll_rate: self.match_presentation.in_game_options().scroll_rate,
             is_replay: self.match_diagnostics.is_replay_playback(),
-            cheat_panel_dragging: self.cheat_panel.is_dragging(),
+            panel_dragged: self.cheat_panel.is_dragging(),
         };
         (self.input, world)
     }

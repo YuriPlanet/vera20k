@@ -141,6 +141,7 @@ jobs:
           cp target/shipping/vera20k.exe VERA.INI.example LICENSE-GPL \
             dist/THIRD_PARTY_LICENSES.html dist/package/
           cp data/Maps/Arctic_Circle_16_Ice_Passages.map dist/package/Maps/
+          python tools/bullion_vault/package.py dist/package/BundledMods/BullionVault.zip
           cp data/Terrain/vera_ice.mix data/Terrain/vera_ice_tiles.ini dist/package/Terrain/
           bash .github/release/languages.sh dist/package
           pwsh -File .github/release/windows/fetch-dxc.ps1 -Package dist/package

@@ -214,11 +214,12 @@ use projectile_delivery::{
     ProjectileDelivery, bullet_type, classify_projectile_delivery, projectile_arm_delay,
 };
 #[cfg(test)]
+use receiver_call::apply_building_receive_prelude;
+#[cfg(test)]
 use receiver_call::resolve_receive_damage;
-use receiver_call::resolve_receive_damage_with_input;
 use receiver_call::{
-    BuildingReceivePrelude, ResolvedReceiveDamage, apply_building_receive_prelude,
-    area_near_center_ic_isolation_armed, postmortem_duration_for_event, receiver_anger_delta,
+    BuildingReceivePrelude, ResolvedReceiveDamage, area_near_center_ic_isolation_armed,
+    postmortem_duration_for_event, receiver_anger_delta,
 };
 use shrapnel::emit_projectile_shrapnel;
 use techno_death::ConcreteDeathSmudgePlan;

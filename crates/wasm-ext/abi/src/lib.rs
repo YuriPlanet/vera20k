@@ -294,6 +294,9 @@ pub const PROPERTIES: &[&str] = &[
     // 0.6.14: 7.2 modifiable properties, a unit's turret
     "TurretIdleFacing",
     "TurretTurnLimit",
+    // Client node input and image sizing.
+    "Draggable",
+    "ArtFit",
 ];
 
 /// `Domain` (appendix 8.3, enum 25): the bits of a house's `ControlDomains`.

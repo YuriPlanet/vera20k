@@ -52,6 +52,7 @@ Thumbs.db
 !/tests/maps/*.map
 !/src/map/bundled/*.map
 !/data/Maps/Arctic_Circle_16_Ice_Passages.map
+!/data/Mods/BullionVault/*.png
 # Text INI scenario maps that map observation and the oracles load.
 !/tools/map_observation/examples/*.map
 !/tools/*_oracle/**/*.map

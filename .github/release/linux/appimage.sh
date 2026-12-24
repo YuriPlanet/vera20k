@@ -51,7 +51,7 @@ mkdir -p "$app/usr/bin" "$app/usr/share/doc/vera20k" "$app/usr/share/vera20k"
 cp "$package/vera20k" "$app/usr/bin/"
 cp "$package/README.txt" "$package/LICENSE-GPL" "$package/THIRD_PARTY_LICENSES.html" \
   "$app/usr/share/doc/vera20k/"
-cp -R "$package/Maps" "$package/Terrain" "$package/languages" "$app/usr/share/vera20k/"
+cp -R "$package/BundledMods" "$package/Maps" "$package/Terrain" "$package/languages" "$app/usr/share/vera20k/"
 ln -s usr/bin/vera20k "$app/AppRun"
 cp "$here/vera20k.desktop" "$app/"
 # Red Alert 2's red star, as the icon desktops show and as the .DirIcon file

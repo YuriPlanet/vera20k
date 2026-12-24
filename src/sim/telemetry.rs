@@ -637,6 +637,8 @@ pub struct CheatReport {
     pub build_anywhere: bool,
     pub instant_superweapons: bool,
     pub infinite_ore: bool,
+    #[serde(default)]
+    pub auto_repair: bool,
     pub ai_income_pct: Option<u16>,
     pub owner: Option<String>,
     pub power_forced: bool,
@@ -990,6 +992,7 @@ impl Simulation {
                             build_anywhere: flags.build_anywhere,
                             instant_superweapons: flags.instant_superweapons,
                             infinite_ore: flags.infinite_ore,
+                            auto_repair: flags.auto_repair,
                             ai_income_pct: flags.ai_income_pct,
                             owner: trainer_owner(&self.debug_tools)
                                 .map(|owner| bounded_name(self.house_display_name(owner))),

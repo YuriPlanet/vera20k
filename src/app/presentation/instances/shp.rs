@@ -414,9 +414,8 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
 
     // Drawing borrows live map fields but uses its own small Dummy identity,
     // so native-style misses cannot mutate lockstep simulation state.
-    let cells = sim
-        .resolved_terrain()
-        .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
+    let terrain = sim.resolved_terrain();
+    let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
     // A building type's bounds, asked by name once per draw: every building
     // on the map reads them for its cull.
     // A house's colour, asked by name once per draw and not per object.
@@ -1242,6 +1241,26 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
                     target,
                     instance,
                 });
+                if !draws_buildup
+                    && door_body.is_none()
+                    && let Some(object) = object_type
+                    && let Some(pad) = super::helpers::yard_pad_overlay(
+                        &instance,
+                        rules.is_some_and(|rules| rules.fixes_original_bugs()),
+                        object.construction_yard,
+                        object.foundation.dimensions(),
+                        structure_entry,
+                        terrain,
+                        (pos.rx(), pos.ry()),
+                    )
+                {
+                    building_pieces.push(PlannedBuildingPieceInstance {
+                        kind: BuildingPieceKind::Body,
+                        policy: BlitPolicy::z_read(SpriteEncoding::Plain),
+                        target,
+                        instance: pad,
+                    });
+                }
                 // DrawSHP's shadow arm (`0x00705E00`) follows whichever
                 // image GetImage returned, the Buildup included.
                 if let Some(body_entry) = entry

@@ -522,11 +522,12 @@ RFC 0001 section 6i's read surface (claims and orders are separate work):
   `Armor` was already readable. `OnMap` (0.4.3): IsAlive and not InLimbo, so a
   module tells a factory's product, a passenger or a garrison from what stands
   on the map (`find` over objects lists both).
-- Viewpoint: `Visible` (the viewpoint house's fog as the translucent fog draws,
-  current sight under FogOfWar, and the screen GetVisualState `0x00703860` for
-  cloak and sensors; `FogState::shows_objects_to` is now the one owner the draw
-  plan, pickers and modules share) and `Engage` (`EngageResult`: GetFireError
-  without range, the selected Warhead's Verses against the target's armor, InRange).
+- `Visible` checks the viewpoint house's sight, cloak detection and sensors.
+  Under Fog of War, simulation modules use current sight. In skirmish, LAN
+  and online matches, each player’s interface also includes the 25% bonus
+  to mobile unit sight on explored ground. `Engage` returns an `EngageResult` after checking
+  firing eligibility without range, the selected warhead's `Verses` against
+  the target's armor, then range.
   `Query.viewpoint` may be an object: `Engage` reads for it, house viewpoint
   properties for its owner; filter clauses keep the trigger house. A clause on a
   "derived, high" property (`HIGH_COST_PROPERTIES`: `Engage`, `NearbyEnemyCount`,

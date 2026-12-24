@@ -57,6 +57,7 @@ pub(crate) fn build_fogged_instances(
     let presentation = &match_state.match_presentation;
     let input = FrozenDrawInputs {
         interner: sim.interner(),
+        terrain: sim.resolved_terrain(),
         rules: &runtime.resources.rules,
         atlas,
         lighting: presentation.effects().lighting().grid(),
@@ -106,7 +107,17 @@ pub(crate) fn build_fogged_instances(
         );
         near
     };
-    let snapshots = fogged_draw_order(sim.fog().fogged_objects().values(), viewer, near_view);
+    let fog = sim.fog();
+    let snapshots = fogged_draw_order(
+        fog.fogged_objects().values().filter(|record| {
+            !record
+                .occupied_cells
+                .iter()
+                .any(|&cell| fog.unit_sees_cell(viewer, cell, sim.resolved_terrain()))
+        }),
+        viewer,
+        near_view,
+    );
     let skips = renderer.unit_frame.zshape_skips();
     lower_fogged_object_pieces(
         snapshots
@@ -175,6 +186,7 @@ fn fogged_draw_order<'a>(
 
 struct FrozenDrawInputs<'a> {
     interner: &'a StringInterner,
+    terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
     rules: &'a RuleSet,
     atlas: &'a SpriteAtlas,
     lighting: &'a CellLightGrid,
@@ -326,6 +338,17 @@ fn frozen_building_pieces(
             instance.draw_state.fx_params[3] = skips.slot(input.atlas, &body_key, entry, skip);
         }
         pieces.push(piece(entry, instance, RenderZPolicy::ReadWrite));
+        if let Some(pad) = super::helpers::yard_pad_overlay(
+            &instance,
+            input.rules.fixes_original_bugs(),
+            object.construction_yard,
+            foundation,
+            art,
+            input.terrain,
+            cell,
+        ) {
+            pieces.push(piece(entry, pad, RenderZPolicy::ReadOnly));
+        }
     }
     //4D1FCB..4D200A always attempts frame + image-frame-count/2. It does
     // not ask the live Techno shadow/visual-state predicate (705E00).
@@ -589,6 +612,7 @@ mod tests {
         let colors = [("A".into(), HouseColorIndex(1))].into_iter().collect();
         let input = FrozenDrawInputs {
             interner: &interner,
+            terrain: None,
             rules: &rules,
             atlas: &atlas,
             lighting: &lighting,
@@ -773,6 +797,7 @@ mod tests {
         let colors = [("A".into(), HouseColorIndex(1))].into_iter().collect();
         let input = FrozenDrawInputs {
             interner: &interner,
+            terrain: None,
             rules: &rules,
             atlas: &atlas,
             lighting: &lighting,
