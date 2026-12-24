@@ -1,5 +1,5 @@
-//! `--export-diagnostics`: builds a local, redacted diagnostics directory from
-//! what the game already wrote under `logs/`. Nothing is uploaded and the
+//! `--export-diagnostics`: builds a local, redacted diagnostics `.zip` package
+//! from what the game already wrote under `logs/`. Nothing is uploaded and the
 //! command prints exactly one JSON line to stdout on success.
 
 use std::collections::BTreeMap;
@@ -33,6 +33,8 @@ const MAX_OMITTED_ENTRIES: usize = 64;
 const LOG_STREAMS: [&str; 2] = ["ra2", "map-picture"];
 
 /// What the CLI returns on success; printed as one JSON line.
+/// `exported_to` is the absolute path of the `.zip` archive, `files` lists the
+/// packaged entries in archive order, and `size_bytes` is the archive size.
 #[derive(Debug, Clone)]
 pub struct ExportReport {
     pub exported_to: PathBuf,
@@ -50,7 +52,7 @@ pub fn try_export_cli(args: &[OsString]) -> Option<i32> {
         Ok(parsed) => parsed,
         Err(error) => {
             eprintln!("error: {error}");
-            eprintln!("usage: vera20k --export-diagnostics [DIR] [--quiet] [--include-replay]");
+            eprintln!("usage: vera20k --export-diagnostics [ARCHIVE] [--quiet] [--include-replay]");
             return Some(2);
         }
     };
@@ -114,9 +116,9 @@ fn parse_export_args(args: &[OsString]) -> Result<ExportArgs, String> {
                 ));
             }
             if parsed.destination.is_some() {
-                return Err("only one output directory may be given".to_owned());
+                return Err("only one output archive may be given".to_owned());
             }
-            // Keep the original OsString: a non-UTF-8 directory name is still
+            // Keep the original OsString: a non-UTF-8 archive name is still
             // a valid path on Unix and on Windows (unpaired surrogates).
             parsed.destination = Some(PathBuf::from(raw));
         }
@@ -147,20 +149,53 @@ pub fn export_diagnostics(
             log_dir.display()
         ));
     }
-    let destination = match destination {
-        Some(path) => path.to_path_buf(),
-        None => log_dir.join(default_directory_name()),
+    let destination = std::path::absolute(archive_destination(log_dir, destination))
+        .map_err(|error| format!("could not resolve output archive: {error}"))?;
+    let parent = destination.parent().ok_or_else(|| {
+        format!(
+            "output archive has no parent directory: {}",
+            destination.display()
+        )
+    })?;
+    std::fs::create_dir_all(parent)
+        .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+    let staging = tempfile::Builder::new()
+        .prefix(".vera20k-diagnostics-")
+        .tempdir_in(parent)
+        .map_err(|error| {
+            format!(
+                "could not create staging directory in {}: {error}",
+                parent.display()
+            )
+        })?;
+    let files = export_diagnostics_directory(log_dir, staging.path(), include_replay)?;
+    let size_bytes = match write_zip_archive(staging.path(), &destination, &files) {
+        Ok(size_bytes) => size_bytes,
+        Err(error) => {
+            let _ = std::fs::remove_file(&destination);
+            return Err(error);
+        }
     };
-    let destination = std::path::absolute(&destination)
-        .map_err(|error| format!("could not resolve output directory: {error}"))?;
-    std::fs::create_dir_all(&destination)
+    Ok(ExportReport {
+        exported_to: destination,
+        files,
+        size_bytes,
+    })
+}
+
+fn export_diagnostics_directory(
+    log_dir: &Path,
+    destination: &Path,
+    include_replay: bool,
+) -> Result<Vec<String>, String> {
+    std::fs::create_dir_all(destination)
         .map_err(|error| format!("could not create {}: {error}", destination.display()))?;
 
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from);
     let mut writer = PackageWriter {
-        root: destination.clone(),
+        root: destination.to_path_buf(),
         home,
         files: BTreeMap::new(),
         bytes: 0,
@@ -185,13 +220,31 @@ pub fn export_diagnostics(
     );
     writer.write_text("README.txt", &readme)?;
 
-    let files: Vec<String> = writer.files.keys().cloned().collect();
-    let size_bytes = writer.files.values().sum();
-    Ok(ExportReport {
-        exported_to: destination,
-        files,
-        size_bytes,
-    })
+    Ok(writer.files.keys().cloned().collect())
+}
+
+fn write_zip_archive(root: &Path, archive: &Path, files: &[String]) -> Result<u64, String> {
+    let file = std::fs::File::create(archive)
+        .map_err(|error| format!("could not create {}: {error}", archive.display()))?;
+    let mut zip = zip::ZipWriter::new(file);
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    for relative in files {
+        let source = root.join(relative);
+        zip.start_file(relative.as_str(), options)
+            .map_err(|error| {
+                format!("could not add {relative} to {}: {error}", archive.display())
+            })?;
+        let mut input = std::fs::File::open(&source)
+            .map_err(|error| format!("could not read {}: {error}", source.display()))?;
+        std::io::copy(&mut input, &mut zip)
+            .map_err(|error| format!("could not write {}: {error}", archive.display()))?;
+    }
+    zip.finish()
+        .map_err(|error| format!("could not finish {}: {error}", archive.display()))?;
+    std::fs::metadata(archive)
+        .map(|meta| meta.len())
+        .map_err(|error| format!("could not read {}: {error}", archive.display()))
 }
 
 pub fn export_runtime_diagnostics() -> Result<ExportReport, String> {
@@ -203,13 +256,32 @@ pub fn export_runtime_diagnostics() -> Result<ExportReport, String> {
     export_diagnostics(&log_dir, None, false)
 }
 
-fn default_directory_name() -> String {
+fn default_archive_name() -> String {
     let timestamp = crate::util::logging::utc_timestamp(SystemTime::now());
     let compact: String = timestamp
         .chars()
         .filter(|ch| *ch != '-' && *ch != ':')
         .collect();
-    format!("diagnostics-{compact}")
+    format!("diagnostics-{compact}.zip")
+}
+
+fn archive_destination(log_dir: &Path, destination: Option<&Path>) -> PathBuf {
+    let Some(path) = destination else {
+        return log_dir.join(default_archive_name());
+    };
+    if path.is_dir() {
+        return path.join(default_archive_name());
+    }
+    let has_zip_extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"));
+    if has_zip_extension {
+        return path.to_path_buf();
+    }
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".zip");
+    PathBuf::from(name)
 }
 
 struct PackageWriter {
@@ -1199,11 +1271,40 @@ mod tests {
         "Carol"
     );
 
+    fn archive_text(path: &Path, name: &str) -> String {
+        let mut archive =
+            zip::ZipArchive::new(std::fs::File::open(path).expect("open zip")).expect("read zip");
+        let mut entry = archive.by_name(name).expect("archive entry");
+        let mut text = String::new();
+        entry.read_to_string(&mut text).expect("read entry");
+        text
+    }
+
+    fn archive_bytes(path: &Path, name: &str) -> Vec<u8> {
+        let mut archive =
+            zip::ZipArchive::new(std::fs::File::open(path).expect("open zip")).expect("read zip");
+        let mut entry = archive.by_name(name).expect("archive entry");
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).expect("read entry");
+        bytes
+    }
+
+    fn archive_names(path: &Path) -> Vec<String> {
+        let archive =
+            zip::ZipArchive::new(std::fs::File::open(path).expect("open zip")).expect("read zip");
+        let mut names: Vec<String> = archive
+            .file_names()
+            .map(|name| name.expect("entry name").into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
     #[test]
-    fn cli_parser_accepts_directory_quiet_and_replay() {
+    fn cli_parser_accepts_archive_quiet_and_replay() {
         let args: Vec<OsString> = [
             "--export-diagnostics",
-            "out-dir",
+            "out-archive",
             "--quiet",
             "--include-replay",
         ]
@@ -1211,7 +1312,7 @@ mod tests {
         .map(OsString::from)
         .collect();
         let parsed = parse_export_args(&args).expect("parse");
-        assert_eq!(parsed.destination, Some(PathBuf::from("out-dir")));
+        assert_eq!(parsed.destination, Some(PathBuf::from("out-archive")));
         assert!(parsed.quiet);
         assert!(parsed.include_replay);
         let bad: Vec<OsString> = ["--export-diagnostics", "--bogus"]
@@ -1220,6 +1321,30 @@ mod tests {
             .collect();
         assert!(parse_export_args(&bad).is_err());
         assert!(try_export_cli(&[OsString::from("vera20k.exe")]).is_none());
+    }
+
+    #[test]
+    fn archive_destination_adds_zip_or_uses_an_existing_directory() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let log_dir = temp.path().join("logs");
+        let dir = temp.path().join("exports");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(
+            archive_destination(&log_dir, Some(&temp.path().join("out"))),
+            temp.path().join("out.zip")
+        );
+        assert_eq!(
+            archive_destination(&log_dir, Some(&temp.path().join("out.ZIP"))),
+            temp.path().join("out.ZIP")
+        );
+        let inside = archive_destination(&log_dir, Some(&dir));
+        assert_eq!(inside.parent(), Some(dir.as_path()));
+        assert!(
+            inside
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("diagnostics-") && name.ends_with(".zip"))
+        );
     }
 
     #[cfg(windows)]
@@ -1567,7 +1692,15 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
 
         let out = temp.path().join("export");
         let report = export_diagnostics(&log_dir, Some(&out), false).expect("export");
-        assert_eq!(report.exported_to, std::path::absolute(&out).unwrap());
+        assert_eq!(
+            report.exported_to,
+            std::path::absolute(temp.path().join("export.zip")).unwrap()
+        );
+        assert!(report.exported_to.is_file());
+        assert_eq!(
+            report.size_bytes,
+            std::fs::metadata(&report.exported_to).unwrap().len()
+        );
         assert!(report.files.contains(&"logs/ra2.log".to_owned()));
         assert!(report.files.contains(&"logs/session.json".to_owned()));
         assert!(
@@ -1583,7 +1716,10 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         assert!(report.files.contains(&"environment.txt".to_owned()));
         assert!(report.files.contains(&"settings-summary.txt".to_owned()));
         assert!(report.files.contains(&"README.txt".to_owned()));
-        let copied_log = std::fs::read_to_string(out.join("logs/ra2.log")).unwrap();
+        let mut expected_names = report.files.clone();
+        expected_names.sort();
+        assert_eq!(archive_names(&report.exported_to), expected_names);
+        let copied_log = archive_text(&report.exported_to, "logs/ra2.log");
         assert!(!copied_log.contains("secret-token"));
         assert!(copied_log.contains("Authorization: <redacted>"));
         assert!(report.files.contains(&"logs/map-picture.log".to_owned()));
@@ -1592,12 +1728,12 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
                 .files
                 .contains(&"logs/map-picture-emergency.log".to_owned())
         );
-        let copied_helper = std::fs::read_to_string(out.join("logs/map-picture.log")).unwrap();
+        let copied_helper = archive_text(&report.exported_to, "logs/map-picture.log");
         assert!(!copied_helper.contains("helper-secret"));
         assert!(copied_helper.contains("<redacted>"));
-        let copied_session = std::fs::read_to_string(out.join("logs/session.json")).unwrap();
+        let copied_session = archive_text(&report.exported_to, "logs/session.json");
         assert!(!copied_session.contains(HOME_UNIX));
-        let settings = std::fs::read_to_string(out.join("settings-summary.txt")).unwrap();
+        let settings = archive_text(&report.exported_to, "settings-summary.txt");
         assert!(settings.contains("SoundVolume=0.5"));
         assert!(!settings.contains("PlayerName"));
         let json = export_report_json(&report);
@@ -1605,7 +1741,6 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         assert!(json.contains("\"files\""));
         assert!(json.contains("\"size_bytes\""));
         assert!(report.size_bytes > 0);
-        assert!(report.files.iter().any(|file| out.join(file).is_file()));
     }
 
     #[test]
@@ -1644,15 +1779,14 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
                 .iter()
                 .any(|file| file.starts_with("replays/"))
         );
-        let archived =
-            std::fs::read_to_string(out1.join("logs/ra2-2026-12-24_10-00-00.log")).unwrap();
+        let archived = archive_text(&report1.exported_to, "logs/ra2-2026-12-24_10-00-00.log");
         assert!(!archived.contains("Alice"));
 
         let out2 = temp.path().join("out2");
         let report2 = export_diagnostics(&log_dir, Some(&out2), true).expect("export");
         assert!(report2.files.contains(&"replays/match.rep".to_owned()));
         assert_eq!(
-            std::fs::read(out2.join("replays/match.rep")).unwrap(),
+            archive_bytes(&report2.exported_to, "replays/match.rep"),
             b"REPLAYDATA"
         );
     }
@@ -1677,9 +1811,10 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
                 .contains(&"logs/ra2-2026-12-24_11-00-00.log.unavailable.txt".to_owned())
         );
         assert!(!report.files.iter().any(|file| file.ends_with(".log.gz")));
-        let note =
-            std::fs::read_to_string(out.join("logs/ra2-2026-12-24_11-00-00.log.unavailable.txt"))
-                .unwrap();
+        let note = archive_text(
+            &report.exported_to,
+            "logs/ra2-2026-12-24_11-00-00.log.unavailable.txt",
+        );
         assert!(note.contains("could not be decoded"));
         assert!(!note.contains("Alice"));
         assert!(!note.contains("leak-token"));
@@ -1690,5 +1825,34 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         let temp = tempfile::tempdir().expect("temp dir");
         let error = export_diagnostics(&temp.path().join("nope"), None, false).unwrap_err();
         assert!(error.contains("log directory does not exist"));
+    }
+
+    #[test]
+    fn default_export_is_a_zip_in_logs_and_cleans_its_staging_directory() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let log_dir = temp.path().join("logs");
+        std::fs::create_dir_all(&log_dir).unwrap();
+        std::fs::write(log_dir.join("ra2.log"), "line\n").unwrap();
+        let report = export_diagnostics(&log_dir, None, false).expect("export");
+        assert_eq!(report.exported_to.parent(), Some(log_dir.as_path()));
+        let name = report.exported_to.file_name().unwrap().to_str().unwrap();
+        assert!(name.starts_with("diagnostics-"));
+        assert!(name.ends_with(".zip"));
+        assert!(report.exported_to.is_file());
+        assert_eq!(
+            std::fs::metadata(&report.exported_to).unwrap().len(),
+            report.size_bytes
+        );
+        assert!(archive_names(&report.exported_to).contains(&"logs/ra2.log".to_owned()));
+        let leftovers: Vec<_> = std::fs::read_dir(&log_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name())
+            .filter(|name| {
+                name.to_str()
+                    .is_some_and(|name| name.starts_with(".vera20k-diagnostics-"))
+            })
+            .collect();
+        assert!(leftovers.is_empty(), "staging directory was not removed");
     }
 }

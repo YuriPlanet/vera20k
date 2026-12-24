@@ -42,8 +42,8 @@ panic hook。末尾的 VEH 排在 wasmtime 等库用于处理自身异常的靠�
 预启动的 `--crash-helper` 进程生成 `logs/crashes/<run>/minidump.dmp` 并更新
 `signal.txt`/`report.txt`。交互式启动时，辅助进程写完转储后会显示原生崩溃窗口，
 列出错误类型、崩溃地址、线程 ID、转储文件和崩溃目录，并提供关闭、打开崩溃目录与
-导出诊断包三个操作；导出完成后在同一窗口显示诊断包路径和文件大小，不再弹出第二个
-消息框。捕获、`-SPAWN` 及其他自动化启动不弹窗。辅助进程在通知崩溃中的游戏之后才
+导出诊断包三个操作；导出会生成 `.zip` 压缩包，完成后在同一窗口显示压缩包路径和
+文件大小，不再弹出第二个消息框。捕获、`-SPAWN` 及其他自动化启动不弹窗。辅助进程在通知崩溃中的游戏之后才
 显示窗口，因此异常处理器不会等待用户点击；辅助进程在设置目录的语言加载前启动，
 所以窗口使用系统语言。`std::process::abort()` 使用 Windows fast-fail，
 会绕过用户态异常处理器：下次启动仍能识别未正常退出，但不会生成 minidump。
@@ -134,17 +134,21 @@ VERA AI 的决策细节（`vera_ai`）已降为 debug，默认级别不可见；
 在 VERA20k 目录运行游戏可执行文件：
 
 ```text
-vera20k --export-diagnostics [目录] [--quiet] [--include-replay]
+vera20k --export-diagnostics [压缩包] [--quiet] [--include-replay]
 ```
 
-不指定目录时输出到 `logs/diagnostics-<UTC>/`。成功时 stdout 只输出一行 JSON：
+不指定压缩包时输出到 `logs/diagnostics-<UTC>.zip`。指定的路径没有 `.zip` 后缀时会
+自动补上；如果指定的是已有目录，则在该目录中生成默认文件名。成功时 stdout 只输出
+一行 JSON：
 
 ```json
-{"exported_to":"...","files":["logs/ra2.log","..."],"size_bytes":12345}
+{"exported_to":".../logs/diagnostics-<UTC>.zip","files":["logs/ra2.log","..."],"size_bytes":12345}
 ```
 
-人类可读摘要写到 stderr；`--quiet` 只抑制该摘要。失败时返回非零退出码、错误写到
-stderr，stdout 不输出任何半截 JSON。
+`exported_to` 是压缩包的绝对路径，`size_bytes` 是压缩包本身的字节数。人类可读摘要写到
+stderr；`--quiet` 只抑制该摘要。失败时返回非零退出码、错误写到 stderr，stdout
+不输出任何半截 JSON。导出时先在目标目录旁的临时目录收集内容，写成 ZIP 后自动清理
+临时目录。
 
 诊断包收集当前运行的实时日志（`ra2.log`，或正在使用的
 `map-picture-<UTC>-<pid>.log`／`capture-<UTC>-<pid>.log`）、其他存在的固定日志流

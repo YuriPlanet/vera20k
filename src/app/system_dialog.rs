@@ -320,6 +320,17 @@ fn native_export_summary(report: &crate::util::diagnostics::ExportReport) -> Str
     )
 }
 
+#[cfg(target_os = "windows")]
+fn native_export_folder(report: &crate::util::diagnostics::ExportReport) -> std::path::PathBuf {
+    if report.exported_to.is_dir() {
+        return report.exported_to.clone();
+    }
+    match report.exported_to.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+        _ => std::path::PathBuf::from("."),
+    }
+}
+
 /// Tell the player that another VERA20k is already running and its window was
 /// raised. Only an interactive launch shows this; automation always ignores it.
 pub fn report_already_running() {
@@ -1073,7 +1084,7 @@ mod tests {
     #[cfg(target_os = "windows")]
     fn export_summary_counts_the_package_and_its_size() {
         let report = crate::util::diagnostics::ExportReport {
-            exported_to: std::path::PathBuf::from(r"logs\diagnostics-test"),
+            exported_to: std::path::PathBuf::from(r"logs\diagnostics-test.zip"),
             files: vec!["README.txt".to_owned(), "minidump.dmp".to_owned()],
             size_bytes: 1_061_513,
         };
@@ -1081,18 +1092,22 @@ mod tests {
         assert!(summary.contains('2'), "{summary}");
         assert!(summary.contains("1.01 MB"), "{summary}");
         assert!(!summary.contains('{'), "{summary}");
+        assert_eq!(
+            native_export_folder(&report),
+            std::path::PathBuf::from("logs")
+        );
     }
 
     #[test]
-    fn export_result_message_reports_the_directory_or_failure() {
+    fn export_result_message_reports_the_archive_or_failure() {
         let report = crate::util::diagnostics::ExportReport {
-            exported_to: std::path::PathBuf::from("logs/diagnostics-test"),
+            exported_to: std::path::PathBuf::from("logs/diagnostics-test.zip"),
             files: vec!["README.txt".to_owned()],
             size_bytes: 12,
         };
         let (title, text) = export_result_message(Ok(report));
         assert!(!title.is_empty() && !title.contains("MISSING"), "{title}");
-        assert!(text.contains("logs/diagnostics-test"), "{text}");
+        assert!(text.contains("logs/diagnostics-test.zip"), "{text}");
         assert!(!text.contains('{'), "{text}");
         let (_, text) = export_result_message(Err("disk full".to_owned()));
         assert!(text.contains("disk full"), "{text}");

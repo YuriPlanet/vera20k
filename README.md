@@ -156,7 +156,7 @@ Payouts to contributors:
 
 ## Reporting a problem
 
-For a crash, freeze or rendering fault, attach `logs/ra2.log`, `logs/session.json`, and the latest `logs/crashes/<run>/report.txt` with its `system.txt`. You can run `vera20k --export-diagnostics` locally to build a redacted package under `logs/diagnostics-<UTC>/` (one JSON summary line on stdout; the package is never uploaded automatically). See [logs and crash diagnostics](docs/en/logging.md#exporting-a-diagnostics-package) for details and the `--include-replay` option.
+For a crash, freeze or rendering fault, attach `logs/ra2.log`, `logs/session.json`, and the latest `logs/crashes/<run>/report.txt` with its `system.txt`. You can run `vera20k --export-diagnostics` locally to build a redacted ZIP package at `logs/diagnostics-<UTC>.zip` (one JSON summary line on stdout; the package is never uploaded automatically). See [logs and crash diagnostics](docs/en/logging.md#exporting-a-diagnostics-package) for details and the `--include-replay` option.
 
 ## Media
 

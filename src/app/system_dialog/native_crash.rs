@@ -5,7 +5,10 @@
 //! hit-tested buttons. It runs in the `--crash-helper` child after the parent
 //! has written the minidump, so nothing here touches the crashing game.
 
-use super::{NativeCrashText, native_crash_text, native_export_summary, split_path_lines};
+use super::{
+    NativeCrashText, native_crash_text, native_export_folder, native_export_summary,
+    split_path_lines,
+};
 use crate::util::crash::CrashDialogInfo;
 use crate::util::diagnostics::{ExportReport, export_runtime_diagnostics};
 use std::ffi::c_void;
@@ -669,7 +672,7 @@ impl DialogState {
             Action::OpenCrashDir => open_folder(&self.info.crash_dir.display().to_string()),
             Action::OpenExportDir => {
                 if let View::Exported(report) = &self.view {
-                    open_folder(&report.exported_to.display().to_string());
+                    open_folder(&native_export_folder(report).display().to_string());
                 }
             }
             Action::Export => self.export(hwnd),

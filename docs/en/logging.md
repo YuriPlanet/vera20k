@@ -56,8 +56,8 @@ pre-started `--crash-helper` process writes `logs/crashes/<run>/minidump.dmp`
 and updates `signal.txt`/`report.txt`. For an interactive player launch the
 helper then shows a native crash window listing the error type, crash address,
 thread id, crash dump and crash folder, with Close, Open crash folder and
-Export diagnostics actions; after an export the same window shows the package
-path and size instead of opening a second message box. Captures, `-SPAWN` and
+Export diagnostics actions; export writes a `.zip` archive and the same window
+then shows the archive path and size instead of opening a second message box. Captures, `-SPAWN` and
 other automation launches do not show it. The helper shows the window after
 signalling the crashing game, so the exception handler never waits on a click,
 and it reads the system language because it starts before the settings
@@ -172,18 +172,23 @@ GPU driver version.
 Run the game executable from the VERA20k folder:
 
 ```text
-vera20k --export-diagnostics [DIR] [--quiet] [--include-replay]
+vera20k --export-diagnostics [ARCHIVE] [--quiet] [--include-replay]
 ```
 
-Without `DIR`, the package is written to `logs/diagnostics-<UTC>/`. On success
-stdout is exactly one JSON line:
+Without `ARCHIVE`, the package is written to `logs/diagnostics-<UTC>.zip`. A
+destination without a `.zip` suffix gets one appended; an existing directory
+receives the default filename inside it. On success stdout is exactly one JSON
+line:
 
 ```json
-{"exported_to":"...","files":["logs/ra2.log","..."],"size_bytes":12345}
+{"exported_to":".../logs/diagnostics-<UTC>.zip","files":["logs/ra2.log","..."],"size_bytes":12345}
 ```
 
-A human-readable summary goes to stderr; `--quiet` suppresses only that
-summary. Errors exit non-zero, print to stderr and leave stdout empty.
+`exported_to` is the absolute path of the ZIP archive and `size_bytes` is the
+archive file size. A human-readable summary goes to stderr; `--quiet` suppresses
+only that summary. Errors exit non-zero, print to stderr and leave stdout empty.
+Export collects files in a temporary directory beside the destination, writes
+the ZIP, and removes the temporary directory.
 
 The package collects the current run's live log (`ra2.log`, an active
 `map-picture-<UTC>-<pid>.log` or `capture-<UTC>-<pid>.log`), other fixed log
