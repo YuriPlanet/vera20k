@@ -138,4 +138,5 @@ class PgoDebugTests(unittest.TestCase):
             self.assertNotIn('-Csplit-debuginfo=unpacked', flags)
             build('aarch64-apple-darwin', Path('target'), '-Cprofile-use=merged', debuginfo=True)
             flags = run.call_args.kwargs['env']['CARGO_ENCODED_RUSTFLAGS'].split('\x1f')
-            self.assertIn('-Csplit-debuginfo=unpacked', flags)
+            self.assertNotIn('-Csplit-debuginfo=unpacked', flags)
+            self.assertIn('-Csplit-debuginfo=packed', flags)

@@ -40,7 +40,10 @@ def build(target, cargo_dir, profile_flag, debuginfo=False):
         # instrumented training build does not need them.
         flags.append('-Cdebuginfo=1')
         if target.endswith('-apple-darwin'):
-            flags.append('-Csplit-debuginfo=unpacked')
+            # symbols.py archives the .dSYM bundle, and rustc only runs
+            # dsymutil to create it for `packed` (Cargo's macOS default is
+            # `unpacked`, which leaves separate .o files and no dSYM).
+            flags.append('-Csplit-debuginfo=packed')
     # Only the instrumented game includes the benchmark entry point.
     if profile_flag.startswith('-Cprofile-generate='):
         flags.append('--cfg=vera20k_pgo_train')

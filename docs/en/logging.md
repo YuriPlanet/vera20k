@@ -8,7 +8,7 @@ VERA20k folder (the working directory, or the app's data folder on Android):
   way during play. The 20 newest slices are kept.
 - `logs/ra2-emergency.log` — only created when a log queue overflowed or the
   log writer thread failed. Records here were written directly, bypassing the
-  writer.
+  writer. It starts fresh on each launch and stops at 1 MiB per run.
 - `logs/session.json` and `logs/crashes/<run>/` — the current session marker
   and crash reports (`report.txt`, `meta.json`, `ra2-tail.log`, minidump on
   Windows where available). A session that did not exit cleanly is reported on

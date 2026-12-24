@@ -124,6 +124,9 @@ pub fn init_file_logger(name: &str, take_instance_lock: bool) -> io::Result<Path
             }
         });
     let emergency_path = log_dir.join(format!("{name}-emergency.log"));
+    // The emergency path only holds this run's overflow records; start it
+    // fresh so a broken writer in one run cannot grow the file forever.
+    let _ = fs::remove_file(&emergency_path);
     let _ = EMERGENCY_LOG.set(emergency_path.clone());
     let writer = LineWriter::spawn_with_tail(file, tail, emergency_path)?;
     let _ = LOG_QUEUE_STATS.set(Arc::clone(&writer.queues.stats));
@@ -142,6 +145,9 @@ pub fn init_file_logger(name: &str, take_instance_lock: bool) -> io::Result<Path
 
 /// A live log past this size is sliced aside and a fresh `<name>.log` starts.
 const LOG_ROLL_OVER_BYTES: u64 = 10 * 1024 * 1024;
+/// Direct overflow records stop at this size per run; the ordinary log already
+/// reports `error queue overflowed` when it recovers.
+const EMERGENCY_LOG_MAX_BYTES: u64 = 1024 * 1024;
 /// At most this many gzipped slices stay in `logs/`.
 const KEPT_LOG_RUNS: usize = 20;
 
@@ -614,6 +620,10 @@ fn append_emergency(path: &Path, line: &str) -> io::Result<()> {
         data.push(b'\n');
     }
     let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+    let existing = file.metadata()?.len();
+    if existing.saturating_add(data.len() as u64) > EMERGENCY_LOG_MAX_BYTES {
+        return Ok(());
+    }
     file.write_all(&data)?;
     file.flush()
 }
@@ -1492,8 +1502,9 @@ mod tests {
     use crate::util::time::Instant;
 
     use super::{
-        Filter, LogOnce, LogQueues, LogRing, RateLimited, RollingFile, archive_live_log,
-        claim_exception_dump, format_log_line, prune_old_logs, utc_timestamp, utc_timestamp_millis,
+        EMERGENCY_LOG_MAX_BYTES, Filter, LogOnce, LogQueues, LogRing, RateLimited, RollingFile,
+        append_emergency, archive_live_log, claim_exception_dump, format_log_line, prune_old_logs,
+        utc_timestamp, utc_timestamp_millis,
     };
 
     fn pinned_time() -> SystemTime {
@@ -1875,6 +1886,25 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(&emergency).unwrap(),
             "error 2 emergency\n"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn emergency_log_stops_at_its_size_cap() {
+        let dir =
+            std::env::temp_dir().join(format!("vera20k-log-emergency-cap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let emergency = dir.join("ra2-emergency.log");
+        let line = format!("{}\n", "x".repeat(1023));
+        let enough = EMERGENCY_LOG_MAX_BYTES as usize / line.len() + 5;
+        for _ in 0..enough {
+            append_emergency(&emergency, &line).unwrap();
+        }
+        assert_eq!(
+            std::fs::metadata(&emergency).unwrap().len(),
+            EMERGENCY_LOG_MAX_BYTES
         );
         std::fs::remove_dir_all(dir).unwrap();
     }

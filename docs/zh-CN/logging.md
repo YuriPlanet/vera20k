@@ -6,7 +6,7 @@ VERA20k 每次运行写一份当前日志。桌面版与 Android 位于 VERA20k 
 - `logs/ra2.log` —— 本次运行。启动时上一次日志会 gzip 切片为
   `logs/ra2-<UTC>.log.gz`；运行中超过 10 MB 也会同样切片，最多保留最新 20 份。
 - `logs/ra2-emergency.log` —— 仅在日志队列溢出或日志写入线程出错时产生。
-  这里的内容绕过写入线程直接追写。
+  这里的内容绕过写入线程直接追写；每次启动重新创建，单次运行最多 1 MiB。
 - `logs/session.json` 与 `logs/crashes/<run>/` —— 本次会话标记和崩溃报告
   （`report.txt`、`meta.json`、`ra2-tail.log`，Windows 可用时还有 minidump）。
   上次未正常退出的会话会在下次启动时报告。
