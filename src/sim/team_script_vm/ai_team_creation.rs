@@ -108,11 +108,10 @@ pub(crate) fn update_team_creation(
         return;
     }
     let admission = AiTriggerAdmission::resolve(sim.session(), house);
-    let team_types = select_team_types(sim, rules, owner, admission, frame_effects);
-    let selected = team_types.len();
-    for &team_type in &team_types {
-        sim.create_team(team_type, Some(owner), rules);
-    }
+    let mut team_types = select_team_types(sim, rules, owner, admission, frame_effects);
+    // A selected type may still fail its creation limit. Report only teams that exist.
+    team_types.retain(|&team_type| sim.create_team(team_type, Some(owner), rules).is_some());
+    let created = team_types.len();
     if let Some(house) = sim.houses().get(&owner) {
         // VERA improvement: a house that plays VERA AI restarts on VERA AI's
         // own `TeamDelays=` (docs/en/vera-ai.md).
@@ -136,7 +135,7 @@ pub(crate) fn update_team_creation(
                 Some(team_type),
                 i64::from(frame),
                 i64::from(delay),
-                selected as i64,
+                created as i64,
             );
         }
     }

@@ -1340,7 +1340,6 @@ fn take_sample(
         let production: Vec<ProductionSample> = factories
             .iter()
             .filter(|factory| factory.owner() == owner)
-            .take(32)
             .map(|factory| {
                 let (active_type, ready_to_place) = match factory.object() {
                     Some(object) if factory.progress() >= PRODUCTION_STEPS => {
@@ -1369,7 +1368,6 @@ fn take_sample(
         let squads: Vec<SquadSample> = teams
             .iter()
             .filter(|team| team.owner() == owner)
-            .take(32)
             .map(|team| {
                 let mut composition: BTreeMap<(String, &'static str), u32> = BTreeMap::new();
                 let mut members = 0u32;
@@ -1413,7 +1411,6 @@ fn take_sample(
             .base_plan()
             .nodes()
             .iter()
-            .take(64)
             .map(|node| {
                 let building = if node.type_or_control >= 0 {
                     rules
