@@ -24,8 +24,8 @@ use crate::sim::movement::ground_pose::{
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::jumpjet_movement::JumpjetRuntime;
 use crate::sim::movement::jumpjet_movement::jumpjet_flight::{
-    self, FlightOwnerKind, JumpjetBridgeDeck, JumpjetFlightHost, STATE_DESCEND, STATE_HOLD,
-    STATE_TRANSLATE,
+    self, FlightOwnerKind, JumpjetBridgeDeck, JumpjetFlightHost, STATE_ASCEND, STATE_DESCEND,
+    STATE_HOLD, STATE_TRANSLATE,
 };
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::{AirSlotGrid, RawCellKey};
@@ -179,11 +179,11 @@ impl JumpjetPlanHost<'_> {
 
 /// Plan one Jumpjet Process frame without touching the world. Same-cell pure
 /// translation, side-effect-free cell crossings, Hold transitions whose
-/// air-slot release is deferred and a same-cell mid-air descent whose Mark
-/// pair and Location write are deferred are accepted; an unlatched descent is
-/// planned only under the Enter mission, which skips landing admission and its
-/// raw-receiver callback. Arrivals, callbacks, tracker/visibility writes and
-/// any other cell-change tail write reject the plan.
+/// air-slot release is deferred, mid-air climbing/descending frames whose
+/// lifted Mark pair and Location write are deferred, and an unlatched descent
+/// under the Enter mission, which skips landing admission and its
+/// raw-receiver callback, are accepted. Arrivals, callbacks, tracker/visibility
+/// writes and any other cell-change tail write reject the plan.
 pub(crate) fn plan_jumpjet_step(
     view: &crate::sim::movement::parallel_pass::ParallelMoveView<'_>,
     id: u64,
@@ -195,6 +195,7 @@ pub(crate) fn plan_jumpjet_step(
         view.entry.entities.mission(id).unwrap_or_default(),
     );
     let phase_runs = match initial_phase {
+        STATE_ASCEND => runtime.moving() && runtime.is_moving_now(),
         STATE_TRANSLATE => runtime.moving() && runtime.is_moving_now(),
         STATE_HOLD => runtime.moving(),
         STATE_DESCEND => runtime.moving() && (runtime.landing_latched() || enters),
@@ -263,6 +264,7 @@ pub(crate) fn plan_jumpjet_step(
     let arrival =
         initial_phase != STATE_DESCEND && state == STATE_DESCEND && next.phase() == STATE_DESCEND;
     let state_allowed = match initial_phase {
+        STATE_ASCEND => state == STATE_ASCEND,
         STATE_TRANSLATE => state == STATE_TRANSLATE || state == STATE_HOLD || arrival,
         STATE_HOLD => state == STATE_HOLD || state == STATE_TRANSLATE || arrival,
         STATE_DESCEND => state == STATE_DESCEND && next.phase() == STATE_DESCEND,
