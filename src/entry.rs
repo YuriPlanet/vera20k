@@ -261,6 +261,10 @@ pub fn run_with_loop_and_entry(
     run_with(launch_mode, app_bundle, event_loop, mod_switch).map(|end| end.status)
 }
 
+fn should_mark_session_clean(armed: bool, panicking: bool) -> bool {
+    armed && !panicking
+}
+
 fn run_with(
     launch_mode: AppLaunchMode,
     app_bundle: bool,
@@ -284,14 +288,14 @@ fn run_with(
     }
     impl Drop for CleanSessionOnDrop {
         fn drop(&mut self) {
-            if self.armed {
+            if should_mark_session_clean(self.armed, std::thread::panicking()) {
                 crate::util::crash::mark_run_clean();
             }
         }
     }
     // Every ordinary return (including an early validation error or the
-    // already-running bailout) ends the session cleanly; the panic branch
-    // disarms this guard before `resume_unwind`.
+    // already-running bailout) ends the session cleanly; a panic anywhere in
+    // this function leaves it unclean so the next start reports the crash.
     let mut clean_session = CleanSessionOnDrop { armed: true };
     crate::app::startup_timing::mark("event loop ready");
     // Android reaches here without `main`; on the desktop `main` started it.
@@ -439,8 +443,28 @@ pub fn finish(result: Result<RunEnd>) -> Result<i32> {
 
 #[cfg(all(test, tests_root))]
 mod tests {
-    use super::run_with_args;
+    use super::{run_with_args, should_mark_session_clean};
     use std::ffi::OsString;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn an_unwinding_run_does_not_mark_its_session_clean() {
+        let observed = Arc::new(Mutex::new(None));
+        struct Probe(Arc<Mutex<Option<bool>>>);
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                *self.0.lock().unwrap() =
+                    Some(should_mark_session_clean(true, std::thread::panicking()));
+            }
+        }
+        let probe = Probe(Arc::clone(&observed));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _probe = probe;
+            panic!("unwind through the session guard");
+        }));
+        assert!(result.is_err());
+        assert_eq!(*observed.lock().unwrap(), Some(false));
+    }
 
     #[test]
     fn native_help_exits_without_initializing_an_event_loop() {

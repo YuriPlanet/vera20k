@@ -277,8 +277,13 @@ fn collect_logs(log_dir: &Path, writer: &mut PackageWriter) -> Result<(), String
         match read_gzip_text(&archive) {
             Some(text) => writer.write_text(&format!("logs/{output_name}"), &text)?,
             None => {
-                // Keep a broken archive as bytes so support can still inspect it.
-                writer.copy_file(&archive, &format!("logs/{name}"))?;
+                // A raw .gz payload cannot be path/token redacted. Do not copy
+                // it into a package that promises sanitized logs.
+                let note = format!(
+                    "{name} could not be decoded as text within {} MiB; omitted so unredacted log bytes are not exported.\n",
+                    MAX_TEXT_FILE_BYTES / (1024 * 1024)
+                );
+                writer.write_text(&format!("logs/{output_name}.unavailable.txt"), &note)?;
             }
         }
     }
@@ -1097,6 +1102,34 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
             std::fs::read(out2.join("replays/match.rep")).unwrap(),
             b"REPLAYDATA"
         );
+    }
+
+    #[test]
+    fn unreadable_gzip_archives_are_not_copied_unredacted() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let log_dir = temp.path().join("logs");
+        std::fs::create_dir_all(&log_dir).unwrap();
+        let archive = log_dir.join("ra2-2026-12-24_11-00-00.log.gz");
+        std::fs::write(
+            &archive,
+            format!("not gzip {HOME} Authorization: Bearer leak-token\n"),
+        )
+        .unwrap();
+
+        let out = temp.path().join("out");
+        let report = export_diagnostics(&log_dir, Some(&out), false).expect("export");
+        assert!(
+            report
+                .files
+                .contains(&"logs/ra2-2026-12-24_11-00-00.log.unavailable.txt".to_owned())
+        );
+        assert!(!report.files.iter().any(|file| file.ends_with(".log.gz")));
+        let note =
+            std::fs::read_to_string(out.join("logs/ra2-2026-12-24_11-00-00.log.unavailable.txt"))
+                .unwrap();
+        assert!(note.contains("could not be decoded"));
+        assert!(!note.contains("Alice"));
+        assert!(!note.contains("leak-token"));
     }
 
     #[test]

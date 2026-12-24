@@ -641,10 +641,11 @@ pub fn current_tid() -> u64 {
 fn start_in(
     log_dir: &Path,
     log_name: &str,
+    session_name: &str,
     log_path: &Path,
     now: SystemTime,
 ) -> (Runtime, RunStart) {
-    let session_path = session_path_for(log_dir, log_name);
+    let session_path = session_path_for(log_dir, session_name);
     let crashes_dir = log_dir.join("crashes");
     let now_epoch = now
         .duration_since(UNIX_EPOCH)
@@ -733,8 +734,16 @@ fn start_in(
 }
 
 /// Open the current run's session and crash directory before rotating the log.
-pub fn begin_run(log_dir: &Path, log_name: &str, log_path: &Path, now: SystemTime) -> RunStart {
-    let (runtime, mut start) = start_in(log_dir, log_name, log_path, now);
+/// `session_name` names the session file; capture runs pass their own so they
+/// never overwrite the main game's `session.json`.
+pub fn begin_run(
+    log_dir: &Path,
+    log_name: &str,
+    session_name: &str,
+    log_path: &Path,
+    now: SystemTime,
+) -> RunStart {
+    let (runtime, mut start) = start_in(log_dir, log_name, session_name, log_path, now);
     let pending_events = start.system_events.take();
     let _ = RUNTIME.set(runtime);
     if let Some(request) = pending_events {
@@ -917,7 +926,7 @@ mod tests {
             br#"{"run_id":"ra2-20260101T000000Z-99","clean":false}"#,
         )
         .unwrap();
-        let (_runtime, start) = start_in(&dir, "ra2", &log_path, SystemTime::now());
+        let (_runtime, start) = start_in(&dir, "ra2", "ra2", &log_path, SystemTime::now());
         assert!(
             start
                 .warnings
@@ -952,7 +961,7 @@ mod tests {
     fn concurrent_panics_write_independent_files_and_except_copy() {
         let dir = temp_log_dir("panic");
         let log_path = dir.join("ra2.log");
-        let (runtime, _start) = start_in(&dir, "ra2", &log_path, SystemTime::now());
+        let (runtime, _start) = start_in(&dir, "ra2", "ra2", &log_path, SystemTime::now());
         let runtime = Arc::new(runtime);
         let handles: Vec<_> = (0..2)
             .map(|index| {
@@ -996,9 +1005,14 @@ mod tests {
     fn main_and_map_picture_runs_keep_separate_sessions() {
         let dir = temp_log_dir("isolation");
         let now = SystemTime::now();
-        let (main, main_start) = start_in(&dir, "ra2", &dir.join("ra2.log"), now);
-        let (picture, picture_start) =
-            start_in(&dir, "map-picture", &dir.join("map-picture.log"), now);
+        let (main, main_start) = start_in(&dir, "ra2", "ra2", &dir.join("ra2.log"), now);
+        let (picture, picture_start) = start_in(
+            &dir,
+            "map-picture",
+            "map-picture",
+            &dir.join("map-picture.log"),
+            now,
+        );
         assert!(main_start.warnings.is_empty());
         assert!(picture_start.warnings.is_empty());
         let main_session: serde_json::Value =
@@ -1015,11 +1029,32 @@ mod tests {
     }
 
     #[test]
+    fn capture_runs_keep_their_session_apart_from_the_main_game() {
+        let dir = temp_log_dir("capture-session");
+        let now = SystemTime::now();
+        let (capture, capture_start) = start_in(&dir, "ra2", "capture", &dir.join("ra2.log"), now);
+        assert_eq!(capture.session_path, dir.join("capture-session.json"));
+        assert!(!dir.join("session.json").exists());
+        assert_eq!(
+            capture_start
+                .run_id
+                .as_deref()
+                .map(|id| id.starts_with("ra2-")),
+            Some(true)
+        );
+
+        let (_main, main_start) = start_in(&dir, "ra2", "ra2", &dir.join("ra2.log"), now);
+        assert!(main_start.warnings.is_empty());
+        assert!(dir.join("session.json").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn clean_exit_is_not_reported_as_unclean_on_the_next_start() {
         let dir = temp_log_dir("clean");
         let log_path = dir.join("ra2.log");
         let now = SystemTime::now();
-        let (runtime, start) = start_in(&dir, "ra2", &log_path, now);
+        let (runtime, start) = start_in(&dir, "ra2", "ra2", &log_path, now);
         runtime.mark_clean();
         let session: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&runtime.session_path).unwrap()).unwrap();
@@ -1027,7 +1062,8 @@ mod tests {
         assert!(session.get("ended_at").is_some());
         assert_eq!(session["run_id"], start.run_id.unwrap());
 
-        let (_next, next_start) = start_in(&dir, "ra2", &log_path, now + Duration::from_secs(2));
+        let (_next, next_start) =
+            start_in(&dir, "ra2", "ra2", &log_path, now + Duration::from_secs(2));
         assert!(
             next_start
                 .warnings
@@ -1042,7 +1078,7 @@ mod tests {
     fn status_refreshes_do_not_turn_a_clean_session_unclean() {
         let dir = temp_log_dir("clean-status");
         let log_path = dir.join("ra2.log");
-        let (runtime, _start) = start_in(&dir, "ra2", &log_path, SystemTime::now());
+        let (runtime, _start) = start_in(&dir, "ra2", "ra2", &log_path, SystemTime::now());
         runtime.mark_clean();
         // These mirror the GPU-info update and the watchdog diagnostic-mode
         // refresh racing with a clean exit.

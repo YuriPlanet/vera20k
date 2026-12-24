@@ -814,6 +814,9 @@ fn decode_command_output(bytes: &[u8]) -> String {
 fn read_capped<R: std::io::Read>(mut reader: R, limit: usize) -> Vec<u8> {
     let mut out = Vec::new();
     let _ = reader.by_ref().take(limit as u64).read_to_end(&mut out);
+    // Keep draining past the cap so the child never blocks on a full pipe
+    // while `try_wait` waits for it to exit.
+    let _ = std::io::copy(&mut reader, &mut std::io::sink());
     out
 }
 
@@ -997,5 +1000,39 @@ mod tests {
         assert_eq!(read_tail(&path, 4).unwrap(), b"6789");
         assert_eq!(read_tail(&path, 100).unwrap(), b"0123456789");
         assert!(read_tail(&dir.path().join("missing.log"), 4).is_err());
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn capped_reader_drains_the_pipe_after_its_limit() {
+        use std::io::Read;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CountingReader {
+            remaining: usize,
+            consumed: Arc<AtomicUsize>,
+        }
+        impl Read for CountingReader {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.remaining == 0 {
+                    return Ok(0);
+                }
+                let count = self.remaining.min(buf.len());
+                buf[..count].fill(b'x');
+                self.remaining -= count;
+                self.consumed.fetch_add(count, Ordering::Relaxed);
+                Ok(count)
+            }
+        }
+
+        let consumed = Arc::new(AtomicUsize::new(0));
+        let reader = CountingReader {
+            remaining: 160,
+            consumed: Arc::clone(&consumed),
+        };
+        let output = read_capped(reader, 100);
+        assert_eq!(output.len(), 100);
+        assert_eq!(consumed.load(Ordering::Relaxed), 160);
     }
 }

@@ -164,13 +164,16 @@ the debug information separately and strip it from the shipped program:
 | macOS | `vera20k.dSYM` | `atos -o vera20k.dSYM/Contents/Resources/DWARF/vera20k -arch arm64 -l LOAD_ADDRESS 0xADDRESS` |
 | Linux | `vera20k.debug` (from `objcopy --only-keep-debug`) | `addr2line -e vera20k.debug -f -C 0xADDRESS` |
 
-The archive is uploaded as the private workflow artifact
+The archive is uploaded as the workflow artifact
 `symbols-vera20k-<version>-<platform>-<stamp>-<sha>` and kept for 90 days.
-`metadata.json` records the target, version, build stamp, commit, program
-SHA-256 and symbol SHA-256 values; `README.txt` lists the matching commands.
+Workflow artifacts follow the repository's access; do not attach them to a
+public release or issue. `metadata.json` records the target, version, build
+stamp, commit, and program and symbol SHA-256 values for the pre-signing build.
+Platform code-signing steps can change the executable bytes after collection;
+match symbols by their debug identifiers (PDB GUID, Mach-O UUID, or ELF debug
+data), which signing preserves. `README.txt` lists the matching commands.
 Installers never contain PDB, dSYM or `.debug` files. Symbols can expose source
-paths and internal names, so keep them private; use the matching binary whose
-SHA-256 equals `program_sha256`.
+paths and internal names, so keep them private.
 
 ## Queue, flush and overflow
 

@@ -99,7 +99,13 @@ pub fn init_file_logger(name: &str, take_instance_lock: bool) -> io::Result<Path
     let log_path = log_dir.join(format!("{name}.log"));
     // Read the previous session and create this run's crash directory before
     // the live log is rotated so a crash during startup still has an owner.
-    let start = crate::util::crash::begin_run(&log_dir, name, &log_path, SystemTime::now());
+    let start = crate::util::crash::begin_run(
+        &log_dir,
+        name,
+        crash_session_name(name, take_instance_lock),
+        &log_path,
+        SystemTime::now(),
+    );
 
     // `ra2.log` is the live file, like Forge's `latest.log`: every reader in
     // the game, the docs and the tooling follows this one path. Slice the
@@ -141,6 +147,16 @@ pub fn init_file_logger(name: &str, take_instance_lock: bool) -> io::Result<Path
         log::warn!(target: "crash", "{warning}");
     }
     Ok(log_path)
+}
+
+/// Capture harnesses log to the shared `ra2.log` but must not replace the
+/// running main game's `session.json`; they keep their own session file.
+fn crash_session_name<'a>(name: &'a str, take_instance_lock: bool) -> &'a str {
+    if name == "ra2" && !take_instance_lock {
+        "capture"
+    } else {
+        name
+    }
 }
 
 /// A live log past this size is sliced aside and a fresh `<name>.log` starts.
@@ -1541,9 +1557,16 @@ mod tests {
 
     use super::{
         EMERGENCY_LOG_MAX_BYTES, Filter, KEPT_LOG_RUNS, LogOnce, LogQueues, LogRing, RateLimited,
-        RollingFile, append_emergency, archive_live_log, claim_exception_dump, format_log_line,
-        prune_old_logs, utc_timestamp, utc_timestamp_millis,
+        RollingFile, append_emergency, archive_live_log, claim_exception_dump, crash_session_name,
+        format_log_line, prune_old_logs, utc_timestamp, utc_timestamp_millis,
     };
+
+    #[test]
+    fn capture_runs_use_a_session_name_that_cannot_replace_the_main_game() {
+        assert_eq!(crash_session_name("ra2", true), "ra2");
+        assert_eq!(crash_session_name("ra2", false), "capture");
+        assert_eq!(crash_session_name("map-picture", false), "map-picture");
+    }
 
     fn pinned_time() -> SystemTime {
         UNIX_EPOCH + Duration::from_secs(1_792_355_076)

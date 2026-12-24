@@ -134,11 +134,13 @@ token/password 字段替换为 `<redacted>`。二进制 minidump 按原样复制
 | macOS | `vera20k.dSYM` | `atos -o vera20k.dSYM/Contents/Resources/DWARF/vera20k -arch arm64 -l LOAD_ADDRESS 0xADDRESS` |
 | Linux | `vera20k.debug`（由 `objcopy --only-keep-debug` 生成） | `addr2line -e vera20k.debug -f -C 0xADDRESS` |
 
-符号作为私有工作流产物 `symbols-vera20k-<version>-<platform>-<stamp>-<sha>` 上传，
-保留 90 天。`metadata.json` 记录 target、version、build、commit、程序 SHA-256 与
-符号 SHA-256，`README.txt` 列出对应平台的命令。安装包不包含 PDB、dSYM 或 `.debug`
-文件。符号可能暴露源码路径和内部名称，请保持私有；符号化时使用 SHA-256 等于
-`program_sha256` 的同一份程序。
+符号作为工作流产物 `symbols-vera20k-<version>-<platform>-<stamp>-<sha>` 上传，
+保留 90 天，访问范围随仓库权限；不要把它们附到公开 release 或 issue。
+`metadata.json` 记录 target、version、build、commit 以及签名前构建产物的程序与
+符号 SHA-256，`README.txt` 列出对应平台的命令。平台签名步骤可能在归档后改变
+可执行文件字节；符号化时按调试标识（PDB GUID、Mach-O UUID 或 ELF 调试数据）
+匹配，签名会保留这些标识。安装包不包含 PDB、dSYM 或 `.debug` 文件。符号可能
+暴露源码路径和内部名称，请保持私有。
 
 ## 队列、刷盘与溢出
 
