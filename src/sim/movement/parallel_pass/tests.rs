@@ -4261,22 +4261,85 @@ fn active_tunnel_pre_dig_out_rise_is_pure_and_effect_boundary_stays_deferred() {
     assert_eq!(actual_z, expected_z);
     assert!(actual_z > Some(start.z), "the rise moved toward the ground");
 
-    // Starting below -50 with a step that crosses -50 spawns DIG_OUT effects.
+    // Starting below -50 with a step that crosses -50 spawns DIG_OUT effects
+    // in the deferred slot, in the same order and shape as the serial path.
     let crossing = DriveCoord { z: -60, ..start };
-    let (mut sim, rules, id) = tunnel_moving_fixture(TunnelState::PreDigOut, crossing, crossing, 0);
+    let (mut sim, mut rules, id) =
+        tunnel_moving_fixture(TunnelState::PreDigOut, crossing, crossing, 0);
+    rules.general.dig_sound = Some("DigOutSound".to_string());
     let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
     let candidates = [MoveCandidate::new(id, slot, false)];
-    let (admitted, deferred) = {
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
         let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
-        let plans = compute_movement_batch(&view, &candidates);
-        let mut rests = 0;
-        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+        compute_movement_batch(&view, &candidates)
     };
-    assert_eq!(admitted, vec![false]);
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
     assert_eq!(
-        deferred,
-        vec![0],
-        "crossing the surface-effect height stays serial"
+        plans.deferred(),
+        &[0],
+        "crossing the surface-effect height is committed in deferred order"
+    );
+    let step = *plans
+        .planned_tunnel(0)
+        .expect("the crossing frame is planned for ordered commit");
+    assert!(step.surface_dig_out);
+    assert!(
+        sim.sound_events.is_empty(),
+        "planning the crossing does not emit its DIG_OUT effects"
+    );
+    assert!(crate::sim::movement::apply_planned_tunnel_step(
+        &mut sim, id, slot, &step, &rules
+    ));
+    assert_eq!(
+        sim.sound_events.iter().count(),
+        1,
+        "the deferred crossing emits its DIG_OUT sound"
+    );
+    let actual_z = sim
+        .substrate
+        .entities
+        .get(id)
+        .unwrap()
+        .position
+        .exact_z_leptons();
+    let (mut serial, mut serial_rules, serial_id) =
+        tunnel_moving_fixture(TunnelState::PreDigOut, crossing, crossing, 0);
+    serial_rules.general.dig_sound = Some("DigOutSound".to_string());
+    serial.process_tunnel_locomotor(
+        serial_id,
+        &serial_rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let expected_z = serial
+        .substrate
+        .entities
+        .get(serial_id)
+        .unwrap()
+        .position
+        .exact_z_leptons();
+    assert_eq!(actual_z, expected_z);
+    assert_eq!(
+        sim.sound_events.iter().count(),
+        serial.sound_events.iter().count(),
+        "the deferred crossing matches the serial effect count"
     );
 }
 

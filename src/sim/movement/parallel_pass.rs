@@ -731,11 +731,11 @@ impl MovementScratch {
                             deferred.push(idx);
                             continue;
                         }
-                        // A Tunnel step with a shroud-deslect or damage-smoke tail keeps its
-                        // slot in the deferred loop, where the tail runs after the
-                        // planned state and pose commit.
+                        // A Tunnel step with a shroud-deselect or damage-smoke tail, or DIG_OUT
+                        // surface effects, keeps its slot in the deferred loop, where the
+                        // tail and effects run after the planned state and pose commit.
                         if let PureMove::TunnelStep { step } = update
-                            && step.run_tail
+                            && step.has_ordered_effects()
                         {
                             candidate.outcome = Motion::Skipped;
                             planned_tunnels.push((idx, *step));
