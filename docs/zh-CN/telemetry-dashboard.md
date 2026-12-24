@@ -54,6 +54,8 @@ Start-Process (Get-Content logs\dashboard-url.txt)
 - `events.jsonl`：AI 决策原因码（`team_creation.*`、`building.*`、`production.*`），带 tick、阵营、主体和三个细节数字，另有从快照观察到的 `derived.*` 状态转换标记。
 - `summary.json`、`digest.json` 和 `digest.md`：终局统计、胜负、降采样曲线和原因码计数，便于批量对比或直接把摘要发给分析模型。
 
+至少安排两台电脑并加上 `--watchers 1`，当场上只剩一方时，报告会记录获胜电脑的席位。没有观察者的离线基准测试只统计指定时长内的数据，不判定胜负。每次运行请选择新的报告目录，已有的报告文件不会被覆盖。
+
 记录器只观察模拟过程，不改变命令、计时器或随机数序列。要对比两套 AI 配置，可将下面的示例保存为 `experiment.json`，与待测的 AI 参数文件放在同一目录。
 
 ```json

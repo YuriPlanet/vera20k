@@ -85,6 +85,12 @@ structured record:
   downsampled curves and reason-code counts for batch comparison or sending
   the compact digest to an analysis model.
 
+Use `--watchers 1` with at least two computers to record the winning
+computer seats when only one side survives. Without an observer, an
+offline benchmark records statistics for its tick budget without
+determining a winner. Choose a fresh report directory for each run.
+Existing report files are never overwritten.
+
 The recorder observes the simulation without changing commands, timers or
 random draws. To compare two AI profiles, save this example as `experiment.json`
 beside the candidate's tuning file.

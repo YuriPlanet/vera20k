@@ -20,7 +20,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
-use std::io::{BufWriter, Write};
+use std::io::{BufWriter, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -454,6 +454,7 @@ pub struct AiMatchRecorder {
     meta: MatchMeta,
     sample_every: u64,
     tick_ms: u32,
+    meta_out: File,
     samples_out: BufWriter<File>,
     events_out: BufWriter<File>,
     houses_by_name: BTreeMap<String, HouseMeta>,
@@ -487,9 +488,21 @@ impl AiMatchRecorder {
     ) -> Result<Self, String> {
         let dir = dir.into();
         fs::create_dir_all(&dir).map_err(|error| format!("create {}: {error}", dir.display()))?;
-        let samples_out = File::create(dir.join("samples.jsonl"))
+        // A batch may already have opened its log here. Never replace any of
+        // a previous recording's files, even if it stopped before finalization.
+        for name in ["meta.json", "samples.jsonl", "events.jsonl", "summary.json", "digest.json", "digest.md"] {
+            let path = dir.join(name);
+            match fs::symlink_metadata(&path) {
+                Ok(_) => return Err(format!("report file already exists: {}", path.display())),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(format!("inspect {}: {error}", path.display())),
+            }
+        }
+        let meta_out = File::create_new(dir.join("meta.json"))
+            .map_err(|error| format!("create meta.json: {error}"))?;
+        let samples_out = File::create_new(dir.join("samples.jsonl"))
             .map_err(|error| format!("create samples.jsonl: {error}"))?;
-        let events_out = File::create(dir.join("events.jsonl"))
+        let events_out = File::create_new(dir.join("events.jsonl"))
             .map_err(|error| format!("create events.jsonl: {error}"))?;
         let mut houses_by_name = BTreeMap::new();
         let mut house_order = Vec::new();
@@ -499,7 +512,8 @@ impl AiMatchRecorder {
             house_order.push(house.name.clone());
             house_stats.insert(house.name.clone(), HouseDigestState::default());
         }
-        let recorder = Self {
+        let mut recorder = Self {
+            meta_out,
             dir,
             meta,
             sample_every: sample_every.max(1),
@@ -614,11 +628,9 @@ impl AiMatchRecorder {
         let digest = self.build_digest(&summary);
         write_json(&self.dir.join("summary.json"), &summary)?;
         write_json(&self.dir.join("digest.json"), &digest)?;
-        fs::write(
-            self.dir.join("digest.md"),
-            digest_markdown(&summary, &digest),
-        )
-        .map_err(|error| format!("write digest.md: {error}"))?;
+        File::create_new(self.dir.join("digest.md"))
+            .and_then(|mut file| file.write_all(digest_markdown(&summary, &digest).as_bytes()))
+            .map_err(|error| format!("write digest.md: {error}"))?;
         self.write_meta()
             .map_err(|error| format!("write meta.json: {error}"))?;
         Ok(self.dir.clone())
@@ -630,9 +642,11 @@ impl AiMatchRecorder {
         }
     }
 
-    fn write_meta(&self) -> std::io::Result<()> {
-        write_json(&self.dir.join("meta.json"), &self.meta)
-            .map_err(|error| std::io::Error::other(error))
+    fn write_meta(&mut self) -> std::io::Result<()> {
+        let bytes = serde_json::to_vec_pretty(&self.meta).map_err(std::io::Error::other)?;
+        self.meta_out.rewind()?;
+        self.meta_out.write_all(&bytes)?;
+        self.meta_out.set_len(bytes.len() as u64)
     }
 
     fn emit_event(&mut self, event: ReportEvent) {
@@ -776,32 +790,22 @@ impl AiMatchRecorder {
                 }
             }
         }
-        if !self.decided
-            && let Some(winners) = sim.network_match_winners()
-        {
+        // The network result lists human winners. In an observed match it
+        // tells us when play ends, while the surviving computers decide the score.
+        if !self.decided && sim.network_match_winners().is_some() {
             self.decided = true;
-            for owner in winners {
-                let name = sim.resolve(owner).to_owned();
-                if let Some(meta) = self.houses_by_name.get(&name) {
-                    if let Some(seat) = meta.seat {
-                        self.winner_seats.push(seat);
-                    }
-                    self.winners.push(name);
-                } else {
-                    self.winners.push(name);
+            for &owner in sim.houses().order() {
+                let Some(house) = sim.houses().get(&owner) else { continue };
+                if house.is_defeated() || house.is_human() || house.multiplay_passive() {
+                    continue;
+                }
+                let name = sim.resolve(owner);
+                if let Some(meta) = self.houses_by_name.get(name) {
+                    self.winners.push(name.to_owned());
+                    self.winner_seats.extend(meta.seat);
                 }
             }
-            let remaining = sim
-                .houses()
-                .order()
-                .iter()
-                .filter(|&&owner| {
-                    let Some(house) = sim.houses().get(&owner) else {
-                        return false;
-                    };
-                    !house.is_defeated() && !house.is_human() && !house.multiplay_passive()
-                })
-                .count() as i64;
+            let remaining = self.winners.len() as i64;
             self.emit_derived(
                 tick,
                 "(match)",
@@ -1245,7 +1249,9 @@ fn downsample<T: Clone>(items: &[T], limit: usize) -> Vec<T> {
 fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(value)
         .map_err(|error| format!("serialize {}: {error}", path.display()))?;
-    fs::write(path, bytes).map_err(|error| format!("write {}: {error}", path.display()))
+    File::create_new(path)
+        .and_then(|mut file| file.write_all(&bytes))
+        .map_err(|error| format!("write {}: {error}", path.display()))
 }
 
 fn category_label(category: EntityCategory) -> &'static str {
@@ -1797,6 +1803,19 @@ mod tests {
         assert!(md.contains("Computer1"));
         assert!(md.contains("factory_idle"));
         let _ = recorder;
+    }
+
+    #[test]
+    fn earlier_reports_survive_a_reused_directory() {
+        for name in ["meta.json", "samples.jsonl", "events.jsonl", "summary.json", "digest.json", "digest.md"] {
+            let dir = tempfile::tempdir().unwrap();
+            let old = dir.path().join(name);
+            fs::write(&old, "previous run").unwrap();
+            let meta = MatchMeta::new("arena".into(), 7, "skirmish".into(), 66, 10, 1, vec![], serde_json::json!({}));
+            assert!(AiMatchRecorder::create(dir.path(), meta, 66, 1).is_err());
+            assert_eq!(fs::read_to_string(old).unwrap(), "previous run");
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
     }
 
     #[test]

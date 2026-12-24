@@ -531,6 +531,76 @@ mod tests {
     }
 
     #[test]
+    fn observed_match_scores_the_surviving_computer_in_both_seat_orders() {
+        use crate::headless_scenario::ai_report::{AiMatchRecorder, HouseMeta, MatchMeta};
+        use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+        use crate::sim::{
+            house_state::HouseState, scenario_session::ScenarioGameMode, world::Simulation,
+        };
+        let root = tempfile::tempdir().unwrap();
+        let input = root.path().join("config.json");
+        let out = root.path().join("comparison");
+        let mut config = example();
+        config["computers"] = json!(2);
+        config["seeds"] = json!([17]);
+        fs::write(&input, config.to_string()).unwrap();
+        run(&input, &out, false, Some(1), None, |_, dir| {
+            let mut sim = Simulation::new();
+            crate::headless_scenario::attach_sim_drivers(&mut sim);
+            sim.session_mut_for_test()
+                .set_game_mode(ScenarioGameMode::Lan);
+            let observer = sim.intern("Observer");
+            let mut spectator = HouseState::new(observer, 0, None, true, 0, 10);
+            spectator.set_is_defeated_for_test(true);
+            sim.houses_mut_for_test().register(spectator);
+            sim.session_mut_for_test()
+                .install_multiplayer_house_identity(
+                    crate::skirmish_modes::MpModeClass::Battle,
+                    vec![observer],
+                );
+            let mut houses = Vec::new();
+            for seat in 1..=2 {
+                let owner = sim.intern(&format!("Computer{seat}"));
+                sim.houses_mut_for_test()
+                    .register(HouseState::new(owner, 0, None, false, 500, 10));
+                houses
+                    .push(HouseMeta::from_sim(&sim, owner, Some(seat), "computer".into()).unwrap());
+            }
+            assert!(sim.network_match_winners().is_none());
+            let loser = sim.intern("Computer2");
+            sim.houses_mut_for_test()
+                .get_mut(&loser)
+                .unwrap()
+                .set_is_defeated_for_test(true);
+            assert_eq!(sim.network_match_winners(), Some(Vec::new()));
+            let rules = RuleSet::from_ini(&IniFile::from_str("")).unwrap();
+            let meta = MatchMeta::new(
+                "arena.map".into(),
+                17,
+                "skirmish".into(),
+                66,
+                9000,
+                1,
+                houses,
+                json!({}),
+            );
+            let recorder = AiMatchRecorder::create(dir, meta, 66, 1).map_err(anyhow::Error::msg)?;
+            recorder
+                .finalize(&sim, &rules, None, 0, None)
+                .map_err(anyhow::Error::msg)?;
+            Ok(())
+        })
+        .unwrap();
+        let report: Value =
+            serde_json::from_slice(&fs::read(out.join("batch_summary.json")).unwrap()).unwrap();
+        for name in ["baseline", "candidate"] {
+            assert_eq!(report["contestants"][name]["wins"], 1);
+            assert_eq!(report["contestants"][name]["losses"], 1);
+            assert_eq!(report["contestants"][name]["draws"], 0);
+        }
+    }
+
+    #[test]
     fn invalid_plans_cannot_pick_programs_redirect_output_or_alias_runs() {
         let mut doc = example();
         doc["engine"] = json!("other");
