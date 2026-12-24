@@ -283,9 +283,6 @@ pub(crate) fn plan_jumpjet_step(
     // shared tail after the Location write.
     let start_cell = host.cell_of_xy([xy[0], xy[1]]);
     let end_cell = host.cell_of_xy([host.location[0], host.location[1]]);
-    if initial_phase == STATE_DESCEND && start_cell != end_cell {
-        return None;
-    }
     let mut cell_tail = false;
     if start_cell != end_cell {
         let here = (entity.position.rx(), entity.position.ry());
@@ -430,11 +427,11 @@ pub(crate) fn apply_planned_jumpjet_step(
             &sim.interner,
         );
     }
-    if step.mark_put {
-        sim.foot_mark_put(id, rules, Some(rules.overlay_registry()));
-    }
     if cell_changed {
         sim.jumpjet_after_cell_change(id, rules);
+    }
+    if step.mark_put {
+        sim.foot_mark_put(id, rules, Some(rules.overlay_registry()));
     }
     let byte_needs_set = sim
         .substrate
