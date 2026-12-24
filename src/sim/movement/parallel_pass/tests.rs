@@ -6515,7 +6515,7 @@ fn active_hover_same_cell_step_with_shove_turn_is_pure_and_matches_serial() {
 }
 
 #[test]
-fn active_hover_cell_crossing_stays_deferred() {
+fn active_hover_cell_crossing_replays_in_deferred_order_and_matches_serial() {
     let start = DriveCoord {
         x: 24 * 256 + 128,
         y: 24 * 256,
@@ -6528,19 +6528,408 @@ fn active_hover_cell_crossing_stays_deferred() {
     };
     let (mut sim, rules, id) = hover_moving_fixture(start, head);
     let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
-    let candidates = [MoveCandidate::new(id, slot, false)];
-    let (admitted, deferred) = {
-        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
-        let plans = compute_movement_batch(&view, &candidates);
-        let mut rests = 0;
-        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
-    };
-    assert_eq!(admitted, vec![false]);
-    assert_eq!(
-        deferred,
-        vec![0],
-        "a Hover step crossing a cell marks and unmarks its cell list serially"
+    let old_key = RawCellKey::Real(24, 24);
+    let new_key = RawCellKey::Real(24, 23);
+    assert_ne!(
+        sim.substrate
+            .raw_cell_occupation
+            .bits_at(old_key, MovementLayer::Ground)
+            & VEHICLE_OCCUPATION_BIT,
+        0
     );
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
+    assert_eq!(plans.deferred(), &[0]);
+    let plan = plans
+        .planned_hover(0)
+        .expect("a cross-cell Hover step records its Mark pair and destination cell")
+        .clone();
+    assert!(plan.cross_cell);
+    assert_eq!(
+        plan.location.map(coord_cell),
+        Some((24, 23)),
+        "the planned step crosses to the head's cell"
+    );
+    assert_eq!(
+        sim.substrate
+            .raw_cell_occupation
+            .bits_at(old_key, MovementLayer::Ground)
+            & VEHICLE_OCCUPATION_BIT,
+        0x20,
+        "planning must not remove the old cell's Mark"
+    );
+    assert_eq!(
+        sim.substrate
+            .raw_cell_occupation
+            .bits_at(new_key, MovementLayer::Ground)
+            & VEHICLE_OCCUPATION_BIT,
+        0,
+        "planning must not add the new cell's Mark"
+    );
+    assert_eq!(
+        coord_cell(crate::sim::movement::ground_pose::position_world_coord(
+            &sim.substrate.entities.get(id).unwrap().position
+        )),
+        (24, 24)
+    );
+    assert!(crate::sim::movement::hover::apply_planned_hover_step(
+        &mut sim,
+        id,
+        slot,
+        &plan,
+        &rules,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    assert_eq!(
+        coord_cell(crate::sim::movement::ground_pose::position_world_coord(
+            &sim.substrate.entities.get(id).unwrap().position
+        )),
+        (24, 23),
+        "the deferred commit moves the Hover into the destination cell"
+    );
+
+    let (mut serial, serial_rules, serial_id) = hover_moving_fixture(start, head);
+    serial
+        .process_hover_locomotor(
+            serial_id,
+            &serial_rules,
+            Some(serial_rules.overlay_registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(
+        actual.locomotor.as_ref().unwrap().hover_runtime(),
+        expected.locomotor.as_ref().unwrap().hover_runtime()
+    );
+    assert_eq!(
+        (
+            actual.position.rx(),
+            actual.position.ry(),
+            actual.position.exact_z_leptons()
+        ),
+        (
+            expected.position.rx(),
+            expected.position.ry(),
+            expected.position.exact_z_leptons()
+        )
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .body_facing_current(id, sim.session.binary_frame()),
+        serial
+            .substrate
+            .entities
+            .body_facing_current(serial_id, serial.session.binary_frame())
+    );
+    assert_eq!(
+        sim.substrate.entities.status(id).unwrap().cell_marked(),
+        serial
+            .substrate
+            .entities
+            .status(serial_id)
+            .unwrap()
+            .cell_marked()
+    );
+    for key in [old_key, new_key] {
+        for layer in [MovementLayer::Ground, MovementLayer::Bridge] {
+            assert_eq!(
+                sim.substrate.raw_cell_occupation.bits_at(key, layer),
+                serial.substrate.raw_cell_occupation.bits_at(key, layer)
+            );
+        }
+    }
+}
+
+#[test]
+fn active_hover_simple_arrival_resumes_occupation_and_matches_serial() {
+    let start = DriveCoord {
+        x: 24 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 100,
+    };
+    let head = DriveCoord {
+        x: 24 * 256 + 128 + 4,
+        y: 24 * 256 + 128,
+        z: 0,
+    };
+    let setup = || {
+        let (mut sim, rules, id) = hover_moving_fixture(start, head);
+        let hover = sim
+            .substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .locomotor
+            .as_mut()
+            .unwrap()
+            .hover_runtime_mut()
+            .unwrap();
+        hover.assign_destination(None);
+        (sim, rules, id)
+    };
+    let (mut sim, rules, id) = setup();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    assert!(!sim.substrate.entities.foot_occupation_enabled_at(slot));
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
+    assert_eq!(plans.deferred(), &[0]);
+    let plan = plans
+        .planned_hover(0)
+        .expect("a coasting arrival records its occupation resume and cleared head")
+        .clone();
+    assert!(plan.resume_occupation);
+    assert_eq!(plan.release_occupation, None);
+    assert!(plan.runtime.head().is_none());
+    assert!(
+        !sim.substrate.entities.foot_occupation_enabled_at(slot),
+        "planning must not resume the location claim"
+    );
+    assert!(crate::sim::movement::hover::apply_planned_hover_step(
+        &mut sim,
+        id,
+        slot,
+        &plan,
+        &rules,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    assert!(
+        sim.substrate.entities.foot_occupation_enabled_at(slot),
+        "the deferred arrival resumes the location claim"
+    );
+
+    let (mut serial, serial_rules, serial_id) = setup();
+    serial
+        .process_hover_locomotor(
+            serial_id,
+            &serial_rules,
+            Some(serial_rules.overlay_registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(
+        actual.locomotor.as_ref().unwrap().hover_runtime(),
+        expected.locomotor.as_ref().unwrap().hover_runtime()
+    );
+    assert_eq!(
+        (
+            actual.position.rx(),
+            actual.position.ry(),
+            actual.position.exact_z_leptons()
+        ),
+        (
+            expected.position.rx(),
+            expected.position.ry(),
+            expected.position.exact_z_leptons()
+        )
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .body_facing_current(id, sim.session.binary_frame()),
+        serial
+            .substrate
+            .entities
+            .body_facing_current(serial_id, serial.session.binary_frame())
+    );
+    assert_eq!(
+        sim.substrate.entities.foot_occupation_enabled_at(slot),
+        serial.substrate.entities.foot_occupation_enabled_at(
+            serial
+                .substrate
+                .entities
+                .get_in_hot_slot(serial_id)
+                .unwrap()
+                .0
+        )
+    );
+}
+
+#[test]
+fn active_hover_in_cell_restart_sets_full_speed_and_matches_serial() {
+    let start = DriveCoord {
+        x: 24 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 100,
+    };
+    let head = DriveCoord {
+        x: 24 * 256 + 128 + 100,
+        y: 24 * 256 + 128,
+        z: 0,
+    };
+    let setup = || {
+        let (mut sim, rules, id) = hover_moving_fixture(start, head);
+        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        entity
+            .foot_speed
+            .set_speed_fraction(crate::util::fixed_math::SIM_ZERO);
+        let hover = entity
+            .locomotor
+            .as_mut()
+            .unwrap()
+            .hover_runtime_mut()
+            .unwrap();
+        hover.assign_destination(None);
+        hover.set_head(Some(head));
+        (sim, rules, id)
+    };
+    let (mut sim, rules, id) = setup();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
+    assert_eq!(plans.deferred(), &[0]);
+    let plan = plans
+        .planned_hover(0)
+        .expect("a stopped Hover facing its in-cell head records the restart")
+        .clone();
+    assert!(plan.set_full_speed);
+    assert_eq!(plan.release_head, Some(head));
+    assert!(plan.runtime.head().is_none());
+    assert!(!plan.cross_cell);
+    assert!(
+        sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .foot_speed
+            .native_applied_fraction()
+            .bits()
+            == crate::util::native_x87::NativeF64Bits::POSITIVE_ZERO.bits(),
+        "planning must not set the owner's speed fraction"
+    );
+    assert!(crate::sim::movement::hover::apply_planned_hover_step(
+        &mut sim,
+        id,
+        slot,
+        &plan,
+        &rules,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .foot_speed
+            .native_applied_fraction()
+            .bits(),
+        crate::util::native_x87::NativeF64Bits::ONE.bits(),
+        "the deferred restart sets the owner's speed fraction to one"
+    );
+
+    let (mut serial, serial_rules, serial_id) = setup();
+    serial
+        .process_hover_locomotor(
+            serial_id,
+            &serial_rules,
+            Some(serial_rules.overlay_registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(
+        actual.locomotor.as_ref().unwrap().hover_runtime(),
+        expected.locomotor.as_ref().unwrap().hover_runtime()
+    );
+    assert_eq!(
+        (
+            actual.position.rx(),
+            actual.position.ry(),
+            actual.position.exact_z_leptons()
+        ),
+        (
+            expected.position.rx(),
+            expected.position.ry(),
+            expected.position.exact_z_leptons()
+        )
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .body_facing_current(id, sim.session.binary_frame()),
+        serial
+            .substrate
+            .entities
+            .body_facing_current(serial_id, serial.session.binary_frame())
+    );
+    let raw = |s: &Simulation, owner: u64| {
+        let cell = coord_cell(crate::sim::movement::ground_pose::position_world_coord(
+            &s.substrate.entities.get(owner).unwrap().position,
+        ));
+        s.substrate.raw_cell_occupation.bits_at(
+            RawCellKey::Real(cell.0 as u16, cell.1 as u16),
+            MovementLayer::Ground,
+        )
+    };
+    assert_eq!(raw(&sim, id), raw(&serial, serial_id));
 }
 
 fn tunnel_moving_fixture(

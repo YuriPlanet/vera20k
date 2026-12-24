@@ -411,6 +411,30 @@ fn hover_foot_speed(
     )
 }
 
+fn hover_foot_speed_full(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    id: u64,
+    rules: &RuleSet,
+) -> i32 {
+    let Some(entity) = entities.get(id) else {
+        return 0;
+    };
+    let object = interner.object_type(entity.type_ref(), rules);
+    let adjusted = super::super::foot_speed::adjusted_speed(
+        entity,
+        object,
+        rules.general.veteran_speed,
+        houses,
+    );
+    super::super::foot_speed::owner_current_speed_from_native_fraction(
+        adjusted,
+        crate::util::native_x87::NativeF64Bits::ONE,
+        entity.effect_speed_multiplier(),
+    )
+}
+
 impl Simulation {
     /// The tail of Move_To 0x00514D90 ([`HoverMoveTo::PathStepOwed`]):
     /// `Path_And_Arrival(0)` then `ProcessMovement(1)` (0x00514E85..0x00514E92
@@ -1423,16 +1447,38 @@ pub(crate) struct HoverMovePlan {
     pub(crate) shove_facing: Option<u16>,
     pub(crate) height: i32,
     pub(crate) on_bridge: bool,
+    /// Whether this step crosses a cell boundary. The deferred commit runs
+    /// Mark(REMOVE), `foot_set_location`, the destination cell's bridge/deck
+    /// fields and Mark(PUT) in that serial order.
+    pub(crate) cross_cell: bool,
+    /// Destination cell ground level and high-bridge deck stored with
+    /// `store_cell_level_on_deck` on a cross-cell step.
+    pub(crate) cell_surface: Option<(u8, Option<i16>)>,
     /// The location step moves OpenTopped riders or a parasite follower, so
     /// the deferred commit replays `foot_set_location` before setting height.
     pub(crate) follows_tail: bool,
+    /// A simple arrival resumes Foot occupation and clears path blockage
+    /// before the step; the deferred commit replays those writes first.
+    pub(crate) resume_occupation: bool,
+    /// A stopped Hover facing its head restarts at full Fuel speed: the serial
+    /// host sets `foot_speed` to one and computes the post-restart step from
+    /// that full fraction.
+    pub(crate) set_full_speed: bool,
+    /// The old head's raw claim released by the restart's ProcessMovement.
+    pub(crate) release_head: Option<DriveCoord>,
     pub(crate) release_occupation: Option<DriveCoord>,
     pub(crate) drop_as_bomb: bool,
 }
 
 impl HoverMovePlan {
     pub(crate) fn has_ordered_effects(&self) -> bool {
-        self.release_occupation.is_some() || self.drop_as_bomb || self.follows_tail
+        self.release_occupation.is_some()
+            || self.drop_as_bomb
+            || self.follows_tail
+            || self.cross_cell
+            || self.resume_occupation
+            || self.set_full_speed
+            || self.release_head.is_some()
     }
 }
 
@@ -1455,7 +1501,9 @@ pub(crate) fn commit_hover_move_fields(
             applied = true;
         }
         if !step.follows_tail {
-            if let Some(location) = step.location {
+            if let Some(location) = step.location
+                && !step.cross_cell
+            {
                 entity.position.put_location(location);
             }
             if let Some(facing) = step.body_facing {
@@ -1549,6 +1597,28 @@ pub(crate) fn apply_planned_hover_step(
     {
         return false;
     }
+    if step.resume_occupation {
+        sim.substrate.entities.resume_foot_occupation(id);
+        if let Some(entity) = sim.substrate.entities.get_mut(id) {
+            entity.navigation.path_runtime_mut().clear_blockage();
+        }
+    }
+    if step.set_full_speed
+        && let Some(entity) = sim.substrate.entities.get_mut(id)
+    {
+        entity.foot_speed.set_speed_fraction(SIM_ONE);
+    }
+    if let Some(head) = step.release_head {
+        Simulation::track_raw_mark_at(
+            &mut sim.substrate,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            id,
+            head,
+            false,
+            rules.ares_form(),
+        );
+    }
     if let Some(coord) = step.release_occupation {
         Simulation::track_raw_mark_at(
             &mut sim.substrate,
@@ -1563,6 +1633,27 @@ pub(crate) fn apply_planned_hover_step(
         if let Some(entity) = sim.substrate.entities.get_mut(id) {
             entity.navigation.path_runtime_mut().clear_blockage();
         }
+    }
+    if step.cross_cell
+        && let Some(location) = step.location
+    {
+        sim.foot_mark_remove(id, rules, Some(rules.overlay_registry()));
+        crate::sim::movement::ground_pose::foot_set_location(
+            &mut sim.substrate.entities,
+            id,
+            location,
+            rules,
+            &sim.interner,
+        );
+        if let Some((level, deck)) = step.cell_surface
+            && let Some((entity, status)) = sim.substrate.entities.get_mut_with_status(id)
+        {
+            status.on_bridge_mut().store(step.on_bridge);
+            entity
+                .position
+                .store_cell_level_on_deck(level, step.on_bridge, deck);
+        }
+        sim.foot_mark_put(id, rules, Some(rules.overlay_registry()));
     }
     if !commit_hover_move_fields(
         &mut sim.substrate.entities,
@@ -1656,7 +1747,7 @@ pub(crate) fn plan_hover_move_step(
             look_ahead.y.wrapping_sub(foot.y),
         )
     });
-    let speed = next.step_leptons(hover_foot_speed(
+    let mut speed = next.step_leptons(hover_foot_speed(
         entry.entities,
         entry.interner,
         entry.houses,
@@ -1669,35 +1760,96 @@ pub(crate) fn plan_hover_move_step(
         head_now.y.wrapping_sub(foot.y),
     );
     let aligned = next.facing_current(frame) == desired;
+    let mut set_full_speed = false;
+    let mut release_head = None;
     if speed == 0 && aligned {
-        return None;
+        let simple = hover.destination().is_none()
+            && path_word(entity, 0).is_none()
+            && !entity.parasite().is_paralyzed(frame)
+            && next
+                .head()
+                .is_some_and(|head| coord_cell(head) == coord_cell(foot));
+        if !simple {
+            return None;
+        }
+        next.request_full_speed();
+        release_head = next.take_head();
+        set_full_speed = true;
+        speed = next.step_leptons(hover_foot_speed_full(
+            entry.entities,
+            entry.interner,
+            entry.houses,
+            id,
+            rules,
+        ));
+    }
+    let head_after = null_coord(next.head());
+    let reach = native_xy_distance(
+        foot.x.wrapping_sub(head_after.x),
+        foot.y.wrapping_sub(head_after.y),
+    );
+    let mut resume_occupation = false;
+    if speed >= reach {
+        let simple = hover.destination().is_none()
+            && path_word(entity, 0).is_none()
+            && entity.seldom.radio_contacts.slot(0).is_none()
+            && coord_cell(foot) != (0, 0);
+        if !simple {
+            return None;
+        }
+        next.clear_pushed();
+        next.clear_head();
+        resume_occupation = true;
     }
     let release_occupation =
-        (speed > 0 && entry.entities.foot_occupation_enabled_at(slot)).then_some(foot);
-    let reach = native_xy_distance(
-        foot.x.wrapping_sub(head_now.x),
-        foot.y.wrapping_sub(head_now.y),
-    );
-    if speed >= reach {
-        return None;
-    }
+        (speed > 0 && next.head().is_some() && entry.entities.foot_occupation_enabled_at(slot))
+            .then_some(foot);
     let mut position = entity.position;
     let mut location = None;
+    let mut cross_cell = false;
     if speed > 0 {
         let facing = next.facing_current(frame);
         let [x, y] =
             crate::util::native_trig::facing_step_world_xy([foot.x, foot.y], facing, speed);
         let stepped = DriveCoord { x, y, z: foot.z };
         if coord_cell(stepped) != coord_cell(foot) {
-            return None;
+            if rules.blocks_hover_slide_into_impassable() {
+                return None;
+            }
+            cross_cell = true;
         }
         position.put_location(stepped);
         location = Some(stepped);
     }
+    let mut on_bridge = status.on_bridge();
+    let mut cell_surface = None;
+    if cross_cell {
+        let stepped = location?;
+        if let Some(terrain) = terrain {
+            let cells = NativeCellQuery::canonical(terrain);
+            let entered = cells.lookup_world(stepped.x, stepped.y);
+            let structural = cells.flags(entered) & 0x100 != 0;
+            let before = ground_pose::position_world_coord(&position);
+            let height_before = if position.exact_z_leptons().is_some() {
+                super::super::air_movement::object_height_in_query(before, on_bridge, Some(&cells))
+            } else {
+                0
+            };
+            let reaches_deck = ground_pose::corrected_deck_z(terrain, entered)
+                .map_or(height_before >= BRIDGE_DECK_HEIGHT_LEPTONS, |deck| {
+                    stepped.z >= deck
+                });
+            on_bridge = structural && (on_bridge || reaches_deck);
+            let level = cells.ground_fields(entered).0;
+            let deck = terrain.corrected_high_bridge_deck_at(entered);
+            position.store_cell_level_on_deck(level, on_bridge, deck);
+            cell_surface = Some((level, deck));
+        }
+    }
     let at = ground_pose::position_world_coord(&position);
     let height = if position.exact_z_leptons().is_some() {
         let cells = terrain.map(NativeCellQuery::canonical);
-        super::super::air_movement::object_height_in_query(at, status.on_bridge(), cells.as_ref())
+        super::super::air_movement::object_height_in_query(at, on_bridge, cells.as_ref())
     } else {
         0
     };
@@ -1712,7 +1864,7 @@ pub(crate) fn plan_hover_move_step(
     let powered = loco.is_powered();
     let scenario_id = entity.native_unique_id();
     let visible = next.altitude_step(height, climbing, scenario_id, frame as i32, powered, rules);
-    position.set_height(status.on_bridge(), visible, terrain, None);
+    position.set_height(on_bridge, visible, terrain, None);
     let was_spinning = hover.is_shove_turning();
     let mut facing_state = entry.entities.body_facing(id)?;
     if let Some(target) = body_facing {
@@ -1752,8 +1904,13 @@ pub(crate) fn plan_hover_move_step(
         body_facing,
         shove_facing,
         height: visible,
-        on_bridge: status.on_bridge(),
-        follows_tail: has_followers && location.is_some(),
+        on_bridge,
+        cross_cell,
+        cell_surface,
+        follows_tail: !cross_cell && has_followers && location.is_some(),
+        resume_occupation,
+        set_full_speed,
+        release_head,
         release_occupation,
         drop_as_bomb,
     })
