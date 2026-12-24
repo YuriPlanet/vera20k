@@ -1402,23 +1402,28 @@ pub(crate) fn plan_hover_idle_step(
     })
 }
 
-/// A moving Hover frame whose speed update, same-cell position step and
-/// altitude controller have no path, occupancy or shove side effects.
+/// A moving Hover frame whose speed update, same-cell position step, altitude
+/// controller and shove-turn spin tail have no path, occupancy or bomb side
+/// effects.
 #[derive(Debug, Clone)]
 pub(crate) struct HoverMovePlan {
     pub(crate) runtime: HoverRuntime,
     pub(crate) location: Option<DriveCoord>,
     pub(crate) body_facing: Option<u16>,
+    /// Body facing snap from a powered shove turn (514AE5..514B47), applied
+    /// after the speed update's steering write.
+    pub(crate) shove_facing: Option<u16>,
     pub(crate) height: i32,
     pub(crate) on_bridge: bool,
 }
 
 /// Plan `HoverLocomotionClass::Process` for a moving Hover whose step stays in
 /// its cell and whose speed/arrival paths do not run. Rejects the first moving
-/// frame's occupation release, cell crossings, shove turns, and arrivals so
-/// the ordered Process keeps those effects. With FixOriginalBugs enabled the
-/// slide refusal is read-only and returns early for a same-cell step, so this
-/// planner's same-cell guarantee already covers it.
+/// frame's occupation release, cell crossings and arrivals, and shove turns
+/// that end over water, so the ordered Process keeps those effects. With
+/// FixOriginalBugs enabled the slide refusal is read-only and returns early
+/// for a same-cell step, so this planner's same-cell guarantee already covers
+/// it.
 pub(crate) fn plan_hover_move_step(
     entry: crate::sim::world::EntryReadContext<'_>,
     id: u64,
@@ -1432,7 +1437,7 @@ pub(crate) fn plan_hover_move_step(
     }
     let loco = entity.locomotor.as_ref()?;
     let hover = loco.hover_runtime()?;
-    if !hover.is_moving() || hover.head().is_none() || hover.is_shove_turning() {
+    if !hover.is_moving() || hover.head().is_none() {
         return None;
     }
     if entity.parasite().eater().is_some()
@@ -1529,10 +1534,47 @@ pub(crate) fn plan_hover_move_step(
     let scenario_id = entity.native_unique_id();
     let visible = next.altitude_step(height, climbing, scenario_id, frame as i32, powered, rules);
     position.set_height(status.on_bridge(), visible, terrain, None);
+    let was_spinning = hover.is_shove_turning();
+    let mut facing_state = entry.entities.body_facing(id)?;
+    if let Some(target) = body_facing {
+        facing_state.set(target, frame);
+    }
+    let shove_facing = if was_spinning {
+        // 514AE5..514B47 runs after 513D20 set the altitude.
+        let post_height = if position.exact_z_leptons().is_some() {
+            let post_at = ground_pose::position_world_coord(&position);
+            let cells = terrain.map(NativeCellQuery::canonical);
+            super::super::air_movement::object_height_in_query(
+                post_at,
+                status.on_bridge(),
+                cells.as_ref(),
+            )
+        } else {
+            0
+        };
+        if powered || post_height > 0 {
+            let steps = hover.shove_steps();
+            let current = facing_state.current(frame);
+            next.pay_shove_steps(steps.signum());
+            Some(current.wrapping_add((steps << 8) as u16))
+        } else {
+            next.stop_shove_turning();
+            None
+        }
+    } else {
+        None
+    };
+    if was_spinning
+        && !next.is_shove_turning()
+        && hover_shove_end_drops(ground_pose::position_world_coord(&position), terrain)
+    {
+        return None;
+    }
     Some(HoverMovePlan {
         runtime: next,
         location,
         body_facing,
+        shove_facing,
         height: visible,
         on_bridge: status.on_bridge(),
     })

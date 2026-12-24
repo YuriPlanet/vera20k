@@ -3305,6 +3305,9 @@ fn apply_pure_one(
                 if let Some(facing) = step.body_facing {
                     hot.body_facing_mut().set(facing, binary_frame);
                 }
+                if let Some(facing) = step.shove_facing {
+                    hot.body_facing_mut().snap(facing, binary_frame);
+                }
                 entity
                     .position
                     .set_height(step.on_bridge, step.height, resolved_terrain, None);
