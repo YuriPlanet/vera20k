@@ -85,10 +85,38 @@ structured record:
   downsampled curves and reason-code counts for batch comparison or sending
   the compact digest to an analysis model.
 
-Recording is observation only: it does not touch simulation state, RNG, saves,
-replays or state hashes. `tools/ai_match_batch.py --print-example` prints a
-JSON config that runs seeds and swaps seats for a two-contestant experiment
-with `sim-bench`, then writes `batch_summary.json` and `batch_report.md`.
+The recorder observes the simulation without changing commands, timers or
+random draws. To compare two AI profiles, save this example as `experiment.json`
+beside the candidate's tuning file.
+
+```json
+{
+  "map": "GoldSt.mmx",
+  "computers": 2,
+  "ticks": 9000,
+  "seeds": [1, 2, 3],
+  "swap_seats": true,
+  "base_args": ["--difficulty", "vera"],
+  "contestants": {
+    "baseline": [],
+    "candidate": ["--seat-vera-ai-ini", "{seat}:candidate.ini"]
+  }
+}
+```
+
+Run `sim-bench --ai-batch experiment.json --out comparison` with `RA2_DIR` set
+or add `ra2_dir` to the JSON. The output directory must be new. Add
+`--dry-run` to inspect the plan without playing, `--jobs 2` to run two
+matches at once or `--seeds 2,3` to select seeds. Each match runs the
+same benchmark executable with one observer. Each contestant controls half
+the computer seats. Mirrored games exchange those seats for each seed.
+Use `{seat}` for contestant-specific arguments. INI paths are relative to
+the experiment file.
+
+Read `batch_report.md` for the comparison and `batch_summary.json` for
+the per-match assignments, decision counts and metrics. Timeouts are
+reported separately from draws. Failed matches cause a nonzero exit
+and are excluded from win rates and averages.
 
 ## The four controls
 

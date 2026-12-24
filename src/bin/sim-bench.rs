@@ -1661,7 +1661,73 @@ fn report(out: &mut impl Write, measured: &Measured, warmup: u64) -> std::io::Re
 
 #[cfg(not(vera20k_pgo_train))]
 fn main() -> Result<(), String> {
-    run(std::env::args().skip(1))
+    let mut args = std::env::args().skip(1).peekable();
+    #[cfg(not(target_arch = "wasm32"))]
+    if args.peek().is_some_and(|s| s == "--ai-batch") {
+        args.next();
+        return run_batch(args).map_err(|error| format!("{error:#}"));
+    }
+    run(args)
+}
+
+#[cfg(all(not(vera20k_pgo_train), not(target_arch = "wasm32")))]
+fn run_batch(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
+    use anyhow::{Context, ensure};
+    use std::process::{Command as Process, Stdio};
+
+    let config = args.next().context(
+        "usage: sim-bench --ai-batch CONFIG --out DIR [--jobs N] [--seeds N,M] [--dry-run]",
+    )?;
+    let mut output = None;
+    let mut jobs = None;
+    let mut seeds = None;
+    let mut dry_run = false;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--out" => {
+                output = Some(PathBuf::from(
+                    args.next().context("missing output directory")?,
+                ))
+            }
+            "--jobs" => jobs = Some(args.next().context("missing worker count")?.parse()?),
+            "--seeds" => {
+                seeds = Some(
+                    args.next()
+                        .context("missing seeds")?
+                        .split(',')
+                        .map(|s| s.trim().parse::<u32>())
+                        .collect::<Result<Vec<_>, _>>()?,
+                );
+            }
+            "--dry-run" => dry_run = true,
+            _ => anyhow::bail!("unknown AI batch option {arg}"),
+        }
+    }
+    let out = output.context("--ai-batch requires --out with a new directory")?;
+    let program = std::env::current_exe()?;
+    headless_scenario::ai_batch::run(
+        std::path::Path::new(&config),
+        &out,
+        dry_run,
+        jobs,
+        seeds,
+        |args, dir| {
+            let log = std::fs::File::create_new(dir.join("sim-bench.log"))?;
+            let status = Process::new(&program)
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(log.try_clone()?)
+                .stderr(log)
+                .status()?;
+            ensure!(
+                status.success(),
+                "sim-bench failed ({status}), see sim-bench.log"
+            );
+            Ok(())
+        },
+    )?;
+    println!("Wrote {}", out.join("batch_report.md").display());
+    Ok(())
 }
 
 pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
@@ -2840,6 +2906,7 @@ mod bot_seat_tests {
                 paths: PathTotals::default(),
                 watch: None,
                 bots,
+                ai_recorder: None,
             };
             let (_, frames) = run_frames(&mut bench, FRAMES, 0, 0, false);
             frames.expect("the frames");

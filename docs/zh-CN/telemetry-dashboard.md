@@ -54,7 +54,26 @@ Start-Process (Get-Content logs\dashboard-url.txt)
 - `events.jsonl`：AI 决策原因码（`team_creation.*`、`building.*`、`production.*`），带 tick、阵营、主体和三个细节数字，另有从快照观察到的 `derived.*` 状态转换标记。
 - `summary.json`、`digest.json` 和 `digest.md`：终局统计、胜负、降采样曲线和原因码计数，便于批量对比或直接把摘要发给分析模型。
 
-记录只读观察，不写入模拟状态、RNG、存档、回放或状态哈希。`tools/ai_match_batch.py --print-example` 会打印 JSON 配置示例，按种子和换边自动跑两个参赛 AI 的对比实验，并生成 `batch_summary.json` 与 `batch_report.md`。
+记录器只观察模拟过程，不改变命令、计时器或随机数序列。要对比两套 AI 配置，可将下面的示例保存为 `experiment.json`，与待测的 AI 参数文件放在同一目录。
+
+```json
+{
+  "map": "GoldSt.mmx",
+  "computers": 2,
+  "ticks": 9000,
+  "seeds": [1, 2, 3],
+  "swap_seats": true,
+  "base_args": ["--difficulty", "vera"],
+  "contestants": {
+    "baseline": [],
+    "candidate": ["--seat-vera-ai-ini", "{seat}:candidate.ini"]
+  }
+}
+```
+
+设置 `RA2_DIR` 或在 JSON 中指定 `ra2_dir`，然后运行 `sim-bench --ai-batch experiment.json --out comparison`。输出目录必须是新目录。加上 `--dry-run` 只查看对局计划，`--jobs 2` 同时运行两场，`--seeds 2,3` 指定种子。每场对局都使用同一个基准测试程序，设一名观察者。双方各占一半电脑席位，每个种子再交换席位打一场。用 `{seat}` 指定各自的席位参数。INI 路径相对于实验配置文件解析。
+
+`batch_report.md` 汇总对比结果，`batch_summary.json` 列出各场的席位分配、决策次数和统计数据。超时与平局分开统计。若有对局运行失败，程序会返回非零退出码，计算胜率和平均值时会排除失败的对局。
 
 ## 四个按钮
 

@@ -23,6 +23,9 @@ mod vera_ai_tests;
 
 use std::path::Path;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod ai_batch;
+
 /// Headless AI match records, reason-code events and model-readable digests.
 pub mod ai_report;
 
