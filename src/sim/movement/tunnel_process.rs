@@ -840,6 +840,17 @@ impl Simulation {
         effects: DigEffects,
         rules: &RuleSet,
     ) {
+        self.tunnel_emit_dig_effects_with_houses(id, effects, rules, true);
+    }
+
+    fn tunnel_emit_dig_effects_with_houses(
+        &mut self,
+        id: u64,
+        effects: DigEffects,
+        rules: &RuleSet,
+        include_houses: bool,
+    ) {
+        let houses = include_houses.then_some(&self.houses);
         tunnel_dig_effects(
             self.object_placement_scope_depth(),
             &mut self.substrate,
@@ -862,7 +873,7 @@ impl Simulation {
             id,
             effects,
             rules,
-            Some(&self.houses),
+            houses,
         );
     }
 
@@ -937,6 +948,8 @@ pub(crate) struct TunnelStepPlan {
     pub(crate) body_facing: Option<u16>,
     pub(crate) stop_navigation: bool,
     pub(crate) speed_fraction_full: bool,
+    pub(crate) dig_timer_frames: Option<i32>,
+    pub(crate) start_digging_in: bool,
     pub(crate) run_tail: bool,
     pub(crate) surface_dig_out: bool,
     pub(crate) finish_digging_in: bool,
@@ -950,6 +963,8 @@ impl TunnelStepPlan {
             body_facing: None,
             stop_navigation: false,
             speed_fraction_full: false,
+            dig_timer_frames: None,
+            start_digging_in: false,
             run_tail: false,
             surface_dig_out: false,
             finish_digging_in: false,
@@ -981,10 +996,11 @@ impl TunnelStepPlan {
     }
 
     /// The step has work the parallel planner only records: a Process
-    /// tail, DIG_OUT surface effects, or the DiggingIn completion effects
-    /// and detach, committed in the deferred loop.
+    /// tail, DIG_OUT surface effects, the PreDigIn start DIG_IN effect or
+    /// the DiggingIn completion effects and detach, committed in the
+    /// deferred loop.
     pub(crate) const fn has_ordered_effects(&self) -> bool {
-        self.run_tail || self.surface_dig_out || self.finish_digging_in
+        self.run_tail || self.surface_dig_out || self.start_digging_in || self.finish_digging_in
     }
 }
 
@@ -1028,12 +1044,23 @@ pub(crate) fn plan_tunnel_step(
             }
             let facing = tunnel_movement::facing_toward(location, destination);
             let current = entry.entities.body_facing_current(id, frame)?;
-            (facing != current).then(|| {
-                finish(TunnelStepPlan {
+            if facing != current {
+                Some(finish(TunnelStepPlan {
                     body_facing: Some(facing),
                     ..TunnelStepPlan::none()
-                })
-            })
+                }))
+            } else {
+                let frames = tunnel_movement::dig_in_frames(
+                    tunnel_rot(&entry.entities, entry.interner, id, rules),
+                    rules.general.tunnel_speed,
+                );
+                Some(finish(TunnelStepPlan {
+                    state: Some(TunnelState::DiggingIn),
+                    dig_timer_frames: Some(frames),
+                    start_digging_in: true,
+                    ..TunnelStepPlan::none()
+                }))
+            }
         }
         TunnelState::DiggingIn => {
             if height < 0 {
@@ -1134,7 +1161,8 @@ pub(crate) fn commit_tunnel_step_fields(
         || step.location.is_some()
         || step.body_facing.is_some()
         || step.stop_navigation
-        || step.speed_fraction_full;
+        || step.speed_fraction_full
+        || step.dig_timer_frames.is_some();
     if !writes {
         return true;
     }
@@ -1152,6 +1180,16 @@ pub(crate) fn commit_tunnel_step_fields(
                 return;
             };
             runtime.set_state(state);
+        }
+        if let Some(frames) = step.dig_timer_frames {
+            let Some(runtime) = entity
+                .locomotor
+                .as_mut()
+                .and_then(|locomotor| locomotor.tunnel_runtime_mut())
+            else {
+                return;
+            };
+            runtime.start_dig_timer(binary_frame, frames);
         }
         if let Some(location) = step.location {
             entity.position.put_location(location);
@@ -1190,6 +1228,9 @@ pub(crate) fn apply_planned_tunnel_step(
     }
     if step.surface_dig_out {
         sim.tunnel_emit_dig_effects(id, DigEffects::DIG_OUT, rules);
+    }
+    if step.start_digging_in {
+        sim.tunnel_emit_dig_effects_with_houses(id, DigEffects::DIG_IN, rules, false);
     }
     if step.finish_digging_in {
         sim.tunnel_emit_dig_effects(id, DigEffects::DIG_IN, rules);

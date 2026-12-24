@@ -4611,3 +4611,121 @@ fn active_tunnel_arrival_and_finished_timer_stay_deferred() {
         "the deferred dig-in completion matches the serial effect count"
     );
 }
+
+#[test]
+fn active_tunnel_pre_dig_in_completion_starts_digging_in_in_deferred_order() {
+    use crate::sim::movement::tunnel_movement::TunnelState;
+    let start = DriveCoord {
+        x: 24 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 100,
+    };
+    let destination = DriveCoord {
+        x: start.x + 1000,
+        ..start
+    };
+    let aligned = crate::sim::movement::tunnel_movement::facing_toward(start, destination);
+    let (mut sim, mut rules, id) =
+        tunnel_moving_fixture(TunnelState::PreDigIn, start, destination, 0);
+    rules.general.dig_sound = Some("DigInSound".to_string());
+    sim.substrate
+        .entities
+        .body_facing_mut(id)
+        .unwrap()
+        .snap(aligned, 0);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
+    assert_eq!(
+        plans.deferred(),
+        &[0],
+        "PreDigIn finishing its turn commits in deferred order"
+    );
+    let step = *plans
+        .planned_tunnel(0)
+        .expect("the PreDigIn completion frame is planned for ordered commit");
+    assert!(step.start_digging_in);
+    assert!(step.dig_timer_frames.is_some());
+    assert_eq!(step.state, Some(TunnelState::DiggingIn));
+    assert!(
+        sim.sound_events.is_empty(),
+        "planning the PreDigIn completion does not emit its DIG_IN sound"
+    );
+    assert!(crate::sim::movement::apply_planned_tunnel_step(
+        &mut sim,
+        id,
+        slot,
+        &step,
+        &rules,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    assert_eq!(
+        sim.sound_events.iter().count(),
+        1,
+        "the deferred PreDigIn completion emits its DIG_IN sound"
+    );
+    let actual_runtime = *sim
+        .substrate
+        .entities
+        .get(id)
+        .unwrap()
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .tunnel_runtime()
+        .unwrap();
+    assert_eq!(actual_runtime.state(), TunnelState::DiggingIn);
+
+    let (mut serial, mut serial_rules, serial_id) =
+        tunnel_moving_fixture(TunnelState::PreDigIn, start, destination, 0);
+    serial_rules.general.dig_sound = Some("DigInSound".to_string());
+    serial
+        .substrate
+        .entities
+        .body_facing_mut(serial_id)
+        .unwrap()
+        .snap(aligned, 0);
+    serial.process_tunnel_locomotor(
+        serial_id,
+        &serial_rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let expected_runtime = *serial
+        .substrate
+        .entities
+        .get(serial_id)
+        .unwrap()
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .tunnel_runtime()
+        .unwrap();
+    assert_eq!(actual_runtime, expected_runtime);
+    assert_eq!(
+        sim.sound_events.iter().count(),
+        serial.sound_events.iter().count(),
+        "the deferred PreDigIn completion matches the serial effect count"
+    );
+}
