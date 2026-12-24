@@ -667,6 +667,11 @@ fn dropship_opening_house(
 /// its music and, in a new match, `DropshipStartEVA`. [`show_dropship_screen`]
 /// puts it in front.
 pub(crate) fn open_dropship_screen(state: &mut AppState, restored: bool) {
+    // A map picture (`app::map_picture`) draws the battlefield alone, and nobody
+    // is there to choose.
+    if state.platform.capture.map_picture() {
+        return;
+    }
     // Also a replay opened with `--replay` or rendered to video, which the
     // Replays page did not start.
     let replaying = state.match_state.match_diagnostics.is_replay_playback()
