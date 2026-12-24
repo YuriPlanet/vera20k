@@ -236,6 +236,9 @@ const MINW = 430,
   MINH = 307,
   MAXH = 740,
   STRIP = 418,
+  COMPACT = 448,
+  WIDE = 720,
+  WITH_CHART = 656,
   RISE = 160;
 let ox = 0,
   oy = 0,
@@ -246,10 +249,10 @@ let ox = 0,
   known = false;
 let wx = 0,
   wy = 0,
-  ww = 548,
-  wh = 414,
+  ww = 480,
+  wh = 352,
   dx = 0,
-  dw = STRIP;
+  dw = COMPACT;
 let how = 0,
   held = -1,
   hot = -1,
@@ -261,12 +264,13 @@ let how = 0,
   fh = 0,
   kx = 0,
   kw = 0,
-  drop = false,
-  lifted = false,
-  lx = 0,
-  ly = 0,
-  lw = 0,
-  lh = 0;
+  drop = false;
+// Clamping the visible window on a smaller screen must not overwrite the
+// player's last drag. Zero size follows the lower-right default.
+let savedX = 0,
+  savedY = 0,
+  savedW = 0,
+  savedH = 0;
 let dirty = true,
   drawn = -999;
 function clamp(v: i32, a: i32, b: i32): i32 {
@@ -278,23 +282,38 @@ function place(w: i32, h: i32, x: i32, y: i32): void {
   wx = clamp(x, ox, ox + vw - ww);
   wy = clamp(y, oy, oy + vh - wh);
 }
-// Keep the six command slots at their native positions. The end cap only
-// covers unused bar space and moves with the left edge of the drawer.
-const GAP = 6,
-  MIN_DOCK = 204;
+// Keep the six native command slots clear. If a full ledger won't fit
+// beside them, the drawer sits just above the bar.
+const GAP = 6;
 let hud = 2,
   depth = 0,
   startDepth = 0,
   beside = true,
-  preferredWidth = STRIP;
-function cap(): i32 {
-  return 14 * hud;
+  preferredWidth = 0;
+function jointWidth(): i32 {
+  return (5 * hud + 1) / 2;
 }
 function bottom(): i32 {
   return GAP + 16 * hud;
 }
 function blankSpace(): i32 {
-  return vw - 170 * hud - cap() - 2;
+  return vw - 170 * hud - jointWidth() - 2;
+}
+function drawerWidth(): i32 {
+  // Zero keeps the default responsive until the player resizes the drawer.
+  if (preferredWidth != 0) return preferredWidth;
+  return blankSpace() >= WITH_CHART ? WIDE : COMPACT;
+}
+function layoutWindow(): void {
+  if (savedW > 0 && savedH > 0) {
+    place(savedW, savedH, savedX, savedY);
+    return;
+  }
+  const wide = blankSpace() >= WITH_CHART,
+    w = wide ? 600 : 480,
+    h = wide ? 368 : 352,
+    margin = wide ? 18 : 12;
+  place(w, h, ox + vw - w - margin, oy + vh - h - margin);
 }
 function onRail(): bool {
   return depth > GAP;
@@ -311,8 +330,8 @@ function slide(x: i32, w: i32): void {
   dx = onRail() ? rightLimit() - dw : clamp(x, ox + GAP, rightLimit() - dw);
 }
 function layoutDrawer(x: i32): void {
-  depth = beside && blankSpace() >= MIN_DOCK ? bottom() : 0;
-  slide(x, preferredWidth);
+  depth = beside && blankSpace() >= STRIP ? bottom() : 0;
+  slide(x, drawerWidth());
 }
 function dock(): void {
   beside = true;
@@ -346,7 +365,7 @@ function pull(x: i32, y: i32): void {
   }
   if (how == GROW) {
     if (my < -30) {
-      lift();
+      small = false;
       place(max(MINW, kw), MINH, kx, oy + vh);
       take(N, x, wy);
     }
@@ -354,13 +373,13 @@ function pull(x: i32, y: i32): void {
   }
   if (how == LIFT) {
     if (startDepth + my < -40) {
-      lift();
+      small = false;
       place(fw, fh, x - fw / 2, y - 24);
       take(MOVE, x, y);
       return;
     }
-    depth = blankSpace() >= MIN_DOCK ? clamp(startDepth + my, 0, bottom()) : 0;
-    slide(kx + mx, preferredWidth);
+    depth = blankSpace() >= STRIP ? clamp(startDepth + my, 0, bottom()) : 0;
+    slide(kx + mx, drawerWidth());
     return;
   }
   if (how == MOVE) {
@@ -388,40 +407,35 @@ function pull(x: i32, y: i32): void {
   }
   place(r - l, b - t, l, t);
 }
-function lift(): void {
-  small = false;
-  lifted = true;
-  lx = wx;
-  ly = wy;
-  lw = ww;
-  lh = wh;
-}
 function letGo(): void {
   if (how == LIFT) {
-    if (blankSpace() >= MIN_DOCK) beside = depth * 2 >= bottom();
+    if (blankSpace() >= STRIP) beside = depth * 2 >= bottom();
     layoutDrawer(dx);
   }
   if (drop) {
     small = true;
     dock();
-    if (lifted) place(lw, lh, lx, ly);
-    else place(fw, fh, fx, fy);
+    layoutWindow();
+  } else if (!small) {
+    savedX = wx;
+    savedY = wy;
+    savedW = ww;
+    savedH = wh;
   }
   how = 0;
   held = -1;
   drop = false;
-  lifted = false;
   remember();
 }
 function remember(): void {
   say(!small ? '0,' : beside ? '1,' : '2,')
-    .num(wx)
+    .num(savedX)
     .s(',')
-    .num(wy)
+    .num(savedY)
     .s(',')
-    .num(ww)
+    .num(savedW)
     .s(',')
-    .num(wh)
+    .num(savedH)
     .s(',')
     .num(dx)
     .s(',')
@@ -433,15 +447,15 @@ function recall(): void {
   if (v.length == 7) {
     small = v[0] != '0';
     beside = v[0] != '2';
-    place(I32.parseInt(v[3]), I32.parseInt(v[4]), I32.parseInt(v[1]), I32.parseInt(v[2]));
-    preferredWidth = clamp(I32.parseInt(v[6]), STRIP, MAXW);
+    savedX = I32.parseInt(v[1]);
+    savedY = I32.parseInt(v[2]);
+    savedW = I32.parseInt(v[3]);
+    savedH = I32.parseInt(v[4]);
+    const savedWidth = I32.parseInt(v[6]);
+    preferredWidth = savedWidth == 0 ? 0 : clamp(savedWidth, STRIP, MAXW);
     layoutDrawer(I32.parseInt(v[5]));
-  } else {
-    const w = 548,
-      h = 414;
-    place(w, h, ox + (vw - w) / 2, oy + (vh - h) / 2);
-    dock();
-  }
+  } else dock();
+  layoutWindow();
 }
 let field: Node = NO_HANDLE,
   repair: Node = NO_HANDLE;
@@ -466,22 +480,24 @@ function view(): void {
     known = true;
     recall();
   } else {
-    place(ww, wh, wx, wy);
+    if (how == 0) layoutWindow();
+    else place(ww, wh, wx, wy);
     layoutDrawer(beside ? ox + vw : dx);
   }
   dirty = true;
 }
 
 function border(x: i32, y: i32, w: i32, h: i32): void {
-  under.pic(A.BG, x + 9, y + 9, w - 18, h - 18);
-  under.pic(A.TL, x, y, 10, 10);
-  under.pic(A.TR, x + w - 10, y, 10, 10);
-  under.pic(A.BL, x, y + h - 10, 10, 10);
-  under.pic(A.BR, x + w - 10, y + h - 10, 10, 10);
-  under.pic(A.T, x + 10, y, w - 20, 10);
-  under.pic(A.B, x + 10, y + h - 10, w - 20, 10);
-  under.pic(A.L, x, y + 10, 10, h - 20);
-  under.pic(A.R, x + w - 10, y + 10, 10, h - 20);
+  const rim = 5;
+  under.pic(A.BG, x + rim, y + rim, w - 2 * rim, h - 2 * rim);
+  under.pic(A.TL, x, y, rim, rim);
+  under.pic(A.TR, x + w - rim, y, rim, rim);
+  under.pic(A.BL, x, y + h - rim, rim, rim);
+  under.pic(A.BR, x + w - rim, y + h - rim, rim, rim);
+  under.pic(A.T, x + rim, y, w - 2 * rim, rim);
+  under.pic(A.B, x + rim, y + h - rim, w - 2 * rim, rim);
+  under.pic(A.L, x, y + rim, rim, h - 2 * rim);
+  under.pic(A.R, x + w - rim, y + rim, rim, h - 2 * rim);
 }
 function key(
   i: i32,
@@ -497,15 +513,15 @@ function key(
   holds.press(i, art, x, y, w, h, live, STRETCH);
   if (label.n > 0) under.stamp(label, x + w / 2, y + (h - 9) / 2, live ? ink : GREY, 1);
 }
-function tabs(x: i32, y: i32): void {
-  key(MARKET, portfolio ? A.OFF : A.ON, x, y, 62, 21, say('Market'), true, portfolio ? ICE : YELLOW);
+function tabs(x: i32, y: i32, w: i32, h: i32): void {
+  key(MARKET, portfolio ? A.OFF : A.ON, x, y, w, h, say('Market'), true, portfolio ? ICE : YELLOW);
   key(
     HELD,
     portfolio ? A.ON : A.OFF,
-    x + 65,
+    x + w + 3,
     y,
-    86,
-    21,
+    w + 23,
+    h,
     say('Holdings (').num(count).s(')'),
     true,
     portfolio ? YELLOW : ICE
@@ -570,22 +586,27 @@ function graph(x: i32, y: i32, w: i32, h: i32, tiny: bool): void {
     under.text(say('Now'), r, b + 5, ICE, 2);
   }
 }
-function ledger(x: i32, y: i32, w: i32, h: i32, dock: bool): void {
-  const tight = dock && w < 346,
-    tiny = dock && w < 228;
-  const head = dock ? 18 : 22,
+enum Layout {
+  Window,
+  Compact,
+  Wide,
+}
+function ledger(x: i32, y: i32, w: i32, h: i32, layout: Layout): void {
+  const dock = layout != Layout.Window,
+    tight = w < 450;
+  const head = layout == Layout.Compact ? 18 : layout == Layout.Wide ? 20 : 22,
     rh = (h - head) / 6,
-    pad = tight ? 2 : dock ? 4 : 8;
-  const bw = tiny ? 44 : tight ? 48 : dock ? 66 : w < 450 ? 72 : w < 610 ? 84 : 96,
+    pad = dock ? 6 : 8;
+  const bw = layout == Layout.Wide ? 78 : dock ? 70 : w < 520 ? 72 : 82,
     bx = x + w - bw - pad;
-  const nh = tiny ? 9 : tight ? 12 : min(dock ? 18 : 32, rh - (dock ? 2 : 5)),
+  const nh = min(dock ? 18 : 32, rh - (dock ? 4 : 6)),
     nw = (nh * 5 + 1) / 3,
     base = x + nw + 2 * pad,
     span = bx - base;
   // Reserve the widest string in each column before distributing the remaining space.
-  const fw = tight ? 29 : 54,
-    vw = tight ? (span >= 164 ? 42 : 31) : 68,
-    tw = tiny ? 26 : tight ? 29 : 46;
+  const fw = tight ? 32 : 54,
+    vw = tight ? 46 : 68,
+    tw = tight ? 32 : 46;
   const free = span - 37 - fw - vw - tw;
   const ca = base + 37 + free / 5,
     cb = base + 37 + fw + (2 * free) / 5;
@@ -597,7 +618,7 @@ function ledger(x: i32, y: i32, w: i32, h: i32, dock: bool): void {
   const ty = y + (head - 9) / 2;
   under.text(say('Price'), ca, ty, YELLOW, 2);
   under.text(say(tight ? 'Fixed' : 'Fixed rate'), cb, ty, YELLOW, 2);
-  under.text(say(tight ? (vw == 31 ? 'Float' : 'Floating') : 'Floating rate'), cf, ty, YELLOW, 2);
+  under.text(say(tight ? 'Floating' : 'Floating rate'), cf, ty, YELLOW, 2);
   under.text(say(portfolio ? (tight ? 'Left' : 'Time left') : 'Term'), cc, ty, YELLOW, 2);
   for (let i = 0; i < 6; i++) {
     const e = portfolio ? (i < count ? book[i] : 0) : list[i];
@@ -614,7 +635,7 @@ function ledger(x: i32, y: i32, w: i32, h: i32, dock: bool): void {
     ops[i] = -1;
     if (e == 0) continue;
     if (sel || hit) under.pic(A.LINE, x, a, 2, b - a - 1);
-    if (fresh && !tight) {
+    if (fresh) {
       under.pic(A.GOLD, x, a, w, 1);
       under.pic(A.GOLD, x, b - 1, w, 1);
       under.pic(A.NEW, x + pad, cy - 8, nw, 16);
@@ -659,14 +680,14 @@ function ledger(x: i32, y: i32, w: i32, h: i32, dock: bool): void {
           ? say().clock((rem + 59) / 60)
           : say()
               .num(term(e))
-              .s(tiny ? 'm' : ' min'),
+              .s(' min'),
       cc,
       cy - 5,
       late ? RED : ICE,
       2
     );
     holds.put(ROW + i, x, a, bx - x, b - a);
-    const bh = dock ? 16 : min(25, b - a - 5);
+    const bh = min(dock ? 20 : 26, b - a - 3);
     key(
       TRADE + i,
       dock ? (loan ? A.DR : A.DB) : loan ? A.RED : A.BLUE,
@@ -690,18 +711,17 @@ function windowed(): void {
     h = wh;
   border(x, y, w, h);
   holds.put(BASE, x, y, w, h);
-  holds.put(TOP, x + 9, y + 9, w - 18, 34);
-  const tabW = 151,
-    titleW = 125;
-  under.pic(A.HEAD, x + 10, y + 10, w - 20, 31);
-  under.pic(A.TITLE, x + 14, y + 12, titleW, 26);
-  under.text(say('Treasury'), x + 14 + titleW / 2, y + 20, YELLOW, 1);
-  tabs(x + w - 76 - tabW, y + 15);
-  holds.press(CLOSE, A.CLOSE, x + w - 40, y + 15, 24, 21);
-  holds.press(TURN, A.DOWN, x + w - 67, y + 15, 24, 21);
-  const chartH = ((h - 63) * 33 + 50) / 100;
-  ledger(x + 16, y + 47, w - 32, h - 71 - chartH, false);
-  graph(x + 16, y + h - 16 - chartH, w - 32, chartH, false);
+  holds.put(TOP, x + 5, y + 5, w - 10, 30);
+  const tabW = w >= 540 ? 68 : 60;
+  under.pic(A.HEAD, x + 5, y + 5, w - 10, 30);
+  under.pic(A.EVEN, x + 11, y + 8, 121, 24);
+  under.text(say('Treasury'), x + 71, y + 15, YELLOW, 1);
+  tabs(x + w - 96 - 2 * tabW, y + 8, tabW, 24);
+  holds.press(TURN, A.DOWN, x + w - 59, y + 8, 23, 24, true, STRETCH);
+  holds.press(CLOSE, A.CLOSE, x + w - 33, y + 8, 23, 24, true, STRETCH);
+  const chartH = max(86, (h - 54) / 3);
+  ledger(x + 9, y + 40, w - 18, h - 57 - chartH, Layout.Window);
+  graph(x + 9, y + h - 12 - chartH, w - 18, chartH, false);
   holds.put(HN, x, y, w, 8);
   holds.put(HS, x, y + h - 9, w, 9);
   holds.put(HW, x, y, 9, h);
@@ -710,45 +730,53 @@ function windowed(): void {
   holds.put(HNE, x + w - 18, y, 18, 10);
   holds.put(HSW, x, y + h - 18, 18, 18);
   holds.put(HSE, x + w - 20, y + h - 18, 20, 18);
-  under.pic(A.GRIP, x + w - 24, y + h - 24, 15, 15);
+  under.pic(A.GRIP, x + w - 13, y + h - 13, 10, 10);
+}
+// The joint occupies only the unused part of the native bar. It never
+// receives input, even when showing the prospective drop position.
+function joint(layer: Shelf, x: i32): void {
+  if (depth != bottom()) return;
+  const y = oy + vh,
+    w = jointWidth(),
+    h = 16 * hud,
+    line = hud / 2;
+  layer.pic(A.TOP, x - w, y, w, h);
+  layer.pic(A.GRAB, x - w + line, y + hud, line, h - 2 * hud);
+  layer.pic(A.DARK, x - 2 * line, y + hud, line, h - 2 * hud);
 }
 function docked(): void {
   const x = dx,
     w = dw,
     y = stripY(),
-    footer = y + RISE - 25;
-  if (depth == bottom()) under.pic(A.STOP, x - cap(), oy + vh, cap(), 16 * hud);
+    wide = w >= WITH_CHART;
+  joint(under, x);
   under.pic(A.DOCK, x, y, w, RISE);
-  under.box(A.EDGE, x, y, w, RISE);
   holds.put(BASE, x, y, w, RISE);
   holds.put(HN, x + 5, y, w - 10, 20);
   holds.put(HW, x, y, 5, RISE);
   if (!onRail()) holds.put(HE, x + w - 5, y, 5, RISE);
-  const chart = w >= 560 ? min(248, w - 420) : 0,
-    offset = chart ? chart + 6 : 0;
-  ledger(x + 2 + offset, y + 2, w - 4 - offset, RISE - 28, true);
-  if (chart) graph(x + 3, y + 3, chart, RISE - 30, true);
-  under.pic(A.EDGE, x + 1, footer - 1, w - 2, 1);
-  holds.put(TOP, x + 5, footer, w - 10, 24);
-  if (w >= 336) tabs(x + 6, footer + 1);
-  else {
-    key(MARKET, portfolio ? A.OFF : A.ON, x + 3, footer + 1, 43, 21, say('Market'), true, portfolio ? ICE : YELLOW);
-    key(
-      HELD,
-      portfolio ? A.ON : A.OFF,
-      x + 48,
-      footer + 1,
-      72,
-      21,
-      say('Holdings (').num(count).s(')'),
-      true,
-      portfolio ? YELLOW : ICE
-    );
+
+  // The entire chart is a drag surface. Keep the controls and their hit
+  // boxes in that column so the last offer uses the full row beside them.
+  const controls = wide ? min(244, w - STRIP - 4) : w,
+    footer = y + (wide ? 128 : 134),
+    buttonH = wide ? 24 : 21,
+    buttonY = footer + (wide ? 3 : 2);
+  if (wide) {
+    graph(x + 3, y + 3, controls - 6, 123, true);
+    holds.put(TOP, x + 5, y + 1, controls - 5, RISE - 2);
+    ledger(x + controls + 2, y + 1, w - controls - 5, RISE - 2, Layout.Wide);
+  } else {
+    ledger(x + 2, y + 1, w - 5, RISE - 28, Layout.Compact);
+    holds.put(TOP, x + 5, footer, w - 10, 25);
+    under.pic(A.EDGE, x + 1, footer - 1, w - 2, 1);
   }
-  const mid = w >= 336 ? x + w / 2 : x + 120 + (w - 177) / 2;
-  for (let j = 0; j < 3; j++) under.pic(A.GRAB, mid - 12, footer + 8 + j * 3, 24, 1);
-  holds.press(TURN, A.UP, x + w - 57, footer + 1, 24, 21);
-  holds.press(CLOSE, A.CLOSE, x + w - 30, footer + 1, 24, 21);
+  tabs(x + 6, buttonY, wide ? 68 : 60, buttonH);
+  holds.press(TURN, A.UP, x + controls - 56, buttonY, 23, buttonH, true, STRETCH);
+  holds.press(CLOSE, A.CLOSE, x + controls - 30, buttonY, 23, buttonH, true, STRETCH);
+  under.pic(A.RIM, x, y, w, 1);
+  under.pic(A.EDGE, x, y + 1, 1, RISE - 1);
+  under.pic(A.EDGE, x + w - 1, y + 1, 1, RISE - 1);
 }
 function draw(): void {
   if (open) {
@@ -756,7 +784,7 @@ function draw(): void {
     else windowed();
     if (drop) {
       const y = stripY();
-      if (depth == bottom()) over.pic(A.STOP, dx - cap(), oy + vh, cap(), 16 * hud);
+      joint(over, dx);
       over.pic(A.DROP, dx, y, dw, RISE);
       over.box(A.LINE, dx, y, dw, RISE);
       over.stamp(say('Release to dock Treasury'), dx + dw / 2, y + 75, WHITE, 1);

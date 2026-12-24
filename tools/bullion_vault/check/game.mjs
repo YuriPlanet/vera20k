@@ -4,7 +4,7 @@ import { market, A, B, cfg } from './market-host.mjs';
 import assert from 'node:assert/strict';
 const { get, money, notices, send, tick, clock } = market();
 tick(60);
-const g = new Game({ w: 1024, h: 768, side: 252, bar: 48 });
+const g = new Game();
 
 function sync() {
   for (const v of cfg.vars) g.vars.set(v.name, get(v.name, v.scope === 'house' ? A : 0n));
@@ -16,7 +16,7 @@ sync();
 g.start();
 const visible = () => [...g.nodes.values()].filter((n) => n.Visible);
 const has = (s) => visible().some((n) => n.label === s);
-const handle = (h) => visible().find((n) => n.Draggable && n.Height === h);
+const titleBar = () => visible().find((n) => n.Draggable && !n.Clickable && n.Height === 30);
 function button(label) {
   for (const n of visible())
     if (n.label === label) {
@@ -65,40 +65,44 @@ assert(has('Market'), g.log.toString());
 function activeNodes(game) {
   return [...game.nodes.values()].filter((n) => n.Visible);
 }
-const gripFor = (game) => activeNodes(game).find((n) => n.Draggable && n.Height === 24);
-function dragGrip(game, dx, dy) {
-  const grip = gripFor(game);
-  assert(grip, 'Drawer grip missing');
-  const x = grip.X + Math.floor(grip.Width / 2) + (grip.Width < 326 ? 31 : 0),
-    y = grip.Y + 12;
-  assert.equal(game.at(x, y, (n) => game.takes(n))?.i, grip.i, 'Grip hidden by a control');
+const drawerFor = (game) => activeNodes(game).find((n) => n.Dismissable === 2 && n.Height === 160);
+const chartFor = (game) => activeNodes(game).find((n) => n.art === 'Q8.png' && n.Width >= 120);
+function dragDrawer(game, dx, dy) {
+  const drawer = drawerFor(game);
+  assert(drawer, 'Drawer missing');
+  const chart = chartFor(game);
+  // Grab the chart, or the open space between the tabs and arrow on the compact drawer.
+  const x = chart ? chart.X + (chart.Width >> 1) : drawer.X + (drawer.Width >> 1),
+    y = chart ? chart.Y + (chart.Height >> 1) : drawer.Y + drawer.Height - 12;
+  assert(game.at(x, y, (n) => game.takes(n))?.Draggable, 'Drawer drag blocked');
   game.drag(x, y, x + dx, y + dy);
+  assert(!game.map, 'Drawer drag reached the battlefield');
 }
 function checkBar(game, raised = false) {
   const nodes = activeNodes(game),
     s = game.bar / 32;
   const right = game.ox + game.vw,
     bar = game.oy + game.vh;
-  const available = game.vw - 368 * s - 2;
-  const seated = !raised && available >= 204;
-  const stop = nodes.find((n) => n.art === 'Q46.png');
-  const base = nodes.find((n) => n.Draggable && n.Height === 160);
+  const seam = Math.round(5 * s);
+  const available = game.vw - 340 * s - seam - 2;
+  const seated = !raised && available >= 418;
+  const joint = nodes.find((n) => n.art === 'Q6.png' && n.Y === bar && n.Height === game.bar);
+  const base = drawerFor(game);
   assert(base);
-  assert.equal(!!stop, seated, 'Incorrect end cap');
+  assert.equal(!!joint, seated, 'Incorrect command bar joint');
+  assert(!nodes.some((n) => n.art === 'Q46.png'), 'Old end cap visible');
   assert.equal(base.Y + base.Height, seated ? bar + game.bar : bar - 6);
   if (seated) {
     assert.equal(base.X + base.Width, right, 'Drawer is not against sidebar');
-    assert.equal(stop.Y, bar);
-    assert.equal(stop.Width, 28 * s);
-    assert.equal(stop.Height, game.bar);
-    assert.equal(stop.X + stop.Width, base.X);
-    assert(!game.takes(stop));
-    assert(stop.X >= game.ox + 340 * s, 'End cap covers command icons');
+    assert.equal(joint.Width, seam);
+    assert.equal(joint.X + joint.Width, base.X);
+    assert(!game.takes(joint));
+    assert(joint.X >= game.ox + 340 * s, 'Joint covers command icons');
   }
   for (const n of nodes) {
     const bottom = n.Y + Math.max(n.Height, n.label ? 10 : 0);
     assert(n.X >= game.ox && n.X + n.Width <= right && bottom <= bar + game.bar, 'Outside the play area');
-    if (bottom > bar) assert(seated && n.X >= stop.X, 'Toolbar overlap');
+    if (bottom > bar) assert(seated && n.X >= joint.X, 'Toolbar overlap');
     if (bottom > bar && game.takes(n)) assert(n.X >= base.X, 'Treasury steals command input');
   }
   for (let i = 0; i < 6; i++) {
@@ -121,6 +125,21 @@ function checkBar(game, raised = false) {
   assert.equal(nodes.filter((n) => n.label === bonus).length, 6 - fixedOnly);
   const buttons = nodes.filter((n) => n.kind === game.BTN);
   assert.equal(buttons.length, 10);
+  const wide = base.Width >= 656;
+  const chart = chartFor(game);
+  assert.equal(!!chart, wide, 'Chart visibility does not follow the available width');
+  const actions = buttons.filter((n) => ['Q37.png', 'Q38.png'].includes(n.art));
+  assert.equal(actions.length, 6);
+  const tabs = buttons.filter((n) => !actions.includes(n));
+  for (const action of actions) {
+    assert.equal(action.Height, wide ? 20 : 16);
+    assert.equal(action.Width, wide ? 78 : 70);
+  }
+  for (const tab of tabs) {
+    if (wide) {
+      assert(tab.Y >= chart.Y + chart.Height && tab.X + tab.Width <= chart.X + chart.Width);
+    } else assert(actions.every((n) => n.Y + n.Height <= tab.Y), 'Controls over the compact list');
+  }
   const bills = nodes.filter((n) => ['Q33.png', 'Q34.png'].includes(n.art)).sort((a, b) => a.Y - b.Y);
   assert.equal(bills.length, 6);
   bills.forEach((n, i) => assert.equal(n.art, quotes[i] & 8192n ? 'Q34.png' : 'Q33.png'));
@@ -139,9 +158,14 @@ const sizes = [
   [740, 1],
   [742, 1],
   [800, 1],
+  [932, 1],
+  [933, 1],
   [1024, 1],
   [1024, 1.5],
+  [1170, 1],
+  [1171, 1],
   [1280, 2],
+  [1440, 1.5],
   [1920, 2],
 ];
 for (const [width, scale] of sizes) {
@@ -151,17 +175,20 @@ for (const [width, scale] of sizes) {
   closed(screen);
   screen.select(77n);
   screen.frame(2);
-  checkBar(screen);
+  const initial = checkBar(screen);
+  if (width === 1024) assert.equal(initial.Width, 448);
+  if (width === 1920) assert.equal(initial.Width, 720);
+  const seated = initial.Y + 160 === screen.h;
   const left = activeNodes(screen).find((n) => n.Draggable && n.Width === 5);
   screen.drag(left.X + 1, left.Y + 30, 10, left.Y + 30);
   checkBar(screen);
-  dragGrip(screen, -30, -screen.bar - 6);
+  dragDrawer(screen, -30, seated ? -screen.bar - 6 : 0);
   checkBar(screen, true);
-  dragGrip(screen, -60, 0);
+  dragDrawer(screen, -60, 0);
   checkBar(screen, true);
-  dragGrip(screen, 0, screen.bar + 6);
+  dragDrawer(screen, 0, screen.bar + 6);
   checkBar(screen);
-  dragGrip(screen, 0, -screen.bar - 80);
+  dragDrawer(screen, 0, -screen.bar - 80);
   assert(activeNodes(screen).some((n) => n.label === 'Floating rate history'));
   assert(!activeNodes(screen).some((n) => n.art === 'Q46.png'));
 }
@@ -182,14 +209,39 @@ for (const [width, scale] of [
   changing.vh = changing.h - changing.bar;
   changing.frame(2);
   const base = checkBar(changing);
-  if (width === 1920) assert.equal(base.Width, 418);
+  assert.equal(base.Width, width === 1920 ? 720 : 448);
 }
-console.log('OK shorter bar, native command clearance, raised fallback, grip, resize and scale changes');
+// A manual resize through the chart breakpoint must survive a new session.
+const wideDrawer = drawerFor(changing);
+const edgeX = wideDrawer.X + 2,
+  edgeY = wideDrawer.Y + 50;
+changing.drag(edgeX, edgeY, edgeX + 70, edgeY);
+assert.equal(checkBar(changing).Width, 650);
+const restored = new Game({ w: 1920, h: 1080, side: 336, bar: 64, now: g.now });
+restored.vars = new Map(g.vars);
+restored.store = new Map(changing.store);
+restored.start();
+closed(restored);
+restored.select(77n);
+restored.frame(2);
+assert.equal(checkBar(restored).Width, 650);
+const arrow = activeNodes(restored).find((n) => n.art === 'Q42.png');
+restored.click(arrow.X + 10, arrow.Y + 10);
+const floating = activeNodes(restored).find((n) => n.Dismissable === 2);
+function bounds(n) {
+  return [n.X, n.Y, n.Width, n.Height];
+}
+assert.deepEqual(bounds(floating), [restored.vw - 600 - 18, restored.vh - 368 - 18, 600, 368]);
+console.log('OK shared corner, native command clearance, raised fallback, drag surfaces, resize and scale changes');
 checkBar(g);
-dragGrip(g, 0, -140);
-assert(handle(34));
+icon(42);
+const compact = visible().find((n) => n.Dismissable === 2);
+assert.deepEqual(bounds(compact), [g.vw - 480 - 12, g.vh - 352 - 12, 480, 352]);
+icon(43);
+dragDrawer(g, 0, -140);
+assert(titleBar());
 assert(has('Floating rate history'));
-const h = handle(34);
+const h = titleBar();
 g.drag(h.X + 37, h.Y + 16, 295, 665, 8, true);
 assert(has('Release to dock Treasury'));
 const ghost = visible().find((n) => n.art === 'Q12.png');
@@ -197,11 +249,11 @@ assert(ghost);
 assert.equal(ghost.X + ghost.Width, g.vw);
 assert.equal(ghost.Y + ghost.Height, g.h);
 g.up();
-assert(gripFor(g));
+assert(drawerFor(g));
 assert.equal(g.store.get('treasuryDock').split(',')[0], '1');
 checkBar(g);
 
-const resumed = new Game({ w: 1024, h: 768, side: 252, bar: 48, now: g.now });
+const resumed = new Game({ w: 1920, h: 1080, side: 336, bar: 64, now: g.now });
 resumed.store = new Map(g.store);
 resumed.vars = new Map(g.vars);
 resumed.start();
@@ -209,12 +261,11 @@ resumed.frame(180);
 closed(resumed);
 resumed.select(77n);
 resumed.frame(2);
-assert(gripFor(resumed));
-checkBar(resumed);
+assert.equal(checkBar(resumed).Width, 720, 'Saving a layout froze the automatic width');
 const baseId = activeNodes(resumed).find((n) => n.Dismissable === 2).i;
 resumed.send(3, baseId + 5000);
 resumed.frame(2);
-assert(gripFor(resumed), 'a map popup dismissed Treasury');
+assert(drawerFor(resumed), 'a map popup dismissed Treasury');
 assert.deepEqual(resumed.selected, [77n]);
 resumed.send(3, baseId);
 resumed.frame(2);
@@ -237,36 +288,48 @@ resumed.select(77n);
 resumed.frame(2);
 closed(resumed);
 resumed.frame();
-assert(gripFor(resumed), 'selected bank on a later page was missed');
+assert(drawerFor(resumed), 'selected bank on a later page was missed');
 console.log(
   'OK closed at startup with default or docked layout, unrelated selections ignored, Escape preserves other units'
 );
-dragGrip(g, 0, -160);
-assert(handle(34));
+dragDrawer(g, 0, -160);
+assert(titleBar());
 assert(has('Floating rate history'));
 // Lifting from the right edge uses all available room to the right.
-const title = handle(34);
+const title = titleBar();
 assert(!visible().some((n) => n.art === 'Q16.png' || n.art === 'Q17.png'));
-assert.equal(title.X + title.Width + 9, g.vw);
+assert.equal(title.X + title.Width + 5, g.vw);
 const startX = title.X,
   startY = title.Y;
 const gripX = title.X + Math.floor(title.Width / 2) - 45,
   gripY = title.Y + 16;
 g.drag(gripX, gripY, gripX - 20, gripY - 12);
-assert.equal(handle(34).X, startX - 20);
-assert.equal(handle(34).Y, startY - 12);
+assert.equal(titleBar().X, startX - 20);
+assert.equal(titleBar().Y, startY - 12);
 const bottomRight = () => visible().find((n) => n.Draggable && n.Width === 20 && n.Height === 18);
 g.drag(title.X + 32, title.Y + 16, title.X - 86, title.Y - 70);
 const corner = bottomRight();
 assert(corner.X + 60 < g.vw);
-const width = handle(34).Width;
+const width = titleBar().Width;
 g.drag(corner.X + 6, corner.Y + 7, corner.X + 60, corner.Y + 47);
-assert(handle(34).Width > width);
+assert(titleBar().Width > width);
+const placed = bounds(compact);
+const originalWidth = g.vw;
+g.vw = 472;
+g.frame(2);
+assert.equal(compact.Width, g.vw);
+// Toggling the drawer in a narrower viewport must not save the clamped window.
 icon(43);
-assert(gripFor(g));
 checkBar(g);
 icon(42);
-assert(handle(34));
+g.vw = originalWidth;
+g.frame(2);
+assert.deepEqual(bounds(compact), placed);
+icon(43);
+assert(drawerFor(g));
+checkBar(g);
+icon(42);
+assert(titleBar());
 icon(41);
 g.frame(12);
 assert(!has('Market'));
@@ -276,7 +339,7 @@ assert.deepEqual(g.selected, []);
 g.select(77n);
 g.frame(2);
 assert(has('Market'));
-assert(!gripFor(g));
+assert(!drawerFor(g));
 console.log(
   'OK drag, 160 px dock, lift, resize, arrow toggle, native icons clear, close and reopen by building selection'
 );
