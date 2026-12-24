@@ -1297,7 +1297,7 @@ impl AnimLayer {
 }
 
 /// Configuration for a building animation overlay (ActiveAnim, IdleAnim, etc.).
-#[derive(Debug, Clone, Hash)]
+#[derive(Debug, Clone)]
 pub struct BuildingAnimConfig {
     /// BuildingType native slot at F4C + 44 * slot (ReadINI4617C4..464727).
     pub native_slot: u8,
@@ -1331,6 +1331,50 @@ pub struct BuildingAnimConfig {
     pub rate: u16,
     pub start_frame: u16,
     pub ping_pong: bool,
+}
+
+// Saves and replays compare the simulation rules digest. Keep its original
+// slot field order. Even a missing presentation offset would add an Option
+// discriminant if this struct still derived Hash.
+impl std::hash::Hash for BuildingAnimConfig {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        let Self {
+            native_slot,
+            anim_type,
+            damaged_variant,
+            garrisoned_variant,
+            kind,
+            is_primary,
+            x,
+            y,
+            y_sort,
+            z_adjust,
+            damaged_z_adjust: _,
+            z_damaged_adjust: _,
+            loop_start,
+            loop_end,
+            loop_count,
+            rate,
+            start_frame,
+            ping_pong,
+        } = self;
+        native_slot.hash(state);
+        anim_type.hash(state);
+        damaged_variant.hash(state);
+        garrisoned_variant.hash(state);
+        kind.hash(state);
+        is_primary.hash(state);
+        x.hash(state);
+        y.hash(state);
+        y_sort.hash(state);
+        z_adjust.hash(state);
+        loop_start.hash(state);
+        loop_end.hash(state);
+        loop_count.hash(state);
+        rate.hash(state);
+        start_frame.hash(state);
+        ping_pong.hash(state);
+    }
 }
 
 /// BuildingType F8C..F8F, stride44. Constructor45E3BE..45E416 seeds
@@ -5718,6 +5762,26 @@ mod deezire_compat_art_tests {
         assert!(use_normal("ANIMLIGHT"));
         assert!(use_normal("ANIMTYPO"), "DeeZire UseNormaLight spelling");
         assert!(!use_normal("ANIMDEFAULT"));
+    }
+
+    #[test]
+    fn deezire_compat_damaged_offsets_keep_the_simulation_rules_digest() {
+        use crate::rules::ruleset::RuleSet;
+
+        let digest = |art_keys: &str| {
+            let ini = IniFile::from_str("[BuildingTypes]\n0=DEPOT\n[DEPOT]\nStrength=400\n");
+            let art = IniFile::from_str(&format!(
+                "[DEPOT]\nActiveAnim=WORK\n{art_keys}\n[WORK]\nRate=10\n"
+            ));
+            let mut rules = RuleSet::from_ini(&ini).unwrap();
+            rules.install_art_fixture(ArtRegistry::from_ini(&art));
+            rules.simulation_config_hash()
+        };
+        let plain = digest("");
+        assert_eq!(plain, digest("ActiveAnimDamagedZAdjust=-12"));
+        assert_eq!(plain, digest("ActiveAnimZDamagedAdjust=-5"));
+        // Positive control: this occupied slot still contributes its normal offset.
+        assert_ne!(plain, digest("ActiveAnimZAdjust=-12"));
     }
 
     #[test]
