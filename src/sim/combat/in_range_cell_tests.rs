@@ -70,7 +70,9 @@ fn insert_placed(
 ) {
     let id = entities.insert(entity);
     let status = entities.status_mut_for_test(id).unwrap();
-    status.lifecycle_mut_for_test().set_cell_marked_for_test(marked);
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(marked);
     status.set_on_bridge_for_test(on_bridge);
 }
 

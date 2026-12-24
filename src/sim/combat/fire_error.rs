@@ -266,6 +266,9 @@ pub struct FirerFacts {
     pub crashing: bool,
     /// `+0x82`, `+0x11C`.
     pub in_open_transport: bool,
+    /// `BuildingClass+0x702 UpgradeLevel > 0` (the installed upgrade count);
+    /// Phobos `0x6F398E` resumes the native damage path for upgraded buildings.
+    pub building_upgraded: bool,
     pub transporter: Transporter,
     /// Ares: the transport's type is `Gunner=` and `OpenTopped=`
     /// (TechnoClass_CanFire_OpenToppedGunnerTemporal 1005D200).
@@ -372,6 +375,7 @@ impl Default for FirerFacts {
             falling: false,
             crashing: false,
             in_open_transport: false,
+            building_upgraded: false,
             transporter: Transporter::None,
             transporter_gunner_open_topped: false,
             transporter_cloaked: false,
@@ -464,6 +468,10 @@ pub struct FirerTypeFacts {
     pub can_occupy_fire: bool,      // +0x157C
     pub emp_pulse_cannon: bool,     // +0x16C3
     pub turret_anim_is_voxel: bool, // +0x16C5
+    /// Phobos MultiWeapon type state (`MultiWeapon`, `Gunner`, `WeaponCount`).
+    pub multi_weapon: bool,
+    pub gunner: bool,
+    pub weapon_count: i32,
 }
 
 impl Default for FirerTypeFacts {
@@ -494,6 +502,9 @@ impl Default for FirerTypeFacts {
             can_occupy_fire: false,
             emp_pulse_cannon: false,
             turret_anim_is_voxel: false,
+            multi_weapon: false,
+            gunner: false,
+            weapon_count: 0,
         }
     }
 }
@@ -1557,23 +1568,65 @@ fn effect_live(
 /// answers its occupant's weapon).
 pub fn weapon_value(facts: &FireFacts, query: &mut impl FireQuery) -> i32 {
     weapon_damage_value(
+        facts.phobos,
+        facts.class == FirerClass::Unit,
+        facts.firer.building_upgraded,
+        facts.class == FirerClass::Building && facts.firer_type.can_occupy_fire,
         facts.firer_type.turret_count,
         facts.firer_type.is_gattling,
+        facts.firer_type.multi_weapon,
+        facts.firer_type.gunner,
+        facts.firer_type.weapon_count,
         facts.firer.current_weapon,
         |slot| query.weapon_damage(slot),
     )
 }
 
-/// `TechnoClass::GetWeaponDamageValue(-1) @ 0x006F3970`: Damage + AmbientDamage
-/// of the current weapon for a `TurretCount` type that is not Gattling, else
-/// the truncated average over the non-empty slots 0 and 1. `value` answers
-/// GetWeapon (vt+0x3F8) of a slot as that weapon's Damage + AmbientDamage.
+/// `TechnoClass::GetWeaponDamageValue(-1) @ 0x006F3970` with Phobos hook
+/// `0x6F398E` at entry. The stock ladder is Damage + AmbientDamage of the
+/// current weapon for a non-gattling `TurretCount` type, else the truncated
+/// average over the non-empty slots 0 and 1. With Phobos on, the hook returns
+/// its type-level `CombatDamages` average unless the building can occupy fire
+/// or the firer is a gunner/ordinary turreted Unit (those resume native); the
+/// average spans `0..WeaponCount` for a non-gattling MultiWeapon type without
+/// a gunner multi-turret, and 2 slots otherwise. `value` answers GetWeapon
+/// (vt+0x3F8) of a slot as that weapon's Damage + AmbientDamage. Upgraded
+/// buildings (`UpgradeLevel > 0`) and occupied-fire buildings stay on the
+/// native path in Phobos through `is_building_upgraded` and
+/// `is_building_occupied_fire`.
 pub fn weapon_damage_value(
+    phobos: bool,
+    is_unit: bool,
+    is_building_upgraded: bool,
+    is_building_occupied_fire: bool,
     turret_count: i32,
     is_gattling: bool,
+    multi_weapon: bool,
+    gunner: bool,
+    weapon_count: i32,
     current_weapon: i32,
     mut value: impl FnMut(i32) -> Option<i32>,
 ) -> i32 {
+    let phobos_multi = phobos
+        && !is_building_occupied_fire
+        && !is_building_upgraded
+        && !(is_unit && !is_gattling && turret_count > 0 && (gunner || !multi_weapon));
+    if phobos_multi {
+        let count = if multi_weapon && !is_gattling && (turret_count <= 0 || !gunner) {
+            weapon_count.max(0)
+        } else {
+            2
+        };
+        let mut total = 0i32;
+        let mut non_null = 0i32;
+        for slot in 0..count {
+            if let Some(slot_value) = value(slot) {
+                total = total.wrapping_add(slot_value);
+                non_null += 1;
+            }
+        }
+        return if non_null == 0 { 0 } else { total / non_null };
+    }
     if turret_count > 0 && !is_gattling {
         return value(current_weapon).unwrap_or(0);
     }

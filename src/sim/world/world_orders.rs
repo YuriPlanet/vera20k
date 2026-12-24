@@ -12,6 +12,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::carryall::carryall_tote_action;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::ares_tunnel::ares_tunnel_type;
+use crate::sim::bomb::BombList;
 use crate::sim::building_power::set_building_online;
 use crate::sim::c4_plant::infantry_per_cell_sabotage;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -655,6 +656,7 @@ impl Simulation {
             &self.session,
             &self.house_alliances,
             &self.houses,
+            &self.bombs,
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             actor_id,
@@ -683,6 +685,7 @@ pub fn unit_repair_action(
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     houses: &Houses,
+    bombs: &BombList,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     actor_id: u64,
@@ -697,6 +700,8 @@ pub fn unit_repair_action(
         interner,
         terrain_objects,
         alliances,
+        houses,
+        bombs,
         terrain,
         overlays,
         session.binary_frame(),
@@ -725,6 +730,8 @@ impl Simulation {
             &self.interner,
             &self.terrain_objects,
             &self.house_alliances,
+            &self.houses,
+            &self.bombs,
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
@@ -744,6 +751,8 @@ pub fn unit_repair_action_with(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &BombList,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
@@ -774,6 +783,8 @@ pub fn unit_repair_action_with(
         interner,
         terrain_objects,
         alliances,
+        houses,
+        bombs,
         cells.as_ref(),
         overlays,
         binary_frame,
@@ -907,6 +918,8 @@ fn heal_warhead_against<'a>(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &BombList,
     cells: Option<&NativeCellQuery<'_>>,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
@@ -925,7 +938,12 @@ fn heal_warhead_against<'a>(
     ) else {
         return None;
     };
-    combat::combat_weapon::select_weapon_index_against_in_query(
+    let world = combat::phobos_multiweapon::WeaponSelectionWorld {
+        houses,
+        bombs,
+        occupancy: None,
+    };
+    combat::phobos_multiweapon::select_weapon_index_against_in_query_with_world(
         rules,
         actor,
         actor_type,
@@ -938,6 +956,7 @@ fn heal_warhead_against<'a>(
         interner,
         cells,
         Some(alliances),
+        Some(&world),
     )
     .and_then(|index| {
         combat::combat_weapon::get_weapon(actor, actor_type, index, entities, rules, interner)
@@ -1035,6 +1054,7 @@ impl Simulation {
             &self.session,
             &self.house_alliances,
             &self.houses,
+            &self.bombs,
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             actor_id,
@@ -1072,6 +1092,7 @@ pub fn infantry_heal_action(
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     houses: &Houses,
+    bombs: &BombList,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     actor_id: u64,
@@ -1085,6 +1106,8 @@ pub fn infantry_heal_action(
         interner,
         terrain_objects,
         alliances,
+        houses,
+        bombs,
         terrain,
         overlays,
         session.binary_frame(),
@@ -1112,6 +1135,8 @@ impl Simulation {
             &self.interner,
             &self.terrain_objects,
             &self.house_alliances,
+            &self.houses,
+            &self.bombs,
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
@@ -1130,6 +1155,8 @@ pub fn infantry_heal_action_with(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &BombList,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
@@ -1165,6 +1192,8 @@ pub fn infantry_heal_action_with(
         interner,
         terrain_objects,
         alliances,
+        houses,
+        bombs,
         cells.as_ref(),
         overlays,
         binary_frame,

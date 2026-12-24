@@ -332,8 +332,7 @@ fn phobos_extra_shadow_only_art_key_keeps_simulation_config_hash() {
 #[test]
 fn phobos_anim_appearance_keys_stay_out_of_the_simulation_config_hash() {
     let hash = |art_extra: &str, audio: &str| {
-        let art_ini =
-            IniFile::from_str(&format!("[FIRE]\nStart=0\nRate=1\nEnd=10\n{art_extra}"));
+        let art_ini = IniFile::from_str(&format!("[FIRE]\nStart=0\nRate=1\nEnd=10\n{art_extra}"));
         let mut rules = RuleSet::from_ini_with_fixed_art_and_sounds_for_test(
             &IniFile::from_str(&format!(
                 "[General]\nPhobos=yes\n\

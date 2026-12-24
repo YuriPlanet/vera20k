@@ -10,12 +10,12 @@
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
 use crate::sim::miner::CargoBale;
 use crate::sim::movement::teleport_movement::ChronoWarp;
-use crate::sim::cell_rect::PlayfieldBounds;
-use crate::sim::intern::StringInterner;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::WorldMap;

@@ -18,9 +18,15 @@ use crate::sim::aircraft::attack_mission::{
 use crate::sim::aircraft::fire_at::{
     FireAtAct, ShroudedClient, drops_payload, fire_at_acts, shrouded_client,
 };
+use crate::sim::bomb::BombList;
 use crate::sim::combat::combat_weapon::SelectedWeapon;
+use crate::sim::combat::phobos_multiweapon::{
+    WeaponSelectionWorld, select_weapon_against_with_world,
+    select_weapon_index_against_in_query_with_world,
+};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::scatter_target_cell_from;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -47,6 +53,9 @@ fn select_shot_against<'r>(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &BombList,
+    occupancy: &crate::sim::occupancy::OccupancyGrid,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
@@ -56,7 +65,12 @@ fn select_shot_against<'r>(
     let (slot, entity) = entities.get_in_hot_slot(id)?;
     let obj = interner.object_type(entity.type_ref(), rules)?;
     let target = entities.attack_target_at(slot).target();
-    combat_weapon::select_weapon_against(
+    let world = WeaponSelectionWorld {
+        houses,
+        bombs,
+        occupancy: Some(occupancy),
+    };
+    select_weapon_against_with_world(
         rules,
         entity,
         obj,
@@ -69,6 +83,7 @@ fn select_shot_against<'r>(
         interner,
         resolved_terrain,
         Some(alliances),
+        Some(&world),
     )
 }
 
@@ -89,6 +104,9 @@ fn live_shot<'r>(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &BombList,
+    occupancy: &crate::sim::occupancy::OccupancyGrid,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
@@ -100,6 +118,9 @@ fn live_shot<'r>(
         interner,
         terrain_objects,
         alliances,
+        houses,
+        bombs,
+        occupancy,
         resolved_terrain,
         overlays,
         binary_frame,
@@ -242,7 +263,12 @@ fn strike_answers(
         let (slot, _) = subject
             .entities
             .get_in_hot_slot(subject.firer.stable_id())?;
-        combat_weapon::select_weapon_index_against_in_query(
+        let world = WeaponSelectionWorld {
+            houses: subject.houses,
+            bombs: subject.bombs,
+            occupancy: Some(subject.occupancy),
+        };
+        select_weapon_index_against_in_query_with_world(
             subject.rules,
             subject.firer,
             subject.obj,
@@ -259,6 +285,7 @@ fn strike_answers(
             subject.interner,
             cells.as_ref(),
             Some(subject.alliances),
+            Some(&world),
         )
     };
     let mut code = fire_error::FireError::Illegal;
@@ -371,6 +398,9 @@ pub(super) fn visit(
                         &world.interner,
                         &world.terrain_objects,
                         &world.house_alliances,
+                        &world.houses,
+                        &world.bombs,
+                        &world.substrate.occupancy,
                         world.map.resolved_terrain.as_ref(),
                         world.map.overlay_grid.as_ref(),
                         binary_frame,
@@ -639,6 +669,9 @@ fn shoot(
         &world.interner,
         &world.terrain_objects,
         &world.house_alliances,
+        &world.houses,
+        &world.bombs,
+        &world.substrate.occupancy,
         world.map.resolved_terrain.as_ref(),
         world.map.overlay_grid.as_ref(),
         binary_frame,

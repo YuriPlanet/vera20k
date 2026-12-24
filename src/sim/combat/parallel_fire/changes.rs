@@ -276,7 +276,6 @@ impl Page {
         }
         debug_assert!(actions.next().is_none() && units.next().is_none());
     }
-
 }
 
 impl Batch {

@@ -169,13 +169,20 @@ pub(super) fn object_attack_is_admitted(
     let cells = sim
         .resolved_terrain()
         .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
-    let weapon = combat_weapon::select_weapon_against_in_query(
+    let world = crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+        houses: sim.houses(),
+        bombs: sim.bombs(),
+        occupancy: Some(sim.occupancy()),
+    };
+    let weapon = crate::sim::combat::phobos_multiweapon::select_weapon_against_in_query_with_world(
         rules,
         actor,
         kind,
         &combat_weapon::attacker_facts(
             actor,
-            sim.entities().mission(actor.stable_id()).unwrap_or_default(),
+            sim.entities()
+                .mission(actor.stable_id())
+                .unwrap_or_default(),
             kind,
         ),
         Some(&TargetKind::Entity(target_id)),
@@ -186,6 +193,7 @@ pub(super) fn object_attack_is_admitted(
         sim.interner(),
         cells.as_ref(),
         Some(sim.house_alliances()),
+        Some(&world),
     )
     .and_then(|(_, weapon)| weapon);
     let ivan_transport = weapon
@@ -649,8 +657,7 @@ fn base_action(
             .get_with_status(target_id)
             .is_some_and(|(object, object_status)| {
                 !(armed && human && object.owner() != actor.owner())
-                    && !(actor.is_mission_only()
-                        && actor.seldom.discovery.owned_by_current_house())
+                    && !(actor.is_mission_only() && actor.seldom.discovery.owned_by_current_house())
                     && sim.object_is_selectable(target_id, rules)
                     && !sim.entities().is_selected(target_id)
                     && !(warp_test && object_status.is_warped_out())
@@ -1020,7 +1027,12 @@ pub fn resolved_unit_in_range(
     };
     if let Some(terrain) = terrain {
         let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(terrain);
-        return crate::sim::combat::can_fire_at_target_in_query(
+        let selection_world = crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+            houses: sim.houses(),
+            bombs: sim.bombs(),
+            occupancy: Some(sim.occupancy()),
+        };
+        return crate::sim::combat::in_range::can_fire_at_target_in_query_with_world(
             sim.entities(),
             sim.terrain_objects(),
             sim.overlay_grid(),
@@ -1041,6 +1053,7 @@ pub fn resolved_unit_in_range(
                 )),
             },
             selection_target,
+            Some(&selection_world),
         );
     }
     // A world without resolved terrain takes the shared mapless answer;
@@ -1051,20 +1064,28 @@ pub fn resolved_unit_in_range(
     let Some(object) = sim.interner().object_type(actor.type_ref(), rules) else {
         return false;
     };
-    let Some((index, _)) = crate::sim::combat::combat_weapon::select_weapon_against_in_query(
-        rules,
-        actor,
-        object,
-        &crate::sim::combat::combat_weapon::attacker_facts(actor, actor_hot.mission(), object),
-        selection_target,
-        sim.entities(),
-        sim.terrain_objects(),
-        sim.overlay_grid(),
-        sim.session().binary_frame(),
-        sim.interner(),
-        None,
-        Some(sim.house_alliances()),
-    ) else {
+    let selection_world = crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+        houses: sim.houses(),
+        bombs: sim.bombs(),
+        occupancy: Some(sim.occupancy()),
+    };
+    let Some((index, _)) =
+        crate::sim::combat::phobos_multiweapon::select_weapon_against_in_query_with_world(
+            rules,
+            actor,
+            object,
+            &crate::sim::combat::combat_weapon::attacker_facts(actor, actor_hot.mission(), object),
+            selection_target,
+            sim.entities(),
+            sim.terrain_objects(),
+            sim.overlay_grid(),
+            sim.session().binary_frame(),
+            sim.interner(),
+            None,
+            Some(sim.house_alliances()),
+            Some(&selection_world),
+        )
+    else {
         return false;
     };
     let Some(weapon) = crate::sim::combat::combat_weapon::get_weapon_against(

@@ -615,6 +615,7 @@ pub use cell_content::cell_objects;
 pub use cell_content::cell_overlay;
 pub(crate) use cell_content::first_ground_cell_object;
 pub(crate) use cell_content::native_cell_content;
+pub(crate) use cell_content::native_cell_has_techno_content;
 pub(crate) use cell_content::next_cell_object;
 pub(crate) use cell_content::remove_exploding_overlay;
 pub(crate) use crash::ares_kill_cargo;

@@ -2743,6 +2743,8 @@ impl Simulation {
                 &self.interner,
                 &self.terrain_objects,
                 &self.house_alliances,
+                &self.houses,
+                &self.bombs,
                 self.map.resolved_terrain.as_ref(),
                 self.map.overlay_grid.as_ref(),
                 self.session.binary_frame(),

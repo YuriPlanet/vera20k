@@ -1602,7 +1602,11 @@ mod tests {
         // More resets than there are tags, keeping one cell only now and then.
         for round in 0..40u32 {
             for index in 0..3 {
-                assert_eq!(kept_plain(&facts, index), None, "round {round}, cell {index}");
+                assert_eq!(
+                    kept_plain(&facts, index),
+                    None,
+                    "round {round}, cell {index}"
+                );
             }
             let word = PlainCell(PlainCell::KNOWN | PlainCell::FLAT | (round & 0xff));
             assert_eq!(facts.plain(0, || word), word);

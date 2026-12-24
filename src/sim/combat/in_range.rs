@@ -49,6 +49,9 @@ use crate::sim::cell_kernel::native_cell_own_coords;
 use crate::sim::combat::TargetKind;
 use crate::sim::combat::combat_weapon;
 use crate::sim::combat::line_of_fire::{self, LineOfFireInputs};
+use crate::sim::combat::phobos_multiweapon::{
+    WeaponSelectionWorld, select_weapon_against_in_query_with_world,
+};
 use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -219,8 +222,15 @@ impl RangeMemo {
         rules_context: (&RuleSet, &StringInterner),
         high: bool,
     ) -> bool {
-        self.flies(Party::Attacker, attacker, status, cells, rules_context, high)
-            .0
+        self.flies(
+            Party::Attacker,
+            attacker,
+            status,
+            cells,
+            rules_context,
+            high,
+        )
+        .0
     }
 
     /// The target's `ObjectClass::IsHighFlying @ 0x005F6B90` (`high`) or
@@ -340,8 +350,15 @@ impl RangeMemo {
         if let Some(drop) = self.elevation {
             return drop;
         }
-        let (drop, quiet) =
-            elevation_drop(attacker, attacker_status, target, rules, interner, cells, self);
+        let (drop, quiet) = elevation_drop(
+            attacker,
+            attacker_status,
+            target,
+            rules,
+            interner,
+            cells,
+            self,
+        );
         if Self::keeps(|| quiet) {
             self.elevation = Some(drop);
         }
@@ -567,15 +584,27 @@ fn elevation_drop(
     memo: &mut RangeMemo,
 ) -> (Option<(i32, i32)>, bool) {
     let context = (rules, interner);
-    let (low, mut quiet) =
-        memo.flies(Party::Attacker, attacker, attacker_status, Some(cells), context, false);
+    let (low, mut quiet) = memo.flies(
+        Party::Attacker,
+        attacker,
+        attacker_status,
+        Some(cells),
+        context,
+        false,
+    );
     if !low {
         return (None, quiet);
     }
     let target_xy = match target {
         RangeTarget::Techno(target, target_status) => {
-            let (low, target_quiet) =
-                memo.flies(Party::Target, target, target_status, Some(cells), context, false);
+            let (low, target_quiet) = memo.flies(
+                Party::Target,
+                target,
+                target_status,
+                Some(cells),
+                context,
+                false,
+            );
             quiet &= target_quiet;
             if !low {
                 return (None, quiet);
@@ -1172,7 +1201,9 @@ fn ground_target_z(x: i32, y: i32, cells: &NativeCellQuery<'_>) -> (Option<i64>,
         && cells.find_world(x, y).is_some()
     {
         return (
-            Some(i64::from(crate::util::lepton::flat_ground_height_leptons(level))),
+            Some(i64::from(crate::util::lepton::flat_ground_height_leptons(
+                level,
+            ))),
             true,
         );
     }
@@ -1213,11 +1244,7 @@ fn native_source_under_bridge(
     let Ok(ground) = crate::sim::sim_geo::ground_height_in_cell(
         cells,
         cell,
-        crate::sim::components::DriveCoord {
-            x: sx,
-            y: sy,
-            z: 0,
-        },
+        crate::sim::components::DriveCoord { x: sx, y: sy, z: 0 },
     ) else {
         return false;
     };
@@ -1410,8 +1437,41 @@ pub fn can_fire_at_target(
     alliances: Option<&HouseAlliances>,
     los: &line_of_fire::LineOfFireInputs<'_>,
 ) -> bool {
+    can_fire_at_target_with_world(
+        entities,
+        terrain_objects,
+        overlays,
+        binary_frame,
+        rules,
+        interner,
+        attacker_id,
+        target,
+        terrain,
+        alliances,
+        los,
+        None,
+    )
+}
+
+/// [`can_fire_at_target`] with the live world for Phobos
+/// `MultiWeaponCanFire` target qualification.
+#[allow(clippy::too_many_arguments)]
+pub fn can_fire_at_target_with_world(
+    entities: &crate::sim::entity_store::EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    rules: &RuleSet,
+    interner: &StringInterner,
+    attacker_id: u64,
+    target: &TargetKind,
+    terrain: &ResolvedTerrainGrid,
+    alliances: Option<&HouseAlliances>,
+    los: &line_of_fire::LineOfFireInputs<'_>,
+    world: Option<&WeaponSelectionWorld<'_>>,
+) -> bool {
     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-    can_fire_at_target_in_query(
+    can_fire_at_target_in_query_with_world(
         entities,
         terrain_objects,
         overlays,
@@ -1424,6 +1484,7 @@ pub fn can_fire_at_target(
         alliances,
         los,
         Some(target),
+        world,
     )
 }
 
@@ -1443,6 +1504,7 @@ pub(crate) fn assign_target_fire_teardown(
     id: u64,
     rules: &RuleSet,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    world: Option<&WeaponSelectionWorld<'_>>,
 ) {
     let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
         return;
@@ -1453,7 +1515,7 @@ pub(crate) fn assign_target_fire_teardown(
     let Some(target) = entities.attack_target_at(slot).target() else {
         return;
     };
-    if !techno_can_fire_at_target(
+    if !techno_can_fire_at_target_with_world(
         occupancy,
         &*entities,
         interner,
@@ -1466,6 +1528,7 @@ pub(crate) fn assign_target_fire_teardown(
         target,
         rules,
         registry,
+        world,
     ) && let Some(entity) = entities.get_mut(id)
     {
         entity.release_fire_particle_system();
@@ -1488,8 +1551,43 @@ pub fn techno_can_fire_at_target(
     rules: &RuleSet,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) -> bool {
+    techno_can_fire_at_target_with_world(
+        occupancy,
+        entities,
+        interner,
+        terrain_objects,
+        alliances,
+        resolved_terrain,
+        overlays,
+        binary_frame,
+        id,
+        target,
+        rules,
+        registry,
+        None,
+    )
+}
+
+/// [`techno_can_fire_at_target`] with the live world for Phobos
+/// `MultiWeaponCanFire`.
+#[allow(clippy::too_many_arguments)]
+pub fn techno_can_fire_at_target_with_world(
+    occupancy: &OccupancyGrid,
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+    target: TargetKind,
+    rules: &RuleSet,
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    world: Option<&WeaponSelectionWorld<'_>>,
+) -> bool {
     resolved_terrain.is_some_and(|terrain| {
-        can_fire_at_target(
+        can_fire_at_target_with_world(
             entities,
             terrain_objects,
             overlays,
@@ -1506,6 +1604,7 @@ pub fn techno_can_fire_at_target(
                 alliances: Some(alliances),
                 buildings: Some(line_of_fire::CellBuildings::of(occupancy, entities)),
             },
+            world,
         )
     })
 }
@@ -1578,6 +1677,41 @@ pub fn can_fire_at_target_in_query(
     los: &line_of_fire::LineOfFireInputs<'_>,
     selection_target: Option<&TargetKind>,
 ) -> bool {
+    can_fire_at_target_in_query_with_world(
+        entities,
+        terrain_objects,
+        overlays,
+        binary_frame,
+        rules,
+        interner,
+        attacker_id,
+        target,
+        cells,
+        alliances,
+        los,
+        selection_target,
+        None,
+    )
+}
+
+/// [`can_fire_at_target_in_query`] with the live world for Phobos
+/// `MultiWeaponCanFire`.
+#[allow(clippy::too_many_arguments)]
+pub fn can_fire_at_target_in_query_with_world(
+    entities: &crate::sim::entity_store::EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    rules: &RuleSet,
+    interner: &StringInterner,
+    attacker_id: u64,
+    target: &TargetKind,
+    cells: &crate::map::resolved_terrain::NativeCellQuery<'_>,
+    alliances: Option<&HouseAlliances>,
+    los: &line_of_fire::LineOfFireInputs<'_>,
+    selection_target: Option<&TargetKind>,
+    world: Option<&WeaponSelectionWorld<'_>>,
+) -> bool {
     let Some((attacker_slot, attacker)) = entities.get_in_hot_slot(attacker_id) else {
         return false;
     };
@@ -1585,7 +1719,7 @@ pub fn can_fire_at_target_in_query(
     let Some(attacker_obj) = interner.object_type(attacker.type_ref(), rules) else {
         return false;
     };
-    let Some((index, _)) = combat_weapon::select_weapon_against_in_query(
+    let Some((index, _)) = select_weapon_against_in_query_with_world(
         rules,
         attacker,
         attacker_obj,
@@ -1598,6 +1732,7 @@ pub fn can_fire_at_target_in_query(
         interner,
         Some(cells),
         alliances,
+        world,
     ) else {
         return false;
     };
@@ -1690,8 +1825,9 @@ pub fn mapless_in_range(
         }
         MaplessTarget::Point(point) => (None, point),
     };
-    let flies_high = techno
-        .is_some_and(|(entity, status)| is_high_flying(entity, status, None, Some((rules, interner))));
+    let flies_high = techno.is_some_and(|(entity, status)| {
+        is_high_flying(entity, status, None, Some((rules, interner)))
+    });
     let range = reach_leptons(
         attacker,
         flies_high,
@@ -1992,7 +2128,9 @@ mod tests {
             let mut actor_store = Simulation::new();
             actor_store.substrate.entities.insert(actor.clone());
             if let Some(status) = actor_store.substrate.entities.status_mut_for_test(1) {
-                status.lifecycle_mut_for_test().set_cell_marked_for_test(actor_marked);
+                status
+                    .lifecycle_mut_for_test()
+                    .set_cell_marked_for_test(actor_marked);
                 status.set_on_bridge_for_test(actor_on_bridge);
             }
             let actor_status = actor_store.substrate.entities.status(1).unwrap();
@@ -2375,7 +2513,13 @@ mod tests {
             crate::sim::entity_store::HotStatus,
             &[&str],
         ); 6] = [
-            ("both on the map", attacker.clone(), target.clone(), marked, &[]),
+            (
+                "both on the map",
+                attacker.clone(),
+                target.clone(),
+                marked,
+                &[],
+            ),
             (
                 "a high attacker off the map",
                 at(ground_attacker(20, 8, 4, "ATKR"), up),

@@ -326,8 +326,7 @@ impl Simulation {
         };
         let nav_matches = foot.navigation.nav_com() == Some(NavTargetRef::object(building_id));
         if !nav_matches
-            && self.substrate.entities.attack_target_of(id)
-                != Some(TargetKind::Entity(building_id))
+            && self.substrate.entities.attack_target_of(id) != Some(TargetKind::Entity(building_id))
         {
             return false;
         }
@@ -486,7 +485,8 @@ impl Simulation {
                 context.effects(),
             );
         if grinding
-            && let Some((building, building_core)) = self.substrate.entities.get_with_core(building_id)
+            && let Some((building, building_core)) =
+                self.substrate.entities.get_with_core(building_id)
             && let Some(object) = self.object_type(building.type_ref(), rules)
         {
             let damaged = building.building_art.anim_slots()[3].map(|_| {
@@ -616,44 +616,15 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        let Some(weapon) = rules.weapon(weapon_name) else {
-            return;
-        };
-        let Some(warhead_name) = weapon.warhead.as_deref() else {
-            return;
-        };
-        let Some((building, building_status)) = self.substrate.entities.get_with_status(building_id)
-        else {
-            return;
-        };
-        let impact = object_get_coords(
-            building,
-            building_status.on_bridge(),
-            self.map.resolved_terrain.as_ref(),
+        self.detonate_weapon_at_object(
+            building_id,
+            weapon_name,
+            None,
+            crate::sim::projectile::ProjectileDetonationReason::GrindingWeapon,
+            rules,
+            registry,
+            effects,
         );
-        let owner = building.owner();
-        let warhead_ref = self.interner.intern(warhead_name);
-        let weapon_ref = self.interner.intern(&weapon.id);
-        let projectile = weapon
-            .projectile
-            .as_deref()
-            .map(|name| self.interner.intern(name));
-        let detonation = crate::sim::projectile::ProjectileDetonation {
-            projectile_id: building_id,
-            source_id: building_id,
-            target: crate::sim::projectile::ProjectileTarget::Entity(building_id),
-            impact: crate::sim::projectile::ProjectileCoord::new(impact.x, impact.y, impact.z),
-            payload: crate::sim::projectile::ProjectilePayload::new(
-                weapon.damage,
-                warhead_ref,
-                projectile,
-                weapon.bright,
-            )
-            .with_installed_weapon(Some(weapon_ref))
-            .with_source_house(Some(owner)),
-            reason: crate::sim::projectile::ProjectileDetonationReason::GrindingWeapon,
-        };
-        self.commit_projectile_detonations(rules, registry, &[detonation], effects);
     }
 }
 
@@ -1150,12 +1121,13 @@ fn walk_from_last(
         .into_iter()
         .rev()
         .map(|building| {
-            let distance = entities
-                .get_with_status(building)
-                .map_or(i32::MAX, |(entity, status)| {
-                    let to = object_get_coords(entity, status.on_bridge(), terrain);
-                    object_distance([from.x, from.y, from.z], [to.x, to.y, to.z], None)
-                });
+            let distance =
+                entities
+                    .get_with_status(building)
+                    .map_or(i32::MAX, |(entity, status)| {
+                        let to = object_get_coords(entity, status.on_bridge(), terrain);
+                        object_distance([from.x, from.y, from.z], [to.x, to.y, to.z], None)
+                    });
             (building, distance)
         })
         .collect()

@@ -330,7 +330,9 @@ pub(super) fn attack_world_z_leptons(
         // FireAt6FE1FF and Get_Led_Target_Coords70BCB0 read Cell+58;
         // Bullet::Fire468707 freezes that same unled aim. The flight/impact
         // owners separately resolve ground contact and the final detonation.
-        TargetKind::Cell(..) => crate::sim::combat::target_cell_target_coord(target, terrain).map_or(0, |coord| coord.z),
+        TargetKind::Cell(..) => {
+            crate::sim::combat::target_cell_target_coord(target, terrain).map_or(0, |coord| coord.z)
+        }
     }
 }
 
@@ -357,7 +359,11 @@ mod tests {
         ));
         let target = TargetKind::Cell(40, 41);
         assert_eq!(
-            crate::sim::combat::target_projectile_target(target, &sim.terrain_objects, sim.map.resolved_terrain.as_ref()),
+            crate::sim::combat::target_projectile_target(
+                target,
+                &sim.terrain_objects,
+                sim.map.resolved_terrain.as_ref()
+            ),
             ProjectileTarget::DummyCell
         );
         assert_eq!(

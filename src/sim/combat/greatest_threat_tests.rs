@@ -236,10 +236,8 @@ fn scan_bound_matches_original_weapon_selection_slice() {
             entity
                 .veterancy
                 .set_rank_for_test((spec["veterancy"].as_f64().unwrap() * 100.0) as u16);
-            entity.set_gunner_selection_for_test(
-                spec["current_weapon"].as_i64().unwrap() as i32,
-                -1,
-            );
+            entity
+                .set_gunner_selection_for_test(spec["current_weapon"].as_i64().unwrap() as i32, -1);
         };
         let mut entities = EntityStore::new();
         let mut cargo = PassengerCargo::new(5, 100.0);
@@ -270,11 +268,7 @@ fn scan_bound_matches_original_weapon_selection_slice() {
         // The oracle row's walk bound must come from the owner that answers
         // GetGuardRange's weapon fallback, not a copy of its wider-of-two.
         let stock_range = crate::sim::combat::threat_range::stock_guard_weapon_range(
-            &scanner,
-            object,
-            &entities,
-            &rules,
-            &interner,
+            &scanner, object, &entities, &rules, &interner,
         );
         let range = match input["threat_range"].as_i64().unwrap() {
             0 => ScanRange::CanFireAt,
@@ -405,9 +399,7 @@ fn air_prepass_mask_uses_resolved_ifv_slot_elite_fallback_and_gattling_pair() {
                 &rules,
                 obj,
                 attacker_facts(&entity, crate::sim::mission::MissionCom::default(), obj),
-                |index| {
-                    get_weapon(&entity, obj, index, &entities, &rules, &interner)
-                }
+                |index| { get_weapon(&entity, obj, index, &entities, &rules, &interner) }
             ) & 4
                 != 0,
             expected,
@@ -427,14 +419,8 @@ fn native_base_response_threat_uses_the_empty_bunkers_installed_tank() {
          [TANK]\nStrength=100\nThreatPosed=7\n",
     ))
     .unwrap();
-    let mut building = GameEntity::test_default_of_category(
-        1,
-        "BUNKER",
-        "Owner",
-        5,
-        5,
-        EntityCategory::Structure,
-    );
+    let mut building =
+        GameEntity::test_default_of_category(1, "BUNKER", "Owner", 5, 5, EntityCategory::Structure);
     building.bunker.set_bunker_occupant_for_test(Some(2));
     let tank = GameEntity::test_default(2, "TANK", "Owner", 5, 5);
     let mut entities = EntityStore::new();
@@ -625,4 +611,107 @@ fn a_guard_scan_also_stops_at_the_half_ring() {
         Some(far),
         "the whole walk runs, so the greater threat wins"
     );
+}
+
+/// The scan reuses one scanner-as-target fact set across its candidates.
+/// Phobos' `CanTarget.MinHealth` reads that scanner's live health, so the
+/// reused facts must match the per-candidate fallback's health answer: a
+/// wounded scanner makes a candidate with three weapons skip its 100%-health
+/// first slot for the lower-damage slot.
+#[test]
+fn scanner_health_gates_candidate_multi_weapon_in_reused_threat_facts() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [VehicleTypes]\n0=SCANNER\n1=GUNNER\n\
+         [SCANNER]\nStrength=100\nArmor=none\n\
+         [GUNNER]\nStrength=100\nMultiWeapon=yes\nWeaponCount=3\nMultiWeapon.SelectCount=3\n\
+         Weapon1=HIGH\nWeapon2=LOW\nWeapon3=LOW\n\
+         [WeaponTypes]\n0=HIGH\n1=LOW\n\
+         [Warheads]\n0=WH100\n1=WH50\n\
+         [Projectiles]\n0=P\n\
+         [HIGH]\nDamage=10\nRange=10\nWarhead=WH100\nProjectile=P\nCanTarget.MinHealth=1.0\n\
+         [LOW]\nDamage=10\nRange=10\nWarhead=WH50\nProjectile=P\n\
+         [WH100]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [WH50]\nVerses=50%,50%,50%,50%,50%,50%,50%,50%,50%,50%,50%\n\
+         [P]\nAG=yes\nAA=yes\n",
+    ))
+    .unwrap();
+    let mut interner = test_interner();
+    let mut entities = EntityStore::new();
+    let mut scanner = GameEntity::test_default(1, "SCANNER", "Americans", 2, 2);
+    scanner.set_type_ref_for_test(interner.intern("SCANNER"));
+    entities.insert(scanner);
+    entities.health_mut_for_test(1).unwrap().set_for_test(25);
+    let mut gunner = GameEntity::test_default(2, "GUNNER", "Soviet", 2, 2);
+    gunner.set_type_ref_for_test(interner.intern("GUNNER"));
+    entities.insert(gunner);
+    let houses = crate::sim::houses::Houses::default();
+    let bombs = crate::sim::bomb::BombList::default();
+    let world = WeaponSelectionWorld {
+        houses: &houses,
+        bombs: &bombs,
+        occupancy: None,
+    };
+    let scanner = entities.get(1).unwrap();
+    let candidate = entities.get(2).unwrap();
+    let scanner_weapon = scanner_threat_target_facts(
+        &entities,
+        scanner,
+        entities.status(1).unwrap_or_default(),
+        rules.object("SCANNER").unwrap(),
+        None,
+        0,
+        &rules,
+        &interner,
+    );
+    let pair = ThreatPair {
+        frame: 0,
+        scorer: scanner,
+        scorer_status: entities.status(1).unwrap_or_default(),
+        scorer_type: rules.object("SCANNER").unwrap(),
+        scorer_coords: DriveCoord { x: 0, y: 0, z: 0 },
+        candidate,
+        candidate_health: crate::sim::combat::Health::new(100),
+        candidate_mission: crate::sim::mission::MissionCom::default(),
+        candidate_slot: None,
+        candidate_type: rules.object("GUNNER").unwrap(),
+        candidate_coords: DriveCoord { x: 0, y: 0, z: 0 },
+        candidate_allies_scorer: false,
+    };
+    let coefficients = ThreatCoefficients {
+        my_effectiveness: 0.0,
+        target_effectiveness: 1.0,
+        target_special_threat: 0.0,
+        target_strength: 0.0,
+        target_distance: 0.0,
+    };
+    let reused = threat_score(
+        &pair,
+        None,
+        Some(scanner_weapon),
+        &entities,
+        &rules,
+        &interner,
+        None,
+        None,
+        Some(&world),
+        coefficients,
+        ThreatReference::NullCoord,
+        None,
+    );
+    let fallback = threat_score(
+        &pair,
+        None,
+        None,
+        &entities,
+        &rules,
+        &interner,
+        None,
+        None,
+        Some(&world),
+        coefficients,
+        ThreatReference::NullCoord,
+        None,
+    );
+    assert_eq!(reused, fallback);
 }

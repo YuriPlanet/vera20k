@@ -1951,7 +1951,13 @@ fn phobos_attach_effects_tick_and_expire_on_idle_objects_during_advance_tick() {
         .entities
         .finish_building_construction_for_test(building);
 
-    assert!(!sim.entities().get(unit).unwrap().phobos_attach_effects().is_empty());
+    assert!(
+        !sim.entities()
+            .get(unit)
+            .unwrap()
+            .phobos_attach_effects()
+            .is_empty()
+    );
     assert!(
         !sim.entities()
             .get(building)
@@ -2168,7 +2174,11 @@ fn a_type_conversion_applies_the_new_effects_at_once() {
     };
     assert_eq!(reload(&mut sim), 40);
     sim.update_phobos_attach_effects(unit, &rules);
-    assert_eq!(reload(&mut sim), 40, "the first frame does not scale it again");
+    assert_eq!(
+        reload(&mut sim),
+        40,
+        "the first frame does not scale it again"
+    );
 }
 
 /// A unit killed by an expire weapon stays stored for the rest of the frame,
@@ -2197,7 +2207,10 @@ fn a_type_conversion_gives_a_dead_unit_nothing() {
     convert(&mut sim, &rules, unit, "B");
     assert!(!sim.substrate.entities.is_object_alive(unit));
     let after_first = health(&sim, near);
-    assert!(after_first < 5000, "OWN's expire weapon reached the neighbour");
+    assert!(
+        after_first < 5000,
+        "OWN's expire weapon reached the neighbour"
+    );
 
     let held = convert(&mut sim, &rules, unit, "A");
     assert!(!held.contains(&"OWN".to_owned()), "{held:?}");

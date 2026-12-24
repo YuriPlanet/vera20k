@@ -31,6 +31,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::team_ai_ini::TeamAiDefinitionSource;
 use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::bomb::BombList;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
 use crate::sim::entity_store::EntityStore;
@@ -75,12 +76,12 @@ pub use definitions::{
 pub use dormant::DormantTeams;
 pub use house_creation::HouseTeamCreation;
 pub use membership::member_type_identity;
+pub use membership::team_remove_member;
+pub(crate) use membership::{leave_team, suspend_teams_for_base_defense};
 pub use membership::{
     team_member_set_group, team_member_set_recruitable, team_member_stopped_cannot_fire,
     team_members_wake, team_release_members,
 };
-pub(crate) use membership::{leave_team, suspend_teams_for_base_defense};
-pub use membership::team_remove_member;
 pub use saved::SavedTeams;
 
 /// The resolved ScriptType and TaskForce attachments carried by a TeamType.
@@ -468,6 +469,8 @@ pub trait TeamRoster: Any + Send + Sync {
         interner: &StringInterner,
         terrain_objects: &TerrainObjectStore,
         alliances: &HouseAlliances,
+        houses: &Houses,
+        bombs: &BombList,
         terrain: Option<&ResolvedTerrainGrid>,
         overlays: Option<&OverlayGrid>,
         binary_frame: u32,

@@ -13,6 +13,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
 use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::bomb::BombList;
 use crate::sim::cell_kernel::{CellCoordinate, cell_center};
 use crate::sim::cell_rect::{
     BurrowingContents, PlayfieldBounds, cell_is_in_playfield_height_aware_in_query,
@@ -914,6 +915,8 @@ impl Simulation {
             &self.session,
             &self.house_alliances,
             &self.houses,
+            Some(&self.bombs),
+            Some(&self.substrate.occupancy),
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             id,
@@ -956,6 +959,8 @@ pub fn cell_attack_rung_admits(
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     houses: &Houses,
+    bombs: Option<&BombList>,
+    occupancy: Option<&OccupancyGrid>,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
     id: u64,
@@ -968,6 +973,9 @@ pub fn cell_attack_rung_admits(
         interner,
         terrain_objects,
         alliances,
+        houses,
+        bombs,
+        occupancy,
         terrain,
         overlays,
         session.binary_frame(),
@@ -993,6 +1001,9 @@ impl Simulation {
             &self.interner,
             &self.terrain_objects,
             &self.house_alliances,
+            &self.houses,
+            Some(&self.bombs),
+            Some(&self.substrate.occupancy),
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
@@ -1010,6 +1021,9 @@ pub fn cell_attack_rung_admits_with(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: Option<&BombList>,
+    occupancy: Option<&OccupancyGrid>,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
     binary_frame: u32,
@@ -1059,11 +1073,14 @@ pub fn cell_attack_rung_admits_with(
         }
     };
     attack_rung
-        || fires_at_terrain(
+        || fires_at_terrain_with_world(
             entities,
             interner,
             terrain_objects,
             alliances,
+            Some(houses),
+            bombs,
+            occupancy,
             resolved_terrain,
             overlays,
             binary_frame,
@@ -1096,11 +1113,14 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
     ) -> bool {
-        fires_at_terrain(
+        fires_at_terrain_with_world(
             &self.substrate.entities,
             &self.interner,
             &self.terrain_objects,
             &self.house_alliances,
+            Some(&self.houses),
+            Some(&self.bombs),
+            Some(&self.substrate.occupancy),
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
@@ -1112,25 +1132,15 @@ impl Simulation {
     }
 }
 
-/// TechnoClass vt+0x398 (`0x0070EF00`, which no class overrides):
-/// whether `id`'s weapon may fire at `target` as terrain. SelectWeapon
-/// (vt+0x2E4) and GetWeapon (vt+0x3F8) pick the weapon; without one it
-/// answers no (`0x0070EF1F`). Then:
-/// - a Terrain object (`0x0070EF29..0x0070EF4B`) answers
-///   `[CombatDamage] TreeTargeting=` (`Rules+0x17E9`) or the weapon's
-///   `TerrainFire=` (`+0x138`);
-/// - anything else needs `TerrainFire=` (`0x0070EF53`), then a Cell whose
-///   overlay is `IsARock=` (`OverlayType+0x2B5`, `0x0070EF61..0x0070EF82`),
-///   or an object that IsDisguised (vt+0xC4, `+0x1D8`) and wears no house
-///   (vt+0xD0(1), `0x0070EF8C..0x0070EFB2`), as a Mirage worn as a tree.
-///
-/// Retail rules give `TerrainFire=` only to `TankMakeupKit`, which no
-/// type carries, and leave `TreeTargeting=` off; a map may set either.
-pub fn fires_at_terrain(
+#[allow(clippy::too_many_arguments)]
+fn fires_at_terrain_with_world(
     entities: &EntityStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    houses: Option<&Houses>,
+    bombs: Option<&BombList>,
+    occupancy: Option<&OccupancyGrid>,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
     binary_frame: u32,
@@ -1140,6 +1150,9 @@ pub fn fires_at_terrain(
     registry: Option<&OverlayTypeRegistry>,
 ) -> bool {
     use crate::sim::combat::combat_weapon;
+    use crate::sim::combat::phobos_multiweapon::{
+        WeaponSelectionWorld, select_weapon_index_against_in_query_with_world,
+    };
 
     let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
         return false;
@@ -1150,7 +1163,14 @@ pub fn fires_at_terrain(
     let cells = terrain.map(NativeCellQuery::isolated);
     // Only the WeaponType is tested (`0x0070EF1B..0x0070EF1F`), never
     // its warhead.
-    let Some(weapon) = combat_weapon::select_weapon_index_against_in_query(
+    let selection_world = houses
+        .zip(bombs)
+        .map(|(houses, bombs)| WeaponSelectionWorld {
+            houses,
+            bombs,
+            occupancy,
+        });
+    let Some(weapon_index) = select_weapon_index_against_in_query_with_world(
         rules,
         entity,
         object,
@@ -1163,8 +1183,13 @@ pub fn fires_at_terrain(
         interner,
         cells.as_ref(),
         Some(alliances),
-    )
-    .and_then(|index| combat_weapon::get_weapon(entity, object, index, entities, rules, interner)) else {
+        selection_world.as_ref(),
+    ) else {
+        return false;
+    };
+    let Some(weapon) =
+        combat_weapon::get_weapon(entity, object, weapon_index, entities, rules, interner)
+    else {
         return false;
     };
     let terrain_fire = weapon.terrain_fire;

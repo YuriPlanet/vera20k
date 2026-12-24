@@ -538,6 +538,7 @@ impl<'a> FireSubject<'a> {
             crashing: firer.crash.is_crashing(),
             sinking,
             in_open_transport,
+            building_upgraded: firer.building_upgrades().count() > 0,
             // The transport being the target is filled by `FirerPart::facts`.
             transporter,
             transporter_gunner_open_topped,
@@ -626,6 +627,9 @@ impl<'a> FireSubject<'a> {
             can_occupy_fire: obj.occupants_fire(),
             emp_pulse_cannon: obj.emp_pulse_cannon,
             turret_anim_is_voxel: obj.turret_anim_is_voxel,
+            multi_weapon: obj.multi_weapon,
+            gunner: obj.gunner,
+            weapon_count: obj.weapon_count,
             ..FirerTypeFacts::default()
         };
         FirerPart {
@@ -1165,7 +1169,7 @@ impl FireQuery for WorldQuery<'_, '_> {
             .or_else(|| {
                 self.target
                     .terrain
-                    .map(|_| combat_weapon::TargetFacts::Terrain)
+                    .map(|_| combat_weapon::TargetFacts::Terrain { cell: None })
             });
         combat_weapon::select_naval_targeting_weapon(subject.obj, facts.as_ref())
     }

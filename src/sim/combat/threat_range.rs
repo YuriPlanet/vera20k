@@ -600,9 +600,9 @@ pub fn stock_guard_weapon_range(
 /// for every one of these readers.
 ///
 /// Phobos' `MultiWeapon` arm — `MultiWeapon.SelectCount` slots for a type
-/// *without* multiple turrets (`GetMultiWeaponRange`, reached through
-/// `0x6F90DE` in the walk bound) — has no VERA port; the key is unread, so that
-/// arm stays dormant rather than being approximated by the wider-of-two rule.
+/// without multiple turrets (`GetMultiWeaponRange`, reached through
+/// `0x6F90DE` in the walk bound and `GetGuardRange`'s Phobos hook) — widest
+/// range over `0..min(WeaponCount, MultiWeapon.SelectCount)`.
 pub fn turret_guard_weapon_range(
     entity: &GameEntity,
     obj: &ObjectType,
@@ -618,6 +618,11 @@ pub fn turret_guard_weapon_range(
         // turret selection never ran keeps the constructor's 0. A slot with no
         // weapon reads as 0 here.
         slot(entity.current_weapon_number())
+    } else if !obj.is_gattling && rules.phobos() && obj.multi_weapon {
+        // Phobos `GetMultiWeaponRange`: the widest of the selectable slots
+        // `0..min(WeaponCount, MultiWeapon.SelectCount)`, starting from 0.
+        let count = obj.weapon_count.min(obj.multi_weapon_select_count).max(0);
+        (0..count).fold(0, |range, index| range.max(slot(index)))
     } else {
         slot(0).max(slot(1))
     }
@@ -788,6 +793,50 @@ GuardRange=4\nAreaGuardRange=3\nMaxGuardRange=6\n\n\
             .into_iter()
             .max()
             .unwrap_or(0)
+    }
+
+    fn multi_weapon_rules() -> RuleSet {
+        let ini_str: &str = "\
+[General]\nPhobos=yes\n\n\
+[VehicleTypes]\n0=MULTIWEAPON\n\n\
+[MULTIWEAPON]\nStrength=100\nArmor=heavy\nSpeed=6\n\
+MultiWeapon=yes\nMultiWeapon.SelectCount=3\nWeaponCount=4\n\
+Weapon1=ShortGun\nWeapon2=LongGun\nWeapon3=FarGun\nWeapon4=TinyGun\n\n\
+[ShortGun]\nDamage=50\nROF=20\nRange=4\nWarhead=AP\n\n\
+[LongGun]\nDamage=50\nROF=20\nRange=6\nWarhead=AP\n\n\
+[FarGun]\nDamage=50\nROF=20\nRange=10\nWarhead=AP\n\n\
+[TinyGun]\nDamage=50\nROF=20\nRange=2\nWarhead=AP\n\n\
+[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n";
+        RuleSet::from_ini(&IniFile::from_str(ini_str)).expect("MultiWeapon test rules parse")
+    }
+
+    /// Phobos `GetMultiWeaponRange` (`Hooks.MultiWeapon.cpp`, used by
+    /// `GetGuardRange` and the `0x6F90DE` walk bound): the widest of the
+    /// `SelectCount` slots, ignoring both slots past the selection count and
+    /// the stock slot-0/1 fallback.
+    #[test]
+    fn multi_weapon_guard_range_uses_select_count() {
+        let rules = multi_weapon_rules();
+        assert!(rules.phobos());
+        let object = obj(&rules, "MULTIWEAPON");
+        assert_eq!(object.weapon_count, 4);
+        let entity =
+            crate::sim::game_entity_state::GameEntity::test_default(1, "MULTIWEAPON", "Test", 0, 0);
+        let entities = crate::sim::entity_store::EntityStore::new();
+        let interner = crate::sim::intern::test_interner();
+        assert_eq!(
+            turret_guard_weapon_range(&entity, object, &entities, &rules, &interner),
+            10 * 256,
+            "Slots 0..3 (Short, Long, Far) are selectable; slot 4 Tiny is not"
+        );
+        assert_eq!(
+            stock_guard_weapon_range(&entity, object, &entities, &rules, &interner),
+            6 * 256
+        );
+        assert_eq!(
+            guard_weapon_range(&entity, object, &entities, &rules, &interner),
+            10 * 256
+        );
     }
 
     #[test]

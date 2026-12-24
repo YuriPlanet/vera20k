@@ -6,4 +6,11 @@
 pub trait TerrainObjectIds {
     /// Whether a live terrain object has this stable id.
     fn contains_terrain_object(&self, stable_id: u64) -> bool;
+
+    /// The cell a live terrain object occupies (`TerrainClass::GetCell`), when
+    /// the owner can answer it. Fixture-only implementations leave it unknown
+    /// so cell eligibility is skipped.
+    fn terrain_object_cell(&self, _stable_id: u64) -> Option<(u16, u16)> {
+        None
+    }
 }

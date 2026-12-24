@@ -1325,7 +1325,14 @@ fn classify_foot_entry_step<'a>(
             && live
                 .facts
                 .is_some_and(|facts| live.plain_cell(facts, step.source, mover.has_tubes).flat());
-        return full_foot_entry_inner(live, mover, cell, args, backstep_verified, known_flat_ground);
+        return full_foot_entry_inner(
+            live,
+            mover,
+            cell,
+            args,
+            backstep_verified,
+            known_flat_ground,
+        );
     }
     full_foot_entry_inner(live, mover, cell, args, backstep_verified, false)
 }
@@ -1789,7 +1796,8 @@ fn full_foot_entry_inner<'a>(
             }
             if has_tubes {
                 let tube = terrain.tube_for_native_cell(cell);
-                let cross_tube = |tube: Option<&crate::map::tube_facts::TubeFact>, direction: i32| {
+                let cross_tube = |tube: Option<&crate::map::tube_facts::TubeFact>,
+                                  direction: i32| {
                     tube.is_some_and(|tube| {
                         let distance = direction.wrapping_sub(tube.direction).wrapping_abs();
                         distance > 2 && distance < 6 && args.direction != -1
@@ -1987,7 +1995,7 @@ fn full_foot_entry_inner<'a>(
                     live.rules,
                     obj,
                     &combat_weapon::attacker_facts(e, *mover.mission_com, obj),
-                    Some(&combat_weapon::TargetFacts::Terrain),
+                    Some(&combat_weapon::TargetFacts::Terrain { cell: None }),
                     |index| {
                         combat_weapon::get_weapon(
                             e,

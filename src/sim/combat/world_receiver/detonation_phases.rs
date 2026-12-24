@@ -383,6 +383,7 @@ pub(super) fn detonation_clusters(
         Reason::DeathWeapon
             | Reason::AttachEffectShot
             | Reason::GrindingWeapon
+            | Reason::WarpWeapon
             | Reason::ModuleWeapon
     );
     match projectile_type {

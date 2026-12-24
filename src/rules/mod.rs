@@ -181,6 +181,9 @@ pub mod phobos_globals;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_infantry_deploy_tests.rs"]
 mod phobos_infantry_deploy_tests;
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_multiweapon_tests.rs"]
+mod phobos_multiweapon_tests;
 pub mod phobos_parallel_ai_queues;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_parasite_water_exit_tests.rs"]

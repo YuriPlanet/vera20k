@@ -194,7 +194,23 @@ pub struct AttackerFacts {
     pub aircraft_spawn_collision: bool,
     /// `TechnoClass+0x2FC` Ammo, which Ares' NoAmmoWeapon arm reads.
     pub ammo: i32,
+    /// `ObjectClass+0x84 Owner`, for Phobos `CanTargetHouses` and own-house
+    /// mind-control checks. `None` in fixtures without a house.
+    pub owner: Option<crate::sim::intern::InternedId>,
+    /// `TechnoClass+0x82 InOpenToppedTransport`, independent of whether an
+    /// `OpenTransportWeapon` slot is configured.
+    pub in_open_topped_transport: bool,
+    /// `BuildingClass+0x702 UpgradeLevel > 0` (the installed upgrade count).
+    pub building_upgraded: bool,
 }
+
+/// Runtime-supplied half of Phobos `MultiWeaponCanFire`: the checks that need
+/// the live world (targeting eligibility, houses, AttachEffects, bombs and
+/// live target state). The lower combat-rules crate cannot name those owners,
+/// so the runtime selection entry points build this check and the pure
+/// selection ladder calls it once per candidate weapon.
+pub type MultiWeaponExtraCheck<'a> =
+    dyn Fn(&AttackerFacts, &TargetFacts<'_>, &WeaponType) -> bool + 'a;
 
 /// Flight virtuals are queried only where the selection ladder asks them.
 /// Gathering target facts must not eagerly move the canonical fallback cell.
@@ -218,7 +234,23 @@ pub enum TargetFlight<'a> {
     Supplied { high: bool },
 }
 
-impl TargetFlight<'_> {
+impl<'a> TargetFlight<'a> {
+    pub fn entity(self) -> Option<&'a GameEntity> {
+        match self {
+            Self::Live { entity, .. } | Self::InQuery { entity, .. } => Some(entity),
+            #[cfg(any(test, feature = "test-support"))]
+            Self::Supplied { .. } => None,
+        }
+    }
+
+    pub fn status(self) -> Option<crate::sim::entity_store::HotStatus> {
+        match self {
+            Self::Live { status, .. } | Self::InQuery { status, .. } => Some(status),
+            #[cfg(any(test, feature = "test-support"))]
+            Self::Supplied { .. } => None,
+        }
+    }
+
     fn high(self) -> bool {
         match self {
             Self::Live {
@@ -246,9 +278,20 @@ impl TargetFlight<'_> {
                 Some((rules, interner)),
             ),
             #[cfg(any(test, feature = "test-support"))]
-            Self::Supplied { high } => high,
+            Self::Supplied { high, .. } => high,
         }
     }
+}
+
+/// Cell-side facts Phobos `IsCellEligible` needs for a non-Techno target.
+/// `techno_content` is filled by `WorldCheck` from the live occupancy when it
+/// has a world; fixture callers may leave it `None`.
+#[derive(Debug, Clone, Copy)]
+pub struct CellEligibilityFacts {
+    pub cell: (u16, u16),
+    pub land_type: u8,
+    pub bridge_flag: bool,
+    pub techno_content: Option<bool>,
 }
 
 /// Target-side facts read by the ladder.
@@ -256,9 +299,13 @@ impl TargetFlight<'_> {
 pub enum TargetFacts<'a> {
     /// Real TerrainClass Object target: neither CellClass nor TechnoClass.
     /// Used by Unit73FBAC ->746CD0/6F3330 for repair's Wood-warhead query.
-    Terrain,
+    /// `cell` carries the Terrain object's cell facts for Phobos
+    /// `MultiWeaponCanFire`; `None` skips its cell eligibility check.
+    Terrain { cell: Option<CellEligibilityFacts> },
     /// `CellClass` target (force-fire on terrain).
     Cell {
+        /// Query cell, for the live occupancy content lookup.
+        cell: (u16, u16),
         /// `CellClass+0xEC LandType`.
         land_type: u8,
         /// The cell's tile is in the theater's WaterSet: the negation of
@@ -272,6 +319,15 @@ pub enum TargetFacts<'a> {
         /// tiles, not a bridge cell and no standing low bridge overlay
         /// (74..=99).
         webbable: bool,
+        /// Target cell overlay is a wall (`OverlayType->Wall`).
+        overlay_wall: bool,
+        /// The wall overlay's `Armor=wood`, used by Phobos' wood warhead
+        /// wall exception.
+        overlay_wall_wood: bool,
+        /// Whether the cell holds a Techno when the caller knows it
+        /// (`None` leaves Phobos' `explicitEmptyCells` check to the live
+        /// context). A `Some(false)` with `NO_CONTENT` disallowed rejects.
+        techno_content: Option<bool>,
     },
     /// Any `TechnoClass` target.
     Techno {
@@ -282,6 +338,9 @@ pub enum TargetFacts<'a> {
         flight: TargetFlight<'a>,
         /// `FootClass+0x8C OnBridge`.
         on_bridge: bool,
+        /// Whether the target's occupied cell has a structural bridge
+        /// (`CellClass::ContainsBridge` used by Phobos `MultiWeaponCanFire`).
+        cell_bridge: bool,
         /// `LandType` of the target's occupied cell (`vt+0x1BC` → `+0xEC`).
         cell_land_type: u8,
         /// `TechnoClass+0x220 CloakState != 0` — a submerged/cloaking sub.
@@ -293,6 +352,11 @@ pub enum TargetFacts<'a> {
         /// `0x0062A0D6..0x0062A137`): an infantryman whose type is not
         /// `IsWebImmune=` and who is not Is_Immobilized (EMP or a web).
         webbable: bool,
+        /// `ObjectClass+0x84 Owner`.
+        owner: Option<InternedId>,
+        /// Current `Health` for Phobos `IsHealthInThreshold`; `None` leaves
+        /// the threshold check to the live context (or passes when unknown).
+        health: Option<i32>,
     },
 }
 
@@ -303,6 +367,14 @@ impl TargetFacts<'_> {
     pub fn with_ally(mut self, ally: bool) -> Self {
         if let Self::Techno { is_ally, .. } = &mut self {
             *is_ally = ally;
+        }
+        self
+    }
+
+    #[inline]
+    pub fn with_health(mut self, health: i32) -> Self {
+        if let Self::Techno { health: slot, .. } = &mut self {
+            *slot = Some(health);
         }
         self
     }
@@ -362,16 +434,22 @@ impl TargetFacts<'_> {
     fn techno(&self) -> Option<&Self> {
         match self {
             TargetFacts::Techno { .. } => Some(self),
-            TargetFacts::Cell { .. } | TargetFacts::Terrain => None,
+            TargetFacts::Cell { .. } | TargetFacts::Terrain { .. } => None,
         }
     }
 
-    fn is_high_flying(&self) -> bool {
+    pub fn is_high_flying(&self) -> bool {
         match self {
             TargetFacts::Techno { flight, .. } => flight.high(),
             // `CellClass` vtable `+0x54` @ `0x00410530` returns 0.
-            TargetFacts::Cell { .. } | TargetFacts::Terrain => false,
+            TargetFacts::Cell { .. } | TargetFacts::Terrain { .. } => false,
         }
+    }
+
+    /// Phobos `MultiWeaponCanFire` calls `pTechno->IsInAir()` (`0x005F6B90`):
+    /// the same marked and two-level threshold as [`Self::is_high_flying`].
+    pub fn is_in_air(&self) -> bool {
+        self.is_high_flying()
     }
 
     fn armor(&self) -> Option<ArmorId> {
@@ -416,7 +494,7 @@ impl TargetFacts<'_> {
     fn kind(&self) -> Option<TechnoKind> {
         match self {
             TargetFacts::Techno { kind, .. } => Some(*kind),
-            TargetFacts::Cell { .. } | TargetFacts::Terrain => None,
+            TargetFacts::Cell { .. } | TargetFacts::Terrain { .. } => None,
         }
     }
 
@@ -425,7 +503,7 @@ impl TargetFacts<'_> {
     fn webbable(&self) -> bool {
         match self {
             TargetFacts::Techno { webbable, .. } | TargetFacts::Cell { webbable, .. } => *webbable,
-            TargetFacts::Terrain => false,
+            TargetFacts::Terrain { .. } => false,
         }
     }
 }
@@ -443,8 +521,15 @@ pub fn weapon_damage_value(
     interner: &StringInterner,
 ) -> i32 {
     super::fire_error::weapon_damage_value(
+        rules.phobos(),
+        entity.category() == EntityCategory::Unit,
+        entity.building_upgrades().count() > 0,
+        entity.category() == EntityCategory::Structure && obj.occupants_fire(),
         obj.turret_count,
         obj.is_gattling,
+        obj.multi_weapon,
+        obj.gunner,
+        obj.weapon_count,
         entity.current_weapon_number(),
         |slot| {
             get_weapon(entity, obj, slot, entities, rules, interner)
@@ -892,8 +977,36 @@ pub fn passive_scan_class_bits<'r>(
     get_weapon: impl Fn(i32) -> Option<&'r WeaponType>,
 ) -> u32 {
     let slot_bits = |index| get_weapon(index).map_or(0, |weapon| weapon_class_bits(rules, weapon));
-    if attacker.kind == TechnoKind::Unit && obj.turret_count > 0 && !obj.is_gattling {
+    // Phobos `0x445F04`: an upgraded or `CanOccupyFire` building resumes the
+    // native SelectAutoTarget path without OR-ing every MultiWeapon slot's
+    // ThreatTypes.
+    let building_native = attacker.kind == TechnoKind::Building
+        && (attacker.building_upgraded || obj.occupants_fire());
+    let phobos_multi = rules.phobos()
+        && !building_native
+        && obj.multi_weapon
+        && !obj.is_gattling
+        && (obj.turret_count <= 0 || !obj.gunner);
+    if attacker.kind == TechnoKind::Unit
+        && obj.turret_count > 0
+        && !obj.is_gattling
+        && !phobos_multi
+    {
         slot_bits(attacker.current_weapon_number)
+    } else if phobos_multi {
+        // Phobos `UpdateAdditionalAttributes` ThreatTypes: OR AllowedThreats
+        // over every slot in `0..WeaponCount`.
+        let mut bits = 0;
+        for index in 0..obj.weapon_count.max(0) {
+            bits |= slot_bits(index);
+        }
+        if attacker.is_occupied_building
+            && obj.is_battle_bunker()
+            && get_weapon(BUNKER_AIR_WEAPON).is_some()
+        {
+            bits |= 4;
+        }
+        bits
     } else {
         let crew_air = attacker.is_occupied_building
             && obj.is_battle_bunker()
@@ -927,7 +1040,11 @@ pub fn verses_is_zero(warhead: Option<&WarheadType>, armor: ArmorId) -> bool {
 }
 
 /// Class overrides and base-ladder arms whose answer never reads the target.
-fn target_independent_weapon_index(obj: &ObjectType, attacker: &AttackerFacts) -> Option<i32> {
+fn target_independent_weapon_index(
+    rules: &RuleSet,
+    obj: &ObjectType,
+    attacker: &AttackerFacts,
+) -> Option<i32> {
     match attacker.kind {
         TechnoKind::Infantry if obj.deploy_fire => {
             return Some(if attacker.deploy_fire_active {
@@ -942,8 +1059,14 @@ fn target_independent_weapon_index(obj: &ObjectType, attacker: &AttackerFacts) -
         _ => {}
     }
     // A @ 0x006F333B: turreted non-gattling types fire the gunner slot,
-    // unconditionally (`-1` collapses to 0).
-    if obj.turret_count > 0 && !obj.is_gattling {
+    // unconditionally (`-1` collapses to 0). Phobos hook 0x6F3360 skips this
+    // arm for a MultiWeapon type that is not a gunner Unit so its own
+    // `SelectMultiWeapon` can choose later. A gunner Unit keeps the slot.
+    let phobos_multi_weapon = rules.phobos() && obj.multi_weapon;
+    if obj.turret_count > 0
+        && !obj.is_gattling
+        && !(phobos_multi_weapon && (attacker.kind != TechnoKind::Unit || !obj.gunner))
+    {
         return Some(if attacker.current_weapon_number == -1 {
             0
         } else {
@@ -977,7 +1100,7 @@ pub fn fixed_weapon_index_with_slots(
     if attacker.is_occupied_building && attacker_obj.is_battle_bunker() {
         return None;
     }
-    if let Some(index) = target_independent_weapon_index(attacker_obj, attacker) {
+    if let Some(index) = target_independent_weapon_index(rules, attacker_obj, attacker) {
         return Some(index);
     }
     // Arms C/D/E: without both weapons or with a NeverUse secondary,
@@ -1021,14 +1144,20 @@ pub(super) fn fixed_weapon_index_for_target(
     if attacker.is_occupied_building && attacker_obj.is_battle_bunker() {
         return None;
     }
-    if let Some(index) = target_independent_weapon_index(attacker_obj, attacker) {
+    if let Some(index) = target_independent_weapon_index(rules, attacker_obj, attacker) {
         return Some(index);
     }
     let secondary = get_weapon(attacker_entity, attacker_obj, 1, entities, rules, interner);
-    let primary = secondary.and_then(|_| {
-        get_weapon(attacker_entity, attacker_obj, 0, entities, rules, interner)
-    });
-    fixed_weapon_index_with_slots(rules, attacker_obj, attacker, has_target, primary, secondary)
+    let primary = secondary
+        .and_then(|_| get_weapon(attacker_entity, attacker_obj, 0, entities, rules, interner));
+    fixed_weapon_index_with_slots(
+        rules,
+        attacker_obj,
+        attacker,
+        has_target,
+        primary,
+        secondary,
+    )
 }
 
 /// Weapon-slot selection with the class overrides that run BEFORE the base
@@ -1045,6 +1174,20 @@ pub fn what_weapon_should_i_use<'r>(
     obj: &ObjectType,
     attacker: &AttackerFacts,
     target: Option<&TargetFacts>,
+    get_weapon: impl FnMut(i32) -> Option<&'r WeaponType>,
+) -> i32 {
+    what_weapon_should_i_use_with_extra_check(rules, obj, attacker, target, None, get_weapon)
+}
+
+/// [`what_weapon_should_i_use`] with the runtime half of Phobos
+/// `MultiWeaponCanFire`. Pure fixture queries pass `None` and evaluate the
+/// type-level filters only.
+pub fn what_weapon_should_i_use_with_extra_check<'r>(
+    rules: &'r RuleSet,
+    obj: &ObjectType,
+    attacker: &AttackerFacts,
+    target: Option<&TargetFacts>,
+    extra_check: Option<&MultiWeaponExtraCheck<'_>>,
     mut get_weapon: impl FnMut(i32) -> Option<&'r WeaponType>,
 ) -> i32 {
     if attacker.is_occupied_building
@@ -1054,10 +1197,10 @@ pub fn what_weapon_should_i_use<'r>(
     {
         return BUNKER_AIR_WEAPON;
     }
-    if let Some(index) = target_independent_weapon_index(obj, attacker) {
+    if let Some(index) = target_independent_weapon_index(rules, obj, attacker) {
         return index;
     }
-    techno_what_weapon_should_i_use(rules, obj, attacker, target, get_weapon)
+    techno_what_weapon_should_i_use(rules, obj, attacker, target, extra_check, get_weapon)
 }
 
 /// Whether the airstrike secondary is selected for a techno target.
@@ -1091,6 +1234,233 @@ fn airstrike_secondary_selected(
     }
 }
 
+/// Phobos `TechnoTypeExt::SelectMultiWeapon` hook at `0x6F3428`:
+/// returns `Some(index)` when its own selection handled the target, `None`
+/// (`-1` in native) to continue the stock ladder. The hook's ForceWeapon arm
+/// (`SelectForceWeapon`) is not part of this port. `NoSecondaryWeaponFallback`
+/// and `.AllowAA` are not implemented and use their Phobos constructor
+/// defaults (false).
+fn select_multi_weapon<'r>(
+    rules: &'r RuleSet,
+    obj: &ObjectType,
+    attacker: &AttackerFacts,
+    target: &TargetFacts<'_>,
+    extra_check: Option<&MultiWeaponExtraCheck<'_>>,
+    get_weapon: &mut impl FnMut(i32) -> Option<&'r WeaponType>,
+) -> Option<i32> {
+    if obj.is_gattling || (obj.turret_count > 0 && obj.gunner) {
+        return None;
+    }
+    let weapon_count = obj.weapon_count.min(obj.multi_weapon_select_count);
+    if weapon_count < 2 {
+        return Some(0);
+    }
+    if weapon_count == 2 {
+        return None;
+    }
+    let count = weapon_count as usize;
+    let mut secondary_can_targets = vec![false; count];
+    if let TargetFacts::Techno {
+        obj: target_obj,
+        kind,
+        flight,
+        on_bridge,
+        cell_land_type,
+        is_ally,
+        ..
+    } = *target
+    {
+        let is_in_air = flight.high();
+        let mut naval_secondary = false;
+        if !on_bridge
+            && (cell_land_type == LandType::Water.as_index()
+                || cell_land_type == LandType::Beach.as_index())
+            && !is_in_air
+        {
+            let result = select_naval_targeting_weapon(obj, Some(target));
+            if result != -1 {
+                naval_secondary = result == 1;
+            }
+        }
+        let secondary_flags = obj.multi_weapon_secondary_flags();
+        let has_list = !secondary_flags.is_empty();
+        let start = if has_list { 0 } else { 1 };
+        for index in start..weapon_count {
+            if has_list
+                && !secondary_flags
+                    .get(index as usize)
+                    .copied()
+                    .unwrap_or(false)
+            {
+                continue;
+            }
+            let Some(weapon) = get_weapon(index) else {
+                secondary_can_targets[index as usize] = true;
+                continue;
+            };
+            if weapon.never_use {
+                secondary_can_targets[index as usize] = true;
+                continue;
+            }
+            let warhead = rules.weapon_warhead(weapon);
+            let mut secondary_priority = naval_secondary;
+            if !secondary_priority {
+                if warhead.is_some_and(|w| w.airstrike) {
+                    // `NoSecondaryWeaponFallback` / `.AllowAA` default false:
+                    // both an airborne and a ground airstrike secondary have
+                    // priority.
+                    secondary_priority = true;
+                } else if is_in_air {
+                    secondary_priority = true;
+                } else if weapon.drain_weapon
+                    && target_obj.drainable
+                    && !attacker.drain_target_active
+                    && !is_ally
+                {
+                    secondary_priority = true;
+                } else if warhead.is_some_and(|w| w.electric_assault)
+                    && is_ally
+                    && kind == TechnoKind::Building
+                    && target_obj.overpowerable
+                {
+                    secondary_priority = true;
+                }
+            }
+            if secondary_priority {
+                if multi_weapon_can_fire(rules, attacker, target, extra_check, weapon) {
+                    return Some(index);
+                }
+                secondary_can_targets[index as usize] = true;
+            }
+        }
+    }
+    for index in 0..weapon_count {
+        if secondary_can_targets[index as usize] {
+            continue;
+        }
+        let Some(weapon) = get_weapon(index) else {
+            continue;
+        };
+        if multi_weapon_can_fire(rules, attacker, target, extra_check, weapon) {
+            return Some(index);
+        }
+    }
+    Some(0)
+}
+
+/// Phobos `TechnoExt::MultiWeaponCanFire` (`WeaponHelpers.cpp:362..506`).
+///
+/// The pure type-level filters run here. The runtime passes `extra_check` for
+/// the checks that need the live world: `SkipWeaponPicking` eligibility
+/// (`CanTarget`, `CanTargetHouses`, health threshold, AttachEffects), the
+/// `AttachedBomb` check and live target state (`IsBeingWarpedOut`,
+/// `IsMindControlled`, `DrainingMe`, `ParasiteEatingMe`). Fixture queries pass
+/// `None` and evaluate the type-level filters only.
+fn multi_weapon_can_fire(
+    rules: &RuleSet,
+    attacker: &AttackerFacts,
+    target: &TargetFacts<'_>,
+    extra_check: Option<&MultiWeaponExtraCheck<'_>>,
+    weapon: &crate::rules::weapon_type::WeaponType,
+) -> bool {
+    if weapon.never_use {
+        return false;
+    }
+    // `WeaponHelpers.cpp:366`: a passenger inside an open-topped transport
+    // cannot fire a weapon without `FireInTransport`.
+    if attacker.in_open_topped_transport && !weapon.fire_in_transport {
+        return false;
+    }
+    let warhead = rules.weapon_warhead(weapon);
+    let projectile = rules.weapon_projectile(weapon);
+    let is_in_air = target.is_in_air();
+    if is_in_air {
+        if !projectile.is_some_and(|projectile| projectile.aa) {
+            return false;
+        }
+    } else {
+        if projectile.is_some_and(|projectile| projectile.aa_only) {
+            return false;
+        }
+        if warhead.is_some_and(|w| w.electric_assault) {
+            let overpowered_ally = match target {
+                TargetFacts::Techno {
+                    obj,
+                    kind: TechnoKind::Building,
+                    is_ally: true,
+                    ..
+                } => obj.overpowerable,
+                _ => false,
+            };
+            if !overpowered_ally {
+                return false;
+            }
+        } else if warhead.is_some_and(|w| w.is_locomotor)
+            && target.kind() == Some(TechnoKind::Building)
+        {
+            return false;
+        }
+    }
+    let allowed = match *target {
+        TargetFacts::Techno {
+            obj, kind, is_ally, ..
+        } => {
+            if warhead.is_some_and(|w| w.mind_control) && obj.immune_to_psionics {
+                false
+            } else if weapon.drain_weapon && (!obj.drainable || is_ally) {
+                false
+            } else if warhead.is_some_and(|w| w.parasite) && kind == TechnoKind::Building {
+                false
+            } else if let Some(warhead) = warhead
+                && warhead.airstrike
+                && !multi_weapon_airstrike_allows(warhead, obj, kind)
+            {
+                false
+            } else {
+                !verses_is_zero(warhead, target.armor_for(warhead))
+            }
+        }
+        TargetFacts::Cell {
+            overlay_wall,
+            overlay_wall_wood,
+            ..
+        } => !overlay_wall || warhead.is_some_and(|w| w.wall || (w.wood && overlay_wall_wood)),
+        TargetFacts::Terrain { .. } => warhead.is_some_and(|w| w.wood),
+    };
+    if !allowed {
+        return false;
+    }
+    extra_check.is_none_or(|check| check(attacker, target, weapon))
+}
+
+/// Phobos `WeaponHelpers.cpp:467..484` airstrike eligibility inside
+/// `MultiWeaponCanFire`: the warhead's `AirstrikeTargets` bit, then
+/// `AllowAirstrike`. Foot types default to `true`; buildings default to
+/// `CanC4` and are rejected when that permission holds unless the building is
+/// both a resource destination and a resource gatherer.
+fn multi_weapon_airstrike_allows(
+    warhead: &crate::rules::warhead_type::WarheadType,
+    target_obj: &ObjectType,
+    kind: TechnoKind,
+) -> bool {
+    use crate::rules::airstrike_targets::AirstrikeKind;
+    let target_kind = match kind {
+        TechnoKind::Infantry => AirstrikeKind::Infantry,
+        TechnoKind::Unit => AirstrikeKind::Unit,
+        TechnoKind::Aircraft => AirstrikeKind::Aircraft,
+        TechnoKind::Building => AirstrikeKind::for_building(target_obj.is_1x1_with_undeploy()),
+    };
+    if !warhead.airstrike_targets.allows(target_kind) {
+        return false;
+    }
+    if kind == TechnoKind::Building {
+        let allowed = target_obj.allow_airstrike.unwrap_or(target_obj.can_c4);
+        !(allowed && (!target_obj.resource_destination || !target_obj.resource_gatherer))
+    } else {
+        target_obj.allow_airstrike.unwrap_or(true)
+    }
+}
+
 /// `TechnoClass::What_Weapon_Should_I_Use @ 0x006F3330`, arm by arm in native
 /// order. Addresses name the first instruction of each arm.
 fn techno_what_weapon_should_i_use<'r>(
@@ -1098,6 +1468,7 @@ fn techno_what_weapon_should_i_use<'r>(
     obj: &ObjectType,
     attacker: &AttackerFacts,
     target: Option<&TargetFacts>,
+    extra_check: Option<&MultiWeaponExtraCheck<'_>>,
     mut get_weapon: impl FnMut(i32) -> Option<&'r WeaponType>,
 ) -> i32 {
     // C @ 0x006F3391 / D @ 0x006F33AB: both slots must resolve to a weapon.
@@ -1141,6 +1512,17 @@ fn techno_what_weapon_should_i_use<'r>(
             return stage.wrapping_mul(2).wrapping_add(1);
         }
         return stage.wrapping_mul(2);
+    }
+    // Phobos hook 0x6F3428 (`TechnoClass_WhatWeaponShouldIUse_ForceWeapon`):
+    // `SelectMultiWeapon` replaces arms I..V when it chooses an index. It is
+    // after arms C..H and before airstrike arm I. The same hook's ForceWeapon
+    // arm is not ported.
+    if rules.phobos()
+        && obj.multi_weapon
+        && let Some(index) =
+            select_multi_weapon(rules, obj, attacker, target, extra_check, &mut get_weapon)
+    {
+        return index;
     }
     // I @ 0x006F3477: Airstrike secondary. Phobos adds two gates here
     // (`TechnoClass_WhatWeaponShouldIUse_Airstrike`, `0x6F348F`).
@@ -1295,10 +1677,33 @@ pub fn resolve_selected_weapon<'a>(
     entities: &EntityStore,
     interner: &StringInterner,
 ) -> Option<SelectedWeapon<'a>> {
+    resolve_selected_weapon_with_extra_check(
+        rules, entity, obj, attacker, target, entities, interner, None,
+    )
+}
+
+/// [`resolve_selected_weapon`] with Phobos `MultiWeaponCanFire`'s live-world
+/// check, used where the caller already has the selection world.
+#[inline]
+pub fn resolve_selected_weapon_with_extra_check<'a>(
+    rules: &'a RuleSet,
+    entity: &GameEntity,
+    obj: &'a ObjectType,
+    attacker: &AttackerFacts,
+    target: Option<&TargetFacts>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    extra_check: Option<&MultiWeaponExtraCheck<'_>>,
+) -> Option<SelectedWeapon<'a>> {
     if entity.category() != EntityCategory::Structure && !attacker.is_occupied_building {
-        let index = what_weapon_should_i_use(rules, obj, attacker, target, |index| {
-            foot_weapon_type_for_index(entity, obj, index, rules)
-        });
+        let index = what_weapon_should_i_use_with_extra_check(
+            rules,
+            obj,
+            attacker,
+            target,
+            extra_check,
+            |index| foot_weapon_type_for_index(entity, obj, index, rules),
+        );
         let weapon = foot_weapon_type_for_index(entity, obj, index, rules)?;
         return selected_weapon_from_type(rules, index, weapon);
     }
@@ -1307,9 +1712,14 @@ pub fn resolve_selected_weapon<'a>(
             target.and_then(TargetFacts::armor)
         })
     };
-    let index = what_weapon_should_i_use(rules, obj, attacker, target, |index| {
-        record(index)?.weapon(rules)
-    });
+    let index = what_weapon_should_i_use_with_extra_check(
+        rules,
+        obj,
+        attacker,
+        target,
+        extra_check,
+        |index| record(index)?.weapon(rules),
+    );
     selected_weapon(rules, index, record(index)?)
 }
 
@@ -1472,6 +1882,9 @@ pub fn attacker_facts_with_effective_mission(
             && entity.building.tesla_charge.is_overpowered(),
         aircraft_spawn_collision: false,
         ammo: entity.ammo_current(),
+        owner: Some(entity.owner()),
+        in_open_topped_transport: has_attachments && entity.passenger_role().in_open_transport(),
+        building_upgraded: kind == TechnoKind::Building && entity.building_upgrades().count() > 0,
     }
 }
 
@@ -1492,6 +1905,12 @@ pub fn techno_target_facts<'a>(
         .and_then(|grid| grid.hot_cell_at(target.position.rx(), target.position.ry()))
         .map(|cell| cell.land_type)
         .unwrap_or(LandType::Clear.as_index());
+    let cell_bridge = terrain
+        .and_then(|grid| {
+            grid.cell(target.position.rx(), target.position.ry())
+                .map(|cell| cell.bridge_facts.has_structural_bridge())
+        })
+        .unwrap_or_else(|| target_status.on_bridge());
     TargetFacts::Techno {
         obj: target_obj,
         kind: TechnoKind::from_category(target.category()),
@@ -1503,8 +1922,10 @@ pub fn techno_target_facts<'a>(
             interner,
         },
         on_bridge: target_status.on_bridge(),
+        cell_bridge,
         cell_land_type,
-        submerged: target.has_attachments() && target.cloak().is_some_and(|cloak| cloak.state() != 0),
+        submerged: target.has_attachments()
+            && target.cloak().is_some_and(|cloak| cloak.state() != 0),
         is_ally,
         webbable: target.category() == EntityCategory::Infantry
             && !target_obj.is_web_immune
@@ -1512,6 +1933,8 @@ pub fn techno_target_facts<'a>(
                 frame,
                 crate::sim::animation_state::UnitDeathCounter::default(),
             ),
+        owner: Some(target.owner()),
+        health: None,
     }
 }
 
@@ -1522,6 +1945,7 @@ pub fn cell_target_facts(
     ry: u16,
     terrain: Option<&ResolvedTerrainGrid>,
     overlay: Option<crate::rules::overlay_types::OverlayId>,
+    rules: Option<&RuleSet>,
 ) -> TargetFacts<'static> {
     // `0x0062A0C5..0x0062A0D0`: a standing low bridge (overlay 74..=99).
     let low_bridge = overlay.is_some_and(|overlay| {
@@ -1530,6 +1954,11 @@ pub fn cell_target_facts(
             crate::sim::bridge_state::ramp_repair::Family::Low,
         )
     });
+    let (overlay_wall, overlay_wall_wood) = overlay
+        .and_then(|overlay| rules.and_then(|rules| rules.overlay_registry().flags(overlay)))
+        .map_or((false, false), |flags| {
+            (flags.wall, flags.wall && flags.armor_is_wood)
+        });
     match terrain.and_then(|grid| grid.cell(rx, ry).map(|cell| (grid, cell))) {
         Some((grid, cell)) => {
             let bridge_flag = cell.bridge_facts.has_structural_bridge();
@@ -1539,18 +1968,51 @@ pub fn cell_target_facts(
             let tile = cell.final_tile_index;
             let bridge_tile = base != -1 && (tile == base || tile == base.wrapping_add(1));
             TargetFacts::Cell {
+                cell: (rx, ry),
                 land_type: cell.land_type,
                 tile_in_water_set: grid.tile_is_water_set(cell.final_tile_index),
                 bridge_flag,
                 webbable: !bridge_tile && !bridge_flag && !low_bridge,
+                overlay_wall,
+                overlay_wall_wood,
+                techno_content: None,
             }
         }
         None => TargetFacts::Cell {
+            cell: (rx, ry),
             land_type: LandType::Clear.as_index(),
             tile_in_water_set: false,
             bridge_flag: false,
             webbable: !low_bridge,
+            overlay_wall,
+            overlay_wall_wood,
+            techno_content: None,
         },
+    }
+}
+
+/// The cell facts of one Terrain object for Phobos `MultiWeaponCanFire`.
+pub fn cell_eligibility_facts(
+    rx: u16,
+    ry: u16,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlay: Option<crate::rules::overlay_types::OverlayId>,
+    rules: Option<&RuleSet>,
+) -> CellEligibilityFacts {
+    match cell_target_facts(rx, ry, terrain, overlay, rules) {
+        TargetFacts::Cell {
+            cell,
+            land_type,
+            bridge_flag,
+            techno_content,
+            ..
+        } => CellEligibilityFacts {
+            cell,
+            land_type,
+            bridge_flag,
+            techno_content,
+        },
+        _ => unreachable!("cell_target_facts always builds TargetFacts::Cell"),
     }
 }
 
@@ -1560,6 +2022,7 @@ pub fn cell_target_facts(
 /// GetWeapon has no weapon, so the caller can still ask GetFireError. `None`
 /// means a supplied target is gone. A null target still enters the native
 /// selection ladder.
+#[allow(clippy::too_many_arguments)]
 pub fn select_weapon_against<'a>(
     rules: &'a RuleSet,
     attacker_entity: &GameEntity,
@@ -1574,8 +2037,43 @@ pub fn select_weapon_against<'a>(
     terrain: Option<&ResolvedTerrainGrid>,
     alliances: Option<&HouseAlliances>,
 ) -> Option<(i32, Option<SelectedWeapon<'a>>)> {
+    select_weapon_against_with_extra_check(
+        rules,
+        attacker_entity,
+        attacker_obj,
+        attacker,
+        target,
+        entities,
+        terrain_objects,
+        overlays,
+        binary_frame,
+        interner,
+        terrain,
+        alliances,
+        None,
+    )
+}
+
+/// [`select_weapon_against`] with the runtime half of Phobos
+/// `MultiWeaponCanFire`.
+#[allow(clippy::too_many_arguments)]
+pub fn select_weapon_against_with_extra_check<'a>(
+    rules: &'a RuleSet,
+    attacker_entity: &GameEntity,
+    attacker_obj: &'a ObjectType,
+    attacker: &AttackerFacts,
+    target: Option<&TargetKind>,
+    entities: &EntityStore,
+    terrain_objects: &impl TerrainObjectIds,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    alliances: Option<&HouseAlliances>,
+    extra_check: Option<&MultiWeaponExtraCheck<'_>>,
+) -> Option<(i32, Option<SelectedWeapon<'a>>)> {
     let cells = terrain.map(NativeCellQuery::canonical);
-    select_weapon_against_in_query(
+    select_weapon_against_in_query_with_extra_check(
         rules,
         attacker_entity,
         attacker_obj,
@@ -1588,6 +2086,7 @@ pub fn select_weapon_against<'a>(
         interner,
         cells.as_ref(),
         alliances,
+        extra_check,
     )
 }
 
@@ -1609,6 +2108,43 @@ pub fn select_weapon_against_resolved<'a>(
     terrain: Option<&ResolvedTerrainGrid>,
     alliances: Option<&HouseAlliances>,
 ) -> Option<(i32, Option<SelectedWeapon<'a>>)> {
+    select_weapon_against_resolved_with_extra_check(
+        rules,
+        attacker_entity,
+        attacker_obj,
+        attacker,
+        target,
+        resolved_target,
+        entities,
+        terrain_objects,
+        overlays,
+        binary_frame,
+        interner,
+        terrain,
+        alliances,
+        None,
+    )
+}
+
+/// [`select_weapon_against_resolved`] with the runtime half of Phobos
+/// `MultiWeaponCanFire`.
+#[allow(clippy::too_many_arguments)]
+pub fn select_weapon_against_resolved_with_extra_check<'a>(
+    rules: &'a RuleSet,
+    attacker_entity: &GameEntity,
+    attacker_obj: &'a ObjectType,
+    attacker: &AttackerFacts,
+    target: Option<&TargetKind>,
+    resolved_target: Option<(&GameEntity, Option<&ObjectType>)>,
+    entities: &EntityStore,
+    terrain_objects: &impl TerrainObjectIds,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    alliances: Option<&HouseAlliances>,
+    extra_check: Option<&MultiWeaponExtraCheck<'_>>,
+) -> Option<(i32, Option<SelectedWeapon<'a>>)> {
     let cells = terrain.map(NativeCellQuery::canonical);
     let index = select_weapon_index_against_in_query_resolved(
         rules,
@@ -1624,6 +2160,7 @@ pub fn select_weapon_against_resolved<'a>(
         interner,
         cells.as_ref(),
         alliances,
+        extra_check,
     )?;
     Some((
         index,
@@ -1641,6 +2178,7 @@ pub fn select_weapon_against_resolved<'a>(
 
 /// The SelectWeapon owner with a caller-owned native query identity. Input
 /// probes pass an isolated identity; simulation retains the canonical Dummy.
+#[allow(clippy::too_many_arguments)]
 pub fn select_weapon_against_in_query<'a>(
     rules: &'a RuleSet,
     attacker_entity: &GameEntity,
@@ -1655,7 +2193,7 @@ pub fn select_weapon_against_in_query<'a>(
     cells: Option<&NativeCellQuery<'_>>,
     alliances: Option<&HouseAlliances>,
 ) -> Option<(i32, Option<SelectedWeapon<'a>>)> {
-    let index = select_weapon_index_against_in_query(
+    select_weapon_against_in_query_with_extra_check(
         rules,
         attacker_entity,
         attacker_obj,
@@ -1668,6 +2206,42 @@ pub fn select_weapon_against_in_query<'a>(
         interner,
         cells,
         alliances,
+        None,
+    )
+}
+
+/// [`select_weapon_against_in_query`] with the runtime half of Phobos
+/// `MultiWeaponCanFire`.
+#[allow(clippy::too_many_arguments)]
+pub fn select_weapon_against_in_query_with_extra_check<'a>(
+    rules: &'a RuleSet,
+    attacker_entity: &GameEntity,
+    attacker_obj: &'a ObjectType,
+    attacker: &AttackerFacts,
+    target: Option<&TargetKind>,
+    entities: &EntityStore,
+    terrain_objects: &impl TerrainObjectIds,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    interner: &StringInterner,
+    cells: Option<&NativeCellQuery<'_>>,
+    alliances: Option<&HouseAlliances>,
+    extra_check: Option<&MultiWeaponExtraCheck<'_>>,
+) -> Option<(i32, Option<SelectedWeapon<'a>>)> {
+    let index = select_weapon_index_against_in_query_with_extra_check(
+        rules,
+        attacker_entity,
+        attacker_obj,
+        attacker,
+        target,
+        entities,
+        terrain_objects,
+        overlays,
+        binary_frame,
+        interner,
+        cells,
+        alliances,
+        extra_check,
     )?;
     Some((
         index,
@@ -1687,6 +2261,7 @@ pub fn select_weapon_against_in_query<'a>(
 /// VoiceAttack7090AD..7090C6 consumes the index and raw WeaponType damage;
 /// unlike firing consumers it must not require a resolved Warhead. Both
 /// consumers enter the single class/Techno selection ladder below.
+#[allow(clippy::too_many_arguments)]
 pub fn select_weapon_index_against_in_query(
     rules: &RuleSet,
     attacker_entity: &GameEntity,
@@ -1700,6 +2275,41 @@ pub fn select_weapon_index_against_in_query(
     interner: &StringInterner,
     cells: Option<&NativeCellQuery<'_>>,
     alliances: Option<&HouseAlliances>,
+) -> Option<i32> {
+    select_weapon_index_against_in_query_with_extra_check(
+        rules,
+        attacker_entity,
+        attacker_obj,
+        attacker,
+        target,
+        entities,
+        terrain_objects,
+        overlays,
+        binary_frame,
+        interner,
+        cells,
+        alliances,
+        None,
+    )
+}
+
+/// [`select_weapon_index_against_in_query`] with the runtime half of Phobos
+/// `MultiWeaponCanFire`.
+#[allow(clippy::too_many_arguments)]
+pub fn select_weapon_index_against_in_query_with_extra_check(
+    rules: &RuleSet,
+    attacker_entity: &GameEntity,
+    attacker_obj: &ObjectType,
+    attacker: &AttackerFacts,
+    target: Option<&TargetKind>,
+    entities: &EntityStore,
+    terrain_objects: &impl TerrainObjectIds,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    interner: &StringInterner,
+    cells: Option<&NativeCellQuery<'_>>,
+    alliances: Option<&HouseAlliances>,
+    extra_check: Option<&MultiWeaponExtraCheck<'_>>,
 ) -> Option<i32> {
     select_weapon_index_against_in_query_resolved(
         rules,
@@ -1715,6 +2325,7 @@ pub fn select_weapon_index_against_in_query(
         interner,
         cells,
         alliances,
+        extra_check,
     )
 }
 
@@ -1733,9 +2344,10 @@ fn select_weapon_index_against_in_query_resolved(
     interner: &StringInterner,
     cells: Option<&NativeCellQuery<'_>>,
     alliances: Option<&HouseAlliances>,
+    extra_check: Option<&MultiWeaponExtraCheck<'_>>,
 ) -> Option<i32> {
     if !(attacker.is_occupied_building && attacker_obj.is_battle_bunker())
-        && let Some(index) = target_independent_weapon_index(attacker_obj, attacker)
+        && let Some(index) = target_independent_weapon_index(rules, attacker_obj, attacker)
     {
         return Some(index);
     }
@@ -1785,6 +2397,11 @@ fn select_weapon_index_against_in_query_resolved(
                     rules,
                     interner,
                 );
+                if let Some((_, core)) = entities.get_with_core(target_id)
+                    && let TargetFacts::Techno { health, .. } = &mut facts
+                {
+                    *health = Some(core.health().current());
+                }
                 if let Some(cells) = cells
                     && let TargetFacts::Techno { flight, .. } = &mut facts
                 {
@@ -1798,7 +2415,18 @@ fn select_weapon_index_against_in_query_resolved(
                 }
                 Some(facts)
             } else if terrain_objects.contains_terrain_object(target_id) {
-                Some(TargetFacts::Terrain)
+                let cell = terrain_objects
+                    .terrain_object_cell(target_id)
+                    .map(|(rx, ry)| {
+                        cell_eligibility_facts(
+                            rx,
+                            ry,
+                            terrain,
+                            overlays.and_then(|grid| grid.cell(rx, ry).overlay_id),
+                            Some(rules),
+                        )
+                    });
+                Some(TargetFacts::Terrain { cell })
             } else {
                 return None;
             }
@@ -1808,14 +2436,16 @@ fn select_weapon_index_against_in_query_resolved(
             ry,
             terrain,
             overlays.and_then(|grid| grid.cell(rx, ry).overlay_id),
+            Some(rules),
         )),
         None => None,
     };
-    Some(what_weapon_should_i_use(
+    Some(what_weapon_should_i_use_with_extra_check(
         rules,
         attacker_obj,
         attacker,
         target_facts.as_ref(),
+        extra_check,
         |index| {
             get_weapon_against(
                 attacker_entity,
@@ -2287,6 +2917,9 @@ mod tests {
             is_overpowered_building: false,
             aircraft_spawn_collision: false,
             ammo: -1,
+            owner: None,
+            in_open_topped_transport: false,
+            building_upgraded: false,
         }
     }
 
@@ -2296,36 +2929,49 @@ mod tests {
             kind,
             flight: TargetFlight::Supplied { high: false },
             on_bridge: false,
+            cell_bridge: false,
             cell_land_type: LandType::Clear.as_index(),
             submerged: false,
             is_ally: false,
             webbable: false,
+            owner: None,
+            health: None,
         }
     }
 
-    fn high_flying<'a>(target: TargetFacts<'a>) -> TargetFacts<'a> {
+    fn flying<'a>(target: TargetFacts<'a>, high: bool) -> TargetFacts<'a> {
         match target {
             TargetFacts::Techno {
                 obj,
                 kind,
                 on_bridge,
+                cell_bridge,
                 cell_land_type,
                 submerged,
                 is_ally,
                 webbable,
+                owner,
+                health,
                 ..
             } => TargetFacts::Techno {
                 obj,
                 kind,
-                flight: TargetFlight::Supplied { high: true },
+                flight: TargetFlight::Supplied { high },
                 on_bridge,
+                cell_bridge,
                 cell_land_type,
                 submerged,
                 is_ally,
                 webbable,
+                owner,
+                health,
             },
             cell => cell,
         }
+    }
+
+    fn high_flying<'a>(target: TargetFacts<'a>) -> TargetFacts<'a> {
+        flying(target, true)
     }
 
     // ---- Ladder arms -------------------------------------------------------
@@ -2484,12 +3130,16 @@ mod tests {
             let target = match group("target", "kind").as_str().unwrap() {
                 "none" => None,
                 "cell" => Some(TargetFacts::Cell {
+                    cell: (0, 0),
                     land_type: 0,
                     tile_in_water_set: false,
                     bridge_flag: false,
                     webbable: true,
+                    overlay_wall: false,
+                    overlay_wall_wood: false,
+                    techno_content: None,
                 }),
-                "terrain" => Some(TargetFacts::Terrain),
+                "terrain" => Some(TargetFacts::Terrain { cell: None }),
                 kind => {
                     let (obj, kind) = match kind {
                         "aircraft" => (air, TechnoKind::Aircraft),
@@ -2545,6 +3195,128 @@ mod tests {
         assert_eq!((select(2), select(1), select(0)), (0, 1, 1));
     }
 
+    /// Phobos `MultiWeapon=yes` with `WeaponCount=3` reads `Weapon3` and its
+    /// `SelectMultiWeapon` hook (`0x6F3428`) picks the first index from
+    /// `MultiWeapon.SelectCount` whose weapon can fire at the target. A
+    /// `MultiWeapon.IsSecondary` list changes the order and `SelectCount=2`
+    /// falls back to the stock ladder.
+    #[test]
+    fn phobos_multi_weapon_selects_across_three_slots() {
+        let base = "[VehicleTypes]\n0=MW\n1=TGT\n[MW]\nStrength=100\nMultiWeapon=yes\n\
+             WeaponCount=3\nMultiWeapon.SelectCount=3\nWeapon1=W0\nWeapon2=W1\nWeapon3=W2\n\
+             [TGT]\nStrength=100\nArmor=none\n\
+             [WeaponTypes]\n0=W0\n1=W1\n2=W2\n\
+             [Warheads]\n0=WH0\n1=WH1\n\
+             [Projectiles]\n0=P\n\
+             [W0]\nDamage=10\nWarhead=WH0\nProjectile=P\n\
+             [W1]\nDamage=10\nWarhead=WH0\nProjectile=P\n\
+             [W2]\nDamage=10\nWarhead=WH1\nProjectile=P\n\
+             [WH0]\nVerses=0%,0%,0%,0%,0%,0%,0%,0%,0%,0%,0%\n\
+             [WH1]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [P]\nAG=yes\nAA=no\n";
+        let rules = RuleSet::from_ini(&IniFile::from_str(base)).unwrap();
+        assert!(rules.phobos());
+        assert!(
+            rules.object("MW").unwrap().weapon_at(2).is_some(),
+            "Weapon3 is read under MultiWeapon"
+        );
+        let select = |rules: &RuleSet, high: bool| {
+            let mw = rules.object("MW").unwrap();
+            let target_obj = rules.object("TGT").unwrap();
+            let target = techno(target_obj, TechnoKind::Unit);
+            let target = if high { high_flying(target) } else { target };
+            what_weapon_should_i_use(
+                rules,
+                mw,
+                &facts(TechnoKind::Unit),
+                Some(&target),
+                |index| rules.weapon(weapon_for_index(mw, 0, index)?.weapon_id?),
+            )
+        };
+        assert_eq!(
+            select(&rules, false),
+            2,
+            "slots 0 and 1 have zero Verses; slot 2 wins"
+        );
+
+        let stock = RuleSet::from_ini(&IniFile::from_str(
+            &base.replace("MultiWeapon.SelectCount=3", "MultiWeapon.SelectCount=2"),
+        ))
+        .unwrap();
+        assert_eq!(
+            select(&stock, false),
+            0,
+            "SelectCount=2 leaves the stock ladder"
+        );
+
+        let priority_base = "[VehicleTypes]\n0=MW\n1=TGT\n[MW]\nStrength=100\nMultiWeapon=yes\n\
+             WeaponCount=3\nMultiWeapon.SelectCount=3\n{secondary}\
+             Weapon1=W0\nWeapon2=W1\nWeapon3=W2\n\
+             [TGT]\nStrength=100\nArmor=none\n\
+             [WeaponTypes]\n0=W0\n1=W1\n2=W2\n\
+             [Warheads]\n0=WH1\n\
+             [Projectiles]\n0=PAA\n\
+             [W0]\nDamage=10\nWarhead=WH1\nProjectile=PAA\n\
+             [W1]\nDamage=10\nWarhead=WH1\nProjectile=PAA\n\
+             [W2]\nDamage=10\nWarhead=WH1\nProjectile=PAA\n\
+             [WH1]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [PAA]\nAG=yes\nAA=yes\n";
+        let listed = RuleSet::from_ini(&IniFile::from_str(
+            &priority_base.replace("{secondary}", "MultiWeapon.IsSecondary=0\n"),
+        ))
+        .unwrap();
+        assert_eq!(
+            select(&listed, true),
+            0,
+            "IsSecondary=0 makes slot 0 the secondary"
+        );
+        let default_order = RuleSet::from_ini(&IniFile::from_str(
+            &priority_base.replace("{secondary}", ""),
+        ))
+        .unwrap();
+        assert_eq!(
+            select(&default_order, true),
+            1,
+            "default secondary scanning starts at slot 1 and prefers it vs an air target"
+        );
+    }
+
+    /// Phobos `MultiWeaponCanFire` tests `pTechno->IsInAir()` (`0x005F6B90`),
+    /// which is the same marked two-level threshold as the stock ladder's
+    /// high-flying test: a target below that threshold still uses an AG weapon.
+    #[test]
+    fn phobos_multi_weapon_in_air_uses_high_flight_threshold() {
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=yes\n\
+             [VehicleTypes]\n0=MW\n1=TGT\n[MW]\nStrength=100\nMultiWeapon=yes\n\
+             WeaponCount=3\nMultiWeapon.SelectCount=3\nWeapon1=W0\nWeapon2=W1\nWeapon3=W2\n\
+             [TGT]\nStrength=100\nArmor=none\n\
+             [WeaponTypes]\n0=W0\n1=W1\n2=W2\n\
+             [Warheads]\n0=WH\n\
+             [Projectiles]\n0=PAG\n1=PAA\n\
+             [W0]\nDamage=10\nWarhead=WH\nProjectile=PAG\n\
+             [W1]\nDamage=10\nWarhead=WH\nProjectile=PAG\n\
+             [W2]\nDamage=10\nWarhead=WH\nProjectile=PAA\n\
+             [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [PAG]\nAG=yes\nAA=no\n\
+             [PAA]\nAG=yes\nAA=yes\n",
+        ))
+        .unwrap();
+        let mw = rules.object("MW").unwrap();
+        let target_obj = rules.object("TGT").unwrap();
+        let select = |target: TargetFacts<'_>| {
+            what_weapon_should_i_use(
+                &rules,
+                mw,
+                &facts(TechnoKind::Unit),
+                Some(&target),
+                |index| rules.weapon(weapon_for_index(mw, 0, index)?.weapon_id?),
+            )
+        };
+        assert_eq!(select(techno(target_obj, TechnoKind::Unit)), 0);
+        assert_eq!(select(high_flying(techno(target_obj, TechnoKind::Unit))), 2);
+    }
+
     /// A missing target stops weapon selection. A live terrain object
     /// still goes through the selection rules.
     #[test]
@@ -2571,18 +3343,8 @@ mod tests {
         let interner = crate::sim::intern::test_interner();
         let select = |terrain: &Terrain, target: Option<&TargetKind>| {
             select_weapon_index_against_in_query(
-                &rules,
-                &entity,
-                obj,
-                &attacker,
-                target,
-                &entities,
-                terrain,
-                None,
-                0,
-                &interner,
-                None,
-                None,
+                &rules, &entity, obj, &attacker, target, &entities, terrain, None, 0, &interner,
+                None, None,
             )
         };
 
@@ -2590,5 +3352,62 @@ mod tests {
         assert_eq!(select(&Terrain(None), Some(&tree)), None);
         assert_eq!(select(&Terrain(Some(99)), None), Some(0));
         assert_eq!(select(&Terrain(Some(99)), Some(&tree)), Some(1));
+    }
+
+    #[test]
+    fn phobos_building_threat_mask_skips_upgraded_and_occupant_fire_buildings() {
+        let base = "[General]\nPhobos=yes\n[BuildingTypes]\n0=TOWER\n\
+             [TOWER]\nStrength=100\nMultiWeapon=yes\nWeaponCount=3\n\
+             Weapon1=G\nWeapon2=G\nWeapon3=A\n\
+             [WeaponTypes]\n0=G\n1=A\n\
+             [G]\nProjectile=AG\n[A]\nProjectile=AA\n\
+             [AG]\nAG=yes\n[AA]\nAG=yes\nAA=yes\n";
+        let rules = RuleSet::from_ini(&IniFile::from_str(base)).unwrap();
+        let obj = rules.object("TOWER").unwrap();
+        let entities = EntityStore::default();
+        let interner = crate::sim::intern::test_interner();
+        let entity = GameEntity::test_default_of_category(
+            1,
+            "TOWER",
+            "Owner",
+            0,
+            0,
+            EntityCategory::Structure,
+        );
+        let weapon_at = |index| get_weapon(&entity, obj, index, &entities, &rules, &interner);
+        let mut attacker = facts(TechnoKind::Building);
+        assert_ne!(
+            passive_scan_class_bits(&rules, obj, attacker, weapon_at) & 4,
+            0,
+            "MultiWeapon ORs all three slots, including slot 2's air threat"
+        );
+        attacker.building_upgraded = true;
+        assert_eq!(
+            passive_scan_class_bits(&rules, obj, attacker, weapon_at) & 4,
+            0,
+            "upgraded buildings resume native slot 0/1 scanning"
+        );
+        attacker.building_upgraded = false;
+        let occupant_rules = RuleSet::from_ini(&IniFile::from_str(
+            &base.replace("MultiWeapon=yes", "MultiWeapon=yes\nCanOccupyFire=yes"),
+        ))
+        .unwrap();
+        let occupant_obj = occupant_rules.object("TOWER").unwrap();
+        let get_occupant_weapon = |index| {
+            get_weapon(
+                &entity,
+                occupant_obj,
+                index,
+                &entities,
+                &occupant_rules,
+                &interner,
+            )
+        };
+        assert_eq!(
+            passive_scan_class_bits(&occupant_rules, occupant_obj, attacker, get_occupant_weapon)
+                & 4,
+            0,
+            "occupied-fire buildings stay on the native path"
+        );
     }
 }

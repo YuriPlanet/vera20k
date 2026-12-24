@@ -79,24 +79,31 @@ pub(super) fn infantry_attack_action_with(
     let cells = sim
         .resolved_terrain()
         .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
-    let (_, weapon) = combat_weapon::select_weapon_against_in_query(
-        rules,
-        actor,
-        object,
-        &combat_weapon::attacker_facts(
+    let world = crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+        houses: sim.houses(),
+        bombs: sim.bombs(),
+        occupancy: Some(sim.occupancy()),
+    };
+    let (_, weapon) =
+        crate::sim::combat::phobos_multiweapon::select_weapon_against_in_query_with_world(
+            rules,
             actor,
-            sim.entities().mission(actor_id).unwrap_or_default(),
             object,
-        ),
-        Some(&TargetKind::Entity(target_id)),
-        sim.entities(),
-        sim.terrain_objects(),
-        sim.overlay_grid(),
-        sim.session().binary_frame(),
-        sim.interner(),
-        cells.as_ref(),
-        Some(sim.house_alliances()),
-    )?;
+            &combat_weapon::attacker_facts(
+                actor,
+                sim.entities().mission(actor_id).unwrap_or_default(),
+                object,
+            ),
+            Some(&TargetKind::Entity(target_id)),
+            sim.entities(),
+            sim.terrain_objects(),
+            sim.overlay_grid(),
+            sim.session().binary_frame(),
+            sim.interner(),
+            cells.as_ref(),
+            Some(sim.house_alliances()),
+            Some(&world),
+        )?;
     let weapon = weapon?.weapon;
     if weapon.sabotage_cursor {
         return Some(

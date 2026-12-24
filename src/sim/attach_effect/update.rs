@@ -16,7 +16,11 @@ use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::destroy_anim_with_context;
 use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::attach_effect::combat::attach_effect_weapon_detonation;
+use crate::sim::bomb::BombList;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
+use crate::sim::combat::phobos_multiweapon::{
+    WeaponSelectionWorld, select_weapon_against_with_world,
+};
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -122,6 +126,8 @@ fn phobos_discard_facts(
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     houses: &Houses,
+    bombs: &BombList,
+    occupancy: &crate::sim::occupancy::OccupancyGrid,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     id: u64,
@@ -195,7 +201,12 @@ fn phobos_discard_facts(
                 target_coords,
             );
             let object = interner.object_type(entity.type_ref(), rules)?;
-            let (_, selected) = crate::sim::combat::combat_weapon::select_weapon_against(
+            let world = WeaponSelectionWorld {
+                houses,
+                bombs,
+                occupancy: Some(occupancy),
+            };
+            let (_, selected) = select_weapon_against_with_world(
                 rules,
                 entity,
                 object,
@@ -208,6 +219,7 @@ fn phobos_discard_facts(
                 interner,
                 resolved_terrain,
                 Some(alliances),
+                Some(&world),
             )?;
             let range = selected.map_or(-1, |selected| {
                 let source = range_modifier_source(entity, Some(entities), rules, interner);
@@ -705,7 +717,6 @@ impl Simulation {
             );
         }
 
-
         if !expire_shots.is_empty() {
             let detonations: Vec<_> = expire_shots
                 .iter()
@@ -932,6 +943,8 @@ impl Simulation {
             &self.session,
             &self.house_alliances,
             &self.houses,
+            &self.bombs,
+            &self.substrate.occupancy,
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             id,

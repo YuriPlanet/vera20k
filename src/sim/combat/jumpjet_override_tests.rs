@@ -65,10 +65,8 @@ fn scene(locomotor: &str, warhead_body: &str) -> (Simulation, RuleSet, u64, u64)
 
 #[test]
 fn warhead_jumpjet_overrides_reach_the_locomotor_through_projectile_detonation() {
-    let (mut sim, rules, firer, target) = scene(
-        "{92612C46-F71F-11D1-AC9F-006008055BB5}",
-        JUMPJET_KEYS,
-    );
+    let (mut sim, rules, firer, target) =
+        scene("{92612C46-F71F-11D1-AC9F-006008055BB5}", JUMPJET_KEYS);
     detonate_at_target(&mut sim, &rules, firer, target, "WH");
 
     let locomotor = sim
@@ -95,10 +93,8 @@ fn warhead_jumpjet_overrides_reach_the_locomotor_through_projectile_detonation()
 
 #[test]
 fn non_jumpjet_locomotor_detonation_ignores_jumpjet_override_keys() {
-    let (mut sim, rules, firer, target) = scene(
-        "{4A582741-9839-11D1-B709-00A024DDAFD1}",
-        JUMPJET_KEYS,
-    );
+    let (mut sim, rules, firer, target) =
+        scene("{4A582741-9839-11D1-B709-00A024DDAFD1}", JUMPJET_KEYS);
     detonate_at_target(&mut sim, &rules, firer, target, "WH");
 
     let locomotor = sim

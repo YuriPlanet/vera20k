@@ -1292,6 +1292,15 @@ pub struct ObjectType {
     /// reads each exact key through ReadString128/Voc7514D0, retaining a
     /// valid current ID on missing/empty/unknown text.
     voice_attack_overrides: [Option<String>; 4],
+    /// Phobos `VoiceWeaponNAttack=` / `VoiceEliteWeaponNAttack=`: indexed by
+    /// zero-based weapon slot (Weapon1 is element 0). Bound only when the
+    /// processed read was a Phobos MultiWeapon read; the runtime gates them
+    /// on `rules.phobos()`.
+    voice_weapon_attacks: Vec<Option<String>>,
+    voice_elite_weapon_attacks: Vec<Option<String>>,
+    /// `VoiceEliteWeaponNAttack=none` (`NullableIdx<VocClass>` Value=-1):
+    /// stops the slot from inheriting `VoiceWeaponNAttack`.
+    voice_elite_weapon_attack_suppressed: Vec<bool>,
     /// Registered scalar `VoiceHarvest=` (TechnoType+57C). Constructor710F4F
     /// starts at -1; ReadINI stores at713696 after ReadString128/Voc7514D0.
     /// The fixed SOUNDMD reader retains the prior valid slot across passes.
@@ -1320,6 +1329,10 @@ pub struct ObjectType {
     /// the attack voice of a repairing weapon (TechnoClass_SelectFiringVoice
     /// 1004B1D0, hook 0x7090A8).
     ares_voice_repair: Option<String>,
+    /// Phobos TechnoTypeExt `VoiceIFVRepair` (ValueableIdx<VocClass>, unset
+    /// -1): a repairing weapon's attack voice under Phobos' `GetVoiceAttack`
+    /// (`0x7090A0` hook). `FV` falls back to `[General] VoiceIFVRepair`.
+    phobos_voice_ifv_repair: Option<String>,
     /// `PreventAttackMove=` — the type refuses attack-move orders even when it
     /// carries a real `Primary=`.
     ///
@@ -2796,6 +2809,13 @@ pub struct ObjectType {
     /// Phobos `Grinding.Weapon=`: a weapon the building detonates on itself
     /// after a grind, subject to its ROF and the accumulated credits.
     pub grinding_weapon: Option<String>,
+    /// Phobos `WarpInWeapon=` / `WarpInMinRangeWeapon=` / `WarpOutWeapon=` and
+    /// `WarpInWeapon.UseDistanceAsDamage=`. Rule processing clears these
+    /// fields when Phobos is off (`pass_techno.rs`, references stage).
+    pub warp_in_weapon: Option<String>,
+    pub warp_in_min_range_weapon: Option<String>,
+    pub warp_out_weapon: Option<String>,
+    pub warp_in_weapon_use_distance_as_damage: bool,
     /// Phobos `Grinding.Weapon.RequiredCredits=` (default 0): refunded
     /// credits that must accumulate before `Grinding.Weapon` fires.
     pub grinding_weapon_required_credits: i32,
@@ -2856,6 +2876,13 @@ pub struct ObjectType {
     /// image, so the field arrives block-cleared (UNCHECKED — the clearing
     /// instruction itself was not located).
     pub weapon_count: i32,
+
+    /// Phobos `MultiWeapon=` / `MultiWeapon.SelectCount=` (default 2) /
+    /// `MultiWeapon.IsSecondary=` (resized to WeaponCount when read). Retained
+    /// even when Phobos is off; `RuleSet::phobos()` gates their use.
+    pub multi_weapon: bool,
+    pub multi_weapon_select_count: i32,
+    pub(crate) multi_weapon_is_secondary: Vec<bool>,
 
     /// `NavalTargeting=` (`TechnoTypeClass+0x600`, ReadINI `0x007121CB`,
     /// ctor default 0 @ `0x00711024`). Consumed by

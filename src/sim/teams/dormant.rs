@@ -230,7 +230,6 @@ impl TeamRoster for DormantTeams {
 
     fn detach_target(&mut self, _target: TargetKind, _terrain: Option<&ResolvedTerrainGrid>) {}
 
-
     fn definitions(&self) -> &TeamDefinitions {
         &self.definitions
     }
@@ -405,6 +404,8 @@ impl TeamRoster for DormantTeams {
         _interner: &StringInterner,
         _terrain_objects: &TerrainObjectStore,
         _alliances: &HouseAlliances,
+        _houses: &crate::sim::houses::Houses,
+        _bombs: &crate::sim::bomb::BombList,
         _terrain: Option<&ResolvedTerrainGrid>,
         _overlays: Option<&OverlayGrid>,
         _binary_frame: u32,

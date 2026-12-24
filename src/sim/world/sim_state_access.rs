@@ -1821,6 +1821,7 @@ impl Simulation {
             &self.session,
             &self.house_alliances,
             &self.houses,
+            &self.bombs,
             &self.map,
             &mut self.planning,
             id,

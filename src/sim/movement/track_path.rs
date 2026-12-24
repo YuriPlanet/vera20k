@@ -49,9 +49,11 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::carryall::is_carryall;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::ares_tunnel::AresTunnels;
+use crate::sim::bomb::BombList;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_rect::PlayfieldBounds;
-use crate::sim::combat::in_range::techno_can_fire_at_target;
+use crate::sim::combat::in_range::techno_can_fire_at_target_with_world;
+use crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_wheel_cell;
@@ -394,6 +396,7 @@ impl Simulation {
                 &self.house_alliances,
                 &mut *self.team_script_vm,
                 &self.houses,
+                &self.bombs,
                 &self.map,
                 id,
                 rules,
@@ -435,6 +438,7 @@ impl Simulation {
                 &self.house_alliances,
                 &mut *self.team_script_vm,
                 &self.houses,
+                &self.bombs,
                 &self.map,
                 id,
                 rules,
@@ -473,6 +477,7 @@ impl Simulation {
             &self.house_alliances,
             &mut *self.team_script_vm,
             &self.houses,
+            &self.bombs,
             &self.map,
             id,
             rules,
@@ -491,6 +496,8 @@ pub(super) fn foot_can_fire_at_target(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &BombList,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
@@ -499,7 +506,12 @@ pub(super) fn foot_can_fire_at_target(
     registry: Option<&OverlayTypeRegistry>,
 ) -> Option<bool> {
     let target = entities.attack_target_of(id)?;
-    Some(techno_can_fire_at_target(
+    let world = WeaponSelectionWorld {
+        houses,
+        bombs,
+        occupancy: Some(occupancy),
+    };
+    Some(techno_can_fire_at_target_with_world(
         occupancy,
         entities,
         interner,
@@ -512,6 +524,7 @@ pub(super) fn foot_can_fire_at_target(
         target,
         rules,
         registry,
+        Some(&world),
     ))
 }
 
@@ -533,6 +546,7 @@ pub(super) fn drop_unfireable_target(
     alliances: &HouseAlliances,
     teams: &mut dyn TeamRoster,
     houses: &Houses,
+    bombs: &BombList,
     map: &WorldMap,
     id: u64,
     rules: &RuleSet,
@@ -544,6 +558,8 @@ pub(super) fn drop_unfireable_target(
         interner,
         terrain_objects,
         alliances,
+        houses,
+        bombs,
         map.resolved_terrain.as_ref(),
         map.overlay_grid.as_ref(),
         session.binary_frame(),
@@ -612,6 +628,7 @@ fn finish_track_path_tail(
     alliances: &HouseAlliances,
     teams: &mut dyn TeamRoster,
     houses: &Houses,
+    bombs: &BombList,
     map: &WorldMap,
     id: u64,
     rules: &RuleSet,
@@ -632,6 +649,7 @@ fn finish_track_path_tail(
             alliances,
             teams,
             houses,
+            bombs,
             map,
             id,
             rules,
@@ -2951,9 +2969,12 @@ pub(crate) fn balloon_hover_keeps_nav_com(
             terrain,
         )
         .is_some_and(|direction| {
-            let turn = direction
-                .wrapping_sub(substrate.entities.body_facing_current(id, frame).unwrap_or(0))
-                as i16;
+            let turn = direction.wrapping_sub(
+                substrate
+                    .entities
+                    .body_facing_current(id, frame)
+                    .unwrap_or(0),
+            ) as i16;
             i32::from(turn).abs() <= 0x4000
         });
     if !keeps {

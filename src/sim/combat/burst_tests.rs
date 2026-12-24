@@ -305,8 +305,7 @@ fn target_burst_reset_matches_original_setter_and_callers() {
         );
         entity.seldom.weapon_burst =
             WeaponBurst::from_raw_for_test(row["index"].as_i64().unwrap() as i32, 0);
-        passive_scan
-            .set_passively_acquired_target_for_test(row["passive"].as_u64().unwrap() != 0);
+        passive_scan.set_passively_acquired_target_for_test(row["passive"].as_u64().unwrap() != 0);
         represented_assign_target(
             &mut entity,
             mission,
@@ -332,11 +331,7 @@ fn target_burst_reset_matches_original_setter_and_callers() {
             row["next_passive"].as_u64().unwrap() != 0,
             "{row}"
         );
-        assert_eq!(
-            attack_target.target(),
-            target(&row["target"]),
-            "{row}"
-        );
+        assert_eq!(attack_target.target(), target(&row["target"]), "{row}");
     }
 }
 
@@ -347,49 +342,55 @@ fn target_burst_reset_matches_original_setter_and_callers() {
 mod npatch_burst_tests {
     use super::*;
 
-#[test]
-fn npatch_a_unit_burst_one_shot_alternates_and_stays_bounded() {
-    use crate::map::entities::EntityCategory;
-    assert_eq!(npatch_burst_slots(1, EntityCategory::Unit, true), 2);
-    let mut state = WeaponBurst::default();
-    for expected in [1, 0, 1, 0] {
-        state.complete_shot(npatch_burst_slots(1, EntityCategory::Unit, true));
-        assert_eq!(state.index(), expected);
+    #[test]
+    fn npatch_a_unit_burst_one_shot_alternates_and_stays_bounded() {
+        use crate::map::entities::EntityCategory;
+        assert_eq!(npatch_burst_slots(1, EntityCategory::Unit, true), 2);
+        let mut state = WeaponBurst::default();
+        for expected in [1, 0, 1, 0] {
+            state.complete_shot(npatch_burst_slots(1, EntityCategory::Unit, true));
+            assert_eq!(state.index(), expected);
+        }
+        for (burst, category, fixes, expected) in [
+            (1, EntityCategory::Infantry, true, 1),
+            (1, EntityCategory::Unit, false, 1),
+            (2, EntityCategory::Unit, true, 2),
+            (1, EntityCategory::Structure, true, 1),
+        ] {
+            assert_eq!(
+                npatch_burst_slots(burst, category, fixes),
+                expected,
+                "{category:?} burst {burst} fixes {fixes}"
+            );
+        }
     }
-    for (burst, category, fixes, expected) in [
-        (1, EntityCategory::Infantry, true, 1),
-        (1, EntityCategory::Unit, false, 1),
-        (2, EntityCategory::Unit, true, 2),
-        (1, EntityCategory::Structure, true, 1),
-    ] {
+
+    #[test]
+    fn vera_burst_slots_for_shot_alternates_only_when_enabled_for_unit_burst_one() {
+        use crate::map::entities::EntityCategory;
         assert_eq!(
-            npatch_burst_slots(burst, category, fixes),
-            expected,
-            "{category:?} burst {burst} fixes {fixes}"
+            burst_slots_for_shot(1, EntityCategory::Unit, false, true),
+            2
+        );
+        assert_eq!(
+            burst_slots_for_shot(1, EntityCategory::Unit, false, false),
+            1
+        );
+        assert_eq!(
+            burst_slots_for_shot(1, EntityCategory::Unit, true, false),
+            2
+        );
+        assert_eq!(
+            burst_slots_for_shot(2, EntityCategory::Unit, false, true),
+            2
+        );
+        assert_eq!(
+            burst_slots_for_shot(1, EntityCategory::Infantry, false, true),
+            1
+        );
+        assert_eq!(
+            burst_slots_for_shot(1, EntityCategory::Structure, false, true),
+            1
         );
     }
-}
-
-#[test]
-fn vera_burst_slots_for_shot_alternates_only_when_enabled_for_unit_burst_one() {
-    use crate::map::entities::EntityCategory;
-    assert_eq!(burst_slots_for_shot(1, EntityCategory::Unit, false, true), 2);
-    assert_eq!(
-        burst_slots_for_shot(1, EntityCategory::Unit, false, false),
-        1
-    );
-    assert_eq!(burst_slots_for_shot(1, EntityCategory::Unit, true, false), 2);
-    assert_eq!(
-        burst_slots_for_shot(2, EntityCategory::Unit, false, true),
-        2
-    );
-    assert_eq!(
-        burst_slots_for_shot(1, EntityCategory::Infantry, false, true),
-        1
-    );
-    assert_eq!(
-        burst_slots_for_shot(1, EntityCategory::Structure, false, true),
-        1
-    );
-}
 }

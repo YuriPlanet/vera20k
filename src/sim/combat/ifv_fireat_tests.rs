@@ -177,6 +177,7 @@ fn empty_fv_two_shot_fireat_matches_native_muzzles_ids_rearm_and_rng() {
                 target_cell[1].as_u64().unwrap() as u16,
                 world.map.resolved_terrain.as_ref(),
                 None,
+                Some(&rules),
             )),
             &world.substrate.entities,
             &world.interner,

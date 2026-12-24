@@ -3,9 +3,9 @@
 //! the same frame with them as without, and `Coordinate_Attack`'s leader
 //! check still runs once every 8 frames.
 
-use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::super::*;
 use super::*;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use crate::sim::world::FrameEffects;
 
 /// An arena with `teams` teams of one `kind` infantryman each, formed on

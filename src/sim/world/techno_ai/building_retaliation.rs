@@ -319,6 +319,13 @@ pub(crate) fn building_hit_retaliation(
                 rules,
                 id,
                 Some(attack),
+                Some(
+                    &crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                        houses,
+                        bombs,
+                        occupancy: Some(occupancy),
+                    },
+                ),
             );
             can_fire_at(
                 occupancy,

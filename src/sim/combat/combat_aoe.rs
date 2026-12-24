@@ -699,11 +699,9 @@ impl AoECollector {
                     .wrapping_mul(LEPTONS_PER_LEVEL as i32),
             });
 
-        result.object_list_layer = layer_context
-            .terrain
-            .map_or(ListLayer::Ground, |terrain| {
-                select_object_damage_layer(terrain, impact_rx, impact_ry, exact_impact)
-            });
+        result.object_list_layer = layer_context.terrain.map_or(ListLayer::Ground, |terrain| {
+            select_object_damage_layer(terrain, impact_rx, impact_ry, exact_impact)
+        });
 
         let native_occupancy = layer_context
             .occupancy

@@ -729,8 +729,9 @@ pub(crate) fn apply_pure_post_turn_batch(
                 }
             }
             PostTurnPlan::Deferred => deferred.push((idx, None)),
-            &PostTurnPlan::DeferredFire(answer)
-            | &PostTurnPlan::DeferredPrepared(answer, _) => deferred.push((idx, Some(answer))),
+            &PostTurnPlan::DeferredFire(answer) | &PostTurnPlan::DeferredPrepared(answer, _) => {
+                deferred.push((idx, Some(answer)))
+            }
         }
     }
     (deferred, sound_updates, gattling_tails)
@@ -1289,8 +1290,7 @@ fn compute_pure_unit(
     if mission.queued() != MissionId::NONE
         && facing_write.is_some_and(|write| {
             write.facing_changed()
-                && write.hull().is_rotating(binary_frame)
-                    != body_facing.is_rotating(binary_frame)
+                && write.hull().is_rotating(binary_frame) != body_facing.is_rotating(binary_frame)
         })
     {
         return PostTurnPlan::Deferred;
@@ -1494,8 +1494,20 @@ fn compute_pure_infantry(
                 };
                 let prone = infantry.is_prone();
                 let stage_val = stage.value();
-                if stage_val != infantry_fire_frame(obj, sequences, 0, prone)
-                    && stage_val != infantry_fire_frame(obj, sequences, 1, prone)
+                if stage_val
+                    != infantry_fire_frame(
+                        obj,
+                        sequences,
+                        obj.is_secondary_weapon(view.rules, 0),
+                        prone,
+                    )
+                    && stage_val
+                        != infantry_fire_frame(
+                            obj,
+                            sequences,
+                            obj.is_secondary_weapon(view.rules, 1),
+                            prone,
+                        )
                 {
                     if switches.latched_choice_counting {
                         return PostTurnPlan::Deferred;
@@ -1519,7 +1531,14 @@ fn compute_pure_infantry(
                         return PostTurnPlan::Deferred;
                     };
                     let weapon_index = shot.subject.weapon_index;
-                    if stage_val == infantry_fire_frame(obj, sequences, weapon_index, prone) {
+                    if stage_val
+                        == infantry_fire_frame(
+                            obj,
+                            sequences,
+                            obj.is_secondary_weapon(view.rules, weapon_index),
+                            prone,
+                        )
+                    {
                         let answer = FireAnswer {
                             target,
                             weapon_index,
@@ -1702,21 +1721,28 @@ impl<'a> Shot<'a> {
     ) -> Option<Self> {
         let world = &view.world;
         let fog = fog_enabled_in(view.receiver_fixture);
-        let (weapon_index, selected) = combat_weapon::select_weapon_against_resolved(
-            view.rules,
-            entity,
-            obj,
-            &combat_weapon::attacker_facts(entity, mission, obj),
-            Some(&target),
-            victim.actor_type(),
-            world.entities,
-            world.terrain_objects,
-            world.overlays,
-            world.session.binary_frame(),
-            world.interner,
-            world.terrain,
-            fog.then_some(world.alliances),
-        )?;
+        let selection_world = crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+            houses: world.houses,
+            bombs: world.bombs,
+            occupancy: Some(world.occupancy),
+        };
+        let (weapon_index, selected) =
+            crate::sim::combat::phobos_multiweapon::select_weapon_against_resolved_with_world(
+                view.rules,
+                entity,
+                obj,
+                &combat_weapon::attacker_facts(entity, mission, obj),
+                Some(&target),
+                victim.actor_type(),
+                world.entities,
+                world.terrain_objects,
+                world.overlays,
+                world.session.binary_frame(),
+                world.interner,
+                world.terrain,
+                fog.then_some(world.alliances),
+                Some(&selection_world),
+            )?;
         let subject = world.fire_subject(
             view.rules,
             fog.then_some(view.fog),
@@ -3758,10 +3784,9 @@ mod tests {
             entity.start_reloading_ammo(obj, now);
             let mut loco = LocomotorState::for_test_kind(LocomotorKind::Drive);
             loco.install_drive_state_for_test(Some(DriveLocomotionRuntime::default()));
-            assert!(loco.store_track_destination(
-                TrackFamily::Drive,
-                Some(DriveCoord::cell(12, 10, 0))
-            ));
+            assert!(
+                loco.store_track_destination(TrackFamily::Drive, Some(DriveCoord::cell(12, 10, 0)))
+            );
             entity.locomotor = Some(loco);
         }
         sim.substrate.entities.set_quiet_for_test(id, false);
@@ -4017,7 +4042,10 @@ mod tests {
                     .map(|&tank| {
                         format!(
                             "{:?} {:?}",
-                            sim.substrate.entities.get(tank).map(|entity| *entity.gattling()),
+                            sim.substrate
+                                .entities
+                                .get(tank)
+                                .map(|entity| *entity.gattling()),
                             sim.substrate.entities.turret_anim_frame(tank)
                         )
                     })
@@ -4043,7 +4071,10 @@ mod tests {
             .sum();
         assert!(heard > 0, "{heard} loop events");
         let (serial, (none, _)) = run(true);
-        assert_eq!(none, 0, "the switch sends every Gattling to the serial walk");
+        assert_eq!(
+            none, 0,
+            "the switch sends every Gattling to the serial walk"
+        );
         let first_apart = planned.iter().zip(&serial).position(|(a, b)| a != b);
         assert_eq!(first_apart, None, "the first frame that differs");
     }
@@ -4122,13 +4153,19 @@ mod tests {
             "expected worker-precomputed PreparedShot hits (got {prepared1})"
         );
         assert_eq!(
-            par1_hashes.iter().zip(&serial_hashes).position(|(a, b)| a != b),
+            par1_hashes
+                .iter()
+                .zip(&serial_hashes)
+                .position(|(a, b)| a != b),
             None,
             "Prepared shots must match serial fire bit-for-bit"
         );
         let (par4_hashes, (_, taken4), prepared4) = run(false, 4);
         assert_eq!(
-            par4_hashes.iter().zip(&par1_hashes).position(|(a, b)| a != b),
+            par4_hashes
+                .iter()
+                .zip(&par1_hashes)
+                .position(|(a, b)| a != b),
             None,
             "Phase 3 combat must be deterministic across 1 vs 4 worker threads"
         );
@@ -4352,11 +4389,10 @@ IsLocomotor=yes
 Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
 "#,
         );
-        let art_ini = crate::rules::ini_parser::IniFile::from_str(
-            "[SCHPDEP]\nRate=1\nLoopCount=1\n",
-        );
-        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini)
-            .expect("rules");
+        let art_ini =
+            crate::rules::ini_parser::IniFile::from_str("[SCHPDEP]\nRate=1\nLoopCount=1\n");
+        let mut rules =
+            RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini).expect("rules");
         let mut art = crate::rules::art_data::ArtRegistry::from_ini(&art_ini);
         art.bind_anim_frame_count_for_test("SCHPDEP", 16);
         rules.install_art_data(art);
@@ -4380,9 +4416,7 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         assert!(deployer < magnetron);
         if let Some((entity, mission)) = sim.substrate.entities.get_mut_with_mission(deployer) {
             mission.assign_transition(
-                crate::sim::mission::MissionId::from_known(
-                    crate::sim::mission::MissionType::Guard,
-                ),
+                crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
                 0,
             );
             crate::sim::mission::authority::queue_entity_mission_deferred(

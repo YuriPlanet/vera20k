@@ -912,7 +912,12 @@ impl SpawnHost for WorldSpawn<'_, '_> {
             return false;
         };
         let sim = &*self.sim;
-        crate::sim::combat::can_fire_at_target(
+        let selection_world = crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+            houses: &sim.houses,
+            bombs: &sim.bombs,
+            occupancy: Some(&sim.substrate.occupancy),
+        };
+        crate::sim::combat::in_range::can_fire_at_target_with_world(
             &sim.substrate.entities,
             &sim.terrain_objects,
             sim.map.overlay_grid.as_ref(),
@@ -932,6 +937,7 @@ impl SpawnHost for WorldSpawn<'_, '_> {
                     &sim.substrate.entities,
                 )),
             },
+            Some(&selection_world),
         )
     }
 
@@ -1045,7 +1051,8 @@ impl SpawnHost for WorldSpawn<'_, '_> {
             self.sim.object_placement_scope_depth(),
             &self.sim.substrate.occupancy,
             &self.sim.substrate.raw_cell_occupation,
-            &mut self.sim.substrate.entities, &mut self.sim.substrate.slave_managers,
+            &mut self.sim.substrate.entities,
+            &mut self.sim.substrate.slave_managers,
             &self.sim.interner,
             &self.sim.terrain_objects,
             &self.sim.session,

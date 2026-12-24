@@ -38,8 +38,8 @@ pub(crate) use vera20k_sim_world::sim::combat::combat_state::vehicle_like;
 mod burst_tests;
 pub use vera20k_sim_combat_core::sim::combat::cell_spread;
 pub mod combat_aoe;
-pub mod damage_text;
 pub(crate) mod combat_targeting;
+pub mod damage_text;
 pub use vera20k_sim_combat_core::sim::combat::combat_weapon;
 pub(crate) mod crit;
 #[cfg(all(test, tests_sim_combat_a_c))]
@@ -52,6 +52,7 @@ pub(crate) mod detonation_anim;
 mod effects;
 pub mod electric_bolt;
 pub mod fire_coord;
+pub mod phobos_multiweapon;
 pub use vera20k_sim_combat_core::sim::combat::fire_error;
 pub mod fire_error_world;
 mod fire_plan;
@@ -77,10 +78,10 @@ pub(crate) use vera20k_sim_world::sim::combat::rof;
 mod shrapnel;
 pub mod smudge_dispatch;
 mod techno_death;
-use vera20k_sim_world::sim::combat::threat_mask;
 pub use threat_mask::quarry_mask;
 use vera20k_sim_combat_core::sim::combat::threat_posed;
 pub(crate) use vera20k_sim_combat_core::sim::combat::threat_range;
+use vera20k_sim_world::sim::combat::threat_mask;
 mod unit_damage_response;
 pub use vera20k_sim_combat_core::sim::combat::veterancy;
 pub mod world_fire;
@@ -176,18 +177,17 @@ pub(crate) use detonation_anim::projectile_impact_cell;
 pub(crate) use effects::DeathEffects;
 pub use effects::{
     AresUnitLost, CombatLightRequest, ExplosionEffect, LocalTacticalView, ScreenShakeUpdate,
-    SmudgeSpawnRequest,
-    TiberiumReductionRequest, UnderAttackEvent, UnderAttackLine, UnitLostEvent,
+    SmudgeSpawnRequest, TiberiumReductionRequest, UnderAttackEvent, UnderAttackLine, UnitLostEvent,
 };
 pub use in_range::can_fire_at_target;
 pub use in_range::{MaplessTarget, can_fire_at_target_in_query, mapless_in_range};
 pub use object_health::{Health, health_category};
 pub(crate) use projectile_delivery::{FiredBullet, admit_fired_bullet};
+pub(crate) use receiver_call::current_armor_multiplier;
 pub use receiver_call::{
     BaseDefenseResponseCallSite, EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags,
     receiver_divisors,
 };
-pub(crate) use receiver_call::current_armor_multiplier;
 pub use receiver_call::{DamageWriteback, TerrainDamageEvent};
 #[cfg(test)]
 pub(crate) use receiver_health::BerserkState;
@@ -488,6 +488,23 @@ pub fn can_target_house(
     alliances: &HouseAlliances,
     interner: &StringInterner,
 ) -> bool {
+    can_target_house_with_ally(
+        flags,
+        source,
+        target,
+        houses,
+        alliances.is_allied(interner, source, target),
+    )
+}
+
+/// [`can_target_house`] with the source-to-target ally answer already known.
+pub fn can_target_house_with_ally(
+    flags: crate::rules::phobos_shields::AffectedHouse,
+    source: InternedId,
+    target: InternedId,
+    houses: &crate::sim::houses::Houses,
+    is_ally: bool,
+) -> bool {
     use crate::rules::phobos_shields::AffectedHouse;
     if flags == AffectedHouse::ALL {
         return true;
@@ -502,7 +519,7 @@ pub fn can_target_house(
     {
         return true;
     }
-    if alliances.is_allied(interner, source, target) {
+    if is_ally {
         flags.contains(AffectedHouse::ALLIES)
     } else {
         flags.contains(AffectedHouse::ENEMIES)

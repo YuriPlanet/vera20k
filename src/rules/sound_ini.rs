@@ -634,6 +634,19 @@ impl SoundRegistry {
         Self::read_nullable_reference(Some(self), section, key)
     }
 
+    /// The nullable-cue reading of one already trimmed name: a registered
+    /// cue sets it, `none`/`<none>` clears it, and an unknown name leaves the
+    /// caller's current value alone (`None`).
+    pub(crate) fn resolve_nullable_reference(&self, name: &str) -> Option<Option<String>> {
+        if let Some(entry) = self.get(name) {
+            Some(Some(entry.id.clone()))
+        } else if crate::rules::ini_parser::is_native_none_type_name(name) {
+            Some(None)
+        } else {
+            None
+        }
+    }
+
     /// The outer option records an override, the inner one a playable cue.
     /// Before catalog binding, retain names for rules-only callers. Binding
     /// replays the section so an unknown name preserves the last valid cue.
@@ -643,11 +656,11 @@ impl SoundRegistry {
         key: &str,
     ) -> Option<Option<String>> {
         section.read_string_with(key, 2048, None, |current, name| {
-            if let Some(entry) = registry.and_then(|sounds| sounds.get(name)) {
-                Some(Some(entry.id.clone()))
+            if let Some(registry) = registry {
+                registry.resolve_nullable_reference(name).or(current)
             } else if crate::rules::ini_parser::is_native_none_type_name(name) {
                 Some(None)
-            } else if registry.is_none() && !name.eq_ignore_ascii_case("<default>") {
+            } else if !name.eq_ignore_ascii_case("<default>") {
                 Some(Some(name.to_owned()))
             } else {
                 current

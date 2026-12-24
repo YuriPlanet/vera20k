@@ -1,4 +1,3 @@
-use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::super::*;
 use super::*;
 use crate::rules::retail_ini_fixture::{retail_battle_rules_for_map, retail_ini};
@@ -7,6 +6,7 @@ use crate::rules::team_ai_ini::TeamAiIniRegistry;
 use crate::sim::components::NavTargetRef;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use crate::sim::world::FrameEffects;
 use serde_json::Value;
 

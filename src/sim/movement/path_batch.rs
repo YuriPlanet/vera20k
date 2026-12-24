@@ -2000,7 +2000,7 @@ fn foot_search_key(
                 rules,
                 entry,
                 &combat_weapon::attacker_facts(actor, hot.mission(), entry),
-                Some(&combat_weapon::TargetFacts::Terrain),
+                Some(&combat_weapon::TargetFacts::Terrain { cell: None }),
                 |index| combat_weapon::get_weapon(actor, entry, index, entities, rules, interner),
             )
         }),

@@ -1540,6 +1540,13 @@ pub(in crate::sim::world) fn illegal_target_drops(
         rules,
         id,
         Some(target),
+        Some(
+            &crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                houses,
+                bombs,
+                occupancy: Some(occupancy),
+            },
+        ),
     );
     // Ares TechnoClass_Update_ZeroOutTarget (10056D80, hook 0x6FA4C6) skips
     // the clear for an Aircraft, resuming at 0x6FA4D1.
@@ -1677,6 +1684,13 @@ pub(super) fn target_reach_step(
         rules,
         id,
         Some(target),
+        Some(
+            &crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                houses: &sim.houses,
+                bombs: &sim.bombs,
+                occupancy: Some(&sim.substrate.occupancy),
+            },
+        ),
     );
     if target_scan::can_fire_at(
         &sim.substrate.occupancy,
