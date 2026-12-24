@@ -1549,9 +1549,10 @@ pub(crate) struct HoverRefusedStopPlan {
 
 /// A moving Hover frame whose speed update, position step, altitude controller
 /// and shove-turn spin tail have no path or occupancy side effects beyond a
-/// first moving frame's location-claim release, a cross-cell Mark pair,
-/// followers carried by a same-cell step, and FixOriginalBugs' pinned
-/// refused-slide stop.
+/// first moving frame's location-claim release, a cross-cell Mark pair, a
+/// simple or NavCom-less in-cell destination arrival's occupation resume and
+/// live path head clear, followers carried by a same-cell step, and
+/// FixOriginalBugs' pinned refused-slide stop.
 #[derive(Debug, Clone)]
 pub(crate) struct HoverMovePlan {
     pub(crate) runtime: HoverRuntime,
@@ -1575,6 +1576,9 @@ pub(crate) struct HoverMovePlan {
     /// A simple arrival resumes Foot occupation and clears path blockage
     /// before the step; the deferred commit replays those writes first.
     pub(crate) resume_occupation: bool,
+    /// `hover_stop_moving` stopped an in-cell destination (`0x516520`):
+    /// replay the live path head clear before the step fields.
+    pub(crate) clear_live_path_head: bool,
     /// Fix Original Gameplay Bugs pinned the step against a refused cell: the
     /// deferred commit zeroes speed and runs the shared refused-stop tail.
     pub(crate) refused_stop: Option<HoverRefusedStopPlan>,
@@ -1595,6 +1599,7 @@ impl HoverMovePlan {
             || self.follows_tail
             || self.cross_cell
             || self.resume_occupation
+            || self.clear_live_path_head
             || self.refused_stop.is_some()
             || self.set_full_speed
             || self.release_head.is_some()
@@ -1722,6 +1727,11 @@ pub(crate) fn apply_planned_hover_step(
             entity.navigation.path_runtime_mut().clear_blockage();
         }
     }
+    if step.clear_live_path_head
+        && let Some(entity) = sim.substrate.entities.get_mut(id)
+    {
+        entity.navigation.path_replay_mut().clear_live_head();
+    }
     if step.set_full_speed
         && let Some(entity) = sim.substrate.entities.get_mut(id)
     {
@@ -1822,13 +1832,14 @@ pub(crate) fn apply_planned_hover_step(
     true
 }
 
-/// Plan `HoverLocomotionClass::Process` for a moving Hover whose speed and
-/// arrival paths do not run. A crossing records the destination cell's
-/// bridge/deck fields and Mark pair; with FixOriginalBugs a refused slide
-/// clamps the step to its current cell and a pinned step records the
-/// zero-speed refused-stop tail (head keep, release or path restart). The
-/// first moving frame's release and a shove turn ending over water are
-/// recorded for ordered commit.
+/// Plan `HoverLocomotionClass::Process` for a moving Hover whose path search
+/// does not run. A crossing records the destination cell's bridge/deck fields
+/// and Mark pair; with FixOriginalBugs a refused slide clamps the step to its
+/// current cell and a pinned step records the zero-speed refused-stop tail
+/// (head keep, release or path restart). A simple or NavCom-less in-cell
+/// destination arrival records the occupation resume and live path head
+/// clear. The first moving frame's release and a shove turn ending over water
+/// are recorded for ordered commit.
 pub(crate) fn plan_hover_move_step(
     entry: crate::sim::world::EntryReadContext<'_>,
     id: u64,
@@ -1921,15 +1932,42 @@ pub(crate) fn plan_hover_move_step(
         foot.y.wrapping_sub(head_after.y),
     );
     let mut resume_occupation = false;
+    let mut clear_live_path_head = false;
     if speed >= reach {
-        let simple = hover.destination().is_none()
-            && path_word(entity, 0).is_none()
-            && entity.seldom.radio_contacts.slot(0).is_none()
-            && coord_cell(foot) != (0, 0);
-        if !simple {
+        let path_none = path_word(entity, 0).is_none();
+        let contact_none = entity.seldom.radio_contacts.slot(0).is_none();
+        let off_origin = coord_cell(foot) != (0, 0);
+        let simple = hover.destination().is_none() && path_none && contact_none && off_origin;
+        let settled_destination = (hover.destination().is_some()
+            && hover.destination() != hover.head()
+            && entity.category() == crate::map::entities::EntityCategory::Unit
+            && entity.navigation.nav_com().is_none()
+            && !entity.seldom.setter_force_reassign.is_raised()
+            && path_none
+            && contact_none
+            && off_origin)
+            .then(|| {
+                let destination = next.destination()?;
+                if coord_cell(destination) != coord_cell(foot) {
+                    return None;
+                }
+                let navigation = foot_navigation_coordinate(entry.entities, terrain, id).ok()?;
+                let dz = navigation.z.wrapping_sub(destination.z).wrapping_abs();
+                (dz < 2 * GROUND_LEVEL_HEIGHT_LEPTONS).then_some(())
+            })
+            .flatten()
+            .is_some();
+        if !simple && !settled_destination {
             return None;
         }
         next.clear_pushed();
+        if settled_destination {
+            // `hover_path_and_arrival` stops the Foot before dropping the
+            // head; `assign_null_destination` has no NavCom receiver to
+            // clear here, so only the runtime and live path head change.
+            next.stop_moving();
+            clear_live_path_head = true;
+        }
         next.clear_head();
         resume_occupation = true;
     }
@@ -2066,6 +2104,7 @@ pub(crate) fn plan_hover_move_step(
         cell_surface,
         follows_tail: !cross_cell && has_followers && location.is_some(),
         resume_occupation,
+        clear_live_path_head,
         refused_stop,
         set_full_speed,
         release_head,
