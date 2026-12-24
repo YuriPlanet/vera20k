@@ -415,6 +415,9 @@ enum PureMove {
     TunnelStep {
         step: super::tunnel_process::TunnelStepPlan,
     },
+    /// Teleport ChronoDelay wait: the warp timer is still running and the
+    /// wrapper leaves every component untouched.
+    TeleportWait,
     /// Locomotor resting fast path (counts toward `idle_sleep.locomotor`).
     RestingSlope { slope: Option<u8> },
     /// Idle Walk tail (`walk_step::finish_idle`).
@@ -689,10 +692,11 @@ impl MovementScratch {
                             deferred.push(idx);
                             continue;
                         }
-                        // The Tunnel wrapper applies pending call follow-ups before
-                        // Process, so leave the step to the ordered loop when an
-                        // earlier mover or the caller may have left any.
-                        if matches!(update, PureMove::TunnelStep { .. })
+                        // The Tunnel and Teleport wrappers apply pending call
+                        // follow-ups before Process, so leave the step to the
+                        // ordered loop when an earlier mover or the caller may
+                        // have left any.
+                        if matches!(update, PureMove::TunnelStep { .. } | PureMove::TeleportWait)
                             && (!follow_ups_clear || !deferred.is_empty())
                         {
                             candidate.outcome = Motion::Skipped;
@@ -966,11 +970,19 @@ fn special_process_plan(
                 }
             })
         }
-        LocomotorKind::Teleport => (entity.active_chrono_warp().is_none()
-            && loco
-                .teleport_runtime()
-                .is_none_or(|runtime| runtime.warp().is_none()))
-        .then_some(PureMove::ProcessRest),
+        LocomotorKind::Teleport => {
+            if entity.active_chrono_warp().is_some() {
+                return None;
+            }
+            let Some(runtime) = loco.teleport_runtime() else {
+                return Some(PureMove::ProcessRest);
+            };
+            if runtime.warp().is_none() {
+                return Some(PureMove::ProcessRest);
+            }
+            super::teleport_movement::teleport_chrono_delay_wait(view.entry, id)
+                .then_some(PureMove::TeleportWait)
+        }
         LocomotorKind::Tunnel => {
             let Some(runtime) = loco.tunnel_runtime() else {
                 return Some(PureMove::ProcessRest);
@@ -3328,6 +3340,7 @@ fn apply_pure_one(
                 }
             }
         }
+        PureMove::TeleportWait => {}
         &PureMove::RestingSlope { slope } => {
             *locomotor_rests += 1;
             if let Some(sampled) = slope {

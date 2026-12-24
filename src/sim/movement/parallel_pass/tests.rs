@@ -1643,6 +1643,73 @@ fn idle_rocket_teleport_tunnel_are_pure_process_rests() {
 }
 
 #[test]
+fn active_teleport_chrono_delay_wait_is_pure_and_expiry_stays_deferred() {
+    use crate::sim::movement::teleport_movement::{TeleportPhase, TeleportState};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=CHRONOWAIT\n\
+         [CHRONOWAIT]\nStrength=100\nSpeed=10\nSight=5\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 0xB5);
+    let id = sim
+        .spawn_object("CHRONOWAIT", "Americans", 10, 10, 0, &rules)
+        .expect("teleport test object");
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    {
+        let mut loco = LocomotorState::for_test_kind(LocomotorKind::Teleport);
+        loco.teleport_runtime_mut()
+            .expect("teleport runtime")
+            .install_warp(TeleportState::for_test(
+                TeleportPhase::ChronoDelay,
+                10,
+                10,
+                2,
+            ));
+        sim.substrate.entities.get_mut(id).unwrap().locomotor = Some(loco);
+    }
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![true]);
+    assert!(
+        deferred.is_empty(),
+        "a running Teleport ChronoDelay timer leaves every component unchanged"
+    );
+    let warp = sim.substrate.entities.get(id).unwrap().chrono_warp();
+    assert!(warp.is_none());
+    let phase = sim
+        .substrate
+        .entities
+        .get(id)
+        .unwrap()
+        .locomotor
+        .as_ref()
+        .and_then(|loco| loco.teleport_runtime())
+        .and_then(|runtime| runtime.warp())
+        .map(|warp| warp.phase());
+    assert_eq!(phase, Some(TeleportPhase::ChronoDelay));
+
+    sim.session.commit_native_frame(0);
+    sim.session.commit_native_frame(0);
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![false]);
+    assert_eq!(
+        deferred,
+        vec![0],
+        "an expired ChronoDelay timer clears the warp and stays serial"
+    );
+}
+
+#[test]
 fn moving_air_movers_stay_deferred() {
     let rules = RuleSet::from_ini(&clear_ground_ini(
         "[VehicleTypes]\n0=JUMPJETMOV\n\

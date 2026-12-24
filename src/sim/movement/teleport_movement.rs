@@ -1327,6 +1327,38 @@ pub(crate) fn warp_destination_reached(
         })
 }
 
+/// A ChronoDelay frame whose timer has not run out. The active Teleport
+/// wrapper only runs `complete_pending_order`/`apply_call_follow_ups` (both
+/// no-ops when nothing is owed), `process_teleport` (a read of the phase) and
+/// `teleport_timer_check` (a read of the running timer), so the whole Process
+/// leaves every component untouched.
+pub(crate) fn teleport_chrono_delay_wait(
+    entry: crate::sim::world::EntryReadContext<'_>,
+    id: u64,
+) -> bool {
+    if !entry.entities.is_object_alive(id) {
+        return false;
+    }
+    let Some(entity) = entry.entities.get(id) else {
+        return false;
+    };
+    if entity.active_chrono_warp().is_some() || entity.chrono_warp().is_some() {
+        return false;
+    }
+    let Some(warp) = entity
+        .locomotor
+        .as_ref()
+        .and_then(|locomotor| locomotor.teleport_runtime())
+        .and_then(|runtime| runtime.warp())
+    else {
+        return false;
+    };
+    warp.phase() == TeleportPhase::ChronoDelay
+        && !warp
+            .delay_timer()
+            .expired(entry.session.binary_frame() as i32)
+}
+
 /// Arm the warp: the destination request (`0x007181DB`) and its chrono delay
 /// (`compute_chrono_delay`). A harvester (the Chrono Miner) takes no delay, so
 /// its Relocate finishes in one frame.
