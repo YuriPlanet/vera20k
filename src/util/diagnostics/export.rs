@@ -161,7 +161,7 @@ pub fn export_diagnostics(
         omitted_count: 0,
     };
 
-    collect_logs(log_dir, &mut writer)?;
+    collect_logs(log_dir, crate::util::logging::log_file(), &mut writer)?;
     collect_sessions(log_dir, &mut writer)?;
     collect_crashes(log_dir, &mut writer, include_replay)?;
     if include_replay {
@@ -304,8 +304,29 @@ fn recent_files(dir: &Path, predicate: impl Fn(&Path) -> bool, limit: usize) -> 
     files
 }
 
-fn collect_logs(log_dir: &Path, writer: &mut PackageWriter) -> Result<(), String> {
-    for stream in LOG_STREAMS {
+fn log_streams(current_log: Option<&Path>) -> Vec<String> {
+    let mut streams: Vec<String> = LOG_STREAMS
+        .iter()
+        .map(|stream| (*stream).to_owned())
+        .collect();
+    if let Some(stream) = current_log
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_suffix(".log"))
+        && !streams.iter().any(|existing| existing == stream)
+    {
+        streams.push(stream.to_owned());
+    }
+    streams
+}
+
+fn collect_logs(
+    log_dir: &Path,
+    current_log: Option<&Path>,
+    writer: &mut PackageWriter,
+) -> Result<(), String> {
+    let streams = log_streams(current_log);
+    for stream in &streams {
         for name in [format!("{stream}.log"), format!("{stream}-emergency.log")] {
             let source = log_dir.join(&name);
             if source.is_file() {
@@ -320,7 +341,7 @@ fn collect_logs(log_dir: &Path, writer: &mut PackageWriter) -> Result<(), String
                 .and_then(|name| name.to_str())
                 .is_some_and(|name| {
                     name.ends_with(".log.gz")
-                        && LOG_STREAMS
+                        && streams
                             .iter()
                             .any(|stream| name.starts_with(&format!("{stream}-")))
                 })
@@ -1274,6 +1295,52 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
             writer.omitted_count > 0,
             "at least one minidump exceeds the cap"
         );
+    }
+
+    #[test]
+    fn export_collects_the_current_capture_log_stream() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let log_dir = temp.path().join("logs");
+        std::fs::create_dir_all(&log_dir).unwrap();
+        let stream = "capture-20261224T112857Z-073-42";
+        std::fs::write(log_dir.join(format!("{stream}.log")), "capture line\n").unwrap();
+        std::fs::write(
+            log_dir.join(format!("{stream}-emergency.log")),
+            "capture emergency\n",
+        )
+        .unwrap();
+        std::fs::write(
+            log_dir.join(format!("{stream}-20261224T113000Z.log.gz")),
+            b"not a gzip payload",
+        )
+        .unwrap();
+        std::fs::write(log_dir.join("ra2.log"), "main line\n").unwrap();
+        let mut writer = PackageWriter {
+            root: temp.path().join("pkg"),
+            home: None,
+            files: BTreeMap::new(),
+            bytes: 0,
+            limit: 1_000_000,
+            omitted: Vec::new(),
+            omitted_count: 0,
+        };
+        let current = log_dir.join(format!("{stream}.log"));
+        collect_logs(&log_dir, Some(&current), &mut writer).unwrap();
+        assert!(writer.files.contains_key(&format!("logs/{stream}.log")));
+        assert!(
+            writer
+                .files
+                .contains_key(&format!("logs/{stream}-emergency.log"))
+        );
+        assert!(
+            writer.files.contains_key(&format!(
+                "logs/{stream}-20261224T113000Z.log.unavailable.txt"
+            )),
+            "undecodable archives are noted, not copied raw"
+        );
+        assert!(writer.files.contains_key("logs/ra2.log"));
+        let streams = log_streams(Some(&log_dir.join("ra2.log")));
+        assert_eq!(streams, vec!["ra2", "map-picture"]);
     }
 
     #[test]

@@ -96,26 +96,37 @@ pub fn init_file_logger(name: &str, take_instance_lock: bool) -> io::Result<Path
         }
     }
 
-    let log_path = log_dir.join(format!("{name}.log"));
+    let now = SystemTime::now();
+    let capture = is_capture_stream(name, take_instance_lock);
+    let stream = if capture {
+        capture_stream_name(now, std::process::id())
+    } else {
+        name.to_owned()
+    };
+    let log_path = log_dir.join(format!("{stream}.log"));
     // Read the previous session and create this run's crash directory before
     // the live log is rotated so a crash during startup still has an owner.
-    let start = crate::util::crash::begin_run(
-        &log_dir,
-        name,
-        crash_session_name(name, take_instance_lock),
-        &log_path,
-        SystemTime::now(),
-    );
+    let start = if capture {
+        crate::util::crash::begin_capture_run(&log_dir, &stream, &log_path, now)
+    } else {
+        crate::util::crash::begin_run(&log_dir, name, name, &log_path, now)
+    };
 
-    // `ra2.log` is the live file, like Forge's `latest.log`: every reader in
-    // the game, the docs and the tooling follows this one path. Slice the
-    // previous run aside before opening a fresh one so the name is stable.
-    if let Err(error) = archive_live_log(&log_path, name, SystemTime::now()) {
-        eprintln!("Could not archive the previous log: {error}");
+    if !capture {
+        // `ra2.log` is the live file, like Forge's `latest.log`: every reader in
+        // the game, the docs and the tooling follows this one path. Slice the
+        // previous run aside before opening a fresh one so the name is stable.
+        if let Err(error) = archive_live_log(&log_path, name, now) {
+            eprintln!("Could not archive the previous log: {error}");
+        }
+        prune_old_logs(&log_dir, name, KEPT_LOG_RUNS);
     }
-    prune_old_logs(&log_dir, name, KEPT_LOG_RUNS);
+    // Captures own a fresh stream and never rotate or prune the main game's
+    // `ra2.log`, its emergency file or its archives; both kinds of launch clean
+    // up expired capture artifacts.
+    prune_stale_capture_logs(&log_dir, now);
 
-    let file = RollingFile::open(log_path.clone(), name.to_owned(), LOG_ROLL_OVER_BYTES)?;
+    let file = RollingFile::open(log_path.clone(), stream.clone(), LOG_ROLL_OVER_BYTES)?;
     let tail =
         start.tail_path.as_deref().and_then(|path| {
             match crate::util::crash::TailMirror::open(path) {
@@ -129,7 +140,7 @@ pub fn init_file_logger(name: &str, take_instance_lock: bool) -> io::Result<Path
                 }
             }
         });
-    let emergency_path = log_dir.join(format!("{name}-emergency.log"));
+    let emergency_path = log_dir.join(format!("{stream}-emergency.log"));
     // The emergency path only holds this run's overflow records; start it
     // fresh so a broken writer in one run cannot grow the file forever.
     let _ = fs::remove_file(&emergency_path);
@@ -149,13 +160,65 @@ pub fn init_file_logger(name: &str, take_instance_lock: bool) -> io::Result<Path
     Ok(log_path)
 }
 
-/// Capture harnesses log to the shared `ra2.log` but must not replace the
-/// running main game's `session.json`; they keep their own session file.
-fn crash_session_name<'a>(name: &'a str, take_instance_lock: bool) -> &'a str {
-    if name == "ra2" && !take_instance_lock {
-        "capture"
-    } else {
-        name
+/// Only an unlocked `ra2` run is a capture harness: it gets a fresh stream
+/// name so parallel captures and the main game never share a live log.
+fn is_capture_stream(name: &str, take_instance_lock: bool) -> bool {
+    name == "ra2" && !take_instance_lock
+}
+
+fn capture_stream_name(now: SystemTime, pid: u32) -> String {
+    let stamp: String = utc_timestamp(now)
+        .chars()
+        .filter(|character| *character != '-' && *character != ':')
+        .collect();
+    let millis = now
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.subsec_millis());
+    format!("capture-{stamp}-{millis:03}-{pid}")
+}
+
+/// Capture streams stay for this long, then the next launch removes them.
+const CAPTURE_LOG_KEEP_SECS: u64 = 7 * 24 * 60 * 60;
+
+fn is_capture_log_artifact(name: &str) -> bool {
+    if name == "capture-session.json" {
+        return true;
+    }
+    let Some(rest) = name.strip_prefix("capture-") else {
+        return false;
+    };
+    rest.ends_with(".log") || rest.ends_with(".log.gz") || rest.ends_with("-session.json")
+}
+
+fn prune_stale_capture_logs(dir: &Path, now: SystemTime) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let now_secs = now
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let cutoff = now_secs.saturating_sub(CAPTURE_LOG_KEEP_SECS);
+    for path in entries.flatten().map(|entry| entry.path()) {
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if !is_capture_log_artifact(name) {
+            continue;
+        }
+        let Ok(metadata) = fs::metadata(&path) else {
+            continue;
+        };
+        if !metadata.is_file() {
+            continue;
+        }
+        let modified = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map_or(u64::MAX, |since| since.as_secs());
+        if modified < cutoff {
+            let _ = fs::remove_file(&path);
+        }
     }
 }
 
@@ -1655,17 +1718,62 @@ mod tests {
     use crate::util::time::Instant;
 
     use super::{
-        EMERGENCY_LOG_MAX_BYTES, Filter, KEPT_LOG_RUNS, LogOnce, LogQueues, LogRing, QueueStats,
-        RateLimited, RollingFile, append_emergency, archive_live_log, claim_exception_dump,
-        crash_session_name, format_log_line, integrity_of, prune_old_logs, utc_timestamp,
+        CAPTURE_LOG_KEEP_SECS, EMERGENCY_LOG_MAX_BYTES, Filter, KEPT_LOG_RUNS, LogOnce, LogQueues,
+        LogRing, QueueStats, RateLimited, RollingFile, append_emergency, archive_live_log,
+        capture_stream_name, claim_exception_dump, format_log_line, integrity_of,
+        is_capture_stream, prune_old_logs, prune_stale_capture_logs, utc_timestamp,
         utc_timestamp_millis,
     };
 
     #[test]
-    fn capture_runs_use_a_session_name_that_cannot_replace_the_main_game() {
-        assert_eq!(crash_session_name("ra2", true), "ra2");
-        assert_eq!(crash_session_name("ra2", false), "capture");
-        assert_eq!(crash_session_name("map-picture", false), "map-picture");
+    fn capture_runs_get_unique_stream_names_instead_of_ra2() {
+        assert!(!is_capture_stream("ra2", true));
+        assert!(is_capture_stream("ra2", false));
+        assert!(!is_capture_stream("map-picture", false));
+        let first = capture_stream_name(pinned_time(), 42);
+        assert_eq!(first, "capture-20261018T202436Z-000-42");
+        assert_ne!(first, capture_stream_name(pinned_time(), 43));
+        assert_ne!(
+            first,
+            capture_stream_name(pinned_time() + Duration::from_millis(7), 42)
+        );
+    }
+
+    #[test]
+    fn stale_capture_logs_are_pruned_without_touching_the_main_game_logs() {
+        let dir =
+            std::env::temp_dir().join(format!("vera20k-capture-prune-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in [
+            "capture-20261224T112857Z-073-42.log",
+            "capture-20261224T112857Z-073-42-emergency.log",
+            "capture-20261224T112857Z-073-42-20261224T113000Z.log.gz",
+            "capture-20261224T112857Z-073-42-session.json",
+            "ra2.log",
+            "ra2-emergency.log",
+            "session.json",
+            "notes.txt",
+        ] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        prune_stale_capture_logs(&dir, SystemTime::now());
+        assert!(dir.join("capture-20261224T112857Z-073-42.log").exists());
+
+        let expired = SystemTime::now() + Duration::from_secs(CAPTURE_LOG_KEEP_SECS + 1);
+        prune_stale_capture_logs(&dir, expired);
+        for name in [
+            "capture-20261224T112857Z-073-42.log",
+            "capture-20261224T112857Z-073-42-emergency.log",
+            "capture-20261224T112857Z-073-42-20261224T113000Z.log.gz",
+            "capture-20261224T112857Z-073-42-session.json",
+        ] {
+            assert!(!dir.join(name).exists(), "{name} should be pruned");
+        }
+        for name in ["ra2.log", "ra2-emergency.log", "session.json", "notes.txt"] {
+            assert!(dir.join(name).exists(), "{name} must be kept");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn pinned_time() -> SystemTime {
