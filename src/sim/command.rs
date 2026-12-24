@@ -54,11 +54,7 @@ pub const MEGAMISSION_STAGE_CAPACITY: usize = 0x100;
 /// (`0x0064CBF4..0x0064CC3D`). `DoList::dispatch` stages native and semantic
 /// entries alike through this owner. Local OutList admission is a separate
 /// boundary. Source: original gamemd.exe instructions.
-pub fn stage_megamission<T: Clone>(
-    stage: &mut Vec<T>,
-    command: &T,
-    capacity: usize,
-) -> bool {
+pub fn stage_megamission<T: Clone>(stage: &mut Vec<T>, command: &T, capacity: usize) -> bool {
     if stage.len() >= capacity {
         return false;
     }
@@ -1087,8 +1083,9 @@ impl DropshipLoadoutRecord {
             .into_iter()
             .zip(payload.chunks_exact_mut(DROPSHIP_PICKS_LEN))
         {
-            body.get_mut(1..1 + list.len())?.copy_from_slice(list);
-            body[0] = list.len() as u8;
+            let (count, slots) = body.split_first_mut()?;
+            slots.get_mut(..list.len())?.copy_from_slice(list);
+            *count = list.len() as u8;
         }
         CommandRecord::encode(opcode, i32::from(self.house_id), self.frame, &payload).ok()
     }
@@ -1097,10 +1094,13 @@ impl DropshipLoadoutRecord {
         if record.opcode() != opcode {
             return None;
         }
-        let payload = &record.payload()[..usize::from(VERA_DROPSHIP_LOADOUT_PAYLOAD_LEN)];
-        let (picks, base) = payload.split_at(DROPSHIP_PICKS_LEN);
+        let payload = record
+            .payload()
+            .get(..usize::from(VERA_DROPSHIP_LOADOUT_PAYLOAD_LEN))?;
+        let (picks, base) = payload.split_at_checked(DROPSHIP_PICKS_LEN)?;
         let list = |body: &[u8]| {
-            let (list, padding) = body[1..].split_at_checked(usize::from(body[0]))?;
+            let (&count, slots) = body.split_first()?;
+            let (list, padding) = slots.split_at_checked(usize::from(count))?;
             padding.iter().all(|&byte| byte == 0).then(|| list.to_vec())
         };
         let (picks, base) = (list(picks)?, list(base)?);

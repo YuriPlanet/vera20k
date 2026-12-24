@@ -76,7 +76,7 @@ pub(crate) fn in_game_pointer(
             let settings_dir = config
                 .game_config()
                 .map(|game| game.paths.settings_dir().to_path_buf());
-            let finish = crate::app::dropship_screen::with_screen(
+            let finish = crate::app::dropship_driver::with_screen(
                 match_state,
                 process_assets,
                 audio,
@@ -94,7 +94,7 @@ pub(crate) fn in_game_pointer(
             )
             .unwrap_or(false);
             if finish {
-                crate::app::dropship_screen::commit(match_state);
+                crate::app::dropship_driver::commit(match_state);
             }
         }
         InGameMenuState::Menu | InGameMenuState::GameControls => {

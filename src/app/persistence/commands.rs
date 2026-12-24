@@ -275,7 +275,8 @@ fn prepare_save<'a>(
         .runtime()
         .ok_or(SaveCommandError::MissingSimulation)?;
     let map_hash = match_state
-        .map_meta.hash()
+        .map_meta
+        .hash()
         .ok_or(SaveCommandError::MissingMapHash)?;
     let sim = &runtime.simulation;
     let now = crate::util::time::SystemTime::now()
@@ -287,7 +288,8 @@ fn prepare_save<'a>(
     let presentation = &match_state.match_presentation;
     let active_tab = saved_active_tab(presentation.sidebar().active_tab());
     let sidebar_order = presentation
-        .sidebar().projection()
+        .sidebar()
+        .projection()
         .model
         .saved_order()
         .map(|order| order.with_active_tab(active_tab));
@@ -313,7 +315,8 @@ fn prepare_save<'a>(
         .ok_or(SaveCommandError::MissingResources("terrain template"))?
         .capture_saved_template()?;
     let source = match_state
-        .map_meta.source()
+        .map_meta
+        .source()
         .ok_or(SaveCommandError::MissingResources("map source"))?;
     let presentation = &match_state.match_presentation;
     let mut local_view = match_state.input.capture_saved_local_view(
@@ -324,12 +327,14 @@ fn prepare_save<'a>(
     local_view.set_power_bar(presentation.sidebar().power_bar_anim().saved());
     local_view.set_radar_housing(
         presentation
-            .radar().radar_anim()
+            .radar()
+            .radar_anim()
             .map(crate::render::radar::anim::RadarAnimState::saved_housing),
     );
     local_view.set_credits_counter(match_state.local_player_owner().and_then(|owner| {
         presentation
-            .sidebar().projection()
+            .sidebar()
+            .projection()
             .model
             .saved_credits_counter(owner)
     }));
@@ -486,9 +491,9 @@ fn log_save_result(label: &str, result: Result<PathBuf, SaveCommandError>) {
 
 #[cfg(test)]
 use crate::app::persistence::state::PendingSavedGameLoad;
-pub(crate) use crate::app::persistence::state::request_saved_game_load;
 #[cfg(feature = "dev-overlays")]
 pub(crate) use crate::app::persistence::state::quickload;
+pub(crate) use crate::app::persistence::state::request_saved_game_load;
 
 /// Every event-loop turn: check whether an opt-in autosave is due.
 pub(crate) fn poll_autosave(
@@ -630,8 +635,32 @@ pub(crate) fn pump_saved_game_load(state: &mut AppState) -> Option<bool> {
         #[cfg(not(feature = "dev-overlays"))]
         log::warn!("Load: {}: {error}", path.display());
     }
-    if loaded {
-        crate::app::loading::transitions::show_dropship_screen(state);
+    if loaded
+        && let Some(page) =
+            crate::app::loading::transitions::dropship_screen_page(&state.match_state)
+    {
+        let source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
+        );
+        crate::app::App::enter_in_game_menu_state(
+            &mut state.platform,
+            &state.config,
+            &state.renderer,
+            &mut state.shell_art,
+            &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &mut state.match_state,
+            source,
+            &state.shell_rules,
+            &state.process_assets,
+            &state.strings,
+            &mut state.audio,
+            &state.persistence,
+            &mut state.settings,
+            page,
+        );
     }
     state.platform.window.request_redraw();
     Some(false)

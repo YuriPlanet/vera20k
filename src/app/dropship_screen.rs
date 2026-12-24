@@ -1,7 +1,7 @@
 //! TS `Dropship_Screen` (gamemd 0x004B6C30) presentation and local draft.
 //!
 //! The screen holds the player's picks as a [`LoadoutDraft`]. Each change
-//! goes into the match as a draft record ([`service`]); Space, Enter or a
+//! goes into the match as a draft record (`app::dropship_driver`); Space, Enter or a
 //! click on the hint send the loadout itself, and when the time runs out the
 //! match accepts the last draft. The layout is native data
 //! ([`DropshipScreenLayout`]). Input, highlights, the tooltip, the title,
@@ -18,9 +18,7 @@ use crate::render::chrome_atlas::{
 use crate::render::shell_paint::{push_entry_native, quad};
 use crate::rules::ruleset::{DropshipRemasteredTheme, SideIdx};
 use crate::sim::command::Command;
-use crate::sim::dropship_loadout::{
-    LoadoutCountdown, LoadoutDraft, LoadoutType, SLOTS_PER_DROPSHIP,
-};
+use crate::sim::dropship_loadout::{LoadoutDraft, LoadoutType, SLOTS_PER_DROPSHIP};
 use crate::sim::intern::InternedId;
 
 const SLOT_YS: [[[i32; 5]; 3]; 3] = [
@@ -718,26 +716,26 @@ const DRAG_DISTANCE: i32 = 15;
 const TICK_MS: u64 = 1000 / 60;
 
 pub(crate) struct DropshipScreen {
-    pub(crate) house: InternedId,
-    pub(crate) candidates: Vec<LoadoutType>,
-    pub(crate) draft: LoadoutDraft,
-    pub(crate) top: usize,
-    pub(crate) hovered_cameo: Option<usize>,
-    pub(crate) hovered_slot: Option<usize>,
+    house: InternedId,
+    candidates: Vec<LoadoutType>,
+    draft: LoadoutDraft,
+    top: usize,
+    hovered_cameo: Option<usize>,
+    hovered_slot: Option<usize>,
     /// The last unit bought, clicked or dropped (`lastSelected`): its
     /// picture in the list has a yellow frame.
-    pub(crate) selected: Option<LoadoutType>,
+    selected: Option<LoadoutType>,
     /// The pointer in render pixels.
     cursor: [i32; 2],
     pressed: Option<Hit>,
     drag: Option<Drag>,
     /// A sound the last input asks for; the caller plays it.
-    pub(crate) sound: Option<crate::app::ui_sound::UiSound>,
+    sound: Option<crate::app::ui_sound::UiSound>,
     /// A sound by name (`DropshipDragSound`, `DropshipDropSound`).
-    pub(crate) named_sound: Option<String>,
+    named_sound: Option<String>,
     /// The country's look and sound keys.
-    pub(crate) look: crate::rules::phobos_dropship_loadout::DropshipLook,
-    pub(crate) layout: DropshipScreenLayout,
+    look: crate::rules::phobos_dropship_loadout::DropshipLook,
+    layout: DropshipScreenLayout,
     /// Positions from the mod/map at screen opening, for Reset and INI diffs.
     opened_layout: DropshipScreenLayout,
     edit: Option<LayoutEdit>,
@@ -750,9 +748,9 @@ pub(crate) struct DropshipScreen {
     green: Option<(usize, u64)>,
     /// The picks were sent: they are locked, and the screen waits for the
     /// other players and the start countdown.
-    pub(crate) committed: bool,
+    committed: bool,
     /// `DropshipType=Sidebar`: the side's right-edge column.
-    pub(crate) column: Option<SidebarColumn>,
+    column: Option<SidebarColumn>,
     /// `DropshipType=Modern`: the full-window dark-glass screen.
     remastered: bool,
     /// Modern look chosen at open from `DropshipStyle=` or,
@@ -1660,67 +1658,155 @@ impl DropshipScreen {
         self.pressed = None;
         self.drag = None;
     }
-}
 
-/// Runs `f` on the open screen with the loadout keys and rules, then plays
-/// the sound its input asked for. `None` when no screen is open.
-pub(crate) fn with_screen<R>(
-    match_state: &mut crate::app::match_runtime::state::MatchState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    audio: &mut crate::app::audio_runtime::AppAudioRuntime,
-    f: impl FnOnce(
-        &mut DropshipScreen,
-        &crate::sim::dropship_loadout::DropshipLoadouts,
-        &crate::rules::ruleset::RuleSet,
-    ) -> R,
-) -> Option<R> {
-    let runtime = match_state.sim_runtime.runtime()?;
-    let screen = match_state.dropship_screen.as_mut()?;
-    let rules = &runtime.resources.rules;
-    let out = f(
-        screen,
-        runtime.simulation.session().dropship_loadouts(),
-        rules,
-    );
-    use crate::app::ui_sound::UiSound;
-    // A country's `DropshipBuySound`, `DropshipSellSound` and
-    // `DropshipArrowSound` replace the defaults (GenericClick, SellSound,
-    // GUITabSound); drag and drop sounds play only when named.
-    let named = screen.sound.and_then(|sound| match sound {
-        UiSound::GenericClick => screen.look.buy_sound.clone(),
-        UiSound::Sell => screen.look.sell_sound.clone(),
-        UiSound::GuiTab => screen.look.arrow_sound.clone(),
-        _ => None,
-    });
-    let sound = screen.sound.take().filter(|_| named.is_none());
-    if let Some(sound) = sound {
-        crate::app::ui_sound::play_ui_sounds(
-            Some(rules),
-            process_assets.audio_catalog(),
-            &mut audio.sfx_player,
-            sound.into(),
-        );
+    /// The local player's House.
+    pub(crate) fn house(&self) -> InternedId {
+        self.house
     }
-    for name in named.into_iter().chain(screen.named_sound.take()) {
-        if let (Some(sfx), Some(catalog)) =
-            (audio.sfx_player.as_mut(), process_assets.audio_catalog())
-        {
-            sfx.play_sound(&name, catalog.sounds());
+
+    /// Whether the picks were sent and are locked.
+    pub(crate) fn committed(&self) -> bool {
+        self.committed
+    }
+
+    /// The EVA line the screen opens with (`DropshipStartEVA`).
+    pub(crate) fn opening_eva(&self) -> Option<&str> {
+        self.look.start_eva.as_deref()
+    }
+
+    /// The sound the last input asked for, and the sounds it asked for by
+    /// name, once. A country's `DropshipBuySound`, `DropshipSellSound` and
+    /// `DropshipArrowSound` replace the defaults (GenericClick, SellSound,
+    /// GUITabSound); drag and drop sounds play only when named.
+    pub(crate) fn take_sounds(&mut self) -> (Option<crate::app::ui_sound::UiSound>, Vec<String>) {
+        use crate::app::ui_sound::UiSound;
+        let named = self.sound.and_then(|sound| match sound {
+            UiSound::GenericClick => self.look.buy_sound.clone(),
+            UiSound::Sell => self.look.sell_sound.clone(),
+            UiSound::GuiTab => self.look.arrow_sound.clone(),
+            _ => None,
+        });
+        let sound = self.sound.take().filter(|_| named.is_none());
+        let names = named.into_iter().chain(self.named_sound.take()).collect();
+        (sound, names)
+    }
+
+    /// The loadout record for the picks as they stand, with the draft it
+    /// stands for ([`Self::lock`]).
+    pub(crate) fn loadout_record(
+        &self,
+        loadouts: &crate::sim::dropship_loadout::DropshipLoadouts,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> (LoadoutDraft, Command) {
+        let draft = self.settled(loadouts, rules);
+        let picks = record_picks(&draft, &self.candidates);
+        let base = self.sent.clone();
+        (draft, Command::DropshipLoadout { picks, base })
+    }
+
+    /// The loadout record was sent: shows its picks, locked.
+    pub(crate) fn lock(&mut self, draft: LoadoutDraft) {
+        self.show(draft);
+        self.committed = true;
+    }
+
+    /// Follows the match for one pass. Once it accepted a loadout, the screen
+    /// shows that one, locked; while the game rejoins a match, it follows the
+    /// picks made before. A player still choosing gets the draft record to
+    /// send when the picks changed ([`Self::draft_sent`]).
+    pub(crate) fn follow_match(
+        &mut self,
+        sim: &crate::sim::world::Simulation,
+        rules: &crate::rules::ruleset::RuleSet,
+        rejoining: bool,
+    ) -> Option<DraftRecord> {
+        let loadouts = sim.session().dropship_loadouts();
+        let accepted = loadouts.has_committed(self.house);
+        if accepted || rejoining {
+            self.show(sim.dropship_picks(self.house));
+            self.committed = accepted;
+            return None;
         }
+        if self.committed {
+            return None;
+        }
+        let draft = self.settled(loadouts, rules);
+        let picks = record_picks(&draft, &self.candidates);
+        let heard = sim
+            .session()
+            .local_shared_house_source()
+            .map_or(0, |sender| loadouts.records_heard(sender));
+        if picks == self.sent {
+            if sim.session().shares_houses()
+                && let Some(draft) = loadouts.sent_draft(self.house)
+            {
+                self.follow_teammates(draft, heard, sim.session().tick(), loadouts, rules);
+            }
+            return None;
+        }
+        Some(DraftRecord {
+            picks,
+            base: self.sent.clone(),
+            heard,
+        })
     }
-    Some(out)
+
+    /// `record` was sent and joins the match by frame `until`.
+    pub(crate) fn draft_sent(&mut self, record: DraftRecord, until: u64) {
+        self.sent = record.picks;
+        self.awaiting = self.awaiting.max(record.heard) + 1;
+        self.sent_until = until;
+    }
+
+    /// The records sent so far may still arrive until frame `until`.
+    pub(crate) fn await_records_until(&mut self, until: u64) {
+        self.sent_until = self.sent_until.max(until);
+    }
+
+    /// The IDs of the units offered, in the list's order.
+    pub(crate) fn candidate_ids(&self) -> impl Iterator<Item = &str> {
+        self.candidates.iter().map(|ty| ty.id.as_str())
+    }
+
+    /// The first unit the list shows.
+    pub(crate) fn first_visible(&self) -> usize {
+        self.top
+    }
+
+    /// The money left for the picks.
+    pub(crate) fn money(&self) -> i32 {
+        self.draft.money()
+    }
+
+    /// Buys the unit `id` into the first free slot, as a click on its picture
+    /// does. Answers whether it was bought.
+    pub(crate) fn buy(
+        &mut self,
+        id: &str,
+        loadouts: &crate::sim::dropship_loadout::DropshipLoadouts,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> bool {
+        self.candidates
+            .iter()
+            .find(|ty| ty.id == id)
+            .is_some_and(|ty| self.draft.add(loadouts, rules, ty))
+    }
 }
 
-/// Space, Enter and Continue accept the picks (`Dropship_Screen` 0x004B6C30),
-/// though not under the layout editor. The screen stays, locked, until the
-/// loadout phase closes ([`service`]).
-pub(crate) fn commit(match_state: &mut crate::app::match_runtime::state::MatchState) {
-    let editing = match_state
-        .dropship_screen
-        .as_ref()
-        .is_some_and(DropshipScreen::editing_layout);
-    if !editing {
-        commit_picks_so_far(match_state);
+/// A changed draft on its way into the match.
+pub(crate) struct DraftRecord {
+    picks: Vec<u8>,
+    base: Vec<u8>,
+    /// This player's records the match had heard when it was made.
+    heard: u32,
+}
+
+impl DraftRecord {
+    pub(crate) fn command(&self) -> Command {
+        Command::DropshipDraft {
+            picks: self.picks.clone(),
+            base: self.base.clone(),
+        }
     }
 }
 
@@ -1735,42 +1821,6 @@ pub(crate) fn release_pointer(
             runtime.simulation.session().dropship_loadouts(),
             &runtime.resources.rules,
         );
-    }
-}
-
-/// Whether the game still replays a match this player rejoined: their input
-/// has no place in it yet, and the picks they made before are on their way.
-fn rejoining(match_state: &crate::app::match_runtime::state::MatchState) -> bool {
-    match_state
-        .live_network
-        .as_ref()
-        .is_some_and(|live| live.restoring_match())
-}
-
-/// Sends the picks so far as the player's loadout and locks the screen: on
-/// [`commit`], and when the screen closes before it, so the phase never waits
-/// on a screen that is gone.
-pub(crate) fn commit_picks_so_far(match_state: &mut crate::app::match_runtime::state::MatchState) {
-    let (Some(screen), Some(runtime)) = (
-        match_state.dropship_screen.as_ref(),
-        match_state.sim_runtime.runtime(),
-    ) else {
-        return;
-    };
-    if screen.committed || rejoining(match_state) {
-        return;
-    }
-    let sim = &runtime.simulation;
-    let draft = screen.settled(sim.session().dropship_loadouts(), &runtime.resources.rules);
-    let picks = record_picks(&draft, &screen.candidates);
-    let owner = sim.interner().resolve(screen.house).to_owned();
-    let base = screen.sent.clone();
-    let issued = match_state.try_schedule_command(&owner, Command::DropshipLoadout { picks, base });
-    if issued.is_some()
-        && let Some(screen) = match_state.dropship_screen.as_mut()
-    {
-        screen.show(draft);
-        screen.committed = true;
     }
 }
 
@@ -1798,222 +1848,6 @@ fn record_picks(draft: &LoadoutDraft, candidates: &[LoadoutType]) -> Vec<u8> {
         picks.pop();
     }
     picks
-}
-
-/// Runs with every pass of the match, drawn or not. A player still choosing
-/// sends each changed draft, so observers, live watchers and the replay (a
-/// skirmish's too) see every pick as it is made, and the countdown's end
-/// accepts the last one. Once the match has accepted a loadout, the screen
-/// shows it, locked; while the game rejoins a match, the screen follows the
-/// picks made before. Returns whether the battle has begun, which closes it.
-pub(crate) fn service(match_state: &mut crate::app::match_runtime::state::MatchState) -> bool {
-    let rejoining = rejoining(match_state);
-    await_records_after_an_outage(match_state);
-    if wait(match_state) == Some(Wait::Over) {
-        match_state.dropship_screen = None;
-        return true;
-    }
-    let (Some(screen), Some(runtime)) = (
-        match_state.dropship_screen.as_mut(),
-        match_state.sim_runtime.runtime(),
-    ) else {
-        return false;
-    };
-    let sim = &runtime.simulation;
-    let loadouts = sim.session().dropship_loadouts();
-    let accepted = loadouts.has_committed(screen.house);
-    if accepted || rejoining {
-        screen.show(sim.dropship_picks(screen.house));
-        screen.committed = accepted;
-        return false;
-    }
-    if screen.committed {
-        return false;
-    }
-    let rules = &runtime.resources.rules;
-    let draft = screen.settled(loadouts, rules);
-    let picks = record_picks(&draft, &screen.candidates);
-    let heard = sim
-        .session()
-        .local_shared_house_source()
-        .map_or(0, |sender| loadouts.records_heard(sender));
-    if picks == screen.sent {
-        if sim.session().shares_houses()
-            && let Some(draft) = loadouts.sent_draft(screen.house)
-        {
-            screen.follow_teammates(draft, heard, sim.session().tick(), loadouts, rules);
-        }
-        return false;
-    }
-    let owner = sim.interner().resolve(screen.house).to_owned();
-    let command = Command::DropshipDraft {
-        picks: picks.clone(),
-        base: screen.sent.clone(),
-    };
-    if let Some(tick) = match_state.try_schedule_command(&owner, command) {
-        let until = crate::app::input::commands::command_executed_by(
-            &match_state.sim_runtime,
-            match_state.live_network.as_ref(),
-            tick,
-        );
-        if let Some(screen) = match_state.dropship_screen.as_mut() {
-            screen.sent = picks;
-            screen.awaiting = screen.awaiting.max(heard) + 1;
-            screen.sent_until = until;
-        }
-    }
-    false
-}
-
-/// While the connection is down or the game catches up, the records this
-/// player sent still wait to join the match, past the frame they were due by.
-fn await_records_after_an_outage(match_state: &mut crate::app::match_runtime::state::MatchState) {
-    let (Some(live), Some(runtime)) = (
-        match_state.live_network.as_ref(),
-        match_state.sim_runtime.runtime(),
-    ) else {
-        return;
-    };
-    let session = runtime.simulation.session();
-    let now = crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32;
-    if live.recovery_status(now, session.binary_frame()).is_none() {
-        return;
-    }
-    let until = crate::app::input::commands::command_executed_by(
-        &match_state.sim_runtime,
-        Some(live),
-        session.tick(),
-    );
-    if let Some(screen) = match_state.dropship_screen.as_mut() {
-        screen.sent_until = screen.sent_until.max(until);
-    }
-}
-
-/// Where the players' shared wait stands, in the loadout phase's own time.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Wait {
-    /// Choosing: seconds left, or none for a player alone with
-    /// `DropshipWait=All`.
-    Choosing(Option<u32>),
-    /// Waiting for this many other players.
-    Others {
-        pending: usize,
-        seconds: Option<u32>,
-    },
-    /// Everyone is ready: the start countdown's seconds.
-    Starting(u32),
-    /// The battle has begun.
-    Over,
-}
-
-/// The wait the open screen shows.
-fn wait(match_state: &crate::app::match_runtime::state::MatchState) -> Option<Wait> {
-    let screen = match_state.dropship_screen.as_ref()?;
-    let runtime = match_state.sim_runtime.runtime()?;
-    Some(phase_wait(
-        &runtime.simulation,
-        &runtime.resources.rules.general,
-        screen.committed.then_some(screen.house),
-    ))
-}
-
-/// The wait as the loadout phase tells it, online, offline and in a replay,
-/// to a player who has continued (`ready`) or to anyone else.
-pub(crate) fn phase_wait(
-    sim: &crate::sim::world::Simulation,
-    general: &crate::rules::ruleset::GeneralRules,
-    ready: Option<InternedId>,
-) -> Wait {
-    let loadouts = sim.session().dropship_loadouts();
-    let left = match sim.dropship_countdown(general) {
-        Some(LoadoutCountdown::Starting(left)) => return Wait::Starting(left.div_ceil(1000)),
-        Some(LoadoutCountdown::Choosing(left)) => left,
-        // The match's first frame opens the phase.
-        None if sim.dropship_phase_pending_or_active() => None,
-        None => return Wait::Over,
-    };
-    let seconds = left.map(|left| left.div_ceil(1000));
-    let Some(ready) = ready else {
-        return Wait::Choosing(seconds);
-    };
-    let pending = sim
-        .dropship_players()
-        .into_iter()
-        .filter(|&house| house != ready && !loadouts.has_committed(house))
-        .map(|house| sim.house_player_count(house))
-        .sum();
-    Wait::Others { pending, seconds }
-}
-
-/// The screen's status line, and whether the start countdown runs: what the
-/// connection is going through, else the wait, after the name of the
-/// teammate who confirmed the loadout for this player too.
-fn status_line(
-    match_state: &crate::app::match_runtime::state::MatchState,
-) -> Option<(String, bool)> {
-    let connection = match_state
-        .messages
-        .list()
-        .notice(crate::ui::messages::NoticeSlot::Network);
-    if let Some(notice) = connection {
-        return Some((notice.to_owned(), false));
-    }
-    let wait = wait(match_state)?;
-    let text = wait_text(&wait)?;
-    let text = match teammate_who_continued(match_state) {
-        Some(name) => {
-            let continued =
-                crate::i18n::tr_fill("VERA:DropshipTeammateContinued", &[("name", &name)]);
-            format!("{continued} {text}")
-        }
-        None => text,
-    };
-    Some((text, matches!(wait, Wait::Starting(_))))
-}
-
-/// The teammate on this player's House who confirmed its loadout.
-fn teammate_who_continued(
-    match_state: &crate::app::match_runtime::state::MatchState,
-) -> Option<String> {
-    let screen = match_state.dropship_screen.as_ref()?;
-    let sim = &match_state.sim_runtime.runtime()?.simulation;
-    let own = sim.session().local_shared_house_source()?;
-    let session = &match_state.session;
-    let index = session
-        .network_owner_sources(sim.interner().resolve(screen.house))
-        .into_iter()
-        .find(|&index| {
-            session.network_source_sender(index).is_some_and(|sender| {
-                sender != own
-                    && sim
-                        .session()
-                        .dropship_loadouts()
-                        .continued_senders()
-                        .any(|other| other == sender)
-            })
-        })?;
-    Some(crate::app::match_runtime::network_match::participant_name(
-        session, index,
-    ))
-}
-
-/// The status line for `wait`.
-fn wait_text(wait: &Wait) -> Option<String> {
-    use crate::i18n::tr_fill;
-    Some(match wait {
-        Wait::Choosing(Some(seconds)) => {
-            tr_fill("VERA:DropshipChooseUnits", &[("seconds", seconds)])
-        }
-        Wait::Others { pending, seconds } if *pending > 0 => {
-            let text = tr_fill("VERA:DropshipOthersChoosing", &[("players", pending)]);
-            match seconds {
-                Some(seconds) => format!("{text} ({seconds})"),
-                None => text,
-            }
-        }
-        Wait::Starting(seconds) => tr_fill("VERA:DropshipStarting", &[("seconds", seconds)]),
-        _ => return None,
-    })
 }
 
 /// An empty slot in the positional loadout record.
@@ -2176,38 +2010,43 @@ fn scale_hangar(instances: &mut [SpriteInstance], origin: [i32; 2], factor: f32)
     }
 }
 
+/// What the match gives the screen to draw with.
+pub(crate) struct ScreenView<'a> {
+    pub(crate) renderer: &'a crate::app::renderer_state::RendererState,
+    pub(crate) strings: &'a crate::app::strings::Strings,
+    pub(crate) host: &'a crate::app::match_runtime::sim_host::SimHost,
+    pub(crate) presentation: &'a crate::app::presentation::state::MatchPresentationState,
+    /// The page's size in render pixels.
+    pub(crate) size: [i32; 2],
+    /// The status line, and whether the start countdown runs.
+    pub(crate) status: Option<(String, bool)>,
+    /// The players' ready list; empty when one player chooses offline.
+    pub(crate) players: Vec<crate::app::dropship_overlay::Row>,
+    /// The cursor to paint in the frame and the pointer it stands at; `None`
+    /// when the window system draws it.
+    pub(crate) cursor: Option<(usize, [f32; 2])>,
+}
+
 /// Draws the screen as Phobos PR 2270's `Render` does, over the native TS
 /// art: the list with its frames, the dropship slots, the title, pilot and
 /// row lights, the credits and the hint, a dragged unit at the pointer and
 /// the hovered unit's tooltip. Wide Unicode text goes through the normal
 /// BitFont path (Ares's 0x4B99A2 charset fix).
 pub(crate) fn render(
-    state: &mut crate::app::AppState,
+    screen: &mut DropshipScreen,
+    given: &ScreenView<'_>,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) {
     use crate::app::frontend::shell_pass::{TexturedDraw, encode_sprite_pass};
-    let cursor_frame = page_cursor_frame(state);
-    let renderer = &state.renderer;
-    let size = [
-        renderer.render_width(state.frontend.chrome.screen()) as i32,
-        renderer.render_height(state.frontend.chrome.screen()) as i32,
-    ];
-    if state
-        .match_state
-        .dropship_screen
-        .as_ref()
-        .is_some_and(|screen| screen.remastered)
-    {
-        render_remastered(state, encoder, destination, size, cursor_frame);
+    if screen.remastered {
+        render_remastered(screen, given, encoder, destination);
         return;
     }
-    if let Some(screen) = state.match_state.dropship_screen.as_mut() {
-        screen.layout_for(size);
-    }
-    let Some(screen) = state.match_state.dropship_screen.as_ref() else {
-        return;
-    };
+    let renderer = given.renderer;
+    let size = given.size;
+    screen.layout_for(size);
+    let screen = &*screen;
     let now = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     let origin = screen.origin(size);
     // `DropshipType=Legacy` fits the original 640x400 hangar into the
@@ -2221,7 +2060,7 @@ pub(crate) fn render(
     };
     let bg = screen.size();
     let layout = &screen.layout;
-    let runtime = state.match_state.sim_runtime.runtime();
+    let runtime = given.host.runtime();
     let rules = runtime.map(|r| &r.resources.rules);
     let keys = runtime.map(|r| r.simulation.session().dropship_loadouts());
     let n = usize::from(screen.draft.dropships());
@@ -2241,8 +2080,9 @@ pub(crate) fn render(
     // `DropshipType=Sidebar`: one strip beside the cropped hangar.
     let column = screen.column.as_ref();
     let sidebar_art = column.and_then(|_| {
-        crate::app::presentation::sidebar_render::current_sidebar_chrome(
-            state.match_state.presentation_view(),
+        crate::app::presentation::sidebar_render::current_sidebar_chrome_parts(
+            given.host,
+            given.presentation,
             rules,
         )
     });
@@ -2355,11 +2195,7 @@ pub(crate) fn render(
     }
     scale_hangar(&mut art, origin, scale);
     scale_hangar(&mut backdrop, origin, scale);
-    let cameo_atlas = state
-        .match_state
-        .match_presentation
-        .atlases()
-        .sidebar_cameo_atlas();
+    let cameo_atlas = given.presentation.atlases().sidebar_cameo_atlas();
     let hovered_list = screen
         .hovered_cameo
         .filter(|_| screen.drag.is_none())
@@ -2485,7 +2321,7 @@ pub(crate) fn render(
         // Legacy credits scale with the fitted hangar below the plate.
         hangar_texts_start = texts.len();
         let credits = dropship_text(
-            &state.strings,
+            given.strings,
             "TXT_DROPSHIP_CREDITS",
             "VERA:DropshipCredits",
         )
@@ -2500,7 +2336,7 @@ pub(crate) fn render(
         );
     }
     let hint = dropship_text(
-        &state.strings,
+        given.strings,
         "TXT_DROPSHIP_START_MISSION",
         "VERA:DropshipPressSpace",
     );
@@ -2536,7 +2372,7 @@ pub(crate) fn render(
         .as_ref()
         .filter(|_| now < screen.edit_status_until_ms)
         .cloned()
-        .or_else(|| Some(status_line(&state.match_state)?.0));
+        .or_else(|| Some(given.status.as_ref()?.0.clone()));
     if let Some(mut status) = status {
         let width = (layout.cameo_origin[0] - 16).clamp(0, bg[0]) as u32;
         if renderer.bit_font.text_width(&status) > width {
@@ -2553,8 +2389,8 @@ pub(crate) fn render(
             YELLOW,
         );
     }
-    if state.match_state.session_mode().is_network() {
-        let players = crate::app::dropship_overlay::players(&state.match_state, &state.strings);
+    if !given.players.is_empty() {
+        let players = &given.players;
         for (row, player) in players.iter().enumerate() {
             text(
                 &mut texts,
@@ -2608,7 +2444,7 @@ pub(crate) fn render(
             &mut tip_box,
             &mut tip_texts,
             renderer,
-            &state.strings,
+            given.strings,
             screen,
             keys,
             rules,
@@ -2726,16 +2562,13 @@ pub(crate) fn render(
     });
     // ShowCursor at the Ares 0x4B769B hook: offer the shell image to the
     // window system, or paint mouse.sha in the frame when it cannot take it.
-    if let Some(index) = cursor_frame
-        && let Some(cursor) = state.match_state.match_presentation.shell_cursor()
+    if let Some((index, at)) = given.cursor
+        && let Some(cursor) = given.presentation.shell_cursor()
         && let Some(sequence) = cursor.get(crate::app::types::CursorId::Default)
     {
         if let (Some(frame), Some(first)) = (sequence.frames.get(index), sequence.frames.first()) {
             let instance = SpriteInstance {
-                position: [
-                    state.match_state.input.cursor_x() - sequence.hotspot[0],
-                    state.match_state.input.cursor_y() - sequence.hotspot[1],
-                ],
+                position: [at[0] - sequence.hotspot[0], at[1] - sequence.hotspot[1]],
                 size: [frame.width, frame.height],
                 uv_origin: [0.0; 2],
                 uv_size: [1.0; 2],
@@ -4059,41 +3892,33 @@ fn fitted(rect: [i32; 4], size: [f32; 2]) -> [i32; 4] {
 /// hit testing, drag/drop, tooltip, countdown and online status as the native
 /// screen; only the presentation and its fitted layout are different.
 fn render_remastered(
-    state: &mut crate::app::AppState,
+    screen: &mut DropshipScreen,
+    given: &ScreenView<'_>,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
-    size: [i32; 2],
-    cursor_frame: Option<usize>,
 ) {
     use crate::app::frontend::shell_pass::{TexturedDraw, encode_sprite_pass};
     use crate::app::frontend::skirmish_shell_render::gui_paint;
     use crate::sim::dropship_loadout::SlotOrigin;
     use crate::ui::shell::pause_menu::PauseMenuButtonState;
     let now = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-    let renderer = &state.renderer;
+    let renderer = given.renderer;
+    let size = given.size;
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    if let Some(screen) = state.match_state.dropship_screen.as_mut()
-        && screen.remastered_art.is_none()
-    {
+    if screen.remastered_art.is_none() {
         screen.remastered_art = load_remastered_backdrop(renderer, screen.theme);
     }
-    let Some(screen) = state.match_state.dropship_screen.as_ref() else {
-        return;
-    };
+    let screen = &*screen;
     let pal = NeoPalette::for_theme(screen.theme);
     let pal = &pal;
     let n = usize::from(screen.draft.dropships());
     let lay = RemasteredLayout::new(size, n);
     let u = lay.scale;
-    let runtime = state.match_state.sim_runtime.runtime();
+    let runtime = given.host.runtime();
     let rules = runtime.map(|runtime| &runtime.resources.rules);
     let keys = runtime.map(|runtime| runtime.simulation.session().dropship_loadouts());
-    let cameo_atlas = state
-        .match_state
-        .match_presentation
-        .atlases()
-        .sidebar_cameo_atlas();
-    let strings = &state.strings;
+    let cameo_atlas = given.presentation.atlases().sidebar_cameo_atlas();
+    let strings = given.strings;
     let mut backdrop = Vec::new();
     let mut solids = Vec::new();
     let mut cameos = Vec::new();
@@ -4694,8 +4519,8 @@ fn render_remastered(
     // The pause menu's button (SIDEBTTN) in the art of the player's side, as
     // large as the plate allows; the plate itself only stands in for it.
     let side_button = crate::app::presentation::sidebar_render::current_sidebar_chrome_parts(
-        &state.match_state.sim_runtime,
-        &state.match_state.match_presentation,
+        given.host,
+        given.presentation,
         rules,
     )
     .and_then(|atlas| {
@@ -4736,8 +4561,8 @@ fn render_remastered(
         ];
         continue_rgb = gui_paint::button_text_rgb(
             crate::app::presentation::sidebar_render::current_sidebar_theme_parts(
-                &state.match_state.sim_runtime,
-                &state.match_state.match_presentation,
+                given.host,
+                given.presentation,
                 rules,
             ),
             !disabled_continue && !hovered_continue,
@@ -4916,7 +4741,7 @@ fn render_remastered(
     let status_parts: Option<(String, [f32; 3], bool)> = edit_status
         .map(|text| (text, pal.accent_hi, false))
         .or_else(|| {
-            let (text, starting) = status_line(&state.match_state)?;
+            let (text, starting) = given.status.clone()?;
             let color = if starting { pal.accent_hi } else { pal.focus };
             Some((text, color, starting))
         });
@@ -4990,8 +4815,8 @@ fn render_remastered(
         );
     }
 
-    if state.match_state.session_mode().is_network() {
-        let players = crate::app::dropship_overlay::players(&state.match_state, strings);
+    if !given.players.is_empty() {
+        let players = &given.players;
         let line_scale = 0.88 * u;
         let line_h = renderer.bit_font.cell_height() * line_scale + (3.0 * u);
         let list_x = lay.bottom[0] + (18.0 * u).round() as i32;
@@ -5133,16 +4958,13 @@ fn render_remastered(
         texture: renderer.bit_font.atlas(),
         instances: tip_texts,
     });
-    if let Some(index) = cursor_frame
-        && let Some(cursor) = state.match_state.match_presentation.shell_cursor()
+    if let Some((index, at)) = given.cursor
+        && let Some(cursor) = given.presentation.shell_cursor()
         && let Some(sequence) = cursor.get(crate::app::types::CursorId::Default)
     {
         if let (Some(frame), Some(first)) = (sequence.frames.get(index), sequence.frames.first()) {
             let instance = SpriteInstance {
-                position: [
-                    state.match_state.input.cursor_x() - sequence.hotspot[0],
-                    state.match_state.input.cursor_y() - sequence.hotspot[1],
-                ],
+                position: [at[0] - sequence.hotspot[0], at[1] - sequence.hotspot[1]],
                 size: [frame.width, frame.height],
                 uv_origin: [0.0; 2],
                 uv_size: [1.0; 2],
@@ -5166,30 +4988,6 @@ fn render_remastered(
         "Dropship loadout",
         &draws,
     );
-}
-
-/// The page's cursor frame (ShowCursor at the Ares 0x4B769B hook): `None`
-/// when the window system takes the shell image instead.
-fn page_cursor_frame(state: &mut crate::app::AppState) -> Option<usize> {
-    if !state.platform.owns_pointer() {
-        return None;
-    }
-    let match_state = &mut state.match_state;
-    let sequence = match_state
-        .match_presentation
-        .shell_cursor()?
-        .get(crate::app::types::CursorId::Default)?;
-    if crate::app::input::hardware_cursor::takes_shell_cursor(
-        &state.platform,
-        &state.renderer,
-        state.frontend.chrome.screen(),
-        &match_state.input,
-    ) {
-        return None;
-    }
-    match_state
-        .input
-        .software_cursor_frame_index(crate::app::types::CursorId::Default, sequence)
 }
 
 /// One sidebar chrome piece at `at`, at its own size.

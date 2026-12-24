@@ -191,7 +191,10 @@ impl App {
         );
         state.match_state.menus.set_options_page_category(None);
         state.match_state.dropship_screen = None;
-        state.match_state.menus.set_in_game_menu(crate::ui::pause_menu::InGameMenuState::Closed);
+        state
+            .match_state
+            .menus
+            .set_in_game_menu(crate::ui::pause_menu::InGameMenuState::Closed);
         state.match_state.match_presentation.reset_dialog_ui();
         state.match_state.menus.reset_diplomacy_page();
         state.match_state.menus.set_sound_dialog(None);
@@ -622,7 +625,7 @@ impl App {
                 // A player who leaves the screen without continuing keeps the
                 // picks so far: the phase must not wait on a screen that is
                 // gone.
-                crate::app::dropship_screen::commit_picks_so_far(match_state);
+                crate::app::dropship_driver::commit_picks_so_far(match_state);
                 match_state.dropship_screen = None;
                 Self::start_battle_theme(match_state, process_assets, audio);
             }
@@ -661,7 +664,12 @@ impl App {
             // started: the menu's pages draw with it
             // (`native_in_game_shell_active`), so it is back before anything
             // in this frame reads the open state.
-            super::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings);
+            super::shell_skirmish::ensure_skirmish_shell_chrome(
+                renderer,
+                shell_art,
+                process_assets,
+                settings,
+            );
         }
         if was_open != will_be_open {
             let locked = match_state.is_input_locked();
@@ -686,7 +694,8 @@ impl App {
             if will_be_open
                 || match_state
                     .match_presentation
-                    .radar().radar_anim()
+                    .radar()
+                    .radar_anim()
                     .is_some_and(|radar| radar.movie_pause())
             {
                 match_state.scenario_elapsed_clock.pause(now_ms);

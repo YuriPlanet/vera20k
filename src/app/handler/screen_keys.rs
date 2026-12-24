@@ -667,7 +667,7 @@ impl App {
                         state.renderer.render_width(state.frontend.chrome.screen()) as i32,
                         state.renderer.render_height(state.frontend.chrome.screen()) as i32,
                     ];
-                    crate::app::dropship_screen::with_screen(
+                    crate::app::dropship_driver::with_screen(
                         &mut state.match_state,
                         &state.process_assets,
                         &mut state.audio,
@@ -678,7 +678,7 @@ impl App {
                 if fresh_press
                     && matches!(code, KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter)
                 {
-                    crate::app::dropship_screen::commit(&mut state.match_state);
+                    crate::app::dropship_driver::commit(&mut state.match_state);
                 }
                 return true;
             }

@@ -70,16 +70,15 @@ pub(crate) fn commit_prepared_load(
     crate::app::match_runtime::sim_tick_driver::close_replay_segment_for_new_timeline(state);
     // VERA improvement (`[General] ResetScenarioScreenShake=`, default true)
     // and NPatch (#2931): clear residual screen shake on scenario transitions.
-    let reset_screen_shake = crate::app::should_reset_scenario_screen_shake(
-        crate::app::shell_rules::active_rules(
+    let reset_screen_shake =
+        crate::app::should_reset_scenario_screen_shake(crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
                 state.frontend.chrome.shell_route(),
                 state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
-        ),
-    );
+        ));
     crate::app::reset_scenario_exit_runtime(
         &mut state.frontend,
         &mut state.match_state,
@@ -97,7 +96,10 @@ pub(crate) fn commit_prepared_load(
     );
     // All preparation has succeeded. Surface allocation and saved camera
     // conversion now use the tactical upscaler dimensions on either route.
-    state.frontend.chrome.set_screen(crate::ui::game_screen::GameScreen::InGame);
+    state
+        .frontend
+        .chrome
+        .set_screen(crate::ui::game_screen::GameScreen::InGame);
     // A validated saved timeline replaces the outgoing fresh-L0 evidence and
     // remains available to the ordinary pump and exact diagnostic stepping.
     state.process_assets.refresh_campaigns_if_available();
@@ -165,7 +167,9 @@ pub(crate) fn commit_prepared_load(
         .match_state
         .match_presentation
         .effects_mut()
-        .set_scenario_pause(super::scenario_pause::ScenarioPauseClock::after_load(wall_ms));
+        .set_scenario_pause(super::scenario_pause::ScenarioPauseClock::after_load(
+            wall_ms,
+        ));
     let pause_effects = state
         .match_state
         .sim_runtime
@@ -344,7 +348,8 @@ pub(crate) fn commit_prepared_load(
     state
         .match_state
         .match_presentation
-        .effects_mut().target_lines_mut()
+        .effects_mut()
+        .target_lines_mut()
         .reanchor_after_load(binary_frame);
     state
         .match_state
@@ -353,7 +358,8 @@ pub(crate) fn commit_prepared_load(
     state
         .match_state
         .match_presentation
-        .effects_mut().lighting_mut()
+        .effects_mut()
+        .lighting_mut()
         .restore_anim_intensities(committed.details.anim_intensities);
     // MouseLoad5BDF70->no-init5BE9B0 preserves the saved entry lists and the
     // open tab; their display keys refresh below against incoming rules/CSF
@@ -368,7 +374,8 @@ pub(crate) fn commit_prepared_load(
     state
         .match_state
         .match_presentation
-        .sidebar_mut().projection_mut()
+        .sidebar_mut()
+        .projection_mut()
         .model
         .restore_order(committed.details.sidebar_order);
 
@@ -376,7 +383,8 @@ pub(crate) fn commit_prepared_load(
     state
         .match_state
         .match_presentation
-        .sidebar_mut().projection_mut()
+        .sidebar_mut()
+        .projection_mut()
         .model
         .restore_credits_counter(owner.as_deref(), committed.credits_counter);
     if let Some(owner) = owner {
@@ -389,10 +397,20 @@ pub(crate) fn commit_prepared_load(
             .simulation
             .prepare_match_fog_view(&owner, &runtime.resources.rules);
     }
-    if let Some(shroud) = state.match_state.match_presentation.atlases_mut().shroud_buffer_mut() {
+    if let Some(shroud) = state
+        .match_state
+        .match_presentation
+        .atlases_mut()
+        .shroud_buffer_mut()
+    {
         shroud.mark_stale();
     }
-    if let Some(minimap) = state.match_state.match_presentation.radar_mut().minimap_mut() {
+    if let Some(minimap) = state
+        .match_state
+        .match_presentation
+        .radar_mut()
+        .minimap_mut()
+    {
         minimap.mark_stale();
         minimap.restore_radar_events(committed.radar_events);
     }
@@ -400,7 +418,11 @@ pub(crate) fn commit_prepared_load(
     // Repair/Sell modes, with the saved Display's.
     committed.local_view.commit_into(
         &mut state.match_state.input,
-        state.match_state.match_presentation.sidebar_mut().gadgets_mut(),
+        state
+            .match_state
+            .match_presentation
+            .sidebar_mut()
+            .gadgets_mut(),
     );
     let (input, world) = state.match_state.camera_mut();
     crate::app::input::camera::restore_tactical_view(
@@ -452,11 +474,16 @@ pub(crate) fn commit_prepared_load(
     state
         .match_state
         .match_presentation
-        .sidebar_mut().power_bar_anim_mut()
+        .sidebar_mut()
+        .power_bar_anim_mut()
         .set_max_segments(power_budget);
     log::debug!(
         "Load: restored Power at {power_ms}ms: {:?}",
-        state.match_state.match_presentation.sidebar_mut().power_bar_anim_mut(),
+        state
+            .match_state
+            .match_presentation
+            .sidebar_mut()
+            .power_bar_anim_mut(),
     );
     // Apply after the incoming local view, so lock cleanup cannot be undone
     // by the saved targeting/cursor projection.
@@ -512,6 +539,14 @@ pub(crate) fn commit_prepared_load(
             .cursor_visibility_mut()
             .reconcile_for_loaded_scenario(locked);
     }
-    crate::app::loading::transitions::open_dropship_screen(state, true);
+    crate::app::loading::transitions::open_dropship_screen(
+        &state.platform,
+        &state.frontend.replays,
+        &state.renderer,
+        &state.process_assets,
+        &mut state.audio,
+        &mut state.match_state,
+        true,
+    );
     log::info!("Load: restored simulation from {}", path.display());
 }

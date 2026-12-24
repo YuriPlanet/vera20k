@@ -10,8 +10,8 @@
 //! shows the same players ([`players`]).
 
 use crate::app::diagnostics::performance_overlay::PanelPlacement;
-use crate::app::dropship_screen::{Wait, phase_wait};
-use crate::app::match_runtime::state::MatchState;
+use crate::app::match_runtime::session::MatchSession;
+use crate::app::presentation::state::MatchPresentationState;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::i18n::{tr, tr_fill};
@@ -19,8 +19,9 @@ use crate::render::batch::{BatchRenderer, BatchTexture, CameraUniform, SpriteIns
 use crate::render::bit_font::BitFont;
 use crate::render::gpu::GpuContext;
 use crate::render::sidebar_cameo_atlas::{SidebarCameoAtlas, SidebarCameoEntry};
-use crate::sim::dropship_loadout::LoadoutDraft;
+use crate::sim::dropship_loadout::{LoadoutCountdown, LoadoutDraft};
 use crate::sim::intern::InternedId;
+use crate::sim::runtime::SimRuntime;
 use crate::sim::world::Simulation;
 
 const WHITE: [f32; 3] = [1.0; 3];
@@ -38,6 +39,79 @@ const ICONS_X: f32 = 240.0;
 /// The panel is at least this many pictures wide, so it does not jump about
 /// with the first picks.
 const MIN_ICONS: usize = 5;
+
+/// Where the players' shared wait stands, in the loadout phase's own time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Wait {
+    /// Choosing: seconds left, or none for a player alone with
+    /// `DropshipWait=All`.
+    Choosing(Option<u32>),
+    /// Waiting for this many other players.
+    Others {
+        pending: usize,
+        seconds: Option<u32>,
+    },
+    /// Everyone is ready: the start countdown's seconds.
+    Starting(u32),
+    /// The battle has begun.
+    Over,
+}
+
+/// The wait as the loadout phase tells it, online, offline and in a replay,
+/// to a player who has continued (`ready`) or to anyone else.
+pub(crate) fn phase_wait(
+    sim: &crate::sim::world::Simulation,
+    general: &crate::rules::ruleset::GeneralRules,
+    ready: Option<InternedId>,
+) -> Wait {
+    let loadouts = sim.session().dropship_loadouts();
+    let left = match sim.dropship_countdown(general) {
+        Some(LoadoutCountdown::Starting(left)) => return Wait::Starting(left.div_ceil(1000)),
+        Some(LoadoutCountdown::Choosing(left)) => left,
+        // The match's first frame opens the phase.
+        None if sim.dropship_phase_pending_or_active() => None,
+        None => return Wait::Over,
+    };
+    let seconds = left.map(|left| left.div_ceil(1000));
+    let Some(ready) = ready else {
+        return Wait::Choosing(seconds);
+    };
+    let pending = sim
+        .dropship_players()
+        .into_iter()
+        .filter(|&house| house != ready && !loadouts.has_committed(house))
+        .map(|house| sim.house_player_count(house))
+        .sum();
+    Wait::Others { pending, seconds }
+}
+
+/// The status line for `wait`.
+pub(crate) fn wait_text(wait: &Wait) -> Option<String> {
+    use crate::i18n::tr_fill;
+    Some(match wait {
+        Wait::Choosing(Some(seconds)) => {
+            tr_fill("VERA:DropshipChooseUnits", &[("seconds", seconds)])
+        }
+        Wait::Others { pending, seconds } if *pending > 0 => {
+            let text = tr_fill("VERA:DropshipOthersChoosing", &[("players", pending)]);
+            match seconds {
+                Some(seconds) => format!("{text} ({seconds})"),
+                None => text,
+            }
+        }
+        Wait::Starting(seconds) => tr_fill("VERA:DropshipStarting", &[("seconds", seconds)]),
+        _ => return None,
+    })
+}
+
+/// The match as the players' lines read it.
+#[derive(Clone, Copy)]
+pub(crate) struct Choosing<'a> {
+    pub(crate) runtime: &'a SimRuntime,
+    pub(crate) session: &'a MatchSession,
+    pub(crate) presentation: &'a MatchPresentationState,
+    pub(crate) strings: &'a Strings,
+}
 
 /// One player's line.
 #[derive(Debug, Clone, PartialEq)]
@@ -112,11 +186,7 @@ fn rows(sim: &Simulation, look: impl Fn(InternedId) -> (String, [f32; 3])) -> Ve
 
 /// The players who share `house` and are still connected, by name; `None` for
 /// a House one player has.
-fn teammates(
-    session: &crate::app::match_runtime::session::MatchSession,
-    sim: &Simulation,
-    house: InternedId,
-) -> Option<String> {
+fn teammates(session: &MatchSession, sim: &Simulation, house: InternedId) -> Option<String> {
     let sources = session.network_owner_sources(sim.interner().resolve(house));
     if sources.len() < 2 {
         return None;
@@ -136,22 +206,25 @@ fn teammates(
 
 /// The players choosing, in House order, by the names and colours this match
 /// shows them in.
-pub(crate) fn players(match_state: &MatchState, strings: &Strings) -> Vec<Row> {
-    let Some(runtime) = match_state.sim_runtime.runtime() else {
-        return Vec::new();
-    };
+pub(crate) fn players(choosing: Choosing<'_>) -> Vec<Row> {
+    let Choosing {
+        runtime,
+        session,
+        presentation,
+        strings,
+    } = choosing;
     let sim = &runtime.simulation;
     let rules = &runtime.resources.rules;
     let computer = strings.text("TXT_COMPUTER");
     let sources = crate::app::match_protocol::house_ui::HouseUiSources::new(
-        match_state.match_presentation.house_color_map(),
+        presentation.house_color_map(),
         Some(rules),
         strings.table(),
         &computer,
     );
     rows(sim, |house| {
         let country = sim.houses().get(&house).and_then(|state| state.country());
-        let name = teammates(&match_state.session, sim, house).unwrap_or_else(|| {
+        let name = teammates(session, sim, house).unwrap_or_else(|| {
             sources.ui_name(sim, house, country, |country| {
                 crate::app::presentation::house_ui::country_display_name(
                     Some(rules),
@@ -377,29 +450,25 @@ fn layout(
 /// pixels, for the message list to start below it; `None` when not drawn.
 pub(crate) fn draw(
     renderer: &RendererState,
-    match_state: &MatchState,
-    strings: &Strings,
+    choosing: Choosing<'_>,
+    replaying: bool,
     placement: PanelPlacement,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Option<i32> {
-    let runtime = match_state.sim_runtime.runtime()?;
+    let runtime = choosing.runtime;
     let sim = &runtime.simulation;
-    let replaying = match_state.match_diagnostics.is_replay_playback();
     if !sim.dropship_phase_active() || !watches(sim, replaying) {
         return None;
     }
-    let rows = players(match_state, strings);
+    let rows = players(choosing);
     if rows.is_empty() {
         return None;
     }
     // Whole pixels, x1 up to 1080p, as the observer statistics drew.
     let scale = (destination.height() as f32 / 1080.0).floor().max(1.0);
     let top = placement.top + renderer.performance_overlay.message_top() as f32 * placement.scale;
-    let atlas = match_state
-        .match_presentation
-        .atlases()
-        .sidebar_cameo_atlas();
+    let atlas = choosing.presentation.atlases().sidebar_cameo_atlas();
     let panel = layout(
         &renderer.bit_font,
         atlas,

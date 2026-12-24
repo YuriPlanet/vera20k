@@ -15,14 +15,28 @@ use crate::render::voxel_image_cache::VoxelImageCache;
 use crate::render::zshape_skips::ZShapeSkips;
 use crate::ui::game_screen::GameScreen;
 
+/// How far down the battlefield an overlay reached on its last frame, in
+/// frame pixels, so the message list starts below it.
+#[derive(Default)]
+pub struct OverlayReach(i32);
+
+impl OverlayReach {
+    pub fn set(&mut self, rows: i32) {
+        self.0 = rows;
+    }
+
+    pub fn rows(&self) -> i32 {
+        self.0
+    }
+}
+
 pub struct RendererState {
     pub gpu: GpuContext,
     pub batch_renderer: BatchRenderer,
-    pub performance_overlay:
-        crate::app::diagnostics::performance_overlay::PerformanceOverlay,
+    pub performance_overlay: crate::app::diagnostics::performance_overlay::PerformanceOverlay,
     /// How far down the battlefield, in frame pixels, the watchers' loadout
     /// overlay reached on its last frame; 0 while it is hidden.
-    pub loadout_overlay_message_top: i32,
+    pub loadout_overlay_reach: OverlayReach,
     pub terrain_draw_renderer: crate::render::terrain_draw::TerrainDrawRenderer,
     /// GPU sub-cell lepton lightmap shared by world shaders when smooth
     /// lighting is enabled at runtime.
@@ -323,8 +337,7 @@ pub struct RendererParts {
     pub terrain_draw_renderer: crate::render::terrain_draw::TerrainDrawRenderer,
     pub smooth_lightmap: crate::render::smooth_lightmap::SmoothLightmap,
     pub combat_light_renderer: crate::render::combat_light::CombatLightRenderer,
-    pub performance_overlay:
-        crate::app::diagnostics::performance_overlay::PerformanceOverlay,
+    pub performance_overlay: crate::app::diagnostics::performance_overlay::PerformanceOverlay,
     pub window_ui: crate::app::window_ui_surface::WindowUi,
     pub depth_view: wgpu::TextureView,
     pub shell_surface_presenter: crate::render::shell_surface_present::ShellSurfacePresenter,
@@ -340,8 +353,7 @@ pub struct PendingRendererParts {
     pub terrain_build: crate::render::terrain_draw::TerrainRendererBuild,
     pub smooth_lightmap: crate::render::smooth_lightmap::SmoothLightmap,
     pub combat_light_renderer: crate::render::combat_light::CombatLightRenderer,
-    pub performance_overlay:
-        crate::app::diagnostics::performance_overlay::PerformanceOverlay,
+    pub performance_overlay: crate::app::diagnostics::performance_overlay::PerformanceOverlay,
     pub window_ui: crate::app::window_ui_surface::WindowUi,
     pub depth_view: wgpu::TextureView,
     pub shell_surface_presenter: crate::render::shell_surface_present::ShellSurfacePresenter,
@@ -387,8 +399,7 @@ impl RendererParts {
                 gpu,
                 &batch_renderer,
             );
-        let window_ui =
-            crate::app::window_ui_surface::WindowUi::new(gpu.device(), &batch_renderer);
+        let window_ui = crate::app::window_ui_surface::WindowUi::new(gpu.device(), &batch_renderer);
         let depth_view: wgpu::TextureView = gpu.create_depth_texture();
         let shell_surface_presenter =
             crate::render::shell_surface_present::ShellSurfacePresenter::new(gpu)?;
@@ -461,7 +472,7 @@ impl RendererState {
             gpu,
             batch_renderer,
             performance_overlay,
-            loadout_overlay_message_top: 0,
+            loadout_overlay_reach: OverlayReach::default(),
             combat_light_renderer,
             screen_presentation: crate::render::screen_presentation::ScreenPresentationPass::new(),
             terrain_draw_renderer,

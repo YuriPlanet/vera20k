@@ -16,7 +16,9 @@ use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::in_game_dispatch::{chrome_mouse_button, minimap_mouse, tactical_mouse};
-use crate::app::input::chat::{self, AiLevel, ChatEffects, SkirmishCommand, parse_skirmish_command};
+use crate::app::input::chat::{
+    self, AiLevel, ChatEffects, SkirmishCommand, parse_skirmish_command,
+};
 use crate::app::input::dispatch::{clamp_tactical_drag_endpoint, is_shift_held};
 use crate::app::input::hotkeys;
 use crate::app::input::precedence::{ModalPage, modal_page};
@@ -115,7 +117,10 @@ fn apply_chat_effects(state: &mut AppState, effects: ChatEffects) {
             &state.shell_rules,
             &state.settings,
         )
-        .ctx(&state.match_state.sim_runtime, &mut state.match_state.messages);
+        .ctx(
+            &state.match_state.sim_runtime,
+            &mut state.match_state.messages,
+        );
         crate::app::input::pause_menu::chat_command(
             &state.platform.window,
             &state.match_state.sim_runtime,
@@ -214,7 +219,10 @@ pub(crate) fn chat_key_edge(state: &mut AppState, edge: &InGameKeyEdge<'_>) -> b
         state.match_state.match_diagnostics.is_replay_playback(),
         state.match_state.control.frame_stopped(),
         state.match_state.paused(),
-        state.match_state.sim_runtime.campaign_input_locked(session_mode),
+        state
+            .match_state
+            .sim_runtime
+            .campaign_input_locked(session_mode),
         state.match_state.sim_runtime.house_outcome_wait_pending(),
     );
     let skirmish_cheats_enabled = state.settings.skirmish_cheats();
@@ -286,9 +294,7 @@ pub(crate) fn watcher_chat_key_edge(
         frontend.chrome.screen(),
     );
     let session_mode = match_state.session_mode();
-    let scroll_text = frontend
-        .multiplayer_shell_runtime
-        .scroll_text(session_mode);
+    let scroll_text = frontend.multiplayer_shell_runtime.scroll_text(session_mode);
     let modifiers = match_state.input.hotkey_modifiers();
     let watcher_name = (!frontend.wol_account.nickname().is_empty())
         .then(|| frontend.wol_account.nickname().to_owned());
@@ -431,8 +437,10 @@ fn collect_chat_right_button(
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) -> ChatEffects {
-    let rules_source =
-        crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen());
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        frontend.chrome.shell_route(),
+        frontend.chrome.screen(),
+    );
     let session_mode = match_state.session_mode();
     let scroll_text = frontend.multiplayer_shell_runtime.scroll_text(session_mode);
     let mut effects = ChatEffects::default();
@@ -831,10 +839,7 @@ fn skirmish_ai_houses(
             || house.is_defeated()
             || house.multiplay_passive()
             || sim.session().is_observer_house(id)
-            || matches!(
-                key.as_str(),
-                "Neutral" | "Civilian" | "Passive" | "Special"
-            )
+            || matches!(key.as_str(), "Neutral" | "Civilian" | "Passive" | "Special")
         {
             continue;
         }
@@ -876,9 +881,7 @@ fn skirmish_ai_difficulty(
         }
         let listing = computers
             .iter()
-            .map(|(_, display, difficulty)| {
-                format!("{display}={}", difficulty_label(*difficulty))
-            })
+            .map(|(_, display, difficulty)| format!("{display}={}", difficulty_label(*difficulty)))
             .collect::<Vec<_>>()
             .join(", ");
         return Ok(format!("AI: {listing}"));
@@ -1215,7 +1218,11 @@ fn skirmish_spawn_mouse(state: &mut AppState, button: MouseButton, pressed: bool
             )
             .is_some()
             {
-                state.match_state.input.tactical_mouse_mut().begin_left_press();
+                state
+                    .match_state
+                    .input
+                    .tactical_mouse_mut()
+                    .begin_left_press();
             } else {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
                     state.frontend.chrome.shell_route(),
@@ -1674,12 +1681,7 @@ pub(crate) fn in_game_key_edge(
     let locked = state.match_state.is_input_locked();
     // Esc dismisses the floating offline Cheat Panel before module nodes or
     // the game's Pause menu.
-    if is_escape
-        && edge.state.is_pressed()
-        && !edge.repeat
-        && !locked
-        && !paused_at_event
-    {
+    if is_escape && edge.state.is_pressed() && !edge.repeat && !locked && !paused_at_event {
         let menu_open = state.match_state.menus.is_open();
         if crate::app::cheat_panel_runtime::key_escape(
             state.match_state.cheat_panel_mut(),
@@ -2122,7 +2124,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                     state.renderer.render_width(screen) as i32,
                     state.renderer.render_height(screen) as i32,
                 ];
-                crate::app::dropship_screen::with_screen(
+                crate::app::dropship_driver::with_screen(
                     &mut state.match_state,
                     &state.process_assets,
                     &mut state.audio,
@@ -2249,15 +2251,21 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
     );
     let shift = is_shift_held(&state.match_state.input);
     let tab = state.match_state.match_presentation.sidebar().active_tab();
-    if let Some(action) = state.match_state.match_presentation.sidebar_mut().per_factory_bar_mut().press(
-        cursor,
-        button == MouseButton::Left,
-        pressed,
-        shift,
-        tab,
-        state.settings.effective_six_tabs(),
-        crate::app::match_runtime::frame_pacer::wall_clock_ms(),
-    ) {
+    if let Some(action) = state
+        .match_state
+        .match_presentation
+        .sidebar_mut()
+        .per_factory_bar_mut()
+        .press(
+            cursor,
+            button == MouseButton::Left,
+            pressed,
+            shift,
+            tab,
+            state.settings.effective_six_tabs(),
+            crate::app::match_runtime::frame_pacer::wall_clock_ms(),
+        )
+    {
         if let Some(action) = action {
             let rules_source = crate::app::shell_rules::RulesSource::of(
                 state.frontend.chrome.shell_route(),
@@ -2833,11 +2841,14 @@ fn apply_watch_view_switched(
 ) {
     match_state
         .match_presentation
-        .sidebar_mut().projection_mut()
+        .sidebar_mut()
+        .projection_mut()
         .model
         .reset_cameo_seed();
     match_state.refresh_relation_colors();
-    match_state.control.set_sandbox_full_visibility(switched.whole_map);
+    match_state
+        .control
+        .set_sandbox_full_visibility(switched.whole_map);
     let presentation = &mut match_state.match_presentation;
     if let Some(shroud) = presentation.atlases_mut().shroud_buffer_mut() {
         shroud.mark_stale();

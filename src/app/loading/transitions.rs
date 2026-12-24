@@ -132,14 +132,17 @@ pub(crate) fn resolve_status_texts(
     shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &crate::app::strings::Strings,
 ) {
-    let ares_status_texts =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
-            .filter(|rules| rules.ares())
-            .map(|rules| {
-                crate::app::presentation::sidebar_build::ares_status_texts(rules, |label| {
-                    strings.text(label)
-                })
-            });
+    let ares_status_texts = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    )
+    .filter(|rules| rules.ares())
+    .map(|rules| {
+        crate::app::presentation::sidebar_build::ares_status_texts(rules, |label| {
+            strings.text(label)
+        })
+    });
     let status_texts = crate::app::presentation::state::StatusTexts::resolve(strings);
     match_state
         .match_presentation
@@ -232,7 +235,9 @@ pub(crate) fn install_world_presentation(
         settings,
         assets.match_layout_ini,
     );
-    match_state.menus.set_center_pause_menu_background(assets.center_pause_menu_background);
+    match_state
+        .menus
+        .set_center_pause_menu_background(assets.center_pause_menu_background);
     match_state
         .match_presentation
         .set_weeds_counter_ui(assets.weeds_counter_ui);
@@ -246,8 +251,12 @@ pub(crate) fn install_world_presentation(
     // changed pair drops it and the next paint rebuilds with the side's art;
     // the process-lifetime slot 0 (`PUDLGBGN`) is not part of the hook, which
     // runs only when Ares plays in the game (`RuleSet::ares`).
-    if crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
-        .is_some_and(|rules| rules.ares())
+    if crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    )
+    .is_some_and(|rules| rules.ares())
     {
         let side = match_state
             .sim_runtime
@@ -290,7 +299,10 @@ pub(crate) fn install_world_presentation(
             .resolved_terrain()
             .map(|terrain| (terrain, &runtime.simulation))
     });
-    let detail_level = match_state.match_presentation.in_game_options().detail_level;
+    let detail_level = match_state
+        .match_presentation
+        .in_game_options()
+        .detail_level;
     match_state
         .match_presentation
         .effects_mut()
@@ -305,7 +317,10 @@ pub(crate) fn install_world_presentation(
     let world_only = platform.capture.world_only_preview();
     if !world_only {
         let minimap = build_minimap(renderer, match_state);
-        match_state.match_presentation.radar_mut().set_minimap(minimap);
+        match_state
+            .match_presentation
+            .radar_mut()
+            .set_minimap(minimap);
     }
     // This atlas also supplies unit rank marks and water and ore sparkles,
     // which can appear in a picture with nothing selected.
@@ -320,7 +335,11 @@ pub(crate) fn install_world_presentation(
         build_beacon_art(
             renderer,
             match_state,
-            crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                match_state.sim_runtime.rules(),
+            ),
             process_assets,
         )
     };
@@ -668,21 +687,28 @@ fn dropship_opening_house(
 }
 
 /// Opens the local player's loadout screen when the match asks for one, with
-/// its music and, in a new match, `DropshipStartEVA`. [`show_dropship_screen`]
+/// its music and, in a new match, `DropshipStartEVA`. [`dropship_screen_page`]
 /// puts it in front.
-pub(crate) fn open_dropship_screen(state: &mut AppState, restored: bool) {
+pub(crate) fn open_dropship_screen(
+    platform: &crate::app::PlatformState,
+    replays: &crate::app::recent_replays::ReplayPage,
+    renderer: &crate::app::renderer_state::RendererState,
+    process_assets: &crate::app::process_assets::ProcessAssets,
+    audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    restored: bool,
+) {
     // A map picture (`app::map_picture`) draws the battlefield alone, and nobody
     // is there to choose.
-    if state.platform.capture.map_picture() {
+    if platform.capture.map_picture() {
         return;
     }
     // Also a replay opened with `--replay` or rendered to video, which the
     // Replays page did not start.
-    let replaying = state.match_state.match_diagnostics.is_replay_playback()
-        || state.frontend.replays.playing();
+    let replaying = match_state.match_diagnostics.is_replay_playback() || replays.playing();
     // Observers, watchers and replays see every player's picks over the match
     // (`app::dropship_overlay`).
-    let Some(runtime) = state.match_state.sim_runtime.runtime() else {
+    let Some(runtime) = match_state.sim_runtime.runtime() else {
         return;
     };
     let opening = (!replaying)
@@ -691,75 +717,52 @@ pub(crate) fn open_dropship_screen(state: &mut AppState, restored: bool) {
     let Some(house) = opening else { return };
     // `DropshipType=Sidebar` draws the side's sidebar art.
     let sidebar = crate::app::presentation::sidebar_render::current_sidebar_chrome(
-        state.match_state.presentation_view(),
+        match_state.presentation_view(),
         Some(&runtime.resources.rules),
     )
-    .map(|atlas| {
-        (
-            atlas,
-            state.match_state.match_presentation.sidebar_layout_spec(),
-        )
-    });
+    .map(|atlas| (atlas, match_state.match_presentation.sidebar_layout_spec()));
     let screen = crate::app::dropship_screen::DropshipScreen::new(
         runtime,
         house,
-        &state.renderer,
-        state.process_assets.manager(),
+        renderer,
+        process_assets.manager(),
         sidebar,
     );
     // `DropshipTheme` music when set, else the edition's `LOADING` track; the
     // look is `DropshipStyle`.
     let theme = screen.opening_music_theme().to_owned();
-    let eva = screen.look.start_eva.clone().filter(|_| !restored);
-    state.match_state.dropship_screen = Some(screen);
-    let Some(assets) = state.process_assets.manager() else {
+    let eva = screen
+        .opening_eva()
+        .filter(|_| !restored)
+        .map(str::to_owned);
+    match_state.dropship_screen = Some(screen);
+    let Some(assets) = process_assets.manager() else {
         return;
     };
     let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-    state.audio.play_theme(&theme, assets, wall_ms);
+    audio.play_theme(&theme, assets, wall_ms);
     if let (Some(eva), Some(sfx), Some(catalog)) = (
         eva,
-        state.audio.sfx_player.as_mut(),
-        state.process_assets.audio_catalog(),
+        audio.sfx_player.as_mut(),
+        process_assets.audio_catalog(),
     ) {
         let _ = sfx.play_eva(&eva, None, catalog.eva(), assets, catalog.index());
     }
 }
 
-/// Makes the menu state follow the loadout screen after a match starts or a
+/// The menu state that follows the loadout screen after a match starts or a
 /// saved game loads: the screen in front while there is one, and not left in
-/// front without one.
-pub(crate) fn show_dropship_screen(state: &mut AppState) {
+/// front without one. `None` when the menus stand as they should.
+pub(crate) fn dropship_screen_page(
+    match_state: &crate::app::match_runtime::state::MatchState,
+) -> Option<crate::ui::pause_menu::InGameMenuState> {
     use crate::ui::pause_menu::InGameMenuState;
-    let next = if state.match_state.dropship_screen.is_some() {
-        InGameMenuState::DropshipLoadout
-    } else if state.match_state.menus.in_game_menu() == InGameMenuState::DropshipLoadout {
-        InGameMenuState::Closed
+    let shown = match_state.menus.in_game_menu() == InGameMenuState::DropshipLoadout;
+    if match_state.dropship_screen.is_some() {
+        Some(InGameMenuState::DropshipLoadout)
     } else {
-        return;
-    };
-    let source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.chrome.shell_route(),
-        state.frontend.chrome.screen(),
-    );
-    crate::app::App::enter_in_game_menu_state(
-        &mut state.platform,
-        &state.config,
-        &state.renderer,
-        &mut state.shell_art,
-        &mut state.frontend,
-        &mut state.dialogs,
-        &state.shell_layout,
-        &mut state.match_state,
-        source,
-        &state.shell_rules,
-        &state.process_assets,
-        &state.strings,
-        &mut state.audio,
-        &state.persistence,
-        &mut state.settings,
-        next,
-    );
+        shown.then_some(InGameMenuState::Closed)
+    }
 }
 
 pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadResult) {
@@ -1071,7 +1074,11 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         result.scenario.opening_view_cell,
     );
     state.match_state.input.reset_targeting_for_new_world();
-    state.match_state.match_presentation.sidebar_mut().reset_tab_and_bars();
+    state
+        .match_state
+        .match_presentation
+        .sidebar_mut()
+        .reset_tab_and_bars();
     // The match's chrome: the sidebar's and the command bar's nodes, which
     // take their clicks and draw them, until the match ends.
     crate::app::input::chrome_input::build_for_match(&mut state.match_state.match_presentation);
@@ -1122,7 +1129,11 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         crate::app::input::messages::post_layout_problem(
             &mut ctx,
             &mut sounds,
-            match_state.match_presentation.sidebar().match_layouts().problems(),
+            match_state
+                .match_presentation
+                .sidebar()
+                .match_layouts()
+                .problems(),
         );
         crate::app::input::messages::post_art_problems(&mut ctx, &mut sounds);
     }
@@ -1150,9 +1161,16 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         .gadgets_mut()
         .clear_for_new_scenario();
     state.match_state.input.cancel_minimap_press();
-    state.match_state.input.tactical_mouse_mut().reset_for_new_view();
+    state
+        .match_state
+        .input
+        .tactical_mouse_mut()
+        .reset_for_new_view();
     state.match_state.input.clear_held_keys();
-    state.match_state.input.set_cursor_position(tactical_x as f32 + tactical_width as f32 * 0.5, tactical_y as f32 + tactical_height as f32 * 0.5);
+    state.match_state.input.set_cursor_position(
+        tactical_x as f32 + tactical_width as f32 * 0.5,
+        tactical_y as f32 + tactical_height as f32 * 0.5,
+    );
     state.platform.frame_pacer.reset_for_new_world();
     state
         .match_state
@@ -1163,7 +1181,10 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         .input
         .set_queued_order_mode(render::OrderMode::Move);
     state.match_state.match_audio.reset_for_new_match();
-    state.match_state.control.set_sandbox_full_visibility(result.scenario.sandbox_full_visibility);
+    state
+        .match_state
+        .control
+        .set_sandbox_full_visibility(result.scenario.sandbox_full_visibility);
     // The match's client modules, now that the world, its rules modules and
     // its chrome exist: loaded and `client_init` run here, `client_on_start`
     // with the first frame the match draws (`ui_modules::render_frame`).
@@ -1392,8 +1413,39 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             );
             // Start_Scenario -> Dropship_Screen (0x004B6C30), before the first
             // simulation frame. The picks enter the synchronized command path.
-            open_dropship_screen(state, false);
-            show_dropship_screen(state);
+            open_dropship_screen(
+                &state.platform,
+                &state.frontend.replays,
+                &state.renderer,
+                &state.process_assets,
+                &mut state.audio,
+                &mut state.match_state,
+                false,
+            );
+            if let Some(page) = dropship_screen_page(&state.match_state) {
+                let source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
+                );
+                crate::app::App::enter_in_game_menu_state(
+                    &mut state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &mut state.match_state,
+                    source,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &state.strings,
+                    &mut state.audio,
+                    &state.persistence,
+                    &mut state.settings,
+                    page,
+                );
+            }
             if !initial_replay_effects.is_empty() {
                 crate::app::match_runtime::sim_tick_driver::apply_trigger_effects(
                     state,
@@ -1575,12 +1627,12 @@ mod game_speed_tests {
         use winit::dpi::PhysicalSize;
         use winit::keyboard::KeyCode;
 
+        use crate::app::frontend::startup_options::ScreenSize;
         use crate::app::match_runtime::session::{MatchSession, NetworkReturnContext};
         use crate::app::match_runtime::sim_host::SimHost;
         use crate::app::match_runtime::state::{MatchControlState, MatchState};
         use crate::app::presentation::state::{MatchPresentationInit, MatchPresentationState};
         use crate::app::shell_rules::{RulesSource, ShellRules};
-        use crate::app::frontend::startup_options::ScreenSize;
         use crate::app::state::{PlatformState, PlatformWindow};
         use crate::net::live_commands::{LiveCommandMode, LiveCommandSession, StartupAgreement};
         use crate::net::reliable::{LanConnectionConfig, LanConnections, RetryTiming};
