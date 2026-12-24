@@ -659,8 +659,15 @@ impl JumpjetFlightHost for JumpjetPlanHost<'_> {
         self.facing = Some(facing);
     }
     fn hold_target_facing(&self) -> Option<u16> {
-        self.failed.set(true);
-        None
+        let owner = self.entity()?;
+        self.object_type().filter(|object| object.jumpjet_turn)?;
+        crate::sim::movement::turret::facing_toward_target(
+            owner,
+            &self.entry.entities.attack_target_of(self.id)?,
+            self.entry.entities,
+            self.entry.terrain_objects,
+            self.entry.terrain,
+        )
     }
     fn cell_of(&self, xy: [i32; 2]) -> (i16, i16) {
         self.cell_of_xy(xy)

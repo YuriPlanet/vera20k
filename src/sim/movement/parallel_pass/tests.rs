@@ -3740,6 +3740,66 @@ fn jumpjet_hold_fixture() -> (Simulation, RuleSet, u64, (i16, i16)) {
     (sim, rules, id, cell)
 }
 
+fn jumpjet_infantry_hold_target_fixture() -> (Simulation, RuleSet, u64, u64) {
+    use crate::sim::arena_fixture::rival_arena_with_size;
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[InfantryTypes]\n0=E1\n\
+         [E1]\nStrength=100\nSpeed=60\nSight=5\nJumpJet=yes\nJumpJetTurn=yes\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 0xC7, 128);
+    let id = sim
+        .spawn_object("E1", "Americans", 24, 24, 0, &rules)
+        .expect("jumpjet infantry");
+    let target = sim
+        .spawn_object("E1", "Americans", 28, 24, 0, &rules)
+        .expect("target infantry");
+    let start = DriveCoord {
+        x: 24 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 500,
+    };
+    let destination = DriveCoord {
+        x: start.x,
+        y: start.y,
+        z: 0,
+    };
+    let mut loco = LocomotorState::for_test_kind(LocomotorKind::Jumpjet);
+    let runtime = loco.jumpjet_runtime_mut().expect("jumpjet runtime");
+    runtime.link(&crate::rules::jumpjet_params::JumpjetParams {
+        turn_rate: 4,
+        speed: crate::util::fixed_math::SimFixed::from_num(14),
+        climb: 5.0,
+        crash: 5.0,
+        height: 500,
+        accel: 2.0,
+        wobbles: 0.15,
+        deviation: 40,
+        no_wobbles: false,
+    });
+    let mut flight = runtime.flight();
+    flight.facing_mut().snap(0, 0);
+    flight.set_target_height_for_test(500);
+    flight.set_current_speed_bits_for_test(0.0_f64.to_bits());
+    *runtime = runtime
+        .clone()
+        .with_phase_for_test(crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_HOLD)
+        .with_moving_for_test(true)
+        .with_destination_for_test(destination)
+        .with_flight_for_test(flight);
+    let entity = sim.substrate.entities.get_mut(id).unwrap();
+    entity.locomotor = Some(loco);
+    entity.position.put_location(start);
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(id)
+        .unwrap()
+        .set_for_test(Some(crate::sim::combat::TargetKind::Entity(target)));
+    Simulation::aircraft_tracker_add(&sim.session, &mut sim.substrate, id);
+    assert!(sim.substrate.set_cell_air_slot((24, 24), Some(id)));
+    (sim, rules, id, target)
+}
+
 fn jumpjet_descend_fixture_rules() -> RuleSet {
     RuleSet::from_ini(&clear_ground_ini(
         "[VehicleTypes]\n0=ROCKETCRUISE\n\
@@ -4442,6 +4502,101 @@ fn active_jumpjet_hold_arrival_releases_air_slot_in_deferred_order_and_matches_s
             expected.position.ry(),
             expected.position.exact_z_leptons()
         )
+    );
+}
+
+#[test]
+fn active_jumpjet_infantry_hold_target_facing_is_pure_and_matches_serial() {
+    let (mut sim, rules, id, _target) = jumpjet_infantry_hold_target_fixture();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let frame = sim.session.binary_frame();
+    let initial_runtime = sim
+        .substrate
+        .entities
+        .get(id)
+        .unwrap()
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .jumpjet_runtime()
+        .unwrap()
+        .clone();
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![true], "a target-facing Hold frame is pure");
+    assert!(
+        deferred.is_empty(),
+        "a target-facing Hold frame must not enter the serial loop"
+    );
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let actual_runtime = actual
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .jumpjet_runtime()
+        .unwrap();
+    assert_ne!(
+        actual_runtime, &initial_runtime,
+        "the target-facing snap must change the Jumpjet facing"
+    );
+
+    let (mut serial, serial_rules, serial_id, _) = jumpjet_infantry_hold_target_fixture();
+    serial
+        .tick_air_movement_with_cell_lists_one(
+            serial_id,
+            &serial_rules,
+            Some(serial_rules.overlay_registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    let expected_runtime = expected
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .jumpjet_runtime()
+        .unwrap();
+    assert_eq!(actual_runtime, expected_runtime);
+    assert_eq!(
+        (
+            actual.position.rx(),
+            actual.position.ry(),
+            actual.position.exact_z_leptons()
+        ),
+        (
+            expected.position.rx(),
+            expected.position.ry(),
+            expected.position.exact_z_leptons()
+        )
+    );
+    assert_eq!(
+        sim.substrate.entities.body_facing_current(id, frame),
+        serial
+            .substrate
+            .entities
+            .body_facing_current(serial_id, frame)
+    );
+    assert_eq!(
+        sim.substrate.entities.status(id).unwrap().cell_marked(),
+        serial
+            .substrate
+            .entities
+            .status(serial_id)
+            .unwrap()
+            .cell_marked()
+    );
+    assert_eq!(
+        sim.substrate.raw_cell_occupation.ground_bits(24, 24),
+        serial.substrate.raw_cell_occupation.ground_bits(24, 24)
+    );
+    assert_eq!(
+        sim.substrate.raw_cell_occupation.deck_bits(24, 24),
+        serial.substrate.raw_cell_occupation.deck_bits(24, 24)
     );
 }
 
