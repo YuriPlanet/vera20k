@@ -58,9 +58,9 @@ sich die übrigen; danach werden die restlichen Slots ab 0 auf die erste
 feuerfähige Waffe geprüft. `NeverUse=yes`, falsche Luftabwehr, `Verses=0` und
 unzulässige Sonderziele werden übersprungen; ist keine Waffe nutzbar, antwortet
 Slot 0. Waffen außerhalb von `SelectCount` bleiben über explizite Waffenindex-Pfade
-(wie `ForceWeapon` oder `DeployFireWeapon`) erreichbar; der Wachbereich
+(wie `DeployFireWeapon`) erreichbar; der Wachbereich
 (`GetMultiWeaponRange`) deckt die wählbaren Slots und die Bedrohungsbits alle
-aktiven Slots ab.
+aktiven Slots ab. `ForceWeapon*` ist nicht implementiert (siehe Bekannte Lücken).
 
 `MultiWeapon.IsSecondary` ist eine nullbasierte Indexliste. Ohne Liste gilt wie
 im Phobos-Quelltext `IsSecondary(index) = index != 0` (Slot 0 primär, ab 1

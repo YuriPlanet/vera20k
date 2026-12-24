@@ -1230,12 +1230,14 @@ impl RulesPassProcessor {
         });
         // Phobos `TechnoTypeExt::LoadFromINIFile` WarpIn/WarpOut weapons and
         // their `UseDistanceAsDamage` switch (DevBuild#28 removed FireAsSelf).
+        // `WarpInWeapon`/`WarpOutWeapon` are `Valueable` (`.Read<true>`), while
+        // `WarpInMinRangeWeapon` is `Nullable`.
         let use_distance = self.family_mut(family)[index]
             .techno_references
             .warp_in_weapon_use_distance_as_damage;
         let (warp_in, warp_min, warp_out, use_distance) = if phobos_read_enabled {
             crate::rules::phobos_switch::phobos_read(|| {
-                let warp_in = self.resolve_scalar_clearing_from(
+                let warp_in = self.resolve_scalar_valueable_from(
                     raw,
                     "WarpInWeapon",
                     RulesTypeFamily::Weapon,
@@ -1247,7 +1249,7 @@ impl RulesPassProcessor {
                     RulesTypeFamily::Weapon,
                     0x80,
                 );
-                let warp_out = self.resolve_scalar_clearing_from(
+                let warp_out = self.resolve_scalar_valueable_from(
                     raw,
                     "WarpOutWeapon",
                     RulesTypeFamily::Weapon,

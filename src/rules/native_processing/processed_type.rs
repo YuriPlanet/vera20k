@@ -777,8 +777,9 @@ pub struct TechnoTypeReferences {
     /// Phobos `IsSimpleDeployer.DisallowedLandTypes=`: `LandType` bits.
     #[serde(default)]
     pub(super) is_simple_deployer_disallowed_land_types: Option<u16>,
-    /// Phobos `WarpInWeapon=` / `WarpInMinRangeWeapon=` / `WarpOutWeapon=`:
-    /// nullable Weapon references (an explicit `none` clears the retained ID).
+    /// Phobos `WarpInWeapon=` / `WarpOutWeapon=` (`Valueable`) and
+    /// `WarpInMinRangeWeapon=` (`Nullable`): an explicit `none` clears the
+    /// retained ID.
     #[serde(default)]
     pub(super) warp_in_weapon: Option<String>,
     #[serde(default)]

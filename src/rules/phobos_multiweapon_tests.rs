@@ -233,11 +233,11 @@ fn layered_with_sounds(root: &str, layer: &str, sound_names: &[&str]) -> RuleSet
 }
 
 #[test]
-fn warp_keys_reset_previous_layer_like_phobos_nullable_read() {
-    // Phobos `Nullable<WeaponTypeClass*>::Read<true>`: `<default>` and
-    // `INIClass::IsBlank` (`none`/`<none>`) reset; a missing key keeps the
-    // earlier layer. Native text parsing drops `Key=` empty lines, matching
-    // `ReadString` returning false, so empty values also keep the old layer.
+fn warp_valueable_weapons_treat_default_as_a_type_name() {
+    // Phobos `Valueable<WeaponTypeClass*>::Read<true>` for WarpInWeapon and
+    // WarpOutWeapon: only `INIClass::IsBlank` (`none`/`<none>`) stores null;
+    // `<default>` goes through `FindOrAllocate`. WarpInMinRangeWeapon is
+    // `Nullable` and resets on `<default>` and `none`.
     let root = "[General]\nPhobos=yes\n[VehicleTypes]\n0=MW\n\
         [MW]\nStrength=100\nWarpInWeapon=W0\nWarpInMinRangeWeapon=W1\nWarpOutWeapon=W2\n\
         [WeaponTypes]\n0=W0\n1=W1\n2=W2\n\
@@ -245,18 +245,40 @@ fn warp_keys_reset_previous_layer_like_phobos_nullable_read() {
         [W1]\nDamage=20\nWarhead=WH\n\
         [W2]\nDamage=30\nWarhead=WH\n\
         [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n";
-    let layer = "[MW]\nWarpInWeapon=<default>\nWarpInMinRangeWeapon=none\n";
+    let layer = "[MW]\nWarpInWeapon=<default>\nWarpInMinRangeWeapon=none\n\
+        WarpOutWeapon=<default>\n";
     let rules = layered(root, layer);
     let obj = rules.object("MW").unwrap();
-    assert_eq!(obj.warp_in_weapon, None, "<default> resets WarpInWeapon");
+    assert_eq!(
+        obj.warp_in_weapon.as_deref(),
+        Some("<default>"),
+        "Valueable WarpInWeapon allocates <default> instead of clearing"
+    );
     assert_eq!(
         obj.warp_in_min_range_weapon, None,
-        "none resets WarpInMinRangeWeapon instead of falling back to the old layer"
+        "none resets Nullable WarpInMinRangeWeapon instead of falling back to the old layer"
     );
     assert_eq!(
         obj.warp_out_weapon.as_deref(),
-        Some("W2"),
-        "missing WarpOutWeapon keeps the old layer"
+        Some("<default>"),
+        "Valueable WarpOutWeapon allocates <default> instead of clearing"
+    );
+    let clear = layered(
+        root,
+        "[MW]\nWarpInWeapon=none\nWarpInMinRangeWeapon=<default>\nWarpOutWeapon=<none>\n",
+    );
+    let obj = clear.object("MW").unwrap();
+    assert_eq!(
+        obj.warp_in_weapon, None,
+        "Valueable WarpInWeapon clears on none"
+    );
+    assert_eq!(
+        obj.warp_in_min_range_weapon, None,
+        "Nullable WarpInMinRangeWeapon resets on <default>"
+    );
+    assert_eq!(
+        obj.warp_out_weapon, None,
+        "Valueable WarpOutWeapon clears on <none>"
     );
 }
 

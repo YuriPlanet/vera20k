@@ -58,9 +58,9 @@ remembering the others, then scans the remaining slots from 0 for the first
 weapon that can fire. `NeverUse=yes`, failed anti-air requirements, zero
 `Verses`, and disallowed target kinds are skipped; if none can fire, slot 0 is
 returned. Weapons outside `SelectCount` remain reachable through explicit
-weapon-index paths (`ForceWeapon`, `DeployFireWeapon`); guard range
+weapon-index paths such as `DeployFireWeapon`; guard range
 (`GetMultiWeaponRange`) covers the selectable slots and threat bits cover every
-active slot.
+active slot. `ForceWeapon*` is not implemented (see Known gaps).
 
 `MultiWeapon.IsSecondary` is a zero-based weapon index list. Without it, the
 Phobos source rule `IsSecondary(index) = index != 0` applies (slot 0 primary,

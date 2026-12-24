@@ -51,8 +51,9 @@ WarpOutWeapon=                    ; 武器
 为后续候选；随后从槽位 0 开始按序号检查剩余武器并选择第一件能开火的武器。
 带有 `NeverUse=yes`、不符合对空要求、`Verses` 为零或不允许该目标类型的武器
 会被跳过；全部不可用时返回槽位 0。不在 `SelectCount` 内的武器仍可通过显式
-武器序号路径（如 `ForceWeapon`、`DeployFireWeapon`）调用；警戒范围
+武器序号路径（如 `DeployFireWeapon`）调用；警戒范围
 （`GetMultiWeaponRange`）覆盖可选槽位，威胁位覆盖所有已启用槽位。
+`ForceWeapon*` 尚未实现（见残留差异）。
 
 `MultiWeapon.IsSecondary` 是从 0 开始的武器序号列表。未设置时按 Phobos 源码
 `IsSecondary(index)` 的默认规则 `index != 0`：槽位 0 是主武器，槽位 1 及以上是

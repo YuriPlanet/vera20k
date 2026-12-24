@@ -34,7 +34,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::armor::ArmorId;
 use crate::rules::locomotor_type::SpeedType;
-use crate::rules::object_type::{ObjectType, WEAPON_SLOT_SECONDARY};
+use crate::rules::object_type::{ObjectType, WEAPON_COUNT_LIMIT, WEAPON_SLOT_SECONDARY};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
 use crate::rules::warhead_type::WarheadType;
@@ -1234,6 +1234,18 @@ fn airstrike_secondary_selected(
     }
 }
 
+const SECONDARY_CAN_TARGET_WORDS: usize = (WEAPON_COUNT_LIMIT as usize + 63) / 64;
+
+fn mark_secondary_candidate(bits: &mut [u64; SECONDARY_CAN_TARGET_WORDS], index: i32) {
+    let index = index as usize;
+    bits[index / 64] |= 1u64 << (index % 64);
+}
+
+fn is_secondary_candidate(bits: &[u64; SECONDARY_CAN_TARGET_WORDS], index: i32) -> bool {
+    let index = index as usize;
+    bits[index / 64] & (1u64 << (index % 64)) != 0
+}
+
 /// Phobos `TechnoTypeExt::SelectMultiWeapon` hook at `0x6F3428`:
 /// returns `Some(index)` when its own selection handled the target, `None`
 /// (`-1` in native) to continue the stock ladder. The hook's ForceWeapon arm
@@ -1251,15 +1263,17 @@ fn select_multi_weapon<'r>(
     if obj.is_gattling || (obj.turret_count > 0 && obj.gunner) {
         return None;
     }
-    let weapon_count = obj.weapon_count.min(obj.multi_weapon_select_count);
+    let weapon_count = obj
+        .weapon_count
+        .min(obj.multi_weapon_select_count)
+        .min(WEAPON_COUNT_LIMIT);
     if weapon_count < 2 {
         return Some(0);
     }
     if weapon_count == 2 {
         return None;
     }
-    let count = weapon_count as usize;
-    let mut secondary_can_targets = vec![false; count];
+    let mut secondary_can_targets = [0u64; SECONDARY_CAN_TARGET_WORDS];
     if let TargetFacts::Techno {
         obj: target_obj,
         kind,
@@ -1295,11 +1309,11 @@ fn select_multi_weapon<'r>(
                 continue;
             }
             let Some(weapon) = get_weapon(index) else {
-                secondary_can_targets[index as usize] = true;
+                mark_secondary_candidate(&mut secondary_can_targets, index);
                 continue;
             };
             if weapon.never_use {
-                secondary_can_targets[index as usize] = true;
+                mark_secondary_candidate(&mut secondary_can_targets, index);
                 continue;
             }
             let warhead = rules.weapon_warhead(weapon);
@@ -1330,12 +1344,12 @@ fn select_multi_weapon<'r>(
                 if multi_weapon_can_fire(rules, attacker, target, extra_check, weapon) {
                     return Some(index);
                 }
-                secondary_can_targets[index as usize] = true;
+                mark_secondary_candidate(&mut secondary_can_targets, index);
             }
         }
     }
     for index in 0..weapon_count {
-        if secondary_can_targets[index as usize] {
+        if is_secondary_candidate(&secondary_can_targets, index) {
             continue;
         }
         let Some(weapon) = get_weapon(index) else {

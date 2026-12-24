@@ -619,13 +619,34 @@ pub fn turret_guard_weapon_range(
         // weapon reads as 0 here.
         slot(entity.current_weapon_number())
     } else if !obj.is_gattling && rules.phobos() && obj.multi_weapon {
-        // Phobos `GetMultiWeaponRange`: the widest of the selectable slots
-        // `0..min(WeaponCount, MultiWeapon.SelectCount)`, starting from 0.
-        let count = obj.weapon_count.min(obj.multi_weapon_select_count).max(0);
-        (0..count).fold(0, |range, index| range.max(slot(index)))
+        // Phobos `GetGuardRange` hook (`0x707E63`): `!IsGattling` guards its
+        // `GetMultiWeaponRange` arm.
+        multi_weapon_range(entity, obj, entities, rules, interner)
     } else {
         slot(0).max(slot(1))
     }
+}
+
+/// Phobos `GetMultiWeaponRange` (`Hooks.cpp:1931..1950`): the widest range of
+/// the selectable slots `0..min(WeaponCount, MultiWeapon.SelectCount)`, or
+/// `-1` when `MultiWeapon` is off. The `0x6F90DE` walk-bound hook calls it
+/// whenever `MultiWeapon` is on, without an `IsGattling` guard; its caller
+/// owns the Phobos switch and `-1` fallback.
+pub fn multi_weapon_range(
+    entity: &GameEntity,
+    obj: &ObjectType,
+    entities: &crate::sim::entity_store::EntityStore,
+    rules: &crate::rules::ruleset::RuleSet,
+    interner: &StringInterner,
+) -> i32 {
+    if !obj.multi_weapon {
+        return -1;
+    }
+    let slot = |index: i32| {
+        super::combat_weapon::weapon_range(entity, obj, index, entities, rules, interner)
+    };
+    let count = obj.weapon_count.min(obj.multi_weapon_select_count).max(0);
+    (0..count).fold(0, |range, index| range.max(slot(index)))
 }
 
 /// `TechnoClass::GetGuardRange`'s weapon fallback for this game: Phobos'

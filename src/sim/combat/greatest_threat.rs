@@ -874,8 +874,10 @@ fn is_early_return_ring(ring: i32, radius: i32) -> bool {
 /// `GetWeaponRange(CurrentWeaponNumber)` for a non-Gattling type with
 /// `TurretCount > 0` (`0x006F9068..0x006F908E`), else `GuardRange` for an
 /// underwater, organic, self-healing type (`0x006F9090..0x006F90DC`), else
-/// the wider range of weapon slots 0/1. The selected range and AirRangeBonus
-/// each truncate to cells toward zero, then the bound adds both and one cell.
+/// Phobos' `GetMultiWeaponRange` when `MultiWeapon` is on (`0x6F90DE` hook,
+/// with no `IsGattling` guard), else the wider range of weapon slots 0/1. The
+/// selected range and AirRangeBonus each truncate to cells toward zero, then
+/// the bound adds both and one cell.
 /// This bounds the SEARCH; the candidate's own InRange still gates acceptance.
 /// An occupied building replaces that prior bound with one ring beyond its
 /// reach (`0x006F917D..0x006F91A7`; tools/garrison_oracle/weapon_range.json).
@@ -903,6 +905,13 @@ fn scan_radius_cells(
                 )
             } else if obj.underwater && obj.organic && obj.self_healing {
                 obj.guard_range.map_or(0, |range| range.to_bits() >> 8)
+            } else if rules.phobos() && obj.multi_weapon {
+                // Phobos hook `0x6F90DE` replaces the zero-radius fallback
+                // with `GetMultiWeaponRange` whenever `MultiWeapon` is on;
+                // unlike GetGuardRange's hook it has no `IsGattling` guard.
+                crate::sim::combat::threat_range::multi_weapon_range(
+                    scanner, obj, entities, rules, interner,
+                )
             } else {
                 weapon_range
             };

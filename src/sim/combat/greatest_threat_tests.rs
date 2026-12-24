@@ -371,6 +371,61 @@ fn guarding_ifv_scans_to_its_selected_gunners_range() {
     }
 }
 
+/// Phobos `0x6F90DE` replaces the zero-radius walk fallback with
+/// `GetMultiWeaponRange` whenever `MultiWeapon` is on, without the
+/// `!IsGattling` guard its `GetGuardRange` hook has. A gattling MultiWeapon
+/// scanner must therefore bound its walk by the widest selectable slot
+/// (`SelectCount=3`, range 10) rather than stock slots 0/1 (range 6).
+#[test]
+fn gattling_multi_weapon_scan_bound_uses_multi_weapon_range() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [VehicleTypes]\n0=GATT\n\
+         [GATT]\nStrength=100\nIsGattling=yes\nMultiWeapon=yes\nWeaponCount=4\n\
+         MultiWeapon.SelectCount=3\nWeapon1=SHORT\nWeapon2=MEDIUM\nWeapon3=LONG\nWeapon4=TINY\n\
+         [WeaponTypes]\n0=SHORT\n1=MEDIUM\n2=LONG\n3=TINY\n\
+         [SHORT]\nRange=4\nDamage=10\nROF=20\nProjectile=SHOT\nWarhead=AP\n\
+         [MEDIUM]\nRange=6\nDamage=10\nROF=20\nProjectile=SHOT\nWarhead=AP\n\
+         [LONG]\nRange=10\nDamage=10\nROF=20\nProjectile=SHOT\nWarhead=AP\n\
+         [TINY]\nRange=2\nDamage=10\nROF=20\nProjectile=SHOT\nWarhead=AP\n\
+         [SHOT]\nInviso=yes\nAG=yes\nAA=no\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    let object = rules.object("GATT").unwrap();
+    assert!(object.is_gattling && object.multi_weapon);
+    let scanner = GameEntity::test_default(1, "GATT", "Test", 0, 0);
+    let entities = EntityStore::new();
+    let interner = test_interner();
+    assert_eq!(
+        crate::sim::combat::threat_range::multi_weapon_range(
+            &scanner, object, &entities, &rules, &interner,
+        ),
+        10 * 256,
+        "GetMultiWeaponRange covers selectable slots 0..3"
+    );
+    assert_eq!(
+        crate::sim::combat::threat_range::guard_weapon_range(
+            &scanner, object, &entities, &rules, &interner,
+        ),
+        6 * 256,
+        "GetGuardRange's Phobos hook keeps its !IsGattling guard"
+    );
+    assert_eq!(
+        scan_radius_cells(
+            &scanner,
+            object,
+            &rules,
+            ScanRange::CanFireAt,
+            6 * 256,
+            &entities,
+            &interner,
+        ),
+        11,
+        "the 0x6F90DE walk bound takes range 10 plus the one-cell ring"
+    );
+}
+
 #[test]
 fn air_prepass_mask_uses_resolved_ifv_slot_elite_fallback_and_gattling_pair() {
     let rules = RuleSet::from_ini(&IniFile::from_str(

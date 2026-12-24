@@ -834,6 +834,29 @@ impl RulesPassProcessor {
         Some(Some(self.resolved_type_key(family, index)))
     }
 
+    /// Phobos `Valueable<T>::Read<true>` for a layered scalar reference:
+    /// `ReadString` must return a non-empty value (missing and empty entries
+    /// keep the prior layer), `none`/`<none>` (`IsBlank`) store the null pointer
+    /// (`Some(None)`), and every other name — including `<default>` — goes to
+    /// `FindOrAllocate`. `None` means the key did not decide this layer.
+    pub(super) fn resolve_scalar_valueable_from(
+        &mut self,
+        section: &IniSection,
+        key: &str,
+        family: RulesTypeFamily,
+        capacity: usize,
+    ) -> Option<Option<String>> {
+        let incoming = section.read_string(key, "", capacity);
+        if incoming.is_empty() {
+            return None;
+        }
+        if is_native_none_type_name(&incoming) {
+            return Some(None);
+        }
+        let index = self.find_or_allocate(family, &incoming)?;
+        Some(Some(self.resolved_type_key(family, index)))
+    }
+
     /// Preserve the actual entry when its stored name alone is ambiguous.
     pub(super) fn resolve_scalar_index_from(
         &mut self,
