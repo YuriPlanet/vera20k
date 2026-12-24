@@ -78,6 +78,15 @@ pub fn skirmish_placeable_type<'a>(
     }
 }
 
+/// Upgrades target the clicked host cell even if a mod gives them a large foundation.
+pub fn cheat_building_origin(object: &ObjectType, cursor: (u16, u16)) -> (u16, u16) {
+    if object.building_upgrade().host().is_some() {
+        cursor
+    } else {
+        object.foundation.placement_origin_at_cursor(cursor)
+    }
+}
+
 fn cheat_building_admits(
     sim: &Simulation,
     object: &ObjectType,
@@ -88,11 +97,6 @@ fn cheat_building_admits(
 ) -> bool {
     if object.building_upgrade().host().is_some() {
         return sim.cheat_upgrade_host_admits(owner, object, cell, rules);
-    }
-    if object.wall
-        && crate::sim::production::linked_wall_overlay_id(object, registry).is_none()
-    {
-        return false;
     }
     can_place_building_at(
         sim.playfield_bounds(),
@@ -206,6 +210,13 @@ impl Simulation {
         rules: &'a RuleSet,
     ) -> Result<(&'a ObjectType, (u16, u16)), &'static str> {
         let object = skirmish_placeable_type(rules, type_id, count)?;
+        // Reject an invalid wall before a trainer write can end replay recording.
+        if object.category == ObjectCategory::Building
+            && object.wall
+            && crate::sim::production::linked_wall_overlay_id(object, rules.overlay_registry()).is_none()
+        {
+            return Err("VERA:CheatUnit");
+        }
         let bounds = self.playfield_bounds().ok_or(if at.is_some() {
             "VERA:CheatPointAtMap"
         } else {
@@ -372,15 +383,7 @@ impl Simulation {
     ) -> Result<CheatEffect, &'static str> {
         let registry = rules.overlay_registry();
         let is_upgrade = object.building_upgrade().host().is_some();
-        if object.wall && crate::sim::production::linked_wall_overlay_id(object, registry).is_none()
-        {
-            return Err("VERA:CheatUnit");
-        }
-        let origin = if is_upgrade {
-            (cx, cy)
-        } else {
-            object.foundation.placement_origin_at_cursor((cx, cy))
-        };
+        let origin = cheat_building_origin(object, (cx, cy));
         self.note_revision();
         let mut placed = 0_u16;
         let max_radius = if count > 1_000 {
@@ -625,6 +628,23 @@ Foundation=1x1
                 }
             }
         }
+    }
+
+    #[test]
+    fn malformed_wall_is_rejected_before_marking_the_trainer_modified() {
+        let (mut sim, mut rules) = cheat_building_arena();
+        sim.set_debug_session_context(crate::sim::cheats::DebugSessionContext::Offline);
+        rules.object_mut_for_test("GAWALL").unwrap().to_overlay = None;
+        let cell = Some((10, 10));
+        assert_eq!(
+            sim.can_trainer_spawn_units("GAWALL", 1, cell, None, &rules),
+            Err("VERA:CheatUnit")
+        );
+        assert_eq!(
+            sim.trainer_spawn_units("GAWALL", 1, cell, None, &rules),
+            Err("VERA:CheatUnit")
+        );
+        assert!(!sim.trainer_modified());
     }
 
     #[test]

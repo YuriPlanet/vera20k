@@ -1502,20 +1502,17 @@ impl MatchInputState {
         else {
             return None;
         };
-        if target.is_cheat() {
-            Some(target.owner())
-        } else {
-            target.product_id().map(|_| target.owner())
-        }
+        target.product_id().map(|_| target.owner())
     }
 
-    /// Whether the active placement cursor belongs to the offline Cheat Panel
-    /// rather than a factory's completed product.
+    /// Cheat cursors have a recipient but cannot issue factory placement orders.
+    pub fn cheat_building_owner(&self) -> Option<InternedId> {
+        let target = self.building_placement_view().current?;
+        target.is_cheat().then(|| target.owner())
+    }
+
     pub fn cheat_building_placement(&self) -> bool {
-        matches!(
-            &self.targeting_mode,
-            Some(crate::app::types::TargetingMode::BuildingPlacement(target)) if target.is_cheat()
-        )
+        self.cheat_building_owner().is_some()
     }
 
     /// DispatchPointerExpired7258D0 clears a matching current product
@@ -1866,18 +1863,20 @@ impl MatchInputState {
             &[],
         );
         let alive = |id: &u64| simulation.entities().get(*id).is_some();
-        let targeting = self.targeting_mode.as_ref().map(|mode| match mode {
-            crate::app::types::TargetingMode::BuildingPlacement(target) => {
-                SavedTargeting::BuildingPlacement {
+        // A pending cheat order is transient. Its cursor must disappear with it.
+        let targeting = match self.targeting_mode.as_ref() {
+            Some(crate::app::types::TargetingMode::BuildingPlacement(target)) if !target.is_cheat() => {
+                Some(SavedTargeting::BuildingPlacement {
                     type_id: target.type_id().to_owned(),
                     product_id: target.product_id().filter(alive),
                     owner: simulation.interner().resolve(target.owner()).to_owned(),
-                }
+                })
             }
-            crate::app::types::TargetingMode::SuperWeapon(name) => {
-                SavedTargeting::SuperWeapon(name.clone())
+            Some(crate::app::types::TargetingMode::SuperWeapon(name)) => {
+                Some(SavedTargeting::SuperWeapon(name.clone()))
             }
-        });
+            _ => None,
+        };
         SavedLocalView::new(
             self.view_bookmarks.saved_cells(),
             order,
