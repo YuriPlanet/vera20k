@@ -527,8 +527,9 @@ pub(crate) fn plan_rocket_step(
 /// planned location and tracker bucket then publish; the remaining effects
 /// (including detonation and UnInit) replay in native order, and the working
 /// runtime copy is written back only when the owner survives as a Rocket.
-/// Returns `None` before touching effects when the planned owner is gone;
-/// otherwise returns whether the rocket ended this frame.
+/// Returns `None` before touching pose, tracker or effects when the planned
+/// owner is pending deletion or no longer a Rocket; otherwise returns whether
+/// the rocket ended this frame.
 pub(crate) fn apply_planned_rocket_step(
     sim: &mut Simulation,
     id: u64,
@@ -539,6 +540,9 @@ pub(crate) fn apply_planned_rocket_step(
     frame_effects: &mut FrameEffects<'_>,
 ) -> Option<bool> {
     let frame = sim.session.binary_frame();
+    if sim.object_is_pending_delete(id) {
+        return None;
+    }
     let mut applied = false;
     let Some(()) = sim
         .substrate
@@ -548,6 +552,9 @@ pub(crate) fn apply_planned_rocket_step(
                 .locomotor
                 .as_ref()
                 .is_some_and(|locomotor| locomotor.rocket_runtime().is_some());
+            if !applied {
+                return;
+            }
             if let Some(facing) = plan.facing {
                 hot.body_facing_mut().set(facing, frame);
             }

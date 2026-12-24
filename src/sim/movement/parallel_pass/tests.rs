@@ -2802,6 +2802,99 @@ fn active_rocket_cruise_updates_tracker_cell_pure_and_matches_serial() {
 }
 
 #[test]
+fn rocket_planned_step_declines_after_owner_uninit() {
+    let (mut sim, rules, id) = rocket_cruise_fixture_with(24, 28, true, false);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let plan = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let runtime = sim
+            .substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .rocket_runtime()
+            .unwrap();
+        crate::sim::world::plan_rocket_step(&view, id, runtime).expect("cruise plan")
+    };
+    assert!(plan.has_ordered_effects());
+    sim.uninit_with_context(id, crate::sim::world::UninitContext::new(&rules));
+    assert!(sim.object_is_pending_delete(id));
+    let mut effects = crate::sim::world::FrameEffects::default();
+    let mut bridge_state_changed = false;
+    assert_eq!(
+        crate::sim::world::apply_planned_rocket_step(
+            &mut sim,
+            id,
+            slot,
+            &plan,
+            &rules,
+            &mut bridge_state_changed,
+            &mut effects
+        ),
+        None,
+        "a deferred Rocket step must decline after its owner was uninitialized"
+    );
+    assert!(!bridge_state_changed);
+}
+
+#[test]
+fn rocket_planned_step_declines_without_pose_writes_when_runtime_is_gone() {
+    let (mut sim, rules, id) = rocket_cruise_fixture(24, 28);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let plan = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let runtime = sim
+            .substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .rocket_runtime()
+            .unwrap();
+        crate::sim::world::plan_rocket_step(&view, id, runtime).expect("cruise plan")
+    };
+    assert!(
+        plan.facing.is_some() || plan.tracker_cell.is_some(),
+        "the plan carries pose or tracker writes"
+    );
+    let entity = sim.substrate.entities.get_mut(id).unwrap();
+    entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Hover));
+    let tracker_before = entity.air_tracker_cell();
+    let facing_before = sim
+        .substrate
+        .entities
+        .body_facing_current(id, sim.session.binary_frame());
+    let mut effects = crate::sim::world::FrameEffects::default();
+    let mut bridge_state_changed = false;
+    assert_eq!(
+        crate::sim::world::apply_planned_rocket_step(
+            &mut sim,
+            id,
+            slot,
+            &plan,
+            &rules,
+            &mut bridge_state_changed,
+            &mut effects
+        ),
+        None
+    );
+    assert!(!bridge_state_changed);
+    let entity = sim.substrate.entities.get(id).unwrap();
+    assert_eq!(entity.air_tracker_cell(), tracker_before);
+    assert_eq!(
+        sim.substrate
+            .entities
+            .body_facing_current(id, sim.session.binary_frame()),
+        facing_before
+    );
+}
+
+#[test]
 fn active_rocket_cruise_marked_location_replays_in_deferred_order_and_matches_serial() {
     let (mut sim, rules, id) = rocket_cruise_fixture_with(24, 28, true, false);
     let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
