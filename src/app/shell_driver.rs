@@ -3276,9 +3276,10 @@ impl App {
 
     pub(super) fn start_skirmish_session(
         state: &mut AppState,
-        session: crate::skirmish_launch::SkirmishLaunchSession,
+        mut session: crate::skirmish_launch::SkirmishLaunchSession,
         clock: &mut impl crate::app::match_bootstrap::MatchSeedClock,
     ) -> anyhow::Result<()> {
+        session.options.apply_fog_start();
         let accepted_random_map = state
             .frontend
             .skirmish_aux

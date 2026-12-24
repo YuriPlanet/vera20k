@@ -45,6 +45,8 @@ def signed_fixture(data):
 
 def package_fixture(package):
     (package / signing.LANGUAGES).mkdir(parents=True)
+    (package / "BundledMods").mkdir()
+    (package / "BundledMods/BullionVault.zip").write_bytes(b"mod")
     (package / "Maps").mkdir()
     (package / "Maps/Arctic_Circle_16_Ice_Passages.map").write_bytes(b"ice crossings")
     (package / "Terrain").mkdir()
@@ -182,6 +184,11 @@ class WindowsSigningTests(unittest.TestCase):
                 signing.prepare(package, staging, "0.2.5", "20261102-120000", "vera20k-check", "ISCC")
             signed = root / "signed"
             shutil.copytree(staging, signed)
+            mod = signed / "BundledMods/BullionVault.zip"
+            mod.write_bytes(b"changed")
+            with self.assertRaisesRegex(RuntimeError, "changed the package contents: BundledMods/BullionVault.zip"):
+                signing.check_payload(signed, staging)
+            mod.write_bytes(b"mod")
             tile_file = signed / "Terrain/vera_ice.mix"
             tile_file.write_bytes(b"changed")
             with self.assertRaisesRegex(RuntimeError, "changed the package contents: Terrain/vera_ice.mix"):

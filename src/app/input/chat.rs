@@ -156,6 +156,8 @@ pub enum SkirmishCommand {
     ToggleReveal,
     /// `/power`: toggles infinite power for the local house.
     TogglePower,
+    /// `/repair`: toggles automatic repair of the local house's structures.
+    ToggleRepair,
     /// `/ai income <pct>`: scales a computer house's deposit income.
     AiIncome(u16),
     /// `/ore`: toggles the trainer's infinite ore.
@@ -205,6 +207,8 @@ pub fn parse_skirmish_command(line: &str) -> Result<SkirmishCommand, &'static st
         SkirmishCommand::BuildAnywhere(words.next().map(parse_on_off).transpose()?)
     } else if name.eq_ignore_ascii_case("power") || name.eq_ignore_ascii_case("infinitepower") {
         SkirmishCommand::TogglePower
+    } else if name.eq_ignore_ascii_case("repair") || name.eq_ignore_ascii_case("autorepair") {
+        SkirmishCommand::ToggleRepair
     } else if name.eq_ignore_ascii_case("reveal")
         || name.eq_ignore_ascii_case("map")
         || name.eq_ignore_ascii_case("fullmap")
@@ -2081,6 +2085,14 @@ mod tests {
         assert_eq!(
             parse_skirmish_command("/infinitepower"),
             Ok(SkirmishCommand::TogglePower)
+        );
+        assert_eq!(
+            parse_skirmish_command("/repair"),
+            Ok(SkirmishCommand::ToggleRepair)
+        );
+        assert_eq!(
+            parse_skirmish_command("/autorepair"),
+            Ok(SkirmishCommand::ToggleRepair)
         );
         assert_eq!(
             parse_skirmish_command("/fullmap"),

@@ -2840,6 +2840,14 @@ impl ShellCaptureSession {
     pub fn prepare_state(&mut self, host: &mut dyn ShellCaptureHost) {
         {
             let owners = host.owners_mut();
+            if self.request.advanced_profile
+                || matches!(
+                    self.request.checkpoint,
+                    ShellCaptureCheckpoint::PlayProfiles { .. }
+                )
+            {
+                owners.settings.enable_play_profiles();
+            }
             if self.request.advanced_profile {
                 owners
                     .settings

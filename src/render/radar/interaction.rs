@@ -163,7 +163,7 @@ fn tracker_object_signed_cell(
     // (captured as `RadarFacts::navigation_cell_words`). A moving Foot's navigation
     // head can precede its physical Object+48 cell. Do not perform a Map
     // lookup here: the handler clamps these words first.
-    let cell = frame.object(stable_id)?.radar().navigation_cell_words?;
+    let cell = frame.object(stable_id)?.radar_input_cell()?;
     Some((stable_id, cell))
 }
 

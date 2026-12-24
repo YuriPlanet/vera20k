@@ -164,7 +164,8 @@ impl AiFireArm {
             | SuperWeaponKind::SonarPulse
             | SuperWeaponKind::EMPulse
             | SuperWeaponKind::Firestorm
-            | SuperWeaponKind::DropPod => Self::None,
+            | SuperWeaponKind::DropPod
+            | SuperWeaponKind::PsychicGas => Self::None,
         }
     }
 }

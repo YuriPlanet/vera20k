@@ -1785,6 +1785,17 @@ impl HouseState {
                 .is_some_and(|tuning| tuning.smart_macro)
     }
 
+    /// Whether VERA AI's commander holds each kind of base defense to a
+    /// count the threat it has seen sets (`TowerCaps=`,
+    /// `sim::ai_tower_caps`).
+    pub(crate) fn commander_caps_towers(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        self.plays_commander()
+            && self
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .is_some_and(|tuning| tuning.tower_caps)
+    }
+
     /// Whether VERA AI's commander leaves tank bunkers (`Bunker=`) out of
     /// its base defenses (`SkipTankBunkers=`).
     pub(crate) fn commander_skips_tank_bunkers(

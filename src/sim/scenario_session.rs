@@ -1202,6 +1202,14 @@ impl ScenarioSession {
         &self.game_options
     }
 
+    /// Skirmish and network players share the match's Fog of War choice.
+    /// Campaign maps keep their own discovery rules, including in replays.
+    pub fn uses_match_fog(&self) -> bool {
+        self.game_options.fog_of_war
+            && self.rule_policy.bootstrap().uses_multiplayer_rules()
+            && !self.rule_policy.uses_campaign_discovery()
+    }
+
     pub const fn fog_regrow_timer(&self) -> CdTimer {
         self.fog_regrow_timer
     }

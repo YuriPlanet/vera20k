@@ -43,6 +43,7 @@ mod crash;
 mod death_frames;
 mod disk_laser;
 pub use disk_laser::DiskLaserObservation;
+pub(crate) use disk_laser::{DiskLasers, construct_disk_laser, fire_disk_laser};
 #[cfg(all(test, tests_sim_world_c_o))]
 mod disk_laser_tests;
 #[cfg(any(test, feature = "test-support"))] // shared by test groups
@@ -1307,7 +1308,7 @@ pub struct Simulation {
     pub(crate) kamikaze: crate::sim::kamikaze::KamikazeTracker,
     /// DiskLaser Save4A7C10 retains delayed shots; emitted LaserDraws remain
     /// copied presentation facts. This owner has no Logic/Display membership.
-    disk_lasers: disk_laser::DiskLasers,
+    pub(crate) disk_lasers: disk_laser::DiskLasers,
     /// The map's isometric playfield diamond ([Map] Size width + the raw
     /// LocalSize rect), set at map init. Threaded into the cell-rect occupancy
     /// validator's final playfield-corner test (the engine diamond, not a

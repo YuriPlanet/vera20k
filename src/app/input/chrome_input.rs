@@ -391,6 +391,8 @@ fn build(gui: &mut Gui) -> Result<ChromeNodes, Refused> {
     // The full-frame tactical catcher is the fallback: create it after every
     // chrome node so a floating layout's minimap or bar wins an overlap.
     let tactical = catcher(gui, root)?;
+    // A module's window finds the room it may move in by this name.
+    gui.set(tactical, Prop::Name, Value::Text("Battlefield".to_owned()))?;
     Ok(ChromeNodes {
         layer,
         serial: BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,

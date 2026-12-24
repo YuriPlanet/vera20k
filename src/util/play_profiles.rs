@@ -957,22 +957,45 @@ impl FeatureGroup {
 
 /// Resolved menu visibility across Main Menu Options, Skirmish Setup,
 /// Skirmish Game Options, In-Game Pause Menu, and Front-End Esc Menu.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MenuPlan {
     shown: u64,
+    profile_controls: bool,
+}
+
+impl Default for MenuPlan {
+    fn default() -> Self {
+        Self::standard()
+    }
 }
 
 impl MenuPlan {
     pub const ALL_BITS: u64 = (1u64 << UiElement::TOTAL_COUNT) - 1;
     const RULE_BITS: u64 = (1u64 << SkirmishControlKey::ALL.len()) - 1;
 
+    /// Ordinary play exposes all supported options directly, without a picker or editor.
+    pub const fn standard() -> Self {
+        Self {
+            shown: Self::ALL_BITS,
+            profile_controls: false,
+        }
+    }
+
+    pub const fn shows_profiles(self) -> bool {
+        self.profile_controls
+    }
+
     pub const fn simple() -> Self {
-        Self { shown: 0 }
+        Self {
+            shown: 0,
+            profile_controls: true,
+        }
     }
 
     pub const fn full() -> Self {
         Self {
             shown: Self::ALL_BITS,
+            profile_controls: true,
         }
     }
 
@@ -1065,18 +1088,21 @@ impl MenuPlan {
     pub const fn with_element(self, element: UiElement) -> Self {
         Self {
             shown: (self.shown | element.bit()) & Self::ALL_BITS,
+            ..self
         }
     }
 
     pub const fn without_element(self, element: UiElement) -> Self {
         Self {
             shown: self.shown & !element.bit(),
+            ..self
         }
     }
 
     pub const fn with_group(self, group: FeatureGroup) -> Self {
         Self {
             shown: (self.shown | group.bits()) & Self::ALL_BITS,
+            ..self
         }
     }
 

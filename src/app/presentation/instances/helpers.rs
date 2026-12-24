@@ -571,6 +571,58 @@ pub(crate) fn lifted_z_adjust(lift_px: i32, class_term: i32) -> f32 {
     (class_term - lift_px) as f32
 }
 
+/// Only correct recessed pad pixels in columns covered by adjacent cliffs.
+/// Moving the whole building can hide its production animation, and raising
+/// the pad on flat ground can cover infantry walking past a corner.
+/// Draw the correction read-only after the ordinary body so later units
+/// and animations still test against the original depth buffer.
+pub(super) fn yard_pad_overlay(
+    body: &crate::render::batch::SpriteInstance,
+    fixes_original_bugs: bool,
+    construction_yard: bool,
+    foundation: (u16, u16),
+    art: Option<&crate::rules::art_data::ArtEntry>,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    (x, y): (u16, u16),
+) -> Option<crate::render::batch::SpriteInstance> {
+    if !fixes_original_bugs
+        || !construction_yard
+        || foundation != (4, 4)
+        || body.z_gradient & native_z::Z_GRADIENT_ZSHAPE_FLAG == 0
+        // A fade would blend a visible pad pixel twice.
+        || body.draw_state.native_selector_bits() & 6 != 0
+        || !art.is_some_and(|a| a.normal_z_adjust == 0 && a.z_shape_point_move == (0, 0))
+    {
+        return None;
+    }
+    let terrain = terrain?;
+    let cliff = |dx, dy| {
+        terrain
+            .cell(x.saturating_add(dx), y.saturating_add(dy))
+            .is_some_and(|cell| {
+                cell.base_land_type == crate::rules::terrain_rules::LandType::Rock.as_index()
+                    && (cell.template_height >= 4 || cell.render_offset_y < 0)
+            })
+    };
+    // The two front edges project to opposite sides of the anchor. Each
+    // adjacent tile spans two half-tile columns. The outermost centres are
+    // four half-tiles left and right, so the ten columns start at -150 px.
+    let mut columns = 0u32;
+    for i in 0..4 {
+        if cliff(i, 4) {
+            columns |= 0b11 << i;
+        }
+        if cliff(4, i) {
+            columns |= 0b11 << (8 - i);
+        }
+    }
+    (columns != 0).then(|| {
+        let mut overlay = *body;
+        overlay.z_gradient |= columns << native_z::Z_GRADIENT_YARD_PAD_SHIFT;
+        overlay
+    })
+}
+
 /// Extra depth bias carried by every anim SHP draw in the original engine's
 /// standard shape-depth expression, on top of the anim's own `ZAdjust=`.
 pub(crate) const ANIM_DRAW_DEPTH_BIAS_PX: i32 = -2;
@@ -839,6 +891,67 @@ mod tests {
             compute_sprite_depth_params(0.0, 1000.0, 115.0, 0xFF),
             compute_sprite_depth_params(0.0, 1000.0, 100.0, 0)
         );
+    }
+
+    #[test]
+    fn only_default_shaped_construction_yards_get_the_pad_fix() {
+        use crate::map::resolved_terrain::{test_flat_cell, test_grid};
+        use crate::rules::art_data::ArtRegistry;
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::terrain_rules::LandType;
+
+        let art = ArtRegistry::from_ini(&IniFile::from_str(
+            "[YARD]\nFoundation=4x4\n[DEPTH]\nNormalZAdjust=-10\n[MOVED]\nZShapePointMove=30,15\n",
+        ));
+        let yard = art.get("YARD");
+        let terrain = test_grid(16, 16, |x, y| {
+            let mut tile = test_flat_cell(x, y);
+            if (x, y) == (6, 3) {
+                tile.base_land_type = LandType::Rock.as_index();
+                tile.template_height = 4;
+            }
+            if (x, y) == (3, 6) {
+                tile.base_land_type = LandType::Rock.as_index();
+                tile.render_offset_y = -60;
+            }
+            tile
+        });
+        let normal = native_z::pack_building_z_gradient(true, true);
+        let overlay = |base, on, is_yard, size, entry, cell| {
+            let body = crate::render::batch::SpriteInstance {
+                z_gradient: base,
+                z_adjust: -2.0,
+                ..Default::default()
+            };
+            let pad = yard_pad_overlay(&body, on, is_yard, size, entry, Some(&terrain), cell)?;
+            assert_eq!(pad.z_adjust, body.z_adjust);
+            Some(pad.z_gradient)
+        };
+        let pad = |cell| overlay(normal, true, true, (4, 4), yard, cell);
+        let shift = native_z::Z_GRADIENT_YARD_PAD_SHIFT;
+        assert_eq!(pad((2, 2)), Some(normal | (0b0110000110 << shift)));
+        assert_eq!(pad((2, 3)), Some(normal | (0b1100000000 << shift)));
+        assert_eq!(pad((3, 2)), Some(normal | (0b0000000011 << shift)));
+        assert_eq!(pad((8, 8)), None, "flat ground");
+        assert_eq!(pad((12, 12)), None, "map edge");
+        let cell = (2, 2);
+        let fading = crate::render::batch::SpriteInstance {
+            z_gradient: normal,
+            draw_state: crate::render::draw_state::DrawState::translucent(0),
+            ..Default::default()
+        };
+        assert!(yard_pad_overlay(&fading, true, true, (4, 4), yard, Some(&terrain), cell).is_none());
+        assert!(overlay(normal, false, true, (4, 4), yard, cell).is_none());
+        assert!(overlay(normal, true, false, (4, 4), yard, cell).is_none());
+        assert!(overlay(normal, true, true, (2, 2), yard, cell).is_none());
+        for name in ["DEPTH", "MOVED"] {
+            let custom = Some(art.get(name).expect("custom yard art"));
+            assert!(overlay(normal, true, true, (4, 4), custom, cell).is_none());
+        }
+        for (mask, extended) in [(false, true), (true, false), (false, false)] {
+            let base = native_z::pack_building_z_gradient(mask, extended);
+            assert!(overlay(base, true, true, (4, 4), yard, cell).is_none());
+        }
     }
 
     #[test]

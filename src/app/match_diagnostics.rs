@@ -41,6 +41,10 @@ pub struct MatchDiagnosticsState {
     /// Epoch for the tooltip/message/beacon/timer wall-clock (`presentation_now_ms`
     /// = elapsed since match-diagnostics construction).
     wall_clock_epoch: crate::util::time::Instant,
+    /// How finished replay segments are retained on disk. Injected once from
+    /// `VERA.INI`; the compatibility default compresses as before. Kept on the
+    /// app-owned diagnostics owner so no simulation code reads the setting.
+    replay_retention: crate::util::config::ReplayConfig,
     /// Deferred F10/V fog-toggle request when a threaded tick was in flight.
     #[cfg(feature = "debug-tools")]
     pending_toggle_reveal: bool,
@@ -57,6 +61,7 @@ impl Default for MatchDiagnosticsState {
             replay_artifact_sha256: None,
             replay_startup_refusal: None,
             wall_clock_epoch: crate::util::time::Instant::now(),
+            replay_retention: crate::util::config::ReplayConfig::default(),
             #[cfg(feature = "debug-tools")]
             pending_toggle_reveal: false,
         }
@@ -64,6 +69,12 @@ impl Default for MatchDiagnosticsState {
 }
 
 impl MatchDiagnosticsState {
+    /// Set the replay retention policy from the launch's `VERA.INI`. Called
+    /// once when the app state is constructed; no simulation code reads it.
+    pub fn set_replay_retention(&mut self, policy: crate::util::config::ReplayConfig) {
+        self.replay_retention = policy;
+    }
+
     /// Monotonic presentation wall-clock milliseconds for tooltips, messages,
     /// beacon labels, and superweapon timers. Deterministic captures override
     /// it from the committed simulation tick.
@@ -796,7 +807,7 @@ impl MatchDiagnosticsState {
                 let _ = crate::util::file_system::remove_file(&path);
                 return Err(error.context(format!("Diagnostic log: {}", path.display())));
             }
-            prune_old_segments(replays_dir, KEPT_SEGMENTS, KEPT_PLAIN_SEGMENTS);
+            prune_old_segments(&path, self.replay_retention);
             Ok(Some(ReplayLogFlush {
                 path,
                 tick_count: log.ticks.len(),
@@ -829,24 +840,31 @@ impl MatchDiagnosticsState {
     }
 }
 
-/// How many diagnostic segments `replays/` keeps in total, gzip included.
-const KEPT_SEGMENTS: usize = 20;
-/// The newest segments stay as plain JSON for the existing consumers; older
-/// ones are gzipped in place of being dropped straight away.
-const KEPT_PLAIN_SEGMENTS: usize = 5;
-
 use crate::app::recent_replays::segment_age;
 
-/// Keep the newest `keep_plain` segments as JSON, gzip the ones before them,
-/// and delete all but the newest `keep` segments overall. Other files in the
-/// folder are left alone; a failed archive or delete is only logged.
-fn prune_old_segments(replays_dir: &Path, keep: usize, keep_plain: usize) {
+/// Reserve one plain JSON slot for the file just written. A restored match
+/// can finish on a lower tick in the same second, or after a clock change.
+/// History still needs that exact path, regardless of filename sort order.
+fn prune_old_segments(current: &Path, policy: crate::util::config::ReplayConfig) {
+    if !policy.compress {
+        return;
+    }
+    let Some(replays_dir) = current.parent() else {
+        return;
+    };
+    let policy = policy.normalized();
+    let keep = policy.keep_segments - 1;
+    let keep_plain = policy.keep_plain_segments - 1;
     let Ok(entries) = crate::util::file_system::read_dir(replays_dir) else {
         return;
     };
     let mut segments: Vec<_> = entries
         .filter_map(|entry| {
-            let path = entry.ok()?.path();
+            let entry = entry.ok()?;
+            let path = entry.path();
+            if path.file_name() == current.file_name() || !entry.file_type().ok()?.is_file() {
+                return None;
+            }
             let age = segment_age(path.file_name()?.to_str()?)?;
             Some((age, path))
         })
@@ -906,6 +924,14 @@ fn reserve_segment_path(
         } else {
             replays_dir.join(format!("{stem}_{suffix}.json"))
         };
+        // A previous flush can have left a compressed segment or only
+        // its history directory. Both still own this recording name.
+        if crate::util::gzip::archive_path(&path).exists()
+            || crate::app::recent_replays::archive_directory(&path).is_some_and(|dir| dir.exists())
+        {
+            suffix += 1;
+            continue;
+        }
         match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -1239,6 +1265,139 @@ mod tests {
         drop(file);
         assert_eq!(std::fs::read(&path).unwrap(), b"replacement sentinel");
         assert_eq!(ReplayLog::load(&moved).unwrap().header.seed, 0x1234);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[test]
+    fn retention_keeps_the_flushed_path_readable_for_history() {
+        for (label, keep, seconds) in [("same-second", 1, 1234), ("clock-back", 2, 1200)] {
+            let root = test_path(label);
+            let old = diagnostics_with_segment()
+                .flush_to(900, &root, 1234)
+                .unwrap()
+                .unwrap();
+            let mut restored = diagnostics_with_segment();
+            restored.set_replay_retention(crate::util::config::ReplayConfig {
+                compress: true,
+                keep_segments: keep,
+                keep_plain_segments: 1,
+            });
+            let current = restored.flush_to(10, &root, seconds).unwrap().unwrap();
+            assert!(current.path.is_file());
+            assert!(!old.path.exists());
+            assert_eq!(
+                crate::util::gzip::archive_path(&old.path).is_file(),
+                keep == 2
+            );
+            let history =
+                crate::app::recent_replays::archive(&current.path, "match.map", None).unwrap();
+            assert_eq!(ReplayLog::load(&history).unwrap().header.seed, 0x1234);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[test]
+    fn retention_does_not_reuse_an_archived_recording_name() {
+        for keep in [1, 2] {
+            let root = test_path("archive-collision");
+            let first = diagnostics_with_segment()
+                .flush_to(41, &root, 1234)
+                .unwrap()
+                .unwrap();
+            let preserved = if keep == 1 {
+                crate::app::recent_replays::archive(&first.path, "match.map", None).unwrap()
+            } else {
+                crate::util::gzip::archive_path(&first.path)
+            };
+            let mut next = diagnostics_with_segment();
+            next.set_replay_retention(crate::util::config::ReplayConfig {
+                compress: true,
+                keep_segments: keep,
+                keep_plain_segments: 1,
+            });
+            next.flush_to(42, &root, 1234).unwrap().unwrap();
+            assert!(!first.path.exists());
+            let mut last = MatchDiagnosticsState {
+                replay_log: Some(sample_log_with(0xBEEF, "restored.map", 0x5555)),
+                ..Default::default()
+            };
+            let last = last.flush_to(41, &root, 1234).unwrap().unwrap();
+            assert_eq!(last.path, root.join("replay_tick41_1234_1.json"));
+            let archived =
+                crate::app::recent_replays::archive(&last.path, "restored.map", None).unwrap();
+            assert_eq!(ReplayLog::load(&preserved).unwrap().header.seed, 0x1234);
+            assert_eq!(ReplayLog::load(&archived).unwrap().header.seed, 0xBEEF);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    /// With compression explicitly off, prune is a no-op: every segment stays
+    /// plain JSON, so the newest match is identifiable by name/mtime in a file
+    /// manager. This is the behaviour the setting exists to restore.
+    #[test]
+    fn compression_off_keeps_every_segment_as_plain_json() {
+        let root = test_path("replay-retention-off");
+        std::fs::create_dir_all(&root).unwrap();
+        for secs in [100_u64, 200, 300, 400, 500, 600, 700] {
+            let path = root.join(format!("replay_tick41_{secs}.json"));
+            std::fs::write(&path, b"segment").unwrap();
+        }
+        let off = crate::util::config::ReplayConfig {
+            compress: false,
+            keep_segments: 2,
+            keep_plain_segments: 1,
+        };
+        super::prune_old_segments(&root.join("replay_tick41_700.json"), off);
+        let names: Vec<_> = std::fs::read_dir(&root)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names.len(), 7, "nothing is archived or deleted when off");
+        assert!(names.iter().all(|n| n.ends_with(".json")));
+        assert!(names.iter().all(|n| !n.ends_with(".json.gz")));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// With compression on, the policy is honoured: newest `keep_plain` stay
+    /// JSON, older ones are gzipped, and only the newest `keep_segments`
+    /// survive. This proves the previously hardcoded 5/20 are now configurable.
+    #[test]
+    fn compression_on_honours_configured_counts() {
+        let root = test_path("replay-retention-on");
+        std::fs::create_dir_all(&root).unwrap();
+        for secs in [100_u64, 200, 300, 400, 500, 600] {
+            let path = root.join(format!("replay_tick41_{secs}.json"));
+            std::fs::write(&path, b"segment").unwrap();
+        }
+        let on = crate::util::config::ReplayConfig {
+            compress: true,
+            keep_segments: 5,
+            keep_plain_segments: 2,
+        };
+        super::prune_old_segments(&root.join("replay_tick41_600.json"), on);
+        let count = |suffix: &str| {
+            std::fs::read_dir(&root)
+                .unwrap()
+                .filter(|e| {
+                    e.as_ref()
+                        .unwrap()
+                        .file_name()
+                        .to_string_lossy()
+                        .ends_with(suffix)
+                })
+                .count()
+        };
+        assert_eq!(count(".json"), 2, "only keep_plain newest stay plain");
+        assert_eq!(count(".json.gz"), 3, "the older three are gzipped");
+        let oldest = root.join("replay_tick41_100.json");
+        assert!(
+            !oldest.exists(),
+            "segments beyond keep_segments are deleted"
+        );
+        let newest = root.join("replay_tick41_600.json");
+        assert!(newest.exists(), "the newest segment stays plain JSON");
         std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -3166,6 +3166,33 @@ fn started_journal_room(directory: &TestDirectory) -> (RelayServer, ClientSessio
 }
 
 #[test]
+fn local_supervisor_observes_the_real_ordered_frontier() {
+    let directory = TestDirectory::new();
+    let (mut server, _first, _second) = started_journal_room(&directory);
+    assert!(server.local_match_status([0; 16], 0).is_none());
+    let starting = server.local_match_status([5; 16], 0).unwrap();
+    assert_eq!(starting.phase, "starting");
+    assert_eq!(starting.active_sources, 3);
+    server.advance_clock(1000, unix(1000));
+    let running = server.local_match_status([5; 16], 1000).unwrap();
+    assert_eq!(running.phase, "running");
+    assert!(running.head_frame > starting.head_frame);
+    assert!(running.next_sequence >= starting.next_sequence);
+    let ordering = server
+        .rooms
+        .get_mut(&[5; 16])
+        .unwrap()
+        .ordering
+        .as_mut()
+        .unwrap();
+    ordering.storage_failed = true;
+    assert_eq!(
+        server.local_match_status([5; 16], 1000).unwrap().phase,
+        "storage_failed"
+    );
+}
+
+#[test]
 fn a_pull_past_its_senders_budget_is_refused_before_it_reads() {
     let directory = TestDirectory::new();
     let (mut server, _first, mut second) = started_journal_room(&directory);
@@ -3243,6 +3270,9 @@ fn a_player_silent_for_ten_minutes_departs_through_the_stream() {
     );
     server.advance_clock(ABSENT_MS, unix(ABSENT_MS));
     assert_eq!(ordering(&server).active, 1);
+    let retired = server.local_match_status([5; 16], ABSENT_MS).unwrap();
+    assert_eq!(retired.active_sources, 1);
+    assert_eq!(retired.silent_sources & 2, 0);
     server.advance_clock(ABSENT_MS + 1000, unix(ABSENT_MS + 1000));
     assert!(
         ordering(&server)
@@ -3295,8 +3325,13 @@ fn a_player_silent_for_ten_seconds_is_named_to_the_others_until_heard_again() {
     let silent_at = start + SILENT_NOTICE_MS;
     assert_eq!(told_silent(&mut server, &mut first, silent_at - 1), 0);
     assert_eq!(told_silent(&mut server, &mut first, silent_at), 0b10);
+    let retained = server.local_match_status([5; 16], silent_at).unwrap();
+    assert_eq!(retained.active_sources, 3);
+    assert_eq!(retained.silent_sources, 0b10);
     // Any packet ends it: here the silent player's own probe.
     assert_eq!(told_silent(&mut server, &mut second, silent_at + 1), 0);
+    let returned = server.local_match_status([5; 16], silent_at + 1).unwrap();
+    assert_eq!(returned.silent_sources, 0);
     assert_eq!(told_silent(&mut server, &mut first, silent_at + 2), 0);
 }
 

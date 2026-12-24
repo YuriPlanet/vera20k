@@ -559,7 +559,8 @@ pub(crate) fn build_shroud_buffer(
     process_assets.manager().and_then(|assets| {
         // The shroud also shades the outer edge of a fully revealed map.
         // Read its actual cell dimensions even when no path grid exists.
-        let grid = match_state.sim_runtime.runtime()?.simulation.resolved_terrain()?;
+        let sim = &match_state.sim_runtime.runtime()?.simulation;
+        let grid = sim.resolved_terrain()?;
         let shp =
             crate::assets::shp_file::ShpFile::from_bytes(assets.get_ref("shroud.shp")?).ok()?;
         let (frame_pixels, cw, ch) = crate::render::shroud_buffer::extract_shp_brightness(&shp);
@@ -575,7 +576,10 @@ pub(crate) fn build_shroud_buffer(
             [cw, ch],
             crate::render::shroud_buffer::SHROUD_EDGE_LUT,
         );
-        buffer.set_translucent_fog(renderer.gpu.queue(), config.translucent_fog_enabled());
+        buffer.set_translucent_fog(
+            renderer.gpu.queue(),
+            config.translucent_fog_enabled(sim.session()),
+        );
         // Cell47EFE0/47F250 use FOG.SHP's raw A bytes when Scenario0x1000
         // is set. It belongs to this same tactical source, not a sprite atlas.
         let fog = crate::assets::shp_file::ShpFile::from_bytes(assets.get_ref("fog.shp")?).ok()?;
@@ -993,6 +997,11 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         runtime
             .simulation
             .set_input_delay_ticks(state.match_state.control.configured_input_delay_ticks());
+        if let Some(owner) = owner.as_deref() {
+            runtime
+                .simulation
+                .prepare_match_fog_view(owner, &runtime.resources.rules);
+        }
     }
 
     // Map load hands over a world anchor point; the transition applies the
