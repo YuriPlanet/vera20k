@@ -43,6 +43,18 @@ DropshipDelivery=Paradrop  ; or Chrono, or Trigger
 To turn it on for every map of a mode or mod, random maps too, put
 `DropshipCount=1` in `[General]` of the mode INI or `rulesmd.ini`.
 
+To turn it on for every map without a full mod, use a
+[map addition](modding.md#add-to-every-map): an INI file alone in its own
+folder, such as `Mods/Dropship loadout/Dropship loadout.ini`. Pick that folder
+in **Options → Mods**. Its keys beat the map's. Campaigns, Cooperative matches
+and random maps do not apply it.
+
+```ini
+[General]
+DropshipCount=1
+DropshipDelivery=Paradrop
+```
+
 Leave each player something besides the loadout, such as the usual MCV. With
 **Short Game** on, a player without a building or an MCV is out of the match
 as soon as the battle starts, whatever their dropship carries.
@@ -81,6 +93,16 @@ The interaction, frames, tooltip and lights come from FS-21's Phobos pull
 request 2270 ("Dropship Loadout"); VERA20K uses them with or without Phobos
 keys. The picks are a draft until they are accepted: they cost nothing before
 that.
+
+## Install and host a loadout map
+
+Put the map in the `Maps` folder of
+[the VERA20k folder](modding.md#the-vera20k-folder) and restart. Online and on
+LAN only the host needs it: the game offers it to everyone who joins, browser
+players too. A browser player hosts a map of their own from the game folder
+they import: its file must be a `.yrm` or `.mpr` at the top of that folder,
+since a loose `.map` there is not listed. The game draws the map's picture
+itself, so the map needs no preview.
 
 ## The keys
 
