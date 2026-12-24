@@ -737,6 +737,24 @@ impl Simulation {
                 warp.set_state(*next_state);
                 true
             }
+            TeleportStepPlan::ChronoFinish { post_delay } => {
+                let Some(entity) = self.substrate.entities.get_mut(id) else {
+                    return false;
+                };
+                if let Some(warp) = entity.chrono_warp_mut() {
+                    warp.set_warping_in(false);
+                }
+                entity.seldom.warp_in_extra_delay.keep_until(*post_delay);
+                entity.set_archive_target(None);
+                if let Some(runtime) = entity
+                    .locomotor
+                    .as_mut()
+                    .and_then(|locomotor| locomotor.warp_teleport_mut())
+                {
+                    runtime.end_chrono();
+                }
+                true
+            }
             _ => false,
         }
     }

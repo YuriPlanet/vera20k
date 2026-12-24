@@ -846,7 +846,8 @@ impl Simulation {
                 teleport_movement::TeleportStepPlan::ChronoStart { .. }
                 | teleport_movement::TeleportStepPlan::ChronoPending { .. }
                 | teleport_movement::TeleportStepPlan::ChronoWait
-                | teleport_movement::TeleportStepPlan::ChronoAdvance { .. },
+                | teleport_movement::TeleportStepPlan::ChronoAdvance { .. }
+                | teleport_movement::TeleportStepPlan::ChronoFinish { .. },
             ) => {
                 if process_teleport(
                     &mut sim.substrate.entities,

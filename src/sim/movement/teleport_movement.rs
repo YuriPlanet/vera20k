@@ -1364,11 +1364,16 @@ pub(crate) enum TeleportStepPlan {
     /// Active Chronosphere warp timer expiry with no empty attack target: clear
     /// WarpingIn and advance to the next state (state 0 stays 0).
     ChronoAdvance { next_state: u8 },
+    /// Active Chronosphere warp State 7 on a Unit whose NULL destination
+    /// assignment is a no-op: latch Phobos' post-warp freeze, drop the archive
+    /// target and end the warp runtime.
+    ChronoFinish { post_delay: i32 },
 }
 
 /// Pure classifier for an active Chronosphere warp's side-effect-free states:
-/// State 0's start and pending-state transfer, and states 0/1/6 while their
-/// timer still runs. Heavy warp states keep the serial wrapper.
+/// State 0's start and pending-state transfer, states 0/1/6 while their
+/// timer still runs, and State 7 finishing a Unit whose NULL destination
+/// assignment is a no-op. Heavy warp states keep the serial wrapper.
 pub(crate) fn plan_active_chrono_warp_step(
     entry: crate::sim::world::EntryReadContext<'_>,
     id: u64,
@@ -1407,6 +1412,25 @@ pub(crate) fn plan_active_chrono_warp_step(
             (!empty_target).then_some(TeleportStepPlan::ChronoAdvance {
                 next_state: warp.state() + 1,
             })
+        }
+        7 => {
+            if entity.category() != crate::map::entities::EntityCategory::Unit
+                || entity.navigation.nav_com().is_some()
+                || entity.seldom.setter_force_reassign.is_raised()
+                || !entity
+                    .locomotor
+                    .as_ref()
+                    .is_some_and(|locomotor| locomotor.active_kind() == LocomotorKind::Teleport)
+            {
+                return None;
+            }
+            let object = entry.interner.object_type(entity.type_ref(), entry.rules);
+            let post_delay = super::teleport_chrono::chrono_sphere_post_delay(
+                object,
+                entry.rules,
+                warp.pending_state() != 0,
+            );
+            Some(TeleportStepPlan::ChronoFinish { post_delay })
         }
         _ => None,
     }
@@ -1505,6 +1529,12 @@ pub(crate) fn teleport_plan_matches(
             },
             TeleportStepPlan::ChronoAdvance { next_state },
         ) => current_next == *next_state,
+        (
+            TeleportStepPlan::ChronoFinish {
+                post_delay: current_post_delay,
+            },
+            TeleportStepPlan::ChronoFinish { post_delay },
+        ) => current_post_delay == *post_delay,
         (
             TeleportStepPlan::Relocate {
                 destination: current_destination,
