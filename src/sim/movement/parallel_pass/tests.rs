@@ -2128,6 +2128,163 @@ fn rocket_custom_tilt_completion_tracker_add_and_silent_aux_sound_are_pure() {
     assert_eq!(actual, expected, "pure tilt must match serial Process");
 }
 
+fn rocket_cmisl_pause_resubmit_fixture() -> (Simulation, RuleSet, u64) {
+    use crate::util::native_x87::NativeF32Bits;
+    let mut rules = RuleSet::from_ini(&clear_ground_ini(
+        "[AircraftTypes]\n0=ROCKETCM\n\
+         [ROCKETCM]\nStrength=100\nSpeed=10\nSight=5\n",
+    ))
+    .unwrap();
+    let block = &mut rules.missile_spawn.cmisl;
+    block.type_name = "ROCKETCM".to_owned();
+    block.pause_frames = 5;
+    block.tilt_frames = 5;
+    block.pitch_initial = NativeF32Bits::POSITIVE_ZERO;
+    block.pitch_final = NativeF32Bits::POSITIVE_ZERO;
+    block.turn_rate = NativeF32Bits::POSITIVE_ZERO;
+    block.acceleration = NativeF32Bits::POSITIVE_ZERO;
+    let mut sim = rival_arena(&rules, 0xB7);
+    let id = sim
+        .spawn_object("ROCKETCM", "Americans", 10, 10, 0, &rules)
+        .expect("cmisl rocket");
+    let entity = sim.substrate.entities.get_mut(id).unwrap();
+    entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Rocket));
+    let runtime = entity
+        .locomotor
+        .as_mut()
+        .unwrap()
+        .rocket_runtime_mut()
+        .unwrap();
+    crate::sim::movement::rocket_movement::move_to(
+        runtime,
+        &rules.missile_spawn.cmisl,
+        DriveCoord {
+            x: 12 * 256 + 128,
+            y: 12 * 256 + 128,
+            z: 0,
+        },
+        sim.session.binary_frame(),
+    );
+    (sim, rules, id)
+}
+
+#[test]
+fn rocket_cmisl_pause_resubmit_mark_display_and_mark_are_deferred_in_order() {
+    let (mut sim, rules, id) = rocket_cmisl_pause_resubmit_fixture();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut candidate_copy = candidates.to_vec();
+    let mut rests = 0;
+    let follow_ups_clear = sim.substrate.call_follow_ups.is_empty();
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        follow_ups_clear,
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut candidate_copy,
+    );
+    assert_eq!(candidate_copy[0].outcome, Motion::Skipped);
+    assert_eq!(
+        plans.deferred(),
+        &[0],
+        "the CMisl pause resubmit is planned rather than run serially"
+    );
+    let plan = plans
+        .planned_rocket(0)
+        .expect("CMisl pause mark/display effects are planned")
+        .clone();
+    assert!(
+        matches!(
+            plan.effects.as_slice(),
+            [
+                crate::sim::world::RocketEffect::Anim { name: takeoff, .. },
+                crate::sim::world::RocketEffect::Mark { put: false },
+                crate::sim::world::RocketEffect::SubmitDisplay,
+                crate::sim::world::RocketEffect::Mark { put: true },
+            ] if takeoff == "V3TAKOFF"
+        ),
+        "the planned effects keep native order: {:?}",
+        plan.effects
+    );
+    assert_eq!(
+        plan.location, None,
+        "the pause resubmit keeps the old location, so every effect runs with no SetLocation between them"
+    );
+    assert!(crate::sim::world::apply_planned_rocket_step(
+        &mut sim, id, slot, &plan, &rules
+    ));
+
+    let (mut serial, serial_rules, serial_id) = rocket_cmisl_pause_resubmit_fixture();
+    serial.process_rocket(
+        serial_id,
+        &serial_rules,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let actual_runtime = sim
+        .substrate
+        .entities
+        .get(id)
+        .unwrap()
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .rocket_runtime()
+        .unwrap()
+        .clone();
+    let expected_runtime = serial
+        .substrate
+        .entities
+        .get(serial_id)
+        .unwrap()
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .rocket_runtime()
+        .unwrap()
+        .clone();
+    assert_eq!(actual_runtime, expected_runtime);
+    assert_eq!(
+        sim.substrate.entities.status(id).unwrap().cell_marked(),
+        serial
+            .substrate
+            .entities
+            .status(serial_id)
+            .unwrap()
+            .cell_marked(),
+        "the deferred Mark(UP)/Mark(DOWN) pair leaves the same foot mark"
+    );
+    assert_eq!(
+        sim.display_draw_order(Some(&rules)),
+        serial.display_draw_order(Some(&serial_rules)),
+        "SubmitDisplay rebuilds the same display order"
+    );
+    let actual_anims: Vec<_> = sim
+        .substrate
+        .anims
+        .iter()
+        .map(|(_, anim)| anim.clone())
+        .collect();
+    let expected_anims: Vec<_> = serial
+        .substrate
+        .anims
+        .iter()
+        .map(|(_, anim)| anim.clone())
+        .collect();
+    assert_eq!(actual_anims, expected_anims);
+}
+
 fn rocket_cruise_fixture(start_rx: u16, destination_rx: u16) -> (Simulation, RuleSet, u64) {
     use crate::sim::arena_fixture::rival_arena_with_size;
     use crate::util::native_x87::NativeF32Bits;
