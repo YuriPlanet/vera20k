@@ -1717,6 +1717,17 @@ pub struct ObjectType {
     /// was explicitly given. Default **yes**; stock `rulesmd.ini` opts 17 types
     /// out ("Won't try to pick up own targets").
     pub can_passive_acquire: bool,
+    /// `Doggie=` (TechnoType key read by the ordered reader; default false).
+    /// Drives the existing infantry dog guard/panic flags: a type that sets it
+    /// takes `NotHuman` and `Fraidycat` behavior without changing a stock type
+    /// that omits the key.
+    pub doggie: bool,
+    /// `DetectionDistance=` (cells, default 0): the detector/targeting radius
+    /// used when the existing detector path falls back to a range.
+    pub detection_distance: i32,
+    /// `CanBeach=` (default false): permits beach landing/movement eligibility
+    /// in addition to the type's MovementZone.
+    pub can_beach: bool,
     /// `SprayAttack=` (TechnoType `+0x691`, read at `0x0071491A`, constructor
     /// 0 at `0x00711104`): the passive-acquire gate's AreaFire test reads
     /// weapon slot 0 instead of 1 (`0x0070DD70`).
@@ -3610,6 +3621,38 @@ impl AbilityFlags {
     }
 }
 
+impl ObjectType {
+    /// Whether `Doggie=` admitted the existing infantry dog guard/panic path.
+    pub const fn doggie_guard_panic(&self) -> bool {
+        self.doggie
+    }
+
+    /// Detector/targeting radius in cells: an explicit `DetectionDistance=`
+    /// wins over the existing building sensor radius fallback; zero leaves the
+    /// stock detector path unchanged.
+    pub fn detection_radius_cells(&self) -> i32 {
+        if self.detection_distance > 0 {
+            self.detection_distance
+        } else {
+            self.psychic_detection_radius
+        }
+    }
+
+    /// Movement/landing eligibility: `CanBeach=` admits beach landing on top of
+    /// the zones that already include the beach row. A stock type without the
+    /// key keeps the zone answer.
+    pub fn can_land_on_beach(&self) -> bool {
+        self.can_beach
+            || matches!(
+                self.movement_zone,
+                crate::rules::locomotor_type::MovementZone::WaterBeach
+                    | crate::rules::locomotor_type::MovementZone::Amphibious
+                    | crate::rules::locomotor_type::MovementZone::AmphibiousCrusher
+                    | crate::rules::locomotor_type::MovementZone::AmphibiousDestroyer
+            )
+    }
+}
+
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "infantry_speed_type_tests.rs"]
 mod infantry_speed_type_tests;
@@ -3667,5 +3710,90 @@ mod simple_deploy_reader_tests {
             );
             assert!(object.is_simple_deployer && object.deploy_to_land);
         }
+    }
+}
+
+#[cfg(all(test, tests_rules_o_z))]
+mod deezire_compat_tests {
+    use crate::rules::{
+        ini_parser::IniFile,
+        ruleset::RuleSet,
+    };
+
+    /// The three generic gamemd keys read from the TechnoType section parse
+    /// at their defaults, and each key affects its existing decision path only
+    /// when authored.
+    #[test]
+    fn deezire_compat_techno_keys_parse_and_affect_decisions() {
+        let ini = IniFile::from_str(
+            "[InfantryTypes]\n0=TESTDOG\n1=PLAIN\n[VehicleTypes]\n0=TESTCARR\n\
+             [TESTDOG]\nDoggie=yes\nDetectionDistance=8\nStrength=100\n\
+             [PLAIN]\nStrength=100\n\
+             [TESTCARR]\nCanBeach=yes\nMovementZone=Water\nStrength=500\n",
+        );
+        let rules = RuleSet::from_ini(&ini).expect("the synthetic rules read");
+
+        let dog = rules
+            .object_in_category(crate::rules::object_type::ObjectCategory::Infantry, "TESTDOG")
+            .expect("TESTDOG reads");
+        assert!(dog.doggie);
+        assert!(dog.doggie_guard_panic());
+        assert!(dog.not_human, "Doggie reaches the existing NotHuman path");
+        assert!(dog.fraidycat, "Doggie reaches the existing panic path");
+        assert_eq!(dog.detection_distance, 8);
+        assert_eq!(dog.detection_radius_cells(), 8);
+
+        let plain = rules
+            .object_in_category(crate::rules::object_type::ObjectCategory::Infantry, "PLAIN")
+            .expect("PLAIN reads");
+        assert!(!plain.doggie);
+        assert!(!plain.doggie_guard_panic());
+        assert!(!plain.not_human, "a stock type omitting Doggie is unchanged");
+        assert!(!plain.fraidycat, "a stock type omitting Doggie is unchanged");
+        assert_eq!(plain.detection_distance, 0);
+        assert_eq!(
+            plain.detection_radius_cells(),
+            plain.psychic_detection_radius,
+            "omitted DetectionDistance keeps the existing detector fallback"
+        );
+
+        let carr = rules
+            .object_in_category(crate::rules::object_type::ObjectCategory::Vehicle, "TESTCARR")
+            .expect("TESTCARR reads");
+        assert!(carr.can_beach);
+        assert!(carr.can_land_on_beach(), "CanBeach admits beach landing");
+        let stock_water = RuleSet::from_ini(&IniFile::from_str(
+            "[VehicleTypes]\n0=WATERSHIP\n[WATERSHIP]\nMovementZone=Water\n",
+        ))
+        .expect("stock water rules read");
+        assert!(
+            !stock_water
+                .object_in_category(
+                    crate::rules::object_type::ObjectCategory::Vehicle,
+                    "WATERSHIP"
+                )
+                .unwrap()
+                .can_land_on_beach(),
+            "a stock Water zone without CanBeach stays unchanged"
+        );
+    }
+
+    /// Key spelling is exact: the non-native `CanPassiveAcquire` does not act
+    /// as the native `CanPassiveAquire` key, and `DetectionDistance` is not
+    /// case-folded into another reader.
+    #[test]
+    fn deezire_compat_keys_use_exact_case_sensitive_names() {
+        let ini = IniFile::from_str(
+            "[VehicleTypes]\n0=EXACT\n[EXACT]\nCanPassiveAcquire=no\n\
+             doggie=yes\ncanbeach=yes\ndetectiondistance=8\n",
+        );
+        let rules = RuleSet::from_ini(&ini).expect("the synthetic rules read");
+        let exact = rules
+            .object_in_category(crate::rules::object_type::ObjectCategory::Vehicle, "EXACT")
+            .expect("EXACT reads");
+        assert!(exact.can_passive_acquire, "misspelled CanPassiveAcquire is not an alias");
+        assert!(!exact.doggie, "key names are case-sensitive");
+        assert!(!exact.can_beach, "key names are case-sensitive");
+        assert_eq!(exact.detection_distance, 0, "key names are case-sensitive");
     }
 }

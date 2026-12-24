@@ -1715,6 +1715,7 @@ pub fn superweapon_launch_cue<'a>(
         | K::EMPulse
         | K::Firestorm
         | K::DropPod
+        | K::PsychicGas
         // Firestorm 2.0 SuperClass::Place case 3 (0x60BE21..0x60BEC6) plays
         // nothing either.
         | K::IonCannon => SuperWeaponLaunchCue::default(),
