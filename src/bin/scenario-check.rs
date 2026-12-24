@@ -34,6 +34,15 @@ fn mission_difficulty(kind: &str) -> Result<Option<i32>> {
 }
 
 fn main() -> Result<()> {
+    // Standalone tools don't inherit the game's larger Windows stack.
+    std::thread::Builder::new()
+        .stack_size(vera20k_core::util::GAME_STACK_BYTES)
+        .spawn(run)?
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+fn run() -> Result<()> {
     let args: Vec<_> = std::env::args_os().collect();
     let [_, retail, folder, kind, map, frames] = args.as_slice() else {
         anyhow::bail!(

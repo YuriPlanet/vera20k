@@ -52,16 +52,18 @@ pub fn check_selected(
     difficulty: Option<i32>,
     frames: NonZeroU32,
 ) -> Result<ScenarioCheck> {
+    let retail = assets.ra2_dir().to_owned();
     let descriptor;
     let (scenario, mode_override) = match difficulty {
         Some(difficulty) => (SelectedScenario::Mission { difficulty }, None),
         None => {
+            // Startup archives omit the map packs mounted by skirmish discovery.
+            vera20k_map::map::scenario_sources::register_loose_yro_archives(&retail, assets)?;
             descriptor = battle_launch(assets, map)?;
             let name = descriptor.session().mode.override_file.clone();
             (SelectedScenario::Battle(&descriptor), Some(name))
         }
     };
-    let retail = assets.ra2_dir().to_owned();
     let mut scene =
         load_selected(&retail, map, 0x5eed, assets, scenario).map_err(anyhow::Error::msg)?;
     ensure!(
@@ -141,27 +143,31 @@ mod tests {
                 "Check.ini",
                 b"[GlobalControls]\nAllowBypassBuildLimit=no,yes,no\n",
             );
-            let mut assets = AssetManager::with_mod_and_ares(
-                &root,
-                Some(dir.path()),
-                MediaArchiveMode::STOCK_DIGITAL,
-                AresSetting::On,
-                &Default::default(),
-            )
-            .unwrap();
-            let scene = load_selected(
-                &root,
-                dir.path().join("Check.map").to_str().unwrap(),
-                1,
-                &mut assets,
-                SelectedScenario::Mission { difficulty: 1 },
-            )
-            .unwrap();
-            let rules = &scene.runtime.resources.rules;
-            assert_eq!(
-                [0, 1, 2].map(|row| rules.ares_ai_bypasses_build_limit(row)),
-                [false, true, false]
-            );
+            let path = dir.path().join("Check.map");
+            for map in ["Check.map", "./Check.map", path.to_str().unwrap()] {
+                let mut assets = AssetManager::with_mod_and_ares(
+                    &root,
+                    Some(dir.path()),
+                    MediaArchiveMode::STOCK_DIGITAL,
+                    AresSetting::On,
+                    &Default::default(),
+                )
+                .unwrap();
+                let scene = load_selected(
+                    &root,
+                    map,
+                    1,
+                    &mut assets,
+                    SelectedScenario::Mission { difficulty: 1 },
+                )
+                .unwrap();
+                let rules = &scene.runtime.resources.rules;
+                assert_eq!(
+                    [0, 1, 2].map(|row| rules.ares_ai_bypasses_build_limit(row)),
+                    [false, true, false],
+                    "mission INI for {map}"
+                );
+            }
         });
     }
 
@@ -247,6 +253,31 @@ mod tests {
             .unwrap();
             assert_eq!(report.mode_override.as_deref(), Some("Custom.ini"));
             assert_eq!((report.steps, report.frames, report.outcome), (3, 3, None));
+        });
+    }
+
+    #[test]
+    fn battle_finds_a_map_by_name_inside_a_mod_pack() {
+        on_game_stack(|| {
+            let Some((root, _)) = retail_assets() else {
+                return;
+            };
+            let dir = crate::assets::asset_manager::test_support::TestDirectory::new("check-pack");
+            dir.write_mix(
+                "CheckMaps.yro",
+                "PackedCheck.MAP",
+                b"[Basic]\nNewINIFormat=4\nMultiplayerOnly=1\nMaxPlayers=2\n\
+                  [Map]\nTheater=TEMPERATE\nSize=0,0,32,32\nLocalSize=2,4,28,22\n\
+                  [Waypoints]\n0=24022\n1=28042\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n",
+            );
+            let mut assets =
+                AssetManager::with_mod(&root, Some(dir.path()), MediaArchiveMode::STOCK_DIGITAL)
+                    .unwrap();
+            assert!(assets.resolve_ref("PackedCheck.MAP").is_none());
+            let report =
+                check_selected(&mut assets, "PackedCheck.MAP", None, NonZeroU32::MIN).unwrap();
+            assert_eq!(report.frames, 1);
+            assert_eq!(report.mode_override.as_deref(), Some("MPBattleMD.ini"));
         });
     }
 

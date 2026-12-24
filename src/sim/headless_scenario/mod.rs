@@ -823,13 +823,7 @@ fn load_with_inputs(
     smudge_placement: crate::sim::smudge_grid::MapSmudgePlacement,
 ) -> Result<HeadlessScenario, HeadlessLoadError> {
     let (slot_launch, campaign, manifest, campaign_speed, logical_map) = match launch {
-        HeadlessLaunch::Mission { .. } => (
-            None,
-            None,
-            None,
-            None,
-            Some(crate::map::source::portable_map_name(map_file_name)),
-        ),
+        HeadlessLaunch::Mission { .. } => (None, None, None, None, None),
         HeadlessLaunch::Slots(launch) => (Some(launch), None, None, None, None),
         HeadlessLaunch::Campaign {
             launch,
@@ -838,7 +832,6 @@ fn load_with_inputs(
             logical_map,
         } => (None, Some(launch.start), manifest, game_speed, logical_map),
     };
-    let logical_map = logical_map.unwrap_or(map_file_name);
     let loaded_map =
         crate::map::source::load_map_by_name_or_path_with_assets(retail_dir, map_file_name, assets)
             .map_err(|error| match manifest {
@@ -849,6 +842,18 @@ fn load_with_inputs(
                 None => HeadlessLoadError::Runtime(format!("load map {map_file_name}: {error}")),
             })?;
     let source = loaded_map.source;
+    // A loose mission may be given as a relative or absolute path. Its
+    // optional INI is a game filename in the selected provider either way.
+    let logical_map = match (launch, &source) {
+        (
+            HeadlessLaunch::Mission { .. },
+            crate::map::source::LoadedMapSource::Loose { path, .. },
+        ) => path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(map_file_name),
+        _ => logical_map.unwrap_or(map_file_name),
+    };
     if let Some(stage) = manifest {
         let (_, digest) = source.physical_identity().ok_or_else(|| {
             stage.map_error(
