@@ -523,9 +523,9 @@ RFC 0001 section 6i's read surface (claims and orders are separate work):
   module tells a factory's product, a passenger or a garrison from what stands
   on the map (`find` over objects lists both).
 - `Visible` checks the viewpoint house's sight, cloak detection and sensors.
-  Under Fog of War, simulation modules use current sight. In local skirmishes
-  the player interface also includes the 25% bonus to mobile unit sight on
-  explored ground. `Engage` returns an `EngageResult` after checking
+  Under Fog of War, simulation modules use current sight. In skirmish, LAN
+  and online matches, each player’s interface also includes the 25% bonus
+  to mobile unit sight on explored ground. `Engage` returns an `EngageResult` after checking
   firing eligibility without range, the selected warhead's `Verses` against
   the target's armor, then range.
   `Query.viewpoint` may be an object: `Engage` reads for it, house viewpoint

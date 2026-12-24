@@ -599,10 +599,7 @@ pub fn render_game<S>(
             fog_options,
             times.radar_ms,
         );
-        shroud_buf.animate_mist(
-            state.renderer.gpu.queue(),
-            view.session().uses_local_skirmish_fog(),
-        );
+        shroud_buf.animate_mist(state.renderer.gpu.queue(), view.session().uses_match_fog());
     }
 
     // One A plane feeds the world palette blitters, surface lines and A-gated

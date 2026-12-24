@@ -1197,11 +1197,10 @@ impl ScenarioSession {
         &self.game_options
     }
 
-    /// Local skirmish sight and its presentation share the admitted
-    /// discovery rules, including when resuming a match.
-    pub fn uses_local_skirmish_fog(&self) -> bool {
+    /// Skirmish and network players share the match's Fog of War choice.
+    /// Campaign maps keep their own discovery rules, including in replays.
+    pub fn uses_match_fog(&self) -> bool {
         self.game_options.fog_of_war
-            && !self.execution_topology().is_lockstep()
             && self.rule_policy.bootstrap().uses_multiplayer_rules()
             && !self.rule_policy.uses_campaign_discovery()
     }
