@@ -101,8 +101,9 @@ Put the map in the `Maps` folder of
 LAN only the host needs it: the game offers it to everyone who joins, browser
 players too. A browser player hosts a map of their own from the game folder
 they import: its file must be a `.yrm` or `.mpr` at the top of that folder,
-since a loose `.map` there is not listed. The game draws the map's picture
-itself, so the map needs no preview.
+since a loose `.map` there is not listed. The desktop game draws the map's
+picture itself. The browser build shows only the map's own preview, so save
+one in the map when browser players will join.
 
 ## The keys
 
