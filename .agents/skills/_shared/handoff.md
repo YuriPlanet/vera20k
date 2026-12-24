@@ -6,7 +6,8 @@ Main checkout `E:/Projects/vera20k-autoplay` was untouched (other tasks' dirty
 state preserved).
 
 Current checkpoint: **Cheat Panel building placement implemented, critic-reviewed
-and validated**; ready for PR against `YuriPlanet/vera20k` `main`.
+and validated**; PR opened at https://github.com/YuriPlanet/vera20k/pull/6824
+against `YuriPlanet/vera20k` `main`.
 
 - Player-visible chain: **Unit Spawner → BLD filter → armed foundation cursor →
   left-click placement → buildings/ring packing**, plus `/spawn <BuildingID> N`
@@ -29,5 +30,5 @@ and validated**; ready for PR against `YuriPlanet/vera20k` `main`.
   compilation. Critic found no blocking issues; direct replay round-trip,
   cheat-preview admission and cancellation-path unit tests remain as coverage
   gaps for follow-up.
-- Next safe action: push `feature/cheat-buildings` to `origin` and open the PR
-  against `YuriPlanet/vera20k` `main`.
+- Next safe action: address upstream PR review feedback if any; do not merge
+  without maintainer approval.
