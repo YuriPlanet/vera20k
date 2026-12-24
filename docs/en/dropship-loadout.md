@@ -400,7 +400,8 @@ Each Modern look bundles a colour palette with its own original backdrop
 scene. The looks change only the presentation (the backdrop scene and its
 grade, glass plates, accent trim, cards, placeholders, buttons and
 scrollbar); the layout, gameplay and the green/blue/red/yellow/violet
-highlight meanings stay the same.
+highlight meanings stay the same. The browser build fetches only the scene a
+screen shows, so the look's plain colour may show for a moment.
 
 | `DropshipStyle=` | Side | Backdrop scene | Look |
 | --- | --- | --- | --- |

@@ -565,51 +565,139 @@ struct Drag {
     active: bool,
 }
 
-/// The embedded 4:3 backdrop scene and its debug label for one Remastered
-/// look. Generated scene art is compiled into the program, like the original
-/// neutral hangar illustration.
+/// The 4:3 backdrop scene and its debug label for one Remastered look.
+/// Generated scene art, like the original neutral hangar illustration. It is
+/// compiled into the program, except that the browser build fetches a look's
+/// scene when a screen opens in it ([`web_backdrop`]): `$scene` is the
+/// embedded bytes or the file.
+macro_rules! remastered_backdrops {
+    ($theme:expr, $scene:ident) => {
+        match $theme {
+            DropshipRemasteredTheme::Hangar => (
+                $scene!("dropship_remastered_hangar.webp"),
+                "remastered hangar",
+            ),
+            DropshipRemasteredTheme::Flightline => (
+                $scene!("dropship_backdrops/allied-flightline.webp"),
+                "allied flightline",
+            ),
+            DropshipRemasteredTheme::CoastalAirbase => (
+                $scene!("dropship_backdrops/allied-coastal-airbase.webp"),
+                "allied coastal airbase",
+            ),
+            DropshipRemasteredTheme::SignalCorps => (
+                $scene!("dropship_backdrops/soviet-signal-corps.webp"),
+                "soviet signal corps",
+            ),
+            DropshipRemasteredTheme::RedAlert => (
+                $scene!("dropship_backdrops/soviet-red-alert.webp"),
+                "soviet red alert",
+            ),
+            DropshipRemasteredTheme::WinterDepot => (
+                $scene!("dropship_backdrops/soviet-winter-depot.webp"),
+                "soviet winter depot",
+            ),
+            DropshipRemasteredTheme::Dominion => (
+                $scene!("dropship_backdrops/yuri-dominion.webp"),
+                "yuri dominion",
+            ),
+            DropshipRemasteredTheme::PsiGrid => (
+                $scene!("dropship_backdrops/yuri-psi-grid.webp"),
+                "yuri psi grid",
+            ),
+            DropshipRemasteredTheme::CliffsideDock => (
+                $scene!("dropship_backdrops/yuri-cliffside-dock.webp"),
+                "yuri cliffside dock",
+            ),
+            DropshipRemasteredTheme::TransportHarbor => (
+                $scene!("dropship_backdrops/amphibious-transport-harbor.webp"),
+                "amphibious transport harbor",
+            ),
+        }
+    };
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 fn remastered_backdrop_source(theme: DropshipRemasteredTheme) -> (&'static [u8], &'static str) {
-    match theme {
-        DropshipRemasteredTheme::Hangar => (
-            include_bytes!("dropship_remastered_hangar.webp"),
-            "remastered hangar",
-        ),
-        DropshipRemasteredTheme::Flightline => (
-            include_bytes!("dropship_backdrops/allied-flightline.webp"),
-            "allied flightline",
-        ),
-        DropshipRemasteredTheme::CoastalAirbase => (
-            include_bytes!("dropship_backdrops/allied-coastal-airbase.webp"),
-            "allied coastal airbase",
-        ),
-        DropshipRemasteredTheme::SignalCorps => (
-            include_bytes!("dropship_backdrops/soviet-signal-corps.webp"),
-            "soviet signal corps",
-        ),
-        DropshipRemasteredTheme::RedAlert => (
-            include_bytes!("dropship_backdrops/soviet-red-alert.webp"),
-            "soviet red alert",
-        ),
-        DropshipRemasteredTheme::WinterDepot => (
-            include_bytes!("dropship_backdrops/soviet-winter-depot.webp"),
-            "soviet winter depot",
-        ),
-        DropshipRemasteredTheme::Dominion => (
-            include_bytes!("dropship_backdrops/yuri-dominion.webp"),
-            "yuri dominion",
-        ),
-        DropshipRemasteredTheme::PsiGrid => (
-            include_bytes!("dropship_backdrops/yuri-psi-grid.webp"),
-            "yuri psi grid",
-        ),
-        DropshipRemasteredTheme::CliffsideDock => (
-            include_bytes!("dropship_backdrops/yuri-cliffside-dock.webp"),
-            "yuri cliffside dock",
-        ),
-        DropshipRemasteredTheme::TransportHarbor => (
-            include_bytes!("dropship_backdrops/amphibious-transport-harbor.webp"),
-            "amphibious transport harbor",
-        ),
+    remastered_backdrops!(theme, include_bytes)
+}
+
+/// The scene for `theme`, or `None` when it does not load. In the browser,
+/// also `None` until its file has arrived.
+fn load_remastered_backdrop(
+    renderer: &crate::app::renderer_state::RendererState,
+    theme: DropshipRemasteredTheme,
+) -> Option<RemasteredBackdrop> {
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    let (bytes, label) = remastered_backdrop_source(theme);
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let fetched = web_backdrop::take(theme)?;
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let (bytes, label) = (fetched.0.as_slice(), fetched.1);
+    let piece = embedded_picture_piece(bytes, label).ok()?;
+    let (texture, entries) = pack_chrome_atlas(
+        &renderer.gpu,
+        &renderer.batch_renderer,
+        "Dropship remastered backdrop",
+        &[piece],
+    )?;
+    Some(RemasteredBackdrop {
+        texture,
+        image: *entries.first()?,
+    })
+}
+
+/// The browser build's scenes: ten pictures no visitor needs all of, so each
+/// is fetched from the package (`pkg/dropship/`, tools/wasm/build.py) the
+/// first time a screen opens in its look. The screen works meanwhile, on the
+/// look's plain colour.
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+mod web_backdrop {
+    use super::DropshipRemasteredTheme;
+    use std::cell::RefCell;
+
+    thread_local! {
+        /// The scene being fetched, then its bytes once until a screen takes
+        /// them. The browser's cache keeps the file for the next match.
+        static SCENE: RefCell<Option<(DropshipRemasteredTheme, Option<Vec<u8>>)>> =
+            const { RefCell::new(None) };
+    }
+
+    /// Ask for `theme`'s scene, in place of any other.
+    pub(super) fn fetch(theme: DropshipRemasteredTheme) {
+        let (file, _) = remastered_backdrops!(theme, stringify);
+        // A literal's `stringify!` keeps its quotes; the package has no folders.
+        let file = file.trim_matches('"').rsplit('/').next().unwrap_or(file);
+        SCENE.set(Some((theme, None)));
+        // Versioned, so a browser keeps it until the next build.
+        let request = crate::render::web_host::fetch_package_file(
+            &format!("dropship/{file}?v={}", env!("VERA20K_NETWORK_BUILD")),
+            false,
+        );
+        wasm_bindgen_futures::spawn_local(async move {
+            match wasm_bindgen_futures::JsFuture::from(request).await {
+                Ok(bytes) => {
+                    let bytes = js_sys::Uint8Array::new(&bytes).to_vec();
+                    SCENE.with_borrow_mut(|scene| {
+                        if let Some((_, arrived)) =
+                            scene.as_mut().filter(|(asked, _)| *asked == theme)
+                        {
+                            *arrived = Some(bytes);
+                        }
+                    });
+                }
+                Err(error) => log::warn!("Could not fetch the loadout scene {file}: {error:?}"),
+            }
+        });
+    }
+
+    /// `theme`'s scene, once, when it has arrived.
+    pub(super) fn take(theme: DropshipRemasteredTheme) -> Option<(Vec<u8>, &'static str)> {
+        let (_, label) = remastered_backdrops!(theme, stringify);
+        SCENE.with_borrow_mut(|scene| {
+            let (_, arrived) = scene.as_mut().filter(|(asked, _)| *asked == theme)?;
+            Some((arrived.take()?, label))
+        })
     }
 }
 
@@ -719,23 +807,13 @@ impl DropshipScreen {
             runtime.resources.rules.general.dropship_remastered_theme,
             side,
         );
-        let remastered_art = if remastered {
-            let (bytes, label) = remastered_backdrop_source(theme);
-            embedded_picture_piece(bytes, label).ok().and_then(|piece| {
-                let (texture, entries) = pack_chrome_atlas(
-                    &renderer.gpu,
-                    &renderer.batch_renderer,
-                    "Dropship remastered backdrop",
-                    &[piece],
-                )?;
-                Some(RemasteredBackdrop {
-                    texture,
-                    image: *entries.first()?,
-                })
-            })
-        } else {
-            None
-        };
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        if remastered {
+            web_backdrop::fetch(theme);
+        }
+        let remastered_art = remastered
+            .then(|| load_remastered_backdrop(renderer, theme))
+            .flatten();
         // VERA's look keys for the House's country (PR 2270's art keys).
         let look = sim
             .houses()
@@ -748,8 +826,14 @@ impl DropshipScreen {
                     .look(sim.interner().resolve(state.house_type_id()))
             })
             .unwrap_or_default();
-        // Modern draws it only in place of a backdrop that did not load.
-        let native_art = !remastered || remastered_art.is_none();
+        // Modern draws it only in place of a backdrop that did not load. In
+        // the browser the backdrop is still on its way here.
+        let fetched = cfg!(all(
+            feature = "wasm",
+            target_arch = "wasm32",
+            target_os = "unknown"
+        ));
+        let native_art = !remastered || (remastered_art.is_none() && !fetched);
         let art = assets.filter(|_| native_art).and_then(|assets| {
             let palette = load_palette(assets, look.palette.as_deref().unwrap_or("DROPSHIP.PAL"))?;
             let background = look
@@ -3987,6 +4071,12 @@ fn render_remastered(
     use crate::ui::shell::pause_menu::PauseMenuButtonState;
     let now = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     let renderer = &state.renderer;
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    if let Some(screen) = state.match_state.dropship_screen.as_mut()
+        && screen.remastered_art.is_none()
+    {
+        screen.remastered_art = load_remastered_backdrop(renderer, screen.theme);
+    }
     let Some(screen) = state.match_state.dropship_screen.as_ref() else {
         return;
     };
