@@ -71,7 +71,14 @@ pub(crate) struct CommittedSavedGame {
     pub(crate) elapsed_clock: crate::app::match_runtime::frame_pacer::ScenarioElapsedClock,
 }
 
+pub(crate) struct PreparedSavedStage1 {
+    candidate: PreparedSavedResources,
+    terrain_grid: TerrainGrid,
+    csf: Option<crate::assets::csf_file::CsfFile>,
+}
+
 impl PreparedSavedGame {
+    #[allow(dead_code)]
     pub(crate) fn from_repository(
         view: SavedGamePreparationView<'_>,
         assets: &mut AssetManager,
@@ -85,7 +92,8 @@ impl PreparedSavedGame {
             .read(path)
             .map_err(PreparedLoadError::ReadFile)?;
         assets.prepare_saved_load(|assets| {
-            Self::prepare(&bytes, &view, assets, gpu, batch, detail_level)
+            let stage1 = Self::prepare_stage1(&bytes, &view, assets)?;
+            Self::finish_stage2(stage1, assets, gpu, batch, detail_level)
         })
     }
 
@@ -181,15 +189,49 @@ impl PreparedSavedGame {
         })
     }
 
-    fn prepare(
+    /// CPU-only phase of saved-game loading: deserialize, validate rules and
+    /// map identity, rebuild terrain grid and load string tables. No GPU
+    /// resources are allocated here, so recoverable failures leave the outgoing
+    /// match untouched and callers can safely release outgoing GPU memory
+    /// before calling [`Self::finish_stage2`].
+    pub(crate) fn prepare_stage1(
         bytes: &[u8],
         view: &SavedGamePreparationView<'_>,
+        assets: &mut AssetManager,
+    ) -> Result<PreparedSavedStage1, PreparedLoadError> {
+        let candidate = Self::prepare_resources(bytes, view, assets)?;
+        let terrain = candidate
+            .world
+            .simulation
+            .resolved_terrain()
+            .expect("prepared world terrain");
+        let terrain_grid = build_terrain_grid_from_resolved(
+            terrain,
+            BridgeMiddleTiles::from_theater(&candidate.theater),
+        );
+        let csf = Some(
+            init::load_csf(assets)
+                .map_err(|error| PreparedLoadError::Resources(error.to_string()))?,
+        );
+        Ok(PreparedSavedStage1 {
+            candidate,
+            terrain_grid,
+            csf,
+        })
+    }
+
+    pub(crate) fn finish_stage2(
+        stage1: PreparedSavedStage1,
         assets: &mut AssetManager,
         gpu: &crate::render::gpu::GpuContext,
         batch: &crate::render::batch::BatchRenderer,
         detail_level: u32,
     ) -> Result<Self, PreparedLoadError> {
-        let candidate = Self::prepare_resources(bytes, view, assets)?;
+        let PreparedSavedStage1 {
+            candidate,
+            terrain_grid,
+            csf,
+        } = stage1;
         let PreparedSavedResources {
             world,
             resources,
@@ -205,12 +247,6 @@ impl PreparedSavedGame {
             .simulation
             .resolved_terrain()
             .expect("prepared world terrain");
-        let terrain_grid =
-            build_terrain_grid_from_resolved(terrain, BridgeMiddleTiles::from_theater(theater));
-        let csf = Some(
-            init::load_csf(assets)
-                .map_err(|error| PreparedLoadError::Resources(error.to_string()))?,
-        );
         let tile_atlas = init_helpers::build_tile_atlas(
             assets,
             &theater.lookup,

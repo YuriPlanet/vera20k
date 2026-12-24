@@ -692,39 +692,72 @@ fn restore_save_file(
         ));
     };
     let prepared = (|| {
+        let bytes = state
+            .persistence
+            .repository
+            .read(path)
+            .map_err(PreparedLoadError::ReadFile)?;
         state
             .process_assets
             .initialize_sources_if_needed(&assets)
             .map_err(PreparedLoadError::Resources)?;
-        let rules_owner = state
-            .process_assets
-            .native_rules()
-            .ok_or(PreparedLoadError::MissingRules)?;
         let load_clock = crate::app::match_runtime::frame_pacer::wall_clock_ms;
-        PreparedSavedGame::from_repository(
-            SavedGamePreparationView {
-                repository: &state.persistence.repository,
-                current_simulation: state
+        let detail_level = state
+            .match_state
+            .match_presentation
+            .in_game_options()
+            .detail_level;
+        assets.prepare_saved_load(|assets| {
+            let stage1 = {
+                let rules_owner = state
+                    .process_assets
+                    .native_rules()
+                    .ok_or(PreparedLoadError::MissingRules)?;
+                let view = SavedGamePreparationView {
+                    repository: &state.persistence.repository,
+                    current_simulation: state
+                        .match_state
+                        .sim_runtime
+                        .runtime()
+                        .map(|runtime| &runtime.simulation),
+                    frontend_main: state.random.main(),
+                    rules_owner,
+                    tile_cache: &state.process_assets.tile_variant_selector_cache,
+                    lighting: state.match_state.match_presentation.effects().lighting(),
+                    load_clock: &load_clock,
+                };
+                PreparedSavedGame::prepare_stage1(&bytes, &view, assets)?
+            };
+            #[cfg(target_os = "horizon")]
+            {
+                crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
+                state
                     .match_state
-                    .sim_runtime
-                    .runtime()
-                    .map(|runtime| &runtime.simulation),
-                frontend_main: state.random.main(),
-                rules_owner,
-                tile_cache: &state.process_assets.tile_variant_selector_cache,
-                lighting: state.match_state.match_presentation.effects().lighting(),
-                load_clock: &load_clock,
-            },
-            &mut assets,
-            path,
-            &state.renderer.gpu,
-            &state.renderer.batch_renderer,
-            state
-                .match_state
-                .match_presentation
-                .in_game_options()
-                .detail_level,
-        )
+                    .match_presentation
+                    .drop_outgoing_match_gpu();
+                state.renderer.unit_frame.reset_world_art();
+                state.renderer.terrain_picture.clear();
+                state.shell_art.release_chrome();
+                let submission = state.renderer.gpu.queue().submit(std::iter::empty());
+                let _ = state.renderer.gpu.device().poll(wgpu::PollType::Wait {
+                    submission_index: submission,
+                    timeout: Some(std::time::Duration::from_secs(10)),
+                });
+            }
+            let prepared = PreparedSavedGame::finish_stage2(
+                stage1,
+                assets,
+                &state.renderer.gpu,
+                &state.renderer.batch_renderer,
+                detail_level,
+            )?;
+            if state.renderer.gpu.device_lost().is_some() {
+                return Err(PreparedLoadError::Resources(
+                    "graphics device lost while preparing saved game".into(),
+                ));
+            }
+            Ok(prepared)
+        })
     })();
     // Every recoverable outcome returns this exact process manager. Its save
     // preparation guard has already restored outgoing lookup order on error.

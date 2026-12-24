@@ -1350,6 +1350,20 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     // atlases and their HD twins so GPU memory actually frees before the new
     // match allocates its own.
     state.renderer.terrain_picture.clear();
+    #[cfg(target_os = "horizon")]
+    {
+        state
+            .match_state
+            .match_presentation
+            .drop_outgoing_match_gpu();
+        state.renderer.unit_frame.reset_world_art();
+        state.shell_art.release_chrome();
+        let submission = state.renderer.gpu.queue().submit(std::iter::empty());
+        let _ = state.renderer.gpu.device().poll(wgpu::PollType::Wait {
+            submission_index: submission,
+            timeout: Some(std::time::Duration::from_secs(10)),
+        });
+    }
     state.loading.begin(
         &mut state.match_state.startup,
         &mut state.process_assets,
