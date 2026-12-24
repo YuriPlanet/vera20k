@@ -751,27 +751,7 @@ impl Simulation {
                     self.detach_all(id, false, context);
                 }
             }
-            TunnelState::DugIn => tunnel_dug_in(
-                self.playfield_bounds(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &self.interner,
-                &self.session,
-                &self.fog,
-                &mut self.lifecycle_test_events,
-                &mut self.houses,
-                &mut self.map.zone_grid,
-                &mut self.map.path_grid,
-                &self.map.structure_navigation_cells,
-                &mut self.map.resolved_terrain,
-                &mut self.map.overlay_grid,
-                &mut self.power_states,
-                &self.trigger_runtime,
-                id,
-                coord_z,
-                rules,
-                registry,
-            ),
+            TunnelState::DugIn => self.tunnel_dug_in(id, coord_z, rules, registry),
             TunnelState::Digging => self.tunnel_digging(id, rules, registry, effects),
             TunnelState::PreDigOut => self.tunnel_pre_dig_out(id, rules, registry, effects),
             TunnelState::DiggingOut => {
@@ -917,6 +897,8 @@ pub(crate) struct TunnelStepPlan {
     pub(crate) run_tail: bool,
     pub(crate) surface_dig_out: bool,
     pub(crate) finish_digging_in: bool,
+    pub(crate) dug_in_at_depth: bool,
+    pub(crate) pre_dig_out_ground: bool,
 }
 
 impl TunnelStepPlan {
@@ -934,6 +916,8 @@ impl TunnelStepPlan {
             run_tail: false,
             surface_dig_out: false,
             finish_digging_in: false,
+            dug_in_at_depth: false,
+            pre_dig_out_ground: false,
         }
     }
 
@@ -963,8 +947,9 @@ impl TunnelStepPlan {
 
     /// The step has work the parallel planner only records: a Process
     /// tail, DIG_OUT surface effects, the PreDigIn start DIG_IN effect, the
-    /// DiggingIn completion effects/detach, the Digging arrival branch, or
-    /// the DiggingOut timer-end arrival, committed in the deferred loop.
+    /// DiggingIn completion effects/detach, the Digging arrival branch, the
+    /// DugIn depth transition, the PreDigOut ground transition, or the
+    /// DiggingOut timer-end arrival, committed in the deferred loop.
     pub(crate) const fn has_ordered_effects(&self) -> bool {
         self.run_tail
             || self.surface_dig_out
@@ -972,6 +957,8 @@ impl TunnelStepPlan {
             || self.digging_arrival
             || self.digging_out_arrival
             || self.finish_digging_in
+            || self.dug_in_at_depth
+            || self.pre_dig_out_ground
     }
 }
 
@@ -1050,8 +1037,14 @@ pub(crate) fn plan_tunnel_step(
         }
         TunnelState::DugIn => {
             let depth = tunnel_configured_height(&entry.entities, entry.interner, id, rules);
-            if location.z <= depth || status.cell_marked() || tunnel_follows_parts(entity) {
+            if status.cell_marked() || tunnel_follows_parts(entity) {
                 return None;
+            }
+            if location.z <= depth {
+                return Some(finish(TunnelStepPlan {
+                    dug_in_at_depth: true,
+                    ..TunnelStepPlan::none()
+                }));
             }
             let step = tunnel_movement::vertical_step(
                 tunnel_current_speed(&entry.entities, entry.interner, entry.houses, id, rules),
@@ -1085,8 +1078,14 @@ pub(crate) fn plan_tunnel_step(
         }
         TunnelState::PreDigOut => {
             let ground = tunnel_ground_z(entry.terrain, location);
-            if location.z >= ground || status.cell_marked() || tunnel_follows_parts(entity) {
+            if status.cell_marked() || tunnel_follows_parts(entity) {
                 return None;
+            }
+            if location.z >= ground {
+                return Some(finish(TunnelStepPlan {
+                    pre_dig_out_ground: true,
+                    ..TunnelStepPlan::none()
+                }));
             }
             let step = tunnel_movement::vertical_step(
                 tunnel_current_speed(&entry.entities, entry.interner, entry.houses, id, rules),
@@ -1201,6 +1200,9 @@ pub(crate) fn apply_planned_tunnel_step(
     bridge_state_changed: &mut bool,
     effects: &mut FrameEffects<'_>,
 ) -> bool {
+    if step.dug_in_at_depth {
+        sim.tunnel_dug_in_at_depth(id, rules);
+    }
     if !commit_tunnel_step_fields(
         &mut sim.substrate.entities,
         slot,
@@ -1209,6 +1211,9 @@ pub(crate) fn apply_planned_tunnel_step(
         sim.session.binary_frame(),
     ) {
         return false;
+    }
+    if step.pre_dig_out_ground {
+        sim.tunnel_pre_dig_out_ground(id, rules, effects);
     }
     if step.surface_dig_out {
         sim.tunnel_emit_dig_effects(id, DigEffects::DIG_OUT, rules);
@@ -1332,80 +1337,69 @@ fn tunnel_pre_dig_in(
     );
 }
 
-/// DugIn (`0x00728F86..0x00729030`): at Z -256 or below, Mark(UP) and
-/// Digging; otherwise sink by the vertical step, at most to -256.
-fn tunnel_dug_in(
-    playfield_bounds: Option<PlayfieldBounds>,
-    object_placement_scope_depth: u32,
-    substrate: &mut ObjectSubstrate,
-    interner: &StringInterner,
-    session: &ScenarioSession,
-    fog: &FogState,
-    lifecycle_test_events: &mut LifecycleTestEvents,
-    houses: &mut Houses,
-    zone_grid_slot: &mut Option<ZoneGrid>,
-    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
-    structure_navigation_cells: &StructureNavigationCells,
-    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
-    overlay_grid: &mut Option<OverlayGrid>,
-    power_states: &mut PowerStates,
-    triggers: &TriggerRuntime,
-    id: u64,
-    coord_z: i32,
-    rules: &RuleSet,
-    registry: Option<&OverlayTypeRegistry>,
-) {
-    let Some(location) = tunnel_location(&substrate.entities, resolved_terrain.as_ref(), id) else {
-        return;
-    };
-    let depth = tunnel_configured_height(&substrate.entities, interner, id, rules);
-    if coord_z == depth || location.z <= depth {
-        foot_mark_remove(
-            playfield_bounds,
-            &mut *substrate,
-            interner,
-            &mut *lifecycle_test_events,
-            &mut *zone_grid_slot,
-            &mut *path_grid_slot,
-            structure_navigation_cells,
-            &mut *resolved_terrain,
-            &mut *overlay_grid,
+impl Simulation {
+    /// DugIn (`0x00728F86..0x00729030`): at Z -256 or below, Mark(UP) and
+    /// Digging; otherwise sink by the vertical step, at most to -256.
+    fn tunnel_dug_in(
+        &mut self,
+        id: u64,
+        coord_z: i32,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+    ) {
+        let Some(location) = tunnel_location(
+            &self.substrate.entities,
+            self.map.resolved_terrain.as_ref(),
             id,
+        ) else {
+            return;
+        };
+        let depth = tunnel_configured_height(&self.substrate.entities, &self.interner, id, rules);
+        if coord_z == depth || location.z <= depth {
+            self.tunnel_dug_in_at_depth(id, rules);
+            return;
+        }
+        let step = tunnel_movement::vertical_step(
+            tunnel_current_speed(
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                id,
+                rules,
+            ),
+            rules.general.tunnel_speed,
+        );
+        let z = location.z.wrapping_sub(step).max(depth);
+        tunnel_set_location(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.houses,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            &mut self.map.overlay_grid,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            id,
+            DriveCoord { z, ..location },
             rules,
             registry,
         );
-        tunnel_set_state(&mut substrate.entities, id, TunnelState::Digging);
-        return;
     }
-    let step = tunnel_movement::vertical_step(
-        tunnel_current_speed(&substrate.entities, interner, &*houses, id, rules),
-        rules.general.tunnel_speed,
-    );
-    let z = location.z.wrapping_sub(step).max(depth);
-    tunnel_set_location(
-        playfield_bounds,
-        object_placement_scope_depth,
-        substrate,
-        interner,
-        session,
-        fog,
-        lifecycle_test_events,
-        houses,
-        zone_grid_slot,
-        path_grid_slot,
-        structure_navigation_cells,
-        resolved_terrain,
-        overlay_grid,
-        power_states,
-        triggers,
-        id,
-        DriveCoord { z, ..location },
-        rules,
-        registry,
-    );
-}
 
-impl Simulation {
+    /// The DugIn depth-reaching transition shared by serial Process and the
+    /// deferred ordered commit: leave the foot mark, then enter Digging.
+    pub(crate) fn tunnel_dug_in_at_depth(&mut self, id: u64, rules: &RuleSet) {
+        self.foot_mark_remove(id, rules, Some(rules.overlay_registry()));
+        tunnel_set_state(&mut self.substrate.entities, id, TunnelState::Digging);
+    }
+
     /// ProcessDigging (`0x00729580`): travel toward Destination; within
     /// 0x14 leptons of it, either re-target a nearby passable cell when the
     /// owner may not enter its own cell (class Can_Enter_Cell, vt+0x1AC, with
@@ -1732,6 +1726,18 @@ impl Simulation {
             }
             return;
         }
+        self.tunnel_pre_dig_out_ground(id, rules, effects);
+    }
+
+    /// The PreDigOut ground transition shared by serial Process and the
+    /// deferred ordered commit: reveal sight, start the dig-out timer, stop
+    /// and enter DiggingOut.
+    pub(crate) fn tunnel_pre_dig_out_ground(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
         // 0x00729A3D..0x00729A8F.
         let context = UninitContext::new(rules).with_effects(effects);
         reveal_uncached_object_sight(

@@ -4417,6 +4417,242 @@ fn active_tunnel_underground_travel_is_pure_and_matches_serial() {
 }
 
 #[test]
+fn active_tunnel_dug_in_depth_transition_replays_in_deferred_order_and_matches_serial() {
+    use crate::sim::movement::tunnel_movement::TunnelState;
+    let start = DriveCoord {
+        x: 24 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: crate::sim::movement::tunnel_movement::TUNNEL_DEPTH_Z,
+    };
+    let destination = DriveCoord {
+        x: 30 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 0,
+    };
+    let (mut sim, rules, id) = tunnel_moving_fixture(TunnelState::DugIn, start, destination, 0);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
+    assert_eq!(plans.deferred(), &[0]);
+    let step = plans
+        .planned_tunnel(0)
+        .expect("a Tunnel reaching depth records its Mark(UP)+Digging transition");
+    assert!(step.dug_in_at_depth);
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .tunnel_runtime()
+            .unwrap()
+            .state(),
+        TunnelState::DugIn,
+        "planning must not change the Tunnel state"
+    );
+    let mut effects = crate::sim::world::FrameEffects::default();
+    let mut bridge_state_changed = false;
+    assert!(crate::sim::movement::apply_planned_tunnel_step(
+        &mut sim,
+        id,
+        slot,
+        &step,
+        &rules,
+        None,
+        &mut bridge_state_changed,
+        &mut effects
+    ));
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let actual_state = actual
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .tunnel_runtime()
+        .unwrap()
+        .state();
+    let actual_runtime = *actual.locomotor.as_ref().unwrap().tunnel_runtime().unwrap();
+    assert_eq!(actual_state, TunnelState::Digging);
+    assert!(!sim.substrate.entities.status(id).unwrap().cell_marked());
+
+    let (mut serial, serial_rules, serial_id) =
+        tunnel_moving_fixture(TunnelState::DugIn, start, destination, 0);
+    serial.process_tunnel_locomotor(
+        serial_id,
+        &serial_rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(
+        expected
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .tunnel_runtime()
+            .unwrap()
+            .state(),
+        TunnelState::Digging
+    );
+    assert_eq!(
+        actual_runtime,
+        *expected
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .tunnel_runtime()
+            .unwrap()
+    );
+    assert_eq!(
+        (
+            actual.position.rx(),
+            actual.position.ry(),
+            actual.position.exact_z_leptons()
+        ),
+        (
+            expected.position.rx(),
+            expected.position.ry(),
+            expected.position.exact_z_leptons()
+        )
+    );
+    assert_eq!(
+        sim.substrate.entities.status(id).unwrap().cell_marked(),
+        serial
+            .substrate
+            .entities
+            .status(serial_id)
+            .unwrap()
+            .cell_marked()
+    );
+}
+
+#[test]
+fn active_tunnel_pre_dig_out_ground_transition_replays_in_deferred_order_and_matches_serial() {
+    use crate::sim::movement::tunnel_movement::TunnelState;
+    let start = DriveCoord {
+        x: 24 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 0,
+    };
+    let destination = DriveCoord {
+        x: 30 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 0,
+    };
+    let (mut sim, rules, id) = tunnel_moving_fixture(TunnelState::PreDigOut, start, destination, 0);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
+    assert_eq!(plans.deferred(), &[0]);
+    let step = plans
+        .planned_tunnel(0)
+        .expect("a PreDigOut Tunnel at ground records its DiggingOut transition");
+    assert!(step.pre_dig_out_ground);
+    assert!(
+        !sim.substrate.entities.status(id).unwrap().cell_marked(),
+        "planning must not touch the foot mark"
+    );
+    let mut effects = crate::sim::world::FrameEffects::default();
+    let mut bridge_state_changed = false;
+    assert!(crate::sim::movement::apply_planned_tunnel_step(
+        &mut sim,
+        id,
+        slot,
+        &step,
+        &rules,
+        None,
+        &mut bridge_state_changed,
+        &mut effects
+    ));
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let actual_state = actual
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .tunnel_runtime()
+        .unwrap()
+        .state();
+    let actual_runtime = *actual.locomotor.as_ref().unwrap().tunnel_runtime().unwrap();
+    assert_eq!(actual_state, TunnelState::DiggingOut);
+
+    let (mut serial, serial_rules, serial_id) =
+        tunnel_moving_fixture(TunnelState::PreDigOut, start, destination, 0);
+    serial.process_tunnel_locomotor(
+        serial_id,
+        &serial_rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(
+        expected
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .tunnel_runtime()
+            .unwrap()
+            .state(),
+        TunnelState::DiggingOut
+    );
+    assert_eq!(
+        actual_runtime,
+        *expected
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .tunnel_runtime()
+            .unwrap()
+    );
+    assert_eq!(
+        actual.foot_speed.native_applied_fraction().bits(),
+        expected.foot_speed.native_applied_fraction().bits()
+    );
+}
+
+#[test]
 fn selected_tunnel_deselect_tail_replays_in_deferred_order_and_matches_serial() {
     use crate::sim::movement::tunnel_movement::TunnelState;
     let start = DriveCoord {
