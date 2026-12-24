@@ -1,4 +1,4 @@
-//! Linux/macOS native signal capture.
+//! Linux/macOS/Android native signal capture.
 //!
 //! The handlers stay async-signal-safe: they write a fixed-size report to a
 //! pre-opened file descriptor with `libc::write`, never format/allocate, take
@@ -22,7 +22,7 @@ struct AltStack([u8; ALT_STACK_BYTES]);
 static mut ALT_STACK: AltStack = AltStack([0; ALT_STACK_BYTES]);
 
 pub fn current_tid() -> u64 {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     {
         return unsafe { libc::syscall(libc::SYS_gettid) as u64 };
     }

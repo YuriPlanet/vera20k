@@ -25,6 +25,19 @@ through the panic hook. Only one path writes the report. The pre-started
 bypasses user-mode exception handlers: the next start still reports the unclean
 session, but no minidump is written.
 
+On Linux, macOS and Android, `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE` and
+`SIGABRT` are recorded by a signal handler in
+`logs/crashes/<run>/signal.txt` (signal number, `si_code`, address and thread
+id), then the process exits non-zero; no minidump is produced. Linux also
+records the x86_64 `rip`/`rsp`/`rbp` registers. Full core dumps depend on the
+system configuration: check `ulimit -c`, `/proc/sys/kernel/core_pattern` or the
+distribution's `coredumpctl`/crash reporter when one is needed.
+
+On a fatal error or startup failure, the error dialog shows the log and crash
+directory paths and asks whether to export a diagnostics package now; choosing
+export shows where the package was saved. The command-line export below is
+always available as well.
+
 ## Line format
 
 ```text

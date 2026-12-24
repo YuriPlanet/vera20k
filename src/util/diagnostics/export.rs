@@ -168,6 +168,15 @@ pub fn export_diagnostics(
     })
 }
 
+pub fn export_runtime_diagnostics() -> Result<ExportReport, String> {
+    let log_dir = crate::util::logging::log_file()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .or_else(|| std::env::current_dir().ok().map(|dir| dir.join("logs")))
+        .ok_or_else(|| "could not determine the logs directory".to_owned())?;
+    export_diagnostics(&log_dir, None, false)
+}
+
 fn default_directory_name() -> String {
     let timestamp = crate::util::logging::utc_timestamp(SystemTime::now());
     let compact: String = timestamp

@@ -20,6 +20,16 @@ Windows 上，致命硬件异常（访问冲突、非法指令、栈溢出、整
 `std::process::abort()` 使用 Windows fast-fail，会绕过用户态异常处理器：下次启动
 仍能识别未正常退出，但不会生成 minidump。
 
+Linux、macOS 与 Android 上，`SIGSEGV`、`SIGBUS`、`SIGILL`、`SIGFPE` 与 `SIGABRT`
+由信号处理器写入 `logs/crashes/<run>/signal.txt`（包含信号编号、`si_code`、
+地址与线程号），随后进程以非零状态退出；不生成 minidump。Linux 还会记录
+x86_64 的 `rip`/`rsp`/`rbp` 等寄存器。完整 core dump 由系统配置决定，需要时请检查
+`ulimit -c`、`/proc/sys/kernel/core_pattern` 或发行版的 `coredumpctl`/崩溃报告工具。
+
+发生致命错误或启动失败时，错误对话框会直接显示日志与崩溃目录的路径，并询问是否
+立即导出一份诊断包；选择导出后会显示诊断包保存路径。也可以随时使用下面的命令行
+方式导出。
+
 ## 行格式
 
 ```text

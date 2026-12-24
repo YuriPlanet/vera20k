@@ -290,7 +290,165 @@ fn show_fatal(title: &str, message: &str) {
     if !FATAL_MESSAGES.load(Ordering::Acquire) || FATAL_MESSAGE_SHOWN.swap(true, Ordering::AcqRel) {
         return;
     }
-    crate::util::observability::with_user_modal(|| show_error(title, message));
+    crate::util::observability::with_user_modal(|| {
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        {
+            show_error(title, message);
+        }
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        {
+            if ask_export(
+                title,
+                message,
+                &crate::i18n::tr("VERA:DiagnosticsExportPrompt"),
+                &crate::i18n::tr("VERA:DiagnosticsExportAction"),
+                &crate::i18n::tr("VERA:DiagnosticsExportClose"),
+            ) {
+                let (title, message) =
+                    export_result_message(crate::util::diagnostics::export_runtime_diagnostics());
+                show_error(&title, &message);
+            }
+        }
+    });
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn export_result_message(
+    result: Result<crate::util::diagnostics::ExportReport, String>,
+) -> (String, String) {
+    let title = crate::i18n::tr("VERA:DiagnosticsExportTitle");
+    match result {
+        Ok(report) => {
+            let path = report.exported_to.display().to_string();
+            (
+                title,
+                crate::i18n::tr_fill("VERA:DiagnosticsExportedText", &[("path", &path)]),
+            )
+        }
+        Err(error) => (
+            title,
+            crate::i18n::tr_fill("VERA:DiagnosticsExportFailedText", &[("error", &error)]),
+        ),
+    }
+}
+
+/// Ask whether to export the current logs and crash reports before the fatal
+/// box closes. The dialog itself carries the failure text so a player sees one
+/// box, not a message followed by a separate prompt.
+#[cfg(target_os = "windows")]
+fn ask_export(
+    title: &str,
+    message: &str,
+    prompt: &str,
+    _export_label: &str,
+    _close_label: &str,
+) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        ClipCursor, IDYES, MB_ICONERROR, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
+        ShowCursor,
+    };
+
+    let text = format!("{message}\n\n{prompt}");
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (message, title) = (wide(&text), wide(title));
+    // SAFETY: both strings are NUL-terminated UTF-16 that outlive the calls; a
+    // null rectangle and a null owner are documented arguments.
+    unsafe {
+        ClipCursor(std::ptr::null());
+        for _ in 0..64 {
+            if ShowCursor(1) >= 0 {
+                break;
+            }
+        }
+        MessageBoxW(
+            std::ptr::null_mut(),
+            message.as_ptr(),
+            title.as_ptr(),
+            MB_YESNO | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND,
+        ) == IDYES
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn ask_export(
+    title: &str,
+    message: &str,
+    prompt: &str,
+    export_label: &str,
+    close_label: &str,
+) -> bool {
+    use objc2_app_kit::NSAlertFirstButtonReturn;
+
+    if let Some(mtm) = objc2::MainThreadMarker::new() {
+        let text = format!("{message}\n\n{prompt}");
+        alert(
+            mtm,
+            objc2_app_kit::NSAlertStyle::Critical,
+            title,
+            &text,
+            &[export_label, close_label],
+        ) == NSAlertFirstButtonReturn
+    } else {
+        eprintln!("{title}\n\n{message}");
+        false
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn ask_export(
+    title: &str,
+    message: &str,
+    prompt: &str,
+    export_label: &str,
+    close_label: &str,
+) -> bool {
+    use std::process::{Command, Stdio};
+
+    let text = format!("{title}\n\n{message}\n\n{prompt}");
+    let status = match DialogTool::installed() {
+        Some(DialogTool::Zenity) => Command::new("zenity")
+            .args(["--question", "--no-markup", "--title=VERA20k"])
+            .arg(format!("--text={text}"))
+            .arg(format!("--ok-label={export_label}"))
+            .arg(format!("--cancel-label={close_label}"))
+            .stdin(Stdio::null())
+            .status(),
+        Some(DialogTool::Kdialog) => Command::new("kdialog")
+            .args([
+                "--title",
+                "VERA20k",
+                "--yes-label",
+                export_label,
+                "--no-label",
+                close_label,
+                "--yesno",
+            ])
+            .arg(&text)
+            .stdin(Stdio::null())
+            .status(),
+        None => {
+            eprintln!("{text}");
+            return false;
+        }
+    };
+    matches!(status, Ok(status) if status.success())
+}
+
+#[cfg(not(any(
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "linux",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+)))]
+fn ask_export(
+    title: &str,
+    message: &str,
+    _prompt: &str,
+    _export_label: &str,
+    _close_label: &str,
+) -> bool {
+    eprintln!("{title}\n\n{message}");
+    false
 }
 
 /// Show an error box and wait until the player closes it.
@@ -590,5 +748,21 @@ mod tests {
             ..lost
         });
         assert!(!text.contains("Skirmish Game"), "{text}");
+    }
+
+    #[test]
+    fn export_result_message_reports_the_directory_or_failure() {
+        let report = crate::util::diagnostics::ExportReport {
+            exported_to: std::path::PathBuf::from("logs/diagnostics-test"),
+            files: vec!["README.txt".to_owned()],
+            size_bytes: 12,
+        };
+        let (title, text) = export_result_message(Ok(report));
+        assert!(!title.is_empty() && !title.contains("MISSING"), "{title}");
+        assert!(text.contains("logs/diagnostics-test"), "{text}");
+        assert!(!text.contains('{'), "{text}");
+        let (_, text) = export_result_message(Err("disk full".to_owned()));
+        assert!(text.contains("disk full"), "{text}");
+        assert!(!text.contains('{'), "{text}");
     }
 }

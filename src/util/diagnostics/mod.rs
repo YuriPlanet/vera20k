@@ -12,7 +12,7 @@ mod mode;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub use events::{request_system_events_for_current_run, spawn_system_event_collection};
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-pub use export::{ExportReport, export_diagnostics, try_export_cli};
+pub use export::{ExportReport, export_diagnostics, export_runtime_diagnostics, try_export_cli};
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub use mode::{
     DEFAULT_DIAGNOSTIC_TTL_SECS, DIAGNOSTIC_LOG_LIMIT_BYTES, MAX_DIAGNOSTIC_TTL_SECS,
