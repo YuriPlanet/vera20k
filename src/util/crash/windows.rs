@@ -894,15 +894,29 @@ pub fn run_helper(parent_pid: u32, crash_dir: &Path) -> i32 {
     0
 }
 
-/// Parse `--crash-helper <pid> <crash-dir>` from the helper invocation.
-pub fn helper_request_from_args() -> Option<(u32, std::path::PathBuf)> {
-    let mut args = std::env::args_os().skip(1);
+/// Parse `--crash-helper <pid> <crash-dir>` from the helper invocation. A
+/// recognized helper flag with missing or invalid arguments returns
+/// `Some(Err(()))`, so it can never fall through to a normal game launch.
+fn parse_helper_args(
+    mut args: impl Iterator<Item = std::ffi::OsString>,
+) -> Option<Result<(u32, std::path::PathBuf), ()>> {
     if args.next()?.to_str()? != "--crash-helper" {
         return None;
     }
-    let pid = args.next()?.to_str()?.parse::<u32>().ok()?;
-    let dir = args.next()?;
-    Some((pid, std::path::PathBuf::from(dir)))
+    let Some(pid) = args
+        .next()
+        .and_then(|arg| arg.to_str().and_then(|text| text.parse::<u32>().ok()))
+    else {
+        return Some(Err(()));
+    };
+    let Some(dir) = args.next() else {
+        return Some(Err(()));
+    };
+    Some(Ok((pid, std::path::PathBuf::from(dir))))
+}
+
+pub fn helper_request_from_args() -> Option<Result<(u32, std::path::PathBuf), ()>> {
+    parse_helper_args(std::env::args_os().skip(1))
 }
 
 #[cfg(all(test, tests_util))]
@@ -922,6 +936,35 @@ mod tests {
         assert_eq!(std::mem::offset_of!(CrashShared, dump_flags), OFF_FLAGS);
         assert_eq!(std::mem::offset_of!(CrashShared, last_error), OFF_ERROR);
         assert_eq!(std::mem::offset_of!(CrashShared, dump_size), OFF_SIZE);
+    }
+
+    #[test]
+    fn malformed_crash_helper_invocation_never_falls_back_to_a_normal_launch() {
+        let args = |items: &[&str]| {
+            items
+                .iter()
+                .map(|item| std::ffi::OsString::from(*item))
+                .collect::<Vec<_>>()
+                .into_iter()
+        };
+        assert!(parse_helper_args(args(&["--some-option"])).is_none());
+        assert!(matches!(
+            parse_helper_args(args(&["--crash-helper"])),
+            Some(Err(()))
+        ));
+        assert!(matches!(
+            parse_helper_args(args(&["--crash-helper", "not-a-pid", "dir"])),
+            Some(Err(()))
+        ));
+        assert!(matches!(
+            parse_helper_args(args(&["--crash-helper", "42"])),
+            Some(Err(()))
+        ));
+        let parsed = parse_helper_args(args(&["--crash-helper", "42", "crash-dir"]))
+            .expect("recognized helper invocation")
+            .expect("valid helper arguments");
+        assert_eq!(parsed.0, 42);
+        assert_eq!(parsed.1, Path::new("crash-dir"));
     }
 
     #[test]

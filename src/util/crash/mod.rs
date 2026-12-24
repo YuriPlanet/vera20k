@@ -898,8 +898,13 @@ pub fn install_native_handlers() {
 pub fn run_crash_helper_from_args() -> Option<i32> {
     #[cfg(windows)]
     {
-        let (parent_pid, crash_dir) = windows::helper_request_from_args()?;
-        return Some(windows::run_helper(parent_pid, &crash_dir));
+        let request = windows::helper_request_from_args()?;
+        return Some(match request {
+            Ok((parent_pid, crash_dir)) => windows::run_helper(parent_pid, &crash_dir),
+            // The flag alone selects helper mode; bad arguments must not start
+            // a second game window or take the instance lock.
+            Err(()) => 2,
+        });
     }
     #[cfg(not(windows))]
     {

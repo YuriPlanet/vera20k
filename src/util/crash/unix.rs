@@ -2,8 +2,10 @@
 //!
 //! The handlers stay async-signal-safe: they write a fixed-size report to a
 //! pre-opened file descriptor with `libc::write`, never format/allocate, take
-//! no locks and never call the logger. A re-entrant signal waits for process
-//! termination instead of corrupting the report.
+//! no locks and never call the logger. The handled signals are blocked while
+//! the handler runs, so another fatal signal on the same thread stays pending
+//! instead of re-entering it; a re-entrant signal from another thread waits for
+//! process termination instead of corrupting the report.
 
 use std::fs::OpenOptions;
 use std::os::fd::AsRawFd;
@@ -254,13 +256,20 @@ pub fn install(crash_dir: &Path) {
         action.sa_sigaction = signal_handler as *const () as usize;
         action.sa_flags = libc::SA_SIGINFO | libc::SA_ONSTACK;
         libc::sigemptyset(&mut action.sa_mask);
-        for signal in [
+        let fatal_signals = [
             libc::SIGSEGV,
             libc::SIGBUS,
             libc::SIGILL,
             libc::SIGFPE,
             libc::SIGABRT,
-        ] {
+        ];
+        // Block every handled signal for the handler's duration: a fatal signal
+        // raised while the report is being written must not re-enter the
+        // handler on this thread and wait forever in `pause`.
+        for signal in fatal_signals {
+            let _ = libc::sigaddset(&mut action.sa_mask, signal);
+        }
+        for signal in fatal_signals {
             let _ = libc::sigaction(signal, &action, std::ptr::null_mut());
         }
     }

@@ -617,20 +617,45 @@ impl LineWriter {
                         Level::Error,
                         "log-writer",
                         "vera20k::log_writer",
-                        "log writer panicked; later records go to the emergency log",
+                        "log writer panicked; overflow records go to the emergency log",
                         SystemTime::now(),
                         crate::util::observability::monotonic_millis(),
                         crate::util::observability::log_context(),
                     );
                     let path = &writer_queues.emergency_path;
-                    if append_emergency(path, &notice).is_err() {
-                        let _ = writeln!(io::stderr(), "{}", notice.trim_end());
+                    match append_emergency(path, &notice) {
+                        Ok(true) => {
+                            let _ = writeln!(
+                                io::stderr(),
+                                "VERA20k log writer panicked; see {}",
+                                path.display()
+                            );
+                        }
+                        Ok(false) => {
+                            writer_queues
+                                .stats
+                                .emergency_capped
+                                .store(true, Ordering::Release);
+                            let _ = writeln!(io::stderr(), "{}", notice.trim_end());
+                            let _ = writeln!(
+                                io::stderr(),
+                                "VERA20k log writer panicked; the emergency log {} reached its 1 MiB limit",
+                                path.display()
+                            );
+                        }
+                        Err(error) => {
+                            writer_queues
+                                .stats
+                                .emergency_failed
+                                .store(true, Ordering::Release);
+                            let _ = writeln!(io::stderr(), "{}", notice.trim_end());
+                            let _ = writeln!(
+                                io::stderr(),
+                                "VERA20k log writer panicked; could not write the emergency log {}: {error}",
+                                path.display()
+                            );
+                        }
                     }
-                    let _ = writeln!(
-                        io::stderr(),
-                        "VERA20k log writer panicked; see {}",
-                        path.display()
-                    );
                 }
             })?;
         Ok(Self {
@@ -2230,6 +2255,34 @@ mod tests {
         writer.send(Level::Info, "dropped after panic\n".to_owned());
         writer.flush();
         assert!(writer.queues.stats.total_dropped.load(Ordering::Relaxed) >= 1);
+        writer.stop();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn writer_panic_marks_a_full_emergency_log_as_capped() {
+        let dir =
+            std::env::temp_dir().join(format!("vera20k-log-panic-full-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let live = dir.join("ra2.log");
+        let emergency = dir.join("ra2-emergency.log");
+        std::fs::write(&emergency, vec![b'x'; EMERGENCY_LOG_MAX_BYTES as usize + 1]).unwrap();
+        let file = RollingFile::open(live, "ra2".to_owned(), 1 << 20).unwrap();
+        let writer =
+            super::LineWriter::spawn_inner(file, None, emergency.clone(), 2, 1, true).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !writer.queues.stats.emergency_capped.load(Ordering::Relaxed)
+            && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(writer.queues.stats.emergency_capped.load(Ordering::Relaxed));
+        assert_eq!(
+            std::fs::metadata(&emergency).unwrap().len(),
+            EMERGENCY_LOG_MAX_BYTES + 1
+        );
         writer.stop();
         std::fs::remove_dir_all(dir).unwrap();
     }
