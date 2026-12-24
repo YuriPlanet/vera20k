@@ -64,6 +64,7 @@ use crate::sim::movement::track_host::track_survives;
 use crate::sim::movement::track_path::assign_null_destination;
 use crate::sim::movement::track_path::drop_unfireable_target;
 use crate::sim::movement::track_path::foot_can_fire_at_target;
+use crate::sim::movement::track_path::teleporter_unit;
 use crate::sim::movement::tube_movement::enter_walk_or_hover_tube;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
@@ -436,6 +437,23 @@ fn hover_foot_speed_full(
 }
 
 impl Simulation {
+    /// The same-cell stop arm of `hover_path_and_arrival`
+    /// (`0x5164E1..0x51657F`): stop the Hover, send a null destination through
+    /// the Foot's class setter, then apply its follow-ups. The planned Hover
+    /// commit calls the same owner with the pre-arrival runtime.
+    fn hover_stop_in_destination_cell(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        if let Some(entity) = self.substrate.entities.get_mut(id) {
+            hover_stop_moving(entity);
+        }
+        self.assign_null_destination(id, rules);
+        self.apply_call_follow_ups(rules, effects);
+    }
+
     /// The tail of Move_To 0x00514D90 ([`HoverMoveTo::PathStepOwed`]):
     /// `Path_And_Arrival(0)` then `ProcessMovement(1)` (0x00514E85..0x00514E92
     /// and 0x00514F4A..0x00514F5B; the second site's skip of ProcessMovement
@@ -1550,8 +1568,8 @@ pub(crate) struct HoverRefusedStopPlan {
 /// A moving Hover frame whose speed update, position step, altitude controller
 /// and shove-turn spin tail have no path or occupancy side effects beyond a
 /// first moving frame's location-claim release, a cross-cell Mark pair, a
-/// simple or away-radio-contact arrival's occupation resume, a NavCom-less
-/// in-cell destination arrival's live path head clear, followers carried by a
+/// simple or away-radio-contact arrival's occupation resume, an in-cell
+/// destination stop with its null-destination setter, followers carried by a
 /// same-cell step, and FixOriginalBugs' pinned refused-slide stop.
 #[derive(Debug, Clone)]
 pub(crate) struct HoverMovePlan {
@@ -1576,9 +1594,10 @@ pub(crate) struct HoverMovePlan {
     /// A simple arrival resumes Foot occupation and clears path blockage
     /// before the step; the deferred commit replays those writes first.
     pub(crate) resume_occupation: bool,
-    /// `hover_stop_moving` stopped an in-cell destination (`0x516520`):
-    /// replay the live path head clear before the step fields.
-    pub(crate) clear_live_path_head: bool,
+    /// `hover_stop_in_destination_cell` (`0x5164E1..0x51657F`) stopped an
+    /// in-cell destination: replay that shared stop and null-destination call
+    /// before the step fields.
+    pub(crate) stop_at_destination: bool,
     /// Fix Original Gameplay Bugs pinned the step against a refused cell: the
     /// deferred commit zeroes speed and runs the shared refused-stop tail.
     pub(crate) refused_stop: Option<HoverRefusedStopPlan>,
@@ -1599,7 +1618,7 @@ impl HoverMovePlan {
             || self.follows_tail
             || self.cross_cell
             || self.resume_occupation
-            || self.clear_live_path_head
+            || self.stop_at_destination
             || self.refused_stop.is_some()
             || self.set_full_speed
             || self.release_head.is_some()
@@ -1727,10 +1746,8 @@ pub(crate) fn apply_planned_hover_step(
             entity.navigation.path_runtime_mut().clear_blockage();
         }
     }
-    if step.clear_live_path_head
-        && let Some(entity) = sim.substrate.entities.get_mut(id)
-    {
-        entity.navigation.path_replay_mut().clear_live_head();
+    if step.stop_at_destination {
+        sim.hover_stop_in_destination_cell(id, rules, effects);
     }
     if step.set_full_speed
         && let Some(entity) = sim.substrate.entities.get_mut(id)
@@ -1837,9 +1854,10 @@ pub(crate) fn apply_planned_hover_step(
 /// and Mark pair; with FixOriginalBugs a refused slide clamps the step to its
 /// current cell and a pinned step records the zero-speed refused-stop tail
 /// (head keep, release or path restart). A simple or away-radio-contact
-/// arrival resumes Foot occupation; a NavCom-less in-cell destination arrival
-/// also records the live path head clear. The first moving frame's release
-/// and a shove turn ending over water are recorded for ordered commit.
+/// arrival resumes Foot occupation; an in-cell destination arrival also
+/// records the shared stop and null-destination setter for deferred replay.
+/// The first moving frame's release and a shove turn ending over water are
+/// recorded for ordered commit.
 pub(crate) fn plan_hover_move_step(
     entry: crate::sim::world::EntryReadContext<'_>,
     id: u64,
@@ -1932,7 +1950,7 @@ pub(crate) fn plan_hover_move_step(
         foot.y.wrapping_sub(head_after.y),
     );
     let mut resume_occupation = false;
-    let mut clear_live_path_head = false;
+    let mut stop_at_destination = false;
     if speed >= reach {
         let path_none = path_word(entity, 0).is_none();
         let contact_cell = match entity.seldom.radio_contacts.slot(0) {
@@ -1957,8 +1975,11 @@ pub(crate) fn plan_hover_move_step(
         let settled_destination = (hover.destination().is_some()
             && hover.destination() != hover.head()
             && entity.category() == crate::map::entities::EntityCategory::Unit
-            && entity.navigation.nav_com().is_none()
-            && !entity.seldom.setter_force_reassign.is_raised()
+            && !teleporter_unit(entry.interner, entity, rules)
+            && entry
+                .interner
+                .object_type(entity.type_ref(), rules)
+                .is_some_and(|object| !object.balloon_hover)
             && path_none)
             .then(|| {
                 let destination = next.destination()?;
@@ -1976,11 +1997,10 @@ pub(crate) fn plan_hover_move_step(
         }
         next.clear_pushed();
         if settled_destination {
-            // `hover_path_and_arrival` stops the Foot before dropping the
-            // head; `assign_null_destination` has no NavCom receiver to
-            // clear here, so only the runtime and live path head change.
+            // `hover_path_and_arrival` stops the Foot and sends the null
+            // destination through the class setter before dropping the head.
             next.stop_moving();
-            clear_live_path_head = true;
+            stop_at_destination = true;
         }
         next.clear_head();
         resume_occupation = true;
@@ -2118,7 +2138,7 @@ pub(crate) fn plan_hover_move_step(
         cell_surface,
         follows_tail: !cross_cell && has_followers && location.is_some(),
         resume_occupation,
-        clear_live_path_head,
+        stop_at_destination,
         refused_stop,
         set_full_speed,
         release_head,
@@ -2214,11 +2234,7 @@ impl Simulation {
         let dz = navigation.z.wrapping_sub(destination.z).wrapping_abs();
         //5164E1..51657F: standing in the destination's cell and band stops.
         if same_cell && dz < 2 * GROUND_LEVEL_HEIGHT_LEPTONS {
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
-                hover_stop_moving(entity);
-            }
-            self.assign_null_destination(id, rules);
-            self.apply_call_follow_ups(rules, effects);
+            self.hover_stop_in_destination_cell(id, rules, effects);
             return Ok(());
         }
         if path_word(entity, 0).is_some() {
