@@ -2630,16 +2630,21 @@ fn active_chrono_warp_state7_with_nav_com_stays_serial() {
 }
 
 #[test]
-fn active_chrono_warp_timer_expiry_with_empty_target_stays_serial() {
-    let (mut sim, rules, id) = teleport_active_chrono_fixture(|warp, frame| {
-        warp.set_state(1);
-        warp.start_timer(frame, 0);
-    });
-    sim.substrate
-        .entities
-        .attack_target_mut_for_test(id)
-        .expect("chrono test attack target")
-        .set_for_test(None);
+fn active_chrono_warp_timer_expiry_with_empty_target_plans_reacquire() {
+    use crate::sim::movement::teleport_movement::TeleportStepPlan;
+    let setup = || {
+        let (mut sim, rules, id) = teleport_active_chrono_fixture(|warp, frame| {
+            warp.set_state(1);
+            warp.start_timer(frame, 0);
+        });
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(id)
+            .expect("chrono test attack target")
+            .set_for_test(None);
+        (sim, rules, id)
+    };
+    let (mut sim, rules, id) = setup();
     let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
     let candidates = [MoveCandidate::new(id, slot, false)];
     let (planned, deferred) = {
@@ -2669,8 +2674,141 @@ fn active_chrono_warp_timer_expiry_with_empty_target_stays_serial() {
     };
     assert_eq!(deferred, vec![0]);
     assert!(
-        planned.is_none(),
-        "an expired chrono timer with an empty target runs its passive scan serially"
+        matches!(planned, Some(TeleportStepPlan::ChronoExpireReacquire)),
+        "an expired chrono timer with an empty target plans the deferred passive scan"
+    );
+    let planned = planned.unwrap();
+    let mut ctx = crate::sim::world::ObjectAiCtx {
+        effects: crate::sim::world::FrameEffects::default(),
+        overlay_registry: Some(rules.overlay_registry()),
+    };
+    sim.process_planned_teleport_locomotor(id, &rules, &mut ctx, &planned)
+        .unwrap();
+    let actual = sim.substrate.entities.get(id).unwrap();
+    assert_eq!(
+        actual
+            .active_chrono_warp()
+            .map(|warp| (warp.state(), warp.warping_in())),
+        Some((2, false))
+    );
+
+    let (mut serial, serial_rules, serial_id) = setup();
+    serial
+        .process_active_locomotor(
+            serial_id,
+            &serial_rules,
+            &mut crate::sim::world::ObjectAiCtx {
+                effects: crate::sim::world::FrameEffects::default(),
+                overlay_registry: Some(serial_rules.overlay_registry()),
+            },
+        )
+        .unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(
+        actual
+            .active_chrono_warp()
+            .map(|warp| (warp.state(), warp.warping_in())),
+        expected
+            .active_chrono_warp()
+            .map(|warp| (warp.state(), warp.warping_in()))
+    );
+    assert_eq!(
+        sim.substrate.entities.mission(id),
+        serial.substrate.entities.mission(serial_id)
+    );
+    assert_eq!(
+        (actual.position.rx(), actual.position.ry()),
+        (expected.position.rx(), expected.position.ry())
+    );
+}
+
+#[test]
+fn active_chrono_warp_state0_warping_in_expiry_with_empty_target_plans_reacquire() {
+    use crate::sim::movement::teleport_movement::TeleportStepPlan;
+    let setup = || {
+        let (mut sim, rules, id) = teleport_active_chrono_fixture(|warp, frame| {
+            warp.set_state(0);
+            warp.set_bytes(false, true);
+            warp.start_timer(frame, 0);
+        });
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(id)
+            .expect("chrono test attack target")
+            .set_for_test(None);
+        (sim, rules, id)
+    };
+    let (mut sim, rules, id) = setup();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (planned, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let mut plans = compute_movement_batch(&view, &candidates);
+        let mut committed = candidates.to_vec();
+        let mut rests = 0;
+        plans.commit(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.occupancy,
+            &sim.substrate.hidden_occupation,
+            &mut sim.substrate.raw_cell_occupation,
+            &mut sim.path_batch,
+            &mut rests,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            rules.ares_form(),
+            sim.substrate.call_follow_ups.is_empty(),
+            sim.session.binary_frame(),
+            &mut sim.substrate.next_air_tracker_order,
+            &mut committed,
+        );
+        (
+            plans.planned_teleport(0).cloned(),
+            plans.deferred().to_vec(),
+        )
+    };
+    assert_eq!(deferred, vec![0]);
+    assert!(
+        matches!(planned, Some(TeleportStepPlan::ChronoExpireReacquire)),
+        "State 0 WarpingIn's expired timer with an empty target plans the deferred passive scan"
+    );
+    let planned = planned.unwrap();
+    let mut ctx = crate::sim::world::ObjectAiCtx {
+        effects: crate::sim::world::FrameEffects::default(),
+        overlay_registry: Some(rules.overlay_registry()),
+    };
+    sim.process_planned_teleport_locomotor(id, &rules, &mut ctx, &planned)
+        .unwrap();
+    let actual = sim.substrate.entities.get(id).unwrap();
+    assert_eq!(
+        actual
+            .active_chrono_warp()
+            .map(|warp| (warp.state(), warp.warping_in())),
+        Some((0, false))
+    );
+
+    let (mut serial, serial_rules, serial_id) = setup();
+    serial
+        .process_active_locomotor(
+            serial_id,
+            &serial_rules,
+            &mut crate::sim::world::ObjectAiCtx {
+                effects: crate::sim::world::FrameEffects::default(),
+                overlay_registry: Some(serial_rules.overlay_registry()),
+            },
+        )
+        .unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(
+        actual
+            .active_chrono_warp()
+            .map(|warp| (warp.state(), warp.warping_in())),
+        expected
+            .active_chrono_warp()
+            .map(|warp| (warp.state(), warp.warping_in()))
+    );
+    assert_eq!(
+        sim.substrate.entities.mission(id),
+        serial.substrate.entities.mission(serial_id)
     );
 }
 

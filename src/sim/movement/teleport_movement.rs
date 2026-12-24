@@ -1364,6 +1364,10 @@ pub(crate) enum TeleportStepPlan {
     /// Active Chronosphere warp timer expiry with no empty attack target: clear
     /// WarpingIn and advance to the next state (state 0 stays 0).
     ChronoAdvance { next_state: u8 },
+    /// Active Chronosphere warp timer expiry with an empty attack target: the
+    /// ordered commit runs `teleport_timer_check`, which clears WarpingIn and
+    /// runs the passive scan or idle callback before advancing the state.
+    ChronoExpireReacquire,
     /// Active Chronosphere warp State 7 on a Unit whose NULL destination
     /// assignment is a no-op, or stops moving a deployed Unit through
     /// `Set_Destination`'s deployment refusal (`clear_destination`): latch
@@ -1398,7 +1402,11 @@ pub(crate) fn plan_active_chrono_warp_step(
         if !warp.timer().expired(frame) {
             return Some(TeleportStepPlan::ChronoWait);
         }
-        return (!empty_target).then_some(TeleportStepPlan::ChronoAdvance { next_state: 0 });
+        return Some(if empty_target {
+            TeleportStepPlan::ChronoExpireReacquire
+        } else {
+            TeleportStepPlan::ChronoAdvance { next_state: 0 }
+        });
     }
     if warp.state() == 0 && warp.pending_state() != 0 {
         return Some(TeleportStepPlan::ChronoPending {
@@ -1415,8 +1423,12 @@ pub(crate) fn plan_active_chrono_warp_step(
             if !warp.timer().expired(frame) {
                 return Some(TeleportStepPlan::ChronoWait);
             }
-            (!empty_target).then_some(TeleportStepPlan::ChronoAdvance {
-                next_state: warp.state() + 1,
+            Some(if empty_target {
+                TeleportStepPlan::ChronoExpireReacquire
+            } else {
+                TeleportStepPlan::ChronoAdvance {
+                    next_state: warp.state() + 1,
+                }
             })
         }
         7 => {
@@ -1554,6 +1566,7 @@ pub(crate) fn teleport_plan_matches(
             TeleportStepPlan::ChronoPending { next_state },
         ) => current_next == *next_state,
         (TeleportStepPlan::ChronoWait, TeleportStepPlan::ChronoWait) => true,
+        (TeleportStepPlan::ChronoExpireReacquire, TeleportStepPlan::ChronoExpireReacquire) => true,
         (
             TeleportStepPlan::ChronoAdvance {
                 next_state: current_next,

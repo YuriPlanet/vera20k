@@ -702,7 +702,7 @@ impl Simulation {
             .is_some_and(|entity| entity.active_chrono_warp().is_some())
         {
             let bridge_state_changed = if let Some(plan) = planned
-                && self.apply_planned_chrono_warp_step(stable_id, plan)
+                && self.apply_planned_chrono_warp_step(stable_id, plan, rules, ctx)
             {
                 false
             } else {
@@ -846,6 +846,7 @@ impl Simulation {
                 teleport_movement::TeleportStepPlan::ChronoStart { .. }
                 | teleport_movement::TeleportStepPlan::ChronoPending { .. }
                 | teleport_movement::TeleportStepPlan::ChronoWait
+                | teleport_movement::TeleportStepPlan::ChronoExpireReacquire
                 | teleport_movement::TeleportStepPlan::ChronoAdvance { .. }
                 | teleport_movement::TeleportStepPlan::ChronoFinish { .. },
             ) => {

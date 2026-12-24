@@ -697,11 +697,15 @@ impl Simulation {
     }
 
     /// Publish an active Chronosphere warp step whose serial body only writes
-    /// the owner's status and warp fields or waits on a live timer.
+    /// the owner's status and warp fields or waits on a live timer; an empty
+    /// target's expired timer runs the serial `teleport_timer_check` passive
+    /// scan at its deferred commit.
     pub(crate) fn apply_planned_chrono_warp_step(
         &mut self,
         id: u64,
         plan: &TeleportStepPlan,
+        rules: &RuleSet,
+        ctx: &mut ObjectAiCtx<'_>,
     ) -> bool {
         match plan {
             TeleportStepPlan::ChronoStart { pre_delay } => {
@@ -737,6 +741,7 @@ impl Simulation {
                 warp.set_state(*next_state);
                 true
             }
+            TeleportStepPlan::ChronoExpireReacquire => self.teleport_timer_check(id, rules, ctx),
             TeleportStepPlan::ChronoFinish {
                 post_delay,
                 clear_destination,
