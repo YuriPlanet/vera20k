@@ -431,6 +431,11 @@ enum PureMove {
     /// Teleport ChronoDelay expiry whose only Process write is clearing the
     /// ordinary adapter's warp.
     TeleportExpire,
+    /// Teleport Relocate frame whose fields were planned in parallel and whose
+    /// wrapper callbacks publish in the deferred loop at slot order.
+    TeleportStep {
+        step: Box<super::teleport_movement::TeleportStepPlan>,
+    },
     /// Locomotor resting fast path (counts toward `idle_sleep.locomotor`).
     RestingSlope { slope: Option<u8> },
     /// Idle Walk tail (`walk_step::finish_idle`).
@@ -572,6 +577,9 @@ pub(crate) struct MovementScratch {
     /// Jumpjet steps whose cell-change visibility tail must publish in the
     /// deferred loop at their slot order.
     planned_jumpjets: Vec<(usize, Box<crate::sim::world::JumpjetStepPlan>)>,
+    /// Teleport steps whose wrapper callbacks and relocation fields must
+    /// publish in the deferred loop at their slot order.
+    planned_teleports: Vec<(usize, Box<super::teleport_movement::TeleportStepPlan>)>,
     ground_edits: Vec<u32>,
     claimed_vehicle_cells: LookupSet<(u16, u16)>,
 }
@@ -619,6 +627,7 @@ impl MovementScratch {
             planned_hover_idles,
             planned_tunnels,
             planned_jumpjets,
+            planned_teleports,
             ground_edits,
             claimed_vehicle_cells,
         } = self;
@@ -630,6 +639,7 @@ impl MovementScratch {
         planned_hover_idles.clear();
         planned_tunnels.clear();
         planned_jumpjets.clear();
+        planned_teleports.clear();
         claimed_vehicle_cells.clear();
         for (page_idx, page) in pages.iter().enumerate() {
             *locomotor_rests += u64::from(page.rests);
@@ -820,6 +830,17 @@ impl MovementScratch {
                             deferred.push(idx);
                             continue;
                         }
+                        // A Teleport step's detach sweep, warp animations,
+                        // sounds, mark pair and PerCell work publish only in
+                        // the ordered deferred loop.
+                        if let PureMove::TeleportStep { step } = update {
+                            candidate.outcome = Motion::Skipped;
+                            if follow_ups_clear && deferred.is_empty() {
+                                planned_teleports.push((idx, step.clone()));
+                            }
+                            deferred.push(idx);
+                            continue;
+                        }
                         if !apply_pure_one(
                             entities,
                             occupancy,
@@ -904,6 +925,18 @@ impl MovementScratch {
         idx: usize,
     ) -> Option<&crate::sim::world::JumpjetStepPlan> {
         self.planned_jumpjets
+            .iter()
+            .find(|&&(queued, _)| queued == idx)
+            .map(|(_, step)| step.as_ref())
+    }
+
+    /// The planned Teleport step whose wrapper callbacks publish in `idx`'s
+    /// deferred turn, if one was queued instead of left to the serial wrapper.
+    pub(crate) fn planned_teleport(
+        &self,
+        idx: usize,
+    ) -> Option<&super::teleport_movement::TeleportStepPlan> {
+        self.planned_teleports
             .iter()
             .find(|&&(queued, _)| queued == idx)
             .map(|(_, step)| step.as_ref())
@@ -1136,8 +1169,16 @@ fn special_process_plan(
             if super::teleport_movement::teleport_chrono_delay_wait(view.entry, id) {
                 return Some(PureMove::TeleportWait);
             }
-            super::teleport_movement::teleport_chrono_delay_expiry_clears_warp_only(view.entry, id)
-                .then_some(PureMove::TeleportExpire)
+            if super::teleport_movement::teleport_chrono_delay_expiry_clears_warp_only(
+                view.entry, id,
+            ) {
+                return Some(PureMove::TeleportExpire);
+            }
+            super::teleport_movement::plan_teleport_step(view.entry, id).map(|step| {
+                PureMove::TeleportStep {
+                    step: Box::new(step),
+                }
+            })
         }
         LocomotorKind::Tunnel => {
             let Some(runtime) = loco.tunnel_runtime() else {
@@ -3559,6 +3600,9 @@ fn apply_pure_one(
             );
         }
         PureMove::TeleportWait => {}
+        PureMove::TeleportStep { .. } => {
+            unreachable!("planned Teleport steps are published by the deferred loop")
+        }
         PureMove::TeleportExpire => {
             let Some(()) = entities.edit_movement(slot, id, true, |entity, _| {
                 if let Some(runtime) = entity

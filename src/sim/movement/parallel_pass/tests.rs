@@ -1807,6 +1807,276 @@ fn active_teleport_chrono_delay_expiry_with_owed_destination_setter_stays_deferr
     assert_eq!(phase, Some(TeleportPhase::ChronoDelay));
 }
 
+fn teleport_relocate_fixture(reached: bool, duration: i32) -> (Simulation, RuleSet, u64) {
+    use crate::sim::movement::teleport_movement::{TeleportPhase, TeleportState};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=CHRONORELOC\n\
+         [CHRONORELOC]\nStrength=100\nSpeed=10\nSight=5\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 0xB6);
+    let id = sim
+        .spawn_object("CHRONORELOC", "Americans", 10, 10, 0, &rules)
+        .expect("teleport test object");
+    let destination = if reached {
+        let entity = sim.substrate.entities.get(id).unwrap();
+        crate::sim::movement::ground_pose::position_world_coord(&entity.position)
+    } else {
+        DriveCoord::cell(12, 10, 0)
+    };
+    let state = TeleportState::new(
+        TeleportPhase::Relocate,
+        Some(destination),
+        crate::sim::timer::CdTimer::from_raw(crate::sim::timer::PAUSED_START_FRAME, duration),
+    );
+    let mut loco = LocomotorState::for_test_kind(LocomotorKind::Teleport);
+    loco.teleport_runtime_mut()
+        .expect("teleport runtime")
+        .arm_warp(destination, state);
+    sim.substrate.entities.get_mut(id).unwrap().locomotor = Some(loco);
+    (sim, rules, id)
+}
+
+fn teleport_position_key(
+    entity: &crate::sim::game_entity::GameEntity,
+) -> (
+    u16,
+    u16,
+    u8,
+    Option<i32>,
+    crate::util::fixed_math::SimFixed,
+    crate::util::fixed_math::SimFixed,
+) {
+    let position = &entity.position;
+    (
+        position.rx(),
+        position.ry(),
+        position.z(),
+        position.exact_z_leptons(),
+        position.sub_x(),
+        position.sub_y(),
+    )
+}
+
+#[test]
+fn active_teleport_relocate_plans_pure_and_matches_serial_in_deferred_order() {
+    use crate::sim::movement::teleport_movement::{TeleportPhase, TeleportStepPlan};
+    for duration in [3, 0] {
+        let (mut sim, rules, id) = teleport_relocate_fixture(false, duration);
+        let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+        let candidates = [MoveCandidate::new(id, slot, false)];
+        let before_pose = teleport_position_key(sim.substrate.entities.get(id).unwrap());
+        let before_warp = sim
+            .substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .locomotor
+            .as_ref()
+            .and_then(|loco| loco.teleport_runtime())
+            .and_then(|runtime| runtime.warp())
+            .cloned();
+        let (planned, deferred) = {
+            let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+            let mut plans = compute_movement_batch(&view, &candidates);
+            let mut candidates = candidates.to_vec();
+            let mut rests = 0;
+            plans.commit(
+                &mut sim.substrate.entities,
+                &mut sim.substrate.occupancy,
+                &sim.substrate.hidden_occupation,
+                &mut sim.substrate.raw_cell_occupation,
+                &mut sim.path_batch,
+                &mut rests,
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
+                rules.ares_form(),
+                sim.substrate.call_follow_ups.is_empty(),
+                sim.session.binary_frame(),
+                &mut sim.substrate.next_air_tracker_order,
+                &mut candidates,
+            );
+            (
+                plans.planned_teleport(0).cloned(),
+                plans.deferred().to_vec(),
+            )
+        };
+        assert_eq!(
+            deferred,
+            vec![0],
+            "a planned Teleport relocation is published by the deferred loop"
+        );
+        let planned = planned.expect("Relocate plans before any wrapper callback");
+        assert!(matches!(planned, TeleportStepPlan::Relocate { .. }));
+        assert_eq!(
+            teleport_position_key(sim.substrate.entities.get(id).unwrap()),
+            before_pose,
+            "parallel planning must not move the owner before the ordered commit"
+        );
+        assert_eq!(
+            sim.substrate
+                .entities
+                .get(id)
+                .unwrap()
+                .locomotor
+                .as_ref()
+                .and_then(|loco| loco.teleport_runtime())
+                .and_then(|runtime| runtime.warp())
+                .cloned(),
+            before_warp,
+            "parallel planning must not touch the Teleport warp"
+        );
+        let mut ctx = crate::sim::world::ObjectAiCtx {
+            effects: crate::sim::world::FrameEffects::default(),
+            overlay_registry: Some(rules.overlay_registry()),
+        };
+        sim.process_planned_teleport_locomotor(id, &rules, &mut ctx, &planned)
+            .expect("planned Teleport commit");
+
+        let (mut serial, serial_rules, serial_id) = teleport_relocate_fixture(false, duration);
+        let mut serial_ctx = crate::sim::world::ObjectAiCtx {
+            effects: crate::sim::world::FrameEffects::default(),
+            overlay_registry: Some(serial_rules.overlay_registry()),
+        };
+        serial
+            .process_active_locomotor(serial_id, &serial_rules, &mut serial_ctx)
+            .unwrap();
+
+        let (actual, actual_status) = sim.substrate.entities.get_with_status(id).unwrap();
+        let (expected, expected_status) = serial
+            .substrate
+            .entities
+            .get_with_status(serial_id)
+            .unwrap();
+        assert_eq!(
+            teleport_position_key(actual),
+            teleport_position_key(expected),
+            "duration {duration}: relocated pose matches serial"
+        );
+        assert_eq!(
+            actual_status.on_bridge(),
+            expected_status.on_bridge(),
+            "duration {duration}: destination bridge flag matches serial"
+        );
+        let actual_runtime = actual
+            .locomotor
+            .as_ref()
+            .and_then(|loco| loco.teleport_runtime());
+        let expected_runtime = expected
+            .locomotor
+            .as_ref()
+            .and_then(|loco| loco.teleport_runtime());
+        assert_eq!(
+            actual_runtime.and_then(|runtime| runtime.warp()),
+            expected_runtime.and_then(|runtime| runtime.warp()),
+            "duration {duration}: Teleport runtime matches serial"
+        );
+        assert_eq!(
+            actual_runtime.map(|runtime| runtime.is_moving()),
+            expected_runtime.map(|runtime| runtime.is_moving()),
+            "duration {duration}: Teleport request flag matches serial"
+        );
+        if duration == 0 {
+            assert!(
+                actual_runtime.and_then(|runtime| runtime.warp()).is_none(),
+                "a zero-delay relocation clears the warp in its own frame"
+            );
+        } else {
+            assert_eq!(
+                actual_runtime
+                    .and_then(|runtime| runtime.warp())
+                    .map(|warp| warp.phase()),
+                Some(TeleportPhase::ChronoDelay),
+                "a delayed relocation enters ChronoDelay"
+            );
+        }
+    }
+}
+
+#[test]
+fn active_teleport_reached_destination_clears_warp_and_matches_serial() {
+    use crate::sim::movement::teleport_movement::TeleportStepPlan;
+    let (mut sim, rules, id) = teleport_relocate_fixture(true, 3);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (planned, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let mut plans = compute_movement_batch(&view, &candidates);
+        let mut candidates = candidates.to_vec();
+        let mut rests = 0;
+        plans.commit(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.occupancy,
+            &sim.substrate.hidden_occupation,
+            &mut sim.substrate.raw_cell_occupation,
+            &mut sim.path_batch,
+            &mut rests,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            rules.ares_form(),
+            sim.substrate.call_follow_ups.is_empty(),
+            sim.session.binary_frame(),
+            &mut sim.substrate.next_air_tracker_order,
+            &mut candidates,
+        );
+        (
+            plans.planned_teleport(0).cloned(),
+            plans.deferred().to_vec(),
+        )
+    };
+    assert_eq!(deferred, vec![0]);
+    let planned = planned.expect("Reached plans before the wrapper's NULL assign");
+    assert!(matches!(planned, TeleportStepPlan::Reached));
+    let mut ctx = crate::sim::world::ObjectAiCtx {
+        effects: crate::sim::world::FrameEffects::default(),
+        overlay_registry: Some(rules.overlay_registry()),
+    };
+    sim.process_planned_teleport_locomotor(id, &rules, &mut ctx, &planned)
+        .expect("planned Teleport reached commit");
+
+    let (mut serial, serial_rules, serial_id) = teleport_relocate_fixture(true, 3);
+    let mut serial_ctx = crate::sim::world::ObjectAiCtx {
+        effects: crate::sim::world::FrameEffects::default(),
+        overlay_registry: Some(serial_rules.overlay_registry()),
+    };
+    serial
+        .process_active_locomotor(serial_id, &serial_rules, &mut serial_ctx)
+        .unwrap();
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(
+        teleport_position_key(actual),
+        teleport_position_key(expected),
+        "a reached Teleport keeps its pose like serial"
+    );
+    assert_eq!(
+        actual
+            .locomotor
+            .as_ref()
+            .and_then(|loco| loco.teleport_runtime())
+            .and_then(|runtime| runtime.warp()),
+        expected
+            .locomotor
+            .as_ref()
+            .and_then(|loco| loco.teleport_runtime())
+            .and_then(|runtime| runtime.warp()),
+        "a reached Teleport clears its armed warp like serial"
+    );
+    assert_eq!(
+        actual
+            .locomotor
+            .as_ref()
+            .and_then(|loco| loco.teleport_runtime())
+            .map(|runtime| runtime.is_moving()),
+        expected
+            .locomotor
+            .as_ref()
+            .and_then(|loco| loco.teleport_runtime())
+            .map(|runtime| runtime.is_moving()),
+        "a reached Teleport retires its request like serial"
+    );
+}
+
 #[test]
 fn moving_air_movers_stay_deferred() {
     let rules = RuleSet::from_ini(&clear_ground_ini(

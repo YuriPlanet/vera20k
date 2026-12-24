@@ -1327,6 +1327,168 @@ pub(crate) fn warp_destination_reached(
         })
 }
 
+/// Destination-cell bridge fields read during parallel Teleport planning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TeleportBridgeFields {
+    on_bridge: bool,
+    cell_level: u8,
+    deck: Option<i16>,
+}
+
+/// One ordinary Teleport Process frame that a later ordered commit can publish
+/// without calling `process_teleport` again.
+#[derive(Debug, Clone)]
+pub(crate) enum TeleportStepPlan {
+    /// `0x007197AF`: already at the destination, so clear request and warp,
+    /// then run the NULL destination assign in the wrapper.
+    Reached,
+    /// `0x0071962D..0x007196B8`: instant relocation to the armed destination.
+    Relocate {
+        destination: DriveCoord,
+        bridge: Option<TeleportBridgeFields>,
+        start_frame: i32,
+        duration: i32,
+    },
+}
+
+/// Pure Teleport Process classifier. Only an ordinary Relocate warp (reached
+/// or not) is planned; active Chronosphere warps and ChronoDelay waits keep
+/// their existing paths.
+pub(crate) fn plan_teleport_step(
+    entry: crate::sim::world::EntryReadContext<'_>,
+    id: u64,
+) -> Option<TeleportStepPlan> {
+    if !entry.entities.is_object_alive(id) {
+        return None;
+    }
+    let entity = entry.entities.get(id)?;
+    if entity.active_chrono_warp().is_some() || entity.chrono_warp().is_some() {
+        return None;
+    }
+    let warp = entity.locomotor.as_ref()?.teleport_runtime()?.warp()?;
+    if warp.phase() != TeleportPhase::Relocate {
+        return None;
+    }
+    if warp_destination_reached(entity, entry.terrain) {
+        return Some(TeleportStepPlan::Reached);
+    }
+    let destination = warp.destination_coord()?;
+    let bridge = entry.terrain.map(|terrain| {
+        let cell = terrain
+            .native_cell_identity(((destination.x / 256) as i16, (destination.y / 256) as i16));
+        TeleportBridgeFields {
+            on_bridge: terrain.native_cell_flags(cell) & 0x100 != 0,
+            cell_level: terrain.native_cell_ground_fields(cell).0,
+            deck: terrain.corrected_high_bridge_deck_at(cell),
+        }
+    });
+    Some(TeleportStepPlan::Relocate {
+        destination,
+        bridge,
+        start_frame: entry.session.binary_frame() as i32,
+        duration: warp.delay_timer().duration(),
+    })
+}
+
+/// Validate a planned Teleport frame against the live ordered state before the
+/// wrapper runs its first side effect.
+pub(crate) fn teleport_plan_matches(
+    entry: crate::sim::world::EntryReadContext<'_>,
+    id: u64,
+    plan: &TeleportStepPlan,
+) -> bool {
+    let Some(current) = plan_teleport_step(entry, id) else {
+        return false;
+    };
+    match (current, plan) {
+        (TeleportStepPlan::Reached, TeleportStepPlan::Reached) => true,
+        (
+            TeleportStepPlan::Relocate {
+                destination: current_destination,
+                bridge: current_bridge,
+                start_frame: current_frame,
+                duration: current_duration,
+            },
+            TeleportStepPlan::Relocate {
+                destination,
+                bridge,
+                start_frame,
+                duration,
+            },
+        ) => {
+            current_destination == *destination
+                && current_bridge == *bridge
+                && current_frame == *start_frame
+                && current_duration == *duration
+        }
+        _ => false,
+    }
+}
+
+/// Commit the relocation fields with the same order as `process_teleport`'s
+/// `Relocate` arm (0x0071962D..0x007196B8).
+pub(crate) fn commit_planned_teleport_relocation(
+    entities: &mut EntityStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    destination: DriveCoord,
+    bridge: Option<TeleportBridgeFields>,
+    start_frame: i32,
+    duration: i32,
+) -> bool {
+    let Some((entity, status)) = entities.get_mut_with_status(id) else {
+        return false;
+    };
+    let Some(mut teleport) = entity
+        .locomotor
+        .as_mut()
+        .and_then(|locomotor| locomotor.teleport_runtime_mut())
+        .and_then(|runtime| runtime.take_warp())
+    else {
+        return false;
+    };
+    teleport.start_delay(start_frame, duration);
+    entity.position.put_world_xy([destination.x, destination.y]);
+    if let Some(bridge) = bridge {
+        status.on_bridge_mut().store(bridge.on_bridge);
+        entity
+            .position
+            .store_cell_level_on_deck(bridge.cell_level, bridge.on_bridge, bridge.deck);
+    }
+    let on_bridge = status.on_bridge();
+    entity.position.set_height(on_bridge, 0, terrain, None);
+    if let Some(locomotor) = entity.locomotor.as_mut() {
+        locomotor.store_ground_layer(on_bridge);
+    }
+    let Some(runtime) = entity
+        .locomotor
+        .as_mut()
+        .and_then(|locomotor| locomotor.teleport_runtime_mut())
+    else {
+        return false;
+    };
+    if duration == 0 {
+        runtime.clear_warp();
+    } else {
+        teleport.enter_chrono_delay();
+        runtime.install_warp(teleport);
+    }
+    true
+}
+
+/// `process_teleport`'s reached arm at `0x007197BD`: retire the request and
+/// clear the armed warp before the wrapper's NULL destination assign.
+pub(crate) fn clear_planned_teleport_reached(entities: &mut EntityStore, id: u64) {
+    if let Some(runtime) = entities
+        .get_mut(id)
+        .and_then(|entity| entity.locomotor.as_mut())
+        .and_then(|locomotor| locomotor.teleport_runtime_mut())
+    {
+        runtime.clear_requested();
+        runtime.clear_warp();
+    }
+}
+
 /// A ChronoDelay frame whose timer has not run out. The active Teleport
 /// wrapper only runs `complete_pending_order`/`apply_call_follow_ups` (both
 /// no-ops when nothing is owed), `process_teleport` (a read of the phase) and

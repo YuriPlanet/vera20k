@@ -180,6 +180,7 @@ impl Simulation {
             let planned_tunnel = scratch.planned_tunnel(idx);
             let planned_rocket = scratch.planned_rocket(idx);
             let planned_jumpjet = scratch.planned_jumpjet(idx);
+            let planned_teleport = scratch.planned_teleport(idx);
             let result = if planned_hover_idle.is_some_and(|plan| {
                 crate::sim::movement::hover::apply_planned_hover_idle_step(
                     self,
@@ -243,6 +244,8 @@ impl Simulation {
                 )
             }) {
                 Ok(super::LocomotorProcess::admitted())
+            } else if let Some(plan) = planned_teleport {
+                self.process_planned_teleport_locomotor(stable_id, rules, object_ctx, plan)
             } else if let Some(arrival) = scratch.arrival(idx)
                 && !self.substrate.entities.written_this_pass_at(actual_slot)
                 && self.substrate.call_follow_ups.is_empty()
