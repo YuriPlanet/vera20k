@@ -1402,6 +1402,143 @@ pub(crate) fn plan_hover_idle_step(
     })
 }
 
+/// A moving Hover frame whose speed update, same-cell position step and
+/// altitude controller have no path, occupancy or shove side effects.
+#[derive(Debug, Clone)]
+pub(crate) struct HoverMovePlan {
+    pub(crate) runtime: HoverRuntime,
+    pub(crate) location: Option<DriveCoord>,
+    pub(crate) body_facing: Option<u16>,
+    pub(crate) height: i32,
+    pub(crate) on_bridge: bool,
+}
+
+/// Plan `HoverLocomotionClass::Process` for a moving Hover whose step stays in
+/// its cell and whose speed/arrival paths do not run. Rejects the first moving
+/// frame's occupation release, cell crossings, slide-refusal fixes, shove
+/// turns, and arrivals so the ordered Process keeps those effects.
+pub(crate) fn plan_hover_move_step(
+    entry: crate::sim::world::EntryReadContext<'_>,
+    id: u64,
+) -> Option<HoverMovePlan> {
+    let rules = entry.rules;
+    let frame = entry.session.binary_frame();
+    let terrain = entry.terrain;
+    let (entity, status) = entry.entities.get_with_status(id)?;
+    if !entry.entities.is_object_alive(id) {
+        return None;
+    }
+    let loco = entity.locomotor.as_ref()?;
+    let hover = loco.hover_runtime()?;
+    if !hover.is_moving() || hover.head().is_none() || hover.is_shove_turning() {
+        return None;
+    }
+    if entity.parasite().eater().is_some()
+        || entity
+            .passenger_role()
+            .cargo()
+            .is_some_and(|cargo| !cargo.passengers().is_empty())
+    {
+        return None;
+    }
+    if rules.blocks_hover_slide_into_impassable() {
+        return None;
+    }
+    let (slot, _) = entry.entities.get_in_hot_slot(id)?;
+    if entry.entities.foot_occupation_enabled_at(slot) {
+        return None;
+    }
+    let head = hover.head()?;
+    let foot = ground_pose::position_world_coord(&entity.position);
+    let airborne = hover_is_powered(
+        entity,
+        status.on_bridge(),
+        terrain.map(NativeCellQuery::canonical).as_ref(),
+    );
+    let pushed = hover.is_pushed();
+    let boost = matches!(
+        (path_word(entity, 0), path_word(entity, 1)),
+        (Some(first), Some(second)) if first == second
+    );
+    let look_ahead = match path_word(entity, 0) {
+        Some(direction) if direction != crate::util::direction::TUBE_STEP_DIRECTION => {
+            super::super::track_head::offset_head(head, direction)
+        }
+        _ => head,
+    };
+    let mut next = hover.clone();
+    next.choose_request(foot, head, airborne, frame);
+    next.ramp_speed(boost, rules);
+    let body_facing = (next.request_is_positive() && !pushed).then(|| {
+        facing16_from_delta(
+            look_ahead.x.wrapping_sub(foot.x),
+            look_ahead.y.wrapping_sub(foot.y),
+        )
+    });
+    let speed = next.step_leptons(hover_foot_speed(
+        entry.entities,
+        entry.interner,
+        entry.houses,
+        id,
+        rules,
+    ));
+    let head_now = null_coord(next.head());
+    let desired = facing16_from_delta(
+        head_now.x.wrapping_sub(foot.x),
+        head_now.y.wrapping_sub(foot.y),
+    );
+    let aligned = next.facing_current(frame) == desired;
+    if speed == 0 && aligned {
+        return None;
+    }
+    let reach = native_xy_distance(
+        foot.x.wrapping_sub(head_now.x),
+        foot.y.wrapping_sub(head_now.y),
+    );
+    if speed >= reach {
+        return None;
+    }
+    let mut position = entity.position;
+    let mut location = None;
+    if speed > 0 {
+        let facing = next.facing_current(frame);
+        let [x, y] =
+            crate::util::native_trig::facing_step_world_xy([foot.x, foot.y], facing, speed);
+        let stepped = DriveCoord { x, y, z: foot.z };
+        if coord_cell(stepped) != coord_cell(foot) {
+            return None;
+        }
+        position.put_location(stepped);
+        location = Some(stepped);
+    }
+    let at = ground_pose::position_world_coord(&position);
+    let height = if position.exact_z_leptons().is_some() {
+        let cells = terrain.map(NativeCellQuery::canonical);
+        super::super::air_movement::object_height_in_query(at, status.on_bridge(), cells.as_ref())
+    } else {
+        0
+    };
+    let climbing = terrain.is_some_and(|terrain| {
+        let cells = NativeCellQuery::canonical(terrain);
+        path_word(entity, 0).is_some_and(|direction| {
+            let ahead = super::super::track_head::offset_head(at, direction);
+            let ground = |at: DriveCoord| ground_pose::query_ground_height(&cells, at).ok();
+            matches!((ground(ahead), ground(at)), (Some(next), Some(here)) if next > here)
+        })
+    });
+    let powered = loco.is_powered();
+    let scenario_id = entity.native_unique_id();
+    let visible = next.altitude_step(height, climbing, scenario_id, frame as i32, powered, rules);
+    position.set_height(status.on_bridge(), visible, terrain, None);
+    Some(HoverMovePlan {
+        runtime: next,
+        location,
+        body_facing,
+        height: visible,
+        on_bridge: status.on_bridge(),
+    })
+}
+
 /// 0x005163B0: an object NavCom (Unit or Infantry) within 24 cells cuts
 /// the path there; else a TarCom the Foot can fire at drops the head.
 fn hover_trim_path(

@@ -2609,3 +2609,127 @@ fn active_jumpjet_arrival_stays_deferred() {
         "Jumpjet arrival claims slots, notifies and changes phase, so it stays serial"
     );
 }
+
+fn hover_moving_fixture(start: DriveCoord, head: DriveCoord) -> (Simulation, RuleSet, u64) {
+    let (mut sim, mut rules, id) = hover_idle_fixture();
+    rules.general.hover_acceleration =
+        crate::util::native_x87::NativeF64Bits::from_bits(0.03_f64.to_bits());
+    rules.general.hover_brake =
+        crate::util::native_x87::NativeF64Bits::from_bits(0.03_f64.to_bits());
+    let entity = sim.substrate.entities.get_mut(id).unwrap();
+    entity.position.put_location(start);
+    entity
+        .foot_speed
+        .set_speed_fraction_native_bits(crate::util::native_x87::NativeF64Bits::ONE.bits());
+    let loco = entity.locomotor.as_mut().unwrap();
+    loco.set_powered_for_test(true);
+    let hover = loco.hover_runtime_mut().unwrap();
+    hover.assign_destination(Some(head));
+    hover.set_head(Some(head));
+    hover.set_speed_request_for_test(crate::util::native_x87::NativeF64Bits::ONE);
+    for _ in 0..40 {
+        hover.ramp_speed(false, &rules);
+    }
+    sim.substrate.entities.suspend_foot_occupation(id);
+    (sim, rules, id)
+}
+
+#[test]
+fn active_hover_same_cell_step_is_pure_and_matches_serial() {
+    let start = DriveCoord {
+        x: 24 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 100,
+    };
+    let head = DriveCoord {
+        x: 24 * 256 + 128 + 200,
+        y: 24 * 256 + 128 - 200,
+        z: 0,
+    };
+    let (mut sim, rules, id) = hover_moving_fixture(start, head);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![true], "a same-cell Hover step is pure");
+    assert!(
+        deferred.is_empty(),
+        "a same-cell Hover step must not enter the serial loop"
+    );
+    let frame = sim.session.binary_frame();
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let actual_hover = actual.locomotor.as_ref().unwrap().hover_runtime().unwrap();
+    let actual_body_facing = sim.substrate.entities.body_facing_current(id, frame);
+    let actual_xyz = (
+        actual.position.rx(),
+        actual.position.ry(),
+        actual.position.exact_z_leptons(),
+    );
+
+    let (mut serial, serial_rules, serial_id) = hover_moving_fixture(start, head);
+    let serial_frame = serial.session.binary_frame();
+    serial
+        .process_hover_locomotor(
+            serial_id,
+            &serial_rules,
+            Some(serial_rules.overlay_registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    let expected_hover = expected
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .hover_runtime()
+        .unwrap();
+    assert_eq!(actual_hover, expected_hover);
+    assert_eq!(
+        actual_xyz,
+        (
+            expected.position.rx(),
+            expected.position.ry(),
+            expected.position.exact_z_leptons()
+        )
+    );
+    assert_eq!(
+        actual_body_facing,
+        serial
+            .substrate
+            .entities
+            .body_facing_current(serial_id, serial_frame)
+    );
+}
+
+#[test]
+fn active_hover_cell_crossing_stays_deferred() {
+    let start = DriveCoord {
+        x: 24 * 256 + 128,
+        y: 24 * 256,
+        z: 100,
+    };
+    let head = DriveCoord {
+        x: 24 * 256 + 128,
+        y: 23 * 256 + 128,
+        z: 0,
+    };
+    let (mut sim, rules, id) = hover_moving_fixture(start, head);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![false]);
+    assert_eq!(
+        deferred,
+        vec![0],
+        "a Hover step crossing a cell marks and unmarks its cell list serially"
+    );
+}

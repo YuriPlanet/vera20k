@@ -405,6 +405,10 @@ enum PureMove {
     HoverIdle {
         step: Box<super::hover::HoverIdlePlan>,
     },
+    /// Moving Hover frame whose step stays in its cell and has no path or shove effects.
+    HoverMove {
+        step: Box<super::hover::HoverMovePlan>,
+    },
     /// Locomotor resting fast path (counts toward `idle_sleep.locomotor`).
     RestingSlope { slope: Option<u8> },
     /// Idle Walk tail (`walk_step::finish_idle`).
@@ -924,7 +928,12 @@ fn special_process_plan(
             fly_process_rests(view, slot, entity, status, loco).then_some(PureMove::ProcessRest)
         }
         LocomotorKind::Hover => {
-            super::hover::plan_hover_idle_step(view.entry, id).map(|step| PureMove::HoverIdle {
+            if let Some(step) = super::hover::plan_hover_idle_step(view.entry, id) {
+                return Some(PureMove::HoverIdle {
+                    step: Box::new(step),
+                });
+            }
+            super::hover::plan_hover_move_step(view.entry, id).map(|step| PureMove::HoverMove {
                 step: Box::new(step),
             })
         }
@@ -3224,6 +3233,31 @@ fn apply_pure_one(
                 }
                 if let Some(facing) = step.facing {
                     hot.body_facing_mut().snap(facing, binary_frame);
+                }
+                entity
+                    .position
+                    .set_height(step.on_bridge, step.height, resolved_terrain, None);
+            }) else {
+                return false;
+            };
+            if !applied {
+                return false;
+            }
+        }
+        PureMove::HoverMove { step } => {
+            let mut applied = false;
+            let Some(()) = entities.edit_movement(slot, id, true, |entity, mut hot| {
+                if let Some(loco) = entity.locomotor.as_mut()
+                    && let Some(installed) = loco.hover_runtime_mut()
+                {
+                    *installed = step.runtime.clone();
+                    applied = true;
+                }
+                if let Some(location) = step.location {
+                    entity.position.put_location(location);
+                }
+                if let Some(facing) = step.body_facing {
+                    hot.body_facing_mut().set(facing, binary_frame);
                 }
                 entity
                     .position
