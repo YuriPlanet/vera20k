@@ -3176,6 +3176,73 @@ fn active_tunnel_timer_waits_are_pure_and_match_serial() {
 }
 
 #[test]
+fn active_tunnel_pre_dig_out_rise_is_pure_and_effect_boundary_stays_deferred() {
+    use crate::sim::movement::tunnel_movement::TunnelState;
+    let start = DriveCoord {
+        x: 24 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: -200,
+    };
+    let (mut sim, rules, id) = tunnel_moving_fixture(TunnelState::PreDigOut, start, start, 0);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(
+        admitted,
+        vec![true],
+        "PreDigOut rise below the effect height is pure"
+    );
+    assert!(deferred.is_empty());
+    let actual_z = sim
+        .substrate
+        .entities
+        .get(id)
+        .unwrap()
+        .position
+        .exact_z_leptons();
+    let (mut serial, serial_rules, serial_id) =
+        tunnel_moving_fixture(TunnelState::PreDigOut, start, start, 0);
+    serial.process_tunnel_locomotor(
+        serial_id,
+        &serial_rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let expected_z = serial
+        .substrate
+        .entities
+        .get(serial_id)
+        .unwrap()
+        .position
+        .exact_z_leptons();
+    assert_eq!(actual_z, expected_z);
+    assert!(actual_z > Some(start.z), "the rise moved toward the ground");
+
+    // Starting below -50 with a step that crosses -50 spawns DIG_OUT effects.
+    let crossing = DriveCoord { z: -60, ..start };
+    let (mut sim, rules, id) = tunnel_moving_fixture(TunnelState::PreDigOut, crossing, crossing, 0);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![false]);
+    assert_eq!(
+        deferred,
+        vec![0],
+        "crossing the surface-effect height stays serial"
+    );
+}
+
+#[test]
 fn active_tunnel_turn_and_end_state_transitions_are_pure() {
     use crate::sim::movement::tunnel_movement::TunnelState;
     // PreDigIn facing the destination: only Do_Turn's body facing write.

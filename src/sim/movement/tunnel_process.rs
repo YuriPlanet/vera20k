@@ -913,8 +913,9 @@ fn tunnel_damage_smoke(
     }
 }
 
-/// A moving Tunnel frame whose only state write is its position: underground
-/// travel, a vertical sink or a dig timer still waiting. Zero, sandbag/arrival,
+/// A moving Tunnel frame whose only state write is its position, facing or
+/// state: underground travel, a vertical sink or unmarked rise below the
+/// surface-effect height, and a dig timer still waiting. Zero, sandbag/arrival,
 /// mark transitions, effects and timer completions stay on the serial Process.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TunnelStepPlan {
@@ -1033,7 +1034,30 @@ pub(crate) fn plan_tunnel_step(
             let next = tunnel_movement::underground_step(location, destination, speed);
             Some(TunnelStepPlan::location(next))
         }
-        TunnelState::PreDigOut => None,
+        TunnelState::PreDigOut => {
+            let ground = tunnel_ground_z(entry.terrain, location);
+            if location.z >= ground || status.cell_marked() || tunnel_follows_parts(entity) {
+                return None;
+            }
+            let step = tunnel_movement::vertical_step(
+                tunnel_current_speed(&entry.entities, entry.interner, entry.houses, id, rules),
+                rules.general.tunnel_speed,
+            );
+            let z = location.z.wrapping_add(step).min(ground);
+            let delta = z - location.z;
+            let after_height = height + delta;
+            // Crossing the surface-effect height spawns the DIG_OUT effects.
+            if height < TUNNEL_SURFACE_EFFECT_HEIGHT + 1
+                && after_height > TUNNEL_SURFACE_EFFECT_HEIGHT
+            {
+                return None;
+            }
+            if delta != 0 {
+                Some(TunnelStepPlan::location(DriveCoord { z, ..location }))
+            } else {
+                Some(TunnelStepPlan::none())
+            }
+        }
         TunnelState::DiggingOut => {
             (!runtime.dig_timer_done(frame)).then_some(TunnelStepPlan::none())
         }
