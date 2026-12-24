@@ -2911,6 +2911,136 @@ fn active_tunnel_timer_waits_are_pure_and_match_serial() {
 }
 
 #[test]
+fn active_tunnel_turn_and_end_state_transitions_are_pure() {
+    use crate::sim::movement::tunnel_movement::TunnelState;
+    // PreDigIn facing the destination: only Do_Turn's body facing write.
+    let start = DriveCoord {
+        x: 24 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 100,
+    };
+    let destination = DriveCoord {
+        x: start.x + 1000,
+        ..start
+    };
+    let (mut sim, rules, id) = tunnel_moving_fixture(TunnelState::PreDigIn, start, destination, 0);
+    sim.substrate
+        .entities
+        .body_facing_mut(id)
+        .unwrap()
+        .snap(0, 0);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![true], "PreDigIn turn is pure");
+    assert!(deferred.is_empty());
+    let actual_facing = sim.substrate.entities.body_facing_current(id, 0);
+    let (mut serial, serial_rules, serial_id) =
+        tunnel_moving_fixture(TunnelState::PreDigIn, start, destination, 0);
+    serial
+        .substrate
+        .entities
+        .body_facing_mut(serial_id)
+        .unwrap()
+        .snap(0, 0);
+    serial.process_tunnel_locomotor(
+        serial_id,
+        &serial_rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(
+        actual_facing,
+        serial.substrate.entities.body_facing_current(serial_id, 0)
+    );
+
+    // Entering a dug state only flips the runtime state when height < 0.
+    for state in [TunnelState::PreDigIn, TunnelState::DiggingIn] {
+        let below = DriveCoord {
+            x: 24 * 256 + 128,
+            y: 24 * 256 + 128,
+            z: -100,
+        };
+        let (mut sim, rules, id) = tunnel_moving_fixture(state, below, destination, 0);
+        let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+        let candidates = [MoveCandidate::new(id, slot, false)];
+        let (admitted, deferred) = {
+            let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+            let plans = compute_movement_batch(&view, &candidates);
+            let mut rests = 0;
+            commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+        };
+        assert_eq!(admitted, vec![true], "{state:?} below-ground state flip");
+        assert!(deferred.is_empty());
+        let actual = sim.substrate.entities.get(id).unwrap();
+        assert_eq!(
+            actual
+                .locomotor
+                .as_ref()
+                .unwrap()
+                .tunnel_runtime()
+                .unwrap()
+                .state(),
+            TunnelState::DugIn
+        );
+        let (mut serial, serial_rules, serial_id) =
+            tunnel_moving_fixture(state, below, destination, 0);
+        serial.process_tunnel_locomotor(
+            serial_id,
+            &serial_rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        let expected = serial.substrate.entities.get(serial_id).unwrap();
+        assert_eq!(
+            *actual.locomotor.as_ref().unwrap().tunnel_runtime().unwrap(),
+            *expected
+                .locomotor
+                .as_ref()
+                .unwrap()
+                .tunnel_runtime()
+                .unwrap()
+        );
+    }
+
+    // DugOut's finished timer runs tunnel_end_move: Idle plus nav stop.
+    let (mut sim, rules, id) = tunnel_moving_fixture(TunnelState::DugOut, start, start, 0);
+    sim.substrate
+        .entities
+        .get_mut(id)
+        .unwrap()
+        .navigation
+        .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(25, 24)));
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![true], "DugOut end move is pure");
+    assert!(deferred.is_empty());
+    let actual = sim.substrate.entities.get(id).unwrap();
+    assert_eq!(
+        actual
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .tunnel_runtime()
+            .unwrap()
+            .state(),
+        TunnelState::Idle
+    );
+    assert!(actual.navigation.nav_com().is_none());
+}
+
+#[test]
 fn active_tunnel_arrival_and_finished_timer_stay_deferred() {
     use crate::sim::movement::tunnel_movement::TunnelState;
     let start = DriveCoord {
@@ -2939,7 +3069,12 @@ fn active_tunnel_arrival_and_finished_timer_stay_deferred() {
         "a Tunnel travel arrival runs surfacing effects and state changes serially"
     );
 
-    let (mut sim, rules, id) = tunnel_moving_fixture(TunnelState::DiggingIn, start, start, 0);
+    let (mut sim, rules, id) = tunnel_moving_fixture(
+        TunnelState::DiggingIn,
+        DriveCoord { z: 100, ..start },
+        start,
+        0,
+    );
     let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
     let candidates = [MoveCandidate::new(id, slot, false)];
     let (admitted, deferred) = {

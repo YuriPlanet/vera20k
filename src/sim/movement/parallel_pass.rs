@@ -3293,12 +3293,39 @@ fn apply_pure_one(
             }
         }
         PureMove::TunnelStep { step } => {
-            if let Some(location) = step.location {
-                let Some(()) = entities.edit_movement(slot, id, true, |entity, _hot| {
-                    entity.position.put_location(location);
+            let writes = step.state.is_some()
+                || step.location.is_some()
+                || step.body_facing.is_some()
+                || step.stop_navigation;
+            if writes {
+                let mut applied = false;
+                let Some(()) = entities.edit_movement(slot, id, true, |entity, mut hot| {
+                    if let Some(state) = step.state {
+                        let Some(runtime) = entity
+                            .locomotor
+                            .as_mut()
+                            .and_then(|locomotor| locomotor.tunnel_runtime_mut())
+                        else {
+                            return;
+                        };
+                        runtime.set_state(state);
+                    }
+                    if let Some(location) = step.location {
+                        entity.position.put_location(location);
+                    }
+                    if let Some(facing) = step.body_facing {
+                        hot.body_facing_mut().set(facing, binary_frame);
+                    }
+                    if step.stop_navigation {
+                        entity.navigation.stop_moving();
+                    }
+                    applied = true;
                 }) else {
                     return false;
                 };
+                if !applied {
+                    return false;
+                }
             }
         }
         &PureMove::RestingSlope { slope } => {

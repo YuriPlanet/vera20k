@@ -918,7 +918,35 @@ fn tunnel_damage_smoke(
 /// mark transitions, effects and timer completions stay on the serial Process.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TunnelStepPlan {
+    pub(crate) state: Option<TunnelState>,
     pub(crate) location: Option<DriveCoord>,
+    pub(crate) body_facing: Option<u16>,
+    pub(crate) stop_navigation: bool,
+}
+
+impl TunnelStepPlan {
+    const fn none() -> Self {
+        Self {
+            state: None,
+            location: None,
+            body_facing: None,
+            stop_navigation: false,
+        }
+    }
+
+    const fn state(state: TunnelState) -> Self {
+        Self {
+            state: Some(state),
+            ..Self::none()
+        }
+    }
+
+    const fn location(location: DriveCoord) -> Self {
+        Self {
+            location: Some(location),
+            ..Self::none()
+        }
+    }
 }
 
 /// Plan a pure `process_tunnel_locomotor` frame. The Process tail deselects a
@@ -943,18 +971,39 @@ pub(crate) fn plan_tunnel_step(
         return None;
     }
     let location = tunnel_location(&entry.entities, entry.terrain, id)?;
+    let height = tunnel_height(&entry.entities, entry.terrain, id);
     match runtime.state() {
         TunnelState::Idle => None,
         TunnelState::PreDigIn => {
-            let waits_turning = entry
-                .entities
-                .body_facing(id)
-                .map_or(true, |body_facing| body_facing.is_rotating(frame));
-            waits_turning.then_some(TunnelStepPlan { location: None })
+            if height < 0 {
+                return Some(TunnelStepPlan::state(TunnelState::DugIn));
+            }
+            let Some(body_facing) = entry.entities.body_facing(id) else {
+                return Some(TunnelStepPlan::none());
+            };
+            if body_facing.is_rotating(frame) {
+                return Some(TunnelStepPlan::none());
+            }
+            let destination = runtime.raw_destination();
+            if rules.ares_form() && destination == NULL_COORD {
+                return Some(TunnelStepPlan::state(TunnelState::DugOut));
+            }
+            let facing = tunnel_movement::facing_toward(location, destination);
+            let current = entry.entities.body_facing_current(id, frame)?;
+            (facing != current).then(|| TunnelStepPlan {
+                body_facing: Some(facing),
+                ..TunnelStepPlan::none()
+            })
         }
-        TunnelState::DiggingIn => (tunnel_height(&entry.entities, entry.terrain, id) >= 0
-            && !runtime.dig_timer_done(frame))
-        .then_some(TunnelStepPlan { location: None }),
+        TunnelState::DiggingIn => {
+            if height < 0 {
+                Some(TunnelStepPlan::state(TunnelState::DugIn))
+            } else if runtime.dig_timer_done(frame) {
+                None
+            } else {
+                Some(TunnelStepPlan::none())
+            }
+        }
         TunnelState::DugIn => {
             let depth = tunnel_configured_height(&entry.entities, entry.interner, id, rules);
             if location.z <= depth || status.cell_marked() || tunnel_follows_parts(entity) {
@@ -965,9 +1014,11 @@ pub(crate) fn plan_tunnel_step(
                 rules.general.tunnel_speed,
             );
             let z = location.z.wrapping_sub(step).max(depth);
-            Some(TunnelStepPlan {
-                location: (z != location.z).then_some(DriveCoord { z, ..location }),
-            })
+            if z != location.z {
+                Some(TunnelStepPlan::location(DriveCoord { z, ..location }))
+            } else {
+                Some(TunnelStepPlan::none())
+            }
         }
         TunnelState::Digging => {
             let destination = runtime.raw_destination();
@@ -980,13 +1031,22 @@ pub(crate) fn plan_tunnel_step(
                 return None;
             }
             let next = tunnel_movement::underground_step(location, destination, speed);
-            Some(TunnelStepPlan {
-                location: Some(next),
-            })
+            Some(TunnelStepPlan::location(next))
         }
         TunnelState::PreDigOut => None,
-        TunnelState::DiggingOut | TunnelState::DugOut => {
-            (!runtime.dig_timer_done(frame)).then_some(TunnelStepPlan { location: None })
+        TunnelState::DiggingOut => {
+            (!runtime.dig_timer_done(frame)).then_some(TunnelStepPlan::none())
+        }
+        TunnelState::DugOut => {
+            if runtime.dig_timer_done(frame) {
+                Some(TunnelStepPlan {
+                    state: Some(TunnelState::Idle),
+                    stop_navigation: true,
+                    ..TunnelStepPlan::none()
+                })
+            } else {
+                Some(TunnelStepPlan::none())
+            }
         }
     }
 }
