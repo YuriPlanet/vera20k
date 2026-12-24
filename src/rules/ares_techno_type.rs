@@ -750,6 +750,14 @@ impl AmmoTypeRules {
     pub fn no_ammo_weapon(&self, ammo: i32) -> Option<i32> {
         (self.no_ammo_weapon >= 0 && ammo <= self.no_ammo_amount).then_some(self.no_ammo_weapon)
     }
+
+    /// Phobos `TechnoExt::CanFireNoAmmoWeapon` (`WeaponHelpers.cpp:109..125`):
+    /// the caller already checked `Ammo > 0`; a count at or below
+    /// `NoAmmoAmount` matches `NoAmmoWeapon` or the `-1` wildcard.
+    pub fn can_fire_no_ammo_weapon(&self, ammo: i32, weapon_index: i32) -> bool {
+        ammo <= self.no_ammo_amount
+            && (self.no_ammo_weapon == weapon_index || self.no_ammo_weapon == -1)
+    }
 }
 
 /// TechnoTypeExt+0x470..+0x4A8, the self-heal pulse that

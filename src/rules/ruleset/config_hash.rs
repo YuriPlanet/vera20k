@@ -135,6 +135,17 @@ impl RuleSet {
                         .hash(&mut hasher);
                 }
             }
+            let mut selection_tagged = false;
+            for object in &self.object_list {
+                if object.phobos_weapon_selection.is_non_default() {
+                    if !selection_tagged {
+                        b"phobos-weapon-selection-v1".hash(&mut hasher);
+                        selection_tagged = true;
+                    }
+                    object.id.to_ascii_uppercase().hash(&mut hasher);
+                    object.phobos_weapon_selection.hash_state(&mut hasher);
+                }
+            }
             for object in &self.object_list {
                 if !object.phobos_warp_out.is_empty()
                     || !object.phobos_warp_in.is_empty()
@@ -2555,6 +2566,23 @@ impl RuleSet {
                 // target enters berserk, so it gets its own set-key block and
                 // keeps the old digest while off.
                 b"phobos-allow-berzerk-on-allies-v1".hash(&mut hasher);
+            }
+            if self.phobos() && !self.phobos_globals.force_weapon_in_range_techno_only {
+                b"phobos-force-weapon-in-range-techno-only-v1".hash(&mut hasher);
+            }
+            if self.phobos()
+                && self
+                    .phobos_globals
+                    .force_weapon_in_range_apply_range_modifiers
+            {
+                b"phobos-force-weapon-in-range-apply-range-modifiers-v1".hash(&mut hasher);
+            }
+            if self.phobos()
+                && self
+                    .phobos_globals
+                    .force_aa_weapon_in_range_apply_range_modifiers
+            {
+                b"phobos-force-aa-weapon-in-range-apply-range-modifiers-v1".hash(&mut hasher);
             }
             if self.phobos() {
                 // Nonprovocative suppresses alerts, AI defense and retaliation

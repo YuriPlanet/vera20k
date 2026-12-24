@@ -581,6 +581,186 @@ pub struct BarrelVoxelOffsets {
     pub building_pivot: [i32; 3],
 }
 
+/// Phobos weapon-selection keys read by `TechnoTypeExt::LoadFromINIFile`:
+/// `ForceWeapon*`, `ForceAAWeapon*`, and `NoSecondaryWeaponFallback*`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct PhobosWeaponSelection {
+    pub force_weapon_naval_decloaked: i32,
+    pub force_weapon_cloaked: i32,
+    pub force_weapon_disguised: i32,
+    pub force_weapon_under_emp: i32,
+    pub force_weapon_buildings: i32,
+    pub force_weapon_defenses: i32,
+    pub force_weapon_infantry: i32,
+    pub force_weapon_naval_units: i32,
+    pub force_weapon_units: i32,
+    pub force_weapon_aircraft: i32,
+    pub force_aa_weapon_infantry: i32,
+    pub force_aa_weapon_units: i32,
+    pub force_aa_weapon_aircraft: i32,
+    pub force_weapon_in_range: Vec<i32>,
+    pub force_weapon_in_range_overrides: Vec<f64>,
+    pub force_weapon_in_range_techno_only: Option<bool>,
+    pub force_weapon_in_range_apply_range_modifiers: Option<bool>,
+    pub force_aa_weapon_in_range: Vec<i32>,
+    pub force_aa_weapon_in_range_overrides: Vec<f64>,
+    pub force_aa_weapon_in_range_apply_range_modifiers: Option<bool>,
+    pub no_secondary_weapon_fallback: bool,
+    pub no_secondary_weapon_fallback_allow_aa: bool,
+}
+
+impl Default for PhobosWeaponSelection {
+    fn default() -> Self {
+        Self {
+            force_weapon_naval_decloaked: -1,
+            force_weapon_cloaked: -1,
+            force_weapon_disguised: -1,
+            force_weapon_under_emp: -1,
+            force_weapon_buildings: -1,
+            force_weapon_defenses: -1,
+            force_weapon_infantry: -1,
+            force_weapon_naval_units: -1,
+            force_weapon_units: -1,
+            force_weapon_aircraft: -1,
+            force_aa_weapon_infantry: -1,
+            force_aa_weapon_units: -1,
+            force_aa_weapon_aircraft: -1,
+            force_weapon_in_range: Vec::new(),
+            force_weapon_in_range_overrides: Vec::new(),
+            force_weapon_in_range_techno_only: None,
+            force_weapon_in_range_apply_range_modifiers: None,
+            force_aa_weapon_in_range: Vec::new(),
+            force_aa_weapon_in_range_overrides: Vec::new(),
+            force_aa_weapon_in_range_apply_range_modifiers: None,
+            no_secondary_weapon_fallback: false,
+            no_secondary_weapon_fallback_allow_aa: false,
+        }
+    }
+}
+
+impl PhobosWeaponSelection {
+    /// Phobos `ForceWeapon_Check`: any index key is set or an InRange list is
+    /// non-empty.
+    pub fn has_force_weapon(&self) -> bool {
+        self.force_weapon_naval_decloaked >= 0
+            || self.force_weapon_cloaked >= 0
+            || self.force_weapon_disguised >= 0
+            || self.force_weapon_under_emp >= 0
+            || self.force_weapon_buildings >= 0
+            || self.force_weapon_defenses >= 0
+            || self.force_weapon_infantry >= 0
+            || self.force_weapon_naval_units >= 0
+            || self.force_weapon_units >= 0
+            || self.force_weapon_aircraft >= 0
+            || self.force_aa_weapon_infantry >= 0
+            || self.force_aa_weapon_units >= 0
+            || self.force_aa_weapon_aircraft >= 0
+            || !self.force_weapon_in_range.is_empty()
+            || !self.force_aa_weapon_in_range.is_empty()
+    }
+
+    pub fn is_non_default(&self) -> bool {
+        self.has_force_weapon()
+            || self.no_secondary_weapon_fallback
+            || self.no_secondary_weapon_fallback_allow_aa
+    }
+
+    pub(crate) fn read_ini(&mut self, section: &crate::rules::ini_parser::IniSection) {
+        self.force_weapon_naval_decloaked = section.read_phobos_int(
+            "ForceWeapon.Naval.Decloaked",
+            self.force_weapon_naval_decloaked,
+        );
+        self.force_weapon_cloaked =
+            section.read_phobos_int("ForceWeapon.Cloaked", self.force_weapon_cloaked);
+        self.force_weapon_disguised =
+            section.read_phobos_int("ForceWeapon.Disguised", self.force_weapon_disguised);
+        self.force_weapon_under_emp =
+            section.read_phobos_int("ForceWeapon.UnderEMP", self.force_weapon_under_emp);
+        self.force_weapon_buildings =
+            section.read_phobos_int("ForceWeapon.Buildings", self.force_weapon_buildings);
+        self.force_weapon_defenses =
+            section.read_phobos_int("ForceWeapon.Defenses", self.force_weapon_defenses);
+        self.force_weapon_infantry =
+            section.read_phobos_int("ForceWeapon.Infantry", self.force_weapon_infantry);
+        self.force_weapon_naval_units =
+            section.read_phobos_int("ForceWeapon.Naval.Units", self.force_weapon_naval_units);
+        self.force_weapon_units =
+            section.read_phobos_int("ForceWeapon.Units", self.force_weapon_units);
+        self.force_weapon_aircraft =
+            section.read_phobos_int("ForceWeapon.Aircraft", self.force_weapon_aircraft);
+        self.force_aa_weapon_infantry =
+            section.read_phobos_int("ForceAAWeapon.Infantry", self.force_aa_weapon_infantry);
+        self.force_aa_weapon_units =
+            section.read_phobos_int("ForceAAWeapon.Units", self.force_aa_weapon_units);
+        self.force_aa_weapon_aircraft =
+            section.read_phobos_int("ForceAAWeapon.Aircraft", self.force_aa_weapon_aircraft);
+        if let Some(list) = section.read_phobos_int_list("ForceWeapon.InRange") {
+            self.force_weapon_in_range = list;
+        }
+        if let Some(list) = section.read_phobos_double_list("ForceWeapon.InRange.Overrides") {
+            self.force_weapon_in_range_overrides = list;
+        }
+        self.force_weapon_in_range_techno_only = section.read_phobos_nullable_bool(
+            "ForceWeapon.InRange.TechnoOnly",
+            self.force_weapon_in_range_techno_only,
+        );
+        self.force_weapon_in_range_apply_range_modifiers = section.read_phobos_nullable_bool(
+            "ForceWeapon.InRange.ApplyRangeModifiers",
+            self.force_weapon_in_range_apply_range_modifiers,
+        );
+        if let Some(list) = section.read_phobos_int_list("ForceAAWeapon.InRange") {
+            self.force_aa_weapon_in_range = list;
+        }
+        if let Some(list) = section.read_phobos_double_list("ForceAAWeapon.InRange.Overrides") {
+            self.force_aa_weapon_in_range_overrides = list;
+        }
+        self.force_aa_weapon_in_range_apply_range_modifiers = section.read_phobos_nullable_bool(
+            "ForceAAWeapon.InRange.ApplyRangeModifiers",
+            self.force_aa_weapon_in_range_apply_range_modifiers,
+        );
+        self.no_secondary_weapon_fallback = section.read_phobos_bool(
+            "NoSecondaryWeaponFallback",
+            self.no_secondary_weapon_fallback,
+        );
+        self.no_secondary_weapon_fallback_allow_aa = section.read_phobos_bool(
+            "NoSecondaryWeaponFallback.AllowAA",
+            self.no_secondary_weapon_fallback_allow_aa,
+        );
+    }
+
+    pub fn hash_state(&self, state: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        self.force_weapon_naval_decloaked.hash(state);
+        self.force_weapon_cloaked.hash(state);
+        self.force_weapon_disguised.hash(state);
+        self.force_weapon_under_emp.hash(state);
+        self.force_weapon_buildings.hash(state);
+        self.force_weapon_defenses.hash(state);
+        self.force_weapon_infantry.hash(state);
+        self.force_weapon_naval_units.hash(state);
+        self.force_weapon_units.hash(state);
+        self.force_weapon_aircraft.hash(state);
+        self.force_aa_weapon_infantry.hash(state);
+        self.force_aa_weapon_units.hash(state);
+        self.force_aa_weapon_aircraft.hash(state);
+        self.force_weapon_in_range.hash(state);
+        for value in &self.force_weapon_in_range_overrides {
+            value.to_bits().hash(state);
+        }
+        self.force_weapon_in_range_techno_only.hash(state);
+        self.force_weapon_in_range_apply_range_modifiers.hash(state);
+        self.force_aa_weapon_in_range.hash(state);
+        for value in &self.force_aa_weapon_in_range_overrides {
+            value.to_bits().hash(state);
+        }
+        self.force_aa_weapon_in_range_apply_range_modifiers
+            .hash(state);
+        self.no_secondary_weapon_fallback.hash(state);
+        self.no_secondary_weapon_fallback_allow_aa.hash(state);
+    }
+}
+
 /// A game object definition parsed from a rules.ini section.
 ///
 /// Fields use sensible defaults when the INI key is absent, matching
@@ -2883,6 +3063,9 @@ pub struct ObjectType {
     pub multi_weapon: bool,
     pub multi_weapon_select_count: i32,
     pub(crate) multi_weapon_is_secondary: Vec<bool>,
+    /// Phobos `ForceWeapon*`, `ForceAAWeapon*` and
+    /// `NoSecondaryWeaponFallback*`; the Phobos switch gates their use.
+    pub phobos_weapon_selection: PhobosWeaponSelection,
 
     /// `NavalTargeting=` (`TechnoTypeClass+0x600`, ReadINI `0x007121CB`,
     /// ctor default 0 @ `0x00711024`). Consumed by

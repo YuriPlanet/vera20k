@@ -1070,6 +1070,10 @@ pub struct WeaponSlots {
     /// non-empty integer list replaces it. Empty means the default index!=0.
     #[serde(default)]
     pub(super) multi_weapon_is_secondary: Vec<bool>,
+    /// Phobos `ForceWeapon*`, `ForceAAWeapon*` and
+    /// `NoSecondaryWeaponFallback*` retained across Rules passes.
+    #[serde(default)]
+    pub(super) phobos_weapon_selection: crate::rules::object_type::PhobosWeaponSelection,
     /// Phobos `ReadMultiWeapon`: the last pass's `HasMultipleTurrets() ||
     /// MultiWeapon`, whose changes clear Weapon[0/1].
     #[serde(default)]
@@ -1115,6 +1119,7 @@ impl Default for WeaponSlots {
             multi_weapon: false,
             multi_weapon_select_count: default_multi_weapon_select_count(),
             multi_weapon_is_secondary: Vec::new(),
+            phobos_weapon_selection: Default::default(),
             read_multi_weapon: false,
             phobos_voice_weapon_attacks: Vec::new(),
             phobos_voice_elite_weapon_attacks: Vec::new(),
@@ -1140,6 +1145,10 @@ impl WeaponSlots {
 
     pub fn multi_weapon_is_secondary(&self) -> &[bool] {
         &self.multi_weapon_is_secondary
+    }
+
+    pub fn phobos_weapon_selection(&self) -> &crate::rules::object_type::PhobosWeaponSelection {
+        &self.phobos_weapon_selection
     }
 
     pub fn phobos_voice_weapon_attacks(&self) -> &[Option<String>] {

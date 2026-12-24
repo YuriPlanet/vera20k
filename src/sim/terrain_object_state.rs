@@ -13,4 +13,10 @@ pub trait TerrainObjectIds {
     fn terrain_object_cell(&self, _stable_id: u64) -> Option<(u16, u16)> {
         None
     }
+
+    /// `TerrainClass::GetCoords` world coordinates (`x`, `y`, `z` leptons)
+    /// when the owner can answer it, for Phobos `ForceWeapon.InRange` distance.
+    fn terrain_object_world_coord(&self, _stable_id: u64) -> Option<(i32, i32, i32)> {
+        None
+    }
 }

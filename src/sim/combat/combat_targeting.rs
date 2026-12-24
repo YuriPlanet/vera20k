@@ -226,6 +226,8 @@ pub(crate) fn retaliation_weapon_index(
     what_weapon_should_i_use_with_world(
         rules,
         victim,
+        entities,
+        terrain,
         Some(&world),
         Some(alliances),
         interner,

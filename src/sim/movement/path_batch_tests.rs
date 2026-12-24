@@ -3451,3 +3451,27 @@ fn dispatch_matches_sorted_map_across_random_passes() {
         assert_eq!(restored.iter().collect::<BTreeMap<_, _>>(), expected.held);
     }
 }
+
+/// A Phobos type whose weapon selection reads live world state (`CanTarget`
+/// here) must not be served from the batch cache keyed only on geometry.
+#[test]
+fn phobos_world_sensitive_weapon_selection_bypasses_the_batch() {
+    let stock = rules();
+    let phobos = rules_with_general("[General]\nPhobos=yes\n[TankGun]\nCanTarget=units\n");
+    for (rules, expects_batched_answer) in [(&stock, true), (&phobos, false)] {
+        let (mut sim, _) = arena(rules);
+        let tank = spawn(&mut sim, rules, "GUNTANK", (10, 10));
+        send(&mut sim, rules, tank, (20, 10));
+        batch_path_searches(&mut sim.path_batch);
+        register_as(&mut sim, &[tank], WaitingRequest::NoQueue);
+        sim.answer_searches_within(rules, ROUTES_PER_TURN);
+        assert_eq!(has_answer(&sim, tank), expects_batched_answer);
+        let request =
+            no_queue_request(sim.playfield_bounds(), &sim.substrate.entities, tank).unwrap();
+        assert_eq!(
+            sim.foot_find_path(&request, rules, None, &mut FrameEffects::default()),
+            Ok(crate::sim::movement::FindPathResult::Route),
+            "the Foot's own search still routes"
+        );
+    }
+}

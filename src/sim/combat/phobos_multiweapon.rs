@@ -43,14 +43,45 @@ pub struct WeaponSelectionWorld<'a> {
 struct WorldCheck<'a> {
     rules: &'a RuleSet,
     firer: &'a GameEntity,
+    entities: &'a EntityStore,
     houses: &'a Houses,
     alliances: Option<&'a HouseAlliances>,
     interner: &'a StringInterner,
     bombs: &'a BombList,
     occupancy: Option<&'a OccupancyGrid>,
+    terrain: Option<&'a ResolvedTerrainGrid>,
 }
 
 impl WorldCheck<'_> {
+    fn house_allowed(
+        &self,
+        weapon: &WeaponType,
+        source: Option<crate::sim::intern::InternedId>,
+        destination: Option<crate::sim::intern::InternedId>,
+        is_ally: bool,
+    ) -> bool {
+        let (Some(source), Some(destination)) = (source, destination) else {
+            return true;
+        };
+        match self.alliances {
+            Some(alliances) => super::can_target_house(
+                weapon.can_target_houses(),
+                source,
+                destination,
+                self.houses,
+                alliances,
+                self.interner,
+            ),
+            None => super::can_target_house_with_ally(
+                weapon.can_target_houses(),
+                source,
+                destination,
+                self.houses,
+                is_ally,
+            ),
+        }
+    }
+
     fn allows(
         &self,
         attacker: &AttackerFacts,
@@ -98,27 +129,8 @@ impl WorldCheck<'_> {
                     ) {
                         return false;
                     }
-                    if let (Some(source), Some(destination)) = (attacker.owner, owner) {
-                        let allowed = match self.alliances {
-                            Some(alliances) => super::can_target_house(
-                                weapon.can_target_houses(),
-                                source,
-                                destination,
-                                self.houses,
-                                alliances,
-                                self.interner,
-                            ),
-                            None => super::can_target_house_with_ally(
-                                weapon.can_target_houses(),
-                                source,
-                                destination,
-                                self.houses,
-                                is_ally,
-                            ),
-                        };
-                        if !allowed {
-                            return false;
-                        }
+                    if !self.house_allowed(weapon, attacker.owner, owner, is_ally) {
+                        return false;
                     }
                     if let Some(health) = health
                         && !super::health_in_threshold(
@@ -238,12 +250,144 @@ impl WorldCheck<'_> {
             }
         }
     }
+
+    fn can_target_house(
+        &self,
+        attacker: &AttackerFacts,
+        target: &TargetFacts<'_>,
+        weapon: &WeaponType,
+    ) -> bool {
+        let TargetFacts::Techno { is_ally, owner, .. } = *target else {
+            return true;
+        };
+        self.house_allowed(weapon, attacker.owner, owner, is_ally)
+    }
+
+    fn attached_effects_allowed(&self, target: &TargetFacts<'_>, weapon: &WeaponType) -> bool {
+        let target_entity = match *target {
+            TargetFacts::Techno { flight, .. } => flight.entity(),
+            TargetFacts::Cell { .. } | TargetFacts::Terrain { .. } => None,
+        };
+        crate::sim::attach_effect::weapon_attach_effects_allow_with_view(
+            self.interner,
+            self.alliances,
+            self.houses,
+            weapon,
+            target_entity,
+            Some(self.firer),
+            self.rules,
+        )
+    }
+
+    fn cell_techno_content(&self, target: &TargetFacts<'_>) -> Option<bool> {
+        match *target {
+            TargetFacts::Techno { .. } => Some(true),
+            TargetFacts::Cell {
+                cell,
+                bridge_flag,
+                techno_content,
+                ..
+            } => self
+                .occupancy
+                .map(|occupancy| {
+                    crate::sim::world::native_cell_has_techno_content(occupancy, bridge_flag, cell)
+                })
+                .or(techno_content),
+            TargetFacts::Terrain { cell: Some(cell) } => self
+                .occupancy
+                .map(|occupancy| {
+                    crate::sim::world::native_cell_has_techno_content(
+                        occupancy,
+                        cell.bridge_flag,
+                        cell.cell,
+                    )
+                })
+                .or(cell.techno_content),
+            TargetFacts::Terrain { cell: None } => None,
+        }
+    }
+
+    fn target_distance(&self, target: &TargetFacts<'_>) -> Option<i32> {
+        let from = crate::sim::movement::ground_pose::object_get_coords(
+            self.firer,
+            self.entities.on_bridge(self.firer.stable_id()),
+            self.terrain,
+        );
+        let (to, foundation) = match *target {
+            TargetFacts::Techno {
+                kind,
+                flight,
+                on_bridge,
+                ..
+            } => {
+                let entity = flight.entity()?;
+                let target_terrain = match flight {
+                    super::combat_weapon::TargetFlight::Live { terrain, .. } => terrain,
+                    super::combat_weapon::TargetFlight::InQuery { cells, .. } => {
+                        Some(cells.terrain())
+                    }
+                    #[cfg(any(test, feature = "test-support"))]
+                    super::combat_weapon::TargetFlight::Supplied { .. } => self.terrain,
+                };
+                let to = crate::sim::movement::ground_pose::object_get_coords(
+                    entity,
+                    on_bridge,
+                    target_terrain,
+                );
+                let foundation = (kind == super::combat_weapon::TechnoKind::Building).then(|| {
+                    let (width, height) = entity.seldom.type_facts.foundation().dimensions();
+                    (i32::from(width), i32::from(height))
+                });
+                (to, foundation)
+            }
+            TargetFacts::Cell { cell: (rx, ry), .. } => {
+                let to = super::attack_target::target_cell_target_coord(
+                    TargetKind::Cell(rx, ry),
+                    self.terrain,
+                )?;
+                (
+                    crate::sim::sim_geo::DriveCoord {
+                        x: to.x,
+                        y: to.y,
+                        z: to.z,
+                    },
+                    None,
+                )
+            }
+            TargetFacts::Terrain {
+                cell: Some(cell_facts),
+            } => {
+                let (x, y, z) = cell_facts.world_coord?;
+                (crate::sim::sim_geo::DriveCoord { x, y, z }, None)
+            }
+            TargetFacts::Terrain { cell: None } => return None,
+        };
+        Some(crate::util::native_x87::object_distance(
+            [from.x, from.y, from.z],
+            [to.x, to.y, to.z],
+            foundation,
+        ))
+    }
+
+    fn range_with_modifiers(&self, weapon: &WeaponType, range: i32) -> i32 {
+        let source = crate::sim::attach_effect_state::range_modifier_source(
+            self.firer,
+            Some(self.entities),
+            self.rules,
+            self.interner,
+        );
+        crate::sim::attach_effect_state::range_with_attach_effects(
+            source, &weapon.id, range, self.rules,
+        )
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn with_world_check<R>(
     rules: &RuleSet,
     firer: &GameEntity,
+    entities: &EntityStore,
+    terrain: Option<&ResolvedTerrainGrid>,
     world: Option<&WeaponSelectionWorld<'_>>,
     alliances: Option<&HouseAlliances>,
     interner: &StringInterner,
@@ -255,16 +399,37 @@ fn with_world_check<R>(
     let check = WorldCheck {
         rules,
         firer,
+        entities,
         houses: world.houses,
         alliances,
         interner,
         bombs: world.bombs,
         occupancy: world.occupancy,
+        terrain,
     };
-    let closure = |attacker: &AttackerFacts, target: &TargetFacts<'_>, weapon: &WeaponType| {
+    let can_fire = |attacker: &AttackerFacts, target: &TargetFacts<'_>, weapon: &WeaponType| {
         check.allows(attacker, target, weapon)
     };
-    run(Some(&closure))
+    let cell_techno_content = |target: &TargetFacts<'_>| check.cell_techno_content(target);
+    let can_target_house =
+        |attacker: &AttackerFacts, target: &TargetFacts<'_>, weapon: &WeaponType| {
+            check.can_target_house(attacker, target, weapon)
+        };
+    let attached_effects_allowed = |target: &TargetFacts<'_>, weapon: &WeaponType| {
+        check.attached_effects_allowed(target, weapon)
+    };
+    let target_distance = |target: &TargetFacts<'_>| check.target_distance(target);
+    let range_with_modifiers =
+        |weapon: &WeaponType, range: i32| check.range_with_modifiers(weapon, range);
+    let extra = MultiWeaponExtraCheck {
+        can_fire: &can_fire,
+        cell_techno_content: Some(&cell_techno_content),
+        can_target_house: Some(&can_target_house),
+        attached_effects_allowed: Some(&attached_effects_allowed),
+        target_distance: Some(&target_distance),
+        range_with_modifiers: Some(&range_with_modifiers),
+    };
+    run(Some(&extra))
 }
 
 /// [`super::combat_weapon::select_weapon_against`] with the live world.
@@ -287,6 +452,8 @@ pub fn select_weapon_against_with_world<'a>(
     with_world_check(
         rules,
         attacker_entity,
+        entities,
+        terrain,
         world,
         alliances,
         interner,
@@ -331,6 +498,8 @@ pub fn select_weapon_against_resolved_with_world<'a>(
     with_world_check(
         rules,
         attacker_entity,
+        entities,
+        terrain,
         world,
         alliances,
         interner,
@@ -375,6 +544,8 @@ pub fn select_weapon_against_in_query_with_world<'a>(
     with_world_check(
         rules,
         attacker_entity,
+        entities,
+        None,
         world,
         alliances,
         interner,
@@ -408,14 +579,24 @@ pub fn resolve_selected_weapon_with_world<'a>(
     target: Option<&TargetFacts<'_>>,
     entities: &EntityStore,
     interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
     alliances: Option<&HouseAlliances>,
     world: Option<&WeaponSelectionWorld<'_>>,
 ) -> Option<super::combat_weapon::SelectedWeapon<'a>> {
-    with_world_check(rules, entity, world, alliances, interner, |extra| {
-        resolve_selected_weapon_with_extra_check(
-            rules, entity, obj, attacker, target, entities, interner, extra,
-        )
-    })
+    with_world_check(
+        rules,
+        entity,
+        entities,
+        terrain,
+        world,
+        alliances,
+        interner,
+        |extra| {
+            resolve_selected_weapon_with_extra_check(
+                rules, entity, obj, attacker, target, entities, interner, extra,
+            )
+        },
+    )
 }
 
 /// [`super::combat_weapon::what_weapon_should_i_use`] with the live world.
@@ -423,6 +604,8 @@ pub fn resolve_selected_weapon_with_world<'a>(
 pub fn what_weapon_should_i_use_with_world<'r>(
     rules: &'r RuleSet,
     firer_entity: &GameEntity,
+    entities: &EntityStore,
+    terrain: Option<&ResolvedTerrainGrid>,
     world: Option<&WeaponSelectionWorld<'_>>,
     alliances: Option<&HouseAlliances>,
     interner: &StringInterner,
@@ -431,9 +614,20 @@ pub fn what_weapon_should_i_use_with_world<'r>(
     target: Option<&TargetFacts<'_>>,
     get_weapon: impl FnMut(i32) -> Option<&'r WeaponType>,
 ) -> i32 {
-    with_world_check(rules, firer_entity, world, alliances, interner, |extra| {
-        what_weapon_should_i_use_with_extra_check(rules, obj, attacker, target, extra, get_weapon)
-    })
+    with_world_check(
+        rules,
+        firer_entity,
+        entities,
+        terrain,
+        world,
+        alliances,
+        interner,
+        |extra| {
+            what_weapon_should_i_use_with_extra_check(
+                rules, obj, attacker, target, extra, get_weapon,
+            )
+        },
+    )
 }
 
 /// [`super::combat_weapon::select_weapon_index_against_in_query`] with the
@@ -457,6 +651,8 @@ pub fn select_weapon_index_against_in_query_with_world(
     with_world_check(
         rules,
         attacker_entity,
+        entities,
+        None,
         world,
         alliances,
         interner,
@@ -549,14 +745,17 @@ mod tests {
             target: &TargetFacts<'_>,
             weapon: &WeaponType,
         ) -> bool {
+            let entities = EntityStore::default();
             WorldCheck {
                 rules,
                 firer,
+                entities: &entities,
                 houses,
                 alliances: None,
                 interner,
                 bombs,
                 occupancy: Some(occupancy),
+                terrain: None,
             }
             .allows(attacker, target, weapon)
         }
@@ -576,6 +775,7 @@ mod tests {
                     land_type: LandType::Clear.as_index(),
                     bridge_flag: false,
                     techno_content: None,
+                    world_coord: None,
                 }),
             }
         ));
@@ -602,6 +802,7 @@ mod tests {
                     land_type: LandType::Clear.as_index(),
                     bridge_flag: false,
                     techno_content: None,
+                    world_coord: None,
                 }),
             }
         ));
@@ -666,10 +867,15 @@ mod tests {
                 cell_bridge: false,
                 cell_land_type: LandType::Clear.as_index(),
                 submerged: false,
+                cloak_state: 0,
+                disguised: false,
+                under_emp: false,
                 is_ally: false,
                 webbable: false,
                 owner: None,
                 health: None,
+                veterancy: 0,
+                driver_killed: false,
             };
             assert_eq!(facts.is_in_air(), expected, "z={z} marked={marked}");
             assert_eq!(facts.is_high_flying(), expected, "z={z} marked={marked}");

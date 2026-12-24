@@ -27,6 +27,24 @@ WarpInWeapon=                     ; 武器
 WarpInMinRangeWeapon=             ; 默认同 WarpInWeapon
 WarpInWeapon.UseDistanceAsDamage=no
 WarpOutWeapon=                    ; 武器
+ForceWeapon.Buildings=0           ; 强制武器序号；-1=未设置（下同）
+ForceWeapon.Cloaked=2             ; 目标隐形状态触发
+ForceWeapon.Disguised=            ; 目标伪装触发
+ForceWeapon.UnderEMP=             ; 目标 EMP 触发
+ForceWeapon.Naval.Decloaked=      ; 未隐形的可隐形海军单位触发
+ForceWeapon.Infantry=             ; 按目标类别触发；Naval.Units、Units、Aircraft 同理
+ForceAAWeapon.Infantry=           ; 目标在空中时的 ForceWeapon.Infantry 覆盖
+ForceAAWeapon.Units=              ; 目标在空中时的 ForceWeapon.Units 覆盖
+ForceAAWeapon.Aircraft=           ; 目标在空中时的 ForceWeapon.Aircraft 覆盖
+ForceWeapon.InRange=              ; 整数列表，-1 为停止标记
+ForceWeapon.InRange.Overrides=    ; 浮点列表，单位为格；<=0 不覆盖
+ForceWeapon.InRange.TechnoOnly=   ; 默认 [General]，默认 yes
+ForceWeapon.InRange.ApplyRangeModifiers= ; 默认 [General]，默认 no
+ForceAAWeapon.InRange=            ; 空中目标优先于 ForceWeapon.InRange
+ForceAAWeapon.InRange.Overrides=
+ForceAAWeapon.InRange.ApplyRangeModifiers=
+NoSecondaryWeaponFallback=no      ; 禁止主武器回退到副武器
+NoSecondaryWeaponFallback.AllowAA=no ; 允许因对空弹道回退到副武器
 ```
 
 `MultiWeapon.SelectCount` 和 `MultiWeapon.IsSecondary` 依赖 `MultiWeapon=yes`；
@@ -45,7 +63,8 @@ WarpOutWeapon=                    ; 武器
 
 武器选择遵循 `SelectMultiWeapon`（`0x6F3428`）：候选数量为
 `min(WeaponCount, MultiWeapon.SelectCount)`。候选少于 2 时直接返回槽位 0；
-等于 2 时回落到原版选择链；三个及以上时进入多武器选择：先检查副武器候选
+等于 2 时在 `NoSecondaryWeaponFallback=no` 下回落到原版选择链（开启时继续
+走多武器选择）；三个及以上时进入多武器选择：先检查副武器候选
 （有 `MultiWeapon.IsSecondary` 列表时按列表序号，否则从槽位 1 开始），对有
 对空、反潜、吸取、电击等优先条件的武器调用 `MultiWeaponCanFire`，否则记录
 为后续候选；随后从槽位 0 开始按序号检查剩余武器并选择第一件能开火的武器。
@@ -53,7 +72,26 @@ WarpOutWeapon=                    ; 武器
 会被跳过；全部不可用时返回槽位 0。不在 `SelectCount` 内的武器仍可通过显式
 武器序号路径（如 `DeployFireWeapon`）调用；警戒范围
 （`GetMultiWeaponRange`）覆盖可选槽位，威胁位覆盖所有已启用槽位。
-`ForceWeapon*` 尚未实现（见残留差异）。
+
+`0x6F3428` 在两个原版分支之前依次执行 Phobos 的 `SelectForceWeapon`
+（`Ext/TechnoType/Body.cpp:66`）和 `SelectMultiWeapon`。`ForceWeapon*` 按
+以下优先级返回首个非负武器序号：目标技术状态键（`Naval.Decloaked`、
+`Cloaked`、`Disguised`、`UnderEMP`），`ForceWeapon.InRange` /
+`ForceAAWeapon.InRange`（目标在空中时后者优先于前者，受
+`TechnoOnly` 限制），最后是目标类别键（`Buildings`/`Defenses` 按
+`BuildCat=Combat` 区分，`Infantry`/`Units`/`Aircraft` 及对应的
+`ForceAAWeapon` 空中覆盖、`Naval.Units` 海军覆盖）。InRange 列表按顺序检查，
+正数项使用 `Overrides` 的格数（或开启 `ApplyRangeModifiers=yes` 后使用武器
+`Range` 并套用范围修正），负数项只要当前距离在给定/修正范围内就停止且不强制；
+`ApplyRangeModifiers` 在 VERA 中复用 `range_with_attach_effects`（升级箱、
+AttachEffects、WASM 模块与运输体范围来源）。没有 `Overrides` 且未开启
+`ApplyRangeModifiers` 时，参考 Phobos 源码的范围保持为 0。
+
+`NoSecondaryWeaponFallback=yes` 会在原版 `PickWeaponIndex` 钩子
+（`0x6F36DB`）中阻止主武器可用时回退到副武器；`NoSecondaryWeaponFallback.AllowAA=yes`
+保留目标在空中且副武器弹道 `AA=yes` 时的回退（以及无弹药武器的既有特例）。
+在 `SelectMultiWeapon` 中，`AllowAA=yes` 会关闭空中目标的副武器优先扫描，改为
+从槽位 0 起按顺序选择（槽位 0 也不能开火时仍会回退到副武器）。
 
 `MultiWeapon.IsSecondary` 是从 0 开始的武器序号列表。未设置时按 Phobos 源码
 `IsSecondary(index)` 的默认规则 `index != 0`：槽位 0 是主武器，槽位 1 及以上是
@@ -90,17 +128,20 @@ Ares 的 `VoiceRepair`。
 ## VERA20K 实现位置
 
 - `rules/object_type`、`rules/native_processing/pass_techno.rs`：键读取、槽位
-  存储、`IsSecondary`、语音、传送武器引用和规则摘要。
+  存储、`IsSecondary`、`ForceWeapon*`/`NoSecondaryWeaponFallback`、语音、传送武器引用和规则摘要。
 - `sim/combat/combat_weapon.rs`、`fire_error.rs`、`greatest_threat.rs`、
-  `threat_range.rs`：武器选择、伤害平均、威胁位和警戒范围。
-- `sim/combat/phobos_multiweapon.rs`：`MultiWeaponCanFire` 的运行期世界检查。
+  `threat_range.rs`：武器选择、强制武器、`PickWeaponIndex`、伤害平均、威胁位和警戒范围。
+- `sim/combat/phobos_multiweapon.rs`：`MultiWeaponCanFire` 与强制武器距离/范围/AttachEffects 的运行期世界检查。
+- `sim/world/object_entry.rs`、`sim/movement/path_batch.rs`：地形对象的世界敏感武器选择，以及世界敏感类型的批处理缓存旁路。
 - `sim/world/selection_voice.rs`：武器语音优先级。
 - `sim/world/object_turn.rs`：传送武器引爆。
 - `sim/world/sim_combat_commit.rs`：共用的立即引爆辅助函数。
 
 ## 残留差异
 
-- 未实现 `ForceWeapon*`、`NoSecondaryWeaponFallback` 和
-  `NoSecondaryWeaponFallback.AllowAA`，保持构造默认值（关闭）。
-- 批处理寻路缓存沿用其几何/所有权失效键；炸弹挂载等不改变这些键的实时
-  `MultiWeaponCanFire` 状态可能沿用上一轮缓存的选择结果。
+- `ForceWeapon.InRange.ApplyRangeModifiers` 的范围修正只覆盖 AttachEffects/
+  升级箱/运输体等 `range_with_attach_effects` 来源，尚未读取 Phobos 的
+  `VeteranRange` 与 `RANGE` 升级能力修正。
+- Phobos 对墙体的 `GetWeaponIndexAgainstWall`（`0x6F33CD`）和 `NoAmmoWeapons`
+  （`0x6F3415`）仍未移植；`NoSecondaryWeaponFallback` 在墙体目标上的原版路径
+  及 `NoAmmoWeapons` 组合因此未覆盖。

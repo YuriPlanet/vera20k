@@ -459,6 +459,7 @@ pub(crate) fn calculate_threat_score_prepared(
         Some(&candidate_as_target),
         entities,
         interner,
+        terrain,
         alliances,
         world,
     );
@@ -598,6 +599,7 @@ fn threat_score(
                 Some(&scorer_as_target),
                 entities,
                 interner,
+                terrain,
                 alliances,
                 world,
             )
@@ -2653,6 +2655,8 @@ fn phobos_greatest_threat(
             what_weapon_should_i_use_with_world(
                 ctx.rules,
                 ctx.scanner,
+                ctx.entities,
+                ctx.terrain,
                 world.as_ref(),
                 ctx.fire_world.map(|world| world.alliances),
                 ctx.interner,
@@ -4186,6 +4190,8 @@ fn evaluate_candidate(
                 what_weapon_should_i_use_with_world(
                     ctx.rules,
                     ctx.scanner,
+                    ctx.entities,
+                    ctx.terrain,
                     world.as_ref(),
                     ctx.fire_world.map(|world| world.alliances),
                     ctx.interner,
@@ -4251,6 +4257,8 @@ fn evaluate_candidate(
             what_weapon_should_i_use_with_world(
                 ctx.rules,
                 ctx.scanner,
+                ctx.entities,
+                ctx.terrain,
                 selection_world.as_ref(),
                 ctx.fire_world.map(|world| world.alliances),
                 ctx.interner,
@@ -4278,6 +4286,8 @@ fn evaluate_candidate(
             what_weapon_should_i_use_with_world(
                 ctx.rules,
                 ctx.scanner,
+                ctx.entities,
+                ctx.terrain,
                 selection_world.as_ref(),
                 ctx.fire_world.map(|world| world.alliances),
                 ctx.interner,

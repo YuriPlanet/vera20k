@@ -84,6 +84,9 @@ pub struct EntryReadContext<'a> {
     pub(in crate::sim) overlays: Option<&'a OverlayGrid>,
     ares_firestorm: &'a FirestormHouses,
     pub(in crate::sim) rules: &'a RuleSet,
+    /// The bomb store, when the caller holds the whole simulation. Manual
+    /// entry views leave it out and fall back to pure weapon selection.
+    bombs: Option<&'a crate::sim::bomb::BombList>,
     /// A path search's kept cell and blocker facts ([`EntryFacts`]); `None`
     /// reads the world at each ask.
     pub(in crate::sim) facts: Option<&'a EntryFacts>,
@@ -92,7 +95,7 @@ pub struct EntryReadContext<'a> {
 impl Simulation {
     /// Lend the same immutable map and object data to all cell-entry queries.
     pub fn entry_reads<'a>(&'a self, rules: &'a RuleSet) -> EntryReadContext<'a> {
-        entry_reads(
+        let mut reads = entry_reads(
             self.playfield_bounds(),
             self.object_placement_scope_depth(),
             &self.substrate.occupancy,
@@ -111,7 +114,9 @@ impl Simulation {
             self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             rules,
-        )
+        );
+        reads.bombs = Some(&self.bombs);
+        reads
     }
 }
 
@@ -156,6 +161,7 @@ pub fn entry_reads<'a>(
         overlays,
         ares_firestorm,
         rules,
+        bombs: None,
         facts: None,
     }
 }
@@ -1960,14 +1966,30 @@ fn full_foot_entry_inner<'a>(
             slot: blocker_slot,
         } = member
         else {
-            if let CellObjectMemberSlot::Terrain(tid) = member
-                && live
-                    .terrain_objects
-                    .get(tid)
-                    .is_some_and(|terrain| terrain.is_passable())
-            {
-                continue;
-            }
+            let terrain_target = if let CellObjectMemberSlot::Terrain(tid) = member {
+                match live.terrain_objects.get(tid) {
+                    Some(terrain) if terrain.is_passable() => continue,
+                    Some(terrain) => {
+                        let world = terrain.world_coord();
+                        let hot = live.terrain().hot_cell_at(p.0 as u16, p.1 as u16);
+                        Some(combat_weapon::TargetFacts::Terrain {
+                            cell: Some(combat_weapon::CellEligibilityFacts {
+                                cell: (p.0 as u16, p.1 as u16),
+                                land_type: hot.map_or(
+                                    crate::rules::terrain_rules::LandType::Clear.as_index(),
+                                    |cell| cell.land_type,
+                                ),
+                                bridge_flag: target.flags(live) & 0x100 != 0,
+                                techno_content: None,
+                                world_coord: Some((world.x, world.y, world.z)),
+                            }),
+                        })
+                    }
+                    None => None,
+                }
+            } else {
+                None
+            };
             // A terrain object's map cell is the cell that lists it.
             if victim_cell == Some(p) {
                 return Ok(0);
@@ -1991,22 +2013,72 @@ fn full_foot_entry_inner<'a>(
             if !infantry {
                 // Unit73FBAC calls the target-sensitive +2E4 selector. Terrain
                 // has no Techno bit and is not a Cell (746CD0 ->6F3330).
-                let selected = combat_weapon::what_weapon_should_i_use(
-                    live.rules,
-                    obj,
-                    &combat_weapon::attacker_facts(e, *mover.mission_com, obj),
-                    Some(&combat_weapon::TargetFacts::Terrain { cell: None }),
-                    |index| {
-                        combat_weapon::get_weapon(
-                            e,
-                            obj,
-                            index,
-                            live.entities,
-                            live.rules,
-                            live.interner,
-                        )
-                    },
-                );
+                let attacker = combat_weapon::attacker_facts(e, *mover.mission_com, obj);
+                let selected = if let Some(terrain_target) = terrain_target.as_ref()
+                    && let Some(bombs) = live.bombs
+                    && combat_weapon::phobos_world_sensitive_weapon_selection(
+                        live.rules,
+                        obj,
+                        |index| {
+                            combat_weapon::get_weapon(
+                                e,
+                                obj,
+                                index,
+                                live.entities,
+                                live.rules,
+                                live.interner,
+                            )
+                        },
+                    ) {
+                    let world = crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                        houses: live.houses,
+                        bombs,
+                        occupancy: Some(live.occupancy),
+                    };
+                    crate::sim::combat::phobos_multiweapon::what_weapon_should_i_use_with_world(
+                        live.rules,
+                        e,
+                        live.entities,
+                        live.terrain,
+                        Some(&world),
+                        Some(live.alliances),
+                        live.interner,
+                        obj,
+                        &attacker,
+                        Some(terrain_target),
+                        |index| {
+                            combat_weapon::get_weapon(
+                                e,
+                                obj,
+                                index,
+                                live.entities,
+                                live.rules,
+                                live.interner,
+                            )
+                        },
+                    )
+                } else {
+                    let target_facts = terrain_target.as_ref().map_or(
+                        combat_weapon::TargetFacts::Terrain { cell: None },
+                        |terrain| *terrain,
+                    );
+                    combat_weapon::what_weapon_should_i_use(
+                        live.rules,
+                        obj,
+                        &attacker,
+                        Some(&target_facts),
+                        |index| {
+                            combat_weapon::get_weapon(
+                                e,
+                                obj,
+                                index,
+                                live.entities,
+                                live.rules,
+                                live.interner,
+                            )
+                        },
+                    )
+                };
                 let weapon = combat_weapon::own_weapon(e, obj, selected, live.rules)
                     .and_then(|record| record.weapon(live.rules));
                 if !weapon

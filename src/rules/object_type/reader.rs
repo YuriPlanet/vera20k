@@ -1923,6 +1923,7 @@ impl ObjectType {
             multi_weapon: false,
             multi_weapon_select_count: 2,
             multi_weapon_is_secondary: Vec::new(),
+            phobos_weapon_selection: Default::default(),
             naval_targeting: section.read_int("NavalTargeting", 0),
             land_targeting: section.read_int("LandTargeting", 0),
             underwater: section.read_bool("Underwater", false),

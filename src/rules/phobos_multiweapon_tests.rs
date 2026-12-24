@@ -324,3 +324,43 @@ fn voice_ifv_repair_key_is_read_per_type_and_turns_phobos_on() {
         Some("VOICE_REPAIR")
     );
 }
+
+#[test]
+fn force_weapon_and_no_secondary_keys_read_under_phobos_only() {
+    let selection = "Weapon1=W0\nWeapon2=W1\n\
+         ForceWeapon.Cloaked=1\nForceWeapon.Naval.Decloaked=0\nForceWeapon.InRange=0,1\n\
+         ForceWeapon.InRange.Overrides=2.5,4\nForceWeapon.InRange.TechnoOnly=no\n\
+         ForceWeapon.InRange.ApplyRangeModifiers=yes\nForceAAWeapon.Units=1\n\
+         NoSecondaryWeaponFallback=yes\nNoSecondaryWeaponFallback.AllowAA=yes\n";
+    let on = vehicle("Phobos=yes\n", selection);
+    let obj = on.object("MW").expect("MW type");
+    let keys = &obj.phobos_weapon_selection;
+    assert_eq!(keys.force_weapon_cloaked, 1);
+    assert_eq!(keys.force_weapon_naval_decloaked, 0);
+    assert_eq!(keys.force_weapon_in_range, vec![0, 1]);
+    assert_eq!(keys.force_weapon_in_range_overrides, vec![2.5, 4.0]);
+    assert_eq!(keys.force_weapon_in_range_techno_only, Some(false));
+    assert_eq!(keys.force_weapon_in_range_apply_range_modifiers, Some(true));
+    assert_eq!(keys.force_aa_weapon_units, 1);
+    assert!(keys.no_secondary_weapon_fallback);
+    assert!(keys.no_secondary_weapon_fallback_allow_aa);
+    assert!(keys.has_force_weapon());
+    assert!(keys.is_non_default());
+
+    let mut changed = on.clone();
+    changed.object_list[0]
+        .phobos_weapon_selection
+        .force_weapon_units = 1;
+    assert_ne!(
+        on.simulation_config_hash(),
+        changed.simulation_config_hash(),
+        "ForceWeapon keys enter the rules digest"
+    );
+
+    let off = vehicle("Phobos=no\n", selection);
+    let keys = &off.object("MW").expect("MW type").phobos_weapon_selection;
+    assert_eq!(keys.force_weapon_cloaked, -1);
+    assert!(keys.force_weapon_in_range.is_empty());
+    assert!(!keys.no_secondary_weapon_fallback);
+    assert!(!keys.is_non_default());
+}

@@ -299,6 +299,7 @@ impl RuleSet {
                 object
                     .multi_weapon_is_secondary
                     .clone_from(&slots.multi_weapon_is_secondary().to_vec());
+                object.phobos_weapon_selection = slots.phobos_weapon_selection().clone();
                 object.set_phobos_voice_weapon_states(
                     slots.phobos_voice_weapon_attacks().to_vec(),
                     slots.phobos_voice_elite_weapon_attacks().to_vec(),

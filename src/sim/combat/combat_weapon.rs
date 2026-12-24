@@ -204,13 +204,26 @@ pub struct AttackerFacts {
     pub building_upgraded: bool,
 }
 
-/// Runtime-supplied half of Phobos `MultiWeaponCanFire`: the checks that need
-/// the live world (targeting eligibility, houses, AttachEffects, bombs and
-/// live target state). The lower combat-rules crate cannot name those owners,
-/// so the runtime selection entry points build this check and the pure
-/// selection ladder calls it once per candidate weapon.
-pub type MultiWeaponExtraCheck<'a> =
-    dyn Fn(&AttackerFacts, &TargetFacts<'_>, &WeaponType) -> bool + 'a;
+/// Runtime-supplied half of Phobos weapon selection: the checks that need the
+/// live world. The lower combat-rules crate cannot name those owners, so the
+/// runtime selection entry points build this context and the pure selection
+/// ladder asks its callbacks when a rule reaches them.
+pub struct MultiWeaponExtraCheck<'a> {
+    /// `MultiWeaponCanFire`: targeting eligibility, houses, AttachEffects,
+    /// bombs and live target state.
+    pub can_fire: &'a dyn Fn(&AttackerFacts, &TargetFacts<'_>, &WeaponType) -> bool,
+    /// Live `CellClass::GetContent` answer for `MultiWeaponCanFire` and
+    /// `PickWeaponIndex`; `None` keeps the facts' own answer.
+    pub cell_techno_content: Option<&'a dyn Fn(&TargetFacts<'_>) -> Option<bool>>,
+    /// `EnumFunctions::CanTargetHouse` for the live alliance graph.
+    pub can_target_house: Option<&'a dyn Fn(&AttackerFacts, &TargetFacts<'_>, &WeaponType) -> bool>,
+    /// `WeaponTypeExt::HasRequiredAttachedEffects(target, firer)`.
+    pub attached_effects_allowed: Option<&'a dyn Fn(&TargetFacts<'_>, &WeaponType) -> bool>,
+    /// `pThis->DistanceFrom(pTarget)` in leptons.
+    pub target_distance: Option<&'a dyn Fn(&TargetFacts<'_>) -> Option<i32>>,
+    /// `WeaponTypeExt::GetRangeWithModifiers(weapon, pThis, range)`.
+    pub range_with_modifiers: Option<&'a dyn Fn(&WeaponType, i32) -> i32>,
+}
 
 /// Flight virtuals are queried only where the selection ladder asks them.
 /// Gathering target facts must not eagerly move the canonical fallback cell.
@@ -292,6 +305,9 @@ pub struct CellEligibilityFacts {
     pub land_type: u8,
     pub bridge_flag: bool,
     pub techno_content: Option<bool>,
+    /// World coordinates of the TerrainClass object (`TerrainClass::GetCoords`)
+    /// for Phobos `ForceWeapon.InRange` distance checks.
+    pub world_coord: Option<(i32, i32, i32)>,
 }
 
 /// Target-side facts read by the ladder.
@@ -345,6 +361,13 @@ pub enum TargetFacts<'a> {
         cell_land_type: u8,
         /// `TechnoClass+0x220 CloakState != 0` — a submerged/cloaking sub.
         submerged: bool,
+        /// `TechnoClass+0x220 CloakState`: 0 uncloaked, 1 cloaking, 2
+        /// cloaked, 3 uncloaking (YRpp `CloakState`).
+        cloak_state: i32,
+        /// `TechnoClass::IsDisguised` (`TechnoClass+0x219`).
+        disguised: bool,
+        /// `TechnoClass::IsUnderEMP`.
+        under_emp: bool,
         /// `HouseClass::Is_Ally_ByObject @ 0x004F9A90` of the attacker's
         /// owner against this target.
         is_ally: bool,
@@ -357,6 +380,10 @@ pub enum TargetFacts<'a> {
         /// Current `Health` for Phobos `IsHealthInThreshold`; `None` leaves
         /// the threshold check to the live context (or passes when unknown).
         health: Option<i32>,
+        /// `TechnoClass::GetVeterancy` rank: 0 rookie, 1 veteran, 2+ elite.
+        veterancy: u8,
+        /// `TechnoClass::DriverKilled`.
+        driver_killed: bool,
     },
 }
 
@@ -1190,6 +1217,29 @@ pub fn what_weapon_should_i_use_with_extra_check<'r>(
     extra_check: Option<&MultiWeaponExtraCheck<'_>>,
     mut get_weapon: impl FnMut(i32) -> Option<&'r WeaponType>,
 ) -> i32 {
+    what_weapon_should_i_use_impl(
+        rules,
+        obj,
+        attacker,
+        target,
+        extra_check,
+        true,
+        &mut get_weapon,
+    )
+}
+
+/// Selection entry with Phobos' `SelectWeaponMutex`: force-weapon's
+/// `ApplyForceWeaponInRange` calls the ordinary selector for the default
+/// weapon, which skips `ForceWeapon` but still runs `MultiWeapon`.
+fn what_weapon_should_i_use_impl<'r>(
+    rules: &'r RuleSet,
+    obj: &ObjectType,
+    attacker: &AttackerFacts,
+    target: Option<&TargetFacts>,
+    extra_check: Option<&MultiWeaponExtraCheck<'_>>,
+    allow_force_weapon: bool,
+    get_weapon: &mut dyn FnMut(i32) -> Option<&'r WeaponType>,
+) -> i32 {
     if attacker.is_occupied_building
         && obj.is_battle_bunker()
         && target.is_some_and(TargetFacts::is_high_flying)
@@ -1200,7 +1250,15 @@ pub fn what_weapon_should_i_use_with_extra_check<'r>(
     if let Some(index) = target_independent_weapon_index(rules, obj, attacker) {
         return index;
     }
-    techno_what_weapon_should_i_use(rules, obj, attacker, target, extra_check, get_weapon)
+    techno_what_weapon_should_i_use(
+        rules,
+        obj,
+        attacker,
+        target,
+        extra_check,
+        allow_force_weapon,
+        get_weapon,
+    )
 }
 
 /// Whether the airstrike secondary is selected for a techno target.
@@ -1248,21 +1306,23 @@ fn is_secondary_candidate(bits: &[u64; SECONDARY_CAN_TARGET_WORDS], index: i32) 
 
 /// Phobos `TechnoTypeExt::SelectMultiWeapon` hook at `0x6F3428`:
 /// returns `Some(index)` when its own selection handled the target, `None`
-/// (`-1` in native) to continue the stock ladder. The hook's ForceWeapon arm
-/// (`SelectForceWeapon`) is not part of this port. `NoSecondaryWeaponFallback`
-/// and `.AllowAA` are not implemented and use their Phobos constructor
-/// defaults (false).
+/// (`-1` in native) to continue the stock ladder. The ForceWeapon hook runs
+/// before this one (`SelectForceWeapon`).
 fn select_multi_weapon<'r>(
     rules: &'r RuleSet,
     obj: &ObjectType,
     attacker: &AttackerFacts,
     target: &TargetFacts<'_>,
     extra_check: Option<&MultiWeaponExtraCheck<'_>>,
-    get_weapon: &mut impl FnMut(i32) -> Option<&'r WeaponType>,
+    get_weapon: &mut dyn FnMut(i32) -> Option<&'r WeaponType>,
 ) -> Option<i32> {
     if obj.is_gattling || (obj.turret_count > 0 && obj.gunner) {
         return None;
     }
+    let no_secondary = obj.phobos_weapon_selection.no_secondary_weapon_fallback;
+    let allow_aa = obj
+        .phobos_weapon_selection
+        .no_secondary_weapon_fallback_allow_aa;
     let weapon_count = obj
         .weapon_count
         .min(obj.multi_weapon_select_count)
@@ -1270,7 +1330,7 @@ fn select_multi_weapon<'r>(
     if weapon_count < 2 {
         return Some(0);
     }
-    if weapon_count == 2 {
+    if weapon_count == 2 && !no_secondary {
         return None;
     }
     let mut secondary_can_targets = [0u64; SECONDARY_CAN_TARGET_WORDS];
@@ -1320,24 +1380,24 @@ fn select_multi_weapon<'r>(
             let mut secondary_priority = naval_secondary;
             if !secondary_priority {
                 if warhead.is_some_and(|w| w.airstrike) {
-                    // `NoSecondaryWeaponFallback` / `.AllowAA` default false:
-                    // both an airborne and a ground airstrike secondary have
-                    // priority.
-                    secondary_priority = true;
+                    // `SelectMultiWeapon`: airborne airstrike targets turn
+                    // secondary priority off with `.AllowAA`; grounded ones
+                    // turn it off with `NoSecondaryWeaponFallback`.
+                    secondary_priority = if is_in_air { !allow_aa } else { !no_secondary };
                 } else if is_in_air {
-                    secondary_priority = true;
+                    secondary_priority = !allow_aa;
                 } else if weapon.drain_weapon
                     && target_obj.drainable
                     && !attacker.drain_target_active
                     && !is_ally
                 {
-                    secondary_priority = true;
+                    secondary_priority = !no_secondary;
                 } else if warhead.is_some_and(|w| w.electric_assault)
                     && is_ally
                     && kind == TechnoKind::Building
                     && target_obj.overpowerable
                 {
-                    secondary_priority = true;
+                    secondary_priority = !no_secondary;
                 }
             }
             if secondary_priority {
@@ -1347,6 +1407,8 @@ fn select_multi_weapon<'r>(
                 mark_secondary_candidate(&mut secondary_can_targets, index);
             }
         }
+    } else if no_secondary {
+        return Some(0);
     }
     for index in 0..weapon_count {
         if is_secondary_candidate(&secondary_can_targets, index) {
@@ -1360,6 +1422,492 @@ fn select_multi_weapon<'r>(
         }
     }
     Some(0)
+}
+
+/// Phobos `TechnoTypeExt::SelectForceWeapon` (`Ext/TechnoType/Body.cpp:66`):
+/// returns `Some(index)` when a force-weapon key chooses the slot, `None`
+/// (`-1` in native) otherwise.
+#[allow(clippy::too_many_arguments)]
+fn select_force_weapon<'r>(
+    rules: &'r RuleSet,
+    obj: &ObjectType,
+    attacker: &AttackerFacts,
+    target: &TargetFacts<'_>,
+    extra_check: Option<&MultiWeaponExtraCheck<'_>>,
+    allow_force_weapon: bool,
+    get_weapon: &mut dyn FnMut(i32) -> Option<&'r WeaponType>,
+) -> Option<i32> {
+    if !allow_force_weapon || !obj.phobos_weapon_selection.has_force_weapon() {
+        return None;
+    }
+    let selection = &obj.phobos_weapon_selection;
+    let mut selected = -1;
+    let target_techno = matches!(target, TargetFacts::Techno { .. });
+    if let TargetFacts::Techno {
+        obj: target_obj,
+        cloak_state,
+        disguised,
+        under_emp,
+        ..
+    } = target
+    {
+        if selection.force_weapon_naval_decloaked >= 0
+            && target_obj.cloakable
+            && target_obj.naval
+            && *cloak_state == 0
+        {
+            selected = selection.force_weapon_naval_decloaked;
+        } else if selection.force_weapon_cloaked >= 0 && *cloak_state == 2 {
+            selected = selection.force_weapon_cloaked;
+        } else if selection.force_weapon_disguised >= 0 && *disguised {
+            selected = selection.force_weapon_disguised;
+        } else if selection.force_weapon_under_emp >= 0 && *under_emp {
+            selected = selection.force_weapon_under_emp;
+        }
+    }
+    let techno_only = selection
+        .force_weapon_in_range_techno_only
+        .unwrap_or(rules.phobos_globals.force_weapon_in_range_techno_only);
+    if selected < 0
+        && (target_techno || !techno_only)
+        && (!selection.force_weapon_in_range.is_empty()
+            || !selection.force_aa_weapon_in_range.is_empty())
+    {
+        selected = apply_force_weapon_in_range(
+            rules,
+            obj,
+            attacker,
+            target,
+            selection,
+            extra_check,
+            get_weapon,
+        );
+    }
+    if selected < 0
+        && let TargetFacts::Techno {
+            obj: target_obj,
+            kind,
+            ..
+        } = target
+    {
+        let is_in_air = target.is_in_air();
+        selected = match kind {
+            TechnoKind::Building => {
+                if selection.force_weapon_defenses >= 0
+                    && target_obj.build_cat
+                        == Some(crate::rules::object_type::BuildCategory::Combat)
+                {
+                    selection.force_weapon_defenses
+                } else {
+                    selection.force_weapon_buildings
+                }
+            }
+            TechnoKind::Infantry => {
+                if selection.force_aa_weapon_infantry >= 0 && is_in_air {
+                    selection.force_aa_weapon_infantry
+                } else {
+                    selection.force_weapon_infantry
+                }
+            }
+            TechnoKind::Unit => {
+                if selection.force_aa_weapon_units >= 0 && is_in_air {
+                    selection.force_aa_weapon_units
+                } else if selection.force_weapon_naval_units >= 0 && target_obj.naval {
+                    selection.force_weapon_naval_units
+                } else {
+                    selection.force_weapon_units
+                }
+            }
+            TechnoKind::Aircraft => {
+                if selection.force_aa_weapon_aircraft >= 0 && is_in_air {
+                    selection.force_aa_weapon_aircraft
+                } else {
+                    selection.force_weapon_aircraft
+                }
+            }
+        };
+    }
+    (selected >= 0).then_some(selected)
+}
+
+/// Phobos `ApplyForceWeaponInRange` (`Ext/Techno/WeaponHelpers.cpp:302..360`).
+#[allow(clippy::too_many_arguments)]
+fn apply_force_weapon_in_range<'r>(
+    rules: &'r RuleSet,
+    obj: &ObjectType,
+    attacker: &AttackerFacts,
+    target: &TargetFacts<'_>,
+    selection: &crate::rules::object_type::PhobosWeaponSelection,
+    extra_check: Option<&MultiWeaponExtraCheck<'_>>,
+    get_weapon: &mut dyn FnMut(i32) -> Option<&'r WeaponType>,
+) -> i32 {
+    let use_aa = !selection.force_aa_weapon_in_range.is_empty() && target.is_in_air();
+    let (indices, overrides, per_type_apply) = if use_aa {
+        (
+            &selection.force_aa_weapon_in_range,
+            &selection.force_aa_weapon_in_range_overrides,
+            selection.force_aa_weapon_in_range_apply_range_modifiers,
+        )
+    } else {
+        (
+            &selection.force_weapon_in_range,
+            &selection.force_weapon_in_range_overrides,
+            selection.force_weapon_in_range_apply_range_modifiers,
+        )
+    };
+    let apply_range_modifiers = per_type_apply.unwrap_or(if use_aa {
+        rules
+            .phobos_globals
+            .force_aa_weapon_in_range_apply_range_modifiers
+    } else {
+        rules
+            .phobos_globals
+            .force_weapon_in_range_apply_range_modifiers
+    });
+    let Some(distance) = extra_check
+        .and_then(|check| check.target_distance)
+        .and_then(|distance| distance(target))
+    else {
+        return -1;
+    };
+    let default_index = what_weapon_should_i_use_impl(
+        rules,
+        obj,
+        attacker,
+        Some(target),
+        extra_check,
+        false,
+        &mut *get_weapon,
+    );
+    let default_weapon = get_weapon(default_index);
+    let range_with_modifiers = extra_check.and_then(|check| check.range_with_modifiers);
+    for (position, &weapon_index) in indices.iter().enumerate() {
+        let mut range = 0i32;
+        if let Some(&override_range) = overrides.get(position)
+            && override_range > 0.0
+        {
+            range = (override_range * 256.0) as i32;
+        }
+        if weapon_index >= 0 {
+            let weapon = if weapon_index == default_index {
+                default_weapon
+            } else {
+                get_weapon(weapon_index)
+            };
+            if range > 0 || apply_range_modifiers {
+                let Some(weapon) = weapon else {
+                    continue;
+                };
+                if range <= 0 {
+                    range = weapon.range_leptons;
+                }
+                if apply_range_modifiers {
+                    range = range_with_modifiers.map_or(range, |range_with_modifiers| {
+                        range_with_modifiers(weapon, range)
+                    });
+                }
+            }
+            if distance <= range {
+                return weapon_index;
+            }
+        } else {
+            if range > 0 || apply_range_modifiers {
+                if let Some(weapon) = default_weapon {
+                    if range <= 0 {
+                        range = weapon.range_leptons;
+                    }
+                    if apply_range_modifiers {
+                        range = range_with_modifiers.map_or(range, |range_with_modifiers| {
+                            range_with_modifiers(weapon, range)
+                        });
+                    }
+                }
+            }
+            // Don't force weapon if range satisfied.
+            if distance <= range {
+                break;
+            }
+        }
+    }
+    -1
+}
+
+/// `EnumFunctions::IsCellEligible` (`Utilities/EnumFunctions.cpp`), shared by
+/// the pure selector and the runtime `crit` owner.
+pub fn cell_eligible(
+    land: Option<LandType>,
+    allowed: crate::rules::phobos_crit::AffectedTarget,
+    techno_content: Option<bool>,
+    bridge_land: bool,
+) -> bool {
+    use crate::rules::phobos_crit::AffectedTarget;
+    if allowed == AffectedTarget::ALL {
+        return true;
+    }
+    if techno_content == Some(false) && !allowed.contains(AffectedTarget::NO_CONTENT) {
+        return false;
+    }
+    if allowed.contains(AffectedTarget::ALL_CELLS) {
+        if land == Some(LandType::Water) && !bridge_land {
+            allowed.contains(AffectedTarget::WATER)
+        } else {
+            allowed.contains(AffectedTarget::LAND)
+        }
+    } else {
+        allowed != AffectedTarget::NONE
+    }
+}
+
+/// `EnumFunctions::IsTechnoEligible` with `considerAircraftSeparately = false`,
+/// shared by the pure selector and the runtime `crit` owner.
+pub fn techno_eligible(
+    category: EntityCategory,
+    is_strange_building: bool,
+    allowed: crate::rules::phobos_crit::AffectedTarget,
+) -> bool {
+    use crate::rules::phobos_crit::AffectedTarget;
+    if allowed == AffectedTarget::ALL {
+        return true;
+    }
+    if allowed.contains(AffectedTarget::ALL_CONTENTS) {
+        return match category {
+            EntityCategory::Infantry => allowed.contains(AffectedTarget::INFANTRY),
+            EntityCategory::Unit | EntityCategory::Aircraft => {
+                allowed.contains(AffectedTarget::UNIT)
+            }
+            EntityCategory::Structure => allowed.contains(if is_strange_building {
+                AffectedTarget::UNIT
+            } else {
+                AffectedTarget::BUILDING
+            }),
+        };
+    }
+    allowed != AffectedTarget::NONE
+}
+
+/// Whether Phobos weapon selection against a Terrain object can depend on
+/// live world state (cell contents, AttachEffect range modifiers, attached
+/// bombs) that the batched path-search key does not capture. Such movers
+/// bypass the batch cache so a route is never served from a stale selection.
+pub fn phobos_world_sensitive_weapon_selection<'r>(
+    rules: &RuleSet,
+    obj: &ObjectType,
+    mut get_weapon: impl FnMut(i32) -> Option<&'r WeaponType>,
+) -> bool {
+    use crate::rules::phobos_crit::AffectedTarget;
+    if !rules.phobos() {
+        return false;
+    }
+    if obj.multi_weapon || obj.phobos_weapon_selection.is_non_default() {
+        return true;
+    }
+    for index in 0..2 {
+        if let Some(weapon) = get_weapon(index)
+            && !weapon.skip_weapon_picking()
+            && weapon.weapon_targeting().can_target != AffectedTarget::ALL
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Phobos `PickWeaponIndex` (`Ext/Techno/WeaponHelpers.cpp:7..102`) as the
+/// `0x6F36DB` hook: `Some(0|1)` replaces the stock Q..V arms; `None` (`-1`)
+/// leaves them to run.
+fn pick_weapon_index(
+    rules: &RuleSet,
+    obj: &ObjectType,
+    attacker: &AttackerFacts,
+    target: &TargetFacts<'_>,
+    primary: &WeaponType,
+    secondary: &WeaponType,
+    extra_check: Option<&MultiWeaponExtraCheck<'_>>,
+) -> Option<i32> {
+    let second_allowed = secondary.skip_weapon_picking()
+        || weapon_pick_eligible(rules, attacker, target, secondary, extra_check, None);
+    if !second_allowed {
+        return Some(0);
+    }
+    let second_is_aa = matches!(target, TargetFacts::Techno { .. })
+        && target.is_in_air()
+        && projectile_aa(rules, secondary);
+    let first_skip = primary.skip_weapon_picking();
+    let first_ae = first_skip
+        || extra_check
+            .and_then(|check| check.attached_effects_allowed)
+            .is_none_or(|allowed| allowed(target, primary));
+    let allow_fallback = !obj.phobos_weapon_selection.no_secondary_weapon_fallback;
+    let allow_aa_fallback = allow_fallback
+        || obj
+            .phobos_weapon_selection
+            .no_secondary_weapon_fallback_allow_aa;
+    if !allow_fallback
+        && (!allow_aa_fallback || !second_is_aa)
+        && first_ae
+        && !can_fire_no_ammo_weapon(obj, attacker, 1)
+    {
+        return Some(0);
+    }
+    if !first_skip
+        && (!first_ae
+            || !weapon_pick_eligible(
+                rules,
+                attacker,
+                target,
+                primary,
+                extra_check,
+                Some(first_ae),
+            ))
+    {
+        return Some(1);
+    }
+    if !matches!(target, TargetFacts::Techno { .. })
+        && (obj.naval_targeting == 1 || obj.land_targeting == 2)
+        && let Some(land_type) = target_cell_land_type(target)
+        && land_type != LandType::Water.as_index()
+        && land_type != LandType::Beach.as_index()
+    {
+        return Some(1);
+    }
+    None
+}
+
+/// `TechnoExt::CanFireNoAmmoWeapon` (`WeaponHelpers.cpp:109..125`).
+fn can_fire_no_ammo_weapon(obj: &ObjectType, attacker: &AttackerFacts, weapon_index: i32) -> bool {
+    obj.ammo > 0
+        && obj
+            .techno_combat()
+            .ammo()
+            .can_fire_no_ammo_weapon(attacker.ammo, weapon_index)
+}
+
+fn target_cell_land_type(target: &TargetFacts<'_>) -> Option<u8> {
+    match target {
+        TargetFacts::Cell { land_type, .. } => Some(*land_type),
+        TargetFacts::Terrain { cell: Some(cell) } => Some(cell.land_type),
+        _ => None,
+    }
+}
+
+/// The `!SkipWeaponPicking` block of `PickWeaponIndex` and
+/// `MultiWeaponCanFire`: cell eligibility, techno eligibility, houses, health,
+/// veterancy, AttachEffects and DriverKilled.
+fn weapon_pick_eligible(
+    _rules: &RuleSet,
+    attacker: &AttackerFacts,
+    target: &TargetFacts<'_>,
+    weapon: &WeaponType,
+    extra_check: Option<&MultiWeaponExtraCheck<'_>>,
+    ae_allowed: Option<bool>,
+) -> bool {
+    let targeting = weapon.weapon_targeting();
+    let cell_facts = match target {
+        TargetFacts::Techno {
+            flight,
+            cell_land_type,
+            cell_bridge,
+            ..
+        } => {
+            if flight.high() {
+                None
+            } else {
+                Some((
+                    LandType::from_index(*cell_land_type),
+                    *cell_bridge,
+                    Some(true),
+                ))
+            }
+        }
+        TargetFacts::Cell {
+            land_type,
+            bridge_flag,
+            techno_content,
+            ..
+        } => {
+            let content = extra_check
+                .and_then(|check| check.cell_techno_content)
+                .and_then(|content| content(target))
+                .or(*techno_content);
+            Some((LandType::from_index(*land_type), *bridge_flag, content))
+        }
+        TargetFacts::Terrain { cell } => cell.map(|cell| {
+            let content = extra_check
+                .and_then(|check| check.cell_techno_content)
+                .and_then(|content| content(target))
+                .or(cell.techno_content);
+            (
+                LandType::from_index(cell.land_type),
+                cell.bridge_flag,
+                content,
+            )
+        }),
+    };
+    if let Some((land_type, bridge, content)) = cell_facts
+        && !cell_eligible(land_type, targeting.can_target, content, bridge)
+    {
+        return false;
+    }
+    let TargetFacts::Techno {
+        obj,
+        kind,
+        flight,
+        health,
+        veterancy,
+        driver_killed,
+        owner,
+        is_ally,
+        ..
+    } = *target
+    else {
+        return true;
+    };
+    let category = match kind {
+        TechnoKind::Infantry => EntityCategory::Infantry,
+        TechnoKind::Unit => EntityCategory::Unit,
+        TechnoKind::Aircraft => EntityCategory::Aircraft,
+        TechnoKind::Building => EntityCategory::Structure,
+    };
+    let is_strange_building = kind == TechnoKind::Building && obj.is_1x1_with_undeploy();
+    if !techno_eligible(category, is_strange_building, targeting.can_target) {
+        return false;
+    }
+    if let Some(can_target_house) = extra_check.and_then(|check| check.can_target_house)
+        && !can_target_house(attacker, target, weapon)
+    {
+        return false;
+    }
+    if let Some(health) = health
+        && !super::combat_state::health_in_threshold(
+            health,
+            obj.strength,
+            targeting.min_health,
+            targeting.max_health,
+        )
+    {
+        return false;
+    }
+    let rank = match veterancy {
+        0 => crate::rules::phobos_airburst::AffectedVeterancy::ROOKIE,
+        1 => crate::rules::phobos_airburst::AffectedVeterancy::VETERAN,
+        _ => crate::rules::phobos_airburst::AffectedVeterancy::ELITE,
+    };
+    if !targeting.veterancy.contains(rank) {
+        return false;
+    }
+    let attached_effects_allowed = ae_allowed.unwrap_or_else(|| {
+        extra_check
+            .and_then(|check| check.attached_effects_allowed)
+            .is_none_or(|allowed| allowed(target, weapon))
+    });
+    if !attached_effects_allowed {
+        return false;
+    }
+    if !weapon.can_target_driver_killed() && driver_killed {
+        return false;
+    }
+    let _ = (flight, owner, is_ally);
+    true
 }
 
 /// Phobos `TechnoExt::MultiWeaponCanFire` (`WeaponHelpers.cpp:362..506`).
@@ -1444,7 +1992,7 @@ fn multi_weapon_can_fire(
     if !allowed {
         return false;
     }
-    extra_check.is_none_or(|check| check(attacker, target, weapon))
+    extra_check.is_none_or(|check| (check.can_fire)(attacker, target, weapon))
 }
 
 /// Phobos `WeaponHelpers.cpp:467..484` airstrike eligibility inside
@@ -1483,7 +2031,8 @@ fn techno_what_weapon_should_i_use<'r>(
     attacker: &AttackerFacts,
     target: Option<&TargetFacts>,
     extra_check: Option<&MultiWeaponExtraCheck<'_>>,
-    mut get_weapon: impl FnMut(i32) -> Option<&'r WeaponType>,
+    allow_force_weapon: bool,
+    get_weapon: &mut dyn FnMut(i32) -> Option<&'r WeaponType>,
 ) -> i32 {
     // C @ 0x006F3391 / D @ 0x006F33AB: both slots must resolve to a weapon.
     let Some(secondary) = get_weapon(1) else {
@@ -1528,15 +2077,28 @@ fn techno_what_weapon_should_i_use<'r>(
         return stage.wrapping_mul(2);
     }
     // Phobos hook 0x6F3428 (`TechnoClass_WhatWeaponShouldIUse_ForceWeapon`):
-    // `SelectMultiWeapon` replaces arms I..V when it chooses an index. It is
-    // after arms C..H and before airstrike arm I. The same hook's ForceWeapon
-    // arm is not ported.
-    if rules.phobos()
-        && obj.multi_weapon
-        && let Some(index) =
-            select_multi_weapon(rules, obj, attacker, target, extra_check, &mut get_weapon)
-    {
-        return index;
+    // `SelectForceWeapon` then `SelectMultiWeapon` replace arms I..V when
+    // either chooses an index. It is after arms C..H and before airstrike arm
+    // I. `ApplyForceWeaponInRange` re-enters the selector under the
+    // `SelectWeaponMutex`, which skips ForceWeapon but keeps MultiWeapon.
+    if rules.phobos() {
+        if let Some(index) = select_force_weapon(
+            rules,
+            obj,
+            attacker,
+            target,
+            extra_check,
+            allow_force_weapon,
+            get_weapon,
+        ) {
+            return index;
+        }
+        if obj.multi_weapon
+            && let Some(index) =
+                select_multi_weapon(rules, obj, attacker, target, extra_check, get_weapon)
+        {
+            return index;
+        }
     }
     // I @ 0x006F3477: Airstrike secondary. Phobos adds two gates here
     // (`TechnoClass_WhatWeaponShouldIUse_Airstrike`, `0x6F348F`).
@@ -1631,6 +2193,23 @@ fn techno_what_weapon_should_i_use<'r>(
     let secondary_webs = webs(secondary_warhead);
     if secondary_webs || webs(primary_warhead) {
         return i32::from(target.webbable() == secondary_webs);
+    }
+    // Phobos hook 0x6F36DB (`TechnoClass_WhatWeaponShouldIUse_NoSecondary`):
+    // `PickWeaponIndex` can choose slot 0 or 1 before the stock Q..V arms, or
+    // return -1 to leave them alone. A non-Techno target is Primary when the
+    // hook does not decide.
+    if rules.phobos()
+        && let Some(index) = pick_weapon_index(
+            rules,
+            obj,
+            attacker,
+            target,
+            primary,
+            secondary,
+            extra_check,
+        )
+    {
+        return index;
     }
     // Q @ 0x006F36DB.
     let Some(TargetFacts::Techno {
@@ -1940,6 +2519,11 @@ pub fn techno_target_facts<'a>(
         cell_land_type,
         submerged: target.has_attachments()
             && target.cloak().is_some_and(|cloak| cloak.state() != 0),
+        cloak_state: target.cloak().map_or(0, |cloak| cloak.state()),
+        disguised: target
+            .disguise_state()
+            .is_some_and(|disguise| disguise.is_disguised()),
+        under_emp: target.is_under_emp(crate::sim::animation_state::UnitDeathCounter::default()),
         is_ally,
         webbable: target.category() == EntityCategory::Infantry
             && !target_obj.is_web_immune
@@ -1949,6 +2533,8 @@ pub fn techno_target_facts<'a>(
             ),
         owner: Some(target.owner()),
         health: None,
+        veterancy: target.veterancy.rank().min(2) as u8,
+        driver_killed: target.driver_killed(),
     }
 }
 
@@ -2025,6 +2611,7 @@ pub fn cell_eligibility_facts(
             land_type,
             bridge_flag,
             techno_content,
+            world_coord: None,
         },
         _ => unreachable!("cell_target_facts always builds TargetFacts::Cell"),
     }
@@ -2429,16 +3016,19 @@ fn select_weapon_index_against_in_query_resolved(
                 }
                 Some(facts)
             } else if terrain_objects.contains_terrain_object(target_id) {
+                let world_coord = terrain_objects.terrain_object_world_coord(target_id);
                 let cell = terrain_objects
                     .terrain_object_cell(target_id)
                     .map(|(rx, ry)| {
-                        cell_eligibility_facts(
+                        let mut facts = cell_eligibility_facts(
                             rx,
                             ry,
                             terrain,
                             overlays.and_then(|grid| grid.cell(rx, ry).overlay_id),
                             Some(rules),
-                        )
+                        );
+                        facts.world_coord = world_coord;
+                        facts
                     });
                 Some(TargetFacts::Terrain { cell })
             } else {
@@ -2946,10 +3536,15 @@ mod tests {
             cell_bridge: false,
             cell_land_type: LandType::Clear.as_index(),
             submerged: false,
+            cloak_state: 0,
+            disguised: false,
+            under_emp: false,
             is_ally: false,
             webbable: false,
             owner: None,
             health: None,
+            veterancy: 0,
+            driver_killed: false,
         }
     }
 
@@ -2962,10 +3557,15 @@ mod tests {
                 cell_bridge,
                 cell_land_type,
                 submerged,
+                cloak_state,
+                disguised,
+                under_emp,
                 is_ally,
                 webbable,
                 owner,
                 health,
+                veterancy,
+                driver_killed,
                 ..
             } => TargetFacts::Techno {
                 obj,
@@ -2975,10 +3575,15 @@ mod tests {
                 cell_bridge,
                 cell_land_type,
                 submerged,
+                cloak_state,
+                disguised,
+                under_emp,
                 is_ally,
                 webbable,
                 owner,
                 health,
+                veterancy,
+                driver_killed,
             },
             cell => cell,
         }
@@ -3423,5 +4028,370 @@ mod tests {
             0,
             "occupied-fire buildings stay on the native path"
         );
+    }
+
+    fn with_target_state<'a>(
+        mut target: TargetFacts<'a>,
+        cloak_state: i32,
+        disguised: bool,
+        under_emp: bool,
+    ) -> TargetFacts<'a> {
+        if let TargetFacts::Techno {
+            cloak_state: state,
+            disguised: disguised_slot,
+            under_emp: emp_slot,
+            ..
+        } = &mut target
+        {
+            *state = cloak_state;
+            *disguised_slot = disguised;
+            *emp_slot = under_emp;
+        }
+        target
+    }
+
+    /// Phobos `SelectForceWeapon` (`Ext/TechnoType/Body.cpp:66`): state keys
+    /// precede `ForceWeapon.InRange`, which precedes the target-kind keys and
+    /// `ForceAAWeapon` air overrides.
+    #[test]
+    fn phobos_force_weapon_keys_override_selection_by_target_state() {
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=yes\n\
+             [VehicleTypes]\n0=ATT\n1=TGT\n2=NAV\n[InfantryTypes]\n0=INF\n\
+             [AircraftTypes]\n0=AIR\n[BuildingTypes]\n0=BLD\n1=DEF\n\
+             [ATT]\nStrength=100\nMultiWeapon=yes\nWeaponCount=3\nMultiWeapon.SelectCount=3\n\
+             Weapon1=W0\nWeapon2=W1\nWeapon3=W2\n\
+             ForceWeapon.Buildings=1\nForceWeapon.Defenses=2\nForceWeapon.Infantry=2\n\
+             ForceWeapon.Units=1\nForceWeapon.Aircraft=1\nForceAAWeapon.Aircraft=2\n\
+             ForceWeapon.Cloaked=2\nForceWeapon.Disguised=2\nForceWeapon.UnderEMP=0\n\
+             ForceWeapon.Naval.Decloaked=2\n\
+             [TGT]\nStrength=100\nArmor=none\n\
+             [NAV]\nStrength=100\nArmor=none\nNaval=yes\nCloakable=yes\n\
+             [INF]\nStrength=100\nArmor=none\n[AIR]\nStrength=100\nArmor=none\n\
+             [BLD]\nStrength=100\nArmor=none\n[DEF]\nStrength=100\nArmor=none\nBuildCat=Combat\n\
+             [WeaponTypes]\n0=W0\n1=W1\n2=W2\n[Warheads]\n0=WH\n[Projectiles]\n0=P\n\
+             [W0]\nDamage=10\nWarhead=WH\nProjectile=P\n\
+             [W1]\nDamage=10\nWarhead=WH\nProjectile=P\n\
+             [W2]\nDamage=10\nWarhead=WH\nProjectile=P\n\
+             [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [P]\nAG=yes\nAA=yes\n",
+        ))
+        .unwrap();
+        let attacker = rules.object("ATT").unwrap();
+        let select = |target: TargetFacts<'_>| {
+            what_weapon_should_i_use(
+                &rules,
+                attacker,
+                &facts(TechnoKind::Unit),
+                Some(&target),
+                |index| rules.weapon(weapon_for_index(attacker, 0, index)?.weapon_id?),
+            )
+        };
+        let unit = rules.object("TGT").unwrap();
+        assert_eq!(
+            select(techno(unit, TechnoKind::Unit)),
+            1,
+            "ForceWeapon.Units overrides the default slot"
+        );
+        assert_eq!(
+            select(with_target_state(
+                techno(unit, TechnoKind::Unit),
+                2,
+                false,
+                false
+            )),
+            2,
+            "ForceWeapon.Cloaked precedes target-kind keys"
+        );
+        assert_eq!(
+            select(with_target_state(
+                techno(unit, TechnoKind::Unit),
+                0,
+                true,
+                false
+            )),
+            2,
+            "ForceWeapon.Disguised"
+        );
+        assert_eq!(
+            select(with_target_state(
+                techno(unit, TechnoKind::Unit),
+                0,
+                false,
+                true
+            )),
+            0,
+            "ForceWeapon.UnderEMP returns an explicit slot 0"
+        );
+        assert_eq!(
+            select(techno(rules.object("BLD").unwrap(), TechnoKind::Building)),
+            1
+        );
+        assert_eq!(
+            select(techno(rules.object("DEF").unwrap(), TechnoKind::Building)),
+            2,
+            "Combat BuildCat selects ForceWeapon.Defenses"
+        );
+        assert_eq!(
+            select(techno(rules.object("INF").unwrap(), TechnoKind::Infantry)),
+            2
+        );
+        let air = techno(rules.object("AIR").unwrap(), TechnoKind::Aircraft);
+        assert_eq!(select(air), 1);
+        assert_eq!(
+            select(high_flying(air)),
+            2,
+            "ForceAAWeapon.Aircraft wins in air"
+        );
+        assert_eq!(
+            select(techno(rules.object("NAV").unwrap(), TechnoKind::Unit)),
+            2,
+            "decloaked cloaking naval unit selects ForceWeapon.Naval.Decloaked"
+        );
+        let cell = TargetFacts::Cell {
+            cell: (0, 0),
+            land_type: LandType::Clear.as_index(),
+            tile_in_water_set: false,
+            bridge_flag: false,
+            webbable: true,
+            overlay_wall: false,
+            overlay_wall_wood: false,
+            techno_content: None,
+        };
+        assert_eq!(select(cell), 0, "target-kind keys skip non-Techno targets");
+    }
+
+    /// Phobos `ApplyForceWeaponInRange` (`WeaponHelpers.cpp:302`): overrides
+    /// and weapon ranges, negative entries as stop markers, `TechnoOnly`,
+    /// `ApplyRangeModifiers`, and the `ForceAAWeapon.InRange` air switch.
+    #[test]
+    fn phobos_force_weapon_in_range_checks_distance_and_scope() {
+        #[derive(Clone, Copy)]
+        enum Kind {
+            Unit,
+            Aircraft,
+            Cell,
+        }
+        let base = "[General]\nPhobos=yes\n[VehicleTypes]\n0=ATT\n1=TGT\n\
+             [AircraftTypes]\n0=TGT\n\
+             [ATT]\nStrength=100\nMultiWeapon=yes\nWeaponCount=3\nMultiWeapon.SelectCount=3\n\
+             Weapon1=W0\nWeapon2=W1\nWeapon3=W2\n{force}\
+             [TGT]\nStrength=100\nArmor=none\n\
+             [WeaponTypes]\n0=W0\n1=W1\n2=W2\n[Warheads]\n0=WH\n[Projectiles]\n0=P\n\
+             [W0]\nDamage=10\nWarhead=WH\nProjectile=P\nRange=5\n\
+             [W1]\nDamage=10\nWarhead=WH\nProjectile=P\nRange=4\n\
+             [W2]\nDamage=10\nWarhead=WH\nProjectile=P\nRange=3\n\
+             [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [P]\nAG=yes\nAA=yes\n";
+        let run = |force: &str, distance: i32, kind: Kind, range_extra: i32| -> i32 {
+            let text = base.replace("{force}", force);
+            let rules = RuleSet::from_ini(&IniFile::from_str(&text)).unwrap();
+            let attacker = rules.object("ATT").unwrap();
+            let target_obj = rules.object("TGT").unwrap();
+            let target = match kind {
+                Kind::Unit => techno(target_obj, TechnoKind::Unit),
+                Kind::Aircraft => high_flying(techno(target_obj, TechnoKind::Aircraft)),
+                Kind::Cell => TargetFacts::Cell {
+                    cell: (0, 0),
+                    land_type: LandType::Clear.as_index(),
+                    tile_in_water_set: false,
+                    bridge_flag: false,
+                    webbable: true,
+                    overlay_wall: false,
+                    overlay_wall_wood: false,
+                    techno_content: None,
+                },
+            };
+            let can_fire = |_: &AttackerFacts, _: &TargetFacts<'_>, _: &WeaponType| true;
+            let target_distance = move |_: &TargetFacts<'_>| Some(distance);
+            let range_with_modifiers = move |_: &WeaponType, range: i32| range + range_extra;
+            let extra = MultiWeaponExtraCheck {
+                can_fire: &can_fire,
+                cell_techno_content: None,
+                can_target_house: None,
+                attached_effects_allowed: None,
+                target_distance: Some(&target_distance),
+                range_with_modifiers: Some(&range_with_modifiers),
+            };
+            what_weapon_should_i_use_with_extra_check(
+                &rules,
+                attacker,
+                &facts(TechnoKind::Unit),
+                Some(&target),
+                Some(&extra),
+                |index| rules.weapon(weapon_for_index(attacker, 0, index)?.weapon_id?),
+            )
+        };
+        let list = "ForceWeapon.InRange=2,1,-1,2\nForceWeapon.InRange.Overrides=10,0,12,50\n";
+        assert_eq!(
+            run(list, 2000, Kind::Unit, 0),
+            2,
+            "slot 2 override 10 cells"
+        );
+        assert_eq!(
+            run(list, 2800, Kind::Unit, 0),
+            0,
+            "negative entry stops at 12 cells without forcing"
+        );
+        assert_eq!(
+            run(list, 3500, Kind::Unit, 0),
+            2,
+            "past the stop marker slot 2 override 50 cells wins"
+        );
+
+        let in_range = "ForceWeapon.InRange=2\n";
+        assert_eq!(
+            run(in_range, 100, Kind::Cell, 0),
+            0,
+            "TechnoOnly defaults to yes"
+        );
+        let in_range_cells = "ForceWeapon.InRange=2\nForceWeapon.InRange.TechnoOnly=no\nForceWeapon.InRange.Overrides=1\n";
+        assert_eq!(run(in_range_cells, 100, Kind::Cell, 0), 2);
+
+        assert_eq!(
+            run(in_range, 1000, Kind::Unit, 0),
+            0,
+            "3-cell weapon misses 1000 leptons without modifiers"
+        );
+        let apply_modifiers =
+            "ForceWeapon.InRange=2\nForceWeapon.InRange.ApplyRangeModifiers=yes\n";
+        assert_eq!(
+            run(apply_modifiers, 1000, Kind::Unit, 1024),
+            2,
+            "ApplyRangeModifiers adds 4 cells"
+        );
+
+        let aa = "ForceWeapon.InRange=1\nForceWeapon.InRange.Overrides=1\nForceAAWeapon.InRange=2\nForceAAWeapon.InRange.Overrides=1\n";
+        assert_eq!(run(aa, 100, Kind::Unit, 0), 1);
+        assert_eq!(
+            run(aa, 100, Kind::Aircraft, 0),
+            2,
+            "ForceAAWeapon.InRange replaces the list for airborne targets"
+        );
+    }
+
+    /// `NoSecondaryWeaponFallback` / `.AllowAA` in both `SelectMultiWeapon`
+    /// and the stock `PickWeaponIndex` hook at `0x6F36DB`.
+    #[test]
+    fn phobos_no_secondary_weapon_fallback_and_allow_aa() {
+        let multi_base = "[General]\nPhobos=yes\n[VehicleTypes]\n0=MW\n1=TGT\n\
+             [MW]\nStrength=100\nMultiWeapon=yes\nWeaponCount=3\n\
+             MultiWeapon.SelectCount=3\nWeapon1=WG\nWeapon2=WA\nWeapon3=WA\n{flags}\
+             [TGT]\nStrength=100\nArmor=none\n[WeaponTypes]\n0=WG\n1=WA\n\
+             [Warheads]\n0=WH\n[Projectiles]\n0=PAGAA\n1=PAA\n\
+             [WG]\nDamage=10\nWarhead=WH\nProjectile=PAGAA\n\
+             [WA]\nDamage=10\nWarhead=WH\nProjectile=PAA\n\
+             [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [PAGAA]\nAG=yes\nAA=yes\n[PAA]\nAG=no\nAA=yes\n";
+        let select_multi = |flags: &str, high: bool| -> i32 {
+            let text = multi_base.replace("{flags}", flags);
+            let rules = RuleSet::from_ini(&IniFile::from_str(&text)).unwrap();
+            let attacker = rules.object("MW").unwrap();
+            let target = techno(rules.object("TGT").unwrap(), TechnoKind::Unit);
+            let target = if high { high_flying(target) } else { target };
+            what_weapon_should_i_use(
+                &rules,
+                attacker,
+                &facts(TechnoKind::Unit),
+                Some(&target),
+                |index| rules.weapon(weapon_for_index(attacker, 0, index)?.weapon_id?),
+            )
+        };
+        assert_eq!(
+            select_multi("", true),
+            1,
+            "secondary AA is checked first against an airborne target"
+        );
+        assert_eq!(
+            select_multi(
+                "NoSecondaryWeaponFallback=yes\nNoSecondaryWeaponFallback.AllowAA=yes\n",
+                true
+            ),
+            0,
+            "AllowAA stops the airborne secondary priority so slot 0 is scanned first"
+        );
+        assert_eq!(
+            select_multi("NoSecondaryWeaponFallback=yes\n", true),
+            1,
+            "without AllowAA the airborne secondary priority stays"
+        );
+
+        let stock_base = "[General]\nPhobos=yes\n[VehicleTypes]\n0=T\n1=TGT\n\
+             [T]\nStrength=100\nPrimary=W0\nSecondary=W1\n{flags}\
+             [TGT]\nStrength=100\nArmor=none\n[WeaponTypes]\n0=W0\n1=W1\n\
+             [Warheads]\n0=WH\n[Projectiles]\n0=PAG\n1=PAA\n\
+             [W0]\nDamage=10\nWarhead=WH\nProjectile=PAG\n{w0}\
+             [W1]\nDamage=10\nWarhead=WH\nProjectile=PAA\n\
+             [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [PAG]\nAG=yes\nAA=no\n[PAA]\nAG=no\nAA=yes\n";
+        let select_stock = |flags: &str, w0: &str, high: bool| -> i32 {
+            let text = stock_base.replace("{flags}", flags).replace("{w0}", w0);
+            let rules = RuleSet::from_ini(&IniFile::from_str(&text)).unwrap();
+            let attacker = rules.object("T").unwrap();
+            let target = techno(rules.object("TGT").unwrap(), TechnoKind::Unit);
+            let target = if high { high_flying(target) } else { target };
+            what_weapon_should_i_use(
+                &rules,
+                attacker,
+                &facts(TechnoKind::Unit),
+                Some(&target),
+                |index| rules.weapon(weapon_for_index(attacker, 0, index)?.weapon_id?),
+            )
+        };
+        assert_eq!(
+            select_stock("", "", true),
+            1,
+            "stock AA arm picks secondary"
+        );
+        assert_eq!(
+            select_stock("NoSecondaryWeaponFallback=yes\n", "", true),
+            0,
+            "primary stays selected when AA fallback is disabled"
+        );
+        assert_eq!(
+            select_stock(
+                "NoSecondaryWeaponFallback=yes\nNoSecondaryWeaponFallback.AllowAA=yes\n",
+                "",
+                true
+            ),
+            1,
+            "AllowAA keeps the airborne secondary fallback"
+        );
+        assert_eq!(select_stock("", "", false), 0);
+        assert_eq!(
+            select_stock("", "CanTarget=buildings\n", false),
+            1,
+            "PickWeaponIndex returns secondary when primary eligibility fails"
+        );
+    }
+
+    /// `phobos_world_sensitive_weapon_selection` guards the batched path cache
+    /// only when Phobos selection rules can read live world state.
+    #[test]
+    fn phobos_world_sensitive_selection_flags_multi_force_and_can_target() {
+        let base = "[General]\nPhobos=yes\n[VehicleTypes]\n0=T\n\
+             [T]\nStrength=100\n{keys}Primary=W0\nSecondary=W1\n\
+             [WeaponTypes]\n0=W0\n1=W1\n[Projectiles]\n0=P\n[P]\nAG=yes\n\
+             [W0]\n{w0}Damage=1\nWarhead=WH\nProjectile=P\n\
+             [W1]\nDamage=1\nWarhead=WH\nProjectile=P\n[WH]\nVerses=100%\n";
+        let probe = |keys: &str, w0: &str, phobos: bool| -> bool {
+            let mut text = base.replace("{keys}", keys).replace("{w0}", w0);
+            if !phobos {
+                text = text.replace("Phobos=yes", "Phobos=no");
+            }
+            let rules = RuleSet::from_ini(&IniFile::from_str(&text)).unwrap();
+            assert_eq!(rules.phobos(), phobos);
+            let obj = rules.object("T").unwrap();
+            phobos_world_sensitive_weapon_selection(&rules, obj, |index| {
+                rules.weapon(weapon_for_index(obj, 0, index)?.weapon_id?)
+            })
+        };
+        assert!(!probe("", "", false));
+        assert!(!probe("", "", true));
+        assert!(probe("MultiWeapon=yes\n", "", true));
+        assert!(probe("NoSecondaryWeaponFallback=yes\n", "", true));
+        assert!(probe("ForceWeapon.Units=0\n", "", true));
+        assert!(probe("", "CanTarget=units\n", true));
+        assert!(!probe("", "CanTarget=units\n", false));
     }
 }

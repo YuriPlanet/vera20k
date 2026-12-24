@@ -1218,6 +1218,13 @@ impl RulesPassProcessor {
             slots.phobos_voice_weapon_attacks.clear();
             slots.phobos_voice_elite_weapon_attacks.clear();
         }
+        if phobos_read_enabled {
+            crate::rules::phobos_switch::phobos_read(|| {
+                slots.phobos_weapon_selection.read_ini(raw);
+            });
+        } else {
+            slots.phobos_weapon_selection = Default::default();
+        }
         self.family_mut(family)[index].weapon_slots = slots;
         // Phobos `TechnoTypeExt::LoadFromINIFile` reads `WeaponGroupAs1..N`
         // after the type body's `WeaponCount`; only a `Gunner` type reads

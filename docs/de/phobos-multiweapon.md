@@ -29,6 +29,24 @@ WarpInWeapon=                     ; Waffe
 WarpInMinRangeWeapon=             ; Standard WarpInWeapon
 WarpInWeapon.UseDistanceAsDamage=no
 WarpOutWeapon=                    ; Waffe
+ForceWeapon.Buildings=0           ; erzwungener Waffenindex; -1 ungesetzt (gleiches Prinzip)
+ForceWeapon.Cloaked=2             ; Tarnzustand des Ziels
+ForceWeapon.Disguised=            ; Tarnungszustand des Ziels
+ForceWeapon.UnderEMP=             ; EMP-Zustand des Ziels
+ForceWeapon.Naval.Decloaked=      ; enttarnte tarnfähige Marineeinheit
+ForceWeapon.Infantry=             ; Zielkategorie; Naval.Units, Units, Aircraft entsprechend
+ForceAAWeapon.Infantry=           ; Luftüberschreibung für ForceWeapon.Infantry
+ForceAAWeapon.Units=              ; Luftüberschreibung für ForceWeapon.Units
+ForceAAWeapon.Aircraft=           ; Luftüberschreibung für ForceWeapon.Aircraft
+ForceWeapon.InRange=              ; Ganzzahlliste, -1 ist Stoppmarke
+ForceWeapon.InRange.Overrides=    ; Gleitkommaliste, Zellen; <=0 ohne Überschreibung
+ForceWeapon.InRange.TechnoOnly=   ; [General], Standard yes
+ForceWeapon.InRange.ApplyRangeModifiers= ; [General], Standard no
+ForceAAWeapon.InRange=            ; Luftziele prüfen dies vor ForceWeapon.InRange
+ForceAAWeapon.InRange.Overrides=
+ForceAAWeapon.InRange.ApplyRangeModifiers=
+NoSecondaryWeaponFallback=no      ; kein Rückfall von Primär- auf Sekundärwaffe
+NoSecondaryWeaponFallback.AllowAA=no ; Rückfall für AA-Projektile erlauben
 ```
 
 `MultiWeapon.SelectCount` und `MultiWeapon.IsSecondary` hängen von
@@ -50,17 +68,43 @@ und `Gunner=no` zusätzliche Slots verwenden kann.
 
 Die Auswahl folgt `SelectMultiWeapon` (`0x6F3428`): höchstens
 `min(WeaponCount, MultiWeapon.SelectCount)` Kandidaten. Bei weniger als 2 wird
-direkt Slot 0 geliefert; bei genau 2 greift die Originalleiter; ab 3 prüft die
-MultiWeapon-Auswahl zuerst sekundäre Kandidaten (Indexliste aus
-`MultiWeapon.IsSecondary`, sonst Slots ab 1), bevorzugt dabei Waffen mit
-Luftabwehr-/U-Boot-/Absaug-/Elektro-Priorität über `MultiWeaponCanFire` und merkt
-sich die übrigen; danach werden die restlichen Slots ab 0 auf die erste
-feuerfähige Waffe geprüft. `NeverUse=yes`, falsche Luftabwehr, `Verses=0` und
-unzulässige Sonderziele werden übersprungen; ist keine Waffe nutzbar, antwortet
-Slot 0. Waffen außerhalb von `SelectCount` bleiben über explizite Waffenindex-Pfade
-(wie `DeployFireWeapon`) erreichbar; der Wachbereich
-(`GetMultiWeaponRange`) deckt die wählbaren Slots und die Bedrohungsbits alle
-aktiven Slots ab. `ForceWeapon*` ist nicht implementiert (siehe Bekannte Lücken).
+direkt Slot 0 geliefert; bei genau 2 greift die Originalleiter, außer
+`NoSecondaryWeaponFallback=yes`; ab 3 prüft die MultiWeapon-Auswahl zuerst
+sekundäre Kandidaten (Indexliste aus `MultiWeapon.IsSecondary`, sonst Slots ab
+1), bevorzugt dabei Waffen mit Luftabwehr-/U-Boot-/Absaug-/Elektro-Priorität
+über `MultiWeaponCanFire` und merkt sich die übrigen; danach werden die
+restlichen Slots ab 0 auf die erste feuerfähige Waffe geprüft.
+`NeverUse=yes`, falsche Luftabwehr, `Verses=0` und unzulässige Sonderziele
+werden übersprungen; ist keine Waffe nutzbar, antwortet Slot 0. Waffen außerhalb
+von `SelectCount` bleiben über explizite Waffenindex-Pfade (wie
+`DeployFireWeapon`) erreichbar; der Wachbereich (`GetMultiWeaponRange`) deckt die
+wählbaren Slots und die Bedrohungsbits alle aktiven Slots ab.
+
+`0x6F3428` führt vor den Originalzweigen Phobos' `SelectForceWeapon`
+(`Ext/TechnoType/Body.cpp:66`) und danach `SelectMultiWeapon` aus.
+`ForceWeapon*` liefert den ersten nichtnegativen Waffenindex in dieser
+Reihenfolge: Zielzustandsschlüssel (`Naval.Decloaked`, `Cloaked`, `Disguised`,
+`UnderEMP`), `ForceWeapon.InRange` / `ForceAAWeapon.InRange` (bei Luftzielen
+zuerst die AA-Liste, mit `TechnoOnly`-Prüfung), dann Zielkategorie-Schlüssel
+(`Buildings`/`Defenses` getrennt über `BuildCat=Combat`,
+`Infantry`/`Units`/`Aircraft` samt `ForceAAWeapon`-Luftüberschreibungen,
+`Naval.Units` für Marineziele). InRange-Einträge laufen der Reihe nach:
+positive Einträge nutzen die Zellendistanz aus `Overrides` oder bei
+`ApplyRangeModifiers=yes` die Waffenreichweite mit Modifikatoren; ein negativer
+Eintrag beendet die Prüfung ohne Erzwingen, sobald die aktuelle Distanz in der
+wirksamen Reichweite liegt. In VERA nutzt `ApplyRangeModifiers` weiterhin
+`range_with_attach_effects` (Basis-Upgrades, AttachEffects, WASM-Module und
+Transporter-Reichweitenquellen). Ohne Überschreibung und mit
+`ApplyRangeModifiers=no` bleibt die Reichweite laut Phobos-Referenzquelle 0.
+
+`NoSecondaryWeaponFallback=yes` verhindert im Original-`PickWeaponIndex`-Hook
+(`0x6F36DB`), dass bei feuerfähiger Primärwaffe auf die Sekundärwaffe
+zurückgefallen wird. `NoSecondaryWeaponFallback.AllowAA=yes` erlaubt diesen
+Rückfall weiterhin bei Luftzielen, deren Sekundärprojektil `AA=yes` hat (samt
+bestehender Ausnahme für Waffen ohne Munition). In `SelectMultiWeapon` schaltet
+`AllowAA=yes` bei Luftzielen die Sekundär-zuerst-Suche ab und prüft ab Slot 0
+der Reihe nach (die Sekundärwaffe wird weiterhin versucht, wenn Slot 0 nicht
+feuern kann).
 
 `MultiWeapon.IsSecondary` ist eine nullbasierte Indexliste. Ohne Liste gilt wie
 im Phobos-Quelltext `IsSecondary(index) = index != 0` (Slot 0 primär, ab 1
@@ -103,20 +147,24 @@ bleiben unverändert.
 ## Umsetzung in VERA20K
 
 - `rules/object_type`, `rules/native_processing/pass_techno.rs`: Schlüssel,
-  Slots, `IsSecondary`, Stimmen, Warp-Referenzen und Digest.
+  Slots, `IsSecondary`, `ForceWeapon*`/`NoSecondaryWeaponFallback`, Stimmen,
+  Warp-Referenzen und Digest.
 - `sim/combat/combat_weapon.rs`, `fire_error.rs`, `greatest_threat.rs`,
-  `threat_range.rs`: Auswahl, Schadensmittel, Bedrohungsbits und Wachbereich.
-- `sim/combat/phobos_multiweapon.rs`: Laufzeit-Weltprüfungen für
-  `MultiWeaponCanFire`.
+  `threat_range.rs`: Auswahl, erzwungene Waffen, `PickWeaponIndex`,
+  Schadensmittel, Bedrohungsbits und Wachbereich.
+- `sim/combat/phobos_multiweapon.rs`: Laufzeit-Reichweiten- und
+  AttachEffects-Prüfungen für `MultiWeaponCanFire` und erzwungene Waffen.
+- `sim/world/object_entry.rs`, `sim/movement/path_batch.rs`: weltraumabhängige
+  Waffenauswahl für Geländeobjekte und Umgehung des Batch-Caches.
 - `sim/world/selection_voice.rs`: Reihenfolge der Waffenstimmen.
 - `sim/world/object_turn.rs`: Detonationen der Warp-Waffen.
 - `sim/world/sim_combat_commit.rs`: gemeinsamer Sofortdetonations-Helfer.
 
-## Bekannte Lücken
+## Verbleibende Unterschiede
 
-- `ForceWeapon*`, `NoSecondaryWeaponFallback` und
-  `NoSecondaryWeaponFallback.AllowAA` fehlen und bleiben auf den
-  Konstruktor-Standardwerten (aus).
-- Der Batch-Approach-Cache nutzt weiterhin seine Geometrie-/Besitz-Invalidierungen;
-  Echtzeit-Zustände von `MultiWeaponCanFire` wie angeheftete Bomben, die diese
-  Schlüssel nicht ändern, können die Auswahl des vorherigen Laufs weiterverwenden.
+- `ForceWeapon.InRange.ApplyRangeModifiers` deckt nur VERAs
+  `range_with_attach_effects`-Quellen ab; Phobos' `VeteranRange` und der
+  `RANGE`-Beförderungsmodifikator werden noch nicht gelesen.
+- Phobos' `GetWeaponIndexAgainstWall` (`0x6F33CD`) und `NoAmmoWeapons`
+  (`0x6F3415`) sind noch nicht portiert; `NoSecondaryWeaponFallback` auf
+  Mauerzielen und `NoAmmoWeapons`-Kombinationen sind daher nicht abgedeckt.

@@ -685,6 +685,13 @@ impl TerrainObjectIds for TerrainObjectStore {
     fn terrain_object_cell(&self, stable_id: u64) -> Option<(u16, u16)> {
         self.get(stable_id).map(TerrainObjectState::cell)
     }
+
+    fn terrain_object_world_coord(&self, stable_id: u64) -> Option<(i32, i32, i32)> {
+        self.get(stable_id).map(|terrain| {
+            let coord = terrain.world_coord();
+            (coord.x, coord.y, coord.z)
+        })
+    }
 }
 
 impl Default for TerrainObjectStore {
