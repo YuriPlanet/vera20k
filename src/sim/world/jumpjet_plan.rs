@@ -9,10 +9,13 @@
 use std::cell::Cell;
 
 use super::EntryReadContext;
+use super::{FrameEffects, Simulation};
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::locomotor_type::LocomotorKind;
+use crate::rules::ruleset::RuleSet;
 use crate::sim::components::DriveCoord;
+use crate::sim::entity_store::{EntitySlot, EntityStore};
 use crate::sim::movement::air_movement::current_fly_height;
 use crate::sim::movement::ground_pose::{
     ground_surface_z_at, object_world_z_leptons, position_world_xy,
@@ -41,6 +44,15 @@ pub(crate) struct JumpjetStepPlan {
     /// Set when the tracker cell crosses its 20x20 bucket, which appends with
     /// the shared `next_air_tracker_order` counter at commit.
     pub(crate) tracker_bucket: Option<u16>,
+    /// The visibility tail needs its shroud deselect or discovery pass after
+    /// the runtime and position commit.
+    pub(crate) visibility_tail: bool,
+}
+
+impl JumpjetStepPlan {
+    pub(crate) fn has_ordered_effects(&self) -> bool {
+        self.visibility_tail
+    }
 }
 
 struct JumpjetPlanHost<'a> {
@@ -56,6 +68,7 @@ struct JumpjetPlanHost<'a> {
     speed_fraction: Option<u64>,
     planned_tracker_cell: Option<(i16, i16)>,
     planned_tracker_bucket: Option<u16>,
+    visibility_writes: bool,
 }
 
 impl JumpjetPlanHost<'_> {
@@ -191,6 +204,7 @@ pub(crate) fn plan_jumpjet_step(
         speed_fraction: None,
         planned_tracker_cell: None,
         planned_tracker_bucket: None,
+        visibility_writes: false,
     };
     let mut next = runtime.clone();
     let state = jumpjet_flight::process(&mut next, &mut host);
@@ -235,7 +249,78 @@ pub(crate) fn plan_jumpjet_step(
         speed_fraction: host.speed_fraction,
         tracker_cell: host.planned_tracker_cell,
         tracker_bucket: host.planned_tracker_bucket,
+        visibility_tail: host.visibility_writes,
     })
+}
+
+/// Publish the entity fields of a planned Jumpjet translation frame. Shared by
+/// the direct pure commit and the deferred ordered commit.
+pub(crate) fn commit_jumpjet_step_fields(
+    entities: &mut EntityStore,
+    slot: EntitySlot,
+    id: u64,
+    step: &JumpjetStepPlan,
+    binary_frame: u32,
+) -> bool {
+    let mut applied = false;
+    let Some(()) = entities.edit_movement(slot, id, true, |entity, mut hot| {
+        if let Some(loco) = entity.locomotor.as_mut()
+            && let Some(installed) = loco.jumpjet_runtime_mut()
+        {
+            *installed = step.runtime.clone();
+            applied = true;
+        }
+        entity.position.put_location(step.location);
+        if let Some(bits) = step.speed_fraction {
+            entity.foot_speed.set_speed_fraction_native_bits(bits);
+        }
+        if let Some(facing) = step.facing {
+            hot.body_facing_mut().snap(facing, binary_frame);
+        }
+        if let Some(cell) = step.tracker_cell {
+            entity.retain_air_tracker_cell(cell);
+        }
+    }) else {
+        return false;
+    };
+    applied
+}
+
+/// Publish a planned Jumpjet step and, when its cruise cell-change visibility
+/// tail writes, run the shared shroud deselection and discovery pass after
+/// the runtime and position commit.
+pub(crate) fn apply_planned_jumpjet_step(
+    sim: &mut Simulation,
+    id: u64,
+    slot: EntitySlot,
+    step: &JumpjetStepPlan,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) -> bool {
+    let binary_frame = sim.session.binary_frame();
+    if !commit_jumpjet_step_fields(&mut sim.substrate.entities, slot, id, step, binary_frame) {
+        return false;
+    }
+    if let Some(bucket) = step.tracker_bucket {
+        let order = sim.substrate.next_air_tracker_order.next();
+        sim.substrate
+            .entities
+            .set_air_membership(id, Some(bucket), order);
+    }
+    if step.visibility_tail {
+        let mut runtime = step.runtime.clone();
+        sim.run_jumpjet_visibility_tail(id, &mut runtime, rules, effects);
+        if let Some(installed) = sim
+            .substrate
+            .entities
+            .get_mut(id)
+            .and_then(|entity| entity.locomotor.as_mut())
+            .and_then(|locomotor| locomotor.jumpjet_runtime_mut())
+        {
+            *installed = runtime;
+        }
+    }
+    true
 }
 
 impl JumpjetFlightHost for JumpjetPlanHost<'_> {
@@ -299,8 +384,7 @@ impl JumpjetFlightHost for JumpjetPlanHost<'_> {
                 self.entry.session.execution_topology().is_lockstep(),
             );
             if crate::sim::vision::point_is_shrouded(self.entry.fog, &cells, player, location) {
-                self.failed.set(true);
-                return;
+                self.visibility_writes = true;
             }
         }
         let cells = NativeCellQuery::canonical(terrain);
@@ -317,8 +401,7 @@ impl JumpjetFlightHost for JumpjetPlanHost<'_> {
             ) && owner != player
                 && !crate::sim::vision::point_is_shrouded(self.entry.fog, &cells, player, location)
             {
-                self.failed.set(true);
-                return;
+                self.visibility_writes = true;
             }
         }
     }

@@ -3128,6 +3128,119 @@ fn active_jumpjet_same_cell_translate_is_pure_and_matches_serial() {
 }
 
 #[test]
+fn selected_jumpjet_visibility_tail_replays_in_deferred_order_and_matches_serial() {
+    let start = DriveCoord {
+        x: 24 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 500,
+    };
+    let destination = DriveCoord {
+        x: 25 * 256 + 200,
+        y: 24 * 256 + 128,
+        z: 0,
+    };
+    let (mut sim, rules, id) = jumpjet_translate_fixture(start, destination);
+    let americans = sim.interner.intern("Americans");
+    let russians = sim.interner.intern("Russians");
+    sim.substrate
+        .entities
+        .get_mut(id)
+        .unwrap()
+        .set_owner_for_test(russians);
+    sim.session.set_current_house_for_test(Some(americans));
+    sim.fog = crate::sim::vision::FogState::new(32, 32);
+    sim.substrate.entities.set_selected_for_test(id, true);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
+    assert_eq!(plans.deferred(), &[0]);
+    let step = plans
+        .planned_jumpjet(0)
+        .expect("a selected Jumpjet over shroud records its visibility tail")
+        .clone();
+    assert!(step.visibility_tail);
+    assert!(
+        sim.substrate.entities.is_selected(id),
+        "planning must not deselect the Jumpjet"
+    );
+    assert!(crate::sim::world::apply_planned_jumpjet_step(
+        &mut sim,
+        id,
+        slot,
+        &step,
+        &rules,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    assert!(!sim.substrate.entities.is_selected(id));
+
+    let (mut serial, serial_rules, serial_id) = jumpjet_translate_fixture(start, destination);
+    let serial_americans = serial.interner.intern("Americans");
+    let serial_russians = serial.interner.intern("Russians");
+    serial
+        .substrate
+        .entities
+        .get_mut(serial_id)
+        .unwrap()
+        .set_owner_for_test(serial_russians);
+    serial
+        .session
+        .set_current_house_for_test(Some(serial_americans));
+    serial.fog = crate::sim::vision::FogState::new(32, 32);
+    serial
+        .substrate
+        .entities
+        .set_selected_for_test(serial_id, true);
+    serial
+        .tick_air_movement_with_cell_lists_one(
+            serial_id,
+            &serial_rules,
+            Some(serial_rules.overlay_registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    assert!(!serial.substrate.entities.is_selected(serial_id));
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(
+        (
+            actual.position.rx(),
+            actual.position.ry(),
+            actual.position.exact_z_leptons()
+        ),
+        (
+            expected.position.rx(),
+            expected.position.ry(),
+            expected.position.exact_z_leptons()
+        )
+    );
+    assert_eq!(
+        actual.locomotor.as_ref().unwrap().jumpjet_runtime(),
+        expected.locomotor.as_ref().unwrap().jumpjet_runtime()
+    );
+}
+
+#[test]
 fn active_jumpjet_cell_crossing_is_pure_and_matches_serial() {
     let start = DriveCoord {
         x: 24 * 256 + 250,

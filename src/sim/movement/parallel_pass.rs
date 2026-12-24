@@ -565,6 +565,9 @@ pub(crate) struct MovementScratch {
     /// Tunnel steps whose Process tail must publish in the deferred loop at
     /// their slot order.
     planned_tunnels: Vec<(usize, super::tunnel_process::TunnelStepPlan)>,
+    /// Jumpjet steps whose cell-change visibility tail must publish in the
+    /// deferred loop at their slot order.
+    planned_jumpjets: Vec<(usize, Box<crate::sim::world::JumpjetStepPlan>)>,
     ground_edits: Vec<u32>,
     claimed_vehicle_cells: LookupSet<(u16, u16)>,
 }
@@ -611,6 +614,7 @@ impl MovementScratch {
             planned_hovers,
             planned_hover_idles,
             planned_tunnels,
+            planned_jumpjets,
             ground_edits,
             claimed_vehicle_cells,
         } = self;
@@ -621,6 +625,7 @@ impl MovementScratch {
         planned_hovers.clear();
         planned_hover_idles.clear();
         planned_tunnels.clear();
+        planned_jumpjets.clear();
         claimed_vehicle_cells.clear();
         for (page_idx, page) in pages.iter().enumerate() {
             *locomotor_rests += u64::from(page.rests);
@@ -784,6 +789,18 @@ impl MovementScratch {
                             deferred.push(idx);
                             continue;
                         }
+                        // A Jumpjet step whose cell-change visibility tail writes
+                        // keeps its slot for the deferred shroud/discovery pass.
+                        if let PureMove::JumpjetStep { step } = update
+                            && step.has_ordered_effects()
+                        {
+                            candidate.outcome = Motion::Skipped;
+                            if follow_ups_clear && deferred.is_empty() {
+                                planned_jumpjets.push((idx, step.clone()));
+                            }
+                            deferred.push(idx);
+                            continue;
+                        }
                         // An AircraftTracker bucket move appends with the shared
                         // order counter. Consume it here only when every earlier
                         // mover was pure; a later serial mover still runs after
@@ -874,6 +891,18 @@ impl MovementScratch {
             .iter()
             .find(|&&(queued, _)| queued == idx)
             .map(|(_, step)| step)
+    }
+
+    /// The planned Jumpjet step whose visibility tail publishes in `idx`'s
+    /// deferred turn, if one was queued instead of committed directly.
+    pub(crate) fn planned_jumpjet(
+        &self,
+        idx: usize,
+    ) -> Option<&crate::sim::world::JumpjetStepPlan> {
+        self.planned_jumpjets
+            .iter()
+            .find(|&&(queued, _)| queued == idx)
+            .map(|(_, step)| step.as_ref())
     }
 
     /// Whether `id` is an idle special mover left in the deferred list only
@@ -3446,28 +3475,13 @@ fn apply_pure_one(
             }
         }
         PureMove::JumpjetStep { step } => {
-            let mut applied = false;
-            let Some(()) = entities.edit_movement(slot, id, true, |entity, mut hot| {
-                if let Some(loco) = entity.locomotor.as_mut()
-                    && let Some(installed) = loco.jumpjet_runtime_mut()
-                {
-                    *installed = step.runtime.clone();
-                    applied = true;
-                }
-                entity.position.put_location(step.location);
-                if let Some(bits) = step.speed_fraction {
-                    entity.foot_speed.set_speed_fraction_native_bits(bits);
-                }
-                if let Some(facing) = step.facing {
-                    hot.body_facing_mut().snap(facing, binary_frame);
-                }
-                if let Some(cell) = step.tracker_cell {
-                    entity.retain_air_tracker_cell(cell);
-                }
-            }) else {
-                return false;
-            };
-            if !applied {
+            if !crate::sim::world::commit_jumpjet_step_fields(
+                entities,
+                slot,
+                id,
+                step,
+                binary_frame,
+            ) {
                 return false;
             }
             if let Some(bucket) = step.tracker_bucket {

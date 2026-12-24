@@ -178,6 +178,7 @@ impl Simulation {
             let planned_hover = scratch.planned_hover(idx);
             let planned_tunnel = scratch.planned_tunnel(idx);
             let planned_rocket = scratch.planned_rocket(idx);
+            let planned_jumpjet = scratch.planned_jumpjet(idx);
             let result = if planned_hover_idle.is_some_and(|plan| {
                 crate::sim::movement::hover::apply_planned_hover_idle_step(
                     self,
@@ -220,6 +221,17 @@ impl Simulation {
                     actual_slot,
                     plan,
                     rules,
+                )
+            }) {
+                Ok(super::LocomotorProcess::admitted())
+            } else if planned_jumpjet.is_some_and(|step| {
+                crate::sim::world::apply_planned_jumpjet_step(
+                    self,
+                    stable_id,
+                    actual_slot,
+                    step,
+                    rules,
+                    &mut object_ctx.effects,
                 )
             }) {
                 Ok(super::LocomotorProcess::admitted())

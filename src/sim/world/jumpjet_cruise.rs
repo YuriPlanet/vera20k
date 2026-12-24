@@ -185,49 +185,12 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             .is_some_and(jumpjet_locomotor)
     }
     fn visibility_tail(&mut self, runtime: &mut JumpjetRuntime) {
-        let id = self.stable_id;
-        // 0x0054B07D..0x0054B10C: the owner test compares PlayerPtr directly.
-        deselect_over_player_shroud(
-            &mut self.sim.substrate.entities,
-            &self.sim.session,
-            &self.sim.fog,
-            &mut self.sim.lifecycle_outputs,
-            self.sim.map.resolved_terrain.as_ref(),
-            id,
-            |_, session, _, _, _, owner| session.current_house() == Some(owner),
+        self.sim.run_jumpjet_visibility_tail(
+            self.stable_id,
+            runtime,
+            self.rules,
+            &mut self.frame_effects,
         );
-        for player in jumpjet_discovery_due(
-            &self.sim.substrate.entities,
-            &self.sim.session,
-            &self.sim.fog,
-            &self.sim.houses,
-            self.sim.map.resolved_terrain.as_ref(),
-            id,
-        ) {
-            let context =
-                super::UninitContext::new(self.rules).with_effects(&mut self.frame_effects);
-            publish_owner_runtime(&mut self.sim.substrate.entities, id, runtime);
-            discover_techno(
-                &mut self.sim.substrate.entities,
-                &mut self.sim.substrate.call_follow_ups,
-                &self.sim.interner,
-                &self.sim.session,
-                &self.sim.object_placement_scope,
-                &mut self.sim.houses,
-                &mut self.sim.power_states,
-                &self.sim.trigger_runtime,
-                id,
-                player,
-                context,
-            );
-            // What the discovery left reads the published runtime.
-            self.sim
-                .apply_call_follow_ups(self.rules, &mut self.frame_effects);
-            reclaim_owner_runtime(&self.sim.substrate.entities, id, runtime);
-            if !self.has_installed_jumpjet() {
-                break;
-            }
-        }
     }
     /// `Object+0x74`, Marked.
     fn marked(&self) -> bool {
@@ -1093,6 +1056,63 @@ fn factory_contact_notifies(
 }
 
 impl Simulation {
+    /// The visibility tail shared by serial Jumpjet Process and the deferred
+    /// Jumpjet commit: deselect over the local player's shroud, then discover
+    /// the owner for every represented player whose map can now see it.
+    pub(crate) fn run_jumpjet_visibility_tail(
+        &mut self,
+        id: u64,
+        runtime: &mut JumpjetRuntime,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        // 0x0054B07D..0x0054B10C: the owner test compares PlayerPtr directly.
+        deselect_over_player_shroud(
+            &mut self.substrate.entities,
+            &self.session,
+            &self.fog,
+            &mut self.lifecycle_outputs,
+            self.map.resolved_terrain.as_ref(),
+            id,
+            |_, session, _, _, _, owner| session.current_house() == Some(owner),
+        );
+        for player in jumpjet_discovery_due(
+            &self.substrate.entities,
+            &self.session,
+            &self.fog,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            id,
+        ) {
+            let context = super::UninitContext::new(rules).with_effects(&mut *frame_effects);
+            publish_owner_runtime(&mut self.substrate.entities, id, runtime);
+            discover_techno(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &self.object_placement_scope,
+                &mut self.houses,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                id,
+                player,
+                context,
+            );
+            // What the discovery left reads the published runtime.
+            self.apply_call_follow_ups(rules, &mut *frame_effects);
+            reclaim_owner_runtime(&self.substrate.entities, id, runtime);
+            if !self
+                .substrate
+                .entities
+                .get(id)
+                .is_some_and(jumpjet_locomotor)
+            {
+                break;
+            }
+        }
+    }
+
     /// `INotifyProc::Notify(0x117B)` of a `BalloonHover=` or `JumpJet=` owner
     /// (Infantry `0x00522A60..0x00522AF4`, Unit `0x00746100..0x00746194`),
     /// which Jumpjet State 1 raises while the owner climbs in contact with its
@@ -1466,9 +1486,15 @@ mod tests {
             .entities
             .set_foot_occupation_enabled_for_test(1, true);
         {
-            let status = sim.substrate.entities.status_mut_for_test(1).expect("jumpjet");
+            let status = sim
+                .substrate
+                .entities
+                .status_mut_for_test(1)
+                .expect("jumpjet");
             status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-            status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+            status
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(true);
         }
         // Unlimbo's threat publication, which ChangeOwner withdraws.
         sim.substrate
@@ -1695,7 +1721,9 @@ mod tests {
                 .get_mut_with_status_for_test(1)
                 .expect("jumpjet");
             status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-            status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+            status
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(true);
             jumpjet.position.set_sub_x_for_test(SimFixed::from_num(250));
             let runtime = jumpjet
                 .locomotor
