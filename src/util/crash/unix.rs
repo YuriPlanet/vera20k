@@ -28,7 +28,7 @@ pub fn current_tid() -> u64 {
     }
     #[cfg(target_os = "macos")]
     {
-        return libc::pthread_self() as u64;
+        return unsafe { libc::pthread_self() as u64 };
     }
     #[allow(unreachable_code)]
     unsafe {
@@ -187,7 +187,7 @@ pub fn install(crash_dir: &Path) {
         let _ = libc::sigaltstack(&stack, std::ptr::null_mut());
 
         let mut action: libc::sigaction = std::mem::zeroed();
-        action.sa_sigaction = signal_handler as usize;
+        action.sa_sigaction = signal_handler as *const () as usize;
         action.sa_flags = libc::SA_SIGINFO | libc::SA_ONSTACK;
         libc::sigemptyset(&mut action.sa_mask);
         for signal in [
