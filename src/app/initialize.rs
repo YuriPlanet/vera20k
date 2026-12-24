@@ -542,13 +542,14 @@ impl App {
         // or shell visuals. Captures, `-SPAWN`, `-REPLAY`, and launches before a
         // valid game folder is configured stay untouched so saved profile state
         // and one-time legacy `RA2MD.INI` imports are never disturbed.
-        let interactive_with_game_data = capture_dimensions.is_none()
+        let use_play_profiles = options_profile.play_profiles_enabled()
+            && capture_dimensions.is_none()
             && !external_launch
             && replay_retail_directory.is_none()
             && game_config.as_ref().is_some_and(|config| {
                 crate::assets::asset_manager::holds_master_archives(&config.paths.ra2_dir)
             });
-        let active_mod_profile = interactive_with_game_data
+        let active_mod_profile = use_play_profiles
             .then(|| {
                 mods.active().map(|active| {
                     let shipped = crate::util::play_profiles::load_mod_profile(
@@ -559,7 +560,7 @@ impl App {
                 })
             })
             .flatten();
-        let reconciled_skirmish_patch = if interactive_with_game_data
+        let reconciled_skirmish_patch = if use_play_profiles
             && let Some(config) = game_config.as_ref()
         {
             match crate::app::persistence::play_profiles::reconcile_startup_profile(

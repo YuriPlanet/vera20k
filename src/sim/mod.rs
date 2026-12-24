@@ -49,7 +49,7 @@ pub(crate) mod ares_veterancy; // Ares UpdateVeterancy 10046AF0 and academies
 pub use vera20k_sim_base::sim::health_ratio_fixture;
 pub use vera20k_sim_base::sim::warhead_anim;
 pub use vera20k_sim_base::sim::{
-    StageClass, ai_buildable, base_plan, dirty_cells, door, game_options, intern,
+    StageClass, ai_buildable, ai_observation, base_plan, dirty_cells, door, game_options, intern,
     ion_blast_ripple, live_read_check_enabled, parallel, rng, timer, type_handle_table,
 };
 pub(crate) use vera20k_sim_base::sim::{

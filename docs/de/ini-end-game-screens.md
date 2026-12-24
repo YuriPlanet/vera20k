@@ -100,8 +100,6 @@ Drei Schlüssel unter `[VERA]` in `VERA.INI`, standardmäßig alle `no`. Kein Me
 | `CustomEndGameScore=` | Hintergrund und Thema der Partiturseite |
 | `CustomEndGameMovie=` | ob die Karte und die Punkteseite auf den Clip des unterlegenen Kommandanten warten |
 
-Eine Mod mit eigenen Endspiel-Bildschirmen kann sie für ihre Spieler einschalten: dieselben Schlüssel in ihrer `veraprofile.json` unter `"settings"` auf `true` setzen.
-
 Keiner von ihnen ändert die Simulation: Das Ergebnis wird im selben Frame veröffentlicht, egal was sie sagen.
 
 ## Welche Modi bekommen was?

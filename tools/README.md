@@ -9,6 +9,7 @@ oracle families index their own fixtures and producers.
 | --- | --- |
 | Build the optional browser client and minimal preview page | [Wasm guide](../docs/en/wasm.md), `python3 tools/wasm/build.py` |
 | Observe match data or explicitly enable offline trainer/event tools | [Telemetry dashboard and debug build](telemetry-dashboard/README.md) |
+| Run headless AI-vs-AI matches and compare two AI contestants across seeds and seats | [Headless AI records and comparison runs](../docs/en/telemetry-dashboard.md#headless-ai-records-and-comparison-runs), `sim-bench --ai-batch experiment.json --out comparison` |
 | Give a new worktree its ignored `ini/` and `VERA.INI`, or a clone its `VERA.INI`; report what the game, retail tests and oracles still need | `python -m tools.prepare_checkout` |
 | Run all Python tool and source-skill tests | `python -m tools.run_tests` (below) |
 | Plan the fast PR CI gate's Rust, Python and diff-scoped test groups | `.github/workflows/pr-fast.yml`, `python -m tools.pr_fast_plan` |

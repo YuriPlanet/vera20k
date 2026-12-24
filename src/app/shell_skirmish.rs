@@ -2906,10 +2906,8 @@ mod tests {
         assert!(settings.copilot().is_empty());
         assert!(!settings.automation_allowed());
         assert!(!skirmish_shell.shows_copilot_menu());
-        assert!(
-            !skirmish_shell.shows_game_options_button(),
-            "Basic hides Game Options before any match rule changes"
-        );
+        assert!(skirmish_shell.shows_game_options_button());
+        assert!(skirmish_shell.profile_choices().is_empty());
 
         let forked = apply_skirmish_copilot_selection(
             Some(dir.path()),
@@ -2930,10 +2928,8 @@ mod tests {
             !skirmish_shell.shows_copilot_menu(),
             "Co-pilot dropdown stays hidden from Skirmish UI"
         );
-        assert!(
-            !skirmish_shell.shows_game_options_button(),
-            "Hidden AutomationAllowed must not surface Game Options in Basic"
-        );
+        assert!(skirmish_shell.shows_game_options_button());
+        assert!(skirmish_shell.profile_choices().is_empty());
         assert!(forked.is_none());
 
         // An explicitly configured AutomationAllowed=yes flag is preserved when turning co-pilot off.

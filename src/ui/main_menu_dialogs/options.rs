@@ -2136,7 +2136,7 @@ impl OptionsDialogState {
             pending_events: Vec::new(),
             pending_result: None,
             category: Category::ALL[0],
-            menu_plan: crate::util::play_profiles::MenuPlan::full(),
+            menu_plan: crate::util::play_profiles::MenuPlan::standard(),
             profile_choices: Vec::new(),
             has_installed_mods: true,
             pending_update_check: false,
