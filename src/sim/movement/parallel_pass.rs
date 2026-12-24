@@ -410,6 +410,9 @@ enum PureMove {
     HoverMove {
         step: Box<super::hover::HoverMovePlan>,
     },
+    /// Mech frame whose head waits behind a rotating hull, or that starts a
+    /// hull turn toward its head: only speed fraction and body facing change.
+    MechTurn { body_facing: FacingClass },
     /// Moving Tunnel frame whose only write is an underground/sink location,
     /// or a timed phase with no side effects yet.
     TunnelStep {
@@ -892,7 +895,7 @@ fn compute_one_mover(
         return Decision::Ordered(MovePlan::Deferred);
     }
     let plan = match kind {
-        LocomotorKind::Mech => MovePlan::Deferred,
+        LocomotorKind::Mech => compute_mech(view, slot, entity),
         LocomotorKind::Walk => {
             if loco.piggyback().is_some() {
                 return Decision::Ordered(MovePlan::Deferred);
@@ -1386,6 +1389,44 @@ fn track_ahead_cell_is_noop(
         return false;
     };
     code != 3 && code != 6
+}
+
+fn compute_mech(view: &ParallelMoveView<'_>, slot: EntitySlot, entity: &GameEntity) -> MovePlan {
+    let frame = view.entry.session.binary_frame();
+    let Some(loco) = entity.locomotor.as_ref() else {
+        return MovePlan::Deferred;
+    };
+    let body_facing = view.entry.entities.body_facing_at(slot);
+    // 0x005B01C0 waits for a rotating hull before reading the head.
+    if body_facing.is_rotating(frame) {
+        return MovePlan::Pure {
+            slot,
+            update: PureMove::NoOp,
+        };
+    }
+    let Some(head) = loco.step_head() else {
+        return MovePlan::Deferred;
+    };
+    if super::movement_step::completed_walk_head(&entity.position, &entity.locomotor).is_some() {
+        return MovePlan::Deferred;
+    }
+    let current = super::ground_pose::position_world_coord(&entity.position);
+    let facing = crate::util::direction_tables::facing16_from_delta(
+        head.x.wrapping_sub(current.x),
+        head.y.wrapping_sub(current.y),
+    );
+    let mut next_facing = body_facing;
+    super::drive_do_turn(&mut next_facing, facing, frame);
+    // Once the turn starts, Process returns before occupancy or movement.
+    if !next_facing.is_rotating(frame) {
+        return MovePlan::Deferred;
+    }
+    MovePlan::Pure {
+        slot,
+        update: PureMove::MechTurn {
+            body_facing: next_facing,
+        },
+    }
 }
 
 fn compute_walk(
@@ -3317,6 +3358,14 @@ fn apply_pure_one(
             if !applied {
                 return false;
             }
+        }
+        PureMove::MechTurn { body_facing } => {
+            let Some(()) = entities.edit_movement(slot, id, true, |entity, mut hot| {
+                entity.foot_speed.set_speed_fraction(SIM_ONE);
+                *hot.body_facing_mut() = *body_facing;
+            }) else {
+                return false;
+            };
         }
         PureMove::TunnelStep { step } => {
             let writes = step.state.is_some()

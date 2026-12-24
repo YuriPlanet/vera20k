@@ -2876,6 +2876,130 @@ fn active_jumpjet_arrival_stays_deferred() {
     );
 }
 
+fn mech_turn_fixture(already_turning: bool) -> (Simulation, RuleSet, u64) {
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=MECH\n[MECH]\nStrength=400\nSpeed=5\nROT=5\nSpeedType=Track\nMovementZone=Normal\nLocomotor={55D141B8-DB94-11D1-AC98-006008055BB5}\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 0xB5);
+    let id = sim
+        .spawn_object("MECH", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    let frame = sim.session.binary_frame();
+    {
+        let (entity, facing) = sim.substrate.entities.get_mut_with_body_facing(id).unwrap();
+        *facing = FacingClass::new(0, 5);
+        if already_turning {
+            facing.set(0x4000, frame);
+        }
+        entity
+            .locomotor
+            .as_mut()
+            .unwrap()
+            .set_step_head(Some(DriveCoord {
+                x: 10 * 256 + 128 + 200,
+                y: 10 * 256 + 128,
+                z: 0,
+            }));
+    }
+    (sim, rules, id)
+}
+
+#[test]
+fn mech_hull_turn_wait_is_pure_noop() {
+    let (mut sim, rules, id) = mech_turn_fixture(true);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(
+        admitted,
+        vec![true],
+        "a Mech waiting behind its rotating hull is pure"
+    );
+    assert!(deferred.is_empty());
+    let (mut serial, serial_rules, serial_id) = mech_turn_fixture(true);
+    serial
+        .process_ground_locomotor_for_test(
+            serial_id,
+            Some(&serial_rules),
+            None,
+            Some(&serial_rules.overlay_registry()),
+        )
+        .unwrap();
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(actual.foot_speed, expected.foot_speed);
+    assert_eq!(
+        sim.substrate.entities.body_facing_at(slot),
+        serial.substrate.entities.body_facing_at(
+            serial
+                .substrate
+                .entities
+                .get_in_hot_slot(serial_id)
+                .unwrap()
+                .0
+        )
+    );
+}
+
+#[test]
+fn mech_turn_start_is_pure_and_matches_serial() {
+    let (mut sim, rules, id) = mech_turn_fixture(false);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(
+        admitted,
+        vec![true],
+        "a Mech starting its hull turn is pure"
+    );
+    assert!(deferred.is_empty());
+    let (mut serial, serial_rules, serial_id) = mech_turn_fixture(false);
+    let serial_slot = serial
+        .substrate
+        .entities
+        .get_in_hot_slot(serial_id)
+        .unwrap()
+        .0;
+    serial
+        .process_ground_locomotor_for_test(
+            serial_id,
+            Some(&serial_rules),
+            None,
+            Some(&serial_rules.overlay_registry()),
+        )
+        .unwrap();
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(actual.foot_speed, expected.foot_speed);
+    assert_eq!(
+        (
+            actual.position.rx(),
+            actual.position.ry(),
+            actual.position.exact_z_leptons()
+        ),
+        (
+            expected.position.rx(),
+            expected.position.ry(),
+            expected.position.exact_z_leptons()
+        )
+    );
+    assert_eq!(
+        sim.substrate.entities.body_facing_at(slot),
+        serial.substrate.entities.body_facing_at(serial_slot)
+    );
+}
+
 fn hover_moving_fixture(start: DriveCoord, head: DriveCoord) -> (Simulation, RuleSet, u64) {
     let (mut sim, mut rules, id) = hover_idle_fixture();
     rules.general.hover_acceleration =
@@ -3132,7 +3256,11 @@ fn active_hover_same_cell_step_with_shove_turn_is_pure_and_matches_serial() {
             .body_facing_current(serial_id, serial_frame)
     );
     assert!(actual_hover.is_shove_turning());
-    assert_eq!(actual_hover.shove_steps(), 2, "the shove turn paid one step");
+    assert_eq!(
+        actual_hover.shove_steps(),
+        2,
+        "the shove turn paid one step"
+    );
 }
 
 #[test]
