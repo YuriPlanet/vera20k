@@ -133,14 +133,6 @@ pub fn acquire(window_title: &str) -> SingleInstance {
     SingleInstance::AlreadyRunning
 }
 
-/// Only an explicit -SPAWN launch can opt into a launcher-owned profile.
-/// An environment override alone must never select the ordinary game profile.
-#[cfg(windows)]
-pub fn isolated_spawn_dir() -> Option<&'static std::path::Path> {
-    super::config::requested_settings_dir()
-        .filter(|_| std::env::var("VERA20K_ISOLATED_SPAWN").is_ok_and(|value| value == "1"))
-}
-
 /// The dedicated launcher creates this marker exclusively in a fresh profile.
 /// Lock it before reading spawn.ini or writing any launch result. Never create
 /// a lock in, or silently adopt, an existing ordinary settings directory.

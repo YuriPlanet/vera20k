@@ -268,7 +268,7 @@ fn run_with(
     // VERA-internal exemption, native has no capture mode.
     #[cfg(windows)]
     let isolated_profile = match &launch_mode {
-        AppLaunchMode::Spawn(_) => crate::util::single_instance::isolated_spawn_dir()
+        AppLaunchMode::Spawn(_) => crate::util::config::isolated_spawn_dir()
             .map(|dir| {
                 crate::util::single_instance::lock_isolated_spawn(dir, &std::env::current_dir()?)
             })

@@ -38,7 +38,7 @@ export function configuredSeats({ players, ai, seats }) {
   }
   const names = new Set(), colors = new Set(), starts = new Set();
   const range = (value, low, high) => Number.isSafeInteger(value) && value >= low && value <= high;
-  return Array.from({ length: count }, (_, index) => {
+  const roster = Array.from({ length: count }, (_, index) => {
     const input = seats === undefined ? {} : seats[index];
     const human = index < players;
     if (!input || typeof input !== 'object' || Array.isArray(input)
@@ -63,6 +63,10 @@ export function configuredSeats({ players, ai, seats }) {
     if (start !== null) starts.add(start);
     return { name, country, color, start, team, difficulty };
   });
+  if (roster[0].team !== null && roster.every(seat => seat.team === roster[0].team)) {
+    throw new Error('Every house is on one team');
+  }
+  return roster;
 }
 
 // This is the existing documented -SPAWN contract, not a second gameplay

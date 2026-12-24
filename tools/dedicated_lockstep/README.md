@@ -102,8 +102,10 @@ observer. Only a `-SPAWN` launch with `VERA20K_ISOLATED_SPAWN=1` and
 `--settings-dir` pointing at its working directory may lock the launcher's
 `.vera20k-isolated-spawn` marker and run alongside another instance. The
 loaded VERA.INI must resolve to that directory without migration. Keep these
-profiles separate from your usual settings. Ordinary launches and replays
-keep their existing single-instance check and never need this marker.
+profiles separate from your usual settings. Dedicated windows use the title
+`VERA20K [Dedicated]` so reopening the normal game can still find its window.
+Ordinary launches and replays keep their existing single-instance check and
+never need this marker.
 
 For troubleshooting, add `--prepare-only` to play/watch/rejoin to prepare the
 native profile without opening a window. With the same opt-in environment
@@ -166,9 +168,11 @@ node tools/dedicated_lockstep/main.mjs rejoin --invite E:\DS-L2-instance\match-0
 ```
 
 Wait until the relay reports that seat as silent (about 10 seconds after
-the last packet). Silence can also mean a network outage, so check the old
-client has exited. A connected, retired or explicitly finished seat cannot
-rejoin. A silent seat stays available until the relay retires it after ten
+the last packet). The host checks a recent report, sampled once per second.
+A network outage can also cause silence, and the old client could reconnect
+between reports. Confirm it has exited before starting its replacement.
+The host refuses a rejoin when it sees an active connection, a retired seat
+or an explicit finish. A silent seat stays available until retirement after ten
 minutes without contact. A replacement reserves its seat for 30 seconds
 while it starts. It receives a new session token, the original player
 identity, a fresh ticket and the agreed `ResumePings` and `ResumeCursor`.

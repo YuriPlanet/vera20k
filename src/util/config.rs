@@ -40,6 +40,14 @@ pub fn requested_settings_dir() -> Option<&'static Path> {
     SETTINGS_DIR.get().map(PathBuf::as_path)
 }
 
+/// Only an explicit -SPAWN launch can opt into a launcher-owned profile.
+/// An environment override alone must never select the ordinary game profile.
+#[cfg(windows)]
+pub fn isolated_spawn_dir() -> Option<&'static Path> {
+    requested_settings_dir()
+        .filter(|_| std::env::var("VERA20K_ISOLATED_SPAWN").is_ok_and(|value| value == "1"))
+}
+
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 thread_local! {
     static WEB_MOD: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };

@@ -203,6 +203,8 @@ test('explicit seat configuration permutes MultiN starts and teams with local So
   assert.throws(() => validateSetup({ ...setup, seats: [{ name: 'A\n[Relay]' }, {}] }));
   assert.throws(() => validateSetup({ ...setup, seats: [{ start: 1 }, { start: 1 }] }));
   assert.throws(() => validateSetup({ ...setup, seats: [{ color: 1 }, { color: 1 }] }));
+  assert.throws(() => validateSetup({ ...setup, seats: [{ team: 0 }, { team: 0 }] }), /one team/);
+  assert.doesNotThrow(() => validateSetup({ ...setup, seats: [{ team: 0 }, {}] }));
 });
 
 test('same-second timing confirmation extends bootstrap and retries keep the same ticket', async t => {
