@@ -784,7 +784,7 @@ fn is_path_boundary(byte: Option<&u8>) -> bool {
         byte.is_ascii_whitespace()
             || matches!(
                 byte,
-                b'"' | b'\'' | b'(' | b'[' | b'{' | b'=' | b':' | b',' | b';' | b'/'
+                b'"' | b'\'' | b'(' | b'[' | b'{' | b'=' | b':' | b',' | b';' | b'/' | b'\\' | b'?'
             )
     })
 }
@@ -944,7 +944,8 @@ Authorization: Bearer super-secret-token\n\
 {{\"Authorization\":\"Basic first-secret\",\"authorization\":\"Basic second-secret\"}}\n\
 relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
 {{\"password\":\"hunter2\",\"access_token\":\"tok-999\"}}\n\
-{{\"path\":\"{HOME_JSON_BOB}\\game\\ra2.log\"}}\n"
+{{\"path\":\"{HOME_JSON_BOB}\\game\\ra2.log\"}}\n\
+\\\\?\\C:\\Users\\Bob\\game\\ra2.log\n"
         );
         let output = sanitize_text(&input, Some(Path::new(HOME)));
         assert!(!output.contains("Alice"));

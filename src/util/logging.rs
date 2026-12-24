@@ -186,12 +186,18 @@ fn archive_live_log(path: &Path, name: &str, now: SystemTime) -> io::Result<Opti
 }
 
 /// Whether a file name is one of our dated `<name>-...log[.gz]` slices.
+/// The stamp starts with an ASCII digit; this keeps files such as
+/// `<name>-emergency.log` out of the retention count.
 fn is_log_archive(file: &str, name: &str) -> bool {
     let prefix = format!("{name}-");
-    if !file.starts_with(&prefix) {
+    let Some(stem) = file.strip_prefix(&prefix) else {
         return false;
-    }
-    file.strip_suffix(".gz").unwrap_or(file).ends_with(".log")
+    };
+    let stem = stem.strip_suffix(".gz").unwrap_or(stem);
+    let Some(stem) = stem.strip_suffix(".log") else {
+        return false;
+    };
+    stem.as_bytes().first().is_some_and(u8::is_ascii_digit)
 }
 
 fn log_archive_order(file: &str, name: &str) -> (String, u32) {
@@ -299,7 +305,13 @@ impl RollingFile {
             .append(true)
             .open(&self.path)
             .ok();
-        self.len = 0;
+        // On a failed slice the old bytes are still here, so take the real
+        // length; on a successful one the new file is empty.
+        self.len = self
+            .file
+            .as_ref()
+            .and_then(|file| file.metadata().ok())
+            .map_or(0, |meta| meta.len());
         Ok(())
     }
 
@@ -1000,9 +1012,12 @@ impl LogRing {
 
     pub fn push(&self, line: &str) {
         let max_bytes = self.max_bytes.max(1);
+        // Reserve one byte for the newline `text` adds back, so the line we
+        // just pushed is never larger than the whole ring by itself.
+        let line_limit = max_bytes - 1;
         let mut text = line.trim_end_matches(['\r', '\n']).to_owned();
-        if text.len() > max_bytes {
-            let mut end = max_bytes;
+        if text.len() > line_limit {
+            let mut end = line_limit;
             while !text.is_char_boundary(end) {
                 end -= 1;
             }
@@ -1608,6 +1623,31 @@ mod tests {
     }
 
     #[test]
+    fn pruning_keeps_the_emergency_log_out_of_the_archive_retention() {
+        let dir =
+            std::env::temp_dir().join(format!("vera20k-log-emergency-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let emergency = dir.join("ra2-emergency.log");
+        std::fs::write(&emergency, b"emergency").unwrap();
+        for day in 1..=3 {
+            std::fs::write(dir.join(format!("ra2-2026010{day}T000000Z.log.gz")), b"old").unwrap();
+        }
+        prune_old_logs(&dir, "ra2", 2);
+        assert!(emergency.exists(), "emergency log must not be pruned");
+        let kept: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| super::is_log_archive(name, "ra2"))
+            .collect();
+        assert_eq!(kept.len(), 2);
+        assert!(!dir.join("ra2-20260101T000000Z.log.gz").exists());
+        assert!(dir.join("ra2-20260103T000000Z.log.gz").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_full_live_log_prunes_old_slices_during_play() {
         let dir =
             std::env::temp_dir().join(format!("vera20k-log-prune-live-{}", std::process::id()));
@@ -2086,6 +2126,12 @@ mod tests {
         assert!(ring.text().contains("record 99") || ring.text().contains("record 9"));
         ring.push(&"x".repeat(1000));
         assert!(ring.bytes() <= 48);
+        assert_eq!(
+            ring.line_count(),
+            1,
+            "an oversized line is truncated, not dropped"
+        );
+        assert_eq!(ring.text().len(), 48);
         ring.clear();
         assert_eq!(ring.bytes(), 0);
         assert_eq!(ring.line_count(), 0);

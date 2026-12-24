@@ -144,7 +144,7 @@ pub fn is_active() -> bool {
         .is_some_and(|mode| mode.active.load(Ordering::Acquire))
 }
 
-/// Remaining TTL, for session records and diagnostic exports.
+/// Configured diagnostic-mode TTL in seconds, for session records and exports.
 pub fn ttl_secs() -> u64 {
     state().get().map_or(0, |mode| mode.ttl / 1_000)
 }

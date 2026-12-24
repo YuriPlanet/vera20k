@@ -19,9 +19,14 @@ from pathlib import Path
 README_TEMPLATE = """VERA20K release symbols
 =======================
 
-This archive matches the release binary whose SHA-256 is:
+This archive matches the pre-signing release build binary whose SHA-256 is:
 
   {program_sha256}
+
+Platform code signing (Windows Authenticode, macOS codesign/notarization) can
+change the executable bytes after this file is collected. Match symbols by
+their debug identifiers (PDB GUID, Mach-O UUID, or ELF debug data), which
+signing preserves.
 
 Build metadata
 --------------
@@ -31,8 +36,8 @@ build: {build}
 commit: {commit}
 debug format: {debug_format}
 
-Use these files with the matching installer binary. Keep this archive private:
-debug symbols can contain source paths and internal names.
+Do not attach these files to public releases or issues: debug symbols can
+contain source paths and internal names.
 
 {symbolication}
 

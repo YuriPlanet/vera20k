@@ -7,6 +7,8 @@
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 use std::io::Read;
+#[cfg(any(target_os = "linux", test))]
+use std::io::{Seek, SeekFrom};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -109,6 +111,12 @@ pub fn request_system_events_for_current_run(trigger: &str) {
 /// Replace or append the report's system-event line without rewriting the
 /// rest of the crash report.
 fn update_report(crash_dir: &Path, status: &str, summary: &str) {
+    crate::util::crash::with_report_lock(crash_dir, || {
+        update_report_locked(crash_dir, status, summary);
+    });
+}
+
+fn update_report_locked(crash_dir: &Path, status: &str, summary: &str) {
     let report_path = crash_dir.join("report.txt");
     let existing = std::fs::read_to_string(&report_path).unwrap_or_default();
     let mut output = String::with_capacity(existing.len() + status.len() + summary.len() + 48);
@@ -687,12 +695,22 @@ fn query_platform(start: u64, end: u64) -> Result<SystemEventBatch, String> {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn read_tail(path: &Path, max_bytes: u64) -> std::io::Result<Vec<u8>> {
+    let mut file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    file.seek(SeekFrom::Start(len.saturating_sub(max_bytes)))?;
+    let mut bytes = Vec::new();
+    file.take(max_bytes).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 #[cfg(target_os = "linux")]
 fn read_kernel_log_fallback() -> Result<SystemEventBatch, String> {
-    let bytes = std::fs::read("/var/log/kern.log").map_err(|error| error.to_string())?;
     // Keep the tail so a huge old log cannot dominate memory or the package.
-    let start = bytes.len().saturating_sub(2 * 1024 * 1024);
-    let text = String::from_utf8_lossy(&bytes[start..]);
+    let bytes = read_tail(Path::new("/var/log/kern.log"), 2 * 1024 * 1024)
+        .map_err(|error| error.to_string())?;
+    let text = String::from_utf8_lossy(&bytes);
     let events = filter_event_lines(&text);
     let (events, truncated) = tail_events(events, EVENT_LIMIT);
     Ok(SystemEventBatch {
@@ -969,5 +987,15 @@ mod tests {
         assert!(!text.contains("pending"));
         assert!(text.contains("system_summary=no matching events"));
         assert!(text.contains("note=x"));
+    }
+
+    #[test]
+    fn tail_reader_keeps_only_the_last_bytes() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("kern.log");
+        std::fs::write(&path, b"0123456789").unwrap();
+        assert_eq!(read_tail(&path, 4).unwrap(), b"6789");
+        assert_eq!(read_tail(&path, 100).unwrap(), b"0123456789");
+        assert!(read_tail(&dir.path().join("missing.log"), 4).is_err());
     }
 }

@@ -31,9 +31,11 @@ On Linux, macOS and Android, `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE` and
 id), then the process exits non-zero; no minidump is produced. Linux also
 records the x86_64 `rip`/`rsp`/`rbp` registers and the main executable's
 `image_bias`: subtract `image_bias` from `rip` before passing it to `addr2line`
-or `llvm-symbolizer` on a PIE build. Full core dumps depend on the system
-configuration: check `ulimit -c`, `/proc/sys/kernel/core_pattern` or the
-distribution's `coredumpctl`/crash reporter when one is needed.
+or `llvm-symbolizer` on a PIE build. After recording the report the handler
+exits directly with `128 + signal`, so these caught signals do not go through
+the system's default core-dump path; use an external debugger (for example
+`gdb` catching the signal and running `gcore`) when a full memory dump is
+needed.
 
 On a fatal error or startup failure, the error dialog shows the log and crash
 directory paths and asks whether to export a diagnostics package now; choosing
@@ -100,9 +102,10 @@ When the previous session did not exit cleanly, the next start spawns a
 background `diagnostics-<run>` thread that queries the OS for GPU/display
 events around the crash window: from 60 seconds before the previous log's last
 write to 30 seconds after startup. A GPU device loss during the current session
-triggers the same collection for that run. The query stops after 10 seconds,
-keeps at most 200 matching events and never blocks startup or opens a console
-window.
+triggers the same collection for that run. Each query attempt waits at most
+10 seconds; if the preferred method fails, a fallback attempt gets its own
+10-second budget (about 20 seconds worst case). Collection keeps at most 200
+matching events and never blocks startup or opens a console window.
 
 - **Windows:** the Event Log API (`EvtQuery`/`EvtRender`) is preferred, with
   `wevtutil ... /f:xml` as a fallback. Providers include `nvlddmkm`, `Display`,

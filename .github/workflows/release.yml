@@ -407,8 +407,9 @@ jobs:
           sed -e "s/@VERSION@/${VERSION}/" -e "s/@BUILD@/${STAMP}/" -e "s/@COMMIT@/${SHA7}/" \
             .github/release/README.txt.in > "dist/$name/README.txt"
       # Debug symbols stay out of the installers (dist/$name copies only the
-      # program); they are uploaded beside the installers as a private workflow
-      # artifact bound to this build and cleaned up when its retention expires.
+      # program); they are uploaded beside the installers as workflow artifacts
+      # bound to this build and cleaned up when their retention expires. Do not
+      # copy them into a public release.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: symbols-${{ steps.package.outputs.name }}

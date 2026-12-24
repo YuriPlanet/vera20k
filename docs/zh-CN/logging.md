@@ -24,9 +24,9 @@ Linux、macOS 与 Android 上，`SIGSEGV`、`SIGBUS`、`SIGILL`、`SIGFPE` 与 `
 由信号处理器写入 `logs/crashes/<run>/signal.txt`（包含信号编号、`si_code`、
 地址与线程号），随后进程以非零状态退出；不生成 minidump。Linux 还会记录
 x86_64 的 `rip`/`rsp`/`rbp` 等寄存器和主程序加载偏移 `image_bias`；对 PIE
-构建用 `addr2line`/`llvm-symbolizer` 解析 `rip` 前先减去 `image_bias`。完整
-core dump 由系统配置决定，需要时请检查 `ulimit -c`、`/proc/sys/kernel/core_pattern` 或
-发行版的 `coredumpctl`/崩溃报告工具。
+构建用 `addr2line`/`llvm-symbolizer` 解析 `rip` 前先减去 `image_bias`。信号处理器
+记录后直接以 `128+signal` 退出，因此这些已捕获的信号不会再走系统的默认 core dump
+流程；需要完整内存转储时请使用外部调试器（例如 gdb 捕获信号后 `gcore`）。
 
 发生致命错误或启动失败时，错误对话框会直接显示日志与崩溃目录的路径，并询问是否
 立即导出一份诊断包；选择导出后会显示诊断包保存路径。也可以随时使用下面的命令行
@@ -80,8 +80,9 @@ VERA AI 的决策细节（`vera_ai`）已降为 debug，默认级别不可见；
 
 上次会话未正常退出时，下次启动会在后台 `diagnostics-<run>` 线程查询崩溃时间窗内
 的操作系统 GPU/显示事件：从上次日志最后写入前 60 秒到本次启动后 30 秒。本次会话
-发生 GPU device lost 时也会为当前运行触发一次收集。查询最多 10 秒、最多保留 200
-条匹配事件，不阻塞启动、不弹控制台黑框。
+发生 GPU device lost 时也会为当前运行触发一次收集。单次查询最多等待 10 秒，首选
+方式失败时可能再执行一次同预算的回退查询（最多约 20 秒）；最多保留 200 条匹配事件，
+不阻塞启动、不弹控制台黑框。
 
 - **Windows：** 首选 Event Log API（`EvtQuery`/`EvtRender`），失败时降级为
   `wevtutil ... /f:xml`；provider 包括 `nvlddmkm`、`Display`、`dxgkrnl`、

@@ -52,6 +52,12 @@ struct Runtime {
     panic_files: Mutex<Vec<String>>,
     panic_seq: AtomicU64,
     clean_marked: AtomicBool,
+    /// Serializes `meta.json` / `session.json` writes and the clean-state read
+    /// that decides what gets written to `session.json`.
+    persist_lock: Mutex<()>,
+    /// Serializes `report.txt` updates from the panic/crash path and the
+    /// background system-event collector.
+    report_lock: Mutex<()>,
 }
 
 /// Result of opening the current run's logging/session state.
@@ -416,6 +422,10 @@ fn build_report(runtime: &Runtime, event: &str, dump_status: &str, panic_summary
 }
 
 fn refresh_report(runtime: &Runtime, event: &str, dump_status: &str, panic_summary: &str) {
+    let _guard = runtime
+        .report_lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Err(error) = fs::create_dir_all(&runtime.crash_dir) {
         let _ = error;
         return;
@@ -426,8 +436,33 @@ fn refresh_report(runtime: &Runtime, event: &str, dump_status: &str, panic_summa
     }
 }
 
+/// Run `action` while holding the current run's report lock, so a panic report
+/// rewrite and the background system-event patch cannot overwrite each other.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub(crate) fn with_report_lock(crash_dir: &Path, action: impl FnOnce()) {
+    if let Some(runtime) = RUNTIME.get()
+        && runtime.crash_dir == crash_dir
+    {
+        let _guard = runtime
+            .report_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        action();
+    } else {
+        action();
+    }
+}
+
 impl Runtime {
     fn write_meta(&self) {
+        let _guard = self
+            .persist_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.write_meta_locked();
+    }
+
+    fn write_meta_locked(&self) {
         let document = build_meta_json(self);
         if let Ok(text) = serde_json::to_string_pretty(&document)
             && let Err(error) = atomic_write(&self.crash_dir.join("meta.json"), text.as_bytes())
@@ -437,6 +472,31 @@ impl Runtime {
     }
 
     fn write_session(&self, clean: bool) {
+        let _guard = self
+            .persist_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.write_session_locked(clean);
+    }
+
+    /// Write `session.json` and `meta.json` while holding `persist_lock`.
+    /// `always_session` keeps the callers that refresh status records even
+    /// after a clean exit; otherwise a clean session is never rewritten.
+    /// `clean_marked` is read under the lock, so a background status refresh
+    /// cannot turn a clean exit into an unclean one.
+    fn persist_state(&self, always_session: bool) {
+        let _guard = self
+            .persist_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let clean = self.clean_marked.load(Ordering::Acquire);
+        if always_session || !clean {
+            self.write_session_locked(clean);
+        }
+        self.write_meta_locked();
+    }
+
+    fn write_session_locked(&self, clean: bool) {
         let ended = if clean {
             Some(crate::util::logging::utc_timestamp(SystemTime::now()))
         } else {
@@ -653,6 +713,8 @@ fn start_in(
         panic_files: Mutex::new(Vec::new()),
         panic_seq: AtomicU64::new(0),
         clean_marked: AtomicBool::new(false),
+        persist_lock: Mutex::new(()),
+        report_lock: Mutex::new(()),
     };
     runtime.write_meta();
     refresh_report(&runtime, "running", "pending", "");
@@ -687,10 +749,7 @@ pub fn refresh_diagnostic_state() {
     let Some(runtime) = RUNTIME.get() else {
         return;
     };
-    if !runtime.clean_marked.load(Ordering::Acquire) {
-        runtime.write_session(false);
-    }
-    runtime.write_meta();
+    runtime.persist_state(false);
 }
 
 /// Warnings gathered before the logger existed; log them once a logger is installed.
@@ -754,9 +813,7 @@ pub fn set_gpu_info(name: &str, backend: &str, driver: &str, driver_info: &str) 
         driver: driver.to_owned(),
         driver_info: driver_info.to_owned(),
     });
-    runtime.write_meta();
-    let clean = runtime.clean_marked.load(Ordering::Acquire);
-    runtime.write_session(clean);
+    runtime.persist_state(true);
 }
 
 /// Mark this run's session file clean and record its end time.
@@ -978,6 +1035,23 @@ mod tests {
                 .all(|warning| !warning.contains("did not exit cleanly"))
         );
         assert!(next_start.system_events.is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn status_refreshes_do_not_turn_a_clean_session_unclean() {
+        let dir = temp_log_dir("clean-status");
+        let log_path = dir.join("ra2.log");
+        let (runtime, _start) = start_in(&dir, "ra2", &log_path, SystemTime::now());
+        runtime.mark_clean();
+        // These mirror the GPU-info update and the watchdog diagnostic-mode
+        // refresh racing with a clean exit.
+        runtime.persist_state(true);
+        runtime.persist_state(false);
+        let session: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&runtime.session_path).unwrap()).unwrap();
+        assert_eq!(session["clean"], true);
+        assert!(session.get("ended_at").is_some());
         fs::remove_dir_all(dir).unwrap();
     }
 
