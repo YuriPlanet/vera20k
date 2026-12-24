@@ -1202,16 +1202,26 @@ struct CellOverlayInputs<'a> {
 /// overlays, including ore, stay visible through translucent fog.
 pub(super) fn translucent_fog_conceals_overlay(
     flags: Option<&OverlayTypeFlags>,
+    wall_owner: Option<crate::sim::intern::InternedId>,
     cell: (u16, u16),
     viewer: Option<crate::sim::intern::InternedId>,
     fog: Option<&crate::sim::vision::FogState>,
     fog_of_war: bool,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> bool {
-    flags.is_some_and(|f| f.wall || f.crate_type)
-        && super::helpers::translucent_fog_conceals_cell(
-            viewer, fog, cell.0, cell.1, fog_of_war, terrain,
-        )
+    let Some(flags) = flags.filter(|f| f.wall || f.crate_type) else {
+        return false;
+    };
+    let (Some(viewer), Some(fog)) = (viewer, fog) else {
+        return false;
+    };
+    !fog.client_sight(viewer).shows_wall_or_crate(
+        cell,
+        flags.crate_type,
+        wall_owner,
+        fog_of_war,
+        terrain,
+    )
 }
 
 /// House colour index used to remap a wall overlay's house-colour pixels.
@@ -1325,6 +1335,7 @@ fn build_cell_overlay_bodies(input: &CellOverlayInputs<'_>, bodies: &mut Vec<sup
         let overlay_flags = overlay_registry.and_then(|reg| reg.flags(live_overlay_id));
         if translucent_fog_conceals_overlay(
             overlay_flags,
+            live_overlay_cell.and_then(|cell| cell.wall_owner),
             (entry.rx, entry.ry),
             input.viewer,
             input.fog,
@@ -2239,6 +2250,7 @@ mod tests {
             let flags = registry.flags_by_name(name).unwrap();
             super::translucent_fog_conceals_overlay(
                 Some(flags),
+                None,
                 (3, 4),
                 viewer,
                 Some(fog),
@@ -2261,6 +2273,53 @@ mod tests {
             .clear_all_visible();
         assert!(!hidden("CRATE", viewer, &fog, false));
         assert!(hidden("CRATE", viewer, &fog, true));
+    }
+
+    #[test]
+    fn match_fog_keeps_map_and_friendly_walls_but_conceals_crates_and_hostile_walls() {
+        use crate::sim::vision::FogState;
+        let mut sim = crate::sim::world::Simulation::new();
+        let viewer = sim.intern("Viewer");
+        let ally = sim.intern("Ally");
+        let enemy = sim.intern("Enemy");
+        let ini = IniFile::from_str(
+            "[OverlayTypes]\n0=CRATE\n1=WCRATE\n2=FENCE\n3=ORE\n\
+             [CRATE]\nCrate=yes\n[WCRATE]\nCrate=yes\nLand=Water\n\
+             [FENCE]\nWall=yes\n[ORE]\nTiberium=yes\n",
+        );
+        let rules = RuleSet::from_ini(&ini).unwrap();
+        let mut fog = FogState::new(8, 8);
+        fog.set_ground_bits_for_test(viewer, 3, 4, 0x08);
+        fog.prepare_unit_fog(
+            viewer,
+            [ally].into_iter(),
+            true,
+            sim.entities(),
+            None,
+            &rules,
+        );
+        let hidden = |fog: &FogState, kind, owner| {
+            let flags = rules.overlay_registry().flags_by_name(kind).unwrap();
+            super::translucent_fog_conceals_overlay(
+                Some(flags),
+                owner,
+                (3, 4),
+                Some(viewer),
+                Some(fog),
+                true,
+                None,
+            )
+        };
+        assert!(!hidden(&fog, "ORE", None));
+        for wall in [None, Some(viewer), Some(ally)] {
+            assert!(!hidden(&fog, "FENCE", wall));
+        }
+        assert!(hidden(&fog, "FENCE", Some(enemy)));
+        assert!(hidden(&fog, "CRATE", None));
+        assert!(hidden(&fog, "WCRATE", Some(ally)));
+        fog.mark_visible_for_owner(viewer, 3, 4);
+        assert!(!hidden(&fog, "FENCE", Some(enemy)));
+        assert!(!hidden(&fog, "CRATE", None));
     }
 
     #[test]

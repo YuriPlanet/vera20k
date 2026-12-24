@@ -2615,12 +2615,20 @@ pub fn object_seen_by(
         {
             return false;
         }
-        if !sight.shows_objects_at(
-            entity.position.rx(),
-            entity.position.ry(),
-            houses.requires_local_sight(viewer, fog_of_war),
-            terrain,
-        ) {
+        let current = sight.match_requires_sight(owner);
+        let shown = if let Some(current) = current
+            && entity.category() == EntityCategory::Structure
+        {
+            sight.shows_building(entity, current, terrain)
+        } else {
+            sight.shows_objects_at(
+                entity.position.rx(),
+                entity.position.ry(),
+                current.unwrap_or_else(|| houses.requires_local_sight(viewer, fog_of_war)),
+                terrain,
+            )
+        };
+        if !shown {
             return false;
         }
     }

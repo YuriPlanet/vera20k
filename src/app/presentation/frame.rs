@@ -570,6 +570,9 @@ pub(crate) struct Contact {
 /// A Structure's `sim::building_art` answers for its own type.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct StructureArt {
+    /// While an enemy garrison is out of sight only the civilian exterior
+    /// belongs to the map. The live object remains concealed.
+    pub(crate) civilian_exterior: Option<InternedId>,
     pub(crate) invisible_in_game: bool,
     /// `building_image` without and with a Buildup.
     pub(crate) image: [crate::sim::building_art::BuildingImage; 2],
@@ -585,6 +588,32 @@ pub(crate) struct StructureArt {
 }
 
 impl StructureArt {
+    fn civilian_exterior(
+        entity: &GameEntity,
+        at: &Capture<'_>,
+        object: &crate::rules::object_type::ObjectType,
+    ) -> Option<InternedId> {
+        if !object.can_be_occupied || !at.observer_fog_of_war {
+            return None;
+        }
+        let sim = at.sim;
+        let viewer = at.player_viewer_id?;
+        let origin = entity.initial_owner();
+        let sight = sim.fog().client_sight(viewer);
+        if sim.object_tech_level(object) != -1
+            || (entity.owner() != origin && !sight.match_requires_sight(entity.owner())?)
+            || !sim.houses().get(&origin)?.multiplay_passive()
+            || sight.match_requires_sight(origin)?
+            || !sim.requires_local_sight(viewer)
+        {
+            return None;
+        }
+        let terrain = sim.resolved_terrain();
+        (!sight.shows_building(entity, true, terrain)
+            && sight.shows_building(entity, false, terrain))
+        .then_some(origin)
+    }
+
     fn of(
         entity: &GameEntity,
         health: crate::sim::combat::Health,
@@ -605,6 +634,7 @@ impl StructureArt {
             .gate
             .then(|| art.map_or(9, |entry| entry.building_gate_stages));
         Some(Self {
+            civilian_exterior: Self::civilian_exterior(entity, at, object),
             invisible_in_game: object.invisible_in_game,
             image: [
                 building_art::building_image(entity, false),
@@ -858,9 +888,14 @@ at.options.high_terrain_lift,
         );
         let place = Place::of(entity, hot, &pose, at);
         let object = at.object_type(entity);
-        let seen = Seen::of(entity, at, object);
+        let mut seen = Seen::of(entity, at, object);
         let details =
             ObjectDetails::capture(entity, hot, at, seen, object, place.psychically_detected);
+        // Occupants can arrive before the building changes hands. Conceal the
+        // live art on both sides of that handoff, even while the house is empty.
+        seen.translucent_fog_concealed |= details
+            .structure
+            .is_some_and(|art| art.civilian_exterior.is_some());
         let hud = crate::app::presentation::ui_overlays::HudFacts::capture(
             entity,
             status,
@@ -1145,7 +1180,10 @@ impl crate::render::snapshot::SnapshotObject for ObjectRecord {
         self.category
     }
     fn owner(&self) -> InternedId {
-        self.owner
+        self.details
+            .structure
+            .and_then(|art| art.civilian_exterior)
+            .unwrap_or(self.owner)
     }
     fn type_ref(&self) -> InternedId {
         self.type_ref

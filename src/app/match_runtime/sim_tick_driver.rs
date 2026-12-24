@@ -4239,6 +4239,15 @@ fn finish_simulation_frame(
             }
         }
         if !frame_overlay_updates.is_empty() {
+            if let Some(minimap) = state
+                .match_state
+                .match_presentation
+                .radar_mut()
+                .minimap_mut()
+                && let Some(rules) = state.match_state.sim_runtime.rules()
+            {
+                minimap.queue_fog_overlays(&frame_overlay_updates, rules);
+            }
             upsert_occupied_overlay_render_entries(
                 &mut state.match_state.match_presentation,
                 frame_overlay_updates,

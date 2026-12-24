@@ -584,6 +584,7 @@ pub(crate) fn build_bridge_shadow_instances(
         };
         !super::overlays::translucent_fog_conceals_overlay(
             registry.and_then(|registry| registry.flags(overlay)),
+            live_cell.and_then(|cell| cell.wall_owner),
             (entry.rx, entry.ry),
             viewer,
             Some(sim.fog()),

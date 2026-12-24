@@ -1142,6 +1142,7 @@ pub(super) fn build_world_instances(
         renderer,
         screen,
         match_state.as_view(),
+        cached_frame.as_deref(),
         settings,
         config.high_terrain_building_lift(),
     );

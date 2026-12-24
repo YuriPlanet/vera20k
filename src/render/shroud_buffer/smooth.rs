@@ -14,8 +14,9 @@ const DY: i32 = TILE_HEIGHT as i32 / 2;
 pub(super) const MARGIN: [i32; 2] = [4 * DX, 4 * DY];
 // Response times for a pair of cascaded low-pass filters. A change of
 // destination retains both the current brightness and its momentum.
-const OPEN_MS: f32 = 47.0;
-const CLOSE_MS: f32 = 67.0;
+// Let sight open a little faster than it closes, without a long trail.
+const OPEN_MS: f32 = 52.0;
+const CLOSE_MS: f32 = 62.0;
 
 /// Four consecutive rows in map coordinates, centered between cell centers.
 /// Each row has four light values and four bits identifying the samples
@@ -313,6 +314,23 @@ mod tests {
             read(&mut fog, sample, [0; 2], 0);
             assert_eq!(fog.has_dense_mist, visible);
         }
+    }
+
+    #[test]
+    fn clearing_and_returning_stay_close_as_a_unit_passes() {
+        let mut fog = field();
+        let dark = cell(0, 15, 0);
+        let bright = cell(0, 0, 0);
+        let low = read(&mut fog, dark, [0; 2], 0);
+        let opened = read(&mut fog, bright, [0; 2], 96) - low;
+        fog.reset();
+        let high = read(&mut fog, bright, [0; 2], 0);
+        let closed = high - read(&mut fog, dark, [0; 2], 96);
+
+        // Near halfway, the visible edge leads the returning edge slightly.
+        let span = high - low;
+        assert!(closed < span / 2 && opened > span / 2);
+        assert!(opened - closed <= span / 8);
     }
 
     #[test]
