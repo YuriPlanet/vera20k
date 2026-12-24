@@ -1117,8 +1117,24 @@ impl Simulation {
         };
         self.fog.bump_view_generation();
         if self.session.uses_match_fog() && self.effective_fog_of_war(Some(viewer)) {
+            // Resolve ownership once per view. A captured civilian building
+            // follows its new owner on the very next refresh.
+            let civilian = rules.side_index("Civilian");
+            let map_owners = self.houses.iter().filter_map(|(&id, house)| {
+                let allied = self.house_alliances.is_allied(&self.interner, viewer, id);
+                let neutral = house.multiplay_passive()
+                    && !house.is_human()
+                    && !house.player_control()
+                    && civilian.is_some_and(|side| {
+                        rules.country_side_index(self.interner.resolve(house.house_type_id()))
+                            == Some(side)
+                    });
+                (allied || neutral).then_some(id)
+            });
             self.fog.prepare_unit_fog(
                 viewer,
+                map_owners,
+                self.houses.requires_local_sight(viewer, true),
                 &self.substrate.entities,
                 self.map.resolved_terrain.as_ref(),
                 rules,

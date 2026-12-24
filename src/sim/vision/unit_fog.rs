@@ -45,7 +45,10 @@ fn obstruction_step(dx: i32, dy: i32, ares: bool) -> (i32, i32) {
 pub(super) struct UnitFog {
     pub(super) viewer: Option<InternedId>,
     strength: Vec<u8>,
-    /// Live building and attached animation IDs seen through the extra band.
+    /// Allied and civilian owners visible on explored terrain.
+    map_owners: Vec<InternedId>,
+    require_sight: bool,
+    /// Live buildings and attached animations that replace frozen pictures.
     live: Vec<u64>,
 }
 
@@ -54,6 +57,8 @@ impl UnitFog {
         self.viewer = source.viewer.filter(|&id| Some(id) == viewer);
         if self.viewer.is_some() {
             self.strength.clone_from(&source.strength);
+            self.map_owners.clone_from(&source.map_owners);
+            self.require_sight = source.require_sight;
             self.live.clone_from(&source.live);
         }
     }
@@ -135,10 +140,71 @@ impl UnitFog {
     }
 }
 
+impl super::ObjectSight<'_> {
+    pub fn is_match_view(self) -> bool {
+        self.units
+            .is_some_and(|view| view.viewer == Some(self.viewer))
+    }
+
+    /// The prepared local match shows friendly and civilian objects on
+    /// explored ground. Other views retain their usual sight rules.
+    pub fn match_requires_sight(self, owner: InternedId) -> Option<bool> {
+        let view = self.units.filter(|view| view.viewer == Some(self.viewer))?;
+        Some(view.require_sight && owner != self.viewer && !view.map_owners.contains(&owner))
+    }
+
+    /// Sprites, shadows and baked minimap colours use the same overlay sight.
+    /// Scenery walls have no owner. A crate always needs current vision in fog.
+    pub fn shows_wall_or_crate(
+        self,
+        cell: (u16, u16),
+        crate_type: bool,
+        wall_owner: Option<InternedId>,
+        fog_of_war: bool,
+        terrain: Option<&ResolvedTerrainGrid>,
+    ) -> bool {
+        let current = fog_of_war
+            && (crate_type
+                || self
+                    .match_requires_sight(wall_owner.unwrap_or(self.viewer))
+                    .unwrap_or(true));
+        self.shows_objects_at(cell.0, cell.1, current, terrain)
+    }
+
+    /// A building is a single contact, even if the visible tile is far
+    /// from its anchor. The same footprint controls its attached animations.
+    pub fn shows_building(
+        self,
+        building: &crate::sim::game_entity_state::GameEntity,
+        current: bool,
+        terrain: Option<&ResolvedTerrainGrid>,
+    ) -> bool {
+        let pos = building.position;
+        let mut cells = building
+            .seldom
+            .type_facts
+            .foundation()
+            .cell_offsets()
+            .filter_map(|(dx, dy)| {
+                Some((
+                    pos.rx().checked_add_signed(dx)?,
+                    pos.ry().checked_add_signed(dy)?,
+                ))
+            })
+            .peekable();
+        if cells.peek().is_none() {
+            return self.shows_objects_at(pos.rx(), pos.ry(), current, terrain);
+        }
+        cells.any(|(x, y)| self.shows_objects_at(x, y, current, terrain))
+    }
+}
+
 impl FogState {
     pub fn prepare_unit_fog(
         &mut self,
         viewer: InternedId,
+        map_owners: impl Iterator<Item = InternedId>,
+        require_sight: bool,
         entities: &EntityStore,
         terrain: Option<&ResolvedTerrainGrid>,
         rules: &crate::rules::ruleset::RuleSet,
@@ -150,11 +216,14 @@ impl FogState {
         };
         let size = [plane.width, plane.height];
         let len = usize::from(size[0]) * usize::from(size[1]);
-        if plane.cells.len() != len || self.sight_admissions.is_empty() {
+        if plane.cells.len() != len {
             fog.viewer = None;
             return;
         }
         fog.viewer = Some(viewer);
+        fog.map_owners.clear();
+        fog.map_owners.extend(map_owners);
+        fog.require_sight = require_sight;
         fog.strength.resize(len, 0);
         fog.strength.fill(0);
         let levels = terrain
@@ -187,10 +256,11 @@ impl FogState {
             );
         }
 
-        // Keep saved pictures and their cell stamps intact. A live building
-        // and its animations replace the picture while any part is in sight.
+        // Keep the saved records intact. The client can see friendly and
+        // civilian buildings and all parts of an enemy building in sight.
         let mut live = std::mem::take(&mut fog.live);
         live.clear();
+        let sight = self.client_sight(viewer);
         for &(seat, id) in &self.fogged_live_objects {
             if seat != viewer {
                 continue;
@@ -201,21 +271,8 @@ impl FogState {
             if building.category() != crate::map::entities::EntityCategory::Structure {
                 continue;
             }
-            let position = building.position;
-            if building
-                .seldom
-                .type_facts
-                .foundation()
-                .cell_offsets()
-                .any(|(dx, dy)| {
-                    let Some(x) = position.rx().checked_add_signed(dx) else {
-                        return false;
-                    };
-                    let Some(y) = position.ry().checked_add_signed(dy) else {
-                        return false;
-                    };
-                    self.unit_sees_cell(viewer, (x, y), terrain)
-                })
+            if let Some(current) = sight.match_requires_sight(building.owner())
+                && sight.shows_building(building, current, terrain)
             {
                 live.push(id);
                 live.extend(building.building_art.anim_slots().iter().flatten().copied());

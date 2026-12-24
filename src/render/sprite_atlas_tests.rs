@@ -5,6 +5,32 @@ use crate::assets::asset_manager::MediaArchiveMode;
 use crate::util::save_codec;
 
 #[test]
+fn occupied_house_keeps_its_civilian_colours_on_a_fresh_atlas() {
+    use crate::sim::game_entity_state::GameEntity;
+    use crate::sim::intern::{test_intern, test_interner};
+
+    let mut world = crate::sim::entity_store::EntityStore::new();
+    let mut house = GameEntity::test_default(1, "HOUSE", "Neutral", 5, 5);
+    house.set_category_for_test(EntityCategory::Structure);
+    house.set_is_voxel_for_test(false);
+    house
+        .passenger_role_mut()
+        .set_occupants_for_test(vec![2], 0);
+    world.insert(house);
+    world.change_owner(1, test_intern("Russians"));
+    let colors = HouseColorMap::from([
+        ("Neutral".into(), HouseColorIndex(1)),
+        ("Russians".into(), HouseColorIndex(2)),
+    ]);
+    let interner = test_interner();
+    let pairs = object_pairs(&world, &colors, &[], Some(&interner)).collect::<Vec<_>>();
+    assert_eq!(
+        pairs,
+        [("HOUSE", HouseColorIndex(2)), ("HOUSE", HouseColorIndex(1))]
+    );
+}
+
+#[test]
 fn static_preview_keeps_animation_timing_and_live_shadow_frames() {
     let mut needed = HashSet::new();
     let mut counts = HashMap::new();

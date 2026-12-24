@@ -355,14 +355,19 @@ fn radar_building_footprint_all_real(
 fn radar_building_all_cells_fogged(
     fog: &FogState,
     viewer: InternedId,
+    local_sight: Option<bool>,
     position: &crate::sim::components::Position,
     foundation: (u32, u32),
     object: Option<&crate::rules::object_type::ObjectType>,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> bool {
-    let fogged = |cell| {
+    let terrain = cells.map(|query| query.terrain());
+    let fogged = |cell: (u16, u16)| {
+        if let Some(current) = local_sight {
+            return !fog.shows_objects_to(viewer, cell.0, cell.1, current, terrain);
+        }
         fog.is_cell_object_fogged(viewer, cell, cells)
-            && !fog.unit_sees_cell(viewer, cell, cells.map(|query| query.terrain()))
+            && !fog.unit_sees_cell(viewer, cell, terrain)
     };
     if let Some(object) = object {
         object
@@ -543,12 +548,13 @@ pub fn build_radar_object_update(
                     alliances.is_allied(interner, local_owner, entity.owner())
                 })
         });
-    // VERA's translucent fog under FogOfWar (`conceal_unseen`) hides what
-    // the tactical view hides: an enemy mobile outside current sight counts
-    // as shrouded, and an enemy building whose whole foundation the fog has
-    // stamped as fogged. Retail shows both: the radar's Fog of War arm asks
-    // the `0x005865E0` stub, which never answers fogged.
+    // Match fog uses the same current or explored sight as the battlefield.
+    // Other modes retain their existing building and mobile checks.
     let conceal = !full_visibility && conceal_unseen && !allied_with_current_player;
+    let local_sight = local_owner.and_then(|viewer| {
+        fog.client_sight(viewer)
+            .match_requires_sight(entity.owner())
+    });
     let effective_type_invisible =
         object.is_some_and(|object| object.invisible || object.invisible_in_game);
     let fresh_in_playfield = radar_fresh_mode_one_membership(entity, playfield_bounds, cells);
@@ -566,6 +572,7 @@ pub fn build_radar_object_update(
                 radar_building_all_cells_fogged(
                     fog,
                     local_owner,
+                    local_sight,
                     entity.position(),
                     foundation,
                     object,
@@ -581,11 +588,13 @@ pub fn build_radar_object_update(
             cloak_state,
             building_cloak_stage: entity.building_cloak_stage(),
             fogged: fogged_over
-                || !full_visibility
+                || local_sight.is_none()
+                    && !full_visibility
                     && !control.viewer_is_defeated(local_owner)
                     && local_owner
                         .is_some_and(|local| fog.is_object_fogged(local, entity.stable_id())),
-            has_sensor,
+            // Detection can lift a cloak inside sight, never the fog itself.
+            has_sensor: has_sensor && !(local_sight.is_some() && fogged_over),
             allied_with_current_player,
         })
     } else {
@@ -596,7 +605,7 @@ pub fn build_radar_object_update(
                     local_owner,
                     position.rx(),
                     position.ry(),
-                    control.requires_local_sight(local_owner),
+                    local_sight.unwrap_or_else(|| control.requires_local_sight(local_owner)),
                     resolved_terrain,
                 )
             });
@@ -609,7 +618,7 @@ pub fn build_radar_object_update(
             fresh_in_playfield,
             shrouded: shrouded || unseen,
             cloak_state,
-            has_sensor,
+            has_sensor: has_sensor && !(local_sight.is_some() && unseen),
             allied_with_current_player,
             height_leptons: radar_get_height_leptons(entity, resolved_terrain),
             veteran_radar_invisible,

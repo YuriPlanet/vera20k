@@ -131,11 +131,8 @@ pub fn translucent_fog_viewer_for(
 /// FogOfWar (`0x006924A4..0x006924FA`) only for a fogged Building (`+0x6E7`)
 /// on the clicked cell, and otherwise asks that same stub.
 ///
-/// A live building under FogOfWar does not follow current sight: it stays
-/// while its anchor is explored until fog has stamped its whole foundation
-/// (IsAllFogged `0x00457A10`), the moment FreezeInFog swaps in its saved
-/// picture. Following sight hid it from the first unseen frame until that
-/// picture appeared, and on and off at a moving sight edge.
+/// In a match, a hostile building needs current sight on its footprint.
+/// Other modes keep the live building until a saved picture replaces it.
 #[cfg(any(test, feature = "test-support"))]
 pub fn translucent_fog_conceals(
     sim: &Simulation,
@@ -153,7 +150,33 @@ pub fn translucent_fog_conceals(
         .then(|| sim.entities().get(id))
         .flatten()
         .filter(|entity| entity.category() == EntityCategory::Structure);
-    translucent_fog_conceals_with_building(sim, viewer, position, building, fog_of_war)
+    translucent_fog_conceals_with_building(sim, viewer, owner, position, building, fog_of_war)
+}
+
+/// An empty house and an enemy-held one look alike on explored ground
+/// outside sight. A neutral picture must not expose a live cursor target
+/// or tooltip. Shroud and hostile gaps still hide the whole building.
+pub fn civilian_exterior_owner(
+    sim: &Simulation,
+    viewer: InternedId,
+    entity: &crate::sim::game_entity::GameEntity,
+    object: &crate::rules::object_type::ObjectType,
+) -> Option<InternedId> {
+    if !object.can_be_occupied || !sim.requires_local_sight(viewer) {
+        return None;
+    }
+    let origin = entity.initial_owner();
+    let sight = sim.fog().client_sight(viewer);
+    if sim.object_tech_level(object) != -1
+        || (entity.owner() != origin && !sight.match_requires_sight(entity.owner())?)
+        || !sim.houses().get(&origin)?.multiplay_passive()
+        || sight.match_requires_sight(origin)?
+    {
+        return None;
+    }
+    let terrain = sim.resolved_terrain();
+    (!sight.shows_building(entity, true, terrain) && sight.shows_building(entity, false, terrain))
+        .then_some(origin)
 }
 
 /// Translucent-fog concealment for a live entity without an extra entity-store
@@ -172,6 +195,7 @@ pub fn translucent_fog_conceals_entity(
     translucent_fog_conceals_with_building(
         sim,
         viewer,
+        owner,
         &entity.position,
         (entity.category() == EntityCategory::Structure).then_some(entity),
         fog_of_war,
@@ -190,6 +214,7 @@ pub fn translucent_fog_conceals_hostile_entity(
     translucent_fog_conceals_with_building(
         sim,
         viewer,
+        entity.owner(),
         &entity.position,
         (entity.category() == EntityCategory::Structure).then_some(entity),
         fog_of_war,
@@ -199,38 +224,23 @@ pub fn translucent_fog_conceals_hostile_entity(
 fn translucent_fog_conceals_with_building(
     sim: &Simulation,
     viewer: InternedId,
+    owner: InternedId,
     position: &Position,
     building: Option<&crate::sim::game_entity::GameEntity>,
     fog_of_war: bool,
 ) -> bool {
+    let sight = sim.fog().client_sight(viewer);
+    let current = sight.match_requires_sight(owner);
+    let terrain = sim.resolved_terrain();
     if fog_of_war && let Some(building) = building {
-        let terrain = sim.resolved_terrain();
-        let mut cells = building
-            .seldom
-            .type_facts
-            .foundation()
-            .cell_offsets()
-            .filter_map(|(dx, dy)| {
-                Some((
-                    building.position.rx().checked_add_signed(dx)?,
-                    building.position.ry().checked_add_signed(dy)?,
-                ))
-            })
-            .peekable();
-        let shown = if cells.peek().is_some() {
-            cells.any(|(x, y)| sim.fog().shows_objects_to(viewer, x, y, false, terrain))
-        } else {
-            sim.fog()
-                .shows_objects_to(viewer, position.rx(), position.ry(), false, terrain)
-        };
-        return !shown || sim.fog().building_all_fogged(viewer, building, terrain);
+        return !sight.shows_building(building, current.unwrap_or(false), terrain)
+            || (current.is_none() && sim.fog().building_all_fogged(viewer, building, terrain));
     }
-    !sim.fog().shows_objects_to(
-        viewer,
+    !sight.shows_objects_at(
         position.rx(),
         position.ry(),
-        sim.houses().requires_local_sight(viewer, fog_of_war),
-        sim.resolved_terrain(),
+        current.unwrap_or_else(|| sim.houses().requires_local_sight(viewer, fog_of_war)),
+        terrain,
     )
 }
 

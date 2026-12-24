@@ -465,6 +465,112 @@ fn gsi_04_01_full_and_incremental_paths_share_current_cell_source_precedence() {
 }
 
 #[test]
+fn match_fog_removes_baked_crates_and_hostile_walls_as_sight_changes() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::sim::vision::FogState;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[OverlayTypes]\n0=CRATE\n1=WCRATE\n2=FENCE\n\
+        [CRATE]\nCrate=yes\n[WCRATE]\nCrate=yes\nLand=Water\n[FENCE]\nWall=yes\n",
+    ))
+    .unwrap();
+    let registry = rules.overlay_registry();
+    let crate_id = registry.id_for_name("CRATE").unwrap();
+    let water_id = registry.id_for_name("WCRATE").unwrap();
+    let wall = registry.id_for_name("FENCE").unwrap();
+    let colors = HashMap::from([crate_id, water_id, wall].map(|id| ((id, 0), OVERLAY_COLOR)));
+    let mut sim = Simulation::new();
+    let viewer = sim.intern("Viewer");
+    let enemy = sim.intern("Enemy");
+    let (grid, resolved) = fixture(None);
+    let mut overlays = OverlayGrid::new(SIDE, SIDE);
+    let cell @ (x, y) = central_cell(&grid, expanded_bounds());
+    let mut fog = FogState::new(SIDE, SIDE);
+    fog.set_ground_bits_for_test(viewer, x, y, 0x08);
+    fog.prepare_unit_fog(
+        viewer,
+        std::iter::empty(),
+        true,
+        sim.entities(),
+        Some(&resolved),
+        &rules,
+    );
+    let project = |map: &OverlayGrid| {
+        MinimapPlayfieldProjection::derive(
+            &grid,
+            Some(&resolved),
+            &[],
+            &colors,
+            "TEMPERATE",
+            Some(expanded_bounds()),
+            Some(CurrentRadarCellAuthority::new(
+                Some(&resolved),
+                Some(map),
+                Some(&rules),
+            )),
+        )
+    };
+    let terrain = raw_pair(&project(&overlays), cell);
+    overlays.place_overlay(x, y, crate_id, 0);
+    let mut native = project(&overlays);
+    assert_eq!(raw_pair(&native, cell), [OVERLAY_COLOR; 2]);
+    let mut history = OverlayFog::default();
+    let mut backlog = RadarTerrainBacklog::default();
+    let mut paint = |map: &OverlayGrid,
+                     fog: Option<&FogState>,
+                     entries: &[crate::map::overlay::OverlayEntry],
+                     redraw| {
+        let sight = fog.map(|view| view.client_sight(viewer));
+        history.queue_new_overlays(entries, &rules, &mut backlog);
+        let authority = CurrentRadarCellAuthority::new(Some(&resolved), Some(map), Some(&rules))
+            .with_overlay_fog(sight, &mut history, &mut backlog);
+        assert_eq!(!backlog.cells().is_empty(), redraw);
+        apply_radar_terrain_dirty_cells(
+            RadarTerrainUpdateLayers {
+                base_rgba: &mut native.base_rgba,
+                terrain_pixels: &native.terrain_pixels,
+                overlay_pixels: &mut native.overlay_pixels,
+                native_surface: native.native_radar_surface,
+                native_terrain: &mut native.native_radar_terrain,
+                playfield: Some(expanded_bounds()),
+            },
+            authority,
+            BRIDGE_COLOR,
+            &colors,
+            backlog.cells(),
+        );
+        assert_eq!(backlog.acknowledge(backlog.generation()), redraw);
+        raw_pair(&native, cell)
+    };
+    let seen = [OVERLAY_COLOR; 2];
+    assert_eq!(paint(&overlays, Some(&fog), &[], true), terrain);
+    assert_eq!(paint(&overlays, Some(&fog), &[], false), terrain);
+    fog.mark_visible_for_owner(viewer, x, y);
+    assert_eq!(paint(&overlays, Some(&fog), &[], true), seen);
+    overlays.clear_crate_mark_fields(x, y);
+    assert_eq!(paint(&overlays, Some(&fog), &[], true), terrain);
+    let spawn = |overlay_id| crate::map::overlay::OverlayEntry {
+        rx: x,
+        ry: y,
+        overlay_id,
+        frame: 0,
+    };
+    overlays.place_overlay(x, y, water_id, 0);
+    assert_eq!(paint(&overlays, Some(&fog), &[spawn(water_id)], true), seen);
+    fog.by_owner_mut_for_test()
+        .get_mut(&viewer)
+        .unwrap()
+        .clear_all_visible();
+    assert_eq!(paint(&overlays, Some(&fog), &[], true), terrain);
+    assert_eq!(paint(&overlays, None, &[], true), seen, "full view");
+    overlays.place_owned_wall(x, y, wall, 0, enemy);
+    assert_eq!(paint(&overlays, Some(&fog), &[spawn(wall)], true), terrain);
+    overlays.set_wall_owner(x, y, viewer);
+    assert_eq!(paint(&overlays, Some(&fog), &[], true), seen);
+    assert_eq!(paint(&overlays, Some(&fog), &[], false), seen);
+}
+
+#[test]
 fn native_dirty_cell_without_cellclass_change_keeps_generated_surface() {
     let (grid, resolved) = fixture(None);
     let cell = central_cell(&grid, expanded_bounds());
