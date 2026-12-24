@@ -4912,3 +4912,139 @@ fn active_tunnel_digging_out_timer_end_runs_arrival_in_deferred_order() {
         "the deferred DiggingOut arrival publishes its bridge-state change"
     );
 }
+
+#[test]
+fn idle_shove_turn_over_water_drops_as_bomb_in_deferred_order_and_matches_serial() {
+    let setup = || {
+        let (mut sim, rules, id) = hover_idle_fixture();
+        {
+            let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+            let cell = terrain.cell_mut_for_test(24, 24).unwrap();
+            cell.land_type = 2;
+            cell.base_land_type = 2;
+        }
+        {
+            let loco = sim
+                .substrate
+                .entities
+                .get_mut(id)
+                .unwrap()
+                .locomotor
+                .as_mut()
+                .unwrap();
+            loco.hover_runtime_mut()
+                .unwrap()
+                .set_shove_for_test(true, 1);
+        }
+        (sim, rules, id)
+    };
+    let (mut sim, rules, id) = setup();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
+    assert_eq!(
+        plans.deferred(),
+        &[0],
+        "an idle shove turn ending over water stays deferred for ordered DropAsBomb"
+    );
+    let plan = plans
+        .planned_hover_idle(0)
+        .expect("the idle water-ending shove records DropAsBomb for deferred commit")
+        .clone();
+    assert!(plan.drop_as_bomb);
+    assert!(
+        !sim.substrate.entities.get(id).unwrap().is_falling_down(),
+        "planning must not run DropAsBomb"
+    );
+    assert!(crate::sim::movement::hover::apply_planned_hover_idle_step(
+        &mut sim,
+        id,
+        slot,
+        &plan,
+        &rules,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    let frame = sim.session.binary_frame();
+    let actual = sim.substrate.entities.get(id).unwrap();
+    assert!(actual.is_falling_down());
+    let actual_xyz = (
+        actual.position.rx(),
+        actual.position.ry(),
+        actual.position.exact_z_leptons(),
+    );
+    let actual_hover = actual
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .hover_runtime()
+        .unwrap()
+        .clone();
+    let actual_on_bridge = sim.substrate.entities.status(id).unwrap().on_bridge();
+    let actual_facing = sim.substrate.entities.body_facing_current(id, frame);
+
+    let (mut serial, serial_rules, serial_id) = setup();
+    serial
+        .process_hover_locomotor(
+            serial_id,
+            &serial_rules,
+            Some(serial_rules.overlay_registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert!(expected.is_falling_down());
+    assert_eq!(
+        actual_xyz,
+        (
+            expected.position.rx(),
+            expected.position.ry(),
+            expected.position.exact_z_leptons()
+        )
+    );
+    assert_eq!(
+        actual_hover,
+        *expected
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .hover_runtime()
+            .unwrap()
+    );
+    assert_eq!(
+        actual_on_bridge,
+        serial
+            .substrate
+            .entities
+            .status(serial_id)
+            .unwrap()
+            .on_bridge()
+    );
+    assert_eq!(
+        actual_facing,
+        serial
+            .substrate
+            .entities
+            .body_facing_current(serial_id, frame)
+    );
+}

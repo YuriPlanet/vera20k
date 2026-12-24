@@ -559,6 +559,9 @@ pub(crate) struct MovementScratch {
     /// Hover steps whose location-claim release must publish in the deferred
     /// loop at their slot order.
     planned_hovers: Vec<(usize, Box<super::hover::HoverMovePlan>)>,
+    /// Stationary Hover steps whose shove turn ends over water and must run
+    /// their deferred DropAsBomb in slot order.
+    planned_hover_idles: Vec<(usize, Box<super::hover::HoverIdlePlan>)>,
     /// Tunnel steps whose Process tail must publish in the deferred loop at
     /// their slot order.
     planned_tunnels: Vec<(usize, super::tunnel_process::TunnelStepPlan)>,
@@ -606,6 +609,7 @@ impl MovementScratch {
             deferred_process_rests,
             planned_rockets,
             planned_hovers,
+            planned_hover_idles,
             planned_tunnels,
             ground_edits,
             claimed_vehicle_cells,
@@ -615,6 +619,7 @@ impl MovementScratch {
         deferred_process_rests.clear();
         planned_rockets.clear();
         planned_hovers.clear();
+        planned_hover_idles.clear();
         planned_tunnels.clear();
         claimed_vehicle_cells.clear();
         for (page_idx, page) in pages.iter().enumerate() {
@@ -755,6 +760,20 @@ impl MovementScratch {
                             deferred.push(idx);
                             continue;
                         }
+                        // A stationary Hover whose shove turn ends over water
+                        // keeps its slot for the deferred ordered DropAsBomb.
+                        // If an earlier mover may have left call follow-ups,
+                        // leave the whole wrapper to the serial loop instead.
+                        if let PureMove::HoverIdle { step } = update
+                            && step.has_ordered_effects()
+                        {
+                            candidate.outcome = Motion::Skipped;
+                            if follow_ups_clear && deferred.is_empty() {
+                                planned_hover_idles.push((idx, step.clone()));
+                            }
+                            deferred.push(idx);
+                            continue;
+                        }
                         // A Rocket step with planned animations or sounds keeps its slot in the
                         // deferred loop, where its effects replay in order.
                         if let PureMove::RocketStep { step } = update
@@ -831,6 +850,15 @@ impl MovementScratch {
     /// `idx`'s deferred turn, if one was queued instead of committed directly.
     pub(crate) fn planned_hover(&self, idx: usize) -> Option<&super::hover::HoverMovePlan> {
         self.planned_hovers
+            .iter()
+            .find(|&&(queued, _)| queued == idx)
+            .map(|(_, step)| step.as_ref())
+    }
+
+    /// The planned stationary Hover step whose water-ending shove DropAsBomb
+    /// publishes in `idx`'s deferred turn, if one was queued.
+    pub(crate) fn planned_hover_idle(&self, idx: usize) -> Option<&super::hover::HoverIdlePlan> {
+        self.planned_hover_idles
             .iter()
             .find(|&&(queued, _)| queued == idx)
             .map(|(_, step)| step.as_ref())

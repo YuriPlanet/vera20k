@@ -1328,12 +1328,19 @@ pub(crate) struct HoverIdlePlan {
     pub(crate) on_bridge: bool,
     /// Body facing snap from a powered shove turn (514AE5..514B47).
     pub(crate) facing: Option<u16>,
+    pub(crate) drop_as_bomb: bool,
+}
+
+impl HoverIdlePlan {
+    pub(crate) const fn has_ordered_effects(&self) -> bool {
+        self.drop_as_bomb
+    }
 }
 
 /// Plan `HoverLocomotionClass::Process` (0x00514310) for a stationary Hover.
-/// The altitude controller is pure, and a shove turn is pure unless ending it
-/// over water invokes `drop_as_bomb`; moving Hovers still take the serial
-/// Process.
+/// The altitude controller is pure; a shove turn ending over water is
+/// recorded for the deferred ordered `drop_as_bomb` commit. Moving Hovers
+/// still take the serial Process.
 pub(crate) fn plan_hover_idle_step(
     entry: crate::sim::world::EntryReadContext<'_>,
     id: u64,
@@ -1391,14 +1398,14 @@ pub(crate) fn plan_hover_idle_step(
     } else {
         None
     };
-    if was_spinning && !next.is_shove_turning() && hover_shove_end_drops(at, terrain) {
-        return None;
-    }
+    let drop_as_bomb =
+        was_spinning && !next.is_shove_turning() && hover_shove_end_drops(at, terrain);
     Some(HoverIdlePlan {
         runtime: next,
         height: visible,
         on_bridge: status.on_bridge(),
         facing,
+        drop_as_bomb,
     })
 }
 
@@ -1460,6 +1467,51 @@ pub(crate) fn commit_hover_move_fields(
         return false;
     };
     applied
+}
+
+/// Publish a planned stationary Hover frame and its recorded ordered
+/// `DropAsBomb`, committed in slot order by the deferred loop.
+pub(crate) fn apply_planned_hover_idle_step(
+    sim: &mut Simulation,
+    id: u64,
+    slot: EntitySlot,
+    step: &HoverIdlePlan,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) -> bool {
+    let binary_frame = sim.session.binary_frame();
+    let resolved_terrain = sim.map.resolved_terrain.as_ref();
+    let mut applied = false;
+    let Some(()) = sim
+        .substrate
+        .entities
+        .edit_movement(slot, id, true, |entity, mut hot| {
+            if let Some(loco) = entity.locomotor.as_mut()
+                && let Some(installed) = loco.hover_runtime_mut()
+            {
+                *installed = step.runtime.clone();
+                applied = true;
+            }
+            if let Some(facing) = step.facing {
+                hot.body_facing_mut().snap(facing, binary_frame);
+            }
+            entity
+                .position
+                .set_height(step.on_bridge, step.height, resolved_terrain, None);
+        })
+    else {
+        return false;
+    };
+    if !applied {
+        return false;
+    }
+    if step.drop_as_bomb {
+        sim.drop_as_bomb(
+            id,
+            crate::sim::world::UninitContext::new(rules).with_effects(effects),
+        );
+    }
+    true
 }
 
 /// Publish a planned Hover frame with recorded ordered effects. The first

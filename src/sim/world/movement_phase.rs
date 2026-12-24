@@ -174,10 +174,22 @@ impl Simulation {
                 PHASE_MOVEMENT_RNG_SALT,
             );
 
+            let planned_hover_idle = scratch.planned_hover_idle(idx);
             let planned_hover = scratch.planned_hover(idx);
             let planned_tunnel = scratch.planned_tunnel(idx);
             let planned_rocket = scratch.planned_rocket(idx);
-            let result = if planned_hover.is_some_and(|plan| {
+            let result = if planned_hover_idle.is_some_and(|plan| {
+                crate::sim::movement::hover::apply_planned_hover_idle_step(
+                    self,
+                    stable_id,
+                    actual_slot,
+                    plan,
+                    rules,
+                    &mut object_ctx.effects,
+                )
+            }) {
+                Ok(super::LocomotorProcess::admitted())
+            } else if planned_hover.is_some_and(|plan| {
                 crate::sim::movement::hover::apply_planned_hover_step(
                     self,
                     stable_id,

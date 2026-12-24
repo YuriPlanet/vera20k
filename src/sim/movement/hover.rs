@@ -29,8 +29,9 @@ use crate::util::native_x87::NativeF64Bits;
 mod process;
 
 pub(crate) use process::{
-    HoverIdlePlan, HoverMovePlan, HoverMoveTo, apply_planned_hover_step, commit_hover_move_fields,
-    hover_is_powered, hover_move_to, hover_stop_moving, plan_hover_idle_step, plan_hover_move_step,
+    HoverIdlePlan, HoverMovePlan, HoverMoveTo, apply_planned_hover_idle_step,
+    apply_planned_hover_step, commit_hover_move_fields, hover_is_powered, hover_move_to,
+    hover_stop_moving, plan_hover_idle_step, plan_hover_move_step,
 };
 
 /// `HoverLocomotionClass::Draw_Matrix @ 0x00513F40` (vt+0x24) as the slope
