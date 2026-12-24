@@ -1849,6 +1849,28 @@ pub(crate) fn apply_planned_hover_step(
     true
 }
 
+fn hover_radio_contact_cell(
+    entry: crate::sim::world::EntryReadContext<'_>,
+    id: u64,
+    entity: &crate::sim::game_entity::GameEntity,
+) -> Option<(i16, i16)> {
+    match entity.seldom.radio_contacts.slot(0) {
+        None => Some((0, 0)),
+        Some(contact) => {
+            let contact_entity = entry.entities.get(contact)?;
+            let coordinate = super::super::navcom::live_object_navigation_coordinate(
+                contact_entity,
+                entry.entities,
+                Some(id),
+                entry.terrain,
+                Some((entry.rules, entry.interner)),
+            )
+            .ok()?;
+            Some(coord_cell(coordinate))
+        }
+    }
+}
+
 /// Plan `HoverLocomotionClass::Process` for a moving Hover whose path search
 /// does not run. A crossing records the destination cell's bridge/deck fields
 /// and Mark pair; with FixOriginalBugs a refused slide clamps the step to its
@@ -1986,7 +2008,16 @@ pub(crate) fn plan_hover_move_step(
                 foot.y.wrapping_sub(head_after_restart.y),
             );
             if speed >= reach_after_restart {
-                return None;
+                if head_at_foot || speed >= native_xy_distance(foot.x, foot.y) {
+                    return None;
+                }
+                let contact_cell = hover_radio_contact_cell(entry, id, entity)?;
+                if coord_cell(foot) == contact_cell {
+                    return None;
+                }
+                next.clear_head();
+                next.clear_pushed();
+                resume_occupation = true;
             }
         }
     }
@@ -1997,21 +2028,7 @@ pub(crate) fn plan_hover_move_step(
     );
     if speed >= reach {
         let path_none = path_word(entity, 0).is_none();
-        let contact_cell = match entity.seldom.radio_contacts.slot(0) {
-            None => (0, 0),
-            Some(contact) => {
-                let contact_entity = entry.entities.get(contact)?;
-                let coordinate = super::super::navcom::live_object_navigation_coordinate(
-                    contact_entity,
-                    entry.entities,
-                    Some(id),
-                    terrain,
-                    Some((rules, entry.interner)),
-                )
-                .ok()?;
-                coord_cell(coordinate)
-            }
-        };
+        let contact_cell = hover_radio_contact_cell(entry, id, entity)?;
         if coord_cell(foot) == contact_cell {
             return None;
         }

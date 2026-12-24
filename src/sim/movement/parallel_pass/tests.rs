@@ -7909,6 +7909,135 @@ fn active_hover_in_cell_destination_restart_with_away_head_matches_serial() {
 }
 
 #[test]
+fn active_hover_in_cell_destination_restart_arrival_matches_serial() {
+    let start = DriveCoord {
+        x: 24 * 256 + 4,
+        y: 24 * 256 + 128,
+        z: 100,
+    };
+    let head = DriveCoord {
+        x: 24 * 256 - 4,
+        y: 24 * 256 + 128,
+        z: 0,
+    };
+    let destination = DriveCoord {
+        x: 24 * 256 + 6,
+        y: 24 * 256 + 128,
+        z: 0,
+    };
+    let setup = || {
+        let (mut sim, rules, id) = hover_moving_fixture(start, head);
+        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        entity
+            .foot_speed
+            .set_speed_fraction(crate::util::fixed_math::SIM_ZERO);
+        let hover = entity
+            .locomotor
+            .as_mut()
+            .unwrap()
+            .hover_runtime_mut()
+            .unwrap();
+        hover.assign_destination(Some(destination));
+        hover.set_head(Some(head));
+        (sim, rules, id)
+    };
+    let (mut sim, rules, id) = setup();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &mut sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
+    assert_eq!(plans.deferred(), &[0]);
+    let plan = plans
+        .planned_hover(0)
+        .expect("a stopped Hover restarting through an away-head arrival plans the step")
+        .clone();
+    assert!(plan.stop_at_destination);
+    assert!(plan.set_full_speed);
+    assert!(plan.resume_occupation);
+    assert_eq!(plan.release_head, None);
+    assert!(plan.runtime.destination().is_none());
+    assert!(plan.runtime.head().is_none());
+    assert!(crate::sim::movement::hover::apply_planned_hover_step(
+        &mut sim,
+        id,
+        slot,
+        &plan,
+        &rules,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+
+    let (mut serial, serial_rules, serial_id) = setup();
+    serial
+        .process_hover_locomotor(
+            serial_id,
+            &serial_rules,
+            Some(serial_rules.overlay_registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(
+        actual.locomotor.as_ref().unwrap().hover_runtime(),
+        expected.locomotor.as_ref().unwrap().hover_runtime()
+    );
+    assert_eq!(
+        (
+            actual.position.rx(),
+            actual.position.ry(),
+            actual.position.exact_z_leptons()
+        ),
+        (
+            expected.position.rx(),
+            expected.position.ry(),
+            expected.position.exact_z_leptons()
+        )
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .body_facing_current(id, sim.session.binary_frame()),
+        serial
+            .substrate
+            .entities
+            .body_facing_current(serial_id, serial.session.binary_frame())
+    );
+    let serial_slot = serial
+        .substrate
+        .entities
+        .get_in_hot_slot(serial_id)
+        .unwrap()
+        .0;
+    assert_eq!(
+        sim.substrate.entities.foot_occupation_enabled_at(slot),
+        serial
+            .substrate
+            .entities
+            .foot_occupation_enabled_at(serial_slot)
+    );
+}
+
+#[test]
 fn active_hover_pinned_refused_slide_plans_and_matches_serial() {
     let start = DriveCoord {
         x: 24 * 256 + 255,
