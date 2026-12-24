@@ -42,7 +42,7 @@ use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
-use crate::sim::entity_store::EntityStore;
+use crate::sim::entity_store::{EntitySlot, EntityStore};
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
@@ -859,6 +859,14 @@ impl Simulation {
             }
         }
         // 0x007290F6..0x0072918F, the owner test `0x0050B6F0`.
+        self.tunnel_process_tail(id, rules);
+        outcome
+    }
+
+    /// Process tail shared by the serial path and ordered Tunnel commits:
+    /// shroud deselect, then attached damage-smoke retirement.
+    pub(crate) fn tunnel_process_tail(&mut self, id: u64, rules: &RuleSet) {
+        let houses = &self.houses;
         deselect_over_player_shroud(
             &mut self.substrate.entities,
             &self.session,
@@ -866,7 +874,7 @@ impl Simulation {
             &mut self.lifecycle_outputs,
             self.map.resolved_terrain.as_ref(),
             id,
-            |_, session, _, _, _, owner| house_is_human_player(session, &self.houses, owner),
+            |_, session, _, _, _, owner| house_is_human_player(session, houses, owner),
         );
         tunnel_damage_smoke(
             &mut self.substrate,
@@ -875,7 +883,6 @@ impl Simulation {
             id,
             rules,
         );
-        outcome
     }
 }
 
@@ -915,14 +922,17 @@ fn tunnel_damage_smoke(
 
 /// A moving Tunnel frame whose only state write is its position, facing or
 /// state: underground travel, a vertical sink or unmarked rise below the
-/// surface-effect height, and a dig timer still waiting. Zero, sandbag/arrival,
-/// mark transitions, effects and timer completions stay on the serial Process.
+/// surface-effect height, and a dig timer still waiting. The shroud deselect
+/// and damage-smoke retirement tail is recorded for ordered commit instead of
+/// running while planning. Zero, sandbag/arrival, mark transitions, effects
+/// and timer completions stay on the serial Process.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TunnelStepPlan {
     pub(crate) state: Option<TunnelState>,
     pub(crate) location: Option<DriveCoord>,
     pub(crate) body_facing: Option<u16>,
     pub(crate) stop_navigation: bool,
+    pub(crate) run_tail: bool,
 }
 
 impl TunnelStepPlan {
@@ -932,6 +942,7 @@ impl TunnelStepPlan {
             location: None,
             body_facing: None,
             stop_navigation: false,
+            run_tail: false,
         }
     }
 
@@ -948,11 +959,17 @@ impl TunnelStepPlan {
             ..Self::none()
         }
     }
+
+    const fn with_tail(mut self, run_tail: bool) -> Self {
+        self.run_tail = run_tail;
+        self
+    }
 }
 
-/// Plan a pure `process_tunnel_locomotor` frame. The Process tail deselects a
-/// selected owner over player shroud and retires attached damage smoke, so
-/// selected owners and any attached/presented damage smoke stay serial.
+/// Plan a moving `process_tunnel_locomotor` frame. The Process tail's shroud
+/// deselect and damage-smoke retirement are recorded on the plan and run in
+/// the deferred ordered commit. Zero, marked/arrival, surface-effect and timer
+/// completion frames stay on the serial Process.
 pub(crate) fn plan_tunnel_step(
     entry: crate::sim::world::EntryReadContext<'_>,
     id: u64,
@@ -965,44 +982,44 @@ pub(crate) fn plan_tunnel_step(
         return None;
     }
     let (entity, status) = entry.entities.get_with_status(id)?;
-    if entry.entities.is_selected(id)
+    let run_tail = entry.entities.is_selected(id)
         || entity.seldom.damage_smoke_system_id.system().is_some()
-        || presented_damage_smoke
-    {
-        return None;
-    }
+        || presented_damage_smoke;
+    let finish = |step: TunnelStepPlan| step.with_tail(run_tail);
     let location = tunnel_location(&entry.entities, entry.terrain, id)?;
     let height = tunnel_height(&entry.entities, entry.terrain, id);
     match runtime.state() {
         TunnelState::Idle => None,
         TunnelState::PreDigIn => {
             if height < 0 {
-                return Some(TunnelStepPlan::state(TunnelState::DugIn));
+                return Some(finish(TunnelStepPlan::state(TunnelState::DugIn)));
             }
             let Some(body_facing) = entry.entities.body_facing(id) else {
-                return Some(TunnelStepPlan::none());
+                return Some(finish(TunnelStepPlan::none()));
             };
             if body_facing.is_rotating(frame) {
-                return Some(TunnelStepPlan::none());
+                return Some(finish(TunnelStepPlan::none()));
             }
             let destination = runtime.raw_destination();
             if rules.ares_form() && destination == NULL_COORD {
-                return Some(TunnelStepPlan::state(TunnelState::DugOut));
+                return Some(finish(TunnelStepPlan::state(TunnelState::DugOut)));
             }
             let facing = tunnel_movement::facing_toward(location, destination);
             let current = entry.entities.body_facing_current(id, frame)?;
-            (facing != current).then(|| TunnelStepPlan {
-                body_facing: Some(facing),
-                ..TunnelStepPlan::none()
+            (facing != current).then(|| {
+                finish(TunnelStepPlan {
+                    body_facing: Some(facing),
+                    ..TunnelStepPlan::none()
+                })
             })
         }
         TunnelState::DiggingIn => {
             if height < 0 {
-                Some(TunnelStepPlan::state(TunnelState::DugIn))
+                Some(finish(TunnelStepPlan::state(TunnelState::DugIn)))
             } else if runtime.dig_timer_done(frame) {
                 None
             } else {
-                Some(TunnelStepPlan::none())
+                Some(finish(TunnelStepPlan::none()))
             }
         }
         TunnelState::DugIn => {
@@ -1016,9 +1033,12 @@ pub(crate) fn plan_tunnel_step(
             );
             let z = location.z.wrapping_sub(step).max(depth);
             if z != location.z {
-                Some(TunnelStepPlan::location(DriveCoord { z, ..location }))
+                Some(finish(TunnelStepPlan::location(DriveCoord {
+                    z,
+                    ..location
+                })))
             } else {
-                Some(TunnelStepPlan::none())
+                Some(finish(TunnelStepPlan::none()))
             }
         }
         TunnelState::Digging => {
@@ -1032,7 +1052,7 @@ pub(crate) fn plan_tunnel_step(
                 return None;
             }
             let next = tunnel_movement::underground_step(location, destination, speed);
-            Some(TunnelStepPlan::location(next))
+            Some(finish(TunnelStepPlan::location(next)))
         }
         TunnelState::PreDigOut => {
             let ground = tunnel_ground_z(entry.terrain, location);
@@ -1053,26 +1073,95 @@ pub(crate) fn plan_tunnel_step(
                 return None;
             }
             if delta != 0 {
-                Some(TunnelStepPlan::location(DriveCoord { z, ..location }))
+                Some(finish(TunnelStepPlan::location(DriveCoord {
+                    z,
+                    ..location
+                })))
             } else {
-                Some(TunnelStepPlan::none())
+                Some(finish(TunnelStepPlan::none()))
             }
         }
         TunnelState::DiggingOut => {
-            (!runtime.dig_timer_done(frame)).then_some(TunnelStepPlan::none())
+            (!runtime.dig_timer_done(frame)).then_some(finish(TunnelStepPlan::none()))
         }
         TunnelState::DugOut => {
             if runtime.dig_timer_done(frame) {
-                Some(TunnelStepPlan {
+                Some(finish(TunnelStepPlan {
                     state: Some(TunnelState::Idle),
                     stop_navigation: true,
                     ..TunnelStepPlan::none()
-                })
+                }))
             } else {
-                Some(TunnelStepPlan::none())
+                Some(finish(TunnelStepPlan::none()))
             }
         }
     }
+}
+
+/// Publish a planned Tunnel frame's state and pose fields.
+pub(crate) fn commit_tunnel_step_fields(
+    entities: &mut EntityStore,
+    slot: EntitySlot,
+    id: u64,
+    step: &TunnelStepPlan,
+    binary_frame: u32,
+) -> bool {
+    let writes = step.state.is_some()
+        || step.location.is_some()
+        || step.body_facing.is_some()
+        || step.stop_navigation;
+    if !writes {
+        return true;
+    }
+    let mut applied = false;
+    let Some(()) = entities.edit_movement(slot, id, true, |entity, mut hot| {
+        if let Some(state) = step.state {
+            let Some(runtime) = entity
+                .locomotor
+                .as_mut()
+                .and_then(|locomotor| locomotor.tunnel_runtime_mut())
+            else {
+                return;
+            };
+            runtime.set_state(state);
+        }
+        if let Some(location) = step.location {
+            entity.position.put_location(location);
+        }
+        if let Some(facing) = step.body_facing {
+            hot.body_facing_mut().set(facing, binary_frame);
+        }
+        if step.stop_navigation {
+            entity.navigation.stop_moving();
+        }
+        applied = true;
+    }) else {
+        return false;
+    };
+    applied
+}
+
+/// Publish a planned Tunnel frame and its recorded Process tail in slot order.
+pub(crate) fn apply_planned_tunnel_step(
+    sim: &mut Simulation,
+    id: u64,
+    slot: EntitySlot,
+    step: &TunnelStepPlan,
+    rules: &RuleSet,
+) -> bool {
+    if !commit_tunnel_step_fields(
+        &mut sim.substrate.entities,
+        slot,
+        id,
+        step,
+        sim.session.binary_frame(),
+    ) {
+        return false;
+    }
+    if step.run_tail {
+        sim.tunnel_process_tail(id, rules);
+    }
+    true
 }
 
 /// The `foot_set_location` side effects beyond the position write: a parasite

@@ -559,6 +559,9 @@ pub(crate) struct MovementScratch {
     /// Hover steps whose location-claim release must publish in the deferred
     /// loop at their slot order.
     planned_hovers: Vec<(usize, Box<super::hover::HoverMovePlan>)>,
+    /// Tunnel steps whose Process tail must publish in the deferred loop at
+    /// their slot order.
+    planned_tunnels: Vec<(usize, super::tunnel_process::TunnelStepPlan)>,
     ground_edits: Vec<u32>,
     claimed_vehicle_cells: LookupSet<(u16, u16)>,
 }
@@ -603,6 +606,7 @@ impl MovementScratch {
             deferred_process_rests,
             planned_rockets,
             planned_hovers,
+            planned_tunnels,
             ground_edits,
             claimed_vehicle_cells,
         } = self;
@@ -611,6 +615,7 @@ impl MovementScratch {
         deferred_process_rests.clear();
         planned_rockets.clear();
         planned_hovers.clear();
+        planned_tunnels.clear();
         claimed_vehicle_cells.clear();
         for (page_idx, page) in pages.iter().enumerate() {
             *locomotor_rests += u64::from(page.rests);
@@ -726,6 +731,17 @@ impl MovementScratch {
                             deferred.push(idx);
                             continue;
                         }
+                        // A Tunnel step with a shroud-deslect or damage-smoke tail keeps its
+                        // slot in the deferred loop, where the tail runs after the
+                        // planned state and pose commit.
+                        if let PureMove::TunnelStep { step } = update
+                            && step.run_tail
+                        {
+                            candidate.outcome = Motion::Skipped;
+                            planned_tunnels.push((idx, *step));
+                            deferred.push(idx);
+                            continue;
+                        }
                         // A Hover step that releases its location claim keeps its slot in the
                         // deferred loop. If an earlier mover may have left call follow-ups,
                         // leave the whole wrapper to the serial loop instead.
@@ -818,6 +834,18 @@ impl MovementScratch {
             .iter()
             .find(|&&(queued, _)| queued == idx)
             .map(|(_, step)| step.as_ref())
+    }
+
+    /// The planned Tunnel step whose Process tail publishes in `idx`'s
+    /// deferred turn, if one was queued instead of committed directly.
+    pub(crate) fn planned_tunnel(
+        &self,
+        idx: usize,
+    ) -> Option<&super::tunnel_process::TunnelStepPlan> {
+        self.planned_tunnels
+            .iter()
+            .find(|&&(queued, _)| queued == idx)
+            .map(|(_, step)| step)
     }
 
     /// Whether `id` is an idle special mover left in the deferred list only
@@ -3473,40 +3501,13 @@ fn apply_pure_one(
             };
         }
         PureMove::TunnelStep { step } => {
-            let writes = step.state.is_some()
-                || step.location.is_some()
-                || step.body_facing.is_some()
-                || step.stop_navigation;
-            if writes {
-                let mut applied = false;
-                let Some(()) = entities.edit_movement(slot, id, true, |entity, mut hot| {
-                    if let Some(state) = step.state {
-                        let Some(runtime) = entity
-                            .locomotor
-                            .as_mut()
-                            .and_then(|locomotor| locomotor.tunnel_runtime_mut())
-                        else {
-                            return;
-                        };
-                        runtime.set_state(state);
-                    }
-                    if let Some(location) = step.location {
-                        entity.position.put_location(location);
-                    }
-                    if let Some(facing) = step.body_facing {
-                        hot.body_facing_mut().set(facing, binary_frame);
-                    }
-                    if step.stop_navigation {
-                        entity.navigation.stop_moving();
-                    }
-                    applied = true;
-                }) else {
-                    return false;
-                };
-                if !applied {
-                    return false;
-                }
-            }
+            return super::tunnel_process::commit_tunnel_step_fields(
+                entities,
+                slot,
+                id,
+                step,
+                binary_frame,
+            );
         }
         PureMove::TeleportWait => {}
         &PureMove::RestingSlope { slope } => {
