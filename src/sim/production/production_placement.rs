@@ -1207,6 +1207,9 @@ fn evaluate_resolved_building_placement(
         if upgrade_host {
             return Ok(());
         }
+        if cheat && obj.building_upgrade().host().is_some() {
+            return Err(BuildingPlacementError::BlockedTerrain);
+        }
         if obj.wall
             && overlay_registry
                 .and_then(|registry| wall_placement::linked_overlay_id(obj, registry))

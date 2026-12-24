@@ -39,9 +39,7 @@ use crate::sim::cheats::{
     trainer_superweapon_launchable,
 };
 use crate::sim::house_state::HouseUiName;
-use crate::sim::skirmish_cheats::{
-    CheatEffect, skirmish_building_type, skirmish_placeable_type,
-};
+use crate::sim::skirmish_cheats::{CheatEffect, skirmish_placeable_type};
 use crate::sim::superweapon::superweapon_views_for_owner;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::geom::RectPx;
@@ -739,7 +737,7 @@ fn arm_cheat_map_spawn(
         panel.set_status(tr("VERA:CheatUnit"));
         return;
     };
-    let is_building = skirmish_building_type(rules, &type_id, count).is_ok();
+    let is_building = object.category == crate::rules::object_type::ObjectCategory::Building;
     let resolved = object.id.clone();
     input.cancel_tactical_drag();
     if input

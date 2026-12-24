@@ -62,35 +62,20 @@ pub fn skirmish_spawn_type<'a>(
         .ok_or("VERA:CheatUnit")
 }
 
-/// Resolve a building type from the active rules for the Cheat Panel's
-/// building placement. Buildings may share an ID with a mobile type, so a
-/// building order is always explicit.
-pub fn skirmish_building_type<'a>(
-    rules: &'a RuleSet,
-    type_id: &str,
-    count: u16,
-) -> Result<&'a ObjectType, &'static str> {
-    if !(1..=MAX_SPAWN_COUNT).contains(&count) {
-        return Err("VERA:CheatUsage");
-    }
-    rules
-        .object_in_category(ObjectCategory::Building, type_id)
-        .ok_or("VERA:CheatUnit")
-}
-
-/// Resolve either a mobile type or a building type. Used by the shared
-/// `SpawnAt` replay command and the offline trainer so both can route to
-/// their respective placement authority.
+/// The catalog and existing replays prefer mobile types when a mod registers
+/// the same ID as both a unit and a building. Use that choice for the cursor
+/// and for execution.
 pub fn skirmish_placeable_type<'a>(
     rules: &'a RuleSet,
     type_id: &str,
     count: u16,
 ) -> Result<&'a ObjectType, &'static str> {
-    skirmish_spawn_type(rules, type_id, count)
-        .or_else(|err| match err {
-            "VERA:CheatUnit" => skirmish_building_type(rules, type_id, count),
-            _ => Err(err),
-        })
+    match skirmish_spawn_type(rules, type_id, count) {
+        Err("VERA:CheatUnit") => rules
+            .object_in_category(ObjectCategory::Building, type_id)
+            .ok_or("VERA:CheatUnit"),
+        result => result,
+    }
 }
 
 fn cheat_building_admits(
@@ -204,10 +189,11 @@ impl Simulation {
         at: Option<(u16, u16)>,
         rules: &RuleSet,
     ) -> Result<CheatEffect, &'static str> {
-        if skirmish_building_type(rules, type_id, count).is_ok() {
-            self.spawn_skirmish_buildings(owner, type_id, count, at, rules)
+        let (object, anchor) = self.validate_skirmish_spawn_plan(owner, type_id, count, at, rules)?;
+        if object.category == ObjectCategory::Building {
+            self.spawn_skirmish_buildings(owner, object, count, anchor, rules)
         } else {
-            self.spawn_skirmish_units(owner, type_id, count, at, rules)
+            self.spawn_skirmish_units(owner, object, count, anchor, rules)
         }
     }
 
@@ -261,21 +247,15 @@ impl Simulation {
         Ok((object, anchor))
     }
 
-    pub(crate) fn spawn_skirmish_units(
+    fn spawn_skirmish_units(
         &mut self,
         owner: InternedId,
-        type_id: &str,
+        object: &ObjectType,
         count: u16,
-        at: Option<(u16, u16)>,
+        (cx, cy): (u16, u16),
         rules: &RuleSet,
     ) -> Result<CheatEffect, &'static str> {
-        let (object, (cx, cy)) =
-            self.validate_skirmish_spawn_plan(owner, type_id, count, at, rules)?;
-        let bounds = self.playfield_bounds().ok_or(if at.is_some() {
-            "VERA:CheatPointAtMap"
-        } else {
-            "VERA:CheatNoBase"
-        })?;
+        let bounds = self.playfield_bounds().ok_or("VERA:CheatPointAtMap")?;
         let in_playfield = |cell: &crate::map::resolved_terrain::ResolvedTerrainCell| {
             bounds.contains_height_aware_packed(
                 i32::from(cell.rx),
@@ -382,16 +362,14 @@ impl Simulation {
     /// buildings never overlap and still respect slopes, bridges, ore and
     /// map bounds. The build-area proximity ring is deliberately bypassed
     /// because this is an offline cheat.
-    pub(crate) fn spawn_skirmish_buildings(
+    fn spawn_skirmish_buildings(
         &mut self,
         owner: InternedId,
-        type_id: &str,
+        object: &ObjectType,
         count: u16,
-        at: Option<(u16, u16)>,
+        (cx, cy): (u16, u16),
         rules: &RuleSet,
     ) -> Result<CheatEffect, &'static str> {
-        let (object, (cx, cy)) =
-            self.validate_skirmish_spawn_plan(owner, type_id, count, at, rules)?;
         let registry = rules.overlay_registry();
         let is_upgrade = object.building_upgrade().host().is_some();
         if object.wall && crate::sim::production::linked_wall_overlay_id(object, registry).is_none()
@@ -553,14 +531,52 @@ Foundation=1x1
         let (_, rules) = cheat_building_arena();
         for id in ["GAPOWR", "GAWALL", "GAPLUG"] {
             assert_eq!(
-                skirmish_building_type(&rules, id, 3).map(|obj| obj.id.as_str()),
+                skirmish_placeable_type(&rules, id, 3).map(|obj| obj.id.as_str()),
                 Ok(id)
             );
         }
         assert_eq!(
-            skirmish_building_type(&rules, "GAPOWR", MAX_SPAWN_COUNT + 1).err(),
+            skirmish_placeable_type(&rules, "GAPOWR", MAX_SPAWN_COUNT + 1).err(),
             Some("VERA:CheatUsage")
         );
+    }
+
+    #[test]
+    fn spawn_keeps_mobile_priority_for_a_shared_mod_id() {
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[VehicleTypes]\n0=SHARED\n[BuildingTypes]\n0=SHARED\n[SHARED]\nStrength=300\n",
+        ))
+        .unwrap();
+        assert!(rules.object_in_category(ObjectCategory::Building, "SHARED").is_some());
+        assert_eq!(
+            skirmish_placeable_type(&rules, "SHARED", 1).unwrap().category,
+            ObjectCategory::Vehicle
+        );
+    }
+
+    #[test]
+    fn cheat_preview_skips_factory_and_range_but_requires_a_valid_upgrade_host() {
+        let (mut sim, rules) = cheat_building_arena();
+        let preview = |sim: &Simulation, id: &str| {
+            crate::sim::production::placement_preview_for_cheat_with_overlays(
+                sim, &rules, "Player", id, 10, 10, Some(rules.overlay_registry()),
+            )
+            .unwrap()
+        };
+        let plant = preview(&sim, "GAPOWR");
+        assert!(plant.valid && plant.foundation_visible && plant.in_build_area);
+        assert!(!preview(&sim, "GAPLUG").valid);
+        sim.apply_skirmish_cheat(
+            &SkirmishCheat::SpawnAt {
+                type_id: "GAPOWR".into(),
+                count: 1,
+                cell: (10, 10),
+            },
+            &rules,
+        )
+        .unwrap();
+        assert!(!preview(&sim, "GAPOWR").valid);
+        assert!(preview(&sim, "GAPLUG").valid);
     }
 
     #[test]

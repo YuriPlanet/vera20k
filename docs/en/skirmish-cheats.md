@@ -51,7 +51,7 @@ cell still yields nothing. `/reveal` also accepts `/map` and `/fullmap`;
 
 `/spawn` accepts infantry, vehicle, ship, aircraft and building IDs from the
 active rules, including units and buildings added by a mod. Both `/spawn` and
-`/rhino` accept 1 to 1,000 objects per order.
+`/rhino` accept 1 to 2,000 objects per order.
 
 Building IDs (including walls and building upgrades) arm the same foundation
 placement cursor as ordinary construction, with its occupied-area grid and

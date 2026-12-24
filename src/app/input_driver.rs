@@ -803,13 +803,7 @@ fn skirmish_command(state: &mut AppState, line: &str) -> Result<String, &'static
                     .armed_super_weapon_building_mut()
                     .clear();
             }
-            if crate::sim::skirmish_cheats::skirmish_building_type(
-                &rt.resources.rules,
-                order.type_id(),
-                order.count(),
-            )
-            .is_ok()
-            {
+            if object.category == crate::rules::object_type::ObjectCategory::Building {
                 if let Some(owner) = rt.simulation.session().current_house() {
                     state
                         .match_state

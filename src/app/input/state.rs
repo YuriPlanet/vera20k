@@ -1238,6 +1238,7 @@ impl MatchInputState {
     /// Arm the foundation placement cursor for an offline Cheat Panel
     /// building order (no factory product behind it).
     pub fn arm_cheat_building_placement(&mut self, type_id: String, owner: InternedId) {
+        self.building_placement_preview = None;
         self.targeting_mode = Some(crate::app::types::TargetingMode::cheat_building_placement(
             type_id, owner,
         ));
