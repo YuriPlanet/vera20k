@@ -811,4 +811,16 @@ mod tests {
             image::save_buffer(path, &pixels, SIZE[0], SIZE[1], kind).unwrap();
         }
     }
+
+    #[test]
+    fn the_screen_tells_how_long_the_loadout_still_waits() {
+        let text = |wait: Wait| wait_text(&wait);
+        assert_eq!(
+            text(Wait::Choosing(Some(42))).as_deref(),
+            Some("Choose your units: 42")
+        );
+        assert_eq!(text(Wait::Choosing(None)), None);
+        assert_eq!(text(Wait::Starting(3)).as_deref(), Some("Starting in 3"));
+        assert_eq!(text(Wait::Over), None);
+    }
 }

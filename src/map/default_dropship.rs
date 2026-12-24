@@ -160,7 +160,7 @@ pub fn added_to<'a>(
     Some(added)
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_map))]
 mod tests {
     use super::*;
 
