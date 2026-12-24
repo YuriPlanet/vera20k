@@ -1027,6 +1027,10 @@ at.options.high_terrain_lift,
         &self.details
     }
 
+    fn civilian_exterior_owner(&self) -> Option<InternedId> {
+        self.details.structure.as_ref()?.civilian_exterior
+    }
+
     pub(crate) fn structure_art(&self) -> Option<StructureArt> {
         self.details.structure
     }
@@ -1158,10 +1162,7 @@ impl crate::render::snapshot::SnapshotObject for ObjectRecord {
         self.category
     }
     fn owner(&self) -> InternedId {
-        self.details
-            .structure
-            .and_then(|art| art.civilian_exterior)
-            .unwrap_or(self.owner)
+        self.civilian_exterior_owner().unwrap_or(self.owner)
     }
     fn type_ref(&self) -> InternedId {
         self.type_ref
@@ -1227,6 +1228,12 @@ impl crate::render::snapshot::SnapshotObject for ObjectRecord {
     }
     fn radar_disguise_house(&self, allied: bool) -> Option<InternedId> {
         self.details.radar_house[usize::from(allied)]
+    }
+    fn radar_input_cell(&self) -> Option<(i16, i16)> {
+        if self.civilian_exterior_owner().is_some() {
+            return None;
+        }
+        self.radar.navigation_cell_words
     }
     fn radar(&self) -> &crate::render::radar::RadarFacts {
         &self.radar

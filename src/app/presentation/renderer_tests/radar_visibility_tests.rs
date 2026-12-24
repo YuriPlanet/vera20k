@@ -579,7 +579,7 @@ fn translucent_fog_keeps_civilian_exteriors_and_hides_enemy_contacts() {
         }
         .conceals(sim.entities().get(id).unwrap())
     };
-    let contact = |sim: &Simulation, frame: &PresentationFrame, id| {
+    let update = |sim: &Simulation, frame: &PresentationFrame, id| {
         let cells = sim
             .resolved_terrain()
             .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
@@ -597,9 +597,32 @@ fn translucent_fog_keeps_civilian_exteriors_and_hides_enemy_contacts() {
             cells.as_ref(),
             true,
         )
-        .visibility
-        .evaluate(false)
-        .visible
+    };
+    let contact = |sim: &Simulation, frame: &PresentationFrame, id| {
+        update(sim, frame, id).visibility.evaluate(false).visible
+    };
+    let house_target = |sim: &Simulation, frame: &PresentationFrame| {
+        use crate::render::radar::geometry::NativeRadarSurfaceGeometry;
+        use crate::render::radar::interaction::{RadarPick, native_input_target_at_pixel};
+        use crate::render::radar::tracker::RetainedRadarTracker;
+
+        let surface = NativeRadarSurfaceGeometry::from_raw_rect(30, 20, 100, 100).unwrap();
+        let mut tracker = RetainedRadarTracker::default();
+        let mut marker = update(sim, frame, house);
+        marker.origin = (40, 60);
+        marker.radar_scale = 1.0;
+        tracker.update_object(marker, false);
+        let pixel = tracker
+            .clickable_pixel(house, |_| true)
+            .expect("house is on the minimap");
+        let pick = RadarPick::native(surface, pixel);
+        let target = native_input_target_at_pixel(pick, &tracker, frame);
+        if target.tracker_hit.is_none() {
+            let ground =
+                native_input_target_at_pixel(pick, &RetainedRadarTracker::default(), frame);
+            assert_eq!(target.cell, ground.cell);
+        }
+        target.tracker_hit
     };
     sim.fog_mut_for_test().increment_sensor_at(viewer, 28, 20);
     let initial = capture(&mut sim);
@@ -608,6 +631,7 @@ fn translucent_fog_keeps_civilian_exteriors_and_hides_enemy_contacts() {
         "an empty exterior cannot give a live cursor"
     );
     assert!(contact(&sim, &initial, house));
+    assert_eq!(house_target(&sim, &initial), None);
     for id in [tech, truck, friend] {
         assert!(!hidden(&sim, id), "map object {id}");
         assert!(contact(&sim, &initial, id), "map contact {id}");
@@ -638,6 +662,7 @@ fn translucent_fog_keeps_civilian_exteriors_and_hides_enemy_contacts() {
     );
     assert!(shell.seen.translucent_fog_concealed && hidden(&sim, house));
     assert_eq!(SnapshotObject::owner(shell), neutral);
+    assert_eq!(house_target(&sim, &occupied), None);
     assert_eq!(
         contact(&sim, &occupied, house),
         contact(&sim, &initial, house)
@@ -679,6 +704,7 @@ fn translucent_fog_keeps_civilian_exteriors_and_hides_enemy_contacts() {
     assert!(seen.structure_art().unwrap().civilian_exterior.is_none());
     assert_eq!(SnapshotObject::owner(seen), enemy);
     assert!(contact(&sim, &scouted, house));
+    assert_eq!(house_target(&sim, &scouted), Some(house));
     sim.fog_mut_for_test()
         .by_owner_mut_for_test()
         .get_mut(&viewer)
@@ -686,6 +712,7 @@ fn translucent_fog_keeps_civilian_exteriors_and_hides_enemy_contacts() {
         .clear_all_visible();
     let lost = capture(&mut sim);
     assert!(hidden(&sim, house));
+    assert_eq!(house_target(&sim, &lost), None);
     assert_eq!(
         lost.object(house)
             .unwrap()
