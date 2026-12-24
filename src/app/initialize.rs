@@ -320,7 +320,23 @@ impl App {
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         let mut profile_lock = None;
         let game_config = GameConfig::load_with_game(replay_retail_directory)
-            .inspect_err(|error| startup_problem = Some(StartupProblem::of_config_load(error)))
+            .inspect_err(|error| startup_problem = Some(StartupProblem::of_config_load(error)));
+        // An isolated Spawn owns only the launcher's marked directory.
+        // Validate the final profile before import can write to a redirected one.
+        #[cfg(windows)]
+        let isolated_dir = if external_launch && replay_retail_directory.is_none() {
+            crate::util::config::isolated_spawn_dir()
+        } else {
+            None
+        };
+        #[cfg(windows)]
+        if let Some(requested) = isolated_dir {
+            let config = game_config
+                .as_ref()
+                .map_err(|error| anyhow::anyhow!("cannot load isolated Spawn profile: {error}"))?;
+            crate::util::single_instance::validate_isolated_profile(config, requested)?;
+        }
+        let game_config = game_config
             .and_then(|config| {
                 // A missing installation must not consume the one-time import.
                 // Keep the installer's ImportSettings flag until the files exist.
@@ -602,6 +618,14 @@ impl App {
             concat!("VERA20K hidden run ", env!("CARGO_PKG_VERSION"))
         } else {
             super::WINDOW_TITLE
+        };
+        // Windows finds the ordinary game by its exact title when the user
+        // opens it again. A simultaneous dedicated window must not match.
+        #[cfg(windows)]
+        let title = if isolated_dir.is_some() {
+            "VERA20K [Dedicated]"
+        } else {
+            title
         };
         // On Windows the window opens hidden and is shown, painted black, once
         // winit has sized and placed it (`black_window_background`).

@@ -108,6 +108,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if reporter.is_some() {
         server.enable_federation_outcomes();
     }
+    // Opt-in local supervisor telemetry. Normal public relays emit no per-room
+    // identifiers or additional output. The selected room ID is not a secret.
+    let local_room = std::env::var("VERA_RELAY_LOCAL_MATCH")
+        .ok()
+        .map(|value| parse_local_room(&value))
+        .transpose()?;
+    let mut local_reported_at = None;
     let mut buffer = [0u8; MAX_DATAGRAM + 1];
     let mut counts = TrafficCounts::default();
     let mut reported_at = Instant::now();
@@ -142,6 +149,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .sum::<u64>();
             send_datagrams(&socket, &mut counts, pushed);
             passed_ms = Some(clock_origin.elapsed().as_millis().min(u128::from(u64::MAX)) as u64);
+        }
+        if let Some(room) = local_room
+            && local_reported_at.is_none_or(|last| monotonic_ms.saturating_sub(last) >= 1000)
+        {
+            if let Some(status) = server.local_match_status(room, monotonic_ms) {
+                eprintln!(
+                    "VERA20k local match phase={} head={} next={} active={} ready={} silent={}",
+                    status.phase,
+                    status.head_frame,
+                    status.next_sequence,
+                    status.active_sources,
+                    status.ready_sources,
+                    status.silent_sources
+                );
+            } else {
+                eprintln!(
+                    "VERA20k local match phase=absent head=0 next=1 active=0 ready=0 silent=0"
+                );
+            }
+            local_reported_at = Some(monotonic_ms);
         }
         let elapsed = reported_at.elapsed().as_secs();
         if elapsed >= 60 {
@@ -224,6 +251,19 @@ fn send_datagrams(socket: &UdpSocket, counts: &mut TrafficCounts, datagrams: Vec
     }
 }
 
+fn parse_local_room(value: &str) -> Result<[u8; 16], &'static str> {
+    // Canonical compact UUID, identical to the ticket's 16 room bytes.
+    if value.len() != 32 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("VERA_RELAY_LOCAL_MATCH requires 32 hexadecimal digits");
+    }
+    let mut room = [0; 16];
+    for (index, byte) in room.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&value[index * 2..index * 2 + 2], 16)
+            .map_err(|_| "invalid local match ID")?;
+    }
+    Ok(room)
+}
+
 fn load_key() -> Result<[u8; 32], Box<dyn std::error::Error>> {
     // systemd LoadCredential keeps signing material out of environment values
     // and process arguments. A selected credential file must be readable;
@@ -266,6 +306,19 @@ fn decode_key(text: &str) -> Result<[u8; 32], &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_match_selector_accepts_only_the_compact_uuid() {
+        assert_eq!(
+            parse_local_room("00112233445566778899aabbccddeeff").unwrap(),
+            [
+                0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd,
+                0xee, 0xff
+            ]
+        );
+        assert!(parse_local_room("00112233-4455-6677-8899-aabbccddeeff").is_err());
+        assert!(parse_local_room("00112233445566778899aabbccddeefg").is_err());
+    }
 
     #[test]
     fn windows_udp_per_datagram_errors_are_not_fatal() {
