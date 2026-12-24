@@ -4423,7 +4423,7 @@ fn active_jumpjet_hold_arrival_releases_air_slot_in_deferred_order_and_matches_s
         .planned_jumpjet(0)
         .expect("a Hold arrival records its air-slot release and planning notify")
         .clone();
-    assert_eq!(step.release_air_slot, Some(cell));
+    assert_eq!(step.release_air_slots, vec![cell]);
     assert_eq!(
         step.runtime.phase(),
         crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_DESCEND
@@ -4502,6 +4502,151 @@ fn active_jumpjet_hold_arrival_releases_air_slot_in_deferred_order_and_matches_s
             expected.position.ry(),
             expected.position.exact_z_leptons()
         )
+    );
+}
+
+#[test]
+fn active_jumpjet_hold_reopen_releases_air_slots_in_deferred_order_and_matches_serial() {
+    use crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_TRANSLATE;
+    let setup = || {
+        let (mut sim, rules, id, cell) = jumpjet_hold_fixture();
+        let destination = DriveCoord {
+            x: 28 * 256 + 128,
+            y: 24 * 256 + 128,
+            z: 0,
+        };
+        {
+            let entity = sim.substrate.entities.get_mut(id).unwrap();
+            let runtime = entity
+                .locomotor
+                .as_mut()
+                .unwrap()
+                .jumpjet_runtime_mut()
+                .unwrap();
+            *runtime = runtime.clone().with_destination_for_test(destination);
+        }
+        Simulation::aircraft_tracker_update_cell(&sim.session, &mut sim.substrate, id, (23, 24));
+        assert!(sim.substrate.set_cell_air_slot(cell, None));
+        assert!(sim.substrate.set_cell_air_slot((23, 24), Some(id)));
+        (sim, rules, id, cell)
+    };
+    let (mut sim, rules, id, cell) = setup();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
+    assert_eq!(plans.deferred(), &[0]);
+    let step = plans
+        .planned_jumpjet(0)
+        .expect("reopening a Hold cruise records both air-slot releases")
+        .clone();
+    assert_eq!(step.runtime.phase(), STATE_TRANSLATE);
+    assert_eq!(step.release_air_slots, vec![(23, 24), cell]);
+    assert_eq!(
+        sim.substrate.air_slots.holder(23, 24),
+        Some(id),
+        "planning must not release the cached tracker slot"
+    );
+    assert_eq!(
+        sim.substrate.air_slots.holder(cell.0 as u16, cell.1 as u16),
+        None,
+        "planning must not release the current cell slot"
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .jumpjet_runtime()
+            .unwrap()
+            .phase(),
+        crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_HOLD
+    );
+    assert!(crate::sim::world::apply_planned_jumpjet_step(
+        &mut sim,
+        id,
+        slot,
+        &step,
+        &rules,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    assert_eq!(sim.substrate.air_slots.holder(23, 24), None);
+
+    let (mut serial, serial_rules, serial_id, serial_cell) = setup();
+    serial
+        .tick_air_movement_with_cell_lists_one(
+            serial_id,
+            &serial_rules,
+            Some(serial_rules.overlay_registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    assert_eq!(serial.substrate.air_slots.holder(23, 24), None);
+    assert_eq!(
+        serial
+            .substrate
+            .air_slots
+            .holder(serial_cell.0 as u16, serial_cell.1 as u16),
+        None
+    );
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(
+        actual
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .jumpjet_runtime()
+            .unwrap(),
+        expected
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .jumpjet_runtime()
+            .unwrap()
+    );
+    assert_eq!(
+        (
+            actual.position.rx(),
+            actual.position.ry(),
+            actual.position.exact_z_leptons()
+        ),
+        (
+            expected.position.rx(),
+            expected.position.ry(),
+            expected.position.exact_z_leptons()
+        )
+    );
+    let frame = sim.session.binary_frame();
+    assert_eq!(
+        sim.substrate.entities.body_facing_current(id, frame),
+        serial
+            .substrate
+            .entities
+            .body_facing_current(serial_id, frame),
     );
 }
 
