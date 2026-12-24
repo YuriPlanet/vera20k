@@ -3626,7 +3626,7 @@ fn active_jumpjet_cell_crossing_promotes_in_deferred_order_and_matches_serial() 
 }
 
 #[test]
-fn active_jumpjet_arrival_stays_deferred() {
+fn active_jumpjet_arrival_replays_in_deferred_order_and_matches_serial() {
     let start = DriveCoord {
         x: 24 * 256 + 128,
         y: 24 * 256 + 128,
@@ -3640,17 +3640,97 @@ fn active_jumpjet_arrival_stays_deferred() {
     let (mut sim, rules, id) = jumpjet_translate_fixture(start, destination);
     let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
     let candidates = [MoveCandidate::new(id, slot, false)];
-    let (admitted, deferred) = {
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
         let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
-        let plans = compute_movement_batch(&view, &candidates);
-        let mut rests = 0;
-        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+        compute_movement_batch(&view, &candidates)
     };
-    assert_eq!(admitted, vec![false]);
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
+    assert_eq!(plans.deferred(), &[0]);
+    let step = plans
+        .planned_jumpjet(0)
+        .expect("a collision-free Jumpjet arrival records its planning notify")
+        .clone();
+    assert!(step.arrival_notify);
     assert_eq!(
-        deferred,
-        vec![0],
-        "Jumpjet arrival claims slots, notifies and changes phase, so it stays serial"
+        step.runtime.phase(),
+        crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_DESCEND
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .jumpjet_runtime()
+            .unwrap()
+            .phase(),
+        crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_TRANSLATE,
+        "planning must not commit the arrival phase"
+    );
+    assert!(crate::sim::world::apply_planned_jumpjet_step(
+        &mut sim,
+        id,
+        slot,
+        &step,
+        &rules,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+
+    let (mut serial, serial_rules, serial_id) = jumpjet_translate_fixture(start, destination);
+    serial
+        .tick_air_movement_with_cell_lists_one(
+            serial_id,
+            &serial_rules,
+            Some(serial_rules.overlay_registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(
+        (
+            actual.position.rx(),
+            actual.position.ry(),
+            actual.position.exact_z_leptons()
+        ),
+        (
+            expected.position.rx(),
+            expected.position.ry(),
+            expected.position.exact_z_leptons()
+        )
+    );
+    assert_eq!(
+        actual
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .jumpjet_runtime()
+            .unwrap(),
+        expected
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .jumpjet_runtime()
+            .unwrap()
     );
 }
 

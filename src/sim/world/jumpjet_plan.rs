@@ -24,7 +24,7 @@ use crate::sim::movement::ground_pose::{
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::jumpjet_movement::JumpjetRuntime;
 use crate::sim::movement::jumpjet_movement::jumpjet_flight::{
-    self, FlightOwnerKind, JumpjetBridgeDeck, JumpjetFlightHost, STATE_TRANSLATE,
+    self, FlightOwnerKind, JumpjetBridgeDeck, JumpjetFlightHost, STATE_DESCEND, STATE_TRANSLATE,
 };
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::RawCellKey;
@@ -51,11 +51,14 @@ pub(crate) struct JumpjetStepPlan {
     /// A cell crossing needs its pick-up, playfield promotion or airborne
     /// sensor refresh after the runtime and position commit.
     pub(crate) cell_tail: bool,
+    /// A collision-free arrival into STATE_DESCEND queues its planning
+    /// notify after the runtime, position and tracker commit.
+    pub(crate) arrival_notify: bool,
 }
 
 impl JumpjetStepPlan {
     pub(crate) fn has_ordered_effects(&self) -> bool {
-        self.visibility_tail || self.cell_tail
+        self.visibility_tail || self.cell_tail || self.arrival_notify
     }
 }
 
@@ -73,6 +76,7 @@ struct JumpjetPlanHost<'a> {
     planned_tracker_cell: Option<(i16, i16)>,
     planned_tracker_bucket: Option<u16>,
     visibility_writes: bool,
+    arrival_notify: bool,
 }
 
 impl JumpjetPlanHost<'_> {
@@ -209,10 +213,16 @@ pub(crate) fn plan_jumpjet_step(
         planned_tracker_cell: None,
         planned_tracker_bucket: None,
         visibility_writes: false,
+        arrival_notify: false,
     };
     let mut next = runtime.clone();
     let state = jumpjet_flight::process(&mut next, &mut host);
-    if host.failed.get() || state != STATE_TRANSLATE || next.phase() != STATE_TRANSLATE {
+    let arrival = state == STATE_DESCEND && next.phase() == STATE_DESCEND;
+    if host.failed.get()
+        || state != next.phase()
+        || !(state == STATE_TRANSLATE || arrival)
+        || (arrival && !host.arrival_notify)
+    {
         return None;
     }
     // A cell crossing updates Location and runs the Jumpjet cruise cell-change
@@ -255,6 +265,7 @@ pub(crate) fn plan_jumpjet_step(
         tracker_bucket: host.planned_tracker_bucket,
         visibility_tail: host.visibility_writes,
         cell_tail,
+        arrival_notify: host.arrival_notify,
     })
 }
 
@@ -329,6 +340,9 @@ pub(crate) fn apply_planned_jumpjet_step(
         sim.substrate
             .entities
             .set_air_membership(id, Some(bucket), order);
+    }
+    if step.arrival_notify {
+        sim.planning_start_actor(id, rules);
     }
     if step.visibility_tail {
         let mut runtime = step.runtime.clone();
@@ -569,7 +583,7 @@ impl JumpjetFlightHost for JumpjetPlanHost<'_> {
         self.speed_fraction = Some(fraction_bits);
     }
     fn arrival_notify(&mut self) {
-        self.failed.set(true);
+        self.arrival_notify = true;
     }
     fn snap_body_facing(&mut self, facing: u16) {
         self.facing = Some(facing);
