@@ -118,10 +118,34 @@ class SymbolArchiveTests(unittest.TestCase):
             built.write_bytes(b'game')
             shipped = root / 'shipped'
             shipped.write_bytes(b'game')
-            with self.assertRaises(FileNotFoundError):
+            # An objcopy that writes no debug file must be rejected rather than
+            # relying on the host's objcopy failing on the fake binary.
+            with self.assertRaisesRegex(RuntimeError, 'did not write'):
                 collect_symbols(
-                    'x86_64-unknown-linux-gnu', built, shipped, root / 'symbols', self.meta
+                    'x86_64-unknown-linux-gnu',
+                    built,
+                    shipped,
+                    root / 'symbols',
+                    self.meta,
+                    run=lambda argv, check=True: None,
                 )
+
+            def run(argv, check=True):
+                if argv[0] == 'objcopy':
+                    Path(argv[3]).write_bytes(b'dwarf debug')
+                else:
+                    Path(argv[2]).write_bytes(b'stripped game')
+
+            collect_symbols(
+                'x86_64-unknown-linux-gnu', built, shipped, root / 'symbols', self.meta, run=run
+            )
+            symbols = root / 'symbols'
+            (symbols / 'vera20k.debug').write_bytes(b'tampered debug')
+            with self.assertRaisesRegex(ValueError, 'does not match its metadata SHA-256'):
+                verify_symbols('x86_64-unknown-linux-gnu', shipped, symbols)
+            (symbols / 'vera20k.debug').unlink()
+            with self.assertRaisesRegex(FileNotFoundError, 'missing or empty'):
+                verify_symbols('x86_64-unknown-linux-gnu', shipped, symbols)
 
 
 class PgoDebugTests(unittest.TestCase):
