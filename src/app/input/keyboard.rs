@@ -117,6 +117,37 @@ pub fn layout(
     rules: Option<&RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> Option<KeyboardLayout> {
+    layout_and_pointer(
+        platform,
+        renderer,
+        screen,
+        shell_layout,
+        dialog,
+        sim_runtime,
+        input,
+        presentation,
+        menus,
+        rules,
+        settings,
+    )
+    .map(|(layout, _)| layout)
+}
+
+/// [`layout`] and the pointer in its pixel space: the active-game shell's in
+/// game, or the window's on the front end.
+pub(super) fn layout_and_pointer(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    shell_layout: &ShellLayout,
+    dialog: Option<&KeyboardState>,
+    sim_runtime: &SimHost,
+    input: &MatchInputState,
+    presentation: &MatchPresentationState,
+    menus: &MatchMenusState,
+    rules: Option<&RuleSet>,
+    settings: &RetailOptionsProfile,
+) -> Option<(KeyboardLayout, (i32, i32))> {
     let parent = dialog?.parent;
     let in_game = match parent {
         KeyboardParent::GameControls => in_game_shell_layout::current_surface(
@@ -132,7 +163,8 @@ pub fn layout(
         ),
         KeyboardParent::Launcher => None,
     };
-    surface(renderer, screen, shell_layout, parent, in_game, input).map(|surface| surface.layout)
+    surface(renderer, screen, shell_layout, parent, in_game, input)
+        .map(|surface| (surface.layout, surface.pointer))
 }
 
 /// Synchronize Keyboard Options nodes before painting.
@@ -356,6 +388,8 @@ pub enum KeyboardExit {
     Back,
     Cancel,
     PumpTerminated,
+    #[cfg(target_os = "horizon")]
+    ControllerBack,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -371,6 +405,8 @@ impl KeyboardExit {
             Self::Back => BindingExit::Save,
             Self::Cancel => BindingExit::Reload,
             Self::PumpTerminated => BindingExit::Retain,
+            #[cfg(target_os = "horizon")]
+            Self::ControllerBack => BindingExit::Retain,
         }
     }
 

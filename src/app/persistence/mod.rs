@@ -7,8 +7,6 @@
 //! `AppState::settings` holds) load and save here beside the save repository.
 
 pub(crate) mod commands;
-#[cfg(target_os = "horizon")]
-pub(crate) mod controller;
 pub(crate) mod launcher_apply;
 mod resource_load;
 #[cfg(all(test, tests_app))]
@@ -22,6 +20,8 @@ pub(crate) use resource_load::{PreparedSavedGame, SavedGamePreparationView};
 pub(crate) use state::{PersistenceState, PreparedLoadError};
 #[cfg(target_os = "android")]
 pub(crate) use vera20k_app_leaf::app::persistence::chat_hint;
+#[cfg(target_os = "horizon")]
+pub(crate) use vera20k_app_leaf::app::persistence::controller;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) use vera20k_app_leaf::app::persistence::startup_backend;
 pub(crate) use vera20k_app_leaf::app::persistence::{

@@ -10,7 +10,7 @@ use super::profile_file;
 const SECTION: &str = "SwitchController";
 const DEAD_ZONE_KEYS: [&str; 2] = ["LeftDeadZone", "RightDeadZone"];
 
-pub(crate) fn load(directory: &Path) -> PadSettings {
+pub fn load(directory: &Path) -> PadSettings {
     let path = profile_file::path(directory);
     let Some(ini) = crate::util::file_system::read(path)
         .ok()
@@ -34,7 +34,7 @@ pub(crate) fn load(directory: &Path) -> PadSettings {
     PadSettings::from_profile(bindings, dead_zones)
 }
 
-pub(crate) fn save(directory: &Path, settings: &PadSettings) -> std::io::Result<()> {
+pub fn save(directory: &Path, settings: &PadSettings) -> std::io::Result<()> {
     let mut values = ACTIONS
         .iter()
         .enumerate()

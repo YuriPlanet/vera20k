@@ -919,6 +919,19 @@ pub(crate) fn open_keyboard(
         strings,
         parent,
     );
+    #[cfg(target_os = "horizon")]
+    if !crate::app::input::controller::keyboard_present() {
+        let keyboard_dialog = frontend.main_menu.keyboard_dialog_mut();
+        if let Some(keyboard) = keyboard_dialog {
+            keyboard.reset_interaction();
+        }
+        crate::app::input::controller::open(
+            platform,
+            config.game_config(),
+            None,
+            frontend.main_menu.controller_dialog_slot_mut(),
+        );
+    }
 }
 
 /// The active-game shell and the pointer on it, measured before a page over
@@ -950,6 +963,112 @@ fn in_game_surface(
 
 /// Route one input to Keyboard Options and do what it asks.
 pub(crate) fn keyboard_input(state: &mut AppState, input: KeyboardInput<'_>) {
+    #[cfg(target_os = "horizon")]
+    let horizon_close = match input {
+        KeyboardInput::Move => {
+            if state.frontend.main_menu.controller_dialog().is_some() {
+                return;
+            }
+            None
+        }
+        KeyboardInput::Button(button, pressed) => {
+            let rules = active_rules(
+                state.frontend.chrome.rules_source(),
+                &state.shell_rules,
+                state.match_state.sim_runtime.rules(),
+            );
+            let (keyboard_dialog, controller_dialog) =
+                state.frontend.main_menu.keyboard_and_controller_slots_mut();
+            let (handled, close) = crate::app::input::controller::mouse(
+                &state.platform,
+                &state.config,
+                &state.renderer,
+                state.frontend.chrome.screen(),
+                &state.shell_layout,
+                keyboard_dialog,
+                controller_dialog,
+                state.frontend.shell_exit.is_some(),
+                &state.match_state.sim_runtime,
+                &state.match_state.input,
+                &state.match_state.match_presentation,
+                &state.match_state.menus,
+                rules,
+                &state.settings,
+                button,
+                pressed,
+            );
+            if handled {
+                if let Some(close) = close {
+                    match close {
+                        KeyboardCloseRequest::SlideOutLauncher(exit) => {
+                            App::leave_shell_dialog_then(
+                                state,
+                                ShellSlideKind::Keyboard,
+                                ShellExitThen::CloseKeyboard(exit),
+                            );
+                        }
+                        KeyboardCloseRequest::CommitImmediate(exit) => {
+                            ShellExitThen::CloseKeyboard(exit).run(state);
+                        }
+                    }
+                }
+                return;
+            }
+            close
+        }
+        KeyboardInput::Wheel(lines) => {
+            if let Some(page) = state.frontend.main_menu.controller_dialog_mut() {
+                page.scroll(lines);
+                return;
+            }
+            None
+        }
+        KeyboardInput::Key(event) => {
+            let (keyboard_dialog, controller_dialog) =
+                state.frontend.main_menu.keyboard_and_controller_slots_mut();
+            let (handled, close) = crate::app::input::controller::key(
+                &state.platform,
+                &state.config,
+                keyboard_dialog,
+                controller_dialog,
+                event,
+            );
+            if handled {
+                if let Some(close) = close {
+                    match close {
+                        KeyboardCloseRequest::SlideOutLauncher(exit) => {
+                            App::leave_shell_dialog_then(
+                                state,
+                                ShellSlideKind::Keyboard,
+                                ShellExitThen::CloseKeyboard(exit),
+                            );
+                        }
+                        KeyboardCloseRequest::CommitImmediate(exit) => {
+                            ShellExitThen::CloseKeyboard(exit).run(state);
+                        }
+                    }
+                }
+                return;
+            }
+            close
+        }
+        KeyboardInput::Cancel => None,
+    };
+    #[cfg(target_os = "horizon")]
+    if let Some(close) = horizon_close {
+        match close {
+            KeyboardCloseRequest::SlideOutLauncher(exit) => {
+                App::leave_shell_dialog_then(
+                    state,
+                    ShellSlideKind::Keyboard,
+                    ShellExitThen::CloseKeyboard(exit),
+                );
+            }
+            KeyboardCloseRequest::CommitImmediate(exit) => {
+                ShellExitThen::CloseKeyboard(exit).run(state);
+            }
+        }
+    }
     let Some(parent) = state
         .frontend
         .main_menu
@@ -1000,21 +1119,21 @@ pub(crate) fn keyboard_input(state: &mut AppState, input: KeyboardInput<'_>) {
         &mut state.audio.sfx_player,
         output.sounds,
     );
-    match output.close {
-        Some(KeyboardCloseRequest::SlideOutLauncher(exit)) => {
-            App::leave_shell_dialog_then(
-                state,
-                ShellSlideKind::Keyboard,
-                ShellExitThen::CloseKeyboard(exit),
-            );
+    if let Some(close) = output.close {
+        match close {
+            KeyboardCloseRequest::SlideOutLauncher(exit) => {
+                App::leave_shell_dialog_then(
+                    state,
+                    ShellSlideKind::Keyboard,
+                    ShellExitThen::CloseKeyboard(exit),
+                );
+            }
+            KeyboardCloseRequest::CommitImmediate(exit) => {
+                ShellExitThen::CloseKeyboard(exit).run(state);
+            }
         }
-        Some(KeyboardCloseRequest::CommitImmediate(exit)) => {
-            ShellExitThen::CloseKeyboard(exit).run(state);
-        }
-        None => {}
     }
 }
-
 impl App {
     pub(super) fn saved_game_layout(
         platform: &PlatformState,
