@@ -881,10 +881,9 @@ fn tunnel_damage_smoke(
 /// A moving Tunnel frame's planned state, position, facing, timer and ordered
 /// effects. The shroud deselect and damage-smoke retirement tail, surface
 /// effects, timer completions and the Digging arrival branch are recorded and
-/// committed in the deferred loop instead of running while planning. A marked
-/// Tunnel frame stays on the serial Process; an unmarked location step with
-/// followers records `follows_tail` and replays the shared marked-location tail
-/// when deferred.
+/// committed in the deferred loop instead of running while planning. A location
+/// step records its marked-location tail when the owner is marked or has
+/// followers and replays `foot_set_location_marked` when deferred.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TunnelStepPlan {
     pub(crate) state: Option<TunnelState>,
@@ -902,6 +901,8 @@ pub(crate) struct TunnelStepPlan {
     pub(crate) dug_in_at_depth: bool,
     pub(crate) pre_dig_out_ground: bool,
     pub(crate) follows_tail: bool,
+    /// A marked owner's location write leaves and rejoins the cell lists.
+    pub(crate) marked_location: bool,
 }
 
 impl TunnelStepPlan {
@@ -922,6 +923,7 @@ impl TunnelStepPlan {
             dug_in_at_depth: false,
             pre_dig_out_ground: false,
             follows_tail: false,
+            marked_location: false,
         }
     }
 
@@ -952,9 +954,9 @@ impl TunnelStepPlan {
     /// The step has work the parallel planner only records: a Process
     /// tail, DIG_OUT surface effects, the PreDigIn start DIG_IN effect, the
     /// DiggingIn completion effects/detach, the Digging arrival branch, the
-    /// DugIn depth transition, the PreDigOut ground transition, a location
-    /// step whose followers move with it, or the DiggingOut timer-end
-    /// arrival, committed in the deferred loop.
+    /// DugIn depth transition, the PreDigOut ground transition, a marked or
+    /// follower-carrying location step, or the DiggingOut timer-end arrival,
+    /// committed in the deferred loop.
     pub(crate) const fn has_ordered_effects(&self) -> bool {
         self.run_tail
             || self.surface_dig_out
@@ -965,6 +967,7 @@ impl TunnelStepPlan {
             || self.dug_in_at_depth
             || self.pre_dig_out_ground
             || self.follows_tail
+            || self.marked_location
     }
 }
 
@@ -972,8 +975,8 @@ impl TunnelStepPlan {
 /// deselect and damage-smoke retirement, surface effects, timer completion
 /// effects/detach, the Digging arrival branch and the DiggingOut timer-end
 /// arrival are recorded on the plan and run in the deferred ordered commit.
-/// Only marked frames stay on the serial Process; unmarked follower tails are
-/// recorded in the plan.
+/// Marked location steps and follower tails replay the shared marked-location
+/// tail.
 pub(crate) fn plan_tunnel_step(
     entry: crate::sim::world::EntryReadContext<'_>,
     id: u64,
@@ -990,9 +993,15 @@ pub(crate) fn plan_tunnel_step(
         || entity.seldom.damage_smoke_system_id.system().is_some()
         || presented_damage_smoke;
     let follows = tunnel_follows_parts(entity);
+    let marked = status.cell_marked();
     let finish = |mut step: TunnelStepPlan| {
-        if follows && step.location.is_some() {
-            step.follows_tail = true;
+        if step.location.is_some() {
+            if follows {
+                step.follows_tail = true;
+            }
+            if marked {
+                step.marked_location = true;
+            }
         }
         step.with_tail(run_tail)
     };
@@ -1050,9 +1059,6 @@ pub(crate) fn plan_tunnel_step(
         }
         TunnelState::DugIn => {
             let depth = tunnel_configured_height(&entry.entities, entry.interner, id, rules);
-            if status.cell_marked() {
-                return None;
-            }
             if location.z <= depth {
                 return Some(finish(TunnelStepPlan {
                     dug_in_at_depth: true,
@@ -1075,9 +1081,6 @@ pub(crate) fn plan_tunnel_step(
         }
         TunnelState::Digging => {
             let destination = runtime.raw_destination();
-            if status.cell_marked() {
-                return None;
-            }
             let speed =
                 tunnel_travel_speed(&entry.entities, entry.interner, entry.houses, id, rules);
             if !tunnel_movement::beyond_travel_step(location, destination, speed) {
@@ -1091,9 +1094,6 @@ pub(crate) fn plan_tunnel_step(
         }
         TunnelState::PreDigOut => {
             let ground = tunnel_ground_z(entry.terrain, location);
-            if status.cell_marked() {
-                return None;
-            }
             if location.z >= ground {
                 return Some(finish(TunnelStepPlan {
                     pre_dig_out_ground: true,
@@ -1152,7 +1152,7 @@ pub(crate) fn commit_tunnel_step_fields(
     binary_frame: u32,
 ) -> bool {
     let writes = step.state.is_some()
-        || (step.location.is_some() && !step.follows_tail)
+        || (step.location.is_some() && !step.follows_tail && !step.marked_location)
         || step.body_facing.is_some()
         || step.stop_navigation
         || step.speed_fraction_full
@@ -1187,6 +1187,7 @@ pub(crate) fn commit_tunnel_step_fields(
         }
         if let Some(location) = step.location
             && !step.follows_tail
+            && !step.marked_location
         {
             entity.position.put_location(location);
         }
@@ -1227,7 +1228,7 @@ pub(crate) fn apply_planned_tunnel_step(
     ) {
         return false;
     }
-    if step.follows_tail
+    if (step.follows_tail || step.marked_location)
         && let Some(location) = step.location
     {
         sim.foot_set_location_marked(id, location, rules, registry);

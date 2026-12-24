@@ -5754,6 +5754,25 @@ fn tunnel_moving_fixture(
     destination: DriveCoord,
     dig_timer_frames: i32,
 ) -> (Simulation, RuleSet, u64) {
+    tunnel_moving_fixture_with_mark(state, start, destination, dig_timer_frames, false)
+}
+
+fn tunnel_marked_fixture(
+    state: crate::sim::movement::tunnel_movement::TunnelState,
+    start: DriveCoord,
+    destination: DriveCoord,
+    dig_timer_frames: i32,
+) -> (Simulation, RuleSet, u64) {
+    tunnel_moving_fixture_with_mark(state, start, destination, dig_timer_frames, true)
+}
+
+fn tunnel_moving_fixture_with_mark(
+    state: crate::sim::movement::tunnel_movement::TunnelState,
+    start: DriveCoord,
+    destination: DriveCoord,
+    dig_timer_frames: i32,
+    keep_marked: bool,
+) -> (Simulation, RuleSet, u64) {
     let rules = RuleSet::from_ini(&clear_ground_ini(
         "[VehicleTypes]\n0=TUNNELMOVE\n\
          [TUNNELMOVE]\nStrength=300\nSpeed=10\nROT=8\nSight=5\n",
@@ -5778,12 +5797,14 @@ fn tunnel_moving_fixture(
         }
         entity.locomotor = Some(loco);
     }
-    sim.substrate
-        .entities
-        .status_mut_for_test(id)
-        .unwrap()
-        .lifecycle_mut_for_test()
-        .set_cell_marked_for_test(false);
+    if !keep_marked {
+        sim.substrate
+            .entities
+            .status_mut_for_test(id)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(false);
+    }
     (sim, rules, id)
 }
 
@@ -6173,6 +6194,262 @@ fn active_tunnel_dug_in_depth_transition_replays_in_deferred_order_and_matches_s
             .status(serial_id)
             .unwrap()
             .cell_marked()
+    );
+}
+
+#[test]
+fn marked_tunnel_location_frames_replay_mark_pair_deferred_and_match_serial() {
+    use crate::sim::movement::tunnel_movement::TunnelState;
+    let center = DriveCoord {
+        x: 24 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: crate::sim::movement::tunnel_movement::TUNNEL_DEPTH_Z,
+    };
+    let dest = DriveCoord {
+        x: 30 * 256 + 128,
+        y: center.y,
+        z: 0,
+    };
+    let cases = [
+        (
+            TunnelState::DugIn,
+            DriveCoord { z: -100, ..center },
+            center,
+            "DugIn sink",
+        ),
+        (TunnelState::Digging, center, dest, "Digging step"),
+        (
+            TunnelState::PreDigOut,
+            DriveCoord { z: -200, ..center },
+            center,
+            "PreDigOut rise",
+        ),
+    ];
+    for (state, start, destination, label) in cases {
+        let (mut sim, rules, id) = tunnel_marked_fixture(state, start, destination, 0);
+        assert!(
+            sim.substrate.entities.status(id).unwrap().cell_marked(),
+            "{label}: fixture starts marked"
+        );
+        let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+        let candidates = [MoveCandidate::new(id, slot, false)];
+        let mut committed_candidates = candidates.to_vec();
+        let mut plans = {
+            let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+            compute_movement_batch(&view, &candidates)
+        };
+        let mut rests = 0;
+        plans.commit(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.occupancy,
+            &sim.substrate.hidden_occupation,
+            &mut sim.substrate.raw_cell_occupation,
+            &mut sim.path_batch,
+            &mut rests,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            rules.ares_form(),
+            sim.substrate.call_follow_ups.is_empty(),
+            sim.session.binary_frame(),
+            &mut sim.substrate.next_air_tracker_order,
+            &mut committed_candidates,
+        );
+        assert_eq!(
+            committed_candidates[0].outcome,
+            Motion::Skipped,
+            "{label}: a marked Tunnel SetLocation keeps the deferred slot"
+        );
+        assert_eq!(plans.deferred(), &[0], "{label}");
+        let step = *plans
+            .planned_tunnel(0)
+            .unwrap_or_else(|| panic!("{label}: marked location step must be planned"));
+        assert!(step.marked_location, "{label}");
+        assert!(!step.follows_tail, "{label}");
+        let planned_entity = sim.substrate.entities.get(id).unwrap();
+        assert_eq!(
+            (
+                planned_entity.position.rx(),
+                planned_entity.position.ry(),
+                planned_entity.position.exact_z_leptons()
+            ),
+            (
+                (start.x / 256) as u16,
+                (start.y / 256) as u16,
+                Some(start.z)
+            ),
+            "{label}: planning must not move the Tunnel"
+        );
+        assert!(
+            sim.substrate.entities.status(id).unwrap().cell_marked(),
+            "{label}: planning must not remove the mark"
+        );
+        let mut bridge_state_changed = false;
+        assert!(crate::sim::movement::apply_planned_tunnel_step(
+            &mut sim,
+            id,
+            slot,
+            &step,
+            &rules,
+            None,
+            &mut bridge_state_changed,
+            &mut crate::sim::world::FrameEffects::default()
+        ));
+
+        let (mut serial, serial_rules, serial_id) =
+            tunnel_marked_fixture(state, start, destination, 0);
+        serial.process_tunnel_locomotor(
+            serial_id,
+            &serial_rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        let actual = sim.substrate.entities.get(id).unwrap();
+        let expected = serial.substrate.entities.get(serial_id).unwrap();
+        assert_eq!(
+            (
+                actual.position.rx(),
+                actual.position.ry(),
+                actual.position.exact_z_leptons()
+            ),
+            (
+                expected.position.rx(),
+                expected.position.ry(),
+                expected.position.exact_z_leptons()
+            ),
+            "{label}: position matches serial"
+        );
+        assert_eq!(
+            actual.locomotor.as_ref().unwrap().tunnel_runtime().unwrap(),
+            expected
+                .locomotor
+                .as_ref()
+                .unwrap()
+                .tunnel_runtime()
+                .unwrap(),
+            "{label}: runtime matches serial"
+        );
+        assert_eq!(
+            sim.substrate.entities.status(id).unwrap().cell_marked(),
+            serial
+                .substrate
+                .entities
+                .status(serial_id)
+                .unwrap()
+                .cell_marked(),
+            "{label}: mark state matches serial"
+        );
+        for (rx, ry) in [(24_u16, 24_u16), (25, 24)] {
+            assert_eq!(
+                sim.substrate.raw_cell_occupation.ground_bits(rx, ry),
+                serial.substrate.raw_cell_occupation.ground_bits(rx, ry),
+                "{label}: ground occupation at ({rx}, {ry})"
+            );
+            assert_eq!(
+                sim.substrate.raw_cell_occupation.deck_bits(rx, ry),
+                serial.substrate.raw_cell_occupation.deck_bits(rx, ry),
+                "{label}: deck occupation at ({rx}, {ry})"
+            );
+        }
+    }
+}
+
+#[test]
+fn marked_tunnel_dug_in_depth_transition_replays_mark_remove_and_matches_serial() {
+    use crate::sim::movement::tunnel_movement::TunnelState;
+    let start = DriveCoord {
+        x: 24 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: crate::sim::movement::tunnel_movement::TUNNEL_DEPTH_Z,
+    };
+    let (mut sim, rules, id) = tunnel_marked_fixture(TunnelState::DugIn, start, start, 0);
+    assert!(sim.substrate.entities.status(id).unwrap().cell_marked());
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
+    assert_eq!(plans.deferred(), &[0]);
+    let step = *plans
+        .planned_tunnel(0)
+        .expect("a marked DugIn at depth records its Mark(UP)+Digging transition");
+    assert!(step.dug_in_at_depth);
+    let mut bridge_state_changed = false;
+    assert!(crate::sim::movement::apply_planned_tunnel_step(
+        &mut sim,
+        id,
+        slot,
+        &step,
+        &rules,
+        None,
+        &mut bridge_state_changed,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    assert!(!sim.substrate.entities.status(id).unwrap().cell_marked());
+    let actual = sim.substrate.entities.get(id).unwrap();
+    assert_eq!(
+        actual
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .tunnel_runtime()
+            .unwrap()
+            .state(),
+        TunnelState::Digging
+    );
+
+    let (mut serial, serial_rules, serial_id) =
+        tunnel_marked_fixture(TunnelState::DugIn, start, start, 0);
+    serial.process_tunnel_locomotor(
+        serial_id,
+        &serial_rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(
+        actual.locomotor.as_ref().unwrap().tunnel_runtime().unwrap(),
+        expected
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .tunnel_runtime()
+            .unwrap()
+    );
+    assert_eq!(
+        sim.substrate.entities.status(id).unwrap().cell_marked(),
+        serial
+            .substrate
+            .entities
+            .status(serial_id)
+            .unwrap()
+            .cell_marked()
+    );
+    assert_eq!(
+        sim.substrate.raw_cell_occupation.ground_bits(24, 24),
+        serial.substrate.raw_cell_occupation.ground_bits(24, 24)
+    );
+    assert_eq!(
+        sim.substrate.raw_cell_occupation.deck_bits(24, 24),
+        serial.substrate.raw_cell_occupation.deck_bits(24, 24)
     );
 }
 
