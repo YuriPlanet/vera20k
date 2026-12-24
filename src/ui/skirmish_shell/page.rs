@@ -1081,8 +1081,41 @@ mod tests {
     }
 
     #[test]
+    fn standard_skirmish_shows_setup_tools_in_the_first_slots_without_profiles() {
+        use crate::ui::skirmish_shell::layout;
+
+        let state = SkirmishShellState::default();
+        assert!(combo_items(&state, &[], SkirmishComboId::ProfileMenu).is_empty());
+        assert!(!combo_open(&state, SkirmishComboId::ProfileMenu));
+        for page in [
+            layout::compute_layout(640, 480),
+            layout::compute_layout_for_rows(800, 600, 13),
+            layout::compute_wide_layout(1920, 1080).unwrap(),
+            layout::compute_wide_panel_map_layout(1920, 1080, 13).unwrap(),
+        ] {
+            let control = |id| rect(&state, &page, &[], id);
+            assert_eq!(control(PROFILE_MENU), None);
+            assert!(control(0x7101).is_some());
+            assert!(control(0x7102).is_some());
+            assert_eq!(control(layout::LAYOUT_SWITCH).is_some(), page.is_wide());
+            let team = control(TEAM_MENU).unwrap();
+            let seat = control(SEAT_MENU).unwrap();
+            assert_eq!(Some(team), page.statics.get(PROFILE_MENU));
+            if page.keeps_monitor() {
+                assert_eq!(team.x, seat.x);
+                assert!(seat.y >= team.y + team.h);
+            } else {
+                assert_eq!(team.y, seat.y);
+                assert!(seat.x >= team.x + team.w);
+            }
+            assert!(seat.y + seat.h <= page.status_help.y);
+        }
+    }
+
+    #[test]
     fn profile_menu_scrolls_and_emits_menu_pick_for_many_profiles() {
         let mut state = SkirmishShellState::default();
+        state.set_menu_plan(crate::util::play_profiles::MenuPlan::full());
         let choices = (0..12)
             .map(|i| crate::ui::skirmish_shell::SkirmishProfileChoice {
                 id: format!("custom-{i}"),
