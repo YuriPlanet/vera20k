@@ -233,13 +233,17 @@ enum PreviousSession {
     Corrupt(String),
 }
 
+fn usable_run_id(run_id: &str) -> bool {
+    !run_id.is_empty() && !run_id.contains('/') && !run_id.contains('\\') && !run_id.contains("..")
+}
+
 fn ensure_previous_crash_artifacts(
     crashes_dir: &Path,
     run_id: &str,
     log_name: &str,
     warnings: &mut Vec<String>,
 ) {
-    if run_id.is_empty() || run_id.contains('/') || run_id.contains('\\') || run_id.contains("..") {
+    if !usable_run_id(run_id) {
         warnings.push(format!(
             "previous session has an unusable run_id {run_id:?}"
         ));
@@ -314,7 +318,12 @@ fn directory_size(path: &Path) -> u64 {
     total
 }
 
-fn prune_crash_dirs(dir: &Path, keep_count: usize, max_bytes: u64) -> Vec<String> {
+fn prune_crash_dirs(
+    dir: &Path,
+    keep_count: usize,
+    max_bytes: u64,
+    protected_run_id: Option<&str>,
+) -> Vec<String> {
     let mut warnings = Vec::new();
     let Ok(entries) = fs::read_dir(dir) else {
         return warnings;
@@ -333,11 +342,15 @@ fn prune_crash_dirs(dir: &Path, keep_count: usize, max_bytes: u64) -> Vec<String
         .collect();
     dirs.sort_by_key(|(path, _, modified)| (*modified, path.file_name().map(|n| n.to_owned())));
     let mut total: u64 = dirs.iter().map(|(_, size, _)| *size).sum();
-    while dirs.len() > keep_count || (total > max_bytes && !dirs.is_empty()) {
-        if dirs.len() <= 1 && total <= max_bytes {
+    let protected = |path: &Path| {
+        protected_run_id
+            .is_some_and(|run_id| path.file_name().and_then(|name| name.to_str()) == Some(run_id))
+    };
+    while dirs.len() > keep_count || total > max_bytes {
+        let Some(index) = dirs.iter().position(|(path, _, _)| !protected(path)) else {
             break;
-        }
-        let (path, size, _) = dirs.remove(0);
+        };
+        let (path, size, _) = dirs.remove(index);
         match fs::remove_dir_all(&path) {
             Ok(()) => total = total.saturating_sub(size),
             Err(error) => {
@@ -684,23 +697,14 @@ fn start_in(
     let previous_last_seen = now_epoch;
     let mut warnings = Vec::new();
     let mut pending_system_events = None;
-    if crashes_dir.exists() {
-        warnings.extend(prune_crash_dirs(
-            &crashes_dir,
-            KEPT_CRASH_DIRS,
-            MAX_CRASH_BYTES,
-        ));
-    }
+    let mut protect_previous: Option<String> = None;
     match read_previous_session(&session_path) {
         PreviousSession::Missing | PreviousSession::Clean(_) => {}
         PreviousSession::Unclean(run_id) => {
             warnings.push(format!("Previous run {run_id} did not exit cleanly"));
             ensure_previous_crash_artifacts(&crashes_dir, &run_id, log_name, &mut warnings);
-            let usable = !run_id.is_empty()
-                && !run_id.contains('/')
-                && !run_id.contains('\\')
-                && !run_id.contains("..");
-            if usable {
+            if usable_run_id(&run_id) {
+                protect_previous = Some(run_id.clone());
                 pending_system_events = Some(crate::util::diagnostics::SystemEventRequest {
                     run_id: run_id.clone(),
                     crash_dir: crashes_dir.join(&run_id),
@@ -715,6 +719,17 @@ fn start_in(
                 "Previous session record could not be read ({error}); treating the previous exit as unknown"
             ));
         }
+    }
+    // Prune after preserving the previous unclean run: otherwise newer hidden
+    // capture runs can push its minidump and signal files out of retention
+    // before the next main launch reports them.
+    if crashes_dir.exists() {
+        warnings.extend(prune_crash_dirs(
+            &crashes_dir,
+            KEPT_CRASH_DIRS,
+            MAX_CRASH_BYTES,
+            protect_previous.as_deref(),
+        ));
     }
     let started_at = crate::util::logging::utc_timestamp(now);
     let run_id = format!("{log_name}-{}-{}", utc_compact(now), std::process::id());
@@ -1194,13 +1209,57 @@ mod tests {
             fs::create_dir_all(&run).unwrap();
             fs::write(run.join("report.txt"), vec![b'x'; 64]).unwrap();
         }
-        assert!(prune_crash_dirs(&crashes, 2, 1_000_000).is_empty());
+        assert!(prune_crash_dirs(&crashes, 2, 1_000_000, None).is_empty());
         assert_eq!(fs::read_dir(&crashes).unwrap().count(), 2);
         assert!(!crashes.join("ra2-00").exists());
 
-        let warnings = prune_crash_dirs(&crashes, 10, 100);
+        let warnings = prune_crash_dirs(&crashes, 10, 100, None);
         assert!(warnings.is_empty());
         assert!(directory_size(&crashes) <= 100);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn previous_unclean_crash_evidence_survives_startup_pruning() {
+        let dir = temp_log_dir("protect-unclean");
+        let crashes = dir.join("crashes");
+        let previous_id = "ra2-20260101T000000Z-99";
+        let previous = crashes.join(previous_id);
+        fs::create_dir_all(&previous).unwrap();
+        fs::write(previous.join("meta.json"), "{}").unwrap();
+        fs::write(previous.join("minidump.dmp"), b"evidence").unwrap();
+        fs::write(
+            previous.join("report.txt"),
+            "status=crash\nevent=native-crash code=0xc0000005\n",
+        )
+        .unwrap();
+        for index in 0..=KEPT_CRASH_DIRS {
+            let newer = crashes.join(format!("ra2-20260102T0000{index:02}Z-{index}"));
+            fs::create_dir_all(&newer).unwrap();
+            fs::write(newer.join("report.txt"), b"newer").unwrap();
+        }
+        let session = session_path_for(&dir, "ra2");
+        atomic_write(
+            &session,
+            br#"{"run_id":"ra2-20260101T000000Z-99","clean":false}"#,
+        )
+        .unwrap();
+
+        let (_runtime, start) =
+            start_in(&dir, "ra2", "ra2", &dir.join("ra2.log"), SystemTime::now());
+        assert!(
+            start
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("did not exit cleanly"))
+        );
+        assert_eq!(
+            fs::read(previous.join("minidump.dmp")).unwrap(),
+            b"evidence"
+        );
+        let report = fs::read_to_string(previous.join("report.txt")).unwrap();
+        assert!(report.contains("event=native-crash"));
+        assert!(!report.contains("status=unclean"));
         fs::remove_dir_all(dir).unwrap();
     }
 }

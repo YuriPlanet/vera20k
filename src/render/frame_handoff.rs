@@ -191,10 +191,20 @@ impl FrameHandoff {
         if let Some(worker) = &self.worker {
             self.shared.outstanding.store(true, Ordering::Release);
             crate::util::observability::handoff_queued();
-            worker
-                .jobs
-                .send(Box::new(job))
-                .expect("the frame hand-off thread outlives its sender");
+            let job: Job = Box::new(job);
+            if let Err(error) = worker.jobs.send(job) {
+                // The worker thread is gone: run this frame here instead of
+                // leaving `outstanding` set forever for the next wait.
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    run_job(error.0);
+                }));
+                crate::util::observability::handoff_finished();
+                self.shared.outstanding.store(false, Ordering::Release);
+                self.shared.changed.notify_all();
+                if let Err(panic) = result {
+                    std::panic::resume_unwind(panic);
+                }
+            }
             return;
         }
         crate::util::observability::handoff_queued();
@@ -302,6 +312,26 @@ mod tests {
         assert_eq!(raised.downcast_ref::<&str>(), Some(&"the driver went away"));
         waiter.wait();
         handoff.send(|| {});
+        handoff.waiter().wait();
+    }
+
+    #[test]
+    fn a_dead_handoff_worker_runs_the_job_inline_instead_of_stalling() {
+        let mut handoff = FrameHandoff::new();
+        if let Some(Worker { jobs, thread }) = handoff.worker.take() {
+            drop(jobs);
+            let _ = thread.join();
+        }
+        let (jobs, inbox) = mpsc::channel::<Job>();
+        drop(inbox);
+        handoff.worker = Some(Worker {
+            jobs,
+            thread: std::thread::spawn(|| {}),
+        });
+        let ran = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&ran);
+        handoff.send(move || flag.store(true, Ordering::SeqCst));
+        assert!(ran.load(Ordering::SeqCst));
         handoff.waiter().wait();
     }
 

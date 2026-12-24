@@ -294,12 +294,15 @@ impl RollingFile {
     }
 
     fn write_line(&mut self, line: &[u8]) -> io::Result<()> {
+        if self.file.is_none() {
+            self.reopen()?;
+        }
         if let Some(file) = self.file.as_mut() {
             file.write_all(line)?;
             self.len += line.len() as u64;
-            if self.len <= self.limit {
-                return Ok(());
-            }
+        }
+        if self.len <= self.limit {
+            return Ok(());
         }
         // Close first: Windows refuses to rename a file still held open.
         self.file = None;
@@ -316,18 +319,21 @@ impl RollingFile {
         }
         // Reopen in append mode: a failed slice leaves the old bytes in place
         // and they must not be lost; a successful one leaves a fresh file.
-        self.file = OpenOptions::new()
+        if let Err(error) = self.reopen() {
+            // The bytes just written are already on disk; the next call retries
+            // this open and reports an error if the file is still unavailable.
+            let _ = writeln!(io::stderr(), "Could not reopen the live log: {error}");
+        }
+        Ok(())
+    }
+
+    fn reopen(&mut self) -> io::Result<()> {
+        let file = OpenOptions::new()
             .create(true)
             .append(true)
-            .open(&self.path)
-            .ok();
-        // On a failed slice the old bytes are still here, so take the real
-        // length; on a successful one the new file is empty.
-        self.len = self
-            .file
-            .as_ref()
-            .and_then(|file| file.metadata().ok())
-            .map_or(0, |meta| meta.len());
+            .open(&self.path)?;
+        self.len = file.metadata().map_or(0, |meta| meta.len());
+        self.file = Some(file);
         Ok(())
     }
 
@@ -1723,6 +1729,24 @@ mod tests {
         let mut decoded = Vec::new();
         decoder.read_to_end(&mut decoded).unwrap();
         assert_eq!(decoded, b"123456789");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_line_after_a_closed_live_log_is_written_after_reopening() {
+        let dir = std::env::temp_dir().join(format!("vera20k-log-reopen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let live = dir.join("ra2.log");
+        let mut file =
+            RollingFile::open_with_clock(live.clone(), "ra2".to_owned(), 1024, pinned_time)
+                .unwrap();
+        // A rollover whose reopen failed leaves the handle closed; the next
+        // line must reopen and be written instead of being dropped.
+        file.file = None;
+        file.len = 0;
+        file.write_line(b"after reopen\n").unwrap();
+        assert_eq!(std::fs::read(&live).unwrap(), b"after reopen\n");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

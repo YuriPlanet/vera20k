@@ -422,11 +422,13 @@ fn run_with(
 /// Flush the log, report a failed launch, and return the process status.
 /// A successful shutdown starts the next copy when the Mods page or the
 /// edition switch asked.
+///
+/// Any returned result — including an error from argument validation before
+/// the event loop starts — is a clean session end; a panic unwinds past
+/// `finish` instead of reaching this call.
 pub fn finish(result: Result<RunEnd>) -> Result<i32> {
     crate::util::observability::stop_watchdog();
-    if result.is_ok() {
-        crate::util::crash::mark_run_clean();
-    }
+    crate::util::crash::mark_run_clean();
     if let Err(error) = &result {
         log::error!("VERA20k exited with an error: {error:#}");
     }

@@ -627,6 +627,27 @@ fn redact_bearer_tokens(line: &str) -> String {
     out
 }
 
+/// Byte offset of the closing quote in a quoted value; a backslash escapes
+/// the next byte so JSON values such as `"sec\"ret"` stay one value.
+fn find_closing_quote(text: &str, quote: char) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let quote = quote as u8;
+    let mut index = 0;
+    let mut escaped = false;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if escaped {
+            escaped = false;
+        } else if byte == b'\\' {
+            escaped = true;
+        } else if byte == quote {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
 fn redact_authorization_line(line: &str) -> String {
     let mut output = String::with_capacity(line.len());
     let mut rest = line;
@@ -656,7 +677,7 @@ fn redact_authorization_line(line: &str) -> String {
         if matches!(bytes.get(cursor), Some(b'"' | b'\'')) {
             let quote = bytes[cursor];
             let value_start = cursor + 1;
-            if let Some(end_rel) = rest[value_start..].find(quote as char) {
+            if let Some(end_rel) = find_closing_quote(&rest[value_start..], quote as char) {
                 output.push_str(&rest[..value_start]);
                 output.push_str("<redacted>");
                 output.push(quote as char);
@@ -724,7 +745,7 @@ fn redact_one_key(line: &str, key: &str, drop_key_name: bool) -> String {
             &rest[position..position + key.len()]
         };
         if let Some(quote) = quote {
-            let Some(end_rel) = after_key[cursor..].find(quote as char) else {
+            let Some(end_rel) = find_closing_quote(&after_key[cursor..], quote as char) else {
                 // Unterminated quote: redact to end of line.
                 out.push_str(&rest[..position]);
                 out.push_str(key_slice);
@@ -840,6 +861,50 @@ fn match_path_root(bytes: &[u8], index: usize) -> Option<usize> {
             return Some(user_end - index);
         }
     }
+    // \\server\Users\<name>, \\?\UNC\server\Users\<name>, including
+    // JSON-doubled separators.
+    if tail.starts_with(b"\\\\") || tail.starts_with(b"//") {
+        let mut cursor = 0;
+        while cursor < tail.len() && matches!(tail[cursor], b'\\' | b'/') {
+            cursor += 1;
+        }
+        // `\\?\` introduces an extended path; only its UNC form names a server.
+        // Other extended paths fall through to their drive-letter match.
+        if tail.get(cursor) == Some(&b'?') {
+            cursor += 1;
+            while cursor < tail.len() && matches!(tail[cursor], b'\\' | b'/') {
+                cursor += 1;
+            }
+            if cursor + 3 <= tail.len() && tail[cursor..cursor + 3].eq_ignore_ascii_case(b"UNC") {
+                cursor += 3;
+                while cursor < tail.len() && matches!(tail[cursor], b'\\' | b'/') {
+                    cursor += 1;
+                }
+            } else {
+                return None;
+            }
+        }
+        let server_start = cursor;
+        while cursor < tail.len() && !matches!(tail[cursor], b'\\' | b'/') {
+            cursor += 1;
+        }
+        if cursor > server_start && cursor < tail.len() {
+            while cursor < tail.len() && matches!(tail[cursor], b'\\' | b'/') {
+                cursor += 1;
+            }
+            if cursor + 6 <= tail.len()
+                && tail[cursor..cursor + 5].eq_ignore_ascii_case(b"Users")
+                && matches!(tail[cursor + 5], b'\\' | b'/')
+            {
+                let mut user_start = cursor + 6;
+                while user_start < tail.len() && matches!(tail[user_start], b'\\' | b'/') {
+                    user_start += 1;
+                }
+                let user_end = path_user_length(bytes, index + user_start, false)?;
+                return Some(user_end - index);
+            }
+        }
+    }
     // /home/<name> and /Users/<name>
     for prefix in [b"/home/".as_slice(), b"/Users/".as_slice()] {
         if tail.len() > prefix.len() && tail[..prefix.len()].eq_ignore_ascii_case(prefix) {
@@ -918,6 +983,20 @@ mod tests {
     const HOME_EXTENDED_BOB: &str = concat!("\\\\?\\C:", "\\", "Users", "\\", "Bob");
     const HOME_UNIX: &str = concat!("/", "home", "/", "alice");
     const USERS_UNIX: &str = concat!("/", "Users", "/", "alice");
+    const UNC_HOME: &str = concat!("\\\\", "fileserver", "\\", "Users", "\\", "Carol");
+    const UNC_HOME_JSON: &str = concat!("\\\\\\\\", "fileserver", "\\\\", "Users", "\\\\", "Carol");
+    const UNC_EXTENDED_HOME: &str =
+        concat!("\\\\?\\UNC\\", "fileserver", "\\", "Users", "\\", "Carol");
+    const UNC_EXTENDED_HOME_JSON: &str = concat!(
+        "\\\\\\\\?\\\\",
+        "UNC",
+        "\\\\",
+        "fileserver",
+        "\\\\",
+        "Users",
+        "\\\\",
+        "Carol"
+    );
 
     #[test]
     fn cli_parser_accepts_directory_quiet_and_replay() {
@@ -972,12 +1051,18 @@ Authorization: Bearer super-secret-token\n\
 relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
 {{\"password\":\"hunter2\",\"access_token\":\"tok-999\"}}\n\
 {{\"path\":\"{HOME_JSON_BOB}\\game\\ra2.log\"}}\n\
-{HOME_EXTENDED_BOB}\\game\\ra2.log\n"
+{HOME_EXTENDED_BOB}\\game\\ra2.log\n\
+{UNC_HOME}\\profile\n\
+{UNC_EXTENDED_HOME}\\profile\n\
+{UNC_EXTENDED_HOME_JSON}\\\\profile\n\
+{{\"path\":\"{UNC_HOME_JSON}\\\\profile\"}}\n"
         );
         let output = sanitize_text(&input, Some(Path::new(HOME)));
         assert!(!output.contains("Alice"));
         assert!(!output.contains("alice"));
         assert!(!output.contains("Bob"));
+        assert!(!output.contains("Carol"));
+        assert!(!output.contains("fileserver"));
         assert!(!output.contains("super-secret-token"));
         assert!(!output.contains("first-secret"));
         assert!(!output.contains("second-secret"));
@@ -992,6 +1077,22 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         assert!(output.contains("~/game/error.txt"));
         assert!(output.contains("Authorization: <redacted>"));
         assert!(output.contains("\"password\":\"<redacted>\""));
+    }
+
+    #[test]
+    fn redaction_handles_quotes_escaped_inside_values() {
+        let input = r#"{"password":"sec\"ret-tail","token":"abc123"}"#;
+        let output = sanitize_text(input, None);
+        assert!(!output.contains("sec"), "{output}");
+        assert!(!output.contains("ret-tail"), "{output}");
+        assert!(!output.contains("abc123"), "{output}");
+        assert!(output.contains("\"password\":\"<redacted>\""), "{output}");
+
+        let header = r#"Authorization: "Basic \"s3cr3t\" end" after=keep"#;
+        let output = sanitize_text(header, None);
+        assert!(!output.contains("s3cr3t"), "{output}");
+        assert!(output.contains("Authorization: \"<redacted>\""), "{output}");
+        assert!(output.contains("after=keep"), "{output}");
     }
 
     #[test]

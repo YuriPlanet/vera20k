@@ -45,9 +45,6 @@ impl TailMirror {
 
     /// Queue one complete log line; large batches flush when the buffer fills.
     pub fn write_line(&mut self, line: &[u8]) {
-        if self.file.is_none() {
-            return;
-        }
         self.buffer.extend_from_slice(line);
         if self.buffer.len() >= FLUSH_THRESHOLD_BYTES {
             let _ = self.flush();
@@ -56,6 +53,9 @@ impl TailMirror {
 
     /// Append buffered lines and trim the file if it exceeds [`MAX_TAIL_BYTES`].
     pub fn flush(&mut self) -> io::Result<()> {
+        if self.file.is_none() {
+            self.reopen()?;
+        }
         let Some(file) = self.file.as_mut() else {
             return Ok(());
         };
@@ -71,9 +71,19 @@ impl TailMirror {
         Ok(())
     }
 
+    fn reopen(&mut self) -> io::Result<()> {
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)?;
+        self.len = file.metadata().map_or(0, |meta| meta.len());
+        self.file = Some(file);
+        Ok(())
+    }
+
     fn trim(&mut self) -> io::Result<()> {
-        // Close the append handle before rewriting the file.
-        self.file = None;
+        // Rust opens files with read/write sharing, so the contents can be read
+        // while the append handle is still open; a failed read leaves it usable.
         let contents = fs::read(&self.path)?;
         let raw_start = contents.len().saturating_sub(KEEP_TAIL_BYTES);
         let start = if raw_start == 0 {
@@ -85,17 +95,25 @@ impl TailMirror {
                 .map_or(contents.len(), |offset| raw_start + offset + 1)
         };
         let kept = &contents[start..];
-        let mut file = OpenOptions::new()
-            .write(true)
-            .truncate(true)
-            .open(&self.path)?;
-        file.write_all(kept)?;
-        file.flush()?;
-        drop(file);
-        let file = OpenOptions::new().append(true).open(&self.path)?;
-        self.file = Some(file);
-        self.len = kept.len() as u64;
-        Ok(())
+        // Close first: Windows refuses to truncate a file with an open handle.
+        self.file = None;
+        let rewritten = (|| -> io::Result<()> {
+            let mut file = OpenOptions::new()
+                .write(true)
+                .truncate(true)
+                .open(&self.path)?;
+            file.write_all(kept)?;
+            file.flush()?;
+            self.len = kept.len() as u64;
+            Ok(())
+        })();
+        if let Err(error) = rewritten {
+            // Keep the mirror alive so later lines still reach the crash
+            // directory; a later flush retries the reopen if this one fails.
+            let _ = self.reopen();
+            return Err(error);
+        }
+        self.reopen()
     }
 }
 
@@ -142,6 +160,22 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap().len(), 0);
         tail.flush().unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "one\ntwo\n");
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn tail_mirror_reopens_after_its_handle_is_lost() {
+        let path = temp_file("reopen");
+        let mut tail = TailMirror::open(&path).unwrap();
+        tail.write_line(b"before\n");
+        tail.flush().unwrap();
+        // A failed trim or external close can leave the mirror without a
+        // handle; later lines must still be buffered and flushed after reopen.
+        tail.file = None;
+        tail.len = 0;
+        tail.write_line(b"after\n");
+        tail.flush().unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "before\nafter\n");
         fs::remove_file(path).unwrap();
     }
 }
