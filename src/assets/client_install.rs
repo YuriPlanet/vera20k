@@ -385,7 +385,9 @@ fn read_default_option_code(root: &Path, directory: Option<&str>) -> Vec<PathBuf
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            if ini.enabled(name, "Checked")
+            if ini.value(name, "Checked").is_some_and(|value| {
+                ["true", "yes", "1", "on"].iter().any(|v| value.eq_ignore_ascii_case(v))
+            })
                 && let Some(custom) = ini.value(name, "CustomIniPath")
             {
                 push_code(custom);
@@ -402,10 +404,9 @@ fn read_default_option_code(root: &Path, directory: Option<&str>) -> Vec<PathBuf
                 .value(name, "DataWriteMode")
                 .is_some_and(|mode| mode.eq_ignore_ascii_case("MapCode"))
             {
-                let index = ini
-                    .value(name, "DefaultIndex")
-                    .and_then(|value| value.trim().parse::<usize>().ok())
-                    .unwrap_or(0);
+                let Ok(index) = ini.value(name, "DefaultIndex").unwrap_or("0").parse::<usize>() else {
+                    continue;
+                };
                 if let Some(item) = ini
                     .value(name, "Items")
                     .and_then(|items| items.split(',').nth(index))
@@ -984,10 +985,12 @@ mod tests {
         std::fs::write(
             dir.path().join("Resources/GameOptions.ini"),
             "[SkirmishLobby]\n\
-             CheckBoxes=chkStolenTech,chkDisabled,chkEscape\n\
-             DropDowns=cmbOre,cmbIgnored\n\
+             CheckBoxes=chkStolenTech,chkDisabled,chkEscape,chkInvalid,chkStolenTech\n\
+             DropDowns=cmbOre,cmbIgnored,cmbInvalid\n\
              [chkStolenTech]\nChecked=True\nCustomIniPath=INI\\Game Options\\Stolen Tech.ini\n\
              [chkDisabled]\nChecked=False\nCustomIniPath=INI\\Game Options\\Disabled.ini\n\
+             [chkInvalid]\nChecked=invalid\nCustomIniPath=INI\\Game Options\\Disabled.ini\n\
+             [cmbInvalid]\nDataWriteMode=MapCode\nDefaultIndex=-1\nItems=INI\\Game Options\\Ore0.ini\n\
              [chkEscape]\nChecked=True\nCustomIniPath=..\\outside.ini\n\
              [cmbOre]\nDataWriteMode=MapCode\nDefaultIndex=1\n\
              Items=INI\\Game Options\\Ore0.ini,INI\\Game Options\\Ore1.ini\n\

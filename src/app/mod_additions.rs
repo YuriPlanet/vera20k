@@ -92,30 +92,27 @@ impl MapAdditions {
         let Some(client) = assets.client_install() else {
             return Ok(None);
         };
-        let normalized_map: std::borrow::Cow<'_, str> = assets
-            .mod_dir()
-            .and_then(|root| {
-                let candidate = Path::new(map);
-                let map_path = file_system::canonicalize(candidate)
-                    .or_else(|_| file_system::canonicalize(root.join(candidate)))
-                    .ok()?;
-                let root = file_system::canonicalize(root).ok()?;
-                let rel = map_path.strip_prefix(&root).ok()?;
-                Some(std::borrow::Cow::Owned(
-                    rel.to_string_lossy().replace('\\', "/"),
-                ))
-            })
-            .unwrap_or_else(|| {
-                if map.contains('\\') {
-                    std::borrow::Cow::Owned(map.replace('\\', "/"))
-                } else {
-                    std::borrow::Cow::Borrowed(map)
-                }
-            });
+        // Launchers may pass a relative catalog key or an absolute map path.
+        // Normalize separators before resolving paths, including on Unix.
+        let normalized = map.replace('\\', "/");
+        let relative = assets.mod_dir().and_then(|root| {
+            let root = file_system::canonicalize(root).ok()?;
+            let candidate = if Path::new(map).is_absolute() {
+                Path::new(map)
+            } else {
+                Path::new(&normalized)
+            };
+            let path = file_system::canonicalize(root.join(candidate))
+                .or_else(|_| file_system::canonicalize(candidate))
+                .ok()?;
+            let name = path.strip_prefix(&root).ok()?;
+            Some(name.to_string_lossy().replace('\\', "/"))
+        });
+        let normalized_map = relative.as_deref().unwrap_or(&normalized);
         let Some(map) = client
             .maps
             .iter()
-            .find(|entry| entry.file_name.eq_ignore_ascii_case(&normalized_map))
+            .find(|entry| entry.file_name.eq_ignore_ascii_case(normalized_map))
         else {
             return Ok(None);
         };
@@ -416,22 +413,15 @@ mod tests {
                 .read_bool("Spyable", false)
         );
         let abs_map = mod_dir.path().join(&map.file_name);
-        let abs_code = MapAdditions::client_mode(&assets, abs_map.to_str().unwrap(), &mode)
-            .unwrap()
-            .unwrap();
-        assert!(
-            abs_code.files()[1]
-                .section_or_empty("GACNST")
-                .read_bool("Spyable", false)
-        );
-        let backslash_code = MapAdditions::client_mode(&assets, r"Maps\Standard\delta.map", &mode)
-            .unwrap()
-            .unwrap();
-        assert!(
-            backslash_code.files()[1]
-                .section_or_empty("GACNST")
-                .read_bool("Spyable", false)
-        );
+        let absolute = abs_map.to_str().unwrap();
+        for path in [absolute, &absolute.replace('/', "\\"), r"Maps\Standard\delta.map"] {
+            let code = MapAdditions::client_mode(&assets, path, &mode).unwrap().unwrap();
+            assert_eq!(code.files().len(), 2);
+            assert!(code.files()[1].section_or_empty("GACNST").read_bool("Spyable", false));
+        }
+        let external = install.path().join("delta.map");
+        std::fs::write(&external, "[Map]\n").unwrap();
+        assert!(MapAdditions::client_mode(&assets, external.to_str().unwrap(), &mode).unwrap().is_none());
         mode.map_filter = "clientonly".to_string();
         assert!(MapAdditions::client_mode(&assets, &map.file_name, &mode).is_err());
     }
