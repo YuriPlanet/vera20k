@@ -1373,7 +1373,8 @@ pub(crate) enum TeleportStepPlan {
 /// Pure classifier for an active Chronosphere warp's side-effect-free states:
 /// State 0's start and pending-state transfer, states 0/1/6 while their
 /// timer still runs, and State 7 finishing a Unit whose NULL destination
-/// assignment is a no-op. Heavy warp states keep the serial wrapper.
+/// assignment is a no-op (or an Infantry whose NULL destination setter
+/// refuses mid-deploy). Heavy warp states keep the serial wrapper.
 pub(crate) fn plan_active_chrono_warp_step(
     entry: crate::sim::world::EntryReadContext<'_>,
     id: u64,
@@ -1414,9 +1415,21 @@ pub(crate) fn plan_active_chrono_warp_step(
             })
         }
         7 => {
-            if entity.category() != crate::map::entities::EntityCategory::Unit
-                || entity.navigation.nav_com().is_some()
-                || entity.seldom.setter_force_reassign.is_raised()
+            let null_destination_noop = match entity.category() {
+                crate::map::entities::EntityCategory::Unit => {
+                    entity.navigation.nav_com().is_none()
+                        && !entity.seldom.setter_force_reassign.is_raised()
+                }
+                crate::map::entities::EntityCategory::Infantry => {
+                    super::infantry_scatter::infantry_null_destination_is_noop(
+                        entry.session,
+                        entry.houses,
+                        entity,
+                    )
+                }
+                _ => false,
+            };
+            if !null_destination_noop
                 || !entity
                     .locomotor
                     .as_ref()

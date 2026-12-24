@@ -2310,6 +2310,189 @@ fn active_chrono_warp_state7_finishes_unit_and_matches_serial() {
 }
 
 #[test]
+fn active_chrono_warp_state7_infantry_deploy_noop_plans_and_matches_serial() {
+    use crate::sim::movement::teleport_movement::TeleportStepPlan;
+    let setup = || -> (Simulation, RuleSet, u64) {
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[InfantryTypes]\n0=CHRONOINF\n\
+             [CHRONOINF]\nStrength=100\nSpeed=10\nSight=5\n",
+        ))
+        .unwrap();
+        let mut sim = rival_arena(&rules, 0xB5);
+        let id = sim
+            .spawn_object("CHRONOINF", "Americans", 10, 10, 0, &rules)
+            .expect("chrono infantry");
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .mission_leaf
+            .set_infantry_doing_verified(0x1C)
+            .unwrap();
+        let frame = sim.session.binary_frame();
+        let mut loco = LocomotorState::for_test_kind(LocomotorKind::Teleport);
+        let mut warp = crate::sim::movement::teleport_movement::ChronoWarp::new(
+            DriveCoord {
+                x: 12 * 256 + 128,
+                y: 10 * 256 + 128,
+                z: 0,
+            },
+            frame,
+        );
+        warp.set_state(7);
+        warp.set_bytes(false, true);
+        warp.start_timer(frame, 0);
+        loco.teleport_runtime_mut()
+            .expect("teleport runtime")
+            .arm_chrono(warp);
+        sim.substrate.entities.get_mut(id).unwrap().locomotor = Some(loco);
+        (sim, rules, id)
+    };
+    let (mut sim, rules, id) = setup();
+    sim.substrate
+        .entities
+        .get_mut(id)
+        .unwrap()
+        .set_archive_target(Some(crate::sim::combat::TargetKind::Entity(id)));
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let planned = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let mut plans = compute_movement_batch(&view, &candidates);
+        let mut committed = candidates.to_vec();
+        let mut rests = 0;
+        plans.commit(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.occupancy,
+            &sim.substrate.hidden_occupation,
+            &mut sim.substrate.raw_cell_occupation,
+            &mut sim.path_batch,
+            &mut rests,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            rules.ares_form(),
+            sim.substrate.call_follow_ups.is_empty(),
+            sim.session.binary_frame(),
+            &mut sim.substrate.next_air_tracker_order,
+            &mut committed,
+        );
+        assert_eq!(plans.deferred(), &[0]);
+        plans.planned_teleport(0).cloned()
+    };
+    assert!(
+        matches!(planned, Some(TeleportStepPlan::ChronoFinish { .. })),
+        "a deploying human Infantry skips the NULL destination setter and plans State 7"
+    );
+    let planned = planned.unwrap();
+    let mut ctx = crate::sim::world::ObjectAiCtx {
+        effects: crate::sim::world::FrameEffects::default(),
+        overlay_registry: Some(rules.overlay_registry()),
+    };
+    sim.process_planned_teleport_locomotor(id, &rules, &mut ctx, &planned)
+        .unwrap();
+    let actual = sim.substrate.entities.get(id).unwrap();
+    assert!(actual.active_chrono_warp().is_none());
+    assert!(actual.chrono_warp().is_none());
+    assert!(actual.archive_target().is_none());
+    assert_eq!(
+        actual.mission_leaf.as_infantry().unwrap().doing(),
+        0x1C,
+        "the refused NULL destination must leave the deploy doing untouched"
+    );
+
+    let (mut serial, serial_rules, serial_id) = setup();
+    serial
+        .process_active_locomotor(
+            serial_id,
+            &serial_rules,
+            &mut crate::sim::world::ObjectAiCtx {
+                effects: crate::sim::world::FrameEffects::default(),
+                overlay_registry: Some(serial_rules.overlay_registry()),
+            },
+        )
+        .unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(
+        actual.mission_leaf.as_infantry().unwrap().doing(),
+        expected.mission_leaf.as_infantry().unwrap().doing()
+    );
+    assert_eq!(
+        actual.seldom.warp_in_extra_delay.get(),
+        expected.seldom.warp_in_extra_delay.get()
+    );
+    assert_eq!(
+        (actual.position.rx(), actual.position.ry()),
+        (expected.position.rx(), expected.position.ry())
+    );
+}
+
+#[test]
+fn active_chrono_warp_state7_non_deploying_infantry_stays_serial() {
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[InfantryTypes]\n0=CHRONOINF\n\
+         [CHRONOINF]\nStrength=100\nSpeed=10\nSight=5\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 0xB5);
+    let id = sim
+        .spawn_object("CHRONOINF", "Americans", 10, 10, 0, &rules)
+        .expect("chrono infantry");
+    sim.substrate
+        .entities
+        .get_mut(id)
+        .unwrap()
+        .mission_leaf
+        .set_infantry_doing_verified(0)
+        .unwrap();
+    let frame = sim.session.binary_frame();
+    let mut loco = LocomotorState::for_test_kind(LocomotorKind::Teleport);
+    let mut warp = crate::sim::movement::teleport_movement::ChronoWarp::new(
+        DriveCoord {
+            x: 12 * 256 + 128,
+            y: 10 * 256 + 128,
+            z: 0,
+        },
+        frame,
+    );
+    warp.set_state(7);
+    warp.set_bytes(false, true);
+    warp.start_timer(frame, 0);
+    loco.teleport_runtime_mut()
+        .expect("teleport runtime")
+        .arm_chrono(warp);
+    sim.substrate.entities.get_mut(id).unwrap().locomotor = Some(loco);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (planned, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let mut plans = compute_movement_batch(&view, &candidates);
+        let mut committed = candidates.to_vec();
+        let mut rests = 0;
+        plans.commit(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.occupancy,
+            &sim.substrate.hidden_occupation,
+            &mut sim.substrate.raw_cell_occupation,
+            &mut sim.path_batch,
+            &mut rests,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            rules.ares_form(),
+            sim.substrate.call_follow_ups.is_empty(),
+            sim.session.binary_frame(),
+            &mut sim.substrate.next_air_tracker_order,
+            &mut committed,
+        );
+        (
+            plans.planned_teleport(0).cloned(),
+            plans.deferred().to_vec(),
+        )
+    };
+    assert!(planned.is_none());
+    assert_eq!(deferred, vec![0]);
+}
+
+#[test]
 fn active_chrono_warp_state7_with_nav_com_stays_serial() {
     let (mut sim, rules, id) = teleport_active_chrono_fixture(|warp, frame| {
         warp.set_state(7);
