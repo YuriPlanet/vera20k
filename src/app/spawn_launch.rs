@@ -763,6 +763,14 @@ impl App {
                 match_state.session.network_connected_source_indices(),
             )
         });
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        external_launch.keep_rejoin(|| {
+            match_state.live_network.as_ref().is_some_and(|live| {
+                let now = crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32;
+                live.recovery_status(now, frame)
+                    != Some(crate::net::live_commands::NetworkRecoveryStatus::Reconnecting)
+            })
+        });
         external_launch.observe_frame(frame, left);
     }
 
@@ -1066,10 +1074,10 @@ impl App {
                         &state.frontend.chrome,
                         &state.frontend.scores,
                     ) {
-                        Self::leave_shell_dialog(
+                        Self::leave_shell_dialog_then(
                             state,
                             crate::app::frontend::shell_transition::ShellSlideKind::Score,
-                            App::leave_mission_result_screen,
+                            crate::app::shell_driver::ShellExitThen::LeaveMissionResult,
                         );
                     } else {
                         Self::leave_mission_result_screen(state);

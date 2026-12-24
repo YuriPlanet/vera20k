@@ -1645,6 +1645,43 @@ mod tests {
         assert_eq!(commands, [(0, 1), (1, 1), (1, 0)]);
     }
 
+    #[test]
+    fn continuous_pacing_applies_one_intermediate_rate_on_both_relays() {
+        let mut game = Match::build(false, [false; 2]);
+        for i in 0..2 {
+            let key = &game.relays[i].key;
+            let cert = OrderingCertificate {
+                pacing: CertificatePacing::Continuous,
+                ..OrderingCertificate::parse(&certificate(key, 3, 2000)).unwrap()
+            }
+            .sign(key)
+            .unwrap();
+            let clock = game.clock(i);
+            super::super::tests::configure(&mut game.relays[i], &mut game.clients[i], &cert, clock);
+        }
+        for _ in 0..2_000 {
+            game.step();
+        }
+        for _ in 0..2 {
+            game.pace(1, OrderPace::Behind, 26, Some(35_000));
+            for _ in 0..1_000 {
+                game.step();
+            }
+        }
+        assert_eq!(game.ordering(0).pace.rate, 34);
+        assert_eq!(game.ordering(1).pace.rate, 34);
+        assert_eq!(game.ordering(0).pace.anchor, game.ordering(1).pace.anchor);
+        let first = game.stream(0);
+        assert_eq!(first, game.stream(1));
+        assert_eq!(
+            first
+                .iter()
+                .filter_map(|(_, _, entry)| *entry)
+                .collect::<Vec<_>>(),
+            [(CONTROL_SOURCE, 34 << 8 | 1)]
+        );
+    }
+
     /// A follower's player who cannot keep up reaches the coordinator, whose
     /// rate change both relays apply after the same frame, so both emit one
     /// stream and seal at the new rate.

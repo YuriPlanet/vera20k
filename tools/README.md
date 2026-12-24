@@ -254,6 +254,8 @@ A new `#[cfg(test)] mod tests` works without a group: it compiles in every test
 build. `python -m tools.group_tests tag` writes each test module's group, `check`
 lists the modules that are out of step, and a focused run prints the first of
 them once Cargo finishes (it checks while Cargo builds; the check only advises).
+`check` also keeps the low crates low: `LOW_CRATES` in `tools/group_tests.py`
+lists the crates each of them may be built on.
 To add or split a group, edit the table and the features in the crate's
 Cargo.toml, then run `tag` and build the new groups once.
 
@@ -534,7 +536,8 @@ The budgets never clear a profile.
 
 Mach-O inspection reads every N_OSO/N_AST reference directly from every symbol
 table/universal slice, including missing inputs that dsymutil's debug-map output
-omits. ELF embedded DWARF uses GNU `readelf`. PE32/PE32+ images are checked
+omits. An ELF file whose section table lists no debug section depends on nothing;
+any other uses GNU `readelf`. PE32/PE32+ images are checked
 directly. The only supported PE debug directory is the x64 MinGW linker’s
 standalone 53-byte `.buildid` with a single identifier, empty filename and
 embedded DWARF. A named PDB, legacy DBG, other debug directories,

@@ -75,6 +75,7 @@ pub const MAX_BATCH: usize = 16;
 /// Load-time shape limits (RFC section 3, open question 7), so compiling a
 /// downloaded map's module cannot stall the lobby.
 const MAX_FUNCTIONS: u32 = 20_000;
+const MAX_TABLE_ELEMENTS: u64 = 65_536;
 const MAX_BODY_BYTES: usize = 1 << 20;
 const MAX_MODULE_BYTES: usize = 8 << 20;
 
@@ -92,6 +93,8 @@ pub(crate) enum TrapKind {
     BadConversionToInteger,
     /// The runtime's own stack ran out before the rewrite's depth limit.
     StackOverflow,
+    /// A wall-clock deadline interrupted execution (`World::Decoder`).
+    Deadline,
     /// A host call stopped the module (its fault says why), or another error.
     Other,
 }
@@ -108,6 +111,7 @@ impl TrapKind {
             Self::IntegerDivisionByZero => "integer divide by zero",
             Self::BadConversionToInteger => "invalid conversion to integer",
             Self::StackOverflow => "call stack exhausted",
+            Self::Deadline => "execution time limit exceeded",
             Self::Other => "module call failed",
         }
     }
@@ -143,6 +147,9 @@ pub(crate) trait Runtime: Sized {
     /// rewrite stores every mutable global as an integer).
     fn global(&mut self, name: &str) -> u64;
     fn set_global(&mut self, name: &str, bits: u64) -> Result<(), String>;
+    /// Sets a per-call wall-clock deadline when the runtime supports
+    /// interrupting guest execution (`World::Decoder` on native).
+    fn set_deadline(&mut self, _deadline: Option<std::time::Duration>) {}
 }
 
 /// One loaded simulation module.
@@ -661,6 +668,7 @@ pub(crate) fn check(bytes: &[u8], world: World) -> Result<(), LoadError> {
                 "uses a disallowed Wasm feature or is malformed: {e}"
             ))
         })?;
+    let mut total_table_elements: u64 = 0;
     for payload in wasmparser::Parser::new(0).parse_all(bytes) {
         match payload.map_err(|e| invalid(e.to_string()))? {
             Payload::StartSection { .. } => {
@@ -693,6 +701,30 @@ pub(crate) fn check(bytes: &[u8], world: World) -> Result<(), LoadError> {
                     }
                     if !world.imports().iter().any(|(name, _)| *name == import.name) {
                         return Err(invalid(format!("imports unknown function {}", import.name)));
+                    }
+                }
+            }
+            Payload::TableSection(tables) => {
+                for table in tables {
+                    let table = table.map_err(|e| invalid(e.to_string()))?;
+                    if table.ty.initial > MAX_TABLE_ELEMENTS {
+                        return Err(invalid(format!(
+                            "declares a table of {} elements, limit {MAX_TABLE_ELEMENTS}",
+                            table.ty.initial
+                        )));
+                    }
+                    if let Some(maximum) = table.ty.maximum
+                        && maximum > MAX_TABLE_ELEMENTS
+                    {
+                        return Err(invalid(format!(
+                            "declares a table with maximum {maximum} elements, limit {MAX_TABLE_ELEMENTS}"
+                        )));
+                    }
+                    total_table_elements = total_table_elements.saturating_add(table.ty.initial);
+                    if total_table_elements > MAX_TABLE_ELEMENTS {
+                        return Err(invalid(format!(
+                            "declares tables totalling {total_table_elements} elements, limit {MAX_TABLE_ELEMENTS}"
+                        )));
                     }
                 }
             }

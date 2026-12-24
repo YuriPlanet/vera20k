@@ -6,6 +6,7 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::command::CommandEnvelope;
 use crate::sim::runtime::{SimResources, SimRuntime};
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::{FrameEffects, TickLane};
 
 fn retail_occupant_runtime(seed: u64) -> Option<SimRuntime> {
@@ -206,6 +207,355 @@ fn a_second_player_controlled_campaign_house_can_empty_its_garrison() {
 }
 
 #[test]
+fn a_second_player_controlled_campaign_house_can_deploy_its_own_units() {
+    use crate::app::input::context_order::{OrderModifier, self_click_command};
+    use crate::app::input::cursor::capability_cursor_for_hover;
+    use crate::app::input::entity_pick::hover_object_by_id;
+    use crate::app::types::{CursorFeedbackKind, HoverTargetKind};
+    use crate::sim::scenario_session::ScenarioGameMode::{Campaign, Skirmish};
+
+    let Some(mut runtime) = retail_occupant_runtime(5608) else {
+        return;
+    };
+    let sim = &mut runtime.simulation;
+    let rules = &runtime.resources.rules;
+    let player = sim.session().current_house().unwrap();
+    let second = sim.interner().get("Russians").unwrap();
+    sim.session_mut_for_test().set_game_mode(Campaign);
+    let mcv = sim
+        .spawn_object("AMCV", "Russians", 12, 12, 0, rules)
+        .unwrap();
+    let ggi = sim
+        .spawn_object("GGI", "Russians", 18, 12, 0, rules)
+        .unwrap();
+    let check = |sim: &crate::sim::world::Simulation,
+                 id: u64,
+                 expected: Command,
+                 allowed: bool|
+     -> HoverTargetKind {
+        let hover = hover_object_by_id(sim, id, sim.interner().resolve(player))
+            .and_then(|object| object.techno())
+            .unwrap();
+        let clicked = self_click_command(sim, rules, None, player, &[id], Some(&hover), false);
+        let cursor = capability_cursor_for_hover(
+            sim,
+            &[id],
+            Some(id),
+            &hover,
+            Some(rules),
+            None,
+            OrderModifier::Normal,
+            false,
+            false,
+            &mut Default::default(),
+        );
+        assert_eq!(cursor == CursorFeedbackKind::Deploy, allowed);
+        assert_eq!(clicked, allowed.then(|| expected.clone()));
+        let key = deploy_key_commands(sim, Some(rules), &[id], Some(player));
+        if allowed {
+            assert_eq!(key, [expected]);
+        } else {
+            assert!(key.is_empty());
+        }
+        hover.kind
+    };
+    let mcv_deploy = Command::DeployMcv { entity_id: mcv };
+    let ggi_deploy = Command::ToggleInfantryDeploy { entity_id: ggi };
+    check(sim, mcv, mcv_deploy.clone(), false);
+    check(sim, ggi, ggi_deploy.clone(), false);
+    sim.house_alliances_mut_for_test()
+        .entry("AMERICANS".into())
+        .or_default()
+        .insert("RUSSIANS".into());
+    check(sim, mcv, mcv_deploy.clone(), false);
+    check(sim, ggi, ggi_deploy.clone(), false);
+    sim.houses_mut_for_test()
+        .get_mut(&second)
+        .unwrap()
+        .set_player_control_for_test(true);
+    sim.session_mut_for_test().set_game_mode(Skirmish);
+    check(sim, mcv, mcv_deploy.clone(), false);
+    check(sim, ggi, ggi_deploy.clone(), false);
+    sim.session_mut_for_test().set_game_mode(Campaign);
+    assert_eq!(
+        check(sim, mcv, mcv_deploy.clone(), true),
+        HoverTargetKind::FriendlyUnit
+    );
+    check(sim, ggi, ggi_deploy.clone(), true);
+
+    // Without an outgoing alliance, the second PlayerControl house still deploys
+    // and Planning Mode still answers NoDeploy on self-hover/click.
+    sim.house_alliances_mut_for_test()
+        .get_mut("AMERICANS")
+        .unwrap()
+        .remove("RUSSIANS");
+    assert_eq!(
+        check(sim, mcv, mcv_deploy, true),
+        HoverTargetKind::EnemyUnit
+    );
+    assert_eq!(
+        check(sim, ggi, ggi_deploy, true),
+        HoverTargetKind::EnemyUnit
+    );
+    for id in [mcv, ggi] {
+        let hover = hover_object_by_id(sim, id, sim.interner().resolve(player))
+            .and_then(|object| object.techno())
+            .unwrap();
+        assert_eq!(
+            self_click_command(sim, rules, None, player, &[id], Some(&hover), true),
+            None
+        );
+        assert!(crate::app::input::context_order::self_answers_no_deploy(
+            sim,
+            rules,
+            None,
+            player,
+            &[id],
+            &hover,
+            true,
+        ));
+        assert_eq!(
+            capability_cursor_for_hover(
+                sim,
+                &[id],
+                Some(id),
+                &hover,
+                Some(rules),
+                None,
+                OrderModifier::Normal,
+                false,
+                true,
+                &mut Default::default(),
+            ),
+            CursorFeedbackKind::NoDeploy
+        );
+    }
+
+    // End-to-end click deploys the second PlayerControl house's GGI.
+    runtime = queue_object_click(runtime, ggi, (18, 12));
+    for _ in 0..32 {
+        step(&mut runtime);
+        if runtime
+            .simulation
+            .entities()
+            .get(ggi)
+            .is_some_and(|entity| entity.infantry_deploy_doing())
+        {
+            break;
+        }
+    }
+    assert!(
+        runtime
+            .simulation
+            .entities()
+            .get(ggi)
+            .unwrap()
+            .infantry_deploy_doing()
+    );
+}
+
+#[test]
+fn a_second_player_controlled_campaign_house_keeps_self_no_deploy_and_absorber_gates() {
+    use crate::app::input::context_order::{
+        OrderModifier, self_answers_no_deploy, self_click_command,
+    };
+    use crate::app::input::cursor::capability_cursor_for_hover;
+    use crate::app::input::entity_pick::hover_object_by_id;
+    use crate::app::types::CursorFeedbackKind;
+    use crate::sim::passenger::{PassengerCargo, PassengerRole};
+    use crate::sim::scenario_session::ScenarioGameMode::{Campaign, Skirmish};
+
+    let Some(mut runtime) = retail_occupant_runtime(5609) else {
+        return;
+    };
+    let resources = runtime.resources.clone();
+    let rules = &resources.rules;
+    let player = runtime.simulation.session().current_house().unwrap();
+    let second = runtime.simulation.interner().get("Russians").unwrap();
+    runtime.simulation.session_mut_for_test().set_game_mode(Campaign);
+    runtime
+        .simulation
+        .houses_mut_for_test()
+        .get_mut(&second)
+        .unwrap()
+        .set_player_control_for_test(true);
+
+    let fv = runtime
+        .simulation
+        .spawn_object("FV", "Russians", 10, 10, 0, rules)
+        .unwrap();
+    let yuri = runtime
+        .simulation
+        .spawn_object("YURI", "Russians", 24, 24, 0, rules)
+        .unwrap();
+    let ivan = runtime
+        .simulation
+        .spawn_object("IVAN", "Russians", 16, 10, 0, rules)
+        .unwrap();
+    let reactor = runtime
+        .simulation
+        .spawn_object_with_map_overlays("YAPOWR", "Russians", 10, 20, 0, rules)
+        .unwrap();
+    let init = runtime
+        .simulation
+        .spawn_object("INIT", "Russians", 12, 20, 0, rules)
+        .unwrap();
+    let mut cargo = PassengerCargo::new(5, 0.0);
+    cargo.board_forced_chain(&[(init, 1.0)]);
+    runtime
+        .simulation
+        .entity_mut_for_test(reactor)
+        .unwrap()
+        .set_passenger_role_for_test(PassengerRole::transport(cargo));
+
+    // Empty transport answers NoDeploy in Campaign, not in Skirmish.
+    let fv_hover = hover_object_by_id(
+        &runtime.simulation,
+        fv,
+        runtime.simulation.interner().resolve(player),
+    )
+    .and_then(|object| object.techno())
+    .unwrap();
+    assert_eq!(
+        self_click_command(&runtime.simulation, rules, None, player, &[fv], Some(&fv_hover), false),
+        None
+    );
+    assert!(self_answers_no_deploy(
+        &runtime.simulation,
+        rules,
+        None,
+        player,
+        &[fv],
+        &fv_hover,
+        false,
+    ));
+    assert_eq!(
+        capability_cursor_for_hover(
+            &runtime.simulation,
+            &[fv],
+            Some(fv),
+            &fv_hover,
+            Some(rules),
+            None,
+            OrderModifier::Normal,
+            false,
+            false,
+            &mut Default::default(),
+        ),
+        CursorFeedbackKind::NoDeploy
+    );
+    runtime.simulation.session_mut_for_test().set_game_mode(Skirmish);
+    assert!(!self_answers_no_deploy(
+        &runtime.simulation,
+        rules,
+        None,
+        player,
+        &[fv],
+        &fv_hover,
+        false,
+    ));
+    runtime.simulation.session_mut_for_test().set_game_mode(Campaign);
+
+    // Bio Reactor absorber cargo keeps strict owner comparison (not evacuated).
+    let reactor_hover = hover_object_by_id(
+        &runtime.simulation,
+        reactor,
+        runtime.simulation.interner().resolve(player),
+    )
+    .and_then(|object| object.techno())
+    .unwrap();
+    assert_eq!(
+        self_click_command(
+            &runtime.simulation,
+            rules,
+            None,
+            player,
+            &[reactor],
+            Some(&reactor_hover),
+            false,
+        ),
+        None
+    );
+    assert!(deploy_key_commands(&runtime.simulation, Some(rules), &[reactor], Some(player)).is_empty());
+
+    // Deployed UndeployDelay > -1 infantry (YURI) answers NoDeploy on self-click.
+    assert!(runtime.simulation.apply_command(
+        "Russians",
+        &Command::ToggleInfantryDeploy { entity_id: yuri },
+        Some(rules),
+    ));
+    for _ in 0..32 {
+        step(&mut runtime);
+        if runtime
+            .simulation
+            .entities()
+            .get(yuri)
+            .is_some_and(|entity| entity.infantry_deploy_doing())
+        {
+            break;
+        }
+    }
+    assert!(
+        runtime
+            .simulation
+            .entities()
+            .get(yuri)
+            .unwrap()
+            .infantry_deploy_doing()
+    );
+    let yuri_hover = hover_object_by_id(
+        &runtime.simulation,
+        yuri,
+        runtime.simulation.interner().resolve(player),
+    )
+    .and_then(|object| object.techno())
+    .unwrap();
+    assert_eq!(
+        self_click_command(
+            &runtime.simulation,
+            rules,
+            None,
+            player,
+            &[yuri],
+            Some(&yuri_hover),
+            false,
+        ),
+        None
+    );
+    assert!(self_answers_no_deploy(
+        &runtime.simulation,
+        rules,
+        None,
+        player,
+        &[yuri],
+        &yuri_hover,
+        false,
+    ));
+    assert_eq!(
+        capability_cursor_for_hover(
+            &runtime.simulation,
+            &[yuri],
+            Some(yuri),
+            &yuri_hover,
+            Some(rules),
+            None,
+            OrderModifier::Normal,
+            false,
+            false,
+            &mut Default::default(),
+        ),
+        CursorFeedbackKind::NoDeploy
+    );
+
+    // Lone Crazy Ivan clicking himself does not bomb himself.
+    runtime = queue_object_click(runtime, ivan, (16, 10));
+    for _ in 0..20 {
+        step(&mut runtime);
+    }
+    assert!(!runtime.simulation.has_bomb(ivan));
+}
+
+#[test]
 fn a_second_player_controlled_campaign_house_can_empty_its_loaded_transport() {
     use crate::app::input::context_order::{OrderModifier, self_click_command};
     use crate::app::input::cursor::capability_cursor_for_hover;
@@ -402,9 +752,96 @@ fn a_second_player_controlled_campaign_house_can_empty_its_loaded_aircraft() {
     assert_eq!(check(sim, true), HoverTargetKind::EnemyUnit);
 }
 
+#[test]
+fn a_second_player_controlled_campaign_house_can_disarm_a_bomb_for_the_player() {
+    use crate::app::input::context_order::OrderModifier;
+    use crate::app::input::cursor::{capability_cursor_for_hover, cursor_id_for_feedback};
+    use crate::app::input::entity_pick::hover_object_by_id;
+    use crate::app::types::CursorId;
+    use crate::sim::house_state::HouseState;
+    use crate::sim::scenario_session::ScenarioGameMode::{Campaign, Skirmish};
+
+    let Some(mut runtime) = retail_occupant_runtime(5608) else {
+        return;
+    };
+    let sim = &mut runtime.simulation;
+    let rules = &runtime.resources.rules;
+    let player = sim.session().current_house().unwrap();
+    let second = sim.interner().get("Russians").unwrap();
+    let enemy = sim.intern("Confederation");
+    sim.register_house(HouseState::new(enemy, 1, None, false, 0, 10));
+    sim.session_mut_for_test().set_game_mode(Campaign);
+    let tank = sim
+        .spawn_object("MTNK", "Americans", 16, 14, 0, rules)
+        .unwrap();
+    let engineer = sim
+        .spawn_object("SENGINEER", "Russians", 15, 14, 0, rules)
+        .unwrap();
+    let ivan = sim
+        .spawn_object("IVAN", "Confederation", 24, 14, 0, rules)
+        .unwrap();
+    for (from, to) in [("AMERICANS", "RUSSIANS"), ("RUSSIANS", "AMERICANS")] {
+        sim.house_alliances_mut_for_test()
+            .entry(from.into())
+            .or_default()
+            .insert(to.into());
+    }
+    sim.bomb_attach_for_test(ivan, Some(tank), rules);
+    sim.bomb_list_update_for_test(rules);
+    sim.bomb_list_update_for_test(rules);
+    assert!(!sim.bomb_seen_by(tank, player), "ordinary ally");
+    sim.houses_mut_for_test()
+        .get_mut(&second)
+        .unwrap()
+        .set_player_control_for_test(true);
+    sim.session_mut_for_test().set_game_mode(Skirmish);
+    assert!(!sim.bomb_seen_by(tank, player), "independent seats");
+    sim.session_mut_for_test().set_game_mode(Campaign);
+    assert!(sim.control_projection().can_order(second));
+    let hover = hover_object_by_id(sim, tank, "Americans")
+        .unwrap()
+        .techno()
+        .unwrap();
+    let cursor = capability_cursor_for_hover(
+        sim,
+        &[engineer],
+        Some(engineer),
+        &hover,
+        Some(rules),
+        Some(rules.overlay_registry()),
+        OrderModifier::Normal,
+        false,
+        false,
+        &mut Default::default(),
+    );
+    assert_eq!(cursor_id_for_feedback(cursor), Some(CursorId::Disarm));
+    assert!(sim.bomb_seen_by(tank, player), "the player's clock");
+    runtime = queue_target_click(runtime, engineer, tank, (16, 14));
+    for _ in 0..60 {
+        step(&mut runtime);
+        if !runtime.simulation.has_bomb(tank) {
+            break;
+        }
+    }
+    assert!(
+        !runtime.simulation.has_bomb(tank),
+        "the selected Engineer defused the tank"
+    );
+    assert!(runtime.simulation.entities().get(tank).is_some());
+}
+
+fn queue_object_click(runtime: SimRuntime, object: u64, cell: (u16, u16)) -> SimRuntime {
+    queue_target_click(runtime, object, object, cell)
+}
+
 /// Enter the shared tactical dispatch with a radar hit so the simulation
 /// supplies the hover identity and alliance classification, without a GPU.
-fn queue_object_click(runtime: SimRuntime, object: u64, cell: (u16, u16)) -> SimRuntime {
+fn queue_target_click(
+    runtime: SimRuntime,
+    selected: u64,
+    object: u64,
+    cell: (u16, u16),
+) -> SimRuntime {
     use crate::app::input::commands::CommandBus;
     use crate::app::input::context_order::{
         ContextClick, ContextOrderTarget, try_queue_context_order,
@@ -419,7 +856,7 @@ fn queue_object_click(runtime: SimRuntime, object: u64, cell: (u16, u16)) -> Sim
     let mut host = SimHost::without_drivers_for_test();
     host.install(Some(runtime));
     let mut input = MatchInputState::new(Default::default());
-    input.replace_selection_order(vec![object], true);
+    input.replace_selection_order(vec![selected], true);
     let mut bus = CommandBus {
         sim_runtime: &mut host,
         match_diagnostics: &Default::default(),

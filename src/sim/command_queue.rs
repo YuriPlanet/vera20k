@@ -65,7 +65,7 @@ pub const NETWORK_CONTROL_RESERVE: usize = OUT_LIST_CAPACITY;
 // therefore fits without silently discarding checksum headers at the receiver.
 pub const NETWORK_SOURCE_DOLIST_CAPACITY: usize = 2 * NETWORK_SOURCE_COMMAND_CAPACITY;
 pub const NETWORK_COMMAND_CAPACITY: usize =
-    NETWORK_SOURCE_DOLIST_CAPACITY * crate::skirmish_launch::NETWORK_PLAYER_SLOT_COUNT;
+    NETWORK_SOURCE_DOLIST_CAPACITY * crate::sim::NETWORK_PLAYER_SLOT_COUNT;
 
 // The world's queues are typed with the network capacities. A single-player
 // bound beyond them would let a bounded push keep only part of a batch.
@@ -186,7 +186,7 @@ impl<T: LocalCommandEvent, const CAPACITY: usize> LocalCommandStage<T, CAPACITY>
     }
 }
 
-#[cfg(all(test, tests_sim_world))]
+#[cfg(all(test, tests_sim_command))]
 mod tests {
     use super::*;
     use crate::sim::command::{Command, CommandEnvelope};

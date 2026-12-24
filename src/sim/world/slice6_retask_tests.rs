@@ -454,12 +454,15 @@ fn unit(owner: &str, type_id: &str, cx: u16, cy: u16, cat: EntityCategory) -> Ma
 // #6424 introduced the 41-part frame hash and #6449 changed the entity
 // digest. On both stock routes, actor observations, visibility and all
 // three RNG streams matched on each side of those changes.
+// #6593 writes an explicit path end marker on map entry. Omitting only
+// that write recovered every previous frame hash on both stock routes,
+// ending at 0x17F8_B7BE_63D6_FAFC (corridor) and 0x2151_B8F9_7E66_FE2C.
 fn original_path_baseline_hash(ares: bool) -> u64 {
     if ares {
         0x949A_7C55_B2F8_4F0B
     } else {
         // Before the navigation hash change this was 0xE885_E068_703E_7775.
-        0x2151_B8F9_7E66_FE2C
+        0x3CFB_7DDB_1828_4195
     }
 }
 
@@ -470,7 +473,7 @@ fn replay_hash_stable_through_slice6() {
     // Corridor A* changes the tank's fourth and fifth path directions.
     // The GI approaches the same cell from an eastward first step instead
     // of northeast. Both routes consume the same three RNG streams below.
-    check_retask_replay(&rules, "slice6", 0x17F8_B7BE_63D6_FAFC);
+    check_retask_replay(&rules, "slice6", 0x5EC6_AD2F_A195_16FB);
     rules.general.astar_corridor = false;
     check_retask_replay(
         &rules,

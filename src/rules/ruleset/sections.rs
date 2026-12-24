@@ -670,8 +670,9 @@ pub struct RadiationRules {
     /// it enables radiation damage to buildings.
     pub application_delay_building: i32,
     /// Phobos `[Radiation] RadBuildingDamageMaxCount` (default -1: no limit).
-    /// Phobos' building hook tests a per-site counter it never increments, so
-    /// the key is retained without an observable effect.
+    /// Phobos' building hook tests a per-site counter without ever incrementing
+    /// it; VERA counts accepted hits per site in one building AI pass, shared
+    /// across the building's foundation cells.
     pub building_damage_max_count: i32,
     /// Phobos `[Radiation] RadSiteWarhead.Detonate` (default false): makes
     /// `RadSiteWarhead` detonate on affected objects.

@@ -154,6 +154,16 @@ impl MatchPresentationState {
         &mut self.atlases
     }
 
+    /// Install the shell cursors built after the first frame.
+    pub fn install_shell_cursors(
+        &mut self,
+        software_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
+        ra2_shell_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
+    ) {
+        self.atlases
+            .install_shell_cursors(software_cursor, ra2_shell_cursor);
+    }
+
     pub fn map_view(&self) -> &MapTerrainPresentation {
         &self.map_view
     }
@@ -590,7 +600,13 @@ impl MatchPresentationState {
             minimap.reconcile_playfield(
                 gpu,
                 grid,
-                runtime,
+                runtime.map(|runtime| {
+                    crate::render::radar::current_cell::CurrentRadarCellAuthority::new(
+                        runtime.simulation.resolved_terrain(),
+                        runtime.simulation.overlay_grid(),
+                        Some(&runtime.resources.rules),
+                    )
+                }),
                 overlay_data,
                 self.map_view.overlay_radar_colors(),
                 self.map_view.theater_name(),

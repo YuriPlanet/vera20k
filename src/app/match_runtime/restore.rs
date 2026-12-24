@@ -378,13 +378,14 @@ pub(crate) fn commit_prepared_load(
         .model
         .restore_credits_counter(owner.as_deref(), committed.credits_counter);
     if let Some(owner) = owner {
-        state
+        let runtime = state
             .match_state
             .sim_runtime
             .write_sim(SimWrite::Lifecycle)
-            .expect("prepared saved game installs a runtime")
+            .expect("prepared saved game installs a runtime");
+        runtime
             .simulation
-            .prepare_fog_view_for(&owner);
+            .prepare_match_fog_view(&owner, &runtime.resources.rules);
     }
     if let Some(shroud) = state.match_state.match_presentation.atlases_mut().shroud_buffer_mut() {
         shroud.mark_stale();
@@ -498,7 +499,7 @@ pub(crate) fn commit_prepared_load(
         sfx_player: &mut state.audio.sfx_player,
         settings: &state.settings,
     };
-    crate::app::ui_modules::install(&mut ui_ctx, &mod_key, ui_sources);
+    crate::app::ui_modules::install(&mut ui_ctx, &mod_key, ui_sources, true);
     if from_menu {
         // Main-menu loads have no in-game State_Machine exit to reconcile a
         // negative client cursor depth left by the previous scenario.

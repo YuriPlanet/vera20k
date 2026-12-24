@@ -1259,7 +1259,7 @@ mod tests {
     /// retail `DiskDrain` range and retail `Sight=9`: `Sight` defaults to 0
     /// here, and a sightless disc never reveals the victim's cell, so the
     /// first Attack dispatch drops the target on the fog-visibility retarget
-    /// (`combat::resolve_attacker_fire`) before any shot is resolved.
+    /// (`combat::world_fire::visit_fire`) before any shot is resolved.
     fn rules() -> RuleSet {
         rules_with_refinery_foundation("2x2", 30, 30)
     }

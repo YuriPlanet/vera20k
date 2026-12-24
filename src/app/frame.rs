@@ -3,7 +3,8 @@
 //! Simulation admission, draw composition, submit/present, transition commits,
 //! captures, and loading-after-present remain in their original source order.
 
-use super::diagnostics::state::DebugFrameStep;
+use super::audio_runtime::AppAudioRuntime;
+use super::diagnostics::state::{DebugFrameStep, DiagnosticsState};
 use super::frontend::fullscreen_movie::MoviePlayer;
 use super::frontend::movies_page::MoviesPage;
 use super::frontend::state::FrontendState;
@@ -13,8 +14,10 @@ use super::match_runtime::frame_pacer::{LocalFramePacer, MotionInterval};
 use super::match_runtime::redraw_gate::ProbeVerdict;
 use super::match_runtime::sim_tick_driver;
 use super::match_runtime::state::MatchState;
+use super::persistence::PersistenceState;
 use super::persistence::options_profile::RetailOptionsProfile;
 use super::presentation::state::MatchPresentationState;
+use super::process_assets::ProcessAssets;
 use super::renderer_state::RendererState;
 use super::shell_driver::MovieReturn;
 use super::strings::Strings;
@@ -561,6 +564,71 @@ impl App {
         result
     }
 
+    /// The client modules' frame (`ui_modules::render_frame`) and the map
+    /// button commands it returns. The fallback cell stays detached so local
+    /// UI-module queries, effects and button commands never stamp canonical
+    /// simulation state.
+    fn run_ui_modules(
+        platform: &mut PlatformState,
+        config: &crate::app::config::Config,
+        renderer: &mut RendererState,
+        diag: &mut DiagnosticsState,
+        shell_art: &mut ShellArt,
+        frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
+        maps: &mut Maps,
+        match_state: &mut MatchState,
+        shell_rules: &crate::app::shell_rules::ShellRules,
+        process_assets: &ProcessAssets,
+        strings: &mut Strings,
+        audio: &mut AppAudioRuntime,
+        persistence: &mut PersistenceState,
+        settings: &mut RetailOptionsProfile,
+        call: crate::app::ui_modules::FrameCall,
+    ) {
+        let _ui_modules = process_assets.shared_cell_dummy.detach();
+        let module_commands = {
+            let frontend = frontend.presentation_view(match_state.session_mode());
+            let mut ctx = crate::app::ui_modules::UiModuleCtx {
+                platform,
+                config,
+                renderer,
+                diag,
+                frontend,
+                match_state: match_state.presentation_mut(),
+                shell_rules,
+                process_assets,
+                strings,
+                sfx_player: &mut audio.sfx_player,
+                settings,
+            };
+            crate::app::ui_modules::render_frame(&mut ctx, call)
+        };
+        for command in module_commands {
+            crate::app::in_game_dispatch::run_button_command(
+                platform,
+                config,
+                renderer,
+                diag,
+                shell_art,
+                frontend,
+                dialogs,
+                shell_layout,
+                maps,
+                match_state,
+                shell_rules,
+                process_assets,
+                strings,
+                audio,
+                persistence,
+                settings,
+                command,
+                false,
+            );
+        }
+    }
+
     /// One retained production transaction. Catch-up repeats this owner,
     /// including transport, output consumers and terminal routing; it never
     /// repeats Logic inside a suspended frame or draws intermediate worlds.
@@ -573,6 +641,33 @@ impl App {
         // A tick the simulation thread ran since the last pass ends here,
         // before anything in this pass reads or routes its result.
         sim_tick_driver::finish_threaded_frame(state);
+        // The world is home until this pass lends the next tick: the client
+        // modules get the frame a picture drawn beside the last one left owed,
+        // unless the match is already ending.
+        if state.match_state.scenario_exit.is_none()
+            && !Self::local_outcome_exit_ready(&state.match_state)
+            && !Self::house_outcome_wait_pending(&state.match_state.sim_runtime)
+        {
+            Self::run_ui_modules(
+                &mut state.platform,
+                &state.config,
+                &mut state.renderer,
+                &mut state.diag,
+                &mut state.shell_art,
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &mut state.maps,
+                &mut state.match_state,
+                &state.shell_rules,
+                &state.process_assets,
+                &mut state.strings,
+                &mut state.audio,
+                &mut state.persistence,
+                &mut state.settings,
+                crate::app::ui_modules::FrameCall::BeforeTick,
+            );
+        }
         let mut main_tick_admitted = false;
         // GScreen Input reads the current native frame parity but does not
         // advance it. Hidden background service still owns Input while the
@@ -827,7 +922,7 @@ impl App {
                 match request {
                     crate::app::mobile_hud::LeaveRequest::Replay => {
                         if state.frontend.replays.playing() {
-                            Self::return_to_replays(state);
+                            Self::replays(state, crate::app::shell_driver::ReplaysStep::Return);
                         } else {
                             run.exit();
                             return RuntimeServiceResult {
@@ -872,7 +967,12 @@ impl App {
         }
         crate::app::lan_service_driver::poll(state, scenario_now_ms);
         crate::app::match_runtime::narrative_driver::service(state, scenario_now_ms);
-        crate::app::online_driver::stage_result_poll(state, scenario_now_ms);
+        crate::app::online_driver::stage_result_event(
+            state,
+            crate::app::match_runtime::stage_result::StageEvent::Poll {
+                now_ms: scenario_now_ms,
+            },
+        );
         Self::poll_external_launch_progress(
             &mut state.external_launch,
             state.frontend.chrome.screen(),
@@ -1003,7 +1103,7 @@ impl App {
             match request {
                 crate::app::mobile_hud::LeaveRequest::Replay => {
                     if state.frontend.replays.playing() {
-                        Self::return_to_replays(state);
+                        Self::replays(state, crate::app::shell_driver::ReplaysStep::Return);
                     } else {
                         run.exit();
                         return RuntimeServiceResult {
@@ -1665,7 +1765,7 @@ impl App {
         encoder: &mut wgpu::CommandEncoder,
         destination: &wgpu::Texture,
     ) -> Result<()> {
-        let changed = Self::poll_random_map_generation(state);
+        let changed = Self::random_map(state, crate::app::shell_driver::RandomMapStep::Poll);
         if changed || state.frontend.skirmish_aux.random_map_generation().is_some() {
             state.platform.window.request_redraw();
         }
@@ -2134,6 +2234,7 @@ impl App {
                     crate::util::time::Duration::ZERO,
                 );
                 state.startup.mark_splash_presented(Instant::now());
+                crate::app::startup_timing::mark_once("startup splash presented");
             } else {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
                     state.frontend.chrome.shell_route(),
@@ -2160,14 +2261,19 @@ impl App {
             });
         }
         if !startup_movie_playing {
+            if state.startup.shows_splash() {
+                crate::app::startup_timing::mark_once("startup splash hold ended");
+            }
             state.startup.end_splash();
             // `0x0052CB50` (from `0x0052CA65`) plays the first-run intro after
             // the splash and before the shell's first paint.
             if state.startup.take_intro() {
-                Self::start_fullscreen_movie(
+                Self::fullscreen_movie(
                     state,
-                    crate::app::frontend::fullscreen_movie::STARTUP_INTRO_MOVIE,
-                    crate::app::shell_driver::MovieReturn::StartupIntro,
+                    crate::app::shell_driver::MovieStep::Start(
+                        crate::app::frontend::fullscreen_movie::STARTUP_INTRO_MOVIE,
+                        crate::app::shell_driver::MovieReturn::StartupIntro,
+                    ),
                 );
             }
         }
@@ -2224,52 +2330,25 @@ impl App {
         // Client extension modules (`ui.wasm`): their events and render call
         // follow the frame's service, so the picture judged below shows what
         // they changed and their console lines join this frame's messages.
-        // Hold the fallback cell detached so local UI-module queries, effects,
-        // and button commands never stamp canonical simulation state.
-        {
-            let _ui_modules = state.process_assets.shared_cell_dummy.detach();
-            let module_commands = {
-                let frontend = state
-                    .frontend
-                    .presentation_view(state.match_state.session_mode());
-                let mut ctx = crate::app::ui_modules::UiModuleCtx {
-                    platform: &state.platform,
-                    config: &state.config,
-                    renderer: &state.renderer,
-                    diag: &state.diag,
-                    frontend,
-                    match_state: state.match_state.presentation_mut(),
-                    shell_rules: &state.shell_rules,
-                    process_assets: &state.process_assets,
-                    strings: &state.strings,
-                    sfx_player: &mut state.audio.sfx_player,
-                    settings: &state.settings,
-                };
-                crate::app::ui_modules::render_frame(&mut ctx)
-            };
-            for command in module_commands {
-                crate::app::in_game_dispatch::run_button_command(
-                    &mut state.platform,
-                    &state.config,
-                    &mut state.renderer,
-                    &mut state.diag,
-                    &mut state.shell_art,
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &mut state.maps,
-                    &mut state.match_state,
-                    &state.shell_rules,
-                    &state.process_assets,
-                    &mut state.strings,
-                    &mut state.audio,
-                    &mut state.persistence,
-                    &mut state.settings,
-                    command,
-                    false,
-                );
-            }
-        }
+        Self::run_ui_modules(
+            &mut state.platform,
+            &state.config,
+            &mut state.renderer,
+            &mut state.diag,
+            &mut state.shell_art,
+            &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &mut state.maps,
+            &mut state.match_state,
+            &state.shell_rules,
+            &state.process_assets,
+            &mut state.strings,
+            &mut state.audio,
+            &mut state.persistence,
+            &mut state.settings,
+            crate::app::ui_modules::FrameCall::Picture,
+        );
         // Native polls timed pause before Logic, then Manage55DDA5 afterwards.
         // Retain that admission: Action110 can enter a new hold during Logic.
         // Exact-step diagnostics already advanced their admitted frame above.
@@ -2594,6 +2673,7 @@ impl App {
         }
         use crate::app::diagnostics::shell_capture::PresentedShell;
         let mut presented_shell = PresentedShell::Other;
+        let mut menu_waiting = false;
 
         let mut shell_capture_current_frame = match shell_capture.as_deref_mut() {
             Some(session) => {
@@ -2653,10 +2733,14 @@ impl App {
         }
         // The main menu's chrome, dropped for the match: back before a shell
         // screen (the menu pages, the score page) draws or hit-tests with it.
-        if matches!(
-            state.frontend.chrome.screen(),
-            GameScreen::MainMenu | GameScreen::MissionResult { .. }
-        ) {
+        // While a fullscreen movie owns the screen, a deferred startup has not
+        // built it yet and the movie does not draw it.
+        if !state.movie_player.is_playing()
+            && matches!(
+                state.frontend.chrome.screen(),
+                GameScreen::MainMenu | GameScreen::MissionResult { .. }
+            )
+        {
             super::shell_main_menu::ensure_main_menu_shell_chrome(
                 &state.renderer,
                 &mut state.shell_art,
@@ -2664,7 +2748,6 @@ impl App {
                 &state.process_assets,
             );
         }
-        Self::update_saved_game_browser(state, false);
         // Input routes to these same pages (`input::precedence`).
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
@@ -2673,6 +2756,16 @@ impl App {
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
+        );
+        crate::app::shell_saved_games::update_in_game_browser(
+            &state.platform,
+            &state.renderer,
+            state.frontend.chrome.screen(),
+            &state.match_state.sim_runtime,
+            &state.match_state.match_presentation,
+            &mut state.match_state.menus,
+            rules,
+            &state.settings,
         );
         let (page, screen_page) = crate::app::input::precedence::presented(
             &state.platform,
@@ -2894,7 +2987,7 @@ impl App {
                 painted?;
             }
             _ if screen_page == ScreenPage::FullscreenMovie => {
-                if Self::advance_fullscreen_movie(state) {
+                if Self::fullscreen_movie(state, crate::app::shell_driver::MovieStep::Advance) {
                     let _ = sim_tick_driver::resume_interrupted_frame(
                         state,
                         sim_tick::InterruptedFrame::TriggerMovie,
@@ -2919,7 +3012,7 @@ impl App {
                 }
             }
             _ if screen_page == ScreenPage::CreditsRoll => {
-                Self::advance_credits_roll(state);
+                Self::credits_roll(state, crate::app::shell_driver::CreditsStep::Advance);
                 if state.movies.credits_rolling() {
                     crate::app::frontend::movies_credits_render::render_credits_roll(
                         state.platform.focus.window_active(),
@@ -3375,6 +3468,7 @@ impl App {
                             state.frontend.network_setup_protocol.as_ref(),
                             &state.external_launch,
                         );
+                        menu_waiting = update_check_holds || external_wait.is_some();
                         match main_menu_shell_render::render_main_menu_shell(
                             &mut state.platform,
                             &state.renderer,
@@ -4243,7 +4337,46 @@ impl App {
             .gpu
             .encode_color_vision(&mut encoder, &output.texture);
         let submission = state.renderer.gpu.hand_off_frame(encoder, output);
+        crate::app::startup_timing::first_frame_submitted();
         let presented_at = Instant::now();
+        // Startup is logged before the window exists. For update diagnostics,
+        // distinguish that from presenting the first usable main menu.
+        if presented_shell == PresentedShell::MainMenu
+            && cfg!(any(
+                target_os = "macos",
+                target_os = "windows",
+                target_os = "linux"
+            ))
+            && !menu_waiting
+            && hidden_run.is_none()
+            && shell_capture.is_none()
+            && !state.platform.focus.window_hidden()
+        {
+            state
+                .diag
+                .log_main_menu_ready(state.platform.client_version(), || {
+                    let at_rest = crate::app::state::main_menu_at_rest(
+                        &state.platform,
+                        &state.renderer,
+                        &state.shell_art,
+                        &state.frontend,
+                        &state.movie_player,
+                        &state.movies,
+                        &state.match_state,
+                        crate::app::shell_rules::active_rules(
+                            state.frontend.chrome.rules_source(),
+                            &state.shell_rules,
+                            state.match_state.sim_runtime.rules(),
+                        ),
+                        &state.settings,
+                        &state.saved_games,
+                        &state.startup,
+                        &state.exit,
+                    );
+                    // The handoff thread must finish presenting this frame.
+                    at_rest && submission.index().is_some()
+                });
+        }
         #[cfg(feature = "perf")]
         let picture_cpu = picture_cpu.elapsed();
         state

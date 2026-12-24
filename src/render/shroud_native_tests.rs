@@ -63,7 +63,7 @@ fn compose_leaf(
         let start = ((y as u32 + row) * size[0] + x as u32) as usize;
         start..start + extent[0] as usize
     };
-    let texture = create_a_plane(&gpu.device, extent);
+    let texture = create_a_plane(&gpu.device, extent, PLANE_FORMAT);
     let initial: Vec<u8> = (0..extent[1])
         .flat_map(|row| plane[rows(row)].to_vec())
         .collect();
@@ -82,8 +82,10 @@ fn compose_leaf(
         &[CellBlits {
             origin: [point[0] - x, point[1] - y],
             frames: [frame, NO_FRAME],
+            unit_light: 0,
         }],
         false,
+        None,
     );
     let pending = crate::render::frame_readback::PendingTextureReadback::encode_r8(
         &gpu.device,
@@ -215,7 +217,7 @@ fn retail_shroud_pixels_and_clipping_match_original_47efe0() {
     };
     let gpu = crate::render::terrain_draw_gpu_tests::Gpu::new();
     let mut frames = FrameAtlas::new(&gpu.device, &gpu.queue, frames, canvas);
-    let mut compositor = Compositor::new(&gpu.device);
+    let mut compositor = Compositor::new(&gpu.device, PLANE_FORMAT);
     let size = dimensions(&native["size"]);
     for row in native["leaf_cases"].as_array().unwrap() {
         let mut pixels =
@@ -365,7 +367,7 @@ fn clear_tile_shroud_edge_matches_original_a_producer() {
     let mut pixels = vec![edge["initial"].as_u64().unwrap() as u8; (size[0] * size[1]) as usize];
     compose_leaf(
         &gpu,
-        &mut Compositor::new(&gpu.device),
+        &mut Compositor::new(&gpu.device, PLANE_FORMAT),
         &mut FrameAtlas::new(&gpu.device, &gpu.queue, frames, canvas),
         &mut pixels,
         size,
@@ -673,4 +675,139 @@ fn cell_screen_origin_and_bounds_handle_past_map_and_extreme_cameras() {
     assert!(visible_cell_bounds_for(f32::NAN, 0.0, 640, 360, [60, 30], [4, 4]).is_none());
     assert!(visible_cell_bounds_for(0.0, f32::INFINITY, 640, 360, [60, 30], [4, 4]).is_none());
     assert!(visible_cell_bounds_for(0.0, 3.5e10, 640, 360, [60, 30], [4, 4]).is_none());
+}
+
+#[test]
+#[ignore = "requires GPU; translucent fog interpolation and retained terrain"]
+fn smooth_fog_follows_world_coordinates_across_time_scroll_and_overview_zoom() {
+    let gpu = crate::render::terrain_draw_gpu_tests::Gpu::new();
+    let (device, queue) = (&gpu.device, &gpu.queue);
+    let mut interner = crate::sim::intern::StringInterner::new();
+    let viewer = interner.intern("Player");
+    let other = interner.intern("Other");
+    let frontier = interner.intern("Frontier");
+    let mut fog = FogState::new(64, 64);
+    for y in 0..64 {
+        for x in 0..64 {
+            fog.set_ground_bits_for_test(viewer, x, y, 0x18);
+            fog.set_ground_bits_for_test(other, x, y, 0x18);
+        }
+    }
+    let size = [256, 128];
+    let mut plane = ShroudBuffer::new(
+        device,
+        queue,
+        size,
+        [64; 2],
+        vec![],
+        [0, 0],
+        SHROUD_EDGE_LUT,
+    );
+    // A hard step between a bright and dim diamond must become a continuous
+    // gradient, with no cracks in fully dim terrain even at fractional zoom.
+    let frames = test_fog_diamonds();
+    plane.install_fog_frames(device, queue, frames, [60, 30]);
+    plane.set_translucent_fog(queue, true);
+    let draw = |source: &mut ShroudBuffer, fog: &FogState, seat, x, zoom, clock| {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let changed = source.rebuild_if_needed(
+            device,
+            queue,
+            &mut encoder,
+            fog,
+            seat,
+            x,
+            640.,
+            size[0],
+            size[1],
+            zoom,
+            None,
+            FogDrawOptions {
+                fog_of_war: true,
+                current_house_defeated: false,
+            },
+            clock,
+        );
+        let _ = queue.submit([encoder.finish()]);
+        changed
+    };
+    let pixels = |source: &ShroudBuffer| source.read_plane(device, queue, [0; 2], size).unwrap();
+    // The diagnostics can run before the encoder holding the first draw
+    // is submitted. Changing format must not replace neutral light with zero.
+    let mut first_draw = device.create_command_encoder(&Default::default());
+    assert!(plane.rebuild_if_needed(
+        device,
+        queue,
+        &mut first_draw,
+        &fog,
+        viewer,
+        -128.,
+        640.,
+        size[0],
+        size[1],
+        1.,
+        None,
+        FogDrawOptions {
+            fog_of_war: true,
+            current_house_defeated: false
+        },
+        1,
+    ));
+    assert!(pixels(&plane).iter().all(|&byte| byte == NEUTRAL));
+    let _ = queue.submit([first_draw.finish()]);
+    assert!(pixels(&plane).iter().all(|&byte| byte == 66));
+    assert!(!draw(&mut plane, &fog, viewer, -128., 1., 10_000));
+    for y in 0..64 {
+        for x in 0..=y {
+            fog.begin_fog_reveal(viewer, (x, y), None);
+            fog.set_ground_bits_for_test(frontier, x, y, 0x18);
+            fog.begin_fog_reveal(frontier, (x, y), None);
+        }
+    }
+    fog.bump_view_generation();
+    assert!(draw(&mut plane, &fog, viewer, -128., 1., 10_022));
+    let first = pixels(&plane);
+    assert!(plane.is_fading() && (67..127).contains(&first[64 * 256 + 10]));
+    let mut kept = KeptPlane::default();
+    let area = [-80, 660, 100, 740];
+    plane.keep(&mut kept);
+    assert!(plane.shows_kept(&kept, area));
+    assert!(!draw(&mut plane, &fog, viewer, -128., 1., 10_022));
+    assert!(draw(&mut plane, &fog, viewer, -128., 1., 10_100));
+    assert!(!plane.shows_kept(&kept, area));
+    let second = pixels(&plane);
+    assert!(second[64 * 256 + 10] > first[64 * 256 + 10]);
+    // Panning at the same instant must not re-light the overlap.
+    assert!(draw(&mut plane, &fog, viewer, -91., 1., 10_100));
+    let moved = pixels(&plane);
+    for (a, b) in second.chunks_exact(256).zip(moved.chunks_exact(256)) {
+        assert!(a[37..].iter().zip(b).all(|(x, y)| x.abs_diff(*y) <= 1));
+    }
+    plane.keep(&mut kept);
+    assert!(draw(&mut plane, &fog, viewer, -91., 1., 11_000));
+    assert!(!plane.is_fading() && !plane.shows_kept(&kept, area));
+    assert!(!draw(&mut plane, &fog, viewer, -91., 1., 12_000));
+    let settled = pixels(&plane);
+    for row in settled.chunks_exact(256) {
+        assert_eq!((row[0], row[255]), (127, 66));
+        assert!(row.windows(2).all(|pair| pair[0].abs_diff(pair[1]) < 4));
+    }
+    assert!(draw(&mut plane, &fog, viewer, -300., 0.4, 12_000));
+    for row in pixels(&plane).chunks_exact(256) {
+        assert_eq!((row[0], row[255]), (127, 66));
+        assert!(row.windows(2).all(|pair| pair[0].abs_diff(pair[1]) < 7));
+    }
+    assert!(draw(&mut plane, &fog, other, -300., 0.4, 12_001));
+    assert!(pixels(&plane).iter().all(|&byte| byte == 66));
+    assert!(!plane.is_fading());
+
+    // This viewer has only direct sight and untouched shroud. Even the
+    // outer taps that soften that boundary must contribute zero mist.
+    for (x, zoom) in [(-128.0, 1.0), (-300.0, 0.4)] {
+        assert!(draw(&mut plane, &fog, frontier, x, zoom, 12_002));
+        let texels = gpu.read_float_texels(plane.gpu_source().0, [0; 2], size);
+        assert!(texels.iter().any(|p| p[0] < 0.1));
+        assert!(texels.iter().any(|p| p[0] > 0.49));
+        assert!(texels.iter().all(|p| p[1] == 0.0));
+    }
 }

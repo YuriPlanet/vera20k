@@ -633,7 +633,7 @@ pub(crate) enum CallFollowUp {
         bullet_id: u64,
         bullet: crate::sim::combat::FiredBullet,
     },
-    /// `ParasiteClass::ExitUnit` ([`Simulation::parasite_exit_unit`]) a
+    /// `ParasiteClass::ExitUnit` ([`Simulation::parasite_release`]) a
     /// forced release made on `owner`'s parasite as its last act, or before
     /// the notes after it: Phobos AutoDeath's limbo arm
     /// ([`crate::sim::auto_death`]) and PassengerDeletion's parasite
@@ -781,6 +781,13 @@ pub(crate) enum CallFollowUp {
         holder: u64,
         offer: crate::sim::ext_modules::ModuleOffer,
     },
+    /// `ProjectileIncoming` on `target`, at which `source`'s bullet
+    /// `projectile` was admitted (RFC 0001 appendix 4.3).
+    ProjectileIncoming {
+        projectile: u64,
+        target: u64,
+        source: u64,
+    },
     /// A House's EVA line its callee played as its last act, after the
     /// notes it left before this one: LostPoweredCenter's RobotTanksOffline
     /// (`0x0050E14E..0x0050E16F`).
@@ -872,7 +879,7 @@ pub(crate) enum CallFollowUp {
         tail: crate::sim::vehicle_theft::AftermathTail,
     },
     /// A bare `DetonateAtCoord` of `detonation`
-    /// ([`Simulation::commit_logic_projectile_detonations`]) that its callee
+    /// ([`Simulation::commit_projectile_detonations`]) that its callee
     /// made as its last act: `TechnoClass::Fire_Death_Weapon @ 0x0070D690`
     /// at a crash's impact, Ares AnimClass_Update_DamageDelay's `Weapon=`
     /// arm (`1000B116..1000B169`) and SW_EMPulse's `EMPulse.TargetSelf`
@@ -1209,6 +1216,7 @@ impl CallFollowUp {
             | Self::BridgeDamage { .. }
             | Self::Discovery(_)
             | Self::ModuleOffer { .. }
+            | Self::ProjectileIncoming { .. }
             | Self::HouseEva { .. }
             | Self::FlyStepTail { .. }
             | Self::AbandonTail { .. }
@@ -1427,14 +1435,25 @@ impl Simulation {
             }
             match follow_up {
                 CallFollowUp::SelfDestruct { id, then } => {
-                    receive_own_health_c4(
-                        &self.substrate.entities,
-                        &mut self.substrate.call_follow_ups,
-                        &mut self.interner,
-                        id,
-                        rules,
-                    );
-                    self.apply_call_follow_ups(rules, frame_effects);
+                    // An aircraft's death stops its flight while it can still
+                    // be moving at cell zero. Damage at zero health would
+                    // enter death again. Still clear the flight destination.
+                    if then != SelfDestructTail::FlyDestination
+                        || self
+                            .substrate
+                            .entities
+                            .health(id)
+                            .is_some_and(|h| h.current() != 0)
+                    {
+                        receive_own_health_c4(
+                            &self.substrate.entities,
+                            &mut self.substrate.call_follow_ups,
+                            &mut self.interner,
+                            id,
+                            rules,
+                        );
+                        self.apply_call_follow_ups(rules, frame_effects);
+                    }
                     // The owner as the damage left it.
                     if let Some(locomotor) = self
                         .substrate
@@ -1923,12 +1942,18 @@ impl Simulation {
                     // The callee named a weapon the rules hold.
                     if let Some(weapon) = self.interner.weapon_type(weapon, rules) {
                         crate::sim::combat::admit_fired_bullet(
-                            self, rules, weapon, bullet_id, bullet,
+                            self,
+                            rules,
+                            weapon.range_leptons,
+                            bullet_id,
+                            bullet,
+                            false,
                         );
                     }
                 }
                 CallFollowUp::ParasiteExit { owner } => {
-                    self.parasite_exit_unit(owner, rules, frame_effects);
+                    let exit = crate::sim::combat::parasite::ParasiteRelease::Exit;
+                    self.parasite_release(owner, exit, rules, frame_effects);
                 }
                 CallFollowUp::SpawnOwnedAnim {
                     type_name,
@@ -2068,6 +2093,18 @@ impl Simulation {
                     holder,
                     offer,
                 } => self.apply_module_offer(rules, frame_effects, handle, holder, offer),
+                CallFollowUp::ProjectileIncoming {
+                    projectile,
+                    target,
+                    source,
+                } => {
+                    let event = crate::sim::ext_modules::ModuleEvent::projectile_incoming(
+                        projectile,
+                        target,
+                        self.substrate.entities.get(source).map_or(0, |_| source),
+                    );
+                    self.raise_module_event(rules, frame_effects, event);
+                }
                 CallFollowUp::FlyStepTail { id, registry } => {
                     let registry = registry.then(|| rules.overlay_registry());
                     fly_flight_step_tail(
@@ -2295,7 +2332,7 @@ impl Simulation {
                     registry,
                 } => {
                     let registry = registry.then(|| rules.overlay_registry());
-                    let _ = self.commit_logic_projectile_detonations(
+                    let _ = self.commit_projectile_detonations(
                         rules,
                         registry,
                         &[detonation],

@@ -420,9 +420,7 @@ impl App {
         // dashboard's subscription, which no activation edge reports. This edge
         // still applies it now so the regain is audible on the spot.
         audio.apply_score_output_gate();
-        if let Some(player) = audio.sfx_player.as_mut() {
-            player.set_focus_output_active(audible);
-        }
+        audio.apply_sfx_output_gate();
         if platform.focus.pauses_on_focus_loss()
             && active
             && match_state.session_mode().is_single_player()
@@ -1480,12 +1478,12 @@ impl App {
             // Keep the stopped world and its campaign identity until the movie
             // returns. The shared movie presenter runs on the shell screen.
             state.frontend.chrome.set_screen(GameScreen::MainMenu);
-            Self::start_fullscreen_movie(
+            Self::fullscreen_movie(
                 state,
-                &movie,
-                crate::app::shell_driver::MovieReturn::CampaignResult(Box::new(
-                    destination,
-                )),
+                crate::app::shell_driver::MovieStep::Start(
+                    &movie,
+                    crate::app::shell_driver::MovieReturn::CampaignResult(Box::new(destination)),
+                ),
             );
         } else {
             Self::complete_scenario_exit(state, destination);
@@ -1555,7 +1553,10 @@ impl App {
                 crate::app::online_driver::coop_open_result(state, victory)
             }
             ScenarioExitDestination::AuthoredCampaignResult(outcome) => {
-                crate::app::online_driver::stage_result_open(state, outcome)
+                crate::app::online_driver::stage_result_event(
+                    state,
+                    crate::app::match_runtime::stage_result::StageEvent::Finished(outcome),
+                )
             }
             ScenarioExitDestination::MainMenu => {
                 Self::return_to_main_menu(state);

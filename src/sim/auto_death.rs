@@ -23,7 +23,7 @@
 //! registers the kill, uninits, and settles the transport it was riding.
 //!
 //! This module owns that collection ([`AutoDeathObjects`]) and each object's
-//! `ShouldBeDead` flag ([`ShouldBeDead`]).
+//! `ShouldBeDead` flag ([`ShouldBeDead`](vera20k_sim_world::sim::auto_death_state::ShouldBeDead)).
 //!
 //! Never depends on render/ui/audio/net (sim invariant #1).
 
@@ -44,8 +44,8 @@ use crate::sim::world::{
     CallFollowUp, CallFollowUps, FrameChannel, FrameEffects, ObjectSubstrate, SimSoundEvent,
     Simulation, Teardown, UninitContext,
 };
-
-pub(crate) use vera20k_sim_world::sim::auto_death_state::{RevertOnExitLatch, ShouldBeDead};
+#[cfg(test)]
+pub(crate) use vera20k_sim_world::sim::auto_death_state::RevertOnExitLatch;
 
 /// Phobos `ScenarioExt::AutoDeathObjects`: the Technos the limbo sweep
 /// ([`Simulation::update_auto_death_objects_in_limbo`]) visits, in

@@ -2,10 +2,20 @@
 
 A VERA feature for Skirmish, LAN and online rooms; the original game has no such view.
 
-In the Generate Map dialog, the Advanced button steps from Basic to **Advanced**, then to
-**Extras**. The Advanced view shows seven sliders at a time; its own vertical scrollbar (arrows or
-drag) scrolls the remaining six into view. The Extras view has tools for sharing a map and choices
-that add to the map the generator makes. Every choice starts at Original or Off, and a map with all of them
+In the Generate Map dialog, a strip of tabs above the options groups them. Each tab fits the
+dialog's seven rows, so nothing scrolls:
+
+| Tab | Rows |
+|---|---|
+| Map | The original dialog: Terrain Type, Time of Day, Climate, Map Size, Resources, Players |
+| Land | Water, Hills, Plateau Size, Accessibility, Vegetation, Ore Fields, Ore Layout |
+| Towns | Buildings, Town Layout, Countryside, Landmark, Town Fences, Roads |
+| Neutral | Tech Buildings, Derelicts, Damage, War Damage, Civilians, Animals, Neutral Defenders |
+| Extras | Base Room, Sea Access, Fair Derricks, Centre Gems, Mood |
+| Share | Share Code, Use a Code, Previous Map, My Preset |
+
+The sliders are 0..100; a choice row steps to its next value when pressed, and a tool row does its
+job. Every choice starts at Original or Off, and a map with all of them
 there is the same map as before. In a room the host's Extras travel with the random map's options,
 and every player's game builds the same map from them.
 
@@ -14,9 +24,9 @@ open **Choose Map → Random Maps**, select its name and click **Use Map**.
 VERA keeps new saves in `Maps/Random Maps/`. The folder in Choose Map also
 lists seeds saved by earlier versions.
 
-## Advanced — building sliders
+## Neutral tab — building sliders
 
-Three VERA sliders open the Advanced scroll range after the original seven. All are
+Three VERA sliders lead the Neutral tab. All are
 0..100 and default to 0, which leaves the original generator's behaviour untouched:
 
 | Slider | What it does |
@@ -26,7 +36,8 @@ Three VERA sliders open the Advanced scroll range after the original seven. All 
 | Damage | Randomly damages every neutral building across the whole map. Higher values wreck more buildings and leave them at lower health, for a war-torn city. |
 
 Derelicts are always unpowered and damaged. Damage applies to tech buildings, towns, farms and
-derelicts alike; where it overlaps the War Damage Extra, the worse health wins. All three are
+derelicts alike; War Damage, the row under it, damages only town and farm buildings, in two steps.
+They stay two rows because they are two different things; where both apply, the worse health wins. All three are
 saved in the `.SED` (`VeraTechBuildings`, `VeraDerelicts`, `VeraDamage`) and ride in the share
 code; a code from before they existed reads back with all three at 0.
 
@@ -36,9 +47,9 @@ down; tech buildings and towns keep their usual power. An Engineer who captures 
 brings it back online, with its power draw and its usual job: production builds and delivers
 as Primary there, a Battle Lab grants its tech for the power it costs.
 
-## Advanced — neutral foot sliders
+## Neutral tab — foot sliders
 
-Three more VERA sliders follow the building sliders in the Advanced scroll range. All are 0..100
+Three more VERA sliders end the Neutral tab. All are 0..100
 and default to 0, which adds nothing. Each scatters foot-sized units over clear open ground — and,
 for the types the rules say stand only on water, over open sea — away from the starts, on the
 **Neutral** house, from a random stream of its own. Objects share the available space. The seed keeps its terrain, ore and starts.
@@ -63,7 +74,7 @@ category and vehicles their vehicle category, exactly as the game's type registr
 sliders save as `VeraCivilians`, `VeraAnimals` and `VeraWild` (0..100, written only when above 0)
 and ride in the share code; a code from before they existed reads back with all three at 0.
 
-## Tools
+## Share tab
 
 - **Share Code:** copies a short code of the options. A friend who uses it gets the same map.
 - **Use a Code:** reads a code from the clipboard and builds that map at once.
@@ -73,20 +84,20 @@ and ride in the share code; a code from before they existed reads back with all 
 
 ## Choices
 
-| Row | Values | What it does |
-|---|---|---|
-| Ore Fields | Original, 1 to 9 | Draws other ore fields on the same land. |
-| Towns | Original, 1 to 9 | Draws other towns on the same land (with Buildings above 0). |
-| Base Room | Off, On | Clears the trees round every base, and prefers maps whose tightest base has more room. |
-| Sea Access | Off, On | Prefers maps where every base has about the same water nearby. |
-| Fair Derricks | Off, On | Gives every base one tech building at the same distance: an oil derrick unless `FairTech=` names another. |
-| Centre Gems | Off, Small, Large | Lays a gem field at the middle of the map. |
-| Roads | Off, On | Paves a road from every base to the middle of the map. |
-| Mood | Original, Golden Hour, Red Dusk, Moonlight, Overcast, Toxic Haze | Lights the map in a mood instead of the light of its time of day. |
-| War Damage | Off, Some, Heavy | Town and farm buildings start damaged. Tech buildings stay whole. |
-| Countryside | Off, Some, Many | Scatters farmsteads over open land, away from the bases. |
-| Landmark | Off, On | Stands one monument at the middle of the map. |
-| Town Fences | Off, On | Lines the sides of town buildings with fences; the streets stay open. |
+| Row | Tab | Values | What it does |
+|---|---|---|---|
+| Ore Layout | Land | Original, 1 to 9 | Draws other ore fields on the same land. |
+| Town Layout | Towns | Original, 1 to 9 | Draws other towns on the same land (with Buildings above 0). |
+| Base Room | Extras | Off, On | Clears the trees round every base, and prefers maps whose tightest base has more room. |
+| Sea Access | Extras | Off, On | Prefers maps where every base has about the same water nearby. |
+| Fair Derricks | Extras | Off, On | Gives every base one tech building at the same distance: an oil derrick unless `FairTech=` names another. |
+| Centre Gems | Extras | Off, Small, Large | Lays a gem field at the middle of the map. |
+| Roads | Towns | Off, On | Paves a road from every base to the middle of the map. |
+| Mood | Extras | Original, Golden Hour, Red Dusk, Moonlight, Overcast, Toxic Haze | Lights the map in a mood instead of the light of its time of day. |
+| War Damage | Neutral | Off, Some, Heavy | Town and farm buildings start damaged. Tech buildings stay whole. |
+| Countryside | Towns | Off, Some, Many | Scatters farmsteads over open land, away from the bases. |
+| Landmark | Towns | Off, On | Stands one monument at the middle of the map. |
+| Town Fences | Towns | Off, On | Lines the sides of town buildings with fences; the streets stay open. |
 
 Base Room and Sea Access search the seeds the way Fair Starts does. The other choices run after the
 generator has finished, each from a random stream of its own, so they never move what the seed made.
@@ -138,7 +149,7 @@ ToxicHaze=70,80,120,60
 A saved random map (`.SED`) keeps each choice that is not Off as its own key in `[RandomMap]`:
 `VeraOreVariant=`, `VeraTownVariant=`, `VeraMood=`, `VeraRuins=`, `VeraCountryside=`,
 `VeraLandmark=`, `VeraFences=`, `VeraCentreGems=`, `VeraFairTech=`, `VeraRoads=`, `VeraBaseRoom=`
-and `VeraSeaAccess=`, each a number from 1. The six Advanced sliders save as `VeraTechBuildings=`,
+and `VeraSeaAccess=`, each a number from 1. The six Neutral tab sliders save as `VeraTechBuildings=`,
 `VeraDerelicts=`, `VeraDamage=`, `VeraCivilians=`, `VeraAnimals=` and `VeraWild=`, each 0..100 and
 written only when above 0.
 
@@ -162,7 +173,7 @@ When the same bytes fit both formats, VERA reads the original three-slider layou
   (moods).
 - `src/map/rmg/phases/tech_buildings.rs`: original tech placements. The Tech Buildings slider adds to them in `embellish.rs`.
 - `src/map/rmg/options.rs`: `.SED` keys and share codes.
-- `src/ui/skirmish_shell/layout.rs` and `state/random_map_setup.rs`: the Advanced rows and their
-  scrollbar.
-- `src/ui/skirmish_shell/state/random_map_extras.rs`: the Extras view.
+- `src/ui/skirmish_shell/state/random_map_tabs.rs`: the tabs and the rows of each.
+- `src/ui/skirmish_shell/layout.rs` and `state/random_map_setup.rs`: the slider rows.
+- `src/ui/skirmish_shell/state/random_map_extras.rs`: the choice and tool rows.
 - `src/app/os_clipboard.rs`: the clipboard.

@@ -113,8 +113,6 @@ pub enum FreshScenarioPrefixError {
     AuthoredCampaign(#[source] anyhow::Error),
     #[error("campaign House construction requires an authored [Houses] roster")]
     MissingCampaignHouseRoster,
-    #[error("campaign [Houses] repeats the name '{0}'")]
-    DuplicateCampaignHouse(String),
     #[error("campaign House construction requires a registered entry0 Country")]
     MissingCampaignCountryRegistry,
     #[error("campaign House {house} requires unsupported Country constructor {country}")]
@@ -281,7 +279,8 @@ impl AuthoredCampaignStart {
         Ok(())
     }
 
-    /// Resolve the map's retained House name for every authored source.
+    /// The owner key of every authored source's House
+    /// ([`HouseRoster::house_keys`]).
     pub fn primary_house_names(
         &self,
         roster: &HouseRoster,
@@ -291,14 +290,20 @@ impl AuthoredCampaignStart {
             .into_iter()
             .map(|index| {
                 roster
-                    .houses
-                    .get(usize::from(index))
-                    .map(|house| house.name.clone())
+                    .house_key(usize::from(index))
+                    .map(std::borrow::Cow::into_owned)
                     .ok_or_else(|| anyhow::anyhow!("campaign source has no starting House"))
             })
             .collect()
     }
 
+    /// Campaign manifest House references are authored VERA IDs compared
+    /// without ASCII case (`docs/en/campaign-manifest.md`; roster matching is
+    /// this function, validation is `CampaignStage::validate_house_names`,
+    /// and `read_grant` rejects a grant target matching the primary House
+    /// case-insensitively), unlike the map's byte-exact native
+    /// `HouseClass::FindIndexByName @ 0x0050C170`. Equal folded entries
+    /// resolve to the first roster position.
     fn authored_house_index(roster: &HouseRoster, name: &str) -> anyhow::Result<u8> {
         roster
             .houses
@@ -399,7 +404,7 @@ pub(super) fn finish_campaign_roster(
         anyhow::ensure!(
             !house.is_human() || !house.multiplay_passive(),
             "campaign role binds passive House '{}'",
-            interner.resolve(house.name())
+            houses.display_name(house.name(), interner)
         );
     }
     let view_house = houses.order().get(view_house).copied();

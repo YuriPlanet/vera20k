@@ -8,21 +8,21 @@ use std::hash::{Hash, Hasher};
 use super::GameEntity;
 use crate::sim::combat::TargetKind;
 
-pub(crate) use vera20k_sim_world::sim::game_entity::distributed_fire_state::DistributedFireCandidate;
-pub(super) use vera20k_sim_world::sim::game_entity::distributed_fire_state::DistributedFireState;
+pub use crate::sim::game_entity::distributed_fire_state::DistributedFireCandidate;
+pub(super) use crate::sim::game_entity::distributed_fire_state::DistributedFireState;
 
 impl GameEntity {
-    pub(crate) fn distributed_fire_candidates(&self) -> &[DistributedFireCandidate] {
+    pub fn distributed_fire_candidates(&self) -> &[DistributedFireCandidate] {
         &self.seldom.distributed_fire.candidates()
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn distributed_fire_history(&self) -> &[Option<TargetKind>] {
+    pub fn distributed_fire_history(&self) -> &[Option<TargetKind>] {
         &self.seldom.distributed_fire.history()
     }
 
     /// GreatestThreat6F8F80..6F8FA5 replaces only candidates/scores, never history.
-    pub(crate) fn replace_distributed_fire_candidates(
+    pub fn replace_distributed_fire_candidates(
         &mut self,
         candidates: Vec<DistributedFireCandidate>,
     ) {
@@ -30,24 +30,24 @@ impl GameEntity {
         self.seldom.distributed_fire.replace_candidates(candidates);
     }
 
-    pub(crate) fn select_distributed_fire_target(&mut self) -> Option<Option<TargetKind>> {
+    pub fn select_distributed_fire_target(&mut self) -> Option<Option<TargetKind>> {
         self.seldom.distributed_fire.select()
     }
 
     /// FireAt6FF872..6FF8EB appends its argument before the class null setter.
-    pub(crate) fn remember_distributed_fire_target(&mut self, target: TargetKind) {
+    pub fn remember_distributed_fire_target(&mut self, target: TargetKind) {
         let _ = self.note_names();
         self.seldom.distributed_fire.remember(target);
     }
 
     /// Outside PointerExpired's control/sensor gate, after the Techno forwards.
-    pub(crate) fn distributed_fire_pointer_expired(&mut self, expired: u64) {
+    pub fn distributed_fire_pointer_expired(&mut self, expired: u64) {
         self.seldom
             .distributed_fire
             .pointer_expired(Some(TargetKind::Entity(expired)));
     }
 
-    pub(crate) fn distributed_fire_references(&self) -> impl Iterator<Item = u64> + '_ {
+    pub fn distributed_fire_references(&self) -> impl Iterator<Item = u64> + '_ {
         self.seldom
             .distributed_fire
             .candidates()
@@ -64,12 +64,12 @@ impl GameEntity {
     /// Load calls NoInit -> Techno6F43AB..6F4410, constructing empty vectors.
     /// Raw saved vector headers have no element swizzles. Clear BEFORE strong
     /// reference restoration; mechanical serde/Clone does not call this.
-    pub(crate) fn clear_distributed_fire_after_load(&mut self) {
+    pub fn clear_distributed_fire_after_load(&mut self) {
         self.seldom.distributed_fire = crate::util::sparse::Sparse::default();
     }
 
     /// Native CRC70C51A..70C599 includes paired order/scores and fired history.
-    pub(crate) fn hash_distributed_fire(&self, hasher: &mut impl Hasher) {
+    pub fn hash_distributed_fire(&self, hasher: &mut impl Hasher) {
         // Preserve existing idle streams; nonempty runtime state is independent.
         if !self.seldom.distributed_fire.candidates().is_empty()
             || !self.seldom.distributed_fire.history().is_empty()
@@ -81,7 +81,7 @@ impl GameEntity {
     }
 }
 
-#[cfg(all(test, tests_sim_c_g))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
     use serde_json::Value;

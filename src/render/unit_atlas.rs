@@ -197,6 +197,9 @@ pub struct UnitAtlasPageStatistics {
 /// per-frame to build unit SpriteInstances. Draws hold it shared, so the
 /// pictures they draw live behind a `RefCell` until [`Self::upload`].
 pub struct UnitAtlas {
+    /// Owned identity token for cross-frame shadow caches that key on immutable
+    /// atlas placements. Dropping this atlas drops the strong count immediately.
+    epoch: Arc<()>,
     /// Texture pages, created by [`Self::upload`] as first-use draws open them.
     pages: Vec<BatchTexture>,
     /// The pictures drawn so far, where they sit, and the keys still to draw.
@@ -286,7 +289,7 @@ enum VoxelModel<'a> {
 /// Buildings keep that identity too: their native loader resolves separate
 /// TurretAnim turret/barrel slots, and the draw consumes their own metadata.
 fn voxel_models<'a>(
-    objects: impl Iterator<Item = &'a crate::sim::game_entity::GameEntity> + 'a,
+    objects: impl Iterator<Item = &'a crate::sim::game_entity_state::GameEntity> + 'a,
     rules: Option<&'a RuleSet>,
     interner: Option<&'a crate::sim::intern::StringInterner>,
 ) -> impl Iterator<Item = VoxelModel<'a>> + 'a {
@@ -339,7 +342,7 @@ pub fn atlas_covers_world(
 /// atlas check asks this of the objects whose look changed.
 pub fn atlas_covers_objects<'a>(
     atlas: Option<&UnitAtlas>,
-    objects: impl Iterator<Item = &'a crate::sim::game_entity::GameEntity> + 'a,
+    objects: impl Iterator<Item = &'a crate::sim::game_entity_state::GameEntity> + 'a,
     rules: Option<&'a RuleSet>,
     interner: Option<&'a crate::sim::intern::StringInterner>,
 ) -> bool {
@@ -647,6 +650,7 @@ impl UnitAtlas {
     /// pictures stay within the device's `max_texture_dim`.
     fn new(max_texture_dim: u32) -> Self {
         Self {
+            epoch: Arc::new(()),
             pages: Vec::new(),
             resident: RefCell::default(),
             covered: UnitAtlasDemand::default(),
@@ -655,6 +659,11 @@ impl UnitAtlas {
             hd_pages: Vec::new(),
             hd_voxels: false,
         }
+    }
+
+    /// Weak epoch token identifying this atlas's immutable placements.
+    pub fn epoch(&self) -> std::sync::Weak<()> {
+        Arc::downgrade(&self.epoch)
     }
 }
 
@@ -1066,7 +1075,9 @@ pub fn admit_world_and_image_models<'i>(
             let Some(object) = rules.object(image) else {
                 continue;
             };
-            if !crate::sim::game_entity::GameEntity::object_uses_voxel(&object.id, object, rules) {
+            if !crate::sim::game_entity_state::GameEntity::object_uses_voxel(
+                &object.id, object, rules,
+            ) {
                 continue;
             }
             let set = if object.category == crate::rules::object_type::ObjectCategory::Aircraft {

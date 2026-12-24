@@ -261,13 +261,13 @@ fn is_addition(name: &str, roots: &[String]) -> bool {
 }
 
 fn read_file(path: &Path) -> Result<IniFile, String> {
-    let size = file_system::metadata(path)
-        .map_err(|error| error.to_string())?
-        .len();
-    if size > FILE_LIMIT {
-        return Err(format!("it is larger than {} MB", FILE_LIMIT >> 20));
-    }
-    let mut bytes = crate::util::content_crypt::read(path).map_err(|error| error.to_string())?;
+    let mut bytes = crate::util::content_crypt::read_bounded(path, FILE_LIMIT).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::FileTooLarge {
+            format!("it is larger than {} MB", FILE_LIMIT >> 20)
+        } else {
+            error.to_string()
+        }
+    })?;
     // The INI reader drops a last line that has no line end, as gamemd's
     // does; a launcher wrote the merged map with one.
     if bytes.last().is_some_and(|last| *last != b'\n') {

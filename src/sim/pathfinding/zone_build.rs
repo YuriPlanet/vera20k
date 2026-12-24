@@ -142,6 +142,8 @@ pub struct HierarchyTempEdge {
 /// (`register_native_hierarchy_pair`). Buckets drain in ascending index order.
 #[doc(hidden)]
 pub struct HierarchyEdgeBuckets {
+    // One ID policy for the level's scanline and bridge edges.
+    wide_ids: bool,
     buckets: Vec<Vec<HierarchyTempEdge>>,
     /// Every pushed edge's bucket and pair, so a repeat is found without
     /// scanning its bucket (large maps hold hundreds per bucket).
@@ -151,7 +153,12 @@ pub struct HierarchyEdgeBuckets {
 impl HierarchyEdgeBuckets {
     #[doc(hidden)]
     pub fn new() -> Self {
+        Self::for_level(false)
+    }
+
+    fn for_level(wide_ids: bool) -> Self {
         Self {
+            wide_ids,
             buckets: vec![Vec::new(); 256],
             pushed: LookupSet::default(),
         }

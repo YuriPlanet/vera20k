@@ -76,7 +76,6 @@ mod store;
 #[cfg(test)]
 pub(crate) use ai::ANIM_MIDDLE_MAX_HEIGHT;
 pub(crate) use bounce::bounce_landing_deck_z;
-pub(crate) use damage_fire::DamageFires;
 pub(crate) use damage_fire::update_building_damage_fire;
 pub(crate) use follow_ups::AnimFollowUp;
 pub(crate) use lifecycle::anim_absolute_coord;
@@ -147,6 +146,28 @@ pub(crate) fn bounce_spawn_count(
     roll_a.wrapping_add(roll_b)
 }
 
+/// Physical SHP frame for a preview of an installed building animation.
+/// Building slots request one cycle of the type's own loop count. Use the
+/// restart frame to skip a construction lead-in. A one-shot or ping-pong
+/// animation has no regular restart, so show its initial frame.
+pub fn building_anim_preview_frame(config: &crate::rules::art_data::AnimTypeRuntimeConfig) -> i32 {
+    let restarts = !config.ping_pong && ai::native_loop_remaining(config.loop_count, 1) > 1;
+    if config.reverse {
+        // Reverse playback starts one stage before the loop end and
+        // restarts at the end itself. The building draws stages relative
+        // to Start. Unbound art has no reliable end yet.
+        let Some((_, end)) = spawn::effective_bounds(config) else {
+            return config.start;
+        };
+        let stage = if restarts { end } else { end.wrapping_sub(1) };
+        config.start.wrapping_add(stage)
+    } else if restarts {
+        config.loop_start
+    } else {
+        config.start
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AnimDrawDetailInput {
     pub frame_rate_below_minimum: bool,
@@ -184,6 +205,10 @@ pub struct AnimTranslucencyInput {
     pub end_frame: i32,
     pub explicit_translucency: i32,
     pub instance_ramp: i32,
+    /// Phobos `AnimClass_DrawIt_Translucency` (`0x00423183` hook): the
+    /// effective `Animatable<TranslucencyLevel>` value (0/25/50/75) when the
+    /// Phobos switch is active. `None` keeps stock DrawIt selection.
+    pub phobos_translucency: Option<i32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -236,6 +261,26 @@ pub fn anim_translucency_selection(input: AnimTranslucencyInput) -> AnimTransluc
         } else {
             0
         };
+        return AnimTranslucencyResult { draw: true, flags };
+    }
+    if let Some(level) = input.phobos_translucency {
+        // Phobos' hook replaces the stock `Translucency=` arm and fallback
+        // with `Animatable<TranslucencyLevel>::Get`: a mapped level (25/50/75)
+        // ORs its flag and stops when the building fade passed 15; a `None`
+        // level (0 or no usable value) falls back to the instance ramp mapping.
+        if level == 0 {
+            match input.instance_ramp {
+                16.. => return AnimTranslucencyResult { draw: false, flags },
+                6..=15 => flags |= 4,
+                1..=5 => flags |= 2,
+                _ => {}
+            }
+            return AnimTranslucencyResult { draw: true, flags };
+        }
+        if input.instance_ramp >= 15 {
+            return AnimTranslucencyResult { draw: false, flags };
+        }
+        flags |= translucency_flag(level);
         return AnimTranslucencyResult { draw: true, flags };
     }
     if input.explicit_translucency > 0 {

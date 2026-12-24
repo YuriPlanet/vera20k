@@ -256,7 +256,6 @@ pub(super) fn ares_launch(
                 &*fog,
                 resolved_terrain,
                 &mut *native_allocated_cell_cursor_slot,
-                &context,
             );
             while let Some(cell) = next_allocated_map_cell_of(
                 playfield_bounds,
@@ -264,7 +263,6 @@ pub(super) fn ares_launch(
                 resolved_terrain,
                 &mut *native_allocated_cell_cursor_slot,
                 &mut cells,
-                &context,
             ) {
                 ares_reveal_cell(
                     object_placement_scope_depth,
@@ -381,12 +379,7 @@ fn ares_reveal_cell(
         return;
     }
     for &(viewer, notify) in viewers {
-        let _seat = crate::sim::world::seat_map_walk(
-            session,
-            &*houses,
-            context.terrain().or(terrain),
-            viewer,
-        );
+        let _seat = crate::sim::world::seat_map_walk(session, &*houses, terrain, viewer);
         apply_reveal_map_cell(
             object_placement_scope_depth,
             occupancy,

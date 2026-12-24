@@ -28,6 +28,7 @@ use crate::sim::combat::{TargetKind, combat_weapon};
 use crate::sim::command::Command;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_state::ModuleSource;
+use crate::sim::game_entity::GameEntityRuntime;
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::mission::MissionType;
@@ -1273,13 +1274,12 @@ impl SimRoutineOracle<'_> {
                         &self.sim.interner,
                         &self.sim.session,
                         &self.sim.houses,
-                        &self.sim.fog,
+                        self.sim.fog.simulation_sight(self.actor_owner),
                         &self.sim.house_alliances,
                         self.sim.map.resolved_terrain.as_ref(),
                         self.rules,
                         entity,
                         status,
-                        self.actor_owner,
                     )
                 } else {
                     crate::sim::world::object_visible_on_known_cell(

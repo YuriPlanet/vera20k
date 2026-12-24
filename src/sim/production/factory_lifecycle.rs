@@ -8,7 +8,7 @@
 //! call settlement only after their successful world effects have committed.
 
 use super::CancelOutcome;
-use super::can_build::{check_build_limit, find_factory};
+use super::can_build::{FactoryRoster, check_build_limit, find_factory};
 use super::factory::{
     AbandonedObject, EnqueueOutcome, FactoryHolder, held_time_to_build,
     held_time_to_build_with_speed, object_time_to_build_with_speed,
@@ -371,20 +371,33 @@ pub(crate) fn enqueue_selected<'k>(
         sim.apply_call_follow_ups(rules, effects);
     }
     let cost = cost_of(&sim.interner, &sim.houses, owner_id, obj, rules);
-    let at_build_limit = check_build_limit(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.type_tech_levels,
-        &sim.production,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.houses,
-        &sim.trigger_runtime,
-        &sim.ext_modules,
-        rules,
-        owner_id,
-        obj,
-    );
+    // A plane already admitted to this queue keeps its place if dock
+    // capacity falls. The producer search above still decides whether it
+    // can start or must wait on hold. Ares has its own combined limit.
+    let promoting_pad_aircraft = force
+        && obj.category == ObjectCategory::Aircraft
+        && obj.airport_bound
+        && !rules.ares_form()
+        && sim
+            .production
+            .factories()
+            .view(owner_id, category)
+            .is_some_and(|factory| factory.object.is_none());
+    let at_build_limit = !promoting_pad_aircraft
+        && check_build_limit(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            rules,
+            owner_id,
+            obj,
+        );
     let outcome = sim.production.enqueue(
         owner_id,
         category,
@@ -1890,36 +1903,51 @@ pub(in crate::sim) fn step_factories_for_frame(
     );
 }
 
-/// `StripClass::Recalculate @ 0x006AA600` over the current player's builds.
-/// HouseClass::Update004F8440 (4F9265..4F92E2) admits the sidebar only for
-/// PlayerPtr; remote Houses still run their superweapon recheck. A type it no
-/// longer keeps ([`Simulation::strip_keeps`]) sends ABANDON (event `0x10`) when it is its
-/// category's active build, whose cameo holds the factory (`0x006AA7B6`),
-/// and ABANDON_ALL (event `0x2E`) when the house has a factory for the
-/// type's kind (`HouseClass::GetPrimaryFactory @ 0x00500510` with build
-/// category 0, so a defense asks the Buildings factory; `0x006AA809..`),
-/// through the existing typed native event dispatcher and
-/// [`cancel_production_notes`]. Every event is decided before any runs.
-///
-/// Local MainTick55DC9E -> ProcessCommandQueues647260 (55DE40) executes
-/// these events in the same binary-frame tail, before increment55DE7E.
-/// Recheck admission is the private House+1FC owner, not a per-frame scan.
-/// No RNG/timer/detach writes occur here; event execution reuses the owning
-/// factory's cancellation/promotion and held-object lifecycle.
-///
-/// EventCtor4C6970 captures the type selector before publication: ABANDON10
-/// at6AA7D5 precedes ABANDON_ALL2E at6AA8C0 for the same rejected cameo.
-/// Reuse the ordinary production encoder; the shared OutList owns admission
-/// and network retiming. Source: original gamemd.exe instructions.
-///
-/// Residual: native sidebar entry order remains separate from the retained
-/// Factory build-type order used here. TAction106 requests this same House
-/// recheck, as every other native +1FC writer does. Unpowered-factory cameo
-/// admission remains a separate existing gap.
-pub(in crate::sim) fn recalculate_strips(
+/// The client lends its links before the frame runs. A cancellation or
+/// promotion can change them while keeping the same factory alive. Apply
+/// those notifications in order without consuming the client's outputs.
+fn recheck_links<'a>(
     sim: &Simulation,
-    rules: &RuleSet,
+    strip: &'a super::ProductionSidebar,
+) -> std::borrow::Cow<'a, [super::ProductionFactoryVisit]> {
+    let mut links = std::borrow::Cow::Borrowed(strip.links.as_slice());
+    for event in sim.lifecycle_outputs.as_slice() {
+        match *event {
+            LifecycleOutput::ProductionFactoryUnlinked {
+                owner,
+                category,
+                construction_order,
+            } if owner == strip.owner => {
+                links.to_mut().retain(|link| {
+                    link.category != category || link.construction_order != construction_order
+                });
+            }
+            LifecycleOutput::ProductionFactoryLinked {
+                owner,
+                type_id,
+                category,
+                construction_order,
+            } if owner == strip.owner => {
+                links.to_mut().push(super::ProductionFactoryVisit {
+                    type_id,
+                    category,
+                    construction_order,
+                });
+            }
+            _ => {}
+        }
+    }
+    links
+}
+
+/// Decide the local player's complete cancellation stream before any
+/// command runs. Starting a successor can construct an object and draw
+/// randomness, so even two lists that empty the same queue can differ.
+pub(in crate::sim) fn recalculate_strips<'r>(
+    sim: &Simulation,
+    rules: &'r RuleSet,
     owner: InternedId,
+    sidebar: Option<&super::ProductionSidebar>,
 ) -> Vec<crate::sim::command::CommandEnvelope> {
     use crate::sim::command::{CommandEnvelope, ProductionEvent};
     let houses = &sim.houses;
@@ -1928,30 +1956,120 @@ pub(in crate::sim) fn recalculate_strips(
     if !houses.get(&owner).is_some_and(|house| house.is_human()) {
         return Vec::new();
     }
+    let independent = rules.general.per_factory_queues;
     let mut abandons = Vec::new();
-    for candidate in production.plan_strip_recheck(owner, rules.general.per_factory_queues) {
-        let object = sim.interner.object_type_in_category(
-            candidate.type_id,
-            candidate.category.object_category(),
-            rules,
-        );
-        if let Some(object) = object
-            && !sim.strip_keeps(rules, owner, object)
-            && let Some(selection) = super::ProductionSelection::for_type(rules, object)
-        {
-            abandons.push((
+    let mut roster = None;
+    let mut reject =
+        |object: &'r crate::rules::object_type::ObjectType, linked: bool, has_factory: bool| {
+            if !linked && !has_factory {
+                return;
+            }
+            // Walk the house's factories only once, and only for a relevant entry.
+            let factories = roster.get_or_insert_with(|| {
+                FactoryRoster::of(&sim.substrate.entities, &sim.interner, houses, rules, owner)
+            });
+            if super::production_tech::strip_refusal_among(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                production,
+                session,
+                &sim.debug_tools,
+                houses,
+                &sim.trigger_runtime,
+                &sim.ext_modules,
+                rules,
+                owner,
+                factories.as_ref(),
+                object,
+            )
+            .is_some()
+            {
+                abandons.push((object, linked, has_factory));
+            }
+        };
+    if let Some(strip) = sidebar.filter(|_| !independent) {
+        // Include rejected entries that currently have no queued copy.
+        // A link can outlive its original product, but not the factory.
+        let links = recheck_links(sim, strip);
+        for &id in strip.order.iter() {
+            let Some(object) = sim
+                .interner
+                .object_type_in_category(id.id, id.category, rules)
+            else {
+                continue;
+            };
+            let category = production_category_for_object(object);
+            let linked = links.iter().any(|link| {
+                link.category == category
+                    && link.type_id == id.id
+                    && production
+                        .factories()
+                        .view(owner, category)
+                        .is_some_and(|factory| {
+                            factory.construction_order() == link.construction_order
+                        })
+            });
+            reject(
+                object,
+                linked,
+                production.has_strip_factory(owner, category),
+            );
+        }
+    } else {
+        // Separate factory queues include waiting demands with no house
+        // factory. Keep their own admission and cancellation order.
+        for candidate in production.plan_strip_recheck(owner, independent) {
+            if let Some(object) = sim.interner.object_type_in_category(
                 candidate.type_id,
-                selection,
-                candidate.active_in_own_factory,
-                candidate.has_kind_factory,
-            ));
+                candidate.category.object_category(),
+                rules,
+            ) {
+                reject(
+                    object,
+                    candidate.active_in_own_factory,
+                    candidate.has_kind_factory,
+                );
+            }
+        }
+        if !independent && abandons.len() > 1 {
+            // No client strip (headless or before the first projection).
+            // Insert rejected purchases using the same keys as new buttons.
+            let mut keys: Vec<(ProductionCategory, super::CameoKey)> = Vec::new();
+            for i in 0..abandons.len() {
+                let object = abandons[i].0;
+                let tab = match production_category_for_object(object) {
+                    ProductionCategory::Aircraft | ProductionCategory::Ship => {
+                        ProductionCategory::Vehicle
+                    }
+                    other => other,
+                };
+                let key = sim.production_cameo_key(
+                    rules,
+                    owner,
+                    object,
+                    sim.cost_of(owner, object, rules),
+                    object.ui_name.clone().unwrap_or_default(),
+                );
+                let at = keys
+                    .iter()
+                    .position(|(old_tab, old)| {
+                        tab < *old_tab || (tab == *old_tab && key.inserts_before(old))
+                    })
+                    .unwrap_or(i);
+                keys.insert(at, (tab, key));
+                abandons[at..=i].rotate_right(1);
+            }
         }
     }
     let mut events = Vec::new();
     let execute_tick = session.tick().saturating_add(1);
-    for (_, selection, own_factory, kind_factory) in abandons {
+    for (object, linked, kind_factory) in abandons {
+        let Some(selection) = super::ProductionSelection::for_type(rules, object) else {
+            continue;
+        };
         for event in [
-            own_factory.then_some(ProductionEvent::Abandon),
+            linked.then_some(ProductionEvent::Abandon),
             kind_factory.then_some(ProductionEvent::AbandonAll),
         ]
         .into_iter()

@@ -24,6 +24,7 @@
 //! - `sim_navigation_rebuild.rs` — post-load caches, path/zone grids, wall damage
 //! - `sim_frame_upkeep.rs` — vision and fog, building-down visits, wakes, hash cadence
 
+pub use vera20k_sim_world::sim::world::world_state::ChangedLooks;
 pub use vera20k_sim_world::sim::world::world_state::CommandQueueRoute;
 pub(crate) mod authored_load_host;
 mod replay_hooks;
@@ -42,6 +43,7 @@ mod crash;
 mod death_frames;
 mod disk_laser;
 pub use disk_laser::DiskLaserObservation;
+pub(crate) use disk_laser::{DiskLasers, construct_disk_laser, fire_disk_laser};
 #[cfg(all(test, tests_sim_world_c_o))]
 mod disk_laser_tests;
 #[cfg(any(test, feature = "test-support"))] // shared by test groups
@@ -101,6 +103,7 @@ pub use network_commands::{
     NetworkCommandQueues, NetworkInterruption, NetworkQueueContext, NetworkQueueError,
     NetworkQueuePass, NetworkQueues,
 };
+pub(crate) use type_tech_levels::set_object_type_tech_level;
 pub use type_tech_levels::TypeTechLevels;
 // The sound target the audio reads, kept in `vera20k-sim-world` so the audio
 // does not depend on this crate.
@@ -109,11 +112,15 @@ pub use vera20k_sim_world::sim::world::TriggerSoundTarget;
 mod unit_follows_tests;
 #[cfg(all(test, tests_sim_world_t_z))]
 mod unit_unlimbo_tests;
-pub(crate) use sinking::{LivingSinkTrigger, SinkingState, begin_ice_sinking};
+pub(crate) use sinking::{LivingSinkTrigger, begin_ice_sinking};
+#[cfg(test)]
+pub(crate) use vera20k_sim_world::sim::world::ares_prism_forwarding_state::AresPrismForwarding;
+#[cfg(test)]
+pub(crate) use vera20k_sim_world::sim::world::sinking_state::SinkingState;
+mod atlas_world;
 pub mod edge_cell;
 mod gap_generator;
-pub(crate) use gap_generator::GapGeneratorRuntime;
-pub(crate) use gap_generator::LastOperational;
+pub(crate) use gap_generator::{GapGeneratorRuntime, create_building_gap_on_grand_opening};
 mod house_base;
 #[cfg(all(test, tests_sim_world_c_o))]
 mod house_cheer_tests;
@@ -160,9 +167,6 @@ mod object_sound;
 pub use object_sound::{ambient_sound_owner, object_sound_object};
 mod turret_rotate_sound;
 pub(crate) use move_sound::{MoveSoundPlan, MoveSoundState, PostMovePlan};
-pub(crate) use playfield_membership::PlayfieldMembership;
-pub(crate) use selection_voice::DeployVoiceSuppression;
-pub(crate) use turret_rotate_sound::TurretRotateLatch;
 pub use turret_rotate_sound::turret_rotate_sound_techno;
 #[cfg(all(test, tests_sim_world_c_o))]
 mod main_sound_identity_tests;
@@ -174,7 +178,7 @@ mod playfield_membership;
 mod rally_cell_input;
 mod rocket_flight;
 pub use frame_error::FrameAdvanceError;
-pub(crate) use world_orders::CapturedInfantryType;
+pub use crate::sim::vehicle_theft::StockVehicleThiefAction;
 pub use world_orders::EngineerBuildingAction;
 pub use world_orders::HealArmKeys;
 pub use world_orders::InfiltrateAction;
@@ -196,13 +200,10 @@ mod trigger_camera_tests;
 mod trigger_explosion;
 mod trigger_strikes;
 pub(crate) use shroud_refresh::{HumanPlayerClients, ParanoidMaps};
-pub(crate) use techno_ai::AresPrismForwarding;
 pub use techno_ai::ObjectAiCtx;
 pub use techno_ai::PassiveScan;
-pub(crate) use techno_ai::PatrolPost;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use techno_ai::PendingBuildingFire;
-pub(crate) use techno_ai::PrismSupport;
 pub(crate) use techno_ai::direct_greatest_threat;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use techno_ai::dispatch_foot_mission;
@@ -300,7 +301,6 @@ pub use test_hooks::{
 };
 #[cfg(all(test, any(tests_sim_world_t_z, tests_sim_trigger)))]
 pub(in crate::sim) mod voxel_meteor_tests;
-pub(crate) use crash::CrashLatch;
 pub(crate) use display_registry::entity_layer;
 pub use lifecycle::LifecycleOutput;
 pub(crate) use lifecycle::object_get_coords_cell;
@@ -317,10 +317,9 @@ pub use object_entry::{EntryReadContext, FootEntryReceiver, entry_reads};
 pub use substrate::DeferredDeleteQueue;
 pub use substrate::{DeferredDeleteTicket, ObjectKind, ObjectSubstrate};
 pub use substrate::{EnterOrderCounter, StableIdCursor};
-pub(crate) use vera20k_sim_order::sim::logic_vector::LogicVector;
+pub use vera20k_sim_order::sim::logic_vector::LogicVector;
 pub use world_map::WorldMap;
-pub(in crate::sim) use world_spawn::TypeProjectionWrite;
-pub(crate) use world_spawn::{CrushableFacts, MoverFacts};
+pub(crate) use world_spawn::MoverFacts;
 pub use world_spawn::TypeFacts;
 pub use world_spawn::{GeneratedTechnoInitError, GeneratedTechnoInitTable};
 
@@ -403,15 +402,6 @@ pub struct TickResult {
     /// their synchronous reader boundary; the frame finalizer also rebuilds
     /// the projection before committing the frame for subsequent ticks.
     pub bridge_state_changed: bool,
-}
-
-/// What [`Simulation::take_looks`] reports.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChangedLooks {
-    /// Entities stored since, or given a new owner, type or disguise.
-    pub entities: crate::sim::Touched,
-    /// Anims stored since, or given a new colour remap or type.
-    pub anims: crate::sim::Touched,
 }
 
 /// The master spine retains its admitted command batch for the live recorder.
@@ -793,7 +783,7 @@ pub(crate) use sim_navigation_rebuild::rebuild_dynamic_navigation;
 pub(crate) use sim_navigation_rebuild::rebuild_dynamic_navigation_full;
 #[cfg(any(test, feature = "test-support"))]
 pub use sim_navigation_rebuild::rebuild_zone_grid;
-pub(crate) use sim_object_admission::emit_debris_voxel;
+pub(crate) use sim_object_admission::{announce_incoming, emit_debris_voxel};
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use sim_state_access::assess_power_for_test;
 pub use sim_state_access::bind_shared_cell_dummy;
@@ -1318,7 +1308,7 @@ pub struct Simulation {
     pub(crate) kamikaze: crate::sim::kamikaze::KamikazeTracker,
     /// DiskLaser Save4A7C10 retains delayed shots; emitted LaserDraws remain
     /// copied presentation facts. This owner has no Logic/Display membership.
-    disk_lasers: disk_laser::DiskLasers,
+    pub(crate) disk_lasers: disk_laser::DiskLasers,
     /// The map's isometric playfield diamond ([Map] Size width + the raw
     /// LocalSize rect), set at map init. Threaded into the cell-rect occupancy
     /// validator's final playfield-corner test (the engine diamond, not a
@@ -1865,6 +1855,10 @@ impl ObjectSubstrate {
 #[cfg(all(test, any(tests_sim_world_t_z, tests_sim_world_p_s, tests_sim_t_z)))]
 #[path = "world_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(all(test, tests_sim_world_t_z))]
+#[path = "tanya_c4_path_tests.rs"]
+mod tanya_c4_path_tests;
 
 #[cfg(all(test, tests_sim_world_p_s))]
 #[path = "smudge_integration_tests.rs"]

@@ -76,6 +76,7 @@ lang: zh-CN
 - [阵型线](formation-line.md)：按住 F 并用左键拖拽，把一队单位沿所画直线排开。
 - [生命条显示模式](health-bars.md)：客户端选项 `[VERA] HealthBars=`。
 - [RA2 模式](ra2-mode.md)：在选项中勾选，下次启动即玩原版《红色警戒2》。
+- [修正原版游戏性 bug](original-bug-fixes.md)介绍了开启这项遭遇战选项后会修正哪些问题。
 - [大厅玩家颜色](skirmish-colors.md)：大厅列出的三十种颜色，以及供 mod 自定义的 `[SkirmishColors]`。
 - [界面布局](interface-layout.md)：`veraui.ini`，供 mod 自定义侧边栏、命令栏及其各部件的位置。
 - [VERA AI](vera-ai.md)：遭遇战与联机对局所玩的更强电脑对手，以及把原版游戏 AI 换回来的选项框。

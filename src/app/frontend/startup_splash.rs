@@ -202,6 +202,11 @@ impl StartupSplashPresentation {
         self.hold.mark_presented(now);
     }
 
+    /// Whether a present reached the screen and anchored the hold deadline.
+    pub fn hold_armed(&self) -> bool {
+        self.hold.deadline.is_some()
+    }
+
     pub fn is_active(&self, now: Instant) -> bool {
         self.hold.is_active(now)
     }

@@ -96,8 +96,7 @@ chain; see [remaining work](ares-remaining.md).
   footprints from art `Foundation=` like the tech buildings.
 - The dialog's Urban Areas box is `RandomMapSetupControl::UrbanAreas5000`
   at Ares' resource rect, with `GUI:UrbanAreas` and `STT:RMGUrbanAreas`. VERA's
-  Advanced view puts its seventh slider there, so the box shows in the basic
-  view only.
+  tabs put their seventh row there, so the box shows on the Map tab only.
 
 ## Residuals
 

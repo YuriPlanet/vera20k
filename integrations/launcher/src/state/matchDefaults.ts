@@ -21,11 +21,9 @@ function decode(snapshot: GameOptions): MatchDefaults | null {
   }
   if (!isSpeed(speed) || (difficulty !== 0 && difficulty !== 1 && difficulty !== 2)) return null;
   const offlineCheats = snapshot.matchDefaults?.offlineCheats;
-  const originalAi = snapshot.matchDefaults?.originalAi ?? snapshot.rows.find(r => r.id === 'OriginalAi')?.value;
   return {
     gameSpeed: speed, difficulty,
     ...(typeof offlineCheats === 'boolean' && { offlineCheats }),
-    ...(typeof originalAi === 'boolean' && { originalAi }),
   };
 }
 
@@ -56,7 +54,7 @@ export function acceptMatchDefaults(target: OptionsTarget, snapshot: GameOptions
   // A full read or a committed edit takes precedence over an older startup read.
   pending = null;
   const defaults = decode(snapshot);
-  state.engine.matchDefaults = defaults ? { ...defaults, target: key, revision: snapshot.revision } : null;
+  state.engine.matchDefaults = defaults ? { ...defaults, target: key } : null;
   // Import once. Later profile reads and changes made in other modes
   // must never replace a player's existing setup.
   if (!defaults) return;
@@ -67,20 +65,6 @@ export function acceptMatchDefaults(target: OptionsTarget, snapshot: GameOptions
     state.campaign.cheats ??= defaults.offlineCheats;
     state.skirmish.cheats ??= defaults.offlineCheats;
   }
-}
-
-// Original AI only affects skirmishes. Keep its single owner in the game
-// profile, including when a player starts through the game's own menu.
-export async function writeOriginalAi(value: boolean): Promise<boolean> {
-  const target = selected();
-  const previous = state.engine.matchDefaults;
-  if (!target || !previous || currentDefaults()?.originalAi === undefined) return false;
-  const result = await gameOptions(target, {
-    revision: previous.revision, changes: { OriginalAi: value },
-  });
-  if (identity(target) !== identity(selected())) return false;
-  acceptMatchDefaults(target, result);
-  return result.rulesChanged;
 }
 
 async function readProfile(target: OptionsTarget): Promise<GameOptions> {

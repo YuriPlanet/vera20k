@@ -145,32 +145,16 @@ pub fn decode_ui_pcx(bytes: &[u8]) -> Result<PcxFile, AssetError> {
 /// Decode an artwork path admitted by the client theme reader.
 pub fn read_client_png(path: &Path) -> Option<image::RgbaImage> {
     let decode = || -> anyhow::Result<_> {
-        // Before reading: a file the page keeps is read whole.
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        anyhow::ensure!(
-            crate::util::file_system::metadata(path)?.len() <= MAX_UI_ART_BYTES as u64,
-            "UI picture file is too large"
-        );
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        let bytes = crate::util::file_system::read_shared(path)?;
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let bytes = {
-            use std::io::Read;
-            let file = std::fs::File::open(path)?;
-            let mut bytes = Vec::new();
-            file.take(MAX_UI_ART_BYTES as u64 + 1)
-                .read_to_end(&mut bytes)?;
-            bytes
-        };
-        let bytes = if crate::util::content_crypt::is_encrypted(&bytes) {
-            crate::util::content_crypt::decrypt_read(path, bytes.to_vec(), Some(MAX_UI_ART_BYTES as u64))?.into()
-        } else {
-            bytes
-        };
-        anyhow::ensure!(
-            bytes.len() <= MAX_UI_ART_BYTES,
-            "UI picture file is too large"
-        );
+        let bytes =
+            crate::util::content_crypt::read_bounded(path, MAX_UI_ART_BYTES as u64).map_err(
+                |error| {
+                    if error.kind() == std::io::ErrorKind::FileTooLarge {
+                        anyhow::anyhow!("UI picture file is too large")
+                    } else {
+                        error.into()
+                    }
+                },
+            )?;
         if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
             // A WebP twin (`picture_file::find_picture`): validate header
             // dimensions before allocating the canvas inside `FrameStream`.

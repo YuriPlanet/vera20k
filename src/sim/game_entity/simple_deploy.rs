@@ -5,7 +5,7 @@ use super::GameEntity;
 use crate::sim::anim_class::AnimId;
 use std::hash::{Hash, Hasher};
 
-pub(crate) use vera20k_sim_world::sim::game_entity::simple_deploy_state::DeployAttachment;
+pub use crate::sim::game_entity::simple_deploy_state::DeployAttachment;
 
 impl GameEntity {
     /// Unit746DB0: either transition byte, independent of deployed6E0.
@@ -20,7 +20,7 @@ impl GameEntity {
     }
 
     ///739BDC/739DC0 retain the constructed Anim until pointer expiry.
-    pub(crate) fn retain_deploy_anim(&mut self, anim: AnimId) {
+    pub fn retain_deploy_anim(&mut self, anim: AnimId) {
         self.seldom.deploy_attachment.retain_anim(anim);
     }
 
@@ -33,14 +33,14 @@ impl GameEntity {
     }
 
     /// Techno710410 (710443..71044E) /70794C clear only the matching pointer.
-    pub(crate) fn expire_deploy_anim(&mut self, anim: AnimId) {
+    pub fn expire_deploy_anim(&mut self, anim: AnimId) {
         if self.seldom.deploy_attachment.deploy_anim() == Some(anim) {
             self.seldom.deploy_attachment.take_anim();
         }
     }
 
     /// Techno destructor6F467F takes the retained animation for UnInit.
-    pub(crate) fn take_deploy_anim(&mut self) -> Option<AnimId> {
+    pub fn take_deploy_anim(&mut self) -> Option<AnimId> {
         // Without an animation the sparse slot stays empty.
         self.deploy_anim()?;
         self.seldom.deploy_attachment.take_anim()
@@ -51,23 +51,23 @@ impl GameEntity {
     }
 
     /// The deploy's landing request (`0x00739B2C`).
-    pub(crate) fn request_landing_for_deploy(&mut self) {
+    pub fn request_landing_for_deploy(&mut self) {
         self.seldom.deploy_attachment.request_landing(true);
     }
 
     /// The Jumpjet's clear of the landing request: its touchdown
     /// (`0x0054CA75`) and `Move_To`'s lift (`0x0054B46D`).
-    pub(crate) fn clear_landing_for_deploy(&mut self) {
+    pub fn clear_landing_for_deploy(&mut self) {
         self.seldom.deploy_attachment.request_landing(false);
     }
 
     /// A fixture's landing request.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_landing_for_deploy(&mut self, landing: bool) {
+    pub fn set_landing_for_deploy(&mut self, landing: bool) {
         self.seldom.deploy_attachment.request_landing(landing);
     }
 
-    pub(crate) fn hash_deploy_attachment(&self, hasher: &mut impl Hasher) {
+    pub fn hash_deploy_attachment(&self, hasher: &mut impl Hasher) {
         self.seldom.deploy_attachment.deploy_anim().hash(hasher);
         self.seldom
             .deploy_attachment

@@ -1,5 +1,7 @@
 //! State that `ares_firestorm` owns.
 
+use crate::rules::object_type::ObjectType;
+
 /// A straight piece (connected north and south, or east and west) shows
 /// neither anim.
 pub const STRAIGHT_PIECES: [u32; 2] = [0b0101, 0b1010];
@@ -38,4 +40,22 @@ impl FirestormWallFrame {
         self.0 = frame;
         changed
     }
+}
+
+/// The powered frames follow the 32 unpowered ones.
+pub const ACTIVE_FRAME_OFFSET: u32 = 32;
+
+/// Every [`FirestormWallFrame`](vera20k_sim_world::sim::ares_firestorm_state::FirestormWallFrame) a section of `object` can show: its four
+/// connections unpowered, then the same powered. `None` for a type that is
+/// not a `Firestorm.Wall`.
+pub fn firewall_body_frames(object: &ObjectType) -> Option<impl Iterator<Item = u16>> {
+    is_firewall_type(object).then(|| {
+        let powered = ACTIVE_FRAME_OFFSET as u16;
+        (0..=0xF).chain(powered..=powered + 0xF)
+    })
+}
+
+/// The section's type: BuildingTypeExt `Firestorm.Wall`.
+pub fn is_firewall_type(object: &ObjectType) -> bool {
+    object.building_type_ext().firestorm_wall
 }

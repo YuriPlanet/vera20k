@@ -5,6 +5,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::rules::vera_ai::{AiProfile, BrainTuning};
 use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
 use crate::sim::command::Command;
+use crate::sim::game_entity::GameEntityRuntime;
 use crate::sim::house_state::HouseDifficulty;
 use crate::sim::intern::InternedId;
 use crate::sim::vera_commander::army::ArmyState;

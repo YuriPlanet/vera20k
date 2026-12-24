@@ -389,6 +389,7 @@ impl PerformanceOverlay {
             _pad: 0.0,
             native_z_origin_y: 0.0,
             native_z_pan: 0.0,
+            subpixel_offset: [0.0; 2],
         };
         gpu.queue()
             .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&camera));

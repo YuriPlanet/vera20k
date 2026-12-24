@@ -137,8 +137,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::map::entities::EntityCategory;
-use crate::rules::object_type::ObjectType;
-use crate::rules::ruleset::{HouseCostFactors, RuleSet};
+use crate::rules::ruleset::HouseCostFactors;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
 use crate::sim::houses::Houses;
@@ -146,12 +145,12 @@ use crate::sim::intern::InternedId;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 
-pub(crate) use vera20k_sim_world::sim::house_tracking_state::InfantryTrackingLatches;
 pub use vera20k_sim_world::sim::house_tracking_state::{
     FactorySlot, ForceKind, ForceValueFacts, TrackingFacts,
 };
 
 mod phobos;
+pub(crate) use phobos::PhobosLimboControl;
 pub(crate) use phobos::begin_phobos_map_objects;
 pub(crate) use phobos::finish_phobos_map_objects;
 pub(crate) use phobos::phobos_tracking_before_limbo;
@@ -160,27 +159,10 @@ pub(crate) use phobos::phobos_tracking_begin_uninit;
 pub(crate) use phobos::phobos_tracking_change_owner;
 pub(crate) use phobos::phobos_tracking_end_uninit;
 pub(crate) use phobos::settle_phobos_limbo_control;
-pub(crate) use phobos::{PhobosLimboControl, PhobosPlacement};
 
 /// House counts and the infantry latches that gate them are written together.
-pub(super) struct TrackingWrite(());
-const WRITE: TrackingWrite = TrackingWrite(());
-
-/// The Ares `FactoryPlant.Multiplier` an object of class `category` and type
-/// `ty` retains beside its facts (`AresPart::factory_plant_multiplier`): the
-/// type's, for a priced object in a game read the Ares way, unless it is the
-/// neutral 1.0, which an unset one reads as.
-pub(crate) fn retained_plant_multiplier(
-    category: EntityCategory,
-    ty: &ObjectType,
-    rules: &RuleSet,
-) -> Option<crate::util::native_x87::NativeF64Bits> {
-    if !rules.ares_form() || category == EntityCategory::Structure {
-        return None;
-    }
-    let multiplier = ty.ares_production().factory_plant_multiplier();
-    (multiplier != crate::util::native_x87::NativeF64Bits::ONE).then_some(multiplier)
-}
+pub(super) use vera20k_sim_world::sim::authority_tokens::TrackingWrite;
+const WRITE: TrackingWrite = TrackingWrite::issue();
 
 /// `HouseClass+0x160A8`, `+0x160AC` and `+0x160B0`, which the constructor
 /// zeroes (`0x004F5DB4..0x004F5DC0`).

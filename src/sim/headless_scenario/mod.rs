@@ -41,8 +41,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::drivers::SimDrivers;
 use crate::sim::intern::InternedId;
 use crate::sim::scenario_bootstrap::{
-    AuthoredCampaignStart, FreshScenarioPrefix, FreshScenarioPrefixError, MatchLaunchDescriptor,
-    ScenarioBootstrapRng,
+    AuthoredCampaignStart, FreshScenarioPrefix, MatchLaunchDescriptor, ScenarioBootstrapRng,
 };
 use crate::sim::scenario_session::{ScenarioDescriptor, ScenarioGameMode, TiberiumFlags};
 use crate::sim::world::Simulation;
@@ -256,6 +255,7 @@ pub fn load_replay_start(
         None,
         None,
         Some(startup.tiberium_flags()),
+        startup.smudge_placement(),
     )
     .map_err(anyhow::Error::from)
 }
@@ -674,6 +674,7 @@ pub fn load_with_mod_module(
         None,
         Some(module),
         None,
+        crate::sim::smudge_grid::MapSmudgePlacement::Authored,
     )
     .map_err(|error| error.to_string())
 }
@@ -735,6 +736,7 @@ fn load_with_assets(
         process_rules,
         None,
         None,
+        crate::sim::smudge_grid::MapSmudgePlacement::Authored,
     )
 }
 
@@ -752,6 +754,7 @@ fn load_with_inputs(
     process_rules: Option<&mut crate::rules::process_owner::NativeRulesProcessOwner>,
     mod_module: Option<&[u8]>,
     recorded_tiberium: Option<TiberiumFlags>,
+    smudge_placement: crate::sim::smudge_grid::MapSmudgePlacement,
 ) -> Result<HeadlessScenario, HeadlessLoadError> {
     let (slot_launch, campaign, manifest, campaign_speed, logical_map) = match launch {
         HeadlessLaunch::Slots(launch) => (Some(launch), None, None, None, None),
@@ -965,14 +968,8 @@ fn load_with_inputs(
     let bootstrap_rng = ScenarioBootstrapRng::new(seed);
     let (mut sim, scenario_prefix_projection) = bootstrap_rng
         .into_fresh_staged_simulation(&descriptor, prefix)
-        .map_err(|error| match (manifest, &error) {
-            (Some(stage), FreshScenarioPrefixError::DuplicateCampaignHouse(_)) => {
-                HeadlessLoadError::Manifest(stage.map_error(
-                    error.to_string(),
-                    "Give every entry in the map's [Houses] list a distinct name",
-                ))
-            }
-            _ => HeadlessLoadError::Runtime(format!("stage authored Simulation: {error}")),
+        .map_err(|error| {
+            HeadlessLoadError::Runtime(format!("stage authored Simulation: {error}"))
         })?;
     // CreateHouses687FCE..688092 gives WOL humans their node name; other
     // modes use "<human player>". The House owner hashes that native identity,
@@ -1099,7 +1096,8 @@ fn load_with_inputs(
     };
     let signed_new_ini_format = map.basic.new_ini_format.unwrap_or(0);
     let cliff_back_impassability = rules.general.cliff_back_impassability;
-    let resolved_terrain = crate::sim::runtime::finalize_and_populate_staged_authored_scenario(
+    crate::sim::runtime::finalize_and_populate_staged_authored_scenario(
+        crate::sim::runtime::ScenarioPurpose::Play,
         &mut sim,
         &mut map,
         terrain_fill,
@@ -1115,6 +1113,7 @@ fn load_with_inputs(
         &descriptor.theater,
         bridge_mode,
         &descriptor,
+        smudge_placement,
         |sim, rules| {
             if let Some(launch) = slot_launch {
                 crate::sim::scenario_bootstrap::initialize_skirmish_launch_houses(
@@ -1138,7 +1137,7 @@ fn load_with_inputs(
             &map,
             &house_roster,
             &rules,
-            &resolved_terrain,
+            None,
             launch,
             projection,
         );
@@ -1188,6 +1187,10 @@ fn load_with_inputs(
     }
     sim.publish_scenario_started();
     sim.attach_drivers(plugins.drivers());
+    #[cfg(any(test, feature = "test-support"))]
+    if plugins.driverless_for_test() {
+        sim.run_teams_without_scripts_for_test();
+    }
     Ok(HeadlessScenario {
         runtime: crate::sim::runtime::SimRuntime {
             simulation: sim,
@@ -1239,6 +1242,14 @@ pub trait ScenarioPlugins {
 
     /// The drivers the loaded world runs with.
     fn drivers(&self) -> SimDrivers;
+
+    /// Whether this load is a driverless test scene: its teams run without
+    /// the scripts on purpose, reported and logged instead of stopping a
+    /// debug build.
+    #[cfg(any(test, feature = "test-support"))]
+    fn driverless_for_test(&self) -> bool {
+        false
+    }
 }
 
 /// A load's prepared modules: their `on_rules` runs at their rules layers,
@@ -1292,6 +1303,10 @@ impl ScenarioPlugins for NoPlugins {
             ext: None,
             teams: None,
         }
+    }
+
+    fn driverless_for_test(&self) -> bool {
+        true
     }
 }
 
@@ -1809,7 +1824,7 @@ mod retail_construction_tests {
             [ordinary_id, alias_id]
         );
         let warhead_ref = loaded.intern("HE");
-        loaded.commit_direct_terrain_damage_receiver(
+        loaded.commit_direct_damage_receiver(
             rules,
             Some(rules.overlay_registry()),
             crate::sim::combat::TerrainDamageEvent {
@@ -1821,8 +1836,8 @@ mod retail_construction_tests {
                 distance_leptons: 0,
                 warhead_ref,
                 near_center_ic_isolation_eligible: false,
+                ignore_defenses: true,
             },
-            true,
             &mut Default::default(),
         );
         assert_eq!(
@@ -2747,6 +2762,7 @@ mod launch_special_flags_tests {
             None,
             None,
             Some(TiberiumFlags::NETWORK_PREGAME),
+            crate::sim::smudge_grid::MapSmudgePlacement::Authored,
         )
         .unwrap();
         let log =

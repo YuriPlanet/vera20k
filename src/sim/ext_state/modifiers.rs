@@ -96,6 +96,35 @@
 //!   (`app::presentation::lighting::custom_tint`) ORs the colour's RGB565
 //!   word into theirs and adds the intensity, the same for every viewer
 //!   ([`GameEntity::module_tint`]). Nothing in the simulation reads it.
+//! - `PrimaryWeapon` and `SecondaryWeapon` (0.6.14): the weapon GetWeapon
+//!   answers for the object's own slot 0 or 1 at every rank
+//!   (`combat_weapon::own_weapon`), so SelectWeapon, range, targeting,
+//!   GetFireError and FireAt read one weapon. The slot keeps its FLH. A
+//!   building upgrade's or occupant's weapon still comes first; a gattling
+//!   or gunner type's slots past 1 keep theirs. The managers a type gets at
+//!   construction (capture, temporal, parasite, spawn, airstrike) stay the
+//!   type's: a weapon that needs one the object lacks does nothing with it.
+//! - `DisableTargeting` (0.6.14): Greatest_Threat
+//!   (`combat::greatest_threat`) answers no target and ShouldRetaliate no.
+//!   Orders, scripts and modules still assign targets, and a target held
+//!   already stays.
+//! - `Targetable` (0.6.14): 0 makes GetFireError against the object answer
+//!   ILLEGAL (`combat::fire_error`), so scans skip it, nothing fires at it
+//!   and holders drop it within 16 frames. The attack cursor needs it too.
+//! - `Selectable` (0.6.14): 0 refuses CanBeSelected
+//!   (`world_commands::selection`) and takes the object out of the selection
+//!   when it starts.
+//! - `IgnoreOrders` (0.6.14): IsControllable answers no to the player's
+//!   input, and the command receiver refuses every order that names the
+//!   object as its actor (`Simulation::apply_command`), a module's too, with
+//!   `RefuseReason.IgnoresOrders`. Trigger actions, scripts and module
+//!   actions still move it.
+//! - `TurretIdleFacing` and `TurretTurnLimit` (0.6.14): Facing_Update of a
+//!   unit with a turret (`movement::turret`). The first is where an idle
+//!   turret rests, from the hull's heading, instead of the hull's heading or
+//!   the move destination. The second keeps the turret within that angle of
+//!   the hull: aims are cut to it, a turning hull carries the turret along,
+//!   and a standing unit whose target lies outside turns its hull.
 //!
 //! Each stage starts from the Phobos AttachEffect product (1.0 without
 //! Phobos), scales it by `1 + sum of additions` (an additive property:
@@ -158,7 +187,7 @@ use vera20k_sim_world::sim::ext_state::modifiers_state::FIXED_ONE;
 pub(crate) use vera20k_sim_world::sim::ext_state::modifiers_state::Immunity;
 pub use vera20k_sim_world::sim::ext_state::modifiers_state::ModifierOp;
 use vera20k_sim_world::sim::ext_state::modifiers_state::Terms;
-pub use vera20k_sim_world::sim::ext_state::modifiers_state::{ModifierTerms, Stat};
+pub use vera20k_sim_world::sim::ext_state::modifiers_state::{ModifierTerms, ModuleTurret, Stat};
 
 /// Most modifiers one module origin may hold at once (open question 13).
 pub const MAX_MODIFIERS_PER_ORIGIN: usize = 4096;
@@ -203,215 +232,6 @@ fn scaled_rate(native: u16, factor: f64) -> u16 {
     ((f64::from(signed) * factor) as i32).clamp(1, i32::from(i16::MAX)) as u16
 }
 
-impl GameEntity {
-    /// Active modifiers on this object from `origin` in `group`,
-    /// including modifiers whose terms leave the stat unchanged.
-    pub fn module_modifier_count(&self, origin: ModuleSource, group: i32) -> usize {
-        self.module_terms()
-            .and_then(|terms| terms.group_counts().get(&(origin, group)))
-            .copied()
-            .unwrap_or(0)
-    }
-
-    /// `stage` (the Phobos value for `stat`) with this object's module
-    /// modifiers applied; `stage` itself when none touches `stat`.
-    pub(crate) fn with_module_modifiers(&self, stat: Stat, stage: f64) -> f64 {
-        self.module_terms()
-            .and_then(|terms| terms.applied(stat, stage))
-            .unwrap_or(stage)
-    }
-
-    /// A flag stage with this object's module modifiers applied.
-    fn with_module_flag(&self, stat: Stat, phobos: bool) -> bool {
-        match self.module_terms() {
-            None => phobos,
-            Some(terms) => terms
-                .applied(stat, if phobos { 1.0 } else { 0.0 })
-                .map_or(phobos, |value| value != 0.0),
-        }
-    }
-
-    /// The firepower stage of FireAt's damage build: Phobos' AttachEffect
-    /// product and the module modifiers.
-    pub(crate) fn effect_firepower_multiplier(&self) -> f64 {
-        self.with_module_modifiers(Stat::Firepower, stat_phobos(Stat::Firepower, self))
-    }
-
-    /// The speed stage of GetCurrentSpeed: Phobos' AttachEffect product and
-    /// the module modifiers.
-    pub fn effect_speed_multiplier(&self) -> f64 {
-        self.with_module_modifiers(Stat::Speed, self.phobos_speed_multiplier())
-    }
-
-    /// The module `SpeedMultiplier` alone, 1.0 without one: the factor Fly,
-    /// Jumpjet and Rocket movement apply to their type speed, which no
-    /// Phobos stage reaches (see the module documentation).
-    pub(crate) fn module_speed_factor(&self) -> f64 {
-        self.with_module_modifiers(Stat::Speed, 1.0)
-    }
-
-    /// A type speed in leptons per frame scaled by
-    /// [`Self::module_speed_factor`], truncated toward zero: Fly's paid
-    /// speed and Rocket's type speed. `speed` itself without a modifier.
-    pub(crate) fn module_scaled_speed(&self, speed: i32) -> i32 {
-        let factor = self.module_speed_factor();
-        if factor == 1.0 {
-            speed
-        } else {
-            (f64::from(speed) * factor) as i32
-        }
-    }
-
-    /// GetROF's `ROF=` factor (`0x006FD0B5`): Phobos' AttachEffect product
-    /// and the module modifiers.
-    pub(crate) fn effect_rof_multiplier(&self) -> f64 {
-        self.with_module_modifiers(Stat::Rof, self.phobos_rof_multiplier())
-    }
-
-    /// `Cloakable` from the active AttachEffects and the module modifiers.
-    pub(crate) fn effect_cloakable(&self) -> bool {
-        self.with_module_flag(Stat::Cloakable, self.phobos_cloakable())
-    }
-
-    /// `ForceDecloak` from the active AttachEffects and the module
-    /// modifiers.
-    pub(crate) fn effect_force_decloak(&self) -> bool {
-        self.with_module_flag(Stat::ForceDecloak, self.phobos_force_decloak())
-    }
-
-    /// `Unkillable` from the active AttachEffects and the module modifiers.
-    pub(crate) fn effect_unkillable(&self) -> bool {
-        self.with_module_flag(Stat::Unkillable, self.phobos_unkillable())
-    }
-
-    /// A module `DisableWeapons` modifier holds.
-    pub(crate) fn module_weapons_disabled(&self) -> bool {
-        self.with_module_flag(Stat::DisableWeapons, false)
-    }
-
-    /// Whether this object is immune per `bit` of `ImmunityFlags`: `native`,
-    /// the gate's own answer, unless a module override sets the mask.
-    pub(crate) fn module_immune(&self, bit: Immunity, native: bool) -> bool {
-        match self
-            .module_terms()
-            .and_then(|terms| terms.stat(Stat::Immunity).replace())
-        {
-            None => native,
-            Some(mask) => ((mask as i64) >> (bit as u32)) & 1 != 0,
-        }
-    }
-
-    /// The `ImmunityFlags` property: the type's immunities (`object`, this
-    /// object's type), with Ares' rank abilities and EMP rules under Ares,
-    /// or a module override.
-    pub fn immunity_flags(
-        &self,
-        object: &crate::rules::object_type::ObjectType,
-        rules: &RuleSet,
-    ) -> i64 {
-        let ares = rules.ares();
-        let xp = self.veterancy.raw();
-        let rank = object.promotion_abilities().filter(|_| ares);
-        let mind_control = object.immune_to_psionics
-            || rank.is_some_and(|abilities| abilities.psionics_immune(xp));
-        let native = [
-            (Immunity::MindControl, mind_control),
-            (
-                Immunity::Radiation,
-                object.immune_to_radiation
-                    || rank.is_some_and(|abilities| abilities.rad_immune(xp)),
-            ),
-            (
-                Immunity::Poison,
-                object.immune_to_poison
-                    || rank.is_some_and(|abilities| abilities.poison_immune(xp)),
-            ),
-            (
-                Immunity::Psychic,
-                object.immune_to_psionic_weapons
-                    || rank.is_some_and(|abilities| abilities.psionic_weapon_immune(xp)),
-            ),
-            (
-                Immunity::Chrono,
-                !object.warpable
-                    || (rules.ares_form()
-                        && object
-                            .promotion_abilities()
-                            .is_some_and(|abilities| abilities.unwarpable(xp))),
-            ),
-            (Immunity::Emp, ares && self.ares_emp_immune(object, rules)),
-            (
-                Immunity::Berserk,
-                if ares {
-                    object
-                        .techno_combat()
-                        .combat()
-                        .immune_to_berserk(mind_control)
-                } else {
-                    mind_control
-                },
-            ),
-        ];
-        native
-            .into_iter()
-            .filter(|&(bit, immune)| self.module_immune(bit, immune))
-            .fold(0, |mask, (bit, _)| mask | (1 << (bit as u32)))
-    }
-
-    /// The module range terms: the multiplier and the extra leptons, or
-    /// `None` when no modifier touches either.
-    pub(crate) fn module_range_terms(&self) -> Option<(f64, i32)> {
-        let terms = self.module_terms()?;
-        let multiplier = terms.applied(Stat::RangeMultiplier, 1.0);
-        let extra = terms.applied(Stat::RangeExtra, 0.0);
-        if multiplier.is_none() && extra.is_none() {
-            return None;
-        }
-        Some((
-            multiplier.unwrap_or(1.0),
-            extra.map_or(0, |extra| extra as i32),
-        ))
-    }
-
-    /// The module crit terms: the chance multiplier and the extra chance,
-    /// or `None` when no modifier touches either.
-    pub(crate) fn module_crit_terms(&self) -> Option<(f64, f64)> {
-        let terms = self.module_terms()?;
-        let multiplier = terms.applied(Stat::CritMultiplier, 1.0);
-        let extra = terms.applied(Stat::CritExtraChance, 0.0);
-        if multiplier.is_none() && extra.is_none() {
-            return None;
-        }
-        Some((multiplier.unwrap_or(1.0), extra.unwrap_or(0.0)))
-    }
-
-    /// The module tint (appendix 7.2 `TintColor`, `TintIntensity`): the
-    /// most recent colour override as `[R, G, B]` (black without one) and
-    /// the summed intensity, 1.0 = full. `None` when no modifier touches
-    /// either. The same for every viewer: the draw folds it into the custom
-    /// tint beside Phobos' shields and AttachEffects.
-    pub fn module_tint(&self) -> Option<([u8; 3], f64)> {
-        let terms = self.module_terms()?;
-        let color = terms.applied(Stat::TintColor, 0.0);
-        let intensity = terms.applied(Stat::TintIntensity, 0.0);
-        if color.is_none() && intensity.is_none() {
-            return None;
-        }
-        let rgb = color.map_or(0, |color| color as u32);
-        Some((
-            [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8],
-            intensity.unwrap_or(0.0),
-        ))
-    }
-
-    /// A wired property's effective value, raw: `fixed` for factors and
-    /// amounts, leptons, or 0/1 for a flag.
-    pub fn effective_stat(&self, stat: Stat) -> i64 {
-        let value = self.with_module_modifiers(stat, stat_phobos(stat, self));
-        (value * stat.scale()).round() as i64
-    }
-}
-
 /// Modifiers a store operation took away, with their handles.
 pub(super) type Removed = Vec<(u64, Modifier)>;
 
@@ -435,6 +255,13 @@ impl ModifierStore {
             .range(range)
             .next_back()
             .map(|(handle, _)| *handle)
+    }
+
+    /// Whether any object holds a modifier on `stat`.
+    pub fn holds(&self, stat: Stat) -> bool {
+        self.modifiers
+            .values()
+            .any(|modifier| modifier.stat == stat)
     }
 
     /// Every modifier with its handle, in insertion order.
@@ -716,6 +543,14 @@ const ALL_STATS: [Stat; Stat::COUNT] = [
     Stat::TintColor,
     Stat::TintIntensity,
     Stat::BuildTime,
+    Stat::PrimaryWeapon,
+    Stat::SecondaryWeapon,
+    Stat::DisableTargeting,
+    Stat::Selectable,
+    Stat::IgnoreOrders,
+    Stat::Targetable,
+    Stat::TurretIdleFacing,
+    Stat::TurretTurnLimit,
 ];
 
 impl Modifier {
@@ -825,6 +660,24 @@ pub(super) fn refresh_rates_after_removal(
 }
 
 impl Simulation {
+    /// A module's `TurretFacing` write (appendix 7.1) on an object that has a
+    /// turret: starts the turn at the turret's own rate.
+    pub fn turn_module_turret(&mut self, id: u64, facing: u8, frame: u32) {
+        let Some((entity, body)) = self.substrate.entities.get_mut_with_body_facing(id) else {
+            return;
+        };
+        let desired = u16::from(facing) << 8;
+        if entity.category() == crate::map::entities::EntityCategory::Structure {
+            body.set(desired, frame);
+            return;
+        }
+        let held = entity.module_turret().unwrap_or_default();
+        let hull = body.current(frame);
+        if let Some(turret) = entity.barrel_facing.as_mut() {
+            turret.set(held.aim(hull, turret.current(frame), desired), frame);
+        }
+    }
+
     /// `modify` (RFC 0001 6c): adds `modifier` under a new handle and
     /// refreshes the rates it and the modifiers of its group it replaced
     /// touch. Then `ModifierExpired` for those, `ModifierStart`, and
@@ -838,7 +691,7 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
         modifier: Modifier,
     ) -> Option<u64> {
-        let (target, group) = (modifier.target, modifier.group);
+        let (target, group, stat) = (modifier.target, modifier.group, modifier.stat);
         let before = self.ext_modules.modifiers().group_count(target, group);
         let handle = self.allocate_module_handle()?;
         let replaced = self.ext_modules.modifiers_mut().insert(
@@ -857,6 +710,9 @@ impl Simulation {
                 rules,
                 house,
             );
+        }
+        if stat == Stat::Selectable {
+            self.deselect_unselectable(target);
         }
         self.end_module_modifiers(rules, frame_effects, &replaced);
         if let Some((modifier, start)) =
@@ -969,8 +825,26 @@ impl Simulation {
             rules,
             removed,
         );
+        // An older modifier may apply again.
+        for (_, modifier) in removed {
+            if modifier.stat == Stat::Selectable {
+                self.deselect_unselectable(modifier.target);
+            }
+        }
         for event in ModuleEvent::modifiers_expired(removed) {
             self.raise_module_event(rules, frame_effects, event);
+        }
+    }
+
+    /// Takes `target` out of the selection when its modifiers make it
+    /// unselectable.
+    fn deselect_unselectable(&mut self, target: u64) {
+        let entities = &mut self.substrate.entities;
+        if entities
+            .get(target)
+            .is_some_and(|entity| !entity.module_selectable())
+        {
+            crate::sim::world::object_deselect(entities, &mut self.lifecycle_outputs, target);
         }
     }
 }
@@ -1024,29 +898,5 @@ impl ModuleEvent {
             value: count as i64,
             ..modifier.event(EVENT_MODIFIER_STACKS, handle)
         })
-    }
-}
-
-/// The Phobos AttachEffect value this stage starts from. Range and crit
-/// fold per weapon or warhead at their sites, so they start from the
-/// identity here.
-fn stat_phobos(stat: Stat, entity: &GameEntity) -> f64 {
-    let flag = |on: bool| if on { 1.0 } else { 0.0 };
-    match stat {
-        Stat::Firepower => entity.phobos_stat_multipliers().firepower,
-        Stat::Armor => entity.phobos_armor_multiplier(),
-        Stat::Speed => entity.phobos_speed_multiplier(),
-        Stat::Rof => entity.phobos_rof_multiplier(),
-        // Phobos has no turn-rate effect.
-        Stat::RangeMultiplier | Stat::CritMultiplier | Stat::Rot | Stat::BuildTime => 1.0,
-        Stat::RangeExtra | Stat::CritExtraChance | Stat::DisableWeapons => 0.0,
-        // Phobos' tints compose with the module tint where the draw
-        // folds them (`lighting::custom_tint`), not here.
-        Stat::TintColor | Stat::TintIntensity => 0.0,
-        // Read through `GameEntity::immunity_flags`, which knows the type.
-        Stat::Immunity => 0.0,
-        Stat::Unkillable => flag(entity.phobos_unkillable()),
-        Stat::Cloakable => flag(entity.phobos_cloakable()),
-        Stat::ForceDecloak => flag(entity.phobos_force_decloak()),
     }
 }

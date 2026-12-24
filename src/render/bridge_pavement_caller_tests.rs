@@ -72,7 +72,7 @@ fn retail_pavement_live_damage_changes_actual_terrain_pixels() {
         ice_tiles: Vec::new(),
     };
     let grid = crate::render::terrain_instances::TerrainDrawGrid::new(grid);
-    let draw = |sim: &crate::sim::world::Simulation, expected: TileKey| {
+    let draw = |sim: &crate::sim_runtime::world::Simulation, expected: TileKey| {
         let selected = std::cell::RefCell::new(Vec::new());
         let uv = |tile_id, sub_tile, variant| {
             let key = TileKey {
@@ -110,7 +110,7 @@ fn retail_pavement_live_damage_changes_actual_terrain_pixels() {
     let sim = &mut scenario.runtime.simulation;
     // The live pavement bit (56E990's +140 bit13) on this plain pavement
     // cell, which has no structural runtime entry.
-    let set_pavement = |sim: &mut crate::sim::world::Simulation, damaged: bool| {
+    let set_pavement = |sim: &mut crate::sim_runtime::world::Simulation, damaged: bool| {
         let terrain = sim.resolved_terrain_mut_for_test().as_mut().unwrap();
         let native = terrain.native_cell_identity((rx as i16, ry as i16));
         let flags = terrain.native_cell_flags(native) & !DAMAGED_PAVEMENT;

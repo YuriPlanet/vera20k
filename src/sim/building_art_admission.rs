@@ -33,8 +33,6 @@ use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::LifecycleOutput;
 
-pub(crate) use vera20k_sim_world::sim::building_art_admission_state::HasEngineer;
-
 /// Building452480 / ChangeOwner4484C6: this differs from Type.Powered
 /// constructor policy. Light614 and powered-slot pause share this owner;
 /// DisableStuff also removes an active gap immediately, before the later

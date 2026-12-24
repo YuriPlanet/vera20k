@@ -182,6 +182,7 @@ fn shp_body_in_view(
     let actor = frame.object(id).unwrap();
     let owner_name = runtime.simulation.resolve(actor.owner());
     let entry = ShpSpriteEntry {
+        custom_palette: false,
         uv_origin: [0.0; 2],
         uv_size: [1.0; 2],
         pixel_size: [4.0; 2],

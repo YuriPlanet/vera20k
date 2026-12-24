@@ -756,6 +756,33 @@ mod tests {
     }
 
     #[test]
+    fn online_guests_receive_the_hosts_fog_choice_before_launch() {
+        let mut host = room(
+            1,
+            map("test.map", 4, true, "0".repeat(32)),
+            vec![human(0, LaunchTeam::None), human(1, LaunchTeam::None)],
+            Vec::new(),
+            Default::default(),
+        );
+        // A host may turn fog back off. Keep the room's shroud choice
+        // intact until both players commit to the match.
+        host.launch.options.shroud = true;
+        for enabled in [true, false] {
+            host.launch.options.fog_of_war = enabled;
+            let message = serde_json::to_vec(&host).unwrap();
+            let events = serde_json::from_slice::<Options>(&message)
+                .unwrap()
+                .into_setup_events("Player1")
+                .unwrap();
+            let [NetworkSetupEvent::HostSetup(guest)] = events.as_slice() else {
+                panic!("expected the host's room settings");
+            };
+            assert_eq!(guest.launch.local_player_index, 1);
+            assert_eq!(guest.launch.options, host.launch.options);
+        }
+    }
+
+    #[test]
     fn vera_seat_survives_online_room_options_and_guest_rebinding() {
         let session = crate::skirmish_launch::battle_session(
             "test.map",
@@ -805,6 +832,13 @@ mod tests {
         let mut own = crate::rules::personal_rules::PersonalRules::default();
         own.set_terrain_deformation(true);
         own.set_superweapon_limit(i32::MAX);
+        own.set_building_production_queue(true);
+        own.set_fix_original_bugs(true);
+        own.set_unit_rebalance(true);
+        own.set_wasm_budget(u32::MAX);
+        own.set_automation_allowed(true);
+        let mut host_rules = HostRules::from_own(&own);
+        host_rules.retail_pathfinding = true;
         let options = SkirmishLaunchOptions {
             bans: crate::sim::game_options::RoomBans {
                 yuri: true,
@@ -813,9 +847,11 @@ mod tests {
                 stolen_tech: true,
             },
             no_harvester_auto_attack: true,
+            upgrade_crate_limit: 1024,
+            extra_upgrade_crates: true,
             teams: Some(*ROOM_TEAMS.end()),
             queue: vec!["Player28".into(), "Player29".into()],
-            host_rules: HostRules::from_own(&own),
+            host_rules,
             ..SkirmishLaunchOptions::default()
         };
         // A map without a [Digest] sends the reader's default.

@@ -10,6 +10,7 @@ use crate::render::bit_font::BitFont;
 use crate::render::gpu::GpuContext;
 use crate::render::model_draw::ModelFrame;
 use crate::render::unit_pose_cache::VxlPoseFrameCache;
+use crate::render::voxel_groups::VoxelTables;
 use crate::render::voxel_image_cache::VoxelImageCache;
 use crate::render::zshape_skips::ZShapeSkips;
 use crate::ui::game_screen::GameScreen;
@@ -20,6 +21,9 @@ pub struct RendererState {
     pub performance_overlay:
         crate::app::diagnostics::performance_overlay::PerformanceOverlay,
     pub terrain_draw_renderer: crate::render::terrain_draw::TerrainDrawRenderer,
+    /// GPU sub-cell lepton lightmap shared by world shaders when smooth
+    /// lighting is enabled at runtime.
+    pub smooth_lightmap: crate::render::smooth_lightmap::SmoothLightmap,
     /// Logs each frame's render pass and submission counts while they are
     /// new or growing, for a player's log of a GPU that cannot keep up.
     pub pass_log: FramePassLog,
@@ -135,6 +139,8 @@ pub struct UnitFrameCaches {
     /// All voxel draws, including bullets and shadows, use the same depth map,
     /// image records, pool cursor and UseBuffer flag in display order.
     images: VoxelImageCache,
+    /// Temporary data addressed by this picture's voxel instances.
+    voxel_tables: VoxelTables,
     /// Building bodies and fog snapshots share the picture's skip table.
     zshape_skips: ZShapeSkips,
     /// VERA-only, experimental: this frame's declared models
@@ -143,6 +149,20 @@ pub struct UnitFrameCaches {
 }
 
 impl UnitFrameCaches {
+    /// The display walk needs the tables and the other caches independently.
+    pub fn take_voxel_tables(&mut self) -> VoxelTables {
+        std::mem::take(&mut self.voxel_tables)
+    }
+
+    pub fn finish_voxel_tables(&mut self, mut tables: VoxelTables, visible_units: usize) {
+        tables.visible_units = visible_units;
+        self.voxel_tables = tables;
+    }
+
+    pub fn voxel_tables(&self) -> &VoxelTables {
+        &self.voxel_tables
+    }
+
     pub fn poses(&self) -> &VxlPoseFrameCache {
         &self.poses
     }
@@ -209,6 +229,7 @@ impl UnitFrameCaches {
     pub fn reset_world_art(&mut self) {
         self.poses = Default::default();
         self.models = Default::default();
+        self.voxel_tables = Default::default();
         self.zshape_skips.forget_frames();
     }
 
@@ -297,6 +318,7 @@ pub struct RendererParts {
     pub status_screen_fill: BatchTexture,
     pub status_card_glow: BatchTexture,
     pub terrain_draw_renderer: crate::render::terrain_draw::TerrainDrawRenderer,
+    pub smooth_lightmap: crate::render::smooth_lightmap::SmoothLightmap,
     pub combat_light_renderer: crate::render::combat_light::CombatLightRenderer,
     pub performance_overlay:
         crate::app::diagnostics::performance_overlay::PerformanceOverlay,
@@ -305,25 +327,58 @@ pub struct RendererParts {
     pub shell_surface_presenter: crate::render::shell_surface_present::ShellSurfacePresenter,
 }
 
-impl RendererParts {
-    pub fn new(gpu: &GpuContext) -> anyhow::Result<Self> {
-        let batch_renderer: BatchRenderer = BatchRenderer::new(gpu);
-        let status_screen_fill = batch_renderer.create_texture(gpu, &[255; 4], 1, 1);
-        let status_card_glow = build_button_glow(gpu, &batch_renderer);
-        let mut terrain_draw_renderer = crate::render::terrain_draw::TerrainDrawRenderer::new(
-            gpu.device(),
-            gpu.queue(),
-            gpu.surface_format(),
-            &batch_renderer,
-        );
-        terrain_draw_renderer.generate_ion_blast_frames(gpu.device(), gpu.queue());
+/// Renderer parts whose terrain pipelines are still building on a worker
+/// thread. Interactive startup builds the shell while those pipelines compile
+/// and finishes the terrain renderer just before assembling the state.
+pub struct PendingRendererParts {
+    pub batch_renderer: BatchRenderer,
+    pub status_screen_fill: BatchTexture,
+    pub status_card_glow: BatchTexture,
+    pub terrain_build: crate::render::terrain_draw::TerrainRendererBuild,
+    pub smooth_lightmap: crate::render::smooth_lightmap::SmoothLightmap,
+    pub combat_light_renderer: crate::render::combat_light::CombatLightRenderer,
+    pub performance_overlay:
+        crate::app::diagnostics::performance_overlay::PerformanceOverlay,
+    pub window_ui: crate::app::window_ui_surface::WindowUi,
+    pub depth_view: wgpu::TextureView,
+    pub shell_surface_presenter: crate::render::shell_surface_present::ShellSurfacePresenter,
+}
+
+impl PendingRendererParts {
+    /// Wait for the terrain pipeline worker and finish the terrain renderer.
+    pub fn finish_terrain(
+        terrain_build: crate::render::terrain_draw::TerrainRendererBuild,
+        gpu: &GpuContext,
+    ) -> crate::render::terrain_draw::TerrainDrawRenderer {
+        let mut terrain_draw_renderer = terrain_build.finish();
         terrain_draw_renderer.set_gpu_timer(gpu.timer().clone());
         if gpu.shared_memory_graphics() {
             terrain_draw_renderer.set_passes_per_submission(
                 crate::render::terrain_draw::SHARED_MEMORY_PASSES_PER_SUBMISSION,
             );
         }
+        terrain_draw_renderer
+    }
+}
+
+impl RendererParts {
+    pub fn begin(gpu: &GpuContext) -> anyhow::Result<PendingRendererParts> {
+        let batch_renderer: BatchRenderer = BatchRenderer::new(gpu);
+        let status_screen_fill = batch_renderer.create_texture(gpu, &[255; 4], 1, 1);
+        let status_card_glow = build_button_glow(gpu, &batch_renderer);
+        crate::app::startup_timing::mark("batch renderer ready");
+        let terrain_build = crate::render::terrain_draw::TerrainRendererBuild::spawn(
+            crate::render::terrain_draw::TerrainRenderDependencies::new(
+                gpu.device(),
+                gpu.queue(),
+                gpu.surface_format(),
+                &batch_renderer,
+            ),
+        );
         let combat_light_renderer = crate::render::combat_light::CombatLightRenderer::new(gpu);
+        crate::app::startup_timing::mark("combat light renderer ready");
+        let smooth_lightmap =
+            crate::render::smooth_lightmap::SmoothLightmap::new(gpu.device(), gpu.queue());
         let performance_overlay =
             crate::app::diagnostics::performance_overlay::PerformanceOverlay::new(
                 gpu,
@@ -334,11 +389,41 @@ impl RendererParts {
         let depth_view: wgpu::TextureView = gpu.create_depth_texture();
         let shell_surface_presenter =
             crate::render::shell_surface_present::ShellSurfacePresenter::new(gpu)?;
+        crate::app::startup_timing::mark("renderers ready");
+        Ok(PendingRendererParts {
+            batch_renderer,
+            status_screen_fill,
+            status_card_glow,
+            terrain_build,
+            smooth_lightmap,
+            combat_light_renderer,
+            performance_overlay,
+            window_ui,
+            depth_view,
+            shell_surface_presenter,
+        })
+    }
+
+    pub fn new(gpu: &GpuContext) -> anyhow::Result<Self> {
+        let PendingRendererParts {
+            batch_renderer,
+            status_screen_fill,
+            status_card_glow,
+            terrain_build,
+            smooth_lightmap,
+            combat_light_renderer,
+            performance_overlay,
+            window_ui,
+            depth_view,
+            shell_surface_presenter,
+        } = Self::begin(gpu)?;
+        let terrain_draw_renderer = PendingRendererParts::finish_terrain(terrain_build, gpu);
         Ok(Self {
             batch_renderer,
             status_screen_fill,
             status_card_glow,
             terrain_draw_renderer,
+            smooth_lightmap,
             combat_light_renderer,
             performance_overlay,
             window_ui,
@@ -361,6 +446,7 @@ impl RendererState {
             status_screen_fill,
             status_card_glow,
             terrain_draw_renderer,
+            smooth_lightmap,
             combat_light_renderer,
             performance_overlay,
             window_ui,
@@ -375,6 +461,7 @@ impl RendererState {
             combat_light_renderer,
             screen_presentation: crate::render::screen_presentation::ScreenPresentationPass::new(),
             terrain_draw_renderer,
+            smooth_lightmap,
             pass_log: Default::default(),
             instance_pool: crate::render::batch::InstanceBufferPool::new(),
             depth_target: DepthTarget {

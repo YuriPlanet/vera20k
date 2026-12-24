@@ -13,11 +13,11 @@ use std::ops::Range;
 
 /// Every pitch step a unit's barrel is drawn at. Unlimbo is the only writer
 /// of a unit's barrel elevation: it snaps it level and turns it toward the
-/// `FireAngle=` target ([`crate::sim::game_entity::unlimbo_barrel_target`]),
+/// `FireAngle=` target ([`crate::sim::game_entity_state::unlimbo_barrel_target`]),
 /// so the steps are those along that turn's short arc, `d32 - 8` of each
 /// heading.
 pub fn unit_barrel_pitches(fire_angle: i32) -> Vec<i8> {
-    use crate::sim::game_entity::{BARREL_LEVEL, unlimbo_barrel_target};
+    use crate::sim::game_entity_state::{BARREL_LEVEL, unlimbo_barrel_target};
     let arc = i32::from(unlimbo_barrel_target(fire_angle).wrapping_sub(BARREL_LEVEL) as i16);
     let mut pitches = Vec::new();
     // One step spans 0x800; sampling every 0x100 visits each one.

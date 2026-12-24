@@ -283,3 +283,12 @@ impl Default for AttachEffects {
         }
     }
 }
+
+/// The stat fold of an object's Ares attachments, rebuilt from its entries.
+pub struct AttachedStats {
+    pub firepower: NativeF64Bits,
+    pub speed: NativeF64Bits,
+    pub armor: NativeF64Bits,
+    pub cloak: bool,
+    pub rof: NativeF64Bits,
+}

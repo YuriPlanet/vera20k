@@ -191,7 +191,10 @@ fn device_budget_mb(ios: bool, mobile: bool, memory: Option<f64>) -> (u64, &'sta
     } else if !mobile {
         (LARGE_BUDGET_MB, "a desktop browser")
     } else if memory.is_some_and(|gib| gib <= 4.0) {
-        (SMALL_BUDGET_MB, "a phone or tablet with 4 GiB or less of memory")
+        (
+            SMALL_BUDGET_MB,
+            "a phone or tablet with 4 GiB or less of memory",
+        )
     } else {
         (MOBILE_BUDGET_MB, "a phone or tablet")
     }
@@ -1352,6 +1355,7 @@ mod tests {
         let slot = budget.add_slot(&id, [1, 2], [3, 4], false);
         budget.add_key(&key(0), &id);
         let blank = ShpSpriteEntry {
+            custom_palette: false,
             uv_origin: [0.0; 2],
             uv_size: [0.0; 2],
             pixel_size: [3.0, 4.0],
@@ -1432,19 +1436,35 @@ mod tests {
         let mut pool = Pool::new(page_bytes(16, false), 16);
         let extent = tile_extent([8, 8]);
         assert!(pool.has_room(false, extent, 1, true, false));
-        assert!(!pool.has_room(false, extent, 1, false, false), "no atlas page");
+        assert!(
+            !pool.has_room(false, extent, 1, false, false),
+            "no atlas page"
+        );
         pool.place(false, extent, 1, true, true);
-        assert_eq!(pool.pages[0].as_ref().unwrap().used(), 1, "placed counts as drawn");
+        assert_eq!(
+            pool.pages[0].as_ref().unwrap().used(),
+            1,
+            "placed counts as drawn"
+        );
         pool.pages[0].as_mut().unwrap().slots.push(3);
         // The one page is full and was placed on at frame 1.
         assert!(!pool.has_room(false, extent, 2, true, true));
-        assert!(!pool.has_room(true, extent, 2, true, true), "no budget for a house page");
+        assert!(
+            !pool.has_room(true, extent, 2, true, true),
+            "no budget for a house page"
+        );
         assert!(pool.has_room(false, extent, 3, true, true));
         assert!(!pool.has_room(false, extent, 3, true, false));
-        assert_eq!(pool.place(false, extent, 3, true, false), Placement::default());
+        assert_eq!(
+            pool.place(false, extent, 3, true, false),
+            Placement::default()
+        );
         assert_eq!(pool.pages[0].as_ref().unwrap().slots, [3], "not emptied");
         let emptied = pool.place(false, extent, 3, true, true);
-        assert_eq!((emptied.place, emptied.evicted), (Some((0, [0, 0])), vec![3]));
+        assert_eq!(
+            (emptied.place, emptied.evicted),
+            (Some((0, [0, 0])), vec![3])
+        );
     }
 
     fn frame_id(frame: usize, deferred: bool) -> PictureFrameId {
@@ -1555,6 +1575,7 @@ mod tests {
             let slot = budget.add_slot(&id, [0, 0], [20, 20], false);
             budget.add_key(&key(frame as u16), &id);
             let blank = ShpSpriteEntry {
+                custom_palette: false,
                 uv_origin: [0.0; 2],
                 uv_size: [0.0; 2],
                 pixel_size: [20.0; 2],

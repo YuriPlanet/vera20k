@@ -22,7 +22,7 @@ pub const SKIRMISH_AI_SLOT_COUNT: usize = SKIRMISH_PLAYER_SLOT_COUNT - 1;
 /// VERA seats up to thirty players in a network room: its rooms page their
 /// roster, and its lobbies list a colour for each
 /// ([`crate::rules::skirmish_colors`]).
-pub const NETWORK_PLAYER_SLOT_COUNT: usize = 30;
+pub use vera20k_values::values::NETWORK_PLAYER_SLOT_COUNT;
 // The most player rows a Skirmish map may seat. The rules own it: their House
 // selectors (`<Player @ A>` and on) count one per row.
 pub use crate::rules::native_processing::SKIRMISH_MAX_SLOT_COUNT;
@@ -901,6 +901,15 @@ impl Default for SessionOptions {
 }
 
 impl SkirmishLaunchOptions {
+    /// A fresh battle with fog starts with known terrain. Apply this only
+    /// when committing a new match so the replay records its initial state
+    /// and resumed games keep their own discovery.
+    pub fn apply_fog_start(&mut self) {
+        if self.fog_of_war {
+            self.shroud = false;
+        }
+    }
+
     pub fn room_options(&self) -> RoomOptions {
         RoomOptions {
             bridges_destroyable: self.bridges_destroyable,
@@ -1178,9 +1187,9 @@ pub struct SkirmishLaunchSession {
     /// so a launch without such seats serializes as before.
     pub mod_ai_slots: Vec<u8>,
     /// Explicit Original AI overrides for comparisons and recorded seats.
-    /// New Brutal seats already use Original AI without an override.
+    /// New Easy, Medium and Brutal seats already use Original AI.
     pub original_ai_slots: Vec<u8>,
-    /// Historical Hard seats played by the earlier VERA commander. Only
+    /// Historical seats played by the earlier VERA commander. Only
     /// replays and controlled comparisons request this profile.
     pub legacy_commander_slots: Vec<u8>,
     /// VERA seats that use the pre-commander team AI. Historical replays
@@ -1521,8 +1530,8 @@ impl SkirmishLaunchSession {
         }
     }
 
-    /// The selected controller, before applying campaign or match-wide
-    /// restrictions. Both Brutal and VERA AI index the Hard difficulty row.
+    /// Fresh matches use the selected opponent. Recorded and benchmark
+    /// seats can explicitly reproduce an older controller.
     pub fn computer_profile(&self, opponent: &SkirmishAiSlot) -> crate::rules::vera_ai::AiProfile {
         use crate::rules::vera_ai::AiProfile;
         let slot = opponent.raw_slot_index;
@@ -1533,9 +1542,8 @@ impl SkirmishLaunchSession {
             return AiProfile::Vera;
         }
         match opponent.difficulty {
-            AiDifficulty::Hard => AiProfile::Original,
+            AiDifficulty::Easy | AiDifficulty::Normal | AiDifficulty::Hard => AiProfile::Original,
             AiDifficulty::Vera => AiProfile::Adaptive,
-            AiDifficulty::Normal | AiDifficulty::Easy => AiProfile::Vera,
         }
     }
 

@@ -1,14 +1,15 @@
 //! Client extension modules (`ui.wasm`, RFC 0001 section 10, phase 2).
 //!
 //! The mod's and the map's `ui.wasm` run on the main thread once per
-//! render frame: [`UiModules::render_frame`] gathers the frame's client
+//! render frame, or once per tick when ticks outlast their interval ("Frame
+//! order"): [`UiModules::render_frame`] gathers the frame's client
 //! events, calls `client_on_events`, then `client_on_render`. Never during
 //! catch-up; a rejoining player's modules get `client_on_start` once it
 //! ends. Imports reach the game through [`host::FrameHost`], which hands
 //! each call to its owner:
 //!
 //! - [`tree`]: nodes, the cursor, pointer routing (`Click`, `Hover`,
-//!   `Dismiss`, `MapClick`).
+//!   `Dismiss`, `MapClick`, the drags of `Draggable` nodes).
 //! - [`reads`]: `client_get`/`find`/`var_get`/`lookup` under this player's
 //!   view.
 //! - [`local`]: client actions, camera and local settings, hotkeys,
@@ -44,7 +45,11 @@
 //! for the next render frame; during catch-up it is dropped.
 //!
 //! Per render frame (`App::render_frame`, after the match service and before
-//! the picture is judged), [`render_frame`]:
+//! the picture is judged), [`render_frame`]. It reads the live world, which a
+//! tick on the simulation thread has for itself (docs/en/sim-thread.md): a
+//! picture drawn beside one leaves the modules' frame owed, and the next pass
+//! gives it once the tick is back, before it lends another
+//! ([`FrameCall::BeforeTick`]). Each frame:
 //!
 //! 1. Catch-up (a rejoin's restore or a watcher catching up): nothing runs;
 //!    the outbox is dropped and `client_on_start` is owed again.
@@ -64,7 +69,8 @@
 //! Input reaches the tree before the game ([`pointer_moved`],
 //! [`pointer_button`], [`key_escape`]); a key the game did not use goes to
 //! the modules' hotkeys ([`key_unused`]), which know the game's bound keys
-//! ([`rebind_game_keys`]).
+//! ([`rebind_game_keys`]). While a `Draggable` node holds the pointer
+//! ([`holds_pointer`]) nothing else in the match follows it.
 
 pub(crate) mod field;
 pub(crate) mod host;
@@ -248,7 +254,7 @@ fn status_sections(ini: &IniFile) -> Option<IniFile> {
 }
 
 /// `VeraUI` or `VeraUI.<part>`, case as the INI reader keeps it.
-fn is_map_layout_section(name: &str) -> bool {
+pub fn is_map_layout_section(name: &str) -> bool {
     name.split_at_checked(MAP_LAYOUT_PREFIX.len())
         .is_some_and(|(prefix, rest)| {
             prefix.eq_ignore_ascii_case(MAP_LAYOUT_PREFIX)
@@ -276,6 +282,45 @@ struct Slot {
     source: Source,
     module: ClientModule,
     storage: Storage,
+}
+
+/// Where in a frame-loop pass [`render_frame`] is called.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameCall {
+    /// The last tick is back and the next one not yet lent: only for a frame
+    /// a picture left owed.
+    BeforeTick,
+    /// With the pass's picture.
+    Picture,
+}
+
+/// Whose turn the modules' frame is. A picture drawn beside a lent tick
+/// leaves it owed: when a tick takes longer than its interval, each pass lends
+/// the next one before it draws, so no picture finds the world home.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum FrameTurn {
+    /// The next picture's.
+    #[default]
+    Picture,
+    /// The next pass's that has the world home.
+    Owed,
+    /// Given before a tick: the picture that follows has had its frame.
+    Given,
+}
+
+impl FrameTurn {
+    /// Whether the modules run at this call, `home` when the world is not
+    /// lent to a tick.
+    fn due(&mut self, call: FrameCall, home: bool) -> bool {
+        let (due, next) = match (call, home, *self) {
+            (FrameCall::BeforeTick, true, Self::Owed) => (true, Self::Given),
+            (FrameCall::BeforeTick, _, turn) => (false, turn),
+            (FrameCall::Picture, false, _) => (false, Self::Owed),
+            (FrameCall::Picture, true, turn) => (turn != Self::Given, Self::Picture),
+        };
+        *self = next;
+        due
+    }
 }
 
 /// The match's loaded client modules and their per-match state.
@@ -309,6 +354,7 @@ pub struct UiModules {
     outbox: ClientOutbox,
     /// The last render frame, for `dt`.
     last_render: Option<Instant>,
+    turn: FrameTurn,
     /// When the modules were made: the start of the interface's clock, by
     /// which the picture files' animations play ([`Self::clock_ms`]).
     epoch: Instant,
@@ -404,6 +450,7 @@ impl UiModules {
             started: false,
             outbox: ClientOutbox::default(),
             last_render: None,
+            turn: FrameTurn::default(),
             epoch: Instant::now(),
             consumed_buttons: 0,
             pending_lines: Vec::new(),
@@ -498,13 +545,12 @@ impl UiModules {
         self.local.observe_selection(selected);
         self.local
             .observe_placement(inputs.placement, inputs.placement_submits);
-        let mut shared = Vec::new();
-        self.tree.take_events(&mut shared);
+        let mut tree_events = self.tree.take_events();
         let mut per_source: Vec<(Source, Vec<ClientEvent>)> = self
             .slots
             .iter()
             .map(|slot| {
-                let mut events = shared.clone();
+                let mut events = std::mem::take(&mut tree_events[slot.source as usize]);
                 self.local.take_events(slot.source, &mut events);
                 (slot.source, events)
             })
@@ -567,8 +613,91 @@ fn source_label(source: Source) -> &'static str {
 fn copilot_storage_stem(file: &str) -> &str {
     file.len()
         .checked_sub(5)
-        .filter(|&n| file[n..].eq_ignore_ascii_case(".wasm"))
-        .map_or(file, |n| &file[..n])
+        .filter(|&n| {
+            file.get(n..)
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(".wasm"))
+        })
+        .and_then(|n| file.get(..n))
+        .unwrap_or(file)
+}
+
+/// Whether this match may load the local player's `[VERA] Copilot=` module
+/// (`Source::Player`). Co-pilots run only in offline single-player matches
+/// (Skirmish or Campaign), never in online/LAN/WOL/Quick Match rooms, replays,
+/// live watching, or observer/spectator seats.
+fn copilot_session_allowed(
+    session_mode: crate::app::match_runtime::session::SessionMode,
+    lockstep_topology: bool,
+    live_network_active: bool,
+    watching: bool,
+    replay: bool,
+    spectator_or_observer: bool,
+) -> bool {
+    session_mode.is_single_player()
+        && !lockstep_topology
+        && !live_network_active
+        && !watching
+        && !replay
+        && !spectator_or_observer
+}
+
+/// Loads the configured player co-pilot module bytes, if any.
+///
+/// While the co-pilot UI is hidden (`!ui_visible`), a missing file (for
+/// example a stale `Copilot=autoplay_copilot.wasm` saved before bundled
+/// co-pilot packaging was dropped) or missing Copilots folder is logged rather
+/// than pushing a per-match red error line to the in-game console. Existing
+/// unreadable, symlink, non-file, or oversized entries still report their
+/// error.
+fn load_copilot_bytes(
+    copilot_file: &str,
+    dirs: Option<Vec<PathBuf>>,
+    ui_visible: bool,
+    lines: &mut Vec<(String, bool)>,
+) -> Option<Vec<u8>> {
+    if copilot_file.is_empty() {
+        return None;
+    }
+    let Some(dirs) = dirs else {
+        if ui_visible {
+            lines.push((
+                format!("co-pilot {copilot_file}: no Copilots folder configured"),
+                true,
+            ));
+        } else {
+            log::info!(
+                target: "ext_module",
+                "saved co-pilot {copilot_file:?} skipped: no Copilots folder configured"
+            );
+        }
+        return None;
+    };
+    match crate::bot_files::try_read_wasm_in_dirs(&dirs, copilot_file) {
+        Ok(Some(bytes)) => Some(bytes),
+        Ok(None) => {
+            if ui_visible {
+                let searched: Vec<String> =
+                    dirs.iter().map(|dir| dir.display().to_string()).collect();
+                lines.push((
+                    format!(
+                        "co-pilot {copilot_file}: {copilot_file} in {}: not found",
+                        searched.join(", ")
+                    ),
+                    true,
+                ));
+            } else {
+                log::info!(
+                    target: "ext_module",
+                    "saved co-pilot {copilot_file:?} not found in Copilots folders; skipping"
+                );
+            }
+            None
+        }
+        Err(error) => {
+            lines.push((format!("co-pilot {copilot_file}: {error}"), true));
+            None
+        }
+    }
 }
 
 /// Whether the match is catching up: a rejoin restoring the match or a
@@ -698,8 +827,14 @@ fn local_inputs(ctx: &UiModuleCtx<'_>) -> LocalInputs {
 /// are installed (`loading::transitions::apply_map_load_result` for a new
 /// match, `match_runtime::restore::commit_prepared_load` for a restored
 /// save): the mod's `ui.wasm`, then the map's under `[VeraWasm] MapUI=`, the
-/// map's `[VeraUI]` parts, then `client_init` for each module.
-pub fn install(ctx: &mut UiModuleCtx<'_>, mod_key: &str, sources: UiModuleSources) {
+/// player's co-pilot (only in offline non-replay, non-watcher playing
+/// sessions), the map's `[VeraUI]` parts, then `client_init` for each module.
+pub fn install(
+    ctx: &mut UiModuleCtx<'_>,
+    mod_key: &str,
+    sources: UiModuleSources,
+    allow_player_copilot: bool,
+) {
     drop_modules(
         ctx.match_state.ui_modules,
         ctx.match_state.sim_runtime,
@@ -711,6 +846,47 @@ pub fn install(ctx: &mut UiModuleCtx<'_>, mod_key: &str, sources: UiModuleSource
         .map(|problem| (problem.clone(), true))
         .collect();
     if ctx.match_state.sim_runtime.runtime().is_none() {
+        return;
+    }
+    let viewer = {
+        let match_view = ctx.match_state.as_view();
+        viewer(ctx.frontend, match_view)
+    };
+    let copilot_allowed = allow_player_copilot && {
+        let match_view = ctx.match_state.as_view();
+        let sim_session = match_view
+            .sim_runtime
+            .runtime()
+            .expect("checked above")
+            .simulation
+            .session();
+        copilot_session_allowed(
+            match_view.session_mode(),
+            sim_session.execution_topology().is_lockstep(),
+            match_view.live_network.is_some(),
+            match_view.is_watching()
+                || match_view.session.local_connection_watches()
+                || sim_session.watcher_observes(),
+            ctx.frontend.replays_playing
+                || match_view.match_diagnostics.is_replay_playback()
+                || sim_session.replay_observer(),
+            viewer.spectator,
+        )
+    };
+    let copilot_file = if copilot_allowed {
+        ctx.settings.copilot().trim()
+    } else {
+        ""
+    };
+    let copilot_bytes = load_copilot_bytes(
+        copilot_file,
+        ctx.config
+            .game_config()
+            .map(|cfg| cfg.paths.copilots_dirs()),
+        crate::ui::skirmish_shell::SkirmishShellState::COPILOT_UI_VISIBLE,
+        &mut lines,
+    );
+    if sources.is_empty() && lines.is_empty() && copilot_bytes.is_none() {
         return;
     }
     // Read from the mod's own rulesmd.ini each time, so a restored save
@@ -729,10 +905,6 @@ pub fn install(ctx: &mut UiModuleCtx<'_>, mod_key: &str, sources: UiModuleSource
             )
         },
     );
-    let copilot_file = ctx.settings.copilot().trim();
-    if sources.is_empty() && lines.is_empty() && copilot_file.is_empty() {
-        return;
-    }
     let policy = policy.unwrap_or_else(|error| {
         lines.push((
             format!("{error}; client modules use the default budgets"),
@@ -774,35 +946,15 @@ pub fn install(ctx: &mut UiModuleCtx<'_>, mod_key: &str, sources: UiModuleSource
             );
         }
     }
-    if !copilot_file.is_empty() {
-        match ctx
-            .config
-            .game_config()
-            .map(|cfg| cfg.paths.copilots_dirs())
-        {
-            Some(dirs) => match crate::bot_files::read_wasm_in_dirs(&dirs, copilot_file)
-            {
-                Ok(bytes) => {
-                    let copilot_root = storage_root.join("copilots");
-                    load(
-                        Source::Player,
-                        &bytes,
-                        Limits::PLAYER,
-                        &copilot_root,
-                        copilot_storage_stem(copilot_file),
-                    );
-                }
-                Err(error) => {
-                    lines.push((format!("co-pilot {copilot_file}: {error}"), true));
-                }
-            },
-            None => {
-                lines.push((
-                    format!("co-pilot {copilot_file}: no Copilots folder configured"),
-                    true,
-                ));
-            }
-        }
+    if let Some(bytes) = copilot_bytes.as_deref() {
+        let copilot_root = storage_root.join("copilots");
+        load(
+            Source::Player,
+            bytes,
+            Limits::PLAYER,
+            &copilot_root,
+            copilot_storage_stem(copilot_file),
+        );
     }
     let mut active = [false; Source::COUNT];
     for slot in &ui.slots {
@@ -823,7 +975,6 @@ pub fn install(ctx: &mut UiModuleCtx<'_>, mod_key: &str, sources: UiModuleSource
         );
     }
     if !ui.slots.is_empty() {
-        let viewer = viewer(ctx.frontend, ctx.match_state.as_view());
         let inputs = local_inputs(ctx);
         let runtime = ctx
             .match_state
@@ -961,15 +1112,26 @@ pub fn collect_sim_outbox(match_state: &mut PresentationMatchMut<'_>) {
 /// `Layer::Entry` frame loop to run.
 pub fn render_frame(
     ctx: &mut UiModuleCtx<'_>,
+    call: FrameCall,
 ) -> Vec<crate::app::presentation::layout_parts::ButtonCommand> {
-    if ctx.match_state.ui_modules.is_none() || *ctx.frontend.screen != GameScreen::InGame {
+    if *ctx.frontend.screen != GameScreen::InGame {
+        return Vec::new();
+    }
+    let home = ctx.match_state.sim_runtime.home_runtime().is_some();
+    let Some(ui) = ctx.match_state.ui_modules.as_mut() else {
+        return Vec::new();
+    };
+    let due = ui.turn.due(call, home);
+    if !due && call == FrameCall::BeforeTick {
         return Vec::new();
     }
     // The animations step on the interface's clock, set on every pass so a
     // probe judges the picture by the frames due now (`paint::layers_key`).
-    if let Some(ui) = ctx.match_state.ui_modules.as_mut() {
-        let now = ui.clock_ms();
-        ui.tree.set_clock(now);
+    let now = ui.clock_ms();
+    ui.tree.set_clock(now);
+    // A page or another window can take the release of a held press.
+    if !ctx.match_state.input.tactical_mouse().left_held() {
+        ui.tree.cancel_pointer();
     }
     let pending = ctx
         .match_state
@@ -984,7 +1146,11 @@ pub fn render_frame(
             ui.outbox = ClientOutbox::default();
             ui.local.clear_pending_orders();
             ui.last_render = None;
+            ui.turn = FrameTurn::default();
         }
+        return Vec::new();
+    }
+    if !due {
         return Vec::new();
     }
     let viewer = viewer(ctx.frontend, ctx.match_state.as_view());
@@ -1004,8 +1170,8 @@ pub fn render_frame(
     let mut out = CallOutput::default();
     {
         // Client reads need the live world: the frame a lent tick publishes
-        // holds no objects. While a tick has the world, this render frame
-        // skips the modules; their events wait for the next one.
+        // holds no objects. The frame is due only with the world home
+        // ([`FrameTurn`]).
         let (Some(ui), Some(runtime)) = (
             ctx.match_state.ui_modules.as_mut(),
             ctx.match_state.sim_runtime.home_runtime(),
@@ -1019,7 +1185,7 @@ pub fn render_frame(
         if ui.slots.is_empty() {
             // Static map parts only: the tree's events have no reader, but
             // their buttons' commands run.
-            ui.tree.take_events(&mut Vec::new());
+            ui.tree.clear_events();
             return take_map_part_commands(ctx.match_state.ui_modules);
         }
         let dt = ui
@@ -1233,10 +1399,28 @@ pub fn pointer_moved(
     ui.tree.pointer_move(gui, x as i32, y as i32, cell);
 }
 
+/// Whether a node of the modules or the map holds the pointer
+/// (`Draggable`): the pointer is that node's until the button comes up, so
+/// nothing under it hovers and the view does not scroll.
+pub fn holds_pointer(ui_modules: &Option<UiModules>) -> bool {
+    ui_modules.as_ref().is_some_and(|ui| ui.tree.holds_pointer())
+}
+
+/// Whether a press where the pointer is would go to a node of the modules
+/// or the map, not to the game: the game shows its arrow there.
+pub fn pointer_over(
+    ui_modules: &Option<UiModules>,
+    match_presentation: &MatchPresentationState,
+) -> bool {
+    ui_modules
+        .as_ref()
+        .is_some_and(|ui| ui.tree.over_node(match_presentation.dialog_ui().gui()))
+}
+
 /// A left or right button edge over the match, before the game sees it.
-/// True: the tree took it (a clickable node, a `Dismiss`, a captured map
-/// click), and the game must not see it; a consumed press's release is
-/// taken too.
+/// True: the tree took it (a clickable or draggable node, a `Dismiss`, a
+/// captured map click), and the game must not see it; a consumed press's
+/// release is taken too.
 pub fn pointer_button(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -1276,7 +1460,7 @@ pub fn pointer_button(
     let bit = 1 << index;
     if !pressed {
         // A held button comes up wherever the release is.
-        ui.tree.pointer_up(index);
+        ui.tree.pointer_up(gui, x as i32, y as i32, index);
         let consumed = ui.consumed_buttons & bit != 0;
         ui.consumed_buttons &= !bit;
         return consumed;
@@ -1284,8 +1468,11 @@ pub fn pointer_button(
     let consumed = ui
         .tree
         .pointer_down(gui, x as i32, y as i32, index, cell);
+    // Not left from a press whose release went elsewhere either.
     if consumed {
         ui.consumed_buttons |= bit;
+    } else {
+        ui.consumed_buttons &= !bit;
     }
     consumed
 }
@@ -1334,6 +1521,7 @@ pub fn rebind_game_keys(ui_modules: &mut Option<UiModules>, input: &MatchInputSt
 #[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 mod tests {
     use super::*;
+    use crate::sim::vision_fixtures::FogStateFixtures;
     #[test]
     fn map_layout_sections_are_veraui_and_its_parts() {
         assert!(is_map_layout_section("VeraUI"));
@@ -1342,6 +1530,39 @@ mod tests {
         assert!(!is_map_layout_section("VeraWasmUIPack"));
         assert!(!is_map_layout_section("VeraUIx"));
         assert!(!is_map_layout_section("Vera"));
+    }
+
+    /// A large battle's ticks take longer than their interval, so every pass
+    /// finishes one, lends the next and draws beside it.
+    #[test]
+    fn modules_get_their_frame_between_ticks_lent_back_to_back() {
+        use crate::app::match_runtime::sim_host::SimHost;
+        use crate::sim::{runtime::SimRuntime, world::Simulation};
+
+        let mut host = SimHost::without_drivers_for_test();
+        host.install(Some(SimRuntime::from_simulation(Simulation::new())));
+        let home = |host: &SimHost| host.home_runtime().is_some();
+        let mut turn = FrameTurn::default();
+        for pass in 0..4 {
+            let _ = host.take_job_result();
+            assert_eq!(
+                turn.due(FrameCall::BeforeTick, home(&host)),
+                pass > 0,
+                "each pass gives the frame the last picture left"
+            );
+            assert!(host.lend(Box::new(|_| Box::new(()))));
+            assert!(!turn.due(FrameCall::BeforeTick, home(&host)));
+            assert!(!turn.due(FrameCall::Picture, home(&host)));
+        }
+        // The last tick is back and none follows: its pass gives one frame,
+        // not a second with its picture, and later pictures give their own.
+        let _ = host.take_job_result();
+        assert!(turn.due(FrameCall::BeforeTick, home(&host)));
+        assert!(!turn.due(FrameCall::Picture, home(&host)));
+        for _ in 0..2 {
+            assert!(!turn.due(FrameCall::BeforeTick, home(&host)));
+            assert!(turn.due(FrameCall::Picture, home(&host)));
+        }
     }
 
     #[test]
@@ -1829,12 +2050,21 @@ mod tests {
         assert_eq!(
             tree.set(&mut gui, Source::Player, MapUi::Full, cursor_ref, capture_prop, 1)
                 .unwrap(),
-            Status::Ok
+            Status::Refused
         );
         assert_eq!(
             tree.set(&mut gui, Source::Mod, MapUi::Full, cursor_ref, capture_prop, 1)
                 .unwrap(),
             Status::Ok
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Player, cursor_ref, capture_prop)
+                .unwrap(),
+            (0, Status::Ok)
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Mod, cursor_ref, capture_prop).unwrap(),
+            (1, Status::Ok)
         );
 
         let player_click = ClientEvent {
@@ -2094,5 +2324,115 @@ mod tests {
             Status::Gone
         );
         assert!(fog_effects.commands.is_empty());
+    }
+
+    #[test]
+    fn copilot_session_gate_allows_only_offline_playing_sessions() {
+        use crate::app::match_runtime::session::SessionMode;
+
+        // Offline Skirmish and Campaign playing sessions allow loading a co-pilot.
+        for mode in [SessionMode::Skirmish, SessionMode::Campaign] {
+            assert!(copilot_session_allowed(mode, false, false, false, false, false));
+            // Any lockstep, live network, watching, replay, or spectator/observer flag blocks it.
+            assert!(!copilot_session_allowed(mode, true, false, false, false, false));
+            assert!(!copilot_session_allowed(mode, false, true, false, false, false));
+            assert!(!copilot_session_allowed(mode, false, false, true, false, false));
+            assert!(!copilot_session_allowed(mode, false, false, false, true, false));
+            assert!(!copilot_session_allowed(mode, false, false, false, false, true));
+        }
+        // Online / LAN / WOL (including Quick Match) and Other sessions never allow co-pilots.
+        for mode in [SessionMode::Lan, SessionMode::Wol, SessionMode::Other] {
+            assert!(!copilot_session_allowed(mode, false, false, false, false, false));
+            assert!(!copilot_session_allowed(mode, true, true, false, false, false));
+        }
+    }
+
+    #[test]
+    fn load_copilot_bytes_handles_stale_missing_and_valid_files_cleanly() {
+        let dir = crate::assets::asset_manager::test_support::TestDirectory::new(
+            "copilot-stale-missing",
+        );
+        let copilots = dir.path().join("Copilots");
+        std::fs::create_dir_all(&copilots).unwrap();
+        std::fs::write(copilots.join("custom.wasm"), b"\0asm\x01\0\0\0").unwrap();
+        std::fs::create_dir_all(copilots.join("bad_dir.wasm")).unwrap();
+
+        // Missing pre-#6561 autoplay_copilot.wasm while UI is hidden produces no chat error spam.
+        let mut lines = Vec::new();
+        assert_eq!(
+            load_copilot_bytes(
+                "autoplay_copilot.wasm",
+                Some(vec![copilots.clone()]),
+                false,
+                &mut lines,
+            ),
+            None
+        );
+        assert!(lines.is_empty());
+
+        // Missing Copilots folder config while UI is hidden also stays quiet.
+        assert_eq!(
+            load_copilot_bytes("autoplay_copilot.wasm", None, false, &mut lines),
+            None
+        );
+        assert!(lines.is_empty());
+
+        // When co-pilot UI is visible, missing file reports an error notice.
+        assert_eq!(
+            load_copilot_bytes(
+                "autoplay_copilot.wasm",
+                Some(vec![copilots.clone()]),
+                true,
+                &mut lines,
+            ),
+            None
+        );
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].1);
+
+        // An actually installed file still loads cleanly even while UI is hidden (RFC 0.6.7).
+        lines.clear();
+        assert_eq!(
+            load_copilot_bytes(
+                "custom.wasm",
+                Some(vec![copilots.clone()]),
+                false,
+                &mut lines,
+            ),
+            Some(b"\0asm\x01\0\0\0".to_vec())
+        );
+        assert!(lines.is_empty());
+
+        // An existing invalid entry (directory instead of regular file) still reports an error.
+        assert_eq!(
+            load_copilot_bytes(
+                "bad_dir.wasm",
+                Some(vec![copilots.clone()]),
+                false,
+                &mut lines,
+            ),
+            None
+        );
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].1);
+
+        // Empty selection is always a quiet no-op.
+        lines.clear();
+        assert_eq!(
+            load_copilot_bytes("", Some(vec![copilots]), true, &mut lines),
+            None
+        );
+        assert!(lines.is_empty());
+    }
+
+    #[test]
+    fn copilot_storage_stem_handles_ascii_uppercase_and_multibyte_utf8() {
+        assert_eq!(copilot_storage_stem("autoplay_copilot.wasm"), "autoplay_copilot");
+        assert_eq!(copilot_storage_stem("Helper.WASM"), "Helper");
+        assert_eq!(copilot_storage_stem("中文.wasm"), "中文");
+        assert_eq!(copilot_storage_stem(".wasm"), "");
+        assert_eq!(copilot_storage_stem("short"), "short");
+        assert_eq!(copilot_storage_stem("日本語"), "日本語");
+        assert_eq!(copilot_storage_stem("äbcde"), "äbcde");
     }
 }

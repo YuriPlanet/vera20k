@@ -18,8 +18,22 @@ use crate::map::map_file::{self, MapFile};
 use crate::rules::ini_parser::IniFile;
 use crate::util::sha256::sha256_hex;
 
-const MAP_EXTENSIONS: [&str; 5] = ["mmx", "yro", "map", "mpr", "yrm"];
-pub(super) const CUSTOM_MAP_EXTENSIONS: &[&str] = &["map", "yrm", "mpr"];
+const MMX_EXTENSION: &str = "mmx";
+const YRO_EXTENSION: &str = "yro";
+const MAP_EXTENSION: &str = "map";
+const MPR_EXTENSION: &str = "mpr";
+const YRM_EXTENSION: &str = "yrm";
+
+const MAP_EXTENSIONS: [&str; 5] = [
+    MMX_EXTENSION,
+    YRO_EXTENSION,
+    MAP_EXTENSION,
+    MPR_EXTENSION,
+    YRM_EXTENSION,
+];
+pub(super) const CUSTOM_MAP_EXTENSIONS: &[&str] = &[MAP_EXTENSION, YRM_EXTENSION, MPR_EXTENSION];
+pub(super) const INSTALLED_MULTIPLAYER_MAP_EXTENSIONS: &[&str] = &[YRM_EXTENSION, MPR_EXTENSION];
+pub(super) const LOOSE_YRO_EXTENSIONS: &[&str] = &[YRO_EXTENSION];
 pub const MAX_TRANSFER_MAP_BYTES: usize = 8 * 1024 * 1024;
 pub mod cache;
 pub use cache::OfficialRulesetCache;
@@ -1202,22 +1216,30 @@ fn pack_overrides(higher: &[&Path], prefix: &str) -> Option<HashSet<String>> {
 
 /// File types that can hold an ordinary custom map in VERA's Maps folder.
 pub fn is_custom_map_name(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| {
-            CUSTOM_MAP_EXTENSIONS
-                .iter()
-                .any(|known| ext.eq_ignore_ascii_case(known))
-        })
+    has_any_extension(path, CUSTOM_MAP_EXTENSIONS)
 }
 
 /// Whether `path` names a loose map file by its extension (`.yrm`, `.map`
 /// and the rest a map lookup tries).
 pub fn is_loose_map_name(path: &Path) -> bool {
+    has_any_extension(path, &MAP_EXTENSIONS)
+}
+
+/// Whether `path` names a loose classic Red Alert 2 multiplayer map (`.mpr`).
+pub(super) fn is_mpr_map_name(path: &Path) -> bool {
+    has_any_extension(path, &[MPR_EXTENSION])
+}
+
+/// Whether `path` names a loose Yuri's Revenge map archive (`.yro`).
+pub(super) fn is_yro_map_name(path: &Path) -> bool {
+    has_any_extension(path, LOOSE_YRO_EXTENSIONS)
+}
+
+fn has_any_extension(path: &Path, extensions: &[&str]) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| {
-            MAP_EXTENSIONS
+            extensions
                 .iter()
                 .any(|known| ext.eq_ignore_ascii_case(known))
         })
@@ -1867,5 +1889,40 @@ mod tests {
         assert_ne!(sha256_hex(&archive), SOURCE_TEST_MAP_SHA256);
         let upload = prepare_transfer_map_source(&loaded.source, &assets).unwrap();
         assert_eq!(upload.read(SOURCE_TEST_MAP_SHA256, SOURCE_TEST_MAP.len()).unwrap(), SOURCE_TEST_MAP);
+    }
+
+    #[test]
+    fn map_extension_predicates_share_the_declared_vocabulary() {
+        for ext in CUSTOM_MAP_EXTENSIONS
+            .iter()
+            .chain(INSTALLED_MULTIPLAYER_MAP_EXTENSIONS)
+            .chain(LOOSE_YRO_EXTENSIONS)
+        {
+            assert!(
+                MAP_EXTENSIONS.contains(ext),
+                "extension {ext} should belong to MAP_EXTENSIONS"
+            );
+        }
+
+        assert!(is_loose_map_name(Path::new("arena.MMX")));
+        assert!(is_loose_map_name(Path::new("arena.YRO")));
+        assert!(is_loose_map_name(Path::new("arena.map")));
+        assert!(is_loose_map_name(Path::new("arena.MPR")));
+        assert!(is_loose_map_name(Path::new("arena.YrM")));
+        assert!(!is_loose_map_name(Path::new("arena.pkt")));
+
+        assert!(is_custom_map_name(Path::new("arena.MAP")));
+        assert!(is_custom_map_name(Path::new("arena.yrm")));
+        assert!(is_custom_map_name(Path::new("arena.MPR")));
+        assert!(!is_custom_map_name(Path::new("arena.mmx")));
+        assert!(!is_custom_map_name(Path::new("arena.yro")));
+
+        assert!(is_mpr_map_name(Path::new("arena.MPR")));
+        assert!(!is_mpr_map_name(Path::new("arena.yrm")));
+
+        assert!(is_yro_map_name(Path::new("arena.YRO")));
+        assert!(!is_yro_map_name(Path::new("arena.mmx")));
+        assert!(!is_loose_map_name(Path::new("arena")));
+        assert!(!is_custom_map_name(Path::new("arena")));
     }
 }

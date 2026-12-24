@@ -486,6 +486,7 @@ pub(super) fn dispatch_draw_passes<S>(
             a_plane: atlases
                 .shroud_buffer()
                 .map_or(0, |shroud| shroud.generation()),
+            smooth_light: renderer.smooth_lightmap.generation(),
             tactical: [tac_x, tac_y, tac_w, tac_h],
             fogged_sources: fogged_sources(presentation, batch, &data.fogged_objects.runs),
             atlases: [
@@ -514,119 +515,133 @@ pub(super) fn dispatch_draw_passes<S>(
             .terrain_picture
             .step(renderer.gpu.device(), inputs, draws, ground)
     };
-    let mut pass = match terrain_step {
-        TerrainStep::Restore => {
-            renderer.terrain_picture.restore(encoder);
-            begin_main_load_pass(encoder, view, &world_depth)
-        }
-        TerrainStep::Shift(shift) => {
-            // The clear leaves the strips as a full draw would start them.
-            drop(begin_main_pass(encoder, view, &world_depth));
-            renderer
-                .terrain_picture
-                .shift(renderer.gpu.queue(), encoder, &world_depth, shift);
-            begin_main_load_pass(encoder, view, &world_depth)
-        }
-        TerrainStep::Draw { .. } => begin_main_pass(encoder, view, &world_depth),
-    };
-    pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
-
-    for [x, y, width, height] in terrain_step.ground_areas([tac_x, tac_y, tac_w, tac_h]) {
-        if width == 0 || height == 0 {
-            continue;
-        }
-        pass.set_scissor_rect(x, y, width, height);
-        // --- Step 1: Terrain tiles (Z-depth pipeline for per-pixel depth
-        // from TMP Z-data), each cell's smudge right after its tile ---
-        draw_tiles_and_smudges(
-            &mut pass,
-            &renderer.batch_renderer,
-            pool,
-            &match_state.match_presentation,
-            data.smudge_cuts,
-        );
-    }
-    if terrain_step != TerrainStep::Restore {
+    if terrain_step == TerrainStep::Restore {
+        renderer.terrain_picture.restore(encoder);
+    } else {
+        let mut pass = match terrain_step {
+            TerrainStep::Shift(shift) => {
+                // The clear leaves the strips as a full draw would start them.
+                drop(begin_main_pass(encoder, view, &world_depth));
+                renderer
+                    .terrain_draw_renderer
+                    .note_external_passes(encoder, 1);
+                renderer
+                    .terrain_picture
+                    .shift(renderer.gpu.queue(), encoder, &world_depth, shift);
+                renderer
+                    .terrain_draw_renderer
+                    .note_external_passes(encoder, 1);
+                begin_main_load_pass(encoder, view, &world_depth)
+            }
+            TerrainStep::Draw { .. } => begin_main_pass(encoder, view, &world_depth),
+            TerrainStep::Restore => unreachable!(),
+        };
         pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
-        if let TerrainStep::Draw {
-            keep_ground: true, ..
-        } = terrain_step
-        {
-            drop(pass);
-            renderer
-                .terrain_picture
-                .keep_ground(renderer.gpu.device(), encoder, ground);
-            pass = begin_main_load_pass(encoder, view, &world_depth);
-            pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
+        for [x, y, width, height] in terrain_step.ground_areas([tac_x, tac_y, tac_w, tac_h]) {
+            if width == 0 || height == 0 {
+                continue;
+            }
+            pass.set_scissor_rect(x, y, width, height);
+            // --- Step 1: Terrain tiles (Z-depth pipeline for per-pixel depth
+            // from TMP Z-data), each cell's smudge right after its tile ---
+            draw_tiles_and_smudges(
+                &mut pass,
+                &renderer.batch_renderer,
+                pool,
+                &match_state.match_presentation,
+                data.smudge_cuts,
+            );
         }
-
-        // Native base terrain 0x006D3470 calls FoggedObject::DrawAll
-        // (0x004D1890) after the tiles and smudges and before the cell
-        // content (0x006D3290) and the live Building sweep (0x006D9920).
-        // Snapshots never enter Display layers. They read and write Z, so they
-        // keep their place in the terrain picture: under the cell bodies, the
-        // overlay shadows and the VERA ground marks drawn after it.
-        if !data.fogged_objects.runs.is_empty() {
+        pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
+        let keep_ground = matches!(
+            terrain_step,
+            TerrainStep::Draw {
+                keep_ground: true,
+                ..
+            }
+        );
+        let has_fogged = !data.fogged_objects.runs.is_empty();
+        if keep_ground || has_fogged {
             drop(pass);
             renderer
                 .terrain_draw_renderer
                 .note_external_passes(encoder, 1);
-            merge_passes::draw_native_object_pass(
-                encoder,
-                super::merge_passes::ObjectDrawPhase::Display,
-                view,
-                &world_depth,
-                &mut renderer.terrain_draw_renderer,
-                [tac_x, tac_y, tac_w, tac_h],
+            if keep_ground {
+                renderer
+                    .terrain_picture
+                    .keep_ground(renderer.gpu.device(), encoder, ground);
+            }
+            // Native base terrain draws fogged objects after tiles/smudges and
+            // before cell content and buildings.
+            if has_fogged {
+                merge_passes::draw_native_object_pass(
+                    encoder,
+                    super::merge_passes::ObjectDrawPhase::Display,
+                    view,
+                    &world_depth,
+                    &mut renderer.terrain_draw_renderer,
+                    [tac_x, tac_y, tac_w, tac_h],
+                    &renderer.batch_renderer,
+                    pool.get("fogged_objects"),
+                    data.fogged_objects,
+                    match_state.match_presentation.atlases().overlay_atlas(),
+                    match_state.match_presentation.atlases().unit_atlas(),
+                    Some(pose_cache),
+                    match_state.match_presentation.atlases().sprite_atlas(),
+                    match_state.match_presentation.atlases().palette_set(),
+                    match_state
+                        .match_presentation
+                        .atlases()
+                        .building_zshape()
+                        .map_or(renderer.batch_renderer.default_zshape_bind_group(), |z| {
+                            &z.bind_group
+                        }),
+                    None,
+                    None,
+                );
+            }
+            // --- Step 2: The cell body sweep (SHP depth read + write) ---
+            if pool.get("cell_body").is_some_and(|(_, count)| count > 0) {
+                {
+                    let mut cell_pass = begin_main_load_pass(encoder, view, &world_depth);
+                    cell_pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
+                    draw_pooled_cell_bodies(
+                        &mut cell_pass,
+                        &renderer.batch_renderer,
+                        pool,
+                        match_state.match_presentation.atlases().overlay_atlas(),
+                        match_state.match_presentation.atlases().bridge_atlas(),
+                        "cell_body",
+                        data.cell_body_draws,
+                    );
+                }
+                renderer
+                    .terrain_draw_renderer
+                    .note_external_passes(encoder, 1);
+            }
+        } else {
+            draw_pooled_cell_bodies(
+                &mut pass,
                 &renderer.batch_renderer,
-                pool.get("fogged_objects"),
-                data.fogged_objects,
+                pool,
                 match_state.match_presentation.atlases().overlay_atlas(),
-                match_state.match_presentation.atlases().unit_atlas(),
-                Some(pose_cache),
-                match_state.match_presentation.atlases().sprite_atlas(),
-                match_state.match_presentation.atlases().palette_set(),
-                match_state
-                    .match_presentation
-                    .atlases()
-                    .building_zshape()
-                    .map_or(renderer.batch_renderer.default_zshape_bind_group(), |z| {
-                        &z.bind_group
-                    }),
-                None,
-                None,
+                match_state.match_presentation.atlases().bridge_atlas(),
+                "cell_body",
+                data.cell_body_draws,
             );
-            pass = begin_main_load_pass(encoder, view, &world_depth);
-            pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
+            drop(pass);
+            renderer
+                .terrain_draw_renderer
+                .note_external_passes(encoder, 1);
         }
-
-        // --- Step 2: The cell body sweep (SHP depth read + write) ---
-        // High bridges, walls and ordinary overlays are 0x4E00 CC_Draw_Shape
-        // draws at 0x0047F6A0, reached through one 0x006D6D10 sweep. They are not
-        // the TMP tile path at 0x00480350. Their class gradient, stored frame
-        // rectangle and height adjustment keep them above the ground and let them
-        // occlude later buildings/units. The native cell-content layer runs this
-        // whole sweep before its overlay shadow sweep, below.
-        draw_pooled_cell_bodies(
-            &mut pass,
-            &renderer.batch_renderer,
-            pool,
-            match_state.match_presentation.atlases().overlay_atlas(),
-            match_state.match_presentation.atlases().bridge_atlas(),
-            "cell_body",
-            data.cell_body_draws,
-        );
-    }
-    if let TerrainStep::Draw {
-        keep_whole: true, ..
-    } = terrain_step
-    {
-        drop(pass);
-        renderer
-            .terrain_picture
-            .keep(renderer.gpu.device(), encoder);
-        pass = begin_main_load_pass(encoder, view, &world_depth);
-        pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
+        if let TerrainStep::Draw {
+            keep_whole: true, ..
+        } = terrain_step
+        {
+            renderer
+                .terrain_picture
+                .keep(renderer.gpu.device(), encoder);
+        }
     }
 
     let bracket_tex = match_state
@@ -639,26 +654,34 @@ pub(super) fn dispatch_draw_passes<S>(
     // so are never stored in it, and precede the building bases and every
     // object, which cover them. Remembered buildings are in that picture, so
     // the marks cover them. Surface stores: no Z read or write.
-    draw_pooled_surface_lines(
-        &mut pass,
-        &renderer.batch_renderer,
-        pool,
-        bracket_tex,
-        "ground_marks",
-    );
-    draw_pooled_surface_strokes(&mut pass, &renderer.batch_renderer, pool, "ground_strokes");
-
-    // Cell::DrawOverlay_Shadow0047F510 uses native destination halving and
-    // read/write Z after all overlay bodies. End the ordinary pass before the
-    // shared renderer snapshots the same live color/depth attachments. Its
-    // signed comparison must precede the low16 Z store; hardware Less alone
-    // cannot implement negative native candidates. Original caller/shape
-    // vectors: tools/spatial_oracle/bridge_shadow_render.md.
-    if !data.bridge_shadows.is_empty() {
-        drop(pass);
+    let has_ground_marks =
+        bracket_tex.is_some() && pool.get("ground_marks").is_some_and(|(_, count)| count > 0);
+    let has_ground_strokes = pool.get("ground_strokes").is_some_and(|(_, count)| count > 0);
+    if has_ground_marks || has_ground_strokes {
+        {
+            let mut pass = begin_main_load_pass(encoder, view, &world_depth);
+            pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
+            if has_ground_marks {
+                draw_pooled_surface_lines(
+                    &mut pass,
+                    &renderer.batch_renderer,
+                    pool,
+                    bracket_tex,
+                    "ground_marks",
+                );
+            }
+            if has_ground_strokes {
+                draw_pooled_surface_strokes(&mut pass, &renderer.batch_renderer, pool, "ground_strokes");
+            }
+        }
         renderer
             .terrain_draw_renderer
             .note_external_passes(encoder, 1);
+    }
+
+    // Overlay shadows use native destination halving and read/write Z after
+    // all overlay bodies.
+    if !data.bridge_shadows.is_empty() {
         draw_bridge_shadows(
             encoder,
             view,
@@ -674,32 +697,10 @@ pub(super) fn dispatch_draw_passes<S>(
                 .bridge_atlas()
                 .map(|atlas| &atlas.texture),
         );
-        pass = begin_main_load_pass(encoder, view, &world_depth);
-        pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
     }
 
-    // (Smudges are drawn back at step 1.5, inside the terrain layer, matching
-    // the native per-cell tile-then-smudge dispatch. Instance construction now
-    // projects the footprint origin with its resolved cell level, so hilltop
-    // composites share the terrain tile's elevation. Their depth value is
-    // irrelevant either
-    // way — this pass neither reads nor writes the depth buffer.)
-
-    // CellClass::DrawTileShadow4802A0 -> IsometricTileTypeClass547230 is
-    // separate from overlay shadows: tile+2E1 starts false at544880 and is
-    // enabled only by TileSet ShadowCaster && ShadowTiles!=0 (5464A6/546AF8).
-    // All six stock MD theater INIs leave it disabled. Its literal resource is
-    // C_SHADOW.SHP (545214..54524D), never RAILBRDG. Do not synthesize a bridge
-    // railing pass from its tables. Retail gate/resource regression:
-    // map::theater::theater_tests::active_retail_tile_shadow_route_is_dormant.
-
-    // Native6D3AC0 -> Ground6D97D0 draws static trees backward, after the
-    // cell content6D3290 and before the tile shadows6D3040 (dormant on
-    // retail, above) and the building bases.
-    // Native6D9920 ->43CEA0/43D290 draws Ground's building bases into the
-    // background before rally6D4648. These ranges draw only here; Display's
-    // building branch6D916C requests the dynamic turret43DA80 instead. Anim
-    // slots and voxel turrets keep their independent later Display positions.
+    // Static trees and building bases draw into the background before the
+    // first rally pass and Display object sweep.
     for (phase, runs) in [
         (
             merge_passes::ObjectDrawPhase::StaticTree,
@@ -713,10 +714,6 @@ pub(super) fn dispatch_draw_passes<S>(
         if runs.is_empty() {
             continue;
         }
-        drop(pass);
-        renderer
-            .terrain_draw_renderer
-            .note_external_passes(encoder, 1);
         merge_passes::draw_native_object_pass(
             encoder,
             phase,
@@ -742,47 +739,36 @@ pub(super) fn dispatch_draw_passes<S>(
             None,
             None,
         );
-        pass = begin_main_load_pass(encoder, view, &world_depth);
-        pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
     }
 
-    // Original6D4648 draws the first rally pass BEFORE the object loop at
-    // 6D465F. Building bases have already primed Z; mobile bodies and Anim
-    // slots can cover the line. The second pass follows effects and BandBox.
-    // Both rally leaves bypass Z.
-    draw_pooled_surface_strokes(
-        &mut pass,
-        &renderer.batch_renderer,
-        pool,
-        "factory_rally_first",
-    );
-    // Original6D4656 IonBlast DrawAll moves terrain pixels after the first
-    // rally pass and before the object loop at 6D465F (render::terrain_draw).
-    // Native draws the placement cells (6D5030) at 0x006D4651, before it, and
-    // again at 0x006D46D8 after the objects; VERA draws only the second, which
-    // covers the first, so a ripple does not shift them.
-    if renderer.terrain_draw_renderer.has_ion_blasts() {
-        drop(pass);
+    // First rally pass before the Display object loop.
+    if pool
+        .get("factory_rally_first")
+        .is_some_and(|(_, count)| count > 0)
+    {
+        {
+            let mut pass = begin_main_load_pass(encoder, view, &world_depth);
+            pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
+            draw_pooled_surface_strokes(
+                &mut pass,
+                &renderer.batch_renderer,
+                pool,
+                "factory_rally_first",
+            );
+        }
         renderer
             .terrain_draw_renderer
             .note_external_passes(encoder, 1);
+    }
+    // IonBlast ripples terrain pixels after the first rally pass and before
+    // the Display object loop.
+    if renderer.terrain_draw_renderer.has_ion_blasts() {
         renderer
             .terrain_draw_renderer
             .draw_ion_blasts(encoder, view);
-        pass = begin_main_load_pass(encoder, view, &world_depth);
-        pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
     }
 
-    // Bridge units share the native Ground parent pass below. Their body
-    // split changes per-pixel Z, never their position among buildings.
-
-    // --- Step 5: Retained Display layers0..3 ---
-    // Ground keeps the simulation's partial signed-key sort; other layers
-    // retain submission order. Texture bindings never reorder parent slots.
-    drop(pass);
-    renderer
-        .terrain_draw_renderer
-        .note_external_passes(encoder, 1);
+    // --- Step 5: Retained Display layers 0..3 ---
     for layer in 0..=3 {
         merge_passes::draw_native_object_pass(
             encoder,
@@ -820,11 +806,7 @@ pub(super) fn dispatch_draw_passes<S>(
         if layer == 2 {
             // Tactical6D9427 admits this BuildingClass::Array sweep only
             // after Ground2, before Air3/Top4 and the late Extras sweep.
-            // Its producer projects each anchor by the wheel zoom into frame
-            // pixels: at the original's zoom it draws through the surface
-            // camera, and in a zoomed frame (`docs/en/zoom-one-pass.md`), whose
-            // world camera would scale it by the wheel zoom again, through
-            // the UI camera, which scales frame pixels by the Options zoom.
+            // The backing and glyphs share the label camera at every zoom.
             super::object_extras::draw_building_status_text(
                 encoder,
                 view,
@@ -836,11 +818,7 @@ pub(super) fn dispatch_draw_passes<S>(
                 pool.get("building_status_text").map(|(buffer, _)| buffer),
                 Some(renderer.bit_font.atlas()),
                 &data.building_status_text.runs,
-                if renderer.batch_renderer.camera_uniform().zoom == 1.0 {
-                    renderer.batch_renderer.surface_camera_bind_group()
-                } else {
-                    renderer.batch_renderer.ui_camera_bind_group()
-                },
+                renderer.batch_renderer.surface_camera_bind_group(),
             );
         }
     }
@@ -1025,9 +1003,10 @@ pub(super) fn dispatch_draw_passes<S>(
     if crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
         .is_some_and(|rules| rules.ares())
     {
-        draw_pooled_ui_passthrough(
+        draw_pooled_passthrough(
             &mut pass,
             &renderer.batch_renderer,
+            renderer.batch_renderer.surface_camera_bind_group(),
             pool,
             Some(renderer.bit_font.atlas()),
             "bounty_text",
@@ -1062,7 +1041,14 @@ pub(super) fn dispatch_draw_passes<S>(
         (beacon_label_solid, "beacon_label_outline"),
         (Some(renderer.bit_font.atlas()), "beacon_label_text"),
     ] {
-        draw_pooled_ui_passthrough(&mut pass, &renderer.batch_renderer, pool, texture, key);
+        draw_pooled_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            renderer.batch_renderer.surface_camera_bind_group(),
+            pool,
+            texture,
+            key,
+        );
     }
     // BandBox6DA180 is between the two rally passes (native6D46BD), in
     // frame pixels through the UI camera at every zoom
@@ -1186,10 +1172,8 @@ pub(super) fn dispatch_draw_passes<S>(
         );
     }
 
-    // Every world/depth/destination operation is done. The frame's
-    // screen-fixed layers follow, drawn over the battlefield at the
-    // composition's pixels with the UI camera, which scales frame pixels by
-    // the Options zoom (`docs/en/zoom-one-pass.md`).
+    // Finish the world passes before drawing deferred health strips, the
+    // map border, and the screen controls over the battlefield.
     drop(pass);
     let frame_depth = renderer.depth_target.view();
     let health_cameras = data
@@ -1281,8 +1265,16 @@ pub(super) fn dispatch_draw_passes<S>(
             .ui_modules
             .as_ref()
             .and_then(|ui| ui.picture_texture());
+        let field_camera = renderer.batch_renderer.surface_camera_bind_group();
         for (texture, key) in [(white, "module_field_fill"), (pictures, "module_field_art")] {
-            draw_pooled_ui_passthrough(&mut pass, &renderer.batch_renderer, pool, texture, key);
+            draw_pooled_passthrough(
+                &mut pass,
+                &renderer.batch_renderer,
+                field_camera,
+                pool,
+                texture,
+                key,
+            );
         }
         // The picture files, each run from its sheet.
         draw_module_field_sheets(
@@ -1292,9 +1284,10 @@ pub(super) fn dispatch_draw_passes<S>(
             pool,
             data.module_field_sheets,
         );
-        draw_pooled_ui_passthrough(
+        draw_pooled_passthrough(
             &mut pass,
             &renderer.batch_renderer,
+            field_camera,
             pool,
             Some(renderer.bit_font.atlas()),
             "module_field_text",
@@ -1386,6 +1379,49 @@ pub(super) fn dispatch_draw_passes<S>(
     let pool: &InstanceBufferPool = &renderer.instance_pool;
     let mut pass = begin_main_load_pass(encoder, view, frame_depth);
 
+    let (target_width, target_height) = renderer.composition_size(screen);
+    // Rolling numbers stay over the battlefield effects and under the
+    // fixed controls, tooltips and surrender dialog.
+    let kratos = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    )
+    .is_some_and(|rules| rules.kratos());
+    if kratos
+        && let Some([x, y, w, h]) =
+            crate::app::presentation::kratos_damage_text::damage_text_scissor(
+                [tac_x, tac_y, tac_w, tac_h],
+                target_height,
+                renderer.frame_scale(screen),
+            )
+    {
+        pass.set_scissor_rect(x, y, w, h);
+        let overlay = match_state.match_presentation.atlases().selection_overlay();
+        if let Some(overlay) = overlay {
+            for (name, buffer, count) in pool.named_buffers() {
+                if let Some(shape) = overlay.damage_text_shape(name) {
+                    renderer.batch_renderer.draw_passthrough_range_bound(
+                        &mut pass,
+                        shape.texture(),
+                        buffer,
+                        renderer.batch_renderer.surface_camera_bind_group(),
+                        0,
+                        count,
+                    );
+                }
+            }
+        }
+        draw_pooled_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            renderer.batch_renderer.surface_camera_bind_group(),
+            pool,
+            Some(renderer.bit_font.atlas()),
+            "damage_text",
+        );
+    }
+
     // --- Screen-fixed UI: sidebar, messages, tooltips, cursor — UI camera (zoom=1.0) ---
     // Chrome owns the whole window: the sidebar column, the message list that
     // starts at the tactical origin, tooltips, and the cursor, which the native
@@ -1396,7 +1432,6 @@ pub(super) fn dispatch_draw_passes<S>(
     // before this pass (`draw_sidebar_surface`), goes to the right-hand
     // column and the bar's to the strip left of it, scaled by the Sidebar
     // size. The copies scissor themselves.
-    let (target_width, target_height) = renderer.composition_size(screen);
     // A whole-map picture is battlefield only: a subscribed viewer draws the
     // battlefield alone (`telemetry_map_view`). The sidebar is anchored to
     // window coordinates, which land in the middle of the spectator's
@@ -1407,7 +1442,7 @@ pub(super) fn dispatch_draw_passes<S>(
     let map_picture = renderer.spectator_view_size().is_some();
     #[cfg(not(feature = "telemetry-dashboard"))]
     let map_picture = false;
-    if !map_picture {
+    if !map_picture && !platform.capture.world_only_preview() {
         if let Some(surface) = renderer.sidebar_surface.as_ref() {
             // The touch HUD's floating column shows only its radar.
             #[cfg(any(
@@ -1637,8 +1672,8 @@ pub(super) fn dispatch_draw_passes<S>(
     }
     // VERA `PerFactoryQueues=yes`: the bottom production bar over the
     // command bar, in painter's order: fills, the plate's tab art, cameos,
-    // overlays and text, then the hover card. Screen-fixed, without the depth
-    // test, so the battlefield's depth never cuts it.
+    // overlays and text, then the hover card. Only the number tags over
+    // factories share the battlefield projection.
     {
         let presentation = &match_state.match_presentation;
         let chrome = crate::app::presentation::sidebar_render::current_sidebar_chrome(
@@ -1658,6 +1693,15 @@ pub(super) fn dispatch_draw_passes<S>(
             .sidebar_cameo_atlas()
             .map(|atlas| &atlas.texture);
         let font = Some(renderer.bit_font.atlas());
+        let batch = &renderer.batch_renderer;
+        if pool.get("per_factory_tag_fill").is_some() {
+            // A close-up of a factory near the edge must not cover controls.
+            pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
+            let world = batch.surface_camera_bind_group();
+            draw_pooled_passthrough(&mut pass, batch, world, pool, solid, "per_factory_tag_fill");
+            draw_pooled_passthrough(&mut pass, batch, world, pool, font, "per_factory_tag_text");
+            pass.set_scissor_rect(0, 0, target_width, target_height);
+        }
         for (lane, texture) in [
             ("per_factory_fill", solid),
             ("per_factory_art", chrome.map(|atlas| &atlas.texture)),
@@ -1668,7 +1712,7 @@ pub(super) fn dispatch_draw_passes<S>(
             ("per_factory_card_cameo", cameos),
             ("per_factory_card_text", font),
         ] {
-            draw_pooled_ui_passthrough(&mut pass, &renderer.batch_renderer, pool, texture, lane);
+            draw_pooled_ui_passthrough(&mut pass, batch, pool, texture, lane);
         }
     }
     // The message rows' black boxes: native rows render through the shared
@@ -1784,46 +1828,6 @@ pub(super) fn dispatch_draw_passes<S>(
     }
     // Tournament surrender confirmation over the live battlefield.
     draw_surrender(&surrender_overlay, &mut pass, renderer, shell_art, screen);
-    let kratos = crate::app::shell_rules::active_rules(
-        rules_source,
-        shell_rules,
-        match_state.sim_runtime.rules(),
-    )
-    .is_some_and(|rules| rules.kratos());
-    let clip_height = if kratos {
-        crate::app::presentation::kratos_damage_text::damage_text_scissor_height(
-            target_height,
-            renderer.frame_scale(screen),
-        )
-    } else {
-        target_height
-    };
-    if kratos && clip_height > 0 {
-        pass.set_scissor_rect(0, 0, target_width, clip_height);
-        let overlay = match_state.match_presentation.atlases().selection_overlay();
-        if let Some(overlay) = overlay {
-            for (name, buffer, count) in pool.named_buffers() {
-                if let Some(shape) = overlay.damage_text_shape(name) {
-                    renderer.batch_renderer.draw_with_buffer_ui_passthrough(
-                        &mut pass,
-                        shape.texture(),
-                        buffer,
-                        count,
-                    );
-                }
-            }
-        }
-        draw_pooled_ui_passthrough(
-            &mut pass,
-            &renderer.batch_renderer,
-            pool,
-            Some(renderer.bit_font.atlas()),
-            "damage_text",
-        );
-    } else {
-        pass.set_scissor_rect(0, 0, target_width, target_height);
-    }
-
     // Active YR ScreenCaptureCommandClass::Execute (0x00537BC0) hides
     // WWMouse while copying the already-presented client. This frame keeps
     // every completed UI/sidebar surface and no cursor: the cursor goes over
@@ -2075,11 +2079,24 @@ fn draw_module_field_sheets<'a>(
                 pass,
                 texture,
                 buffer,
-                batch.ui_camera_bind_group(),
+                batch.surface_camera_bind_group(),
                 run.start,
                 run.len() as u32,
             );
         }
+    }
+}
+
+fn draw_pooled_passthrough<'a>(
+    pass: &mut wgpu::RenderPass<'a>,
+    batch: &'a BatchRenderer,
+    camera: &'a wgpu::BindGroup,
+    pool: &'a InstanceBufferPool,
+    tex: Option<&'a BatchTexture>,
+    key: &'static str,
+) {
+    if let (Some(t), Some((buf, count))) = (tex, pool.get(key)) {
+        batch.draw_passthrough_range_bound(pass, t, buf, camera, 0, count);
     }
 }
 
@@ -2090,9 +2107,7 @@ fn draw_pooled_ui_passthrough<'a>(
     tex: Option<&'a BatchTexture>,
     key: &'static str,
 ) {
-    if let (Some(t), Some((buf, count))) = (tex, pool.get(key)) {
-        batch.draw_with_buffer_ui_passthrough(pass, t, buf, count);
-    }
+    draw_pooled_passthrough(pass, batch, batch.ui_camera_bind_group(), pool, tex, key);
 }
 
 /// Adjacent runs of equal draws preserve the sweep exactly; grouping every
@@ -2285,6 +2300,7 @@ mod tests {
         let outcome_shape = source_offset("\"outcome_shape\"");
         let outcome_text = source_offset("\"outcome_text\"");
         let chrono_capture = source_offset(".draw_tactical(");
+        let rolling_damage = source_offset("\"damage_text\"");
         let screen_fixed = source_offset("// --- Screen-fixed UI:");
         let sidebar_blit = source_offset("surface.composite(");
         let full_window_scissor =
@@ -2320,7 +2336,7 @@ mod tests {
         assert!(outcome_start < outcome_shape);
         assert!(outcome_shape < outcome_text);
         assert!(outcome_text < chrono_capture);
-        assert!(chrono_capture < screen_fixed);
+        assert!(chrono_capture < rolling_damage && rolling_damage < screen_fixed);
         // The sidebar blits scissor to the column and strip; the rest of the
         // chrome owns the whole frame.
         assert!(screen_fixed < sidebar_blit);

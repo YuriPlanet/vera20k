@@ -3,7 +3,7 @@
 use super::*;
 use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::rules::ruleset::RuleSet;
-use crate::sim::combat::world_fire::fireat_rearm_frames;
+use crate::sim::combat::world_fire_state::fireat_rearm_frames;
 use crate::sim::timer::CdTimer;
 use crate::util::save_codec;
 use serde_json::Value;

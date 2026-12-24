@@ -198,10 +198,10 @@ Source: "LICENSE-DXC.txt"; DestDir: "{app}"; Flags: ignoreversion
 ; Every language but English and the fonts behind them. Deleting a language's
 ; files removes it from the game until the next update.
 Source: "languages\*"; DestDir: "{app}\languages"; Flags: ignoreversion
+; On first start the game imports this ZIP into the player's Mods directory.
+Source: "BundledMods\BullionVault.zip"; DestDir: "{app}\BundledMods"; Flags: ignoreversion
 Source: "Terrain\vera_ice.mix"; DestDir: "{app}\Terrain"; Flags: ignoreversion
 Source: "Terrain\vera_ice_tiles.ini"; DestDir: "{app}\Terrain"; Flags: ignoreversion
-; Optional local co-pilot module (off by default); upgrades refresh it while leaving any other user modules untouched.
-Source: "Copilots\autoplay_copilot.wasm"; DestDir: "{app}\Copilots"; Flags: ignoreversion
 ; The player's map folder can already contain an edited copy.
 Source: "Maps\Arctic_Circle_16_Ice_Passages.map"; DestDir: "{app}\Maps"; Flags: onlyifdoesntexist uninsneveruninstall; Check: NeedsArcticMap
 
@@ -889,9 +889,9 @@ begin
   AppendReadySection(Result, CustomMessage('ReadyFiles') + NewLine +
     Space + 'vera20k.exe, dxcompiler.dll, VERA.INI.example, README.txt' + NewLine +
     Space + 'LICENSE-GPL, LICENSE-DXC.txt, THIRD_PARTY_LICENSES.html, languages' + NewLine +
+    Space + 'BundledMods\BullionVault.zip' + NewLine +
     Space + 'Maps\Arctic_Circle_16_Ice_Passages.map' + NewLine +
-    Space + 'Terrain\vera_ice.mix, Terrain\vera_ice_tiles.ini' + NewLine +
-    Space + 'Copilots\autoplay_copilot.wasm', NewLine);
+    Space + 'Terrain\vera_ice.mix, Terrain\vera_ice_tiles.ini', NewLine);
   if FileExists(AddBackslash(WizardDirValue()) + 'VERA.INI') then
     ConfigInfo := CustomMessage('ReadyConfigExisting')
   else

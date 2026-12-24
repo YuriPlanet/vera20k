@@ -6,6 +6,7 @@ use crate::map::entities::EntityCategory;
 use crate::render::draw_state::*;
 use crate::sim::combat::Health;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity::GameEntityFixtures;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::teleport_movement::{TeleportPhase, TeleportState};
 

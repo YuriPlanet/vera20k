@@ -232,6 +232,7 @@ fn kratos_warhead_damage_waits_for_init_delay_then_restarts_after_delay() {
         false,
         None,
         &mut effects,
+        None,
     );
     assert_eq!(health(&scene), 500, "not due before InitDelay=1");
 
@@ -247,6 +248,7 @@ fn kratos_warhead_damage_waits_for_init_delay_then_restarts_after_delay() {
         false,
         None,
         &mut effects,
+        None,
     );
     assert_eq!(health(&scene), 490, "Warhead arm deals anim Damage");
 
@@ -262,6 +264,7 @@ fn kratos_warhead_damage_waits_for_init_delay_then_restarts_after_delay() {
         false,
         None,
         &mut effects,
+        None,
     );
     assert_eq!(
         health(&scene),
@@ -281,6 +284,7 @@ fn kratos_warhead_damage_waits_for_init_delay_then_restarts_after_delay() {
         false,
         None,
         &mut effects,
+        None,
     );
     assert_eq!(health(&scene), 480);
 }
@@ -365,6 +369,7 @@ fn kratos_weapon_arm_uses_weapon_damage_and_restarts_delay() {
         false,
         None,
         &mut effects,
+        None,
     );
     assert_eq!(
         health(&scene),
@@ -385,6 +390,7 @@ fn kratos_weapon_arm_uses_weapon_damage_and_restarts_delay() {
         false,
         None,
         &mut effects,
+        None,
     );
     assert_eq!(health(&scene), 475, "timer still waiting at frame 2");
     scene
@@ -399,6 +405,7 @@ fn kratos_weapon_arm_uses_weapon_damage_and_restarts_delay() {
         false,
         None,
         &mut effects,
+        None,
     );
     assert_eq!(health(&scene), 450, "timer restarts with Damage.Delay=3");
 }
@@ -469,9 +476,16 @@ fn kratos_warhead_play_anim_uses_default_anim_constructor() {
     pre_update(&mut scene, anim, &config);
     let before: Vec<AnimId> = scene.sim.anims().map(|(id, _)| *id).collect();
     let mut effects = FrameEffects::empty();
-    scene
-        .sim
-        .kratos_anim_damage(anim, &config, &scene.rules, false, true, None, &mut effects);
+    scene.sim.kratos_anim_damage(
+        anim,
+        &config,
+        &scene.rules,
+        false,
+        true,
+        None,
+        &mut effects,
+        None,
+    );
     let spawned: Vec<_> = scene
         .sim
         .anims()

@@ -21,7 +21,7 @@
 
 use crate::render::batch::{BatchRenderer, BatchTexture, CameraUniform, SpriteInstance};
 use crate::render::shroud_buffer::InstanceUpload;
-use crate::sim::snapshot::saved_local_view::{SavedRadarHousing, SavedRadarMovie, SavedRadarPhase};
+use crate::sim::saved_local_view::{SavedRadarHousing, SavedRadarMovie, SavedRadarPhase};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RadarAnimPhase {

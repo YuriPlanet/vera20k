@@ -31,8 +31,6 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::world_orders::control_projection;
 
-pub use vera20k_sim_world::sim::world::selection_voice_state::DeployVoiceSuppression;
-
 #[cfg(all(test, tests_sim_world_p_s))]
 #[path = "selection_voice_tests.rs"]
 mod tests;

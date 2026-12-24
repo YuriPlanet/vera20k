@@ -49,8 +49,6 @@ use crate::sim::world::announce_building_capture;
 use crate::sim::world::control_scope_for_source;
 use crate::sim::world::{CallFollowUp, Simulation};
 
-pub(crate) use vera20k_sim_world::sim::ares_garrison_state::RaidState;
-
 /// `InfantryClass_GarrisonBuilding_OccupierEntered @ 10017240` (hook
 /// `0x0052297F`, after the occupier joins the list, before the threat
 /// refresh): an occupier of `occupier_owner` entering a building of

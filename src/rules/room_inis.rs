@@ -274,15 +274,18 @@ impl RoomIniPack {
             // `[#include]` when the game reads the Ares way, Phobos' `$Include`
             // and `$Inherits` from their data.
             let parsed = IniFile::from_bytes(bytes)?;
-            let mut failed = None;
+            let mut failed: Option<anyhow::Error> = None;
             let mut read = 0usize;
             process_directives(
                 parsed,
                 name,
                 |reference| {
+                    if failed.is_some() {
+                        return Ok(None);
+                    }
                     let key = include_identity(reference);
                     if !dependency_name(&key) {
-                        failed = Some("unsupported gameplay include name");
+                        failed = Some(anyhow!("unsupported gameplay include name"));
                         return Ok(None);
                     }
                     let found = match assets
@@ -291,22 +294,22 @@ impl RoomIniPack {
                         Ok(Some(found)) => found,
                         Ok(None) => return Ok(None),
                         Err(_) => {
-                            failed = Some("included room INI exceeds limit");
+                            failed = Some(anyhow!("included room INI exceeds limit"));
                             return Ok(None);
                         }
                     };
                     read += found.bytes.len();
                     if !includes.contains_key(&key) {
                         if includes.len() >= MAX_INCLUDES {
-                            failed = Some("too many room INI includes");
+                            failed = Some(anyhow!("too many room INI includes"));
                             return Ok(None);
                         }
                         match add(&key, found.bytes) {
                             Ok(content) => {
                                 includes.insert(key, content);
                             }
-                            Err(_) => {
-                                failed = Some("room INIs too large");
+                            Err(error) => {
+                                failed = Some(error);
                                 return Ok(None);
                             }
                         }
@@ -315,8 +318,8 @@ impl RoomIniPack {
                 },
                 DirectiveOptions::production(),
             )?;
-            if let Some(message) = failed {
-                anyhow::bail!(message);
+            if let Some(error) = failed {
+                return Err(error);
             }
         }
         let bytes = serde_json::to_vec(&Sources {

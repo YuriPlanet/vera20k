@@ -24,6 +24,33 @@ and never change your original game installation.
 
 ---
 
+## Try the Trade Center mod
+
+Desktop releases include **Trade Center** as an optional mod. Open **Options → Mods**,
+choose **Trade Center**, then **Use This Mod**. Start a skirmish as an Allied country.
+Build a power plant, an Ore Refinery and an Airforce Command HQ. The Trade Center
+then appears on the buildings tab. It costs $1,500, uses 25 power and has 750 HP
+with steel armour. Only Allied countries can build one.
+
+Select your finished Trade Center to open **Treasury**. Drag the drawer up to
+open a floating window, or drag its title bar back to the command bar to dock it.
+Use **Market** to lend or borrow and **Holdings** to sell a bond or repay a loan.
+You can hold six contracts. They stay with you if the bank is sold or captured.
+
+The fixed rate applies for the entire term. **None** in the floating column
+means fixed only. A number, including **+0.0%**, adds the current market rate
+to the fixed rate. That part can change during the term. Both rates are per
+game minute on face value. The price of a fixed bond generally rises when
+market rates fall. Holding it to maturity returns its face value.
+
+Choose **No mod** to return to the original game. The game installs the release copy
+in `Mods/BullionVault` once, leaving any existing folder alone.
+
+To restore a deleted copy, choose **Open Mods Folder**, then quit the game. Show hidden
+files in that folder, remove only `.BullionVault.installed`, and start the game again.
+You can also import the release ZIP directly with **Add Mod**.
+See [the mod source and build instructions](https://github.com/YuriPlanet/vera20k/tree/main/tools/bullion_vault).
+
 ## Quick start: make your first mod
 
 The fastest way to start is **New Mod** inside the game. It copies the original game's core
@@ -310,15 +337,13 @@ mod folder. As in `gamemd.exe`, rules inside a map file override the mod's rules
 
 Key things VERA20k adds for rules and AI modders:
 
-- **VERA AI vs. original AI:** A mod that supplies its own `rulesmd.ini` automatically uses
-  the **original game AI** so custom tech trees and build orders stay safe. To opt into
-  VERA AI, set `[General] VeraAI=yes` (conversely, a mod without `rulesmd.ini` gets VERA AI
-  unless it sets `[General] VeraAI=no`). See [VERA AI](vera-ai.md#who-plays-it).
-- **INI directives (`[#include]` and `$Inherits`):** When Ares is active at startup (via
-  `ares.mix`, `mod.ini` `[Extensions] Ares=yes`, or Ares set to **On**), you can modularize
-  large INIs with `[#include]` and `$Inherits` section inheritance, and debug expansions with
-  `asset ini-expand`. (In non-Ares games, those directives are ignored; Phobos `[$Include]`
-  is not enabled yet.) See [INI directives](ini-directives.md).
+- **Computer opponents** use your mod’s AI scripts at Easy, Medium and Brutal.
+  Selecting [VERA AI](vera-ai.md#which-rules-apply) explicitly starts the adaptive
+  commander. The legacy `[General] VeraAI=` setting only affects historical controllers.
+- **INI directives** let a mod extend the player's own files. Every build supports
+  `[$Include]` and `$Inherits=`. Trade Center lists `rulesmd.ini` first and its own
+  `vault-rules.ini` second so the bank can use the existing rules. When Ares is active,
+  `[#include]` works in documents without `[$Include]`. See [INI directives](ini-directives.md).
 - **Large-map & AI rules keys:**
   - `[General] AINearestEnemy=yes` — makes free-for-all AI pick the nearest enemy instead of
     ganging up on the human player ([ai-nearest-enemy.md](ai-nearest-enemy.md)).
@@ -723,7 +748,7 @@ Multiplayer matches check compatibility before starting so every player stays in
 | Category | What it covers |
 | --- | --- |
 | **Must match** | VERA20k version & build, map, effective gameplay INIs (shared by the host on LAN, pinned to the official release in VERA Online rooms, or matched locally in direct `-SPAWN`/campaigns), active extensions (**Ares**, **Phobos**, **NPatch**, **Kratos**, **RA2 Mode**), `mod.ini` loading declarations, theater INIs & terrain tiles (when using a mod), and every mod file not listed as client-only below (including `.mix` archives, `.wav`/`.aud`/`.opus` audio, `.pal` palettes, `.glb` models, `rules.wasm`, and `ui.wasm`). |
-| **Host decides** *(need not match locally)* | **Terrain Deformation**, **Superweapon Limit**, **Building Production Queue**, **No Harvester Auto-Attack**, **Upgrade Crate Limit**, **Extra Upgrade Crates**, `WasmBudget`, and Wasm client automation. *(**Original AI** is offline-only and never affects network matches; direct `-SPAWN` launches always play without the Building Production Queue.)* |
+| **Host decides** *(need not match locally)* | **Terrain Deformation**, **Superweapon Limit**, **Building Production Queue**, **No Harvester Auto-Attack**, **Upgrade Crate Limit**, **Extra Upgrade Crates**, `WasmBudget`, and Wasm client automation. *Direct `-SPAWN` launches always play without the Building Production Queue.* |
 | **Client-only** *(ignored in mod comparison)* | Top-level `mod.ini` (display metadata only — keep loading declarations identical!), `veraui.ini`, `mod-files.txt`, `strings.ini`, `strings.<language>.ini`, top-level `hd_art/` folder, OS junk files (`.hidden`, `Thumbs.db`, `desktop.ini`, `__MACOSX`), and ASCII-named presentation/doc files anywhere in the mod: text (`.csf`), fonts (`.fnt`), movies (`.bik`, `.webm`, `.vqa`), screen pictures (`.pcx`, `.png`, `.webp`, `.jpg`, `.jpeg`, `.bmp`, `.gif`, `.ico`, `mouse.sha`), and docs (`.txt`, `.md`, `.pdf`, `.rtf`, `.htm`, `.html`, `.url`, `.log`). |
 
 Important multiplayer details:

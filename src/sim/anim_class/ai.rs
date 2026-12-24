@@ -875,6 +875,7 @@ impl Simulation {
                     false,
                     overlay_registry,
                     frame_effects,
+                    None,
                 );
             } else {
                 let step =

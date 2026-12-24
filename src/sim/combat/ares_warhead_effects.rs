@@ -24,7 +24,7 @@
 use crate::rules::{
     overlay_types::OverlayTypeRegistry, ruleset::RuleSet, warhead_type::WarheadType,
 };
-use crate::sim::combat::world_receiver::{ReceiverRun, commit_entities};
+use crate::sim::combat::world_receiver::{ReceiverRun, commit_receiver};
 use crate::sim::combat::{DeathEffects, EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::ares_cell_spread_items;
@@ -145,11 +145,10 @@ impl Simulation {
                 // The pings follow the receiver's effects in `effects`, so
                 // they gather apart first.
                 let mut pings = Vec::new();
-                let death = commit_entities(
+                let (death, _) = commit_receiver(
                     self,
                     run,
-                    &[event],
-                    None,
+                    event.into(),
                     rules,
                     overlay_registry,
                     &mut pings,

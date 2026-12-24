@@ -237,6 +237,21 @@ impl SlaveManager {
         }
     }
 
+    /// `count` more nodes, each to grow its first slave `regen_rate` frames
+    /// after `now`.
+    pub fn add_dead_nodes(&mut self, count: usize, now: i32, regen_rate: i32) {
+        self.nodes.extend((0..count).map(|_| SlaveNode {
+            slave: None,
+            state: SlaveState::Dead,
+            timer: CdTimer::started(now, regen_rate),
+        }));
+    }
+
+    /// Take the last node off the manager.
+    pub fn pop_node(&mut self) -> Option<SlaveNode> {
+        self.nodes.pop()
+    }
+
     /// Every node loses its slave, which `release` frees, and regrows.
     pub fn release_all_slaves(&mut self, now: i32, mut release: impl FnMut(u64)) {
         let regen_rate = self.regen_rate;

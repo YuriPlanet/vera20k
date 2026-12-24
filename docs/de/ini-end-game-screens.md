@@ -75,7 +75,7 @@ Banner werden ohne Ausschnitt im Format 354 x 512 ausgegeben (die RA3-Karten sin
 
 ## Der Beat, in Ordnung
 
-Mit `Custom End Game Movie` **on** und einem geschlagenen Computerkommandanten, der einen Verlustclip hat:
+Mit `CustomEndGameMovie=yes` und einem geschlagenen Computerkommandanten, der einen Verlustclip hat:
 
 1. Der letzte Gegner fällt: Die Karte des Urteilsspruchs wird im Bannerschlitz angezeigt – das Bild des Landes, wenn die Regeln einen Namen festlegen, andernfalls das Bild des Retail- – und der Clip beginnt im Radarfenster. Die beiden teilen sich den Bildschirm: Die Karte ist in der taktischen Ansicht zentriert, der Clip wird im Radarfenster daneben abgespielt;
 2. Das Schlachtfeld läuft für den Retail `SavourDelay` weiter, dann wird das Ergebnis veröffentlicht und das Schlachtfeld stoppt, im selben Frame wie beim Ausschalten, in einer Wiedergabe oder in einem Headless-Lauf. Die eigene Zeile des Ergebnisses („Sie haben gewonnen“ oder „Sie haben verloren“) wird angesagt, sobald kein Clip im Weg ist;
@@ -92,13 +92,15 @@ Der Punktestand zählt nach dem Ergebnis nichts mehr: Kills, Verluste und die ve
 
 ## Schalter
 
-Drei Umschalter in den Optionen, gespeichert als `[VERA]`-Tasten in `VERA.INI`, standardmäßig alle aktiviert:
+Drei Schlüssel unter `[VERA]` in `VERA.INI`, standardmäßig alle `no`. Kein Menü zeigt sie an. Beende das Spiel, setze die gewünschten Schlüssel auf `yes` und starte es neu:
 
-| Option | `[VERA]` Schlüssel | Was es steuert |
-|---|---|---|
-| Benutzerdefiniertes Endspiel-Banner | `CustomEndGameBanner=` | die Karte und ihr Thema |
-| Benutzerdefinierter Endspielstand | `CustomEndGameScore=` | Hintergrund und Thema der Partiturseite |
-| Benutzerdefinierter Endspielfilm | `CustomEndGameMovie=` | ob die Karte und die Punkteseite auf den Clip des unterlegenen Kommandanten warten |
+| `[VERA]` Schlüssel | Was es steuert |
+|---|---|
+| `CustomEndGameBanner=` | die Karte und ihr Thema |
+| `CustomEndGameScore=` | Hintergrund und Thema der Partiturseite |
+| `CustomEndGameMovie=` | ob die Karte und die Punkteseite auf den Clip des unterlegenen Kommandanten warten |
+
+Eine Mod mit eigenen Endspiel-Bildschirmen kann sie für ihre Spieler einschalten: dieselben Schlüssel in ihrer `veraprofile.json` unter `"settings"` auf `true` setzen.
 
 Keiner von ihnen ändert die Simulation: Das Ergebnis wird im selben Frame veröffentlicht, egal was sie sagen.
 

@@ -94,6 +94,11 @@ impl SavedScenarioResources {
         &self.processed_rules
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_processed_rules_mut(&mut self) -> &mut ProcessedRulesLayers {
+        &mut self.processed_rules
+    }
+
     /// Native type Load calls mutate only this incoming, move-owned registry.
     /// The app admits the saved digest before reaching this resource phase.
     pub fn restore_object_image_loads(
