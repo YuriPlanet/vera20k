@@ -277,9 +277,10 @@ pub(crate) fn plan_jumpjet_step(
     }
     // A cell crossing updates Location and runs the Jumpjet cruise cell-change
     // tail: foot pick-up when this cell lists the owner, playfield promotion,
-    // and airborne sensor refresh. A marked owner stays on the serial path;
-    // otherwise the plan records whether any of those tails writes and the
-    // deferred commit replays the shared tail after the Location write.
+    // and airborne sensor refresh. The cruise clears +0x74 around the step and
+    // restores it after, so a marked owner still crosses; the plan records
+    // whether any of those tails writes and the deferred commit replays the
+    // shared tail after the Location write.
     let start_cell = host.cell_of_xy([xy[0], xy[1]]);
     let end_cell = host.cell_of_xy([host.location[0], host.location[1]]);
     if initial_phase == STATE_DESCEND && start_cell != end_cell {
@@ -287,9 +288,6 @@ pub(crate) fn plan_jumpjet_step(
     }
     let mut cell_tail = false;
     if start_cell != end_cell {
-        if status.cell_marked() {
-            return None;
-        }
         let here = (entity.position.rx(), entity.position.ry());
         cell_tail = view.entry.occupancy.contains_entity(here.0, here.1, id)
             || !crate::sim::sensor_lifecycle::airborne_sensor_refresh_is_noop(
@@ -380,6 +378,11 @@ pub(crate) fn apply_planned_jumpjet_step(
         .entities
         .get(id)
         .map(|entity| (entity.position.rx(), entity.position.ry()));
+    let saved_marked = sim
+        .substrate
+        .entities
+        .status(id)
+        .is_some_and(|status| status.cell_marked());
     let new_cell = (
         lepton_to_cell_packed(step.location.x),
         lepton_to_cell_packed(step.location.y),
@@ -393,12 +396,28 @@ pub(crate) fn apply_planned_jumpjet_step(
     if step.mark_remove {
         sim.foot_mark_remove(id, rules, Some(rules.overlay_registry()));
     }
+    // The cruise clears +0x74 before writing Location and the cell-change
+    // tail queries the display layer with that byte clear, so a marked owner
+    // still leaves the old cell's ground list through Pick_Up.
+    let cleared_marked_for_crossing = cell_changed && saved_marked && !step.mark_remove;
+    if cleared_marked_for_crossing {
+        sim.substrate.replace_foot_marked_byte(id, false);
+    }
     if cell_changed && let Some(old_cell) = old_cell {
         sim.jumpjet_pick_up_before_cell_change(id, old_cell, rules);
     }
     if !commit_jumpjet_step_fields(&mut sim.substrate.entities, slot, id, step, binary_frame) {
         if step.mark_remove && step.mark_put {
             sim.foot_mark_put(id, rules, Some(rules.overlay_registry()));
+        }
+        if cleared_marked_for_crossing
+            && sim
+                .substrate
+                .entities
+                .status(id)
+                .is_some_and(|status| status.cell_marked() != saved_marked)
+        {
+            sim.substrate.replace_foot_marked_byte(id, saved_marked);
         }
         return false;
     }
@@ -414,6 +433,9 @@ pub(crate) fn apply_planned_jumpjet_step(
     if step.mark_put {
         sim.foot_mark_put(id, rules, Some(rules.overlay_registry()));
     }
+    if cell_changed {
+        sim.jumpjet_after_cell_change(id, rules);
+    }
     let byte_needs_set = sim
         .substrate
         .entities
@@ -422,9 +444,6 @@ pub(crate) fn apply_planned_jumpjet_step(
     if byte_needs_set {
         sim.substrate
             .replace_foot_marked_byte(id, step.final_cell_marked);
-    }
-    if cell_changed {
-        sim.jumpjet_after_cell_change(id, rules);
     }
     if let Some(bucket) = step.tracker_bucket {
         let order = sim.substrate.next_air_tracker_order.next();

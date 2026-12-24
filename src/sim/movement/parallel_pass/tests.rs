@@ -5670,6 +5670,148 @@ fn active_jumpjet_cell_crossing_is_pure_and_matches_serial() {
 }
 
 #[test]
+fn active_jumpjet_marked_cell_crossing_plans_ordered_tail_and_matches_serial() {
+    let start = DriveCoord {
+        x: 24 * 256 + 250,
+        y: 24 * 256 + 128,
+        z: 500,
+    };
+    let destination = DriveCoord {
+        x: 26 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 0,
+    };
+    let (mut sim, rules, id) = jumpjet_translate_fixture(start, destination);
+    sim.substrate
+        .entities
+        .status_mut(id)
+        .unwrap()
+        .set_in_playfield_for_test(true);
+    assert!(sim.substrate.entities.status(id).unwrap().cell_marked());
+    assert!(sim.substrate.occupancy.contains_entity(24, 24, id));
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
+    assert_eq!(plans.deferred(), &[0]);
+    let step = plans
+        .planned_jumpjet(0)
+        .expect("a marked Jumpjet crossing records its ordered cell-change tail")
+        .clone();
+    assert!(sim.substrate.entities.status(id).unwrap().cell_marked());
+    assert!(sim.substrate.occupancy.contains_entity(24, 24, id));
+    assert_eq!(sim.substrate.entities.get(id).unwrap().position.rx(), 24);
+    assert!(crate::sim::world::apply_planned_jumpjet_step(
+        &mut sim,
+        id,
+        slot,
+        &step,
+        &rules,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    let frame = sim.session.binary_frame();
+    let actual = sim.substrate.entities.get(id).unwrap();
+    assert_eq!(
+        (actual.position.rx(), actual.position.ry()),
+        (25, 24),
+        "the marked Jumpjet must cross into the next cell"
+    );
+    assert!(sim.substrate.entities.status(id).unwrap().cell_marked());
+    let actual_runtime = actual
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .jumpjet_runtime()
+        .unwrap();
+
+    let (mut serial, serial_rules, serial_id) = jumpjet_translate_fixture(start, destination);
+    serial
+        .substrate
+        .entities
+        .status_mut(serial_id)
+        .unwrap()
+        .set_in_playfield_for_test(true);
+    let mut effects = crate::sim::world::FrameEffects::default();
+    serial
+        .tick_air_movement_with_cell_lists_one(
+            serial_id,
+            &serial_rules,
+            Some(serial_rules.overlay_registry()),
+            &mut effects,
+        )
+        .unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    let expected_runtime = expected
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .jumpjet_runtime()
+        .unwrap();
+    assert_eq!(actual_runtime, expected_runtime);
+    assert_eq!(actual.air_tracker_cell(), expected.air_tracker_cell());
+    assert_eq!(actual.air_spatial_bucket(), expected.air_spatial_bucket());
+    assert_eq!(
+        actual.air_spatial_enter_order(),
+        expected.air_spatial_enter_order()
+    );
+    assert_eq!(
+        (
+            actual.position.rx(),
+            actual.position.ry(),
+            actual.position.exact_z_leptons()
+        ),
+        (
+            expected.position.rx(),
+            expected.position.ry(),
+            expected.position.exact_z_leptons()
+        )
+    );
+    assert_eq!(
+        sim.substrate.entities.status(id).unwrap().cell_marked(),
+        serial
+            .substrate
+            .entities
+            .status(serial_id)
+            .unwrap()
+            .cell_marked()
+    );
+    assert_eq!(
+        sim.substrate.occupancy.contains_entity(24, 24, id),
+        serial
+            .substrate
+            .occupancy
+            .contains_entity(24, 24, serial_id)
+    );
+    assert_eq!(
+        sim.substrate.entities.body_facing_current(id, frame),
+        serial
+            .substrate
+            .entities
+            .body_facing_current(serial_id, frame)
+    );
+}
+
+#[test]
 fn active_jumpjet_cell_crossing_with_sensor_already_at_destination_is_pure() {
     let start = DriveCoord {
         x: 24 * 256 + 250,
