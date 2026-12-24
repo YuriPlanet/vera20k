@@ -15,6 +15,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::anim_class::spawn_named_anim;
 use crate::sim::components::DriveCoord;
+use crate::sim::entity_store::EntitySlot;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose::position_world_coord;
@@ -77,12 +78,28 @@ fn rocket_structural_bridge_floor_and_deck(
     Some((ground, deck))
 }
 
+/// A world side effect a pure Rocket plan records for ordered commit instead
+/// of touching the world while workers plan.
+#[derive(Debug, Clone)]
+pub(crate) enum RocketEffect {
+    Anim {
+        name: String,
+        coord: [i32; 3],
+        delay: i32,
+        z_adjust: i32,
+    },
+    AuxSound {
+        sound: crate::rules::ruleset::SoundName,
+    },
+}
+
 /// The host-owned writes a pure Rocket Process plan may publish: the runtime,
 /// one `FootClass::SetLocation`, one body facing, and an AircraftTracker cell
 /// update (within-bucket retention, or a bucket append committed with the
-/// shared order counter). Any Mark, display, tracker add/remove, animation,
-/// sound, light, damage or UnInit request rejects the plan so the ordered loop
-/// runs the full host.
+/// shared order counter). An animation or aux sound is recorded in `effects`
+/// and replayed in slot order by the deferred turn. Any Mark, display, tracker
+/// add/remove, light, damage or UnInit request rejects the plan so the ordered
+/// loop runs the full host.
 #[derive(Debug, Clone)]
 pub(crate) struct RocketStepPlan {
     pub(crate) runtime: RocketRuntime,
@@ -92,6 +109,13 @@ pub(crate) struct RocketStepPlan {
     /// Set when the tracker cell crosses its 20x20 bucket, which appends with
     /// the shared `next_air_tracker_order` counter at commit.
     pub(crate) tracker_bucket: Option<u16>,
+    pub(crate) effects: Vec<RocketEffect>,
+}
+
+impl RocketStepPlan {
+    pub(crate) fn has_ordered_effects(&self) -> bool {
+        !self.effects.is_empty()
+    }
 }
 
 struct RocketPlanHost<'a> {
@@ -106,6 +130,7 @@ struct RocketPlanHost<'a> {
     planned_facing: Option<u16>,
     planned_tracker_cell: Option<(i16, i16)>,
     planned_tracker_bucket: Option<u16>,
+    effects: Vec<RocketEffect>,
 }
 
 impl RocketPlanHost<'_> {
@@ -315,23 +340,31 @@ impl RocketHost for RocketPlanHost<'_> {
         self.planned_facing = Some(facing);
     }
 
-    fn anim(&mut self, _name: &str, _coord: [i32; 3], _delay: i32, _z_adjust: i32) {
-        self.failed.set(true);
+    fn anim(&mut self, name: &str, coord: [i32; 3], delay: i32, z_adjust: i32) {
+        if self.failed.get() {
+            return;
+        }
+        self.effects.push(RocketEffect::Anim {
+            name: name.to_owned(),
+            coord,
+            delay,
+            z_adjust,
+        });
     }
 
     fn aux_sound(&mut self, _coord: [i32; 3]) {
         if self.failed.get() {
             return;
         }
-        let has_sound = self.entity().is_some_and(|entity| {
+        let sound = self.entity().and_then(|entity| {
             self.entry
                 .interner
                 .object_type(entity.type_ref(), self.entry.rules)
                 .and_then(|object| object.aux_sound1.as_deref())
-                .is_some()
+                .map(|sound| self.entry.rules.sound_name(sound))
         });
-        if has_sound {
-            self.failed.set(true);
+        if let Some(sound) = sound {
+            self.effects.push(RocketEffect::AuxSound { sound });
         }
     }
 
@@ -391,6 +424,7 @@ pub(crate) fn plan_rocket_step(
         planned_facing: None,
         planned_tracker_cell: None,
         planned_tracker_bucket: None,
+        effects: Vec::new(),
     };
     let mut next = runtime.clone();
     rocket_movement::process(&mut next, block, cmisl, &ext, &mut host);
@@ -403,7 +437,102 @@ pub(crate) fn plan_rocket_step(
         facing: host.planned_facing,
         tracker_cell: host.planned_tracker_cell,
         tracker_bucket: host.planned_tracker_bucket,
+        effects: host.effects,
     })
+}
+
+/// Publish a Rocket step whose host effects were recorded during planning.
+/// The runtime, pose and tracker fields commit first; animations and sounds
+/// then replay in the order the native host requested them. Returns `false`
+/// before touching effects when the planned owner is gone.
+pub(crate) fn apply_planned_rocket_step(
+    sim: &mut Simulation,
+    id: u64,
+    slot: EntitySlot,
+    plan: &RocketStepPlan,
+    rules: &RuleSet,
+) -> bool {
+    let frame = sim.session.binary_frame();
+    let mut applied = false;
+    let Some(()) = sim
+        .substrate
+        .entities
+        .edit_movement(slot, id, true, |entity, mut hot| {
+            if let Some(loco) = entity.locomotor.as_mut()
+                && let Some(installed) = loco.rocket_runtime_mut()
+            {
+                *installed = plan.runtime.clone();
+                applied = true;
+            }
+            if let Some(location) = plan.location {
+                entity.position.put_location(location);
+            }
+            if let Some(facing) = plan.facing {
+                hot.body_facing_mut().set(facing, frame);
+            }
+            if let Some(cell) = plan.tracker_cell {
+                entity.retain_air_tracker_cell(cell);
+            }
+        })
+    else {
+        return false;
+    };
+    if !applied {
+        return false;
+    }
+    if let Some(bucket) = plan.tracker_bucket {
+        let order = sim.substrate.next_air_tracker_order.next();
+        sim.substrate
+            .entities
+            .set_air_membership(id, Some(bucket), order);
+    }
+    for effect in &plan.effects {
+        match effect {
+            RocketEffect::Anim {
+                name,
+                coord,
+                delay,
+                z_adjust,
+            } => {
+                let [x, y, z] = *coord;
+                spawn_named_anim(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.map.resolved_terrain,
+                    &sim.map.shared_cell_dummy,
+                    &mut sim.map.overlay_grid,
+                    &mut sim.map.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &mut sim.alpha_shapes,
+                    rules,
+                    name,
+                    AnimWorldCoord { x, y, z },
+                    *delay as u16,
+                    rocket_movement::PUFF_DRAW_FLAGS,
+                    *z_adjust,
+                );
+            }
+            RocketEffect::AuxSound { sound } => {
+                let Some(position) = sim.substrate.entities.get(id).map(|owner| owner.position)
+                else {
+                    continue;
+                };
+                let event = super::SimSoundEvent::voc_at(sound.clone(), &position);
+                sim.sound_events.emit(event);
+            }
+        }
+    }
+    true
 }
 
 impl<'a> RocketProcessHost<'a> {

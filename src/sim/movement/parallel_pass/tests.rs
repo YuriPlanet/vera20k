@@ -1847,49 +1847,193 @@ fn active_rocket_tilt_is_pure_and_matches_serial() {
     assert_eq!(actual, expected, "pure tilt must match serial Process");
 }
 
+fn rocket_stock_tilt_completion_fixture() -> (Simulation, RuleSet, u64) {
+    use crate::rules::art_data::ArtRegistry;
+    use crate::rules::ini_parser::IniFile;
+    use crate::util::native_x87::NativeF32Bits;
+    let ini = clear_ground_ini(
+        "[VehicleTypes]\n0=ROCKETTILT\n\
+         [Animations]\n0=V3TAKOFF\n1=V3TRAIL\n\
+         [ROCKETTILT]\nStrength=100\nSpeed=10\nSight=5\nAuxSound1=LaunchSound\n",
+    );
+    let art = IniFile::from_str("[V3TAKOFF]\nStart=0\n[V3TRAIL]\nStart=0\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    let mut registry = ArtRegistry::from_ini(&art);
+    registry.bind_anim_frame_count_for_test("V3TAKOFF", 16);
+    registry.bind_anim_frame_count_for_test("V3TRAIL", 16);
+    rules.install_art_fixture(registry);
+    let block = &mut rules.missile_spawn.dmisl;
+    block.tilt_frames = 0;
+    block.pause_frames = 0;
+    block.pitch_initial = NativeF32Bits::POSITIVE_ZERO;
+    block.pitch_final = NativeF32Bits::POSITIVE_ZERO;
+    block.turn_rate = NativeF32Bits::POSITIVE_ZERO;
+    let mut sim = rival_arena(&rules, 0xB5);
+    let id = sim
+        .spawn_object("ROCKETTILT", "Americans", 10, 10, 0, &rules)
+        .expect("rocket");
+    let entity = sim.substrate.entities.get_mut(id).unwrap();
+    entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Rocket));
+    let runtime = entity
+        .locomotor
+        .as_mut()
+        .unwrap()
+        .rocket_runtime_mut()
+        .unwrap();
+    crate::sim::movement::rocket_movement::move_to(
+        runtime,
+        &rules.missile_spawn.dmisl,
+        DriveCoord {
+            x: 12 * 256 + 128,
+            y: 12 * 256 + 128,
+            z: 0,
+        },
+        sim.session.binary_frame(),
+    );
+    (sim, rules, id)
+}
+
 #[test]
-fn rocket_tilt_host_events_stay_deferred() {
-    let (mut sim, mut rules, id) = rocket_tilt_fixture();
-    rules.missile_spawn.dmisl.tilt_frames = 0;
-    {
-        let runtime = sim
-            .substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .locomotor
-            .as_mut()
-            .unwrap()
-            .rocket_runtime_mut()
-            .unwrap();
-        *runtime = crate::sim::movement::rocket_movement::RocketRuntime::constructed(
-            sim.session.binary_frame(),
-        );
-        crate::sim::movement::rocket_movement::move_to(
-            runtime,
-            &rules.missile_spawn.dmisl,
-            DriveCoord {
-                x: 12 * 256 + 128,
-                y: 12 * 256 + 128,
-                z: 0,
-            },
-            sim.session.binary_frame(),
-        );
-    }
+fn rocket_stock_tilt_effects_replay_in_deferred_order_and_match_serial() {
+    let (mut sim, rules, id) = rocket_stock_tilt_completion_fixture();
     let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
     let candidates = [MoveCandidate::new(id, slot, false)];
-    let (admitted, deferred) = {
+    let mut plans = {
         let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
-        let plans = compute_movement_batch(&view, &candidates);
-        let mut rests = 0;
-        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+        compute_movement_batch(&view, &candidates)
     };
-    assert_eq!(admitted, vec![false]);
-    assert_eq!(
-        deferred,
-        vec![0],
-        "a Rocket phase that calls display/tracker host callbacks must stay serial"
+    let mut candidate_copy = candidates.to_vec();
+    let mut rests = 0;
+    let follow_ups_clear = sim.substrate.call_follow_ups.is_empty();
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        follow_ups_clear,
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut candidate_copy,
     );
+    assert_eq!(candidate_copy[0].outcome, Motion::Skipped);
+    assert_eq!(plans.deferred(), &[0]);
+    let plan = plans
+        .planned_rocket(0)
+        .expect("stock tilt effects are planned instead of run serially")
+        .clone();
+    assert!(
+        matches!(
+            plan.effects.as_slice(),
+            [
+                crate::sim::world::RocketEffect::Anim { name: takeoff, delay: 2, z_adjust: -10, .. },
+                crate::sim::world::RocketEffect::AuxSound { .. },
+                crate::sim::world::RocketEffect::Anim { name: trailer, delay: 0, z_adjust: 0, .. },
+            ] if takeoff == "V3TAKOFF" && trailer == "V3TRAIL"
+        ),
+        "the planned effects keep native order: {:?}",
+        plan.effects
+    );
+    assert!(crate::sim::world::apply_planned_rocket_step(
+        &mut sim, id, slot, &plan, &rules
+    ));
+    let actual = sim
+        .substrate
+        .entities
+        .get(id)
+        .unwrap()
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .rocket_runtime()
+        .unwrap();
+    assert_eq!(actual.mission_state_for_test(), 3);
+    let actual_anims: Vec<_> = sim
+        .substrate
+        .anims
+        .iter()
+        .map(|(_, anim)| anim.clone())
+        .collect();
+    assert!(!actual_anims.is_empty(), "the takeoff puff is spawned");
+    assert!(!sim.sound_events.is_empty(), "AuxSound1 is emitted");
+
+    let (mut serial, serial_rules, serial_id) = rocket_stock_tilt_completion_fixture();
+    serial.process_rocket(
+        serial_id,
+        &serial_rules,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let expected = serial
+        .substrate
+        .entities
+        .get(serial_id)
+        .unwrap()
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .rocket_runtime()
+        .unwrap();
+    assert_eq!(actual, expected, "planned tilt must match serial Process");
+    let actual_owner = sim.substrate.entities.get(id).unwrap();
+    let expected_owner = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(
+        actual_owner.air_tracker_cell(),
+        expected_owner.air_tracker_cell()
+    );
+    assert_eq!(
+        actual_owner.air_spatial_bucket(),
+        expected_owner.air_spatial_bucket()
+    );
+    let expected_anims: Vec<_> = serial
+        .substrate
+        .anims
+        .iter()
+        .map(|(_, anim)| anim.clone())
+        .collect();
+    assert_eq!(
+        actual_anims, expected_anims,
+        "the same takeoff puff is spawned"
+    );
+    assert_eq!(
+        rocket_sound_summary(&sim, &rules),
+        rocket_sound_summary(&serial, &serial_rules),
+        "the same AuxSound1 event is emitted"
+    );
+}
+
+fn rocket_sound_summary(
+    sim: &Simulation,
+    rules: &RuleSet,
+) -> Vec<(String, u16, u16, SimFixed, SimFixed, i32)> {
+    sim.sound_events
+        .iter()
+        .filter_map(|event| match event {
+            crate::sim::world::SimSoundEvent::VocAt {
+                sound_id,
+                rx,
+                ry,
+                sub_x,
+                sub_y,
+                world_z_leptons,
+                ..
+            } => Some((
+                sound_id
+                    .resolve(Some(rules.sound_names()))
+                    .unwrap_or_default()
+                    .to_owned(),
+                *rx,
+                *ry,
+                *sub_x,
+                *sub_y,
+                *world_z_leptons,
+            )),
+            _ => None,
+        })
+        .collect()
 }
 
 fn rocket_custom_tilt_fixture() -> (Simulation, RuleSet, u64) {

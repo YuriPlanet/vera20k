@@ -553,6 +553,9 @@ pub(crate) struct MovementScratch {
     /// Idle special-mover ids left for the serial loop because an earlier
     /// deferred mover or a pending follow-up may need their Process wrapper.
     deferred_process_rests: LookupSet<u64>,
+    /// Rocket steps whose host effects were planned in parallel and must be
+    /// published in the deferred loop at their slot order.
+    planned_rockets: Vec<(usize, Box<crate::sim::world::RocketStepPlan>)>,
     ground_edits: Vec<u32>,
     claimed_vehicle_cells: LookupSet<(u16, u16)>,
 }
@@ -595,12 +598,14 @@ impl MovementScratch {
             pages,
             deferred,
             deferred_process_rests,
+            planned_rockets,
             ground_edits,
             claimed_vehicle_cells,
         } = self;
         let mut local = GroundSteps::for_batch(entities, candidates.len(), ground_edits);
         deferred.clear();
         deferred_process_rests.clear();
+        planned_rockets.clear();
         claimed_vehicle_cells.clear();
         for (page_idx, page) in pages.iter().enumerate() {
             *locomotor_rests += u64::from(page.rests);
@@ -716,6 +721,16 @@ impl MovementScratch {
                             deferred.push(idx);
                             continue;
                         }
+                        // A Rocket step with planned animations or sounds keeps its slot in the
+                        // deferred loop, where its effects replay in order.
+                        if let PureMove::RocketStep { step } = update
+                            && step.has_ordered_effects()
+                        {
+                            candidate.outcome = Motion::Skipped;
+                            planned_rockets.push((idx, step.clone()));
+                            deferred.push(idx);
+                            continue;
+                        }
                         // An AircraftTracker bucket move appends with the shared
                         // order counter. Consume it here only when every earlier
                         // mover was pure; a later serial mover still runs after
@@ -767,6 +782,15 @@ impl MovementScratch {
 
     pub(crate) fn deferred(&self) -> &[usize] {
         &self.deferred
+    }
+
+    /// The planned Rocket step whose recorded effects publish in `idx`'s
+    /// deferred turn, if one was queued instead of committed directly.
+    pub(crate) fn planned_rocket(&self, idx: usize) -> Option<&crate::sim::world::RocketStepPlan> {
+        self.planned_rockets
+            .iter()
+            .find(|&&(queued, _)| queued == idx)
+            .map(|(_, step)| step.as_ref())
     }
 
     /// Whether `id` is an idle special mover left in the deferred list only

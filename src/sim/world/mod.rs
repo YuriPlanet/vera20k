@@ -179,7 +179,9 @@ mod rally_cell_input;
 mod jumpjet_plan;
 mod rocket_flight;
 pub(crate) use jumpjet_plan::{JumpjetStepPlan, plan_jumpjet_step};
-pub(crate) use rocket_flight::{RocketStepPlan, plan_rocket_step};
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use rocket_flight::RocketEffect;
+pub(crate) use rocket_flight::{RocketStepPlan, apply_planned_rocket_step, plan_rocket_step};
 pub use frame_error::FrameAdvanceError;
 pub use crate::sim::vehicle_theft::StockVehicleThiefAction;
 pub use world_orders::EngineerBuildingAction;

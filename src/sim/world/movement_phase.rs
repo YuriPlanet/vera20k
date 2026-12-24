@@ -174,7 +174,18 @@ impl Simulation {
                 PHASE_MOVEMENT_RNG_SALT,
             );
 
-            let result = if let Some(arrival) = scratch.arrival(idx)
+            let planned_rocket = scratch.planned_rocket(idx);
+            let result = if planned_rocket.is_some_and(|plan| {
+                crate::sim::world::apply_planned_rocket_step(
+                    self,
+                    stable_id,
+                    actual_slot,
+                    plan,
+                    rules,
+                )
+            }) {
+                Ok(super::LocomotorProcess::admitted())
+            } else if let Some(arrival) = scratch.arrival(idx)
                 && !self.substrate.entities.written_this_pass_at(actual_slot)
                 && self.substrate.call_follow_ups.is_empty()
                 && !module_motion_active(&self.trigger_runtime, &self.ext_modules)
