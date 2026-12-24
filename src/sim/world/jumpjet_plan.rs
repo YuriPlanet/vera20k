@@ -200,8 +200,8 @@ pub(crate) fn plan_jumpjet_step(
     // A cell crossing updates Location and runs the Jumpjet cruise cell-change
     // tail: foot pick-up when this cell lists the owner, playfield promotion,
     // and airborne sensor refresh. Reject the plan whenever any of those would
-    // write; a clear cell with the owner already in the playfield and no sensor
-    // deposit only moves Location.
+    // write; a clear cell with the owner already in the playfield and no
+    // sensor deposit (or one already at the destination) only moves Location.
     let start_cell = host.cell_of_xy([xy[0], xy[1]]);
     let end_cell = host.cell_of_xy([host.location[0], host.location[1]]);
     if start_cell != end_cell {
@@ -214,6 +214,7 @@ pub(crate) fn plan_jumpjet_step(
                 view.entry.fog,
                 id,
                 view.entry.rules,
+                end_cell,
             )
             || (view.entry.rules.jumpjet_flight_enters_playfield()
                 && !loco.balloon_hover()

@@ -1892,6 +1892,98 @@ fn rocket_tilt_host_events_stay_deferred() {
     );
 }
 
+fn rocket_custom_tilt_fixture() -> (Simulation, RuleSet, u64) {
+    use crate::util::native_x87::NativeF32Bits;
+    let mut rules = {
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        RuleSet::from_ini(&clear_ground_ini(
+            "[AircraftTypes]\n0=ROCKETTILT\n\
+             [ROCKETTILT]\nStrength=100\nSpeed=10\nSight=5\n\
+             Missile.Custom=yes\nMissile.PauseFrames=0\nMissile.TiltFrames=0\n\
+             Missile.PitchInitial=0\nMissile.PitchFinal=0\nMissile.TurnRate=0\n",
+        ))
+        .unwrap()
+    };
+    rules.set_ares_for_test(true);
+    let block = &mut rules.missile_spawn.dmisl;
+    block.tilt_frames = 0;
+    block.pause_frames = 0;
+    block.pitch_initial = NativeF32Bits::POSITIVE_ZERO;
+    block.pitch_final = NativeF32Bits::POSITIVE_ZERO;
+    block.turn_rate = NativeF32Bits::POSITIVE_ZERO;
+    let mut sim = rival_arena(&rules, 0xB5);
+    let id = sim
+        .spawn_object("ROCKETTILT", "Americans", 10, 10, 0, &rules)
+        .expect("custom rocket");
+    let entity = sim.substrate.entities.get_mut(id).unwrap();
+    entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Rocket));
+    let runtime = entity
+        .locomotor
+        .as_mut()
+        .unwrap()
+        .rocket_runtime_mut()
+        .unwrap();
+    crate::sim::movement::rocket_movement::move_to(
+        runtime,
+        &rules.missile_spawn.dmisl,
+        DriveCoord {
+            x: 12 * 256 + 128,
+            y: 12 * 256 + 128,
+            z: 0,
+        },
+        sim.session.binary_frame(),
+    );
+    (sim, rules, id)
+}
+
+#[test]
+fn rocket_custom_tilt_completion_tracker_add_and_silent_aux_sound_are_pure() {
+    let (mut sim, rules, id) = rocket_custom_tilt_fixture();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(
+        admitted,
+        vec![true],
+        "a Rocket tilt whose tracker add and aux sound are pure is pure"
+    );
+    assert!(deferred.is_empty());
+    let actual = sim
+        .substrate
+        .entities
+        .get(id)
+        .unwrap()
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .rocket_runtime()
+        .unwrap();
+    assert_eq!(actual.mission_state_for_test(), 3, "the rocket climbs");
+
+    let (mut serial, serial_rules, serial_id) = rocket_custom_tilt_fixture();
+    serial.process_rocket(
+        serial_id,
+        &serial_rules,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let expected = serial
+        .substrate
+        .entities
+        .get(serial_id)
+        .unwrap()
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .rocket_runtime()
+        .unwrap();
+    assert_eq!(actual, expected, "pure tilt must match serial Process");
+}
+
 fn rocket_cruise_fixture(start_rx: u16, destination_rx: u16) -> (Simulation, RuleSet, u64) {
     use crate::sim::arena_fixture::rival_arena_with_size;
     use crate::util::native_x87::NativeF32Bits;
@@ -2494,11 +2586,27 @@ fn jumpjet_translate_fixture(
     start: DriveCoord,
     destination: DriveCoord,
 ) -> (Simulation, RuleSet, u64) {
+    jumpjet_translate_fixture_with(start, destination, false)
+}
+
+fn jumpjet_sensor_fixture(
+    start: DriveCoord,
+    destination: DriveCoord,
+) -> (Simulation, RuleSet, u64) {
+    jumpjet_translate_fixture_with(start, destination, true)
+}
+
+fn jumpjet_translate_fixture_with(
+    start: DriveCoord,
+    destination: DriveCoord,
+    sensors: bool,
+) -> (Simulation, RuleSet, u64) {
     use crate::sim::arena_fixture::rival_arena_with_size;
-    let rules = RuleSet::from_ini(&clear_ground_ini(
+    let sensor_key = if sensors { "SensorsSight=5\n" } else { "" };
+    let rules = RuleSet::from_ini(&clear_ground_ini(&format!(
         "[VehicleTypes]\n0=ROCKETCRUISE\n\
-         [ROCKETCRUISE]\nStrength=100\nSpeed=80\nSight=5\n",
-    ))
+         [ROCKETCRUISE]\nStrength=100\nSpeed=80\nSight=5\n{sensor_key}"
+    )))
     .unwrap();
     let mut sim = rival_arena_with_size(&rules, 0xC7, 128);
     let id = sim
@@ -2724,6 +2832,52 @@ fn active_jumpjet_cell_crossing_is_pure_and_matches_serial() {
             .entities
             .body_facing_current(serial_id, frame)
     );
+}
+
+#[test]
+fn active_jumpjet_cell_crossing_with_sensor_already_at_destination_is_pure() {
+    let start = DriveCoord {
+        x: 24 * 256 + 250,
+        y: 24 * 256 + 128,
+        z: 500,
+    };
+    let destination = DriveCoord {
+        x: 26 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 0,
+    };
+    let (mut sim, rules, id) = jumpjet_sensor_fixture(start, destination);
+    sim.foot_mark_remove(id, &rules, Some(rules.overlay_registry()));
+    sim.substrate
+        .entities
+        .status_mut(id)
+        .unwrap()
+        .set_in_playfield_for_test(true);
+    // The recorded sensor deposit already sits in the cell the step enters,
+    // so the airborne refresh returns before remove/add.
+    sim.fog.set_unit_sensor_center(id, (25, 24));
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(
+        admitted,
+        vec![true],
+        "a Jumpjet crossing whose sensor deposit already equals the destination is pure"
+    );
+    assert!(deferred.is_empty());
+    assert_eq!(
+        (
+            sim.substrate.entities.get(id).unwrap().position.rx(),
+            sim.substrate.entities.get(id).unwrap().position.ry()
+        ),
+        (25, 24)
+    );
+    assert_eq!(sim.fog.unit_sensor_center(id), Some((25, 24)));
 }
 
 #[test]
@@ -2994,6 +3148,84 @@ fn mech_turn_start_is_pure_and_matches_serial() {
             expected.position.exact_z_leptons()
         )
     );
+    assert_eq!(
+        sim.substrate.entities.body_facing_at(slot),
+        serial.substrate.entities.body_facing_at(serial_slot)
+    );
+}
+
+fn mech_same_cell_fixture() -> (Simulation, RuleSet, u64) {
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=MECH\n[MECH]\nStrength=400\nSpeed=5\nROT=5\nSpeedType=Track\nMovementZone=Normal\nLocomotor={55D141B8-DB94-11D1-AC98-006008055BB5}\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 0xB5);
+    let id = sim
+        .spawn_object("MECH", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    let current = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.substrate.entities.get(id).unwrap().position,
+    );
+    let facing = crate::util::direction_tables::facing16_from_delta(200, 0);
+    {
+        let (entity, body_facing) = sim.substrate.entities.get_mut_with_body_facing(id).unwrap();
+        *body_facing = FacingClass::new(facing, 5);
+        entity
+            .locomotor
+            .as_mut()
+            .unwrap()
+            .set_step_head(Some(DriveCoord {
+                x: current.x.wrapping_add(200),
+                y: current.y,
+                z: current.z,
+            }));
+    }
+    sim.substrate.entities.suspend_foot_occupation(id);
+    (sim, rules, id)
+}
+
+#[test]
+fn mech_same_cell_step_is_pure_and_matches_serial() {
+    let (mut sim, rules, id) = mech_same_cell_fixture();
+    let start_xyz = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.substrate.entities.get(id).unwrap().position,
+    );
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![true], "a Mech same-cell step is pure");
+    assert!(deferred.is_empty());
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let actual_xyz = crate::sim::movement::ground_pose::position_world_coord(&actual.position);
+    assert_ne!(actual_xyz, start_xyz);
+    let actual_foot_speed = actual.foot_speed.clone();
+
+    let (mut serial, serial_rules, serial_id) = mech_same_cell_fixture();
+    let serial_slot = serial
+        .substrate
+        .entities
+        .get_in_hot_slot(serial_id)
+        .unwrap()
+        .0;
+    serial
+        .process_ground_locomotor_for_test(
+            serial_id,
+            Some(&serial_rules),
+            None,
+            Some(&serial_rules.overlay_registry()),
+        )
+        .unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(
+        actual_xyz,
+        crate::sim::movement::ground_pose::position_world_coord(&expected.position)
+    );
+    assert_eq!(actual_foot_speed, expected.foot_speed);
     assert_eq!(
         sim.substrate.entities.body_facing_at(slot),
         serial.substrate.entities.body_facing_at(serial_slot)

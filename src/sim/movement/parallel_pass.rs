@@ -413,6 +413,12 @@ enum PureMove {
     /// Mech frame whose head waits behind a rotating hull, or that starts a
     /// hull turn toward its head: only speed fraction and body facing change.
     MechTurn { body_facing: FacingClass },
+    /// Mech same-cell step after a completed or instant hull turn: speed
+    /// fraction, body facing, position/height and scold latch only.
+    MechStep {
+        body_facing: FacingClass,
+        position: Position,
+    },
     /// Moving Tunnel frame whose only write is an underground/sink location,
     /// or a timed phase with no side effects yet.
     TunnelStep {
@@ -895,7 +901,7 @@ fn compute_one_mover(
         return Decision::Ordered(MovePlan::Deferred);
     }
     let plan = match kind {
-        LocomotorKind::Mech => compute_mech(view, slot, entity),
+        LocomotorKind::Mech => compute_mech(view, id, slot, entity),
         LocomotorKind::Walk => {
             if loco.piggyback().is_some() {
                 return Decision::Ordered(MovePlan::Deferred);
@@ -1391,7 +1397,12 @@ fn track_ahead_cell_is_noop(
     code != 3 && code != 6
 }
 
-fn compute_mech(view: &ParallelMoveView<'_>, slot: EntitySlot, entity: &GameEntity) -> MovePlan {
+fn compute_mech(
+    view: &ParallelMoveView<'_>,
+    id: u64,
+    slot: EntitySlot,
+    entity: &GameEntity,
+) -> MovePlan {
     let frame = view.entry.session.binary_frame();
     let Some(loco) = entity.locomotor.as_ref() else {
         return MovePlan::Deferred;
@@ -1418,13 +1429,61 @@ fn compute_mech(view: &ParallelMoveView<'_>, slot: EntitySlot, entity: &GameEnti
     let mut next_facing = body_facing;
     super::drive_do_turn(&mut next_facing, facing, frame);
     // Once the turn starts, Process returns before occupancy or movement.
-    if !next_facing.is_rotating(frame) {
+    if next_facing.is_rotating(frame) {
+        return MovePlan::Pure {
+            slot,
+            update: PureMove::MechTurn {
+                body_facing: next_facing,
+            },
+        };
+    }
+    if view.entry.entities.foot_occupation_enabled(id) {
         return MovePlan::Deferred;
     }
+    if (view.entry.rules.parasite_follows_set_location() && entity.parasite().eater().is_some())
+        || entity
+            .passenger_role()
+            .cargo()
+            .is_some_and(|cargo| !cargo.passengers().is_empty())
+    {
+        return MovePlan::Deferred;
+    }
+    let object = view
+        .entry
+        .interner
+        .object_type(entity.type_ref(), view.entry.rules);
+    let adjusted = super::foot_speed::adjusted_speed(
+        entity,
+        object,
+        view.entry.rules.general.veteran_speed,
+        view.entry.houses,
+    );
+    let mut foot_speed = entity.foot_speed.clone();
+    foot_speed.set_speed_fraction(SIM_ONE);
+    let speed = super::foot_speed::owner_current_speed_from_native_fraction(
+        adjusted,
+        foot_speed.native_applied_fraction(),
+        entity.effect_speed_multiplier(),
+    );
+    let [x, y] =
+        crate::util::native_trig::facing_step_world_xy([current.x, current.y], facing, speed);
+    let step = DriveCoord { x, y, z: current.z };
+    if super::foot_path::coord_cell(current) != super::foot_path::coord_cell(step) {
+        return MovePlan::Deferred;
+    }
+    let on_bridge = view
+        .entry
+        .entities
+        .get_with_status(id)
+        .is_some_and(|(_, status)| status.on_bridge());
+    let mut position = entity.position;
+    position.put_location(step);
+    position.set_height(on_bridge, 0, view.entry.terrain, view.path_grid);
     MovePlan::Pure {
         slot,
-        update: PureMove::MechTurn {
+        update: PureMove::MechStep {
             body_facing: next_facing,
+            position,
         },
     }
 }
@@ -3363,6 +3422,19 @@ fn apply_pure_one(
             let Some(()) = entities.edit_movement(slot, id, true, |entity, mut hot| {
                 entity.foot_speed.set_speed_fraction(SIM_ONE);
                 *hot.body_facing_mut() = *body_facing;
+            }) else {
+                return false;
+            };
+        }
+        PureMove::MechStep {
+            body_facing,
+            position,
+        } => {
+            let Some(()) = entities.edit_movement(slot, id, true, |entity, mut hot| {
+                entity.foot_speed.set_speed_fraction(SIM_ONE);
+                *hot.body_facing_mut() = *body_facing;
+                entity.position = *position;
+                entity.navigation.path_runtime_mut().clear_scold_latch();
             }) else {
                 return false;
             };

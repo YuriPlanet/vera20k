@@ -221,12 +221,46 @@ impl RocketHost for RocketPlanHost<'_> {
     }
 
     fn tracker_cell(&self) -> (i16, i16) {
+        if let Some(cell) = self.planned_tracker_cell {
+            return cell;
+        }
         self.entity()
             .map_or((0, 0), |entity| entity.air_tracker_cell())
     }
 
     fn tracker_add(&mut self) {
-        self.failed.set(true);
+        if self.failed.get() {
+            return;
+        }
+        let Some(entity) = self.entity() else {
+            self.failed.set(true);
+            return;
+        };
+        // AircraftTracker::Add4134A0 returns without touching the tracker when
+        // the owner already has a bucket.
+        if self
+            .planned_tracker_bucket
+            .or_else(|| entity.air_spatial_bucket())
+            .is_some()
+        {
+            return;
+        }
+        if self.planned_tracker_cell.is_some() {
+            self.failed.set(true);
+            return;
+        }
+        let cell = (
+            crate::util::lepton::lepton_to_cell_packed(self.location[0]),
+            crate::util::lepton::lepton_to_cell_packed(self.location[1]),
+        );
+        let bucket = crate::sim::occupancy::air_spatial_bucket_index(
+            cell.0 as u16,
+            cell.1 as u16,
+            self.entry.session.map_width(),
+            self.entry.session.map_height(),
+        );
+        self.planned_tracker_cell = Some(cell);
+        self.planned_tracker_bucket = Some(bucket);
     }
 
     fn tracker_update(&mut self, cell: (i16, i16)) {
@@ -286,7 +320,19 @@ impl RocketHost for RocketPlanHost<'_> {
     }
 
     fn aux_sound(&mut self, _coord: [i32; 3]) {
-        self.failed.set(true);
+        if self.failed.get() {
+            return;
+        }
+        let has_sound = self.entity().is_some_and(|entity| {
+            self.entry
+                .interner
+                .object_type(entity.type_ref(), self.entry.rules)
+                .and_then(|object| object.aux_sound1.as_deref())
+                .is_some()
+        });
+        if has_sound {
+            self.failed.set(true);
+        }
     }
 
     fn structural_bridge_floor_and_deck(&self) -> Option<(i32, i32)> {

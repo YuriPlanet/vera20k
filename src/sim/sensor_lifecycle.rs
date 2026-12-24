@@ -930,13 +930,14 @@ fn is_jumpjet_unit(entity: &GameEntity) -> bool {
 /// where it was. Everything else about PerCell (sight, threat, crush,
 /// crates) stays native.
 /// Whether [`refresh_airborne_sensor_at_cell_change`] will return without
-/// touching any state after this Jumpjet moves into another cell.
+/// touching any state after this Jumpjet moves into `target_cell`.
 pub(crate) fn airborne_sensor_refresh_is_noop(
     entities: &EntityStore,
     interner: &StringInterner,
     fog: &FogState,
     id: u64,
     rules: &RuleSet,
+    target_cell: (i16, i16),
 ) -> bool {
     if !entities
         .get_with_status(id)
@@ -947,7 +948,9 @@ pub(crate) fn airborne_sensor_refresh_is_noop(
     if unit_sensor_parameters(entities, interner, id, rules).is_none() {
         return true;
     }
-    unit_sensor_deposit_cell(entities, fog, id).is_none()
+    // The refresh compares the recorded deposit cell (not the current
+    // position) with the new cell; an equal pair returns before remove/add.
+    unit_sensor_deposit_cell(entities, fog, id).is_none_or(|old| old == target_cell)
 }
 
 pub(crate) fn refresh_airborne_sensor_at_cell_change(
