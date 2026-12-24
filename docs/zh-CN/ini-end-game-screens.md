@@ -100,8 +100,6 @@ python -m tools.end_game_cards --sources <ra3-art-dir> --out <game-dir>
 | `CustomEndGameScore=` | 结算画面的背景与主题 |
 | `CustomEndGameMovie=` | 卡片与结算画面是否等待失败指挥官的片段 |
 
-自带结局画面的模组可以替玩家开启它们：在其 `veraprofile.json` 的 `"settings"` 中把相同的键设为 `true`。
-
 三者都不改变模拟：无论怎么设置，结果都在同一帧发布。
 
 ## 各模式得到什么

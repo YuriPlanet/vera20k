@@ -282,7 +282,7 @@ impl Default for SkirmishShellState {
             profile_choices: Vec::new(),
             copilots: Vec::new(),
             selected_copilot: String::new(),
-            menu_plan: crate::util::play_profiles::MenuPlan::full(),
+            menu_plan: crate::util::play_profiles::MenuPlan::standard(),
         }
     }
 }
