@@ -301,10 +301,28 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          cell without querying or stamping the live one.",
     ),
     (
+        "util/crash/windows.rs",
+        2,
+        "never looks a cell up: the Windows crash helper only moves process/thread \
+         handles, minidump buffers and crash reports",
+    ),
+    (
+        "util/diagnostics/events.rs",
+        4,
+        "never looks a cell up: the system-event background thread and its \
+         subprocess pipe readers only read external command output",
+    ),
+    (
         "util/logging.rs",
-        1,
-        "never looks a cell up: the log-writer thread writes formatted lines and \
-         rolls the log file over",
+        17,
+        "never looks a cell up: the log-writer thread formats lines and rolls the \
+         log file over; other threads only enqueue records",
+    ),
+    (
+        "util/observability.rs",
+        8,
+        "never looks a cell up: the watchdog thread reads heartbeat atomics and \
+         writes stall diagnostics",
     ),
     (
         "util/content_crypt.rs",

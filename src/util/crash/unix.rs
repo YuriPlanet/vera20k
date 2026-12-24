@@ -8,7 +8,9 @@
 use std::fs::OpenOptions;
 use std::os::fd::AsRawFd;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
+#[cfg(target_os = "linux")]
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 static SIGNAL_FD: AtomicI32 = AtomicI32::new(-1);
 static HANDLER_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -242,7 +244,7 @@ pub fn install(crash_dir: &Path) {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, tests_util, target_os = "linux"))]
 mod tests {
     use super::image_bias;
 
