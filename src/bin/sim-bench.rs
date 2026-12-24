@@ -67,6 +67,13 @@
 //! the watchers' Houses are observers. The run reports each House's defeat
 //! as it happens and stops once the match is decided.
 //!
+//! `--ai-report-dir <dir>` (skirmish only) writes a structured AI match record:
+//! `meta.json`, `samples.jsonl` (economy, power, population, rosters, factories,
+//! teams and base plans at `--ai-sample-every` ticks, default one simulated
+//! second), `events.jsonl` (AI decision reason codes with tick and details),
+//! `summary.json`, and model-readable `digest.json` / `digest.md`. The record
+//! is observation only and leaves replay determinism and state hashes intact.
+//!
 //! `--difficulty hard,vera` seats Westwood Brutal and the adaptive VERA AI.
 //! One difficulty applies to every computer in skirmish or battle. For
 //! the scale battle, `--difficulty vera` also verifies each loaded AI
@@ -310,6 +317,10 @@ struct Args {
     battle_audit: bool,
     skirmish_replay: Option<PathBuf>,
     verify_recording: bool,
+    /// `--ai-report-dir`: write AI analysis records and digest for a skirmish.
+    ai_report_dir: Option<PathBuf>,
+    /// `--ai-sample-every`: ticks between snapshot samples (default 1 second).
+    ai_sample_every: Option<NonZeroU64>,
     isolation_report: Option<PathBuf>,
     prior_maps: Vec<String>,
     isolation_mode: Option<ScenarioGameMode>,
@@ -373,6 +384,8 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         battle_audit: false,
         skirmish_replay: None,
         verify_recording: false,
+        ai_report_dir: None,
+        ai_sample_every: None,
         isolation_report: None,
         prior_maps: Vec::new(),
         isolation_mode: None,
@@ -538,6 +551,13 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
             }
             "--record-skirmish-replay" => args.skirmish_replay = Some(PathBuf::from(value()?)),
             "--verify-recording" => args.verify_recording = true,
+            "--ai-report-dir" => args.ai_report_dir = Some(PathBuf::from(value()?)),
+            "--ai-sample-every" => {
+                args.ai_sample_every = Some(
+                    NonZeroU64::new(number(value()?)?)
+                        .ok_or("--ai-sample-every needs a positive number")?,
+                )
+            }
             "--frame-hashes" => args.frame_hashes = Some(PathBuf::from(value()?)),
             "--client-timing" => args.client_timing = true,
             "--serial-scans" => args.serial_scans = true,
@@ -648,6 +668,19 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
     // A replay records the roster's seats, not which of them play Original AI.
     if args.skirmish_replay.is_some() && overrides {
         return Err("--record-skirmish-replay records the roster's own computer seats".into());
+    }
+    if args.ai_report_dir.is_some() {
+        if args.scenario != ScenarioKind::Skirmish {
+            return Err("--ai-report-dir is a skirmish option".into());
+        }
+        if args.skirmish_replay.is_some() {
+            return Err("--ai-report-dir cannot be combined with --record-skirmish-replay".into());
+        }
+        if args.isolation_report.is_some() {
+            return Err("--ai-report-dir cannot be combined with --state-isolation-report".into());
+        }
+    } else if args.ai_sample_every.is_some() {
+        return Err("--ai-sample-every needs --ai-report-dir".into());
     }
     Ok(args)
 }
@@ -1005,6 +1038,8 @@ struct Bench<'a> {
     watch: Option<Watch>,
     /// `--bot`: the bot seats, watched after every frame.
     bots: Option<sim_bench_bots::BotWatch>,
+    /// `--ai-report-dir`: structured AI match record and digest.
+    ai_recorder: Option<vera20k_core::headless_scenario::ai_report::AiMatchRecorder>,
 }
 
 /// The Houses already reported defeated, and whether the match is decided.
@@ -1386,6 +1421,9 @@ impl PathTotals {
 
 impl Frames for Bench<'_> {
     fn commands(&mut self, tick: u64) -> Vec<CommandEnvelope> {
+        if let Some(recorder) = self.ai_recorder.as_mut() {
+            recorder.begin_tick(tick + 1);
+        }
         match &mut *self.plan {
             Plan::March(orders) => orders.get(tick as usize).cloned().unwrap_or_default(),
             Plan::Match(script) => script.orders(self.runtime, tick),
@@ -1439,6 +1477,13 @@ impl Frames for Bench<'_> {
         }
         if let Some(watch) = &mut self.watch {
             watch.report(self.runtime, tick + 1);
+        }
+        if let Some(recorder) = self.ai_recorder.as_mut() {
+            recorder.end_tick(
+                &self.runtime.simulation,
+                &self.runtime.resources.rules,
+                tick + 1,
+            );
         }
         if matches!(self.plan, Plan::March(_)) || (tick + 1) % PROGRESS_EVERY != 0 {
             return;
@@ -1616,7 +1661,73 @@ fn report(out: &mut impl Write, measured: &Measured, warmup: u64) -> std::io::Re
 
 #[cfg(not(vera20k_pgo_train))]
 fn main() -> Result<(), String> {
-    run(std::env::args().skip(1))
+    let mut args = std::env::args().skip(1).peekable();
+    #[cfg(not(target_arch = "wasm32"))]
+    if args.peek().is_some_and(|s| s == "--ai-batch") {
+        args.next();
+        return run_batch(args).map_err(|error| format!("{error:#}"));
+    }
+    run(args)
+}
+
+#[cfg(all(not(vera20k_pgo_train), not(target_arch = "wasm32")))]
+fn run_batch(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
+    use anyhow::{Context, ensure};
+    use std::process::{Command as Process, Stdio};
+
+    let config = args.next().context(
+        "usage: sim-bench --ai-batch CONFIG --out DIR [--jobs N] [--seeds N,M] [--dry-run]",
+    )?;
+    let mut output = None;
+    let mut jobs = None;
+    let mut seeds = None;
+    let mut dry_run = false;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--out" => {
+                output = Some(PathBuf::from(
+                    args.next().context("missing output directory")?,
+                ))
+            }
+            "--jobs" => jobs = Some(args.next().context("missing worker count")?.parse()?),
+            "--seeds" => {
+                seeds = Some(
+                    args.next()
+                        .context("missing seeds")?
+                        .split(',')
+                        .map(|s| s.trim().parse::<u32>())
+                        .collect::<Result<Vec<_>, _>>()?,
+                );
+            }
+            "--dry-run" => dry_run = true,
+            _ => anyhow::bail!("unknown AI batch option {arg}"),
+        }
+    }
+    let out = output.context("--ai-batch requires --out with a new directory")?;
+    let program = std::env::current_exe()?;
+    headless_scenario::ai_batch::run(
+        std::path::Path::new(&config),
+        &out,
+        dry_run,
+        jobs,
+        seeds,
+        |args, dir| {
+            let log = std::fs::File::create_new(dir.join("sim-bench.log"))?;
+            let status = Process::new(&program)
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(log.try_clone()?)
+                .stderr(log)
+                .status()?;
+            ensure!(
+                status.success(),
+                "sim-bench failed ({status}), see sim-bench.log"
+            );
+            Ok(())
+        },
+    )?;
+    println!("Wrote {}", out.join("batch_report.md").display());
+    Ok(())
 }
 
 pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
@@ -1644,6 +1755,7 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
                  [--vera-ai-ini <path>] [--frame-hashes <path>] \
                  [--client-timing] [--threads N] [--battle-units 20000 (battle)] [--battle-audit] \
                  [--record-skirmish-replay <new.json> (skirmish, --ticks) [--verify-recording]] \
+                 [--ai-report-dir <dir> (skirmish) [--ai-sample-every N]] \
                  [--state-isolation-report <new.json> --prior-map <map> \
                  --isolation-mode lan|wol --isolation-humans 1|2]"
             );
@@ -1813,6 +1925,91 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
     };
     let tick_ms = args.tick_ms();
     let runtime = &mut scenario.runtime;
+    let ai_recorder = if let Some(dir) = &args.ai_report_dir {
+        use vera20k_core::headless_scenario::ai_report::{AiMatchRecorder, HouseMeta, MatchMeta};
+        let sample_every = args.ai_sample_every.map_or_else(
+            || u64::from((1000 / tick_ms.max(1)).max(1)),
+            NonZeroU64::get,
+        );
+        let mut houses = Vec::new();
+        for seat in 1..=computers {
+            let name = computer_house_name(seat - 1);
+            let owner = runtime
+                .simulation
+                .houses()
+                .order()
+                .iter()
+                .copied()
+                .find(|&owner| runtime.simulation.resolve(owner) == name);
+            if let Some(owner) = owner
+                && let Some(house) = runtime.simulation.houses().get(&owner)
+            {
+                let kind = house_kind(&runtime.simulation, owner, house);
+                if let Some(meta) =
+                    HouseMeta::from_sim(&runtime.simulation, owner, u32::try_from(seat).ok(), kind)
+                {
+                    houses.push(meta);
+                }
+            }
+        }
+        let difficulties: Vec<&str> = args
+            .difficulties
+            .iter()
+            .map(|difficulty| match difficulty {
+                AiDifficulty::Easy => "easy",
+                AiDifficulty::Normal => "normal",
+                AiDifficulty::Hard => "hard",
+                AiDifficulty::Vera => "vera",
+            })
+            .collect();
+        let teams: Vec<i32> = args
+            .teams
+            .iter()
+            .map(|team| match team {
+                LaunchTeam::None => 0,
+                LaunchTeam::Team(index) => i32::from(*index) + 1,
+            })
+            .collect();
+        let bots: Vec<serde_json::Value> = args
+            .bots
+            .iter()
+            .map(|(seat, path)| {
+                serde_json::json!({"seat": seat, "file": path.display().to_string()})
+            })
+            .collect();
+        let options = serde_json::json!({
+            "computers": computers,
+            "watchers": args.watchers,
+            "difficulties": difficulties,
+            "original_ai": args.original_ai,
+            "previous_vera": args.previous_vera,
+            "legacy_commander": args.legacy_commander,
+            "income_cut": args.income_cut,
+            "seat_vera_ai_ini_seats": args.seat_vera.iter().map(|(seat, _)| *seat).collect::<Vec<_>>(),
+            "teams": teams,
+            "fix_original_bugs": args.fix_original_bugs,
+            "client_timing": args.client_timing,
+            "bots": bots,
+        });
+        let meta = MatchMeta::new(
+            args.map.clone(),
+            args.seed,
+            "skirmish".to_owned(),
+            tick_ms,
+            ticks,
+            sample_every,
+            houses,
+            options,
+        );
+        let mut recorder = AiMatchRecorder::create(dir, meta, tick_ms, sample_every)
+            .map_err(|error| format!("ai report {}: {error}", dir.display()))?;
+        recorder
+            .initial_snapshot(&runtime.simulation, &runtime.resources.rules)
+            .map_err(|error| format!("ai report {}: {error}", dir.display()))?;
+        Some(recorder)
+    } else {
+        None
+    };
     let live_at_start = runtime.simulation.entities().len();
     println!(
         "loaded {} seed 0x{:08X} in {:.1}s: {} houses ({} computer), {} spawned, {} live objects",
@@ -1839,7 +2036,7 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
         bots.observe(&mut runtime.simulation, 0, &mut std::io::stdout().lock())
             .map_err(|error| error.to_string())?;
     }
-    let (measured, frames, paths, copy, bots) = {
+    let (measured, frames, paths, copy, bots, ai_recorder) = {
         let mut bench = Bench {
             runtime: &mut *runtime,
             plan: &mut plan,
@@ -1850,6 +2047,7 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
             paths: PathTotals::default(),
             watch: (args.watchers > 0).then(Watch::default),
             bots,
+            ai_recorder,
         };
         let (measured, frames) = run_frames(
             &mut bench,
@@ -1858,8 +2056,32 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
             args.hash_every,
             args.frame_hashes.is_some(),
         );
-        (measured, frames, bench.paths, bench.copy_times, bench.bots)
+        (
+            measured,
+            frames,
+            bench.paths,
+            bench.copy_times,
+            bench.bots,
+            bench.ai_recorder,
+        )
     };
+    if let Some(recorder) = ai_recorder {
+        let final_hash = frames.is_ok().then(|| runtime.simulation.state_hash());
+        let ticks_completed = measured.times.len() as u64;
+        match recorder.finalize(
+            &runtime.simulation,
+            &runtime.resources.rules,
+            final_hash,
+            ticks_completed,
+            frames.as_ref().err().map(String::as_str),
+        ) {
+            Ok(dir) => println!("ai_report_dir={}", dir.display()),
+            Err(error) => {
+                eprintln!("ai report: {error}");
+                return Err(error);
+            }
+        }
+    }
     // The failed frame's log lines, which may tell why it failed.
     if let Some(bots) = &bots
         && frames.is_err()
@@ -2684,6 +2906,7 @@ mod bot_seat_tests {
                 paths: PathTotals::default(),
                 watch: None,
                 bots,
+                ai_recorder: None,
             };
             let (_, frames) = run_frames(&mut bench, FRAMES, 0, 0, false);
             frames.expect("the frames");
