@@ -1837,6 +1837,9 @@ impl ApplicationHandler for App {
             if let Some(state) = self.state.as_mut() {
                 state.renderer.gpu.suspend_surface();
             }
+            crate::util::observability::set_background_phase(
+                crate::util::observability::Phase::Sleeping,
+            );
             _event_loop.set_control_flow(ControlFlow::Wait);
         }
         log::info!("Application suspended");

@@ -28,8 +28,9 @@ type Stamp = u64;
 #[cfg(not(target_has_atomic = "64"))]
 type Stamp = u32;
 
-/// The event-loop work in progress on the main thread. `UserModal` and
-/// `ShuttingDown` suppress stall reports; `Loading` uses a longer threshold.
+/// The event-loop work in progress on the main thread. `UserModal`,
+/// `Sleeping` and `ShuttingDown` suppress stall reports; `Loading` uses a
+/// longer threshold.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -41,6 +42,9 @@ pub enum Phase {
     UserModal = 5,
     SimWait = 6,
     ShuttingDown = 7,
+    /// The event loop intentionally chose an indefinite `ControlFlow::Wait`
+    /// (minimised/occluded shell with no service wake, or Android suspended).
+    Sleeping = 8,
 }
 
 impl Phase {
@@ -54,6 +58,7 @@ impl Phase {
             5 => Self::UserModal,
             6 => Self::SimWait,
             7 => Self::ShuttingDown,
+            8 => Self::Sleeping,
             _ => Self::Idle,
         }
     }
@@ -68,6 +73,7 @@ impl Phase {
             Self::UserModal => "UserModal",
             Self::SimWait => "SimWait",
             Self::ShuttingDown => "ShuttingDown",
+            Self::Sleeping => "Sleeping",
         }
     }
 }
@@ -292,6 +298,13 @@ fn store_phase_if_background(phase: Phase) {
 /// One event-loop turn reached `about_to_wait`, `new_events` or `window_event`.
 pub fn main_turn() {
     store_stamp(&HEARTBEATS.main_turn, now_stamp());
+    // Any wake ends an intentional indefinite wait; `about_to_wait` sets the
+    // next working phase after this.
+    let _ = HEARTBEATS
+        .main_phase
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+            (current == Phase::Sleeping as u8).then_some(Phase::Idle as u8)
+        });
 }
 
 /// A frame was handed to the driver.
@@ -671,7 +684,10 @@ pub struct StallObservation {
 
 /// Pure stall classifier shared by the watchdog thread and its unit tests.
 pub fn classify(snapshot: &StallSnapshot, thresholds: &Thresholds) -> Option<StallObservation> {
-    if matches!(snapshot.main_phase, Phase::UserModal | Phase::ShuttingDown) {
+    if matches!(
+        snapshot.main_phase,
+        Phase::UserModal | Phase::ShuttingDown | Phase::Sleeping
+    ) {
         return None;
     }
     let loading = snapshot.main_phase == Phase::Loading;
@@ -1103,6 +1119,15 @@ mod tests {
         let mut modal = snapshot_stalled(minutes(300));
         modal.main_phase = Phase::UserModal;
         assert_eq!(classify(&modal, &thresholds), None);
+    }
+
+    #[test]
+    fn sleeping_event_loop_suppresses_stall_reports() {
+        let mut sleeping = snapshot_stalled(minutes(300));
+        sleeping.main_phase = Phase::Sleeping;
+        assert_eq!(classify(&sleeping, &Thresholds::default()), None);
+        assert_eq!(Phase::from_u8(Phase::Sleeping as u8), Phase::Sleeping);
+        assert_eq!(Phase::Sleeping.label(), "Sleeping");
     }
 
     #[test]

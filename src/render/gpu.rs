@@ -1238,9 +1238,15 @@ pub fn lost_device() -> Option<&'static str> {
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 fn watch_device_loss(device: &wgpu::Device) {
     device.set_device_lost_callback(move |reason, message| {
-        log::error!("Graphics device lost ({reason:?}): {message}");
-        vera20k_util::util::diagnostics::request_system_events_for_current_run("GPU device lost");
+        // Mark the loss before logging or starting any background work, so
+        // validation errors raised on other threads during the loss are never
+        // mistaken for pre-loss fatal errors.
         let _ = LOST_DEVICE.set(message);
+        log::error!(
+            "Graphics device lost ({reason:?}): {}",
+            LOST_DEVICE.get().map_or("", String::as_str)
+        );
+        vera20k_util::util::diagnostics::request_system_events_for_current_run("GPU device lost");
     });
     let logged = std::sync::atomic::AtomicBool::new(false);
     device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {

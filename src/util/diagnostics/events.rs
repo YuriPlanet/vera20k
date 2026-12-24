@@ -28,13 +28,27 @@ const MAX_EVENT_CHARS: usize = 400;
 static CURRENT_RUN_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 /// A normalized batch returned by the platform query.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(crate) struct SystemEventBatch {
     pub source: String,
     pub events: Vec<String>,
     pub truncated: bool,
+    /// Time zone of the timestamp prefix in `events`.
+    pub time_zone: &'static str,
     /// Extra header note for fallbacks whose timestamps cannot be normalized.
     pub note: Option<String>,
+}
+
+impl Default for SystemEventBatch {
+    fn default() -> Self {
+        Self {
+            source: String::new(),
+            events: Vec::new(),
+            truncated: false,
+            time_zone: "UTC",
+            note: None,
+        }
+    }
 }
 
 impl SystemEventBatch {
@@ -61,6 +75,7 @@ fn utc_iso(epoch_secs: u64) -> String {
 /// Collect in the background and patch the crash report's `system_events=`
 /// line. The background thread is named like the other service threads.
 pub fn spawn_system_event_collection(request: SystemEventRequest) {
+    let failure_request = request.clone();
     let thread_name = format!("diagnostics-{}", request.run_id);
     let spawned = std::thread::Builder::new()
         .name(thread_name)
@@ -78,6 +93,23 @@ pub fn spawn_system_event_collection(request: SystemEventRequest) {
             update_report(&request.crash_dir, &status, &summary);
         });
     if let Err(error) = spawned {
+        let reason = format!("could not start system-event collection thread: {error}");
+        let (text, status, summary) =
+            format_system_report(&failure_request, Err(reason.clone()), unix_now());
+        let system_path = failure_request.crash_dir.join("system.txt");
+        if let Err(error) = std::fs::write(&system_path, text) {
+            log::warn!(
+                target: "diagnostics",
+                "could not write {}: {error}",
+                system_path.display()
+            );
+        }
+        update_report(&failure_request.crash_dir, &status, &summary);
+        if crate::util::crash::crash_directory().as_deref()
+            == Some(failure_request.crash_dir.as_path())
+        {
+            CURRENT_RUN_REQUESTED.store(false, Ordering::Release);
+        }
         log::warn!(target: "diagnostics", "could not start system-event collection: {error}");
     }
 }
@@ -164,7 +196,7 @@ pub(crate) fn format_system_report(
 ) -> (String, String, String) {
     let mut text = String::new();
     text.push_str("VERA20k system events\n");
-    let (ok, source, events, truncated, note) = match result {
+    let (ok, source, events, truncated, time_zone, note) = match result {
         Ok(batch) => {
             let batch = batch.bounded();
             (
@@ -172,10 +204,18 @@ pub(crate) fn format_system_report(
                 batch.source,
                 batch.events,
                 batch.truncated,
+                batch.time_zone,
                 batch.note,
             )
         }
-        Err(reason) => (false, "none".to_owned(), Vec::new(), false, Some(reason)),
+        Err(reason) => (
+            false,
+            "none".to_owned(),
+            Vec::new(),
+            false,
+            "UTC",
+            Some(reason),
+        ),
     };
     text.push_str(&format!(
         "status={}\n",
@@ -196,7 +236,7 @@ pub(crate) fn format_system_report(
     text.push_str(&format!("window_end_utc={}\n", utc_iso(request.window_end)));
     text.push_str(&format!("collected_at_utc={}\n", utc_iso(collected_at)));
     text.push_str(&format!("source={source}\n"));
-    text.push_str("time_zone=UTC\n");
+    text.push_str(&format!("time_zone={time_zone}\n"));
     text.push_str(&format!("event_limit={EVENT_LIMIT}\n"));
     text.push_str(&format!("events={}\n", events.len()));
     text.push_str(&format!("truncated={truncated}\n"));
@@ -614,6 +654,7 @@ mod windows_api {
             source: "windows-event-log-api".to_owned(),
             events,
             truncated,
+            time_zone: "UTC",
             note,
         })
     }
@@ -651,6 +692,7 @@ fn query_wevtutil(query: &str) -> Result<SystemEventBatch, String> {
         source: "wevtutil-xml".to_owned(),
         events,
         truncated: false,
+        time_zone: "UTC",
         note: None,
     })
 }
@@ -683,6 +725,7 @@ fn query_platform(start: u64, end: u64) -> Result<SystemEventBatch, String> {
                 source: "journalctl-kernel".to_owned(),
                 events,
                 truncated,
+                time_zone: "UTC",
                 note: None,
             })
         }
@@ -726,45 +769,90 @@ fn read_kernel_log_fallback() -> Result<SystemEventBatch, String> {
         source: "var-log-kern.log".to_owned(),
         events,
         truncated,
-        note: Some("/var/log/kern.log fallback keeps the syslog timestamp format".to_owned()),
+        time_zone: "local",
+        note: Some("/var/log/kern.log fallback keeps the local syslog timestamp format".to_owned()),
     })
 }
 
 #[cfg(target_os = "macos")]
+fn local_show_timestamp(epoch_secs: u64) -> Option<String> {
+    use std::mem::MaybeUninit;
+    let time = libc::time_t::try_from(epoch_secs).ok()?;
+    let mut tm = MaybeUninit::<libc::tm>::uninit();
+    // SAFETY: `time` is valid for this call; `localtime_r` writes all fields
+    // of `tm` on success and returns null on failure.
+    let result = unsafe { libc::localtime_r(&time, tm.as_mut_ptr()) };
+    if result.is_null() {
+        return None;
+    }
+    // SAFETY: a non-null return means `localtime_r` initialized `tm`.
+    let tm = unsafe { tm.assume_init() };
+    Some(format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min,
+        tm.tm_sec
+    ))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn macos_log_show_args<'a>(
+    start: &'a str,
+    end: &'a str,
+    predicate: &'a str,
+    utc: bool,
+) -> Vec<&'a str> {
+    let mut args = vec!["show", "--style", "syslog"];
+    if utc {
+        args.extend(["--timezone", "utc"]);
+    }
+    args.extend(["--start", start, "--end", end, "--predicate", predicate]);
+    args
+}
+
+#[cfg(target_os = "macos")]
 fn query_platform(start: u64, end: u64) -> Result<SystemEventBatch, String> {
-    let start_text = crate::util::logging::utc_timestamp(UNIX_EPOCH + Duration::from_secs(start))
+    let utc_start = crate::util::logging::utc_timestamp(UNIX_EPOCH + Duration::from_secs(start))
         .replace('T', " ")
         .trim_end_matches('Z')
         .to_owned();
-    let end_text = crate::util::logging::utc_timestamp(UNIX_EPOCH + Duration::from_secs(end))
+    let utc_end = crate::util::logging::utc_timestamp(UNIX_EPOCH + Duration::from_secs(end))
         .replace('T', " ")
         .trim_end_matches('Z')
         .to_owned();
     let predicate = "(eventMessage CONTAINS[c] \"IOAccelerator\" OR \
         eventMessage CONTAINS[c] \"GPU\" OR eventMessage CONTAINS[c] \"Metal\" OR \
         eventMessage CONTAINS[c] \"NVRM\")";
-    let base = [
-        "show",
-        "--style",
-        "syslog",
-        "--start",
-        &start_text,
-        "--end",
-        &end_text,
-        "--predicate",
-        predicate,
-    ];
-    let mut args = base.to_vec();
-    args.splice(2..2, ["--timezone", "utc"]);
-    let result = run_command("log", &args, QUERY_TIMEOUT, 4 * 1024 * 1024);
-    let (result, note) = match result {
-        Ok(result) if result.success => (result, None),
+    let args = macos_log_show_args(&utc_start, &utc_end, predicate, true);
+    let first = run_command("log", &args, QUERY_TIMEOUT, 4 * 1024 * 1024);
+    let (result, time_zone, note) = match first {
+        Ok(result) if result.success => (result, "UTC", None),
         _ => {
-            // Older macOS releases do not know --timezone; retry once.
-            let fallback = run_command("log", &base, QUERY_TIMEOUT, 4 * 1024 * 1024)?;
+            // Older macOS releases do not know --timezone and interpret the
+            // --start/--end strings as local time; convert the UTC window
+            // before retrying so it still covers the crash.
+            let Some(local_start) = local_show_timestamp(start) else {
+                return Err(
+                    "log show fallback could not convert query start to local time".to_owned(),
+                );
+            };
+            let Some(local_end) = local_show_timestamp(end) else {
+                return Err(
+                    "log show fallback could not convert query end to local time".to_owned(),
+                );
+            };
+            let fallback_args = macos_log_show_args(&local_start, &local_end, predicate, false);
+            let fallback = run_command("log", &fallback_args, QUERY_TIMEOUT, 4 * 1024 * 1024)?;
             (
                 fallback,
-                Some("log show did not support --timezone utc; timestamps are local".to_owned()),
+                "local",
+                Some(
+                    "log show did not support --timezone utc; query window and timestamps are local"
+                        .to_owned(),
+                ),
             )
         }
     };
@@ -782,6 +870,7 @@ fn query_platform(start: u64, end: u64) -> Result<SystemEventBatch, String> {
         source: "macos-log-show".to_owned(),
         events,
         truncated,
+        time_zone,
         note,
     })
 }
@@ -1008,6 +1097,40 @@ mod tests {
     }
 
     #[test]
+    fn macos_log_show_args_keep_style_value_next_to_option() {
+        assert_eq!(
+            macos_log_show_args("2026-12-24 11:28:57", "2026-12-24 11:30:27", "pred", true),
+            vec![
+                "show",
+                "--style",
+                "syslog",
+                "--timezone",
+                "utc",
+                "--start",
+                "2026-12-24 11:28:57",
+                "--end",
+                "2026-12-24 11:30:27",
+                "--predicate",
+                "pred",
+            ]
+        );
+        assert_eq!(
+            macos_log_show_args("2026-12-24 19:28:57", "2026-12-24 19:30:27", "pred", false),
+            vec![
+                "show",
+                "--style",
+                "syslog",
+                "--start",
+                "2026-12-24 19:28:57",
+                "--end",
+                "2026-12-24 19:30:27",
+                "--predicate",
+                "pred",
+            ]
+        );
+    }
+
+    #[test]
     fn report_marks_empty_and_unavailable_windows_explicitly() {
         let (text, status, summary) = format_system_report(
             &request(),
@@ -1015,6 +1138,7 @@ mod tests {
                 source: "journalctl-kernel".to_owned(),
                 events: Vec::new(),
                 truncated: false,
+                time_zone: "UTC",
                 note: None,
             }),
             1_796_743_000,
@@ -1035,6 +1159,19 @@ mod tests {
         assert!(text.contains("status=unavailable"));
         assert!(text.contains("reason=permission denied"));
         assert!(status.contains("system_events=unavailable reason=permission denied"));
+
+        let (local_text, _, _) = format_system_report(
+            &request(),
+            Ok(SystemEventBatch {
+                source: "macos-log-show".to_owned(),
+                time_zone: "local",
+                note: Some("timestamps are local".to_owned()),
+                ..SystemEventBatch::default()
+            }),
+            1_796_743_000,
+        );
+        assert!(local_text.contains("time_zone=local\n"));
+        assert!(local_text.contains("note=timestamps are local\n"));
     }
 
     #[test]

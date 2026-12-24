@@ -109,7 +109,7 @@ pub fn init_file_logger(name: &str, take_instance_lock: bool) -> io::Result<Path
     let start = if capture {
         crate::util::crash::begin_capture_run(&log_dir, &stream, &log_path, now)
     } else if is_helper_stream(name) {
-        crate::util::crash::begin_helper_run(&log_dir, name, name, &log_path, now)
+        crate::util::crash::begin_helper_run(&log_dir, name, &log_path, now)
     } else {
         crate::util::crash::begin_run(&log_dir, name, name, &log_path, now)
     };
@@ -185,11 +185,15 @@ fn capture_stream_name(now: SystemTime, pid: u32) -> String {
     format!("capture-{stamp}-{millis:03}-{pid}")
 }
 
-/// Capture streams stay for this long, then the next launch removes them.
+/// Capture streams and per-run helper session markers stay for this long, then
+/// the next launch removes them.
 const CAPTURE_LOG_KEEP_SECS: u64 = 7 * 24 * 60 * 60;
 
-fn is_capture_log_artifact(name: &str) -> bool {
-    if name == "capture-session.json" {
+fn is_expired_run_artifact(name: &str) -> bool {
+    if name == "capture-session.json" || name == "map-picture-session.json" {
+        return true;
+    }
+    if name.starts_with("map-picture-") && name.ends_with("-session.json") {
         return true;
     }
     let Some(rest) = name.strip_prefix("capture-") else {
@@ -210,7 +214,7 @@ fn prune_stale_capture_logs(dir: &Path, now: SystemTime) {
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if !is_capture_log_artifact(name) {
+        if !is_expired_run_artifact(name) {
             continue;
         }
         let Ok(metadata) = fs::metadata(&path) else {
@@ -1760,6 +1764,8 @@ mod tests {
             "capture-20261224T112857Z-073-42-emergency.log",
             "capture-20261224T112857Z-073-42-20261224T113000Z.log.gz",
             "capture-20261224T112857Z-073-42-session.json",
+            "map-picture-20261224T112857Z-42-session.json",
+            "map-picture-session.json",
             "ra2.log",
             "ra2-emergency.log",
             "session.json",
@@ -1769,6 +1775,10 @@ mod tests {
         }
         prune_stale_capture_logs(&dir, SystemTime::now());
         assert!(dir.join("capture-20261224T112857Z-073-42.log").exists());
+        assert!(
+            dir.join("map-picture-20261224T112857Z-42-session.json")
+                .exists()
+        );
 
         let expired = SystemTime::now() + Duration::from_secs(CAPTURE_LOG_KEEP_SECS + 1);
         prune_stale_capture_logs(&dir, expired);
@@ -1777,6 +1787,8 @@ mod tests {
             "capture-20261224T112857Z-073-42-emergency.log",
             "capture-20261224T112857Z-073-42-20261224T113000Z.log.gz",
             "capture-20261224T112857Z-073-42-session.json",
+            "map-picture-20261224T112857Z-42-session.json",
+            "map-picture-session.json",
         ] {
             assert!(!dir.join(name).exists(), "{name} should be pruned");
         }

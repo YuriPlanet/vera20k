@@ -11,9 +11,16 @@ VERA20k folder (the working directory, or the app's data folder on Android):
   writer. It starts fresh on each launch and stops at 1 MiB per run; records
   that do not fit go to stderr and are reported in the crash report.
 - `logs/map-picture.log` and `logs/map-picture-emergency.log` — the hidden
-  `--map-picture` helper writes the same live log and emergency log under its
-  own name, isolated from the main game session. It never prunes
-  `logs/crashes/`; the main game owns crash retention.
+  `--map-picture` helper writes its live log and emergency log under its own
+  name, isolated from the main game session. Each helper run also writes its
+  own `logs/crashes/<run>/` directory and
+  `logs/map-picture-<UTC>-<pid>-session.json`, so parallel services never share
+  a session, mark each other's runs as crashed, or prune `logs/crashes/`; the
+  main game owns crash retention and previous-run recovery. The helper
+  resolves diagnostic mode and installs native crash handlers, but does not
+  start the watchdog. `map-picture-*-session.json` markers older than seven
+  days (including the old fixed `map-picture-session.json`) are removed by any
+  later launch.
 - `logs/capture-<UTC>-<pid>.log`, `logs/capture-<UTC>-<pid>-emergency.log` and
   `logs/capture-<UTC>-<pid>-session.json` — capture harnesses (`--shell-capture`,
   `--tactical-capture`, `--replay-video`) use a fresh stream, emergency file and

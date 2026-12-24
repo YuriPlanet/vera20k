@@ -459,8 +459,13 @@ impl App {
             // (winit#4673), so keep polling while its keyboard is up.
             let flow = if crate::app::input::ime::keyboard_active(state) {
                 ControlFlow::Poll
+            } else if let Some(wake) = wake {
+                ControlFlow::WaitUntil(wake)
             } else {
-                wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil)
+                crate::util::observability::set_background_phase(
+                    crate::util::observability::Phase::Sleeping,
+                );
+                ControlFlow::Wait
             };
             event_loop.set_control_flow(flow);
             return true;
@@ -754,9 +759,14 @@ impl App {
             // services still wake it, so a lobby, a LAN room or a Quick
             // Match search keeps answering while the player is in
             // another window.
-            event_loop.set_control_flow(
-                shell_scroll_wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil),
-            );
+            if let Some(wake) = shell_scroll_wake {
+                event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
+            } else {
+                crate::util::observability::set_background_phase(
+                    crate::util::observability::Phase::Sleeping,
+                );
+                event_loop.set_control_flow(ControlFlow::Wait);
+            }
         }
     }
 

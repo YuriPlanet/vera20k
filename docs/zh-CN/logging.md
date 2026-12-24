@@ -10,7 +10,12 @@ VERA20k 每次运行写一份当前日志。桌面版与 Android 位于 VERA20k 
   放不下的记录改写 stderr，并在崩溃报告中标明。
 - `logs/map-picture.log` 与 `logs/map-picture-emergency.log` —— 隐藏的
   `--map-picture` 辅助进程用同一个名字体系写自己的当前日志和应急日志，与主游戏
-  会话相互隔离。它不裁剪 `logs/crashes/`，全局崩溃目录保留由主游戏负责。
+  会话相互隔离。每次辅助运行还写入独立的 `logs/crashes/<run>/` 和
+  `logs/map-picture-<UTC>-<pid>-session.json`，因此并行服务不会共享会话、互相
+  标记异常或裁剪 `logs/crashes/`；全局崩溃目录保留和上次未正常退出的恢复由主游戏
+  负责。辅助进程会解析诊断模式并安装原生崩溃处理器，但不启动 watchdog。超过 7 天的
+  `map-picture-*-session.json`（包括旧版固定文件 `map-picture-session.json`）会在
+  之后任意一次启动中清理。
 - `logs/capture-<UTC>-<pid>.log`、`logs/capture-<UTC>-<pid>-emergency.log` 与
   `logs/capture-<UTC>-<pid>-session.json` —— 捕获运行（`--shell-capture`、
   `--tactical-capture`、`--replay-video`）每次启动使用独立的日志流、应急日志和

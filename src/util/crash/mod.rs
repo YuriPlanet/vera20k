@@ -1,8 +1,8 @@
 //! Per-run crash capture, session markers and crash-directory maintenance.
 //!
-//! The runtime records one `logs/session.json` (or `<log-name>-session.json`
-//! for the hidden map-picture process) per launch and writes crash artifacts
-//! below `logs/crashes/<run-id>/`. Rust panics arrive through
+//! The runtime records one `logs/session.json` for the main game and a
+//! per-run `<run-id>-session.json` for helpers and captures. Crash artifacts
+//! live below `logs/crashes/<run-id>/`. Rust panics arrive through
 //! [`record_panic`]; native signal/SEH handlers live in the platform modules.
 //!
 //! Everything here is best-effort: a read-only or full disk makes a warning
@@ -729,7 +729,7 @@ pub fn current_tid() -> u64 {
 enum CrashRetention {
     /// The main game owns global crash-directory retention.
     Main,
-    /// Hidden helpers keep their own session recovery but never prune crashes.
+    /// Hidden helpers use per-run session markers and never prune crashes.
     Helper,
     /// Captures leave the main game's crash evidence alone and only expire
     /// their own old directories.
@@ -777,7 +777,14 @@ fn start_in_with(
     let mut warnings = Vec::new();
     let mut pending_system_events = None;
     let mut protect_previous: Option<String> = None;
-    match read_previous_session(&session_path) {
+    let previous = if retention == CrashRetention::Helper {
+        // Parallel helpers are allowed, so another helper's live session file
+        // must never be mistaken for a previous crashed run.
+        PreviousSession::Missing
+    } else {
+        read_previous_session(&session_path)
+    };
+    match previous {
         PreviousSession::Missing | PreviousSession::Clean(_) => {}
         PreviousSession::Unclean(run_id) => {
             warnings.push(format!("Previous run {run_id} did not exit cleanly"));
@@ -882,19 +889,26 @@ pub fn begin_run(
     finish_start(start_in(log_dir, log_name, session_name, log_path, now))
 }
 
-/// Open a hidden helper run (`--map-picture`) with its own session recovery
-/// but without pruning the main game's crash directories.
+fn helper_session_name(log_name: &str, now: SystemTime) -> String {
+    format!("{log_name}-{}-{}", utc_compact(now), std::process::id())
+}
+
+/// Open a hidden helper run (`--map-picture`) with a per-run session marker
+/// and without pruning the main game's crash directories. Parallel helpers
+/// never share a session file; helpers do not perform previous-session
+/// recovery because another helper's live session is indistinguishable from a
+/// crashed one without cross-process liveness checks.
 pub fn begin_helper_run(
     log_dir: &Path,
     log_name: &str,
-    session_name: &str,
     log_path: &Path,
     now: SystemTime,
 ) -> RunStart {
+    let session_name = helper_session_name(log_name, now);
     finish_start(start_in_with(
         log_dir,
         log_name,
-        session_name,
+        &session_name,
         log_path,
         now,
         CrashRetention::Helper,
@@ -1062,9 +1076,13 @@ mod tests {
         let dir = Path::new("/tmp/logs");
         assert_eq!(session_path_for(dir, "ra2"), dir.join("session.json"));
         assert_eq!(
-            session_path_for(dir, "map-picture"),
-            dir.join("map-picture-session.json")
+            session_path_for(dir, "map-picture-20261224T112857Z-42"),
+            dir.join("map-picture-20261224T112857Z-42-session.json")
         );
+        let now = UNIX_EPOCH + Duration::from_secs(1_796_742_000);
+        let name = helper_session_name("map-picture", now);
+        assert!(name.starts_with("map-picture-"));
+        assert!(name.ends_with(&format!("-{}", std::process::id())));
     }
 
     #[test]
@@ -1287,7 +1305,7 @@ mod tests {
     }
 
     #[test]
-    fn helper_runs_recover_their_session_without_pruning_main_crash_directories() {
+    fn helper_runs_use_unique_sessions_without_pruning_or_polluting_parallel_runs() {
         let dir = temp_log_dir("helper-no-prune");
         let crashes = dir.join("crashes");
         fs::create_dir_all(&crashes).unwrap();
@@ -1296,18 +1314,26 @@ mod tests {
             fs::create_dir_all(&run).unwrap();
             fs::write(run.join("report.txt"), b"report").unwrap();
         }
-        let previous = "map-picture-20261224T112857Z-42";
+        // Another helper is still running: its session is unclean while it
+        // runs, and its report still says status=running.
+        let live_run = "map-picture-20261224T112857Z-42";
+        let live_session = dir.join("map-picture-20261224T112857Z-42-session.json");
         fs::write(
-            dir.join("map-picture-session.json"),
-            format!(r#"{{"run_id":"{previous}","clean":false}}"#),
+            &live_session,
+            format!(r#"{{"run_id":"{live_run}","clean":false}}"#),
         )
         .unwrap();
+        let live_report = crashes.join(live_run).join("report.txt");
+        fs::create_dir_all(live_report.parent().unwrap()).unwrap();
+        fs::write(&live_report, "status=running\n").unwrap();
+
+        let now = UNIX_EPOCH + Duration::from_secs(1_796_742_000);
         let (_runtime, start) = start_in_with(
             &dir,
             "map-picture",
-            "map-picture",
+            "map-picture-20261224T112900Z-43",
             &dir.join("map-picture.log"),
-            SystemTime::now(),
+            now,
             CrashRetention::Helper,
         );
         for index in 0..=KEPT_CRASH_DIRS {
@@ -1316,12 +1342,25 @@ mod tests {
                 "helper start must keep main crash directory {index}"
             );
         }
-        assert!(crashes.join(previous).join("report.txt").exists());
         assert!(
             start
                 .warnings
                 .iter()
-                .any(|warning| warning.contains("did not exit cleanly"))
+                .all(|warning| !warning.contains("did not exit cleanly"))
+        );
+        assert!(start.system_events.is_none());
+        assert_eq!(
+            fs::read_to_string(&live_report).unwrap(),
+            "status=running\n",
+            "a parallel helper's live report must not be marked unclean"
+        );
+        let own_session = dir.join("map-picture-20261224T112900Z-43-session.json");
+        assert!(own_session.exists());
+        assert_ne!(own_session, live_session);
+        assert!(
+            fs::read_to_string(&live_session)
+                .unwrap()
+                .contains("\"clean\":false")
         );
         fs::remove_dir_all(dir).unwrap();
     }
