@@ -102,6 +102,7 @@ const OTHER_SOURCES: &[&str] = &[
     "bin/lan-fault-proxy.rs",
     "bin/movement-trace.rs",
     "bin/parity-digest.rs",
+    "bin/scenario-check.rs",
     "bin/sim-bench.rs",
     "bin/sim_bench_audit.rs",
     "bin/sim_bench_bots.rs",

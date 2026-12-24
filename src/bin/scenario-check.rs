@@ -5,6 +5,8 @@
 //! A mission starts fresh without campaign carry-over. Battle uses one
 //! American player and one normal Russian AI. Both use seed 0x5eed.
 //! Battle uses the mod's Battle mode (prefer ID 1, then the first Battle row).
+//! Battle checks the authored map and mode rules. Launcher-specific map
+//! additions are not applied. Supply the merged map to check those changes.
 //! FRAMES is an upper bound. A victory or defeat ends the run immediately.
 //! The JSON reports committed frames and the first step (one-based) for each
 //! message, including effects on the final step even if it did not commit.
