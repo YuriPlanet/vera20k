@@ -4345,6 +4345,192 @@ fn tunnel_moving_fixture(
     (sim, rules, id)
 }
 
+fn tunnel_follows_fixture(
+    state: crate::sim::movement::tunnel_movement::TunnelState,
+    start: DriveCoord,
+    destination: DriveCoord,
+) -> (Simulation, RuleSet, u64, u64) {
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=TUNNELMOVE\n\
+         [TUNNELMOVE]\nStrength=300\nSpeed=10\nROT=8\nSight=5\nOpenTopped=yes\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 0xD2);
+    let id = sim
+        .spawn_object("TUNNELMOVE", "Americans", 24, 24, 0, &rules)
+        .expect("tunnel");
+    let rider = sim
+        .spawn_object("TUNNELMOVE", "Americans", 26, 24, 0, &rules)
+        .expect("open-topped rider");
+    {
+        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        entity.position.put_location(start);
+        entity
+            .foot_speed
+            .set_speed_fraction_native_bits(crate::util::native_x87::NativeF64Bits::ONE.bits());
+        let mut loco = LocomotorState::for_test_kind(LocomotorKind::Tunnel);
+        let runtime = loco.tunnel_runtime_mut().expect("tunnel runtime");
+        runtime.set_state(state);
+        runtime.set_destination(destination);
+        entity.locomotor = Some(loco);
+        entity
+            .passenger_role_mut_for_test()
+            .ensure_hold()
+            .set_passengers_for_test(vec![rider]);
+    }
+    sim.substrate
+        .entities
+        .status_mut_for_test(id)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(false);
+    (sim, rules, id, rider)
+}
+
+#[test]
+fn tunnel_location_step_with_open_topped_followers_replays_in_deferred_order_and_matches_serial() {
+    use crate::sim::movement::tunnel_movement::TunnelState;
+    let start = DriveCoord {
+        x: 24 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: crate::sim::movement::tunnel_movement::TUNNEL_DEPTH_Z,
+    };
+    let destination = DriveCoord {
+        x: 30 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 0,
+    };
+    let (mut sim, rules, id, rider) =
+        tunnel_follows_fixture(TunnelState::Digging, start, destination);
+    let rider_before = {
+        let rider_entity = sim.substrate.entities.get(rider).unwrap();
+        (
+            rider_entity.position.rx(),
+            rider_entity.position.ry(),
+            rider_entity.position.exact_z_leptons(),
+        )
+    };
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
+    assert_eq!(plans.deferred(), &[0]);
+    let step = plans
+        .planned_tunnel(0)
+        .expect("an unmarked Tunnel with followers records its location tail");
+    assert!(step.follows_tail);
+    let rider_planned = {
+        let rider_entity = sim.substrate.entities.get(rider).unwrap();
+        (
+            rider_entity.position.rx(),
+            rider_entity.position.ry(),
+            rider_entity.position.exact_z_leptons(),
+        )
+    };
+    assert_eq!(
+        rider_planned, rider_before,
+        "planning must not move the open-topped rider"
+    );
+    assert!(crate::sim::movement::apply_planned_tunnel_step(
+        &mut sim,
+        id,
+        slot,
+        &step,
+        &rules,
+        None,
+        &mut false,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    let actual = {
+        let entity = sim.substrate.entities.get(id).unwrap();
+        (
+            entity.position.rx(),
+            entity.position.ry(),
+            entity.position.exact_z_leptons(),
+        )
+    };
+    let actual_runtime = *sim
+        .substrate
+        .entities
+        .get(id)
+        .unwrap()
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .tunnel_runtime()
+        .unwrap();
+    let rider_actual = {
+        let rider_entity = sim.substrate.entities.get(rider).unwrap();
+        (
+            rider_entity.position.rx(),
+            rider_entity.position.ry(),
+            rider_entity.position.exact_z_leptons(),
+        )
+    };
+    assert_eq!(
+        rider_actual, actual,
+        "the deferred follower tail moves the open-topped rider with the Tunnel"
+    );
+
+    let (mut serial, serial_rules, serial_id, serial_rider) =
+        tunnel_follows_fixture(TunnelState::Digging, start, destination);
+    serial.process_tunnel_locomotor(
+        serial_id,
+        &serial_rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let expected = {
+        let entity = serial.substrate.entities.get(serial_id).unwrap();
+        (
+            entity.position.rx(),
+            entity.position.ry(),
+            entity.position.exact_z_leptons(),
+        )
+    };
+    let serial_rider_actual = {
+        let rider_entity = serial.substrate.entities.get(serial_rider).unwrap();
+        (
+            rider_entity.position.rx(),
+            rider_entity.position.ry(),
+            rider_entity.position.exact_z_leptons(),
+        )
+    };
+    assert_eq!(actual, expected);
+    assert_eq!(rider_actual, serial_rider_actual);
+    let expected_runtime = *serial
+        .substrate
+        .entities
+        .get(serial_id)
+        .unwrap()
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .tunnel_runtime()
+        .unwrap();
+    assert_eq!(actual_runtime, expected_runtime);
+}
+
 #[test]
 fn active_tunnel_underground_travel_is_pure_and_matches_serial() {
     let start = DriveCoord {
