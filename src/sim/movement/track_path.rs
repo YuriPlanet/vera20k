@@ -194,6 +194,12 @@ fn deployment_refuses_destination(actor: &GameEntity) -> bool {
     }
 }
 
+/// Read-only `Unit` deployment refusal (`0x00741A96..0x00741ACD`) for callers
+/// planning a Unit NULL destination whose deployment branch stops moving.
+pub(crate) fn unit_deployment_refuses_destination(actor: &GameEntity) -> bool {
+    deployment_refuses_destination(actor)
+}
+
 /// The active Drive/Ship locomotor's Destination (`+0x34`).
 pub(super) fn track_destination(entity: &GameEntity) -> Option<DriveCoord> {
     let loco = entity.locomotor.as_ref()?;

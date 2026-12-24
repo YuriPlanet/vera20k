@@ -1365,9 +1365,14 @@ pub(crate) enum TeleportStepPlan {
     /// WarpingIn and advance to the next state (state 0 stays 0).
     ChronoAdvance { next_state: u8 },
     /// Active Chronosphere warp State 7 on a Unit whose NULL destination
-    /// assignment is a no-op: latch Phobos' post-warp freeze, drop the archive
-    /// target and end the warp runtime.
-    ChronoFinish { post_delay: i32 },
+    /// assignment is a no-op, or stops moving a deployed Unit through
+    /// `Set_Destination`'s deployment refusal (`clear_destination`): latch
+    /// Phobos' post-warp freeze, drop the archive target and end the warp
+    /// runtime.
+    ChronoFinish {
+        post_delay: i32,
+        clear_destination: bool,
+    },
 }
 
 /// Pure classifier for an active Chronosphere warp's side-effect-free states:
@@ -1415,19 +1420,30 @@ pub(crate) fn plan_active_chrono_warp_step(
             })
         }
         7 => {
-            let null_destination_noop = match entity.category() {
+            let object = entry.interner.object_type(entity.type_ref(), entry.rules);
+            let (null_destination_noop, clear_destination) = match entity.category() {
                 crate::map::entities::EntityCategory::Unit => {
-                    entity.navigation.nav_com().is_none()
-                        && !entity.seldom.setter_force_reassign.is_raised()
+                    let has_nav = entity.navigation.nav_com().is_some();
+                    let force_reassign = entity.seldom.setter_force_reassign.is_raised();
+                    if !has_nav && !force_reassign {
+                        (true, false)
+                    } else if super::track_path::unit_deployment_refuses_destination(entity)
+                        && !object.is_some_and(|object| object.balloon_hover)
+                    {
+                        (true, true)
+                    } else {
+                        (false, false)
+                    }
                 }
-                crate::map::entities::EntityCategory::Infantry => {
+                crate::map::entities::EntityCategory::Infantry => (
                     super::infantry_scatter::infantry_null_destination_is_noop(
                         entry.session,
                         entry.houses,
                         entity,
-                    )
-                }
-                _ => false,
+                    ),
+                    false,
+                ),
+                _ => (false, false),
             };
             if !null_destination_noop
                 || !entity
@@ -1437,13 +1453,15 @@ pub(crate) fn plan_active_chrono_warp_step(
             {
                 return None;
             }
-            let object = entry.interner.object_type(entity.type_ref(), entry.rules);
             let post_delay = super::teleport_chrono::chrono_sphere_post_delay(
                 object,
                 entry.rules,
                 warp.pending_state() != 0,
             );
-            Some(TeleportStepPlan::ChronoFinish { post_delay })
+            Some(TeleportStepPlan::ChronoFinish {
+                post_delay,
+                clear_destination,
+            })
         }
         _ => None,
     }
@@ -1545,9 +1563,13 @@ pub(crate) fn teleport_plan_matches(
         (
             TeleportStepPlan::ChronoFinish {
                 post_delay: current_post_delay,
+                clear_destination: current_clear_destination,
             },
-            TeleportStepPlan::ChronoFinish { post_delay },
-        ) => current_post_delay == *post_delay,
+            TeleportStepPlan::ChronoFinish {
+                post_delay,
+                clear_destination,
+            },
+        ) => current_post_delay == *post_delay && current_clear_destination == *clear_destination,
         (
             TeleportStepPlan::Relocate {
                 destination: current_destination,

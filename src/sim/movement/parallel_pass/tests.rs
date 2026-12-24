@@ -2260,7 +2260,7 @@ fn active_chrono_warp_state7_finishes_unit_and_matches_serial() {
     assert_eq!(expected_post_delay, 7);
     assert!(matches!(
         planned,
-        TeleportStepPlan::ChronoFinish { post_delay } if post_delay == expected_post_delay
+        TeleportStepPlan::ChronoFinish { post_delay, .. } if post_delay == expected_post_delay
     ));
     let mut ctx = crate::sim::world::ObjectAiCtx {
         effects: crate::sim::world::FrameEffects::default(),
@@ -2299,6 +2299,99 @@ fn active_chrono_warp_state7_finishes_unit_and_matches_serial() {
     assert!(expected.active_chrono_warp().is_none());
     assert!(expected.chrono_warp().is_none());
     assert!(expected.archive_target().is_none());
+    assert_eq!(
+        actual.seldom.warp_in_extra_delay.get(),
+        expected.seldom.warp_in_extra_delay.get()
+    );
+    assert_eq!(
+        (actual.position.rx(), actual.position.ry()),
+        (expected.position.rx(), expected.position.ry())
+    );
+}
+
+#[test]
+fn active_chrono_warp_state7_deployed_unit_clears_destination_and_matches_serial() {
+    use crate::sim::movement::teleport_movement::TeleportStepPlan;
+    let setup = || {
+        let (mut sim, rules, id) = teleport_active_chrono_fixture(|warp, frame| {
+            warp.set_state(7);
+            warp.set_bytes(false, true);
+            warp.start_timer(frame, 0);
+        });
+        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        entity.mission_leaf.set_unit_deployed(1);
+        entity
+            .navigation
+            .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(12, 10)));
+        (sim, rules, id)
+    };
+    let (mut sim, rules, id) = setup();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let planned = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let mut plans = compute_movement_batch(&view, &candidates);
+        let mut committed = candidates.to_vec();
+        let mut rests = 0;
+        plans.commit(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.occupancy,
+            &sim.substrate.hidden_occupation,
+            &mut sim.substrate.raw_cell_occupation,
+            &mut sim.path_batch,
+            &mut rests,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            rules.ares_form(),
+            sim.substrate.call_follow_ups.is_empty(),
+            sim.session.binary_frame(),
+            &mut sim.substrate.next_air_tracker_order,
+            &mut committed,
+        );
+        assert_eq!(plans.deferred(), &[0]);
+        plans.planned_teleport(0).cloned()
+    };
+    assert!(
+        matches!(
+            planned,
+            Some(TeleportStepPlan::ChronoFinish {
+                clear_destination: true,
+                ..
+            })
+        ),
+        "a deployed Unit's NULL destination stops moving through Set_Destination's refusal"
+    );
+    let planned = planned.unwrap();
+    let mut ctx = crate::sim::world::ObjectAiCtx {
+        effects: crate::sim::world::FrameEffects::default(),
+        overlay_registry: Some(rules.overlay_registry()),
+    };
+    sim.process_planned_teleport_locomotor(id, &rules, &mut ctx, &planned)
+        .unwrap();
+    let actual = sim.substrate.entities.get(id).unwrap();
+    assert!(actual.active_chrono_warp().is_none());
+    assert!(actual.chrono_warp().is_none());
+    assert!(actual.archive_target().is_none());
+    assert!(actual.navigation.nav_com().is_none());
+    assert!(!actual.seldom.setter_force_reassign.is_raised());
+
+    let (mut serial, serial_rules, serial_id) = setup();
+    serial
+        .process_active_locomotor(
+            serial_id,
+            &serial_rules,
+            &mut crate::sim::world::ObjectAiCtx {
+                effects: crate::sim::world::FrameEffects::default(),
+                overlay_registry: Some(serial_rules.overlay_registry()),
+            },
+        )
+        .unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(actual.navigation.nav_com(), expected.navigation.nav_com());
+    assert_eq!(
+        actual.seldom.setter_force_reassign.is_raised(),
+        expected.seldom.setter_force_reassign.is_raised()
+    );
     assert_eq!(
         actual.seldom.warp_in_extra_delay.get(),
         expected.seldom.warp_in_extra_delay.get()

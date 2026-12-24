@@ -737,7 +737,10 @@ impl Simulation {
                 warp.set_state(*next_state);
                 true
             }
-            TeleportStepPlan::ChronoFinish { post_delay } => {
+            TeleportStepPlan::ChronoFinish {
+                post_delay,
+                clear_destination,
+            } => {
                 let Some(entity) = self.substrate.entities.get_mut(id) else {
                     return false;
                 };
@@ -746,6 +749,13 @@ impl Simulation {
                 }
                 entity.seldom.warp_in_extra_delay.keep_until(*post_delay);
                 entity.set_archive_target(None);
+                if *clear_destination {
+                    // set_unit_null_destination: the deployment refusal clears
+                    // Force_Reassign and stops the Unit's NavCom before any
+                    // Foot NULL arm.
+                    entity.seldom.setter_force_reassign.clear();
+                    entity.navigation.stop_moving();
+                }
                 if let Some(runtime) = entity
                     .locomotor
                     .as_mut()
