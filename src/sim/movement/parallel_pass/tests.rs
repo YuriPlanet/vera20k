@@ -4382,6 +4382,62 @@ fn jumpjet_descend_fixture() -> (Simulation, RuleSet, u64) {
     (sim, rules, id)
 }
 
+fn jumpjet_takeoff_fixture() -> (Simulation, RuleSet, u64) {
+    use crate::sim::arena_fixture::rival_arena_with_size;
+    let rules = jumpjet_descend_fixture_rules();
+    let mut sim = rival_arena_with_size(&rules, 0xC7, 128);
+    let id = sim
+        .spawn_object("ROCKETCRUISE", "Americans", 24, 24, 0, &rules)
+        .expect("jumpjet");
+    let start = DriveCoord {
+        x: 24 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 0,
+    };
+    let destination = DriveCoord {
+        x: start.x,
+        y: start.y,
+        z: 0,
+    };
+    let mut loco = LocomotorState::for_test_kind(LocomotorKind::Jumpjet);
+    let runtime = loco.jumpjet_runtime_mut().expect("jumpjet runtime");
+    runtime.link(&crate::rules::jumpjet_params::JumpjetParams {
+        turn_rate: 4,
+        speed: crate::util::fixed_math::SimFixed::from_num(14),
+        climb: 5.0,
+        crash: 5.0,
+        height: 500,
+        accel: 2.0,
+        wobbles: 0.15,
+        deviation: 40,
+        no_wobbles: false,
+    });
+    let mut flight = runtime.flight();
+    flight.facing_mut().snap(0x4000, 0);
+    flight.set_target_height_for_test(0);
+    flight.set_current_speed_bits_for_test(0.0_f64.to_bits());
+    *runtime = runtime
+        .clone()
+        .with_phase_for_test(crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_GROUND)
+        .with_moving_for_test(true)
+        .with_destination_for_test(destination)
+        .with_flight_for_test(flight);
+    let entity = sim.substrate.entities.get_mut(id).unwrap();
+    entity.locomotor = Some(loco);
+    entity.position.put_location(start);
+    sim.substrate
+        .entities
+        .body_facing_mut(id)
+        .unwrap()
+        .snap(0x2000, 0);
+    sim.substrate.aircraft_tracker_remove(id);
+    assert_eq!(
+        sim.substrate.entities.get(id).unwrap().air_tracker_cell(),
+        (0, 0)
+    );
+    (sim, rules, id)
+}
+
 fn jumpjet_ascend_fixture() -> (Simulation, RuleSet, u64) {
     use crate::sim::arena_fixture::rival_arena_with_size;
     let rules = jumpjet_descend_fixture_rules();
@@ -5909,6 +5965,122 @@ fn active_jumpjet_marked_cell_crossing_plans_ordered_tail_and_matches_serial() {
             .substrate
             .entities
             .body_facing_current(serial_id, frame)
+    );
+}
+
+#[test]
+fn active_jumpjet_ground_takeoff_plans_tracker_add_and_matches_serial() {
+    let (mut sim, rules, id) = jumpjet_takeoff_fixture();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    assert!(sim.substrate.entities.status(id).unwrap().cell_marked());
+    assert_eq!(
+        sim.substrate.entities.get(id).unwrap().air_tracker_cell(),
+        (0, 0)
+    );
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
+    assert_eq!(plans.deferred(), &[0]);
+    let step = plans
+        .planned_jumpjet(0)
+        .expect("a landed take-off records its tracker add")
+        .clone();
+    assert!(step.tracker_add);
+    assert!(step.mark_remove);
+    assert!(step.mark_put);
+    assert_eq!(
+        step.runtime.phase(),
+        crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_ASCEND
+    );
+    assert_eq!(step.facing, Some(0x4000));
+    assert_eq!(
+        step.runtime
+            .flight()
+            .facing()
+            .current(sim.session.binary_frame()),
+        0x4000
+    );
+    assert_eq!(
+        sim.substrate.entities.get(id).unwrap().air_tracker_cell(),
+        (0, 0),
+        "planning must not add the air tracker"
+    );
+    assert!(crate::sim::world::apply_planned_jumpjet_step(
+        &mut sim,
+        id,
+        slot,
+        &step,
+        &rules,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    let actual = sim.substrate.entities.get(id).unwrap();
+    assert_eq!(actual.air_tracker_cell(), (24, 24));
+    assert_eq!(
+        sim.substrate.entities.body_facing_current(id, 0),
+        Some(0x4000)
+    );
+    let actual_runtime = actual
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .jumpjet_runtime()
+        .unwrap();
+
+    let (mut serial, serial_rules, serial_id) = jumpjet_takeoff_fixture();
+    serial
+        .tick_air_movement_with_cell_lists_one(
+            serial_id,
+            &serial_rules,
+            Some(serial_rules.overlay_registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    let expected_runtime = expected
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .jumpjet_runtime()
+        .unwrap();
+    assert_eq!(actual_runtime, expected_runtime);
+    assert_eq!(actual.air_tracker_cell(), expected.air_tracker_cell());
+    assert_eq!(actual.air_spatial_bucket(), expected.air_spatial_bucket());
+    assert_eq!(
+        actual.air_spatial_enter_order(),
+        expected.air_spatial_enter_order()
+    );
+    assert_eq!(
+        sim.substrate.entities.body_facing_current(id, 0),
+        serial.substrate.entities.body_facing_current(serial_id, 0)
+    );
+    assert_eq!(
+        sim.substrate.entities.status(id).unwrap().cell_marked(),
+        serial
+            .substrate
+            .entities
+            .status(serial_id)
+            .unwrap()
+            .cell_marked()
     );
 }
 

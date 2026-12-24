@@ -25,7 +25,7 @@ use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::jumpjet_movement::JumpjetRuntime;
 use crate::sim::movement::jumpjet_movement::jumpjet_flight::{
     self, FlightOwnerKind, JumpjetBridgeDeck, JumpjetFlightHost, STATE_ASCEND, STATE_DESCEND,
-    STATE_HOLD, STATE_TRANSLATE,
+    STATE_GROUND, STATE_HOLD, STATE_TRANSLATE,
 };
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::{AirSlotGrid, RawCellKey};
@@ -46,6 +46,8 @@ pub(crate) struct JumpjetStepPlan {
     /// Set when the tracker cell crosses its 20x20 bucket, which appends with
     /// the shared `next_air_tracker_order` counter at commit.
     pub(crate) tracker_bucket: Option<u16>,
+    /// State 0 adds an untracked landed Jumpjet to the tracker on take-off.
+    pub(crate) tracker_add: bool,
     /// The visibility tail needs its shroud deselect or discovery pass after
     /// the runtime and position commit.
     pub(crate) visibility_tail: bool,
@@ -78,6 +80,7 @@ impl JumpjetStepPlan {
         self.visibility_tail
             || self.cell_tail
             || self.arrival_notify
+            || self.tracker_add
             || !self.release_air_slots.is_empty()
             || self.claim_air_slot.is_some()
             || self.follows_tail
@@ -100,6 +103,7 @@ struct JumpjetPlanHost<'a> {
     speed_fraction: Option<u64>,
     planned_tracker_cell: Option<(i16, i16)>,
     planned_tracker_bucket: Option<u16>,
+    tracker_add: bool,
     visibility_writes: bool,
     arrival_notify: bool,
     claim_air_slot: Option<(i16, i16)>,
@@ -195,6 +199,7 @@ pub(crate) fn plan_jumpjet_step(
         view.entry.entities.mission(id).unwrap_or_default(),
     );
     let phase_runs = match initial_phase {
+        STATE_GROUND => runtime.moving(),
         STATE_ASCEND => runtime.moving() && runtime.is_moving_now(),
         STATE_TRANSLATE => runtime.moving() && runtime.is_moving_now(),
         STATE_HOLD => runtime.moving(),
@@ -227,7 +232,7 @@ pub(crate) fn plan_jumpjet_step(
     let on_bridge = status.on_bridge();
     let terrain = view.entry.terrain;
     let height = current_fly_height(entity, on_bridge, terrain);
-    if height <= 0 {
+    if height <= 0 && initial_phase != STATE_GROUND {
         return None;
     }
     let xy = position_world_xy(&entity.position);
@@ -252,6 +257,7 @@ pub(crate) fn plan_jumpjet_step(
         speed_fraction: None,
         planned_tracker_cell: None,
         planned_tracker_bucket: None,
+        tracker_add: false,
         visibility_writes: false,
         arrival_notify: false,
         claim_air_slot: None,
@@ -264,6 +270,7 @@ pub(crate) fn plan_jumpjet_step(
     let arrival =
         initial_phase != STATE_DESCEND && state == STATE_DESCEND && next.phase() == STATE_DESCEND;
     let state_allowed = match initial_phase {
+        STATE_GROUND => state == STATE_ASCEND,
         STATE_ASCEND => state == STATE_ASCEND,
         STATE_TRANSLATE => state == STATE_TRANSLATE || state == STATE_HOLD || arrival,
         STATE_HOLD => state == STATE_HOLD || state == STATE_TRANSLATE || arrival,
@@ -313,6 +320,7 @@ pub(crate) fn plan_jumpjet_step(
         speed_fraction: host.speed_fraction,
         tracker_cell: host.planned_tracker_cell,
         tracker_bucket: host.planned_tracker_bucket,
+        tracker_add: host.tracker_add,
         visibility_tail: host.visibility_writes,
         cell_tail,
         arrival_notify: host.arrival_notify,
@@ -443,6 +451,9 @@ pub(crate) fn apply_planned_jumpjet_step(
     if byte_needs_set {
         sim.substrate
             .replace_foot_marked_byte(id, step.final_cell_marked);
+    }
+    if step.tracker_add {
+        Simulation::aircraft_tracker_add(&sim.session, &mut sim.substrate, id);
     }
     if let Some(bucket) = step.tracker_bucket {
         let order = sim.substrate.next_air_tracker_order.next();
@@ -715,9 +726,8 @@ impl JumpjetFlightHost for JumpjetPlanHost<'_> {
         self.cell_of_xy(xy)
     }
     fn body_facing(&self) -> u16 {
-        self.entry
-            .entities
-            .body_facing_current(self.id, self.frame)
+        self.facing
+            .or_else(|| self.entry.entities.body_facing_current(self.id, self.frame))
             .unwrap_or(0)
     }
     fn random_direction(&mut self) -> u32 {
@@ -742,7 +752,11 @@ impl JumpjetFlightHost for JumpjetPlanHost<'_> {
             .map_or((0, 0), |entity| entity.air_tracker_cell())
     }
     fn tracker_add(&mut self) {
-        self.failed.set(true);
+        if self.failed.get() || self.tracker_add {
+            self.failed.set(true);
+            return;
+        }
+        self.tracker_add = true;
     }
     fn tracker_update(&mut self, cell: (i16, i16)) {
         if self.failed.get() || self.planned_tracker_cell.is_some() {
