@@ -3037,9 +3037,9 @@ fn handle_chat_box_pointer(state: &mut AppState, button: MouseButton) -> bool {
         );
         if button == MouseButton::Right {
             let (wol, buddies) = (state.frontend.wol.as_ref(), &state.frontend.wol_buddies);
-            let local = state.frontend.wol_account.nickname();
+            let account = &state.frontend.wol_account;
             chat::box_right_click(&mut ctx, &match_state.session, &hit, (x, y), |name| {
-                crate::app::shell_wol::buddies::can_add_in_match(wol, buddies, name, local)
+                crate::app::shell_wol::buddies::can_add_in_match(wol, buddies, name, account)
             });
         } else {
             chat::box_pointer(

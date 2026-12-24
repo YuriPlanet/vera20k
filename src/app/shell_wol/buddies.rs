@@ -303,14 +303,19 @@ pub(super) fn add(mut wol: Option<&mut WolVisit>, buddies: &mut WolBuddies, name
 }
 
 /// VERA's chat box: whether its menu offers to add `name` as a buddy: there
-/// is a service to ask, and the name could be one.
+/// is a service to ask, the name could be one, and neither side is a guest.
+/// The game knows another guest only by an assigned name; the service refuses
+/// one who chose a name.
 pub fn can_add_in_match(
     wol: Option<&WolVisit>,
     buddies: &WolBuddies,
     name: &str,
-    local: &str,
+    account: &WolAccountOwner,
 ) -> bool {
-    wol.is_some_and(|visit| visit.api) && buddies.valid_new(name, local)
+    wol.is_some_and(|visit| visit.api)
+        && !account.guest()
+        && !crate::ui::wol_account::is_guest_nickname(name)
+        && buddies.valid_new(name, account.nickname())
 }
 
 /// VERA's chat box: asks the service to add `name` as a buddy. They join the
@@ -480,7 +485,9 @@ mod tests {
     #[test]
     fn a_buddy_added_in_a_match_is_confirmed_only_by_the_services_list() {
         let mut buddies = WolBuddies::default();
-        assert!(!can_add_in_match(None, &buddies, "Boris", "Tester"));
+        let mut account = WolAccountOwner::default();
+        account.set_nickname("Tester".into());
+        assert!(!can_add_in_match(None, &buddies, "Boris", &account));
         add_in_match(None, &mut buddies, "Boris".into());
         assert!(buddies.names().is_empty(), "not before the answer");
         assert_eq!(buddies.take_added(&["Tanya".into()]), None);
@@ -490,6 +497,26 @@ mod tests {
         add_in_match(None, &mut buddies, "Zed".into());
         assert_eq!(buddies.take_refused().as_deref(), Some("Zed"));
         assert_eq!(buddies.take_refused(), None);
+    }
+
+    #[test]
+    fn guests_neither_add_nor_are_offered_as_buddies() {
+        let buddies = WolBuddies::default();
+        let mut visit = WolVisit::open(false);
+        visit.api = true;
+        let mut account = WolAccountOwner::default();
+        account.set_nickname("Tester".into());
+        let offered = |account: &WolAccountOwner, name: &str| {
+            can_add_in_match(Some(&visit), &buddies, name, account)
+        };
+        assert!(offered(&account, "Boris"));
+        assert!(!offered(&account, "Tester"));
+        assert!(!offered(&account, "Guest57216"), "an assigned guest name");
+        assert!(offered(&account, "Guest1"), "a name someone chose");
+        account.set_guest(true);
+        assert!(!offered(&account, "Boris"), "a guest keeps no buddies");
+        account.set_guest(false);
+        assert!(offered(&account, "Boris"));
     }
 
     #[test]

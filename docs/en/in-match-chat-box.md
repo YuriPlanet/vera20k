@@ -65,7 +65,8 @@ menu or type `/unmute name` to undo it. The player is not told. Online,
 
 **Add friend** puts the player on your buddy list, the same one as **Add Buddy** in
 the online lobby. A line in the System tab says whether it worked: the lobby can
-refuse, for example for a guest. It is not offered for someone already on the list.
+refuse, for example for a guest. It is not offered to a guest, for a player with an
+assigned guest name such as Guest01234, or for someone already on the list.
 
 ## Tabs and where a line goes
 
