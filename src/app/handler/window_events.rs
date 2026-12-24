@@ -958,22 +958,24 @@ impl App {
             position.x as f32,
             position.y as f32,
         );
-        let rules_source = state.frontend.chrome.rules_source();
-        let frontend_view = state
-            .frontend
-            .presentation_view(state.match_state.session_mode());
-        crate::app::input::tooltips::on_mouse_move(
-            &state.platform,
-            &state.config,
-            &state.renderer,
-            &state.diag,
-            frontend_view,
-            &mut state.match_state.presentation_mut(),
-            rules_source,
-            &state.shell_rules,
-            &state.strings,
-            &state.settings,
-        );
+        if !crate::app::ui_modules::holds_pointer(&state.match_state.ui_modules) {
+            let rules_source = state.frontend.chrome.rules_source();
+            let frontend_view = state
+                .frontend
+                .presentation_view(state.match_state.session_mode());
+            crate::app::input::tooltips::on_mouse_move(
+                &state.platform,
+                &state.config,
+                &state.renderer,
+                &state.diag,
+                frontend_view,
+                &mut state.match_state.presentation_mut(),
+                rules_source,
+                &state.shell_rules,
+                &state.strings,
+                &state.settings,
+            );
+        }
         // Client module nodes take a viewer's pointer too.
         if *state.frontend.chrome.screen() == GameScreen::InGame {
             crate::app::ui_modules::pointer_moved(
@@ -1003,6 +1005,13 @@ impl App {
             state
                 .platform
                 .relock_cursor_on_click(state.settings.lock_cursor());
+        }
+        if button == MouseButton::Left {
+            state
+                .match_state
+                .input
+                .tactical_mouse_mut()
+                .record_physical_button(button, pressed);
         }
         if !crate::app::ui_modules::pointer_button(
             &state.platform,

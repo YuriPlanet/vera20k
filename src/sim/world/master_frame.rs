@@ -21,7 +21,7 @@ use crate::sim::building_power::ares_refresh_temporal_factories;
 use crate::sim::combat::CombatLightRequest;
 use crate::sim::combat::ScreenShakeUpdate;
 use crate::sim::light_sources::LightingSources;
-use crate::sim::world::bridge_orchestrator::refresh_bridge_runtime_after_crate_mark;
+use crate::sim::world::bridge_orchestrator::refresh_bridges_after_crate_regeneration;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::SimFireEvent;
@@ -1008,23 +1008,17 @@ impl Simulation {
                             error.to_string(),
                         )
                     })?;
-                    if regen.visible != 0 {
-                        // Native Mark mutates live CellClass land/zone/bridge
-                        // state synchronously. Rust's BridgeRuntimeState
-                        // records are a derived cache, so refresh them once
-                        // per pass that installed an overlay and let the
-                        // existing frame-boundary navigation seam republish;
-                        // this adds no RNG or ordering boundary.
-                        //
-                        // Deliberately not refreshed on a removal-only pass:
-                        // only a Mark can stamp bridge topology, and the
-                        // random placer refuses any cell that already carries
-                        // an overlay, so a crate can never sit on — or
-                        // un-stamp — a bridge piece under stock rules.
-                        frame.bridge_state_changed |= refresh_bridge_runtime_after_crate_mark(
+                    // Ordinary crates only need the incremental cell updates at
+                    // frame end. Rescan for tunnel changes and bridge stamps.
+                    if regen.visible != 0
+                        && let Some(grid) = self.map.overlay_grid.as_ref()
+                        && let Some(terrain) = self.map.resolved_terrain.as_ref()
+                    {
+                        frame.bridge_state_changed |= refresh_bridges_after_crate_regeneration(
                             self.playfield_bounds(),
                             self.playfield_size_height(),
-                            self.map.resolved_terrain.as_ref(),
+                            terrain,
+                            grid,
                             &mut self.map.bridge_state,
                         );
                     }

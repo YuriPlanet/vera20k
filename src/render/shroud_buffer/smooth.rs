@@ -14,8 +14,9 @@ const DY: i32 = TILE_HEIGHT as i32 / 2;
 pub(super) const MARGIN: [i32; 2] = [4 * DX, 4 * DY];
 // Response times for a pair of cascaded low-pass filters. A change of
 // destination retains both the current brightness and its momentum.
-const OPEN_MS: f32 = 47.0;
-const CLOSE_MS: f32 = 67.0;
+// Let sight open a little faster than it closes, without a long trail.
+const OPEN_MS: f32 = 52.0;
+const CLOSE_MS: f32 = 62.0;
 
 /// Four consecutive rows in map coordinates, centered between cell centers.
 /// Each row has four light values and four bits identifying the samples
@@ -148,6 +149,7 @@ pub(super) struct SmoothFog {
     current: Grid,
     pub(super) patches: Vec<Patch>,
     pub(super) moving: bool,
+    pub(super) has_dense_mist: bool,
 }
 
 impl SmoothFog {
@@ -176,6 +178,7 @@ impl SmoothFog {
             current: Grid::default(),
             patches: Vec::new(),
             moving: false,
+            has_dense_mist: false,
         })
     }
 
@@ -186,6 +189,7 @@ impl SmoothFog {
     pub(super) fn reset(&mut self) {
         self.current.height = 0;
         self.moving = false;
+        self.has_dense_mist = false;
     }
 
     pub(super) fn update(&mut self, blits: &[CellBlits], camera: [i32; 2], elapsed: u64) {
@@ -194,6 +198,10 @@ impl SmoothFog {
         let open = Response::new(elapsed, OPEN_MS);
         let close = Response::new(elapsed, CLOSE_MS);
         self.moving = false;
+        self.has_dense_mist = false;
+        // Positive filter weights cannot deepen the darkest eligible
+        // sample. Allow for 8-bit rounding below the 0.76 drift threshold.
+        let dense = NEUTRAL - (self.dim_range() * 0.75) as u8;
         self.patches.clear();
         let tone = |frame: u16| {
             self.tones
@@ -225,6 +233,7 @@ impl SmoothFog {
             // Re-evaluate eligibility even when the light is still fading.
             let explored = blit.frames[0] == 0 && blit.frames[1] != super::NO_FRAME;
             let sample = old.advance(target, explored, open, close);
+            self.has_dense_mist |= explored && sample.value < dense;
             self.moving |= sample.first != f32::from(target) || sample.second != f32::from(target);
             let index = self.current.index(x, y).unwrap();
             self.current.data[index] = sample;
@@ -289,6 +298,39 @@ mod tests {
         fog.update(&cells, [0; 2], 1);
         assert!(fog.moving);
         assert_eq!(fog.patches[center].explored, [1, 0, 4, 8]);
+    }
+
+    #[test]
+    fn only_dense_explored_fog_needs_mist_animation() {
+        let mut fog = field();
+        for (sample, visible) in [
+            (cell(0, 15, 0), true),
+            (cell(0, 15, 128), false),
+            (cell(0, 0, 0), false),
+            (cell(15, 15, 0), false),
+            (cell(0, super::super::NO_FRAME, 0), false),
+        ] {
+            fog.reset();
+            read(&mut fog, sample, [0; 2], 0);
+            assert_eq!(fog.has_dense_mist, visible);
+        }
+    }
+
+    #[test]
+    fn clearing_and_returning_stay_close_as_a_unit_passes() {
+        let mut fog = field();
+        let dark = cell(0, 15, 0);
+        let bright = cell(0, 0, 0);
+        let low = read(&mut fog, dark, [0; 2], 0);
+        let opened = read(&mut fog, bright, [0; 2], 96) - low;
+        fog.reset();
+        let high = read(&mut fog, bright, [0; 2], 0);
+        let closed = high - read(&mut fog, dark, [0; 2], 96);
+
+        // Near halfway, the visible edge leads the returning edge slightly.
+        let span = high - low;
+        assert!(closed < span / 2 && opened > span / 2);
+        assert!(opened - closed <= span / 8);
     }
 
     #[test]

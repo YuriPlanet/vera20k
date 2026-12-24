@@ -736,6 +736,12 @@ fn admitted_techno_observer(
     entity: &ObjectRecord,
     local_owner_id: Option<crate::sim::intern::InternedId>,
 ) -> Option<crate::render::draw_state::ObserverDrawContext> {
+    if local_owner_id.is_some()
+        && sim.session().uses_match_fog()
+        && entity.seen.translucent_fog_concealed
+    {
+        return None;
+    }
     sim.display_layers().layer_of(entity.stable_id())?;
     // `observer_draw_context` for the frame's local player.
     let observer = entity.seen.observer;

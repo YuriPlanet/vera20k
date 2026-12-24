@@ -40,6 +40,14 @@ pub fn requested_settings_dir() -> Option<&'static Path> {
     SETTINGS_DIR.get().map(PathBuf::as_path)
 }
 
+/// Only an explicit -SPAWN launch can opt into a launcher-owned profile.
+/// An environment override alone must never select the ordinary game profile.
+#[cfg(windows)]
+pub fn isolated_spawn_dir() -> Option<&'static Path> {
+    requested_settings_dir()
+        .filter(|_| std::env::var("VERA20K_ISOLATED_SPAWN").is_ok_and(|value| value == "1"))
+}
+
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 thread_local! {
     static WEB_MOD: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
@@ -420,8 +428,8 @@ pub struct GraphicsConfig {
     /// Retained for sealed capture checks. Interactive sparkles follow the
     /// Options page's DetailLevel.
     pub extra_animations: bool,
-    /// VERA presentation option: show terrain through translucent fog while
-    /// concealing unseen enemy objects. Off by default for the retail look.
+    /// Opt in to translucent rendering outside matches that already use
+    /// mist. Fog of War enables mist in skirmish, LAN and online play.
     pub translucent_fog: bool,
     /// VERA presentation option: draw buildings on terrain level 15 and up at
     /// their tile row (`locomotor_visual::building_terrain_correction`). Off

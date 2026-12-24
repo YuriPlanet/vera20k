@@ -173,6 +173,7 @@ const CLIENT_PROPERTIES: &[&str] = &[
     "ArtFrames",
     "ArtSpeed",
     "ArtLoop",
+    "ArtFit",
     "X",
     "Y",
     "Width",
@@ -184,10 +185,12 @@ const CLIENT_PROPERTIES: &[&str] = &[
     "Dismissable",
     "Clickable",
     "Hoverable",
+    "Draggable",
     "Items",
     "ItemTooltips",
     "Fill",
     "Backdrop",
+    "Tint",
     "Cell",
     "Viewer",
     "IsSpectator",
@@ -1036,7 +1039,7 @@ pub fn has_kind(view: &ClientView<'_>, table: i32, id: i32) -> bool {
                 || crate::sim::ext_modules::has_kind(rules, table, id)
         }
         TABLE_NODE_KIND => (node_kind::TEXT..=node_kind::BAR).contains(&id),
-        TABLE_CLIENT_EVENT => (client_event::CLICK..=client_event::ART_ENDED).contains(&id),
+        TABLE_CLIENT_EVENT => (client_event::CLICK..=client_event::DRAG_ENDED).contains(&id),
         TABLE_CLIENT_ACTION => {
             (client_action::PLAY_SOUND..=client_action::BEGIN_PLACEMENT).contains(&id)
                 && id != client_action::HOME_CAMERA

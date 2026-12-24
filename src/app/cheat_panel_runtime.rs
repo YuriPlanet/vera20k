@@ -39,7 +39,7 @@ use crate::sim::cheats::{
     trainer_superweapon_launchable,
 };
 use crate::sim::house_state::HouseUiName;
-use crate::sim::skirmish_cheats::{CheatEffect, skirmish_spawn_type};
+use crate::sim::skirmish_cheats::{CheatEffect, skirmish_placeable_type};
 use crate::sim::superweapon::superweapon_views_for_owner;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::geom::RectPx;
@@ -190,6 +190,9 @@ fn sync_sim_and_drain(
     panel.set_admitted(show_panel);
     if !show_panel {
         if input.skirmish_spawn_slot_mut().take().is_some() {
+            if input.cheat_building_placement() {
+                input.clear_targeting_mode();
+            }
             input.tactical_mouse_mut().release();
         }
         if armed_trainer_super {
@@ -714,6 +717,61 @@ pub fn toggle_open(
     true
 }
 
+/// Arm the shared map-placement gesture for either a unit or a building order.
+/// Building orders also install the foundation placement cursor so the
+/// occupied area follows the pointer just like ordinary construction.
+fn arm_cheat_map_spawn(
+    sim_runtime: &SimHost,
+    input: &mut MatchInputState,
+    panel: &mut CheatPanelState,
+    type_id: String,
+    count: u16,
+    target_house: Option<String>,
+    target_label: Option<String>,
+) {
+    let (Some(rules), Some(rt)) = (sim_runtime.rules(), sim_runtime.runtime()) else {
+        panel.set_status(tr("VERA:CheatUnavailable"));
+        return;
+    };
+    let Ok(object) = skirmish_placeable_type(rules, &type_id, count) else {
+        panel.set_status(tr("VERA:CheatUnit"));
+        return;
+    };
+    let is_building = object.category == crate::rules::object_type::ObjectCategory::Building;
+    let resolved = object.id.clone();
+    input.cancel_tactical_drag();
+    if input
+        .targeting_mode()
+        .and_then(TargetingMode::as_super_weapon)
+        .is_some()
+    {
+        input.clear_targeting_mode();
+        input.armed_super_weapon_building_mut().clear();
+    }
+    let status = match target_label.as_deref() {
+        Some(label) => format!("Click map: {count}x {resolved} -> {label}"),
+        None => format!("Click map to place {count}x {resolved}"),
+    };
+    if is_building {
+        let owner = target_house
+            .as_deref()
+            .and_then(|name| rt.simulation.interner().get(name))
+            .or_else(|| rt.simulation.session().current_house());
+        if let Some(owner) = owner {
+            input.arm_cheat_building_placement(resolved.clone(), owner);
+        }
+    } else {
+        input.clear_targeting_mode();
+    }
+    *input.skirmish_spawn_slot_mut() = Some(SpawnOrder::new_for_house(
+        resolved,
+        count,
+        target_house,
+        target_label,
+    ));
+    panel.set_status(status);
+}
+
 /// Apply pure UI/input actions immediately from winit callbacks, and queue
 /// simulation-mutating actions onto `panel` so [`service`] drains them only
 /// once `SimHost` is home (never blocking a lent threaded tick or racing
@@ -730,38 +788,20 @@ fn handle_input_action(
             count,
             target_house,
             target_label,
-        } => {
-            let valid_id = sim_runtime
-                .rules()
-                .and_then(|rules| skirmish_spawn_type(rules, &type_id, count).ok())
-                .map(|obj| obj.id.clone());
-            let Some(resolved) = valid_id else {
-                panel.set_status(tr("VERA:CheatUnit"));
-                return;
-            };
-            input.cancel_tactical_drag();
-            if input
-                .targeting_mode()
-                .and_then(TargetingMode::as_super_weapon)
-                .is_some()
-            {
-                input.clear_targeting_mode();
-                input.armed_super_weapon_building_mut().clear();
-            }
-            let status = match target_label.as_deref() {
-                Some(label) => format!("Click map: {count}x {resolved} -> {label}"),
-                None => format!("Click map to place {count}x {resolved}"),
-            };
-            *input.skirmish_spawn_slot_mut() = Some(SpawnOrder::new_for_house(
-                resolved,
-                count,
-                target_house,
-                target_label,
-            ));
-            panel.set_status(status);
-        }
+        } => arm_cheat_map_spawn(
+            sim_runtime,
+            input,
+            panel,
+            type_id,
+            count,
+            target_house,
+            target_label,
+        ),
         CheatPanelAction::CancelMapSpawn => {
             if input.skirmish_spawn_slot_mut().take().is_some() {
+                if input.cheat_building_placement() {
+                    input.clear_targeting_mode();
+                }
                 input.tactical_mouse_mut().release();
                 panel.set_status(tr("VERA:CheatSpawnCancelled"));
             } else if input
@@ -944,6 +984,9 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
             let _ = rt;
 
             ctx.input.skirmish_spawn_slot_mut().take();
+            if ctx.input.cheat_building_placement() {
+                ctx.input.clear_targeting_mode();
+            }
             ctx.input.cancel_tactical_drag();
             ctx.input.armed_super_weapon_building_mut().clear();
             ctx.sidebar_gadgets.disable_cursor_modes();
@@ -1185,38 +1228,15 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
             count,
             target_house,
             target_label,
-        } => {
-            let valid_id = ctx
-                .sim_runtime
-                .rules()
-                .and_then(|rules| skirmish_spawn_type(rules, &type_id, count).ok())
-                .map(|obj| obj.id.clone());
-            let Some(resolved) = valid_id else {
-                ctx.panel.set_status(tr("VERA:CheatUnit"));
-                return;
-            };
-            ctx.input.cancel_tactical_drag();
-            if ctx
-                .input
-                .targeting_mode()
-                .and_then(TargetingMode::as_super_weapon)
-                .is_some()
-            {
-                ctx.input.clear_targeting_mode();
-                ctx.input.armed_super_weapon_building_mut().clear();
-            }
-            let status = match target_label.as_deref() {
-                Some(label) => format!("Click map: {count}x {resolved} -> {label}"),
-                None => format!("Click map to place {count}x {resolved}"),
-            };
-            *ctx.input.skirmish_spawn_slot_mut() = Some(SpawnOrder::new_for_house(
-                resolved,
-                count,
-                target_house,
-                target_label,
-            ));
-            ctx.panel.set_status(status);
-        }
+        } => arm_cheat_map_spawn(
+            ctx.sim_runtime,
+            ctx.input,
+            ctx.panel,
+            type_id,
+            count,
+            target_house,
+            target_label,
+        ),
         CheatPanelAction::SpawnAtBase {
             type_id,
             count,
@@ -1259,10 +1279,19 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                 ) => format!("Spawned {placed}/{requested} {type_id} for {label}"),
                 _ => format_spawn_result(result),
             };
+            // An immediate At Base spawn supersedes any armed map placement;
+            // a stray left-click must not deploy the pending group too.
+            ctx.input.skirmish_spawn_slot_mut().take();
+            if ctx.input.cheat_building_placement() {
+                ctx.input.clear_targeting_mode();
+            }
             ctx.panel.set_status(status);
         }
         CheatPanelAction::CancelMapSpawn => {
             if ctx.input.skirmish_spawn_slot_mut().take().is_some() {
+                if ctx.input.cheat_building_placement() {
+                    ctx.input.clear_targeting_mode();
+                }
                 ctx.input.tactical_mouse_mut().release();
                 ctx.panel.set_status(tr("VERA:CheatSpawnCancelled"));
             } else if ctx
@@ -1289,6 +1318,9 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                 *ctx.sandbox_full_visibility = ctx.watching_whole_map;
             }
             *ctx.input.skirmish_spawn_slot_mut() = None;
+            if ctx.input.cheat_building_placement() {
+                ctx.input.clear_targeting_mode();
+            }
             if let Some(armed) = ctx
                 .input
                 .targeting_mode()

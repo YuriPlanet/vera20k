@@ -4,16 +4,44 @@
 //! on one presentation-owned read contract. It never owns or serializes map
 //! state; successful save load supplies the restored simulation components.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::vision::ObjectSight;
 
 use super::helpers::{
     OverlayClassification, current_cell_radar_source, minimap_overlay_datum,
     radar_colors_for_tmp_metadata,
 };
+use super::terrain_updates::RadarTerrainBacklog;
+
+/// Only crates and owned walls can change the minimap terrain as sight moves.
+/// The value is true while the terrain underneath replaces the overlay.
+#[derive(Default)]
+pub(super) struct OverlayFog {
+    tracked: Option<BTreeMap<(u16, u16), bool>>,
+}
+
+impl OverlayFog {
+    /// New crates can have a sprite update without a terrain mark. Before
+    /// the first view the full surface seed already includes those cells.
+    pub(super) fn queue_new_overlays(
+        &self,
+        entries: &[crate::map::overlay::OverlayEntry],
+        rules: &RuleSet,
+        backlog: &mut RadarTerrainBacklog,
+    ) {
+        if self.tracked.is_some() {
+            let registry = rules.overlay_registry();
+            backlog.extend(entries.iter().filter_map(|entry| {
+                let flags = registry.flags(entry.overlay_id)?;
+                (flags.crate_type || flags.wall).then_some((entry.rx, entry.ry))
+            }));
+        }
+    }
+}
 
 /// Read-only live CellClass authority for one retained-radar reconstruction.
 ///
@@ -26,6 +54,7 @@ pub struct CurrentRadarCellAuthority<'a> {
     resolved_terrain: Option<&'a ResolvedTerrainGrid>,
     overlay_grid: Option<&'a OverlayGrid>,
     rules: Option<&'a RuleSet>,
+    overlay_fog: Option<&'a BTreeMap<(u16, u16), bool>>,
 }
 
 impl<'a> CurrentRadarCellAuthority<'a> {
@@ -38,7 +67,73 @@ impl<'a> CurrentRadarCellAuthority<'a> {
             resolved_terrain,
             overlay_grid,
             rules,
+            overlay_fog: None,
         }
+    }
+
+    /// A rebuilt surface contains every overlay. Seed once, then visit only
+    /// tracked cells and new terrain marks. Repaint through the ordinary
+    /// client backlog so neither view changes nor scouting modify map state.
+    pub(super) fn with_overlay_fog(
+        mut self,
+        sight: Option<ObjectSight<'_>>,
+        history: &'a mut OverlayFog,
+        backlog: &mut RadarTerrainBacklog,
+    ) -> Self {
+        let sight = sight.filter(|s| s.is_match_view());
+        let (Some(sight), Some(grid), Some(rules)) = (sight, self.overlay_grid, self.rules) else {
+            if let Some(cells) = history.tracked.take() {
+                backlog.extend(
+                    cells
+                        .into_iter()
+                        .filter_map(|(cell, hidden)| hidden.then_some(cell)),
+                );
+            }
+            return self;
+        };
+        let registry = rules.overlay_registry();
+        let candidate = |cell: &crate::sim::overlay_grid::OverlayCell| {
+            let flags = registry.flags(cell.overlay_id?)?;
+            (flags.crate_type || (flags.wall && cell.wall_owner.is_some())).then_some(flags)
+        };
+        let cells = history.tracked.get_or_insert_with(|| {
+            let mut cells = BTreeMap::new();
+            if grid.has_any_wall_or_crate(registry) {
+                for (x, y, cell) in grid.iter_occupied() {
+                    if candidate(cell).is_some() {
+                        cells.insert((x, y), false);
+                    }
+                }
+            }
+            cells
+        });
+        for &(x, y) in backlog.cells() {
+            if candidate(grid.cell(x, y)).is_some() {
+                cells.entry((x, y)).or_default();
+            }
+        }
+        cells.retain(|&(x, y), hidden| {
+            let cell = grid.cell(x, y);
+            let Some(flags) = candidate(cell) else {
+                // Picking up a crate can erase its sprite without a terrain mark.
+                backlog.extend([(x, y)]);
+                return false;
+            };
+            let now_hidden = !sight.shows_wall_or_crate(
+                (x, y),
+                flags.crate_type,
+                cell.wall_owner,
+                true,
+                self.resolved_terrain,
+            );
+            if *hidden != now_hidden {
+                *hidden = now_hidden;
+                backlog.extend([(x, y)]);
+            }
+            true
+        });
+        self.overlay_fog = Some(cells);
+        self
     }
 
     pub fn resolved_terrain(&self) -> Option<&'a ResolvedTerrainGrid> {
@@ -111,6 +206,12 @@ impl<'a> CurrentRadarCellAuthority<'a> {
         // its overlay branch and cannot be vetoed by absent sprite data or
         // runtime damage state.
         let overlay = self.overlay_grid.and_then(|grid| {
+            if self
+                .overlay_fog
+                .is_some_and(|cells| cells.get(&(rx, ry)) == Some(&true))
+            {
+                return None;
+            }
             let cell = grid.cell(rx, ry);
             let data = if high_walker { 0 } else { cell.overlay_data };
             cell.overlay_id.map(|overlay_id| {

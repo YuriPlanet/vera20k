@@ -52,8 +52,8 @@ pub struct PresentationMatchFlags {
     pub surrender_menu_open: bool,
     pub has_scenario_exit: bool,
     pub scenario_exit_verdict: Option<crate::sim::house_state::HouseOutcomeKind>,
-    pub pointer_over_cheat_panel: bool,
-    pub cheat_panel_dragging: bool,
+    pub pointer_over_panel: bool,
+    pub panel_dragged: bool,
 }
 
 /// Shared read-only view of disjoint lower-layer match owners for `Layer::Presentation`.
@@ -230,7 +230,7 @@ impl<'a> PresentationMatch<'a> {
             terrain_rect: self.match_presentation.map_view().terrain_rect(),
             scroll_rate: self.match_presentation.in_game_options().scroll_rate,
             is_replay: self.match_diagnostics.is_replay_playback(),
-            cheat_panel_dragging: self.flags.cheat_panel_dragging,
+            panel_dragged: self.flags.panel_dragged,
         }
     }
 
@@ -419,7 +419,7 @@ impl<'a> PresentationMatch<'a> {
             over_left_sw_bar,
             over_super_timer_toggle,
             pointer_over_chrome: self.pointer_over_chrome(),
-            pointer_over_cheat_panel: self.flags.pointer_over_cheat_panel,
+            pointer_over_panel: self.flags.pointer_over_panel,
             gadgets: self.match_presentation.sidebar().gadgets(),
             beacons: self.match_presentation.beacons(),
             painted_anchors: self.match_presentation.effects().unit_motion().painted_anchors(),
@@ -515,7 +515,7 @@ impl<'a> PresentationMatchMut<'a> {
             terrain_rect: self.match_presentation.map_view().terrain_rect(),
             scroll_rate: self.match_presentation.in_game_options().scroll_rate,
             is_replay: self.match_diagnostics.is_replay_playback(),
-            cheat_panel_dragging: self.flags.cheat_panel_dragging,
+            panel_dragged: self.flags.panel_dragged,
         }
     }
 
@@ -526,7 +526,7 @@ impl<'a> PresentationMatchMut<'a> {
             terrain_rect: self.match_presentation.map_view().terrain_rect(),
             scroll_rate: self.match_presentation.in_game_options().scroll_rate,
             is_replay: self.match_diagnostics.is_replay_playback(),
-            cheat_panel_dragging: self.flags.cheat_panel_dragging,
+            panel_dragged: self.flags.panel_dragged,
         };
         (self.input, world)
     }

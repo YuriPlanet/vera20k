@@ -266,7 +266,18 @@ fn run_with(
     // never both write VERA.INI on quit. Capture modes are automation-only and
     // are deliberately left ungated so parallel captures still run —
     // VERA-internal exemption, native has no capture mode.
+    #[cfg(windows)]
+    let isolated_profile = match &launch_mode {
+        AppLaunchMode::Spawn(_) => crate::util::config::isolated_spawn_dir()
+            .map(|dir| {
+                crate::util::single_instance::lock_isolated_spawn(dir, &std::env::current_dir()?)
+            })
+            .transpose()?,
+        _ => None,
+    };
     let _instance_guard = match &launch_mode {
+        #[cfg(windows)]
+        AppLaunchMode::Spawn(_) if isolated_profile.is_some() => None,
         AppLaunchMode::Interactive(_) | AppLaunchMode::Spawn(_) | AppLaunchMode::Replay(_) => {
             match crate::util::single_instance::acquire(crate::app::WINDOW_TITLE) {
                 crate::util::single_instance::SingleInstance::Acquired(guard) => Some(guard),

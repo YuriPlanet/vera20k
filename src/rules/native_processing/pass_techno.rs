@@ -573,12 +573,29 @@ impl RulesPassProcessor {
                                 .building_foundation
                                 .read_custom_pass(fixed_art.section_or_empty(&image));
                         }
-                        if let Some(unit) = self.resolve_scalar_from(
-                            &raw,
-                            "FreeUnit",
-                            RulesTypeFamily::Vehicle,
-                            0x80,
-                        ) {
+                        let free_unit_name = raw.read_string("FreeUnit", "", 0x80);
+                        if !free_unit_name.is_empty() {
+                            // FreeUnit is a UnitType in gamemd, but mod data may name an
+                            // InfantryType (e.g. a building spawning an infantry unit).
+                            // Prefer the registered Infantry entry when the name exists
+                            // only there; otherwise preserve the established Vehicle
+                            // resolution. Find-or-allocate keeps existing types intact.
+                            let free_unit_family = if self
+                                .find_existing(RulesTypeFamily::Infantry, &free_unit_name)
+                                .is_some()
+                                && self
+                                    .find_existing(RulesTypeFamily::Vehicle, &free_unit_name)
+                                    .is_none()
+                            {
+                                RulesTypeFamily::Infantry
+                            } else {
+                                RulesTypeFamily::Vehicle
+                            };
+                            let unit = self
+                                .find_or_allocate(free_unit_family, &free_unit_name)
+                                .map(|unit_index| {
+                                    self.resolved_type_key(free_unit_family, unit_index)
+                                });
                             self.family_mut(family)[index].techno_references.free_unit = unit;
                         }
                         // Building4605BB..460683: three ReadString128 and

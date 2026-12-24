@@ -9,7 +9,7 @@
 //! each call to its owner:
 //!
 //! - [`tree`]: nodes, the cursor, pointer routing (`Click`, `Hover`,
-//!   `Dismiss`, `MapClick`).
+//!   `Dismiss`, `MapClick`, the drags of `Draggable` nodes).
 //! - [`reads`]: `client_get`/`find`/`var_get`/`lookup` under this player's
 //!   view.
 //! - [`local`]: client actions, camera and local settings, hotkeys,
@@ -69,7 +69,8 @@
 //! Input reaches the tree before the game ([`pointer_moved`],
 //! [`pointer_button`], [`key_escape`]); a key the game did not use goes to
 //! the modules' hotkeys ([`key_unused`]), which know the game's bound keys
-//! ([`rebind_game_keys`]).
+//! ([`rebind_game_keys`]). While a `Draggable` node holds the pointer
+//! ([`holds_pointer`]) nothing else in the match follows it.
 
 pub(crate) mod field;
 pub(crate) mod host;
@@ -1128,6 +1129,10 @@ pub fn render_frame(
     // probe judges the picture by the frames due now (`paint::layers_key`).
     let now = ui.clock_ms();
     ui.tree.set_clock(now);
+    // A page or another window can take the release of a held press.
+    if !ctx.match_state.input.tactical_mouse().left_held() {
+        ui.tree.cancel_pointer();
+    }
     let pending = ctx
         .match_state
         .ui_modules
@@ -1394,10 +1399,28 @@ pub fn pointer_moved(
     ui.tree.pointer_move(gui, x as i32, y as i32, cell);
 }
 
+/// Whether a node of the modules or the map holds the pointer
+/// (`Draggable`): the pointer is that node's until the button comes up, so
+/// nothing under it hovers and the view does not scroll.
+pub fn holds_pointer(ui_modules: &Option<UiModules>) -> bool {
+    ui_modules.as_ref().is_some_and(|ui| ui.tree.holds_pointer())
+}
+
+/// Whether a press where the pointer is would go to a node of the modules
+/// or the map, not to the game: the game shows its arrow there.
+pub fn pointer_over(
+    ui_modules: &Option<UiModules>,
+    match_presentation: &MatchPresentationState,
+) -> bool {
+    ui_modules
+        .as_ref()
+        .is_some_and(|ui| ui.tree.over_node(match_presentation.dialog_ui().gui()))
+}
+
 /// A left or right button edge over the match, before the game sees it.
-/// True: the tree took it (a clickable node, a `Dismiss`, a captured map
-/// click), and the game must not see it; a consumed press's release is
-/// taken too.
+/// True: the tree took it (a clickable or draggable node, a `Dismiss`, a
+/// captured map click), and the game must not see it; a consumed press's
+/// release is taken too.
 pub fn pointer_button(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -1437,7 +1460,7 @@ pub fn pointer_button(
     let bit = 1 << index;
     if !pressed {
         // A held button comes up wherever the release is.
-        ui.tree.pointer_up(index);
+        ui.tree.pointer_up(gui, x as i32, y as i32, index);
         let consumed = ui.consumed_buttons & bit != 0;
         ui.consumed_buttons &= !bit;
         return consumed;
@@ -1445,8 +1468,11 @@ pub fn pointer_button(
     let consumed = ui
         .tree
         .pointer_down(gui, x as i32, y as i32, index, cell);
+    // Not left from a press whose release went elsewhere either.
     if consumed {
         ui.consumed_buttons |= bit;
+    } else {
+        ui.consumed_buttons &= !bit;
     }
     consumed
 }

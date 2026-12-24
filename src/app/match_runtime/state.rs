@@ -252,9 +252,32 @@ impl MatchState {
                 .scenario_exit
                 .as_ref()
                 .and_then(|exit| exit.verdict()),
-            pointer_over_cheat_panel: false,
-            cheat_panel_dragging: self.cheat_panel.is_dragging(),
+            pointer_over_panel: false,
+            panel_dragged: self.panel_dragged(),
         }
+    }
+
+    /// Whether the mouse drags what lies over the match: the cheat panel,
+    /// or a client module's node that holds the pointer.
+    pub(crate) fn panel_dragged(&self) -> bool {
+        self.cheat_panel.is_dragging()
+            || crate::app::ui_modules::holds_pointer(&self.ui_modules)
+    }
+
+    /// Whether the pointer is over the cheat panel or a client module's
+    /// node that takes a press there.
+    fn pointer_over_panel(
+        &self,
+        renderer: &crate::app::renderer_state::RendererState,
+        screen: &crate::ui::game_screen::GameScreen,
+    ) -> bool {
+        crate::app::cheat_panel_runtime::pointer_over_panel(
+            renderer,
+            screen,
+            &self.input,
+            &self.cheat_panel,
+            false,
+        ) || crate::app::ui_modules::pointer_over(&self.ui_modules, &self.match_presentation)
     }
 
     pub(crate) fn presentation_view(
@@ -299,14 +322,7 @@ impl MatchState {
         screen: &crate::ui::game_screen::GameScreen,
     ) -> crate::app::presentation::world::PresentationMatch<'_> {
         let mut view = self.presentation_view();
-        view.flags.pointer_over_cheat_panel =
-            crate::app::cheat_panel_runtime::pointer_over_panel(
-                renderer,
-                screen,
-                &self.input,
-                &self.cheat_panel,
-                false,
-            );
+        view.flags.pointer_over_panel = self.pointer_over_panel(renderer, screen);
         view
     }
 
@@ -315,15 +331,9 @@ impl MatchState {
         renderer: &crate::app::renderer_state::RendererState,
         screen: &crate::ui::game_screen::GameScreen,
     ) -> crate::app::presentation::world::PresentationMatchMut<'_> {
-        let pointer_over_cheat_panel = crate::app::cheat_panel_runtime::pointer_over_panel(
-            renderer,
-            screen,
-            &self.input,
-            &self.cheat_panel,
-            false,
-        );
+        let pointer_over_panel = self.pointer_over_panel(renderer, screen);
         let mut view = self.presentation_mut();
-        view.flags.pointer_over_cheat_panel = pointer_over_cheat_panel;
+        view.flags.pointer_over_panel = pointer_over_panel;
         view
     }
 
@@ -553,7 +563,7 @@ impl MatchState {
             terrain_rect: self.match_presentation.map_view().terrain_rect(),
             scroll_rate: self.match_presentation.in_game_options().scroll_rate,
             is_replay: self.match_diagnostics.is_replay_playback(),
-            cheat_panel_dragging: self.cheat_panel.is_dragging(),
+            panel_dragged: self.panel_dragged(),
         };
         (&mut self.input, world)
     }

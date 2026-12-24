@@ -56,6 +56,52 @@ pub fn placement_preview_for_owner_with_overlays(
     ry: u16,
     overlay_registry: Option<&OverlayTypeRegistry>,
 ) -> Option<BuildingPlacementPreview> {
+    placement_preview_for_owner_with_overlays_inner(
+        sim,
+        rules,
+        owner,
+        type_id,
+        rx,
+        ry,
+        overlay_registry,
+        false,
+    )
+}
+
+/// Offline cheat placement preview: same foundation/terrain grid as normal
+/// construction, but without the completed factory product or build-area
+/// proximity gates. Used by the Cheat Panel's armed building placement.
+pub fn placement_preview_for_cheat_with_overlays(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: &str,
+    type_id: &str,
+    rx: u16,
+    ry: u16,
+    overlay_registry: Option<&OverlayTypeRegistry>,
+) -> Option<BuildingPlacementPreview> {
+    placement_preview_for_owner_with_overlays_inner(
+        sim,
+        rules,
+        owner,
+        type_id,
+        rx,
+        ry,
+        overlay_registry,
+        true,
+    )
+}
+
+fn placement_preview_for_owner_with_overlays_inner(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: &str,
+    type_id: &str,
+    rx: u16,
+    ry: u16,
+    overlay_registry: Option<&OverlayTypeRegistry>,
+    cheat: bool,
+) -> Option<BuildingPlacementPreview> {
     let obj = rules.object_in_category(ObjectCategory::Building, type_id)?;
     let (width, height) = obj.foundation.dimensions();
     // One fork covers admission, ground/shroud reads and wall filler queries;
@@ -87,6 +133,7 @@ pub fn placement_preview_for_owner_with_overlays(
         ry,
         overlay_registry,
         native_cells.as_ref(),
+        cheat,
     );
     let mut reason = evaluation.reason;
     let in_build_area = evaluation.in_build_area;
@@ -138,7 +185,7 @@ pub fn placement_preview_for_owner_with_overlays(
             let shrouded = sim.session.current_house().is_some_and(|viewer| {
                 crate::sim::vision::cell_is_shrouded(&sim.fog, query, viewer, (cx, cy))
             });
-            let valid = if shrouded {
+            let valid = if shrouded && !cheat {
                 valid_in_shroud
             } else if is_upgrade {
                 // Cell47EE61 tests the upgrade host and bypasses proximity.
@@ -193,7 +240,7 @@ pub fn placement_preview_for_owner_with_overlays(
     // resolved pointer (+E58) alone bypasses that visibility refusal.
     let local_owner =
         sim.session.current_house().is_some() && sim.session.current_house() == owner_id;
-    let foundation_visible = !local_owner || all_unshrouded || replaces_tile;
+    let foundation_visible = cheat || !local_owner || all_unshrouded || replaces_tile;
     if !foundation_visible && reason.is_none() {
         reason = Some(BuildingPlacementError::BlockedTerrain);
     }
@@ -696,6 +743,7 @@ pub fn place_production_with_overlays<'k>(
             ry,
             overlay_registry,
             None,
+            false,
         )
         .reason
         .is_some()
@@ -816,6 +864,7 @@ pub fn place_production_with_overlays<'k>(
             ry,
             overlay_registry,
             None,
+            false,
         )
         .reason
         .is_some()
@@ -1047,6 +1096,7 @@ fn evaluate_building_placement(
     ry: u16,
     overlay_registry: Option<&OverlayTypeRegistry>,
     native_cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
+    cheat: bool,
 ) -> BuildingPlacementEvaluation {
     evaluate_resolved_building_placement(
         playfield_bounds,
@@ -1070,6 +1120,7 @@ fn evaluate_building_placement(
         ry,
         overlay_registry,
         native_cells,
+        cheat,
     )
 }
 
@@ -1097,6 +1148,7 @@ fn evaluate_resolved_building_placement(
     ry: u16,
     overlay_registry: Option<&OverlayTypeRegistry>,
     native_cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
+    cheat: bool,
 ) -> BuildingPlacementEvaluation {
     // Display4ABA94 asks452670 for the selected host, independently of the
     // ordinary foundation query. Actual upgrade Unlimbo also returns before
@@ -1113,7 +1165,8 @@ fn evaluate_resolved_building_placement(
             (rx, ry),
         )
     });
-    let in_build_area = upgrade_host
+    let in_build_area = cheat
+        || upgrade_host
         || obj.is_some_and(|obj| {
             is_within_build_area(
                 occupancy,
@@ -1138,20 +1191,24 @@ fn evaluate_resolved_building_placement(
             return Err(BuildingPlacementError::NotBuilding);
         }
         let owner_id = interner.get(owner);
-        let ready = owner_id
-            .zip(interner.get(&obj.id))
-            .is_some_and(|(owner_id, type_id)| {
-                let category = production_category_for_object(obj);
-                super::factory_lifecycle::ready_object(
-                    entities, production, owner_id, category, type_id,
-                )
-                .is_some()
-            });
+        let ready = cheat
+            || owner_id
+                .zip(interner.get(&obj.id))
+                .is_some_and(|(owner_id, type_id)| {
+                    let category = production_category_for_object(obj);
+                    super::factory_lifecycle::ready_object(
+                        entities, production, owner_id, category, type_id,
+                    )
+                    .is_some()
+                });
         if !ready {
             return Err(BuildingPlacementError::NotReady);
         }
         if upgrade_host {
             return Ok(());
+        }
+        if cheat && obj.building_upgrade().host().is_some() {
+            return Err(BuildingPlacementError::BlockedTerrain);
         }
         if obj.wall
             && overlay_registry
@@ -1221,6 +1278,28 @@ fn evaluate_resolved_building_placement(
 }
 
 impl Simulation {
+    /// Whether an offline cheat building-upgrade can be installed on a host
+    /// at `cell`. Shares the ordinary upgrade-host predicate so the preview
+    /// and the cheat placement never disagree.
+    pub(crate) fn cheat_upgrade_host_admits(
+        &self,
+        owner: InternedId,
+        obj: &ObjectType,
+        cell: (u16, u16),
+        rules: &RuleSet,
+    ) -> bool {
+        accepts_upgrade_at(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            rules,
+            owner,
+            obj,
+            cell,
+        )
+    }
+
     pub fn player_build_area_admits(
         &self,
         rules: &RuleSet,
