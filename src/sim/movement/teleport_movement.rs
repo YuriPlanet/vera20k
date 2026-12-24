@@ -1349,11 +1349,16 @@ pub(crate) enum TeleportStepPlan {
         start_frame: i32,
         duration: i32,
     },
+    /// Expired ordinary ChronoDelay whose attack target slot is empty: the
+    /// ordered commit runs `teleport_timer_check`, which clears the warp and
+    /// then runs the passive scan or idle callback.
+    ExpireReacquire,
 }
 
-/// Pure Teleport Process classifier. Only an ordinary Relocate warp (reached
-/// or not) is planned; active Chronosphere warps and ChronoDelay waits keep
-/// their existing paths.
+/// Pure Teleport Process classifier. An ordinary Relocate warp (reached or
+/// not) and an expired ChronoDelay with an empty attack target are planned;
+/// active Chronosphere warps and a pending destination setter keep their
+/// existing wrappers.
 pub(crate) fn plan_teleport_step(
     entry: crate::sim::world::EntryReadContext<'_>,
     id: u64,
@@ -1366,6 +1371,25 @@ pub(crate) fn plan_teleport_step(
         return None;
     }
     let warp = entity.locomotor.as_ref()?.teleport_runtime()?.warp()?;
+    if warp.phase() == TeleportPhase::ChronoDelay {
+        if !warp
+            .delay_timer()
+            .expired(entry.session.binary_frame() as i32)
+        {
+            return None;
+        }
+        if entity.navigation.destination_setter_owed() {
+            return None;
+        }
+        if !entry
+            .entities
+            .attack_target(id)
+            .is_some_and(|tar_com| tar_com.target().is_none())
+        {
+            return None;
+        }
+        return Some(TeleportStepPlan::ExpireReacquire);
+    }
     if warp.phase() != TeleportPhase::Relocate {
         return None;
     }
@@ -1402,6 +1426,7 @@ pub(crate) fn teleport_plan_matches(
     };
     match (current, plan) {
         (TeleportStepPlan::Reached, TeleportStepPlan::Reached) => true,
+        (TeleportStepPlan::ExpireReacquire, TeleportStepPlan::ExpireReacquire) => true,
         (
             TeleportStepPlan::Relocate {
                 destination: current_destination,
@@ -1521,9 +1546,10 @@ pub(crate) fn teleport_chrono_delay_wait(
             .expired(entry.session.binary_frame() as i32)
 }
 
-/// An expired ordinary ChronoDelay frame whose whole Process only clears the
-/// Teleport runtime's warp. The pending destination setter and empty-target
-/// passive acquisition both stay for the serial wrapper when they are armed.
+/// An expired ordinary ChronoDelay frame whose Process only clears the
+/// Teleport runtime's warp. A pending destination setter stays for the serial
+/// wrapper; an empty attack target is planned as
+/// [`TeleportStepPlan::ExpireReacquire`].
 pub(crate) fn teleport_chrono_delay_expiry_clears_warp_only(
     entry: crate::sim::world::EntryReadContext<'_>,
     id: u64,

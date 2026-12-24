@@ -833,6 +833,9 @@ impl Simulation {
                     stable_id,
                 );
             }
+            Some(teleport_movement::TeleportStepPlan::ExpireReacquire) => {
+                sim.teleport_timer_check(stable_id, rules, ctx);
+            }
             None => {
                 if process_teleport(
                     &mut sim.substrate.entities,

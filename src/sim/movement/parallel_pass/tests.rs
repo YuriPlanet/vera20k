@@ -1807,6 +1807,147 @@ fn active_teleport_chrono_delay_expiry_with_owed_destination_setter_stays_deferr
     assert_eq!(phase, Some(TeleportPhase::ChronoDelay));
 }
 
+#[test]
+fn active_teleport_chrono_delay_expiry_with_empty_target_plans_reacquire() {
+    use crate::sim::movement::teleport_movement::TeleportStepPlan;
+    let (mut sim, rules, id) = teleport_expiry_fixture();
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(id)
+        .expect("teleport attack target slot")
+        .set_for_test(None);
+    sim.session.commit_native_frame(0);
+    sim.session.commit_native_frame(0);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (planned, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let mut plans = compute_movement_batch(&view, &candidates);
+        let mut candidates = candidates.to_vec();
+        let mut rests = 0;
+        plans.commit(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.occupancy,
+            &sim.substrate.hidden_occupation,
+            &mut sim.substrate.raw_cell_occupation,
+            &mut sim.path_batch,
+            &mut rests,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            rules.ares_form(),
+            sim.substrate.call_follow_ups.is_empty(),
+            sim.session.binary_frame(),
+            &mut sim.substrate.next_air_tracker_order,
+            &mut candidates,
+        );
+        (
+            plans.planned_teleport(0).cloned(),
+            plans.deferred().to_vec(),
+        )
+    };
+    assert_eq!(
+        deferred,
+        vec![0],
+        "the expired empty-target Teleport runs its passive scan in deferred order"
+    );
+    let planned = planned.expect("expired empty-target ChronoDelay plans the reacquire");
+    assert!(matches!(planned, TeleportStepPlan::ExpireReacquire));
+    let warp_before = sim
+        .substrate
+        .entities
+        .get(id)
+        .unwrap()
+        .locomotor
+        .as_ref()
+        .and_then(|loco| loco.teleport_runtime())
+        .and_then(|runtime| runtime.warp());
+    assert!(
+        warp_before.is_some(),
+        "planning must leave the warp for the ordered commit"
+    );
+    let mut ctx = crate::sim::world::ObjectAiCtx {
+        effects: crate::sim::world::FrameEffects::default(),
+        overlay_registry: Some(rules.overlay_registry()),
+    };
+    sim.process_planned_teleport_locomotor(id, &rules, &mut ctx, &planned)
+        .expect("planned Teleport reacquire commit");
+
+    let (mut serial, serial_rules, serial_id) = teleport_expiry_fixture();
+    serial
+        .substrate
+        .entities
+        .attack_target_mut_for_test(serial_id)
+        .expect("teleport attack target slot")
+        .set_for_test(None);
+    serial.session.commit_native_frame(0);
+    serial.session.commit_native_frame(0);
+    serial
+        .process_active_locomotor(
+            serial_id,
+            &serial_rules,
+            &mut crate::sim::world::ObjectAiCtx {
+                effects: crate::sim::world::FrameEffects::default(),
+                overlay_registry: Some(serial_rules.overlay_registry()),
+            },
+        )
+        .unwrap();
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(
+        actual
+            .locomotor
+            .as_ref()
+            .and_then(|loco| loco.teleport_runtime())
+            .and_then(|runtime| runtime.warp()),
+        expected
+            .locomotor
+            .as_ref()
+            .and_then(|loco| loco.teleport_runtime())
+            .and_then(|runtime| runtime.warp())
+    );
+    assert!(
+        actual
+            .locomotor
+            .as_ref()
+            .and_then(|loco| loco.teleport_runtime())
+            .and_then(|runtime| runtime.warp())
+            .is_none()
+    );
+    let scan_timer = |sim: &Simulation, id: u64| {
+        sim.substrate
+            .entities
+            .passive_scan(id)
+            .map(|scan| (scan.timer().start_frame(), scan.timer().duration()))
+    };
+    assert_eq!(
+        scan_timer(&sim, id),
+        scan_timer(&serial, serial_id),
+        "the passive scan timer shortening matches the serial timer check"
+    );
+    let mission = |sim: &Simulation, id: u64| {
+        sim.substrate
+            .entities
+            .get_with_hot(id)
+            .map(|(_, hot)| hot.mission().effective())
+    };
+    assert_eq!(
+        mission(&sim, id),
+        mission(&serial, serial_id),
+        "the empty-target idle callback matches the serial timer check"
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .attack_target(id)
+            .and_then(|tar| tar.target()),
+        serial
+            .substrate
+            .entities
+            .attack_target(serial_id)
+            .and_then(|tar| tar.target())
+    );
+}
+
 fn teleport_relocate_fixture(reached: bool, duration: i32) -> (Simulation, RuleSet, u64) {
     use crate::sim::movement::teleport_movement::{TeleportPhase, TeleportState};
     let rules = RuleSet::from_ini(&clear_ground_ini(
