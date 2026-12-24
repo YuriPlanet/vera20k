@@ -114,8 +114,8 @@ bleiben unverändert.
 
 ## Bekannte Lücken
 
-- `ForceWeapon*`, `MultiWeapon.NoSecondaryWeaponFallback` und
-  `MultiWeapon.NoSecondaryWeaponFallback.AllowAA` fehlen und bleiben auf den
+- `ForceWeapon*`, `NoSecondaryWeaponFallback` und
+  `NoSecondaryWeaponFallback.AllowAA` fehlen und bleiben auf den
   Konstruktor-Standardwerten (aus).
 - Der Batch-Approach-Cache nutzt weiterhin seine Geometrie-/Besitz-Invalidierungen;
   Echtzeit-Zustände von `MultiWeaponCanFire` wie angeheftete Bomben, die diese

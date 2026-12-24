@@ -224,8 +224,9 @@
 //! (`[CombatDamage] AllowBerzerkOnAllies`), and the MultiWeapon and warp-weapon
 //! keys (a TechnoType's `MultiWeapon`, `MultiWeapon.SelectCount`,
 //! `MultiWeapon.IsSecondary`, `VoiceWeaponNAttack`/
-//! `VoiceEliteWeaponNAttack`, `WarpInWeapon`, `WarpInMinRangeWeapon`,
-//! `WarpInWeapon.UseDistanceAsDamage` and `WarpOutWeapon`), whereas
+//! `VoiceEliteWeaponNAttack`, `VoiceIFVRepair`, `WarpInWeapon`,
+//! `WarpInMinRangeWeapon`, `WarpInWeapon.UseDistanceAsDamage` and
+//! `WarpOutWeapon`), whereas
 //! `AllowParallelAIQueues`, which Ares reads too, turns neither switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
 //! key: the shared locomotor resolver notes `[Locomotor] Alias` when it selects

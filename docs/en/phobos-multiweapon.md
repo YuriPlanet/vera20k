@@ -113,8 +113,8 @@ in Phobos DevBuild #28 and are not read. Chronosphere warps remain unchanged.
 
 ## Known gaps
 
-- `ForceWeapon*`, `MultiWeapon.NoSecondaryWeaponFallback` and
-  `MultiWeapon.NoSecondaryWeaponFallback.AllowAA` are not implemented and stay
+- `ForceWeapon*`, `NoSecondaryWeaponFallback` and
+  `NoSecondaryWeaponFallback.AllowAA` are not implemented and stay
   at their constructor defaults (off).
 - The batch-approach cache still uses only its geometry/ownership invalidations;
   live `MultiWeaponCanFire` state such as an attached bomb that changes none of

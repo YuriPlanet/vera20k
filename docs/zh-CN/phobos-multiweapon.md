@@ -100,7 +100,7 @@ Ares 的 `VoiceRepair`。
 
 ## 残留差异
 
-- 未实现 `ForceWeapon*`、`MultiWeapon.NoSecondaryWeaponFallback` 和
-  `MultiWeapon.NoSecondaryWeaponFallback.AllowAA`，保持构造默认值（关闭）。
+- 未实现 `ForceWeapon*`、`NoSecondaryWeaponFallback` 和
+  `NoSecondaryWeaponFallback.AllowAA`，保持构造默认值（关闭）。
 - 批处理寻路缓存沿用其几何/所有权失效键；炸弹挂载等不改变这些键的实时
   `MultiWeaponCanFire` 状态可能沿用上一轮缓存的选择结果。
