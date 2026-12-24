@@ -4098,6 +4098,7 @@ fn selected_tunnel_deselect_tail_replays_in_deferred_order_and_matches_serial() 
         &step,
         &rules,
         None,
+        &mut false,
         &mut crate::sim::world::FrameEffects::default()
     ));
     assert!(!sim.substrate.entities.is_selected(id));
@@ -4317,6 +4318,7 @@ fn active_tunnel_pre_dig_out_rise_is_pure_and_effect_boundary_stays_deferred() {
         &step,
         &rules,
         None,
+        &mut false,
         &mut crate::sim::world::FrameEffects::default()
     ));
     assert_eq!(
@@ -4545,6 +4547,7 @@ fn active_tunnel_arrival_and_finished_timer_stay_deferred() {
         &step,
         &rules,
         None,
+        &mut false,
         &mut crate::sim::world::FrameEffects::default()
     ));
     let actual = sim.substrate.entities.get(id).unwrap();
@@ -4639,6 +4642,7 @@ fn active_tunnel_arrival_and_finished_timer_stay_deferred() {
         &step,
         &rules,
         None,
+        &mut false,
         &mut crate::sim::world::FrameEffects::default()
     ));
     assert_eq!(
@@ -4754,6 +4758,7 @@ fn active_tunnel_pre_dig_in_completion_starts_digging_in_in_deferred_order() {
         &step,
         &rules,
         None,
+        &mut false,
         &mut crate::sim::world::FrameEffects::default()
     ));
     assert_eq!(
@@ -4803,5 +4808,107 @@ fn active_tunnel_pre_dig_in_completion_starts_digging_in_in_deferred_order() {
         sim.sound_events.iter().count(),
         serial.sound_events.iter().count(),
         "the deferred PreDigIn completion matches the serial effect count"
+    );
+}
+
+#[test]
+fn active_tunnel_digging_out_timer_end_runs_arrival_in_deferred_order() {
+    use crate::sim::movement::tunnel_movement::TunnelState;
+    let start = DriveCoord {
+        x: 24 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 100,
+    };
+    let destination = DriveCoord {
+        x: start.x + 10,
+        y: start.y,
+        z: 0,
+    };
+    let (mut sim, rules, id) =
+        tunnel_moving_fixture(TunnelState::DiggingOut, start, destination, 0);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
+    assert_eq!(
+        plans.deferred(),
+        &[0],
+        "a finished Tunnel dig-out timer commits in deferred order"
+    );
+    let step = *plans
+        .planned_tunnel(0)
+        .expect("the DiggingOut arrival frame is planned for ordered commit");
+    assert!(step.digging_out_arrival);
+    let mut bridge_state_changed = false;
+    assert!(crate::sim::movement::apply_planned_tunnel_step(
+        &mut sim,
+        id,
+        slot,
+        &step,
+        &rules,
+        None,
+        &mut bridge_state_changed,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let actual_state = actual
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .tunnel_runtime()
+        .unwrap()
+        .state();
+    let actual_position = (
+        actual.position.rx(),
+        actual.position.ry(),
+        actual.position.exact_z_leptons(),
+    );
+
+    let (mut serial, serial_rules, serial_id) =
+        tunnel_moving_fixture(TunnelState::DiggingOut, start, destination, 0);
+    let serial_outcome = serial.process_tunnel_locomotor(
+        serial_id,
+        &serial_rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let serial_entity = serial.substrate.entities.get(serial_id).unwrap();
+    let serial_state = serial_entity
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .tunnel_runtime()
+        .unwrap()
+        .state();
+    let serial_position = (
+        serial_entity.position.rx(),
+        serial_entity.position.ry(),
+        serial_entity.position.exact_z_leptons(),
+    );
+    assert_eq!(actual_state, serial_state);
+    assert_eq!(actual_position, serial_position);
+    assert_eq!(
+        bridge_state_changed, serial_outcome.bridge_state_changed,
+        "the deferred DiggingOut arrival publishes its bridge-state change"
     );
 }

@@ -196,6 +196,7 @@ impl Simulation {
                     step,
                     rules,
                     object_ctx.overlay_registry,
+                    &mut outcome.bridge_state_changed,
                     &mut object_ctx.effects,
                 )
             }) {

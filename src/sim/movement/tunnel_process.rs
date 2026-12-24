@@ -778,45 +778,9 @@ impl Simulation {
                 if tunnel_runtime(&self.substrate.entities, id)
                     .is_some_and(|runtime| runtime.dig_timer_done(frame))
                 {
-                    // 0x0072907F..0x007290B5: PerCellProcess(2), then a live
-                    // owner on the map stops itself and ends the move.
-                    match self.per_cell_process(
-                        id,
-                        super::PerCellReason::Arrival,
-                        rules,
-                        registry,
-                        effects,
-                    ) {
-                        Ok(changed) => outcome.bridge_state_changed |= changed,
-                        Err(error) => log::debug!("Tunnel {id} arrival PerCellProcess: {error}"),
-                    }
+                    outcome.bridge_state_changed |=
+                        self.tunnel_digging_out_arrival(id, rules, registry, effects);
                     outcome.per_cell_ran = true;
-                    let on_map = self.substrate.entities.get_with_status(id).is_some_and(
-                        |(entity, status)| {
-                            status.is_object_alive()
-                                && !status.in_limbo()
-                                && !entity.is_falling_down()
-                        },
-                    );
-                    if on_map {
-                        tunnel_stop_moving(
-                            self.playfield_bounds(),
-                            self.playfield_size_height(),
-                            &self.substrate.occupancy,
-                            &self.substrate.raw_cell_occupation,
-                            &mut self.substrate.entities,
-                            &mut self.substrate.call_follow_ups,
-                            &self.terrain_objects,
-                            self.map.zone_grid.as_ref(),
-                            self.map.path_grid.as_deref(),
-                            self.map.resolved_terrain.as_ref(),
-                            self.map.overlay_grid.as_ref(),
-                            self.session.binary_frame(),
-                            id,
-                        );
-                        self.apply_call_follow_ups(rules, effects);
-                        tunnel_end_move(&mut self.substrate.entities, id);
-                    }
                 }
             }
             TunnelState::DugOut => {
@@ -949,6 +913,7 @@ pub(crate) struct TunnelStepPlan {
     pub(crate) dig_timer_frames: Option<i32>,
     pub(crate) start_digging_in: bool,
     pub(crate) digging_arrival: bool,
+    pub(crate) digging_out_arrival: bool,
     pub(crate) run_tail: bool,
     pub(crate) surface_dig_out: bool,
     pub(crate) finish_digging_in: bool,
@@ -965,6 +930,7 @@ impl TunnelStepPlan {
             dig_timer_frames: None,
             start_digging_in: false,
             digging_arrival: false,
+            digging_out_arrival: false,
             run_tail: false,
             surface_dig_out: false,
             finish_digging_in: false,
@@ -997,22 +963,23 @@ impl TunnelStepPlan {
 
     /// The step has work the parallel planner only records: a Process
     /// tail, DIG_OUT surface effects, the PreDigIn start DIG_IN effect, the
-    /// DiggingIn completion effects/detach, or the Digging arrival branch,
-    /// committed in the deferred loop.
+    /// DiggingIn completion effects/detach, the Digging arrival branch, or
+    /// the DiggingOut timer-end arrival, committed in the deferred loop.
     pub(crate) const fn has_ordered_effects(&self) -> bool {
         self.run_tail
             || self.surface_dig_out
             || self.start_digging_in
             || self.digging_arrival
+            || self.digging_out_arrival
             || self.finish_digging_in
     }
 }
 
 /// Plan a moving `process_tunnel_locomotor` frame. The Process tail's shroud
 /// deselect and damage-smoke retirement, surface effects, timer completion
-/// effects/detach and the Digging arrival branch are recorded on the plan and
-/// run in the deferred ordered commit. Zero and marked/follow-part frames stay
-/// on the serial Process.
+/// effects/detach, the Digging arrival branch and the DiggingOut timer-end
+/// arrival are recorded on the plan and run in the deferred ordered commit.
+/// Zero and marked/follow-part frames stay on the serial Process.
 pub(crate) fn plan_tunnel_step(
     entry: crate::sim::world::EntryReadContext<'_>,
     id: u64,
@@ -1141,7 +1108,14 @@ pub(crate) fn plan_tunnel_step(
             }
         }
         TunnelState::DiggingOut => {
-            (!runtime.dig_timer_done(frame)).then_some(finish(TunnelStepPlan::none()))
+            if runtime.dig_timer_done(frame) {
+                Some(finish(TunnelStepPlan {
+                    digging_out_arrival: true,
+                    ..TunnelStepPlan::none()
+                }))
+            } else {
+                Some(finish(TunnelStepPlan::none()))
+            }
         }
         TunnelState::DugOut => {
             if runtime.dig_timer_done(frame) {
@@ -1224,6 +1198,7 @@ pub(crate) fn apply_planned_tunnel_step(
     step: &TunnelStepPlan,
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
+    bridge_state_changed: &mut bool,
     effects: &mut FrameEffects<'_>,
 ) -> bool {
     if !commit_tunnel_step_fields(
@@ -1248,6 +1223,9 @@ pub(crate) fn apply_planned_tunnel_step(
     }
     if step.digging_arrival {
         sim.tunnel_digging_arrival(id, rules, registry, effects);
+    }
+    if step.digging_out_arrival {
+        *bridge_state_changed |= sim.tunnel_digging_out_arrival(id, rules, registry, effects);
     }
     if step.run_tail {
         sim.tunnel_process_tail(id, rules);
@@ -1483,6 +1461,52 @@ impl Simulation {
             return;
         }
         self.tunnel_digging_arrival(id, rules, registry, effects);
+    }
+
+    /// ProcessDiggingOut's timer-end arrival: `PerCellProcess(2)`, then a live
+    /// owner on the map stops itself (`tunnel_stop_moving`), applies call
+    /// follow-ups and ends the move. Returns whether PerCell changed bridge state.
+    fn tunnel_digging_out_arrival(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        // 0x0072907F..0x007290B5: PerCellProcess(2), then a live
+        // owner on the map stops itself and ends the move.
+        let mut bridge_state_changed = false;
+        match self.per_cell_process(id, super::PerCellReason::Arrival, rules, registry, effects) {
+            Ok(changed) => bridge_state_changed |= changed,
+            Err(error) => log::debug!("Tunnel {id} arrival PerCellProcess: {error}"),
+        }
+        let on_map = self
+            .substrate
+            .entities
+            .get_with_status(id)
+            .is_some_and(|(entity, status)| {
+                status.is_object_alive() && !status.in_limbo() && !entity.is_falling_down()
+            });
+        if on_map {
+            tunnel_stop_moving(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.terrain_objects,
+                self.map.zone_grid.as_ref(),
+                self.map.path_grid.as_deref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
+                self.session.binary_frame(),
+                id,
+            );
+            self.apply_call_follow_ups(rules, effects);
+            tunnel_end_move(&mut self.substrate.entities, id);
+        }
+        bridge_state_changed
     }
 
     /// ProcessDigging's arrival branch: re-target a nearby passable cell when
