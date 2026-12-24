@@ -21,7 +21,8 @@ function panel(docked, width, height) {
 }
 function expectTrace(g, docked, values) {
   const visible = [...g.nodes.values()].filter((n) => n.Visible);
-  const box = visible.find((n) => n.art === 'Q8.png');
+  // The thin command bar joint shares the chart background color.
+  const box = visible.find((n) => n.art === 'Q8.png' && n.Width >= 120);
   assert(box, 'Chart background missing');
   const tight = docked || box.Height < 86;
   const left = box.X + (tight ? 6 : 34),
@@ -58,11 +59,14 @@ function expectTrace(g, docked, values) {
 }
 for (const [docked, width, height] of [
   [false, 430, 307],
+  [false, 480, 352],
+  [false, 600, 368],
   [false, 548, 414],
   [false, 808, 478],
   [false, 920, 740],
-  [true, 560, 160],
+  [true, 656, 160],
   [true, 700, 160],
+  [true, 720, 160],
 ]) {
   const g = panel(docked, width, height);
   for (const part of [1, 7, 8, 119, 120, 121, 239, 240, 241]) {

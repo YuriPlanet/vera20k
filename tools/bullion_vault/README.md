@@ -28,7 +28,9 @@ Omit `--check` to regenerate both modules. Run `node check/trends.mjs` for the m
 
 ## Treasury
 
-Select a completed Trade Center to open the drawer. Its arrow or an upward drag opens the floating window. Drag the title bar down to dock it. Each player keeps their own layout. A new match starts with the drawer closed.
+Select a completed Trade Center to open Treasury. On a wide screen the tabs sit under the chart, leaving the full height of the drawer for six offers. On a narrow screen the chart moves to the floating window. If there is too little space beside the command buttons, the drawer sits above the bar.
+
+Drag the chart or the space beside the tabs upward to detach the drawer, or click the up arrow. Drag the title bar to move the window and pull it down to dock again. Drag the drawer's left edge to set its width. Each player keeps their own layout. Treasury starts closed in a new match.
 
 The rules module generates six listings with a mix of lending and borrowing. Offers expire independently of existing contracts. The client sends the selected bank, action, listing ID and displayed price. The rules validate the owner and quote. Each house has six contract slots, and its holdings survive selling or losing the building. Interest settles every game second, with income credited before debts. An unpaid loan remains due. The ~ before a repayment amount marks a current estimate including unsettled interest. Repayment uses the amount due when the order arrives and rejects estimates that differ by more than one second of interest.
 
