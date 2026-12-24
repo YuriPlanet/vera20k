@@ -66,6 +66,7 @@ const DRAG_STARTED = <ClientEvent>10,
   DRAG_MOVED = <ClientEvent>11,
   DRAG_ENDED = <ClientEvent>12;
 const rateVar = new ClientVar('TRRate'),
+  clockVar = new ClientVar('TRClock'),
   demandVar = new ClientVar('TRDemand'),
   ready = new ClientVar('TRStarted');
 const result = new NotifyName('TRResult');
@@ -95,6 +96,7 @@ const picked = Find.objects().where(Prop.Selected, Op.Eq, 1);
 const selection = new StaticArray<Techno>(2),
   none = new StaticArray<Techno>(0);
 let now = 0,
+  settled = 0,
   count = 0,
   rate = 0,
   demand = 0,
@@ -158,6 +160,7 @@ function standing(site: Techno, me: i64): bool {
 function read(me: i64): bool {
   if (ready.get() == 0 || lastStatus() != Status.Ok) return false;
   rate = <i32>rateVar.get();
+  settled = <i32>clockVar.get();
   demand = <i32>demandVar.get();
   cash = Client.get(me, Prop.Money);
   count = 0;
@@ -619,7 +622,8 @@ function ledger(x: i32, y: i32, w: i32, h: i32, dock: bool): void {
     } else under.pic(dock ? (loan ? A.SMALLR : A.SMALLB) : loan ? A.BILLR : A.BILLB, x + pad, cy - nh / 2, nw, nh);
     const rem = term(e) * MINUTE - (portfolio ? now - bought[i] : 0),
       late = rem <= 0;
-    const price = loan && portfolio ? owed(e, balance[i], rem) : quote(e, rate, demand, rem);
+    const price =
+      loan && portfolio ? owed(e, balance[i], bought[i], settled, now, rate) : quote(e, rate, demand, rem);
     prices[i] = price;
     const viewHeld = !portfolio && own(id(e)),
       full = !portfolio && !viewHeld && count == 6;
@@ -638,7 +642,7 @@ function ledger(x: i32, y: i32, w: i32, h: i32, dock: bool): void {
             ? 'Borrow'
             : 'Lend';
     const usable = ops[i] >= 0 && pending == 0;
-    under.text(say().money(price), ca, cy - 5, WHITE, 2);
+    under.text(say(loan && portfolio && !late ? '~' : '').money(price), ca, cy - 5, WHITE, 2);
     under.text(late ? say('-') : pct(fixed(e)), cb, cy - 5, loan ? RED : GREEN, 2);
     const variable = floats(e);
     under.text(
@@ -791,22 +795,37 @@ onStart((): void => {
   over.makeWords();
   Client.log('Treasury rates ready');
 });
-function selectedSite(me: i64): Techno {
-  if (me == NO_HANDLE || kind == NO_HANDLE) return NO_HANDLE;
-  if (Client.findPage(picked, selection, 0).count != 1) return NO_HANDLE;
-  const site = selection[0];
-  return Client.get(site, Prop.Type) == kind && standing(site, me) ? site : NO_HANDLE;
-}
+// A large map can exhaust a search page before any selected object is
+// found. Inspect one page per render and restart when selection changes.
+let scanning = false;
+let after: i64 = 0,
+  selected: Techno = NO_HANDLE;
 onClientEvent(ClientEvent.SelectionChanged, (_: SelectionChangedEvent): void => {
-  const site = selectedSite(Client.viewer());
-  if (site == NO_HANDLE) return;
-  center = site;
-  show(true);
+  scanning = true;
+  after = 0;
+  selected = NO_HANDLE;
 });
+function scanSelection(me: i64): void {
+  const page = Client.findPage(picked, selection, after);
+  if (lastStatus() != Status.Ok || page.count > 1 || (page.count == 1 && selected != NO_HANDLE)) {
+    scanning = false;
+    selected = NO_HANDLE;
+    return;
+  }
+  if (page.count == 1) selected = selection[0];
+  after = page.next;
+  scanning = after != 0;
+  if (scanning || selected == NO_HANDLE) return;
+  if (Client.get(selected, Prop.Type) != kind || !standing(selected, me)) return;
+  center = selected;
+  show(true);
+}
 function dismiss(): void {
   if (!open) return;
-  // A second click on the same building needs a fresh selection event.
-  if (selectedSite(Client.viewer()) == center) Local.select(none, false);
+  // Clear only a confirmed single-bank selection. Another unit may be active.
+  if (!scanning && selected == center && Client.get(center, Prop.Selected) != 0) Local.select(none, false);
+  scanning = false;
+  selected = NO_HANDLE;
   show(false);
 }
 onClientEvent(ClientEvent.Hover, (e: HoverEvent): void => {
@@ -858,8 +877,8 @@ onClientEvent(ClientEvent.Click, (e: ClickEvent): void => {
     marked = marked == sig ? 0 : sig;
   } else if (i >= TRADE && i < TRADE + 6) transact(i - TRADE);
 });
-onClientEvent(ClientEvent.Dismiss, (_: DismissEvent): void => {
-  dismiss();
+onClientEvent(ClientEvent.Dismiss, (e: DismissEvent): void => {
+  if (e.node == holds.at(BASE)) dismiss();
 });
 function sound(n: i32): void {
   if (n != NO_ID) Local.playSound(n, NO_HANDLE);
@@ -899,6 +918,7 @@ onRender((_dt: f32, _alpha: f32): void => {
   const me = Client.viewer();
   now = Client.frame();
   if (me == NO_HANDLE) return;
+  if (scanning) scanSelection(me);
   if (pending != 0 && now - sentAt >= TICKS * 5) {
     pending = 0;
     dirty = true;

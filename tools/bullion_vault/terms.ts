@@ -110,6 +110,16 @@ export function quote(e: i64, rate: i32, demand: i32, remaining: i32): i32 {
   value += (value * demand * remaining) / (1000 * 9 * MINUTE);
   return <i32>((value * face(e) + UNIT / 2) / UNIT);
 }
-export function owed(e: i64, flow: i64, remaining: i32): i32 {
-  return (remaining > 0 ? face(e) : 0) + <i32>((flow + SCALE - 1) / SCALE);
+// Both the client and rules calculate unpaid interest from the last settlement.
+// The principal joins the running balance just once when the term ends.
+export function accrued(b: i64, balance: i64, at: i32, prev: i32, now: i32, r: i32): i64 {
+  const end = at + term(b) * MINUTE;
+  const elapsed = max(0, min(now, end) - max(prev, at));
+  balance += <i64>elapsed * face(b) * coupon(b, r);
+  if (prev < end && end <= now) balance += <i64>face(b) * SCALE;
+  return balance;
+}
+export function owed(b: i64, balance: i64, at: i32, prev: i32, now: i32, r: i32): i32 {
+  const principal = now < at + term(b) * MINUTE ? face(b) : 0;
+  return principal + <i32>(accrued(b, balance, at, prev, now, r) / SCALE);
 }

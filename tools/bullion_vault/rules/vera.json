@@ -18,7 +18,7 @@
     {
       "name": "TRClock",
       "scope": "global",
-      "visibility": "private",
+      "visibility": "public",
       "initial": 0
     },
     {

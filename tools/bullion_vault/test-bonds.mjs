@@ -1,6 +1,7 @@
 // Exercise both checked-in modules. No game assets or SDK installation required.
 import assert from 'node:assert/strict';
 import { market, A, B, site, cfg } from './check/market-host.mjs';
+import { Game } from './check/client-host.mjs';
 import './check/game.mjs';
 import './check/graph.mjs';
 
@@ -162,3 +163,51 @@ console.log('PASS bank capture, shared lift, separate sites, damage, saved coold
   assert.equal(m.get('TRCounter'), 0n);
 }
 console.log('PASS insufficient credits, arrears, recovery, and cash overflow');
+
+// The wallet settles once a second. Holdings must include interest since
+// that settlement, even when only half of the first second has elapsed.
+{
+  const m = fresh();
+  assert.equal(trade(m, 1), BORROW);
+  m.tick(31);
+  const g = new Game({ cash: 5004, now: 1 });
+  for (const v of cfg.vars) g.vars.set(v.name, m.get(v.name, v.scope === 'house' ? A : 0n));
+  g.start();
+  g.select(site);
+  g.frame();
+  const nodes = () => [...g.nodes.values()].filter((n) => n.Visible);
+  const control = (label) => {
+    const t = nodes().find((n) => n.label === label);
+    assert(t, label);
+    return nodes().find(
+      (n) =>
+        n.kind === g.BTN && t.X + 2 >= n.X && t.X + 2 < n.X + n.Width && t.Y + 4 >= n.Y && t.Y + 4 < n.Y + n.Height
+    );
+  };
+  const tab = control('Holdings (1)');
+  g.click(tab.X + 6, tab.Y + 6);
+  g.now = 31;
+  g.frame();
+  assert(
+    nodes().some((n) => n.label === '~$5,005'),
+    'missing accrued interest'
+  );
+  assert(!control('Repay').Enabled);
+  m.money.set(A, 5005n);
+  const loan = m.get('TRBook0', A);
+  assert.equal(m.order(A, REPAY, loan, 1000), STALE);
+  assert.equal(m.money.get(A), 5005n);
+  assert.equal(m.order(A, REPAY, loan, 5005), REPAY);
+  assert.equal(m.money.get(A), 0n);
+  assert.equal(m.notices.at(-1).readInt32LE(5), 5005);
+}
+{
+  const m = fresh();
+  assert.equal(trade(m, 0), LEND);
+  m.tick(31);
+  const before = m.money.get(A);
+  assert.equal(m.order(A, SELL, m.get('TRBook0', A), 5000), SELL);
+  assert.equal(m.money.get(A) - before, 5004n);
+  assert.equal(m.notices.at(-1).readInt32LE(5), 5004);
+}
+console.log('PASS mid-second interest, affordability, stale payoff and settlement receipts');

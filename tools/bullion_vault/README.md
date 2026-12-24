@@ -30,7 +30,7 @@ Omit `--check` to regenerate both modules. Run `node check/trends.mjs` for the m
 
 Select a completed Trade Center to open the drawer. Its arrow or an upward drag opens the floating window. Drag the title bar down to dock it. Each player keeps their own layout. A new match starts with the drawer closed.
 
-The rules module generates six listings with a mix of lending and borrowing. Offers expire independently of existing contracts. The client sends the selected bank, action, listing ID and displayed price. The rules validate the owner and quote. Each house has six contract slots, and its holdings survive selling or losing the building. Interest settles every game second, with income credited before debts. An unpaid loan remains due.
+The rules module generates six listings with a mix of lending and borrowing. Offers expire independently of existing contracts. The client sends the selected bank, action, listing ID and displayed price. The rules validate the owner and quote. Each house has six contract slots, and its holdings survive selling or losing the building. Interest settles every game second, with income credited before debts. An unpaid loan remains due. The ~ before a repayment amount marks a current estimate including unsettled interest. Repayment uses the amount due when the order arrives and rejects estimates that differ by more than one second of interest.
 
 The shared rate moves between 0% and 5%. A recent change biases the next step in the same direction, with a pull toward 2.5%. Only the displayed history is smoothed. The chart preserves the current rate. The expected floating lending premium is 0.2 percentage points per game minute. Floating borrowers receive the corresponding discount.
 

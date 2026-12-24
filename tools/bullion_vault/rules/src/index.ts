@@ -61,6 +61,8 @@ import {
   floats,
   baseRate,
   coupon,
+  accrued,
+  owed,
 } from '../../terms';
 const offers = new Array<GlobalVar>(),
   chart = new Array<GlobalVar>();
@@ -267,20 +269,11 @@ function clear(me: House, i: i32): void {
   TRActive.set(me, TRActive.get(me) - 1);
   TRCounter.set(TRCounter.get() - 1);
 }
-function accrued(me: House, i: i32, b: i64, prev: i32, now: i32, r: i32): i64 {
-  const at = <i32>start[i].get(me),
-    end = at + term(b) * MINUTE;
-  let balance = flow[i].get(me);
-  const elapsed = max(0, min(now, end) - max(prev, at));
-  balance += <i64>elapsed * face(b) * coupon(b, r);
-  if (prev < end && end <= now) balance += <i64>face(b) * SCALE;
-  return balance;
-}
 function pay(me: House, i: i32, prev: i32, now: i32, r: i32): void {
   const b = book[i].get(me),
     loan = debt(b);
   const end = <i32>start[i].get(me) + term(b) * MINUTE;
-  let amount = accrued(me, i, b, prev, now, r);
+  let amount = accrued(b, flow[i].get(me), <i32>start[i].get(me), prev, now, r);
   const value = <i32>(amount / SCALE);
   const paid = loan ? min(value, <i32>max<i64>(0, House.money(me))) : value;
   if (paid > 0 && moveCash(me, loan ? -paid : paid)) amount -= <i64>paid * SCALE;
@@ -399,14 +392,28 @@ onMessage((me: House, data: Uint8Array): void => {
     tell(me, STALE);
     return;
   }
-  const balance = accrued(me, held, e, <i32>TRClock.get(), now, r);
-  const cost = quote(e, r, d, end - now),
-    extra = <i32>(balance / SCALE);
-  if (op == SELL && abs(<i64>quoted - cost) > 1) {
-    tell(me, STALE);
-    return;
+  const prev = <i32>TRClock.get(),
+    at = <i32>start[held].get(me);
+  const unpaid = flow[held].get(me);
+  let cost: i32;
+  if (op == REPAY) {
+    cost = owed(e, unpaid, at, prev, now, r);
+    // Interest continues in transit. Never accept an estimate farther away
+    // than one settlement interval, or below the unpaid principal.
+    const interval = <i32>((<i64>face(e) * coupon(e, r) * TICKS + SCALE - 1) / SCALE);
+    if (quoted < face(e) || abs(<i64>quoted - cost) > interval) {
+      tell(me, STALE);
+      return;
+    }
+  } else {
+    const price = quote(e, r, d, end - now);
+    if (abs(<i64>quoted - price) > 1) {
+      tell(me, STALE);
+      return;
+    }
+    cost = price + <i32>(accrued(e, unpaid, at, prev, now, r) / SCALE);
   }
-  if (!moveCash(me, debt(e) ? -cost - extra : cost + extra)) {
+  if (!moveCash(me, debt(e) ? -cost : cost)) {
     tell(me, FUNDS);
     return;
   }

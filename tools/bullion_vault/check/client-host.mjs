@@ -90,11 +90,13 @@ export class Game {
         const m = mem();
         if (l !== 80 || m.getInt32(q + 68, true) !== P.Selected || m.getBigInt64(q + 72, true) !== 1n)
           throw Error('Expected a selected-object query');
-        const hits = g.selected.filter((h) => h !== 77n || g.site).slice(0, cap);
+        const page = Number(m.getBigInt64(q + 48, true));
+        const pages = g.selectionPages ?? [g.selected];
+        const hits = pages[page].filter((h) => h !== 77n || g.site).slice(0, cap);
         hits.forEach((h, i) => m.setBigInt64(o + i * 8, h, true));
         m.setInt32(r, hits.length, true);
         m.setInt32(r + 4, 0, true);
-        m.setBigInt64(r + 8, 0n, true);
+        m.setBigInt64(r + 8, page + 1 < pages.length ? BigInt(page + 1) : 0n, true);
         return 0;
       },
       client_node_find: (p, l, o) => {
