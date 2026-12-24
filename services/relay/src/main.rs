@@ -155,12 +155,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         {
             if let Some(status) = server.local_match_status(room, monotonic_ms) {
                 eprintln!(
-                    "VERA20k local match phase={} head={} next={} active={} ready={}",
-                    status.phase, status.head_frame, status.next_sequence,
-                    status.active_sources, status.ready_sources
+                    "VERA20k local match phase={} head={} next={} active={} ready={} silent={}",
+                    status.phase,
+                    status.head_frame,
+                    status.next_sequence,
+                    status.active_sources,
+                    status.ready_sources,
+                    status.silent_sources
                 );
             } else {
-                eprintln!("VERA20k local match phase=absent head=0 next=1 active=0 ready=0");
+                eprintln!(
+                    "VERA20k local match phase=absent head=0 next=1 active=0 ready=0 silent=0"
+                );
             }
             local_reported_at = Some(monotonic_ms);
         }
@@ -305,8 +311,10 @@ mod tests {
     fn local_match_selector_accepts_only_the_compact_uuid() {
         assert_eq!(
             parse_local_room("00112233445566778899aabbccddeeff").unwrap(),
-            [0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
-             0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]
+            [
+                0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd,
+                0xee, 0xff
+            ]
         );
         assert!(parse_local_room("00112233-4455-6677-8899-aabbccddeeff").is_err());
         assert!(parse_local_room("00112233445566778899aabbccddeefg").is_err());

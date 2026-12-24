@@ -319,37 +319,21 @@ impl App {
         let mut startup_problem = None;
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         let mut profile_lock = None;
-        let loaded_config = GameConfig::load_with_game(replay_retail_directory)
+        let game_config = GameConfig::load_with_game(replay_retail_directory)
             .inspect_err(|error| startup_problem = Some(StartupProblem::of_config_load(error)));
-        // Lock the fully resolved writable directory BEFORE import or any
-        // save. GameConfig::path() alone is insufficient: a legacy binding
-        // or settings inside retail assets can resolve to another profile.
+        // An isolated Spawn owns only the launcher's marked directory.
+        // Validate the final profile before import can write to a redirected one.
         #[cfg(windows)]
-        let instance_profile_lock = if capture_dimensions.is_none() && !map_picture {
-            let isolated = external_launch
-                && replay_retail_directory.is_none()
-                && crate::util::config::requested_settings_dir().is_some()
-                && std::env::var("VERA20K_ISOLATED_SPAWN").is_ok_and(|value| value == "1");
-            if isolated {
-                let config = loaded_config.as_ref().map_err(|error| {
-                    anyhow::anyhow!("cannot load isolated Spawn profile: {error}")
-                })?;
-                let requested = crate::util::config::requested_settings_dir()
-                    .ok_or_else(|| anyhow::anyhow!("missing isolated settings directory"))?;
-                crate::util::single_instance::validate_isolated_profile(config, requested)?;
-            }
-            if let Ok(config) = &loaded_config {
-                Some(crate::util::single_instance::acquire_profile(config.paths.settings_dir())
-                    .map_err(|error| anyhow::anyhow!("cannot lock settings profile: {error}"))?)
-            } else {
-                // Preserve the ordinary missing/invalid configuration screen;
-                // no successfully loaded writable profile exists yet.
-                None
-            }
-        } else {
-            None
-        };
-        let game_config = loaded_config
+        if external_launch
+            && replay_retail_directory.is_none()
+            && let Some(requested) = crate::util::single_instance::isolated_spawn_dir()
+        {
+            let config = game_config.as_ref().map_err(|error| {
+                anyhow::anyhow!("cannot load isolated Spawn profile: {error}")
+            })?;
+            crate::util::single_instance::validate_isolated_profile(config, requested)?;
+        }
+        let game_config = game_config
             .and_then(|config| {
                 // A missing installation must not consume the one-time import.
                 // Keep the installer's ImportSettings flag until the files exist.
@@ -856,8 +840,6 @@ impl App {
                 game_config,
                 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
                 profile_lock,
-                #[cfg(windows)]
-                instance_profile_lock,
                 main_menu_shell_error,
                 startup_files,
                 active_mod_profile,
@@ -895,8 +877,6 @@ impl App {
         game_config: Option<GameConfig>,
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         profile_lock: Option<std::fs::File>,
-        #[cfg(windows)]
-        instance_profile_lock: Option<std::fs::File>,
         mut main_menu_shell_error: Option<String>,
         startup_files: StartupFiles,
         active_mod_profile: Option<crate::util::play_profiles::ActiveModProfile>,
@@ -1265,8 +1245,6 @@ impl App {
                     .with_active_mod_profile(active_mod_profile);
                 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
                 let config = config.with_profile_lock(profile_lock);
-                #[cfg(windows)]
-                let config = config.with_instance_profile_lock(instance_profile_lock);
                 let high_terrain_lift = config.high_terrain_building_lift();
                 let terrain_draw_renderer =
                     crate::app::renderer_state::PendingRendererParts::finish_terrain(

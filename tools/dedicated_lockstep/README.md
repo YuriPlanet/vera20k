@@ -1,8 +1,12 @@
 # Dedicated lockstep prototype
 
-A long-lived, locally administered service instance, one match at a time,
-ordinary native players and an independent read-only spectator. The normal
-native frame-sync architecture is unchanged:
+This optional command-line tool runs a private match outside VERA Online.
+Start it only for people you trust. Joining a match lets the host supply both
+the map and the native launch settings. Ordinary players can keep using the
+in-game lobby without installing Node.js or running these commands.
+
+One host handles one match at a time. Players and independent spectators
+use the existing native multiplayer engine.
 
 - `vera20k-relay` is the dedicated gameplay server. Its native Rust
   sequencer owns the clock, admits/orders input batches, writes the command
@@ -23,7 +27,7 @@ native frame-sync architecture is unchanged:
   may be launched after the match starts.
 
 The relay has an opt-in, credential-free local status receipt for the selected
-match's actual sealed frame, sequence and active/ready sources. The supervisor
+match's sealed frame, sequence and active, ready and silent sources. The supervisor
 requires that receipt before publishing invitations, detects missing heartbeats,
 and never treats a client's HTTP finish or a ready message as a proved native
 match result. This is still frame-order authority, not a server-owned world
@@ -33,9 +37,10 @@ simulation, and does not run the native AI independently of playing clients.
 
 Node.js 22+ (only built-in modules), a native client and native relay built
 from the **same checkout**, and the user's locally installed game data on each
-playing / observing machine. The server process does not need retail art or
-game data: only the authored map file specified by its owner. Do not publish
-the player's invite files, local profiles or signing credential.
+playing or observing machine. The server requires only the map file supplied
+by the operator. Keep invitations and local profiles private. The host
+generates a new signing key in memory for each match and passes it only
+to its relay child.
 
 Build **both** binaries from the updated checkout; the old relay lacks local status telemetry and the old Windows client lacks isolated profile locking:
 
@@ -88,21 +93,23 @@ Ctrl+C after the test. Check the player and watcher logs, their
 `spawn_result.json`, and the server's `relay.log`.
 
 Use `--players 2 --ai 0` for a human versus human test on a new instance.
-Run both player invitations in separate terminals before their admission
-deadline; the startup barrier requires all advertised humans.
+Launch both invitations close together. Players have 30 seconds at each
+startup barrier and all advertised humans must join. If someone misses
+the start, end that attempt and start a fresh match.
 
-On Windows, the launcher explicitly selects a new settings directory and opts
-into isolated Spawn. The native process locks the actual writable profile for
-its entire lifetime; two processes cannot lock the same profile. Normal
-interactive, replay and non-isolated launches retain the legacy global gate.
-The isolated profile must contain a real VERA.INI and resolve to that exact
-directory. Do not share profiles or bypass the lock. The local observer path
-must still be exercised with the newly built Windows client.
+On Windows, the launcher creates a separate directory for each player or
+observer. Only a `-SPAWN` launch with `VERA20K_ISOLATED_SPAWN=1` and
+`--settings-dir` pointing at its working directory may lock the launcher's
+`.vera20k-isolated-spawn` marker and run alongside another instance. The
+loaded VERA.INI must resolve to that directory without migration. Keep these
+profiles separate from your usual settings. Ordinary launches and replays
+keep their existing single-instance check and never need this marker.
 
 For troubleshooting, add `--prepare-only` to play/watch/rejoin to prepare the
 native profile without opening a window. With the same opt-in environment
 variable, run `vera20k.exe --settings-dir PROFILE -SPAWN -WIN` from that
-profile promptly (ticket lifetime 300 seconds). Do not reuse a ready player's
+profile promptly. A new player has a 120-second initial ticket. Timing
+confirmation, rejoin and watch tickets last 300 seconds. Do not reuse a ready player's
 invitation with the ordinary `play` command.
 
 ## Persistent instance and explicit match setup
@@ -119,8 +126,9 @@ human rows are in SourceIndex order, then AI rows. Omit `seats` for the previous
 defaults, or provide exactly one entry per seat. Starts and teams are native
 zero-based numbers; omitted starts are Auto. Explicit colors must be distinct
 (stock priorities 0–7), countries must be stock indices 0–9, and AI difficulty
-codes are 0 Hard, 1 Normal, 2 Easy, 3 VERA. The native engine still validates
-map waypoints and mode-specific rules.
+codes are 0 Hard, 1 Normal, 2 Easy, 3 VERA. Seeds range from 0 to 4294967295.
+The launcher writes their signed 32-bit equivalent to spawn.ini. The native
+engine still validates map waypoints and mode-specific rules.
 
 ```jsonl
 {"cmd":"start","map":"tests/maps/match.map","players":1,"ai":1,"watchers":1,"credits":10000,"seed":4242,"seats":[{"name":"Player1","country":0,"color":0,"start":0},{"country":8,"color":1,"start":1,"difficulty":1}]}
@@ -137,7 +145,7 @@ explicitly terminates the current relay and closes its admission endpoint;
 match is active. It can retire a terminal previous match and start another
 after its child, log and HTTP listener have fully closed.
 
-Each match preserves its frozen `match.json`, map bytes, private credentials,
+Each match preserves its frozen `match.json`, map bytes, private invitations,
 native command journal, relay log, terminal receipt when observed, and final
 `result.json` with the last observed relay frontier and exit status. These
 records are local diagnostics, not a simulation snapshot or certified winner.
@@ -157,12 +165,14 @@ and a **new** profile:
 node tools/dedicated_lockstep/main.mjs rejoin --invite E:\DS-L2-instance\match-0001\player-1.json --profile E:\DS-L2-rejoin --ra2 G:\YR --game-bin E:\build\vera20k.exe
 ```
 
-This requires the confirmed latency vector and a recent native relay report
-showing the original source is still active. It uses the original player
-identity, a fresh ticket, the agreed `ResumePings` and `ResumeCursor` in the
-normal native Spawn resume contract. The native relay remains the final
-authority on admission. Explicit Leave/finish and retired slots cannot be
-rejoined. Do not launch a replacement while the old client is still running.
+Wait until the relay reports that seat as silent (about 10 seconds after
+the last packet). Silence can also mean a network outage, so check the old
+client has exited. A connected, retired or explicitly finished seat cannot
+rejoin. A silent seat stays available until the relay retires it after ten
+minutes without contact. A replacement reserves its seat for 30 seconds
+while it starts. It receives a new session token, the original player
+identity, a fresh ticket and the agreed `ResumePings` and `ResumeCursor`.
+The previous session can no longer renew or report a finish.
 The client replays the journal from the start, not a full-state snapshot.
 A match-host/relay crash is not equivalent to a player crash and cannot be
 recovered through this command.

@@ -70,6 +70,8 @@ export function configuredSeats({ players, ai, seats }) {
 // AI houses and game speed; only the local view and capability differ.
 function spawnIni(setup, source, grant, identity, origin, mapHash) {
   const { players, ai, speed, seed, credits } = setup;
+  // Spawn reads signed decimal i32 and then casts the bits back to u32.
+  const signedSeed = seed | 0;
   const { seats } = setup;
   const name = index => seats[index].name;
   const side = index => seats[index].country;
@@ -77,7 +79,7 @@ function spawnIni(setup, source, grant, identity, origin, mapHash) {
   const localRows = [source, ...Array.from({ length: players }, (_, index) => index).filter(index => index !== source),
     ...Array.from({ length: ai }, (_, index) => players + index)];
   let text = `[Settings]\nName=${name(source)}\nSide=${side(source)}\nColor=${color(source)}\n`
-    + `PlayerCount=${players}\nSourceIndex=${source}\nSeed=${seed}\nGameSpeed=${speed}\n`
+    + `PlayerCount=${players}\nSourceIndex=${source}\nSeed=${signedSeed}\nGameSpeed=${speed}\n`
     + `Scenario=spawnmap.ini\nExpectedMapDigest=${mapHash}\nSpecialHouseIsAlly=No\nCredits=${credits}\n`
     + (ai ? `AIPlayers=${ai}\n` : '');
   let localIndex = 0;
@@ -98,7 +100,7 @@ function spawnIni(setup, source, grant, identity, origin, mapHash) {
   }
   return text + `[Relay]\nAddress=${grant.address}\nMatchId=${identity.matchId}\nPlayerId=${identity.id}\n`
     + `Ticket=${grant.ticket}\nPacketKey=${grant.packet_key}\nPayloadKey=${grant.payload_key}\n`
-    + `OrderingCertificate=${grant.ordering_certificate}\nServiceUrl=${origin}\nToken=${identity.token}\nAdmissionTimeout=180\n`;
+    + `OrderingCertificate=${grant.ordering_certificate}\nServiceUrl=${origin}\nToken=${identity.token}\nAdmissionTimeout=${identity.role === 'watch' ? 180 : 30}\n`;
 }
 
 function cursor(value) {
@@ -136,22 +138,38 @@ export function createMatch(setup, { key, relayAddress, origin, now = nowSeconds
     pacing: 'off', alone: setup.players === 1,
   };
   const people = Array.from({ length: setup.players }, (_, source) => ({
-    role: 'player', source, id: randomUUID(), matchId, token: token(),
+    role: 'player', source, id: randomUUID(), matchId, invite: token(),
     ready: false, pings: null, finished: false, events: [], requests: new Map(),
   }));
   const observers = Array.from({ length: setup.watchers }, (_, index) => ({
-    role: 'watch', index, id: randomUUID(), matchId, token: token(),
+    role: 'watch', index, id: randomUUID(), matchId, invite: token(),
   }));
-  const principals = new Map([...people, ...observers].map(p => [p.token, p]));
+  // Invitations are for the launcher only. An in-game bearer cannot rejoin
+  // or be used to fetch another profile. Retire it when replacing a client.
+  const invitations = new Map([...people, ...observers].map(p => [p.invite, p]));
+  const sessions = new Map();
+  function openSession(p) {
+    sessions.delete(p.token);
+    p.token = token();
+    sessions.set(p.token, p);
+  }
   // Freeze ONE shared certificate, including its original expiration, not a
   // different certificate every ticket renewal. Individual tickets expire.
   const certificate = relayGrant(key, relayAddress, matchId, 0, created,
     people[0].id, 1, payloadKey, 300, ordering).ordering_certificate;
-  const playerGrant = p => ({
-    ...relayGrant(key, relayAddress, matchId, p.source, now(), p.id, 1, payloadKey, 300, ordering),
-    ordering_certificate: certificate,
-  });
-  const observerGrant = p => watchGrant(key, relayAddress, matchId, now(), p.id, payloadKey, 300, certificate);
+  // Bootstrap for 120 seconds, then 300 on timing confirmation. The relay
+  // requires a strictly later expiry for every distinct replacement ticket.
+  // Return the identical grant for retries in the same second.
+  function grantFor(p, lifetime = 300) {
+    const issued = now();
+    if (p.lastGrant?.expires === issued + lifetime) return p.lastGrant.grant;
+    const grant = p.role === 'watch'
+      ? watchGrant(key, relayAddress, matchId, issued, p.id, payloadKey, lifetime, certificate)
+      : { ...relayGrant(key, relayAddress, matchId, p.source, issued, p.id, 1, payloadKey, lifetime, ordering),
+          ordering_certificate: certificate };
+    p.lastGrant = { expires: issued + lifetime, grant };
+    return grant;
+  }
   const ended = () => people.every(p => p.finished);
   const alive = () => now() < created + 86400;
   const emit = (p, kind, payload) => {
@@ -165,11 +183,11 @@ export function createMatch(setup, { key, relayAddress, origin, now = nowSeconds
   let startConfirmed = false;
   let timingConfirmed = false;
   let resumePings = null;
-  function validPings(value) {
-    return Array.isArray(value) && value.length <= people.length
+  function validPings(p, value) {
+    return Array.isArray(value) && value.length === people.length - 1
       && new Set(value.map(item => item?.source_index)).size === value.length
       && value.every(item => item && Number.isSafeInteger(item.source_index)
-        && item.source_index >= 0 && item.source_index < people.length
+        && item.source_index !== p.source && item.source_index >= 0 && item.source_index < people.length
         && Number.isSafeInteger(item.round_trip_ms) && item.round_trip_ms >= 0
         && item.round_trip_ms <= 0x7fffffff);
   }
@@ -200,7 +218,7 @@ export function createMatch(setup, { key, relayAddress, origin, now = nowSeconds
         }
         break;
       case 'latency_ready':
-        if (!p.ready || !startConfirmed || !validPings(payload.pings)) return [400, { code: 'invalid_pings' }];
+        if (!p.ready || !startConfirmed || !validPings(p, payload.pings)) return [400, { code: 'invalid_pings' }];
         if (!timingConfirmed) p.pings = payload.pings;
         if (!timingConfirmed && people.every(other => other.pings !== null)) {
           timingConfirmed = true;
@@ -208,11 +226,12 @@ export function createMatch(setup, { key, relayAddress, origin, now = nowSeconds
           for (const other of people) for (const peer of other.pings)
             pings[peer.source_index] = Math.max(pings[peer.source_index], peer.round_trip_ms);
           resumePings = pings;
-          for (const other of people) emit(other, 'timing_confirmed', { match_id: matchId, pings, relay: playerGrant(other) });
+          for (const other of people) emit(other, 'timing_confirmed', { match_id: matchId, pings, relay: grantFor(other) });
         }
         break;
       case 'renew_relay':
-        emit(p, 'relay_renewed', { match_id: matchId, relay: playerGrant(p) });
+        if (!timingConfirmed || !canLaunch()) return [409, { code: 'unknown_match' }];
+        emit(p, 'relay_renewed', { match_id: matchId, relay: grantFor(p) });
         break;
       case 'finish':
       case 'leave':
@@ -231,27 +250,34 @@ export function createMatch(setup, { key, relayAddress, origin, now = nowSeconds
       res.end(JSON.stringify(status >= 400 && value.code ? { error: { code: value.code, message: value.code } } : value));
     };
     try {
-      const p = principals.get(/^Bearer ([A-Za-z0-9_-]+)$/.exec(req.headers.authorization ?? '')?.[1]);
+      const url = new URL(req.url, 'http://localhost');
+      const bearer = /^Bearer ([A-Za-z0-9_-]+)$/.exec(req.headers.authorization ?? '')?.[1];
+      const p = (url.pathname.startsWith('/v1/dedicated/') ? invitations : sessions).get(bearer);
       if (!p) return json(401, { code: 'unauthorized' });
       if (!alive()) return json(409, { code: 'unknown_match' });
-      const url = new URL(req.url, 'http://localhost');
       if (req.method === 'GET' && url.pathname === '/v1/dedicated/launch') {
         // A join file is issued fresh, so it can be used hours after hosting.
         // There is deliberately no player takeover in this prototype.
         if (!canLaunch() || ended() || (p.role === 'player' && (p.ready || p.finished)))
           return json(409, { code: 'already_started_or_finished' });
-        const grant = p.role === 'watch' ? observerGrant(p) : playerGrant(p);
+        const grant = grantFor(p, p.role === 'watch' ? 300 : 120);
+        openSession(p);
         return json(200, { match_id: matchId, role: p.role, map_sha256: mapHash,
           spawn_ini: spawnIni(setup, p.role === 'watch' ? 0 : p.source, grant, p, origin, mapHash) });
       }
       if (req.method === 'GET' && url.pathname === '/v1/dedicated/rejoin') {
         if (p.role !== 'player') return json(403, { code: 'forbidden' });
-        // The relay, not an HTTP ready notification, must have started the
-        // native timeline. It still decides whether the retained seat is live.
+        // Active includes healthy players. A replacement needs a recent
+        // native silence report for this exact seat, including during pause.
         const status = relayStatus();
+        const bit = 1 << p.source;
         if (!canLaunch() || p.finished || !resumePings || !status || !['running', 'paused'].includes(status.phase)
-            || !(status.active & (2 ** p.source))) return json(409, { code: 'rejoin_unavailable' });
-        const spawn = spawnIni(setup, p.source, playerGrant(p), p, origin, mapHash);
+            || !(status.active & status.silent & bit) || now() < (p.rejoinUntil ?? 0))
+          return json(409, { code: 'rejoin_unavailable' });
+        // Reserve the seat while its replacement starts and telemetry catches up.
+        p.rejoinUntil = now() + 30;
+        openSession(p);
+        const spawn = spawnIni(setup, p.source, grantFor(p), p, origin, mapHash);
         return json(200, { match_id: matchId, role: p.role, map_sha256: mapHash,
           spawn_ini: spawn + `ResumePings=${resumePings.join(',')}\nResumeCursor=${p.events.length}\n` });
       }
@@ -264,7 +290,7 @@ export function createMatch(setup, { key, relayAddress, origin, now = nowSeconds
         if (ended()) return json(409, { code: 'unknown_match' });
         const sequence = cursor(url.searchParams.get('after') ?? '0') + 1;
         return json(200, { cursor: sequence, events: [{ sequence, kind: 'watch_renewed',
-          payload: { match_id: matchId, relay: observerGrant(p) } }] });
+          payload: { match_id: matchId, relay: grantFor(p) } }] });
       }
       if (req.method === 'GET' && url.pathname === '/v1/events') {
         const after = cursor(url.searchParams.get('after') ?? '0');
@@ -272,11 +298,14 @@ export function createMatch(setup, { key, relayAddress, origin, now = nowSeconds
         return json(200, batch(p, after));
       }
       if (req.method === 'GET' && url.pathname === '/v1/match/resume') {
-        if (p.finished) return json(409, { code: 'unknown_match' });
-        return json(200, { match_id: matchId, cursor: p.events.length, relay: playerGrant(p) });
+        if (!timingConfirmed || !canLaunch() || p.finished || url.searchParams.get('match_id') !== matchId)
+          return json(409, { code: 'unknown_match' });
+        return json(200, { match_id: matchId, cursor: p.events.length, relay: grantFor(p) });
       }
       if (req.method === 'POST' && url.pathname === '/v1/commands') {
-        const [status, response] = command(p, await readBody(req));
+        const body = await readBody(req);
+        if (sessions.get(bearer) !== p) return json(401, { code: 'unauthorized' });
+        const [status, response] = command(p, body);
         return json(status, response);
       }
       return json(404, { code: 'not_found' });
@@ -287,7 +316,7 @@ export function createMatch(setup, { key, relayAddress, origin, now = nowSeconds
   });
   const invites = [...people, ...observers].map(p => ({
     filename: p.role === 'watch' ? `watch-${p.index + 1}.json` : `player-${p.source + 1}.json`,
-    value: { role: p.role, match_id: matchId, origin, token: p.token },
+    value: { role: p.role, match_id: matchId, origin, token: p.invite },
   }));
   return { server, invites, matchId, mapHash };
 }

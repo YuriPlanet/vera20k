@@ -201,6 +201,7 @@ async function connect(role, argv, rejoin = false) {
   const map = await fetchBounded(origin, '/v1/dedicated/map', invite, MAX_MAP);
   if (createHash('sha256').update(map).digest('hex') !== launch.map_sha256) throw new Error('Map digest differs');
   newDir(profile);
+  if (process.platform === 'win32') writePrivate(join(profile, '.vera20k-isolated-spawn'), '');
   writePrivate(join(profile, 'spawn.ini'), launch.spawn_ini);
   writePrivate(join(profile, 'spawnmap.ini'), map);
   writePrivate(join(profile, 'VERA.INI'), `[Paths]\nGameDir="${retail}"\n[Video]\nScreenWidth=1280\nScreenHeight=720\n`);

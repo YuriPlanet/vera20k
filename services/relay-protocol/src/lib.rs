@@ -889,6 +889,8 @@ pub struct LocalMatchStatus {
     pub next_sequence: u64,
     pub active_sources: u32,
     pub ready_sources: u32,
+    /// Retained sources that the relay currently reports as silent.
+    pub silent_sources: u32,
 }
 
 pub struct ForwardDatagram {
@@ -1047,7 +1049,9 @@ impl RelayServer {
 
     /// Inspect the canonical timeline from a trusted local supervisor only.
     pub fn local_match_status(&self, room: [u8; 16], now_ms: u64) -> Option<LocalMatchStatus> {
-        self.rooms.get(&room)?.ordering.as_ref().map(|ordering| ordering.local_status(now_ms))
+        let room = self.rooms.get(&room)?;
+        let ordering = room.ordering.as_ref()?;
+        Some(ordering.local_status(room.federation.as_ref(), now_ms))
     }
 
     pub fn room_count(&self) -> usize {

@@ -22,10 +22,6 @@ pub struct Config {
     /// Keep external option writers out until this game session closes.
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     profile_lock: Option<std::fs::File>,
-    // Windows's separate game-process lock. Unlike the shared options-editor
-    // lock, this excludes another game writing the same resolved profile.
-    #[cfg(windows)]
-    _instance_profile_lock: Option<std::fs::File>,
 }
 
 impl Config {
@@ -36,8 +32,6 @@ impl Config {
             active_mod_profile: None,
             #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
             profile_lock: None,
-            #[cfg(windows)]
-            _instance_profile_lock: None,
         }
     }
 
@@ -49,12 +43,6 @@ impl Config {
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     pub fn with_profile_lock(mut self, lock: Option<std::fs::File>) -> Self {
         self.profile_lock = lock;
-        self
-    }
-
-    #[cfg(windows)]
-    pub fn with_instance_profile_lock(mut self, lock: Option<std::fs::File>) -> Self {
-        self._instance_profile_lock = lock;
         self
     }
 

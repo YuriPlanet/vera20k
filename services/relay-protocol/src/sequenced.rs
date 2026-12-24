@@ -1846,7 +1846,11 @@ impl OrderingRoom {
         }
     }
 
-    pub(super) fn local_status(&self, now_ms: u64) -> LocalMatchStatus {
+    pub(super) fn local_status(
+        &self,
+        federation: Option<&federation::Federation>,
+        now_ms: u64,
+    ) -> LocalMatchStatus {
         let phase = if self.storage_failed {
             "storage_failed"
         } else if self.agreement_mismatch {
@@ -1872,6 +1876,7 @@ impl OrderingRoom {
             next_sequence: self.next_seq,
             active_sources: self.active,
             ready_sources: self.ready,
+            silent_sources: self.silent_sources(federation, now_ms),
         }
     }
 

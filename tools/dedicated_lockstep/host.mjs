@@ -11,30 +11,29 @@ import { createMatch, configuredSeats, validateSetup } from './match.mjs';
 const privateFile = (path, data) => writeFileSync(path, data, { flag: 'wx', mode: 0o600, flush: true });
 const privateDir = path => mkdirSync(path, { mode: 0o700 });
 const terminal = new Set(['finished', 'cancelled', 'storage_failed', 'agreement_mismatch', 'desync']);
-const phasePattern = /^VERA20k local match phase=(absent|starting|running|paused|finished|cancelled|storage_failed|agreement_mismatch|desync) head=(\d+) next=(\d+) active=(\d+) ready=(\d+)$/;
+const phasePattern = /^VERA20k local match phase=(absent|starting|running|paused|finished|cancelled|storage_failed|agreement_mismatch|desync) head=(\d+) next=(\d+) active=(\d+) ready=(\d+) silent=(\d+)$/;
 
 export function parseRelayStatus(line) {
   const parsed = phasePattern.exec(line.trim());
   if (!parsed) return null;
   const [, phase, ...values] = parsed;
-  const [head, next, active, ready] = values.map(Number);
-  if (![head, next, active, ready].every(Number.isSafeInteger) || head > 0xffffffff
-      || next < 1 || active > 0xffffffff || ready > 0xffffffff) return null;
-  return { phase, head, next, active, ready };
+  const [head, next, active, ready, silent] = values.map(Number);
+  if (![head, next, active, ready, silent].every(Number.isSafeInteger) || head > 0xffffffff
+      || next < 1 || active > 0xffffffff || ready > 0xffffffff || silent > 0xffffffff
+      || (silent & ~active) !== 0) return null;
+  return { phase, head, next, active, ready, silent };
 }
 
 // One match per child and private directory. The instance owns the child until
-// its close event AND HTTP shutdown have completed, even after an error.
+// it has exited, its output has drained and HTTP has shut down.
 export async function startHostedMatch(setup, config, state, {
-  spawnRelay = spawn, startupMs = 15000, heartbeatMs = 10000, report = () => {},
+  spawnRelay = spawn, startupMs = 15000, heartbeatMs = 10000, drainMs = 4000, report = () => {},
 } = {}) {
   validateSetup(setup);
   privateDir(state);
   const journal = join(state, 'relay-journal');
   privateDir(journal);
   const key = randomBytes(32).toString('hex');
-  const credential = join(state, 'relay-ticket-key');
-  privateFile(credential, key + '\n');
   let frontier = null;
   let heard = 0;
   let phase = 'starting';
@@ -55,8 +54,8 @@ export async function startHostedMatch(setup, config, state, {
   const done = new Promise(resolve => { resolveDone = resolve; });
   const match = createMatch(setup, {
     key, relayAddress: config.relayAddress, origin: config.origin,
-    relayStatus: () => !reason && performance.now() - heard <= heartbeatMs ? frontier : null,
-    canLaunch: () => !reason && !terminalReceipt,
+    relayStatus: () => !reason && performance.now() - heard <= Math.min(heartbeatMs, 2500) ? frontier : null,
+    canLaunch: () => !exit && !reason && !terminalReceipt,
   });
   const manifest = { match_id: match.matchId, map_sha256: match.mapHash,
     players: setup.players, ai: setup.ai, watchers: setup.watchers, speed: setup.speed,
@@ -73,7 +72,7 @@ export async function startHostedMatch(setup, config, state, {
     if (finishing || !childClosed || !reason) return;
     finishing = true;
     clearTimeout(killTimer);
-    // Child close implies its stdio streams have closed. Finish flushing the
+    // The child has exited and both pipes have closed. Finish flushing the
     // relay log before the instance allows another match.
     if (log && !log.closed) {
       const drained = new Promise(resolve => log.once('close', resolve));
@@ -108,7 +107,7 @@ export async function startHostedMatch(setup, config, state, {
         httpClosed = new Promise(resolve => match.server.close(() => resolve()));
         match.server.closeAllConnections();
       }
-      if (child && !childClosed) {
+      if (child && !childClosed && !exit) {
         child.kill();
         killTimer = setTimeout(() => { if (!childClosed) child.kill('SIGKILL'); }, 4000);
       }
@@ -179,15 +178,14 @@ export async function startHostedMatch(setup, config, state, {
     await once(match.server, 'listening');
     listening = true;
     match.server.on('error', () => { void stop('admission_server_error', 'faulted'); });
-    const env = { ...process.env, VERA_RELAY_BIND: config.relayBind,
-      VERA_RELAY_STATE_DIR: journal, VERA_RELAY_TICKET_KEY_FILE: credential,
-      VERA_RELAY_LOCAL_MATCH: match.matchId.replaceAll('-', '') };
-    for (const k of Object.keys(env)) {
-      if (k.startsWith('VERA_RELAY_OUTCOME') || k.startsWith('VERA_RELAY_FEDERATION')) delete env[k];
-    }
-    delete env.STATE_DIRECTORY;
-    delete env.CREDENTIALS_DIRECTORY;
-    delete env.VERA_RELAY_TICKET_KEY;
+    // Never inherit deployment settings or archive a reusable signing key.
+    // Environment names on Windows are case insensitive.
+    const env = Object.fromEntries(Object.entries(process.env)
+      .filter(([name]) => !/^(VERA_RELAY_|STATE_DIRECTORY$|CREDENTIALS_DIRECTORY$)/i.test(name)));
+    env.VERA_RELAY_BIND = config.relayBind;
+    env.VERA_RELAY_STATE_DIR = journal;
+    env.VERA_RELAY_TICKET_KEY = key;
+    env.VERA_RELAY_LOCAL_MATCH = match.matchId.replaceAll('-', '');
     log = createWriteStream(join(state, 'relay.log'), { flags: 'wx', mode: 0o600 });
     log.on('error', () => { void stop('relay_log_error', 'faulted'); });
     child = spawnRelay(config.executable, [], { env, cwd: state, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
@@ -204,11 +202,26 @@ export async function startHostedMatch(setup, config, state, {
       if (partial.length > 4096) partial = '';
     });
     child.once('error', () => { void stop('relay_process_error', 'faulted'); });
-    child.once('close', (code, signal) => {
+    // A descendant holding a pipe open can delay close indefinitely after
+    // exit. Only bound the drain after the OS confirms the relay has exited.
+    let drainTimer;
+    const onClose = (code, signal) => {
+      if (childClosed) return;
+      clearTimeout(drainTimer);
       childClosed = true;
       exit = { code, signal };
       if (!reason) void stop('relay_exited', 'faulted');
       else void finish();
+    };
+    child.once('close', onClose);
+    child.once('exit', (code, signal) => {
+      exit = { code, signal };
+      clearTimeout(killTimer);
+      drainTimer = setTimeout(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        onClose(code, signal);
+      }, drainMs);
     });
     startupTimer = setTimeout(() => { void stop('relay_startup_timeout', 'faulted'); }, startupMs);
     heartbeatTimer = setInterval(() => {

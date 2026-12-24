@@ -28,8 +28,9 @@ async function fixture(t, overrides = {}) {
   const url = `http://127.0.0.1:${match.server.address().port}`;
   const invite = name => match.invites.find(entry => entry.filename === name).value;
   async function get(p, path, body) {
+    const bearer = path.startsWith('/v1/dedicated/') ? p.token : p.session ?? p.token;
     const response = await fetch(url + path, {
-      headers: { Authorization: `Bearer ${p.token}`, 'content-type': 'application/json' },
+      headers: { Authorization: `Bearer ${bearer}`, 'content-type': 'application/json' },
       ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
     });
     return { status: response.status, value: await response.json() };
@@ -37,6 +38,8 @@ async function fixture(t, overrides = {}) {
   const launch = async p => {
     const response = await get(p, '/v1/dedicated/launch');
     assert.equal(response.status, 200);
+    p.session = launchValue(response.value.spawn_ini, 'Token');
+    assert.ok(p.session && p.session !== p.token);
     return response.value;
   };
   const cmd = (p, operation, request_id, payload = {}, after = 0) => get(p, '/v1/commands', {
@@ -76,6 +79,7 @@ test('two native players share one start/timing barrier and watcher does not vot
   const f = await fixture(t, { players: 2, ai: 0 });
   const a = f.invite('player-1.json'), b = f.invite('player-2.json'), w = f.invite('watch-1.json');
   const la = await f.launch(a), lb = await f.launch(b);
+  await f.launch(w);
   assert.match(lb.spawn_ini, /PlayerCount=2\nSourceIndex=1/);
   assert.match(lb.spawn_ini, /\[Other1\]\nName=Player1\nSide=0\nColor=0\nSourceIndex=0/);
   assert.equal(launchValue(la.spawn_ini, 'OrderingCertificate'), launchValue(lb.spawn_ini, 'OrderingCertificate'));
@@ -84,13 +88,15 @@ test('two native players share one start/timing barrier and watcher does not vot
   assert.equal((await f.cmd(b, 'relay_ready', 'b1')).value.events[0].kind, 'start_confirmed');
   assert.equal((await f.cmd(b, 'relay_ready', 'b1')).value.events.length, 1);
   assert.equal((await f.cmd(a, 'relay_ready', 'a2')).value.events.length, 1);
+  assert.equal((await f.cmd(a, 'latency_ready', 'missing', { pings: [] })).status, 400);
+  assert.equal((await f.cmd(a, 'latency_ready', 'self', { pings: [{ source_index: 0, round_trip_ms: 8 }] })).status, 400);
   assert.equal((await f.cmd(a, 'latency_ready', 'a3', { pings: [{ source_index: 1, round_trip_ms: 17 }] })).status, 200);
   f.advance(10);
   const result = await f.cmd(b, 'latency_ready', 'b2', { pings: [{ source_index: 0, round_trip_ms: 20 }] }, 1);
   assert.equal(result.value.events[0].kind, 'timing_confirmed');
   assert.deepEqual(result.value.events[0].payload.pings, [20, 17]);
   assert.equal(result.value.events[0].payload.relay.ordering_certificate, launchValue(la.spawn_ini, 'OrderingCertificate'));
-  assert.equal((await f.cmd(b, 'latency_ready', 'b3', { pings: [] }, 1)).value.events.length, 1);
+  assert.equal((await f.cmd(b, 'latency_ready', 'b3', { pings: [{ source_index: 0, round_trip_ms: 20 }] }, 1)).value.events.length, 1);
   assert.equal((await f.get(a, '/v1/dedicated/launch')).status, 409);
   assert.equal((await f.get(w, '/v1/dedicated/launch')).status, 200);
 });
@@ -119,6 +125,7 @@ test('fresh late watcher and renewal keep original certificate and no player acc
 test('reject wrong capability, malformed cursor, conflicting retries, invalid roster and expiry', async t => {
   const f = await fixture(t);
   const a = f.invite('player-1.json');
+  await f.launch(a);
   assert.equal((await f.get({ token: 'bad' }, '/v1/events')).status, 401);
   assert.equal((await f.get(a, '/v1/events?after=-1')).status, 400);
   assert.equal((await f.get(a, '/v1/events?after=999999')).status, 400);
@@ -136,6 +143,7 @@ test('explicit reconnect uses the original native seat, timing vector and event 
   const f = await fixture(t, { players: 2, ai: 0 });
   const a = f.invite('player-1.json'), b = f.invite('player-2.json'), w = f.invite('watch-1.json');
   const initial = await f.launch(a);
+  await f.launch(b);
   const path = '/v1/dedicated/rejoin';
   assert.equal((await f.get(a, path)).status, 409);
   assert.equal((await f.get(w, path)).status, 403);
@@ -144,8 +152,14 @@ test('explicit reconnect uses the original native seat, timing vector and event 
   await f.cmd(a, 'latency_ready', 'a2', { pings: [{ source_index: 1, round_trip_ms: 21 }] });
   await f.cmd(b, 'latency_ready', 'b2', { pings: [{ source_index: 0, round_trip_ms: 13 }] }, 1);
   assert.equal((await f.get(a, path)).status, 409); // HTTP barrier != native start
-  f.relayStatus({ phase: 'running', active: 3 });
-  f.advance(600);
+  f.relayStatus({ phase: 'running', active: 3, silent: 0 });
+  assert.equal((await f.get(a, path)).status, 409); // the old process is still playing
+  f.relayStatus({ phase: 'running', active: 3, silent: 2 });
+  assert.equal((await f.get(a, path)).status, 409); // a different seat is silent
+  f.relayStatus({ phase: 'paused', active: 3, silent: 1 });
+  f.advance(15);
+  assert.equal((await f.get({ token: a.session }, path)).status, 401);
+  assert.equal((await f.get({ token: a.token }, '/v1/match/resume?match_id=' + f.match.matchId)).status, 401);
   const response = await f.get(a, path);
   assert.equal(response.status, 200);
   const resumed = response.value.spawn_ini;
@@ -155,7 +169,12 @@ test('explicit reconnect uses the original native seat, timing vector and event 
   assert.equal(launchValue(resumed, 'OrderingCertificate'), launchValue(initial.spawn_ini, 'OrderingCertificate'));
   assert.notEqual(launchValue(resumed, 'Ticket'), launchValue(initial.spawn_ini, 'Ticket'));
   assert.equal((await f.get(a, '/v1/dedicated/launch')).status, 409);
-  f.relayStatus({ phase: 'paused', active: 2 }); // A's native slot retired
+  assert.equal((await f.get(a, path)).status, 409); // replacement still starting
+  assert.equal((await f.cmd(a, 'finish', 'stale')).status, 401);
+  a.session = launchValue(resumed, 'Token');
+  assert.equal((await f.get(a, '/v1/events?after=2')).status, 200);
+  f.advance(31);
+  f.relayStatus({ phase: 'paused', active: 2, silent: 2 }); // A's native slot retired
   assert.equal((await f.get(a, path)).status, 409);
   await f.cmd(b, 'finish', 'b3');
   assert.equal((await f.get(b, path)).status, 409);
@@ -184,4 +203,31 @@ test('explicit seat configuration permutes MultiN starts and teams with local So
   assert.throws(() => validateSetup({ ...setup, seats: [{ name: 'A\n[Relay]' }, {}] }));
   assert.throws(() => validateSetup({ ...setup, seats: [{ start: 1 }, { start: 1 }] }));
   assert.throws(() => validateSetup({ ...setup, seats: [{ color: 1 }, { color: 1 }] }));
+});
+
+test('same-second timing confirmation extends bootstrap and retries keep the same ticket', async t => {
+  const f = await fixture(t);
+  const a = f.invite('player-1.json');
+  const first = await f.launch(a);
+  const expiry = ticket => Buffer.from(ticket, 'base64url').readBigUInt64LE(18);
+  assert.equal(expiry(launchValue(first.spawn_ini, 'Ticket')), 1800000120n);
+  await f.cmd(a, 'relay_ready', 'ready');
+  const timing = await f.cmd(a, 'latency_ready', 'timing', { pings: [] }, 1);
+  const confirmed = timing.value.events[0].payload.relay;
+  assert.equal(expiry(confirmed.ticket), 1800000300n);
+  const retry = await f.cmd(a, 'renew_relay', 'again', {}, 2);
+  assert.ok(retry.value.events[0].payload.relay.ticket === confirmed.ticket);
+  f.advance(150);
+  const renewal = await f.cmd(a, 'renew_relay', 'later', {}, 3);
+  assert.equal(expiry(renewal.value.events[0].payload.relay.ticket), 1800000450n);
+});
+
+test('all 32 seed bits survive the native signed decimal field', async t => {
+  for (const [seed, expected] of [[0, '0'], [0x7fffffff, '2147483647'], [0x80000000, '-2147483648'], [0xffffffff, '-1']]) {
+    const f = await fixture(t, { seed });
+    for (const name of ['player-1.json', 'watch-1.json']) {
+      const launch = await f.launch(f.invite(name));
+      assert.equal(launchValue(launch.spawn_ini, 'Seed'), expected);
+    }
+  }
 });
