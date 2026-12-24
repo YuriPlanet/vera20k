@@ -1642,8 +1642,7 @@ fn idle_rocket_teleport_tunnel_are_pure_process_rests() {
     );
 }
 
-#[test]
-fn active_teleport_chrono_delay_wait_is_pure_and_expiry_stays_deferred() {
+fn teleport_expiry_fixture() -> (Simulation, RuleSet, u64) {
     use crate::sim::movement::teleport_movement::{TeleportPhase, TeleportState};
     let rules = RuleSet::from_ini(&clear_ground_ini(
         "[VehicleTypes]\n0=CHRONOWAIT\n\
@@ -1654,19 +1653,29 @@ fn active_teleport_chrono_delay_wait_is_pure_and_expiry_stays_deferred() {
     let id = sim
         .spawn_object("CHRONOWAIT", "Americans", 10, 10, 0, &rules)
         .expect("teleport test object");
+    let mut loco = LocomotorState::for_test_kind(LocomotorKind::Teleport);
+    loco.teleport_runtime_mut()
+        .expect("teleport runtime")
+        .install_warp(TeleportState::for_test(
+            TeleportPhase::ChronoDelay,
+            10,
+            10,
+            2,
+        ));
+    sim.substrate.entities.get_mut(id).unwrap().locomotor = Some(loco);
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(id)
+        .expect("teleport test attack target")
+        .set_for_test(Some(crate::sim::combat::TargetKind::Entity(id)));
+    (sim, rules, id)
+}
+
+#[test]
+fn active_teleport_chrono_delay_expiry_clears_warp_and_matches_serial() {
+    use crate::sim::movement::teleport_movement::TeleportPhase;
+    let (mut sim, rules, id) = teleport_expiry_fixture();
     let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
-    {
-        let mut loco = LocomotorState::for_test_kind(LocomotorKind::Teleport);
-        loco.teleport_runtime_mut()
-            .expect("teleport runtime")
-            .install_warp(TeleportState::for_test(
-                TeleportPhase::ChronoDelay,
-                10,
-                10,
-                2,
-            ));
-        sim.substrate.entities.get_mut(id).unwrap().locomotor = Some(loco);
-    }
     let candidates = [MoveCandidate::new(id, slot, false)];
     let (admitted, deferred) = {
         let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
@@ -1701,12 +1710,100 @@ fn active_teleport_chrono_delay_wait_is_pure_and_expiry_stays_deferred() {
         let mut rests = 0;
         commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
     };
+    assert_eq!(admitted, vec![true]);
+    assert!(
+        deferred.is_empty(),
+        "an ordinary expired ChronoDelay timer only clears the warp"
+    );
+    let actual = sim.substrate.entities.get(id).unwrap();
+    assert!(
+        actual
+            .locomotor
+            .as_ref()
+            .and_then(|loco| loco.teleport_runtime())
+            .and_then(|runtime| runtime.warp())
+            .is_none(),
+        "the pure expiry commits the cleared warp"
+    );
+
+    let (mut serial, serial_rules, serial_id) = teleport_expiry_fixture();
+    serial.session.commit_native_frame(0);
+    serial.session.commit_native_frame(0);
+    serial
+        .process_active_locomotor(
+            serial_id,
+            &serial_rules,
+            &mut crate::sim::world::ObjectAiCtx {
+                effects: crate::sim::world::FrameEffects::default(),
+                overlay_registry: Some(serial_rules.overlay_registry()),
+            },
+        )
+        .unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(
+        (
+            actual.position.rx(),
+            actual.position.ry(),
+            actual.position.exact_z_leptons()
+        ),
+        (
+            expected.position.rx(),
+            expected.position.ry(),
+            expected.position.exact_z_leptons()
+        )
+    );
+    assert_eq!(
+        actual
+            .locomotor
+            .as_ref()
+            .and_then(|loco| loco.teleport_runtime())
+            .and_then(|runtime| runtime.warp()),
+        expected
+            .locomotor
+            .as_ref()
+            .and_then(|loco| loco.teleport_runtime())
+            .and_then(|runtime| runtime.warp()),
+        "pure expiry matches the serial wrapper"
+    );
+}
+
+#[test]
+fn active_teleport_chrono_delay_expiry_with_owed_destination_setter_stays_deferred() {
+    use crate::sim::movement::teleport_movement::TeleportPhase;
+    let (mut sim, rules, id) = teleport_expiry_fixture();
+    sim.session.commit_native_frame(0);
+    sim.session.commit_native_frame(0);
+    sim.substrate
+        .entities
+        .get_mut(id)
+        .unwrap()
+        .navigation
+        .owe_destination_setter();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
     assert_eq!(admitted, vec![false]);
     assert_eq!(
         deferred,
         vec![0],
-        "an expired ChronoDelay timer clears the warp and stays serial"
+        "the pending destination setter keeps the expired ChronoDelay serial"
     );
+    let phase = sim
+        .substrate
+        .entities
+        .get(id)
+        .unwrap()
+        .locomotor
+        .as_ref()
+        .and_then(|loco| loco.teleport_runtime())
+        .and_then(|runtime| runtime.warp())
+        .map(|warp| warp.phase());
+    assert_eq!(phase, Some(TeleportPhase::ChronoDelay));
 }
 
 #[test]

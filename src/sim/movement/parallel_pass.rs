@@ -427,6 +427,9 @@ enum PureMove {
     /// Teleport ChronoDelay wait: the warp timer is still running and the
     /// wrapper leaves every component untouched.
     TeleportWait,
+    /// Teleport ChronoDelay expiry whose only Process write is clearing the
+    /// ordinary adapter's warp.
+    TeleportExpire,
     /// Locomotor resting fast path (counts toward `idle_sleep.locomotor`).
     RestingSlope { slope: Option<u8> },
     /// Idle Walk tail (`walk_step::finish_idle`).
@@ -734,6 +737,7 @@ impl MovementScratch {
                             update,
                             PureMove::TunnelStep { .. }
                                 | PureMove::TeleportWait
+                                | PureMove::TeleportExpire
                                 | PureMove::JumpjetStep { .. }
                         ) && (!follow_ups_clear || !deferred.is_empty())
                         {
@@ -1129,8 +1133,11 @@ fn special_process_plan(
             if runtime.warp().is_none() {
                 return Some(PureMove::ProcessRest);
             }
-            super::teleport_movement::teleport_chrono_delay_wait(view.entry, id)
-                .then_some(PureMove::TeleportWait)
+            if super::teleport_movement::teleport_chrono_delay_wait(view.entry, id) {
+                return Some(PureMove::TeleportWait);
+            }
+            super::teleport_movement::teleport_chrono_delay_expiry_clears_warp_only(view.entry, id)
+                .then_some(PureMove::TeleportExpire)
         }
         LocomotorKind::Tunnel => {
             let Some(runtime) = loco.tunnel_runtime() else {
@@ -3552,6 +3559,19 @@ fn apply_pure_one(
             );
         }
         PureMove::TeleportWait => {}
+        PureMove::TeleportExpire => {
+            let Some(()) = entities.edit_movement(slot, id, true, |entity, _| {
+                if let Some(runtime) = entity
+                    .locomotor
+                    .as_mut()
+                    .and_then(|locomotor| locomotor.teleport_runtime_mut())
+                {
+                    runtime.clear_warp();
+                }
+            }) else {
+                return false;
+            };
+        }
         &PureMove::RestingSlope { slope } => {
             *locomotor_rests += 1;
             if let Some(sampled) = slope {

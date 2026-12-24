@@ -1359,6 +1359,50 @@ pub(crate) fn teleport_chrono_delay_wait(
             .expired(entry.session.binary_frame() as i32)
 }
 
+/// An expired ordinary ChronoDelay frame whose whole Process only clears the
+/// Teleport runtime's warp. The pending destination setter and empty-target
+/// passive acquisition both stay for the serial wrapper when they are armed.
+pub(crate) fn teleport_chrono_delay_expiry_clears_warp_only(
+    entry: crate::sim::world::EntryReadContext<'_>,
+    id: u64,
+) -> bool {
+    if !entry.entities.is_object_alive(id) {
+        return false;
+    }
+    let Some(entity) = entry.entities.get(id) else {
+        return false;
+    };
+    if entity.active_chrono_warp().is_some() || entity.chrono_warp().is_some() {
+        return false;
+    }
+    let Some(warp) = entity
+        .locomotor
+        .as_ref()
+        .and_then(|locomotor| locomotor.teleport_runtime())
+        .and_then(|runtime| runtime.warp())
+    else {
+        return false;
+    };
+    if warp.phase() != TeleportPhase::ChronoDelay
+        || !warp
+            .delay_timer()
+            .expired(entry.session.binary_frame() as i32)
+    {
+        return false;
+    }
+    if entity.navigation.destination_setter_owed() {
+        return false;
+    }
+    if entry
+        .entities
+        .attack_target(id)
+        .is_some_and(|tar_com| tar_com.target().is_none())
+    {
+        return false;
+    }
+    true
+}
+
 /// Arm the warp: the destination request (`0x007181DB`) and its chrono delay
 /// (`compute_chrono_delay`). A harvester (the Chrono Miner) takes no delay, so
 /// its Relocate finishes in one frame.
