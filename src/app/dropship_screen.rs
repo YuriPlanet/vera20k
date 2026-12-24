@@ -4105,7 +4105,8 @@ fn render_remastered(
 
     // Full-window backdrop scene. Remastered uses the chosen look's original
     // high-resolution 4:3 illustration, fitted without stretching; the native
-    // screen art remains the fallback when it cannot load.
+    // screen art remains the fallback when it cannot load. The browser build
+    // shows the look's plain colour instead, as while the file is on its way.
     let mut uses_remastered_backdrop = false;
     if let Some(art) = &screen.remastered_art {
         let (uv_origin, uv_size) = cover_uv(art.image, size);

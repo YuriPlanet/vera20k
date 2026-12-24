@@ -42,7 +42,9 @@ Every host should also serve `pkg/Terrain/vera_ice.mix` and
 `pkg/Terrain/vera_ice_tiles.ini` beside the bindings. The same `fonts_ready()`
 promise waits for the engine to fetch them into `/Terrain/` before launch.
 Await it before probing a map with `VeraIce=yes` as well. Other maps can start
-if these files are missing. The engine does not set a window icon in the browser build.
+if these files are missing. Serve `pkg/dropship/` as well: the engine fetches the
+[dropship loadout](dropship-loadout.md#modern-style) screen's backdrop from it when a screen
+opens, and shows a plain colour without it. The engine does not set a window icon in the browser build.
 
 For the optional online build:
 
