@@ -1846,6 +1846,40 @@ impl OrderingRoom {
         }
     }
 
+    pub(super) fn local_status(
+        &self,
+        federation: Option<&federation::Federation>,
+        now_ms: u64,
+    ) -> LocalMatchStatus {
+        let phase = if self.storage_failed {
+            "storage_failed"
+        } else if self.agreement_mismatch {
+            "agreement_mismatch"
+        } else if self.desync_found {
+            "desync"
+        } else if self.finished_at.is_some() || self.terminal.is_some() {
+            if self.starts_at.is_some_and(|start| start <= now_ms) {
+                "finished"
+            } else {
+                "cancelled"
+            }
+        } else if self.paused_at.is_some() {
+            "paused"
+        } else if self.starts_at.is_some_and(|start| start <= now_ms) {
+            "running"
+        } else {
+            "starting"
+        };
+        LocalMatchStatus {
+            phase,
+            head_frame: self.head,
+            next_sequence: self.next_seq,
+            active_sources: self.active,
+            ready_sources: self.ready,
+            silent_sources: self.silent_sources(federation, now_ms),
+        }
+    }
+
     /// Move the rate changes, desyncs and refused start not yet counted into
     /// the journal report's counts.
     pub(super) fn count_changes(&mut self, counts: &mut crate::OrderingCounts) {
