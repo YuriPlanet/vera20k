@@ -1895,10 +1895,7 @@ fn assert_manifest_excludes_deps(manifest_rel: &str, forbidden: &[&str]) {
             section = line[1..line.len() - 1].trim().to_string();
             let parts: Vec<&str> = section.split('.').map(str::trim).collect();
             let dep_table = |s: &str| {
-                matches!(
-                    s,
-                    "dependencies" | "dev-dependencies" | "build-dependencies"
-                )
+                matches!(s, "dependencies" | "dev-dependencies" | "build-dependencies")
             };
             in_dep_table = parts.iter().any(|part| dep_table(part));
             // Check dotted dependency subtable name: e.g. `[dependencies.vera20k-core]`

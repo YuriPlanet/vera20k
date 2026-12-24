@@ -33,7 +33,8 @@ impl OverlayReach {
 pub struct RendererState {
     pub gpu: GpuContext,
     pub batch_renderer: BatchRenderer,
-    pub performance_overlay: crate::app::diagnostics::performance_overlay::PerformanceOverlay,
+    pub performance_overlay:
+        crate::app::diagnostics::performance_overlay::PerformanceOverlay,
     /// How far down the battlefield, in frame pixels, the watchers' loadout
     /// overlay reached on its last frame; 0 while it is hidden.
     pub loadout_overlay_reach: OverlayReach,
@@ -337,7 +338,8 @@ pub struct RendererParts {
     pub terrain_draw_renderer: crate::render::terrain_draw::TerrainDrawRenderer,
     pub smooth_lightmap: crate::render::smooth_lightmap::SmoothLightmap,
     pub combat_light_renderer: crate::render::combat_light::CombatLightRenderer,
-    pub performance_overlay: crate::app::diagnostics::performance_overlay::PerformanceOverlay,
+    pub performance_overlay:
+        crate::app::diagnostics::performance_overlay::PerformanceOverlay,
     pub window_ui: crate::app::window_ui_surface::WindowUi,
     pub depth_view: wgpu::TextureView,
     pub shell_surface_presenter: crate::render::shell_surface_present::ShellSurfacePresenter,
@@ -353,7 +355,8 @@ pub struct PendingRendererParts {
     pub terrain_build: crate::render::terrain_draw::TerrainRendererBuild,
     pub smooth_lightmap: crate::render::smooth_lightmap::SmoothLightmap,
     pub combat_light_renderer: crate::render::combat_light::CombatLightRenderer,
-    pub performance_overlay: crate::app::diagnostics::performance_overlay::PerformanceOverlay,
+    pub performance_overlay:
+        crate::app::diagnostics::performance_overlay::PerformanceOverlay,
     pub window_ui: crate::app::window_ui_surface::WindowUi,
     pub depth_view: wgpu::TextureView,
     pub shell_surface_presenter: crate::render::shell_surface_present::ShellSurfacePresenter,
@@ -399,7 +402,8 @@ impl RendererParts {
                 gpu,
                 &batch_renderer,
             );
-        let window_ui = crate::app::window_ui_surface::WindowUi::new(gpu.device(), &batch_renderer);
+        let window_ui =
+            crate::app::window_ui_surface::WindowUi::new(gpu.device(), &batch_renderer);
         let depth_view: wgpu::TextureView = gpu.create_depth_texture();
         let shell_surface_presenter =
             crate::render::shell_surface_present::ShellSurfacePresenter::new(gpu)?;

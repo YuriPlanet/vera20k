@@ -54,7 +54,11 @@ pub const MEGAMISSION_STAGE_CAPACITY: usize = 0x100;
 /// (`0x0064CBF4..0x0064CC3D`). `DoList::dispatch` stages native and semantic
 /// entries alike through this owner. Local OutList admission is a separate
 /// boundary. Source: original gamemd.exe instructions.
-pub fn stage_megamission<T: Clone>(stage: &mut Vec<T>, command: &T, capacity: usize) -> bool {
+pub fn stage_megamission<T: Clone>(
+    stage: &mut Vec<T>,
+    command: &T,
+    capacity: usize,
+) -> bool {
     if stage.len() >= capacity {
         return false;
     }
@@ -2211,7 +2215,7 @@ pub enum Command {
     /// and the ones they were changed from.
     DropshipLoadout { picks: Vec<u8>, base: Vec<u8> },
     /// The issuing House's picks while it still chooses (0x39), shown to
-    /// observers, watchers and replays. Presentation only.
+    /// observers, watchers and replays, and accepted when the time runs out.
     DropshipDraft { picks: Vec<u8>, base: Vec<u8> },
 }
 

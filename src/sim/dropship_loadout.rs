@@ -1247,6 +1247,8 @@ impl crate::sim::world::Simulation {
             house.delay_timers(frames);
         }
         self.map.crate_authority.delay_timers(frames);
+        self.super_weapons.delay_charges(frames);
+        crate::sim::credit_income::delay_cash_timers(&mut self.substrate, frames);
     }
 
     /// `DropshipDelivery=Paradrop` and `Chrono`: on the battle's first frame,

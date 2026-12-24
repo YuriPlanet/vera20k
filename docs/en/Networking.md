@@ -1674,11 +1674,13 @@ whose player left or lost the connection is accepted on the next phase frame.
 `DropshipWait=All` lifts the time limit only while one player chooses alone.
 The phase closes `DropshipStartCountdown` seconds later, and every peer enters
 the battle on the same frame. On closing, the trigger timers, the
-Houses' start timers and the crate timers are delayed by the phase's length,
-and the elapsed-time trigger event and VERA AI count from the battle's first
+Houses' start timers, the crate timers, superweapon charges and buildings' cash
+timers are delayed by the phase's length, and the elapsed-time trigger event and VERA AI count from the battle's first
 frame, so the battle times them as if the phase had not been. VERA AI and
 modules start with the battle. Residual: ore and ice growth, fog regrowth and
-client-module timers count the phase.
+client-module timers count the phase. The phase itself refuses no other
+command: the loadout screen keeps the player from giving any, and one that a
+changed client sends runs alike for every peer.
 
 Both records carry two pick lists of 16 bytes: the player's picks, and the
 picks they were changed from. Players who share a House send records for the
@@ -1702,8 +1704,8 @@ player's picks in an overlay over the match.
 
 The build check refuses a mixed room before play, so an older peer never
 receives these records and never meets the phase. Rolling back the feature
-removes the loadout screen and the phase again; dropship teams for human
-houses then bring nothing.
+removes the loadout screen and the phase again; a map's dropship team then
+arrives as an ordinary one, empty.
 
 ## Reproducible validation tools
 

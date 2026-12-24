@@ -191,9 +191,7 @@ impl HiddenRun {
                     crate::app::match_runtime::sim_tick_driver::advance_in_game_runtime(
                         state, clock_ms, false,
                     );
-                    session.finish_render_step(
-                        state.match_state.match_diagnostics.playback_failure(),
-                    )?;
+                    session.finish_render_step(state.match_state.match_diagnostics.playback_failure())?;
                 }
                 Ok(())
             }

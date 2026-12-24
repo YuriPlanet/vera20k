@@ -343,16 +343,13 @@ impl App {
                 &state.random,
             );
             return RuntimeServiceResult {
-                screen_shake_offset: (*state.frontend.chrome.screen() == GameScreen::InGame).then(
-                    || {
-                        state
-                            .match_state
-                            .match_presentation
-                            .effects_mut()
-                            .screen_shake_mut()
-                            .service_offset_snapshot(None, false)
-                    },
-                ),
+                screen_shake_offset: (*state.frontend.chrome.screen() == GameScreen::InGame).then(|| {
+                    state
+                        .match_state
+                        .match_presentation
+                        .effects_mut().screen_shake_mut()
+                        .service_offset_snapshot(None, false)
+                }),
                 ..RuntimeServiceResult::default()
             };
         }
@@ -411,12 +408,8 @@ impl App {
                 )
             });
             let fast_catch_up_pass = watcher_catching_up && attempts > 0;
-            let pass = Self::service_match_runtime_once(
-                state,
-                run,
-                simulation_allowed,
-                fast_catch_up_pass,
-            );
+            let pass =
+                Self::service_match_runtime_once(state, run, simulation_allowed, fast_catch_up_pass);
             result.main_tick_admitted |= pass.main_tick_admitted;
             result.screen_shake_offset = pass.screen_shake_offset;
             result.quit_requested |= pass.quit_requested;
@@ -475,11 +468,7 @@ impl App {
                     crate::app::match_runtime::sim_tick::local_pacing_inputs(
                         &state.match_state.sim_runtime,
                         state.match_state.live_network.as_ref(),
-                        state
-                            .match_state
-                            .match_presentation
-                            .in_game_options()
-                            .game_speed as i32,
+                        state.match_state.match_presentation.in_game_options().game_speed as i32,
                     );
                 if state.platform.frame_pacer.should_admit(
                     crate::app::match_runtime::frame_pacer::wall_clock_ms(),
@@ -530,10 +519,9 @@ impl App {
             result.watcher_burst_finished = true;
         }
         if restoring || any_watcher_catch_up {
-            let still_catching_up =
-                state.match_state.watcher_catching_up(
-                    crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
-                );
+            let still_catching_up = state.match_state.watcher_catching_up(
+                crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
+            );
             let still_restoring = state
                 .match_state
                 .live_network
@@ -753,8 +741,7 @@ impl App {
                 state
                     .match_state
                     .match_presentation
-                    .effects_mut()
-                    .screen_shake_mut()
+                    .effects_mut().screen_shake_mut()
                     .service_offset_snapshot(input_frame.flatten(), paused_render_path),
             )
         } else {
@@ -1083,25 +1070,27 @@ impl App {
                         );
                     }
                     crate::app::mobile_hud::HudStep::Action(dispatch) => {
-                        if let Some(kind) = crate::app::in_game_dispatch::apply_mobile_hud_dispatch(
-                            &mut state.platform,
-                            &state.config,
-                            &mut state.renderer,
-                            &state.diag,
-                            &mut state.shell_art,
-                            &mut state.frontend,
-                            &mut state.dialogs,
-                            &state.shell_layout,
-                            &mut state.maps,
-                            &mut state.match_state,
-                            &state.shell_rules,
-                            &state.process_assets,
-                            &mut state.strings,
-                            &mut state.audio,
-                            &state.persistence,
-                            &mut state.settings,
-                            dispatch,
-                        ) {
+                        if let Some(kind) =
+                            crate::app::in_game_dispatch::apply_mobile_hud_dispatch(
+                                &mut state.platform,
+                                &state.config,
+                                &mut state.renderer,
+                                &state.diag,
+                                &mut state.shell_art,
+                                &mut state.frontend,
+                                &mut state.dialogs,
+                                &state.shell_layout,
+                                &mut state.maps,
+                                &mut state.match_state,
+                                &state.shell_rules,
+                                &state.process_assets,
+                                &mut state.strings,
+                                &mut state.audio,
+                                &state.persistence,
+                                &mut state.settings,
+                                dispatch,
+                            )
+                        {
                             let frontend = state
                                 .frontend
                                 .presentation_view(state.match_state.session_mode());
@@ -1303,8 +1292,7 @@ impl App {
                 scenario_now_ms,
                 None,
             );
-            main_tick_admitted =
-                sim_tick_driver::advance_in_game_runtime(state, scenario_now_ms, false);
+            main_tick_admitted = sim_tick_driver::advance_in_game_runtime(state, scenario_now_ms, false);
             if !Self::house_outcome_wait_pending(&state.match_state.sim_runtime)
                 && !crate::app::match_runtime::network_failure::pending(
                     state.frontend.chrome.screen(),
@@ -1450,12 +1438,11 @@ impl App {
         // carries its own `> 33 ms` rate limit. Offline, the running match
         // pumps inside Main_Tick instead, and a parked window not at all;
         // this pass then keeps only the outputs.
-        let main_tick_pumps_audio =
-            crate::app::match_runtime::sim_tick_driver::main_tick_owns_audio_pump(
-                state.frontend.chrome.screen(),
-                &state.match_state,
-                simulation_allowed,
-            );
+        let main_tick_pumps_audio = crate::app::match_runtime::sim_tick_driver::main_tick_owns_audio_pump(
+            state.frontend.chrome.screen(),
+            &state.match_state,
+            simulation_allowed,
+        );
         if !fast_catch_up_pass {
             if main_tick_pumps_audio {
                 crate::app::match_runtime::sim_tick_driver::service_audio_outputs(
@@ -1622,9 +1609,7 @@ impl App {
             );
             // The House's own Vox wait has finished before its result request.
             // Route the retained request after all remaining frame callbacks.
-            crate::app::match_runtime::sim_tick_driver::drive_local_player_outcome_exit(
-                state, now_ms,
-            );
+            crate::app::match_runtime::sim_tick_driver::drive_local_player_outcome_exit(state, now_ms);
             Self::drive_scenario_exit(state, now_ms);
         }
         #[cfg(feature = "telemetry-dashboard")]
@@ -1697,19 +1682,22 @@ impl App {
         }
         let frame = sim.session().binary_frame();
         let frontier = live.committed_frontier();
-        if let Some(inputs) = crate::app::match_runtime::sim_tick_driver::online_pacing_inputs(
-            platform,
-            frame_step,
-            match_state,
-            frame,
-            crate::app::match_runtime::frame_pacer::wall_clock_ms(),
-        ) && !platform.frame_pacer.online_frame_due(
-            Instant::now(),
-            frame,
-            frontier,
-            inputs.timing,
-            inputs.recovery.is_some(),
-        ) {
+        if let Some(inputs) =
+            crate::app::match_runtime::sim_tick_driver::online_pacing_inputs(
+                platform,
+                frame_step,
+                match_state,
+                frame,
+                crate::app::match_runtime::frame_pacer::wall_clock_ms(),
+            )
+            && !platform.frame_pacer.online_frame_due(
+                Instant::now(),
+                frame,
+                frontier,
+                inputs.timing,
+                inputs.recovery.is_some(),
+            )
+        {
             return None;
         }
         (frame > 0).then_some((frame, frontier))
@@ -1761,7 +1749,11 @@ impl App {
         else {
             return false;
         };
-        let Some(sim) = match_state.sim_runtime.runtime().map(|rt| &rt.simulation) else {
+        let Some(sim) = match_state
+            .sim_runtime
+            .runtime()
+            .map(|rt| &rt.simulation)
+        else {
             return false;
         };
         if sim.session().scenario_paused()
@@ -1818,13 +1810,7 @@ impl App {
         destination: &wgpu::Texture,
     ) -> Result<()> {
         let changed = Self::random_map(state, crate::app::shell_driver::RandomMapStep::Poll);
-        if changed
-            || state
-                .frontend
-                .skirmish_aux
-                .random_map_generation()
-                .is_some()
-        {
+        if changed || state.frontend.skirmish_aux.random_map_generation().is_some() {
             state.platform.window.request_redraw();
         }
         let rules_source = crate::app::shell_rules::RulesSource::of(
@@ -2353,10 +2339,7 @@ impl App {
         // Outcome gates, exit cascades, the audio pump and the simulation
         // advance, shared with the hidden-window service loop.
         let shell_capture_owns_simulation = shell_capture.as_deref().is_some_and(|capture| {
-            capture.owns_simulation_steps(
-                state.frontend.chrome.screen(),
-                &state.match_state.sim_runtime,
-            )
+            capture.owns_simulation_steps(state.frontend.chrome.screen(), &state.match_state.sim_runtime)
         });
         // A capture that checks every committed frame needs one per render.
         let catch_up_allowed = !shell_capture
@@ -2543,8 +2526,7 @@ impl App {
                     && state
                         .match_state
                         .match_presentation
-                        .effects_mut()
-                        .unit_motion_mut()
+                        .effects_mut().unit_motion_mut()
                         .needs_redraw(motion_frame, phase),
             )
         });
@@ -2614,9 +2596,7 @@ impl App {
             &state.process_assets,
         );
         // The entry slide it may start has the wide Skirmish page's buttons.
-        if crate::app::frontend::shell_layout::shows_skirmish_pages(
-            state.frontend.chrome.shell_route(),
-        ) {
+        if crate::app::frontend::shell_layout::shows_skirmish_pages(state.frontend.chrome.shell_route()) {
             crate::app::frontend::shell_layout::sync_skirmish_wide(
                 &state.renderer,
                 state.frontend.chrome.screen(),
@@ -2763,8 +2743,7 @@ impl App {
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
                 );
-                let frontend =
-                    crate::app::shell_capture_driver::shell_frontend_view(&state.frontend);
+                let frontend = crate::app::shell_capture_driver::shell_frontend_view(&state.frontend);
                 let loading = crate::app::shell_capture_driver::shell_loading_view(&state.loading);
                 let movie_player =
                     crate::app::shell_capture_driver::shell_movie_player_view(&state.movie_player);
@@ -3151,11 +3130,9 @@ impl App {
                         } else {
                             ShellSlideKind::MovieList
                         };
-                        let exit_wave = shell_transition::shell_exit_wave(
-                            &state.frontend.shell_exit,
-                            slide_kind,
-                        )
-                        .cloned();
+                        let exit_wave =
+                            shell_transition::shell_exit_wave(&state.frontend.shell_exit, slide_kind)
+                                .cloned();
                         movies_credits_render::render_playback_list(
                             &mut state.platform,
                             &state.renderer,
@@ -3176,13 +3153,11 @@ impl App {
                             encoder,
                             texture,
                         )?
-                        .then_some(
-                            if screen_page == ScreenPage::Replays {
-                                PresentedShell::Replays
-                            } else {
-                                PresentedShell::MovieList
-                            },
-                        )
+                        .then_some(if screen_page == ScreenPage::Replays {
+                            PresentedShell::Replays
+                        } else {
+                            PresentedShell::MovieList
+                        })
                     }
                     ScreenPage::Mods => {
                         let exit_wave = shell_transition::shell_exit_wave(
@@ -3425,7 +3400,9 @@ impl App {
                                 Some(WolPage::MyInformation(_)) => PresentedShell::WolMyInformation,
                                 Some(WolPage::Buddy(_)) => PresentedShell::WolBuddyList,
                                 Some(WolPage::QuickMatch(_)) => PresentedShell::WolQuickMatch,
-                                Some(WolPage::AddBuddyQuery(_)) => PresentedShell::WolAddBuddyQuery,
+                                Some(WolPage::AddBuddyQuery(_)) => {
+                                    PresentedShell::WolAddBuddyQuery
+                                }
                                 _ => PresentedShell::WolWelcome,
                             }
                         })
@@ -3499,11 +3476,9 @@ impl App {
                         } else {
                             ShellSlideKind::MoviesAndCredits
                         };
-                        let exit_wave = shell_transition::shell_exit_wave(
-                            &state.frontend.shell_exit,
-                            slide_kind,
-                        )
-                        .cloned();
+                        let exit_wave =
+                            shell_transition::shell_exit_wave(&state.frontend.shell_exit, slide_kind)
+                                .cloned();
                         match menu_page_render::render_active_menu_page(
                             &mut state.platform,
                             &state.renderer,
@@ -3745,8 +3720,7 @@ impl App {
                 painted?;
             }
             _ if screen_page == ScreenPage::InGameCard => {
-                let abort = state.match_state.menus.in_game_menu()
-                    == crate::ui::pause_menu::InGameMenuState::AbortConfirm;
+                let abort = state.match_state.menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::AbortConfirm;
                 crate::app::frontend::status_screen::render(
                     &state.renderer,
                     state.frontend.chrome.screen(),
@@ -3772,16 +3746,11 @@ impl App {
             GameScreen::InGame => {
                 // Sample after acquiring the surface: VSync may have waited
                 // nearly a refresh since the probe judged the picture.
-                state
-                    .match_state
-                    .match_presentation
-                    .effects_mut()
-                    .unit_motion_mut()
-                    .begin_draw(
-                        motion_frame,
-                        motion_clock.map(|span| span.fraction(Instant::now())),
-                        state.match_state.input.zoom_level(),
-                    );
+                state.match_state.match_presentation.effects_mut().unit_motion_mut().begin_draw(
+                    motion_frame,
+                    motion_clock.map(|span| span.fraction(Instant::now())),
+                    state.match_state.input.zoom_level(),
+                );
                 //53B460 copies the already-composed surface, before this
                 //frame's world replaces it. The effect owns the retained copy.
                 //The composition is at the window's pixels
@@ -3799,8 +3768,7 @@ impl App {
                 state
                     .match_state
                     .match_presentation
-                    .effects_mut()
-                    .chrono_screen_mut()
+                    .effects_mut().chrono_screen_mut()
                     .before_frame(
                         &state.renderer.gpu,
                         &mut encoder,
@@ -4280,8 +4248,7 @@ impl App {
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
                 );
-                let frontend =
-                    crate::app::shell_capture_driver::shell_frontend_view(&state.frontend);
+                let frontend = crate::app::shell_capture_driver::shell_frontend_view(&state.frontend);
                 let match_state =
                     crate::app::shell_capture_driver::shell_match_view(&state.match_state);
                 session.observe_entry_sequence_after_render(
@@ -4522,8 +4489,7 @@ impl App {
             state
                 .match_state
                 .match_presentation
-                .effects_mut()
-                .unit_motion_mut()
+                .effects_mut().unit_motion_mut()
                 .commit_presented();
             if state.external_launch.progress().frame_cost.is_some() {
                 let population = || {
@@ -4564,8 +4530,7 @@ impl App {
             state
                 .match_state
                 .match_presentation
-                .effects_mut()
-                .outcome_banner_presentation_mut()
+                .effects_mut().outcome_banner_presentation_mut()
                 .record_presented(render_output.rendered_verdict);
         }
         let handoff_waited = state.renderer.gpu.take_handoff_wait();
@@ -4641,8 +4606,7 @@ impl App {
         state
             .match_state
             .match_presentation
-            .effects_mut()
-            .screen_shake_mut()
+            .effects_mut().screen_shake_mut()
             .record_presented(if *state.frontend.chrome.screen() == GameScreen::InGame {
                 runtime_pass.screen_shake_offset.unwrap_or([0, 0])
             } else {
@@ -4784,9 +4748,8 @@ impl App {
                 );
                 let frontend =
                     crate::app::shell_capture_driver::shell_frontend_view(&state.frontend);
-                let loading = crate::app::shell_capture_driver::shell_loading_view_for_receipt(
-                    &state.loading,
-                );
+                let loading =
+                    crate::app::shell_capture_driver::shell_loading_view_for_receipt(&state.loading);
                 let movie_player =
                     crate::app::shell_capture_driver::shell_movie_player_view(&state.movie_player);
                 let match_state =
@@ -5057,10 +5020,8 @@ fn render_game_with_surrender(
     times: render::GameRenderTimes,
     cadence: crate::app::presentation::tactical_composite::CompositeCadence,
 ) -> anyhow::Result<render::GameRenderOutput> {
-    let rules_source = crate::app::shell_rules::RulesSource::of(
-        frontend.chrome.shell_route(),
-        frontend.chrome.screen(),
-    );
+    let rules_source =
+        crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen());
     let software_cursor_active = crate::app::state::use_software_cursor(
         platform,
         renderer,
@@ -5166,11 +5127,10 @@ mod tests {
         let mut frame_cache =
             crate::app::presentation::frame_cache::PresentationFrameCache::default();
         host.install(Some(SimRuntime::from_simulation(sim)));
-        let units =
-            |host: &SimHost,
-             cache: &crate::app::presentation::frame_cache::PresentationFrameCache| {
-                performance_match_sample(host, cache, Default::default()).map(|sample| sample.units)
-            };
+        let units = |host: &SimHost,
+                     cache: &crate::app::presentation::frame_cache::PresentationFrameCache| {
+            performance_match_sample(host, cache, Default::default()).map(|sample| sample.units)
+        };
         assert_eq!(units(&host, &frame_cache), Some(2));
         let (go, wait) = std::sync::mpsc::channel::<()>();
         let prep = frame_cache.prepare_lend(&mut host);

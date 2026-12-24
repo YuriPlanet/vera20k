@@ -294,10 +294,7 @@ pub fn message_lane_view(
     let (x, mut y) = {
         let window = platform.window.inner_size();
         let (dx, dy) = crate::util::display_insets::frame_offset(
-            (
-                renderer.render_width(screen),
-                renderer.render_height(screen),
-            ),
+            (renderer.render_width(screen), renderer.render_height(screen)),
             (window.width, window.height),
         );
         (x + dx, y.max(tactical_y as i32 + top + dy))
@@ -488,7 +485,12 @@ impl SidebarSurface {
     }
 
     /// Follow a new frame size or Sidebar size.
-    pub fn set_frame(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: SidebarFrame) {
+    pub fn set_frame(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: SidebarFrame,
+    ) {
         if frame == self.frame {
             return;
         }
@@ -535,7 +537,10 @@ impl SidebarSurface {
 
     /// The column's pixels under `quad`, as a scissor rect; None if it is off
     /// the surface.
-    pub fn column_area(&self, quad: &crate::render::batch::SpriteInstance) -> Option<[u32; 4]> {
+    pub fn column_area(
+        &self,
+        quad: &crate::render::batch::SpriteInstance,
+    ) -> Option<[u32; 4]> {
         let origin = self.column_camera.camera_pos;
         let scale = self.frame.draw_scale();
         let left = (quad.position[0] - origin[0]) * scale;
@@ -785,7 +790,12 @@ impl SidebarSurface {
     /// composition's pixels, `scale` per frame pixel, cut to `target`, the
     /// composition's size (`RendererState::frame_to_composition`). The
     /// scissor is left on the strip.
-    pub fn composite(&self, pass: &mut wgpu::RenderPass<'_>, scale: f32, target: (u32, u32)) {
+    pub fn composite(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        scale: f32,
+        target: (u32, u32),
+    ) {
         let rect = |rect| crate::app::renderer_state::scale_frame_rect(scale, target, rect);
         self.column
             .surface
@@ -910,7 +920,8 @@ fn window_scale(frame: SidebarFrame) -> f32 {
 /// The column's text layers in their draw order: the queue counts
 /// (`0x006A9D7B`), the Ready and Super labels (`0x006A9D94`), then the HOLD
 /// label (`0x006AA014`) and the credits.
-pub const TEXT_LAYERS: [&str; 3] = ["sidebar_queue_text", "sidebar_label_text", "sidebar_text"];
+pub const TEXT_LAYERS: [&str; 3] =
+    ["sidebar_queue_text", "sidebar_label_text", "sidebar_text"];
 
 /// Where the sidebar column's text (its queue counts, labels and credits)
 /// is drawn this frame, with the raster it is emitted for there.

@@ -661,6 +661,43 @@ fn offline_countdown_expires_at_the_stored_game_speed() {
 }
 
 #[test]
+fn cash_and_superweapon_timers_wait_for_the_battle() {
+    let (mut sim, rules, one, two) = phase_world("DropshipCountdown=5\nDropshipStartCountdown=0\n");
+    // As a derrick owned from the start arms its timer at load; the other
+    // building has none.
+    let owned = sim
+        .spawn_object("E1", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    let bare = sim
+        .spawn_object("E1", "Americans", 12, 10, 0, &rules)
+        .unwrap();
+    let entities = &mut sim.substrate.entities;
+    entities
+        .produce_cash_mut(owned)
+        .unwrap()
+        .arm_for_test(0, 20);
+    let untouched = entities.produce_cash_mut(bare).unwrap().timer();
+    let super_type = sim.interner.intern("NukeSpecial");
+    sim.super_weapons.ensure_house_instance(one, super_type, 0);
+    for house in [one, two] {
+        sim.commit_dropship_loadout(house, &[e1()], &rules);
+    }
+    step(&mut sim, &rules, 1);
+    let phase = sim.session.dropship_loadouts().phase_length() as i32;
+    assert!(phase > 0 && !sim.dropship_phase_active());
+    let entities = &mut sim.substrate.entities;
+    let cash = entities.produce_cash_mut(owned).unwrap().timer();
+    assert_eq!((cash.start_frame(), cash.duration()), (phase, 20));
+    assert_eq!(entities.produce_cash_mut(bare).unwrap().timer(), untouched);
+    let charge = sim
+        .super_weapons
+        .instance_mut(&one, &super_type)
+        .unwrap()
+        .charge_start_tick();
+    assert_eq!(charge, phase);
+}
+
+#[test]
 fn a_speed_change_keeps_the_countdown_in_real_seconds() {
     let (mut sim, rules, _, _) = phase_world("DropshipCountdown=5\nDropshipStartCountdown=0\n");
     let left = |sim: &Simulation| sim.dropship_countdown(&rules.general);

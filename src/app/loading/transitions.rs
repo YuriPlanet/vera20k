@@ -132,17 +132,14 @@ pub(crate) fn resolve_status_texts(
     shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &crate::app::strings::Strings,
 ) {
-    let ares_status_texts = crate::app::shell_rules::active_rules(
-        rules_source,
-        shell_rules,
-        match_state.sim_runtime.rules(),
-    )
-    .filter(|rules| rules.ares())
-    .map(|rules| {
-        crate::app::presentation::sidebar_build::ares_status_texts(rules, |label| {
-            strings.text(label)
-        })
-    });
+    let ares_status_texts =
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
+            .filter(|rules| rules.ares())
+            .map(|rules| {
+                crate::app::presentation::sidebar_build::ares_status_texts(rules, |label| {
+                    strings.text(label)
+                })
+            });
     let status_texts = crate::app::presentation::state::StatusTexts::resolve(strings);
     match_state
         .match_presentation
@@ -235,9 +232,7 @@ pub(crate) fn install_world_presentation(
         settings,
         assets.match_layout_ini,
     );
-    match_state
-        .menus
-        .set_center_pause_menu_background(assets.center_pause_menu_background);
+    match_state.menus.set_center_pause_menu_background(assets.center_pause_menu_background);
     match_state
         .match_presentation
         .set_weeds_counter_ui(assets.weeds_counter_ui);
@@ -251,12 +246,8 @@ pub(crate) fn install_world_presentation(
     // changed pair drops it and the next paint rebuilds with the side's art;
     // the process-lifetime slot 0 (`PUDLGBGN`) is not part of the hook, which
     // runs only when Ares plays in the game (`RuleSet::ares`).
-    if crate::app::shell_rules::active_rules(
-        rules_source,
-        shell_rules,
-        match_state.sim_runtime.rules(),
-    )
-    .is_some_and(|rules| rules.ares())
+    if crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
+        .is_some_and(|rules| rules.ares())
     {
         let side = match_state
             .sim_runtime
@@ -299,10 +290,7 @@ pub(crate) fn install_world_presentation(
             .resolved_terrain()
             .map(|terrain| (terrain, &runtime.simulation))
     });
-    let detail_level = match_state
-        .match_presentation
-        .in_game_options()
-        .detail_level;
+    let detail_level = match_state.match_presentation.in_game_options().detail_level;
     match_state
         .match_presentation
         .effects_mut()
@@ -317,10 +305,7 @@ pub(crate) fn install_world_presentation(
     let world_only = platform.capture.world_only_preview();
     if !world_only {
         let minimap = build_minimap(renderer, match_state);
-        match_state
-            .match_presentation
-            .radar_mut()
-            .set_minimap(minimap);
+        match_state.match_presentation.radar_mut().set_minimap(minimap);
     }
     // This atlas also supplies unit rank marks and water and ore sparkles,
     // which can appear in a picture with nothing selected.
@@ -335,11 +320,7 @@ pub(crate) fn install_world_presentation(
         build_beacon_art(
             renderer,
             match_state,
-            crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                match_state.sim_runtime.rules(),
-            ),
+            crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
             process_assets,
         )
     };
@@ -1074,11 +1055,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         result.scenario.opening_view_cell,
     );
     state.match_state.input.reset_targeting_for_new_world();
-    state
-        .match_state
-        .match_presentation
-        .sidebar_mut()
-        .reset_tab_and_bars();
+    state.match_state.match_presentation.sidebar_mut().reset_tab_and_bars();
     // The match's chrome: the sidebar's and the command bar's nodes, which
     // take their clicks and draw them, until the match ends.
     crate::app::input::chrome_input::build_for_match(&mut state.match_state.match_presentation);
@@ -1129,11 +1106,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         crate::app::input::messages::post_layout_problem(
             &mut ctx,
             &mut sounds,
-            match_state
-                .match_presentation
-                .sidebar()
-                .match_layouts()
-                .problems(),
+            match_state.match_presentation.sidebar().match_layouts().problems(),
         );
         crate::app::input::messages::post_art_problems(&mut ctx, &mut sounds);
     }
@@ -1161,16 +1134,9 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         .gadgets_mut()
         .clear_for_new_scenario();
     state.match_state.input.cancel_minimap_press();
-    state
-        .match_state
-        .input
-        .tactical_mouse_mut()
-        .reset_for_new_view();
+    state.match_state.input.tactical_mouse_mut().reset_for_new_view();
     state.match_state.input.clear_held_keys();
-    state.match_state.input.set_cursor_position(
-        tactical_x as f32 + tactical_width as f32 * 0.5,
-        tactical_y as f32 + tactical_height as f32 * 0.5,
-    );
+    state.match_state.input.set_cursor_position(tactical_x as f32 + tactical_width as f32 * 0.5, tactical_y as f32 + tactical_height as f32 * 0.5);
     state.platform.frame_pacer.reset_for_new_world();
     state
         .match_state
@@ -1181,10 +1147,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         .input
         .set_queued_order_mode(render::OrderMode::Move);
     state.match_state.match_audio.reset_for_new_match();
-    state
-        .match_state
-        .control
-        .set_sandbox_full_visibility(result.scenario.sandbox_full_visibility);
+    state.match_state.control.set_sandbox_full_visibility(result.scenario.sandbox_full_visibility);
     // The match's client modules, now that the world, its rules modules and
     // its chrome exist: loaded and `client_init` run here, `client_on_start`
     // with the first frame the match draws (`ui_modules::render_frame`).
@@ -1627,12 +1590,12 @@ mod game_speed_tests {
         use winit::dpi::PhysicalSize;
         use winit::keyboard::KeyCode;
 
-        use crate::app::frontend::startup_options::ScreenSize;
         use crate::app::match_runtime::session::{MatchSession, NetworkReturnContext};
         use crate::app::match_runtime::sim_host::SimHost;
         use crate::app::match_runtime::state::{MatchControlState, MatchState};
         use crate::app::presentation::state::{MatchPresentationInit, MatchPresentationState};
         use crate::app::shell_rules::{RulesSource, ShellRules};
+        use crate::app::frontend::startup_options::ScreenSize;
         use crate::app::state::{PlatformState, PlatformWindow};
         use crate::net::live_commands::{LiveCommandMode, LiveCommandSession, StartupAgreement};
         use crate::net::reliable::{LanConnectionConfig, LanConnections, RetryTiming};
