@@ -282,7 +282,7 @@ pub(crate) fn plan_jumpjet_step(
         STATE_ASCEND => state == STATE_ASCEND || state == STATE_TRANSLATE || state == STATE_HOLD,
         STATE_TRANSLATE => state == STATE_TRANSLATE || state == STATE_HOLD || arrival,
         STATE_HOLD => state == STATE_HOLD || state == STATE_TRANSLATE || arrival,
-        STATE_DESCEND => state == STATE_DESCEND && next.phase() == STATE_DESCEND,
+        STATE_DESCEND => state == STATE_DESCEND || state == STATE_HOLD,
         _ => false,
     };
     if host.failed.get()
