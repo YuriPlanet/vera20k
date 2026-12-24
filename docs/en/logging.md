@@ -205,7 +205,9 @@ lines from the page's panic hook. Reloading the page clears it.
    long) and for `dropped`, `error queue overflowed` or
    `diagnostic mode auto-disabled`.
 2. Check `logs/crashes/<latest>/report.txt`: `event`, `dump_status`, `diagnostic`,
-   heartbeat JSON and whether the log was incomplete.
+   heartbeat JSON and whether the log was incomplete. The header starts with
+   `status=running`; a later `status=` line (`crash`, `panic`, `clean` or
+   `unclean`) is the run's final state.
 3. Open `logs/crashes/<latest>/system.txt` and read its UTC window, source and
    matched GPU/display events (or the explicit no-match/unavailable reason).
    Then compare the GPU driver version with the vendor's fixes or known Xid/TDR

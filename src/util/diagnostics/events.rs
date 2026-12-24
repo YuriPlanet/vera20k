@@ -273,11 +273,18 @@ fn decode_xml_text(raw: &str) -> String {
 fn attribute_value(xml: &str, tag_prefix: &str, attribute: &str) -> Option<String> {
     let tag_start = xml.find(tag_prefix)?;
     let tag_rest = &xml[tag_start + tag_prefix.len()..];
-    let tag_end = tag_rest.find('>').unwrap_or(tag_rest.len()).min(2048);
+    let mut tag_end = tag_rest.find('>').unwrap_or(tag_rest.len()).min(2048);
+    while !tag_rest.is_char_boundary(tag_end) {
+        tag_end -= 1;
+    }
     let header = &tag_rest[..tag_end];
     let upper_header = header.to_ascii_lowercase();
     let needle = format!("{}=", attribute.to_ascii_lowercase());
-    let pos = upper_header.find(&needle)?;
+    // Attribute names are separated by whitespace; matching the suffix of a
+    // longer attribute such as `EventSourceName` would read the wrong value.
+    let pos = upper_header.match_indices(&needle).find_map(|(pos, _)| {
+        (pos == 0 || header.as_bytes()[pos - 1].is_ascii_whitespace()).then_some(pos)
+    })?;
     let after = &header[pos + needle.len()..];
     let quote = after.chars().next()?;
     if quote != '"' && quote != '\'' {
@@ -920,6 +927,21 @@ mod tests {
         assert!(line.contains("stopped responding & recovered"));
         assert!(line.contains("extra"));
         assert!(!line.contains('\n'));
+    }
+
+    #[test]
+    fn attribute_lookup_ignores_suffix_names_and_respects_utf8_boundary() {
+        let suffix = "<Provider EventSourceName='Wrong' Name='Display'/>";
+        assert_eq!(
+            attribute_value(suffix, "<Provider", "Name").as_deref(),
+            Some("Display")
+        );
+        let padding = "界".repeat(700);
+        let long = format!("<Provider Name='Display' Note='{padding}'/>");
+        assert_eq!(
+            attribute_value(&long, "<Provider", "Name").as_deref(),
+            Some("Display")
+        );
     }
 
     #[test]

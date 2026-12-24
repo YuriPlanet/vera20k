@@ -696,7 +696,11 @@ unsafe fn capture_exception(info: *mut ExceptionPointers) {
     };
     let mut report = [0u8; 512];
     let mut report_len = 0usize;
-    push_bytes(&mut report, &mut report_len, b"event=native-crash code=");
+    push_bytes(
+        &mut report,
+        &mut report_len,
+        b"status=crash\nevent=native-crash code=",
+    );
     push_hex(&mut report, &mut report_len, code as u64);
     push_bytes(&mut report, &mut report_len, b" addr=");
     push_hex(&mut report, &mut report_len, address as usize as u64);

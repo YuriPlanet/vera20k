@@ -772,6 +772,7 @@ impl WatchdogTracker {
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 struct WatchdogHandle {
     stop: Arc<(Mutex<bool>, Condvar)>,
+    finished: Arc<(Mutex<bool>, Condvar)>,
     thread: std::thread::JoinHandle<()>,
 }
 
@@ -798,7 +799,9 @@ fn start_native_watchdog() {
     store_stamp(&HEARTBEATS.main_turn, now_stamp());
     crate::util::observability::store_phase_if_background(Phase::Loading);
     let stop = Arc::new((Mutex::new(false), Condvar::new()));
+    let finished = Arc::new((Mutex::new(false), Condvar::new()));
     let thread_stop = Arc::clone(&stop);
+    let thread_finished = Arc::clone(&finished);
     let thread = std::thread::Builder::new()
         .name("watchdog".to_owned())
         .spawn(move || {
@@ -866,9 +869,20 @@ fn start_native_watchdog() {
                     last_log_alert = None;
                 }
             }
+            let (done, wake_done) = &*thread_finished;
+            *done
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+            wake_done.notify_all();
         });
     match thread {
-        Ok(thread) => *slot = Some(WatchdogHandle { stop, thread }),
+        Ok(thread) => {
+            *slot = Some(WatchdogHandle {
+                stop,
+                finished,
+                thread,
+            });
+        }
         Err(error) => log::warn!("Could not start the watchdog thread: {error}"),
     }
 }
@@ -880,6 +894,8 @@ pub fn stop_watchdog() {
     stop_native_watchdog();
 }
 
+const WATCHDOG_STOP_WAIT: Duration = Duration::from_millis(500);
+
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 fn stop_native_watchdog() {
     let handle = watchdog_slot()
@@ -887,11 +903,30 @@ fn stop_native_watchdog() {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .take();
     if let Some(handle) = handle {
-        let (lock, wake) = &*handle.stop;
-        *lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
-        wake.notify_all();
+        stop_watchdog_handle(handle, WATCHDOG_STOP_WAIT);
+    }
+}
+
+/// Ask the watchdog to stop and wait for it with a bound. A thread blocked in
+/// emergency disk I/O or another stuck call is detached instead of blocking
+/// the game's shutdown; a normal shutdown wakes and joins almost immediately.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn stop_watchdog_handle(handle: WatchdogHandle, wait: Duration) {
+    let (lock, wake) = &*handle.stop;
+    *lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+    wake.notify_all();
+    let (finished_lock, finished_wake) = &*handle.finished;
+    let finished = finished_lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (finished, _) = finished_wake
+        .wait_timeout_while(finished, wait, |finished| !*finished)
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let completed = *finished;
+    drop(finished);
+    if completed {
         let _ = handle.thread.join();
     }
 }
@@ -1013,6 +1048,30 @@ mod tests {
         let recovered = tracker.observe(None, base + Duration::from_secs(32));
         assert!(matches!(recovered, Some(WatchdogEvent::Recovered { .. })));
         assert_eq!(tracker.observe(None, base + Duration::from_secs(33)), None);
+    }
+
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    #[test]
+    fn stopping_a_stuck_watchdog_handle_is_bounded() {
+        let stop = Arc::new((Mutex::new(false), Condvar::new()));
+        let finished = Arc::new((Mutex::new(false), Condvar::new()));
+        let thread = std::thread::spawn(|| std::thread::sleep(Duration::from_secs(2)));
+        let handle = WatchdogHandle {
+            stop: Arc::clone(&stop),
+            finished,
+            thread,
+        };
+        let started = Instant::now();
+        stop_watchdog_handle(handle, Duration::from_millis(30));
+        let elapsed = started.elapsed();
+        assert!(
+            *stop
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        );
+        assert!(elapsed >= Duration::from_millis(30));
+        assert!(elapsed < Duration::from_secs(1));
     }
 
     #[test]

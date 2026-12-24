@@ -82,27 +82,28 @@ fn parse_export_args(args: &[OsString]) -> Result<ExportArgs, String> {
     };
     let mut saw_export = false;
     for raw in args {
-        let arg = raw.to_string_lossy();
-        match arg.as_ref() {
-            "--export-diagnostics" => {
-                if saw_export {
-                    return Err("--export-diagnostics was given more than once".to_owned());
-                }
-                saw_export = true;
+        if raw == "--export-diagnostics" {
+            if saw_export {
+                return Err("--export-diagnostics was given more than once".to_owned());
             }
-            "--quiet" => parsed.quiet = true,
-            "--include-replay" => parsed.include_replay = true,
-            other if other.starts_with('-') => {
+            saw_export = true;
+        } else if raw == "--quiet" {
+            parsed.quiet = true;
+        } else if raw == "--include-replay" {
+            parsed.include_replay = true;
+        } else {
+            let lossy = raw.to_string_lossy();
+            if lossy.starts_with('-') {
                 return Err(format!(
-                    "unexpected option for --export-diagnostics: {other}"
+                    "unexpected option for --export-diagnostics: {lossy}"
                 ));
             }
-            other => {
-                if parsed.destination.is_some() {
-                    return Err("only one output directory may be given".to_owned());
-                }
-                parsed.destination = Some(PathBuf::from(other));
+            if parsed.destination.is_some() {
+                return Err("only one output directory may be given".to_owned());
             }
+            // Keep the original OsString: a non-UTF-8 directory name is still
+            // a valid path on Unix and on Windows (unpaired surrogates).
+            parsed.destination = Some(PathBuf::from(raw));
         }
     }
     if !saw_export {
@@ -939,6 +940,26 @@ mod tests {
             .collect();
         assert!(parse_export_args(&bad).is_err());
         assert!(try_export_cli(&[OsString::from("vera20k.exe")]).is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cli_parser_preserves_non_unicode_destination() {
+        use std::os::windows::ffi::OsStringExt;
+        let raw = OsString::from_wide(&[0x006F, 0x0075, 0x0074, 0xD800]);
+        let args = [OsString::from("--export-diagnostics"), raw.clone()];
+        let parsed = parse_export_args(&args).expect("parse");
+        assert_eq!(parsed.destination, Some(PathBuf::from(raw)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cli_parser_preserves_non_utf8_destination() {
+        use std::os::unix::ffi::OsStringExt;
+        let raw = OsString::from_vec(vec![b'o', b'u', b't', 0xFF]);
+        let args = [OsString::from("--export-diagnostics"), raw.clone()];
+        let parsed = parse_export_args(&args).expect("parse");
+        assert_eq!(parsed.destination, Some(PathBuf::from(raw)));
     }
 
     #[test]

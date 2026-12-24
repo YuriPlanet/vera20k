@@ -13,6 +13,7 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 static SIGNAL_FD: AtomicI32 = AtomicI32::new(-1);
+static REPORT_FD: AtomicI32 = AtomicI32::new(-1);
 static HANDLER_ACTIVE: AtomicBool = AtomicBool::new(false);
 #[cfg(target_os = "linux")]
 static IMAGE_BIAS: AtomicUsize = AtomicUsize::new(0);
@@ -197,6 +198,15 @@ extern "C" fn signal_handler(
             let _ = libc::fsync(fd);
         }
     }
+    let report_fd = REPORT_FD.load(Ordering::Acquire);
+    if report_fd >= 0 {
+        let marker = b"\nstatus=crash\n";
+        unsafe {
+            let _ = libc::write(report_fd, marker.as_ptr().cast(), marker.len());
+            let _ = libc::write(report_fd, buffer.as_ptr().cast(), len);
+            let _ = libc::fsync(report_fd);
+        }
+    }
     #[cfg(target_os = "linux")]
     unsafe {
         libc::syscall(libc::SYS_exit_group, 128 + signal);
@@ -220,6 +230,18 @@ pub fn install(crash_dir: &Path) {
     // Keep the descriptor open for the lifetime of the process; the signal
     // handler writes to it directly.
     std::mem::forget(file);
+    // The crash report was written with `status=running` at startup. Append
+    // the terminal status from the handler as well, using the same
+    // async-signal-safe raw `write` on a pre-opened descriptor.
+    let report_path = crash_dir.join("report.txt");
+    if let Ok(report) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&report_path)
+    {
+        REPORT_FD.store(report.as_raw_fd(), Ordering::Release);
+        std::mem::forget(report);
+    }
 
     unsafe {
         let mut stack: libc::stack_t = std::mem::zeroed();

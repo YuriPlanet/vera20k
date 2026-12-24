@@ -227,8 +227,11 @@ downloadLog?.addEventListener('click', () => {
     const link = document.createElement('a');
     link.href = url;
     link.download = 'vera20k-browser-log.txt';
+    document.body.appendChild(link);
     link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
+    link.remove();
+    // Keep the object URL alive until the browser has started the download.
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
 function setStatus(tone, key, ...args) {

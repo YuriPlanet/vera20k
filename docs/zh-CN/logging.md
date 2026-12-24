@@ -166,7 +166,8 @@ token/password 字段替换为 `<redacted>`。二进制 minidump 按原样复制
 1. 在 `logs/ra2.log` 搜索 `watchdog`（哪个组件停滞、停了多久）以及 `dropped`、
    `error queue overflowed`、`diagnostic mode auto-disabled`。
 2. 看 `logs/crashes/<latest>/report.txt` 的 `event`、`dump_status`、`diagnostic`、
-   心跳 JSON 和日志不完整标记。
+   心跳 JSON 和日志不完整标记。开头一行是 `status=running`，之后追加或重写的
+   `status=`（`crash`、`panic`、`clean` 或 `unclean`）才是本次运行的最终状态。
 3. 打开 `logs/crashes/<latest>/system.txt`，核对 UTC 查询窗口、数据源和匹配到的
    GPU/显示事件（或明确的无匹配/不可用原因），再对照 GPU 驱动版本、厂商修复和已知
    Xid/TDR 报告。

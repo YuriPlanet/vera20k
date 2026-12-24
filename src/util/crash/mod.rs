@@ -284,6 +284,7 @@ fn ensure_previous_crash_artifacts(
     } else if let Ok(existing) = fs::read_to_string(&report)
         && !existing.contains("status=unclean")
         && !existing.contains("event=native-crash")
+        && !existing.contains("event=native-signal")
         && !existing.contains("event=panic")
     {
         if let Err(error) = OpenOptions::new().append(true).open(&report).and_then(|mut f| {
@@ -383,6 +384,12 @@ fn build_report(runtime: &Runtime, event: &str, dump_status: &str, panic_summary
     } else {
         "pending (collected on next startup when available)"
     };
+    let status = match event {
+        "running" => "running",
+        "clean-exit" => "clean",
+        "panic" => "panic",
+        _ => "crash",
+    };
     report.push_str(&format!(
         "run_id={}\nlog_name={}\nstarted_at={}\nversion={}\nbuild_hash={}\nos={}\narch={}\npid={}\nstatus={}\nevent={}\ndump_status={}\ndiagnostic={}\ntail_note=tail mirror is appended by the log writer and may miss the last buffered batch\nsystem_events={}\nsystem_evidence={}\nreplay=none (only a replay path is recorded by default)\n",
         runtime.run_id,
@@ -393,7 +400,7 @@ fn build_report(runtime: &Runtime, event: &str, dump_status: &str, panic_summary
         std::env::consts::OS,
         std::env::consts::ARCH,
         std::process::id(),
-        if event == "panic" { "panic" } else { "crash" },
+        status,
         event,
         dump_status,
         crate::util::diagnostics::is_active(),
@@ -426,14 +433,15 @@ fn refresh_report(runtime: &Runtime, event: &str, dump_status: &str, panic_summa
         .report_lock
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Err(error) = fs::create_dir_all(&runtime.crash_dir) {
-        let _ = error;
+    write_report_locked(runtime, event, dump_status, panic_summary);
+}
+
+fn write_report_locked(runtime: &Runtime, event: &str, dump_status: &str, panic_summary: &str) {
+    if fs::create_dir_all(&runtime.crash_dir).is_err() {
         return;
     }
     let report = build_report(runtime, event, dump_status, panic_summary);
-    if let Err(error) = fs::write(runtime.crash_dir.join("report.txt"), report) {
-        let _ = error;
-    }
+    let _ = fs::write(runtime.crash_dir.join("report.txt"), report);
 }
 
 /// Run `action` while holding the current run's report lock, so a panic report
@@ -621,6 +629,22 @@ impl Runtime {
             return;
         }
         self.write_session(true);
+        // Record the clean exit in this run's report so diagnostics exported
+        // after the game closes do not show it as still running. A panic
+        // report, even from a worker that the main thread survived, stays a
+        // panic report and is never overwritten by a clean exit.
+        let _guard = self
+            .report_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let has_panic = !self
+            .panic_files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty();
+        if !has_panic {
+            write_report_locked(self, "clean-exit", "not-needed", "");
+        }
     }
 }
 
@@ -995,6 +1019,7 @@ mod tests {
         );
         refresh_report(&runtime, "panic", "skipped: rust panic", "summary");
         let report = fs::read_to_string(runtime.crash_dir.join("report.txt")).unwrap();
+        assert!(report.contains("status=panic\n"));
         assert!(report.contains("event=panic"));
         assert!(report.contains("panic_files="));
         assert!(report.contains("panic-"));
@@ -1055,7 +1080,13 @@ mod tests {
         let log_path = dir.join("ra2.log");
         let now = SystemTime::now();
         let (runtime, start) = start_in(&dir, "ra2", "ra2", &log_path, now);
+        let report = fs::read_to_string(runtime.crash_dir.join("report.txt")).unwrap();
+        assert!(report.contains("status=running\n"));
+        assert!(report.contains("event=running\n"));
         runtime.mark_clean();
+        let report = fs::read_to_string(runtime.crash_dir.join("report.txt")).unwrap();
+        assert!(report.contains("status=clean\n"));
+        assert!(report.contains("event=clean-exit\n"));
         let session: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&runtime.session_path).unwrap()).unwrap();
         assert_eq!(session["clean"], true);
@@ -1071,6 +1102,53 @@ mod tests {
                 .all(|warning| !warning.contains("did not exit cleanly"))
         );
         assert!(next_start.system_events.is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn clean_exit_keeps_a_worker_panic_report() {
+        let dir = temp_log_dir("clean-after-panic");
+        let log_path = dir.join("ra2.log");
+        let (runtime, _start) = start_in(&dir, "ra2", "ra2", &log_path, SystemTime::now());
+        let panic_file = runtime
+            .record_panic_file("worker panic", "backtrace", "worker", true)
+            .expect("panic file");
+        assert!(panic_file.exists());
+        refresh_report(
+            &runtime,
+            "panic",
+            "skipped: rust panic (no minidump requested)",
+            "thread=worker first=true",
+        );
+        runtime.mark_clean();
+        let report = fs::read_to_string(runtime.crash_dir.join("report.txt")).unwrap();
+        assert!(report.contains("status=panic\n"));
+        assert!(report.contains("event=panic\n"));
+        assert!(!report.contains("event=clean-exit"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn native_signal_report_is_not_downgraded_to_unclean() {
+        let dir = temp_log_dir("native-signal");
+        let log_path = dir.join("ra2.log");
+        let now = SystemTime::now();
+        let (runtime, _start) = start_in(&dir, "ra2", "ra2", &log_path, now);
+        let report_path = runtime.crash_dir.join("report.txt");
+        let mut report = fs::read_to_string(&report_path).unwrap();
+        report.push_str("\nstatus=crash\nevent=native-signal signal=11\n");
+        fs::write(&report_path, report).unwrap();
+        let (_next, next_start) =
+            start_in(&dir, "ra2", "ra2", &log_path, now + Duration::from_secs(2));
+        assert!(
+            next_start
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("did not exit cleanly"))
+        );
+        let report = fs::read_to_string(&report_path).unwrap();
+        assert!(report.contains("event=native-signal"));
+        assert!(!report.contains("status=unclean"));
         fs::remove_dir_all(dir).unwrap();
     }
 
