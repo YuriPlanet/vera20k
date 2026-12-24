@@ -3486,6 +3486,257 @@ fn jumpjet_hold_fixture() -> (Simulation, RuleSet, u64, (i16, i16)) {
     (sim, rules, id, cell)
 }
 
+fn jumpjet_descend_fixture_rules() -> RuleSet {
+    RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=ROCKETCRUISE\n\
+         [ROCKETCRUISE]\nStrength=100\nSpeed=80\nSight=5\n",
+    ))
+    .unwrap()
+}
+
+fn spawn_descending_jumpjet(sim: &mut Simulation, rules: &RuleSet) -> u64 {
+    let id = sim
+        .spawn_object("ROCKETCRUISE", "Americans", 24, 24, 0, rules)
+        .expect("jumpjet");
+    let start = DriveCoord {
+        x: 24 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 500,
+    };
+    let destination = DriveCoord {
+        x: start.x,
+        y: start.y,
+        z: 0,
+    };
+    let mut loco = LocomotorState::for_test_kind(LocomotorKind::Jumpjet);
+    let runtime = loco.jumpjet_runtime_mut().expect("jumpjet runtime");
+    runtime.link(&crate::rules::jumpjet_params::JumpjetParams {
+        turn_rate: 4,
+        speed: crate::util::fixed_math::SimFixed::from_num(14),
+        climb: 5.0,
+        crash: 5.0,
+        height: 500,
+        accel: 2.0,
+        wobbles: 0.15,
+        deviation: 40,
+        no_wobbles: false,
+    });
+    let mut flight = runtime.flight();
+    flight.facing_mut().snap(0, 0);
+    flight.set_target_height_for_test(0);
+    flight.set_current_speed_bits_for_test(0.0_f64.to_bits());
+    *runtime = runtime
+        .clone()
+        .with_phase_for_test(crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_DESCEND)
+        .with_moving_for_test(true)
+        .with_destination_for_test(destination)
+        .with_flight_for_test(flight)
+        .with_landing_latched_for_test(true);
+    let entity = sim.substrate.entities.get_mut(id).unwrap();
+    entity.locomotor = Some(loco);
+    entity.position.put_location(start);
+    Simulation::aircraft_tracker_add(&sim.session, &mut sim.substrate, id);
+    id
+}
+
+fn jumpjet_descend_fixture() -> (Simulation, RuleSet, u64) {
+    use crate::sim::arena_fixture::rival_arena_with_size;
+    let rules = jumpjet_descend_fixture_rules();
+    let mut sim = rival_arena_with_size(&rules, 0xC7, 128);
+    let id = spawn_descending_jumpjet(&mut sim, &rules);
+    (sim, rules, id)
+}
+
+#[test]
+fn active_jumpjet_descend_mark_pair_replays_in_deferred_order_and_matches_serial() {
+    let (mut sim, rules, id) = jumpjet_descend_fixture();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    assert!(sim.substrate.entities.status(id).unwrap().cell_marked());
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
+    assert_eq!(plans.deferred(), &[0]);
+    let step = plans
+        .planned_jumpjet(0)
+        .expect("a latched mid-air descent records its Mark pair")
+        .clone();
+    assert!(step.mark_remove);
+    assert!(step.mark_put);
+    assert_eq!(
+        step.runtime.phase(),
+        crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_DESCEND
+    );
+    assert_eq!(step.location.z, 495);
+    assert!(
+        sim.substrate.entities.status(id).unwrap().cell_marked(),
+        "planning must not remove the cell mark"
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .position
+            .exact_z_leptons(),
+        Some(500),
+        "planning must not commit the descent altitude"
+    );
+    assert!(crate::sim::world::apply_planned_jumpjet_step(
+        &mut sim,
+        id,
+        slot,
+        &step,
+        &rules,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    assert!(sim.substrate.entities.status(id).unwrap().cell_marked());
+
+    let (mut serial, serial_rules, serial_id) = jumpjet_descend_fixture();
+    serial
+        .tick_air_movement_with_cell_lists_one(
+            serial_id,
+            &serial_rules,
+            Some(serial_rules.overlay_registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(
+        (
+            actual.position.rx(),
+            actual.position.ry(),
+            actual.position.exact_z_leptons()
+        ),
+        (
+            expected.position.rx(),
+            expected.position.ry(),
+            expected.position.exact_z_leptons()
+        )
+    );
+    assert_eq!(
+        actual
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .jumpjet_runtime()
+            .unwrap(),
+        expected
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .jumpjet_runtime()
+            .unwrap()
+    );
+    assert_eq!(actual.foot_speed, expected.foot_speed);
+    assert_eq!(
+        sim.substrate.entities.status(id).unwrap().cell_marked(),
+        serial
+            .substrate
+            .entities
+            .status(serial_id)
+            .unwrap()
+            .cell_marked()
+    );
+    assert_eq!(
+        sim.substrate.raw_cell_occupation.ground_bits(24, 24),
+        serial.substrate.raw_cell_occupation.ground_bits(24, 24)
+    );
+    assert_eq!(
+        sim.substrate.raw_cell_occupation.deck_bits(24, 24),
+        serial.substrate.raw_cell_occupation.deck_bits(24, 24)
+    );
+}
+
+#[test]
+fn jumpjet_descend_after_earlier_deferred_mover_stays_serial() {
+    use crate::sim::arena_fixture::rival_arena_with_size;
+    let rules = jumpjet_descend_fixture_rules();
+    let mut sim = rival_arena_with_size(&rules, 0xC7, 128);
+    let descend_id = spawn_descending_jumpjet(&mut sim, &rules);
+    let deferred_id = spawn_moving_jumpjet(&mut sim, &rules);
+    let descend_slot = sim
+        .substrate
+        .entities
+        .get_in_hot_slot(descend_id)
+        .unwrap()
+        .0;
+    let deferred_slot = sim
+        .substrate
+        .entities
+        .get_in_hot_slot(deferred_id)
+        .unwrap()
+        .0;
+    let candidates = [
+        MoveCandidate::new(deferred_id, deferred_slot, false),
+        MoveCandidate::new(descend_id, descend_slot, false),
+    ];
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
+    assert_eq!(committed_candidates[1].outcome, Motion::Skipped);
+    assert_eq!(plans.deferred(), &[0, 1]);
+    assert!(
+        plans.planned_jumpjet(1).is_none(),
+        "an earlier deferred mover keeps the descent Mark pair in the serial loop"
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(descend_id)
+            .unwrap()
+            .position
+            .exact_z_leptons(),
+        Some(500)
+    );
+    assert!(
+        sim.substrate
+            .entities
+            .status(descend_id)
+            .unwrap()
+            .cell_marked()
+    );
+}
+
 #[test]
 fn active_jumpjet_hold_arrival_releases_air_slot_in_deferred_order_and_matches_serial() {
     let (mut sim, rules, id, cell) = jumpjet_hold_fixture();

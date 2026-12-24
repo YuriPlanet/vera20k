@@ -60,6 +60,10 @@ pub(crate) struct JumpjetStepPlan {
     /// The location step moves OpenTopped riders or a parasite follower, so
     /// the deferred commit replays `foot_set_location` after the fields commit.
     pub(crate) follows_tail: bool,
+    /// A lifted phase takes the owner off the cell lists before its Location
+    /// write and puts it back afterwards (Update's Mark pair).
+    pub(crate) mark_remove: bool,
+    pub(crate) mark_put: bool,
 }
 
 impl JumpjetStepPlan {
@@ -69,6 +73,8 @@ impl JumpjetStepPlan {
             || self.arrival_notify
             || self.release_air_slot.is_some()
             || self.follows_tail
+            || self.mark_remove
+            || self.mark_put
     }
 }
 
@@ -89,6 +95,8 @@ struct JumpjetPlanHost<'a> {
     visibility_writes: bool,
     arrival_notify: bool,
     release_air_slot: Option<(i16, i16)>,
+    mark_remove: bool,
+    mark_put: bool,
 }
 
 impl JumpjetPlanHost<'_> {
@@ -161,8 +169,9 @@ impl JumpjetPlanHost<'_> {
 }
 
 /// Plan one Jumpjet Process frame without touching the world. Same-cell pure
-/// translation, side-effect-free cell crossings and Hold transitions whose
-/// air-slot release is deferred are accepted; arrivals, callbacks,
+/// translation, side-effect-free cell crossings, Hold transitions whose
+/// air-slot release is deferred and a latched mid-air descent whose Mark pair
+/// and Location write are deferred are accepted; arrivals, callbacks,
 /// tracker/visibility writes and any other cell-change tail write reject the
 /// plan.
 pub(crate) fn plan_jumpjet_step(
@@ -175,6 +184,7 @@ pub(crate) fn plan_jumpjet_step(
     let phase_runs = match initial_phase {
         STATE_TRANSLATE => runtime.moving() && runtime.is_moving_now(),
         STATE_HOLD => runtime.moving(),
+        STATE_DESCEND => runtime.moving() && runtime.landing_latched(),
         _ => false,
     };
     if !phase_runs {
@@ -231,13 +241,17 @@ pub(crate) fn plan_jumpjet_step(
         visibility_writes: false,
         arrival_notify: false,
         release_air_slot: None,
+        mark_remove: false,
+        mark_put: false,
     };
     let mut next = runtime.clone();
     let state = jumpjet_flight::process(&mut next, &mut host);
-    let arrival = state == STATE_DESCEND && next.phase() == STATE_DESCEND;
+    let arrival =
+        initial_phase != STATE_DESCEND && state == STATE_DESCEND && next.phase() == STATE_DESCEND;
     let state_allowed = match initial_phase {
         STATE_TRANSLATE => state == STATE_TRANSLATE || arrival,
         STATE_HOLD => state == STATE_HOLD || arrival,
+        STATE_DESCEND => state == STATE_DESCEND && next.phase() == STATE_DESCEND,
         _ => false,
     };
     if host.failed.get()
@@ -254,6 +268,9 @@ pub(crate) fn plan_jumpjet_step(
     // deferred commit replays the shared tail after the Location write.
     let start_cell = host.cell_of_xy([xy[0], xy[1]]);
     let end_cell = host.cell_of_xy([host.location[0], host.location[1]]);
+    if initial_phase == STATE_DESCEND && start_cell != end_cell {
+        return None;
+    }
     let mut cell_tail = false;
     if start_cell != end_cell {
         if status.cell_marked() {
@@ -290,6 +307,8 @@ pub(crate) fn plan_jumpjet_step(
         arrival_notify: host.arrival_notify,
         release_air_slot: host.release_air_slot,
         follows_tail: has_followers && host.location != [xy[0], xy[1], z],
+        mark_remove: host.mark_remove,
+        mark_put: host.mark_put,
     })
 }
 
@@ -352,10 +371,16 @@ pub(crate) fn apply_planned_jumpjet_step(
     let cell_changed = old_cell.is_some_and(|(x, y)| {
         (i32::from(x), i32::from(y)) != (i32::from(new_cell.0), i32::from(new_cell.1))
     });
+    if step.mark_remove {
+        sim.foot_mark_remove(id, rules, Some(rules.overlay_registry()));
+    }
     if cell_changed && let Some(old_cell) = old_cell {
         sim.jumpjet_pick_up_before_cell_change(id, old_cell, rules);
     }
     if !commit_jumpjet_step_fields(&mut sim.substrate.entities, slot, id, step, binary_frame) {
+        if step.mark_remove && step.mark_put {
+            sim.foot_mark_put(id, rules, Some(rules.overlay_registry()));
+        }
         return false;
     }
     if step.follows_tail {
@@ -366,6 +391,9 @@ pub(crate) fn apply_planned_jumpjet_step(
             rules,
             &sim.interner,
         );
+    }
+    if step.mark_put {
+        sim.foot_mark_put(id, rules, Some(rules.overlay_registry()));
     }
     if cell_changed {
         sim.jumpjet_after_cell_change(id, rules);
@@ -765,8 +793,39 @@ impl JumpjetFlightHost for JumpjetPlanHost<'_> {
     fn crash_relocate(&mut self, _coord: [i32; 3]) {
         self.failed.set(true);
     }
-    fn mark(&mut self, _put: bool) {
-        self.failed.set(true);
+    fn mark(&mut self, put: bool) {
+        if self.failed.get() {
+            return;
+        }
+        let in_limbo = self
+            .entry
+            .entities
+            .status(self.id)
+            .is_some_and(|status| status.in_limbo());
+        if in_limbo {
+            return;
+        }
+        if put {
+            if self.marked {
+                return;
+            }
+            if self.mark_put {
+                self.failed.set(true);
+                return;
+            }
+            self.marked = true;
+            self.mark_put = true;
+        } else {
+            if !self.marked {
+                return;
+            }
+            if self.mark_remove {
+                self.failed.set(true);
+                return;
+            }
+            self.marked = false;
+            self.mark_remove = true;
+        }
     }
     fn crash_impact(&mut self) {
         self.failed.set(true);
