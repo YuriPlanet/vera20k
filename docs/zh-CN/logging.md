@@ -29,7 +29,8 @@ VERA20k 每次运行写一份当前日志。桌面版与 Android 位于 VERA20k 
   一次启动中清理；超过 7 天的 `capture-*` 与 `map-picture-*` 崩溃目录会在之后的
   主游戏或捕获启动中清理。
 - `logs/session.json` 与 `logs/crashes/<run>/` —— 本次会话标记和崩溃报告
-  （`report.txt`、`meta.json`、`ra2-tail.log`，Windows 可用时还有 minidump）。
+  （`report.txt`、`meta.json`、`ra2-tail.log`，Windows 可用时还有 minidump；
+  卡死时另有 `hang-<n>.txt` 与 Windows 转储 `hang-<n>.dmp`）。
   上次未正常退出的会话会在下次启动时报告。
 
 ## 原生崩溃捕获
@@ -50,6 +51,16 @@ MSVC UCRT 的顶层异常过滤函数 `_seh_filter_exe` 接住：只有内部 SE
 器不会等待用户点击；辅助进程在设置目录的语言加载前启动，所以窗口使用系统语言。
 `std::process::abort()` 使用 Windows fast-fail，会绕过用户态异常处理器：下次启动
 仍能识别未正常退出，但不会生成 minidump。
+
+卡死没有异常可抓，由 watchdog 单独记录：主循环超过 10 秒无心跳（Loading 阶段或
+`sim_expected_long` 的模拟超过 30 秒）且尚未恢复时，watchdog 会在本次运行的崩溃
+目录写入 `hang-<n>.txt`（包含卡死类别 `kind`、持续时间、阶段心跳快照和 `stall=`
+行），并请求同一个预启动的辅助进程为仍在运行的游戏写全线程转储
+`hang-<n>.dmp`。同一次连续卡死只捕获一次，恢复后再次卡死会生成新的序号文件；
+辅助进程写完卡死转储后继续等待后续真正的崩溃请求。转储失败、超时或跳过大小限制
+会写回 `hang-<n>.txt` 的 `dump_status=`；辅助进程不可用时尝试进程内转储。卡死捕获
+不会结束游戏或弹窗；Linux、macOS 与 Android 只写 `hang-<n>.txt`，不生成转储。
+模态对话框、最小化等待和正常退出阶段不会触发卡死捕获。
 
 Linux、macOS 与 Android 上，`SIGSEGV`、`SIGBUS`、`SIGILL`、`SIGFPE` 与 `SIGABRT`
 由信号处理器写入 `logs/crashes/<run>/signal.txt`（包含信号编号、`si_code`、

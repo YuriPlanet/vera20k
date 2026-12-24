@@ -39,8 +39,9 @@ VERA20k folder (the working directory, or the app's data folder on Android):
   by a later main-game or capture launch.
 - `logs/session.json` and `logs/crashes/<run>/` — the current session marker
   and crash reports (`report.txt`, `meta.json`, `ra2-tail.log`, minidump on
-  Windows where available). A session that did not exit cleanly is reported on
-  the next start.
+  Windows where available, plus `hang-<n>.txt` and a Windows `hang-<n>.dmp`
+  after a hang). A session that did not exit cleanly is reported on the next
+  start.
 
 ## Native crash capture
 
@@ -68,6 +69,21 @@ and it reads the system language because it starts before the settings
 folder's language is loaded. `std::process::abort()` uses Windows
 fast-fail, which bypasses user-mode exception handlers: the next start still
 reports the unclean session, but no minidump is written.
+
+A hang raises no exception, so the watchdog records it separately. When the
+main loop has no heartbeat for more than 10 seconds (30 seconds while loading
+or during a `sim_expected_long` simulation) and has not recovered, the
+watchdog writes `hang-<n>.txt` into this run's crash directory with the stall
+kind, duration, heartbeat snapshot and `stall=` line, and asks the same
+pre-started helper to write an all-thread dump `hang-<n>.dmp` of the still
+running game. Each continuous stall is captured once; a later stall after
+recovery gets a new sequence number. The helper continues serving later crash
+requests after writing the hang dump. Dump failures, timeouts and size-limit
+skips are recorded in `dump_status=` in `hang-<n>.txt`; when the helper is
+unavailable the game tries an in-process dump. Hang capture neither ends the
+game nor shows a dialog. Linux, macOS and Android write only `hang-<n>.txt`
+and no dump. Modal dialogs, sleeping and normal shutdown do not trigger hang
+capture.
 
 On Linux, macOS and Android, `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE` and
 `SIGABRT` are recorded by a signal handler in

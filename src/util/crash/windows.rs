@@ -9,7 +9,9 @@
 //! minimal signal line, publishes the exception code/address in shared memory,
 //! signals the helper, waits for completion (bounded), and only falls back to
 //! in-process `MiniDumpWriteDump` when the helper is missing, fails, or times
-//! out. Everything here is best-effort and never takes the logger lock.
+//! out. The same helper also handles live-process hang dump requests from the
+//! watchdog (`hang-<seq>.dmp`) and keeps waiting for a later real crash.
+//! Everything here is best-effort and never takes the logger lock.
 
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
@@ -58,9 +60,10 @@ static HELPER_AVAILABLE: AtomicBool = AtomicBool::new(false);
 static SHARED_VIEW: AtomicIsize = AtomicIsize::new(0);
 static SIGNAL_EVENT: AtomicIsize = AtomicIsize::new(0);
 static DONE_EVENT: AtomicIsize = AtomicIsize::new(0);
+static HANG_EVENT: AtomicIsize = AtomicIsize::new(0);
+static HANG_DONE_EVENT: AtomicIsize = AtomicIsize::new(0);
+static HANG_REQUEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static MINIDUMP_PATH: OnceLock<Vec<u16>> = OnceLock::new();
-static HELPER_MINIDUMP_TEMP: OnceLock<Vec<u16>> = OnceLock::new();
-static HELPER_MINIDUMP_FINAL: OnceLock<Vec<u16>> = OnceLock::new();
 /// Thread that installed the handlers. On MSVC its unhandled faults reach the
 /// UCRT `_seh_filter_exe` override instead of the vectored handler.
 static MAIN_THREAD_ID: AtomicU32 = AtomicU32::new(0);
@@ -144,6 +147,12 @@ struct CrashShared {
     /// dialog after writing the minidump, 0 for automation launches.
     show_dialog: u32,
     reserved: u32,
+    /// Result of the latest live-process hang dump request.
+    hang_status: i32, // >0 success (1 full, 2 lite), -1 failed, 3 skipped size limit
+    hang_flags: u32,
+    hang_error: u32,
+    hang_seq: u32,
+    hang_size: u64,
 }
 
 type VectoredExceptionHandler = Option<unsafe extern "system" fn(*mut ExceptionPointers) -> i32>;
@@ -443,11 +452,13 @@ unsafe fn write_minidump() -> (i32, u32, u32, u64) {
     }
 }
 
-fn shared_names(pid: u32) -> (Vec<u16>, Vec<u16>, Vec<u16>) {
+fn shared_names(pid: u32) -> (Vec<u16>, Vec<u16>, Vec<u16>, Vec<u16>, Vec<u16>) {
     (
         wide(&format!("Local\\VERA20K-crash-shm-{pid}")),
         wide(&format!("Local\\VERA20K-crash-signal-{pid}")),
         wide(&format!("Local\\VERA20K-crash-done-{pid}")),
+        wide(&format!("Local\\VERA20K-crash-hang-{pid}")),
+        wide(&format!("Local\\VERA20K-crash-hang-done-{pid}")),
     )
 }
 
@@ -457,7 +468,7 @@ fn spawn_helper(crash_dir: &Path, show_dialog: bool) -> bool {
         return false;
     };
     let pid = unsafe { GetCurrentProcessId() };
-    let (shm_name, signal_name, done_name) = shared_names(pid);
+    let (shm_name, signal_name, done_name, hang_name, hang_done_name) = shared_names(pid);
     let mapping = unsafe {
         CreateFileMappingW(
             INVALID_HANDLE_VALUE,
@@ -480,13 +491,19 @@ fn spawn_helper(crash_dir: &Path, show_dialog: bool) -> bool {
     }
     let signal_event = unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, signal_name.as_ptr()) };
     let done_event = unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, done_name.as_ptr()) };
-    if signal_event.is_null() || done_event.is_null() {
+    let hang_event = unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, hang_name.as_ptr()) };
+    let hang_done_event =
+        unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, hang_done_name.as_ptr()) };
+    if signal_event.is_null()
+        || done_event.is_null()
+        || hang_event.is_null()
+        || hang_done_event.is_null()
+    {
         unsafe {
-            if !signal_event.is_null() {
-                let _ = CloseHandle(signal_event);
-            }
-            if !done_event.is_null() {
-                let _ = CloseHandle(done_event);
+            for handle in [signal_event, done_event, hang_event, hang_done_event] {
+                if !handle.is_null() {
+                    let _ = CloseHandle(handle);
+                }
             }
             let _ = UnmapViewOfFile(view);
             let _ = CloseHandle(mapping);
@@ -529,8 +546,9 @@ fn spawn_helper(crash_dir: &Path, show_dialog: bool) -> bool {
     };
     if created == 0 {
         unsafe {
-            let _ = CloseHandle(signal_event);
-            let _ = CloseHandle(done_event);
+            for handle in [signal_event, done_event, hang_event, hang_done_event] {
+                let _ = CloseHandle(handle);
+            }
             let _ = UnmapViewOfFile(view);
             let _ = CloseHandle(mapping);
         }
@@ -545,6 +563,8 @@ fn spawn_helper(crash_dir: &Path, show_dialog: bool) -> bool {
     SHARED_VIEW.store(view as isize, Ordering::Release);
     SIGNAL_EVENT.store(signal_event as isize, Ordering::Release);
     DONE_EVENT.store(done_event as isize, Ordering::Release);
+    HANG_EVENT.store(hang_event as isize, Ordering::Release);
+    HANG_DONE_EVENT.store(hang_done_event as isize, Ordering::Release);
     HELPER_AVAILABLE.store(true, Ordering::Release);
     true
 }
@@ -600,6 +620,11 @@ const OFF_FLAGS: usize = 28;
 const OFF_ERROR: usize = 32;
 const OFF_SIZE: usize = 40;
 const OFF_DIALOG: usize = 48;
+const OFF_HANG_STATUS: usize = 56;
+const OFF_HANG_FLAGS: usize = 60;
+const OFF_HANG_ERROR: usize = 64;
+const OFF_HANG_SEQ: usize = 68;
+const OFF_HANG_SIZE: usize = 72;
 
 fn exception_details(info: *mut ExceptionPointers) -> (u32, *mut c_void) {
     if info.is_null() {
@@ -870,6 +895,93 @@ fn push_u32(buffer: &mut [u8; 512], len: &mut usize, value: u32) {
     push_u64(buffer, len, value as u64);
 }
 
+/// Ask the pre-started helper to write `hang-<seq>.dmp` for this still-running
+/// process. Returns a one-line status for `hang-<seq>.txt`; falls back to an
+/// in-process dump only when the helper is missing or reported a failure. A
+/// timed-out helper may still be writing the same file, so it is not raced.
+pub fn request_hang_dump(crash_dir: &Path, seq: u32) -> String {
+    let _guard = HANG_REQUEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let final_path = crash_dir.join(format!("hang-{seq}.dmp"));
+    let _ = std::fs::remove_file(&final_path);
+    let mut helper_attempted = false;
+    let mut helper_ok = false;
+    let mut helper_status = 0i32;
+    let mut helper_flags = 0u32;
+    let mut helper_error = 0u32;
+    let mut helper_size = 0u64;
+    let mut helper_timeout = false;
+    let view_raw = SHARED_VIEW.load(Ordering::Acquire);
+    if HELPER_AVAILABLE.load(Ordering::Acquire)
+        && view_raw != 0
+        && let (Some(hang_event), Some(hang_done_event)) = (
+            handle_from_atomic(&HANG_EVENT),
+            handle_from_atomic(&HANG_DONE_EVENT),
+        )
+    {
+        helper_attempted = true;
+        let view = view_raw as *mut CrashShared;
+        unsafe {
+            ResetEvent(hang_done_event);
+            write_shared_u32(view, OFF_HANG_SEQ, seq);
+            write_shared_i32(view, OFF_HANG_STATUS, 0);
+            write_shared_u32(view, OFF_HANG_FLAGS, 0);
+            write_shared_u32(view, OFF_HANG_ERROR, 0);
+            write_shared_u64(view, OFF_HANG_SIZE, 0);
+            std::sync::atomic::fence(Ordering::SeqCst);
+            SetEvent(hang_event);
+            let waited = WaitForSingleObject(hang_done_event, HELPER_WAIT_MS);
+            if waited == WAIT_OBJECT_0 {
+                helper_status = read_shared_i32(view, OFF_HANG_STATUS);
+                helper_flags = read_shared_u32(view, OFF_HANG_FLAGS);
+                helper_error = read_shared_u32(view, OFF_HANG_ERROR);
+                helper_size = read_shared_u64(view, OFF_HANG_SIZE);
+                helper_ok = helper_status == 1 || helper_status == 2;
+            } else {
+                helper_timeout = true;
+            }
+        }
+    }
+    if helper_ok {
+        return format!("ok (helper, flags={helper_flags:#x}, size={helper_size})");
+    }
+    if helper_attempted && !helper_timeout && helper_status == 3 {
+        return "skipped_size_limit reason=exceeds 64MB".to_owned();
+    }
+    if helper_timeout {
+        return format!(
+            "failed reason=helper timeout ({:.0}s)",
+            HELPER_WAIT_MS as f64 / 1000.0
+        );
+    }
+    let wide_file = wide_path(&final_path);
+    let (status, flags, error, size) = unsafe {
+        write_minidump_to(
+            &wide_file,
+            GetCurrentProcess(),
+            GetCurrentProcessId(),
+            std::ptr::null_mut(),
+        )
+    };
+    let helper_note = if helper_attempted {
+        if helper_status < 0 {
+            format!("; helper failed reason=GetLastError {helper_error:#x}")
+        } else {
+            format!("; helper status={helper_status}")
+        }
+    } else {
+        String::new()
+    };
+    match status {
+        1 | 2 => format!(
+            "ok (in-process best-effort fallback{helper_note}, flags={flags:#x}, size={size})"
+        ),
+        3 => format!("skipped_size_limit reason=exceeds 64MB helper_status={helper_status}"),
+        _ => format!("failed reason=GetLastError {error:#x}{helper_note}"),
+    }
+}
+
 pub fn install(crash_dir: &Path, show_dialog: bool) {
     let signal_path = crash_dir.join("signal.txt");
     let report_path = crash_dir.join("report.txt");
@@ -913,6 +1025,45 @@ fn install_handlers() {
     }
 }
 
+unsafe fn close_handles(handles: &[*mut c_void]) {
+    for &handle in handles {
+        if !handle.is_null() {
+            unsafe {
+                let _ = CloseHandle(handle);
+            }
+        }
+    }
+}
+
+fn write_helper_minidump(
+    temp: &[u16],
+    final_path: &[u16],
+    process: *mut c_void,
+    process_id: u32,
+) -> (i32, u32, u32, u64) {
+    let result = unsafe { write_minidump_to(temp, process, process_id, std::ptr::null_mut()) };
+    if result.0 == 1 || result.0 == 2 {
+        let moved = unsafe {
+            MoveFileExW(
+                temp.as_ptr(),
+                final_path.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING,
+            )
+        };
+        if moved == 0 {
+            let move_error = unsafe { GetLastError() };
+            unsafe {
+                let _ = DeleteFileW(temp.as_ptr());
+            }
+            (-1, result.1, move_error, 0)
+        } else {
+            result
+        }
+    } else {
+        result
+    }
+}
+
 /// Entry point for `vera20k --crash-helper <pid> <crash-dir>`.
 pub fn run_helper(
     parent_pid: u32,
@@ -921,32 +1072,39 @@ pub fn run_helper(
 ) -> i32 {
     let temp_path = wide_path(&crash_dir.join("minidump-helper.tmp"));
     let final_path = wide_path(&crash_dir.join("minidump.dmp"));
-    let _ = HELPER_MINIDUMP_TEMP.set(temp_path);
-    let _ = HELPER_MINIDUMP_FINAL.set(final_path);
-    let (shm_name, signal_name, done_name) = shared_names(parent_pid);
+    let (shm_name, signal_name, done_name, hang_name, hang_done_name) = shared_names(parent_pid);
     let mapping = unsafe { OpenFileMappingW(FILE_MAP_ALL_ACCESS, 0, shm_name.as_ptr()) };
     let signal_event = unsafe { OpenEventW(EVENT_ALL_ACCESS, 0, signal_name.as_ptr()) };
     let done_event = unsafe { OpenEventW(EVENT_ALL_ACCESS, 0, done_name.as_ptr()) };
-    if mapping.is_null() || signal_event.is_null() || done_event.is_null() {
+    let hang_event = unsafe { OpenEventW(EVENT_ALL_ACCESS, 0, hang_name.as_ptr()) };
+    let hang_done_event = unsafe { OpenEventW(EVENT_ALL_ACCESS, 0, hang_done_name.as_ptr()) };
+    if mapping.is_null()
+        || signal_event.is_null()
+        || done_event.is_null()
+        || hang_event.is_null()
+        || hang_done_event.is_null()
+    {
         unsafe {
-            if !mapping.is_null() {
-                let _ = CloseHandle(mapping);
-            }
-            if !signal_event.is_null() {
-                let _ = CloseHandle(signal_event);
-            }
-            if !done_event.is_null() {
-                let _ = CloseHandle(done_event);
-            }
+            close_handles(&[
+                mapping,
+                signal_event,
+                done_event,
+                hang_event,
+                hang_done_event,
+            ]);
         }
         return 2;
     }
     let view = unsafe { MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, CRASH_SHARED_SIZE) };
     if view.is_null() {
         unsafe {
-            let _ = CloseHandle(mapping);
-            let _ = CloseHandle(signal_event);
-            let _ = CloseHandle(done_event);
+            close_handles(&[
+                mapping,
+                signal_event,
+                done_event,
+                hang_event,
+                hang_done_event,
+            ]);
         }
         return 2;
     }
@@ -967,81 +1125,84 @@ pub fn run_helper(
             std::sync::atomic::fence(Ordering::SeqCst);
             let _ = SetEvent(done_event);
             let _ = UnmapViewOfFile(view);
-            let _ = CloseHandle(mapping);
-            let _ = CloseHandle(signal_event);
-            let _ = CloseHandle(done_event);
+            close_handles(&[
+                mapping,
+                signal_event,
+                done_event,
+                hang_event,
+                hang_done_event,
+            ]);
         }
         return 2;
     }
-    let handles = [signal_event as *mut c_void, process as *mut c_void];
-    let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
-    if wait == WAIT_OBJECT_0 {
-        let shared = view as *mut CrashShared;
-        let dialog_requested = read_shared_u32(shared, OFF_DIALOG) != 0;
-        let (status, flags, error, size) = if let (Some(temp), Some(final_path)) =
-            (HELPER_MINIDUMP_TEMP.get(), HELPER_MINIDUMP_FINAL.get())
-        {
-            let result =
-                unsafe { write_minidump_to(temp, process, parent_pid, std::ptr::null_mut()) };
-            if result.0 == 1 || result.0 == 2 {
-                let moved = unsafe {
-                    MoveFileExW(
-                        temp.as_ptr(),
-                        final_path.as_ptr(),
-                        MOVEFILE_REPLACE_EXISTING,
-                    )
-                };
-                if moved == 0 {
-                    let move_error = unsafe { GetLastError() };
-                    unsafe {
-                        let _ = DeleteFileW(temp.as_ptr());
-                    }
-                    (-1, result.1, move_error, 0)
-                } else {
-                    result
-                }
-            } else {
-                result
+    let handles = [
+        signal_event as *mut c_void,
+        hang_event as *mut c_void,
+        process as *mut c_void,
+    ];
+    let mut dialog = None;
+    loop {
+        let wait = unsafe { WaitForMultipleObjects(3, handles.as_ptr(), 0, INFINITE) };
+        if wait == WAIT_OBJECT_0 {
+            let shared = view as *mut CrashShared;
+            let dialog_requested = read_shared_u32(shared, OFF_DIALOG) != 0;
+            let (status, flags, error, size) =
+                write_helper_minidump(&temp_path, &final_path, process, parent_pid);
+            dialog = unsafe {
+                write_shared_i32(shared, OFF_STATUS, status);
+                write_shared_u32(shared, OFF_FLAGS, flags);
+                write_shared_u32(shared, OFF_ERROR, error);
+                write_shared_u64(shared, OFF_SIZE, size);
+                write_shared_u32(shared, OFF_STATE, 2);
+                std::sync::atomic::fence(Ordering::SeqCst);
+                let _ = SetEvent(done_event);
+                // The game is free to leave as soon as `done_event` is set;
+                // read the exception details for the dialog before unmapping.
+                dialog_requested.then(|| super::CrashDialogInfo {
+                    crash_dir: crash_dir.to_path_buf(),
+                    exception_code: read_shared_u32(shared, OFF_CODE),
+                    exception_address: read_shared_u64(shared, OFF_ADDR),
+                    thread_id: read_shared_u32(shared, OFF_TID),
+                    dump_status: status,
+                    dump_size: size,
+                })
+            };
+            break;
+        } else if wait == WAIT_OBJECT_0 + 1 {
+            let shared = view as *mut CrashShared;
+            unsafe {
+                let _ = ResetEvent(hang_event);
+            }
+            let seq = read_shared_u32(shared, OFF_HANG_SEQ);
+            let hang_temp = wide_path(&crash_dir.join(format!("hang-{seq}-helper.tmp")));
+            let hang_final = wide_path(&crash_dir.join(format!("hang-{seq}.dmp")));
+            let (status, flags, error, size) =
+                write_helper_minidump(&hang_temp, &hang_final, process, parent_pid);
+            unsafe {
+                write_shared_i32(shared, OFF_HANG_STATUS, status);
+                write_shared_u32(shared, OFF_HANG_FLAGS, flags);
+                write_shared_u32(shared, OFF_HANG_ERROR, error);
+                write_shared_u64(shared, OFF_HANG_SIZE, size);
+                std::sync::atomic::fence(Ordering::SeqCst);
+                let _ = SetEvent(hang_done_event);
             }
         } else {
-            (-1, 0u32, 0, 0)
-        };
-        let dialog = unsafe {
-            write_shared_i32(shared, OFF_STATUS, status);
-            write_shared_u32(shared, OFF_FLAGS, flags);
-            write_shared_u32(shared, OFF_ERROR, error);
-            write_shared_u64(shared, OFF_SIZE, size);
-            write_shared_u32(shared, OFF_STATE, 2);
-            std::sync::atomic::fence(Ordering::SeqCst);
-            let _ = SetEvent(done_event);
-            // The game is free to leave as soon as `done_event` is set; read
-            // the exception details for the dialog before unmapping.
-            let dialog = dialog_requested.then(|| super::CrashDialogInfo {
-                crash_dir: crash_dir.to_path_buf(),
-                exception_code: read_shared_u32(shared, OFF_CODE),
-                exception_address: read_shared_u64(shared, OFF_ADDR),
-                thread_id: read_shared_u32(shared, OFF_TID),
-                dump_status: status,
-                dump_size: size,
-            });
-            let _ = CloseHandle(process);
-            let _ = UnmapViewOfFile(view);
-            let _ = CloseHandle(mapping);
-            let _ = CloseHandle(signal_event);
-            let _ = CloseHandle(done_event);
-            dialog
-        };
-        if let Some(info) = dialog {
-            show_dialog(&info);
+            break;
         }
-        return 0;
     }
     unsafe {
         let _ = CloseHandle(process);
         let _ = UnmapViewOfFile(view);
-        let _ = CloseHandle(mapping);
-        let _ = CloseHandle(signal_event);
-        let _ = CloseHandle(done_event);
+        close_handles(&[
+            mapping,
+            signal_event,
+            done_event,
+            hang_event,
+            hang_done_event,
+        ]);
+    }
+    if let Some(info) = dialog {
+        show_dialog(&info);
     }
     0
 }
@@ -1089,6 +1250,20 @@ mod tests {
         assert_eq!(std::mem::offset_of!(CrashShared, last_error), OFF_ERROR);
         assert_eq!(std::mem::offset_of!(CrashShared, dump_size), OFF_SIZE);
         assert_eq!(std::mem::offset_of!(CrashShared, show_dialog), OFF_DIALOG);
+        assert_eq!(
+            std::mem::offset_of!(CrashShared, hang_status),
+            OFF_HANG_STATUS
+        );
+        assert_eq!(
+            std::mem::offset_of!(CrashShared, hang_flags),
+            OFF_HANG_FLAGS
+        );
+        assert_eq!(
+            std::mem::offset_of!(CrashShared, hang_error),
+            OFF_HANG_ERROR
+        );
+        assert_eq!(std::mem::offset_of!(CrashShared, hang_seq), OFF_HANG_SEQ);
+        assert_eq!(std::mem::offset_of!(CrashShared, hang_size), OFF_HANG_SIZE);
     }
 
     #[test]
@@ -1408,7 +1583,7 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         let pid = unsafe { GetCurrentProcessId() };
-        let (shm_name, signal_name, done_name) = shared_names(pid);
+        let (shm_name, signal_name, done_name, hang_name, hang_done_name) = shared_names(pid);
         let mapping = unsafe {
             CreateFileMappingW(
                 INVALID_HANDLE_VALUE,
@@ -1425,7 +1600,15 @@ mod tests {
         let signal_event =
             unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, signal_name.as_ptr()) };
         let done_event = unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, done_name.as_ptr()) };
-        assert!(!signal_event.is_null() && !done_event.is_null());
+        let hang_event = unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, hang_name.as_ptr()) };
+        let hang_done_event =
+            unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, hang_done_name.as_ptr()) };
+        assert!(
+            !signal_event.is_null()
+                && !done_event.is_null()
+                && !hang_event.is_null()
+                && !hang_done_event.is_null()
+        );
 
         let marker = dir.join("dialog.txt");
         let exe = std::env::current_exe().unwrap();
@@ -1450,6 +1633,27 @@ mod tests {
         unsafe {
             (*shared).magic = CRASH_SHARED_MAGIC;
             (*shared).state = 0;
+            write_shared_u32(shared, OFF_HANG_SEQ, 7);
+            write_shared_i32(shared, OFF_HANG_STATUS, 0);
+            write_shared_u32(shared, OFF_HANG_FLAGS, 0);
+            write_shared_u32(shared, OFF_HANG_ERROR, 0);
+            write_shared_u64(shared, OFF_HANG_SIZE, 0);
+            std::sync::atomic::fence(Ordering::SeqCst);
+            let _ = SetEvent(hang_event);
+        }
+        let hang_waited = unsafe { WaitForSingleObject(hang_done_event, 15_000) };
+        let hang_status = read_shared_i32(shared, OFF_HANG_STATUS);
+        let hang_size = read_shared_u64(shared, OFF_HANG_SIZE);
+        let hang_dump = dir.join("hang-7.dmp");
+        assert!(
+            hang_waited == WAIT_OBJECT_0 && (hang_status == 1 || hang_status == 2),
+            "helper did not finish a hang dump: wait={hang_waited} status={hang_status}"
+        );
+        assert!(hang_dump.is_file());
+        assert_eq!(std::fs::metadata(&hang_dump).unwrap().len(), hang_size);
+        assert!(!dir.join("hang-7-helper.tmp").exists());
+
+        unsafe {
             write_shared_u32(shared, OFF_DIALOG, 1);
             write_shared_u32(shared, OFF_CODE, 0xC000_0005);
             write_shared_u32(shared, OFF_TID, current_tid() as u32);
@@ -1478,6 +1682,8 @@ mod tests {
             let _ = CloseHandle(mapping);
             let _ = CloseHandle(signal_event);
             let _ = CloseHandle(done_event);
+            let _ = CloseHandle(hang_event);
+            let _ = CloseHandle(hang_done_event);
         }
         let dump = dir.join("minidump.dmp");
         assert!(
@@ -1511,7 +1717,7 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         let pid = u32::MAX - (std::process::id() % 10_000 + 1);
-        let (shm_name, signal_name, done_name) = shared_names(pid);
+        let (shm_name, signal_name, done_name, hang_name, hang_done_name) = shared_names(pid);
         let mapping = unsafe {
             CreateFileMappingW(
                 INVALID_HANDLE_VALUE,
@@ -1525,7 +1731,16 @@ mod tests {
         let signal_event =
             unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, signal_name.as_ptr()) };
         let done_event = unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, done_name.as_ptr()) };
-        assert!(!mapping.is_null() && !signal_event.is_null() && !done_event.is_null());
+        let hang_event = unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, hang_name.as_ptr()) };
+        let hang_done_event =
+            unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, hang_done_name.as_ptr()) };
+        assert!(
+            !mapping.is_null()
+                && !signal_event.is_null()
+                && !done_event.is_null()
+                && !hang_event.is_null()
+                && !hang_done_event.is_null()
+        );
 
         let (sender, receiver) = std::sync::mpsc::channel();
         let crash_dir = dir.clone();
@@ -1542,6 +1757,8 @@ mod tests {
             let _ = CloseHandle(mapping);
             let _ = CloseHandle(signal_event);
             let _ = CloseHandle(done_event);
+            let _ = CloseHandle(hang_event);
+            let _ = CloseHandle(hang_done_event);
         }
         std::fs::remove_dir_all(dir).unwrap();
     }

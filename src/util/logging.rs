@@ -243,7 +243,7 @@ fn prune_stale_capture_logs(dir: &Path, now: SystemTime) {
         let modified = metadata
             .modified()
             .ok()
-            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(u64::MAX, |since| since.as_secs());
         if modified < cutoff {
             let _ = fs::remove_file(&path);

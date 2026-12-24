@@ -858,6 +858,67 @@ impl WatchdogTracker {
 }
 
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+const HANG_DUMP_AFTER: Duration = Duration::from_secs(10);
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+const HANG_DUMP_AFTER_LONG: Duration = Duration::from_secs(30);
+
+/// Requests one hang diagnostics capture per continuous stall. The latch
+/// resets after recovery, so a later stall in the same run gets its own dump.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+#[derive(Default)]
+pub struct HangCaptureLatch {
+    requested: bool,
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+impl HangCaptureLatch {
+    pub fn observe(
+        &mut self,
+        observation: Option<StallObservation>,
+        snapshot: &StallSnapshot,
+    ) -> Option<(StallKind, Duration)> {
+        match observation {
+            Some(observation) => {
+                let threshold = if matches!(snapshot.main_phase, Phase::Loading)
+                    || snapshot.sim_expected_long
+                {
+                    HANG_DUMP_AFTER_LONG
+                } else {
+                    HANG_DUMP_AFTER
+                };
+                let age = Duration::from_nanos(observation.age_ns);
+                if !self.requested && age >= threshold {
+                    self.requested = true;
+                    Some((observation.kind, age))
+                } else {
+                    None
+                }
+            }
+            None => {
+                self.requested = false;
+                None
+            }
+        }
+    }
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn start_hang_capture(kind: StallKind, age: Duration, stall_line: String) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("hang-capture".to_owned())
+        .spawn(
+            move || match crate::util::crash::capture_hang(kind.label(), age, &stall_line) {
+                Ok(summary) => log::warn!(target: "watchdog", "{summary}"),
+                Err(error) => log::warn!(
+                    target: "watchdog",
+                    "could not capture hang diagnostics: {error}"
+                ),
+            },
+        )
+        .map(|_| ())
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 const LOG_WRITER_STALL_WATCH: Duration = Duration::from_secs(2);
 
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -898,6 +959,7 @@ fn start_native_watchdog() {
         .spawn(move || {
             let thresholds = Thresholds::default();
             let mut tracker = WatchdogTracker::new(&thresholds);
+            let mut hang_latch = HangCaptureLatch::default();
             let mut log_backlog_since: Option<Instant> = None;
             let mut last_log_alert: Option<Instant> = None;
             let (lock, wake) = &*thread_stop;
@@ -935,6 +997,15 @@ fn start_native_watchdog() {
                         );
                     }
                     None => {}
+                }
+                if let Some((kind, age)) = hang_latch.observe(observation, &snapshot) {
+                    let stall_line = format_stall(&snapshot, kind, age);
+                    if let Err(error) = start_hang_capture(kind, age, stall_line) {
+                        log::warn!(
+                            target: "watchdog",
+                            "could not start hang capture: {error}"
+                        );
+                    }
                 }
                 let backlog = crate::util::logging::log_queue_backlog();
                 crate::util::diagnostics::tick_watchdog(monotonic_millis());
@@ -1177,6 +1248,55 @@ mod tests {
         let recovered = tracker.observe(None, base + Duration::from_secs(32));
         assert!(matches!(recovered, Some(WatchdogEvent::Recovered { .. })));
         assert_eq!(tracker.observe(None, base + Duration::from_secs(33)), None);
+    }
+
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    #[test]
+    fn hang_capture_latch_triggers_once_and_resets_after_recovery() {
+        let thresholds = Thresholds::default();
+        let mut latch = HangCaptureLatch::default();
+        let at_9s = snapshot_stalled(Duration::from_secs(9));
+        let observation = classify(&at_9s, &thresholds).expect("main loop stall");
+        assert_eq!(latch.observe(Some(observation), &at_9s), None);
+
+        let at_10s = snapshot_stalled(Duration::from_secs(10));
+        let observation = classify(&at_10s, &thresholds).expect("main loop stall");
+        assert_eq!(
+            latch.observe(Some(observation), &at_10s),
+            Some((StallKind::MainLoop, Duration::from_secs(10)))
+        );
+        assert_eq!(latch.observe(Some(observation), &at_10s), None);
+        assert_eq!(latch.observe(None, &at_10s), None);
+        assert!(latch.observe(Some(observation), &at_10s).is_some());
+    }
+
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    #[test]
+    fn hang_capture_latch_waits_for_loading_and_expected_long_stalls() {
+        let thresholds = Thresholds::default();
+        let mut latch = HangCaptureLatch::default();
+
+        let mut loading = snapshot_stalled(Duration::from_secs(20));
+        loading.main_phase = Phase::Loading;
+        let observation = classify(&loading, &thresholds).expect("loading stall");
+        assert_eq!(latch.observe(Some(observation), &loading), None);
+        loading.main_turn_age_ns = duration_ns(Duration::from_secs(30));
+        loading.main_frame_age_ns = duration_ns(Duration::from_secs(30));
+        let observation = classify(&loading, &thresholds).expect("loading stall");
+        assert!(latch.observe(Some(observation), &loading).is_some());
+        assert_eq!(latch.observe(None, &loading), None);
+
+        let mut sim = snapshot_stalled(Duration::from_secs(20));
+        sim.sim_running = true;
+        sim.sim_expected_long = true;
+        sim.sim_age_ns = duration_ns(Duration::from_secs(20));
+        sim.sim_progress_age_ns = duration_ns(Duration::from_secs(20));
+        let observation = classify(&sim, &thresholds).expect("expected-long sim stall");
+        assert_eq!(latch.observe(Some(observation), &sim), None);
+        sim.sim_age_ns = duration_ns(Duration::from_secs(30));
+        sim.sim_progress_age_ns = duration_ns(Duration::from_secs(30));
+        let observation = classify(&sim, &thresholds).expect("expected-long sim stall");
+        assert!(latch.observe(Some(observation), &sim).is_some());
     }
 
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]

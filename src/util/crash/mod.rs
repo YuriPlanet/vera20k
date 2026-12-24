@@ -21,7 +21,7 @@ use crate::util::time::{SystemTime, UNIX_EPOCH};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// Crash directories kept for the main game before the oldest are removed.
@@ -357,7 +357,7 @@ fn prune_stale_aux_crash_dirs(dir: &Path, now: SystemTime) -> Vec<String> {
         let modified = metadata
             .modified()
             .ok()
-            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(u64::MAX, |since| since.as_secs());
         if modified >= cutoff {
             continue;
@@ -1031,6 +1031,78 @@ pub fn crash_directory() -> Option<PathBuf> {
     RUNTIME.get().map(|runtime| runtime.crash_dir.clone())
 }
 
+static HANG_SEQ: AtomicU32 = AtomicU32::new(1);
+
+fn build_hang_report(
+    time: &str,
+    run_id: &str,
+    log_name: &str,
+    kind: &str,
+    age: std::time::Duration,
+    stall_line: &str,
+    heartbeat: &str,
+) -> String {
+    format!(
+        "status=hang\nevent=main-loop-stall\ntime={time}\nrun_id={run_id}\nlog_name={log_name}\nkind={kind}\nstalled_s={:.3}\nstall={stall_line}\nheartbeat={heartbeat}\n",
+        age.as_secs_f64()
+    )
+}
+
+/// Record one persistent main-loop/sim/GPU stall and ask the platform helper
+/// for a live-process dump. The game keeps running; files are
+/// `hang-<seq>.txt` (metadata written first) and, on Windows, `hang-<seq>.dmp`.
+/// Returns a one-line description for the watchdog log.
+pub fn capture_hang(
+    kind: &str,
+    age: std::time::Duration,
+    stall_line: &str,
+) -> Result<String, String> {
+    let runtime = RUNTIME
+        .get()
+        .ok_or_else(|| "no active crash session".to_owned())?;
+    fs::create_dir_all(&runtime.crash_dir).map_err(|error| {
+        format!(
+            "create hang directory {}: {error}",
+            runtime.crash_dir.display()
+        )
+    })?;
+    let seq = HANG_SEQ.fetch_add(1, Ordering::Relaxed);
+    let report_path = runtime.crash_dir.join(format!("hang-{seq}.txt"));
+    // Drain queued log lines so `ra2-tail.log` in this directory holds the
+    // stall warning before the helper snapshots the live process.
+    log::logger().flush();
+    let heartbeats = crate::util::observability::heartbeat_json();
+    let header = build_hang_report(
+        &crate::util::logging::utc_timestamp(SystemTime::now()),
+        &runtime.run_id,
+        &runtime.log_name,
+        kind,
+        age,
+        stall_line,
+        &heartbeats,
+    );
+    fs::write(&report_path, header)
+        .map_err(|error| format!("write hang metadata {}: {error}", report_path.display()))?;
+    #[cfg(windows)]
+    let dump = windows::request_hang_dump(&runtime.crash_dir, seq);
+    #[cfg(not(windows))]
+    let dump = format!("unavailable platform={}", std::env::consts::OS);
+    let dump_file = dump
+        .starts_with("ok (")
+        .then(|| format!("dump_file=hang-{seq}.dmp\n"))
+        .unwrap_or_default();
+    let mut file = OpenOptions::new()
+        .append(true)
+        .open(&report_path)
+        .map_err(|error| format!("append hang metadata {}: {error}", report_path.display()))?;
+    writeln!(file, "{dump_file}dump_status={dump}")
+        .map_err(|error| format!("write hang dump status {}: {error}", report_path.display()))?;
+    let _ = file.flush();
+    Ok(format!(
+        "hang diagnostics hang-{seq}.txt: dump_status={dump}"
+    ))
+}
+
 /// What the pre-started Windows crash helper gives the dialog callback after
 /// it has written the minidump. It is read from the shared block the crashing
 /// process filled before signalling the helper.
@@ -1607,5 +1679,23 @@ mod tests {
         assert!(report.contains("event=native-crash"));
         assert!(!report.contains("status=unclean"));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn hang_report_records_stall_metadata() {
+        let report = build_hang_report(
+            "2026-12-25T00:00:00.000Z",
+            "ra2-20261225T000000Z-1",
+            "ra2",
+            "gpu-acquire",
+            Duration::from_millis(10_500),
+            "main loop stalled 10.5s (gpu-acquire): frame=42 tick=7 phase=Acquire",
+            r#"{"frame_seq":42,"main_phase":"Acquire"}"#,
+        );
+        assert!(report.starts_with("status=hang\nevent=main-loop-stall\n"));
+        assert!(report.contains("kind=gpu-acquire\n"));
+        assert!(report.contains("stalled_s=10.500\n"));
+        assert!(report.contains("heartbeat={\"frame_seq\":42,\"main_phase\":\"Acquire\"}\n"));
+        assert!(!report.contains("dump_status="));
     }
 }

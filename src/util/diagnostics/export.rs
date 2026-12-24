@@ -621,7 +621,7 @@ fn collect_crash_tree(
         let child_relative = format!("{relative}/{name}");
         if meta.is_dir() {
             collect_crash_tree(&path, &child_relative, writer, minidumps_only)?;
-        } else if meta.is_file() && (name == "minidump.dmp") == minidumps_only {
+        } else if meta.is_file() && name.ends_with(".dmp") == minidumps_only {
             writer.copy_file(&path, &child_relative)?;
         }
     }
@@ -804,7 +804,7 @@ fn package_readme(
          \n\
          Contents: current and recent logs for ra2, map-picture and recent capture streams\n\
          (up to {ARCHIVE_LIMIT} archives total),\n\
-         session records, recent main crashes (up to {CRASH_RUN_LIMIT}),\n\
+         session records, recent main crashes and hang reports (up to {CRASH_RUN_LIMIT}),\n\
          helper/capture crashes (up to {AUX_CRASH_RUN_LIMIT}),\n\
          system.txt files, environment.txt and settings-summary.txt.\n\
          {replay_note}\n\
@@ -813,7 +813,7 @@ fn package_readme(
          Privacy: home-directory prefixes are replaced with ~; Authorization/Bearer values,\n\
          launch tickets, relay grants and token/password fields are replaced with <redacted>.\n\
          VERA.INI is not copied whole: only selected graphics/audio/network fields are kept.\n\
-         Minidumps are binary and are copied as-is; review the package before sharing it.\n\
+         Minidumps (minidump.dmp and hang-*.dmp) are binary and are copied as-is; review the package before sharing it.\n\
          Nothing is uploaded automatically.\n"
     );
     if omitted_count > 0 {
@@ -1560,6 +1560,34 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
             writer.omitted_count > 0,
             "at least one minidump exceeds the cap"
         );
+    }
+
+    #[test]
+    fn hang_text_evidence_is_kept_before_hang_dumps() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let log_dir = temp.path().join("logs");
+        let dir = log_dir.join("crashes/run-hang");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("report.txt"), "0123456789").unwrap();
+        std::fs::write(dir.join("hang-1.txt"), "0123456789").unwrap();
+        std::fs::write(dir.join("hang-1.dmp"), [7u8; 60]).unwrap();
+        let mut writer = PackageWriter {
+            root: temp.path().join("pkg"),
+            home: None,
+            files: BTreeMap::new(),
+            bytes: 0,
+            limit: 25,
+            omitted: Vec::new(),
+            omitted_count: 0,
+        };
+        collect_crashes(&log_dir, &mut writer, false).unwrap();
+        assert!(writer.files.contains_key("crashes/run-hang/report.txt"));
+        assert!(writer.files.contains_key("crashes/run-hang/hang-1.txt"));
+        assert!(
+            !writer.files.contains_key("crashes/run-hang/hang-1.dmp"),
+            "hang dumps belong to the binary pass after text evidence"
+        );
+        assert!(writer.omitted_count > 0);
     }
 
     #[test]
