@@ -1853,11 +1853,13 @@ pub(crate) fn apply_planned_hover_step(
 /// does not run. A crossing records the destination cell's bridge/deck fields
 /// and Mark pair; with FixOriginalBugs a refused slide clamps the step to its
 /// current cell and a pinned step records the zero-speed refused-stop tail
-/// (head keep, release or path restart). A simple or away-radio-contact
-/// arrival resumes Foot occupation; an in-cell destination arrival also
-/// records the shared stop and null-destination setter for deferred replay.
-/// The first moving frame's release and a shove turn ending over water are
-/// recorded for ordered commit.
+/// (head keep, release or path restart). A stopped Hover facing its in-cell
+/// head records the full-speed restart; when its destination is in that cell,
+/// it also records the destination stop and keeps or releases the head as the
+/// serial Process does. A simple or away-radio-contact arrival resumes Foot
+/// occupation; an in-cell destination arrival also records the shared stop
+/// and null-destination setter for deferred replay. The first moving frame's
+/// release and a shove turn ending over water are recorded for ordered commit.
 pub(crate) fn plan_hover_move_step(
     entry: crate::sim::world::EntryReadContext<'_>,
     id: u64,
@@ -1923,18 +1925,52 @@ pub(crate) fn plan_hover_move_step(
     let aligned = next.facing_current(frame) == desired;
     let mut set_full_speed = false;
     let mut release_head = None;
+    let mut resume_occupation = false;
+    let mut stop_at_destination = false;
     if speed == 0 && aligned {
+        let path_none = path_word(entity, 0).is_none();
+        let head_at_foot = next
+            .head()
+            .is_some_and(|head| coord_cell(head) == coord_cell(foot));
         let simple = hover.destination().is_none()
-            && path_word(entity, 0).is_none()
+            && path_none
             && !entity.parasite().is_paralyzed(frame)
-            && next
-                .head()
-                .is_some_and(|head| coord_cell(head) == coord_cell(foot));
-        if !simple {
+            && head_at_foot;
+        let destination_restart = !simple
+            && path_none
+            && !entity.parasite().is_paralyzed(frame)
+            && entity.category() == crate::map::entities::EntityCategory::Unit
+            && entity.navigation.nav_com().is_none()
+            && !entity.seldom.setter_force_reassign.is_raised()
+            && !teleporter_unit(entry.interner, entity, rules)
+            && entry
+                .interner
+                .object_type(entity.type_ref(), rules)
+                .is_some_and(|object| !object.balloon_hover)
+            && hover.destination().is_some()
+            && hover.destination() != hover.head()
+            && hover.destination().is_some_and(|destination| {
+                coord_cell(destination) == coord_cell(foot)
+                    && foot_navigation_coordinate(entry.entities, terrain, id).is_ok_and(
+                        |navigation| {
+                            navigation.z.wrapping_sub(destination.z).wrapping_abs()
+                                < 2 * GROUND_LEVEL_HEIGHT_LEPTONS
+                        },
+                    )
+            });
+        if !simple && !destination_restart {
             return None;
         }
         next.request_full_speed();
-        release_head = next.take_head();
+        if destination_restart {
+            next.stop_moving();
+            stop_at_destination = true;
+            if head_at_foot {
+                release_head = next.take_head();
+            }
+        } else {
+            release_head = next.take_head();
+        }
         set_full_speed = true;
         speed = next.step_leptons(hover_foot_speed_full(
             entry.entities,
@@ -1943,14 +1979,22 @@ pub(crate) fn plan_hover_move_step(
             id,
             rules,
         ));
+        if destination_restart {
+            let head_after_restart = null_coord(next.head());
+            let reach_after_restart = native_xy_distance(
+                foot.x.wrapping_sub(head_after_restart.x),
+                foot.y.wrapping_sub(head_after_restart.y),
+            );
+            if speed >= reach_after_restart {
+                return None;
+            }
+        }
     }
     let head_after = null_coord(next.head());
     let reach = native_xy_distance(
         foot.x.wrapping_sub(head_after.x),
         foot.y.wrapping_sub(head_after.y),
     );
-    let mut resume_occupation = false;
-    let mut stop_at_destination = false;
     if speed >= reach {
         let path_none = path_word(entity, 0).is_none();
         let contact_cell = match entity.seldom.radio_contacts.slot(0) {
