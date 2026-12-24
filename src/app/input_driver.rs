@@ -73,9 +73,6 @@ fn apply_chat_effects(state: &mut AppState, effects: ChatEffects) {
         &mut state.audio.sfx_player,
         effects.sounds,
     );
-    for (to, text) in effects.pages {
-        crate::app::shell_wol::page::send_in_match_page(state.frontend.wol.as_mut(), &to, &text);
-    }
     for name in effects.add_friends {
         crate::app::shell_wol::buddies::add_in_match(
             state.frontend.wol.as_mut(),
@@ -724,6 +721,7 @@ pub(crate) fn chat_receive_packet(
         crate::app::shell_wol::translation::TranslatedLine::Match {
             name: name.to_owned(),
             color,
+            scope,
         },
     );
 }

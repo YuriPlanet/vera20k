@@ -39,6 +39,11 @@ const DEPTH_MARK: f32 = 0.000_23;
 const DEPTH_SHADOW: f32 = 0.000_221;
 const DEPTH_TEXT: f32 = 0.000_22;
 
+/// How many lines the history wraps for the first time in one frame, newest
+/// first. A full log opened at once spreads over some frames: until then its
+/// older lines count as one row each, which only the scrollbar shows.
+const COUNT_PER_FRAME: usize = 24;
+
 /// What the box drew this frame: its layout and the names in its log, for
 /// clicks ([`ChatBox::set_drawn`]).
 pub(crate) struct ChatBoxDrawn {
@@ -396,10 +401,12 @@ fn history_rows(
     let sample = font.text_width("Mail 0123 gW") as i32;
     counted.key = [width, layout.line_height, sample];
     let mut lines = chat_box.counted_lines(chat_box.tab(), counted.key);
-    for (at, line, rows) in &mut lines {
-        if *rows == 0 {
+    for (at, line, rows) in lines.iter_mut().rev().filter(|(_, _, rows)| *rows == 0) {
+        if counted.rows.len() < COUNT_PER_FRAME {
             *rows = wrap_line(font, line, width).len().max(1);
             counted.rows.push((*at, *rows));
+        } else {
+            *rows = 1;
         }
     }
     let mut scroll = chat_box.scroll();
@@ -919,6 +926,22 @@ mod tests {
         history_rows(&font, &chat_box, &mut layout, &mut counted);
         assert_eq!(counted.rows, [(10, 1)], "only the new line is counted");
         assert_eq!(layout.bar.unwrap().most, 21 - layout.lines);
+    }
+
+    #[test]
+    fn a_long_history_is_counted_over_several_frames() {
+        let mut chat_box = ChatBox::new();
+        chat_box.toggle_pinned(0);
+        for _ in 0..60 {
+            chat_box.push(line(ChatLineKind::Public, Some("Bob"), TWO_ROWS), 0);
+        }
+        let most = |layout: ChatBoxLayout| layout.bar.unwrap().most + layout.lines;
+        let (layout, first) = open_rows(&mut chat_box);
+        assert_eq!(first.len(), layout.lines, "what shows is whole at once");
+        assert_eq!(most(layout), 60 + 24);
+        assert_eq!(most(open_rows(&mut chat_box).0), 60 + 48);
+        let (layout, rows) = open_rows(&mut chat_box);
+        assert_eq!((most(layout), rows), (120, first));
     }
 
     #[test]

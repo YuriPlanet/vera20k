@@ -144,12 +144,13 @@ pub(super) fn route(state: &mut AppState, service: &mut LiveService, step: Step)
                     &state.shell_rules,
                     &state.settings,
                 );
-                crate::app::input::messages::post_chat_line(
+                crate::app::input::messages::post_chat_line_kind(
                     &mut ctx,
                     &mut sounds,
                     &in_match.name,
                     &in_match.text,
                     rgb,
+                    crate::app::input::chat::received_kind(in_match.scope),
                 );
             }
             play_ui_sounds(

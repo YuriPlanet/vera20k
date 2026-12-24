@@ -60,8 +60,7 @@ Right-click a player's name in the open box for a menu with **Private message**,
 
 **Mute**, or `/mute name`, stops their chat and PMs, and the sound with them, for
 the rest of the match. Lines already in the box stay. Pick **Unmute** in the same
-menu or type `/unmute name` to undo it. The player is not told. Online,
-`/mute name` also works on someone outside the match who pages you.
+menu or type `/unmute name` to undo it. The player is not told.
 
 **Add friend** puts the player on your buddy list, the same one as **Add Buddy** in
 the online lobby. A line in the System tab says whether it worked: the lobby can
@@ -72,7 +71,7 @@ assigned guest name such as Guest01234, or for someone already on the list.
 
 | Tab | Shows | Enter sends to |
 | --- | --- | --- |
-| All | everything players say, PMs included | everyone |
+| All | everything players say, PMs included | everyone ticked for chat on the Diplomacy screen |
 | Allies | allied chat | your allies |
 | PM | private messages | the player you last messaged, or else the last one who messaged you |
 | System | game and chat box notices | nothing: the tab is read-only |
@@ -82,7 +81,7 @@ last tab that takes text.
 
 ## Commands
 
-- `/w name text`: a PM to `name`. The label switches to `[name]` as soon as the
+- `/w name text`: a PM to `name`, a player in the match. The label switches to `[name]` as soon as the
   name is typed. `/whisper`, `/pm`, `/msg`, `/tell` and `/page` do the same.
 - `/r text` or `/reply text`: a reply to the last player who sent you a PM.
 - `/mute name` and `/unmute name`: see [Muting a player](#muting-a-player).
@@ -90,6 +89,8 @@ last tab that takes text.
 
 A reply goes to the player you began it for, even when someone else sends you a
 PM while you type.
+
+PMs stay within the match: the online lobby carries none to a player outside it.
 
 If a line can't be sent, it stays in the input and a notice explains why: no
 such player, no name after `/w`, nobody to reply to, a PM to yourself, or two
@@ -103,16 +104,6 @@ long press on the message area ([Android](android.md#touch-chat)). If such a
 line can't be sent, the notice explains why, but you have to type it again. The
 box gets the line only when you send it, so there `/r` answers whoever sent the
 last PM by then; `/w name` always reaches the player you name.
-
-## PMs outside the match
-
-In an online match, `/w name text` to a name that is not in the match is sent
-as a page through the online service, as the Page dialog sends one. A page that
-arrives during a match lands on the PM tab, where you can answer it with `/r` or
-by typing on that tab.
-
-On a LAN there is no such service, so a name that is not in the match gets the
-"No player named …" notice.
 
 ## Turned on by a lobby
 

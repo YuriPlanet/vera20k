@@ -455,22 +455,6 @@ fn set_status(
     true
 }
 
-/// VERA's chat box: a PM typed in a match to someone outside it goes out as
-/// the service's page (API+0xF8), as the Page dialog sends it. With no
-/// WOLAPI object there is no one to page through.
-pub fn send_in_match_page(wol: Option<&mut WolVisit>, name: &str, text: &str) {
-    let Some(visit) = wol.filter(|visit| visit.api) else {
-        return;
-    };
-    request(
-        Some(visit),
-        WolChatLine::Page {
-            name: name.encode_utf16().collect(),
-            text: text.encode_utf16().collect(),
-        },
-    );
-}
-
 fn request(wol: Option<&mut WolVisit>, line: WolChatLine) {
     super::service::request(
         wol,

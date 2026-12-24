@@ -1108,3 +1108,67 @@ fn clearing_the_visible_tail_keeps_a_wrapped_command_private() {
         });
     });
 }
+
+/// A whole line sent through the chat box in a room of Player, Friend and
+/// Rival, whom the Diplomacy screen has unticked.
+fn box_say(ctx: &mut MessageCtx<'_>, session: &mut MatchSession, text: &str) -> bool {
+    let mut effects = ChatEffects::default();
+    ctx.messages.chat_box_mut().set_draft(text);
+    let strings = Strings::new(None);
+    box_submit(ctx, session, SessionMode::Wol, &strings, &mut effects).is_ok()
+}
+
+#[test]
+fn the_chat_box_sends_each_line_only_where_it_says() {
+    crate::test_fixture::on_game_stack(|| {
+        with_room(SessionMode::Wol, 1200, |ctx, session| {
+            ctx.messages.turn_chat_box_on();
+            ctx.messages.chat_box_mut().set_modes(true, true);
+            ctx.messages.chat_box_mut().open(Some(ChatTab::All));
+            for (text, to, sent) in [
+                ("hello", vec![1], "hello"),
+                ("/w Rival one", vec![2], "one"),
+                ("/pm friend two", vec![1], "two"),
+            ] {
+                assert!(box_say(ctx, session, text), "{text}");
+                assert_eq!(queued(session), [(to, sent.to_owned())], "{text}");
+            }
+            // No one by that name in the match: nothing leaves, even online,
+            // the box shows nothing as sent, and the line stays.
+            let before = ctx.messages.chat_box().lines(ChatTab::All, 50).len();
+            for text in ["/w Zed secret", "/page Zed secret", "/on Zed"] {
+                assert!(!box_say(ctx, session, text), "{text}");
+                assert!(queued(session).is_empty(), "{text}");
+                assert_eq!(ctx.messages.chat_box().draft(), text);
+            }
+            let shown = ctx.messages.chat_box().lines(ChatTab::All, 50).len();
+            assert_eq!(shown, before);
+        });
+    });
+}
+
+#[test]
+fn a_pm_the_observer_gate_refuses_stays_in_the_box() {
+    crate::test_fixture::on_game_stack(|| {
+        with_player_state(SessionMode::Wol, 1200, true, |ctx, session| {
+            ctx.messages.turn_chat_box_on();
+            ctx.messages.chat_box_mut().set_modes(true, true);
+            assert!(!box_say(ctx, session, "/w Friend psst"));
+            assert!(queued(session).is_empty());
+            assert_eq!(ctx.messages.chat_box().draft(), "/w Friend psst");
+        });
+    });
+}
+
+#[test]
+fn a_received_lines_translation_keeps_who_it_was_for() {
+    use crate::net::lan_messages::ingame::ChatScope;
+    for (scope, kind) in [
+        (ChatScope::Unknown, ChatLineKind::Public),
+        (ChatScope::All, ChatLineKind::Public),
+        (ChatScope::Allied, ChatLineKind::Allied),
+        (ChatScope::Private, ChatLineKind::PmFrom),
+    ] {
+        assert_eq!(received_kind(scope), kind);
+    }
+}

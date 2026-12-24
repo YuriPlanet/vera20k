@@ -467,9 +467,9 @@ pub fn wide_pages(wol: Option<&WolVisit>) -> bool {
 }
 
 impl WolVisit {
-    /// In a match with a WOLAPI object: the service can page players
-    /// outside the match, as VERA's chat box does with its PMs.
-    pub fn pages_in_match(&self) -> bool {
+    /// In a match with a WOLAPI object: VERA's chat box can add a player to
+    /// the service's buddy list.
+    pub fn buddies_in_match(&self) -> bool {
         self.api && self.in_game
     }
 

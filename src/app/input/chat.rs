@@ -61,9 +61,6 @@ pub struct ChatEffects {
     /// True when opening skirmish chat or pressing Esc with a skirmish spawn
     /// armed should cancel the armed spawn order.
     pub cancel_skirmish_spawn: bool,
-    /// VERA's chat box: PMs to players outside the match, `(name, text)`,
-    /// for the online service's page.
-    pub pages: Vec<(String, String)>,
     /// VERA's chat box: players to put on the online service's buddy list.
     pub add_friends: Vec<String>,
 }
@@ -1778,6 +1775,17 @@ fn route_houses(
     (recipients, false)
 }
 
+/// The chat box's kind of a line received with `scope`, and of its
+/// translation.
+pub fn received_kind(scope: crate::net::lan_messages::ingame::ChatScope) -> ChatLineKind {
+    use crate::net::lan_messages::ingame::ChatScope;
+    match scope {
+        ChatScope::Unknown | ChatScope::All => ChatLineKind::Public,
+        ChatScope::Allied => ChatLineKind::Allied,
+        ChatScope::Private => ChatLineKind::PmFrom,
+    }
+}
+
 /// Receive `0x0048D8DD..0x0048D9B8`: the line under the sender's name in its
 /// colour, then one more IncomingMessage (`0x0048D995`) on top of
 /// Add_Message's own. No mask, alliance or defeat filter applies, but VERA's
@@ -1799,12 +1807,7 @@ pub fn receive_packet(
         return Vec::new();
     }
     let rgb = crate::app::input::messages::packet_player_line_rgb(ctx.rules, color);
-    let kind = match scope {
-        crate::net::lan_messages::ingame::ChatScope::Unknown
-        | crate::net::lan_messages::ingame::ChatScope::All => ChatLineKind::Public,
-        crate::net::lan_messages::ingame::ChatScope::Allied => ChatLineKind::Allied,
-        crate::net::lan_messages::ingame::ChatScope::Private => ChatLineKind::PmFrom,
-    };
+    let kind = received_kind(scope);
     crate::app::input::messages::post_chat_line_kind(ctx, sounds, name, text, rgb, kind);
     sounds.push(UiSound::IncomingMessage);
     text.encode_utf16().collect()
@@ -1948,7 +1951,7 @@ pub fn box_right_click(
     let chat_box = ctx.messages.chat_box_mut();
     if let ChatBoxHit::Name(name) = hit {
         chat_box.set_own_name(&box_own_name(session));
-        let can_add = chat_box.online_pm() && can_add(name);
+        let can_add = chat_box.online_buddies() && can_add(name);
         if chat_box.open_menu(name, x, y, can_add) {
             return;
         }
@@ -2134,19 +2137,23 @@ fn box_submit(
         return Ok(());
     }
     for text in crate::ui::messages::submitted_lines(&line.text) {
-        send_box(
+        let sent = send_box(
             ctx,
             session,
             session_mode,
             strings,
             &mut effects.sounds,
-            &mut effects.pages,
             &players,
             &ChatSend {
                 to: line.to.clone(),
                 text: text.to_owned(),
             },
         );
+        if !sent {
+            // The line stays to be mended, as after any other error.
+            ctx.messages.chat_box_mut().set_draft(draft);
+            return Err(ChatBoxError::Refused);
+        }
     }
     if line.to == ChatDestination::All
         && let Some(want) = pause_command(&line.text)
@@ -2156,25 +2163,26 @@ fn box_submit(
     Ok(())
 }
 
-/// A chat box line to its recipients, and its echo.
+/// A chat box line to its recipients, and its echo; false when it was
+/// refused, with a notice that says why.
 fn send_box(
     ctx: &mut MessageCtx<'_>,
     session: &mut MatchSession,
     session_mode: SessionMode,
     strings: &Strings,
     sounds: &mut UiSounds,
-    pages: &mut Vec<(String, String)>,
     players: &[(usize, String)],
     line: &ChatSend,
-) {
+) -> bool {
     match &line.to {
+        // As the native Enter: everyone the Diplomacy screen has ticked.
         ChatDestination::All => send(
             ctx,
             session,
             session_mode,
             strings,
             sounds,
-            ChatTarget::All,
+            ChatTarget::Listeners,
             std::iter::once(line.text.as_str()),
         ),
         ChatDestination::Allied => {
@@ -2190,7 +2198,7 @@ fn send_box(
         }
         ChatDestination::Player(to) => {
             if !session_mode.is_network() {
-                return;
+                return false;
             }
             let recipients: Vec<usize> = players
                 .iter()
@@ -2198,8 +2206,7 @@ fn send_box(
                 .map(|(source, _)| *source)
                 .collect();
             // The native observer gate: a player who is out may not whisper
-            // to one who still plays. A page to someone outside the match
-            // is not chat in it.
+            // to one who still plays.
             if !recipients.is_empty()
                 && ctx
                     .sim_runtime
@@ -2207,10 +2214,9 @@ fn send_box(
                     .is_some_and(|runtime| runtime.simulation.local_player_defeated())
             {
                 crate::app::input::messages::post_observer_refusal(ctx, strings, sounds);
-                return;
+                return false;
             }
             // A private line goes to exactly one player: none means they
-            // are outside the match (online, the service pages them) or
             // left, two means the name does not say which.
             match recipients.as_slice() {
                 [_] => session.request_chat(
@@ -2218,21 +2224,18 @@ fn send_box(
                     line.text.clone(),
                     crate::net::lan_messages::ingame::ChatScope::Private,
                 ),
-                [] if ctx.messages.chat_box().online_pm() => {
-                    pages.push((to.clone(), line.text.clone()));
-                }
                 [] => {
                     box_error(ctx, sounds, &ChatBoxError::UnknownPlayer(to.clone()));
-                    return;
+                    return false;
                 }
                 _ => {
                     let text = crate::i18n::tr("VERA:ChatBoxSameName").replace("{name}", to);
                     box_system_line(ctx, sounds, &text);
-                    return;
+                    return false;
                 }
             }
             let Some(local) = local_house(ctx.sim_runtime) else {
-                return;
+                return true;
             };
             let name = crate::app::match_runtime::network_match::local_source(session)
                 .map(|source| {
@@ -2256,6 +2259,7 @@ fn send_box(
         }
         ChatDestination::Mute { .. } | ChatDestination::NoPartner | ChatDestination::ReadOnly => {}
     }
+    true
 }
 
 /// A chat box command's error, as a line on its System tab only.
@@ -2274,8 +2278,8 @@ fn box_error(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds, error: &ChatBoxErr
             crate::i18n::tr("VERA:ChatBoxNotMuted").replace("{name}", name)
         }
         ChatBoxError::ReadOnly => crate::i18n::tr("VERA:ChatBoxReadOnly"),
-        // `box_submit` has said why.
-        ChatBoxError::Empty | ChatBoxError::LobbyCommand => return,
+        // `box_submit` or `send_box` has said why.
+        ChatBoxError::Empty | ChatBoxError::LobbyCommand | ChatBoxError::Refused => return,
     };
     box_system_line(ctx, sounds, &text);
 }
@@ -2420,9 +2424,9 @@ mod tests {
             replay_playback: false,
             campaign_faction_colors: false,
         };
-        // Online, a name outside the match is paged: with no match running
-        // here, that is where a private line can go.
-        for line in ["/w Bob one\ttwo", "/w Bob", "three", "/w"] {
+        // With no match running here, Bob is no player in it: his lines are
+        // refused, never shown to others.
+        for line in ["/w Bob one\ttwo", "/w Bob three", "/w"] {
             send_line(
                 &mut ctx,
                 &mut MatchSession::default(),
@@ -2437,8 +2441,6 @@ mod tests {
                 &mut effects,
             );
         }
-        let to_bob = |text: &str| ("Bob".to_owned(), text.to_owned());
-        assert_eq!(effects.pages, [to_bob("one two"), to_bob("three")]);
         assert!(!ctx.messages.editing() && !ctx.messages.chat_box().focused());
         assert_eq!(ctx.messages.chat_box().draft(), "", "nothing waits");
 
@@ -2460,8 +2462,6 @@ mod tests {
                 &mut effects,
             );
         }
-        let paged = [to_bob("one two"), to_bob("three"), to_bob("secret")];
-        assert_eq!(effects.pages, paged);
         let all = crate::ui::chat_box::ChatTab::All;
         let shown = ctx.messages.chat_box().lines(all, 50);
         assert!(
@@ -2488,23 +2488,9 @@ mod tests {
             assert_eq!(ctx.messages.chat().watchers_muted(), muted);
             assert!(!ctx.messages.chat_box().is_muted("watchers"));
         }
-        assert_eq!(effects.pages.len(), 3);
 
         // A mute is carried out here, and nothing goes to anyone.
-        send_line(
-            &mut ctx,
-            &mut MatchSession::default(),
-            &mut BeaconManager::default(),
-            &ImeState::default(),
-            &Strings::new(None),
-            SessionMode::Wol,
-            false,
-            None,
-            false,
-            "/mute Bob",
-            &mut effects,
-        );
-        assert_eq!(effects.pages.len(), 3);
+        ctx.messages.chat_box_mut().set_muted("Bob", true);
         assert!(ctx.messages.chat_box().is_muted("Bob"));
         let hear = |ctx: &mut MessageCtx<'_>, name: &str| {
             let mut sounds = UiSounds::default();

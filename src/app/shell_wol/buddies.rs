@@ -60,7 +60,7 @@ pub struct WolBuddies {
     selected: String,
     /// VERA: the player the match's chat box asked the service to add, until
     /// it answers.
-    adding: Option<String>,
+    adding: Vec<String>,
 }
 
 impl WolBuddies {
@@ -87,23 +87,24 @@ impl WolBuddies {
         self.channels.get(name)
     }
 
-    /// VERA: the service sent the buddy list; the player the match's chat
-    /// box added, once they are on it.
-    pub fn take_added(&mut self, names: &[String]) -> Option<String> {
-        let adding = self.adding.as_deref()?;
-        let listed = names.iter().any(|name| name.eq_ignore_ascii_case(adding));
-        listed.then(|| self.adding.take()).flatten()
+    /// VERA: the service sent the buddy list; the players the match's chat
+    /// box asked to add who are on it now.
+    pub fn take_added(&mut self, names: &[String]) -> Vec<String> {
+        let listed = |asked: &String| names.iter().any(|name| name.eq_ignore_ascii_case(asked));
+        let (added, waiting) = std::mem::take(&mut self.adding).into_iter().partition(listed);
+        self.adding = waiting;
+        added
     }
 
     /// VERA: the match's chat box waits for the service to add a buddy.
     pub fn adding(&self) -> bool {
-        self.adding.is_some()
+        !self.adding.is_empty()
     }
 
     /// VERA: the service refused to add a buddy; the player, if the match's
-    /// chat box asked.
+    /// chat box asked. The service answers in the order it was asked.
     pub fn take_refused(&mut self) -> Option<String> {
-        self.adding.take()
+        (!self.adding.is_empty()).then(|| self.adding.remove(0))
     }
 
     /// `0x0079C520`: a name that may become a buddy.
@@ -118,6 +119,7 @@ impl WolBuddies {
         self.queue.clear();
         self.statuses.clear();
         self.channels.clear();
+        self.adding.clear();
     }
 
     /// The add paths: the name joins the buddies, the locate queue and the
@@ -322,7 +324,7 @@ pub fn can_add_in_match(
 /// mirror when its answer lists them ([`buddy_list_received`]): it may refuse,
 /// as it does for a guest.
 pub fn add_in_match(wol: Option<&mut WolVisit>, buddies: &mut WolBuddies, name: String) {
-    buddies.adding = Some(name.clone());
+    buddies.adding.push(name.clone());
     service::request(wol, WolServiceRequest::AddBuddy(name));
 }
 
@@ -490,13 +492,22 @@ mod tests {
         assert!(!can_add_in_match(None, &buddies, "Boris", &account));
         add_in_match(None, &mut buddies, "Boris".into());
         assert!(buddies.names().is_empty(), "not before the answer");
-        assert_eq!(buddies.take_added(&["Tanya".into()]), None);
+        assert!(buddies.take_added(&["Tanya".into()]).is_empty());
         let listed = ["Tanya".into(), "boris".into()];
-        assert_eq!(buddies.take_added(&listed).as_deref(), Some("Boris"));
-        assert_eq!(buddies.take_added(&listed), None, "said once");
+        assert_eq!(buddies.take_added(&listed), ["Boris"]);
+        assert!(buddies.take_added(&listed).is_empty(), "said once");
         add_in_match(None, &mut buddies, "Zed".into());
         assert_eq!(buddies.take_refused().as_deref(), Some("Zed"));
         assert_eq!(buddies.take_refused(), None);
+        // Two at once: each answer is about its own player.
+        add_in_match(None, &mut buddies, "Yuri".into());
+        add_in_match(None, &mut buddies, "Boris".into());
+        assert_eq!(buddies.take_refused().as_deref(), Some("Yuri"));
+        assert_eq!(buddies.take_added(&listed), ["Boris"]);
+        // One still open when the next lobby visit begins is forgotten.
+        add_in_match(None, &mut buddies, "Yuri".into());
+        buddies.clear();
+        assert!(!buddies.adding());
     }
 
     #[test]

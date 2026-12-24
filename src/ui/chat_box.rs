@@ -52,8 +52,7 @@ pub enum ChatTab {
     All,
     /// Chat sent to the player's team.
     Allied,
-    /// The player's private messages, with players in the match and, online,
-    /// with anyone the service can page.
+    /// The player's private messages with others in the match.
     Pm,
     /// The read-only log of system and game messages.
     System,
@@ -204,8 +203,8 @@ pub enum ChatDestination {
 /// keeps the typed text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatBoxError {
-    /// `/w` or `/pm` named no player in the match, with no online service
-    /// to page them through.
+    /// `/w`, `/pm` or `/mute` named no player in the match, or a reply is
+    /// for one who left it.
     UnknownPlayer(String),
     /// `/w` or `/pm` naming the local player.
     Yourself,
@@ -228,6 +227,9 @@ pub enum ChatBoxError {
     /// A lobby command the match cannot carry out; sent as chat it would
     /// show others a private line.
     LobbyCommand,
+    /// The match took no PM from the player, as when they are out or two
+    /// players share the name.
+    Refused,
 }
 
 /// A line ready to send.
@@ -295,15 +297,6 @@ fn match_player<'a, 'p>(rest: &'a str, players: &[&'p str]) -> Option<(&'p str, 
     best
 }
 
-/// Online, a name that is no player in the match: the first word, which the
-/// service's page takes, and the text after it. Only once a space ends it.
-fn outside_player(rest: &str) -> Option<(&str, &str)> {
-    let rest = rest.trim_start();
-    let at = rest.find(' ')?;
-    let (name, tail) = rest.split_at(at);
-    (!name.is_empty()).then(|| (name, &tail[1..]))
-}
-
 /// How a line that names no player picks the one it is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ReplyBy {
@@ -367,8 +360,8 @@ pub struct ChatBox {
     own_name: String,
     /// A network match: the box takes typing (otherwise it only shows lines).
     can_type: bool,
-    /// An online match with the service's pages: `/w` reaches anyone online.
-    online_pm: bool,
+    /// An online match with the service's buddy list.
+    online_buddies: bool,
 }
 
 /// What the menu on a player's name offers.
@@ -564,7 +557,7 @@ impl ChatBox {
             players: Vec::new(),
             own_name: String::new(),
             can_type: false,
-            online_pm: false,
+            online_buddies: false,
         }
     }
 
@@ -594,19 +587,19 @@ impl ChatBox {
             || self.drag.is_some()
     }
 
-    /// What the match lets the box do: type (a network match) and page
-    /// players outside the match (an online match).
-    pub fn set_modes(&mut self, can_type: bool, online_pm: bool) {
+    /// What the match lets the box do: type (a network match) and add
+    /// buddies (an online match).
+    pub fn set_modes(&mut self, can_type: bool, online_buddies: bool) {
         self.can_type = can_type;
-        self.online_pm = can_type && online_pm;
+        self.online_buddies = can_type && online_buddies;
     }
 
     pub fn can_type(&self) -> bool {
         self.can_type
     }
 
-    pub fn online_pm(&self) -> bool {
-        self.online_pm
+    pub fn online_buddies(&self) -> bool {
+        self.online_buddies
     }
 
     /// Opens the menu on `name` for a right click at (x, y), with Add friend
@@ -927,7 +920,7 @@ impl ChatBox {
             }
         }
         self.set_draft(match command(line) {
-            // The space ends the name of a player outside the match.
+            // The space ends a bare name, ready for its text.
             Some(_) => format!("{line} "),
             None => format!("{} {line}", self.draft.trim_end()),
         });
@@ -1222,11 +1215,6 @@ impl ChatBox {
                 if let Some((name, _)) = match_player(rest, players) {
                     return ChatDestination::Player(name.to_string());
                 }
-                if self.online_pm
-                    && let Some((name, _)) = outside_player(rest)
-                {
-                    return ChatDestination::Player(name.to_string());
-                }
             }
             Some(Command::Reply(_)) => {
                 if let Some(name) = self.reply_player(ReplyBy::Command) {
@@ -1274,8 +1262,8 @@ impl ChatBox {
         Ok(send)
     }
 
-    /// Whom `/mute name` or `/unmute name` is about. Online that may be
-    /// anyone, as anyone can page; a muted player may have left the match.
+    /// Whom `/mute name` or `/unmute name` is about; a muted player may have
+    /// left the match.
     fn mute_name(&self, name: &str, on: bool, players: &[&str]) -> Result<String, ChatBoxError> {
         if name.is_empty() {
             return Err(ChatBoxError::MuteNoName);
@@ -1286,7 +1274,7 @@ impl ChatBox {
         let known = players.iter().find(|player| same_name(name, player));
         let named = known.map_or(name, |player| *player).to_string();
         if on {
-            if known.is_none() && !self.online_pm {
+            if known.is_none() {
                 return Err(ChatBoxError::UnknownPlayer(named));
             }
         } else if !self.is_muted(name) {
@@ -1304,9 +1292,7 @@ impl ChatBox {
                 if match_player(rest, &[self.own_name.as_str()]).is_some() {
                     return Err(ChatBoxError::Yourself);
                 }
-                let found = match_player(rest, players)
-                    .or_else(|| self.online_pm.then(|| outside_player(rest)).flatten());
-                let (name, text) = found.ok_or_else(|| {
+                let (name, text) = match_player(rest, players).ok_or_else(|| {
                     let word = rest.split_whitespace().next().unwrap_or_default();
                     ChatBoxError::UnknownPlayer(word.to_string())
                 })?;
@@ -1334,6 +1320,12 @@ impl ChatBox {
         let text = text.trim();
         if text.is_empty() {
             return Err(ChatBoxError::Empty);
+        }
+        // A reply's player may have left; the PM would reach no one.
+        if let ChatDestination::Player(name) = &to
+            && !players.contains(&name.as_str())
+        {
+            return Err(ChatBoxError::UnknownPlayer(name.clone()));
         }
         Ok(ChatSend {
             to,
@@ -1510,35 +1502,35 @@ mod tests {
     }
 
     #[test]
-    fn online_a_pm_reaches_a_name_outside_the_match() {
+    fn a_pm_only_goes_to_a_player_in_the_match_online_too() {
         let mut chat = ChatBox::new();
-        chat.set_draft("/w Zed hello");
-        assert_eq!(
-            chat.submit(&PLAYERS, 0),
-            Err(ChatBoxError::UnknownPlayer("Zed".into()))
-        );
         chat.set_modes(true, true);
+        chat.open(None);
+        for draft in ["/w Zed hello", "/page Zed hello", "/mute Zed"] {
+            chat.set_draft(draft);
+            assert_ne!(
+                chat.destination(&PLAYERS),
+                ChatDestination::Player("Zed".into())
+            );
+            assert_eq!(
+                chat.submit(&PLAYERS, 0),
+                Err(ChatBoxError::UnknownPlayer("Zed".into())),
+                "{draft}"
+            );
+            assert_eq!(chat.draft(), draft, "it stays");
+        }
+        // A reply to someone who has left goes nowhere either.
+        chat.push(line(ChatLineKind::PmFrom, Some("Ann"), "psst"), 0);
+        chat.set_draft("/r hi");
         assert_eq!(
-            chat.destination(&PLAYERS),
-            ChatDestination::Player("Zed".into())
+            chat.submit(&["Bob"], 0),
+            Err(ChatBoxError::UnknownPlayer("Ann".into()))
         );
-        chat.set_draft("/page Zed  hello there ");
-        assert_eq!(
-            chat.submit(&PLAYERS, 0).unwrap(),
-            ChatSend {
-                to: ChatDestination::Player("Zed".into()),
-                text: "hello there".into()
-            }
-        );
-        // A name in the match still wins over the first word.
-        chat.set_draft("/w Bobby Tables hi");
-        assert_eq!(
-            chat.submit(&PLAYERS, 0).unwrap().to,
-            ChatDestination::Player("Bobby Tables".into())
-        );
-        // Outside a network match nothing is paged.
+        assert_eq!(chat.draft(), "/r hi");
+        // Only a network match has buddies to add to.
+        assert!(chat.online_buddies());
         chat.set_modes(false, true);
-        assert!(!chat.online_pm());
+        assert!(!chat.online_buddies());
     }
 
     #[test]
@@ -2098,10 +2090,6 @@ mod tests {
             chat.set_draft(draft);
             assert_eq!(chat.submit(&PLAYERS, 0), Err(error), "{draft}");
         }
-        chat.set_modes(true, true);
-        chat.set_draft("/mute Zed");
-        chat.submit(&PLAYERS, 0).unwrap();
-        assert!(chat.is_muted("zed"), "online, anyone can page");
     }
 
     #[test]

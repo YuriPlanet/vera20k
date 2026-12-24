@@ -815,11 +815,11 @@ pub fn service_event(
             return;
         }
         WolServiceEvent::Buddies(result) => {
-            if let Ok(names) = &result
-                && let Some(name) = owners.wol_buddies.take_added(names)
-            {
-                let row = crate::i18n::tr("VERA:ChatBoxFriendAdded").replace("{name}", &name);
-                effects.in_match_rows.push(row);
+            if let Ok(names) = &result {
+                for name in owners.wol_buddies.take_added(names) {
+                    let row = crate::i18n::tr("VERA:ChatBoxFriendAdded").replace("{name}", &name);
+                    effects.in_match_rows.push(row);
+                }
             }
             super::buddies::buddy_list_received(
                 owners.wol.as_mut(),
