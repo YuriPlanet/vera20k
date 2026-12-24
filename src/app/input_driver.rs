@@ -777,18 +777,42 @@ fn skirmish_command(state: &mut AppState, line: &str) -> Result<String, &'static
                 .sim_runtime
                 .home_runtime()
                 .ok_or("VERA:CheatUnavailable")?;
-            let unit = crate::sim::skirmish_cheats::skirmish_spawn_type(
+            let object = crate::sim::skirmish_cheats::skirmish_placeable_type(
                 &rt.resources.rules,
                 order.type_id(),
                 order.count(),
             )?;
             let prompt = crate::i18n::tr_fill(
                 "VERA:CheatChooseSpawnCell",
-                &[("count", &order.count()), ("unit", &unit.id)],
+                &[("count", &order.count()), ("unit", &object.id)],
             );
             // A button held while typing cannot confirm the new order.
             state.match_state.input.cancel_tactical_drag();
             crate::app::input::chrome_input::cancel(&mut state.match_state.match_presentation);
+            if state
+                .match_state
+                .input
+                .targeting_mode()
+                .and_then(crate::app::types::TargetingMode::as_super_weapon)
+                .is_some()
+            {
+                state.match_state.input.clear_targeting_mode();
+                state
+                    .match_state
+                    .input
+                    .armed_super_weapon_building_mut()
+                    .clear();
+            }
+            if object.category == crate::rules::object_type::ObjectCategory::Building {
+                if let Some(owner) = rt.simulation.session().current_house() {
+                    state
+                        .match_state
+                        .input
+                        .arm_cheat_building_placement(object.id.clone(), owner);
+                }
+            } else {
+                state.match_state.input.clear_targeting_mode();
+            }
             *state.match_state.input.skirmish_spawn_slot_mut() = Some(order);
             Ok(prompt)
         }
@@ -1150,6 +1174,9 @@ fn cancel_skirmish_spawn(
     if match_state.input.skirmish_spawn_slot_mut().take().is_none() {
         return false;
     }
+    if match_state.input.cheat_building_placement() {
+        match_state.input.clear_targeting_mode();
+    }
     match_state.input.tactical_mouse_mut().release();
     let cancelled = crate::i18n::tr("VERA:CheatSpawnCancelled");
     match_state.cheat_panel_mut().set_status(cancelled.clone());
@@ -1213,6 +1240,9 @@ fn skirmish_spawn_mouse(state: &mut AppState, button: MouseButton, pressed: bool
             let result = place_skirmish_spawn(state);
             if !matches!(result, Err("VERA:CheatPointAtMap")) {
                 *state.match_state.input.skirmish_spawn_slot_mut() = None;
+                if state.match_state.input.cheat_building_placement() {
+                    state.match_state.input.clear_targeting_mode();
+                }
             }
             let feedback = result.unwrap_or_else(crate::i18n::tr);
             state

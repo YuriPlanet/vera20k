@@ -2052,7 +2052,7 @@ fn placement_grid_alpha(
 /// `build_area_lines::active_building_target`), so only a placement with a
 /// live issuer may draw a ghost.
 fn active_placement_ghost_type(input: &crate::app::input::state::MatchInputState) -> Option<&str> {
-    input.building_placement_issuer()?;
+    input.cheat_building_owner().or_else(|| input.building_placement_issuer())?;
     input.armed_building_type()
 }
 
@@ -2146,11 +2146,12 @@ fn build_placement_ghost(
     let Some(assets) = process_assets.manager() else {
         return Vec::new();
     };
-    let local_owner = crate::app::input::commands::preferred_local_owner_name(sim_runtime);
-    // The placement ghost is a building of the local player's, so it follows
-    // the relation colours like the finished building will.
-    let remap_house = local_owner
-        .as_deref()
+    // The trainer can place for another house. Match the finished building's colours.
+    let owner = match input.cheat_building_owner() {
+        Some(id) => sim_runtime.runtime().and_then(|rt| rt.simulation.interner().try_resolve(id)),
+        None => sim_runtime.local_player_owner(),
+    };
+    let remap_house = owner
         .and_then(|owner| {
             match_presentation
                 .effective_house_color_map()
@@ -3100,6 +3101,12 @@ mod tests {
         assert!(input.begin_building_placement("GAPOWR", 8, owner));
         assert_eq!(active_placement_ghost_type(&input), Some("GAPOWR"));
         assert!(input.cancel_building_placement());
+        assert_eq!(active_placement_ghost_type(&input), None);
+
+        input.arm_cheat_building_placement("GAPOWR".into(), owner);
+        assert_eq!(active_placement_ghost_type(&input), Some("GAPOWR"));
+        assert_eq!(input.building_placement_issuer(), None);
+        input.clear_targeting_mode();
         assert_eq!(active_placement_ghost_type(&input), None);
     }
 

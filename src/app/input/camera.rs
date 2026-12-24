@@ -3886,7 +3886,8 @@ pub fn update_building_placement_preview(
         }
         return;
     };
-    if input.building_placement_issuer().is_none() {
+    let cheat_owner = input.cheat_building_owner();
+    if cheat_owner.is_none() && input.building_placement_issuer().is_none() {
         // Product-only pointer expiry retains the current type/foundation;
         // it is neither an abandon nor a permission to emit another PLACE.
         // RESIDUAL: `0x004A91B0` reads only the foundation (+0x117C), not the
@@ -3900,9 +3901,7 @@ pub fn update_building_placement_preview(
     if world.sim_runtime.is_lent() {
         return;
     }
-    let owner = world.sim_runtime.local_player_owner();
-    let (Some(owner), Some(sim), Some(rules)) = (
-        owner,
+    let (Some(sim), Some(rules)) = (
         world.sim_runtime.runtime().map(|rt| &rt.simulation),
         crate::app::shell_rules::active_rules(
             rules_source,
@@ -3910,6 +3909,29 @@ pub fn update_building_placement_preview(
             world.sim_runtime.rules(),
         ),
     ) else {
+        input.clear_building_placement_preview();
+        return;
+    };
+    if let Some(owner) = cheat_owner {
+        // Remember only the cheat preview's origin while off the battlefield.
+        // Its unrestricted visibility must never enter ordinary construction's latch.
+        let previous = input.building_placement_preview().map(|p| (p.rx, p.ry));
+        let preview = (|| {
+            let owner = sim.interner().try_resolve(owner)?;
+            let object = rules.object_in_category(crate::rules::object_type::ObjectCategory::Building, type_id)?;
+            let (rx, ry) = centre
+                .cell(previous.is_some(), over_viewport, || cursor_cell(input))
+                .map(|cell| crate::sim::skirmish_cheats::cheat_building_origin(object, cell))
+                .or(previous)?;
+            let overlays = crate::app::shell_rules::active_overlays(shell_rules, world.sim_runtime.rules());
+            crate::sim::production::placement_preview_for_cheat_with_overlays(
+                sim, rules, owner, type_id, rx, ry, overlays,
+            )
+        })();
+        input.set_building_placement_preview(preview);
+        return;
+    }
+    let Some(owner) = world.sim_runtime.local_player_owner() else {
         input.clear_building_placement_preview();
         return;
     };
