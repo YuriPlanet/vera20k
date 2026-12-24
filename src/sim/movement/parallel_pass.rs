@@ -42,8 +42,8 @@ use crate::sim::movement::track_fresh_dispatch::{
 };
 use crate::sim::movement::track_process::{TrackFamily, TrackPayment, TrackProcess};
 use crate::sim::occupancy::{
-    CellListInsertion, HiddenOccupationGrid, OccupancyGrid, RawCellKey, RawCellOccupationGrid,
-    VEHICLE_OCCUPATION_BIT, infantry_raw_occupation_mask,
+    AirSlotGrid, CellListInsertion, HiddenOccupationGrid, OccupancyGrid, RawCellKey,
+    RawCellOccupationGrid, VEHICLE_OCCUPATION_BIT, infantry_raw_occupation_mask,
 };
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
@@ -124,6 +124,7 @@ pub(crate) struct ParallelMoveView<'a> {
     pub(crate) module_path_found_active: bool,
     pub(crate) structure_navigation_cells: &'a crate::sim::world::StructureNavigationCells,
     pub(crate) particle_systems: &'a crate::sim::particles::ParticleSystemStore,
+    pub(crate) air_slots: &'a AirSlotGrid,
     pub(crate) dummy: &'a SharedCellDummy,
 }
 

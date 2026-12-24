@@ -102,6 +102,7 @@ impl Simulation {
                 .module_decides(vera20k_wasm_ext_abi::decide::EVENT_PATH_FOUND),
             structure_navigation_cells: &self.map.structure_navigation_cells,
             particle_systems: &self.substrate.particle_systems,
+            air_slots: &self.substrate.air_slots,
             dummy,
         };
         scratch.plan(&view, candidates);

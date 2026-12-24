@@ -24,10 +24,11 @@ use crate::sim::movement::ground_pose::{
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::jumpjet_movement::JumpjetRuntime;
 use crate::sim::movement::jumpjet_movement::jumpjet_flight::{
-    self, FlightOwnerKind, JumpjetBridgeDeck, JumpjetFlightHost, STATE_DESCEND, STATE_TRANSLATE,
+    self, FlightOwnerKind, JumpjetBridgeDeck, JumpjetFlightHost, STATE_DESCEND, STATE_HOLD,
+    STATE_TRANSLATE,
 };
 use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim::occupancy::RawCellKey;
+use crate::sim::occupancy::{AirSlotGrid, RawCellKey};
 use crate::util::lepton::{
     BRIDGE_DECK_HEIGHT_LEPTONS, GROUND_LEVEL_HEIGHT_LEPTONS, ground_height_leptons,
     lepton_to_cell_packed,
@@ -54,6 +55,8 @@ pub(crate) struct JumpjetStepPlan {
     /// A collision-free arrival into STATE_DESCEND queues its planning
     /// notify after the runtime, position and tracker commit.
     pub(crate) arrival_notify: bool,
+    /// A Hold arrival releases the current cell's air slot before notifying.
+    pub(crate) release_air_slot: Option<(i16, i16)>,
     /// The location step moves OpenTopped riders or a parasite follower, so
     /// the deferred commit replays `foot_set_location` after the fields commit.
     pub(crate) follows_tail: bool,
@@ -61,12 +64,17 @@ pub(crate) struct JumpjetStepPlan {
 
 impl JumpjetStepPlan {
     pub(crate) fn has_ordered_effects(&self) -> bool {
-        self.visibility_tail || self.cell_tail || self.arrival_notify || self.follows_tail
+        self.visibility_tail
+            || self.cell_tail
+            || self.arrival_notify
+            || self.release_air_slot.is_some()
+            || self.follows_tail
     }
 }
 
 struct JumpjetPlanHost<'a> {
     entry: EntryReadContext<'a>,
+    air_slots: &'a AirSlotGrid,
     playfield_size_height: Option<i32>,
     id: u64,
     frame: u32,
@@ -80,6 +88,7 @@ struct JumpjetPlanHost<'a> {
     planned_tracker_bucket: Option<u16>,
     visibility_writes: bool,
     arrival_notify: bool,
+    release_air_slot: Option<(i16, i16)>,
 }
 
 impl JumpjetPlanHost<'_> {
@@ -152,16 +161,23 @@ impl JumpjetPlanHost<'_> {
 }
 
 /// Plan one Jumpjet Process frame without touching the world. Same-cell pure
-/// translation and side-effect-free cell crossings are accepted; arrivals,
-/// callbacks, tracker/slot/visibility writes and any cell-change tail write
-/// reject the plan.
+/// translation, side-effect-free cell crossings and Hold transitions whose
+/// air-slot release is deferred are accepted; arrivals, callbacks,
+/// tracker/visibility writes and any other cell-change tail write reject the
+/// plan.
 pub(crate) fn plan_jumpjet_step(
     view: &crate::sim::movement::parallel_pass::ParallelMoveView<'_>,
     id: u64,
     runtime: &JumpjetRuntime,
 ) -> Option<JumpjetStepPlan> {
     let (entity, status) = view.entry.entities.get_with_status(id)?;
-    if runtime.phase() != STATE_TRANSLATE || !runtime.moving() || !runtime.is_moving_now() {
+    let initial_phase = runtime.phase();
+    let phase_runs = match initial_phase {
+        STATE_TRANSLATE => runtime.moving() && runtime.is_moving_now(),
+        STATE_HOLD => runtime.moving(),
+        _ => false,
+    };
+    if !phase_runs {
         return None;
     }
     if !view.entry.entities.is_object_alive(id) || entity.crash.is_crashing() {
@@ -200,6 +216,7 @@ pub(crate) fn plan_jumpjet_step(
         .is_some_and(|status| status.cell_marked());
     let mut host = JumpjetPlanHost {
         entry: view.entry,
+        air_slots: view.air_slots,
         playfield_size_height: view.playfield_size_height,
         id,
         frame,
@@ -213,13 +230,19 @@ pub(crate) fn plan_jumpjet_step(
         planned_tracker_bucket: None,
         visibility_writes: false,
         arrival_notify: false,
+        release_air_slot: None,
     };
     let mut next = runtime.clone();
     let state = jumpjet_flight::process(&mut next, &mut host);
     let arrival = state == STATE_DESCEND && next.phase() == STATE_DESCEND;
+    let state_allowed = match initial_phase {
+        STATE_TRANSLATE => state == STATE_TRANSLATE || arrival,
+        STATE_HOLD => state == STATE_HOLD || arrival,
+        _ => false,
+    };
     if host.failed.get()
         || state != next.phase()
-        || !(state == STATE_TRANSLATE || arrival)
+        || !state_allowed
         || (arrival && !host.arrival_notify)
     {
         return None;
@@ -265,6 +288,7 @@ pub(crate) fn plan_jumpjet_step(
         visibility_tail: host.visibility_writes,
         cell_tail,
         arrival_notify: host.arrival_notify,
+        release_air_slot: host.release_air_slot,
         follows_tail: has_followers && host.location != [xy[0], xy[1], z],
     })
 }
@@ -351,6 +375,9 @@ pub(crate) fn apply_planned_jumpjet_step(
         sim.substrate
             .entities
             .set_air_membership(id, Some(bucket), order);
+    }
+    if let Some(cell) = step.release_air_slot {
+        sim.substrate.set_cell_air_slot(cell, None);
     }
     if step.arrival_notify {
         sim.planning_start_actor(id, rules);
@@ -620,9 +647,8 @@ impl JumpjetFlightHost for JumpjetPlanHost<'_> {
         self.failed.set(true);
         true
     }
-    fn holds_air_slot_at(&self, _cell: (i16, i16)) -> bool {
-        self.failed.set(true);
-        false
+    fn holds_air_slot_at(&self, cell: (i16, i16)) -> bool {
+        self.air_slots.holder(cell.0 as u16, cell.1 as u16) == Some(self.id)
     }
     fn air_slot_empty_at(&self, _cell: (i16, i16)) -> bool {
         self.failed.set(true);
@@ -658,8 +684,12 @@ impl JumpjetFlightHost for JumpjetPlanHost<'_> {
     fn claim_air_slot_at(&mut self, _cell: (i16, i16)) {
         self.failed.set(true);
     }
-    fn release_air_slot_at(&mut self, _cell: (i16, i16)) {
-        self.failed.set(true);
+    fn release_air_slot_at(&mut self, cell: (i16, i16)) {
+        if self.failed.get() || self.release_air_slot.is_some() {
+            self.failed.set(true);
+            return;
+        }
+        self.release_air_slot = Some(cell);
     }
     fn set_destination_cell(&mut self, _cell: (i16, i16), _runtime: &mut JumpjetRuntime) {
         self.failed.set(true);
