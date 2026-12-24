@@ -177,6 +177,7 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
         onLobbyUrlChange: (nextUrl: string) => {
           if (nextUrl !== state.online.lobbyUrl) {
             state.online.lobbyUrl = nextUrl;
+            state.online.rejoinOffer = null;
             state.online.catalog = null;
             state.online.catalogLastFailedMs = 0;
             resetOnlineLadderAndProfileState();

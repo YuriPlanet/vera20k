@@ -559,7 +559,7 @@ pub const VERA_MODULE_MESSAGE_OPCODE: u8 = 0x34;
 /// Its fixed body: source, length, then [`MODULE_MESSAGE_BYTES`] bytes.
 pub const VERA_MODULE_MESSAGE_PAYLOAD_LEN: u8 = 2 + MODULE_MESSAGE_BYTES as u8;
 /// The largest message (RFC 0001 15.4).
-pub const MODULE_MESSAGE_BYTES: usize = vera20k_wasm_ext_abi::MAX_MESSAGE_BYTES;
+pub const MODULE_MESSAGE_BYTES: usize = crate::sim::MAX_MESSAGE_BYTES;
 /// VERA-only: `SPECIAL_PLACE` scoped to a specific provider building id for
 /// `SuperWeaponPerBuilding=yes` silos (`[`SuperBuildingPlaceRecord`]`).
 pub const VERA_SILO_SUPER_OPCODE: u8 = 0x35;
@@ -885,8 +885,8 @@ impl PaidSuperRecord {
             && if self.action == PaidSuperAction::Cancel {
                 self.cell == (0, 0)
             } else {
-                (0..crate::map::cell_index::MAX_CELL_SIDE as i16).contains(&self.cell.0)
-                    && (0..crate::map::cell_index::MAX_CELL_SIDE as i16).contains(&self.cell.1)
+                (0..crate::sim::MAX_CELL_SIDE as i16).contains(&self.cell.0)
+                    && (0..crate::sim::MAX_CELL_SIDE as i16).contains(&self.cell.1)
             }
     }
     pub fn encode(self) -> Option<CommandRecord> {
@@ -1503,7 +1503,7 @@ pub enum MegaMissionTarget {
 fn extended_order_cell(x: i16, y: i16) -> bool {
     // Only the last columns can overflow the decimal row. Row zero
     // lies outside every allocated map diamond.
-    let side = crate::map::cell_index::MAX_CELL_SIDE as i16;
+    let side = crate::sim::MAX_CELL_SIDE as i16;
     (CELL_TOKEN_ROW_STRIDE as i16..side).contains(&x) && (1..side).contains(&y)
 }
 
@@ -1777,23 +1777,31 @@ pub enum CommandSender {
     /// A player's command (or a module write acting as a player's click):
     /// the network source of its DoList entry, if it has one.
     Player(Option<i8>),
-    /// A Wasm module's order for a house no player controls (RFC 0001 6g),
-    /// accepted as that house's own sender whatever the control grants.
+    /// A house's own order for a house no player controls: VERA AI's
+    /// commander's, accepted as that house's own sender whatever the control
+    /// grants.
     HouseOrder,
+    /// A Wasm module's order for a house no player controls (RFC 0001 6g):
+    /// a [`Self::HouseOrder`] that also stands for the house's player where
+    /// a module claims the decision (RFC 0001 6i), as a Construction Yard's
+    /// pack-up does under `Production`
+    /// (`world_commands::admission::command_delegates_yard_redeploy`).
+    ModuleOrder,
 }
 
 /// Why the command receiver refused a command: the VERA-only reason a Wasm
 /// module's `OrderRefused` carries (`RefuseReason`, RFC 0001 appendix 8.3
 /// enum 26; the discriminants are its values). gamemd's receiver
 /// (`EventClass::Execute @ 0x004C6CB0`) refuses silently; the reason changes
-/// nothing the receiver does. `IgnoresOrders` and `CannotAfford` have no
-/// refusal here yet (no unit keeps `IgnoreOrders`, and no receiver refuses
-/// for credits: a short wallet stalls a build instead).
+/// nothing the receiver does. `CannotAfford` has no refusal here: no receiver
+/// refuses for credits, a short wallet stalls a build instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandRefusal {
     Other = 0,
     /// The acting object is gone, dead or in limbo.
     Gone = 1,
+    /// The acting object holds a module's `IgnoreOrders` modifier.
+    IgnoresOrders = 2,
     /// The target object is gone, dead or in limbo.
     IllegalTarget = 3,
     /// No factory may build the type, or the house lacks its prerequisites
@@ -2330,6 +2338,22 @@ impl Command {
             _ => None,
         }
     }
+
+    /// The one object the command orders, if it orders one: a rally point
+    /// names a list, a record is decoded first.
+    pub fn ordered_object(&self) -> Option<u64> {
+        match self {
+            Self::Stop { entity_id }
+            | Self::Scatter { entity_id }
+            | Self::DeployMcv { entity_id }
+            | Self::UndeployBuilding { entity_id }
+            | Self::ToggleRepair { entity_id }
+            | Self::SellBuilding { entity_id }
+            | Self::SetBuildingOnLine { entity_id, .. }
+            | Self::ArchiveObject { entity_id, .. } => Some(*entity_id),
+            _ => self.megamission_actor(),
+        }
+    }
 }
 
 /// Command with deterministic execution metadata. For SynchronizedRecord,
@@ -2370,11 +2394,11 @@ impl CommandEnvelope {
     }
 }
 
-#[cfg(all(test, tests_sim_world))]
+#[cfg(all(test, tests_sim_command))]
 #[path = "command_battle_opening_tests.rs"]
 mod battle_opening_tests;
 
-#[cfg(all(test, tests_sim_world))]
+#[cfg(all(test, tests_sim_command))]
 mod tests {
     use super::{
         ArchiveRecord, COMMAND_RECORD_LEN, COMMAND_RECORD_PAYLOAD_LEN, CommandRecord,
@@ -2654,60 +2678,6 @@ mod tests {
     }
 
     #[test]
-    fn colossal_orders_cover_the_playable_edge_without_changing_retail_tokens() {
-        use super::{CELL_TARGET_KIND, EXTENDED_CELL_TARGET_KIND_V1};
-        use crate::map::playfield::{PlayfieldBounds, size_diamond_contains};
-
-        let field = PlayfieldBounds::from_raw_local_size(504, 512, [2, 5, 500, 500]);
-        let cell = |x, y| MegaMissionTarget::Cell { x, y };
-        assert_eq!(cell(999, 510).order_token(), Ok((510999, CELL_TARGET_KIND)));
-        assert_eq!(
-            MegaMissionTarget::from_order_token(511000, CELL_TARGET_KIND),
-            Some(cell(0, 511))
-        );
-        let wide = EXTENDED_CELL_TARGET_KIND_V1;
-        assert_eq!(
-            cell(1000, 510).order_token(),
-            Ok(((510 << 16) | 1000, wide))
-        );
-        for (level, expected) in [(0, 72), (4, 110), (8, 156)] {
-            let mut covered = 0;
-            for x in 1000..1024 {
-                for y in 1..1024 {
-                    if size_diamond_contains(504, 512, (x, y))
-                        && field.contains_height_aware_packed(x.into(), y.into(), level, 0)
-                    {
-                        let (value, kind) = cell(x, y).order_token().unwrap();
-                        assert_eq!(kind, wide);
-                        assert_eq!(
-                            MegaMissionTarget::from_order_token(value, kind),
-                            Some(cell(x, y))
-                        );
-                        covered += 1;
-                    }
-                }
-            }
-            assert_eq!(covered, expected);
-        }
-        for (x, y) in [(999, 510), (1000, 0), (1024, 510), (1000, -1), (1000, 1024)] {
-            let value = (i32::from(y) << 16) | i32::from(x);
-            assert_eq!(MegaMissionTarget::from_order_token(value, wide), None);
-            if x >= 1000 {
-                assert!(cell(x, y).order_token().is_err());
-            }
-        }
-        let mut record = CommandRecord::encode(0, 0, 0, &[]).unwrap();
-        let rally = ArchiveRecord {
-            house_id: 1,
-            frame: 1,
-            entity_id: 7,
-            target: cell(1000, 510),
-        };
-        rally.write_into(&mut record).unwrap();
-        assert_eq!(ArchiveRecord::decode(&record), Some(rally));
-    }
-
-    #[test]
     fn megamission_repair_preserves_its_destination() {
         let mut record = CommandRecord::decode_exact(&[0xcc; COMMAND_RECORD_LEN]).unwrap();
         let typed = MegaMissionRecord {
@@ -2788,5 +2758,59 @@ mod tests {
                 actual: COMMAND_RECORD_PAYLOAD_LEN + 1,
             })
         );
+    }
+
+    #[test]
+    fn colossal_orders_cover_the_playable_edge_without_changing_retail_tokens() {
+        use super::{CELL_TARGET_KIND, EXTENDED_CELL_TARGET_KIND_V1};
+        use vera20k_map::map::playfield::{PlayfieldBounds, size_diamond_contains};
+
+        let field = PlayfieldBounds::from_raw_local_size(504, 512, [2, 5, 500, 500]);
+        let cell = |x, y| MegaMissionTarget::Cell { x, y };
+        assert_eq!(cell(999, 510).order_token(), Ok((510999, CELL_TARGET_KIND)));
+        assert_eq!(
+            MegaMissionTarget::from_order_token(511000, CELL_TARGET_KIND),
+            Some(cell(0, 511))
+        );
+        let wide = EXTENDED_CELL_TARGET_KIND_V1;
+        assert_eq!(
+            cell(1000, 510).order_token(),
+            Ok(((510 << 16) | 1000, wide))
+        );
+        for (level, expected) in [(0, 72), (4, 110), (8, 156)] {
+            let mut covered = 0;
+            for x in 1000..1024 {
+                for y in 1..1024 {
+                    if size_diamond_contains(504, 512, (x, y))
+                        && field.contains_height_aware_packed(x.into(), y.into(), level, 0)
+                    {
+                        let (value, kind) = cell(x, y).order_token().unwrap();
+                        assert_eq!(kind, wide);
+                        assert_eq!(
+                            MegaMissionTarget::from_order_token(value, kind),
+                            Some(cell(x, y))
+                        );
+                        covered += 1;
+                    }
+                }
+            }
+            assert_eq!(covered, expected);
+        }
+        for (x, y) in [(999, 510), (1000, 0), (1024, 510), (1000, -1), (1000, 1024)] {
+            let value = (i32::from(y) << 16) | i32::from(x);
+            assert_eq!(MegaMissionTarget::from_order_token(value, wide), None);
+            if x >= 1000 {
+                assert!(cell(x, y).order_token().is_err());
+            }
+        }
+        let mut record = CommandRecord::encode(0, 0, 0, &[]).unwrap();
+        let rally = ArchiveRecord {
+            house_id: 1,
+            frame: 1,
+            entity_id: 7,
+            target: cell(1000, 510),
+        };
+        rally.write_into(&mut record).unwrap();
+        assert_eq!(ArchiveRecord::decode(&record), Some(rally));
     }
 }

@@ -101,6 +101,14 @@ fn resolve_palette(encoded: vec3f, tint: vec3f, light: vec4u, index: u32, a: u32
     return retail_linear(native_light_word(encoded, light, index, a));
 }
 
+// Map the stock full-shroud floor (A <= 2) cleanly to pitch black while
+// keeping neutral unshrouded A = 127 at exact 1.0x and glows (A > 127)
+// linear. The continuous (smooth and zoomed-out) lighting paths read A
+// through this; the RGB565 row path already truncates A <= 2 to row 0.
+fn full_shroud_floor_a(a_f: f32) -> f32 {
+    return select(a_f, max(a_f - 2.0, 0.0) * (127.0 / 125.0), a_f < 127.0);
+}
+
 // Slack below 100% zoom so wheel notches in and back out that land a rounding
 // error short of 1.0 stay on the pixel-exact RGB565 path.
 const LIGHT_ZOOM_EXACT_MIN: f32 = 1.0 - 1e-4;
@@ -151,10 +159,7 @@ fn resolve_palette_zoom_out(
     }
     let brightness = u32(max(bitcast<i32>(light.w), 0));
     let q = min((min(brightness, 2000u) * 261u) >> 11u, 254u);
-    // Map the stock full-shroud floor (A <= 2) cleanly to pitch black while
-    // keeping neutral unshrouded A = 127 at exact 1.0x and glows (A > 127)
-    // linear.
-    let a_eff = select(a_f, max(a_f - 2.0, 0.0) * (127.0 / 125.0), a_f < 127.0);
+    let a_eff = full_shroud_floor_a(a_f);
     let base_scale = vec3f(light.xyz & vec3u(0x3ffffu)) / 65536.0;
     var row_f = 0.0;
     var normal_scale = base_scale;

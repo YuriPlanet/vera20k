@@ -4048,6 +4048,7 @@ fn nighthawk_raiders_plant_c4_and_deploy_against_buildings_while_boarding_gis_do
         &sim,
         &view,
         &profiles,
+        &tuning,
         &mut state,
         &mut dep_orders,
         &mut Vec::new(),

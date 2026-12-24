@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 use tauri::AppHandle;
 use uuid::Uuid;
 
+use super::rejoin::{self, PlayerLaunch};
+use vera20k_util::util::match_rejoin;
 use super::spawn_ini::{
     build_player_relay_spawn_ini_with_resume_and_scenario, build_watch_spawn_ini_with_scenario,
     is_bare_logical_map_name, official_scenario_override,
@@ -469,6 +471,7 @@ impl LobbyManager {
                 room_json.as_deref(),
                 "watch",
                 &label,
+                None,
             )
         }
         .await;
@@ -801,261 +804,183 @@ impl LobbyManager {
         map_path: Option<&str>,
         back_to_room: Option<bool>,
         tournament: Option<i32>,
+        resume: Option<(&str, &[u32])>,
     ) -> Result<LaunchResponse, String> {
-        let (base, player_id, nickname, token, session_tournament, session_quick_coop) = {
-            let guard = self.session.lock().await;
-            let Some(sess) = guard.as_ref() else {
-                return Err("Sign in to VERA 20000 Online before launching a multiplayer match.".to_string());
-            };
-            (
-                sess.lobby_url.clone(),
-                sess.player_id.clone(),
-                sess.nickname.clone(),
-                sess.token.clone(),
-                sess.room_tournament,
-                sess.room_quick_coop,
-            )
-        };
-
-        let match_id = game_started
-            .get("match_id")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        if !match_id.is_empty() {
-            let mut guard = self.session.lock().await;
-            if let Some(sess) = guard.as_mut() {
-                sess.active_match_id = Some(match_id.to_string());
-            }
+        let match_id = game_started["match_id"]
+            .as_str()
+            .ok_or("Missing match ID.")?;
+        let mut session = self
+            .session
+            .lock()
+            .await
+            .clone()
+            .ok_or("Sign in to VERA 20000 Online before launching a multiplayer match.")?;
+        if let Some(tournament) = tournament {
+            session.room_tournament = tournament;
         }
-        let map_meta = host_options.get("map_metadata");
-        let expected_sha = map_meta
-            .and_then(|m| m.get("source_sha256"))
-            .and_then(|v| v.as_str())
+        session.active_match_id = Some(match_id.to_string());
+        let mut launch = PlayerLaunch {
+            session,
+            start: game_started.clone(),
+            options: host_options.clone(),
+            map: map_path.map(String::from),
+            mod_folder: mod_folder.map(String::from),
+            back_to_room: back_to_room.unwrap_or(game_started["official_ruleset"].is_object()),
+        };
+        if let Some((id, _)) = resume {
+            self.refresh_player_grant(app, &mut launch, id).await?;
+        }
+        self.spawn_player(
+            app,
+            running,
+            vera_bin,
+            ra2_dir,
+            &mut launch,
+            resume.map(|(_, pings)| pings),
+            false,
+        )
+        .await
+    }
+
+    pub(super) async fn refresh_player_grant(
+        &self,
+        app: &AppHandle,
+        launch: &mut PlayerLaunch,
+        match_id: &str,
+    ) -> Result<(), String> {
+        let id = Uuid::parse_str(match_id)
+            .map_err(|_| "Invalid match ID.")?
+            .to_string();
+        if launch.start["match_id"].as_str() != Some(&id) {
+            return Err("The match changed before reconnecting.".into());
+        }
+        let response = self
+            .http
+            .get(format!("{}/v1/match/resume", launch.session.lobby_url))
+            .query(&[("match_id", &id)])
+            .bearer_auth(&launch.session.token)
+            .send()
+            .await
+            .map_err(|e| format!("Match resume request failed: {e}"))?;
+        let status = response.status();
+        let text = response.text().await.unwrap_or_default();
+        if !status.is_success() {
+            if matches!(status.as_u16(), 401 | 403 | 404 | 409 | 410) {
+                match_rejoin::forget(&rejoin::directory(), &id);
+            }
+            let err = extract_api_error(status, &text);
+            emit_lobby_status_alert(app, status, &text, &err);
+            return Err(err);
+        }
+        let value: Value =
+            serde_json::from_str(&text).map_err(|_| "Invalid match resume response.")?;
+        launch.apply_grant(&value, &id)
+    }
+
+    /// Fresh starts, in-memory retries and restarts all use the same map,
+    /// room and spawn preparation.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn spawn_player(
+        &self,
+        app: &AppHandle,
+        running: &RunningEngine,
+        vera_bin: &str,
+        ra2_dir: &str,
+        launch: &mut PlayerLaunch,
+        pings: Option<&[u32]>,
+        from_disk: bool,
+    ) -> Result<LaunchResponse, String> {
+        let match_id = launch.start["match_id"]
+            .as_str()
+            .ok_or("Missing match ID.")?;
+        let session = &launch.session;
+        let expected_sha = launch.options["map_metadata"]["source_sha256"]
+            .as_str()
             .unwrap_or("");
-        let display_name = map_meta
-            .and_then(|m| m.get("display_name"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("Online Match");
-
-        let mut staged_map_path = map_path
-            .filter(|p| !p.trim().is_empty() && Path::new(p).is_file())
-            .map(String::from);
-
-        if staged_map_path.is_none()
-            && official_scenario_override(host_options, &staged_map_path).is_none()
+        launch.map = launch.map.take().filter(|p| Path::new(p).is_file());
+        let scenario = official_scenario_override(&launch.options, &launch.map);
+        if launch.map.is_none()
+            && scenario.is_none()
             && expected_sha.len() == 64
-            && !match_id.is_empty()
+            && expected_sha.bytes().all(|b| b.is_ascii_hexdigit())
         {
-            if let Ok(dl) = self
+            launch.map = self
                 .ensure_match_map_downloaded(
-                    &base,
-                    &token,
+                    &session.lobby_url,
+                    &session.token,
                     vera_bin,
                     Some(ra2_dir),
                     match_id,
                     expected_sha,
                 )
                 .await
-            {
-                staged_map_path = Some(dl);
-            }
+                .ok();
         }
-
-        let scenario_override = official_scenario_override(host_options, &staged_map_path);
-        let effective_tournament = tournament.unwrap_or(session_tournament);
-        let effective_quick_coop = session_quick_coop && effective_tournament == 0;
         let room_json = launch_room_json(
-            game_started,
-            host_options,
-            effective_tournament,
-            effective_quick_coop,
+            &launch.start,
+            &launch.options,
+            session.room_tournament,
+            session.room_quick_coop && session.room_tournament == 0,
         );
-        let room = RelayRoomKeys {
-            room: room_json.is_some(),
-            cursor: self.session_cursor().await,
-            back_to_room: back_to_room.unwrap_or(room_json.is_some()),
-        };
-        let spawn_ini = build_player_relay_spawn_ini_with_resume_and_scenario(
-            game_started,
-            host_options,
-            &player_id,
-            &nickname,
-            &base,
-            &token,
-            None,
-            scenario_override,
-            room,
-        )?;
-        let label = format!("Online: {display_name}");
-
-        spawn_engine_managed_with_room(
-            app,
-            running,
-            vera_bin,
-            ra2_dir,
-            mod_folder,
-            Some(&spawn_ini),
-            staged_map_path.as_deref(),
-            room_json.as_deref(),
-            "online",
-            &label,
-        )
-    }
-
-    /// Recovers an active match via `GET /v1/match/resume?match_id=<UUID>` and relaunches
-    /// VERA20k with `[Relay] ResumePings` & `ResumeCursor` (`docs/en/lobby-protocol.md`).
-    #[allow(clippy::too_many_arguments)]
-    pub async fn resume_online_match(
-        &self,
-        app: &AppHandle,
-        running: &RunningEngine,
-        vera_bin: &str,
-        ra2_dir: &str,
-        mod_folder: Option<&str>,
-        match_id: &str,
-        game_started: &Value,
-        host_options: &Value,
-        pings: &[u32],
-        map_path: Option<&str>,
-        back_to_room: Option<bool>,
-        tournament: Option<i32>,
-    ) -> Result<LaunchResponse, String> {
-        let parsed_uuid = Uuid::parse_str(match_id.trim())
-            .map_err(|_| "Invalid match_id UUID for resume.".to_string())?;
-        let canonical_id = parsed_uuid.to_string();
-
-        let (base, player_id, nickname, token, session_tournament, session_quick_coop) = {
-            let guard = self.session.lock().await;
-            let Some(sess) = guard.as_ref() else {
-                return Err("Sign in to VERA 20000 Online before resuming a match.".to_string());
-            };
-            (
-                sess.lobby_url.clone(),
-                sess.player_id.clone(),
-                sess.nickname.clone(),
-                sess.token.clone(),
-                sess.room_tournament,
-                sess.room_quick_coop,
-            )
-        };
-
-        let res = self
-            .http
-            .get(format!("{base}/v1/match/resume?match_id={canonical_id}"))
-            .header(AUTHORIZATION, format!("Bearer {token}"))
-            .send()
-            .await
-            .map_err(|e| format!("Match resume request failed: {e}"))?;
-        let st = res.status();
-        let txt = res.text().await.unwrap_or_default();
-        if !st.is_success() {
-            let err = extract_api_error(st, &txt);
-            emit_lobby_status_alert(app, st, &txt, &err);
-            return Err(err);
-        }
-
-        let resumed: Value =
-            serde_json::from_str(&txt).map_err(|e| format!("Invalid resume JSON: {e}"))?;
-        let resume_cursor = resumed
-            .get("cursor")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0);
-        let new_relay = resumed
-            .get("relay")
-            .cloned()
-            .ok_or_else(|| "Resume response missing fresh relay grant.".to_string())?;
-
-        {
-            let mut guard = self.session.lock().await;
-            if let Some(sess) = guard.as_mut() {
-                if resume_cursor > sess.cursor {
-                    sess.cursor = resume_cursor;
-                }
-            }
-        }
-
-        let mut patched_start = game_started.clone();
-        if let Some(obj) = patched_start.as_object_mut() {
-            obj.insert("match_id".to_string(), Value::String(canonical_id.clone()));
-            obj.insert("relay".to_string(), new_relay);
-        }
-
-        let map_meta = host_options.get("map_metadata");
-        let expected_sha = map_meta
-            .and_then(|m| m.get("source_sha256"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let display_name = map_meta
-            .and_then(|m| m.get("display_name"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("Online Match");
-
-        let mut staged_map_path = map_path
-            .filter(|p| !p.trim().is_empty() && Path::new(p).is_file())
-            .map(String::from);
-        if staged_map_path.is_none()
-            && official_scenario_override(host_options, &staged_map_path).is_none()
-            && expected_sha.len() == 64
-        {
-            if let Ok(dl) = self
-                .ensure_match_map_downloaded(
-                    &base,
-                    &token,
-                    vera_bin,
-                    Some(ra2_dir),
-                    &canonical_id,
-                    expected_sha,
-                )
-                .await
-            {
-                staged_map_path = Some(dl);
-            }
-        }
-
-        let scenario_override = official_scenario_override(host_options, &staged_map_path);
-        let resume_cfg = RelayResumeConfig {
+        let resume = pings.map(|pings| RelayResumeConfig {
             pings: pings.to_vec(),
-            cursor: resume_cursor,
-        };
-        // A returning game plays the room as before it left; it reads after `ResumeCursor`.
-        let effective_tournament = tournament.unwrap_or(session_tournament);
-        let effective_quick_coop = session_quick_coop && effective_tournament == 0;
-        let room_json = launch_room_json(
-            game_started,
-            host_options,
-            effective_tournament,
-            effective_quick_coop,
-        );
-        let room = RelayRoomKeys {
-            room: room_json.is_some(),
-            cursor: None,
-            back_to_room: back_to_room.unwrap_or(room_json.is_some()),
-        };
+            cursor: session.cursor,
+        });
         let spawn_ini = build_player_relay_spawn_ini_with_resume_and_scenario(
-            &patched_start,
-            host_options,
-            &player_id,
-            &nickname,
-            &base,
-            &token,
-            Some(&resume_cfg),
-            scenario_override,
-            room,
+            &launch.start,
+            &launch.options,
+            &session.player_id,
+            &session.nickname,
+            &session.lobby_url,
+            &session.token,
+            resume.as_ref(),
+            scenario,
+            RelayRoomKeys {
+                room: room_json.is_some(),
+                cursor: Some(session.cursor),
+                back_to_room: launch.back_to_room,
+            },
         )?;
-        let label = format!("Reconnect: {display_name}");
-
-        spawn_engine_managed_with_room(
+        let kind = if resume.is_some() {
+            "Reconnect"
+        } else {
+            "Online"
+        };
+        let label = format!("{kind}: {}", launch.map_name());
+        let mut guard = self.session.lock().await;
+        if guard
+            .as_ref()
+            .map_or(!from_disk, |active| active.token != session.token)
+            || (from_disk && !rejoin::still_available(match_id, session))
+        {
+            return Err("The online session changed.".into());
+        }
+        let result = spawn_engine_managed_with_room(
             app,
             running,
             vera_bin,
             ra2_dir,
-            mod_folder,
+            launch.mod_folder.as_deref(),
             Some(&spawn_ini),
-            staged_map_path.as_deref(),
+            launch.map.as_deref(),
             room_json.as_deref(),
             "online",
             &label,
-        )
+            Some((launch, resume.is_none())),
+        )?;
+        if let Some(active) = guard.as_mut() {
+            active.cursor = active.cursor.max(session.cursor);
+            active.active_match_id = Some(match_id.to_owned());
+        } else {
+            let mut active = session.clone();
+            active.stream_mode = "connecting".into();
+            *guard = Some(active);
+            drop(guard);
+            use tauri::Emitter;
+            let _ = app.emit("lobby-status", self.status(Some(&session.lobby_url)).await);
+            self.start_session_stream(app, &session.lobby_url).await;
+        }
+        Ok(result)
     }
 }
 

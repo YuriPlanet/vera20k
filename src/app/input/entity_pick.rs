@@ -254,9 +254,18 @@ impl PickSource for PresentedWorld<'_> {
         PickSource::object_fog_active(&self.sim, player)
     }
     fn conceals(&self, entity: &crate::sim::game_entity::GameEntity) -> bool {
-        self.translucent_viewer.is_some_and(|viewer| {
-            tactical_queries::translucent_fog_conceals_entity(self.sim, viewer, entity)
-        })
+        let Some(viewer) = self.translucent_viewer else {
+            return false;
+        };
+        tactical_queries::translucent_fog_conceals_entity(self.sim, viewer, entity)
+            || (entity.category() == EntityCategory::Structure
+                && self
+                    .rules
+                    .and_then(|rules| self.sim.object_type(entity.type_ref(), rules))
+                    .and_then(|object| {
+                        tactical_queries::civilian_exterior_owner(self.sim, viewer, entity, object)
+                    })
+                    .is_some())
     }
     fn selection_control(&self) -> Option<ControlProjection<'_>> {
         Some(self.sim.control_projection())
@@ -1945,7 +1954,7 @@ pub fn no_selection_refuses_select(
 /// map border). Only next/previous-object cycling checks playfield membership
 /// (see [`is_local_player_selectable_object`]).
 fn static_selection_gate(
-    _entity: &crate::sim::game_entity::GameEntity,
+    entity: &crate::sim::game_entity::GameEntity,
     core: crate::sim::entity_store::HotCore,
     entity_type: &str,
     rules: Option<&RuleSet>,
@@ -1955,6 +1964,7 @@ fn static_selection_gate(
         && core.is_alive()
         && !status.in_limbo()
         && !status.is_warped_out()
+        && entity.module_selectable()
         && type_is_selectable(entity_type, rules)
 }
 

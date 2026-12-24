@@ -97,7 +97,7 @@ impl Simulation {
         }
         #[cfg(any(test, feature = "dev-overlays"))]
         let trace_house = |sim: &mut Self, end: bool| {
-            let house = sim.interner.resolve(house).to_owned();
+            let house = sim.house_display_name(house).to_owned();
             Self::trace_event(
                 &mut sim.trigger_runtime,
                 sim.session.binary_frame(),
@@ -463,7 +463,7 @@ pub(crate) fn dispatch_airborne_cell_tag_event(
         if !entity.category().is_foot() {
             return;
         }
-        let Some(terrain) = context.terrain().or(resolved_terrain) else {
+        let Some(terrain) = resolved_terrain else {
             return;
         };
         let cells = NativeCellQuery::canonical(terrain);
@@ -602,7 +602,7 @@ impl Simulation {
         let cell = crate::sim::movement::coord_cell(
             crate::sim::movement::ground_pose::position_world_coord(&entity.position),
         );
-        let Some(terrain) = context.terrain().or(self.map.resolved_terrain.as_ref()) else {
+        let Some(terrain) = self.map.resolved_terrain.as_ref() else {
             return;
         };
         let trigger_count = self.trigger_runtime.tables().trigger_types.len();
@@ -689,24 +689,22 @@ impl Simulation {
         //looking up the live attachment at every slot. Input Location is
         //re-read for every callback while the traversal uses the initial XY.
         for kind in [25, 26] {
-            let Some(terrain) = context.terrain().or(self.map.resolved_terrain.as_ref()) else {
+            let Some(terrain) = self.map.resolved_terrain.as_ref() else {
                 break;
             };
             let flag = if kind == 25 { 0x100000 } else { 0x200000 };
             if terrain.native_cell_flags(identity) & flag == 0 {
                 continue;
             }
-            let bounds = crate::sim::cell_rect::native_start_bounds_from_session(
-                self.session(),
-                terrain,
-            );
+            let bounds =
+                crate::sim::cell_rect::native_start_bounds_from_session(self.session(), terrain);
             let count = if kind == 25 {
                 bounds.width
             } else {
                 bounds.height
             };
             for offset in 0..count {
-                let Some(terrain) = context.terrain().or(self.map.resolved_terrain.as_ref()) else {
+                let Some(terrain) = self.map.resolved_terrain.as_ref() else {
                     break;
                 };
                 let queried = if kind == 25 {
@@ -801,7 +799,7 @@ impl Simulation {
                         )
                         .ok()?
                     };
-                    let terrain = context.terrain().or(self.map.resolved_terrain.as_ref())?;
+                    let terrain = self.map.resolved_terrain.as_ref()?;
                     let cells = NativeCellQuery::canonical(terrain);
                     let destination_bridge =
                         crate::sim::movement::ground_pose::navigation_should_be_on_bridge(
@@ -897,14 +895,30 @@ pub(super) fn trigger_action_context(
 /// Resources shared by a live Tag dispatch, its nested Force calls, and
 /// a dispatch resumed after a campaign movie.
 pub(super) struct TriggerDispatch<'a, 'frame> {
-    pub(super) world: &'a mut Simulation,
-    pub(super) effects: &'a mut Vec<TriggerEffect>,
-    pub(super) rules: &'a crate::rules::ruleset::RuleSet,
-    pub(super) overlay_registry: Option<&'a crate::rules::overlay_types::OverlayTypeRegistry>,
-    pub(super) frame_effects: &'a mut FrameEffects<'frame>,
+    world: &'a mut Simulation,
+    effects: &'a mut Vec<TriggerEffect>,
+    rules: &'a crate::rules::ruleset::RuleSet,
+    overlay_registry: Option<&'a crate::rules::overlay_types::OverlayTypeRegistry>,
+    frame_effects: &'a mut FrameEffects<'frame>,
 }
 
 impl<'a, 'frame> TriggerDispatch<'a, 'frame> {
+    pub(super) fn new(
+        world: &'a mut Simulation,
+        effects: &'a mut Vec<TriggerEffect>,
+        rules: &'a crate::rules::ruleset::RuleSet,
+        overlay_registry: Option<&'a crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &'a mut FrameEffects<'frame>,
+    ) -> Self {
+        Self {
+            world,
+            effects,
+            rules,
+            overlay_registry,
+            frame_effects,
+        }
+    }
+
     fn spring_live_trigger(&mut self, index: usize, input: TagEventInput) -> bool {
         //7265C0 deliberately does not call RegisterEvent. Force22 springs
         // directly, but disabled/pending instances still reject it.
@@ -1218,23 +1232,17 @@ impl Simulation {
             .as_mut()
             .expect("the Tag was read live just above")
             .dispatch_guard = true;
-        TriggerDispatch {
-            world: self,
-            effects,
-            rules,
-            overlay_registry,
-            frame_effects,
-        }
-        .run_tag_dispatch(TagCursor {
-            index,
-            input,
-            repeat,
-            position: 0,
-            fired: false,
-            detach_attachment: false,
-            detach_all: false,
-            retire_trigger: None,
-        })
+        TriggerDispatch::new(self, effects, rules, overlay_registry, frame_effects)
+            .run_tag_dispatch(TagCursor {
+                index,
+                input,
+                repeat,
+                position: 0,
+                fired: false,
+                detach_attachment: false,
+                detach_all: false,
+                retire_trigger: None,
+            })
     }
 
     /// The 50 Scenario global values, read as the campaign carry-over record
@@ -1583,13 +1591,8 @@ impl Simulation {
             std::mem::take(&mut self.trigger_runtime.movie.continuations).into_iter();
         while let Some((depth, continuation)) = continuations.next() {
             self.trigger_runtime.spring_depth = depth;
-            let mut dispatch = TriggerDispatch {
-                world: self,
-                effects: &mut effects,
-                rules,
-                overlay_registry,
-                frame_effects,
-            };
+            let mut dispatch =
+                TriggerDispatch::new(self, &mut effects, rules, overlay_registry, frame_effects);
             match continuation {
                 MovieContinuation::Spring(cursor) => {
                     dispatch.run_spring_actions(cursor);

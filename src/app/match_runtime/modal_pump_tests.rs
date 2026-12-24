@@ -15,6 +15,7 @@ fn lend_plain_frame(host: &mut crate::app::match_runtime::sim_host::SimHost) {
                 local_owner_name: None,
                 defer_verdict_to_clip: false,
                 detailed_eva_text: false,
+                eva_now_ms: 0,
                 prefix_eva_text: Default::default(),
                 deferred: None,
                 catch_up_pass: CatchUpPass::None,

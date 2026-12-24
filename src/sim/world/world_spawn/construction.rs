@@ -308,7 +308,8 @@ fn attach_starting_effects(
         None,
         &[],
         incoming,
-    );
+    )
+    .attached;
     if let Some(country) = country {
         attached += crate::sim::attach_effect::attach_country_effects(
             &mut initial,
@@ -320,7 +321,8 @@ fn attach_starting_effects(
             country,
             &[],
             incoming,
-        );
+        )
+        .attached;
     }
     ge.set_phobos_attach_effects(initial);
     if attached > 0 {

@@ -119,6 +119,11 @@ impl HiddenRun {
             Self::Picture(session) => {
                 let request = session.prepare(
                     &mut state.platform,
+                    &mut state.renderer.batch_renderer,
+                    state
+                        .shell_rules
+                        .rules()
+                        .is_some_and(|rules| rules.art().declares_any_picture()),
                     &state.config,
                     &state.maps,
                     &mut state.process_assets,
@@ -171,7 +176,7 @@ impl HiddenRun {
                         .in_game_options()
                         .scroll_rate,
                     is_replay: state.match_state.match_diagnostics.is_replay_playback(),
-                    cheat_panel_dragging: state.match_state.cheat_panel.is_dragging(),
+                    panel_dragged: state.match_state.panel_dragged(),
                 };
                 if let Some(clock_ms) = session.begin_render_step(
                     &state.platform,
@@ -236,7 +241,12 @@ impl HiddenRun {
             }
             #[cfg(feature = "video")]
             Self::ReplayVideo(session) => session.observe_after_render(),
-            Self::Picture(session) => session.observe_after_render(frontend, match_state, output),
+            Self::Picture(session) => session.observe_after_render(
+                platform.capture.world_only_preview(),
+                frontend,
+                match_state,
+                output,
+            ),
         }
     }
 

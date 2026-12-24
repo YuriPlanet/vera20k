@@ -1,6 +1,11 @@
 use super::*;
 use std::collections::HashMap;
 
+pub(super) use super::ingress_fixture::{
+    event_ingress_fixture, event_ingress_fixture_with_rules, install_event_ingress_map,
+    spawn_event_ingress_unit, trigger_fixture_map,
+};
+use super::ingress_fixture::{install_map_triggers, trigger_type_index};
 use crate::map::entities::EntityCategory;
 use crate::map::waypoints::Waypoint;
 use crate::sim::game_entity::GameEntity;
@@ -18,11 +23,6 @@ use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
 use crate::sim::world::rebuild_zone_grid;
 use crate::sim::world::rng_state;
 use crate::sim::world::{FrameEffects, Simulation, TickLane};
-pub(super) use super::ingress_fixture::{
-    event_ingress_fixture, event_ingress_fixture_with_rules, install_event_ingress_map,
-    spawn_event_ingress_unit, trigger_fixture_map,
-};
-use super::ingress_fixture::{install_map_triggers, trigger_type_index};
 
 #[test]
 fn local_reload_matches_original_reader_histories() {
@@ -669,10 +669,7 @@ fn object_damage_tags_spring_before_techno_and_reread_the_source_house_index() {
         1,
         &mut FrameEffects::default(),
     );
-    assert_eq!(
-        sim.substrate.entities.health(victim).unwrap().current(),
-        79
-    );
+    assert_eq!(sim.substrate.entities.health(victim).unwrap().current(), 79);
     assert_eq!(
         sim.substrate.entities.get(victim).unwrap().owner(),
         houses[1]
@@ -1853,4 +1850,40 @@ fn poll_preserves_random_timer_resets_without_a_spring() {
             "traced={traced}"
         );
     }
+}
+
+#[test]
+fn trigger_trace_names_repeated_houses_by_stored_name() {
+    use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+    use crate::sim::house_state::HouseState;
+    use crate::sim::trigger_runtime::trace::TriggerTraceEvent;
+
+    let mut sim = Simulation::with_seed(3);
+    let duplicate = sim.interner.intern("\0HOUSE:1:GDI");
+    let mut house = HouseState::new(duplicate, 0, None, false, 1000, 10);
+    house.initialize_scenario_name("GDI");
+    sim.houses.register(house);
+    sim.trigger_runtime.house_tags.insert(duplicate, Vec::new());
+    sim.record_trigger_springs(true);
+    let rules = RuleSet::from_ini(&IniFile::from_str("")).unwrap();
+    sim.raise_house_tags(duplicate, &rules, None, &mut FrameEffects::default());
+    let (_, events) = sim.take_trigger_trace();
+    let init_houses = events
+        .iter()
+        .find_map(|event| match event {
+            TriggerTraceEvent::Init { houses, .. } => Some(houses),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(init_houses, &vec![("GDI".to_owned(), Vec::new())]);
+    let raised: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            TriggerTraceEvent::HouseRaise { house, .. } => Some(house.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(raised, ["GDI", "GDI"]);
+    let encoded = serde_json::to_string(&events).unwrap();
+    assert!(!encoded.contains("HOUSE:") && !encoded.contains("\\u0000"));
 }

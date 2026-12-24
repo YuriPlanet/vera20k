@@ -69,6 +69,7 @@ pub fn prepare_sprite_atlas(
     cell_palette: Option<&Palette>,
     existing: Option<&SpriteAtlas>,
     interner: Option<&crate::sim::intern::StringInterner>,
+    static_animations: Option<&HashSet<String>>,
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     anim_demand: &crate::render::sprite_atlas_demand::AnimDemand,
 ) -> PreparedSpriteAtlas {
@@ -716,8 +717,15 @@ pub fn prepare_sprite_atlas(
                         .and_then(|registry| registry.anim_runtime_config(name));
                     let shadow = config.is_some_and(|config| config.shadow);
                     // Keep body timing separate from shadow-frame residency.
+                    // A frozen scene never spawns combat effects. Preserve
+                    // frame counts, palette selection and every explicit key
+                    // (buildings, remaps, terrain), skipping only speculative
+                    // residency of animations absent from this scene.
+                    let resident = *kind != ShpImageKind::Animation
+                        || required_cell_drawer
+                        || static_animations.is_none_or(|live| live.contains(&name_upper));
                     let count = register_effect_anim_frames(
-                        &mut needed,
+                        resident.then_some(&mut needed),
                         &mut active_anim_frame_counts,
                         name,
                         raw_count,
@@ -732,7 +740,7 @@ pub fn prepare_sprite_atlas(
                     if *kind == ShpImageKind::Animation {
                         registered_effects
                             .frames
-                            .insert(name_upper.clone(), (name.clone(), raw_count));
+                            .insert(name_upper.clone(), raw_count);
                         registered_effects.type_ids.insert(name.clone());
                     }
                     if let Some(file) = file {
@@ -802,13 +810,13 @@ pub fn prepare_sprite_atlas(
                     for frame in 0..frame_count {
                         needed.insert(ShpSpriteKey {
                             palette_context: ShpPaletteContext::GlobalAnim,
-                            type_id: shp_name.into(),
+                            type_id: shp_name.to_ascii_uppercase_smolstr(),
                             facing: 0,
                             frame,
                             house_color: HouseColorIndex(0),
                         });
                     }
-                    active_anim_frame_counts.insert(shp_name.to_string(), frame_count);
+                    active_anim_frame_counts.insert(shp_name.to_ascii_uppercase(), frame_count);
                     if let Some(file) = file {
                         shp_files.insert(
                             (ShpImageKind::Animation, shp_name.to_ascii_uppercase()),

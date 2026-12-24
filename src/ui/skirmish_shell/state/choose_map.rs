@@ -538,6 +538,10 @@ impl ChooseMapModalState {
         self.mode_top_index = 0;
     }
 
+    pub fn map_title<'a>(&self, record: &'a SkirmishScenarioRecord) -> map_browser::MapTitle<'a> {
+        map_browser::map_title(record, self.online_folders.digest(record))
+    }
+
     pub fn dimensions(&self, record: &SkirmishScenarioRecord) -> Option<[u16; 2]> {
         self.online_folders.dimensions(record)
     }
@@ -817,6 +821,11 @@ impl ChooseMapModalState {
             .matches(record.player_capacity, self.dimensions(record))
             && (query.is_empty()
                 || record.display_name.to_lowercase().contains(query)
+                || {
+                    let title = self.map_title(record);
+                    title.name.to_lowercase().contains(query)
+                        || title.version.to_lowercase().contains(query)
+                }
                 || record.file_name.to_lowercase().contains(query)
                 || record
                     .author
@@ -851,12 +860,30 @@ impl ChooseMapModalState {
         )
     }
 
+    /// Only scenario rows have terrain pictures. Campaigns, Cooperative
+    /// stages and saved random seeds retain their compact text lists.
+    pub fn shows_map_pictures(&self) -> bool {
+        !self.campaigns_selected() && !self.random_maps_selected() && self.row_labels.is_none()
+    }
+
     pub fn map_geometry(&self, layout: &ChooseMapModalLayout) -> ShellListGeometry {
-        ShellListGeometry::new(
-            list_surface(layout.map_list),
-            self.map_row_count(),
+        let mut metrics = ListMetrics::scaled(layout.scale);
+        let surface = list_surface(layout.map_list);
+        let count = self.map_row_count();
+        if !self.shows_map_pictures() {
+            return ShellListGeometry::new(surface, count, self.map_top_index, metrics);
+        }
+        // Fit the nearest whole number of two-line rows. The wide page is
+        // one pixel shy of ten 40px rows and would leave a blank band.
+        let height = (layout.map_list.h - 1).max(1) as f32;
+        let visible = (height / (40.0 * layout.scale.factor())).round().max(1.0);
+        metrics.row_h = (height / visible).round().max(1.0) as i32;
+        ShellListGeometry::with_visible_rows(
+            surface,
+            count,
+            visible as usize,
             self.map_top_index,
-            ListMetrics::scaled(layout.scale),
+            metrics,
         )
     }
 
@@ -1605,6 +1632,8 @@ mod tests {
         assert_eq!(modal.mode_rows()[row - 1].id, RANDOM_MAPS_ROW);
         assert!(modal.click_mode_row(row, &layout, &modes, &records, &mut last));
         assert_eq!(modal.map_row_count(), 6);
+        assert!(!modal.shows_map_pictures());
+        assert_eq!(modal.map_geometry(&layout).visible_rows, 19);
         assert!(!modal.selectable_row(0));
         assert_eq!(modal.highlighted_filtered_index, Some(1));
         assert!(modal.accept_selection().is_none());
@@ -2148,6 +2177,8 @@ mod tests {
         modal.add_random_maps_row(&modes);
         assert!(modal.select_mode(RANDOM_MAPS_ROW, &modes, &records, &layout));
         modal.set_saved_seeds(vec![older.clone(), newer.clone()], &layout);
+        assert!(!modal.shows_map_pictures());
+        assert_eq!(modal.map_geometry(&layout).visible_rows, 19);
         assert_eq!(modal.selected_saved_seed(), Some(&newer));
         let mut controller = crate::ui::shell::controller::DialogController::default();
         page::sync_page(&mut controller, &modal, &layout).unwrap();
@@ -2274,6 +2305,130 @@ mod tests {
     }
 
     #[test]
+    fn scenario_titles_preserve_variants_and_search_the_original_name() {
+        use crate::map::skirmish_scenarios::SkirmishScenarioSource;
+
+        let modes = stock_skirmish_modes();
+        let layout = compute_choose_map_modal_layout(800, 600);
+        let mut modal =
+            ChooseMapModalState::open(ChooseMapContext::Skirmish, 1, None, &modes, &[], &layout);
+        let mut map = record_for("[120] Battle 4v4 v1.14", &["standard"]);
+        map.player_capacity = 120;
+        let title = modal.map_title(&map);
+        assert_eq!((title.name, title.version), ("Battle 4v4", "v1.14"));
+        for name in [
+            "(4) Battle",
+            "(2-4) Battle",
+            "Battle v1.0b",
+            "Battle (Night)",
+            "[120]",
+        ] {
+            map.display_name = name.to_string();
+            assert_eq!(modal.map_title(&map).name, name);
+        }
+        map.display_name = "Battle (120)".into();
+        assert_eq!(modal.map_title(&map).name, "Battle");
+
+        // A short library title applies only to the map with those bytes.
+        map.player_capacity = 8;
+        map.file_name = "custom.map".into();
+        map.display_name = "WW5 - Alpaca.edit.v14.022 - Urban open".into();
+        map.source = SkirmishScenarioSource::Online(
+            "c74cbccb69b7246642c3fd3b73ebccf1b574b3fec5d935cc239fd62853d2df7a".into(),
+        );
+        let original = map.clone();
+        let title = modal.map_title(&map);
+        assert_eq!(
+            (title.name, title.version),
+            ("World War 5 - Urban Open", "v14.022")
+        );
+        modal.add_online_maps_row();
+        let records = [map];
+        assert!(modal.select_mode(ONLINE_MAPS_ROW, &modes, &records, &layout));
+        for query in ["world war", "alpaca", "v14.022", "custom.map"] {
+            modal.set_search(query.into(), &modes, &records, &layout);
+            assert_eq!(modal.filtered_record_indices, [0], "{query}");
+        }
+        assert_eq!(records[0], original);
+        let mut other = original;
+        other.source = SkirmishScenarioSource::Synthetic;
+        assert_eq!(modal.map_title(&other).name, other.display_name);
+    }
+
+    #[test]
+    fn thumbnail_and_second_line_select_the_same_scrolled_map() {
+        use crate::ui::skirmish_shell::{choose_map_page as page, page::Pointer};
+        let modes = stock_skirmish_modes();
+        let records: Vec<_> = (0..50)
+            .map(|n| record_for(&format!("Battle {n}"), &["standard"]))
+            .collect();
+        for (layout, visible) in [
+            (compute_choose_map_modal_layout(640, 480), 7),
+            (compute_choose_map_modal_layout(800, 600), 9),
+            (
+                crate::ui::shell::geom::fit_window(1280, 720, compute_choose_map_modal_layout),
+                9,
+            ),
+            (
+                crate::ui::skirmish_shell::compute_wide_choose_map_layout(1600, 900).unwrap(),
+                10,
+            ),
+        ] {
+            let mut modal = ChooseMapModalState::open(
+                ChooseMapContext::Skirmish,
+                1,
+                Some(0),
+                &modes,
+                &records,
+                &layout,
+            );
+            let mut controller = crate::ui::shell::controller::DialogController::default();
+            let geometry = modal.map_geometry(&layout);
+            assert_eq!(geometry.visible_rows, visible);
+            let row = geometry.row(geometry.visible_rows - 1);
+            assert!(page::wheel(
+                &mut controller,
+                &mut modal,
+                &layout,
+                -100.0,
+                (row.x + 12, row.y + 12)
+            ));
+            assert_eq!(modal.map_top_index, geometry.max_top);
+            page::sync_page(&mut controller, &modal, &layout).unwrap();
+            let list = controller.control(page::DIALOG, page::MAP_LIST).unwrap();
+            let gui = controller.gui();
+            let last = records.len() - 1;
+            assert_eq!(gui.list_row_at(list, row.x + 12, row.y + 6), Some(last));
+            assert_eq!(
+                gui.list_row_at(list, row.x + 86, row.y + row.h - 3),
+                Some(last)
+            );
+            assert_eq!(gui.list_row_at(list, row.x + 12, row.y + row.h), None);
+            for at in [Pointer::Down, Pointer::Up] {
+                page::pointer(
+                    &mut controller,
+                    &mut modal,
+                    &layout,
+                    (&modes, &records),
+                    &mut None,
+                    at,
+                    row.x + 86,
+                    row.y + row.h - 3,
+                    &|_| 0,
+                );
+            }
+            assert_eq!(modal.accept_selection().unwrap().record_index, Some(last));
+            modal.replace_rows(vec![(2, "Cooperative".into())], &records, &layout, true);
+            page::sync_page(&mut controller, &modal, &layout).unwrap();
+            assert!(!modal.shows_map_pictures());
+            assert_eq!(
+                controller.gui().list_geometry(list).unwrap().metrics.row_h,
+                ListMetrics::scaled(layout.scale).row_h
+            );
+        }
+    }
+
+    #[test]
     fn the_lists_match_the_retail_capture() {
         // Retail `0x6B` at 800x600 (cm-6b-steady.png): selection fills at
         // x 117..=311 (game types) and 339..=513 (maps, beside the
@@ -2289,15 +2444,15 @@ mod tests {
             &[],
             &layout,
         );
-        // VERA: compact Game Type column and wider Game Map column, both on
-        // the same 19-row height and y origin.
+        // Browse keeps its compact rows. A map row includes the preview
+        // and the second line, starting at the same top edge.
         let mode_geom = modal.mode_geometry(&layout);
         assert_eq!(mode_geom.visible_rows, 19);
         assert_eq!(mode_geom.row(0), RectPx::new(57, 105, 187, 19));
         modal.filtered_record_indices = (0..60).collect();
         let maps = modal.map_geometry(&layout);
-        assert_eq!(maps.visible_rows, 19);
-        assert_eq!(maps.row(0), RectPx::new(263, 105, 293, 19));
+        assert_eq!(maps.visible_rows, 9);
+        assert_eq!(maps.row(0), RectPx::new(263, 105, 293, 40));
         assert_eq!(maps.scrollbar.map(|bar| bar.x), Some(556));
         let lines = vera20k_gui::shell::list::list_frame_lines(layout.mode_list);
         let left = lines.iter().map(|(r, _)| r.x).min();

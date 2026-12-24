@@ -606,3 +606,51 @@ fn aircraft_holds_its_pad_on_sleep_guard_or_enter_linked_to_its_dock() {
     let (building, hot) = sim.substrate.entities.get_with_hot(pad).unwrap();
     assert!(!aircraft_holds_its_pad(building, hot.mission()));
 }
+
+#[test]
+fn stop_requires_a_linked_transport_in_the_entering_units_cell() {
+    use crate::sim::house_state::HouseState;
+    use crate::sim::mission::MissionType;
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=FV\n[InfantryTypes]\n0=E1\n\
+         [FV]\nStrength=150\nPassengers=1\n[E1]\nStrength=125\n",
+    ))
+    .unwrap();
+    let mut sim = Simulation::new();
+    let owner = sim.interner.intern("Americans");
+    sim.houses
+        .register(HouseState::new(owner, 0, None, true, 0, 10));
+    let fv = sim
+        .spawn_object("FV", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    let gi = sim
+        .spawn_object("E1", "Americans", 11, 10, 0, &rules)
+        .unwrap();
+    sim.substrate
+        .entities
+        .mission_mut_for_test(gi)
+        .unwrap()
+        .set_current_for_test(MissionId::from_known(MissionType::Enter), 0);
+    sim.substrate
+        .entities
+        .get_mut(gi)
+        .unwrap()
+        .seldom
+        .radio_contacts
+        .set_slot(0, fv);
+    assert!(
+        !sim.boarding_in_transport_cell(gi, &rules),
+        "Stop still works on approach"
+    );
+    let position = sim.substrate.entities.get(fv).unwrap().position;
+    sim.substrate.entities.get_mut(gi).unwrap().position = position;
+    assert!(sim.boarding_in_transport_cell(gi, &rules));
+    sim.substrate
+        .entities
+        .get_mut(gi)
+        .unwrap()
+        .seldom
+        .radio_contacts
+        .clear_all();
+    assert!(!sim.boarding_in_transport_cell(gi, &rules));
+}

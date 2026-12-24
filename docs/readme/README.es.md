@@ -49,6 +49,10 @@ Si te pide la carpeta del juego, elige la que contiene tanto `ra2md.mix` como `r
 
 ## Contribuir
 
+VERA20K necesita todo tipo de personas para ayudar, ya sea programando, probando, traduciendo,
+escribiendo documentación, creando mapas o colaborando de otras formas. Solo únete al
+[Discord de VERA20K](https://discord.gg/kmjRUn5m5F) y nos ayudamos entre todos.
+
 **PR que valoramos** — refactorización, rendimiento, búsqueda de rutas, UI/UX, generador de mapas aleatorios.
 
 Los colaboradores pueden hacerse cargo de áreas del motor, con amplia libertad para introducir

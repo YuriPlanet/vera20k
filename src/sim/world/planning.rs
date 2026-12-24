@@ -3700,6 +3700,22 @@ fn planning_connect(
     if !authority.permits(entities, interner, session, houses, actor) {
         return None;
     }
+    // Connect (0x00639800) bypasses the building waypoint check. An
+    // unarmed airfield cannot execute the copied attack loop. Each retask
+    // breaks pad zero and restarts Mission_Repair's shared reload delay.
+    if rules.fixes_original_bugs()
+        && entity.category() == EntityCategory::Structure
+        && interner
+            .object_type(entity.type_ref(), rules)
+            .is_some_and(|ty| {
+                ty.unit_reload
+                    && (0..ty.weapon_record_count()).all(|slot| {
+                        ty.weapon_at(slot).is_none() && ty.elite_weapon_at(slot).is_none()
+                    })
+            })
+    {
+        return None;
+    }
     let coord = read_target(record, 5).and_then(|target| {
         planning_target_coords(entities, voxel_anims, terrain_objects, terrain, target)
     })?;

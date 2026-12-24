@@ -950,6 +950,8 @@ mod tests {
             .unwrap();
         let mut options = host.network_setup().unwrap().options.clone();
         options.tech_level += 1;
+        options.fog_of_war = true;
+        options.shroud = true;
         options.bridges_destroyable = !options.bridges_destroyable;
         options.bans.yuri = true;
         options.teams = Some(3);

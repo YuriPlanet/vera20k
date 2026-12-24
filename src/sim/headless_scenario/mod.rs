@@ -41,8 +41,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::drivers::SimDrivers;
 use crate::sim::intern::InternedId;
 use crate::sim::scenario_bootstrap::{
-    AuthoredCampaignStart, FreshScenarioPrefix, FreshScenarioPrefixError, MatchLaunchDescriptor,
-    ScenarioBootstrapRng,
+    AuthoredCampaignStart, FreshScenarioPrefix, MatchLaunchDescriptor, ScenarioBootstrapRng,
 };
 use crate::sim::scenario_session::{ScenarioDescriptor, ScenarioGameMode, TiberiumFlags};
 use crate::sim::world::Simulation;
@@ -1069,14 +1068,8 @@ fn load_with_inputs(
     let bootstrap_rng = ScenarioBootstrapRng::new(seed);
     let (mut sim, scenario_prefix_projection) = bootstrap_rng
         .into_fresh_staged_simulation(&descriptor, prefix)
-        .map_err(|error| match (manifest, &error) {
-            (Some(stage), FreshScenarioPrefixError::DuplicateCampaignHouse(_)) => {
-                HeadlessLoadError::Manifest(stage.map_error(
-                    error.to_string(),
-                    "Give every entry in the map's [Houses] list a distinct name",
-                ))
-            }
-            _ => HeadlessLoadError::Runtime(format!("stage authored Simulation: {error}")),
+        .map_err(|error| {
+            HeadlessLoadError::Runtime(format!("stage authored Simulation: {error}"))
         })?;
     // CreateHouses687FCE..688092 gives WOL humans their node name; other
     // modes use "<human player>". The House owner hashes that native identity,
@@ -1203,7 +1196,8 @@ fn load_with_inputs(
     };
     let signed_new_ini_format = map.basic.new_ini_format.unwrap_or(0);
     let cliff_back_impassability = rules.general.cliff_back_impassability;
-    let resolved_terrain = crate::sim::runtime::finalize_and_populate_staged_authored_scenario(
+    crate::sim::runtime::finalize_and_populate_staged_authored_scenario(
+        crate::sim::runtime::ScenarioPurpose::Play,
         &mut sim,
         &mut map,
         terrain_fill,
@@ -1243,7 +1237,7 @@ fn load_with_inputs(
             &map,
             &house_roster,
             &rules,
-            &resolved_terrain,
+            None,
             launch,
             projection,
         );

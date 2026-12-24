@@ -1,14 +1,15 @@
 //! Client extension modules (`ui.wasm`, RFC 0001 section 10, phase 2).
 //!
 //! The mod's and the map's `ui.wasm` run on the main thread once per
-//! render frame: [`UiModules::render_frame`] gathers the frame's client
+//! render frame, or once per tick when ticks outlast their interval ("Frame
+//! order"): [`UiModules::render_frame`] gathers the frame's client
 //! events, calls `client_on_events`, then `client_on_render`. Never during
 //! catch-up; a rejoining player's modules get `client_on_start` once it
 //! ends. Imports reach the game through [`host::FrameHost`], which hands
 //! each call to its owner:
 //!
 //! - [`tree`]: nodes, the cursor, pointer routing (`Click`, `Hover`,
-//!   `Dismiss`, `MapClick`).
+//!   `Dismiss`, `MapClick`, the drags of `Draggable` nodes).
 //! - [`reads`]: `client_get`/`find`/`var_get`/`lookup` under this player's
 //!   view.
 //! - [`local`]: client actions, camera and local settings, hotkeys,
@@ -44,7 +45,11 @@
 //! for the next render frame; during catch-up it is dropped.
 //!
 //! Per render frame (`App::render_frame`, after the match service and before
-//! the picture is judged), [`render_frame`]:
+//! the picture is judged), [`render_frame`]. It reads the live world, which a
+//! tick on the simulation thread has for itself (docs/en/sim-thread.md): a
+//! picture drawn beside one leaves the modules' frame owed, and the next pass
+//! gives it once the tick is back, before it lends another
+//! ([`FrameCall::BeforeTick`]). Each frame:
 //!
 //! 1. Catch-up (a rejoin's restore or a watcher catching up): nothing runs;
 //!    the outbox is dropped and `client_on_start` is owed again.
@@ -64,7 +69,8 @@
 //! Input reaches the tree before the game ([`pointer_moved`],
 //! [`pointer_button`], [`key_escape`]); a key the game did not use goes to
 //! the modules' hotkeys ([`key_unused`]), which know the game's bound keys
-//! ([`rebind_game_keys`]).
+//! ([`rebind_game_keys`]). While a `Draggable` node holds the pointer
+//! ([`holds_pointer`]) nothing else in the match follows it.
 
 pub(crate) mod field;
 pub(crate) mod host;
@@ -248,7 +254,7 @@ fn status_sections(ini: &IniFile) -> Option<IniFile> {
 }
 
 /// `VeraUI` or `VeraUI.<part>`, case as the INI reader keeps it.
-fn is_map_layout_section(name: &str) -> bool {
+pub fn is_map_layout_section(name: &str) -> bool {
     name.split_at_checked(MAP_LAYOUT_PREFIX.len())
         .is_some_and(|(prefix, rest)| {
             prefix.eq_ignore_ascii_case(MAP_LAYOUT_PREFIX)
@@ -276,6 +282,45 @@ struct Slot {
     source: Source,
     module: ClientModule,
     storage: Storage,
+}
+
+/// Where in a frame-loop pass [`render_frame`] is called.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameCall {
+    /// The last tick is back and the next one not yet lent: only for a frame
+    /// a picture left owed.
+    BeforeTick,
+    /// With the pass's picture.
+    Picture,
+}
+
+/// Whose turn the modules' frame is. A picture drawn beside a lent tick
+/// leaves it owed: when a tick takes longer than its interval, each pass lends
+/// the next one before it draws, so no picture finds the world home.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum FrameTurn {
+    /// The next picture's.
+    #[default]
+    Picture,
+    /// The next pass's that has the world home.
+    Owed,
+    /// Given before a tick: the picture that follows has had its frame.
+    Given,
+}
+
+impl FrameTurn {
+    /// Whether the modules run at this call, `home` when the world is not
+    /// lent to a tick.
+    fn due(&mut self, call: FrameCall, home: bool) -> bool {
+        let (due, next) = match (call, home, *self) {
+            (FrameCall::BeforeTick, true, Self::Owed) => (true, Self::Given),
+            (FrameCall::BeforeTick, _, turn) => (false, turn),
+            (FrameCall::Picture, false, _) => (false, Self::Owed),
+            (FrameCall::Picture, true, turn) => (turn != Self::Given, Self::Picture),
+        };
+        *self = next;
+        due
+    }
 }
 
 /// The match's loaded client modules and their per-match state.
@@ -309,6 +354,7 @@ pub struct UiModules {
     outbox: ClientOutbox,
     /// The last render frame, for `dt`.
     last_render: Option<Instant>,
+    turn: FrameTurn,
     /// When the modules were made: the start of the interface's clock, by
     /// which the picture files' animations play ([`Self::clock_ms`]).
     epoch: Instant,
@@ -404,6 +450,7 @@ impl UiModules {
             started: false,
             outbox: ClientOutbox::default(),
             last_render: None,
+            turn: FrameTurn::default(),
             epoch: Instant::now(),
             consumed_buttons: 0,
             pending_lines: Vec::new(),
@@ -1065,15 +1112,26 @@ pub fn collect_sim_outbox(match_state: &mut PresentationMatchMut<'_>) {
 /// `Layer::Entry` frame loop to run.
 pub fn render_frame(
     ctx: &mut UiModuleCtx<'_>,
+    call: FrameCall,
 ) -> Vec<crate::app::presentation::layout_parts::ButtonCommand> {
-    if ctx.match_state.ui_modules.is_none() || *ctx.frontend.screen != GameScreen::InGame {
+    if *ctx.frontend.screen != GameScreen::InGame {
+        return Vec::new();
+    }
+    let home = ctx.match_state.sim_runtime.home_runtime().is_some();
+    let Some(ui) = ctx.match_state.ui_modules.as_mut() else {
+        return Vec::new();
+    };
+    let due = ui.turn.due(call, home);
+    if !due && call == FrameCall::BeforeTick {
         return Vec::new();
     }
     // The animations step on the interface's clock, set on every pass so a
     // probe judges the picture by the frames due now (`paint::layers_key`).
-    if let Some(ui) = ctx.match_state.ui_modules.as_mut() {
-        let now = ui.clock_ms();
-        ui.tree.set_clock(now);
+    let now = ui.clock_ms();
+    ui.tree.set_clock(now);
+    // A page or another window can take the release of a held press.
+    if !ctx.match_state.input.tactical_mouse().left_held() {
+        ui.tree.cancel_pointer();
     }
     let pending = ctx
         .match_state
@@ -1088,7 +1146,11 @@ pub fn render_frame(
             ui.outbox = ClientOutbox::default();
             ui.local.clear_pending_orders();
             ui.last_render = None;
+            ui.turn = FrameTurn::default();
         }
+        return Vec::new();
+    }
+    if !due {
         return Vec::new();
     }
     let viewer = viewer(ctx.frontend, ctx.match_state.as_view());
@@ -1108,8 +1170,8 @@ pub fn render_frame(
     let mut out = CallOutput::default();
     {
         // Client reads need the live world: the frame a lent tick publishes
-        // holds no objects. While a tick has the world, this render frame
-        // skips the modules; their events wait for the next one.
+        // holds no objects. The frame is due only with the world home
+        // ([`FrameTurn`]).
         let (Some(ui), Some(runtime)) = (
             ctx.match_state.ui_modules.as_mut(),
             ctx.match_state.sim_runtime.home_runtime(),
@@ -1337,10 +1399,28 @@ pub fn pointer_moved(
     ui.tree.pointer_move(gui, x as i32, y as i32, cell);
 }
 
+/// Whether a node of the modules or the map holds the pointer
+/// (`Draggable`): the pointer is that node's until the button comes up, so
+/// nothing under it hovers and the view does not scroll.
+pub fn holds_pointer(ui_modules: &Option<UiModules>) -> bool {
+    ui_modules.as_ref().is_some_and(|ui| ui.tree.holds_pointer())
+}
+
+/// Whether a press where the pointer is would go to a node of the modules
+/// or the map, not to the game: the game shows its arrow there.
+pub fn pointer_over(
+    ui_modules: &Option<UiModules>,
+    match_presentation: &MatchPresentationState,
+) -> bool {
+    ui_modules
+        .as_ref()
+        .is_some_and(|ui| ui.tree.over_node(match_presentation.dialog_ui().gui()))
+}
+
 /// A left or right button edge over the match, before the game sees it.
-/// True: the tree took it (a clickable node, a `Dismiss`, a captured map
-/// click), and the game must not see it; a consumed press's release is
-/// taken too.
+/// True: the tree took it (a clickable or draggable node, a `Dismiss`, a
+/// captured map click), and the game must not see it; a consumed press's
+/// release is taken too.
 pub fn pointer_button(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -1380,7 +1460,7 @@ pub fn pointer_button(
     let bit = 1 << index;
     if !pressed {
         // A held button comes up wherever the release is.
-        ui.tree.pointer_up(index);
+        ui.tree.pointer_up(gui, x as i32, y as i32, index);
         let consumed = ui.consumed_buttons & bit != 0;
         ui.consumed_buttons &= !bit;
         return consumed;
@@ -1388,8 +1468,11 @@ pub fn pointer_button(
     let consumed = ui
         .tree
         .pointer_down(gui, x as i32, y as i32, index, cell);
+    // Not left from a press whose release went elsewhere either.
     if consumed {
         ui.consumed_buttons |= bit;
+    } else {
+        ui.consumed_buttons &= !bit;
     }
     consumed
 }
@@ -1447,6 +1530,39 @@ mod tests {
         assert!(!is_map_layout_section("VeraWasmUIPack"));
         assert!(!is_map_layout_section("VeraUIx"));
         assert!(!is_map_layout_section("Vera"));
+    }
+
+    /// A large battle's ticks take longer than their interval, so every pass
+    /// finishes one, lends the next and draws beside it.
+    #[test]
+    fn modules_get_their_frame_between_ticks_lent_back_to_back() {
+        use crate::app::match_runtime::sim_host::SimHost;
+        use crate::sim::{runtime::SimRuntime, world::Simulation};
+
+        let mut host = SimHost::without_drivers_for_test();
+        host.install(Some(SimRuntime::from_simulation(Simulation::new())));
+        let home = |host: &SimHost| host.home_runtime().is_some();
+        let mut turn = FrameTurn::default();
+        for pass in 0..4 {
+            let _ = host.take_job_result();
+            assert_eq!(
+                turn.due(FrameCall::BeforeTick, home(&host)),
+                pass > 0,
+                "each pass gives the frame the last picture left"
+            );
+            assert!(host.lend(Box::new(|_| Box::new(()))));
+            assert!(!turn.due(FrameCall::BeforeTick, home(&host)));
+            assert!(!turn.due(FrameCall::Picture, home(&host)));
+        }
+        // The last tick is back and none follows: its pass gives one frame,
+        // not a second with its picture, and later pictures give their own.
+        let _ = host.take_job_result();
+        assert!(turn.due(FrameCall::BeforeTick, home(&host)));
+        assert!(!turn.due(FrameCall::Picture, home(&host)));
+        for _ in 0..2 {
+            assert!(!turn.due(FrameCall::BeforeTick, home(&host)));
+            assert!(turn.due(FrameCall::Picture, home(&host)));
+        }
     }
 
     #[test]

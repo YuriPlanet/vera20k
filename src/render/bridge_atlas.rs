@@ -6,9 +6,9 @@ use crate::assets::asset_manager::AssetManager;
 use crate::assets::pal_file::Palette;
 use crate::assets::shp_file::ShpFile;
 use crate::render::atlas_growth;
-use crate::render::atlas_mips::{
-    self, MAX_MIP_LEVELS, SlotMipScratch, SlotMipSource, SlotMipTarget, SrgbTables,
-};
+#[cfg(all(test, tests_render_a_r))]
+use crate::render::atlas_mips::MAX_MIP_LEVELS;
+use crate::render::atlas_mips::{self, SlotMipScratch, SlotMipSource, SlotMipTarget, SrgbTables};
 use crate::render::batch::{BatchRenderer, BatchTexture};
 use crate::render::cell_window::ArtExtent;
 use crate::render::overlay_atlas::{OverlaySpriteEntry, stored_frame_offset};
@@ -556,7 +556,11 @@ struct PackedBridgeSprites {
 }
 
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-fn pack_bridge_pixels(sprites: &[RenderedBridge], max_texture_dim: u32) -> PackedBridgeSprites {
+fn pack_bridge_pixels(
+    sprites: &[RenderedBridge],
+    max_texture_dim: u32,
+    max_mip_levels: u32,
+) -> PackedBridgeSprites {
     let sizes: Vec<[u32; 2]> = sprites
         .iter()
         .map(|sprite| [sprite.width, sprite.height])
@@ -571,7 +575,7 @@ fn pack_bridge_pixels(sprites: &[RenderedBridge], max_texture_dim: u32) -> Packe
         &sizes,
         atlas_mips::AtlasLayoutOptions {
             padding: atlas_growth::SPRITE_PADDING,
-            max_mip_levels: MAX_MIP_LEVELS,
+            max_mip_levels,
             max_texture_dim,
             preserve_hd_headroom: false,
             needs_mips: Some(&needs_mips),
@@ -687,7 +691,11 @@ fn pack_bridge_sprites(
         width: atlas_width,
         height: atlas_height,
         mip_levels,
-    } = pack_bridge_pixels(sprites, device.limits().max_texture_dimension_2d);
+    } = pack_bridge_pixels(
+        sprites,
+        device.limits().max_texture_dimension_2d,
+        batch.world_mip_levels(),
+    );
     let total_bytes = rgba.len() + mip_chain_rgba.len() + source_indices.len();
     log::info!(
         "Bridge atlas: {}x{} px ({:.1} MB, {} mip levels), {} sprites",
@@ -851,7 +859,7 @@ fn pack_bridge_sprites(
         &sizes,
         atlas_mips::AtlasLayoutOptions {
             padding: atlas_growth::SPRITE_PADDING,
-            max_mip_levels: MAX_MIP_LEVELS,
+            max_mip_levels: atlas_mips::MAX_MIP_LEVELS,
             max_texture_dim,
             preserve_hd_headroom: false,
             needs_mips: Some(&needs_mips),
@@ -1189,7 +1197,7 @@ mod tests {
             });
         }
 
-        let packed = pack_bridge_pixels(&sprites, 4096);
+        let packed = pack_bridge_pixels(&sprites, 4096, MAX_MIP_LEVELS);
         assert_eq!(packed.mip_levels, MAX_MIP_LEVELS);
         let align = 1u32 << (packed.mip_levels - 1);
         assert_eq!(packed.width % align, 0);

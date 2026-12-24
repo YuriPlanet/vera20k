@@ -1442,7 +1442,7 @@ pub(super) fn dispatch_draw_passes<S>(
     let map_picture = renderer.spectator_view_size().is_some();
     #[cfg(not(feature = "telemetry-dashboard"))]
     let map_picture = false;
-    if !map_picture {
+    if !map_picture && !platform.capture.world_only_preview() {
         if let Some(surface) = renderer.sidebar_surface.as_ref() {
             // The touch HUD's floating column shows only its radar.
             #[cfg(any(

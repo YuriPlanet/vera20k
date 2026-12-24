@@ -4082,6 +4082,58 @@ class MapObservationTests(unittest.TestCase):
         self.output = self.root / 'unrequested-diplomacy-rows'
         self.assertEqual(self.run_capture()['status'], 'INVALID')
 
+    def test_repeated_stored_house_names_use_house_index_and_keep_legacy_receipts_valid(self):
+        self.scripted_profile()
+        self.profile['observe_owners'] = ['Computer1', 'Missing']
+        self.profile['observe_diplomacy'] = True
+        self.profile_path.write_text(json.dumps(self.profile))
+        self.house_frames = {step: [
+            {'owner': 'Computer1', 'house_index': 1, 'economy': {
+                'credits': 100 + step, 'spent_credits': 0, 'score': 0},
+             'diplomacy': {'allies': ['Computer1'], 'enemy': None}},
+            {'owner': 'Computer1', 'house_index': 3, 'economy': {
+                'credits': 200, 'spent_credits': 0, 'score': 0},
+             'diplomacy': {'allies': [], 'enemy': 'Computer1'}},
+            {'owner': 'Missing', 'house_index': None, 'economy': None,
+             'diplomacy': {'allies': [], 'enemy': None}},
+        ] for step in range(4)}
+        report = self.run_capture()
+        self.assertEqual(report['status'], 'VALID', report['errors'])
+        self.assertEqual(
+            [row['house_index'] for row in report['capture']['observations']['frames'][1]['houses']],
+            [1, 3, None])
+        row = lambda m, index=0: m['observations']['frames'][1]['houses'][index]
+        changes = [lambda m: row(m, 0).pop('house_index'),
+                   lambda m: row(m, 1).update(house_index=1),
+                   lambda m: row(m, 0).update(house_index=None),
+                   lambda m: row(m, 2).update(house_index=0),
+                   lambda m: row(m, 0)['diplomacy'].update(allies=['Computer1', 'computer1']),
+                   lambda m: row(m, 0)['diplomacy'].update(allies=['Missing', 'Missing']),
+                   lambda m: m['observations']['frames'][1].update(
+                       houses=[row(m, 0), row(m, 1)])]
+        for index, change in enumerate(changes):
+            with self.subTest(index=index):
+                self.output = self.root / f'house-index-invalid-{index}'
+                self.change = change
+                self.assertEqual(self.run_capture()['status'], 'INVALID')
+        # A single indexed row still cannot name itself as its own ally.
+        self.change = lambda m: m['observations']['frames'][1].update(houses=[
+            {'owner': 'Computer1', 'house_index': 1, 'economy': {
+                'credits': 100, 'spent_credits': 0, 'score': 0},
+             'diplomacy': {'allies': ['Computer1'], 'enemy': None}},
+            {'owner': 'Missing', 'house_index': None, 'economy': None,
+             'diplomacy': {'allies': [], 'enemy': None}}])
+        self.output = self.root / 'indexed-single-self-ally'
+        self.assertEqual(self.run_capture()['status'], 'INVALID')
+        self.change = lambda m: None
+        self.house_frames = {step: [{'owner': 'Computer1', 'economy': None}]
+                             for step in range(4)}
+        self.profile['observe_owners'] = ['Computer1']
+        self.profile.pop('observe_diplomacy')
+        self.profile_path.write_text(json.dumps(self.profile))
+        self.output = self.root / 'legacy-house-rows-without-index'
+        self.assertEqual(self.run_capture()['status'], 'VALID')
+
     def test_paid_walk_receipts_retain_head_destination_moving_and_cleanup(self):
         self.scripted_profile()
         self.actor_frames[1][0]['foot'].update(

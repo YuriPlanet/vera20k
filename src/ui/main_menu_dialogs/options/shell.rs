@@ -292,7 +292,7 @@ const BOX_PITCH: i32 = 15;
 const SLIDER_PITCH: i32 = 37;
 const LIST_PITCH: i32 = 27;
 /// A box's width. Retail's are 130 DLUs, where VERA's longer captions, such as
-/// "Custom End Game Banner", wrap, and a caption that wraps loses its second
+/// "High refresh rate in battle", wrap, and a caption that wraps loses its second
 /// line to the 10-DLU height.
 const BOX_W: i32 = 160;
 /// Width of the retail resolution list's face in the chrome atlas.
@@ -461,6 +461,12 @@ fn page_rows(
                 let width = if id.plaque_reserve() > 0 { 150 } else { 120 };
                 if width == 150 {
                     out.push((caption, dlu(ROW_X, top, 150, 10)));
+                } else if id == LauncherTrackbarId::EvaNotificationCompensation {
+                    // Place the caption above the track and the rate value label
+                    // directly below the track, both left-aligned to the track.
+                    out.push((caption, dlu(ROW_X, top, 130, 10)));
+                    let step = Control::Label(PageLabel::Step(id));
+                    out.push((step, dlu(ROW_X, top + 30, 120, 10)));
                 } else {
                     // A level number needs a narrow box; a step name, such
                     // as Visual Details' "Medium", half the track.
@@ -559,14 +565,16 @@ fn page_button(
     end: i32,
     px: impl Fn(RectPx) -> RectPx,
 ) -> Option<(Control, RectPx)> {
-    let id = match category {
-        Category::General if HAS_CHECK_FOR_UPDATES => LauncherButton::CheckForUpdates,
-        Category::Interface => LauncherButton::EditLayout,
+    let (id, gap) = match category {
+        Category::General if HAS_CHECK_FOR_UPDATES => (LauncherButton::CheckForUpdates, 6),
+        // Tighter 4-DLU gap keeps EditLayout clear of the 640x480 status line
+        // below Interface's EVA Notification Compensation slider.
+        Category::Interface => (LauncherButton::EditLayout, 4),
         #[cfg(target_os = "android")]
-        Category::Controls => LauncherButton::ResetPlacementOffset,
+        Category::Controls => (LauncherButton::ResetPlacementOffset, 6),
         _ => return None,
     };
-    Some((Control::Button(id), px(dlu_rect(ROW_X, end + 6, 83, 15))))
+    Some((Control::Button(id), px(dlu_rect(ROW_X, end + gap, 83, 15))))
 }
 
 impl LauncherOptionsLayout {
@@ -914,13 +922,10 @@ impl LauncherOptionsLayout {
         let settings: Vec<Setting> = page_settings(category, plan)
             .into_iter()
             .filter(|setting| match setting {
-                // The clips play in a skirmish only (`app::commander_feedback`),
-                // and Allow cheat codes applies only to offline Skirmish/Campaign;
-                // under FF's group a 640x480 page has no row left for offline boxes.
-                Setting::Checkbox(
-                    LauncherCheckboxId::CommanderFeedback
-                    | LauncherCheckboxId::AllowCheats,
-                ) => template != PauseMenuTemplate::Internet,
+                // Allow cheat codes applies only to offline Skirmish/Campaign.
+                Setting::Checkbox(LauncherCheckboxId::AllowCheats) => {
+                    template != PauseMenuTemplate::Internet
+                }
                 _ => true,
             })
             .collect();
@@ -1349,6 +1354,8 @@ impl OptionsDialogState {
             PageLabel::Step(id) => {
                 let align = if inline {
                     ShellAlign::V_CENTER
+                } else if id == LauncherTrackbarId::EvaNotificationCompensation {
+                    ShellAlign::NONE
                 } else {
                     ShellAlign::H_RIGHT
                 };
@@ -1384,10 +1391,12 @@ impl OptionsDialogState {
             LauncherTrackbarId::WheelZoomSmoothness => {
                 return Cow::Owned(self.wheel_zoom_smoothness().to_string());
             }
-            _ => id
-                .steps()
-                .get(position)
-                .map_or("", |key| self.labels.get(key)),
+            _ => {
+                return id
+                    .steps()
+                    .get(position)
+                    .map_or(Cow::Borrowed(""), |key| self.text(key));
+            }
         })
     }
 
@@ -2441,10 +2450,7 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            assert_eq!(
-                checks.len(),
-                4 + 4 * usize::from(cfg!(target_os = "android"))
-            );
+            assert_eq!(checks.len(), 4 * usize::from(cfg!(target_os = "android")));
             assert!(
                 checks
                     .iter()
@@ -2560,6 +2566,57 @@ mod tests {
                 .find(|(control, _)| *control == Control::Setting(Setting::Slider(id)))
                 .unwrap();
             assert!(node.props.contains(&(Prop::ShowValue, Value::Bool(true))));
+        }
+    }
+
+    #[test]
+    fn enhancements_compensation_slider_fits_without_overlap() {
+        use LauncherTrackbarId::EvaNotificationCompensation;
+
+        let layout = LauncherOptionsLayout::new(800, 600, Category::Enhancements);
+        let track = layout.trackbar_rect(EvaNotificationCompensation).unwrap();
+        let step_label = layout
+            .controls
+            .iter()
+            .find(|(control, _)| {
+                *control == Control::Label(PageLabel::Step(EvaNotificationCompensation))
+            })
+            .unwrap()
+            .1;
+        assert!(
+            step_label.y >= track.y + track.h,
+            "compensation value label should sit below the slider track"
+        );
+        assert!(
+            step_label.y + step_label.h <= layout.status_help.y,
+            "compensation value label overlaps status_help"
+        );
+        assert!(
+            track.y + track.h <= layout.status_help.y,
+            "compensation slider track overlaps status_help"
+        );
+        for (other, rect) in layout.settings() {
+            if other != Setting::Slider(EvaNotificationCompensation) {
+                assert!(
+                    disjoint(track, rect),
+                    "{other:?} overlaps EvaNotificationCompensation at 800x600"
+                );
+            }
+        }
+
+        let compact = LauncherOptionsLayout::responsive(640, 480, Category::Enhancements);
+        let compact_track = compact.trackbar_rect(EvaNotificationCompensation).unwrap();
+        assert!(
+            compact_track.y + compact_track.h <= compact.status_help.y,
+            "compensation slider track overlaps status_help at 640x480"
+        );
+        for (other, rect) in compact.settings() {
+            if other != Setting::Slider(EvaNotificationCompensation) {
+                assert!(
+                    disjoint(compact_track, rect),
+                    "{other:?} overlaps EvaNotificationCompensation at 640x480"
+                );
+            }
         }
     }
 
@@ -3073,20 +3130,51 @@ mod tests {
         }
     }
 
-    /// Commander clips and cheat codes are offline options.
+    /// Cheat codes are an offline option.
     #[test]
-    fn offline_boxes_stay_off_an_internet_match_page() {
-        for id in [
-            LauncherCheckboxId::CommanderFeedback,
-            LauncherCheckboxId::AllowCheats,
-        ] {
-            let has_box = |internet| {
-                in_game((800, 600), Category::Gameplay, internet)
-                    .checkbox_rect(id)
-                    .is_some()
-            };
-            assert!(has_box(false), "{id:?}");
-            assert!(!has_box(true), "{id:?}");
+    fn cheat_codes_stay_off_an_internet_match_page() {
+        let has_box = |internet| {
+            in_game((800, 600), Category::Gameplay, internet)
+                .checkbox_rect(LauncherCheckboxId::AllowCheats)
+                .is_some()
+        };
+        assert!(has_box(false));
+        assert!(!has_box(true));
+    }
+
+    /// The end-game switches and Commander Clips live in VERA.INI alone.
+    #[test]
+    fn ini_only_boxes_are_on_no_options_page() {
+        let hidden = |layout: &LauncherOptionsLayout, page: &str| {
+            for (setting, _) in layout.settings() {
+                assert!(
+                    !matches!(setting, Setting::Checkbox(id) if id.ini_only()),
+                    "{page} shows {setting:?}"
+                );
+            }
+        };
+        let launcher = [
+            Category::LauncherMain,
+            Category::Enhancements,
+            Category::Experimental,
+            Category::Extensions,
+            Category::General,
+        ];
+        for category in launcher {
+            for (w, h) in [(800, 600), (1920, 1080)] {
+                hidden(
+                    &LauncherOptionsLayout::responsive(w, h, category),
+                    &format!("launcher {category:?}"),
+                );
+            }
+        }
+        for category in Category::ALL.into_iter().chain([Category::Experimental]) {
+            for internet in [false, true] {
+                hidden(
+                    &in_game((800, 600), category, internet),
+                    &format!("in-game {category:?}"),
+                );
+            }
         }
     }
 
@@ -3440,6 +3528,65 @@ mod tests {
             in_game((1920, 1080), Category::Experimental, false),
         ] {
             assert_build_perimeter_layout(&layout);
+        }
+    }
+
+    fn assert_placement_preview_layout(layout: &LauncherOptionsLayout) {
+        let preview = layout
+            .checkbox_rect(LauncherCheckboxId::PlacementPreview)
+            .unwrap();
+        let perimeter = layout
+            .checkbox_rect(LauncherCheckboxId::BuildPerimeter)
+            .unwrap();
+        let numbers = layout
+            .checkbox_rect(LauncherCheckboxId::LeftSupportPowerNumbers)
+            .unwrap();
+        let left_layout = layout
+            .combo_rect(LauncherComboId::LeftSupportPowerLayout)
+            .unwrap();
+        let left_scale = layout
+            .combo_rect(LauncherComboId::LeftSupportPowerScale)
+            .unwrap();
+        for (a, b) in [
+            (preview, perimeter),
+            (preview, numbers),
+            (preview, left_layout),
+            (preview, left_scale),
+        ] {
+            assert!(disjoint(a, b), "{a:?} overlaps {b:?}");
+        }
+        assert!(preview.y + preview.h <= layout.status_help.y);
+
+        let mut dialog = state();
+        dialog.select_category(Category::Experimental);
+        assert!(!dialog.shell_checkbox_checked(LauncherCheckboxId::PlacementPreview));
+        assert!(!dialog.checkbox_enabled(LauncherCheckboxId::PlacementPreview));
+        dialog.set_checkbox(LauncherCheckboxId::ExperimentalMaster, true);
+        assert!(dialog.checkbox_enabled(LauncherCheckboxId::PlacementPreview));
+        dialog.shell_mouse_down(preview.x + 5, preview.y + preview.h / 2, layout);
+        dialog.shell_mouse_up(preview.x + 5, preview.y + preview.h / 2, layout);
+        assert!(dialog.shell_checkbox_checked(LauncherCheckboxId::PlacementPreview));
+        assert!(
+            dialog
+                .drain_output()
+                .events
+                .contains(&LauncherOptionsEvent::Toggled(
+                    LauncherCheckboxId::PlacementPreview,
+                    true,
+                ))
+        );
+        assert!(dialog.shell_popup(layout).is_none());
+    }
+
+    #[test]
+    fn placement_preview_controls_fit_without_text_overlap() {
+        for layout in [
+            LauncherOptionsLayout::responsive(800, 600, Category::Experimental),
+            LauncherOptionsLayout::responsive(1600, 900, Category::Experimental),
+            in_game((640, 480), Category::Experimental, false),
+            in_game((1920, 1080), Category::Experimental, false),
+        ] {
+            assert_placement_preview_layout(&layout);
         }
     }
 
@@ -4126,6 +4273,17 @@ mod tests {
             in_game((640, 480), Category::Experimental, false),
         ] {
             assert_build_perimeter_layout(&layout);
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    #[test]
+    fn android_placement_preview_controls_fit_without_text_overlap() {
+        for layout in [
+            LauncherOptionsLayout::responsive(800, 600, Category::Experimental),
+            in_game((640, 480), Category::Experimental, false),
+        ] {
+            assert_placement_preview_layout(&layout);
         }
     }
 }

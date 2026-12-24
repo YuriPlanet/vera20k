@@ -45,8 +45,10 @@ struct Instance {
     @location(2) uv_origin: vec2f,
     @location(3) uv_size: vec2f,
     @location(4) depth: f32,
-    @location(5) tint: vec3f,
-    @location(6) alpha: f32,
+    // tint in rgb, alpha in a (one attribute, `SpriteInstance::tint` + `alpha`).
+    @location(5) tint_alpha: vec4f,
+    // `SpriteInstance::affine`: the quad's 2x2 shape about its top left.
+    @location(6) affine: vec4f,
     @location(11) z_adjust: f32,
     @location(14) palette_light: vec4u,
 };
@@ -84,7 +86,7 @@ fn vs_main(
     let origin_rel: vec2f = floor(instance.position - camera.camera_pos + vec2f(0.5, 0.5));
     let corner_rel: vec2f = floor(instance.position + instance.size - camera.camera_pos
         + vec2f(0.5, 0.5));
-    let pixel_pos: vec2f = world_block_corner(instance.position + local * instance.size
+    let pixel_pos: vec2f = world_block_corner(instance.position + sprite_affine(local * instance.size, instance.affine)
         - camera.camera_pos);
 
     let clip_x: f32 = (pixel_pos.x / camera.screen_size.x) * 2.0 - 1.0;
@@ -94,7 +96,7 @@ fn vs_main(
     // Set position.z to 0.5 (midpoint) — frag_depth overrides the actual depth.
     output.position = vec4f(clip_x, clip_y, 0.5, 1.0);
     output.uv = instance.uv_origin + quad_uv[idx] * instance.uv_size;
-    output.tint = instance.tint;
+    output.tint = instance.tint_alpha.rgb;
     output.canvas_top = instance.position.y;
     output.z_adjust = instance.z_adjust;
     output.uv_origin = instance.uv_origin;

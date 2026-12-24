@@ -49,7 +49,7 @@ perf = []
 # Offscreen frame rendering for minimised windows streaming to the telemetry dashboard.
 telemetry-dashboard = []
 # The Noto/Unifont fallback fonts on Android (the client's `ui-fonts`).
-ui-fonts = []
+ui-fonts = ["dep:zstd", "vera20k-i18n/packed-languages"]
 # Test helpers other crates' tests use; their dev-dependencies enable it.
 test-support = [
     "vera20k-util/test-support",
@@ -65,6 +65,7 @@ tests-render-a-r = []
 tests-render-s-z = []
 
 [dependencies]
+zstd = { workspace = true, optional = true }
 vera20k-render-voxel = { path = "voxel" }
 vera20k-util = { path = "../util" }
 vera20k-rules = { path = "../rules" }
@@ -117,6 +118,7 @@ version = "0.62"
 features = ["Win32_Foundation", "Win32_Graphics_Direct3D12", "Win32_Graphics_Dxgi"]
 
 [build-dependencies]
+zstd = { workspace = true, optional = true }
 sha2 = { workspace = true }
 
 [dev-dependencies]

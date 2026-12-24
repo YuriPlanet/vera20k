@@ -27,6 +27,7 @@ pub mod controls;
 pub mod draw_order;
 mod game_options;
 pub mod gui_paint;
+mod map_list;
 #[cfg(test)]
 use draw_order::{
     SkirmishShellDrawRole, choose_map_modal_semantic_draw_order,
@@ -635,6 +636,26 @@ pub fn render_skirmish_shell_to_target(
         layout.scale,
         !sliding && !leaving && !message_box_up,
     );
+    let list_pictures = choose_map_layout
+        .as_ref()
+        .filter(|_| {
+            !leaving
+                && !message_box_up
+                && setup_layout.is_none()
+                && seed_layout.is_none()
+                && zoom_layout.is_none()
+        })
+        .and_then(|layout| {
+            map_list::pictures(
+                config,
+                renderer,
+                shell_art,
+                skirmish_shell_state.choose_map_modal()?,
+                layout,
+                maps,
+                process_assets,
+            )
+        });
     // The preview's ensures leave the chrome checked above as it was.
     let Some(atlas) = shell_art.skirmish_chrome() else {
         clear_shell_target(encoder, target);
@@ -1202,6 +1223,17 @@ pub fn render_skirmish_shell_to_target(
         count,
         smooth_art,
     );
+    if let Some((textures, buffer)) = &list_pictures {
+        for (index, texture) in textures.iter().enumerate() {
+            renderer.batch_renderer.draw_with_buffer_passthrough_range(
+                &mut pass,
+                texture,
+                buffer,
+                index as u32,
+                1,
+            );
+        }
+    }
     if let (Some(preview), Some((buffer, count))) =
         (shell_art.map_preview(), preview_buffer.as_ref())
     {

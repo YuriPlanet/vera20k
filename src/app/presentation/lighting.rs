@@ -1754,10 +1754,7 @@ impl MatchLighting {
             self.grid = build_lighting_grid_from_view(terrain, &view);
             self.profile = view.profile;
             self.scenario = Some(*sim.session().lighting());
-            self.heights = terrain
-                .iter()
-                .map(|cell| ((cell.rx, cell.ry), cell.level))
-                .collect();
+            self.heights = terrain.heights().collect();
             self.dimensions = [terrain.width(), terrain.height()];
             self.global_cells = sim.map_size_diamond().map_or_else(
                 || self.heights.keys().copied().collect(),
@@ -2180,13 +2177,15 @@ pub(crate) fn build_lighting_grid_from_view(
     resolved_terrain: &ResolvedTerrainGrid,
     view: &DerivedLightingView,
 ) -> CellLightGrid {
-    let mut grid = lighting::build_cell_light_grid_from_heights_and_units_with_detail(
-        resolved_terrain
-            .iter()
-            .map(|cell| ((cell.rx, cell.ry), cell.level)),
-        view.profile,
-        view.detail_level,
-    );
+    let mut grid = if resolved_terrain.is_picture() {
+        CellLightGrid::for_picture(resolved_terrain, view.profile, view.detail_level)
+    } else {
+        lighting::build_cell_light_grid_from_heights_and_units_with_detail(
+            resolved_terrain.heights(),
+            view.profile,
+            view.detail_level,
+        )
+    };
     lighting::accumulate_point_lights(&mut grid, &view.point_lights);
     grid.set_alternate_rgb(view.alternate_rgb);
     grid.set_constructor_alternate_rgb(view.constructor_rgb);

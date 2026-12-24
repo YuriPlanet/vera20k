@@ -1530,7 +1530,7 @@ impl Simulation {
         let envelope = CommandEnvelope::new(owner, self.session.tick(), payload);
         self.ext_modules.begin_command_group();
         self.apply_one_due_command(
-            CommandSender::HouseOrder,
+            CommandSender::ModuleOrder,
             &envelope,
             rules,
             overlay_registry,
@@ -1687,6 +1687,19 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
+        self.apply_order_groups(CommandSender::HouseOrder, groups, rules, frame_effects)
+    }
+
+    /// [`Self::apply_house_order_groups`] for `sender`'s groups: the
+    /// commander's ([`CommandSender::HouseOrder`]) or the Wasm modules'
+    /// ([`CommandSender::ModuleOrder`]).
+    fn apply_order_groups(
+        &mut self,
+        sender: CommandSender,
+        groups: Vec<Vec<CommandEnvelope>>,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
         let mut spawned = false;
         for mut order in groups {
             adjust_staged_megamission_destinations(
@@ -1703,7 +1716,7 @@ impl Simulation {
                         self.raise_module_command_outcome(
                             rules,
                             frame_effects,
-                            CommandSender::HouseOrder,
+                            sender,
                             command,
                             Err(crate::sim::command::CommandRefusal::Other),
                         );
@@ -1715,7 +1728,7 @@ impl Simulation {
             for command in &order {
                 spawned |= self
                     .apply_one_due_command(
-                        CommandSender::HouseOrder,
+                        sender,
                         command,
                         rules,
                         Some(rules.overlay_registry()),
@@ -1744,7 +1757,7 @@ impl Simulation {
             self.session.tick(),
             rules,
         );
-        self.apply_house_order_groups(groups, rules, frame_effects)
+        self.apply_order_groups(CommandSender::ModuleOrder, groups, rules, frame_effects)
     }
 }
 

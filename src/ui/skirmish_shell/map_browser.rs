@@ -103,9 +103,65 @@ struct Pick {
     sha256: Option<String>,
 }
 
-static PICKS: LazyLock<Vec<Pick>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../../data/commanders-choice.json")).unwrap_or_default()
+struct BrowserData {
+    picks: Vec<Pick>,
+    titles: std::collections::HashMap<&'static str, MapTitle<'static>>,
+}
+
+static BROWSER: LazyLock<BrowserData> = LazyLock::new(|| BrowserData {
+    picks: serde_json::from_str(include_str!("../../../data/commanders-choice.json"))
+        .unwrap_or_default(),
+    titles: serde_json::from_str(include_str!("../../../data/map-list-titles.json"))
+        .unwrap_or_default(),
 });
+
+/// A short caption is presentation only. Downloads, favorites and launch
+/// selections still refer to the original scenario record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct MapTitle<'a> {
+    pub name: &'a str,
+    #[serde(default)]
+    pub version: &'a str,
+}
+
+pub(super) fn map_title<'a>(
+    record: &'a SkirmishScenarioRecord,
+    digest: Option<&str>,
+) -> MapTitle<'a> {
+    if let Some(title) = digest.and_then(|key| BROWSER.titles.get(key)) {
+        return *title;
+    }
+    let name = record.display_name.trim();
+    let count = |s: &str| {
+        s.strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .or_else(|| s.strip_prefix('(').and_then(|s| s.strip_suffix(')')))
+            .and_then(|n| n.parse::<i32>().ok())
+            .is_some_and(|n| n > 0 && n == record.player_capacity)
+    };
+    // Only drop unambiguous, repeated slot counts. A title like 4v4
+    // or (2-4) can carry additional information about the map.
+    let name = match name.split_once(char::is_whitespace) {
+        Some((prefix, title)) if count(prefix) && !title.trim().is_empty() => title.trim_start(),
+        _ => name,
+    };
+    let name = match name.rsplit_once(char::is_whitespace) {
+        Some((title, suffix)) if count(suffix) && !title.trim().is_empty() => title.trim_end(),
+        _ => name,
+    };
+    if let Some((title, version)) = name.rsplit_once(char::is_whitespace)
+        && let Some(digits) = version.strip_prefix(['v', 'V'])
+        && digits
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit()))
+    {
+        return MapTitle {
+            name: title.trim_end(),
+            version,
+        };
+    }
+    MapTitle { name, version: "" }
+}
 
 /// Prefer verified library identities. Offline the filename and capacity
 /// are display hints only, never evidence for accepting or transferring a map.
@@ -113,7 +169,7 @@ pub(super) fn recommended(record: &SkirmishScenarioRecord, digest: Option<&str>)
     fn stem(name: &str) -> Option<&str> {
         std::path::Path::new(name).file_stem()?.to_str()
     }
-    PICKS.iter().any(|pick| {
+    BROWSER.picks.iter().any(|pick| {
         pick.players == record.player_capacity
             && match digest {
                 Some(sha) => pick.sha256.as_deref() == Some(sha),

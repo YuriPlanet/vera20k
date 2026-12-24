@@ -7,6 +7,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use super::external_launch::{ExternalLaunch, ExternalMatchResult};
 use super::spawn_launch::ExternalLaunchReport;
 use super::{App, AppState, Instant};
+use crate::app::browser_local_house::browser_local_house;
 
 impl App {
     /// Snapshot before the existing teardown clears clocks, map identity and
@@ -59,7 +60,7 @@ impl App {
         report["map"] =
             serde_json::to_value(&match_state.map_meta.source()).expect("map source serializes");
         report["map_name"] = json!(match_state.map_meta.basic().name);
-        report["local_house"] = json!(match_state.local_player_owner());
+        report["local_house"] = json!(browser_local_house(sim));
         report["seed"] = json!(sim.map(|sim| sim.session().seed().to_string()));
         // Null means the native score owner did not finalize a score (e.g.
         // abort/co-op); never fabricate a winner bonus for those paths.
@@ -67,7 +68,7 @@ impl App {
             json!(
                 sim.and_then(|sim| sim.terminal_score_snapshot().map(|snapshot| {
                     snapshot.rows.iter().map(|row| json!({
-                "house": sim.interner().resolve(row.owner),
+                "house": sim.house_display_name(row.owner),
                 "country": row.country.map(|country| sim.interner().resolve(country)),
                 "survived": row.survived,
                 "kills": row.kills, "losses": row.losses, "built": row.built,

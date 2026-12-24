@@ -1079,6 +1079,16 @@ impl MapCaptureProfile {
         self.observe_owners.as_deref().unwrap_or_default()
     }
 
+    /// Profile owner selectors name loaded Houses. Repeated `[Houses]` entries
+    /// keep distinct internal owner keys but share the stored scenario name,
+    /// so a stored-name selector watches every matching House while an
+    /// explicit identity-key selector still watches its own key.
+    pub(super) fn observes_owner(&self, key: &str, display_name: &str) -> bool {
+        self.observe_owners()
+            .iter()
+            .any(|watch| watch == key || watch == display_name)
+    }
+
     pub(super) fn terrain_cells(&self) -> &[[u16; 2]] {
         self.terrain_cells.as_deref().unwrap_or_default()
     }

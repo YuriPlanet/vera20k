@@ -712,6 +712,7 @@ impl<'a> FireSubject<'a> {
                             bomb_fixed: false,
                             in_limbo: target_status.in_limbo(),
                             crashing: entity.crash.is_crashing(),
+                            untargetable: !entity.module_targetable(),
                             sinking,
                             on_bridge: target_status.on_bridge(),
                             // Computed lazily by `WorldQuery::bridge_parasite_z_gap`.

@@ -206,6 +206,7 @@ pub fn super_weapon_ready_event(kind: SuperWeaponKind) -> Option<&'static str> {
         | SuperWeaponKind::EMPulse
         | SuperWeaponKind::Firestorm
         | SuperWeaponKind::DropPod
+        | SuperWeaponKind::PsychicGas
         // VERA's tag is past the `JA`. RESIDUAL: Firestorm speaks a Super's
         // `RechargeVoice=` (read at 0x60D19B..0x60D1A3), a Tiberian Sun speech file;
         // VERA reads none of those voice keys.

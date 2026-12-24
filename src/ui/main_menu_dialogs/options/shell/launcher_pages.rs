@@ -284,11 +284,13 @@ pub(super) fn controls(
                 bottom = bottom.max(y);
             }
             check_with_width(&mut row, Check::MixEditionPlaylists, x, bottom, 420);
+            let mut next_y = bottom + 26;
             if preference_visible(plan, Check::MouseWheelZoom) {
-                let zoom_y = bottom + 26;
-                slider(&mut row, Slider::WheelZoomStep, x, zoom_y, width);
-                slider(&mut row, Slider::WheelZoomSmoothness, right, zoom_y, width);
+                slider(&mut row, Slider::WheelZoomStep, x, next_y, width);
+                slider(&mut row, Slider::WheelZoomSmoothness, right, next_y, width);
+                next_y += 50;
             }
+            slider(&mut row, Slider::EvaNotificationCompensation, x, next_y, width);
         }
         Category::Experimental => {
             // Enhancements' heading place, with its rows 28 pixels under it.
@@ -347,6 +349,7 @@ pub(super) fn controls(
             combo(&mut row, Combo::LeftSupportPowerScale, right, next_y + 28);
             check_with_width(&mut row, Check::LeftSupportPowerNumbers, x, next_y + 90, 420);
             check_with_width(&mut row, Check::BuildPerimeter, x, next_y + 118, 420);
+            check_with_width(&mut row, Check::PlacementPreview, x, next_y + 144, 420);
         }
         Category::Extensions => {
             let upper = 50;
@@ -373,11 +376,7 @@ pub(super) fn controls(
                 Control::Label(PageLabel::Localized("VERA:ExtensionsVeraHeading")),
                 RectPx::new(right, lower, OPTIONS_COMBO_W, 17),
             );
-            let vera_checks = [
-                Check::CommanderFeedback,
-                Check::CustomEndGameBanner,
-                Check::CustomEndGameScore,
-                Check::CustomEndGameMovie,
+            let touch_checks: &[Check] = &[
                 #[cfg(target_os = "android")]
                 Check::TouchControls,
                 #[cfg(target_os = "android")]
@@ -385,8 +384,8 @@ pub(super) fn controls(
                 #[cfg(target_os = "android")]
                 Check::PinchZoom,
             ];
-            let pitch = if cfg!(target_os = "android") { 20 } else { 24 };
-            for (i, id) in vera_checks.into_iter().enumerate() {
+            let pitch = 20;
+            for (i, &id) in touch_checks.iter().enumerate() {
                 check_with_width(
                     &mut row,
                     id,
@@ -396,14 +395,14 @@ pub(super) fn controls(
                 );
             }
             // VERA's HD art switch (`render::hd_switch`).
-            let hd_y = lower + 34 + vera_checks.len() as i32 * pitch;
+            let hd_y = lower + 34 + touch_checks.len() as i32 * pitch;
             combo(&mut row, Combo::HdLook, right, hd_y);
             #[cfg(target_os = "android")]
             {
-                // Leave the HD Art dropdown two full rows and keep the
+                // Start under Phobos's open three-row dropdown and keep the
                 // checkbox hit area clear of the reset button.
                 let reset_x = right + 50;
-                let reset_y = hd_y + 98;
+                let reset_y = under_npatch + 146;
                 check_with_width(
                     &mut row,
                     Check::ClassicTouch,
@@ -605,6 +604,20 @@ pub(super) fn shows_value(id: Slider) -> bool {
 
 fn slider(row: &mut impl FnMut(Control, RectPx), id: Slider, x: i32, y: i32, width: i32) {
     let setting = Setting::Slider(id);
+    if id == Slider::EvaNotificationCompensation {
+        // Place the caption above the track and the rate value label directly
+        // below the track, left-aligned, while keeping the authored 181x22 art.
+        row(
+            Control::Label(PageLabel::Caption(setting)),
+            RectPx::new(x, y, 200, 17),
+        );
+        row(Control::Setting(setting), RectPx::new(x, y + 21, width, 22));
+        row(
+            Control::Label(PageLabel::Step(id)),
+            RectPx::new(x, y + 46, width, 17),
+        );
+        return;
+    }
     let label_w = if shows_value(id) { width } else { width - 62 };
     row(
         Control::Label(PageLabel::Caption(setting)),

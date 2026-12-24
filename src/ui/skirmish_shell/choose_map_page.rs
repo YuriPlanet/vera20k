@@ -172,6 +172,21 @@ pub fn sync_page(
         Prop::RowHeight,
         Value::Int(modal.mode_geometry(layout).metrics.row_h),
     );
+    let maps = modal.map_geometry(layout);
+    page::set(
+        gui,
+        root,
+        MAP_LIST,
+        Prop::RowHeight,
+        Value::Int(maps.metrics.row_h),
+    );
+    page::set(
+        gui,
+        root,
+        MAP_LIST,
+        Prop::VisibleRows,
+        Value::Int(maps.visible_rows as i32),
+    );
     let selected = |row: Option<usize>| Value::Int(row.map_or(-1, |row| row as i32));
     for (id, window, rows, top, chosen) in [
         (
@@ -477,7 +492,10 @@ pub fn show_texts(
         (AUTHOR, credit),
     ];
     let headings = HEADINGS.map(|(id, key, fallback)| {
-        let caption = if missions && id == 0x7132 {
+        let caption = if id == 0x7132 && modal.shows_map_pictures() {
+            // The two columns have separate, aligned headings.
+            String::new()
+        } else if missions && id == 0x7132 {
             label("VERA:OnlineMapMissions", "Missions")
         } else {
             label(key, fallback)
@@ -585,7 +603,11 @@ fn take_events(
                     modal.click_mode_row(row as usize, layout, modes, records, last_mode_row);
             }
             PageEvent::Selected(MAP_LIST, row) if modal.selectable_row(row as usize) => {
-                modal.highlighted_filtered_index = Some(row as usize)
+                // A spare pixel below the last painted row is not the next map.
+                let visible = (row as usize).checked_sub(modal.map_top_index);
+                if visible.is_some_and(|i| i < modal.map_geometry(layout).visible_rows) {
+                    modal.highlighted_filtered_index = Some(row as usize);
+                }
             }
             PageEvent::Scrolled(MODE_LIST) => modal.mode_top_index = top(MODE_LIST),
             PageEvent::Scrolled(MAP_LIST) => modal.map_top_index = top(MAP_LIST),

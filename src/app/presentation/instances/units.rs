@@ -1246,6 +1246,12 @@ pub(crate) fn unit_visitor<'a>(
                             && rules
                                 .and_then(|rules| rules.loaded_voxel_model(type_str))
                                 .is_some_and(|m| m.auxiliary().is_some() && m.indexed_count() == 0),
+                        rest_pitch: crate::render::vxl_raster::voxel_facing_step_u16(
+                            crate::sim::game_entity::unlimbo_barrel_target(
+                                model_object.map_or(8, |object| object.fire_angle),
+                            ),
+                        ) as i8
+                            - 8,
                         body_frames,
                         turret_frames,
                         turret_offset,
@@ -1308,21 +1314,64 @@ pub(crate) fn unit_visitor<'a>(
                     ground_pose.body_facing =
                         crate::render::vxl_raster::voxel_facing_step_u16(render_pose.body) * 8;
                 }
-                // VERA-only: HD art's pictures of a level unit (`hd_units`).
+                // VERA-only: HD art's pictures (`hd_units`). A unit on a slope
+                // has pictures of its own there; the nearest one ready leans
+                // the rest of the way to the ground. A tunnelling dig tilt
+                // keeps its voxel.
                 let level =
                     ground_pose.is_none() && matches!(slope_state, UnitRenderSlopeState::Stable(0));
-                let picture = |pictures: Option<usize>, step, frame| {
-                    let (hd, pictures) = hd_voxels.zip(pictures).filter(|_| level)?;
-                    hd.entry(pictures, step, frame, hc)
+                let use_pictures = model.body_pictures.is_some()
+                    && ground_pose.is_none_or(|pose| pose.tunnel_tilt.is_none());
+                let tilts = if use_pictures {
+                    super::hd_units::picture_tilts(
+                        stable_slope_for_key(slope_state),
+                        slope_blend_for_render_state(slope_state),
+                    )
+                } else {
+                    [crate::render::hd_voxel::Tilt::Slope(0); 4]
                 };
-                let body_picture = picture(
-                    model.body_pictures,
-                    crate::render::vxl_raster::voxel_facing_step(body_facing),
-                    anim_frame,
-                );
+                let lean = |drawn| {
+                    if ground_pose.is_none()
+                        && matches!(slope_state, UnitRenderSlopeState::Stable(_))
+                        && drawn == tilts[0]
+                    {
+                        return [0.0; 4];
+                    }
+                    hd_voxels
+                        .filter(|_| use_pictures)
+                        .and_then(|_| {
+                            super::hd_units::slope_affine(
+                                drawn,
+                                stable_slope_for_key(slope_state),
+                                crate::render::vxl_raster::GroundPose {
+                                    angles: ground_pose.map_or([0.0, 0.0], |pose| pose.angles),
+                                    tunnel_tilt: None,
+                                    body_facing: crate::render::vxl_raster::voxel_facing_step_u16(
+                                        render_pose.body,
+                                    ) * 8,
+                                    slope_blend: slope_blend_for_render_state(slope_state),
+                                    turret_offset: [0; 3],
+                                },
+                            )
+                        })
+                        .unwrap_or_default()
+                };
+                let picture = |pictures: Option<usize>, tilt, pitch, step, frame| {
+                    let (hd, pictures) = hd_voxels.zip(pictures).filter(|_| use_pictures)?;
+                    match tilt {
+                        crate::render::hd_voxel::Tilt::Slope(0) => {
+                            hd.entry(pictures, step, frame, hc)
+                        }
+                        _ => hd.tilted(pictures, tilt, pitch, step, frame, hc),
+                    }
+                };
+                let body_step = crate::render::vxl_raster::voxel_facing_step(body_facing);
+                let body_picture =
+                    |tilt| picture(model.body_pictures, tilt, 0, body_step, anim_frame);
+                let body_ready = super::hd_units::nearest_ready(tilts, body_picture);
                 // A declared model or replacement picture can use an SHP
                 // shader. Only the voxel vertex path reads terrain pages.
-                let pages = if declared_model.is_none() && body_picture.is_none() {
+                let pages = if declared_model.is_none() && body_ready.is_none() {
                     depth_pages.as_deref_mut()
                 } else {
                     None
@@ -1460,7 +1509,7 @@ pub(crate) fn unit_visitor<'a>(
                     && level
                     && matches!(body, BodyDraw::Turret { .. })
                     && turret_images_cached(entity, slope_state)
-                    && body_picture.is_none()
+                    && body_ready.is_none()
                     && body_pieces_start == 0
                     && entity.type_ref() == drawer_type
                     && sim.interner().resolve(drawer_type) == type_str
@@ -1601,9 +1650,20 @@ pub(crate) fn unit_visitor<'a>(
                     };
                     // Turret unit: emit body, turret, and barrel as separate sprites.
                     let gun_step = crate::render::vxl_raster::voxel_facing_step_u16(turret_facing);
-                    let pictures =
-                        super::hd_units::turret_pictures(body_picture, model.gun_pictures, |gun| {
-                            picture(Some(gun), gun_step, turret_frame)
+                    // Hull and turret in the same tilt.
+                    let (pictures, picture_affine) =
+                        super::hd_units::nearest_ready(tilts, |tilt| {
+                            super::hd_units::turret_pictures(
+                                body_picture(tilt),
+                                model.gun_pictures,
+                                |gun| {
+                                    let pitch = model.rest_pitch;
+                                    picture(Some(gun), tilt, pitch, gun_step, turret_frame)
+                                },
+                            )
+                        })
+                        .map_or((None, [0.0; 4]), |(pictures, tilt)| {
+                            (Some(pictures), lean(tilt))
                         });
                     ground_stencil = emit_turret_unit_sprites(
                         scene,
@@ -1638,6 +1698,7 @@ pub(crate) fn unit_visitor<'a>(
                         ground_pose,
                         pieces,
                         &mut picture_shadow_parts,
+                        picture_affine,
                     );
                 } else {
                     // A type with indexed gun models shares its bare hull key when
@@ -1753,11 +1814,19 @@ pub(crate) fn unit_visitor<'a>(
                             zshape_origin: composite_rect,
                             ..Default::default()
                         };
-                        // VERA-only: HD art's picture of a level body draws in
-                        // the voxel image's place.
-                        match body_picture {
-                            Some(picture) => {
-                                super::hd_units::push_picture(picture, sprite, body_center, pieces);
+                        // VERA-only: HD art's picture of the body draws in the
+                        // voxel image's place.
+                        match body_ready {
+                            Some((picture, tilt)) => {
+                                super::hd_units::push_picture(
+                                    picture,
+                                    SpriteInstance {
+                                        affine: lean(tilt),
+                                        ..sprite
+                                    },
+                                    body_center,
+                                    pieces,
+                                );
                                 picture_shadow_parts.push(
                                     texture_source,
                                     entry,
@@ -1823,9 +1892,10 @@ pub(crate) fn unit_visitor<'a>(
                 }
                 Some(drawn(
                     geometry.sample.is_some()
-                        && pieces
-                            .iter()
-                            .any(|p| visible(p.instance.position, p.instance.size)),
+                        && pieces.iter().any(|p| {
+                            let [left, top, right, bottom] = p.instance.world_bounds();
+                            visible([left, top], [right - left, bottom - top])
+                        }),
                 ))
             };
             pieces.clear();
@@ -1996,6 +2066,8 @@ struct ModelFacts {
     /// (`hd_units`).
     body_pictures: Option<usize>,
     gun_pictures: super::hd_units::GunPictures,
+    /// The pitch its barrel rests at, in steps of 11.25 degrees.
+    rest_pitch: i8,
 }
 
 /// Consecutive units of one model can reuse its resolved art without
@@ -2537,6 +2609,7 @@ fn emit_pose_sprite(
         target: ObjectTexture::UnitPosePage(entry.page),
         render_z: RenderZPolicy::ReadOnly,
         instance: SpriteInstance {
+            affine: [0.0; 4],
             position: [center_x + entry.offset_x, center_y + entry.offset_y],
             size: entry.pixel_size,
             uv_origin: entry.uv_origin,
@@ -2907,6 +2980,7 @@ fn emit_turret_unit_sprites(
     mut ground_pose: Option<crate::render::vxl_raster::GroundPose>,
     pieces: &mut Vec<ObjectPieceInstance>,
     picture_shadow_parts: &mut LiftedShadowParts,
+    picture_affine: [f32; 4],
 ) -> Option<UnitSpriteEntry> {
     let rules = scene.rules;
     let atlas = scene.atlas;
@@ -3095,9 +3169,15 @@ fn emit_turret_unit_sprites(
         ..Default::default()
     };
     if let Some((body, gun)) = pictures {
+        let part = SpriteInstance {
+            affine: picture_affine,
+            ..part
+        };
         super::hd_units::push_picture(body, part, [center_x, center_y], pieces);
         if let Some(gun) = gun {
-            let turret_center = [center_x + tur_ox, center_y + tur_oy];
+            // Ahead of a pose, whose matrices carry the voxel parts' offset.
+            let (ox, oy) = turret_screen_offset(art_offset, body_facing, slope_state);
+            let turret_center = [center_x + ox, center_y + oy];
             super::hd_units::push_picture(gun, part, turret_center, pieces);
         }
         let voxel_body = body_entry_opt.map(|(entry, source)| (entry, source, [0.0, 0.0]));

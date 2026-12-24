@@ -255,6 +255,7 @@ impl PreparedSavedGame {
             )),
         );
         let mut presentation = init_helpers::finish_presentation_assets(
+            false,
             gpu,
             batch,
             assets,

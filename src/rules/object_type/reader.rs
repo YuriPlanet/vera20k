@@ -1188,6 +1188,13 @@ impl ObjectType {
             can_recalc_approach_target: section.read_bool("CanRecalcApproachTarget", true),
             // Default yes. The INI spelling really is "Aquire" — do not correct it.
             can_passive_acquire: section.read_bool("CanPassiveAquire", true),
+            doggie: category == ObjectCategory::Infantry && section.read_bool("Doggie", false),
+            detection_distance: if category == ObjectCategory::Infantry {
+                section.read_int("DetectionDistance", 0)
+            } else {
+                0
+            },
+            can_beach: category == ObjectCategory::Vehicle && section.read_bool("CanBeach", false),
             spray_attack: section.read_bool("SprayAttack", false),
             distributed_fire: section.read_bool("DistributedFire", false),
             vhp_scan: VhpScan::read_ini(section),

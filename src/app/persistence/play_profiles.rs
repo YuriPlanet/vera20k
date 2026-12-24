@@ -2021,8 +2021,12 @@ pub fn read_live_setting(
         "GroupedSuperTimers" => SettingValue::Bool(options.grouped_super_timers()),
         "SuperweaponBuildingTimers" => SettingValue::Bool(options.superweapon_building_timers()),
         "DetailedEvaText" => SettingValue::Bool(options.detailed_eva_text()),
+        "EvaNotificationCompensation" => {
+            SettingValue::Int(i32::from(options.eva_notification_compensation()))
+        }
         "ConvenienceHelp" => SettingValue::Bool(options.convenience_help()),
         "BuildPerimeter" => SettingValue::Bool(options.build_perimeter()),
+        "PlacementPreview" => SettingValue::Bool(options.placement_preview()),
         "Tooltips" => SettingValue::Bool(options.tooltips()),
         "UnitActionLines" => SettingValue::Bool(options.unit_action_lines()),
         "ShowHidden" => SettingValue::Bool(options.show_hidden()),
@@ -2202,8 +2206,14 @@ pub fn write_live_setting(
             }
         }
         "DetailedEvaText" => tick(options, C::DetailedEvaText, value),
+        "EvaNotificationCompensation" => {
+            if let Some(level) = value.as_int() {
+                options.choose_eva_notification_compensation(level.clamp(0, 3) as u8);
+            }
+        }
         "ConvenienceHelp" => tick(options, C::ConvenienceHelp, value),
         "BuildPerimeter" => tick(options, C::BuildPerimeter, value),
+        "PlacementPreview" => tick(options, C::PlacementPreview, value),
         "Tooltips" => tick(options, C::Tooltips, value),
         "UnitActionLines" => tick(options, C::TargetLines, value),
         "ShowHidden" => tick(options, C::ShowHidden, value),
@@ -4700,5 +4710,36 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn eva_notification_compensation_profile_reads_and_writes_clamped_int() {
+        let mut options = RetailOptionsProfile::default();
+        let mut skirmish = SessionOptions::default();
+
+        assert_eq!(
+            read_live_setting("EvaNotificationCompensation", &options, &skirmish),
+            Some(SettingValue::Int(0))
+        );
+
+        write_live_setting(
+            "EvaNotificationCompensation",
+            &SettingValue::Int(3),
+            &mut options,
+            &mut skirmish,
+        );
+        assert_eq!(options.eva_notification_compensation(), 3);
+        assert_eq!(
+            read_live_setting("EvaNotificationCompensation", &options, &skirmish),
+            Some(SettingValue::Int(3))
+        );
+
+        write_live_setting(
+            "EvaNotificationCompensation",
+            &SettingValue::Int(99),
+            &mut options,
+            &mut skirmish,
+        );
+        assert_eq!(options.eva_notification_compensation(), 3);
     }
 }

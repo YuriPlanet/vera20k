@@ -4,6 +4,8 @@
 //! itself still commits through the parent's receivers.
 
 use super::*;
+use std::collections::BTreeMap;
+
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::foundation::Foundation;
 use crate::rules::phobos_radiation::{EffectiveRadiation, effective_radiation};
@@ -141,9 +143,10 @@ pub(crate) fn foot_radiation_dose(
 /// (Phobos labels it "Too OP"), so a game with the switch off keeps buildings
 /// immune.
 ///
-/// `RadBuildingDamageMaxCount` is read and retained: Phobos' hook tests a
-/// per-site counter it never increments, so the key has no observable effect
-/// there and none here.
+/// `RadBuildingDamageMaxCount` caps how many times one site may damage the
+/// building in one building AI pass; all foundation cells share that counter,
+/// and values <= 0 leave it unlimited. Current Phobos checks a local counter
+/// without ever incrementing it; VERA applies the documented limit.
 pub(crate) fn building_radiation_dose<'r>(
     fixture: &ReceiverFixture,
     entities: &EntityStore,
@@ -309,7 +312,9 @@ fn radiation_hit(
 /// type's `RadLevelMax`, and each site commits `min(level, remain) ×
 /// RadLevelFactor` through the type's own `RadSiteWarhead`. A commit that
 /// kills the target ends the whole loop, as native's `ApplyRadiationDamage`
-/// returning false does.
+/// returning false does. For a building, a positive
+/// `RadBuildingDamageMaxCount` stops one site after that many accepted hits
+/// in this pass, across all foundation cells.
 pub(crate) fn apply_radiation(
     world: &mut Simulation,
     rules: &RuleSet,
@@ -338,11 +343,19 @@ pub(crate) fn apply_radiation(
     );
     let frame = world.session.binary_frame();
     let mut last_receipt = None;
+    let mut building_site_hits: BTreeMap<RadSiteId, i32> = BTreeMap::new();
     for cell in cells {
         for group in cell_radiation_groups(&world.radiation, rules, frame, cell, building) {
             let effective = &group.effective;
             let mut level_sum = 0_i32;
             for (site_id, level) in group.sites {
+                if building
+                    && effective.building_damage_max_count > 0
+                    && building_site_hits.get(&site_id).copied().unwrap_or(0)
+                        >= effective.building_damage_max_count
+                {
+                    continue;
+                }
                 let remain = effective.level_max.saturating_sub(level_sum);
                 // Foot4DA5FA..4DA60A multiplies the clamped integer by the
                 // stored double factor under PC53/chop, then calls Math::ftol
@@ -385,6 +398,10 @@ pub(crate) fn apply_radiation(
                 }
                 if !world.substrate.entities.is_object_alive(stable_id) {
                     return last_receipt;
+                }
+                if building && effective.building_damage_max_count > 0 {
+                    let hits = building_site_hits.entry(site_id).or_default();
+                    *hits = hits.saturating_add(1);
                 }
                 if level >= remain {
                     break;

@@ -87,9 +87,39 @@ pub struct SpriteInstance {
     /// an RGBA page. Voxel pages use 0 for the theater/house palette and
     /// 1 for the native global UNITSNO palette, bypassing house substitution.
     pub source_palette: u32,
+    /// VERA-only: the quad's 2x2 shape about its top left, as its offset
+    /// from identity `[a, b, c, d]`: a quad point `(x, y)` from the top left
+    /// lands at `(x + a*x + b*y, y + c*x + d*y)`. Zero draws the plain
+    /// rectangle; HD art's level pictures use it to lean with a slope.
+    pub affine: [f32; 4],
 }
 
-/// Number of vertex attributes in SpriteInstance: 7 base, 4 DrawState fields,
+impl SpriteInstance {
+    /// World-space bounds of the same quad the sprite vertex shaders draw.
+    /// The affine offset is relative to the top left, as in sprite_affine.
+    #[inline]
+    pub fn world_bounds(&self) -> [f32; 4] {
+        let [x, y] = self.position;
+        let [w, h] = self.size;
+        if self.affine == [0.0; 4] {
+            return [x, y, x + w, y + h];
+        }
+        let [a, b, c, d] = self.affine;
+        let mut bounds = [x, y, x, y];
+        for [u, v] in [[w, 0.0], [0.0, h], [w, h]] {
+            let px = x + (u + a * u + b * v);
+            let py = y + (v + c * u + d * v);
+            bounds[0] = bounds[0].min(px);
+            bounds[1] = bounds[1].min(py);
+            bounds[2] = bounds[2].max(px);
+            bounds[3] = bounds[3].max(py);
+        }
+        bounds
+    }
+}
+
+/// Number of vertex attributes in SpriteInstance: 7 base (tint and alpha read
+/// as one, the affine in alpha's old slot), 4 DrawState fields,
 /// 3 native-Z fields (z_adjust, z_gradient, zshape_origin / voxel z_rect), the
 /// PaletteLight and the source palette row: the WebGPU default limit of 16.
 /// A shader that also takes `vertex_index` declares at most 15 of them, or the
@@ -112,8 +142,9 @@ pub const SPRITE_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; INSTANCE_ATTRIBUTE
     instance_attribute!(2, Float32x2, uv_origin),
     instance_attribute!(3, Float32x2, uv_size),
     instance_attribute!(4, Float32, depth),
-    instance_attribute!(5, Float32x3, tint),
-    instance_attribute!(6, Float32, alpha),
+    // `tint` and the `alpha` after it, read as one vec4.
+    instance_attribute!(5, Float32x4, tint),
+    instance_attribute!(6, Float32x4, affine),
     instance_attribute!(7, Uint32, draw_state.remap_row),
     instance_attribute!(8, Uint32, draw_state.fx_flags),
     instance_attribute!(9, Float32x4, draw_state.fx_params),
@@ -989,6 +1020,9 @@ impl SpritePassState {
 /// - `overlay_pipeline` (UI/debug): depth write ON, LessEqual — for passes that
 ///   intentionally update the shared depth buffer.
 pub struct BatchRenderer {
+    /// World atlases normally support every zoom level. A still picture
+    /// stays at native scale and downsamples the completed frame instead.
+    static_preview_atlases: bool,
     /// Render pipeline with depth write ON, LessEqual compare.
     /// Used for UI/debug passes that intentionally write depth.
     overlay_pipeline: wgpu::RenderPipeline,
@@ -1128,6 +1162,25 @@ pub struct BatchRenderer {
 }
 
 impl BatchRenderer {
+    /// Select native-size-only textures before building the first world.
+    /// Only for a renderer dedicated to pictures at fixed 1:1 zoom.
+    pub fn use_static_preview_atlases(&mut self) {
+        self.static_preview_atlases = true;
+    }
+
+    /// The world is fixed for this renderer's entire lifetime.
+    pub fn static_preview_atlases(&self) -> bool {
+        self.static_preview_atlases
+    }
+
+    pub(crate) fn world_mip_levels(&self) -> u32 {
+        if self.static_preview_atlases {
+            1
+        } else {
+            crate::render::atlas_mips::MAX_MIP_LEVELS
+        }
+    }
+
     /// Create a new BatchRenderer. Compiles shader, creates pipeline and camera uniform.
     pub fn new(gpu: &GpuContext) -> Self {
         Self::new_with_device(gpu.device(), gpu.queue(), gpu.surface_format())
@@ -2114,6 +2167,7 @@ impl BatchRenderer {
         );
 
         Self {
+            static_preview_atlases: false,
             overlay_pipeline,
             zsprite_read_pipeline,
             zsprite_write_pipeline,

@@ -16,6 +16,15 @@ Native desktop multiplayer launcher for **VERA20k** (*Command & Conquer: Red Ale
   - Live `vera20k --version`, `--probe`, `--generate-map` (`VR1-…` share codes), and `-SPAWN` (`spawn.ini`) launch handoff
   - Ed25519-verified engine & desktop launcher update checks and one-click in-place installs via `downloads.vera20k.org` (with SHA-256 verified GitHub Releases fallback)
 
+## Returning to a match
+
+If the game crashes or the computer loses power during a match started
+from the launcher, reopen it on the same computer and choose **Reconnect
+to Match** in VERA Online before signing in again. Guests can reconnect
+too. The other players keep playing. The server holds your seat for ten
+minutes after losing contact. Wait for the game to catch up before giving
+orders. Quitting or closing the game normally ends your participation.
+
 ## Game Options
 
 The settings gear opens Game Options once an installation is selected. The

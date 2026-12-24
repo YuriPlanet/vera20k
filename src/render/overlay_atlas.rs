@@ -19,9 +19,9 @@ use crate::assets::pal_file::Palette;
 use crate::assets::shp_file::ShpFile;
 use crate::map::overlay::{OverlayEntry, TerrainObject};
 use crate::render::atlas_growth;
-use crate::render::atlas_mips::{
-    self, MAX_MIP_LEVELS, SlotMipScratch, SlotMipSource, SlotMipTarget, SrgbTables,
-};
+#[cfg(all(test, tests_render_a_r))]
+use crate::render::atlas_mips::MAX_MIP_LEVELS;
+use crate::render::atlas_mips::{self, SlotMipScratch, SlotMipSource, SlotMipTarget, SrgbTables};
 use crate::render::batch::{BatchRenderer, BatchTexture};
 use crate::render::gpu::GpuContext;
 use crate::render::hd_terrain::SpriteSource;
@@ -2075,6 +2075,7 @@ fn pack_overlay_sprites(
         sprites,
         device.limits().max_texture_dimension_2d,
         preserve_hd_headroom,
+        batch.world_mip_levels(),
     );
     let total_bytes = rgba.len() + mip_chain_rgba.len() + source_indices.len();
     log::info!(
@@ -2144,7 +2145,7 @@ struct PackedOverlaySprites {
 /// One placement/copy owner for all atlas planes (unconstrained helper for tests).
 #[cfg(all(test, tests_render_a_r))]
 fn pack_overlay_pixels(sprites: &[RenderedOverlay], max_texture_dim: u32) -> PackedOverlaySprites {
-    pack_overlay_pixels_with_options(sprites, max_texture_dim, false)
+    pack_overlay_pixels_with_options(sprites, max_texture_dim, false, MAX_MIP_LEVELS)
 }
 
 /// One placement/copy owner for all atlas planes, used by the real GPU upload.
@@ -2152,6 +2153,7 @@ fn pack_overlay_pixels_with_options(
     sprites: &[RenderedOverlay],
     max_texture_dim: u32,
     preserve_hd_headroom: bool,
+    max_mip_levels: u32,
 ) -> PackedOverlaySprites {
     // The shelf plan preserves input order for equal heights. Break those
     // ties consistently so fractional zoom samples the same texel even when
@@ -2177,7 +2179,7 @@ fn pack_overlay_pixels_with_options(
         &sizes,
         atlas_mips::AtlasLayoutOptions {
             padding: atlas_growth::SPRITE_PADDING,
-            max_mip_levels: MAX_MIP_LEVELS,
+            max_mip_levels,
             max_texture_dim,
             preserve_hd_headroom,
             needs_mips: Some(&needs_mips),
@@ -3021,7 +3023,7 @@ mod tests {
 
         // With preserve_hd_headroom=true at max_dim=512 (hd_limit=256), the
         // same 36 sprites step down to 5 mip levels so the 2x HD twin stays <= 512.
-        let hd_stepped = pack_overlay_pixels_with_options(&sprites, 512, true);
+        let hd_stepped = pack_overlay_pixels_with_options(&sprites, 512, true, MAX_MIP_LEVELS);
         assert_eq!(hd_stepped.entries.len(), 36);
         assert_eq!(hd_stepped.mip_levels, 5);
         assert!(hd_stepped.width * 2 <= 512 && hd_stepped.height * 2 <= 512);

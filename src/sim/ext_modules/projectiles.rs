@@ -1,8 +1,8 @@
 pub use crate::sim::ext_state::projectiles::*;
 
-use vera20k_wasm_ext::{NAME_PROJECTILE, Status};
+use vera20k_wasm_ext::{Area, FindPage, Invalid, NAME_PROJECTILE, Query, Status};
 
-use super::{ExtModules, Reader, cell_ref, type_ref};
+use super::{ExtModules, Reader, Ref, cell_ref, decode_ref, point_in_area, type_ref};
 use crate::sim::projectile::ProjectileTarget;
 
 impl Reader<'_> {
@@ -50,8 +50,82 @@ impl Reader<'_> {
     }
 }
 
-/// `set` of `Data0` or `Data1` on the live projectile `id` at frame `now`; the
-/// other projectile properties are read-only (appendix 7.4).
+impl Reader<'_> {
+    /// `find` over the projectiles in flight, in creation (stable ID) order.
+    /// `type` takes a projectile type, `owner` the firer's house: a
+    /// projectile whose firer is gone has none.
+    pub(super) fn find_projectiles(
+        &self,
+        query: &Query,
+        cap: usize,
+    ) -> Result<(FindPage, Status), Invalid> {
+        let wanted = match decode_ref(query.type_ref)? {
+            None => None,
+            Some(Ref::Type {
+                kind: NAME_PROJECTILE,
+                id,
+            }) if self.rules.projectile_at(id).is_some() => Some(id as i32),
+            Some(_) => {
+                return Err(Invalid(format!(
+                    "{:#x} is not a projectile type for a Projectiles query",
+                    query.type_ref
+                )));
+            }
+        };
+        let owner = match query.owner {
+            0 => None,
+            owner => match self.house(owner)? {
+                Some(owner) => Some(owner),
+                None => return Ok((FindPage::default(), Status::Gone)),
+            },
+        };
+        let centre = match query.area {
+            Area::Map => (0, 0),
+            Area::Circle { cell, .. } | Area::Rect { cell, .. } => match self.area_cell(cell)? {
+                Some((x, y)) => (x as u16, y as u16),
+                None => return Ok((FindPage::default(), Status::NotFound)),
+            },
+        };
+        let after = u64::try_from(query.after).unwrap_or(0);
+        let mut page = FindPage::default();
+        for (&id, projectile) in self.projectiles.iter() {
+            // A detonated bullet stays stored until the late delete.
+            if id < after || !self.logic.contains(id) {
+                continue;
+            }
+            let reference = id as i64;
+            if page.found.len() == cap || !page.examine(reference, query) {
+                break;
+            }
+            let position = projectile.position();
+            if !point_in_area(
+                [position.x, position.y],
+                (position.x.div_euclid(256), position.y.div_euclid(256)),
+                query.area,
+                centre.0,
+                centre.1,
+            ) || wanted.is_some_and(|wanted| {
+                projectile_type_index(self.interner, self.rules, projectile) != wanted
+            }) || owner.is_some_and(|owner| {
+                self.entities
+                    .get(projectile.source_id())
+                    .is_none_or(|source| source.owner() != owner)
+            }) {
+                continue;
+            }
+            match self.passes(reference, query)? {
+                Some(true) => page.found.push((reference, reference)),
+                Some(false) => {}
+                None => return Ok((FindPage::default(), Status::Unsupported)),
+            }
+        }
+        Ok((page, Status::Ok))
+    }
+}
+
+/// `set` of `Data0` or `Data1` on the live projectile `id` at frame `now`. The
+/// host writes `Target` (`Simulation::retarget_module_projectile`); the other
+/// projectile properties are read-only (appendix 7.4).
 pub(super) fn write_property(
     modules: &mut ExtModules,
     id: u64,

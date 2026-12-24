@@ -745,6 +745,23 @@ last request the process it replaces sent, and numbers its own past it. The rela
 refuses a different world, build or rules as an agreement mismatch.
 Abort Mission during this replay leaves as it does while Reconnecting.
 
+For a match started in the desktop launcher, this also works after a launcher
+or computer restart. Open the launcher on the same computer under the same
+OS user and choose **Reconnect to Match** before signing in again. Until
+the player chooses it, the launcher only checks for a local unfinished game.
+Reopening the launcher never renews the relay's ten-minute deadline.
+Signing out or signing into a new session cancels recovery on this computer.
+
+The launcher keeps one private recovery file in its local application data.
+It contains the current lobby session, roster, seed, map location, mod and
+room settings. The player process adds the agreed timing, holds a separate
+lock during play and updates the record's timestamp while connected. Recovery requires
+the same lobby and a fresh grant for the original match and seat. The
+launcher discards the file on expiry when it next checks, on dismissal or
+when the lobby refuses the session or match. A normal quit or a final
+result clears it even if the launcher is closed. A spectator watching a
+match from the lobby has no player seat to recover.
+
 ### Diagnostic replays
 
 Authored matches record reconstructible JSON replays in `replays/`,

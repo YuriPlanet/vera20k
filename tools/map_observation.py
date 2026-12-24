@@ -983,15 +983,51 @@ def _foot_air(value: Any, label: str) -> None:
 def _houses(value: Any, owners: list[str], label: str, super_weapons: bool = False,
             diplomacy: bool = False) -> int:
     houses = require_array(value, label)
-    if len(houses) != len(owners):
-        raise ValidationError(f'{label} must contain one row per requested House')
+    indexed = any(isinstance(row, dict) and 'house_index' in row for row in houses)
+    if indexed and not all(isinstance(row, dict) and 'house_index' in row for row in houses):
+        raise ValidationError(f'{label} must carry house_index on every row or on none')
+    rows: list[tuple[Any, str]] = []
+    if indexed:
+        # A stored House name can match several [Houses] entries; the optional
+        # house_index tells those rows apart while legacy captures without it
+        # still carry exactly one row per requested owner.
+        cursor = 0
+        for owner in owners:
+            start = cursor
+            while cursor < len(houses):
+                row = houses[cursor]
+                if not isinstance(row, dict) or row.get('owner') != owner:
+                    break
+                rows.append((row, owner))
+                cursor += 1
+            if cursor == start:
+                raise ValidationError(f'{label} is missing a row for requested House {owner!r}')
+        if cursor != len(houses):
+            raise ValidationError(f'{label} has an unexpected or out-of-order House row')
+    else:
+        if len(houses) != len(owners):
+            raise ValidationError(f'{label} must contain one row per requested House')
+        rows = list(zip(houses, owners))
     count = len(houses)
-    for index, (value, owner) in enumerate(zip(houses, owners)):
+    seen_indices: set[int] = set()
+    for index, (value, owner) in enumerate(rows):
         row_label = f'{label}[{index}]'
         house = require_object(value, row_label)
-        require_exact_keys(house, ('owner', 'economy', *(('super_weapons',) if super_weapons else ()),
-                                   *(('diplomacy',) if diplomacy else ())), row_label)
+        keys = ('owner', *(('house_index',) if indexed else ()), 'economy',
+                *(('super_weapons',) if super_weapons else ()),
+                *(('diplomacy',) if diplomacy else ()))
+        require_exact_keys(house, keys, row_label)
         require_value(house['owner'], owner, f'{row_label}.owner')
+        if indexed:
+            if house['economy'] is None:
+                if house['house_index'] is not None:
+                    raise ValidationError(f'{row_label}.house_index must be null when economy is null')
+            else:
+                house_index = _bounded_int(house['house_index'], f'{row_label}.house_index',
+                                           0, (1 << 32) - 1)
+                if house_index in seen_indices:
+                    raise ValidationError(f'{row_label}.house_index repeats an observed House')
+                seen_indices.add(house_index)
         if house['economy'] is not None:
             economy = require_object(house['economy'], f'{row_label}.economy')
             require_exact_keys(economy, ('credits', 'spent_credits', 'score'),
@@ -1001,16 +1037,18 @@ def _houses(value: Any, owners: list[str], label: str, super_weapons: bool = Fal
         if super_weapons:
             count += _super_weapons(house['super_weapons'], f'{row_label}.super_weapons')
         if diplomacy:
-            count += _diplomacy(house['diplomacy'], owner, f'{row_label}.diplomacy')
+            duplicate_owner = sum(1 for _, row_owner in rows if row_owner == owner) > 1
+            count += _diplomacy(house['diplomacy'], owner, f'{row_label}.diplomacy',
+                                allow_same_name=duplicate_owner)
     return count
 
 
-def _diplomacy(value: Any, owner: str, label: str) -> int:
+def _diplomacy(value: Any, owner: str, label: str, *, allow_same_name: bool = False) -> int:
     """A House's allies by its own mask and its anger's enemy, by House name."""
     diplomacy = require_object(value, label)
     require_exact_keys(diplomacy, ('allies', 'enemy'), label)
     own = owner.translate(ASCII_UPPER)
-    seen = {own}
+    seen = set() if allow_same_name else {own}
     allies = require_array(diplomacy['allies'], f'{label}.allies')
     for index, ally in enumerate(allies):
         name = require_string(ally, f'{label}.allies[{index}]').translate(ASCII_UPPER)
@@ -1019,7 +1057,7 @@ def _diplomacy(value: Any, owner: str, label: str) -> int:
         seen.add(name)
     if diplomacy['enemy'] is not None:
         enemy = require_string(diplomacy['enemy'], f'{label}.enemy').translate(ASCII_UPPER)
-        if not enemy or enemy == own:
+        if not enemy or (enemy == own and not allow_same_name):
             raise ValidationError(f'{label}.enemy is empty or the House itself')
     return len(allies)
 

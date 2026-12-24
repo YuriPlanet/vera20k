@@ -27,6 +27,13 @@ one it finds. If it finds none, copy the game into
 settings, logs, saves and replays in ~/.local/share/VERA20k. To use another
 game folder, change [Paths] GameDir in that VERA.INI.
 
+OPTIONAL TRADE CENTER MOD
+In Options > Mods, choose Trade Center and press Use This Mod. Build a power
+plant and then a Trade Center to borrow or invest. Choose No mod to return
+to the original rules. The first launch installs Mods/BullionVault once.
+To restore a deleted copy, choose Open Mods Folder, quit the game, show
+hidden files and remove .BullionVault.installed. Start the game again.
+
 SNOW MAPS
 Map makers can copy vera_ice.mix and vera_ice_tiles.ini from the Terrain
 folder into their map editor's data directory. On Windows, Terrain is beside

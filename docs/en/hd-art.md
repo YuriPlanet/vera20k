@@ -165,16 +165,36 @@ place of the voxel pictures. Off, or zoomed out below 100%, the voxels draw.
 - The draw blends the 4x picture and a 2x copy of it, so the zooms just above
   100% stay sharp.
 
-It draws a level vehicle, multi-frame HVA animations included. On a slope,
-rocking, crashing or otherwise tilted the vehicle keeps its voxels, and so
-does every vehicle until all its pictures are read, off the render thread: a
-turret picture without the body's, or the reverse, is not drawn. A vehicle
+It draws multi-frame HVA animations too. For a vehicle on a slope the game
+makes a tilted picture itself (`render::hd_tilt`), off the render thread, so a
+pack needs none: the voxel model, tilted, says which point of the vehicle each
+pixel shows, and its colour comes from the level pictures, from another
+heading's where this one does not show that side. There is one for each tilt
+of the ground and one halfway between two, made the first time a vehicle
+comes there in that heading. The nearest one ready, the level picture
+included, leans the rest of the way to the ground. A tunnelling vehicle and a
+pitched rocket keep their voxels, and so does every vehicle until all its
+pictures are read, off the render thread: a turret picture without the body's,
+or the reverse, is not drawn. A vehicle
 whose turret picks between models (an IFV) takes the picture of the one it
 shows. One with both a `TurretOffset=` and a separate barrel (a Flak Track)
 draws its combined turret-and-barrel picture at the offset turret pivot
 (without reproducing the native pitched-barrel pivot drift). The place, depth,
 light, cloaking and shadow are the voxel's, and nothing else changes: the type
 stays a voxel type in the simulation.
+
+The voxel gun on a building (`TurretAnimIsVoxel=`: a Sentry Gun, a Grand
+Cannon, a deployed Slave Miner) takes one picture too, placed at its
+`TurretAnimX=`/`TurretAnimY=` point. It is named by its turret's VXL followed
+by its barrel's when it has one (`GTGCANTUR.VXL`, then `GTGCANBARL.VXL`), or
+by the only VXL it loads (`SAM.VXL`). It moves with the turret's recoil, not
+with a barrel's own. For that, give the turret and the barrel a file each,
+named by its own VXL. When the pack has both, the barrel recoils independently.
+For pictures with more than 32 frames, the gun's counter advances the whole
+gun or the separate turret by one bank per step. A separate barrel paired
+with a turret always uses bank 0. A Gattling Cannon can therefore use more
+than its VXL's two animation steps in a single gun picture. The building
+under it draws as before.
 
 The frames stream onto HD pages of their own (512 MiB at most) the way
 `Picture=` frames do (`render::hd_voxel`, `render::picture_stream`). When the

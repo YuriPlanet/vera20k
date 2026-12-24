@@ -159,6 +159,9 @@ pub(crate) fn dispatch_launcher_preview_event(
         E::WheelZoomSmoothnessChanged(smoothness) => {
             settings.choose_wheel_zoom_smoothness(smoothness)
         }
+        E::EvaNotificationCompensationChanged(level) => {
+            settings.choose_eva_notification_compensation(level)
+        }
         #[cfg(target_os = "android")]
         E::PlacementOffsetChanged(offset) => settings.choose_placement_offset(offset),
         E::ScorePreview(volume) => {

@@ -26,6 +26,18 @@ pub enum Stat {
     TintIntensity,
     /// A house's build times (0.3.0).
     BuildTime,
+    /// The weapon in slot 0 (0.6.14), a weapon's rules index.
+    PrimaryWeapon,
+    /// The weapon in slot 1.
+    SecondaryWeapon,
+    DisableTargeting,
+    Selectable,
+    IgnoreOrders,
+    Targetable,
+    /// The turret's rest direction, in `Facing` units from the hull's.
+    TurretIdleFacing,
+    /// How far the turret turns to either side of the hull.
+    TurretTurnLimit,
 }
 
 /// `ImmunityFlags` bits (appendix 7.2).
@@ -41,7 +53,7 @@ pub enum Immunity {
 }
 
 impl Stat {
-    pub const COUNT: usize = 17;
+    pub const COUNT: usize = 25;
 
     pub fn from_property(name: &str) -> Option<Self> {
         Some(match name {
@@ -62,6 +74,14 @@ impl Stat {
             "TintColor" => Self::TintColor,
             "TintIntensity" => Self::TintIntensity,
             "BuildTimeMultiplier" => Self::BuildTime,
+            "PrimaryWeapon" => Self::PrimaryWeapon,
+            "SecondaryWeapon" => Self::SecondaryWeapon,
+            "DisableTargeting" => Self::DisableTargeting,
+            "Selectable" => Self::Selectable,
+            "IgnoreOrders" => Self::IgnoreOrders,
+            "Targetable" => Self::Targetable,
+            "TurretIdleFacing" => Self::TurretIdleFacing,
+            "TurretTurnLimit" => Self::TurretTurnLimit,
             _ => return None,
         })
     }
@@ -90,6 +110,14 @@ impl Stat {
             Self::TintColor => "TintColor",
             Self::TintIntensity => "TintIntensity",
             Self::BuildTime => "BuildTimeMultiplier",
+            Self::PrimaryWeapon => "PrimaryWeapon",
+            Self::SecondaryWeapon => "SecondaryWeapon",
+            Self::DisableTargeting => "DisableTargeting",
+            Self::Selectable => "Selectable",
+            Self::IgnoreOrders => "IgnoreOrders",
+            Self::Targetable => "Targetable",
+            Self::TurretIdleFacing => "TurretIdleFacing",
+            Self::TurretTurnLimit => "TurretTurnLimit",
         }
     }
 
@@ -117,23 +145,40 @@ impl Stat {
             | Self::BuildTime => Unit::Factor,
             Self::CritExtraChance | Self::TintIntensity => Unit::Fixed,
             Self::RangeExtra => Unit::Leptons,
-            Self::Unkillable | Self::Cloakable | Self::ForceDecloak | Self::DisableWeapons => {
-                Unit::Flag
-            }
+            Self::Unkillable
+            | Self::Cloakable
+            | Self::ForceDecloak
+            | Self::DisableWeapons
+            | Self::DisableTargeting
+            | Self::Selectable
+            | Self::IgnoreOrders
+            | Self::Targetable => Unit::Flag,
             Self::Immunity => Unit::Mask,
             Self::TintColor => Unit::Color,
+            Self::PrimaryWeapon | Self::SecondaryWeapon => Unit::Weapon,
+            Self::TurretIdleFacing | Self::TurretTurnLimit => Unit::Angle,
         }
     }
 
     /// Whether a module may put `op` with `value` on this property: a mask
     /// takes only an `Override` of its defined bits, a colour only an
-    /// `Override` of `0xRRGGBB`, and `TintIntensity` only an `Add`
-    /// (appendix 7.2).
+    /// `Override` of `0xRRGGBB`, `TintIntensity` only an `Add`, and the
+    /// 0.6.14 properties only an `Override` of a value they define
+    /// (appendix 7.2). Whether the rules hold the weapon is the host's check.
     pub fn admits(self, op: ModifierOp, value: i64) -> bool {
         match (self, self.unit()) {
             (_, Unit::Mask) => op == ModifierOp::Override && value & !IMMUNITY_MASK == 0,
             (_, Unit::Color) => op == ModifierOp::Override && value & !COLOR_MASK == 0,
             (Self::TintIntensity, _) => op == ModifierOp::Add,
+            (_, Unit::Weapon) => op == ModifierOp::Override && u32::try_from(value).is_ok(),
+            (Self::TurretTurnLimit, _) => {
+                op == ModifierOp::Override && (0..=TURRET_FREE).contains(&value)
+            }
+            (_, Unit::Angle) => op == ModifierOp::Override && (0..=0xFF).contains(&value),
+            (
+                Self::DisableTargeting | Self::Selectable | Self::IgnoreOrders | Self::Targetable,
+                _,
+            ) => op == ModifierOp::Override && matches!(value, 0 | 1),
             _ => true,
         }
     }
@@ -142,7 +187,9 @@ impl Stat {
     pub fn scale(self) -> f64 {
         match self.unit() {
             Unit::Factor | Unit::Fixed => FIXED_ONE,
-            Unit::Leptons | Unit::Flag | Unit::Mask | Unit::Color => 1.0,
+            Unit::Leptons | Unit::Flag | Unit::Mask | Unit::Color | Unit::Weapon | Unit::Angle => {
+                1.0
+            }
         }
     }
 
@@ -156,6 +203,9 @@ impl Stat {
             (_, Unit::Flag) => (0.0, 1.0),
             (_, Unit::Mask) => (0.0, IMMUNITY_MASK as f64),
             (_, Unit::Color) => (0.0, COLOR_MASK as f64),
+            (_, Unit::Weapon) => (0.0, u32::MAX as f64),
+            // -1: no rest direction.
+            (_, Unit::Angle) => (-1.0, 255.0),
         }
     }
 }
@@ -208,9 +258,13 @@ impl Terms {
             None => {
                 let start = match stat.unit() {
                     Unit::Factor => base * (1.0 + self.added),
-                    Unit::Fixed | Unit::Leptons | Unit::Flag | Unit::Mask | Unit::Color => {
-                        base + self.added
-                    }
+                    Unit::Fixed
+                    | Unit::Leptons
+                    | Unit::Flag
+                    | Unit::Mask
+                    | Unit::Color
+                    | Unit::Weapon
+                    | Unit::Angle => base + self.added,
                 };
                 self.multipliers
                     .iter()
@@ -288,6 +342,9 @@ impl ModifierOp {
 /// The bits `ImmunityFlags` defines.
 pub const IMMUNITY_MASK: i64 = 0x7F;
 
+/// The `TurretTurnLimit` that limits nothing: half a circle to either side.
+pub const TURRET_FREE: i64 = 128;
+
 /// The bits a `TintColor` (`0xRRGGBB`) defines.
 pub const COLOR_MASK: i64 = 0xFF_FFFF;
 
@@ -306,6 +363,10 @@ pub enum Unit {
     Mask,
     /// A `0xRRGGBB` colour, written only with `Override`.
     Color,
+    /// A weapon's rules index, written only with `Override`.
+    Weapon,
+    /// A `Facing` angle, 256 to the circle, written only with `Override`.
+    Angle,
 }
 
 /// `1.0` in a `fixed` value (raw `I16F16`).
@@ -332,5 +393,49 @@ pub fn stat_phobos(stat: Stat, entity: &GameEntity) -> f64 {
         Stat::Unkillable => flag(entity.phobos_unkillable()),
         Stat::Cloakable => flag(entity.phobos_cloakable()),
         Stat::ForceDecloak => flag(entity.phobos_force_decloak()),
+        Stat::DisableTargeting | Stat::IgnoreOrders => 0.0,
+        Stat::Selectable | Stat::Targetable => 1.0,
+        // The type's weapon is read through `combat_weapon::own_weapon`.
+        Stat::PrimaryWeapon | Stat::SecondaryWeapon => -1.0,
+        // No rest direction of its own: the turret goes back to the hull's
+        // heading or looks at the move destination.
+        Stat::TurretIdleFacing => -1.0,
+        Stat::TurretTurnLimit => TURRET_FREE as f64,
+    }
+}
+
+/// How module modifiers hold a unit's turret
+/// ([`GameEntity::module_turret`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ModuleTurret {
+    pub rest: Option<u16>,
+    pub limit: Option<u16>,
+}
+
+impl ModuleTurret {
+    /// `facing`, or the limit's edge nearer to it when it lies outside.
+    pub fn within(self, hull: u16, facing: u16) -> u16 {
+        let Some(limit) = self.limit else {
+            return facing;
+        };
+        let off = i32::from(facing.wrapping_sub(hull) as i16);
+        let limit = i32::from(limit);
+        hull.wrapping_add(off.clamp(-limit, limit) as u16)
+    }
+
+    /// Where a turret at `current` turns next for `desired`: the direction
+    /// [`Self::within`] the limit, by way of the hull's heading when the
+    /// short way round would leave the limit.
+    pub fn aim(self, hull: u16, current: u16, desired: u16) -> u16 {
+        let to = self.within(hull, desired);
+        if self.limit.is_none() {
+            return to;
+        }
+        let off = |facing: u16| i32::from(facing.wrapping_sub(hull) as i16);
+        if (off(to) - off(current)).abs() > i32::from(i16::MAX) {
+            hull
+        } else {
+            to
+        }
     }
 }

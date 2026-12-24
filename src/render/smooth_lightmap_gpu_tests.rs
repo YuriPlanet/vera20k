@@ -311,6 +311,231 @@ fn luma(rgb: [u8; 3]) -> i32 {
 }
 
 #[test]
+#[ignore = "requires a GPU for fog composition and the smooth terrain shader"]
+fn mist_tracks_explored_ground_through_scroll_glow_and_style_changes() {
+    use crate::render::shroud_buffer::{
+        AlphaShapeDraw, FogDrawOptions, SHROUD_EDGE_LUT, ShroudBuffer,
+    };
+    use crate::rules::alpha_image_assets::AlphaImage;
+    use crate::sim::intern::StringInterner;
+    use crate::sim::vision::FogState;
+
+    let gpu = Gpu::new();
+    let (device, queue) = (&gpu.device, &gpu.queue);
+    let mut batch = BatchRenderer::new_with_device(device, queue, FORMAT);
+    let mut lightmap = SmoothLightmap::new(device, queue);
+    let mut names = StringInterner::new();
+    let known = names.intern("Known");
+    let unknown = names.intern("Unknown");
+    let clear = names.intern("Clear");
+    let mut state = FogState::new(64, 64);
+    for y in 0..64 {
+        for x in 0..64 {
+            state.set_ground_bits_for_test(known, x, y, 0x18);
+            state.set_ground_bits_for_test(clear, x, y, 0x18);
+            state.begin_fog_reveal(clear, (x, y), None);
+        }
+    }
+
+    let size = [127, 79]; // Odd width exercises padding on both texture formats.
+    let mut plane = ShroudBuffer::new(
+        device,
+        queue,
+        size,
+        [64; 2],
+        vec![],
+        [0; 2],
+        SHROUD_EDGE_LUT,
+    );
+    let frames = crate::render::shroud_buffer::test_fog_diamonds();
+    plane.install_fog_frames(device, queue, frames, [60, 30]);
+    plane.set_translucent_fog(queue, true);
+    let mut draw = |plane: &mut ShroudBuffer, viewer, defeated, x| {
+        let options = FogDrawOptions {
+            fog_of_war: true,
+            current_house_defeated: defeated,
+        };
+        plane.rebuild_submitted(
+            device, queue, &state, viewer, x, 640.0, size[0], size[1], 1.0, None, options,
+        );
+        batch.bind_shroud(device, Some(plane));
+        render_smooth_quad(
+            &gpu,
+            &mut batch,
+            &mut lightmap,
+            1,
+            size,
+            [x, 640.0],
+            1.0,
+            &[],
+            [1.0; 3],
+            1000,
+            [176, 138, 86, 255],
+        )
+    };
+    let pixel = |plane: &ShroudBuffer| {
+        let rgba = gpu.read_float_texels(plane.gpu_source().0, [64, 32], [1, 1])[0];
+        [rgba[0], rgba[1]].map(|v| (v * 255.0).round() as u8)
+    };
+    let raw = |plane: &ShroudBuffer| plane.read_plane(device, queue, [0; 2], size).unwrap();
+
+    let mist = draw(&mut plane, known, false, -64.0);
+    assert_eq!(pixel(&plane), [66, 255]);
+    assert_eq!(raw(&plane), vec![66; 127 * 79]);
+    let pan = draw(&mut plane, known, false, -51.0);
+    for (a, b) in mist.chunks_exact(127 * 4).zip(pan.chunks_exact(127 * 4)) {
+        assert_eq!(&a[13 * 4..], &b[..114 * 4]);
+    }
+    // Defeat removes current fog. The same raw shade on unseen ground
+    // has neither the lift nor the world-space variation of explored fog.
+    let shroud = draw(&mut plane, unknown, true, -64.0);
+    assert_eq!(pixel(&plane), [66, 0]);
+    assert!(shroud.chunks_exact(4).all(|p| p == &shroud[..4]));
+    assert!(mist.chunks_exact(4).any(|p| p != &mist[..4]));
+    assert_ne!(mist, shroud);
+
+    plane.set_alpha_shapes([AlphaShapeDraw {
+        origin: [0, 672],
+        image: std::sync::Arc::new(AlphaImage::for_test([1, 1], [0, 0, 1, 1], vec![66])),
+        frame: 0,
+    }]);
+    let lit = draw(&mut plane, clear, false, -64.0);
+    assert_eq!(pixel(&plane), [66, 0]);
+    assert_eq!(
+        pixel_rgb(&lit, 127, 64, 32),
+        pixel_rgb(&shroud, 127, 64, 32)
+    );
+    draw(&mut plane, known, false, -64.0);
+    assert_eq!(pixel(&plane), [34, 255]);
+    assert_eq!(raw(&plane)[32 * 127 + 64], 34);
+    plane.set_alpha_shapes([]);
+    plane.set_translucent_fog(queue, false);
+    draw(&mut plane, known, false, -64.0);
+    assert_eq!(pixel(&plane)[1], 0);
+    plane.set_translucent_fog(queue, true);
+    assert_eq!(draw(&mut plane, known, false, -64.0), mist);
+}
+
+#[test]
+#[ignore = "requires a GPU to compare mist movement with the actual sight mask"]
+fn drifting_mist_preserves_the_sight_edge_and_tracks_the_world() {
+    use crate::render::shroud_buffer::{
+        FogDrawOptions, KeptPlane, SHROUD_EDGE_LUT, ShroudBuffer, test_fog_diamonds,
+    };
+    use crate::sim::intern::StringInterner;
+    use crate::sim::vision::FogState;
+
+    let gpu = Gpu::new();
+    let (device, queue) = (&gpu.device, &gpu.queue);
+    let mut batch = BatchRenderer::new_with_device(device, queue, FORMAT);
+    let mut lightmap = SmoothLightmap::new(device, queue);
+    let viewer = StringInterner::new().intern("Viewer");
+    let mut fog = FogState::new(64, 64);
+    for y in 0..64 {
+        for x in 0..64 {
+            fog.set_ground_bits_for_test(viewer, x, y, 0x18);
+            if x <= y {
+                fog.begin_fog_reveal(viewer, (x, y), None);
+            }
+        }
+    }
+
+    let size = [256, 128];
+    let mut plane = ShroudBuffer::new(
+        device,
+        queue,
+        size,
+        [64; 2],
+        vec![],
+        [0; 2],
+        SHROUD_EDGE_LUT,
+    );
+    plane.install_fog_frames(device, queue, test_fog_diamonds(), [60, 30]);
+    plane.set_translucent_fog(queue, true);
+    let options = FogDrawOptions {
+        fog_of_war: true,
+        current_house_defeated: false,
+    };
+    let mut draw = |plane: &mut ShroudBuffer, x, ms, animate| {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let rebuilt = plane.rebuild_if_needed(
+            device,
+            queue,
+            &mut encoder,
+            &fog,
+            viewer,
+            x,
+            640.0,
+            size[0],
+            size[1],
+            1.0,
+            None,
+            options,
+            ms,
+        );
+        plane.animate_mist(queue, animate);
+        let _ = queue.submit([encoder.finish()]);
+        batch.bind_shroud(device, Some(plane));
+        let image = render_smooth_quad(
+            &gpu,
+            &mut batch,
+            &mut lightmap,
+            1,
+            size,
+            [x, 640.0],
+            1.0,
+            &[],
+            [1.0; 3],
+            1000,
+            [176, 138, 86, 255],
+        );
+        (rebuilt, image)
+    };
+
+    let (rebuilt, still) = draw(&mut plane, -128.0, 0, true);
+    assert!(rebuilt);
+    let mask = gpu.read_float_texels(plane.gpu_source().0, [0; 2], size);
+    assert!(mask.iter().any(|v| v[1] == 0.0));
+    assert!(mask.iter().any(|v| (0.1..0.7).contains(&v[1])));
+    let area = [-80, 660, 100, 740];
+    let mut kept = KeptPlane::default();
+    plane.keep(&mut kept);
+    let generation = plane.generation();
+    let (rebuilt, same) = draw(&mut plane, -128.0, 100, true);
+    assert!(!rebuilt && plane.shows_kept(&kept, area));
+    assert_eq!(plane.generation(), generation);
+    assert_eq!(same, still);
+
+    // Only the shaded picture expires. The mask and its fade remain at rest.
+    let (rebuilt, later) = draw(&mut plane, -128.0, 10_000, true);
+    assert!(!rebuilt && !plane.is_fading() && !plane.shows_kept(&kept, area));
+    assert_ne!(plane.generation(), generation);
+    assert_eq!(
+        mask,
+        gpu.read_float_texels(plane.gpu_source().0, [0; 2], size)
+    );
+    let mut moved = 0;
+    for ((a, b), v) in still.chunks_exact(4).zip(later.chunks_exact(4)).zip(mask) {
+        if v[1] <= 0.76 {
+            assert_eq!(a, b, "clear ground and the sight boundary must stay still");
+        } else if v[1] == 1.0 && a != b {
+            moved += 1;
+        }
+    }
+    assert!(
+        moved > 0,
+        "settled fog must keep drifting at a fixed camera"
+    );
+
+    let (_, pan) = draw(&mut plane, -115.0, 10_000, true);
+    for (a, b) in later.chunks_exact(256 * 4).zip(pan.chunks_exact(256 * 4)) {
+        assert_eq!(&a[13 * 4..], &b[..243 * 4]);
+    }
+    let (_, disabled) = draw(&mut plane, -128.0, 10_000, false);
+    assert_eq!(still, disabled);
+}
+
+#[test]
 #[ignore = "requires a GPU; checks the classic contribution at actual diamond edges"]
 fn smooth_lighting_keeps_three_percent_of_the_cell_centre() {
     let gpu = Gpu::new();

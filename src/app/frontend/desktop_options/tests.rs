@@ -330,6 +330,29 @@ fn copilot_and_automation_rows_are_hidden_and_ini_values_survive_edits() {
 }
 
 #[test]
+fn ini_only_rows_are_hidden_and_ini_values_survive_edits() {
+    let bytes = b"[VERA]\nCommanderFeedback=no\nCustomEndGameBanner=yes\nCustomEndGameScore=yes\nCustomEndGameMovie=yes\n";
+    let before = read(bytes);
+    let dev = devices();
+    let (_, rows) = controls::edit(&before, &BTreeMap::new(), &dev).unwrap();
+    for id in [
+        "CommanderFeedback",
+        "CustomEndGameBanner",
+        "CustomEndGameScore",
+        "CustomEndGameMovie",
+    ] {
+        assert!(rows.iter().all(|row| row["id"] != id), "{id}");
+    }
+    let changes = BTreeMap::from([("Score".into(), json!(50))]);
+    let (after, _) = controls::edit(&before, &changes, &dev).unwrap();
+    let saved = read(&patch_options(&before, &after, bytes));
+    assert!(!saved.commander_feedback());
+    assert!(saved.custom_end_game_banner());
+    assert!(saved.custom_end_game_score());
+    assert!(saved.custom_end_game_movie());
+}
+
+#[test]
 fn rejected_profile_changed_write_leaves_play_profiles_and_baseline_untouched() {
     use crate::app::persistence::play_profiles::prepare_external_options_edits_for_active_profile;
     use crate::util::play_profiles::{

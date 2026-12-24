@@ -1072,7 +1072,18 @@ fn retail_attack_loop_inputs() {
     ] {
         let object = rules.object(name).unwrap_or_else(|| panic!("{name}"));
         assert_eq!(
-            crate::sim::combat::combat_weapon::aircraft_strafes(&rules, object, 0),
+            crate::sim::combat::combat_weapon::aircraft_strafes(
+                &rules,
+                object,
+                &crate::sim::game_entity::GameEntity::test_default_of_category(
+                    1,
+                    name,
+                    "Americans",
+                    20,
+                    20,
+                    crate::map::entities::EntityCategory::Aircraft,
+                ),
+            ),
             strafe,
             "{name}"
         );

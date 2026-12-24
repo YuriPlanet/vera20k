@@ -1475,6 +1475,16 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         skirmish_control: None,
     },
     SettingSpec {
+        key: "EvaNotificationCompensation",
+        label_key: "VERA:EvaNotificationCompensation",
+        help_key: "VERA:EvaNotificationCompensationHelp",
+        category: SettingCategory::HudAndWidgets,
+        scope: SettingScope::Local,
+        kind: SettingKind::Int { min: 0, max: 3 },
+        default: SettingDefault::Int(0),
+        skirmish_control: None,
+    },
+    SettingSpec {
         key: "ConvenienceHelp",
         label_key: "VERA:ConvenienceHelp",
         help_key: "VERA:ConvenienceHelpHelp",
@@ -1492,6 +1502,16 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         scope: SettingScope::Local,
         kind: SettingKind::Bool,
         default: SettingDefault::Bool(true),
+        skirmish_control: None,
+    },
+    SettingSpec {
+        key: "PlacementPreview",
+        label_key: "VERA:PlacementPreview",
+        help_key: "VERA:PlacementPreviewHelp",
+        category: SettingCategory::HudAndWidgets,
+        scope: SettingScope::Local,
+        kind: SettingKind::Bool,
+        default: SettingDefault::Bool(false),
         skirmish_control: None,
     },
     SettingSpec {

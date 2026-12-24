@@ -36,7 +36,6 @@ use crate::sim::world::release_object_sight_with_context;
 use crate::sim::world::sight_reveal_config;
 use crate::sim::world::update_object_sight_with_context;
 use crate::sim::world::{FrameEffects, SimSoundEvent, UninitContext};
-use crate::util::native_x87::MaskedX87Chop53 as X;
 
 pub use vera20k_sim_world::sim::limpet_state::Limpets;
 
@@ -82,35 +81,7 @@ pub(crate) fn carry(from: &GameEntity, to: &mut GameEntity) {
 
 
 
-/// The max speed a Techno's movers read (gamemd vt+0x38C, Firestorm 2.0
-/// vt+0x2A8) for a `type_speed` in leptons per frame (TechnoType+0x678):
-/// Firestorm's `UnitClass::Get_Max_Speed @ 0x00659710` truncates a limpeted
-/// Unit's speed by its factor (`FILD`, `FMUL dword`, `__ftol`,
-/// `0x00659719..0x00659731`). Only UnitClass overrides the slot, so
-/// Infantry, Aircraft and Buildings keep the type speed. Speed 20 at
-/// 0.64999998 is 12, not 13.
-///
-/// Its readers are gamemd's vt+0x38C callers, which match Firestorm's:
-/// `FootClass::GetCurrentSpeed` (`0x004DB1C3`; Firestorm `0x004A5D57`) before
-/// the house and crate stage, the Drive track brake (`0x004B10AC`; Firestorm
-/// `0x0047E847`) and the base-defense threat score (`0x004D985F`,
-/// `0x004D986E`; Firestorm `0x004A4C84`, `0x004A4C93`).
-///
-/// The limpets live in the object's seldom part; the byte
-/// [`FootSpeedState::limpeted`] spares every other speed query that read.
-///
-/// [`FootSpeedState::limpeted`]: crate::sim::components::FootSpeedState::limpeted
-pub(crate) fn max_speed(entity: &GameEntity, type_speed: i32) -> i32 {
-    if !entity.foot_speed.limpeted() {
-        return type_speed;
-    }
-    match entity.seldom.limpets.current_speed_factor() {
-        Some(factor) if entity.category() == crate::map::entities::EntityCategory::Unit => {
-            X::ftol_i32_low_masked(X::mul(X::load_i32(type_speed), X::load_f32(factor)))
-        }
-        _ => type_speed,
-    }
-}
+pub(crate) use vera20k_sim_world::sim::limpet_state::max_speed;
 
 /// `TechnoClass::Fire_At`'s limpet arm, Firestorm 2.0
 /// `0x006301EB..0x0063032A`: true when it took the shot, which then

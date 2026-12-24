@@ -245,29 +245,57 @@ fn phobos_allow_berzerk_on_allies_gas_allies_and_respects_affects_allies() {
 }
 
 #[test]
-fn phobos_allow_berzerk_on_allies_skips_ares_can_target_house_for_psychedelic() {
+fn phobos_allow_berzerk_on_allies_admits_a_distinct_allied_house() {
+    let Some(base) = retail_unlayered_rules() else {
+        return;
+    };
+    let gassed = |allow: bool| {
+        let mut rules = base.clone();
+        rules.set_phobos_for_test(true);
+        rules.phobos_globals.allow_berzerk_on_allies = allow;
+        let mut sim = arena(&rules);
+        let target = spawn(&mut sim, &rules, "BFRT", "Americans", (10, 10));
+        let source = spawn(&mut sim, &rules, "CAOS", "Russians", (11, 10));
+        sim.house_alliances_mut_for_test()
+            .insert("AMERICANS".into(), ["RUSSIANS".into()].into());
+        hit_by(
+            &mut sim,
+            &rules,
+            "PsychGasCreate",
+            target,
+            source,
+            600,
+            false,
+        );
+        sim.substrate
+            .entities
+            .get(target)
+            .unwrap()
+            .berserk()
+            .is_active()
+    };
+    assert!(!gassed(false), "an allied house stays inert by default");
+    assert!(gassed(true), "AllowBerzerkOnAllies admits a distinct ally");
+}
+
+#[test]
+fn phobos_allow_berzerk_on_allies_keeps_ares_can_target_house() {
     use crate::rules::ini_parser::IniFile;
     use crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch;
 
     let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let Some(retail) = retail_battle_rules_with_map_patch(&IniFile::from_str(
-        "[PsychGasCreate]\nAffectsOwner=no\n",
-    )) else {
-        return;
+    let rules_with_affects_owner = |affects_owner: &str| {
+        retail_battle_rules_with_map_patch(&IniFile::from_str(&format!(
+            "[PsychGasCreate]\nAffectsOwner={affects_owner}\n"
+        )))
+        .map(|retail| {
+            let mut rules = retail.rules;
+            rules.set_phobos_for_test(true);
+            rules.set_ares_for_test(true);
+            rules.phobos_globals.allow_berzerk_on_allies = true;
+            rules
+        })
     };
-    let mut rules = retail.rules;
-    rules.set_phobos_for_test(true);
-    rules.set_ares_for_test(true);
-    rules.phobos_globals.allow_berzerk_on_allies = true;
-    let ares = rules
-        .warhead("PsychGasCreate")
-        .unwrap()
-        .ares_rules()
-        .expect("Ares warhead rules are bound");
-    assert!(
-        !ares.can_affect_house(true, true, true, true),
-        "Ares CanTargetHouse would refuse this same-owner target"
-    );
     let gassed = |rules: &RuleSet| {
         let mut sim = arena(rules);
         let target = spawn(&mut sim, rules, "BFRT", "Russians", (10, 10));
@@ -288,18 +316,39 @@ fn phobos_allow_berzerk_on_allies_skips_ares_can_target_house_for_psychedelic() 
             .berserk()
             .is_active()
     };
-    assert!(
-        gassed(&rules),
-        "Phobos psychedelic AllowBerzerkOnAllies bypasses Ares CanTargetHouse"
-    );
-    let mut no_affects_allies = rules.clone();
-    no_affects_allies
-        .warhead_mut("PsychGasCreate")
+
+    let Some(denied) = rules_with_affects_owner("no") else {
+        return;
+    };
+    let ares = denied
+        .warhead("PsychGasCreate")
         .unwrap()
-        .affects_allies = false;
+        .ares_rules()
+        .expect("Ares warhead rules are bound");
     assert!(
-        !gassed(&no_affects_allies),
-        "Phobos still honors stock AffectsAllies=no with Ares enabled"
+        !ares.can_affect_house(true, true, true, true),
+        "Ares CanTargetHouse would refuse this same-owner target"
+    );
+    assert!(
+        !gassed(&denied),
+        "Phobos' Ares patch skips only the later Psychedelic ally check, not CanTargetHouse"
+    );
+
+    let Some(allowed) = rules_with_affects_owner("yes") else {
+        return;
+    };
+    let ares = allowed
+        .warhead("PsychGasCreate")
+        .unwrap()
+        .ares_rules()
+        .expect("Ares warhead rules are bound");
+    assert!(
+        ares.can_affect_house(true, true, true, true),
+        "AffectsOwner=yes admits the same-owner target"
+    );
+    assert!(
+        gassed(&allowed),
+        "AllowBerzerkOnAllies still applies after Ares CanTargetHouse admits the target"
     );
 }
 

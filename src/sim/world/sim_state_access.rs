@@ -1103,11 +1103,7 @@ impl Simulation {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn bomb_defuse_for_test(&mut self, carrier: u64) {
-        bomb_defuse_for_test(
-            &mut self.sound_events,
-            &mut self.bombs,
-            carrier,
-        )
+        bomb_defuse_for_test(&mut self.sound_events, &mut self.bombs, carrier)
     }
 }
 
@@ -1254,6 +1250,7 @@ impl Simulation {
         bomb_attach_for_test(
             &mut self.substrate,
             &self.interner,
+            &self.houses,
             &self.house_alliances,
             &mut self.sound_events,
             self.map.resolved_terrain.as_ref(),
@@ -1270,6 +1267,7 @@ impl Simulation {
 pub fn bomb_attach_for_test(
     substrate: &mut crate::sim::world::ObjectSubstrate,
     interner: &crate::sim::intern::StringInterner,
+    houses: &crate::sim::houses::Houses,
     alliances: &HouseAlliances,
     sounds: &mut crate::sim::world::FrameChannel<crate::sim::world::SimSoundEvent>,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -1282,6 +1280,7 @@ pub fn bomb_attach_for_test(
     crate::sim::bomb::bomb_attach(
         substrate,
         interner,
+        houses,
         alliances,
         sounds,
         terrain,

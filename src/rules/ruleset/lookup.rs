@@ -586,6 +586,14 @@ impl RuleSet {
         self.weapon_handle(id).map(|handle| handle.0)
     }
 
+    /// Weapon `id` as this set resolves it, for [`Self::resolved_weapon`].
+    pub fn resolve_weapon(&self, id: &str) -> ResolvedWeapon {
+        ResolvedWeapon {
+            rules_serial: self.serial,
+            handle: self.weapon_handle(id),
+        }
+    }
+
     /// The weapon at [`Self::weapon_index`] `index`.
     #[inline]
     pub fn weapon_at(&self, index: u32) -> Option<&WeaponType> {
@@ -1136,6 +1144,22 @@ impl RuleSet {
     /// wall cell, and orders that keep reversing it carry it through.
     #[inline]
     pub fn blocks_hover_slide_into_impassable(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
+    /// Whether a refinery rechecks a vehicle's eligibility on DOCKING
+    /// (0x0043C7F6), including orders copied from a miner's planning path.
+    #[inline]
+    pub fn checks_refinery_docking(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
+    /// With [`Self::fixes_original_bugs`], an unsuccessful pass lets the
+    /// plane look for open ground nearby. The original keeps trying the same
+    /// target even when soldiers or vehicles fill every landing cell within
+    /// `ParadropRadius=`.
+    #[inline]
+    pub fn paradrops_beside_crowd(&self) -> bool {
         self.fixes_original_bugs()
     }
 

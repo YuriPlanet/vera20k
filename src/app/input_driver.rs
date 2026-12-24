@@ -765,6 +765,9 @@ fn skirmish_command(state: &mut AppState, line: &str) -> Result<String, &'static
         SkirmishCommand::TogglePower => {
             skirmish_toggle_infinite_power(&mut state.match_state, &state.settings)
         }
+        SkirmishCommand::ToggleRepair => {
+            skirmish_toggle_auto_repair(&mut state.match_state, &state.settings)
+        }
         SkirmishCommand::Elite => {
             skirmish_promote_selected(&mut state.match_state, &state.settings)
         }
@@ -774,22 +777,74 @@ fn skirmish_command(state: &mut AppState, line: &str) -> Result<String, &'static
                 .sim_runtime
                 .home_runtime()
                 .ok_or("VERA:CheatUnavailable")?;
-            let unit = crate::sim::skirmish_cheats::skirmish_spawn_type(
+            let object = crate::sim::skirmish_cheats::skirmish_placeable_type(
                 &rt.resources.rules,
                 order.type_id(),
                 order.count(),
             )?;
             let prompt = crate::i18n::tr_fill(
                 "VERA:CheatChooseSpawnCell",
-                &[("count", &order.count()), ("unit", &unit.id)],
+                &[("count", &order.count()), ("unit", &object.id)],
             );
             // A button held while typing cannot confirm the new order.
             state.match_state.input.cancel_tactical_drag();
             crate::app::input::chrome_input::cancel(&mut state.match_state.match_presentation);
+            if state
+                .match_state
+                .input
+                .targeting_mode()
+                .and_then(crate::app::types::TargetingMode::as_super_weapon)
+                .is_some()
+            {
+                state.match_state.input.clear_targeting_mode();
+                state
+                    .match_state
+                    .input
+                    .armed_super_weapon_building_mut()
+                    .clear();
+            }
+            if object.category == crate::rules::object_type::ObjectCategory::Building {
+                if let Some(owner) = rt.simulation.session().current_house() {
+                    state
+                        .match_state
+                        .input
+                        .arm_cheat_building_placement(object.id.clone(), owner);
+                }
+            } else {
+                state.match_state.input.clear_targeting_mode();
+            }
             *state.match_state.input.skirmish_spawn_slot_mut() = Some(order);
             Ok(prompt)
         }
     }
+}
+
+fn skirmish_ai_houses(
+    sim: &crate::sim::world::Simulation,
+) -> Vec<(String, String, crate::sim::house_state::HouseDifficulty)> {
+    let policy = sim.session().rule_policy();
+    let mut computers = Vec::new();
+    for house in sim.houses().in_order() {
+        let id = house.name();
+        let key = sim.interner().resolve(id).to_owned();
+        if house.is_controlled_by_human(policy)
+            || house.is_defeated()
+            || house.multiplay_passive()
+            || sim.session().is_observer_house(id)
+            || matches!(
+                key.as_str(),
+                "Neutral" | "Civilian" | "Passive" | "Special"
+            )
+        {
+            continue;
+        }
+        computers.push((
+            key,
+            sim.house_display_name(id).to_owned(),
+            house.difficulty(),
+        ));
+    }
+    computers
 }
 
 /// `/ai` lists the computer houses or moves one (or all) to another
@@ -809,30 +864,11 @@ fn skirmish_ai_difficulty(
         return Err("VERA:CheatUnavailable");
     }
     // Read-only snapshot first: a bad target must not close replay recording.
-    let computers: Vec<(String, HouseDifficulty)> = {
+    let computers: Vec<(String, String, HouseDifficulty)> = {
         let Some(home) = match_state.sim_runtime.home_runtime() else {
             return Err("VERA:CheatUnavailable");
         };
-        let sim = &home.simulation;
-        let policy = sim.session().rule_policy();
-        let mut computers = Vec::new();
-        for house in sim.houses().in_order() {
-            let id = house.name();
-            let name = sim.interner().resolve(id).to_owned();
-            if house.is_controlled_by_human(policy)
-                || house.is_defeated()
-                || house.multiplay_passive()
-                || sim.session().is_observer_house(id)
-                || matches!(
-                    name.as_str(),
-                    "Neutral" | "Civilian" | "Passive" | "Special"
-                )
-            {
-                continue;
-            }
-            computers.push((name, house.difficulty()));
-        }
-        computers
+        skirmish_ai_houses(&home.simulation)
     };
     let Some(level) = level else {
         if computers.is_empty() {
@@ -840,7 +876,9 @@ fn skirmish_ai_difficulty(
         }
         let listing = computers
             .iter()
-            .map(|(name, difficulty)| format!("{name}={}", difficulty_label(*difficulty)))
+            .map(|(_, display, difficulty)| {
+                format!("{display}={}", difficulty_label(*difficulty))
+            })
             .collect::<Vec<_>>()
             .join(", ");
         return Ok(format!("AI: {listing}"));
@@ -850,22 +888,22 @@ fn skirmish_ai_difficulty(
         AiLevel::Normal => HouseDifficulty::Normal,
         AiLevel::Hard => HouseDifficulty::Hard,
     };
-    let matching: Vec<(String, HouseDifficulty)> = computers
+    let matching: Vec<(String, String, HouseDifficulty)> = computers
         .into_iter()
-        .filter(|(name, _)| {
+        .filter(|(_, display, _)| {
             house
                 .as_deref()
-                .is_none_or(|target| name.eq_ignore_ascii_case(target))
+                .is_none_or(|target| display.eq_ignore_ascii_case(target))
         })
         .collect();
     if matching.is_empty() {
         return Err("VERA:CheatUsage");
     }
     // A selection that changes nothing must not close the replay segment.
-    let targets: Vec<String> = matching
+    let targets: Vec<(String, String)> = matching
         .into_iter()
-        .filter(|(_, current)| *current != difficulty)
-        .map(|(name, _)| name)
+        .filter(|(_, _, current)| *current != difficulty)
+        .map(|(key, display, _)| (key, display))
         .collect();
     if targets.is_empty() {
         return Ok(format!(
@@ -894,19 +932,23 @@ fn skirmish_ai_difficulty(
     let Some(rt) = match_state.sim_runtime.write_sim(SimWrite::Debug) else {
         return Err("VERA:CheatUnavailable");
     };
-    for target in &targets {
+    for (target, display) in &targets {
         if let Err(error) =
             rt.simulation
                 .trainer_set_ai_difficulty(target, difficulty, &rt.resources.rules)
         {
-            log::warn!("AI difficulty change for {target} refused: {error}");
+            log::warn!("AI difficulty change for {display} refused: {error}");
             return Err("VERA:CheatUnavailable");
         }
     }
     Ok(format!(
         "AI difficulty: {} for {}",
         difficulty_label(difficulty),
-        targets.join(", ")
+        targets
+            .iter()
+            .map(|(_, display)| display.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
     ))
 }
 
@@ -1030,6 +1072,17 @@ fn skirmish_toggle_infinite_power(
     })
 }
 
+/// `/repair` keeps the local house's damaged structures healing every tick.
+fn skirmish_toggle_auto_repair(
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
+) -> Result<String, &'static str> {
+    skirmish_edit_trainer_flags(match_state, settings, |flags| {
+        flags.auto_repair = !flags.auto_repair;
+        format!("Auto repair: {}", on_off(flags.auto_repair))
+    })
+}
+
 /// `/money` without an amount toggles the infinite-money top-up; a target of
 /// the maximum keeps the balance from ever running short.
 fn skirmish_toggle_infinite_money(
@@ -1121,6 +1174,9 @@ fn cancel_skirmish_spawn(
     if match_state.input.skirmish_spawn_slot_mut().take().is_none() {
         return false;
     }
+    if match_state.input.cheat_building_placement() {
+        match_state.input.clear_targeting_mode();
+    }
     match_state.input.tactical_mouse_mut().release();
     let cancelled = crate::i18n::tr("VERA:CheatSpawnCancelled");
     match_state.cheat_panel_mut().set_status(cancelled.clone());
@@ -1184,6 +1240,9 @@ fn skirmish_spawn_mouse(state: &mut AppState, button: MouseButton, pressed: bool
             let result = place_skirmish_spawn(state);
             if !matches!(result, Err("VERA:CheatPointAtMap")) {
                 *state.match_state.input.skirmish_spawn_slot_mut() = None;
+                if state.match_state.input.cheat_building_placement() {
+                    state.match_state.input.clear_targeting_mode();
+                }
             }
             let feedback = result.unwrap_or_else(crate::i18n::tr);
             state
@@ -1443,6 +1502,28 @@ fn suppress_key_during_chrono_screen(
         }
     }
     true
+}
+
+/// Whether a command bound to a Switch controller button runs now, as a key
+/// press would run its hotkey: the player is in the match, on the
+/// battlefield, with nothing paused, locked or being typed.
+#[cfg(target_os = "horizon")]
+pub(crate) fn pad_command_admitted(
+    match_state: &MatchState,
+    layer: crate::app::input::precedence::InputLayer,
+) -> bool {
+    use crate::app::input::precedence::{InputLayer, ScreenPage};
+    layer == InputLayer::Screen(ScreenPage::Battlefield)
+        && !match_state.paused()
+        && !match_state.is_input_locked()
+        && !match_state.is_watching()
+        && !match_state.match_diagnostics.is_replay_playback()
+        && !match_state.messages.editing()
+        && !match_state.cheat_panel().is_typing()
+        && !match_state
+            .sim_runtime
+            .runtime()
+            .is_some_and(|rt| rt.simulation.session().chrono_screen_active())
 }
 
 pub(crate) fn in_game_key_edge(
@@ -2476,6 +2557,25 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
             return;
         }
     }
+    // A client module's node that holds the pointer (`Draggable`, RFC 0001
+    // section 10) takes the whole move: the sidebar under it hovers nothing.
+    if crate::app::ui_modules::holds_pointer(&state.match_state.ui_modules)
+        && !state.match_state.paused()
+        && !state.match_state.is_input_locked()
+    {
+        crate::app::ui_modules::pointer_moved(
+            &state.platform,
+            &state.renderer,
+            state.frontend.chrome.screen(),
+            &mut state.match_state.ui_modules,
+            &state.match_state.input,
+            &state.match_state.sim_runtime,
+            &state.match_state.match_presentation,
+            &state.settings,
+        );
+        state.platform.window.request_redraw();
+        return;
+    }
     // The chrome's hover and its held button's pushed look follow the
     // cursor (G7, G22 rows 2/3), the layout edit mode included.
     if !state.match_state.paused() {
@@ -2867,7 +2967,40 @@ pub(crate) fn begin_replay_observer_view(
 
 #[cfg(all(test, tests_app_input_d_z))]
 mod tests {
-    use super::{should_clear_held_scroll_keys_on_pause, suppress_key_during_chrono_screen};
+    use super::{
+        should_clear_held_scroll_keys_on_pause, skirmish_ai_houses,
+        suppress_key_during_chrono_screen,
+    };
+
+    #[test]
+    fn slash_ai_list_and_targets_use_the_stored_name_for_repeated_houses() {
+        use crate::sim::house_state::{HouseDifficulty, HouseState};
+        use crate::sim::world::Simulation;
+
+        let mut sim = Simulation::new();
+        let first = sim.intern("GDI");
+        let duplicate = sim.intern("\0HOUSE:1:GDI");
+        let mut first_house = HouseState::new(first, 0, None, false, 1000, 10);
+        first_house.set_difficulty_for_test(HouseDifficulty::Easy);
+        sim.houses_mut_for_test().register(first_house);
+        let mut second = HouseState::new(duplicate, 0, None, false, 1000, 10);
+        second.initialize_scenario_name("GDI");
+        second.set_difficulty_for_test(HouseDifficulty::Hard);
+        sim.houses_mut_for_test().register(second);
+
+        let houses = skirmish_ai_houses(&sim);
+        assert_eq!(
+            houses,
+            vec![
+                ("GDI".to_owned(), "GDI".to_owned(), HouseDifficulty::Easy),
+                (
+                    "\0HOUSE:1:GDI".to_owned(),
+                    "GDI".to_owned(),
+                    HouseDifficulty::Hard
+                ),
+            ]
+        );
+    }
 
     #[test]
     fn clear_held_scroll_keys_on_pause_switch_honors_default_no_and_npatch() {
