@@ -31,6 +31,9 @@ mod ground_fallout;
 pub mod live_publication;
 
 /// Rebuild the derived bridge record vector after a crate overlay mark batch.
+/// Returns true only when the record vector actually changed, so callers do
+/// not force a navigation rebuild for an ordinary crate that left every
+/// bridge endpoint untouched.
 pub fn refresh_bridge_runtime_after_crate_mark(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -55,8 +58,33 @@ pub fn refresh_bridge_runtime_after_crate_mark(
         bridge_strength,
         (bounds.base, size_height),
     );
+    let unchanged = bridge_state_slot.as_ref().is_some_and(|current| {
+        current.endpoint_records() == bridges.endpoint_records()
+            && current.native_zone_source_size() == bridges.native_zone_source_size()
+    });
+    if unchanged {
+        return false;
+    }
     crate::sim::world::install_bridge_runtime(bridge_state_slot, bridges);
     true
+}
+
+/// Whether any dirty overlay cell can affect the derived bridge endpoint scan.
+///
+/// The scan reads only high-bridge tile/subtile identity and the Tunnel land
+/// type. A crate mark changes the cell's overlay identity and its effective
+/// land type, so only a tunnel-backed cell (whose pristine `base_land_type` is
+/// Tunnel) or a high-bridge tile needs the scan rerun.
+pub fn crate_mark_can_change_bridge_records(
+    terrain: &ResolvedTerrainGrid,
+    dirty_cells: &[(u16, u16)],
+) -> bool {
+    dirty_cells.iter().any(|&(rx, ry)| {
+        terrain.cell(rx, ry).is_some_and(|cell| {
+            cell.base_land_type == crate::rules::terrain_rules::LandType::Tunnel.as_index()
+                || terrain.high_bridge_tile_offset(cell).is_some()
+        })
+    })
 }
 
 pub use live_publication::repair_from_engineer;
@@ -2077,3 +2105,52 @@ mod tests {
 #[cfg(all(test, tests_sim_world_a_b))]
 #[path = "bridge_deck_tests.rs"]
 mod deck_tests;
+
+#[cfg(all(test, tests_sim_world_a_b))]
+mod crate_bridge_refresh_tests {
+    use super::*;
+    use crate::map::resolved_terrain::{test_flat_cell, test_grid};
+    use crate::rules::terrain_rules::LandType;
+
+    #[test]
+    fn unchanged_bridge_records_do_not_request_navigation_rebuild() {
+        let terrain = test_grid(6, 6, test_flat_cell);
+        let mut state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
+            &terrain,
+            true,
+            1000,
+            (6, 6),
+        ));
+        let bounds = PlayfieldBounds {
+            base: 6,
+            off_fc: 0,
+            off_100: 0,
+            off_104: 6,
+            off_108: 6,
+        };
+        assert!(
+            !refresh_bridge_runtime_after_crate_mark(
+                Some(bounds),
+                Some(6),
+                Some(&terrain),
+                &mut state
+            ),
+            "an unchanged bridge record vector must not request a rebuild"
+        );
+    }
+
+    #[test]
+    fn only_bridge_or_tunnel_cells_request_bridge_refresh() {
+        let mut terrain = test_grid(6, 6, test_flat_cell);
+        assert!(!crate_mark_can_change_bridge_records(
+            &terrain,
+            &[(1, 1), (4, 4)]
+        ));
+        terrain
+            .cell_mut_for_test(2, 2)
+            .expect("test cell")
+            .base_land_type = LandType::Tunnel.as_index();
+        assert!(crate_mark_can_change_bridge_records(&terrain, &[(2, 2)]));
+        assert!(!crate_mark_can_change_bridge_records(&terrain, &[(1, 1)]));
+    }
+}
