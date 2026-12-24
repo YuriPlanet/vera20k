@@ -477,6 +477,9 @@ pub struct BuildingPlacementTarget {
     product_id: Option<u64>,
     /// House+30 at4FB8C4 is captured as the existing command House identity.
     owner: crate::sim::intern::InternedId,
+    /// Offline Cheat Panel placement has no factory product; it reuses the
+    /// same placement grid/latch/ghost with a relaxed admission authority.
+    cheat: bool,
 }
 
 impl BuildingPlacementTarget {
@@ -489,7 +492,21 @@ impl BuildingPlacementTarget {
             type_id,
             product_id,
             owner,
+            cheat: false,
         }
+    }
+
+    pub fn new_cheat(type_id: String, owner: crate::sim::intern::InternedId) -> Self {
+        Self {
+            type_id,
+            product_id: None,
+            owner,
+            cheat: true,
+        }
+    }
+
+    pub fn is_cheat(&self) -> bool {
+        self.cheat
     }
 
     pub fn type_id(&self) -> &str {
@@ -527,6 +544,15 @@ pub enum TargetingMode {
 }
 
 impl TargetingMode {
+    /// Arm the foundation placement cursor for an offline Cheat Panel
+    /// building order, with no factory product behind it.
+    pub fn cheat_building_placement(
+        type_id: String,
+        owner: crate::sim::intern::InternedId,
+    ) -> Self {
+        Self::BuildingPlacement(BuildingPlacementTarget::new_cheat(type_id, owner))
+    }
+
     pub fn as_building_placement(&self) -> Option<&str> {
         match self {
             Self::BuildingPlacement(target) => Some(target.type_id()),

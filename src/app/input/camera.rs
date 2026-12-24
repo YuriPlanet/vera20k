@@ -3900,9 +3900,7 @@ pub fn update_building_placement_preview(
     if world.sim_runtime.is_lent() {
         return;
     }
-    let owner = world.sim_runtime.local_player_owner();
-    let (Some(owner), Some(sim), Some(rules)) = (
-        owner,
+    let (Some(sim), Some(rules)) = (
         world.sim_runtime.runtime().map(|rt| &rt.simulation),
         crate::app::shell_rules::active_rules(
             rules_source,
@@ -3910,6 +3908,17 @@ pub fn update_building_placement_preview(
             world.sim_runtime.rules(),
         ),
     ) else {
+        input.clear_building_placement_preview();
+        return;
+    };
+    let owner = if input.cheat_building_placement() {
+        input
+            .building_placement_issuer()
+            .map(|id| sim.interner().resolve(id))
+    } else {
+        world.sim_runtime.local_player_owner()
+    };
+    let Some(owner) = owner else {
         input.clear_building_placement_preview();
         return;
     };
@@ -3953,9 +3962,15 @@ pub fn update_building_placement_preview(
     let overlays =
         crate::app::shell_rules::active_overlays(shell_rules, world.sim_runtime.rules());
     let preview = latch.place(origin, |(rx, ry)| {
-        crate::sim::production::placement_preview_for_owner_with_overlays(
-            sim, rules, owner, type_id, rx, ry, overlays,
-        )
+        if input.cheat_building_placement() {
+            crate::sim::production::placement_preview_for_cheat_with_overlays(
+                sim, rules, owner, type_id, rx, ry, overlays,
+            )
+        } else {
+            crate::sim::production::placement_preview_for_owner_with_overlays(
+                sim, rules, owner, type_id, rx, ry, overlays,
+            )
+        }
     });
     *input.foundation_latch_mut() = latch;
     input.set_building_placement_preview(preview);

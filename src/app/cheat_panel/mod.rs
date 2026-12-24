@@ -139,15 +139,17 @@ pub enum SpawnFilter {
     Vehicle,
     Ship,
     Aircraft,
+    Building,
 }
 
 impl SpawnFilter {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::All,
         Self::Infantry,
         Self::Vehicle,
         Self::Ship,
         Self::Aircraft,
+        Self::Building,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -157,6 +159,7 @@ impl SpawnFilter {
             Self::Vehicle => "Vehicles",
             Self::Ship => "Naval",
             Self::Aircraft => "Aircraft",
+            Self::Building => "Buildings",
         }
     }
 
@@ -167,6 +170,7 @@ impl SpawnFilter {
             Self::Vehicle => "VEH",
             Self::Ship => "NAV",
             Self::Aircraft => "AIR",
+            Self::Building => "BLD",
         }
     }
 }
@@ -498,7 +502,7 @@ pub struct PanelLayout {
     // Spawn tab
     pub spawn_search_field: PanelRect,
     pub spawn_search_clear_btn: PanelRect,
-    pub spawn_filters: [(SpawnFilter, PanelRect); 5],
+    pub spawn_filters: [(SpawnFilter, PanelRect); 6],
     pub spawn_list_box: PanelRect,
     pub spawn_rows: [PanelRect; SPAWN_VISIBLE_ROWS],
     pub spawn_scroll_up_btn: PanelRect,
@@ -1658,7 +1662,7 @@ impl CheatPanelData {
         let filter_y = spawn_search_field.bottom() + 6.0 * s;
         let filter_h = 24.0 * s;
         let filter_gap = 5.0 * s;
-        let filter_w = (inner_w - 4.0 * filter_gap) / 5.0;
+        let filter_w = (inner_w - 5.0 * filter_gap) / 6.0;
         let spawn_filters = std::array::from_fn(|i| {
             (
                 SpawnFilter::ALL[i],
@@ -2818,9 +2822,10 @@ pub fn build_superweapon_catalog(
     entries
 }
 
-/// Build the searchable unit catalog from the active scenario's rules and CSF
-/// strings. Lists every infantry, vehicle, ship and aircraft registered in the
-/// active rules (including modded units) that has positive strength.
+/// Build the searchable catalog from the active scenario's rules and CSF
+/// strings. Lists every infantry, vehicle, ship, aircraft and building
+/// registered in the active rules (including modded types and walls/upgrades)
+/// that has positive strength.
 pub fn build_spawn_catalog(
     rules: &RuleSet,
     csf: Option<&CsfFile>,
@@ -2831,6 +2836,7 @@ pub fn build_spawn_catalog(
         ObjectCategory::Vehicle,
         ObjectCategory::Infantry,
         ObjectCategory::Aircraft,
+        ObjectCategory::Building,
     ] {
         for id in rules.type_array_ids(category) {
             let Some(obj) = rules.object_in_category(category, id) else {
@@ -2860,7 +2866,7 @@ pub fn build_spawn_catalog(
                         SpawnFilter::Vehicle
                     }
                 }
-                ObjectCategory::Building => continue,
+                ObjectCategory::Building => SpawnFilter::Building,
             };
             let search_haystack = format!(
                 "{} {}",
@@ -3995,5 +4001,51 @@ RechargeTime=1
         assert_eq!(catalog.len(), 2);
         assert_eq!(catalog[0].display_name, "Paradrop");
         assert_eq!(catalog[1].display_name, "Paradrop (AmerParaDrop)");
+    }
+
+    #[test]
+    fn building_filter_lists_walls_and_upgrades_from_the_active_rules() {
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "\
+[BuildingTypes]
+0=GAPOWR
+1=GAWALL
+2=GAPLUG
+[GAPOWR]
+Name=Power Plant
+Strength=750
+[GAWALL]
+Name=Wall
+Strength=300
+Wall=yes
+[GAPLUG]
+Name=Power Upgrade
+Strength=100
+PowersUpBuilding=GAPOWR
+",
+        ))
+        .unwrap();
+        let catalog = build_spawn_catalog(&rules, None);
+        assert_eq!(catalog.len(), 3);
+        assert!(catalog.iter().all(|entry| entry.category == SpawnFilter::Building));
+        assert_eq!(SpawnFilter::Building.short_tag(), "BLD");
+
+        let mut state = open_state();
+        state.install_catalog(catalog, Vec::new(), rules.simulation_config_hash());
+        let spawn_tab = state.layout().tabs[3].1;
+        state.pointer_button(spawn_tab.x + 5.0, spawn_tab.y + 5.0, MouseButton::Left, true);
+        state.pointer_button(spawn_tab.x + 5.0, spawn_tab.y + 5.0, MouseButton::Left, false);
+        assert_eq!(state.data.filtered_indices.len(), 3);
+        let bld_btn = state
+            .layout()
+            .spawn_filters
+            .iter()
+            .find(|(filter, _)| *filter == SpawnFilter::Building)
+            .map(|(_, rect)| *rect)
+            .expect("BLD filter button");
+        state.pointer_button(bld_btn.x + 4.0, bld_btn.y + 4.0, MouseButton::Left, true);
+        state.pointer_button(bld_btn.x + 4.0, bld_btn.y + 4.0, MouseButton::Left, false);
+        assert_eq!(state.data.spawn_filter, SpawnFilter::Building);
+        assert_eq!(state.data.filtered_indices.len(), 3);
     }
 }

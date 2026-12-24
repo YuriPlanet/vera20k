@@ -599,7 +599,7 @@ impl Simulation {
         self.validate_skirmish_spawn_plan(recipient, type_id, count, at, rules)?;
         self.debug_tools.owner = Some(local_owner);
         self.debug_tools.modified = true;
-        self.spawn_skirmish_units(recipient, type_id, count, at, rules)
+        self.spawn_skirmish_placeable(recipient, type_id, count, at, rules)
     }
 
     /// Whether `type_id` is currently an active trainer-granted superweapon for

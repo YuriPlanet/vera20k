@@ -1235,6 +1235,14 @@ impl MatchInputState {
         self.building_placement_preview = None;
     }
 
+    /// Arm the foundation placement cursor for an offline Cheat Panel
+    /// building order (no factory product behind it).
+    pub fn arm_cheat_building_placement(&mut self, type_id: String, owner: InternedId) {
+        self.targeting_mode = Some(crate::app::types::TargetingMode::cheat_building_placement(
+            type_id, owner,
+        ));
+    }
+
     pub fn follow_super_selection_writes(
         &mut self,
         events: &[crate::sim::world::SimSoundEvent],
@@ -1493,7 +1501,20 @@ impl MatchInputState {
         else {
             return None;
         };
-        target.product_id().map(|_| target.owner())
+        if target.is_cheat() {
+            Some(target.owner())
+        } else {
+            target.product_id().map(|_| target.owner())
+        }
+    }
+
+    /// Whether the active placement cursor belongs to the offline Cheat Panel
+    /// rather than a factory's completed product.
+    pub fn cheat_building_placement(&self) -> bool {
+        matches!(
+            &self.targeting_mode,
+            Some(crate::app::types::TargetingMode::BuildingPlacement(target)) if target.is_cheat()
+        )
     }
 
     /// DispatchPointerExpired7258D0 clears a matching current product
