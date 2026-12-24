@@ -402,13 +402,25 @@ fn collect_crashes(
         .collect();
     runs.sort_by_key(|path| std::cmp::Reverse(modified_time(path)));
     runs.truncate(CRASH_RUN_LIMIT);
-    for run in runs {
-        let Some(run_name) = run.file_name().and_then(|name| name.to_str()) else {
-            continue;
-        };
-        collect_crash_tree(&run, &format!("crashes/{run_name}"), writer)?;
-        if include_replay {
-            copy_replay_reference(&run, writer)?;
+    let runs: Vec<(PathBuf, String)> = runs
+        .into_iter()
+        .filter_map(|run| {
+            let name = run.file_name().and_then(|name| name.to_str())?.to_owned();
+            Some((run, name))
+        })
+        .collect();
+    // Collect every run's text evidence before any binary minidump, and copy
+    // replays last, so a tight payload budget drops the largest optional data
+    // first instead of another run's report.txt.
+    for (run, run_name) in &runs {
+        collect_crash_tree(run, &format!("crashes/{run_name}"), writer, false)?;
+    }
+    for (run, run_name) in &runs {
+        collect_crash_tree(run, &format!("crashes/{run_name}"), writer, true)?;
+    }
+    if include_replay {
+        for (run, _) in &runs {
+            copy_replay_reference(run, writer)?;
         }
     }
     Ok(())
@@ -418,21 +430,13 @@ fn collect_crash_tree(
     dir: &Path,
     relative: &str,
     writer: &mut PackageWriter,
+    minidumps_only: bool,
 ) -> Result<(), String> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Ok(());
     };
     let mut entries: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
-    // Keep small text evidence (report.txt, signal.txt, tail) ahead of the
-    // minidump when the package payload budget forces something to be omitted.
-    entries.sort_by(|left, right| {
-        let dump = |path: &Path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name == "minidump.dmp")
-        };
-        dump(left).cmp(&dump(right)).then_with(|| left.cmp(right))
-    });
+    entries.sort();
     for path in entries {
         let Ok(meta) = std::fs::symlink_metadata(&path) else {
             continue;
@@ -445,8 +449,8 @@ fn collect_crash_tree(
         };
         let child_relative = format!("{relative}/{name}");
         if meta.is_dir() {
-            collect_crash_tree(&path, &child_relative, writer)?;
-        } else if meta.is_file() {
+            collect_crash_tree(&path, &child_relative, writer, minidumps_only)?;
+        } else if meta.is_file() && (name == "minidump.dmp") == minidumps_only {
             writer.copy_file(&path, &child_relative)?;
         }
     }
@@ -1242,6 +1246,34 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         let text = std::fs::read_to_string(root.join("README.txt")).unwrap();
         assert!(text.contains("Omitted to keep the package under 1 MiB"));
         assert!(text.contains("- second.dmp (6 bytes)"));
+    }
+
+    #[test]
+    fn crash_text_evidence_is_kept_before_minidumps_across_runs() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let log_dir = temp.path().join("logs");
+        for run in ["run-a", "run-b"] {
+            let dir = log_dir.join("crashes").join(run);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("report.txt"), "0123456789").unwrap();
+            std::fs::write(dir.join("minidump.dmp"), [7u8; 60]).unwrap();
+        }
+        let mut writer = PackageWriter {
+            root: temp.path().join("pkg"),
+            home: None,
+            files: BTreeMap::new(),
+            bytes: 0,
+            limit: 70,
+            omitted: Vec::new(),
+            omitted_count: 0,
+        };
+        collect_crashes(&log_dir, &mut writer, false).unwrap();
+        assert!(writer.files.contains_key("crashes/run-a/report.txt"));
+        assert!(writer.files.contains_key("crashes/run-b/report.txt"));
+        assert!(
+            writer.omitted_count > 0,
+            "at least one minidump exceeds the cap"
+        );
     }
 
     #[test]

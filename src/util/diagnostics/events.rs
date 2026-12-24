@@ -820,13 +820,40 @@ fn decode_command_output(bytes: &[u8]) -> String {
 }
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-fn read_capped<R: std::io::Read>(mut reader: R, limit: usize) -> Vec<u8> {
-    let mut out = Vec::new();
-    let _ = reader.by_ref().take(limit as u64).read_to_end(&mut out);
-    // Keep draining past the cap so the child never blocks on a full pipe
-    // while `try_wait` waits for it to exit.
-    let _ = std::io::copy(&mut reader, &mut std::io::sink());
-    out
+fn read_capped_chunks<R: std::io::Read>(
+    mut reader: R,
+    limit: usize,
+    sender: std::sync::mpsc::Sender<Vec<u8>>,
+) {
+    let mut total = 0usize;
+    let mut buffer = [0u8; 8192];
+    loop {
+        match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(count) => {
+                if total < limit {
+                    let keep = (limit - total).min(count);
+                    if sender.send(buffer[..keep].to_vec()).is_err() {
+                        // The receiver timed out and no longer needs output;
+                        // stop draining instead of holding the pipe forever.
+                        break;
+                    }
+                    total += keep;
+                }
+                // Keep reading past the cap so a child never blocks on a full
+                // pipe while `try_wait` waits for it to exit.
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn read_capped<R: std::io::Read>(reader: R, limit: usize) -> Vec<u8> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    read_capped_chunks(reader, limit, sender);
+    receiver.into_iter().flatten().collect()
 }
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -861,13 +888,13 @@ fn run_command(
         .stderr
         .take()
         .ok_or_else(|| format!("{program} stderr was not captured"))?;
-    let (stdout_tx, stdout_rx) = std::sync::mpsc::channel();
-    let (stderr_tx, stderr_rx) = std::sync::mpsc::channel();
+    let (stdout_tx, stdout_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    let (stderr_tx, stderr_rx) = std::sync::mpsc::channel::<Vec<u8>>();
     let _stdout_reader = std::thread::spawn(move || {
-        let _ = stdout_tx.send(read_capped(stdout_pipe, max_bytes));
+        read_capped_chunks(stdout_pipe, max_bytes, stdout_tx);
     });
     let _stderr_reader = std::thread::spawn(move || {
-        let _ = stderr_tx.send(read_capped(stderr_pipe, max_bytes.min(64 * 1024)));
+        read_capped_chunks(stderr_pipe, max_bytes.min(64 * 1024), stderr_tx);
     });
     let deadline = Instant::now() + timeout;
     let mut timed_out = false;
@@ -896,15 +923,32 @@ fn run_command(
     let Some(status) = status else {
         return Err(format!("{program} exited without a status"));
     };
-    // A grandchild may inherit the pipe after the direct child exits. Never
-    // join its reader indefinitely; return the output received so far.
-    let stdout = stdout_rx.recv_timeout(PIPE_READER_WAIT).unwrap_or_default();
-    let stderr = stderr_rx.recv_timeout(PIPE_READER_WAIT).unwrap_or_default();
+    // A grandchild may inherit the pipe after the direct child exits. Keep
+    // collecting chunks for a bounded time so output already produced by the
+    // direct child is not lost when the grandchild keeps the pipe open.
+    let stdout = collect_pipe(&stdout_rx, PIPE_READER_WAIT);
+    let stderr = collect_pipe(&stderr_rx, PIPE_READER_WAIT);
     Ok(CommandOutput {
         success: status.success(),
         stdout: decode_command_output(&stdout),
         stderr: decode_command_output(&stderr),
     })
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn collect_pipe(receiver: &std::sync::mpsc::Receiver<Vec<u8>>, wait: Duration) -> Vec<u8> {
+    let deadline = Instant::now() + wait;
+    let mut out = Vec::new();
+    loop {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        match receiver.recv_timeout(remaining) {
+            Ok(chunk) => out.extend_from_slice(&chunk),
+            Err(_) => break,
+        }
+    }
+    out
 }
 
 #[cfg(all(test, tests_util))]
@@ -1067,5 +1111,25 @@ mod tests {
         let output = read_capped(reader, 100);
         assert_eq!(output.len(), 100);
         assert_eq!(consumed.load(Ordering::Relaxed), 160);
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn command_keeps_output_when_a_grandchild_holds_the_pipe() {
+        let args: Vec<&str> = if cfg!(windows) {
+            vec!["/C", "echo done & start /B ping -n 4 127.0.0.1"]
+        } else {
+            vec!["-c", "echo done; sleep 2 &"]
+        };
+        let program = if cfg!(windows) { "cmd" } else { "sh" };
+        let started = Instant::now();
+        let output = run_command(program, &args, Duration::from_secs(5), 4096)
+            .expect("direct child exits without waiting for the grandchild");
+        assert!(output.stdout.contains("done"), "stdout={:?}", output.stdout);
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "the bounded reader returned too slowly: {:?}",
+            started.elapsed()
+        );
     }
 }

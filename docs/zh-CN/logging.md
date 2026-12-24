@@ -85,8 +85,9 @@ VERA AI 的决策细节（`vera_ai`）已降为 debug，默认级别不可见；
 
 上次会话未正常退出时，下次启动会在后台 `diagnostics-<run>` 线程查询崩溃时间窗内
 的操作系统 GPU/显示事件：从上次日志最后写入前 60 秒到本次启动后 30 秒。本次会话
-发生 GPU device lost 时也会为当前运行触发一次收集。单次查询最多等待 10 秒，首选
-方式失败时可能再执行一次同预算的回退查询（最多约 20 秒）；最多保留 200 条匹配事件，
+发生 GPU device lost 时也会为当前运行触发一次收集。单次查询最多等待 10 秒；命令退出
+后收集 stdout/stderr 各最多额外等待 0.5 秒，以免孙进程仍占着管道时无限阻塞。首选
+方式失败时可能再执行一次同预算的回退查询（最多约 22 秒）；最多保留 200 条匹配事件，
 不阻塞启动、不弹控制台黑框。
 
 - **Windows：** 首选 Event Log API（`EvtQuery`/`EvtRender`），失败时降级为
@@ -161,9 +162,9 @@ ticket、relay grant 以及 token/password 字段替换为 `<redacted>`。二进
 达到 1 MiB 上限后，后续溢出记录改写 stderr，报告标记
 `log_emergency_capped=true`。
 
-日志文件写入或刷盘失败会计入崩溃报告的 `log_write_failures` 与
-`log_lost_write_lines`，并使 `log_incomplete=true`。即使队列为空，只要日志写入
-线程在刷盘阶段卡住超过两秒，watchdog 也会写应急告警。
+日志文件写入失败会增加 `log_write_failures` 与 `log_lost_write_lines`，刷盘失败会
+增加 `log_write_failures`，两者都会使 `log_incomplete=true`。即使队列为空，只要
+日志写入线程在刷盘阶段卡住超过两秒，watchdog 也会写应急告警。
 
 正常退出刷盘最多等待 2 秒，panic hook 每次刷盘最多等待 5 秒；因此磁盘故障或卡死
 不会让游戏或崩溃报告无限挂住。

@@ -1231,11 +1231,33 @@ pub(crate) fn write_watchdog_emergency(message: &str) {
         crate::util::observability::log_context(),
     );
     match EMERGENCY_LOG.get() {
-        Some(path) => {
-            if !matches!(append_emergency(path, &line), Ok(true)) {
+        Some(path) => match append_emergency(path, &line) {
+            Ok(true) => {}
+            Ok(false) => {
+                if let Some(stats) = LOG_QUEUE_STATS.get()
+                    && !stats.emergency_capped.swap(true, Ordering::AcqRel)
+                {
+                    let _ = writeln!(
+                        io::stderr(),
+                        "VERA20k emergency log {} reached its 1 MiB limit; further watchdog records go to stderr",
+                        path.display()
+                    );
+                }
                 let _ = writeln!(io::stderr(), "{}", line.trim_end());
             }
-        }
+            Err(error) => {
+                if let Some(stats) = LOG_QUEUE_STATS.get()
+                    && !stats.emergency_failed.swap(true, Ordering::AcqRel)
+                {
+                    let _ = writeln!(
+                        io::stderr(),
+                        "VERA20k could not write the emergency log {}: {error}; writing records to stderr",
+                        path.display()
+                    );
+                }
+                let _ = writeln!(io::stderr(), "{}", line.trim_end());
+            }
+        },
         None => {
             let _ = writeln!(io::stderr(), "{}", line.trim_end());
         }

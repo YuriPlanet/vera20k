@@ -109,8 +109,9 @@ background `diagnostics-<run>` thread that queries the OS for GPU/display
 events around the crash window: from 60 seconds before the previous log's last
 write to 30 seconds after startup. A GPU device loss during the current session
 triggers the same collection for that run. Each query attempt waits at most
-10 seconds; if the preferred method fails, a fallback attempt gets its own
-10-second budget (about 20 seconds worst case). Collection keeps at most 200
+10 seconds; after the command exits, collecting stdout/stderr waits at most
+0.5 seconds each in case a grandchild keeps a pipe open. A fallback attempt
+gets its own 10-second budget (about 22 seconds worst case). Collection keeps at most 200
 matching events and never blocks startup or opens a console window.
 
 - **Windows:** the Event Log API (`EvtQuery`/`EvtRender`) is preferred, with
@@ -199,11 +200,11 @@ log later notes `error queue overflowed`; crash reports then carry
 the emergency file reaches its 1 MiB cap, further overflow records are written
 to stderr and the report sets `log_emergency_capped=true`.
 
-Failed log file writes and flushes are counted in the crash report as
-`log_write_failures` and `log_lost_write_lines`; either failure makes
-`log_incomplete=true`. The watchdog also writes an emergency alert when the
-log writer is stuck in a flush for more than two seconds, even if the queue is
-empty.
+Failed log file writes increment `log_write_failures` and
+`log_lost_write_lines`; failed flushes increment `log_write_failures`. Either
+makes `log_incomplete=true`. The watchdog also writes an emergency alert when
+the log writer is stuck in a flush for more than two seconds, even if the queue
+is empty.
 
 On normal shutdown a flush waits at most two seconds; the panic hook waits up to
 five seconds per flush. A media failure or a stuck disk therefore cannot stop
