@@ -4092,7 +4092,12 @@ fn selected_tunnel_deselect_tail_replays_in_deferred_order_and_matches_serial() 
         "planning must not deselect the Tunnel"
     );
     assert!(crate::sim::movement::apply_planned_tunnel_step(
-        &mut sim, id, slot, &step, &rules
+        &mut sim,
+        id,
+        slot,
+        &step,
+        &rules,
+        &mut crate::sim::world::FrameEffects::default()
     ));
     assert!(!sim.substrate.entities.is_selected(id));
     let actual = sim.substrate.entities.get(id).unwrap();
@@ -4305,7 +4310,12 @@ fn active_tunnel_pre_dig_out_rise_is_pure_and_effect_boundary_stays_deferred() {
         "planning the crossing does not emit its DIG_OUT effects"
     );
     assert!(crate::sim::movement::apply_planned_tunnel_step(
-        &mut sim, id, slot, &step, &rules
+        &mut sim,
+        id,
+        slot,
+        &step,
+        &rules,
+        &mut crate::sim::world::FrameEffects::default()
     ));
     assert_eq!(
         sim.sound_events.iter().count(),
@@ -4502,24 +4512,102 @@ fn active_tunnel_arrival_and_finished_timer_stay_deferred() {
         "a Tunnel travel arrival runs surfacing effects and state changes serially"
     );
 
-    let (mut sim, rules, id) = tunnel_moving_fixture(
+    let (mut sim, mut rules, id) = tunnel_moving_fixture(
         TunnelState::DiggingIn,
         DriveCoord { z: 100, ..start },
         start,
         0,
     );
+    rules.general.dig_sound = Some("DigInSound".to_string());
     let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
     let candidates = [MoveCandidate::new(id, slot, false)];
-    let (admitted, deferred) = {
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
         let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
-        let plans = compute_movement_batch(&view, &candidates);
-        let mut rests = 0;
-        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+        compute_movement_batch(&view, &candidates)
     };
-    assert_eq!(admitted, vec![false]);
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
     assert_eq!(
-        deferred,
-        vec![0],
-        "a finished Tunnel dig timer runs effects, detach or state changes serially"
+        plans.deferred(),
+        &[0],
+        "a finished Tunnel dig-in timer commits in deferred order"
+    );
+    let step = *plans
+        .planned_tunnel(0)
+        .expect("the finished dig-in timer is planned for ordered commit");
+    assert!(step.finish_digging_in);
+    assert!(step.speed_fraction_full);
+    assert_eq!(step.state, Some(TunnelState::DugIn));
+    assert!(
+        sim.sound_events.is_empty(),
+        "planning the finished dig-in timer does not emit its effects"
+    );
+    assert!(crate::sim::movement::apply_planned_tunnel_step(
+        &mut sim,
+        id,
+        slot,
+        &step,
+        &rules,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    assert_eq!(
+        sim.sound_events.iter().count(),
+        1,
+        "the deferred dig-in completion emits its DIG_IN sound"
+    );
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let actual_state = actual
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .tunnel_runtime()
+        .unwrap()
+        .state();
+    let actual_fraction = actual.foot_speed.applied_fraction();
+
+    let (mut serial, mut serial_rules, serial_id) = tunnel_moving_fixture(
+        TunnelState::DiggingIn,
+        DriveCoord { z: 100, ..start },
+        start,
+        0,
+    );
+    serial_rules.general.dig_sound = Some("DigInSound".to_string());
+    serial.process_tunnel_locomotor(
+        serial_id,
+        &serial_rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let serial_entity = serial.substrate.entities.get(serial_id).unwrap();
+    let serial_state = serial_entity
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .tunnel_runtime()
+        .unwrap()
+        .state();
+    assert_eq!(actual_state, TunnelState::DugIn);
+    assert_eq!(actual_state, serial_state);
+    assert_eq!(actual_fraction, serial_entity.foot_speed.applied_fraction());
+    assert_eq!(
+        sim.sound_events.iter().count(),
+        serial.sound_events.iter().count(),
+        "the deferred dig-in completion matches the serial effect count"
     );
 }
