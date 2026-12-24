@@ -692,12 +692,16 @@ impl MovementScratch {
                             deferred.push(idx);
                             continue;
                         }
-                        // The Tunnel and Teleport wrappers apply pending call
-                        // follow-ups before Process, so leave the step to the
-                        // ordered loop when an earlier mover or the caller may
-                        // have left any.
-                        if matches!(update, PureMove::TunnelStep { .. } | PureMove::TeleportWait)
-                            && (!follow_ups_clear || !deferred.is_empty())
+                        // The Tunnel, Teleport and Jumpjet wrappers apply pending call
+                        // follow-ups before or after Process, so leave the
+                        // step to the ordered loop when an earlier mover or the
+                        // caller may have left any.
+                        if matches!(
+                            update,
+                            PureMove::TunnelStep { .. }
+                                | PureMove::TeleportWait
+                                | PureMove::JumpjetStep { .. }
+                        ) && (!follow_ups_clear || !deferred.is_empty())
                         {
                             candidate.outcome = Motion::Skipped;
                             deferred.push(idx);
@@ -3250,11 +3254,18 @@ fn apply_pure_one(
                 if let Some(facing) = step.facing {
                     hot.body_facing_mut().snap(facing, binary_frame);
                 }
+                if let Some(cell) = step.tracker_cell {
+                    entity.retain_air_tracker_cell(cell);
+                }
             }) else {
                 return false;
             };
             if !applied {
                 return false;
+            }
+            if let Some(bucket) = step.tracker_bucket {
+                let order = air_tracker_order.next();
+                entities.set_air_membership(id, Some(bucket), order);
             }
         }
         PureMove::HoverIdle { step } => {

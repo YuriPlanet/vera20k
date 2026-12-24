@@ -1,8 +1,10 @@
 //! Pure snapshot planning for one Jumpjet translation frame.
 //!
-//! A same-cell translation frame has no cell-list, tracker, air-slot or
-//! ownership callbacks: it only updates the Jumpjet runtime, position, body
-//! facing and speed fraction. Anything else falls back to the ordered loop.
+//! A translation frame has no tracker, air-slot or ownership callbacks. A
+//! same-cell step only updates the Jumpjet runtime, position, body facing and
+//! speed fraction; a cell crossing is accepted only when its cell-change tail
+//! (pick-up, playfield promotion, sensor refresh) would not write. Anything
+//! else falls back to the ordered loop.
 
 use std::cell::Cell;
 
@@ -35,6 +37,10 @@ pub(crate) struct JumpjetStepPlan {
     pub(crate) location: DriveCoord,
     pub(crate) facing: Option<u16>,
     pub(crate) speed_fraction: Option<u64>,
+    pub(crate) tracker_cell: Option<(i16, i16)>,
+    /// Set when the tracker cell crosses its 20x20 bucket, which appends with
+    /// the shared `next_air_tracker_order` counter at commit.
+    pub(crate) tracker_bucket: Option<u16>,
 }
 
 struct JumpjetPlanHost<'a> {
@@ -48,6 +54,8 @@ struct JumpjetPlanHost<'a> {
     failed: Cell<bool>,
     facing: Option<u16>,
     speed_fraction: Option<u64>,
+    planned_tracker_cell: Option<(i16, i16)>,
+    planned_tracker_bucket: Option<u16>,
 }
 
 impl JumpjetPlanHost<'_> {
@@ -119,9 +127,10 @@ impl JumpjetPlanHost<'_> {
     }
 }
 
-/// Plan one Jumpjet Process frame without touching the world. Only the same
-/// cell's pure translation is accepted; any cell change, arrival, callback,
-/// tracker, slot or visibility write rejects the plan.
+/// Plan one Jumpjet Process frame without touching the world. Same-cell pure
+/// translation and side-effect-free cell crossings are accepted; arrivals,
+/// callbacks, tracker/slot/visibility writes and any cell-change tail write
+/// reject the plan.
 pub(crate) fn plan_jumpjet_step(
     view: &crate::sim::movement::parallel_pass::ParallelMoveView<'_>,
     id: u64,
@@ -180,11 +189,39 @@ pub(crate) fn plan_jumpjet_step(
         failed: Cell::new(false),
         facing: None,
         speed_fraction: None,
+        planned_tracker_cell: None,
+        planned_tracker_bucket: None,
     };
     let mut next = runtime.clone();
     let state = jumpjet_flight::process(&mut next, &mut host);
     if host.failed.get() || state != STATE_TRANSLATE || next.phase() != STATE_TRANSLATE {
         return None;
+    }
+    // A cell crossing updates Location and runs the Jumpjet cruise cell-change
+    // tail: foot pick-up when this cell lists the owner, playfield promotion,
+    // and airborne sensor refresh. Reject the plan whenever any of those would
+    // write; a clear cell with the owner already in the playfield and no sensor
+    // deposit only moves Location.
+    let start_cell = host.cell_of_xy([xy[0], xy[1]]);
+    let end_cell = host.cell_of_xy([host.location[0], host.location[1]]);
+    if start_cell != end_cell {
+        let here = (entity.position.rx() as u16, entity.position.ry() as u16);
+        if view.entry.occupancy.contains_entity(here.0, here.1, id)
+            || status.cell_marked()
+            || !crate::sim::sensor_lifecycle::airborne_sensor_refresh_is_noop(
+                view.entry.entities,
+                view.entry.interner,
+                view.entry.fog,
+                id,
+                view.entry.rules,
+            )
+            || (view.entry.rules.jumpjet_flight_enters_playfield()
+                && !loco.balloon_hover()
+                && !entity.lift().swap_active()
+                && !status.in_playfield())
+        {
+            return None;
+        }
     }
     Some(JumpjetStepPlan {
         runtime: next,
@@ -195,6 +232,8 @@ pub(crate) fn plan_jumpjet_step(
         },
         facing: host.facing,
         speed_fraction: host.speed_fraction,
+        tracker_cell: host.planned_tracker_cell,
+        tracker_bucket: host.planned_tracker_bucket,
     })
 }
 
@@ -294,12 +333,6 @@ impl JumpjetFlightHost for JumpjetPlanHost<'_> {
         self.location
     }
     fn set_location(&mut self, coord: [i32; 3]) {
-        let from = self.cell_of_xy([self.location[0], self.location[1]]);
-        let to = self.cell_of_xy([coord[0], coord[1]]);
-        if from != to {
-            self.failed.set(true);
-            return;
-        }
         self.location = coord;
     }
     fn set_z(&mut self, z: i32) {
@@ -470,8 +503,25 @@ impl JumpjetFlightHost for JumpjetPlanHost<'_> {
     fn tracker_add(&mut self) {
         self.failed.set(true);
     }
-    fn tracker_update(&mut self, _cell: (i16, i16)) {
-        self.failed.set(true);
+    fn tracker_update(&mut self, cell: (i16, i16)) {
+        if self.failed.get() || self.planned_tracker_cell.is_some() {
+            self.failed.set(true);
+            return;
+        }
+        let Some(entity) = self.entity() else {
+            self.failed.set(true);
+            return;
+        };
+        let bucket = crate::sim::occupancy::air_spatial_bucket_index(
+            cell.0 as u16,
+            cell.1 as u16,
+            self.entry.session.map_width(),
+            self.entry.session.map_height(),
+        );
+        if entity.air_spatial_bucket() != Some(bucket) {
+            self.planned_tracker_bucket = Some(bucket);
+        }
+        self.planned_tracker_cell = Some(cell);
     }
     fn claim_air_slot_at(&mut self, _cell: (i16, i16)) {
         self.failed.set(true);

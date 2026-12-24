@@ -576,8 +576,9 @@ pub(crate) fn remove_building_sensor_before_limbo(
         fog.clear_npatch_sensor_deposit(stable_id);
         return;
     }
-    let Some((owner, center, cloak_radius, detect_radius)) =
-        entities.get_with_status(stable_id).and_then(|(entity, status)| {
+    let Some((owner, center, cloak_radius, detect_radius)) = entities
+        .get_with_status(stable_id)
+        .and_then(|(entity, status)| {
             if entity.category() != EntityCategory::Structure || status.in_limbo() {
                 return None;
             }
@@ -928,6 +929,27 @@ fn is_jumpjet_unit(entity: &GameEntity) -> bool {
 /// leaves +55C alone). A Magnetron-lifted ship keeps gamemd's circle
 /// where it was. Everything else about PerCell (sight, threat, crush,
 /// crates) stays native.
+/// Whether [`refresh_airborne_sensor_at_cell_change`] will return without
+/// touching any state after this Jumpjet moves into another cell.
+pub(crate) fn airborne_sensor_refresh_is_noop(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    fog: &FogState,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    if !entities
+        .get_with_status(id)
+        .is_some_and(|(entity, status)| !status.in_limbo() && is_jumpjet_unit(entity))
+    {
+        return true;
+    }
+    if unit_sensor_parameters(entities, interner, id, rules).is_none() {
+        return true;
+    }
+    unit_sensor_deposit_cell(entities, fog, id).is_none()
+}
+
 pub(crate) fn refresh_airborne_sensor_at_cell_change(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
