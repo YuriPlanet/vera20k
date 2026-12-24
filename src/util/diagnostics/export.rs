@@ -909,6 +909,7 @@ mod tests {
 
     const HOME: &str = concat!("C:", "\\", "Users", "\\", "Alice");
     const HOME_JSON_BOB: &str = concat!("C:", "\\", "\\", "Users", "\\", "\\", "Bob");
+    const HOME_EXTENDED_BOB: &str = concat!("\\\\?\\C:", "\\", "Users", "\\", "Bob");
     const HOME_UNIX: &str = concat!("/", "home", "/", "alice");
     const USERS_UNIX: &str = concat!("/", "Users", "/", "alice");
 
@@ -945,7 +946,7 @@ Authorization: Bearer super-secret-token\n\
 relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
 {{\"password\":\"hunter2\",\"access_token\":\"tok-999\"}}\n\
 {{\"path\":\"{HOME_JSON_BOB}\\game\\ra2.log\"}}\n\
-\\\\?\\C:\\Users\\Bob\\game\\ra2.log\n"
+{HOME_EXTENDED_BOB}\\game\\ra2.log\n"
         );
         let output = sanitize_text(&input, Some(Path::new(HOME)));
         assert!(!output.contains("Alice"));
