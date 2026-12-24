@@ -383,12 +383,9 @@ pub(crate) fn commit_prepared_load(
             .sim_runtime
             .write_sim(SimWrite::Lifecycle)
             .expect("prepared saved game installs a runtime");
-        crate::app::match_runtime::tactical_queries::prepare_fog_view(
-            &mut runtime.simulation,
-            &runtime.resources.rules,
-            &state.config,
-            &owner,
-        );
+        runtime
+            .simulation
+            .prepare_match_fog_view(&owner, &runtime.resources.rules);
     }
     if let Some(shroud) = state.match_state.match_presentation.atlases_mut().shroud_buffer_mut() {
         shroud.mark_stale();

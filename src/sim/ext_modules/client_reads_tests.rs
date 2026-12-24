@@ -220,41 +220,49 @@ fn local_fog_sight_shows_the_tank_to_the_interface_only() {
     use crate::sim::scenario_session::ScenarioGameMode;
     use crate::sim::vision::SightAdmission;
 
-    let mut scene = scene();
-    let scout = scene.own_tank;
-    let target = scene.seen_tank as i64;
-    let sim = scene.sim_mut();
-    let viewer = sim.intern("Americans");
-    sim.session_mut_for_test().set_game_mode(ScenarioGameMode::Skirmish);
-    sim.session_mut_for_test().game_options_mut_for_test().fog_of_war = true;
-    // (10, 10) is more than eight but less than ten cells from (4, 4).
-    sim.fog_mut_for_test().retain_sight_admission(
-        scout,
-        viewer,
-        SightAdmission {
-            latched: true,
-            owner: viewer,
-            origin: (4, 4, 0),
-            radius: 8,
-            cells: vec![(4, 4)],
-        },
-        false,
-    );
-    let visible = |view: &ClientView<'_>| {
-        view.reader()
-            .read_in(target, prop("Visible"), view.own_view())
-            .unwrap()
-    };
-    assert!(!sees_object(&scene.player(), target));
-    assert_eq!(visible(&scene.player()), (0, Status::Ok));
-    scene.runtime.simulation.prepare_skirmish_unit_fog(
-        "Americans",
-        &scene.runtime.resources.rules,
-    );
-    let local = scene.player();
-    assert!(sees_object(&local, target));
-    assert_eq!(status(&local, target, "Type"), Status::Ok);
-    assert_eq!(visible(&local), (0, Status::Ok));
+    for mode in [
+        ScenarioGameMode::Skirmish,
+        ScenarioGameMode::Lan,
+        ScenarioGameMode::Wol,
+    ] {
+        let mut scene = scene();
+        let scout = scene.own_tank;
+        let target = scene.seen_tank as i64;
+        let sim = scene.sim_mut();
+        let viewer = sim.intern("Americans");
+        sim.session_mut_for_test().set_game_mode(mode);
+        sim.session_mut_for_test()
+            .game_options_mut_for_test()
+            .fog_of_war = true;
+        // (10, 10) is more than eight but less than ten cells from (4, 4).
+        sim.fog_mut_for_test().retain_sight_admission(
+            scout,
+            viewer,
+            SightAdmission {
+                latched: true,
+                owner: viewer,
+                origin: (4, 4, 0),
+                radius: 8,
+                cells: vec![(4, 4)],
+            },
+            false,
+        );
+        let visible = |view: &ClientView<'_>| {
+            view.reader()
+                .read_in(target, prop("Visible"), view.own_view())
+                .unwrap()
+        };
+        assert!(!sees_object(&scene.player(), target));
+        assert_eq!(visible(&scene.player()), (0, Status::Ok));
+        scene
+            .runtime
+            .simulation
+            .prepare_match_fog_view("Americans", &scene.runtime.resources.rules);
+        let local = scene.player();
+        assert!(sees_object(&local, target));
+        assert_eq!(status(&local, target, "Type"), Status::Ok);
+        assert_eq!(visible(&local), (0, Status::Ok));
+    }
 }
 
 #[test]
@@ -422,7 +430,15 @@ fn has_kind_adds_the_client_tables() {
     let view = scene.player();
     assert!(has_kind(&view, TABLE_PROPERTY, prop("Selected")));
     assert!(has_kind(&view, TABLE_PROPERTY, prop("Money")));
-    for name in ["ArtFrame", "ArtFrames", "ArtSpeed", "ArtLoop"] {
+    let node_properties = [
+        "ArtFrame",
+        "ArtFrames",
+        "ArtSpeed",
+        "ArtLoop",
+        "Draggable",
+        "ArtFit",
+    ];
+    for name in node_properties {
         assert!(has_kind(&view, TABLE_PROPERTY, prop(name)), "{name}");
     }
     assert!(has_kind(&view, TABLE_NAME_KIND, NAME_NOTIFY));
@@ -431,10 +447,11 @@ fn has_kind_adds_the_client_tables() {
     assert!(!has_kind(&view, TABLE_NODE_KIND, node_kind::BAR + 1));
     assert!(has_kind(&view, TABLE_CLIENT_EVENT, client_event::SIM_EVENT));
     assert!(has_kind(&view, TABLE_CLIENT_EVENT, client_event::ART_ENDED));
+    assert!(has_kind(&view, TABLE_CLIENT_EVENT, client_event::DRAG_ENDED));
     assert!(!has_kind(
         &view,
         TABLE_CLIENT_EVENT,
-        client_event::ART_ENDED + 1
+        client_event::DRAG_ENDED + 1
     ));
     assert!(has_kind(
         &view,

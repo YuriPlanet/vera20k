@@ -1624,7 +1624,8 @@ pub(crate) fn build_overlay_instances(
                 (
                     local_house,
                     local_house.filter(|_| {
-                        config.translucent_fog_enabled() && !match_state.sandbox_full_visibility()
+                        config.translucent_fog_enabled(sim.session())
+                            && !match_state.sandbox_full_visibility()
                     }),
                     Some(sim.fog()),
                     super::helpers::effective_fog_of_war(sim, local_house),

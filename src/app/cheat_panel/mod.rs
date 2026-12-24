@@ -1060,6 +1060,7 @@ impl CheatPanelData {
             + usize::from(f.build_anywhere)
             + usize::from(f.instant_superweapons)
             + usize::from(f.infinite_ore)
+            + usize::from(f.auto_repair)
             + usize::from(f.ai_income_pct.is_some())
     }
 

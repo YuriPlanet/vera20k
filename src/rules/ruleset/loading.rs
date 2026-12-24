@@ -3270,3 +3270,86 @@ mod tests {
         assert_eq!(first.projectile_types.len(), COUNT);
     }
 }
+
+#[cfg(all(test, tests_rules_o_z))]
+mod deezire_compat {
+    use super::*;
+
+    #[test]
+    fn deezire_compat_free_unit_prefers_registered_infantry_family() {
+        let ini = IniFile::from_str(
+            "[InfantryTypes]\n0=MECHANIC\n[VehicleTypes]\n0=HARV\n[BuildingTypes]\n0=NADEPT\n\
+             [MECHANIC]\nStrength=100\n[HARV]\nStrength=500\n\
+             [NADEPT]\nStrength=1000\nFreeUnit=MECHANIC\n",
+        );
+        let rules = RuleSet::from_ini(&ini).expect("the synthetic rules read");
+
+        assert_eq!(rules.type_array_ids(ObjectCategory::Infantry), &["MECHANIC"]);
+        assert_eq!(rules.type_array_ids(ObjectCategory::Vehicle), &["HARV"]);
+        assert_eq!(
+            rules.type_array_index(ObjectCategory::Infantry, "MECHANIC"),
+            Some(0)
+        );
+        assert_eq!(
+            rules.type_array_index(ObjectCategory::Vehicle, "MECHANIC"),
+            None,
+            "FreeUnit must not invent a duplicate VehicleTypes entry"
+        );
+        assert!(rules.object_in_category(ObjectCategory::Infantry, "MECHANIC").is_some());
+        assert!(rules.object_in_category(ObjectCategory::Vehicle, "MECHANIC").is_none());
+        let depot = rules.object_in_category(ObjectCategory::Building, "NADEPT").expect("NADEPT reads");
+        assert_eq!(depot.free_unit.as_deref(), Some("MECHANIC"));
+        assert_eq!(rules.building_free_unit("NADEPT"), Some("MECHANIC"));
+    }
+
+    #[test]
+    fn deezire_compat_free_unit_keeps_vehicle_resolution_for_vehicle_names() {
+        let ini = IniFile::from_str(
+            "[VehicleTypes]\n0=HARV\n[BuildingTypes]\n0=NAREFN\n\
+             [HARV]\nStrength=500\n[NAREFN]\nStrength=1000\nFreeUnit=HARV\n",
+        );
+        let rules = RuleSet::from_ini(&ini).expect("the synthetic rules read");
+        let refinery = rules.object_in_category(ObjectCategory::Building, "NAREFN").expect("NAREFN reads");
+        assert_eq!(refinery.free_unit.as_deref(), Some("HARV"));
+        assert_eq!(rules.building_free_unit("NAREFN"), Some("HARV"));
+        assert_eq!(rules.type_array_ids(ObjectCategory::Vehicle), &["HARV"]);
+    }
+
+    #[test]
+    fn deezire_compat_small_visceroid_without_section_loads_gracefully() {
+        let ini = IniFile::from_str(
+            "[General]\nSmallVisceroid=VISC_SML\n[VehicleTypes]\n0=HARV\n[HARV]\nStrength=500\n",
+        );
+        let rules = RuleSet::from_ini(&ini).expect("the synthetic rules read despite the missing section");
+        let vehicles = rules.type_array_ids(ObjectCategory::Vehicle);
+        assert!(vehicles.iter().any(|id| id == "VISC_SML"), "implicit allocation is retained: {vehicles:?}");
+        assert_eq!(rules.type_array_index(ObjectCategory::Vehicle, "VISC_SML"), Some(1));
+        assert!(
+            rules.object_in_category(ObjectCategory::Vehicle, "VISC_SML").is_some(),
+            "the implicit allocation still projects a readable object body"
+        );
+    }
+
+    #[test]
+    fn deezire_compat_registered_building_and_vehicle_types_survive_arrays() {
+        let ini = IniFile::from_str(
+            "[BuildingTypes]\n0=TESTYARD\n1=TESTDEPOT\n[VehicleTypes]\n0=TESTHARV\n1=TESTTANK\n\
+             [TESTYARD]\nStrength=1000\n[TESTDEPOT]\nStrength=800\n\
+             [TESTHARV]\nStrength=500\n[TESTTANK]\nStrength=400\n",
+        );
+        let rules = RuleSet::from_ini(&ini).expect("the synthetic rules read");
+        assert_eq!(rules.type_array_ids(ObjectCategory::Building), &["TESTYARD", "TESTDEPOT"]);
+        assert_eq!(rules.type_array_ids(ObjectCategory::Vehicle), &["TESTHARV", "TESTTANK"]);
+        for (category, id) in [
+            (ObjectCategory::Building, "TESTYARD"),
+            (ObjectCategory::Building, "TESTDEPOT"),
+            (ObjectCategory::Vehicle, "TESTHARV"),
+            (ObjectCategory::Vehicle, "TESTTANK"),
+        ] {
+            assert!(rules.object_in_category(category, id).is_some(), "{id} object body");
+            assert!(rules.type_array_index(category, id).is_some(), "{id} array index");
+            assert!(rules.object(id).is_some(), "{id} build lookup");
+        }
+        assert_eq!(rules.object_count(), 4, "no registered entry dropped or duplicated");
+    }
+}

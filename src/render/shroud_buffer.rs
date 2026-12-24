@@ -1137,7 +1137,7 @@ pub struct ShroudBuffer {
     /// 0x02. These are palette-row inputs.
     texture: wgpu::Texture,
     view: wgpu::TextureView,
-    /// World-pixel origin of the GPU A lattice, updated with each rebuild.
+    /// The camera and mist occupy independent blocks in the same uniform.
     source_uniform: wgpu::Buffer,
     /// SHROUD.SHP bytes, recreated only with the source frame set.
     frames: FrameAtlas,
@@ -1145,6 +1145,7 @@ pub struct ShroudBuffer {
     fog_frames: FrameAtlas,
     smooth: Option<smooth::SmoothFog>,
     presentation_ms: u64,
+    mist_step: u64,
     compositor: Option<Compositor>,
     /// Region left visible by the opaque map border, in world pixels.
     world_clip: Option<[i32; 4]>,
@@ -1154,7 +1155,7 @@ pub struct ShroudBuffer {
     last_cam_y: f32,
     /// Cached fog generation for change detection.
     last_fog_gen: u64,
-    /// Advances whenever what the plane shows may change.
+    /// Advances when the plane or its shading changes.
     generation: u64,
     /// The same fog generation can be sampled for a different local viewer.
     last_owner: Option<InternedId>,
@@ -1184,7 +1185,7 @@ pub struct ShroudBuffer {
     /// A resize, new frames or a load leaves the plane unproven by
     /// `drawn_blits`; the next rebuild redraws whatever it collects.
     redraw_required: bool,
-    /// Counts the compositions `drawn_blits` alone does not describe.
+    /// Counts changes to retained shading that `drawn_blits` alone cannot describe.
     epoch: u64,
 }
 
@@ -1327,6 +1328,7 @@ impl ShroudBuffer {
             fog_frames: FrameAtlas::new(device, queue, Vec::new(), [0, 0]),
             smooth: None,
             presentation_ms: 0,
+            mist_step: 0,
             compositor: None,
             world_clip: None,
             last_cam_x: f32::NAN,
@@ -1561,17 +1563,40 @@ impl ShroudBuffer {
         true
     }
 
+    /// Call after composing the current view. Only the fine folds drift.
+    /// Refresh retained terrain without rebuilding sight or restarting a fade.
+    pub fn animate_mist(&mut self, queue: &wgpu::Queue, enabled: bool) {
+        let step = if enabled
+            && self.smooth_enabled(self.last_fog_options)
+            && self.smooth.as_ref().is_some_and(|fog| fog.has_dense_mist)
+        {
+            self.presentation_ms / MIST_STEP_MS
+        } else {
+            0
+        };
+        if step != self.mist_step {
+            self.mist_step = step;
+            self.generation += 1;
+            self.epoch += 1;
+            queue.write_buffer(
+                &self.source_uniform,
+                std::mem::offset_of!(SourceUniform, mist_drift) as u64,
+                bytemuck::bytes_of(&mist_drift(step)),
+            );
+        }
+    }
+
     fn write_source_uniform(&self, queue: &wgpu::Queue) {
         let origin =
             [self.last_cam_x, self.last_cam_y].map(|v| if v.is_finite() { v } else { 0.0 });
         queue.write_buffer(
             &self.source_uniform,
             0,
-            bytemuck::bytes_of(&SourceUniform::new(
+            bytemuck::bytes_of(&PlaneUniform {
                 origin,
-                self.layout.scale,
-                self.fog_strength_milli,
-            )),
+                scale: self.layout.scale,
+                fog_strength_milli: self.fog_strength_milli,
+            }),
         );
     }
 
@@ -1759,13 +1784,12 @@ impl ShroudBuffer {
         );
     }
 
-    /// Read-only GPU source. The view stays stable until a resize; the uniform
-    /// holds the world origin and sampling scale from the last rebuild.
-    /// A number that changes whenever what the plane shows may change.
+    /// Key for the terrain cache, including the current mist shading.
     pub fn generation(&self) -> u64 {
         self.generation
     }
 
+    /// The light and mist mask plus the current projection and drift.
     pub fn gpu_source(&self) -> (&wgpu::TextureView, &wgpu::Buffer) {
         (&self.view, &self.source_uniform)
     }
@@ -1785,9 +1809,7 @@ impl ShroudBuffer {
     }
 
     /// Whether every pixel in the world rect `area` (left, top, right,
-    /// bottom) reads the A it read when `kept` was recorded. A pixel's A is a
-    /// pure function of the blits over it, the frames they select and what
-    /// `epoch` counts.
+    /// bottom) still has the light and mist it had when `kept` was recorded.
     pub fn shows_kept(&self, kept: &KeptPlane, area: [i32; 4]) -> bool {
         let frames = if self.last_fog_options.fog_of_war {
             &self.fog_frames
@@ -1976,6 +1998,41 @@ mod tests {
     use super::*;
     use crate::sim::intern;
     use crate::sim::vision::apply_gap_generators;
+
+    #[test]
+    fn mist_drift_is_continuous_across_both_periods_and_long_sessions() {
+        let cycle = 76 * 49 * 1000 / MIST_STEP_MS;
+        assert_eq!(mist_drift(0), [0.0; 4]);
+        assert_eq!(mist_drift(cycle), mist_drift(0));
+        assert_eq!(mist_drift(u64::MAX), mist_drift(u64::MAX % cycle));
+        let mut previous = mist_drift(0);
+        for step in 1..=cycle {
+            let next = mist_drift(step);
+            for (a, b) in previous.into_iter().zip(next) {
+                assert!((b - a).abs() < 0.004, "jump at step {step}");
+            }
+            previous = next;
+        }
+    }
+
+    #[test]
+    fn tactical_source_has_independently_writable_plane_and_mist_blocks() {
+        let module =
+            naga::front::wgsl::parse_str(crate::render::tactical_shader::A_SOURCE).unwrap();
+        let (_, source) = module
+            .types
+            .iter()
+            .find(|(_, ty)| ty.name.as_deref() == Some("TacticalASource"))
+            .unwrap();
+        let naga::TypeInner::Struct { members, span } = &source.inner else {
+            panic!("expected a uniform struct");
+        };
+        assert_eq!(*span as usize, std::mem::size_of::<SourceUniform>());
+        assert_eq!(span % 16, 0);
+        let offset = std::mem::offset_of!(SourceUniform, mist_drift);
+        assert_eq!(members[3].offset as usize, offset);
+        assert_eq!(std::mem::size_of::<PlaneUniform>(), offset);
+    }
 
     #[test]
     fn shroud_composition_uniform_matches_rust_and_webgl() {
@@ -2249,22 +2306,36 @@ pub fn extract_shp_brightness(shp: &crate::assets::shp_file::ShpFile) -> (Vec<Ve
     (all_frames, canvas_w, canvas_h)
 }
 
+// At most 0.16 world pixels of horizontal fold travel between updates.
+const MIST_STEP_MS: u64 = 125;
+
+// Two smooth, closed paths in the isometric noise lattice. Reduce time
+// before conversion so long sessions retain the same subpixel precision.
+fn mist_drift(step: u64) -> [f32; 4] {
+    let phase = |seconds: u64| {
+        let steps = seconds * (1000 / MIST_STEP_MS);
+        (std::f32::consts::TAU * (step % steps) as f32 / steps as f32).sin_cos()
+    };
+    let (x, y) = phase(76);
+    let (u, v) = phase(49);
+    [0.37 * x, 0.32 * (y - 1.0), 0.13 * (v - 1.0), -0.16 * u]
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct SourceUniform {
+struct PlaneUniform {
     origin: [f32; 2],
     scale: f32,
     fog_strength_milli: u32,
 }
-impl SourceUniform {
-    fn new(origin: [f32; 2], scale: f32, fog_strength_milli: u32) -> Self {
-        Self {
-            origin,
-            scale,
-            fog_strength_milli,
-        }
-    }
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct SourceUniform {
+    plane: PlaneUniform,
+    mist_drift: [f32; 4],
 }
+
 fn source_uniform(
     device: &wgpu::Device,
     origin: [f32; 2],
@@ -2273,7 +2344,14 @@ fn source_uniform(
 ) -> wgpu::Buffer {
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("Tactical A source origin"),
-        contents: bytemuck::bytes_of(&SourceUniform::new(origin, scale, fog_strength_milli)),
+        contents: bytemuck::bytes_of(&SourceUniform {
+            plane: PlaneUniform {
+                origin,
+                scale,
+                fog_strength_milli,
+            },
+            mist_drift: [0.0; 4],
+        }),
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
     })
 }

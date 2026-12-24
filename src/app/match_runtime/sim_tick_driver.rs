@@ -2189,7 +2189,8 @@ pub(crate) fn finish_watcher_catch_up_burst(
     if let Some(owner) = preferred_local_owner_name(&match_state.sim_runtime)
         && let Some((rt, _)) = match_state.sim_runtime.tick_parts()
     {
-        rt.simulation.prepare_fog_view_for(&owner);
+        rt.simulation
+            .prepare_match_fog_view(&owner, &rt.resources.rules);
     }
     let asked = match_state
         .match_presentation
@@ -3520,19 +3521,12 @@ fn finish_simulation_frame(
             }
             census_tick = tick_result.frame_committed.then_some(tick_result.tick);
             drained_lifecycle_outputs = frame_lifecycle_outputs;
-            // Mark the local owner's fog view prepared; render dirty-gates on its
-            // generation.
-            // The simulation owns the view. Supply the local fog preference.
+            // Catch-up refreshes the same view at the end of its burst.
             if !defer_visual_tail && let Some(owner) = &local_owner_for_fog {
                 if sim.session().tick() == 1 {
                     log::info!("Fog view prepared for local owner: '{}'", owner);
                 }
-                crate::app::match_runtime::tactical_queries::prepare_fog_view(
-                    sim,
-                    &resources.rules,
-                    &state.config,
-                    owner,
-                );
+                sim.prepare_match_fog_view(owner, &resources.rules);
             }
             // The radar event array is the local client's (RadarClass). A
             // match without a minimap renderer has no such client, so nothing

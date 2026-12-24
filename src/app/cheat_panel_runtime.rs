@@ -1386,6 +1386,9 @@ fn summarize_flags(flags: CheatFlags) -> String {
     if flags.ai_income_pct.is_some() {
         active.push("AIIncome");
     }
+    if flags.auto_repair {
+        active.push("AutoRepair");
+    }
     if flags.damage_scale > 1 {
         let mut msg = format!("Damage {}x", flags.damage_scale);
         if !active.is_empty() {

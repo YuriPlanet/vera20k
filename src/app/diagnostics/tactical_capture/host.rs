@@ -157,7 +157,7 @@ impl TacticalMatchView<'_> {
         screen: &GameScreen,
     ) -> PresentationMatch<'_> {
         let mut view = self.presentation_view();
-        view.flags.pointer_over_cheat_panel = crate::app::cheat_panel_runtime::pointer_over_panel(
+        view.flags.pointer_over_panel = crate::app::cheat_panel_runtime::pointer_over_panel(
             renderer,
             screen,
             self.input,
@@ -284,7 +284,7 @@ impl TacticalMatchMut<'_> {
             terrain_rect: self.match_presentation.map_view().terrain_rect(),
             scroll_rate: self.match_presentation.in_game_options().scroll_rate,
             is_replay: self.match_diagnostics.is_replay_playback(),
-            cheat_panel_dragging: self.cheat_panel.is_dragging(),
+            panel_dragged: self.cheat_panel.is_dragging(),
         };
         (self.input, world)
     }
@@ -311,7 +311,7 @@ impl TacticalMatchMut<'_> {
         renderer: &RendererState,
         screen: &GameScreen,
     ) -> PresentationMatchMut<'_> {
-        let pointer_over_cheat_panel = crate::app::cheat_panel_runtime::pointer_over_panel(
+        let pointer_over_panel = crate::app::cheat_panel_runtime::pointer_over_panel(
             renderer,
             screen,
             self.input,
@@ -319,7 +319,7 @@ impl TacticalMatchMut<'_> {
             false,
         );
         let mut view = self.presentation_mut();
-        view.flags.pointer_over_cheat_panel = pointer_over_cheat_panel;
+        view.flags.pointer_over_panel = pointer_over_panel;
         view
     }
 

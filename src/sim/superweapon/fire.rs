@@ -1202,7 +1202,9 @@ fn launch(
     match launch_kind {
         // Launch6CC3A3..6CC3AC: the constructor's -1 exits without case
         // effects. ClickFire's ordinary/one-time finish still runs afterwards.
-        SuperWeaponKind::NoEffect => {}
+        SuperWeaponKind::NoEffect | SuperWeaponKind::PsychicGas => {}
+        // DeeZire's PsychicGas has no native gamemd handler; the explicit
+        // parser maps it to this deterministic no-effect launch.
         // Stock Launch has no case for an Ares type: without Ares these do
         // nothing, and Fire_SW has refused them before the click.
         SuperWeaponKind::GenericWarhead

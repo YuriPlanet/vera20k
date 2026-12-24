@@ -1717,6 +1717,12 @@ pub struct ObjectType {
     /// was explicitly given. Default **yes**; stock `rulesmd.ini` opts 17 types
     /// out ("Won't try to pick up own targets").
     pub can_passive_acquire: bool,
+    /// Infantry `Doggie=` is independent of `Fraidycat=` and `NotHuman=`.
+    pub doggie: bool,
+    /// Infantry `DetectionDistance=`, separate from building sensor ranges.
+    pub detection_distance: i32,
+    /// Vehicle `CanBeach=`, retained independently of the movement zone.
+    pub can_beach: bool,
     /// `SprayAttack=` (TechnoType `+0x691`, read at `0x0071491A`, constructor
     /// 0 at `0x00711104`): the passive-acquire gate's AreaFire test reads
     /// weapon slot 0 instead of 1 (`0x0070DD70`).
@@ -3667,5 +3673,63 @@ mod simple_deploy_reader_tests {
             );
             assert!(object.is_simple_deployer && object.deploy_to_land);
         }
+    }
+}
+
+#[cfg(all(test, tests_rules_o_z))]
+mod deezire_compat_tests {
+    use crate::rules::{ini_parser::IniFile, object_type::ObjectCategory, ruleset::RuleSet};
+
+    #[test]
+    fn deezire_compat_reads_independent_infantry_and_vehicle_keys() {
+        let ini = IniFile::from_str(
+            "[InfantryTypes]\n0=TESTDOG\n1=PLAIN\n[VehicleTypes]\n0=TESTCARR\n\
+             [TESTDOG]\nDoggie=yes\nDetectionDistance=8\nCanBeach=yes\nNotHuman=no\nFraidycat=no\n\
+             [PLAIN]\nNotHuman=yes\nFraidycat=yes\n\
+             [TESTCARR]\nCanBeach=yes\nMovementZone=Water\nDoggie=yes\nDetectionDistance=9\n",
+        );
+        let rules = RuleSet::from_ini(&ini).unwrap();
+        let dog = rules
+            .object_in_category(ObjectCategory::Infantry, "TESTDOG")
+            .unwrap();
+        assert!(dog.doggie);
+        assert_eq!(dog.detection_distance, 8);
+        assert!(!dog.not_human && !dog.fraidycat && !dog.can_beach);
+
+        let plain = rules
+            .object_in_category(ObjectCategory::Infantry, "PLAIN")
+            .unwrap();
+        assert!(!plain.doggie);
+        assert!(plain.not_human && plain.fraidycat);
+        assert_eq!(plain.detection_distance, 0);
+
+        let ship = rules
+            .object_in_category(ObjectCategory::Vehicle, "TESTCARR")
+            .unwrap();
+        assert!(ship.can_beach);
+        assert!(!ship.doggie);
+        assert_eq!(ship.detection_distance, 0);
+    }
+
+    #[test]
+    fn deezire_compat_keys_use_exact_case_sensitive_names() {
+        let ini = IniFile::from_str(
+            "[InfantryTypes]\n0=SENTRY\n[VehicleTypes]\n0=SHIP\n\
+             [SENTRY]\nCanPassiveAcquire=no\ndoggie=yes\ndetectiondistance=8\n\
+             [SHIP]\ncanbeach=yes\n",
+        );
+        let rules = RuleSet::from_ini(&ini).unwrap();
+        let guard = rules
+            .object_in_category(ObjectCategory::Infantry, "SENTRY")
+            .unwrap();
+        assert!(guard.can_passive_acquire);
+        assert!(!guard.doggie);
+        assert_eq!(guard.detection_distance, 0);
+        assert!(
+            !rules
+                .object_in_category(ObjectCategory::Vehicle, "SHIP")
+                .unwrap()
+                .can_beach
+        );
     }
 }
