@@ -5,7 +5,7 @@
 //! `unavailable` / `no matching events` reason. Timestamps in the header and
 //! query window are UTC.
 
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", test))]
 use std::io::Read;
 #[cfg(any(target_os = "linux", test))]
 use std::io::{Seek, SeekFrom};
@@ -849,7 +849,7 @@ fn read_capped_chunks<R: std::io::Read>(
     }
 }
 
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+#[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
 fn read_capped<R: std::io::Read>(reader: R, limit: usize) -> Vec<u8> {
     let (sender, receiver) = std::sync::mpsc::channel();
     read_capped_chunks(reader, limit, sender);
