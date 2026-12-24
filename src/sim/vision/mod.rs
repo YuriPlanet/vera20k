@@ -52,6 +52,7 @@ pub use reveal_viewers::RevealViewers;
 mod shroud_knowledge;
 pub mod shroud_knowledge_state;
 mod sight_sources;
+mod unit_fog;
 use sight_sources::SightSourceTable;
 pub mod vision_state;
 pub use cell_reveal::SHROUD_EDGE_LUT;
@@ -807,6 +808,9 @@ pub struct FogState {
     width: u16,
     height: u16,
     by_owner: Planes,
+    /// Per-client sub-cell sight over explored ground. Never serialized.
+    #[serde(skip)]
+    unit_fog: unit_fog::UnitFog,
     /// Pure geometry only; keyed by every argument and never saved/hashed.
     #[serde(skip)]
     border_geometry: BorderGeometry,
@@ -985,11 +989,13 @@ impl FogState {
         let mine = |house: &InternedId| Some(*house) == viewer;
         let Self {
             by_owner: old,
+            mut unit_fog,
             sensors_by_house: mut old_sensors,
             disguise_detect_by_house: mut old_disguise,
             mut cloaked_by_houses,
             ..
         } = reuse;
+        unit_fog.copy_view(&self.unit_fog, viewer);
         // The previous copy's whole-map arrays take the new values in place
         // (`clone_from`), so a copy per tick allocates none of them again.
         let reuse_counts = |old: &mut BTreeMap<InternedId, Vec<i16>>,
@@ -1028,6 +1034,7 @@ impl FogState {
             width: self.width,
             height: self.height,
             by_owner,
+            unit_fog,
             whole_map_revealed_owners: self
                 .whole_map_revealed_owners
                 .iter()
@@ -1685,9 +1692,10 @@ impl FogState {
         id
     }
 
-    /// Native live fog flag, independent of a snapshot's source identity.
+    /// Whether the client draws a frozen picture instead of the live object.
+    /// The local sight override never removes the underlying freeze flag.
     pub fn is_object_fogged(&self, viewer: InternedId, id: u64) -> bool {
-        self.fogged_live_objects.contains(&(viewer, id))
+        self.client_sight(viewer).is_object_fogged(id)
     }
 
     pub fn set_object_fogged(&mut self, viewer: InternedId, id: u64, fogged: bool) {
@@ -2107,10 +2115,10 @@ impl FogState {
         current_player == object_owner || !self.has_sensor_for_house(current_player, rx, ry)
     }
 
-    /// Presentation prepared a view (F10): bump the runtime generation the
-    /// fog mask renderer and minimap dirty-gate on. Queries read the viewer
-    /// plane directly, so there is nothing to copy.
+    /// Invalidate the presentation caches. A viewer change or a switch back
+    /// to the classic style must never inherit another view's unit sight.
     pub fn bump_view_generation(&mut self) {
+        self.unit_fog.viewer = None;
         self.view_generation = self.view_generation.wrapping_add(1);
     }
 
@@ -2189,6 +2197,7 @@ impl FogState {
         self.by_owner
             .get(&owner)
             .is_some_and(|s| s.is_visible(rx, ry))
+            || self.unit_fog_light(owner, rx, ry) >= 128
     }
 
     /// Returns true if the owner (or a friendly ally) has revealed the cell.
@@ -2205,6 +2214,25 @@ impl FogState {
             .is_some_and(|s| s.is_gap_covered(rx, ry))
     }
 
+    /// Visibility for simulation scripts and AI, even if a client is drawing
+    /// the same house with extra sight over explored terrain.
+    pub fn simulation_sight(&self, viewer: InternedId) -> ObjectSight<'_> {
+        ObjectSight {
+            fog: self,
+            viewer,
+            units: None,
+        }
+    }
+
+    /// Visibility for the screen, input and local interface modules.
+    pub fn client_sight(&self, viewer: InternedId) -> ObjectSight<'_> {
+        ObjectSight {
+            fog: self,
+            viewer,
+            units: Some(&self.unit_fog),
+        }
+    }
+
     /// Whether the viewer sees objects at this map cell. Sight and hostile
     /// gaps are written to the flat shroud lattice. Look up the cell at its
     /// floor height, as MapClass::IsShrouded (0x00586360) does. Under fog of
@@ -2217,33 +2245,8 @@ impl FogState {
         current_sight_only: bool,
         terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     ) -> bool {
-        let Some(view) = self.by_owner.get(&viewer) else {
-            return false;
-        };
-        let required = if current_sight_only {
-            FLAG_VISIBLE
-        } else {
-            FLAG_REVEALED
-        };
-        let shown = |x, y| {
-            view.index(x, y)
-                .is_some_and(|i| view.cells[i] & (required | FLAG_GAP_COVERED) == required)
-        };
-        let Some(terrain) = terrain else {
-            return shown(rx, ry);
-        };
-        let (first, next) = cell_shroud_lattice(terrain, (rx, ry));
-        let sees = |cell| match cell {
-            crate::map::cell_index::NativeCellIdentity::Real(index) => {
-                let (x, y) = terrain
-                    .native_cell_coord(crate::map::cell_index::NativeCellIdentity::Real(index));
-                shown(x as u16, y as u16)
-            }
-            crate::map::cell_index::NativeCellIdentity::Dummy => {
-                !current_sight_only && self.is_dummy_ground_unshrouded(viewer)
-            }
-        };
-        sees(first) || next.is_some_and(sees)
+        self.client_sight(viewer)
+            .shows_objects_at(rx, ry, current_sight_only, terrain)
     }
 
     /// Returns true if the cell is covered by a friendly gap generator for this owner.
@@ -2952,6 +2955,15 @@ impl CellLevels<'_> {
             Self::Terrain(terrain) => terrain.cell(x, y).map_or(0, |cell| cell.level),
         }
     }
+
+    /// Test the obstruction above the ground plane. Off-map samples do
+    /// not block the sight walk. The terrain level is a signed byte here.
+    fn blocks_sight(self, at: [i32; 2], size: [u16; 2], viewer_level: i32) -> bool {
+        let [x, y] = at;
+        (0..i32::from(size[0])).contains(&x)
+            && (0..i32::from(size[1])).contains(&y)
+            && i32::from(self.level(x as u16, y as u16, size[0]) as i8) > viewer_level + 3
+    }
 }
 
 /// The cells `MapClass::RevealArea @ 0x005678E0` hands its leaf, in its
@@ -3078,13 +3090,8 @@ pub fn extend_reveal_cells(
             if reveal_by_height && let Some(levels) = height_grid {
                 let obs_x = rx + mdx + 2 + z_shift;
                 let obs_y = ry + mdy + 2 + z_shift;
-                if obs_x >= 0 && obs_x < w && obs_y >= 0 && obs_y < h {
-                    // Original567CB5 MOVSX reads Cell+11B as a signed byte.
-                    let obs_level =
-                        i32::from(levels.level(obs_x as u16, obs_y as u16, width) as i8);
-                    if viewer_level + 3 < obs_level {
-                        return; // terrain blocks LOS
-                    }
+                if levels.blocks_sight([obs_x, obs_y], [width, height], viewer_level) {
+                    return;
                 }
             }
             cells.push((rx as u16, ry as u16));
@@ -3480,6 +3487,84 @@ pub fn coordinate_is_shrouded(
     open: &impl Fn(crate::map::cell_index::NativeCellIdentity) -> Result<bool, String>,
 ) -> Result<bool, String> {
     raised_cells_all(cells, point, |cell| open(cell).map(|open| !open))
+}
+
+/// The house and sight source are chosen together for each object query.
+/// Simulation queries always use the underlying sight and freeze flags.
+#[derive(Clone, Copy)]
+pub struct ObjectSight<'a> {
+    fog: &'a FogState,
+    viewer: InternedId,
+    units: Option<&'a unit_fog::UnitFog>,
+}
+
+impl<'a> ObjectSight<'a> {
+    pub fn viewer(self) -> InternedId {
+        self.viewer
+    }
+
+    pub fn fog(self) -> &'a FogState {
+        self.fog
+    }
+
+    pub fn is_object_fogged(self, id: u64) -> bool {
+        self.fog.fogged_live_objects.contains(&(self.viewer, id))
+            && !self
+                .units
+                .is_some_and(|units| units.shows_live(self.viewer, id))
+    }
+
+    pub fn shows_objects_at(
+        self,
+        rx: u16,
+        ry: u16,
+        current_sight_only: bool,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    ) -> bool {
+        let Some(view) = self.fog.by_owner.get(&self.viewer) else {
+            return false;
+        };
+        let required = if current_sight_only {
+            FLAG_VISIBLE
+        } else {
+            FLAG_REVEALED
+        };
+        let shown = |x, y| {
+            view.index(x, y).is_some_and(|i| {
+                let flags = view.cells[i];
+                flags & (required | FLAG_GAP_COVERED) == required
+                    || (current_sight_only
+                        && self
+                            .units
+                            .is_some_and(|units| units.at(self.viewer, i, flags) >= 128))
+            })
+        };
+        on_shroud_lattice(terrain, (rx, ry), shown, || {
+            !current_sight_only && self.fog.is_dummy_ground_unshrouded(self.viewer)
+        })
+    }
+}
+
+/// Read one ground position through the same elevation projection for
+/// picked objects, radar contacts, and the footprints of frozen buildings.
+fn on_shroud_lattice(
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    cell: (u16, u16),
+    shown: impl Fn(u16, u16) -> bool,
+    dummy: impl Fn() -> bool,
+) -> bool {
+    let Some(terrain) = terrain else {
+        return shown(cell.0, cell.1);
+    };
+    let (first, next) = cell_shroud_lattice(terrain, cell);
+    let sees = |id| match id {
+        crate::map::cell_index::NativeCellIdentity::Real(_) => {
+            let (x, y) = terrain.native_cell_coord(id);
+            shown(x as u16, y as u16)
+        }
+        crate::map::cell_index::NativeCellIdentity::Dummy => dummy(),
+    };
+    sees(first) || next.is_some_and(sees)
 }
 
 /// The native cells for a read-only view of a map cell's ground centre. At

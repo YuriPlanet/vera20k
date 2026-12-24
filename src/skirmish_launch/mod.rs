@@ -901,6 +901,15 @@ impl Default for SessionOptions {
 }
 
 impl SkirmishLaunchOptions {
+    /// A fresh battle with fog starts with known terrain. Apply this only
+    /// when committing a new match so the replay records its initial state
+    /// and resumed games keep their own discovery.
+    pub fn apply_fog_start(&mut self) {
+        if self.fog_of_war {
+            self.shroud = false;
+        }
+    }
+
     pub fn room_options(&self) -> RoomOptions {
         RoomOptions {
             bridges_destroyable: self.bridges_destroyable,

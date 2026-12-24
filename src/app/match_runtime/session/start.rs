@@ -386,6 +386,9 @@ impl MatchSession {
             launch.opponents.clear();
             launch.ai_player_count = 0;
             launch.use_live_house_rows();
+        } else {
+            // Every peer freezes the host's choice before loading or recording.
+            launch.options.apply_fog_start();
         }
         let startup = crate::app::match_bootstrap::PreparedNetworkStartup::new(
             launch,

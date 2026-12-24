@@ -499,6 +499,7 @@ pub(crate) fn update_repair_and_power(
     power_states: &PowerStates,
     alpha_shapes: &mut AlphaShapes,
     triggers: &TriggerRuntime,
+    debug_tools: &crate::sim::world::gated::DebugTools,
     rules: &RuleSet,
     id: u64,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
@@ -529,7 +530,10 @@ pub(crate) fn update_repair_and_power(
             ) {
                 return;
             }
-        } else {
+        } else if !crate::sim::cheats::debug_flags_for(session, debug_tools, houses, owner).auto_repair
+        {
+            // Custom IQ rules can enable this paid start for a human house.
+            // Keep the low-credit sale decision independent of the trainer.
             auto_repair_start(
                 &mut *substrate,
                 &*interner,
@@ -606,6 +610,7 @@ impl Simulation {
             &self.power_states,
             &mut self.alpha_shapes,
             &self.trigger_runtime,
+            &self.debug_tools,
             rules,
             id,
             registry,

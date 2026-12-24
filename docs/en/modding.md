@@ -24,6 +24,33 @@ and never change your original game installation.
 
 ---
 
+## Try the Trade Center mod
+
+Desktop releases include **Trade Center** as an optional mod. Open **Options → Mods**,
+choose **Trade Center**, then **Use This Mod**. Start a skirmish as an Allied country.
+Build a power plant, an Ore Refinery and an Airforce Command HQ. The Trade Center
+then appears on the buildings tab. It costs $1,500, uses 25 power and has 750 HP
+with steel armour. Only Allied countries can build one.
+
+Select your finished Trade Center to open **Treasury**. Drag the drawer up to
+open a floating window, or drag its title bar back to the command bar to dock it.
+Use **Market** to lend or borrow and **Holdings** to sell a bond or repay a loan.
+You can hold six contracts. They stay with you if the bank is sold or captured.
+
+The fixed rate applies for the entire term. **None** in the floating column
+means fixed only. A number, including **+0.0%**, adds the current market rate
+to the fixed rate. That part can change during the term. Both rates are per
+game minute on face value. The price of a fixed bond generally rises when
+market rates fall. Holding it to maturity returns its face value.
+
+Choose **No mod** to return to the original game. The game installs the release copy
+in `Mods/BullionVault` once, leaving any existing folder alone.
+
+To restore a deleted copy, choose **Open Mods Folder**, then quit the game. Show hidden
+files in that folder, remove only `.BullionVault.installed`, and start the game again.
+You can also import the release ZIP directly with **Add Mod**.
+See [the mod source and build instructions](https://github.com/YuriPlanet/vera20k/tree/main/tools/bullion_vault).
+
 ## Quick start: make your first mod
 
 The fastest way to start is **New Mod** inside the game. It copies the original game's core
@@ -195,7 +222,7 @@ folder — so any mod made to drop into a YR install works from its own folder h
 | `mod.ini` | Optional display metadata, custom INI/archive filenames, and `[Extensions]` requirements. See [`mod.ini`](#modini). |
 | `strings.ini`, `strings.<language>.ini` | Overrides individual game texts without replacing `ra2md.csf`. Client-only. See [Changing the game's text](#changing-the-games-text). |
 | `veraui.ini` | Custom match HUD layout and `[VeraStatus]` unit overlays. Client-only. See [interface layout](interface-layout.md). |
-| `veraprofile.json` | Optional recommended [Play Profile](play-profiles.md#mod-shipped-play-profiles) (Skirmish menu visibility, rules, HUD, and visual defaults) automatically activated when the mod launches and reverted when returning to vanilla. Client-only. |
+| `veraprofile.json` | Legacy [Play Profile](play-profiles.md). The game ignores this file when loading a mod. |
 | Modern media (`.png`/`.webp`, `.glb`, `.opus`, `.webm`) | Replaces classic sprites, models, audio, and fullscreen/radar movies. See [Art, 3D models, audio, movies, and UI](#art-3d-models-audio-movies-and-ui). |
 | `hd_art/pack/` | Client-only 2x/4x HD battlefield and sidebar art pack. See [HD art](hd-art.md). |
 | `widescreen/` | Widescreen menu, loading, and score screen PNGs. See [widescreen pictures](widescreen.md). |
@@ -313,11 +340,10 @@ Key things VERA20k adds for rules and AI modders:
 - **Computer opponents** use your mod’s AI scripts at Easy, Medium and Brutal.
   Selecting [VERA AI](vera-ai.md#which-rules-apply) explicitly starts the adaptive
   commander. The legacy `[General] VeraAI=` setting only affects historical controllers.
-- **INI directives (`[#include]` and `$Inherits`):** When Ares is active at startup (via
-  `ares.mix`, `mod.ini` `[Extensions] Ares=yes`, or Ares set to **On**), you can modularize
-  large INIs with `[#include]` and `$Inherits` section inheritance, and debug expansions with
-  `asset ini-expand`. (In non-Ares games, those directives are ignored; Phobos `[$Include]`
-  is not enabled yet.) See [INI directives](ini-directives.md).
+- **INI directives** let a mod extend the player's own files. Every build supports
+  `[$Include]` and `$Inherits=`. Trade Center lists `rulesmd.ini` first and its own
+  `vault-rules.ini` second so the bank can use the existing rules. When Ares is active,
+  `[#include]` works in documents without `[$Include]`. See [INI directives](ini-directives.md).
 - **Large-map & AI rules keys:**
   - `[General] AINearestEnemy=yes` — makes free-for-all AI pick the nearest enemy instead of
     ganging up on the human player ([ai-nearest-enemy.md](ai-nearest-enemy.md)).

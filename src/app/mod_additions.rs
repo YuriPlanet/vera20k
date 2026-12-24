@@ -79,8 +79,9 @@ pub struct MapAdditions {
 }
 
 impl MapAdditions {
-    /// Paste the selected client mode's code into the authored map through
-    /// the same merge as other additions. The client may also ask for map
+    /// Paste the selected client mode's code and any default-enabled
+    /// `GameOptions.ini` map-code files into the authored map through the
+    /// same merge as other additions. The client may also ask for map
     /// object replacement or another mode-dependent INI. Those are not a
     /// plain INI merge and must not be silently ignored.
     pub fn client_mode(
@@ -91,10 +92,27 @@ impl MapAdditions {
         let Some(client) = assets.client_install() else {
             return Ok(None);
         };
+        // Launchers may pass a relative catalog key or an absolute map path.
+        // Normalize separators before resolving paths, including on Unix.
+        let normalized = map.replace('\\', "/");
+        let relative = assets.mod_dir().and_then(|root| {
+            let root = file_system::canonicalize(root).ok()?;
+            let candidate = if Path::new(map).is_absolute() {
+                Path::new(map)
+            } else {
+                Path::new(&normalized)
+            };
+            let path = file_system::canonicalize(root.join(candidate))
+                .or_else(|_| file_system::canonicalize(candidate))
+                .ok()?;
+            let name = path.strip_prefix(&root).ok()?;
+            Some(name.to_string_lossy().replace('\\', "/"))
+        });
+        let normalized_map = relative.as_deref().unwrap_or(&normalized);
         let Some(map) = client
             .maps
             .iter()
-            .find(|entry| entry.file_name.eq_ignore_ascii_case(map))
+            .find(|entry| entry.file_name.eq_ignore_ascii_case(normalized_map))
         else {
             return Ok(None);
         };
@@ -133,35 +151,49 @@ impl MapAdditions {
                 "This map does not support the {mode_name} mode. Choose another map or mode."
             ));
         }
-        let Some(path) = client
+        let mut paths = Vec::new();
+        if let Some(path) = client
             .modes
             .iter()
             .find(|entry| entry.name.eq_ignore_ascii_case(mode_name))
             .and_then(|entry| entry.map_code.as_deref())
-        else {
-            return Ok(None);
-        };
-        let file = read_file(path)
-            .map_err(|error| format!("Could not read map code from {}: {error}", path.display()))?;
-        if [
-            "GameModeIncludes",
-            "ReplaceMapAircraft",
-            "ReplaceMapInfantry",
-            "ReplaceMapUnits",
-            "ReplaceMapStructures",
-            "ReplaceMapTerrain",
-        ]
-        .iter()
-        .any(|section| file.section(section).is_some())
         {
-            return Err(format!(
-                "The {mode_name} mode uses map code this build cannot apply. Choose another mode."
-            ));
+            paths.push(path);
         }
-        Ok(Some(Self {
-            names: vec![path.display().to_string()],
-            files: vec![file],
-        }))
+        for option_path in &client.default_option_code {
+            let option_path = option_path.as_path();
+            if !paths.contains(&option_path) {
+                paths.push(option_path);
+            }
+        }
+        if paths.is_empty() {
+            return Ok(None);
+        }
+        let mut names = Vec::with_capacity(paths.len());
+        let mut files = Vec::with_capacity(paths.len());
+        for path in paths {
+            let file = read_file(path).map_err(|error| {
+                format!("Could not read map code from {}: {error}", path.display())
+            })?;
+            if [
+                "GameModeIncludes",
+                "ReplaceMapAircraft",
+                "ReplaceMapInfantry",
+                "ReplaceMapUnits",
+                "ReplaceMapStructures",
+                "ReplaceMapTerrain",
+            ]
+            .iter()
+            .any(|section| file.section(section).is_some())
+            {
+                return Err(format!(
+                    "The {mode_name} mode uses map code this build cannot apply. Choose another mode."
+                ));
+            }
+            names.push(path.display().to_string());
+            files.push(file);
+        }
+        Ok(Some(Self { names, files }))
     }
 
     /// The additions of the mod in `dir`; `None` when the folder holds none,
@@ -292,13 +324,27 @@ mod tests {
     fn an_extracted_client_folder_supplies_skirmish_maps_and_mode_code() {
         let install = audio_test_install("asset-client-catalog");
         let mod_dir = TestDirectory::new("extracted-client");
-        for dir in ["Resources", "INI/Map Code", "Maps/Standard"] {
+        for dir in [
+            "Resources",
+            "INI/Map Code",
+            "INI/Game Options",
+            "Maps/Standard",
+        ] {
             std::fs::create_dir_all(mod_dir.path().join(dir)).unwrap();
         }
         for (file, data) in [
             (
                 "Resources/ClientDefinitions.ini",
                 "[Settings]\nMPMapsPath=INI\\maps.ini\n",
+            ),
+            (
+                "Resources/GameOptions.ini",
+                "[SkirmishLobby]\nCheckBoxes=chkStolenTech\n\
+                 [chkStolenTech]\nChecked=True\nCustomIniPath=INI\\Game Options\\Stolen Tech.ini\n",
+            ),
+            (
+                "INI/Game Options/Stolen Tech.ini",
+                "[GACNST]\nSpyable=yes\n",
             ),
             (
                 "INI/maps.ini",
@@ -361,6 +407,21 @@ mod tests {
                 .section_or_empty("General")
                 .read_bool("TeamRetaliate", true)
         );
+        assert!(
+            code.files()[1]
+                .section_or_empty("GACNST")
+                .read_bool("Spyable", false)
+        );
+        let abs_map = mod_dir.path().join(&map.file_name);
+        let absolute = abs_map.to_str().unwrap();
+        for path in [absolute, &absolute.replace('/', "\\"), r"Maps\Standard\delta.map"] {
+            let code = MapAdditions::client_mode(&assets, path, &mode).unwrap().unwrap();
+            assert_eq!(code.files().len(), 2);
+            assert!(code.files()[1].section_or_empty("GACNST").read_bool("Spyable", false));
+        }
+        let external = install.path().join("delta.map");
+        std::fs::write(&external, "[Map]\n").unwrap();
+        assert!(MapAdditions::client_mode(&assets, external.to_str().unwrap(), &mode).unwrap().is_none());
         mode.map_filter = "clientonly".to_string();
         assert!(MapAdditions::client_mode(&assets, &map.file_name, &mode).is_err());
     }

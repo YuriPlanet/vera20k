@@ -39,7 +39,7 @@ use crate::sim::vision::FogState;
 use std::collections::HashMap;
 
 use super::compose::{RadarCompositor, RadarStore, RadarVisibility};
-use super::current_cell::CurrentRadarCellAuthority;
+use super::current_cell::{CurrentRadarCellAuthority, OverlayFog};
 use super::events::{ClientRadarEvents, RadarEventSource};
 use super::geometry::NativeRadarSurfaceGeometry;
 use super::hd::HdRadar;
@@ -292,6 +292,7 @@ pub struct MinimapRenderer {
     last_conceal_unseen: bool,
     /// The drained simulation radar marks this minimap has not uploaded yet.
     radar_terrain_backlog: RadarTerrainBacklog,
+    overlay_fog: OverlayFog,
     pub(super) playfield_bounds: Option<PlayfieldBounds>,
     installed_playfield_authority: Option<PlayfieldAuthorityStamp>,
     /// Client-local +0x423/discovery cache; never snapshot/hash authority.
@@ -393,6 +394,7 @@ impl MinimapRenderer {
             last_relation_color_generation: u64::MAX,
             last_conceal_unseen: false,
             radar_terrain_backlog: RadarTerrainBacklog::default(),
+            overlay_fog: OverlayFog::default(),
             playfield_bounds,
             installed_playfield_authority: Some(PlayfieldAuthorityStamp {
                 bounds: playfield_bounds,
@@ -479,6 +481,7 @@ impl MinimapRenderer {
         self.world_height = projection.world_height;
         self.terrain_pixels = projection.terrain_pixels;
         self.overlay_pixels = projection.overlay_pixels;
+        self.overlay_fog = OverlayFog::default();
         self.map_offset_x = projection.map_offset_x;
         self.map_offset_y = projection.map_offset_y;
         self.map_pixel_w = projection.map_pixel_w;
@@ -539,6 +542,15 @@ impl MinimapRenderer {
         self.radar_terrain_backlog.extend(cells);
     }
 
+    pub fn queue_fog_overlays(
+        &mut self,
+        entries: &[crate::map::overlay::OverlayEntry],
+        rules: &RuleSet,
+    ) {
+        self.overlay_fog
+            .queue_new_overlays(entries, rules, &mut self.radar_terrain_backlog);
+    }
+
     pub fn queue_radar_visibility_marks(&mut self, marks: RadarVisibilityMarks) {
         self.pending_visibility.merge(marks);
     }
@@ -551,6 +563,7 @@ impl MinimapRenderer {
         // timeline, so that timeline's undrawn marks go too.
         self.last_radar_terrain_dirty_generation = u64::MAX;
         self.radar_terrain_backlog.clear();
+        self.overlay_fog = OverlayFog::default();
         self.pending_visibility = RadarVisibilityMarks::default();
         self.previous_border_pixels.clear();
         self.pending_beacon_rects.clear();
@@ -638,6 +651,15 @@ impl MinimapRenderer {
         {
             return None;
         }
+        let sight = local_owner
+            .filter(|_| conceal_unseen && !full_visibility)
+            .map(|viewer| fog.client_sight(viewer));
+        let authority = CurrentRadarCellAuthority::new(resolved_terrain, overlay_grid, rules)
+            .with_overlay_fog(
+                sight,
+                &mut self.overlay_fog,
+                &mut self.radar_terrain_backlog,
+            );
         let staged_radar_terrain_update = stage_radar_terrain_dirty_generation(
             RadarTerrainUpdateLayers {
                 base_rgba: &mut self.base_terrain_rgba,
@@ -647,7 +669,7 @@ impl MinimapRenderer {
                 native_terrain: &mut self.native_radar_terrain,
                 playfield: self.playfield_bounds,
             },
-            CurrentRadarCellAuthority::new(resolved_terrain, overlay_grid, rules),
+            authority,
             self.structural_bridge_radar_color,
             overlay_radar_colors,
             self.radar_terrain_backlog.cells(),

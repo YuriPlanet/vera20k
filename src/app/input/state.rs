@@ -1235,6 +1235,15 @@ impl MatchInputState {
         self.building_placement_preview = None;
     }
 
+    /// Arm the foundation placement cursor for an offline Cheat Panel
+    /// building order (no factory product behind it).
+    pub fn arm_cheat_building_placement(&mut self, type_id: String, owner: InternedId) {
+        self.building_placement_preview = None;
+        self.targeting_mode = Some(crate::app::types::TargetingMode::cheat_building_placement(
+            type_id, owner,
+        ));
+    }
+
     pub fn follow_super_selection_writes(
         &mut self,
         events: &[crate::sim::world::SimSoundEvent],
@@ -1494,6 +1503,16 @@ impl MatchInputState {
             return None;
         };
         target.product_id().map(|_| target.owner())
+    }
+
+    /// Cheat cursors have a recipient but cannot issue factory placement orders.
+    pub fn cheat_building_owner(&self) -> Option<InternedId> {
+        let target = self.building_placement_view().current?;
+        target.is_cheat().then(|| target.owner())
+    }
+
+    pub fn cheat_building_placement(&self) -> bool {
+        self.cheat_building_owner().is_some()
     }
 
     /// DispatchPointerExpired7258D0 clears a matching current product
@@ -1844,18 +1863,20 @@ impl MatchInputState {
             &[],
         );
         let alive = |id: &u64| simulation.entities().get(*id).is_some();
-        let targeting = self.targeting_mode.as_ref().map(|mode| match mode {
-            crate::app::types::TargetingMode::BuildingPlacement(target) => {
-                SavedTargeting::BuildingPlacement {
+        // A pending cheat order is transient. Its cursor must disappear with it.
+        let targeting = match self.targeting_mode.as_ref() {
+            Some(crate::app::types::TargetingMode::BuildingPlacement(target)) if !target.is_cheat() => {
+                Some(SavedTargeting::BuildingPlacement {
                     type_id: target.type_id().to_owned(),
                     product_id: target.product_id().filter(alive),
                     owner: simulation.interner().resolve(target.owner()).to_owned(),
-                }
+                })
             }
-            crate::app::types::TargetingMode::SuperWeapon(name) => {
-                SavedTargeting::SuperWeapon(name.clone())
+            Some(crate::app::types::TargetingMode::SuperWeapon(name)) => {
+                Some(SavedTargeting::SuperWeapon(name.clone()))
             }
-        });
+            _ => None,
+        };
         SavedLocalView::new(
             self.view_bookmarks.saved_cells(),
             order,

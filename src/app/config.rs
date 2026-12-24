@@ -5,6 +5,7 @@
 //! after.
 
 use crate::render::locomotor_visual::HighTerrainLift;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::util::config::GameConfig;
 use crate::util::play_profiles::ActiveModProfile;
 
@@ -56,11 +57,14 @@ impl Config {
         self.active_mod_profile.as_ref()
     }
 
-    /// Client presentation preference; the simulation never reads this option.
-    pub fn translucent_fog_enabled(&self) -> bool {
-        self.game_config
-            .as_ref()
-            .is_some_and(|config| config.graphics.translucent_fog)
+    /// The room or skirmish sets the default for every player. The local
+    /// preference can still enable translucent rendering in other games.
+    pub fn translucent_fog_enabled(&self, session: &ScenarioSession) -> bool {
+        session.uses_match_fog()
+            || self
+                .game_config
+                .as_ref()
+                .is_some_and(|config| config.graphics.translucent_fog)
     }
 
     /// Where buildings on high terrain draw and are picked (`[VERA]

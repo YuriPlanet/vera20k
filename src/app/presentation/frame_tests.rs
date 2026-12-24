@@ -570,3 +570,129 @@ fn translucent_fog_concealment_captures_multi_cell_building_fog_for_presentation
         "ground shroud at shrouded anchor cell still conceals after FogOfWar drops"
     );
 }
+
+#[test]
+fn translucent_fog_extends_mobile_sight_on_known_ground_in_skirmish_lan_and_online() {
+    use crate::app::match_runtime::tactical_queries::translucent_fog_conceals_entity;
+    use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+    use crate::sim::scenario_session::ScenarioGameMode;
+    use crate::sim::vision::{FogState, SightAdmission};
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Clear]\nBuildable=yes\n[VehicleTypes]\n0=HTNK\n[BuildingTypes]\n0=GAPOWR\n\
+         [HTNK]\nStrength=400\nSpeed=5\n[GAPOWR]\nStrength=600\nFoundation=2x2\n",
+    ))
+    .unwrap();
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 1, 64);
+    let viewer = sim.intern("Americans");
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(viewer));
+    sim.session_mut_for_test()
+        .game_options_mut_for_test()
+        .fog_of_war = true;
+    let mut spawn = |kind, owner, x, y| sim.spawn_object(kind, owner, x, y, 0, &rules).unwrap();
+    let scout = spawn("HTNK", "Americans", 20, 32);
+    let base = spawn("GAPOWR", "Americans", 11, 31);
+    let near = spawn("HTNK", "Russians", 29, 32);
+    let far = spawn("HTNK", "Russians", 31, 32);
+    let building = spawn("GAPOWR", "Russians", 18, 41);
+    let hidden = |sim: &Simulation, id| {
+        translucent_fog_conceals_entity(sim, viewer, sim.entities().get(id).unwrap())
+    };
+    // Both sources have sight 8. Retain only the origin for each so the
+    // extended view is the only way to see any of the targets.
+    let mut fog = FogState::new(64, 64);
+    for (id, x, y) in [(scout, 20, 32), (base, 11, 31)] {
+        fog.retain_sight_admission(
+            id,
+            viewer,
+            SightAdmission {
+                latched: true,
+                owner: viewer,
+                origin: (x, y, 0),
+                radius: 8,
+                cells: vec![(x, y)],
+            },
+            false,
+        );
+    }
+    for (x, y) in [
+        (2, 31),
+        (29, 32),
+        (30, 32),
+        (31, 32),
+        (18, 41),
+        (19, 41),
+        (18, 42),
+        (19, 42),
+    ] {
+        fog.set_ground_bits_for_test(viewer, x, y, 0x08);
+        fog.set_cell_object_fogged_for_test(viewer, (x, y), true);
+    }
+    fog.set_object_fogged_for_test(viewer, building, true);
+    *sim.fog_mut_for_test() = fog;
+
+    let config = crate::app::config::Config::new(None);
+    sim.session_mut_for_test()
+        .set_game_mode(ScenarioGameMode::Campaign);
+    assert!(!config.translucent_fog_enabled(sim.session()));
+    sim.prepare_match_fog_view("Americans", &rules);
+    assert!(!sim.fog().is_cell_visible(viewer, 30, 32));
+
+    for mode in [
+        ScenarioGameMode::Skirmish,
+        ScenarioGameMode::Lan,
+        ScenarioGameMode::Wol,
+    ] {
+        // A slot-based launch can still have campaign discovery rules.
+        sim.session_mut_for_test()
+            .game_options_mut_for_test()
+            .fog_of_war = true;
+        sim.session_mut_for_test().install_admission(
+            mode,
+            None,
+            mode.stock_rule_policy(None)
+                .with_uses_campaign_discovery(true),
+        );
+        assert!(!config.translucent_fog_enabled(sim.session()));
+        sim.prepare_match_fog_view("Americans", &rules);
+        assert!(!sim.fog().is_cell_visible(viewer, 30, 32));
+
+        sim.session_mut_for_test().set_game_mode(mode);
+        assert!(hidden(&sim, near) && hidden(&sim, building));
+        assert!(config.translucent_fog_enabled(sim.session()));
+        sim.prepare_match_fog_view("Americans", &rules);
+        assert!(sim.fog().is_cell_visible(viewer, 30, 32));
+        assert!(
+            !sim.fog().is_cell_visible(viewer, 2, 31),
+            "building sight stays at 8"
+        );
+        assert!(!hidden(&sim, near) && hidden(&sim, far));
+        assert!(!hidden(&sim, building) && !sim.fog().is_object_fogged(viewer, building));
+        assert!(
+            sim.fog()
+                .simulation_sight(viewer)
+                .is_object_fogged(building)
+        );
+        assert!(!sim.fog().is_cell_revealed(viewer, 28, 32));
+        assert!(!sim.fog().is_cell_visible(viewer, 28, 32));
+
+        // Losing the scout restores the remembered building and hides the tank.
+        let sight = sim
+            .fog_mut_for_test()
+            .take_sight_admission(scout, viewer, false)
+            .unwrap();
+        sim.prepare_match_fog_view("Americans", &rules);
+        assert!(hidden(&sim, near) && hidden(&sim, building));
+        assert!(sim.fog().is_object_fogged(viewer, building));
+
+        sim.fog_mut_for_test()
+            .retain_sight_admission(scout, viewer, sight, false);
+        sim.session_mut_for_test()
+            .game_options_mut_for_test()
+            .fog_of_war = false;
+        assert!(!config.translucent_fog_enabled(sim.session()));
+        sim.prepare_match_fog_view("Americans", &rules);
+        assert!(!sim.fog().is_cell_visible(viewer, 30, 32));
+    }
+}

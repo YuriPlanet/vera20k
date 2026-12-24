@@ -780,6 +780,9 @@ fn skirmish_command(state: &mut AppState, line: &str) -> Result<String, &'static
         SkirmishCommand::TogglePower => {
             skirmish_toggle_infinite_power(&mut state.match_state, &state.settings)
         }
+        SkirmishCommand::ToggleRepair => {
+            skirmish_toggle_auto_repair(&mut state.match_state, &state.settings)
+        }
         SkirmishCommand::Elite => {
             skirmish_promote_selected(&mut state.match_state, &state.settings)
         }
@@ -789,18 +792,42 @@ fn skirmish_command(state: &mut AppState, line: &str) -> Result<String, &'static
                 .sim_runtime
                 .home_runtime()
                 .ok_or("VERA:CheatUnavailable")?;
-            let unit = crate::sim::skirmish_cheats::skirmish_spawn_type(
+            let object = crate::sim::skirmish_cheats::skirmish_placeable_type(
                 &rt.resources.rules,
                 order.type_id(),
                 order.count(),
             )?;
             let prompt = crate::i18n::tr_fill(
                 "VERA:CheatChooseSpawnCell",
-                &[("count", &order.count()), ("unit", &unit.id)],
+                &[("count", &order.count()), ("unit", &object.id)],
             );
             // A button held while typing cannot confirm the new order.
             state.match_state.input.cancel_tactical_drag();
             crate::app::input::chrome_input::cancel(&mut state.match_state.match_presentation);
+            if state
+                .match_state
+                .input
+                .targeting_mode()
+                .and_then(crate::app::types::TargetingMode::as_super_weapon)
+                .is_some()
+            {
+                state.match_state.input.clear_targeting_mode();
+                state
+                    .match_state
+                    .input
+                    .armed_super_weapon_building_mut()
+                    .clear();
+            }
+            if object.category == crate::rules::object_type::ObjectCategory::Building {
+                if let Some(owner) = rt.simulation.session().current_house() {
+                    state
+                        .match_state
+                        .input
+                        .arm_cheat_building_placement(object.id.clone(), owner);
+                }
+            } else {
+                state.match_state.input.clear_targeting_mode();
+            }
             *state.match_state.input.skirmish_spawn_slot_mut() = Some(order);
             Ok(prompt)
         }
@@ -1060,6 +1087,17 @@ fn skirmish_toggle_infinite_power(
     })
 }
 
+/// `/repair` keeps the local house's damaged structures healing every tick.
+fn skirmish_toggle_auto_repair(
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
+) -> Result<String, &'static str> {
+    skirmish_edit_trainer_flags(match_state, settings, |flags| {
+        flags.auto_repair = !flags.auto_repair;
+        format!("Auto repair: {}", on_off(flags.auto_repair))
+    })
+}
+
 /// `/money` without an amount toggles the infinite-money top-up; a target of
 /// the maximum keeps the balance from ever running short.
 fn skirmish_toggle_infinite_money(
@@ -1151,6 +1189,9 @@ fn cancel_skirmish_spawn(
     if match_state.input.skirmish_spawn_slot_mut().take().is_none() {
         return false;
     }
+    if match_state.input.cheat_building_placement() {
+        match_state.input.clear_targeting_mode();
+    }
     match_state.input.tactical_mouse_mut().release();
     let cancelled = crate::i18n::tr("VERA:CheatSpawnCancelled");
     match_state.cheat_panel_mut().set_status(cancelled.clone());
@@ -1214,6 +1255,9 @@ fn skirmish_spawn_mouse(state: &mut AppState, button: MouseButton, pressed: bool
             let result = place_skirmish_spawn(state);
             if !matches!(result, Err("VERA:CheatPointAtMap")) {
                 *state.match_state.input.skirmish_spawn_slot_mut() = None;
+                if state.match_state.input.cheat_building_placement() {
+                    state.match_state.input.clear_targeting_mode();
+                }
             }
             let feedback = result.unwrap_or_else(crate::i18n::tr);
             state
@@ -2570,6 +2614,25 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
             state.platform.window.request_redraw();
             return;
         }
+    }
+    // A client module's node that holds the pointer (`Draggable`, RFC 0001
+    // section 10) takes the whole move: the sidebar under it hovers nothing.
+    if crate::app::ui_modules::holds_pointer(&state.match_state.ui_modules)
+        && !state.match_state.paused()
+        && !state.match_state.is_input_locked()
+    {
+        crate::app::ui_modules::pointer_moved(
+            &state.platform,
+            &state.renderer,
+            state.frontend.chrome.screen(),
+            &mut state.match_state.ui_modules,
+            &state.match_state.input,
+            &state.match_state.sim_runtime,
+            &state.match_state.match_presentation,
+            &state.settings,
+        );
+        state.platform.window.request_redraw();
+        return;
     }
     // The chrome's hover and its held button's pushed look follow the
     // cursor (G7, G22 rows 2/3), the layout edit mode included.

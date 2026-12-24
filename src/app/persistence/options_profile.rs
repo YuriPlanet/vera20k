@@ -576,8 +576,9 @@ pub struct RetailOptionsProfile {
     /// under it and a pop-up when it gains one. Client presentation only.
     /// Default on.
     upgrade_symbols: bool,
-    /// Active Play Profile. Empty selects Basic.
+    /// Keep the previous selection for compatibility. Loading it does not enable profiles.
     active_profile: String,
+    play_profiles_enabled: bool,
 }
 
 /// The two process-start products obtained from one physical `VERA.INI`
@@ -731,6 +732,7 @@ impl Default for RetailOptionsProfile {
             placement_preview: false,
             upgrade_symbols: true,
             active_profile: String::new(),
+            play_profiles_enabled: false,
         }
     }
 }
@@ -2192,6 +2194,15 @@ impl RetailOptionsProfile {
     /// Update `[VERA] UpgradeSymbols=`.
     pub fn set_upgrade_symbols(&mut self, on: bool) {
         self.upgrade_symbols = on;
+    }
+
+    /// Session-only opt-in for explicit profile captures. Never read from player settings.
+    pub fn enable_play_profiles(&mut self) {
+        self.play_profiles_enabled = true;
+    }
+
+    pub fn play_profiles_enabled(&self) -> bool {
+        self.play_profiles_enabled
     }
 
     /// Currently active Play Profile id (`"default"` when unset).
