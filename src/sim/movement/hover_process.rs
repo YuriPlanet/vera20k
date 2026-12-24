@@ -1550,9 +1550,9 @@ pub(crate) struct HoverRefusedStopPlan {
 /// A moving Hover frame whose speed update, position step, altitude controller
 /// and shove-turn spin tail have no path or occupancy side effects beyond a
 /// first moving frame's location-claim release, a cross-cell Mark pair, a
-/// simple or NavCom-less in-cell destination arrival's occupation resume and
-/// live path head clear, followers carried by a same-cell step, and
-/// FixOriginalBugs' pinned refused-slide stop.
+/// simple or away-radio-contact arrival's occupation resume, a NavCom-less
+/// in-cell destination arrival's live path head clear, followers carried by a
+/// same-cell step, and FixOriginalBugs' pinned refused-slide stop.
 #[derive(Debug, Clone)]
 pub(crate) struct HoverMovePlan {
     pub(crate) runtime: HoverRuntime,
@@ -1836,10 +1836,10 @@ pub(crate) fn apply_planned_hover_step(
 /// does not run. A crossing records the destination cell's bridge/deck fields
 /// and Mark pair; with FixOriginalBugs a refused slide clamps the step to its
 /// current cell and a pinned step records the zero-speed refused-stop tail
-/// (head keep, release or path restart). A simple or NavCom-less in-cell
-/// destination arrival records the occupation resume and live path head
-/// clear. The first moving frame's release and a shove turn ending over water
-/// are recorded for ordered commit.
+/// (head keep, release or path restart). A simple or away-radio-contact
+/// arrival resumes Foot occupation; a NavCom-less in-cell destination arrival
+/// also records the live path head clear. The first moving frame's release
+/// and a shove turn ending over water are recorded for ordered commit.
 pub(crate) fn plan_hover_move_step(
     entry: crate::sim::world::EntryReadContext<'_>,
     id: u64,
@@ -1935,17 +1935,31 @@ pub(crate) fn plan_hover_move_step(
     let mut clear_live_path_head = false;
     if speed >= reach {
         let path_none = path_word(entity, 0).is_none();
-        let contact_none = entity.seldom.radio_contacts.slot(0).is_none();
-        let off_origin = coord_cell(foot) != (0, 0);
-        let simple = hover.destination().is_none() && path_none && contact_none && off_origin;
+        let contact_cell = match entity.seldom.radio_contacts.slot(0) {
+            None => (0, 0),
+            Some(contact) => {
+                let contact_entity = entry.entities.get(contact)?;
+                let coordinate = super::super::navcom::live_object_navigation_coordinate(
+                    contact_entity,
+                    entry.entities,
+                    Some(id),
+                    terrain,
+                    Some((rules, entry.interner)),
+                )
+                .ok()?;
+                coord_cell(coordinate)
+            }
+        };
+        if coord_cell(foot) == contact_cell {
+            return None;
+        }
+        let simple = hover.destination().is_none() && path_none;
         let settled_destination = (hover.destination().is_some()
             && hover.destination() != hover.head()
             && entity.category() == crate::map::entities::EntityCategory::Unit
             && entity.navigation.nav_com().is_none()
             && !entity.seldom.setter_force_reassign.is_raised()
-            && path_none
-            && contact_none
-            && off_origin)
+            && path_none)
             .then(|| {
                 let destination = next.destination()?;
                 if coord_cell(destination) != coord_cell(foot) {
