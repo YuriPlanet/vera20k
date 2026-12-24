@@ -781,6 +781,31 @@ impl Simulation {
             head.0.abs_diff(cell.0) <= 1 && head.1.abs_diff(cell.1) <= 1
         });
         let has_destination = hover.destination().is_some();
+        Self::hover_apply_refused_stop(
+            session,
+            substrate,
+            path_grid,
+            resolved_terrain,
+            id,
+            rules,
+            head_beside,
+            has_destination,
+        );
+    }
+
+    /// Shared tail of [`Self::hover_stop_at_refused_cell`], called by the
+    /// deferred Hover commit with the planned `head_beside`/`has_destination`
+    /// facts and the runtime installed by the planned frame.
+    fn hover_apply_refused_stop(
+        session: &ScenarioSession,
+        substrate: &mut ObjectSubstrate,
+        path_grid: &Option<Arc<PathGrid>>,
+        resolved_terrain: &Option<ResolvedTerrainGrid>,
+        id: u64,
+        rules: &RuleSet,
+        head_beside: bool,
+        has_destination: bool,
+    ) {
         if let Some(hover) = substrate.hover_mut(id) {
             hover.zero_speeds();
         }
@@ -1433,10 +1458,100 @@ pub(crate) fn plan_hover_idle_step(
     })
 }
 
-/// A moving Hover frame whose speed update, same-cell position step, altitude
-/// controller and shove-turn spin tail have no path or occupancy side effects
-/// beyond a first moving frame's location-claim release and a same-cell
-/// location step carrying OpenTopped riders or a parasite follower.
+/// Read-only twin of [`Simulation::hover_slide_refusal`] for a planned Hover
+/// step. The outer `None` asks the caller to fall back to the serial path
+/// (missing terrain or an entry query error), mirroring the serial error.
+fn plan_hover_slide_refusal(
+    entry: crate::sim::world::EntryReadContext<'_>,
+    id: u64,
+    entity: &GameEntity,
+    on_bridge: bool,
+    location: DriveCoord,
+    z: i32,
+    speed: i32,
+    facing: u16,
+    next_head: Option<DriveCoord>,
+) -> Option<Option<SlideRefusal>> {
+    let terrain = entry.terrain?;
+    let [x, y] =
+        crate::util::native_trig::facing_step_world_xy([location.x, location.y], facing, speed);
+    let next = DriveCoord { x, y, z };
+    let from = coord_cell(location);
+    let to = coord_cell(next);
+    if to == from || next_head.is_some_and(|head| coord_cell(head) == to) {
+        return Some(None);
+    }
+    let Some(direction) = crate::util::direction::direction_from_delta(
+        i32::from(to.0.wrapping_sub(from.0).signum()),
+        i32::from(to.1.wrapping_sub(from.1).signum()),
+    ) else {
+        return Some(None);
+    };
+    let cells = NativeCellQuery::canonical(terrain);
+    let height = ground_pose::query_object_cell_height(
+        &cells,
+        ground_pose::position_world_coord(&entity.position),
+        on_bridge,
+    );
+    let code = entry
+        .foot_can_enter(
+            id,
+            terrain.native_cell_identity(to),
+            crate::sim::movement::infantry_entry::InfantryEntryArgs {
+                direction: i32::from(direction),
+                height,
+                previous_cell: None,
+            },
+        )
+        .ok()?;
+    if !matches!(code, 3 | 4 | 5 | 7) {
+        return Some(None);
+    }
+    let layer = if on_bridge {
+        super::super::locomotor::MovementLayer::Bridge
+    } else {
+        super::super::locomotor::MovementLayer::Ground
+    };
+    let occupied = u16::try_from(to.0)
+        .ok()
+        .zip(u16::try_from(to.1).ok())
+        .and_then(|(rx, ry)| entry.occupancy.get(rx, ry))
+        .is_some_and(|cell| {
+            cell.iter()
+                .any(|object| object.layer == layer && !object.is_building)
+        });
+    if occupied {
+        return Some(None);
+    }
+    let edge = |value: i32, cell: i16| {
+        let low = i32::from(cell) * 256;
+        value.clamp(low, low + 255)
+    };
+    let kept = DriveCoord {
+        x: edge(next.x, from.0),
+        y: edge(next.y, from.1),
+        z,
+    };
+    Some(Some(SlideRefusal {
+        kept,
+        pinned: kept.x == location.x && kept.y == location.y,
+    }))
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct HoverRefusedStopPlan {
+    /// The remaining head lies in the stopped cell or one of its eight
+    /// neighbours, so [`Simulation::hover_apply_refused_stop`] keeps it.
+    pub(crate) head_beside: bool,
+    /// A destination sends the stopped Hover through `hover_restart_path`.
+    pub(crate) has_destination: bool,
+}
+
+/// A moving Hover frame whose speed update, position step, altitude controller
+/// and shove-turn spin tail have no path or occupancy side effects beyond a
+/// first moving frame's location-claim release, a cross-cell Mark pair,
+/// followers carried by a same-cell step, and FixOriginalBugs' pinned
+/// refused-slide stop.
 #[derive(Debug, Clone)]
 pub(crate) struct HoverMovePlan {
     pub(crate) runtime: HoverRuntime,
@@ -1460,6 +1575,9 @@ pub(crate) struct HoverMovePlan {
     /// A simple arrival resumes Foot occupation and clears path blockage
     /// before the step; the deferred commit replays those writes first.
     pub(crate) resume_occupation: bool,
+    /// Fix Original Gameplay Bugs pinned the step against a refused cell: the
+    /// deferred commit zeroes speed and runs the shared refused-stop tail.
+    pub(crate) refused_stop: Option<HoverRefusedStopPlan>,
     /// A stopped Hover facing its head restarts at full Fuel speed: the serial
     /// host sets `foot_speed` to one and computes the post-restart step from
     /// that full fraction.
@@ -1477,6 +1595,7 @@ impl HoverMovePlan {
             || self.follows_tail
             || self.cross_cell
             || self.resume_occupation
+            || self.refused_stop.is_some()
             || self.set_full_speed
             || self.release_head.is_some()
     }
@@ -1688,15 +1807,28 @@ pub(crate) fn apply_planned_hover_step(
             crate::sim::world::UninitContext::new(rules).with_effects(effects),
         );
     }
+    if let Some(stop) = step.refused_stop {
+        Simulation::hover_apply_refused_stop(
+            &sim.session,
+            &mut sim.substrate,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            id,
+            rules,
+            stop.head_beside,
+            stop.has_destination,
+        );
+    }
     true
 }
 
-/// Plan `HoverLocomotionClass::Process` for a moving Hover whose step stays in
-/// its cell and whose speed/arrival paths do not run. Rejects cell crossings
-/// and arrivals. The first moving frame's release and a shove turn ending over
-/// water are recorded for ordered commit. With FixOriginalBugs enabled the
-/// slide refusal is read-only and returns early for a same-cell step, so this
-/// planner's same-cell guarantee already covers it.
+/// Plan `HoverLocomotionClass::Process` for a moving Hover whose speed and
+/// arrival paths do not run. A crossing records the destination cell's
+/// bridge/deck fields and Mark pair; with FixOriginalBugs a refused slide
+/// clamps the step to its current cell and a pinned step records the
+/// zero-speed refused-stop tail (head keep, release or path restart). The
+/// first moving frame's release and a shove turn ending over water are
+/// recorded for ordered commit.
 pub(crate) fn plan_hover_move_step(
     entry: crate::sim::world::EntryReadContext<'_>,
     id: u64,
@@ -1807,15 +1939,40 @@ pub(crate) fn plan_hover_move_step(
     let mut position = entity.position;
     let mut location = None;
     let mut cross_cell = false;
+    let mut refused_stop = None;
     if speed > 0 {
         let facing = next.facing_current(frame);
         let [x, y] =
             crate::util::native_trig::facing_step_world_xy([foot.x, foot.y], facing, speed);
-        let stepped = DriveCoord { x, y, z: foot.z };
-        if coord_cell(stepped) != coord_cell(foot) {
-            if rules.blocks_hover_slide_into_impassable() {
-                return None;
+        let mut stepped = DriveCoord { x, y, z: foot.z };
+        if rules.blocks_hover_slide_into_impassable() && coord_cell(stepped) != coord_cell(foot) {
+            let refusal = plan_hover_slide_refusal(
+                entry,
+                id,
+                entity,
+                status.on_bridge(),
+                foot,
+                foot.z,
+                speed,
+                facing,
+                next.head(),
+            )?;
+            if let Some(refusal) = refusal {
+                stepped = refusal.kept;
+                if refusal.pinned {
+                    let cell = coord_cell(stepped);
+                    let head_beside = next.head().is_some_and(|head| {
+                        let head = coord_cell(head);
+                        head.0.abs_diff(cell.0) <= 1 && head.1.abs_diff(cell.1) <= 1
+                    });
+                    refused_stop = Some(HoverRefusedStopPlan {
+                        head_beside,
+                        has_destination: next.destination().is_some(),
+                    });
+                }
             }
+        }
+        if coord_cell(stepped) != coord_cell(foot) {
             cross_cell = true;
         }
         position.put_location(stepped);
@@ -1909,6 +2066,7 @@ pub(crate) fn plan_hover_move_step(
         cell_surface,
         follows_tail: !cross_cell && has_followers && location.is_some(),
         resume_occupation,
+        refused_stop,
         set_full_speed,
         release_head,
         release_occupation,

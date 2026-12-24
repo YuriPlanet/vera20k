@@ -7202,6 +7202,133 @@ fn active_hover_in_cell_restart_sets_full_speed_and_matches_serial() {
     assert_eq!(raw(&sim, id), raw(&serial, serial_id));
 }
 
+#[test]
+fn active_hover_pinned_refused_slide_plans_and_matches_serial() {
+    let start = DriveCoord {
+        x: 24 * 256 + 255,
+        y: 24 * 256 + 128,
+        z: 100,
+    };
+    let head = DriveCoord {
+        x: 26 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 0,
+    };
+    let prepare = || {
+        use crate::rules::terrain_rules::LandType;
+        let (mut sim, mut rules, id) = hover_moving_fixture(start, head);
+        rules.general.fix_original_bugs = true;
+        assert!(rules.blocks_hover_slide_into_impassable());
+        let rock = rules
+            .terrain_rules
+            .semantics_for_land_type(LandType::Rock.as_index())
+            .expect("Rock land semantics");
+        let mut terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
+        let cell = terrain.cell_mut_for_test(25, 24).unwrap();
+        cell.land_type = LandType::Rock.as_index();
+        cell.speed_costs = rock.speed_costs;
+        cell.ground_walk_blocked = rock.ground_blocked;
+        cell.base_ground_walk_blocked = rock.ground_blocked;
+        cell.base_build_blocked = !rock.buildable;
+        cell.base_land_type = cell.land_type;
+        cell.base_speed_costs = cell.speed_costs;
+        cell.zone_type = crate::map::resolved_terrain::recalc_zone_type(
+            false,
+            None,
+            cell.land_type,
+            cell.speed_costs.wheel,
+            None,
+        );
+        sim.install_resolved_terrain_for_new_map(terrain);
+        assert!(sim.rebuild_dynamic_navigation(&rules));
+        (sim, rules, id)
+    };
+    let (mut sim, rules, id) = prepare();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &mut sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
+    assert_eq!(plans.deferred(), &[0]);
+    let plan = plans
+        .planned_hover(0)
+        .expect("a pinned refused Hover step records its stop")
+        .clone();
+    assert!(plan.refused_stop.is_some());
+    assert!(!plan.cross_cell);
+    assert!(crate::sim::movement::hover::apply_planned_hover_step(
+        &mut sim,
+        id,
+        slot,
+        &plan,
+        &rules,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+
+    let (mut serial, serial_rules, serial_id) = prepare();
+    serial
+        .process_hover_locomotor(
+            serial_id,
+            &serial_rules,
+            Some(serial_rules.overlay_registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(
+        actual.locomotor.as_ref().unwrap().hover_runtime(),
+        expected.locomotor.as_ref().unwrap().hover_runtime()
+    );
+    assert_eq!(
+        (
+            actual.position.rx(),
+            actual.position.ry(),
+            actual.position.exact_z_leptons()
+        ),
+        (
+            expected.position.rx(),
+            expected.position.ry(),
+            expected.position.exact_z_leptons()
+        )
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .body_facing_current(id, sim.session.binary_frame()),
+        serial
+            .substrate
+            .entities
+            .body_facing_current(serial_id, serial.session.binary_frame())
+    );
+    let mark = |s: &Simulation, _owner: u64, cell: (u16, u16)| {
+        s.substrate
+            .raw_cell_occupation
+            .bits_at(RawCellKey::Real(cell.0, cell.1), MovementLayer::Ground)
+    };
+    assert_eq!(mark(&sim, id, (25, 24)), mark(&serial, serial_id, (25, 24)));
+    assert_eq!(mark(&sim, id, (26, 24)), mark(&serial, serial_id, (26, 24)));
+}
+
 fn tunnel_moving_fixture(
     state: crate::sim::movement::tunnel_movement::TunnelState,
     start: DriveCoord,
