@@ -68,9 +68,8 @@
 //! like a picture; those spellings still answer so an INI written that way
 //! keeps working, but a log line asks for the rename.
 //!
-//! VERA.INI switches each *place* on its own, because the two places are not
-//! the same thing. All are off by default and no menu shows them; a mod can turn
-//! them on in its `veraprofile.json`:
+//! Players can enable each part independently in `VERA.INI`. All three
+//! switches are off by default and only available in that file.
 //!
 //! * `[VERA] CustomEndGameBanner=` is the verdict
 //!   over the living battlefield — the picture drawn where `GRFXTXT.SHP` goes,
