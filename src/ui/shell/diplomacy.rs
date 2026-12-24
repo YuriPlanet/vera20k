@@ -32,17 +32,28 @@ const KILLS_IDS: [u16; DIPLOMACY_ROWS] = [0x419, 0x41A, 0x41B, 0x41C, 0x41D, 0x4
 const ALLIES_IDS: [u16; DIPLOMACY_ROWS - 1] = [0x6CF, 0x6D0, 0x6D1, 0x6D2, 0x6D3, 0x6D4, 0x6D5];
 const CHAT_IDS: [u16; DIPLOMACY_ROWS - 1] = [0x6D6, 0x6D7, 0x6D8, 0x6D9, 0x6E2, 0x6E3, 0x6E4];
 
-/// Column headers 0x421/0x597/0x425/0x422.
+/// VERA's Mute column, beside the kills: ids and rects of its own.
+const MUTE_HEADER_ID: u16 = 0xF228;
+const MUTE_IDS: u16 = 0xF220;
+
+/// Column headers 0x421/0x597/0x425/0x422, and VERA's Mute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiplomacyHeader {
     Player,
     Allies,
     Chat,
     Kills,
+    Mute,
 }
 
 impl DiplomacyHeader {
-    pub const ALL: [Self; 4] = [Self::Player, Self::Allies, Self::Chat, Self::Kills];
+    pub const ALL: [Self; 5] = [
+        Self::Player,
+        Self::Allies,
+        Self::Chat,
+        Self::Kills,
+        Self::Mute,
+    ];
 
     pub fn label(self) -> (&'static str, &'static str) {
         match self {
@@ -50,6 +61,7 @@ impl DiplomacyHeader {
             Self::Allies => ("GUI:Allies", "Allies"),
             Self::Chat => ("GUI:Chat", "Chat"),
             Self::Kills => ("GUI:Kills", "Kills"),
+            Self::Mute => ("VERA:ChatBoxMenuMute", "Mute"),
         }
     }
 }
@@ -73,6 +85,8 @@ pub enum DiplomacyControl {
     Allies(usize),
     /// Rows 1..=7.
     Chat(usize),
+    /// VERA: whether the chat box hears the row's players.
+    Mute(usize),
     Taunts,
     ModeName,
     MapName,
@@ -88,6 +102,7 @@ impl DiplomacyControl {
             Self::Kills(_) => Some("STT:DiplomacyCBoxKills"),
             Self::Allies(_) => Some("STT:DiplomacyCBoxAllies"),
             Self::Chat(_) => Some("STT:DiplomacyCBoxListeners"),
+            Self::Mute(_) => Some("VERA:DiplomacyMuteHelp"),
             Self::Taunts => Some("STT:TauntsOn"),
             Self::Header(_)
             | Self::Insignia(_)
@@ -100,12 +115,14 @@ impl DiplomacyControl {
 
     /// Every child in template (Z) order, as the common handler's
     /// `ChildWindowFromPointEx(.., CWP_SKIPINVISIBLE)` (0x00622D24) finds
-    /// them; VERA's paging buttons follow Return.
+    /// them; VERA's paging buttons follow Return, and its Mute box lies over
+    /// the end of the kills' static.
     fn all() -> impl Iterator<Item = Self> {
         [Self::Return, Self::PreviousPage, Self::NextPage]
             .into_iter()
             .chain((0..DIPLOMACY_ROWS).flat_map(|row| {
                 [
+                    Self::Mute(row),
                     Self::Insignia(row),
                     Self::Name(row),
                     Self::Kills(row),
@@ -131,6 +148,8 @@ impl DiplomacyControl {
             Self::Header(DiplomacyHeader::Allies) => 0x597,
             Self::Header(DiplomacyHeader::Chat) => 0x425,
             Self::Header(DiplomacyHeader::Kills) => 0x422,
+            Self::Header(DiplomacyHeader::Mute) => MUTE_HEADER_ID,
+            Self::Mute(row) => MUTE_IDS + row as u16,
             Self::Insignia(row) => 0x6DA + row as u16,
             Self::Name(row) => NAME_IDS[row],
             Self::Kills(row) => KILLS_IDS[row],
@@ -152,13 +171,14 @@ pub struct DiplomacyLayout {
     pub return_button: RectPx,
     pub paging: [RectPx; 2],
     pub status_line: RectPx,
-    pub headers: [RectPx; 4],
+    pub headers: [RectPx; 5],
     pub insignia: [RectPx; DIPLOMACY_ROWS],
     pub names: [RectPx; DIPLOMACY_ROWS],
     pub kills: [RectPx; DIPLOMACY_ROWS],
     /// Slot 0 has no box on the first page; later pages show a peer there.
     pub allies: [RectPx; DIPLOMACY_ROWS],
     pub chat: [RectPx; DIPLOMACY_ROWS],
+    pub mute: [RectPx; DIPLOMACY_ROWS],
     pub taunts: RectPx,
     pub mode_name: RectPx,
     pub map_name: RectPx,
@@ -186,6 +206,7 @@ pub fn diplomacy_layout(
         kills: rows(DiplomacyControl::Kills),
         allies: rows(DiplomacyControl::Allies),
         chat: rows(DiplomacyControl::Chat),
+        mute: rows(DiplomacyControl::Mute),
         taunts: rect(DiplomacyControl::Taunts),
         mode_name: rect(DiplomacyControl::ModeName),
         map_name: rect(DiplomacyControl::MapName),
@@ -204,6 +225,7 @@ impl DiplomacyLayout {
             DiplomacyControl::Kills(row) => self.kills[row],
             DiplomacyControl::Allies(row) => self.allies[row],
             DiplomacyControl::Chat(row) => self.chat[row],
+            DiplomacyControl::Mute(row) => self.mute[row],
             DiplomacyControl::Taunts => self.taunts,
             DiplomacyControl::ModeName => self.mode_name,
             DiplomacyControl::MapName => self.map_name,
@@ -243,6 +265,9 @@ pub struct DiplomacyRow {
     pub allies: Option<DiplomacyAlliesBox>,
     /// `None` when hidden. Shown only for human rows.
     pub chat: Option<DiplomacyChatBox>,
+    /// VERA: whether the chat box has muted the row's players; `None` hides
+    /// the box.
+    pub mute: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -263,6 +288,8 @@ pub struct DiplomacyView {
     pub allies_header: bool,
     /// 0x425, hidden when no row is human-controlled.
     pub chat_header: bool,
+    /// VERA's Mute header, shown with any Mute box.
+    pub mute_header: bool,
     /// 0x426 MPGameMode title, set only in LAN/WOL; otherwise `GUI:Blank`.
     pub mode_name: Option<String>,
     /// 0x730 TauntsOn: shown, never disabled, with the mode's check in
@@ -284,9 +311,10 @@ pub fn spec() -> NodeSpec {
             DiplomacyControl::Return
             | DiplomacyControl::PreviousPage
             | DiplomacyControl::NextPage => NodeKind::Button,
-            DiplomacyControl::Allies(_) | DiplomacyControl::Chat(_) | DiplomacyControl::Taunts => {
-                NodeKind::Checkbox
-            }
+            DiplomacyControl::Allies(_)
+            | DiplomacyControl::Chat(_)
+            | DiplomacyControl::Mute(_)
+            | DiplomacyControl::Taunts => NodeKind::Checkbox,
             DiplomacyControl::Insignia(_) => NodeKind::Image,
             _ => NodeKind::Text,
         };
@@ -319,6 +347,8 @@ impl DiplomacyView {
             | DiplomacyControl::Kills(r) => row(r).is_some(),
             DiplomacyControl::Allies(r) => row(r).is_some_and(|row| row.allies.is_some()),
             DiplomacyControl::Chat(r) => row(r).is_some_and(|row| row.chat.is_some()),
+            DiplomacyControl::Mute(r) => row(r).is_some_and(|row| row.mute.is_some()),
+            DiplomacyControl::Header(DiplomacyHeader::Mute) => self.mute_header,
             DiplomacyControl::Header(DiplomacyHeader::Allies) => self.allies_header,
             DiplomacyControl::Header(DiplomacyHeader::Chat) => self.chat_header,
             DiplomacyControl::Header(_) => true,
@@ -379,6 +409,9 @@ impl DiplomacyView {
             if let Some(chat) = row.chat {
                 boxed(gui, DiplomacyControl::Chat(index), chat.checked, chat.enabled);
             }
+            if let Some(muted) = row.mute {
+                boxed(gui, DiplomacyControl::Mute(index), muted, true);
+            }
         }
         if let Some(on) = self.taunts {
             boxed(gui, DiplomacyControl::Taunts, on, true);
@@ -403,7 +436,10 @@ mod tests {
 
     fn all_controls() -> Vec<DiplomacyControl> {
         let mut out = vec![DiplomacyControl::Return];
-        out.extend(DiplomacyHeader::ALL.map(DiplomacyControl::Header));
+        // The native template's own children: VERA's Mute column is not one.
+        let native = DiplomacyHeader::ALL.into_iter();
+        let native = native.filter(|header| *header != DiplomacyHeader::Mute);
+        out.extend(native.map(DiplomacyControl::Header));
         for row in 0..DIPLOMACY_ROWS {
             out.extend([
                 DiplomacyControl::Insignia(row),
@@ -529,6 +565,7 @@ mod tests {
                 enabled: false,
             }),
             chat: None,
+            mute: None,
         });
         let mut gui = Gui::new(256);
         let root = gui.create(NodeKind::Dialog, None).unwrap();
@@ -559,6 +596,25 @@ mod tests {
         assert_eq!(text(&gui, DiplomacyControl::MapName), "Dustbowl");
     }
 
+    /// VERA's Mute column fits between the kills and the right panel at every
+    /// stock size, on the Chat boxes' rows.
+    #[test]
+    fn the_mute_column_fits_beside_the_kills() {
+        for (width, height) in [(640, 480), (800, 600), (1024, 768)] {
+            let layout = diplomacy_layout(width, height, shell(width, height), [125, 25]);
+            let kills = layout.headers[DiplomacyHeader::Kills as usize];
+            let header = layout.headers[DiplomacyHeader::Mute as usize];
+            assert_eq!(header.y, kills.y);
+            assert!(header.x >= kills.x + 40, "{width}");
+            assert!(header.x + header.w <= layout.title.x.max(layout.return_button.x), "{width}");
+            for row in 0..DIPLOMACY_ROWS {
+                assert_eq!(layout.mute[row].x, header.x);
+                assert_eq!(layout.mute[row].y, layout.chat[row].y);
+                assert!(layout.mute[row].w > 0);
+            }
+        }
+    }
+
     #[test]
     fn hidden_children_take_no_pointer_and_disabled_ones_do() {
         let layout = diplomacy_layout(800, 600, shell(800, 600), [125, 25]);
@@ -569,6 +625,7 @@ mod tests {
             kills: None,
             allies,
             chat: None,
+            mute: None,
         };
         let disabled = DiplomacyAlliesBox {
             checked: false,
@@ -604,6 +661,17 @@ mod tests {
         );
         let chat = layout.chat[1];
         assert_eq!(control_at(&view, chat.x, chat.y), None);
+        // VERA's Mute box takes the press over the kills it lies beside.
+        let mute = layout.mute[1];
+        assert_ne!(
+            control_at(&view, mute.x, mute.y),
+            Some(DiplomacyControl::Mute(1))
+        );
+        view.rows[1].as_mut().unwrap().mute = Some(true);
+        assert_eq!(
+            control_at(&view, mute.x, mute.y),
+            Some(DiplomacyControl::Mute(1))
+        );
         let name2 = layout.names[2];
         assert_eq!(control_at(&view, name2.x, name2.y), None);
         view.rows[1] = Some(row(None));

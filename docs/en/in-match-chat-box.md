@@ -62,6 +62,9 @@ Right-click a player's name in the open box for a menu with **Private message**,
 the rest of the match. Lines already in the box stay. Pick **Unmute** in the same
 menu or type `/unmute name` to undo it. The player is not told.
 
+While the box is on, the Diplomacy screen has a **Mute** column that does the same.
+Its **Chat** ticks are the original ones: they choose who gets *your* lines.
+
 **Add friend** puts the player on your buddy list, the same one as **Add Buddy** in
 the online lobby. A line in the System tab says whether it worked: the lobby can
 refuse, for example for a guest. It is not offered to a guest, for a player with an

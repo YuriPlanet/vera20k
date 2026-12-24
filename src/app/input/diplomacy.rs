@@ -219,6 +219,7 @@ pub fn resolve_rows(
                     kills: None,
                     allies,
                     chat,
+                    mute: None,
                 });
             }
             let is_observer = sim.session().is_observer_house(house);
@@ -260,6 +261,7 @@ pub fn resolve_rows(
                 kills: Some(state.stats().kills() as i32),
                 allies: allies.filter(|_| !state.is_defeated()),
                 chat,
+                mute: None,
             })
         })
         .collect();
@@ -306,7 +308,7 @@ pub fn view(
         local_inactive: sim.local_player_defeated(),
         listeners: &listeners,
     };
-    let resolved = resolve_rows(
+    let mut resolved = resolve_rows(
         sim,
         rules,
         switches,
@@ -325,6 +327,15 @@ pub fn view(
             )
         },
     );
+    if messages.chat_box_on() {
+        for (index, row) in resolved.rows.iter_mut().enumerate() {
+            let Some(row) = row.as_mut().filter(|row| row.chat.is_some()) else {
+                continue;
+            };
+            row.mute = muted_players(messages.chat_box(), &row_players(session, sim, index));
+            view.mute_header |= row.mute.is_some();
+        }
+    }
     let paging = menus.diplomacy_page();
     let range = paging.range(resolved.rows.len(), DIPLOMACY_ROWS);
     view.first_row = range.start;
@@ -349,6 +360,59 @@ pub fn view(
     .unwrap_or_default()
     .to_string();
     view
+}
+
+/// VERA: the other players behind a row's House, by the names their chat
+/// comes under. The row's own text is cut to 20 letters, and players who
+/// share a House share its row.
+fn row_players(session: &MatchSession, sim: &Simulation, logical_row: usize) -> Vec<String> {
+    use crate::app::match_runtime::network_match::{local_source, participant_name};
+    let player = sim
+        .session()
+        .current_house()
+        .and_then(|local| sim.houses().index_of(local));
+    let Some(house) = player.and_then(|player| {
+        let index = house_for_row(logical_row, player);
+        sim.houses().order().get(index).copied()
+    }) else {
+        return Vec::new();
+    };
+    let local = local_source(session);
+    session
+        .network_owner_sources(sim.interner().resolve(house))
+        .into_iter()
+        .filter(|source| Some(*source) != local)
+        .map(|source| participant_name(session, source))
+        .collect()
+}
+
+/// Whether the chat box has muted all of `players`; `None` with no one to
+/// mute.
+fn muted_players(chat_box: &crate::ui::chat_box::ChatBox, players: &[String]) -> Option<bool> {
+    (!players.is_empty()).then(|| players.iter().all(|name| chat_box.is_muted(name)))
+}
+
+/// A Mute box click: the chat box stops hearing the row's players, or hears
+/// them again.
+fn toggle_mute_box(
+    session: &MatchSession,
+    sim_runtime: &SimHost,
+    messages: &mut MatchMessagesState,
+    sounds: &mut UiSounds,
+    view: &DiplomacyView,
+    row: usize,
+) {
+    let Some(runtime) = sim_runtime.runtime() else {
+        return;
+    };
+    let players = row_players(session, &runtime.simulation, view.first_row + row);
+    let Some(muted) = muted_players(messages.chat_box(), &players) else {
+        return;
+    };
+    for name in &players {
+        messages.chat_box_mut().set_muted(name, !muted);
+    }
+    sounds.push(UiSound::GuiCheckbox);
 }
 
 /// Diplomacy dialog descriptor: title and Return as the lower right button.
@@ -532,6 +596,17 @@ pub fn pointer(
             Some(DiplomacyControl::Chat(row)) => {
                 let mut sounds = UiSounds::default();
                 toggle_chat_box(sim_runtime, messages, &mut sounds, &view, row);
+                let rules = active_rules(rules_source, shell_rules, sim_runtime.rules());
+                play_ui_sounds(
+                    rules,
+                    process_assets.audio_catalog(),
+                    &mut audio.sfx_player,
+                    sounds,
+                );
+            }
+            Some(DiplomacyControl::Mute(row)) => {
+                let mut sounds = UiSounds::default();
+                toggle_mute_box(session, sim_runtime, messages, &mut sounds, &view, row);
                 let rules = active_rules(rules_source, shell_rules, sim_runtime.rules());
                 play_ui_sounds(
                     rules,
