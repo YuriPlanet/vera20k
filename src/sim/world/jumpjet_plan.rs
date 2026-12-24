@@ -56,8 +56,10 @@ pub(crate) struct JumpjetStepPlan {
     /// notify after the runtime, position and tracker commit.
     pub(crate) arrival_notify: bool,
     /// A Hold arrival releases the current cell's air slot before notifying;
-    /// reopening the cruise can release the cached tracker slot as well. The
-    /// deferred commit replays each release in recorded order.
+    /// a Translate arrival with a target claims its cell's slot before
+    /// marking off; reopening the cruise can release the cached tracker slot
+    /// as well. The deferred commit replays each release in recorded order.
+    pub(crate) claim_air_slot: Option<(i16, i16)>,
     pub(crate) release_air_slots: Vec<(i16, i16)>,
     /// The location step moves OpenTopped riders or a parasite follower, so
     /// the deferred commit replays `foot_set_location` after the fields commit.
@@ -66,6 +68,9 @@ pub(crate) struct JumpjetStepPlan {
     /// write and puts it back afterwards (Update's Mark pair).
     pub(crate) mark_remove: bool,
     pub(crate) mark_put: bool,
+    /// The status byte the serial host leaves after its Mark calls and direct
+    /// `replace_marked_byte` restores; applied after the Mark pair.
+    pub(crate) final_cell_marked: bool,
 }
 
 impl JumpjetStepPlan {
@@ -74,6 +79,7 @@ impl JumpjetStepPlan {
             || self.cell_tail
             || self.arrival_notify
             || !self.release_air_slots.is_empty()
+            || self.claim_air_slot.is_some()
             || self.follows_tail
             || self.mark_remove
             || self.mark_put
@@ -96,6 +102,7 @@ struct JumpjetPlanHost<'a> {
     planned_tracker_bucket: Option<u16>,
     visibility_writes: bool,
     arrival_notify: bool,
+    claim_air_slot: Option<(i16, i16)>,
     release_air_slots: Vec<(i16, i16)>,
     mark_remove: bool,
     mark_put: bool,
@@ -246,6 +253,7 @@ pub(crate) fn plan_jumpjet_step(
         planned_tracker_bucket: None,
         visibility_writes: false,
         arrival_notify: false,
+        claim_air_slot: None,
         release_air_slots: Vec::new(),
         mark_remove: false,
         mark_put: false,
@@ -255,7 +263,7 @@ pub(crate) fn plan_jumpjet_step(
     let arrival =
         initial_phase != STATE_DESCEND && state == STATE_DESCEND && next.phase() == STATE_DESCEND;
     let state_allowed = match initial_phase {
-        STATE_TRANSLATE => state == STATE_TRANSLATE || arrival,
+        STATE_TRANSLATE => state == STATE_TRANSLATE || state == STATE_HOLD || arrival,
         STATE_HOLD => state == STATE_HOLD || state == STATE_TRANSLATE || arrival,
         STATE_DESCEND => state == STATE_DESCEND && next.phase() == STATE_DESCEND,
         _ => false,
@@ -311,10 +319,12 @@ pub(crate) fn plan_jumpjet_step(
         visibility_tail: host.visibility_writes,
         cell_tail,
         arrival_notify: host.arrival_notify,
+        claim_air_slot: host.claim_air_slot,
         release_air_slots: host.release_air_slots,
         follows_tail: has_followers && host.location != [xy[0], xy[1], z],
         mark_remove: host.mark_remove,
         mark_put: host.mark_put,
+        final_cell_marked: host.marked,
     })
 }
 
@@ -377,6 +387,9 @@ pub(crate) fn apply_planned_jumpjet_step(
     let cell_changed = old_cell.is_some_and(|(x, y)| {
         (i32::from(x), i32::from(y)) != (i32::from(new_cell.0), i32::from(new_cell.1))
     });
+    if let Some(cell) = step.claim_air_slot {
+        sim.substrate.set_cell_air_slot(cell, Some(id));
+    }
     if step.mark_remove {
         sim.foot_mark_remove(id, rules, Some(rules.overlay_registry()));
     }
@@ -400,6 +413,15 @@ pub(crate) fn apply_planned_jumpjet_step(
     }
     if step.mark_put {
         sim.foot_mark_put(id, rules, Some(rules.overlay_registry()));
+    }
+    let byte_needs_set = sim
+        .substrate
+        .entities
+        .status(id)
+        .is_some_and(|status| status.cell_marked() != step.final_cell_marked);
+    if byte_needs_set {
+        sim.substrate
+            .replace_foot_marked_byte(id, step.final_cell_marked);
     }
     if cell_changed {
         sim.jumpjet_after_cell_change(id, rules);
@@ -684,9 +706,10 @@ impl JumpjetFlightHost for JumpjetPlanHost<'_> {
         self.failed.set(true);
         0
     }
-    fn air_slot_taken_at(&mut self, _cell: (i16, i16)) -> bool {
-        self.failed.set(true);
-        true
+    fn air_slot_taken_at(&mut self, cell: (i16, i16)) -> bool {
+        self.air_slots
+            .holder(cell.0 as u16, cell.1 as u16)
+            .is_some_and(|held| held != self.id)
     }
     fn holds_air_slot_at(&self, cell: (i16, i16)) -> bool {
         self.air_slots.holder(cell.0 as u16, cell.1 as u16) == Some(self.id)
@@ -723,8 +746,12 @@ impl JumpjetFlightHost for JumpjetPlanHost<'_> {
         }
         self.planned_tracker_cell = Some(cell);
     }
-    fn claim_air_slot_at(&mut self, _cell: (i16, i16)) {
-        self.failed.set(true);
+    fn claim_air_slot_at(&mut self, cell: (i16, i16)) {
+        if self.failed.get() || self.claim_air_slot.is_some() {
+            self.failed.set(true);
+            return;
+        }
+        self.claim_air_slot = Some(cell);
     }
     fn release_air_slot_at(&mut self, cell: (i16, i16)) {
         if self.failed.get() {
