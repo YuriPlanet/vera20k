@@ -1417,11 +1417,12 @@ pub(crate) struct HoverMovePlan {
     pub(crate) height: i32,
     pub(crate) on_bridge: bool,
     pub(crate) release_occupation: Option<DriveCoord>,
+    pub(crate) drop_as_bomb: bool,
 }
 
 impl HoverMovePlan {
     pub(crate) fn has_ordered_effects(&self) -> bool {
-        self.release_occupation.is_some()
+        self.release_occupation.is_some() || self.drop_as_bomb
     }
 }
 
@@ -1461,15 +1462,17 @@ pub(crate) fn commit_hover_move_fields(
     applied
 }
 
-/// Publish a planned Hover frame that records the first moving frame's
-/// occupation release. The release runs at the pre-step location before the
-/// planned runtime and pose fields commit.
+/// Publish a planned Hover frame with recorded ordered effects. The first
+/// moving frame's occupation release runs at the pre-step location before the
+/// planned runtime and pose fields commit; a shove turn ending over water runs
+/// `DropAsBomb` after that commit.
 pub(crate) fn apply_planned_hover_step(
     sim: &mut Simulation,
     id: u64,
     slot: EntitySlot,
     step: &HoverMovePlan,
     rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
 ) -> bool {
     let Some((_, entity)) = sim.substrate.entities.get_at_slot(slot, id) else {
         return false;
@@ -1497,22 +1500,31 @@ pub(crate) fn apply_planned_hover_step(
             entity.navigation.path_runtime_mut().clear_blockage();
         }
     }
-    commit_hover_move_fields(
+    if !commit_hover_move_fields(
         &mut sim.substrate.entities,
         slot,
         id,
         step,
         sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
-    )
+    ) {
+        return false;
+    }
+    if step.drop_as_bomb {
+        sim.drop_as_bomb(
+            id,
+            crate::sim::world::UninitContext::new(rules).with_effects(effects),
+        );
+    }
+    true
 }
 
 /// Plan `HoverLocomotionClass::Process` for a moving Hover whose step stays in
 /// its cell and whose speed/arrival paths do not run. Rejects cell crossings
-/// and arrivals, and shove turns that end over water, so the ordered Process
-/// keeps those effects. With FixOriginalBugs enabled the slide refusal is
-/// read-only and returns early for a same-cell step, so this planner's
-/// same-cell guarantee already covers it.
+/// and arrivals. The first moving frame's release and a shove turn ending over
+/// water are recorded for ordered commit. With FixOriginalBugs enabled the
+/// slide refusal is read-only and returns early for a same-cell step, so this
+/// planner's same-cell guarantee already covers it.
 pub(crate) fn plan_hover_move_step(
     entry: crate::sim::world::EntryReadContext<'_>,
     id: u64,
@@ -1652,12 +1664,9 @@ pub(crate) fn plan_hover_move_step(
     } else {
         None
     };
-    if was_spinning
+    let drop_as_bomb = was_spinning
         && !next.is_shove_turning()
-        && hover_shove_end_drops(ground_pose::position_world_coord(&position), terrain)
-    {
-        return None;
-    }
+        && hover_shove_end_drops(ground_pose::position_world_coord(&position), terrain);
     Some(HoverMovePlan {
         runtime: next,
         location,
@@ -1666,6 +1675,7 @@ pub(crate) fn plan_hover_move_step(
         height: visible,
         on_bridge: status.on_bridge(),
         release_occupation,
+        drop_as_bomb,
     })
 }
 

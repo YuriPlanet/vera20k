@@ -184,6 +184,7 @@ impl Simulation {
                     actual_slot,
                     plan,
                     rules,
+                    &mut object_ctx.effects,
                 )
             }) {
                 Ok(super::LocomotorProcess::admitted())

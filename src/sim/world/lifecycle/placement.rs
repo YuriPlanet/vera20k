@@ -1081,7 +1081,6 @@ impl Simulation {
     /// Native multi-cell content hooks differ from full teardown Mark:
     /// neither building smudges nor unrelated track reservations are retired.
     /// Residual: hidden-building content callbacks beyond this relayer.
-    #[cfg(test)]
     pub(crate) fn drop_as_bomb(&mut self, stable_id: u64, context: UninitContext<'_>) {
         drop_as_bomb(
             self.playfield_bounds(),
