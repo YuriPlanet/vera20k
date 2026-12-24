@@ -48,6 +48,7 @@ const SWP_NOZORDER: u32 = 0x0004;
 const SWP_NOACTIVATE: u32 = 0x0010;
 const SWP_SHOWWINDOW: u32 = 0x0040;
 const HWND_TOPMOST: Handle = -1isize as Handle;
+const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: Handle = -4isize as Handle;
 
 const WM_DESTROY: u32 = 0x0002;
 const WM_SIZE: u32 = 0x0005;
@@ -64,6 +65,7 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_NCDESTROY: u32 = 0x0082;
 const WM_DPICHANGED: u32 = 0x02E0;
 const WM_SETICON: u32 = 0x0080;
+const WM_APP_EXPORT_DONE: u32 = 0x8001;
 
 const VK_SHIFT: i32 = 0x10;
 const VK_TAB: u32 = 0x09;
@@ -244,6 +246,9 @@ unsafe extern "system" {
     fn SetForegroundWindow(hwnd: Handle) -> i32;
     fn SetFocus(hwnd: Handle) -> Handle;
     fn InvalidateRect(hwnd: Handle, rect: *const Rect, erase: i32) -> i32;
+    fn PostMessageW(hwnd: Handle, msg: u32, wparam: usize, lparam: isize) -> i32;
+    fn SetProcessDpiAwarenessContext(context: Handle) -> i32;
+    fn SetProcessDPIAware() -> i32;
     fn GetClientRect(hwnd: Handle, rect: *mut Rect) -> i32;
     fn BeginPaint(hwnd: Handle, paint: *mut PaintStruct) -> Handle;
     fn EndPaint(hwnd: Handle, paint: *const PaintStruct) -> i32;
@@ -445,6 +450,7 @@ struct ButtonLayout {
     rect: RectF,
     label: String,
     primary: bool,
+    disabled: bool,
 }
 
 struct Layout {
@@ -456,6 +462,7 @@ struct Layout {
 
 enum View {
     Crashed,
+    Exporting,
     Exported(ExportReport),
     ExportFailed(String),
 }
@@ -508,6 +515,7 @@ struct DialogState {
     export_done_subtitle: String,
     export_package_label: String,
     export_files_label: String,
+    exporting_label: String,
     open_export_dir: String,
     export_failed_heading: String,
     fonts: Option<Fonts>,
@@ -553,7 +561,9 @@ impl DialogState {
     fn view_copy_path(&self) -> String {
         match &self.view {
             View::Exported(report) => report.exported_to.display().to_string(),
-            View::Crashed | View::ExportFailed(_) => self.info.crash_dir.display().to_string(),
+            View::Crashed | View::Exporting | View::ExportFailed(_) => {
+                self.info.crash_dir.display().to_string()
+            }
         }
     }
 
@@ -567,7 +577,7 @@ impl DialogState {
         };
         let labels: Vec<&str> = match &self.view {
             View::Exported(_) => vec![&self.export_package_label, &self.export_files_label],
-            View::Crashed | View::ExportFailed(_) => vec![
+            View::Crashed | View::Exporting | View::ExportFailed(_) => vec![
                 &self.text.error_type_label,
                 &self.text.address_label,
                 &self.text.thread_label,
@@ -581,7 +591,7 @@ impl DialogState {
             .fold(0.0f32, f32::max);
         let value_x = (LABEL_X + widest_label + 14.0).clamp(VALUE_X, 186.0);
         let items: Vec<(Action, String, f32, bool)> = match &self.view {
-            View::Crashed | View::ExportFailed(_) => vec![
+            View::Crashed | View::Exporting | View::ExportFailed(_) => vec![
                 (Action::Close, self.text.close.clone(), 78.0, false),
                 (
                     Action::OpenCrashDir,
@@ -589,7 +599,16 @@ impl DialogState {
                     122.0,
                     false,
                 ),
-                (Action::Export, self.text.export_action.clone(), 116.0, true),
+                (
+                    Action::Export,
+                    if matches!(self.view, View::Exporting) {
+                        self.exporting_label.clone()
+                    } else {
+                        self.text.export_action.clone()
+                    },
+                    116.0,
+                    true,
+                ),
             ],
             View::Exported(_) => vec![
                 (Action::Close, self.text.close.clone(), 78.0, false),
@@ -612,6 +631,7 @@ impl DialogState {
                 rect: RectF::new(right, BUTTON_Y, width, BUTTON_H),
                 label,
                 primary,
+                disabled: matches!(self.view, View::Exporting),
             });
             right -= 10.0;
         }
@@ -625,7 +645,7 @@ impl DialogState {
         let copy_width = (copy_measured + 24.0).max(78.0).ceil();
         let copy_y = match self.view {
             View::Exported(_) => PANEL_TOP + (48.0 - 26.0) / 2.0,
-            View::Crashed | View::ExportFailed(_) => 228.0 + (46.0 - 26.0) / 2.0,
+            View::Crashed | View::Exporting | View::ExportFailed(_) => 228.0 + (46.0 - 26.0) / 2.0,
         };
         Layout {
             buttons,
@@ -666,8 +686,10 @@ impl DialogState {
             return;
         };
         match action {
+            // Post instead of destroying synchronously: `wnd_proc` still holds
+            // a `&mut DialogState` and accesses it after `activate` returns.
             Action::Close => unsafe {
-                DestroyWindow(hwnd);
+                PostMessageW(hwnd, WM_CLOSE, 0, 0);
             },
             Action::OpenCrashDir => open_folder(&self.info.crash_dir.display().to_string()),
             Action::OpenExportDir => {
@@ -675,11 +697,14 @@ impl DialogState {
                     open_folder(&native_export_folder(report).display().to_string());
                 }
             }
-            Action::Export => self.export(hwnd),
+            Action::Export => self.start_export(hwnd),
         }
     }
 
-    fn export(&mut self, hwnd: Handle) {
+    fn start_export(&mut self, hwnd: Handle) {
+        if matches!(self.view, View::Exporting) {
+            return;
+        }
         unsafe {
             KillTimer(hwnd, COPY_TIMER);
         }
@@ -689,7 +714,32 @@ impl DialogState {
         self.copy_hover = false;
         self.copy_pressed = false;
         self.keyboard_focus = false;
-        match export_runtime_diagnostics() {
+        self.view = View::Exporting;
+        self.layout = None;
+        unsafe {
+            InvalidateRect(hwnd, ptr::null(), 0);
+        }
+        // The ZIP can be tens of megabytes and Deflate can take a moment; keep
+        // the dialog responsive by exporting on a worker and posting the result
+        // back. While exporting, the window refuses to close so the worker
+        // cannot outlive the dialog and leave a staging directory behind.
+        let window = hwnd as isize;
+        std::thread::spawn(move || {
+            let outcome = export_runtime_diagnostics();
+            let pointer = Box::into_raw(Box::new(outcome));
+            let posted =
+                unsafe { PostMessageW(window as Handle, WM_APP_EXPORT_DONE, 0, pointer as isize) };
+            if posted == 0 {
+                // The window is gone and will never consume the result.
+                unsafe {
+                    drop(Box::from_raw(pointer));
+                }
+            }
+        });
+    }
+
+    fn finish_export(&mut self, hwnd: Handle, outcome: Result<ExportReport, String>) {
+        match outcome {
             Ok(report) => {
                 self.view = View::Exported(report);
                 self.focus = 1;
@@ -1097,7 +1147,7 @@ fn hit_button(layout: &Layout, x: f32, y: f32) -> Option<usize> {
     layout
         .buttons
         .iter()
-        .position(|button| button.rect.contains(x, y))
+        .position(|button| !button.disabled && button.rect.contains(x, y))
 }
 
 fn draw_button(
@@ -1108,7 +1158,14 @@ fn draw_button(
     pressed: bool,
     focused: bool,
 ) {
-    let (fill, border, text_color) = if button.primary {
+    let (fill, border, text_color) = if button.disabled {
+        let fill = if button.primary {
+            0xFFE4_EBF3
+        } else {
+            COLOR_BUTTON_BG
+        };
+        (fill, COLOR_BUTTON_BORDER, COLOR_LABEL_TEXT)
+    } else if button.primary {
         let fill = if pressed {
             COLOR_ACCENT_PRESSED
         } else if hovered {
@@ -1315,6 +1372,7 @@ fn draw(canvas: &Canvas, state: &DialogState) {
     }
     let (heading, subtitle) = match &state.view {
         View::Crashed => (&state.text.heading, &state.text.subtitle),
+        View::Exporting => (&state.text.heading, &state.exporting_label),
         View::Exported(_) => (&state.export_done_heading, &state.export_done_subtitle),
         View::ExportFailed(error) => (&state.export_failed_heading, error),
     };
@@ -1404,7 +1462,7 @@ fn draw(canvas: &Canvas, state: &DialogState) {
             draw_copy_button(canvas, fonts, state, layout.copy);
             190.0
         }
-        View::Crashed | View::ExportFailed(_) => {
+        View::Crashed | View::Exporting | View::ExportFailed(_) => {
             let panel = RectF::new(PANEL_X, PANEL_TOP, PANEL_W, 188.0);
             unsafe {
                 canvas.fill_round_rect(panel, 6.0, COLOR_WHITE);
@@ -1843,16 +1901,30 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
                 }
                 VK_ESCAPE => {
                     unsafe {
-                        DestroyWindow(hwnd);
+                        PostMessageW(hwnd, WM_CLOSE, 0, 0);
                     }
                     0
                 }
                 _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
             }
         }
+        WM_APP_EXPORT_DONE => {
+            let pointer = lparam as *mut Result<ExportReport, String>;
+            if !pointer.is_null() {
+                let outcome = unsafe { *Box::from_raw(pointer) };
+                if let Some(state) = unsafe { state_mut(hwnd) } {
+                    state.finish_export(hwnd, outcome);
+                }
+            }
+            0
+        }
         WM_CLOSE => {
-            unsafe {
-                DestroyWindow(hwnd);
+            let exporting = unsafe { state_mut(hwnd) }
+                .is_some_and(|state| matches!(state.view, View::Exporting));
+            if !exporting {
+                unsafe {
+                    DestroyWindow(hwnd);
+                }
             }
             0
         }
@@ -1880,6 +1952,14 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
 /// without showing anything when the window or its fonts could not be created,
 /// so the caller can fall back to the message box.
 pub(super) fn show(info: &CrashDialogInfo) -> bool {
+    // The helper is a plain Win32 process without a DPI-aware manifest. Opt in
+    // before creating any window so the system does not bitmap-stretch the
+    // dialog on high-DPI displays.
+    unsafe {
+        if SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) == 0 {
+            let _ = SetProcessDPIAware();
+        }
+    }
     let mut token: usize = 0;
     let startup = GdiplusStartupInput {
         gdiplus_version: 1,
@@ -1999,6 +2079,7 @@ unsafe fn show_inner(info: &CrashDialogInfo) -> bool {
         export_done_subtitle: crate::i18n::tr("VERA:CrashDialogExportDoneSubtitle"),
         export_package_label: crate::i18n::tr("VERA:CrashDialogExportPackage"),
         export_files_label: crate::i18n::tr("VERA:CrashDialogExportFiles"),
+        exporting_label: crate::i18n::tr("VERA:CrashDialogExporting"),
         open_export_dir: crate::i18n::tr("VERA:CrashDialogOpenExportDir"),
         export_failed_heading: crate::i18n::tr("VERA:CrashDialogExportFailedHeading"),
         fonts,
@@ -2028,17 +2109,20 @@ unsafe fn show_inner(info: &CrashDialogInfo) -> bool {
         return false;
     }
     apply_dwm(hwnd);
+    let scale = dpi.max(96) as f32 / 96.0;
+    let client_w = (CLIENT_W as f32 * scale).round().max(CLIENT_W as f32) as i32;
+    let client_h = (CLIENT_H as f32 * scale).round().max(CLIENT_H as f32) as i32;
     let mut window_rect = Rect {
         left: 0,
         top: 0,
-        right: CLIENT_W,
-        bottom: CLIENT_H,
+        right: client_w,
+        bottom: client_h,
     };
     unsafe {
         AdjustWindowRectExForDpi(&mut window_rect, style, 0, ex_style, dpi);
     }
-    let outer_w = (window_rect.right - window_rect.left).max(CLIENT_W);
-    let outer_h = (window_rect.bottom - window_rect.top).max(CLIENT_H);
+    let outer_w = (window_rect.right - window_rect.left).max(client_w);
+    let outer_h = (window_rect.bottom - window_rect.top).max(client_h);
     let mut position = Point { x: 0, y: 0 };
     unsafe {
         GetCursorPos(&mut position);

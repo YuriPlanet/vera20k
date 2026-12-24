@@ -1,19 +1,21 @@
 //! Windows native crash capture: a pre-started helper writes the minidump.
 //!
 //! `install` creates named shared memory and two events, starts the game's own
-//! executable with `--crash-helper <pid> <crash-dir>`, installs a tail vectored
-//! exception handler for fatal native faults and keeps the unhandled-exception
-//! filter for configurations that call it. The handler writes a minimal signal
-//! line, publishes the exception code/address in shared memory, signals the
-//! helper, waits for completion (bounded), and only falls back to in-process
-//! `MiniDumpWriteDump` when the helper is missing, fails, or times out.
-//! Everything here is best-effort and never takes the logger lock.
+//! executable with `--crash-helper <pid> <crash-dir>`, and installs capture
+//! hooks. On MSVC the UCRT's top-level `_seh_filter_exe` runs only after inner
+//! SEH frames decline a fault, so main-thread crashes are captured at the
+//! unhandled stage. Worker threads have no such filter call, so the tail
+//! vectored handler captures their fatal native faults. The handler writes a
+//! minimal signal line, publishes the exception code/address in shared memory,
+//! signals the helper, waits for completion (bounded), and only falls back to
+//! in-process `MiniDumpWriteDump` when the helper is missing, fails, or times
+//! out. Everything here is best-effort and never takes the logger lock.
 
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, AtomicU32, Ordering};
 
 const INVALID_HANDLE_VALUE: *mut c_void = !0usize as *mut c_void;
 const GENERIC_WRITE: u32 = 0x4000_0000;
@@ -59,9 +61,27 @@ static DONE_EVENT: AtomicIsize = AtomicIsize::new(0);
 static MINIDUMP_PATH: OnceLock<Vec<u16>> = OnceLock::new();
 static HELPER_MINIDUMP_TEMP: OnceLock<Vec<u16>> = OnceLock::new();
 static HELPER_MINIDUMP_FINAL: OnceLock<Vec<u16>> = OnceLock::new();
+/// Thread that installed the handlers. On MSVC its unhandled faults reach the
+/// UCRT `_seh_filter_exe` override instead of the vectored handler.
+static MAIN_THREAD_ID: AtomicU32 = AtomicU32::new(0);
+const STACK_GUARANTEE_BYTES: usize = 128 * 1024;
+const EXCEPTION_EXECUTE_HANDLER: i32 = 1;
+
+/// Captures the process's real main thread during CRT startup. The game
+/// installs handlers on that thread, but test binaries run test bodies on a
+/// worker thread, so the installer's thread id cannot identify it.
+#[cfg(all(target_os = "windows", target_env = "msvc"))]
+unsafe extern "C" fn record_main_thread() {
+    MAIN_THREAD_ID.store(unsafe { GetCurrentThreadId() }, Ordering::Release);
+}
+
+#[cfg(all(target_os = "windows", target_env = "msvc"))]
+#[used]
+#[unsafe(link_section = ".CRT$XCU")]
+static RECORD_MAIN_THREAD: unsafe extern "C" fn() = record_main_thread;
 
 #[repr(C)]
-struct ExceptionRecord {
+pub(crate) struct ExceptionRecord {
     exception_code: u32,
     exception_flags: u32,
     exception_record: *mut ExceptionRecord,
@@ -71,7 +91,7 @@ struct ExceptionRecord {
 }
 
 #[repr(C)]
-struct ExceptionPointers {
+pub(crate) struct ExceptionPointers {
     exception_record: *mut ExceptionRecord,
     context_record: *mut c_void,
 }
@@ -126,14 +146,15 @@ struct CrashShared {
     reserved: u32,
 }
 
-type UnhandledExceptionFilter = Option<unsafe extern "system" fn(*mut ExceptionPointers) -> i32>;
 type VectoredExceptionHandler = Option<unsafe extern "system" fn(*mut ExceptionPointers) -> i32>;
 
 unsafe extern "system" {
-    fn SetUnhandledExceptionFilter(filter: UnhandledExceptionFilter) -> UnhandledExceptionFilter;
     fn AddVectoredExceptionHandler(first: u32, handler: VectoredExceptionHandler) -> *mut c_void;
     fn IsDebuggerPresent() -> i32;
     fn GetCurrentThreadId() -> u32;
+    fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+    fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
+    fn SetThreadStackGuarantee(guarantee: *mut u32) -> i32;
     fn GetCurrentProcess() -> *mut c_void;
     fn GetCurrentProcessId() -> u32;
     fn CreateFileW(
@@ -610,21 +631,66 @@ fn is_fatal_exception(code: u32) -> bool {
 
 unsafe extern "system" fn vectored_exception_handler(info: *mut ExceptionPointers) -> i32 {
     let (code, _) = exception_details(info);
-    // Modern UCRT top-level handlers do not forward native faults to the
-    // unhandled-exception filter, so the vectored handler is the reliable path.
-    // It is registered last (First = 0): wasmtime and other libraries install
-    // front handlers for exceptions they handle (for example wasm traps), so
-    // those are consumed before this one runs. Fatal code filtering keeps debug
-    // prints and C++ exceptions out as well.
-    if unsafe { IsDebuggerPresent() } == 0 && is_fatal_exception(code) {
-        unsafe { capture_exception(info) };
+    if unsafe { IsDebuggerPresent() } != 0 || !is_fatal_exception(code) {
+        return EXCEPTION_CONTINUE_SEARCH;
     }
+    // On MSVC the main thread's unhandled faults reach `_seh_filter_exe`, which
+    // runs only after inner SEH frames (and front VEH handlers such as
+    // wasmtime's) declined the exception. Keeping the first-chance vectored
+    // handler off the main thread avoids capturing exceptions that a frame
+    // handler recovers from; the vectored handler remains the only hook for
+    // worker threads, which UCRT does not route through `_seh_filter_exe`.
+    #[cfg(target_env = "msvc")]
+    if current_tid() as u32 == MAIN_THREAD_ID.load(Ordering::Acquire) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    unsafe { capture_exception(info) };
     EXCEPTION_CONTINUE_SEARCH
 }
 
-unsafe extern "system" fn unhandled_exception_filter(info: *mut ExceptionPointers) -> i32 {
-    unsafe { capture_exception(info) };
-    EXCEPTION_CONTINUE_SEARCH
+#[cfg(all(target_os = "windows", target_env = "msvc"))]
+type SehFilterExe = unsafe extern "C" fn(u32, *mut ExceptionPointers) -> i32;
+
+/// Resolve the UCRT implementation we replace, so non-fatal codes keep the
+/// runtime's own policy.
+#[cfg(all(target_os = "windows", target_env = "msvc"))]
+fn original_seh_filter_exe() -> Option<SehFilterExe> {
+    static ORIGINAL: OnceLock<usize> = OnceLock::new();
+    let address = *ORIGINAL.get_or_init(|| {
+        let module = unsafe { GetModuleHandleW(wide("ucrtbase.dll").as_ptr()) };
+        if module.is_null() {
+            return 0;
+        }
+        unsafe { GetProcAddress(module, c"_seh_filter_exe".as_ptr().cast::<u8>()) as usize }
+    });
+    if address == 0 {
+        None
+    } else {
+        Some(unsafe { std::mem::transmute::<usize, SehFilterExe>(address) })
+    }
+}
+
+/// UCRT's top-level exception filter for the executable's main thread. The
+/// runtime calls it from its outermost `__except` frame, after every inner SEH
+/// frame has declined the exception. Capturing fatal faults here keeps
+/// handled exceptions out of the crash pipeline; returning
+/// `EXCEPTION_EXECUTE_HANDLER` lets UCRT terminate the process with the
+/// original status code after the report is written.
+#[cfg(all(target_os = "windows", target_env = "msvc"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn _seh_filter_exe(code: u32, info: *mut ExceptionPointers) -> i32 {
+    if !info.is_null() {
+        let (actual, _) = exception_details(info);
+        let effective = if actual != 0 { actual } else { code };
+        if unsafe { IsDebuggerPresent() } == 0 && is_fatal_exception(effective) {
+            unsafe { capture_exception(info) };
+            return EXCEPTION_EXECUTE_HANDLER;
+        }
+    }
+    match original_seh_filter_exe() {
+        Some(original) => unsafe { original(code, info) },
+        None => EXCEPTION_CONTINUE_SEARCH,
+    }
 }
 
 unsafe fn capture_exception(info: *mut ExceptionPointers) {
@@ -820,12 +886,30 @@ pub fn install(crash_dir: &Path, show_dialog: bool) {
 
 fn install_handlers() {
     unsafe {
+        // Reserve stack for the exception dispatch and report path, so a
+        // stack-overflow fault can still reach the handler and write a report.
+        let mut guarantee = STACK_GUARANTEE_BYTES as u32;
+        let _ = SetThreadStackGuarantee(&mut guarantee);
+        // Keep the override's object in the link even though the CRT resolves
+        // the `_seh_filter_exe` import before this archive is searched.
+        #[cfg(all(target_os = "windows", target_env = "msvc"))]
+        {
+            let _ = std::hint::black_box(_seh_filter_exe as *const () as usize);
+            let _ = std::hint::black_box(&RECORD_MAIN_THREAD);
+            let _ = MAIN_THREAD_ID.compare_exchange(
+                0,
+                GetCurrentThreadId(),
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+        }
+        #[cfg(not(target_env = "msvc"))]
+        MAIN_THREAD_ID.store(GetCurrentThreadId(), Ordering::Release);
         // First = 0 puts this handler at the end of the vectored list, after
         // wasmtime's front handler and other libraries' handlers for exceptions
-        // they recover from. Both entry points share one capture state, so the
-        // same exception still produces only one report.
+        // they recover from. On MSVC the main thread is captured by the
+        // unhandled-stage `_seh_filter_exe` override instead (see above).
         let _ = AddVectoredExceptionHandler(0, Some(vectored_exception_handler));
-        let _ = SetUnhandledExceptionFilter(Some(unhandled_exception_filter));
     }
 }
 
@@ -1032,6 +1116,15 @@ mod tests {
         }
     }
 
+    #[inline(never)]
+    #[allow(unconditional_recursion)]
+    fn overflow_stack(depth: u64) -> u64 {
+        let mut block = [0u64; 512];
+        block[0] = depth;
+        std::hint::black_box(&mut block);
+        overflow_stack(depth + 1) + block[0]
+    }
+
     #[test]
     fn native_crash_child_entry() {
         let Ok(dir) = std::env::var("VERA20K_TEST_NATIVE_CRASH_CHILD") else {
@@ -1044,14 +1137,43 @@ mod tests {
         SIGNAL_HANDLE.store(signal as isize, Ordering::Release);
         REPORT_HANDLE.store(report as isize, Ordering::Release);
         install_handlers();
-        unsafe {
-            std::ptr::write_volatile(0x10 as *mut u8, 1);
+        match std::env::var("VERA20K_TEST_NATIVE_CRASH_MODE").as_deref() {
+            Ok("stack-overflow") => {
+                std::hint::black_box(overflow_stack(0));
+            }
+            Ok("worker-thread") => {
+                let _ = std::thread::spawn(|| unsafe {
+                    std::ptr::write_volatile(0x10 as *mut u8, 1);
+                })
+                .join();
+            }
+            #[cfg(target_env = "msvc")]
+            Ok("seh-filter") => {
+                let mut record = ExceptionRecord {
+                    exception_code: 0xC000_0005,
+                    exception_flags: 0,
+                    exception_record: std::ptr::null_mut(),
+                    exception_address: 0x1234 as *mut c_void,
+                    number_parameters: 0,
+                    exception_information: [0; 15],
+                };
+                let mut pointers = ExceptionPointers {
+                    exception_record: &mut record,
+                    context_record: std::ptr::null_mut(),
+                };
+                let handled = unsafe {
+                    _seh_filter_exe(0xC000_0005, &mut pointers as *mut ExceptionPointers)
+                };
+                let _ = std::fs::write(dir.join("seh-filter-return.txt"), handled.to_string());
+            }
+            _ => unsafe {
+                std::ptr::write_volatile(0x10 as *mut u8, 1);
+            },
         }
         std::process::exit(0);
     }
 
-    #[test]
-    fn native_crash_capture_runs_through_the_vectored_handler() {
+    fn native_crash_child(mode: Option<&str>) -> (bool, String, String, u64, String) {
         let dir = std::env::temp_dir().join(format!(
             "vera20k-native-crash-{}-{}",
             std::process::id(),
@@ -1062,13 +1184,18 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         let exe = std::env::current_exe().unwrap();
-        let mut child = std::process::Command::new(exe)
+        let mut command = std::process::Command::new(exe);
+        command
             .args([
                 "--exact",
                 "util::crash::windows::tests::native_crash_child_entry",
                 "--nocapture",
             ])
-            .env("VERA20K_TEST_NATIVE_CRASH_CHILD", &dir)
+            .env("VERA20K_TEST_NATIVE_CRASH_CHILD", &dir);
+        if let Some(mode) = mode {
+            command.env("VERA20K_TEST_NATIVE_CRASH_MODE", mode);
+        }
+        let mut child = command
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -1086,12 +1213,23 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         };
-        assert!(!status.success(), "child unexpectedly exited cleanly");
         let signal = std::fs::read_to_string(dir.join("signal.txt")).unwrap_or_default();
         let report = std::fs::read_to_string(dir.join("report.txt")).unwrap_or_default();
+        let filter_return =
+            std::fs::read_to_string(dir.join("seh-filter-return.txt")).unwrap_or_default();
         let dump = dir.join("minidump.dmp");
         let dump_size = std::fs::metadata(&dump).map_or(0, |meta| meta.len());
         std::fs::remove_dir_all(&dir).unwrap();
+        (status.success(), signal, report, dump_size, filter_return)
+    }
+
+    #[cfg(target_env = "msvc")]
+    #[test]
+    fn seh_filter_exe_captures_fatal_faults_at_the_unhandled_stage() {
+        let (success, signal, report, dump_size, filter_return) =
+            native_crash_child(Some("seh-filter"));
+        assert!(success, "synthetic filter call should return cleanly");
+        assert_eq!(filter_return, "1", "fatal code must be handled");
         assert!(
             signal.starts_with("event=native-crash code=0xc0000005 "),
             "signal.txt: {signal:?}"
@@ -1102,6 +1240,40 @@ mod tests {
         );
         assert!(
             report.contains("dump_status=ok (in-process best-effort fallback"),
+            "report.txt: {report:?}"
+        );
+        assert!(dump_size > 0, "minidump.dmp was not written");
+    }
+
+    #[test]
+    fn native_crash_capture_captures_worker_threads_through_the_vectored_handler() {
+        let (success, signal, report, dump_size, _) = native_crash_child(Some("worker-thread"));
+        assert!(!success, "child unexpectedly exited cleanly");
+        assert!(
+            signal.starts_with("event=native-crash code=0xc0000005 "),
+            "signal.txt: {signal:?}"
+        );
+        assert!(
+            report.contains("status=crash\nevent=native-crash code=0xc0000005 "),
+            "report.txt: {report:?}"
+        );
+        assert!(
+            report.contains("dump_status=ok (in-process best-effort fallback"),
+            "report.txt: {report:?}"
+        );
+        assert!(dump_size > 0, "minidump.dmp was not written");
+    }
+
+    #[test]
+    fn native_crash_capture_handles_stack_overflow() {
+        let (success, signal, report, dump_size, _) = native_crash_child(Some("stack-overflow"));
+        assert!(!success, "child unexpectedly exited cleanly");
+        assert!(
+            signal.starts_with("event=native-crash code=0xc00000fd "),
+            "signal.txt: {signal:?}"
+        );
+        assert!(
+            report.contains("status=crash\nevent=native-crash code=0xc00000fd "),
             "report.txt: {report:?}"
         );
         assert!(dump_size > 0, "minidump.dmp was not written");

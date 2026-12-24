@@ -45,19 +45,23 @@ VERA20k folder (the working directory, or the app's data folder on Android):
 ## Native crash capture
 
 On Windows, fatal hardware faults (access violation, illegal instruction, stack
-overflow, integer divide-by-zero) are caught by a vectored exception handler
-installed at the end of the vectored list and by the unhandled-exception filter,
-while Rust panics go through the panic hook. The tail handler runs after front
+overflow, integer divide-by-zero) are caught on the main thread by the MSVC
+UCRT's top-level `_seh_filter_exe`, which runs only after inner SEH frames
+decline the exception, so exceptions recovered by SEH are not captured. Worker
+threads do not reach that filter; a vectored exception handler installed at the
+end of the vectored list captures their fatal faults. It runs after front
 handlers installed by wasmtime and other libraries for exceptions they handle,
-and it accepts only fatal exception codes, so exceptions the application handles
-(for example a wasmtime trap) are not consumed by crash capture. Both entry
-points share one capture state, so only one path writes the report. The
-pre-started `--crash-helper` process writes `logs/crashes/<run>/minidump.dmp`
-and updates `signal.txt`/`report.txt`. For an interactive player launch the
-helper then shows a native crash window listing the error type, crash address,
-thread id, crash dump and crash folder, with Close, Open crash folder and
-Export diagnostics actions; export writes a `.zip` archive and the same window
-then shows the archive path and size instead of opening a second message box. Captures, `-SPAWN` and
+and it accepts only fatal exception codes. The handler reserves main-thread
+stack space for the stack-overflow report path, while Rust panics go through
+the panic hook. Both entry points share one capture state, so only one path
+writes the report. The pre-started `--crash-helper` process writes
+`logs/crashes/<run>/minidump.dmp` and updates `signal.txt`/`report.txt`. For an
+interactive player launch the helper then shows a native crash window listing
+the error type, crash address, thread id, crash dump and crash folder, with
+Close, Open crash folder and Export diagnostics actions; export builds the
+`.zip` archive on a worker thread, showing an exporting message while the
+window stays responsive, and the same window then shows the archive path and
+size instead of opening a second message box. Captures, `-SPAWN` and
 other automation launches do not show it. The helper shows the window after
 signalling the crashing game, so the exception handler never waits on a click,
 and it reads the system language because it starts before the settings
