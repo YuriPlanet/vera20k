@@ -3000,11 +3000,21 @@ fn jumpjet_translate_fixture_with(
     destination: DriveCoord,
     sensors: bool,
 ) -> (Simulation, RuleSet, u64) {
+    jumpjet_translate_fixture_with_flags(start, destination, sensors, false)
+}
+
+fn jumpjet_translate_fixture_with_flags(
+    start: DriveCoord,
+    destination: DriveCoord,
+    sensors: bool,
+    open_topped: bool,
+) -> (Simulation, RuleSet, u64) {
     use crate::sim::arena_fixture::rival_arena_with_size;
     let sensor_key = if sensors { "SensorsSight=5\n" } else { "" };
+    let open_topped_key = if open_topped { "OpenTopped=yes\n" } else { "" };
     let rules = RuleSet::from_ini(&clear_ground_ini(&format!(
         "[VehicleTypes]\n0=ROCKETCRUISE\n\
-         [ROCKETCRUISE]\nStrength=100\nSpeed=80\nSight=5\n{sensor_key}"
+         [ROCKETCRUISE]\nStrength=100\nSpeed=80\nSight=5\n{sensor_key}{open_topped_key}"
     )))
     .unwrap();
     let mut sim = rival_arena_with_size(&rules, 0xC7, 128);
@@ -3047,6 +3057,148 @@ fn jumpjet_translate_fixture_with(
     entity.position.put_location(start);
     Simulation::aircraft_tracker_add(&sim.session, &mut sim.substrate, id);
     (sim, rules, id)
+}
+
+fn jumpjet_translate_follows_fixture(
+    start: DriveCoord,
+    destination: DriveCoord,
+) -> (Simulation, RuleSet, u64, u64) {
+    let (mut sim, rules, id) =
+        jumpjet_translate_fixture_with_flags(start, destination, false, true);
+    let rider = sim
+        .spawn_object("ROCKETCRUISE", "Americans", 26, 24, 0, &rules)
+        .expect("jumpjet open-topped rider");
+    sim.substrate
+        .entities
+        .get_mut(id)
+        .unwrap()
+        .passenger_role_mut_for_test()
+        .ensure_hold()
+        .set_passengers_for_test(vec![rider]);
+    (sim, rules, id, rider)
+}
+
+#[test]
+fn active_jumpjet_same_cell_translate_with_open_topped_followers_replays_in_deferred_order_and_matches_serial()
+ {
+    let start = DriveCoord {
+        x: 24 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 500,
+    };
+    let destination = DriveCoord {
+        x: 25 * 256 + 200,
+        y: 24 * 256 + 128,
+        z: 0,
+    };
+    let (mut sim, rules, id, rider) = jumpjet_translate_follows_fixture(start, destination);
+    let rider_before = {
+        let rider_entity = sim.substrate.entities.get(rider).unwrap();
+        (
+            rider_entity.position.rx(),
+            rider_entity.position.ry(),
+            rider_entity.position.exact_z_leptons(),
+        )
+    };
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
+    assert_eq!(plans.deferred(), &[0]);
+    let step = plans
+        .planned_jumpjet(0)
+        .expect("a same-cell Jumpjet translation with followers records its location tail")
+        .clone();
+    assert!(step.follows_tail);
+    let rider_planned = {
+        let rider_entity = sim.substrate.entities.get(rider).unwrap();
+        (
+            rider_entity.position.rx(),
+            rider_entity.position.ry(),
+            rider_entity.position.exact_z_leptons(),
+        )
+    };
+    assert_eq!(
+        rider_planned, rider_before,
+        "planning must not move the open-topped rider"
+    );
+    assert!(crate::sim::world::apply_planned_jumpjet_step(
+        &mut sim,
+        id,
+        slot,
+        &step,
+        &rules,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let actual_xyz = (
+        actual.position.rx(),
+        actual.position.ry(),
+        actual.position.exact_z_leptons(),
+    );
+    let rider_actual = {
+        let rider_entity = sim.substrate.entities.get(rider).unwrap();
+        (
+            rider_entity.position.rx(),
+            rider_entity.position.ry(),
+            rider_entity.position.exact_z_leptons(),
+        )
+    };
+    assert_eq!(
+        rider_actual, actual_xyz,
+        "the deferred follower tail moves the rider with the Jumpjet"
+    );
+
+    let (mut serial, serial_rules, serial_id, serial_rider) =
+        jumpjet_translate_follows_fixture(start, destination);
+    serial
+        .tick_air_movement_with_cell_lists_one(
+            serial_id,
+            &serial_rules,
+            Some(serial_rules.overlay_registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    let expected_xyz = (
+        expected.position.rx(),
+        expected.position.ry(),
+        expected.position.exact_z_leptons(),
+    );
+    let serial_rider_entity = serial.substrate.entities.get(serial_rider).unwrap();
+    assert_eq!(
+        actual.locomotor.as_ref().unwrap().jumpjet_runtime(),
+        expected.locomotor.as_ref().unwrap().jumpjet_runtime()
+    );
+    assert_eq!(actual_xyz, expected_xyz);
+    assert_eq!(
+        rider_actual,
+        (
+            serial_rider_entity.position.rx(),
+            serial_rider_entity.position.ry(),
+            serial_rider_entity.position.exact_z_leptons()
+        )
+    );
 }
 
 #[test]

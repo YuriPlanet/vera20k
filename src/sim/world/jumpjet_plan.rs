@@ -19,7 +19,7 @@ use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::{EntitySlot, EntityStore};
 use crate::sim::movement::air_movement::current_fly_height;
 use crate::sim::movement::ground_pose::{
-    ground_surface_z_at, object_world_z_leptons, position_world_xy,
+    foot_set_location, ground_surface_z_at, object_world_z_leptons, position_world_xy,
 };
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::jumpjet_movement::JumpjetRuntime;
@@ -54,11 +54,14 @@ pub(crate) struct JumpjetStepPlan {
     /// A collision-free arrival into STATE_DESCEND queues its planning
     /// notify after the runtime, position and tracker commit.
     pub(crate) arrival_notify: bool,
+    /// The location step moves OpenTopped riders or a parasite follower, so
+    /// the deferred commit replays `foot_set_location` after the fields commit.
+    pub(crate) follows_tail: bool,
 }
 
 impl JumpjetStepPlan {
     pub(crate) fn has_ordered_effects(&self) -> bool {
-        self.visibility_tail || self.cell_tail || self.arrival_notify
+        self.visibility_tail || self.cell_tail || self.arrival_notify || self.follows_tail
     }
 }
 
@@ -171,16 +174,12 @@ pub(crate) fn plan_jumpjet_step(
     if loco.active_kind() != LocomotorKind::Jumpjet || loco.jumpjet_runtime().is_none() {
         return None;
     }
-    // These owners make a location write follow riders or parasites, which a
-    // pure commit does not carry.
-    if entity.parasite().eater().is_some()
+    let has_followers = (view.entry.rules.parasite_follows_set_location()
+        && entity.parasite().eater().is_some())
         || entity
             .passenger_role()
             .cargo()
-            .is_some_and(|cargo| !cargo.passengers().is_empty())
-    {
-        return None;
-    }
+            .is_some_and(|cargo| !cargo.passengers().is_empty());
     // VERA's LandNearby search reads other Jumpjets' claims and can retarget.
     if view.entry.rules.general.jumpjet_land_nearby > 0 {
         return None;
@@ -266,6 +265,7 @@ pub(crate) fn plan_jumpjet_step(
         visibility_tail: host.visibility_writes,
         cell_tail,
         arrival_notify: host.arrival_notify,
+        follows_tail: has_followers && host.location != [xy[0], xy[1], z],
     })
 }
 
@@ -286,7 +286,9 @@ pub(crate) fn commit_jumpjet_step_fields(
             *installed = step.runtime.clone();
             applied = true;
         }
-        entity.position.put_location(step.location);
+        if !step.follows_tail {
+            entity.position.put_location(step.location);
+        }
         if let Some(bits) = step.speed_fraction {
             entity.foot_speed.set_speed_fraction_native_bits(bits);
         }
@@ -331,6 +333,15 @@ pub(crate) fn apply_planned_jumpjet_step(
     }
     if !commit_jumpjet_step_fields(&mut sim.substrate.entities, slot, id, step, binary_frame) {
         return false;
+    }
+    if step.follows_tail {
+        foot_set_location(
+            &mut sim.substrate.entities,
+            id,
+            step.location,
+            rules,
+            &sim.interner,
+        );
     }
     if cell_changed {
         sim.jumpjet_after_cell_change(id, rules);
