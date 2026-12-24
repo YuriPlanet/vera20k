@@ -52,15 +52,19 @@ MSVC UCRT 的顶层异常过滤函数 `_seh_filter_exe` 接住：只有内部 SE
 `std::process::abort()` 使用 Windows fast-fail，会绕过用户态异常处理器：下次启动
 仍能识别未正常退出，但不会生成 minidump。
 
-卡死没有异常可抓，由 watchdog 单独记录：主循环超过 10 秒无心跳（Loading 阶段或
-`sim_expected_long` 的模拟超过 30 秒）且尚未恢复时，watchdog 会在本次运行的崩溃
-目录写入 `hang-<n>.txt`（包含卡死类别 `kind`、持续时间、阶段心跳快照和 `stall=`
-行），并请求同一个预启动的辅助进程为仍在运行的游戏写全线程转储
-`hang-<n>.dmp`。同一次连续卡死只捕获一次，恢复后再次卡死会生成新的序号文件；
-辅助进程写完卡死转储后继续等待后续真正的崩溃请求。转储失败、超时或跳过大小限制
-会写回 `hang-<n>.txt` 的 `dump_status=`；辅助进程不可用时尝试进程内转储。卡死捕获
-不会结束游戏或弹窗；Linux、macOS 与 Android 只写 `hang-<n>.txt`，不生成转储。
-模态对话框、最小化等待和正常退出阶段不会触发卡死捕获。
+卡死没有异常可抓，由 watchdog 单独记录：主循环超过 10 秒无心跳（Loading 阶段超过
+60 秒，或 `sim_expected_long` 的模拟超过 30 秒）且尚未恢复时，watchdog 会在本次
+运行的崩溃目录写入 `hang-<n>.txt`（包含卡死类别 `kind`、持续时间、阶段心跳快照和
+`stall=` 行），并请求同一个预启动的辅助进程为仍在运行的游戏写全线程转储
+`hang-<n>.dmp`。同一次连续卡死只捕获一次，恢复后再次卡死会生成新的序号文件。
+单次运行最多生成 3 个卡死转储，且新转储开始前要求已有卡死转储加上单文件 64 MB
+上限不超过 128 MB；超出后只写 `hang-<n>.txt` 并记 `dump_status=skipped_run_limit`。
+辅助进程写完卡死转储后继续等待后续真正的崩溃请求；辅助进程不可用或返回失败时
+尝试进程内转储。辅助进程超时则本次不回退（避免与辅助进程写同一文件竞争），并
+停用后续卡死请求的辅助进程通道，后续卡死改用进程内转储。转储失败、超时或跳过
+大小限制都会写回 `hang-<n>.txt` 的 `dump_status=`。卡死捕获不会结束游戏或弹窗；
+Linux、macOS 与 Android 只写 `hang-<n>.txt`，不生成转储。模态对话框、最小化等待
+和正常退出阶段不会触发卡死捕获。
 
 Linux、macOS 与 Android 上，`SIGSEGV`、`SIGBUS`、`SIGILL`、`SIGFPE` 与 `SIGABRT`
 由信号处理器写入 `logs/crashes/<run>/signal.txt`（包含信号编号、`si_code`、

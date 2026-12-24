@@ -1033,6 +1033,65 @@ pub fn crash_directory() -> Option<PathBuf> {
 
 static HANG_SEQ: AtomicU32 = AtomicU32::new(1);
 
+/// Per-run cap on live hang dumps. A game stuck in a stall/recover loop can
+/// otherwise fill the current run's crash directory before the next launch
+/// prunes old runs.
+#[cfg(windows)]
+const MAX_HANG_DUMPS_PER_RUN: usize = 3;
+/// Per-run payload budget for hang dumps. A new dump is only started when the
+/// existing hang dumps plus [`MAX_MINIDUMP_BYTES`] stay within this budget.
+#[cfg(windows)]
+const MAX_HANG_DUMP_BYTES_PER_RUN: u64 = 128 * 1024 * 1024;
+
+#[cfg(windows)]
+fn hang_dump_budget_reason_with(
+    crash_dir: &Path,
+    max_dumps: usize,
+    max_single_bytes: u64,
+    max_bytes: u64,
+) -> Option<String> {
+    let mut count = 0usize;
+    let mut total = 0u64;
+    let Ok(entries) = fs::read_dir(crash_dir) else {
+        return None;
+    };
+    for entry in entries.flatten() {
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !(name.starts_with("hang-") && name.ends_with(".dmp")) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        count = count.saturating_add(1);
+        total = total.saturating_add(meta.len());
+    }
+    if count >= max_dumps {
+        return Some(format!(
+            "skipped_run_limit reason=max {max_dumps} hang dumps per run"
+        ));
+    }
+    if total.saturating_add(max_single_bytes) > max_bytes {
+        return Some("skipped_run_limit reason=hang dump bytes budget reached".to_owned());
+    }
+    None
+}
+
+#[cfg(windows)]
+fn hang_dump_budget_reason(crash_dir: &Path) -> Option<String> {
+    hang_dump_budget_reason_with(
+        crash_dir,
+        MAX_HANG_DUMPS_PER_RUN,
+        MAX_MINIDUMP_BYTES,
+        MAX_HANG_DUMP_BYTES_PER_RUN,
+    )
+}
+
 fn build_hang_report(
     time: &str,
     run_id: &str,
@@ -1697,5 +1756,29 @@ mod tests {
         assert!(report.contains("stalled_s=10.500\n"));
         assert!(report.contains("heartbeat={\"frame_seq\":42,\"main_phase\":\"Acquire\"}\n"));
         assert!(!report.contains("dump_status="));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn hang_dump_budget_counts_only_hang_dumps_and_caps_count_and_bytes() {
+        let dir = temp_log_dir("hang-budget-count");
+        assert!(hang_dump_budget_reason_with(&dir, 3, 10, 25).is_none());
+        fs::write(dir.join("hang-1.dmp"), [1u8; 5]).unwrap();
+        fs::write(dir.join("hang-2.dmp"), [1u8; 5]).unwrap();
+        fs::write(dir.join("minidump.dmp"), [0u8; 100]).unwrap();
+        fs::write(dir.join("hang-1-helper.tmp"), [0u8; 100]).unwrap();
+        assert!(hang_dump_budget_reason_with(&dir, 3, 10, 25).is_none());
+        fs::write(dir.join("hang-3.dmp"), [1u8; 5]).unwrap();
+        let reason = hang_dump_budget_reason_with(&dir, 3, 10, 25).expect("count budget");
+        assert!(reason.contains("skipped_run_limit"));
+        assert!(reason.contains("max 3 hang dumps"));
+        fs::remove_dir_all(dir).unwrap();
+
+        let bytes_dir = temp_log_dir("hang-budget-bytes");
+        fs::write(bytes_dir.join("hang-1.dmp"), [1u8; 16]).unwrap();
+        let reason = hang_dump_budget_reason_with(&bytes_dir, 5, 10, 25).expect("byte budget");
+        assert!(reason.contains("skipped_run_limit"));
+        assert!(reason.contains("bytes budget"));
+        fs::remove_dir_all(bytes_dir).unwrap();
     }
 }

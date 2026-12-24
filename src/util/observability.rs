@@ -861,6 +861,8 @@ impl WatchdogTracker {
 const HANG_DUMP_AFTER: Duration = Duration::from_secs(10);
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 const HANG_DUMP_AFTER_LONG: Duration = Duration::from_secs(30);
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+const HANG_DUMP_AFTER_LOADING: Duration = Duration::from_secs(60);
 
 /// Requests one hang diagnostics capture per continuous stall. The latch
 /// resets after recovery, so a later stall in the same run gets its own dump.
@@ -879,9 +881,9 @@ impl HangCaptureLatch {
     ) -> Option<(StallKind, Duration)> {
         match observation {
             Some(observation) => {
-                let threshold = if matches!(snapshot.main_phase, Phase::Loading)
-                    || snapshot.sim_expected_long
-                {
+                let threshold = if matches!(snapshot.main_phase, Phase::Loading) {
+                    HANG_DUMP_AFTER_LOADING
+                } else if snapshot.sim_expected_long {
                     HANG_DUMP_AFTER_LONG
                 } else {
                     HANG_DUMP_AFTER
@@ -899,6 +901,12 @@ impl HangCaptureLatch {
                 None
             }
         }
+    }
+
+    /// Let a later watchdog tick retry when the capture thread could not be
+    /// spawned.
+    pub fn cancel(&mut self) {
+        self.requested = false;
     }
 }
 
@@ -1001,6 +1009,7 @@ fn start_native_watchdog() {
                 if let Some((kind, age)) = hang_latch.observe(observation, &snapshot) {
                     let stall_line = format_stall(&snapshot, kind, age);
                     if let Err(error) = start_hang_capture(kind, age, stall_line) {
+                        hang_latch.cancel();
                         log::warn!(
                             target: "watchdog",
                             "could not start hang capture: {error}"
@@ -1268,6 +1277,11 @@ mod tests {
         assert_eq!(latch.observe(Some(observation), &at_10s), None);
         assert_eq!(latch.observe(None, &at_10s), None);
         assert!(latch.observe(Some(observation), &at_10s).is_some());
+        latch.cancel();
+        assert!(
+            latch.observe(Some(observation), &at_10s).is_some(),
+            "a failed capture start must be retryable during the same stall"
+        );
     }
 
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -1280,8 +1294,16 @@ mod tests {
         loading.main_phase = Phase::Loading;
         let observation = classify(&loading, &thresholds).expect("loading stall");
         assert_eq!(latch.observe(Some(observation), &loading), None);
-        loading.main_turn_age_ns = duration_ns(Duration::from_secs(30));
-        loading.main_frame_age_ns = duration_ns(Duration::from_secs(30));
+        loading.main_turn_age_ns = duration_ns(Duration::from_secs(59));
+        loading.main_frame_age_ns = duration_ns(Duration::from_secs(59));
+        let observation = classify(&loading, &thresholds).expect("loading stall");
+        assert_eq!(
+            latch.observe(Some(observation), &loading),
+            None,
+            "loading keeps the longer 60 s threshold"
+        );
+        loading.main_turn_age_ns = duration_ns(Duration::from_secs(60));
+        loading.main_frame_age_ns = duration_ns(Duration::from_secs(60));
         let observation = classify(&loading, &thresholds).expect("loading stall");
         assert!(latch.observe(Some(observation), &loading).is_some());
         assert_eq!(latch.observe(None, &loading), None);

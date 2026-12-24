@@ -71,19 +71,24 @@ fast-fail, which bypasses user-mode exception handlers: the next start still
 reports the unclean session, but no minidump is written.
 
 A hang raises no exception, so the watchdog records it separately. When the
-main loop has no heartbeat for more than 10 seconds (30 seconds while loading
-or during a `sim_expected_long` simulation) and has not recovered, the
-watchdog writes `hang-<n>.txt` into this run's crash directory with the stall
-kind, duration, heartbeat snapshot and `stall=` line, and asks the same
+main loop has no heartbeat for more than 10 seconds (60 seconds while loading,
+or 30 seconds during a `sim_expected_long` simulation) and has not recovered,
+the watchdog writes `hang-<n>.txt` into this run's crash directory with the
+stall kind, duration, heartbeat snapshot and `stall=` line, and asks the same
 pre-started helper to write an all-thread dump `hang-<n>.dmp` of the still
 running game. Each continuous stall is captured once; a later stall after
-recovery gets a new sequence number. The helper continues serving later crash
-requests after writing the hang dump. Dump failures, timeouts and size-limit
-skips are recorded in `dump_status=` in `hang-<n>.txt`; when the helper is
-unavailable the game tries an in-process dump. Hang capture neither ends the
-game nor shows a dialog. Linux, macOS and Android write only `hang-<n>.txt`
-and no dump. Modal dialogs, sleeping and normal shutdown do not trigger hang
-capture.
+recovery gets a new sequence number. A run keeps at most 3 hang dumps and starts
+a new one only when the existing hang dumps plus the 64 MB per-dump limit stay
+within 128 MB; beyond that it writes only `hang-<n>.txt` with
+`dump_status=skipped_run_limit`. The helper continues serving later crash
+requests after writing the hang dump. When the helper is unavailable or reports
+a failure the game tries an in-process dump; when the helper times out, the
+current request is not raced in-process and later hang requests use the
+in-process fallback instead of reusing the helper's hang channel. Dump
+failures, timeouts and size-limit skips are recorded in `dump_status=` in
+`hang-<n>.txt`. Hang capture neither ends the game nor shows a dialog. Linux,
+macOS and Android write only `hang-<n>.txt` and no dump. Modal dialogs, sleeping
+and normal shutdown do not trigger hang capture.
 
 On Linux, macOS and Android, `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE` and
 `SIGABRT` are recorded by a signal handler in

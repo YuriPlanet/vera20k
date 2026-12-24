@@ -63,6 +63,10 @@ static DONE_EVENT: AtomicIsize = AtomicIsize::new(0);
 static HANG_EVENT: AtomicIsize = AtomicIsize::new(0);
 static HANG_DONE_EVENT: AtomicIsize = AtomicIsize::new(0);
 static HANG_REQUEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Set after a hang request times out while the helper may still be writing
+/// that dump. Later hang requests use the in-process fallback instead of
+/// reusing the shared events and seq fields.
+static HANG_HELPER_DISABLED: AtomicBool = AtomicBool::new(false);
 static MINIDUMP_PATH: OnceLock<Vec<u16>> = OnceLock::new();
 /// Thread that installed the handlers. On MSVC its unhandled faults reach the
 /// UCRT `_seh_filter_exe` override instead of the vectored handler.
@@ -895,14 +899,62 @@ fn push_u32(buffer: &mut [u8; 512], len: &mut usize, value: u32) {
     push_u64(buffer, len, value as u64);
 }
 
+#[derive(Clone, Copy)]
+struct HangHelperChannel {
+    view: *mut CrashShared,
+    hang_event: *mut c_void,
+    hang_done_event: *mut c_void,
+}
+
+fn hang_helper_channel() -> Option<HangHelperChannel> {
+    if !HELPER_AVAILABLE.load(Ordering::Acquire) {
+        return None;
+    }
+    let view_raw = SHARED_VIEW.load(Ordering::Acquire);
+    if view_raw == 0 {
+        return None;
+    }
+    Some(HangHelperChannel {
+        view: view_raw as *mut CrashShared,
+        hang_event: handle_from_atomic(&HANG_EVENT)?,
+        hang_done_event: handle_from_atomic(&HANG_DONE_EVENT)?,
+    })
+}
+
 /// Ask the pre-started helper to write `hang-<seq>.dmp` for this still-running
-/// process. Returns a one-line status for `hang-<seq>.txt`; falls back to an
-/// in-process dump only when the helper is missing or reported a failure. A
-/// timed-out helper may still be writing the same file, so it is not raced.
+/// process. Returns a one-line status for `hang-<seq>.txt`. A timed-out helper
+/// may still be writing that file, so the current request reports the timeout
+/// without racing it in-process, and disables the helper for later hang
+/// requests; those use the in-process fallback instead of reusing the shared
+/// events and sequence fields.
 pub fn request_hang_dump(crash_dir: &Path, seq: u32) -> String {
     let _guard = HANG_REQUEST_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let helper = if HANG_HELPER_DISABLED.load(Ordering::Acquire) {
+        None
+    } else {
+        hang_helper_channel()
+    };
+    request_hang_dump_locked(
+        crash_dir,
+        seq,
+        HELPER_WAIT_MS,
+        helper,
+        &HANG_HELPER_DISABLED,
+    )
+}
+
+fn request_hang_dump_locked(
+    crash_dir: &Path,
+    seq: u32,
+    wait_ms: u32,
+    helper: Option<HangHelperChannel>,
+    disabled: &AtomicBool,
+) -> String {
+    if let Some(reason) = super::hang_dump_budget_reason(crash_dir) {
+        return reason;
+    }
     let final_path = crash_dir.join(format!("hang-{seq}.dmp"));
     let _ = std::fs::remove_file(&final_path);
     let mut helper_attempted = false;
@@ -912,31 +964,23 @@ pub fn request_hang_dump(crash_dir: &Path, seq: u32) -> String {
     let mut helper_error = 0u32;
     let mut helper_size = 0u64;
     let mut helper_timeout = false;
-    let view_raw = SHARED_VIEW.load(Ordering::Acquire);
-    if HELPER_AVAILABLE.load(Ordering::Acquire)
-        && view_raw != 0
-        && let (Some(hang_event), Some(hang_done_event)) = (
-            handle_from_atomic(&HANG_EVENT),
-            handle_from_atomic(&HANG_DONE_EVENT),
-        )
-    {
+    if let Some(channel) = helper {
         helper_attempted = true;
-        let view = view_raw as *mut CrashShared;
         unsafe {
-            ResetEvent(hang_done_event);
-            write_shared_u32(view, OFF_HANG_SEQ, seq);
-            write_shared_i32(view, OFF_HANG_STATUS, 0);
-            write_shared_u32(view, OFF_HANG_FLAGS, 0);
-            write_shared_u32(view, OFF_HANG_ERROR, 0);
-            write_shared_u64(view, OFF_HANG_SIZE, 0);
+            ResetEvent(channel.hang_done_event);
+            write_shared_u32(channel.view, OFF_HANG_SEQ, seq);
+            write_shared_i32(channel.view, OFF_HANG_STATUS, 0);
+            write_shared_u32(channel.view, OFF_HANG_FLAGS, 0);
+            write_shared_u32(channel.view, OFF_HANG_ERROR, 0);
+            write_shared_u64(channel.view, OFF_HANG_SIZE, 0);
             std::sync::atomic::fence(Ordering::SeqCst);
-            SetEvent(hang_event);
-            let waited = WaitForSingleObject(hang_done_event, HELPER_WAIT_MS);
+            SetEvent(channel.hang_event);
+            let waited = WaitForSingleObject(channel.hang_done_event, wait_ms);
             if waited == WAIT_OBJECT_0 {
-                helper_status = read_shared_i32(view, OFF_HANG_STATUS);
-                helper_flags = read_shared_u32(view, OFF_HANG_FLAGS);
-                helper_error = read_shared_u32(view, OFF_HANG_ERROR);
-                helper_size = read_shared_u64(view, OFF_HANG_SIZE);
+                helper_status = read_shared_i32(channel.view, OFF_HANG_STATUS);
+                helper_flags = read_shared_u32(channel.view, OFF_HANG_FLAGS);
+                helper_error = read_shared_u32(channel.view, OFF_HANG_ERROR);
+                helper_size = read_shared_u64(channel.view, OFF_HANG_SIZE);
                 helper_ok = helper_status == 1 || helper_status == 2;
             } else {
                 helper_timeout = true;
@@ -950,9 +994,9 @@ pub fn request_hang_dump(crash_dir: &Path, seq: u32) -> String {
         return "skipped_size_limit reason=exceeds 64MB".to_owned();
     }
     if helper_timeout {
+        disabled.store(true, Ordering::Release);
         return format!(
-            "failed reason=helper timeout ({:.0}s)",
-            HELPER_WAIT_MS as f64 / 1000.0
+            "failed reason=helper timeout ({wait_ms} ms); helper disabled for later hang dumps"
         );
     }
     let wide_file = wide_path(&final_path);
@@ -1511,6 +1555,54 @@ mod tests {
         assert!(size > 0);
         assert!(size <= super::super::MAX_MINIDUMP_BYTES);
         assert_eq!(size, std::fs::metadata(&path).unwrap().len());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn hang_timeout_disables_helper_and_next_request_uses_in_process() {
+        let dir = std::env::temp_dir().join(format!(
+            "vera20k-hang-timeout-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut shared = Box::new(unsafe { std::mem::zeroed::<CrashShared>() });
+        let hang_event = unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, std::ptr::null()) };
+        let hang_done_event = unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, std::ptr::null()) };
+        assert!(!hang_event.is_null() && !hang_done_event.is_null());
+        let channel = HangHelperChannel {
+            view: &mut *shared as *mut CrashShared,
+            hang_event,
+            hang_done_event,
+        };
+        let disabled = AtomicBool::new(false);
+        let timed_out = request_hang_dump_locked(&dir, 1, 40, Some(channel), &disabled);
+        assert!(
+            timed_out.starts_with("failed reason=helper timeout"),
+            "unexpected status: {timed_out}"
+        );
+        assert!(timed_out.contains("helper disabled for later hang dumps"));
+        assert!(disabled.load(Ordering::Acquire));
+        assert!(
+            !dir.join("hang-1.dmp").exists(),
+            "a timed-out helper request must not be raced in-process"
+        );
+
+        let next = request_hang_dump_locked(&dir, 2, 40, None, &disabled);
+        assert!(
+            next.starts_with("ok (in-process best-effort fallback"),
+            "unexpected next status: {next}"
+        );
+        assert!(dir.join("hang-2.dmp").is_file());
+
+        unsafe {
+            let _ = CloseHandle(hang_event);
+            let _ = CloseHandle(hang_done_event);
+        }
+        drop(shared);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
