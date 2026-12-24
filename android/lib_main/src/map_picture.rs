@@ -44,7 +44,9 @@ pub extern "system" fn Java_org_vera20k_MapPictureService_nativeRun(
         eprintln!("The map-picture service cannot use its folder: {error:#}");
         return JNI_FALSE;
     }
-    match vera20k::util::logging::init_file_logger("map-picture") {
+    // The map-picture service is a helper of the running game, not a second
+    // main game; parallel services are allowed, so it takes no instance lock.
+    match vera20k::util::logging::init_file_logger("map-picture", false) {
         Ok(path) => {
             eprintln!("Logging to {}", path.display());
             vera20k::util::logging::install_panic_hook(Some(&path), None);
@@ -91,6 +93,9 @@ pub extern "system" fn Java_org_vera20k_MapPictureService_nativeRun(
         }
     };
     log::logger().flush();
+    // Panics are recorded by the hook and caught above; reaching here is an
+    // ordinary service completion, not an unclean process exit.
+    vera20k::util::crash::mark_run_clean();
     if ok { JNI_TRUE } else { JNI_FALSE }
 }
 

@@ -846,19 +846,27 @@ pub fn run_helper(parent_pid: u32, crash_dir: &Path) -> i32 {
             parent_pid,
         )
     };
-    let open_error = if process.is_null() {
-        unsafe { GetLastError() }
-    } else {
-        0
-    };
+    if process.is_null() {
+        let open_error = unsafe { GetLastError() };
+        let shared = view as *mut CrashShared;
+        unsafe {
+            write_shared_i32(shared, OFF_STATUS, -1);
+            write_shared_u32(shared, OFF_ERROR, open_error);
+            write_shared_u32(shared, OFF_STATE, 2);
+            std::sync::atomic::fence(Ordering::SeqCst);
+            let _ = SetEvent(done_event);
+            let _ = UnmapViewOfFile(view);
+            let _ = CloseHandle(mapping);
+            let _ = CloseHandle(signal_event);
+            let _ = CloseHandle(done_event);
+        }
+        return 2;
+    }
     let handles = [signal_event as *mut c_void, process as *mut c_void];
-    let count = if process.is_null() { 1 } else { 2 };
-    let wait = unsafe { WaitForMultipleObjects(count, handles.as_ptr(), 0, INFINITE) };
+    let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
     if wait == WAIT_OBJECT_0 {
         let shared = view as *mut CrashShared;
-        let (status, flags, error, size) = if process.is_null() {
-            (-1, 0u32, open_error, 0u64)
-        } else if let (Some(temp), Some(final_path)) =
+        let (status, flags, error, size) = if let (Some(temp), Some(final_path)) =
             (HELPER_MINIDUMP_TEMP.get(), HELPER_MINIDUMP_FINAL.get())
         {
             let result =
@@ -894,9 +902,7 @@ pub fn run_helper(parent_pid: u32, crash_dir: &Path) -> i32 {
             write_shared_u32(shared, OFF_STATE, 2);
             std::sync::atomic::fence(Ordering::SeqCst);
             let _ = SetEvent(done_event);
-            if !process.is_null() {
-                let _ = CloseHandle(process);
-            }
+            let _ = CloseHandle(process);
             let _ = UnmapViewOfFile(view);
             let _ = CloseHandle(mapping);
             let _ = CloseHandle(signal_event);
@@ -905,9 +911,7 @@ pub fn run_helper(parent_pid: u32, crash_dir: &Path) -> i32 {
         return 0;
     }
     unsafe {
-        if !process.is_null() {
-            let _ = CloseHandle(process);
-        }
+        let _ = CloseHandle(process);
         let _ = UnmapViewOfFile(view);
         let _ = CloseHandle(mapping);
         let _ = CloseHandle(signal_event);
@@ -1122,6 +1126,53 @@ mod tests {
         assert!(dump.is_file());
         assert_eq!(std::fs::metadata(&dump).unwrap().len(), size);
         assert!(!dir.join("minidump-helper.tmp").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn helper_reports_an_unopenable_parent_instead_of_waiting_forever() {
+        let dir = std::env::temp_dir().join(format!(
+            "vera20k-helper-fail-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pid = u32::MAX - (std::process::id() % 10_000 + 1);
+        let (shm_name, signal_name, done_name) = shared_names(pid);
+        let mapping = unsafe {
+            CreateFileMappingW(
+                INVALID_HANDLE_VALUE,
+                std::ptr::null_mut(),
+                PAGE_READWRITE,
+                0,
+                CRASH_SHARED_SIZE as u32,
+                shm_name.as_ptr(),
+            )
+        };
+        let signal_event =
+            unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, signal_name.as_ptr()) };
+        let done_event = unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, done_name.as_ptr()) };
+        assert!(!mapping.is_null() && !signal_event.is_null() && !done_event.is_null());
+
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let crash_dir = dir.clone();
+        let handle = std::thread::spawn(move || {
+            let _ = sender.send(run_helper(pid, &crash_dir));
+        });
+        let code = receiver
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .expect("helper must report a failed OpenProcess instead of blocking");
+        assert_eq!(code, 2);
+        handle.join().unwrap();
+        unsafe {
+            assert_eq!(WaitForSingleObject(done_event, 0), WAIT_OBJECT_0);
+            let _ = CloseHandle(mapping);
+            let _ = CloseHandle(signal_event);
+            let _ = CloseHandle(done_event);
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

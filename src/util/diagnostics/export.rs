@@ -622,41 +622,52 @@ fn redact_bearer_tokens(line: &str) -> String {
 }
 
 fn redact_authorization_line(line: &str) -> String {
-    let Some(position) = find_ascii_case_insensitive(line, "authorization") else {
-        return line.to_owned();
-    };
-    let after_key = position + "authorization".len();
-    let bytes = line.as_bytes();
-    let mut cursor = after_key;
-    if matches!(bytes.get(cursor), Some(b'"' | b'\'')) {
-        cursor += 1;
-    }
-    while matches!(bytes.get(cursor), Some(b' ' | b'\t')) {
-        cursor += 1;
-    }
-    if !matches!(bytes.get(cursor), Some(b':' | b'=')) {
-        return line.to_owned();
-    }
-    cursor += 1;
-    while matches!(bytes.get(cursor), Some(b' ' | b'\t')) {
-        cursor += 1;
-    }
-    if cursor >= bytes.len() {
-        return line.to_owned();
-    }
     let mut output = String::with_capacity(line.len());
-    if matches!(bytes.get(cursor), Some(b'"' | b'\'')) {
-        let quote = bytes[cursor];
-        let value_start = cursor + 1;
-        if let Some(end_rel) = line[value_start..].find(quote as char) {
-            output.push_str(&line[..value_start]);
-            output.push_str("<redacted>");
-            output.push_str(&line[value_start + end_rel..]);
+    let mut rest = line;
+    while let Some(position) = find_ascii_case_insensitive(rest, "authorization") {
+        let key_end = position + "authorization".len();
+        let bytes = rest.as_bytes();
+        let mut cursor = key_end;
+        if matches!(bytes.get(cursor), Some(b'"' | b'\'')) {
+            cursor += 1;
+        }
+        while matches!(bytes.get(cursor), Some(b' ' | b'\t')) {
+            cursor += 1;
+        }
+        if !matches!(bytes.get(cursor), Some(b':' | b'=')) {
+            output.push_str(&rest[..key_end]);
+            rest = &rest[key_end..];
+            continue;
+        }
+        cursor += 1;
+        while matches!(bytes.get(cursor), Some(b' ' | b'\t')) {
+            cursor += 1;
+        }
+        if cursor >= bytes.len() {
+            output.push_str(rest);
             return output;
         }
+        if matches!(bytes.get(cursor), Some(b'"' | b'\'')) {
+            let quote = bytes[cursor];
+            let value_start = cursor + 1;
+            if let Some(end_rel) = rest[value_start..].find(quote as char) {
+                output.push_str(&rest[..value_start]);
+                output.push_str("<redacted>");
+                output.push(quote as char);
+                rest = &rest[value_start + end_rel + 1..];
+                continue;
+            }
+            output.push_str(&rest[..cursor]);
+            output.push_str("<redacted>");
+            return output;
+        }
+        // Unquoted values end at the line break; redacting the remainder keeps
+        // header-list formats such as `Authorization: Basic ... next=...` safe.
+        output.push_str(&rest[..cursor]);
+        output.push_str("<redacted>");
+        return output;
     }
-    output.push_str(&line[..cursor]);
-    output.push_str("<redacted>");
+    output.push_str(rest);
     output
 }
 
@@ -930,6 +941,7 @@ mod tests {
             "{HOME}\\AppData\\Local\\VERA\\logs\\ra2.log\n\
 {HOME_UNIX}/game/error.txt {USERS_UNIX}/Library/Logs\n\
 Authorization: Bearer super-secret-token\n\
+{{\"Authorization\":\"Basic first-secret\",\"authorization\":\"Basic second-secret\"}}\n\
 relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
 {{\"password\":\"hunter2\",\"access_token\":\"tok-999\"}}\n\
 {{\"path\":\"{HOME_JSON_BOB}\\game\\ra2.log\"}}\n"
@@ -939,6 +951,8 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         assert!(!output.contains("alice"));
         assert!(!output.contains("Bob"));
         assert!(!output.contains("super-secret-token"));
+        assert!(!output.contains("first-secret"));
+        assert!(!output.contains("second-secret"));
         assert!(!output.contains("grant-123"));
         assert!(!output.contains("ticket-456"));
         assert!(!output.contains("launch_ticket"));

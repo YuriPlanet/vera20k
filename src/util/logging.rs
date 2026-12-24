@@ -173,7 +173,7 @@ fn archive_live_log(path: &Path, name: &str, now: SystemTime) -> io::Result<Opti
             format!("{name}-{stamp}-{attempt}.log")
         };
         let archived = path.with_file_name(file);
-        if archived.exists() {
+        if archived.exists() || crate::util::gzip::archive_path(&archived).exists() {
             continue;
         }
         fs::rename(path, &archived)?;
@@ -194,9 +194,20 @@ fn is_log_archive(file: &str, name: &str) -> bool {
     file.strip_suffix(".gz").unwrap_or(file).ends_with(".log")
 }
 
+fn log_archive_order(file: &str, name: &str) -> (String, u32) {
+    let prefix = format!("{name}-");
+    let stem = file.strip_prefix(&prefix).unwrap_or(file);
+    let stem = stem.strip_suffix(".gz").unwrap_or(stem);
+    let stem = stem.strip_suffix(".log").unwrap_or(stem);
+    match stem.split_once('-') {
+        Some((stamp, attempt)) => (stamp.to_owned(), attempt.parse().unwrap_or(0)),
+        None => (stem.to_owned(), 0),
+    }
+}
+
 /// Delete the oldest slices past `keep`; the live `<name>.log` is never a
 /// candidate. Dated names sort in run order without relying on filesystem
-/// timestamps.
+/// timestamps; the `-N` suffix orders same-second slices after the first one.
 fn prune_old_logs(dir: &Path, name: &str, keep: usize) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -213,7 +224,11 @@ fn prune_old_logs(dir: &Path, name: &str, keep: usize) {
     if runs.len() <= keep {
         return;
     }
-    runs.sort_by_key(|path| path.file_name().map(|name| name.to_owned()));
+    runs.sort_by_key(|path| {
+        path.file_name()
+            .and_then(|file| file.to_str())
+            .map_or_else(|| (String::new(), 0), |file| log_archive_order(file, name))
+    });
     for path in &runs[..runs.len() - keep] {
         if let Err(error) = fs::remove_file(path) {
             eprintln!("Could not remove old log {}: {error}", path.display());
@@ -266,8 +281,16 @@ impl RollingFile {
         }
         // Close first: Windows refuses to rename a file still held open.
         self.file = None;
-        if let Err(error) = archive_live_log(&self.path, &self.name, (self.clock)()) {
-            let _ = writeln!(io::stderr(), "Could not slice the live log: {error}");
+        match archive_live_log(&self.path, &self.name, (self.clock)()) {
+            Ok(Some(_)) => {
+                if let Some(dir) = self.path.parent() {
+                    prune_old_logs(dir, &self.name, KEPT_LOG_RUNS);
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                let _ = writeln!(io::stderr(), "Could not slice the live log: {error}");
+            }
         }
         // Reopen in append mode: a failed slice leaves the old bytes in place
         // and they must not be lost; a successful one leaves a fresh file.
@@ -1502,9 +1525,9 @@ mod tests {
     use crate::util::time::Instant;
 
     use super::{
-        EMERGENCY_LOG_MAX_BYTES, Filter, LogOnce, LogQueues, LogRing, RateLimited, RollingFile,
-        append_emergency, archive_live_log, claim_exception_dump, format_log_line, prune_old_logs,
-        utc_timestamp, utc_timestamp_millis,
+        EMERGENCY_LOG_MAX_BYTES, Filter, KEPT_LOG_RUNS, LogOnce, LogQueues, LogRing, RateLimited,
+        RollingFile, append_emergency, archive_live_log, claim_exception_dump, format_log_line,
+        prune_old_logs, utc_timestamp, utc_timestamp_millis,
     };
 
     fn pinned_time() -> SystemTime {
@@ -1548,6 +1571,68 @@ mod tests {
         assert!(newer.exists());
         assert!(archived.exists());
         assert_eq!(std::fs::read(&live).unwrap(), b"live run");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn same_second_slices_use_a_fresh_name_and_prune_in_run_order() {
+        let dir =
+            std::env::temp_dir().join(format!("vera20k-log-same-second-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let live = dir.join("ra2.log");
+        std::fs::write(&live, b"first").unwrap();
+        let first = archive_live_log(&live, "ra2", pinned_time())
+            .unwrap()
+            .unwrap();
+        assert_eq!(first, dir.join("ra2-20261018T202436Z.log.gz"));
+        std::fs::write(&live, b"second").unwrap();
+        let second = archive_live_log(&live, "ra2", pinned_time())
+            .unwrap()
+            .unwrap();
+        assert_eq!(second, dir.join("ra2-20261018T202436Z-1.log.gz"));
+        assert!(!dir.join("ra2-20261018T202436Z.log").exists());
+
+        // The `-1` slice is newer than the unsuffixed slice at the same
+        // timestamp, and an older day still goes first.
+        let oldest = dir.join("ra2-20260101T000000Z.log.gz");
+        std::fs::write(&oldest, b"old").unwrap();
+        prune_old_logs(&dir, "ra2", 2);
+        assert!(!oldest.exists());
+        assert!(first.exists());
+        assert!(second.exists());
+        prune_old_logs(&dir, "ra2", 1);
+        assert!(!first.exists());
+        assert!(second.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_full_live_log_prunes_old_slices_during_play() {
+        let dir =
+            std::env::temp_dir().join(format!("vera20k-log-prune-live-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for index in 0..KEPT_LOG_RUNS {
+            let name = format!("ra2-20260101T0000{index:02}Z.log.gz");
+            std::fs::write(dir.join(name), b"old").unwrap();
+        }
+        let live = dir.join("ra2.log");
+        let mut file =
+            RollingFile::open_with_clock(live.clone(), "ra2".to_owned(), 8, pinned_time).unwrap();
+        file.write_line(b"123456789").unwrap();
+        assert!(!dir.join("ra2-20260101T000000Z.log.gz").exists());
+        let archives = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| super::is_log_archive(name, "ra2"))
+            })
+            .count();
+        assert_eq!(archives, KEPT_LOG_RUNS);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
