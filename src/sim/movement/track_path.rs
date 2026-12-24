@@ -2917,6 +2917,51 @@ enum FactoryExitArm {
 /// it has cleared the Target.
 ///
 /// Native comparison: tools/spatial_oracle/balloon_hover.json `null` rows.
+/// The read-only part of [`balloon_hover_keeps_nav_com`]: whether a
+/// BalloonHover Unit's NavCom leads to its attack target or faces toward it
+/// within 90 degrees.
+pub(crate) fn balloon_hover_keeps_nav_com_at(
+    occupancy: &crate::sim::occupancy::OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(actor) = entities.get(id) else {
+        return false;
+    };
+    let (Some(nav_com), Some(target)) = (actor.navigation.nav_com(), entities.attack_target_of(id))
+    else {
+        return false;
+    };
+    if !entity_object_type(interner, actor, rules).is_some_and(|object| object.balloon_hover) {
+        return false;
+    }
+    let leads_to_target = match (nav_com, target) {
+        (_, crate::sim::combat::TargetKind::Cell(rx, ry)) => nav_com == NavTargetRef::cell(rx, ry),
+        (NavTargetRef::Cell { rx, ry }, crate::sim::combat::TargetKind::Entity(target)) => {
+            occupancy
+                .get(rx, ry)
+                .and_then(|cell| cell.first_on_layer(MovementLayer::Ground))
+                == Some(target)
+        }
+        (_, crate::sim::combat::TargetKind::Entity(target)) => {
+            nav_com == NavTargetRef::object(target)
+        }
+    };
+    leads_to_target
+        || super::turret::facing_toward_target(actor, &target, entities, terrain_objects, terrain)
+            .is_some_and(|direction| {
+                let turn = direction
+                    .wrapping_sub(entities.body_facing_current(id, binary_frame).unwrap_or(0))
+                    as i16;
+                i32::from(turn).abs() <= 0x4000
+            })
+}
+
 pub(crate) fn balloon_hover_keeps_nav_com(
     substrate: &mut ObjectSubstrate,
     interner: &StringInterner,
@@ -2926,50 +2971,16 @@ pub(crate) fn balloon_hover_keeps_nav_com(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(actor) = substrate.entities.get(id) else {
-        return false;
-    };
-    let (Some(nav_com), Some(target)) = (
-        actor.navigation.nav_com(),
-        substrate.entities.attack_target_of(id),
-    ) else {
-        return false;
-    };
-    if !entity_object_type(interner, actor, rules).is_some_and(|object| object.balloon_hover) {
-        return false;
-    }
-    let frame = binary_frame;
-    let leads_to_target = match (nav_com, target) {
-        (_, crate::sim::combat::TargetKind::Cell(rx, ry)) => nav_com == NavTargetRef::cell(rx, ry),
-        (NavTargetRef::Cell { rx, ry }, crate::sim::combat::TargetKind::Entity(target)) => {
-            substrate
-                .occupancy
-                .get(rx, ry)
-                .and_then(|cell| cell.first_on_layer(MovementLayer::Ground))
-                == Some(target)
-        }
-        (_, crate::sim::combat::TargetKind::Entity(target)) => {
-            nav_com == NavTargetRef::object(target)
-        }
-    };
-    let keeps = leads_to_target
-        || super::turret::facing_toward_target(
-            actor,
-            &target,
-            &substrate.entities,
-            terrain_objects,
-            terrain,
-        )
-        .is_some_and(|direction| {
-            let turn = direction.wrapping_sub(
-                substrate
-                    .entities
-                    .body_facing_current(id, frame)
-                    .unwrap_or(0),
-            ) as i16;
-            i32::from(turn).abs() <= 0x4000
-        });
-    if !keeps {
+    if !balloon_hover_keeps_nav_com_at(
+        &substrate.occupancy,
+        &substrate.entities,
+        interner,
+        terrain_objects,
+        terrain,
+        binary_frame,
+        id,
+        rules,
+    ) {
         return false;
     }
     let attack = crate::sim::mission::MissionId::from_known(MissionType::Attack);
@@ -2978,7 +2989,7 @@ pub(crate) fn balloon_hover_keeps_nav_com(
         .mission(id)
         .is_none_or(|mission| mission.effective() != attack)
     {
-        let _ = substrate.mission_assign_exact(id, attack, frame);
+        let _ = substrate.mission_assign_exact(id, attack, binary_frame);
     }
     true
 }

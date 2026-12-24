@@ -2403,6 +2403,143 @@ fn active_chrono_warp_state7_deployed_unit_clears_destination_and_matches_serial
 }
 
 #[test]
+fn active_chrono_warp_state7_balloon_hover_deployed_unit_without_target_plans_stop() {
+    use crate::sim::movement::teleport_movement::TeleportStepPlan;
+    let setup = || {
+        let (mut sim, rules, id) =
+            teleport_active_chrono_fixture_with_ini("BalloonHover=yes\n", |warp, frame| {
+                warp.set_state(7);
+                warp.set_bytes(false, true);
+                warp.start_timer(frame, 0);
+            });
+        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        entity.mission_leaf.set_unit_deployed(1);
+        entity
+            .navigation
+            .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(12, 10)));
+        (sim, rules, id)
+    };
+    let (mut sim, rules, id) = setup();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (planned, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let mut plans = compute_movement_batch(&view, &candidates);
+        let mut committed = candidates.to_vec();
+        let mut rests = 0;
+        plans.commit(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.occupancy,
+            &sim.substrate.hidden_occupation,
+            &mut sim.substrate.raw_cell_occupation,
+            &mut sim.path_batch,
+            &mut rests,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            rules.ares_form(),
+            sim.substrate.call_follow_ups.is_empty(),
+            sim.session.binary_frame(),
+            &mut sim.substrate.next_air_tracker_order,
+            &mut committed,
+        );
+        (
+            plans.planned_teleport(0).cloned(),
+            plans.deferred().to_vec(),
+        )
+    };
+    assert_eq!(deferred, vec![0]);
+    assert!(
+        matches!(
+            planned,
+            Some(TeleportStepPlan::ChronoFinish {
+                clear_destination: true,
+                ..
+            })
+        ),
+        "a BalloonHover Unit without an attack target does not keep its NavCom and stops moving"
+    );
+    let planned = planned.unwrap();
+    let mut ctx = crate::sim::world::ObjectAiCtx {
+        effects: crate::sim::world::FrameEffects::default(),
+        overlay_registry: Some(rules.overlay_registry()),
+    };
+    sim.process_planned_teleport_locomotor(id, &rules, &mut ctx, &planned)
+        .unwrap();
+    let actual = sim.substrate.entities.get(id).unwrap();
+    assert!(actual.navigation.nav_com().is_none());
+    assert!(actual.active_chrono_warp().is_none());
+
+    let (mut serial, serial_rules, serial_id) = setup();
+    serial
+        .process_active_locomotor(
+            serial_id,
+            &serial_rules,
+            &mut crate::sim::world::ObjectAiCtx {
+                effects: crate::sim::world::FrameEffects::default(),
+                overlay_registry: Some(serial_rules.overlay_registry()),
+            },
+        )
+        .unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(actual.navigation.nav_com(), expected.navigation.nav_com());
+    assert_eq!(
+        actual.seldom.warp_in_extra_delay.get(),
+        expected.seldom.warp_in_extra_delay.get()
+    );
+}
+
+#[test]
+fn active_chrono_warp_state7_balloon_hover_keeping_target_stays_serial() {
+    let (mut sim, rules, id) =
+        teleport_active_chrono_fixture_with_ini("BalloonHover=yes\n", |warp, frame| {
+            warp.set_state(7);
+            warp.set_bytes(false, true);
+            warp.start_timer(frame, 0);
+        });
+    {
+        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        entity.mission_leaf.set_unit_deployed(1);
+        entity
+            .navigation
+            .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(12, 10)));
+    }
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(id)
+        .expect("chrono test attack target")
+        .set_for_test(Some(crate::sim::combat::TargetKind::Cell(12, 10)));
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (planned, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let mut plans = compute_movement_batch(&view, &candidates);
+        let mut committed = candidates.to_vec();
+        let mut rests = 0;
+        plans.commit(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.occupancy,
+            &sim.substrate.hidden_occupation,
+            &mut sim.substrate.raw_cell_occupation,
+            &mut sim.path_batch,
+            &mut rests,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            rules.ares_form(),
+            sim.substrate.call_follow_ups.is_empty(),
+            sim.session.binary_frame(),
+            &mut sim.substrate.next_air_tracker_order,
+            &mut committed,
+        );
+        (
+            plans.planned_teleport(0).cloned(),
+            plans.deferred().to_vec(),
+        )
+    };
+    assert!(planned.is_none());
+    assert_eq!(deferred, vec![0]);
+}
+
+#[test]
 fn active_chrono_warp_state7_infantry_deploy_noop_plans_and_matches_serial() {
     use crate::sim::movement::teleport_movement::TeleportStepPlan;
     let setup = || -> (Simulation, RuleSet, u64) {

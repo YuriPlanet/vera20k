@@ -1440,7 +1440,16 @@ pub(crate) fn plan_active_chrono_warp_step(
                     if !has_nav && !force_reassign {
                         (true, false)
                     } else if super::track_path::unit_deployment_refuses_destination(entity)
-                        && !object.is_some_and(|object| object.balloon_hover)
+                        && !super::track_path::balloon_hover_keeps_nav_com_at(
+                            entry.occupancy,
+                            entry.entities,
+                            entry.interner,
+                            entry.terrain_objects,
+                            entry.terrain,
+                            entry.session.binary_frame(),
+                            id,
+                            entry.rules,
+                        )
                     {
                         (true, true)
                     } else {
