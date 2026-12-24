@@ -32,10 +32,16 @@ Build a power plant, an Ore Refinery and an Airforce Command HQ. The Trade Cente
 then appears on the buildings tab. It costs $1,500, uses 25 power and has 750 HP
 with steel armour. Only Allied countries can build one.
 
-Select the building to open **War Bonds**. **Borrow** raises credits now and commits you
-to interest and repayment. **Invest** buys a bond that pays interest but can default.
-**Live offers** lets you compare prices and terms. You can hold up to five contracts.
-The contracts stay with the player who opened them if the bank is sold or captured.
+Select your finished Trade Center to open **Treasury**. Drag the drawer up to
+open a floating window, or drag its title bar back to the command bar to dock it.
+Use **Market** to lend or borrow and **Holdings** to sell a bond or repay a loan.
+You can hold six contracts. They stay with you if the bank is sold or captured.
+
+The fixed rate applies for the entire term. **None** in the floating column
+means fixed only. A number, including **+0.0%**, adds the current market rate
+to the fixed rate. That part can change during the term. Both rates are per
+game minute on face value. The price of a fixed bond generally rises when
+market rates fall. Holding it to maturity returns its face value.
 
 Choose **No mod** to return to the original game. The game installs the release copy
 in `Mods/BullionVault` once, leaving any existing folder alone.

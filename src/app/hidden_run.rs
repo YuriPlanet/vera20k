@@ -176,7 +176,7 @@ impl HiddenRun {
                         .in_game_options()
                         .scroll_rate,
                     is_replay: state.match_state.match_diagnostics.is_replay_playback(),
-                    cheat_panel_dragging: state.match_state.cheat_panel.is_dragging(),
+                    panel_dragged: state.match_state.panel_dragged(),
                 };
                 if let Some(clock_ms) = session.begin_render_step(
                     &state.platform,

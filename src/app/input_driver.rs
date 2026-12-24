@@ -2527,6 +2527,25 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
             return;
         }
     }
+    // A client module's node that holds the pointer (`Draggable`, RFC 0001
+    // section 10) takes the whole move: the sidebar under it hovers nothing.
+    if crate::app::ui_modules::holds_pointer(&state.match_state.ui_modules)
+        && !state.match_state.paused()
+        && !state.match_state.is_input_locked()
+    {
+        crate::app::ui_modules::pointer_moved(
+            &state.platform,
+            &state.renderer,
+            state.frontend.chrome.screen(),
+            &mut state.match_state.ui_modules,
+            &state.match_state.input,
+            &state.match_state.sim_runtime,
+            &state.match_state.match_presentation,
+            &state.settings,
+        );
+        state.platform.window.request_redraw();
+        return;
+    }
     // The chrome's hover and its held button's pushed look follow the
     // cursor (G7, G22 rows 2/3), the layout edit mode included.
     if !state.match_state.paused() {

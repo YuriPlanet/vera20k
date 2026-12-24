@@ -192,6 +192,10 @@ impl App {
             {
                 true
             }
+            // A held panel owns this move. Leave the terrain tooltip timer off.
+            Input::Move if crate::app::ui_modules::holds_pointer(&state.match_state.ui_modules) => {
+                false
+            }
             // Shared tooltip service: every move restarts the show delay and
             // hides a visible tip, and any button edge (middle too) kills a
             // visible tip and its timer (study S1).
