@@ -1040,6 +1040,10 @@ pub struct CrashDialogInfo {
     pub exception_code: u32,
     pub exception_address: u64,
     pub thread_id: u32,
+    /// `1` or `2` when the helper wrote `minidump.dmp`, `3` when it skipped
+    /// the dump over the size limit, and `-1` when writing failed.
+    pub dump_status: i32,
+    pub dump_size: u64,
 }
 
 /// Install the platform native crash handler for the current run.

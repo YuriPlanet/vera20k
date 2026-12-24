@@ -937,6 +937,8 @@ pub fn run_helper(
                 exception_code: read_shared_u32(shared, OFF_CODE),
                 exception_address: read_shared_u64(shared, OFF_ADDR),
                 thread_id: read_shared_u32(shared, OFF_TID),
+                dump_status: status,
+                dump_size: size,
             });
             let _ = CloseHandle(process);
             let _ = UnmapViewOfFile(view);
@@ -1203,11 +1205,13 @@ mod tests {
         let mut show_dialog = |info: &crate::util::crash::CrashDialogInfo| {
             if let Some(marker) = &marker {
                 let text = format!(
-                    "{}|{:08x}|{:x}|{}",
+                    "{}|{:08x}|{:x}|{}|{}|{}",
                     info.crash_dir.display(),
                     info.exception_code,
                     info.exception_address,
-                    info.thread_id
+                    info.thread_id,
+                    info.dump_status,
+                    info.dump_size
                 );
                 let _ = std::fs::write(marker, text);
             }
@@ -1313,8 +1317,12 @@ mod tests {
         assert!(!dir.join("minidump-helper.tmp").exists());
         assert_eq!(
             dialog,
-            format!("{}|c0000005|1234|{}", dir.display(), current_tid() as u32),
-            "the helper dialog callback did not receive the crash details"
+            format!(
+                "{}|c0000005|1234|{}|{status}|{size}",
+                dir.display(),
+                current_tid() as u32
+            ),
+            "the helper dialog callback did not receive the crash and dump details"
         );
         std::fs::remove_dir_all(dir).unwrap();
     }

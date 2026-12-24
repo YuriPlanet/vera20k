@@ -54,12 +54,14 @@ and it accepts only fatal exception codes, so exceptions the application handles
 points share one capture state, so only one path writes the report. The
 pre-started `--crash-helper` process writes `logs/crashes/<run>/minidump.dmp`
 and updates `signal.txt`/`report.txt`. For an interactive player launch the
-helper then shows the error dialog with the exception code, address, thread id
-and crash directory, and offers to export a diagnostics package; captures,
-`-SPAWN` and other automation launches do not show it. The helper shows the
-dialog after signalling the crashing game, so the exception handler never waits
-on a click, and it reads the system language because it starts before the
-settings folder's language is loaded. `std::process::abort()` uses Windows
+helper then shows a native crash window listing the error type, crash address,
+thread id, crash dump and crash folder, with Close, Open crash folder and
+Export diagnostics actions; after an export the same window shows the package
+path and size instead of opening a second message box. Captures, `-SPAWN` and
+other automation launches do not show it. The helper shows the window after
+signalling the crashing game, so the exception handler never waits on a click,
+and it reads the system language because it starts before the settings
+folder's language is loaded. `std::process::abort()` uses Windows
 fast-fail, which bypasses user-mode exception handlers: the next start still
 reports the unclean session, but no minidump is written.
 
@@ -75,10 +77,10 @@ the system's default core-dump path; use an external debugger (for example
 `gdb` catching the signal and running `gcore`) when a full memory dump is
 needed.
 
-On a fatal error or startup failure, the error dialog shows the log and crash
-directory paths and asks whether to export a diagnostics package now; choosing
-export shows where the package was saved. The command-line export below is
-always available as well.
+Outside the Windows native crash window, a fatal error or startup failure shows
+an error dialog with the log and crash directory paths and asks whether to
+export a diagnostics package now; choosing export shows where the package was
+saved. The command-line export below is always available as well.
 
 ## Line format
 

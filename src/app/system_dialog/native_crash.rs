@@ -1,0 +1,2093 @@
+//! The Windows crash helper's own window.
+//!
+//! A plain Win32 top-level window with the system title bar, a GDI+ client
+//! area drawn to match the approved VERA20k crash-dialog mock-up, and its own
+//! hit-tested buttons. It runs in the `--crash-helper` child after the parent
+//! has written the minidump, so nothing here touches the crashing game.
+
+use super::{NativeCrashText, native_crash_text, native_export_summary, split_path_lines};
+use crate::util::crash::CrashDialogInfo;
+use crate::util::diagnostics::{ExportReport, export_runtime_diagnostics};
+use std::ffi::c_void;
+use std::ptr;
+
+type Handle = *mut c_void;
+type GpGraphics = *mut c_void;
+type GpBrush = *mut c_void;
+type GpPen = *mut c_void;
+type GpPath = *mut c_void;
+type GpFont = *mut c_void;
+type GpFontFamily = *mut c_void;
+type GpStringFormat = *mut c_void;
+type GpBitmap = *mut c_void;
+
+// Logical client size (96 DPI); the title bar adds the native caption.
+const CLIENT_W: i32 = 660;
+const CLIENT_H: i32 = 396;
+const PANEL_X: f32 = 28.0;
+const PANEL_W: f32 = 604.0;
+const PANEL_TOP: f32 = 86.0;
+const LABEL_X: f32 = 46.0;
+const VALUE_X: f32 = 128.0;
+const BUTTON_Y: f32 = 342.0;
+const BUTTON_H: f32 = 32.0;
+const CONTENT_RIGHT: f32 = 632.0;
+const DETAILS_RIGHT: f32 = 614.0;
+const COPY_TIMER: usize = 1;
+
+const WS_POPUP: u32 = 0x8000_0000;
+const WS_CAPTION: u32 = 0x00C0_0000;
+const WS_SYSMENU: u32 = 0x0008_0000;
+const WS_EX_TOPMOST: u32 = 0x0000_0008;
+const WS_EX_APPWINDOW: u32 = 0x0004_0000;
+const SW_SHOWNORMAL: i32 = 1;
+const SWP_NOZORDER: u32 = 0x0004;
+const SWP_NOACTIVATE: u32 = 0x0010;
+const SWP_SHOWWINDOW: u32 = 0x0040;
+const HWND_TOPMOST: Handle = -1isize as Handle;
+
+const WM_DESTROY: u32 = 0x0002;
+const WM_SIZE: u32 = 0x0005;
+const WM_PAINT: u32 = 0x000F;
+const WM_CLOSE: u32 = 0x0010;
+const WM_ERASEBKGND: u32 = 0x0014;
+const WM_MOUSEMOVE: u32 = 0x0200;
+const WM_LBUTTONDOWN: u32 = 0x0201;
+const WM_LBUTTONUP: u32 = 0x0202;
+const WM_TIMER: u32 = 0x0113;
+const WM_KEYDOWN: u32 = 0x0100;
+const WM_CHAR: u32 = 0x0102;
+const WM_MOUSELEAVE: u32 = 0x02A3;
+const WM_NCDESTROY: u32 = 0x0082;
+const WM_DPICHANGED: u32 = 0x02E0;
+const WM_SETICON: u32 = 0x0080;
+
+const VK_SHIFT: i32 = 0x10;
+const VK_TAB: u32 = 0x09;
+const VK_RETURN: u32 = 0x0D;
+const VK_ESCAPE: u32 = 0x1B;
+const VK_SPACE: u32 = 0x20;
+const VK_LEFT: u32 = 0x25;
+const VK_RIGHT: u32 = 0x27;
+
+const TME_LEAVE: u32 = 0x0000_0002;
+const SRCCOPY: u32 = 0x00CC_0020;
+const CF_UNICODETEXT: u32 = 13;
+const GMEM_MOVEABLE: u32 = 0x0002;
+const IMAGE_ICON: u32 = 1;
+const LR_DEFAULTCOLOR: u32 = 0;
+const ICON_SMALL: usize = 0;
+const ICON_BIG: usize = 1;
+const IDI_APPLICATION: *const u16 = 32512 as *const u16;
+const IDC_ARROW: *const u16 = 32512 as *const u16;
+const MONITOR_DEFAULTTOPRIMARY: u32 = 1;
+const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+const DWMWA_CAPTION_COLOR: u32 = 35;
+const DWMWA_TEXT_COLOR: u32 = 36;
+const DWMWCP_ROUND: i32 = 2;
+
+const COLOR_WINDOW: u32 = 0xFFF7_F7F8;
+const COLOR_PANEL_BORDER: u32 = 0xFFDE_DEE2;
+const COLOR_ROW_SEP: u32 = 0xFFEC_ECEF;
+const COLOR_FOOTER_SEP: u32 = 0xFFE4_E4E7;
+const COLOR_TITLE_TEXT: u32 = 0xFF1A_1A1A;
+const COLOR_BODY_TEXT: u32 = 0xFF4C_4C4C;
+const COLOR_LABEL_TEXT: u32 = 0xFF6B_6B6B;
+const COLOR_VALUE_TEXT: u32 = 0xFF1E_1E1E;
+const COLOR_PATH_TEXT: u32 = 0xFF33_3333;
+const COLOR_PRIVACY_TEXT: u32 = 0xFF65_6565;
+const COLOR_BUTTON_TEXT: u32 = 0xFF22_2222;
+const COLOR_BUTTON_BG: u32 = 0xFFFC_FCFC;
+const COLOR_BUTTON_BORDER: u32 = 0xFFC8_C8CD;
+const COLOR_BUTTON_HOVER: u32 = 0xFFF2_F2F4;
+const COLOR_BUTTON_PRESSED: u32 = 0xFFE9_E9EC;
+const COLOR_COPY_BG: u32 = 0xFFFB_FBFB;
+const COLOR_COPY_BORDER: u32 = 0xFFC9_C9CE;
+const COLOR_ACCENT: u32 = 0xFF00_67C0;
+const COLOR_ACCENT_HOVER: u32 = 0xFF11_70C8;
+const COLOR_ACCENT_PRESSED: u32 = 0xFF00_5A9E;
+const COLOR_WHITE: u32 = 0xFFFF_FFFF;
+
+const STRING_FORMAT_NO_WRAP: i32 = 0x1000;
+const STRING_ALIGN_NEAR: i32 = 0;
+const STRING_ALIGN_CENTER: i32 = 1;
+const STRING_TRIM_NONE: i32 = 0;
+const STRING_TRIM_ELLIPSIS_CHARACTER: i32 = 3;
+const STRING_TRIM_ELLIPSIS_PATH: i32 = 5;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Rect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+#[repr(C)]
+struct MonitorInfo {
+    cb_size: u32,
+    rc_monitor: Rect,
+    rc_work: Rect,
+    dw_flags: u32,
+}
+
+#[repr(C)]
+struct Msg {
+    hwnd: Handle,
+    message: u32,
+    wparam: usize,
+    lparam: isize,
+    time: u32,
+    pt: Point,
+    l_private: u32,
+}
+
+#[repr(C)]
+struct PaintStruct {
+    hdc: Handle,
+    f_erase: i32,
+    rc_paint: Rect,
+    f_restore: i32,
+    f_inc_update: i32,
+    rgb_reserved: [u8; 32],
+}
+
+#[repr(C)]
+struct TrackMouseEventData {
+    cb_size: u32,
+    flags: u32,
+    hwnd_track: Handle,
+    hover_time: u32,
+}
+
+type WndProc = unsafe extern "system" fn(Handle, u32, usize, isize) -> isize;
+
+#[repr(C)]
+struct WndClassExW {
+    cb_size: u32,
+    style: u32,
+    wnd_proc: Option<WndProc>,
+    cls_extra: i32,
+    wnd_extra: i32,
+    instance: Handle,
+    icon: Handle,
+    cursor: Handle,
+    background: Handle,
+    menu_name: *const u16,
+    class_name: *const u16,
+    icon_small: Handle,
+}
+
+#[repr(C)]
+struct GdiplusStartupInput {
+    gdiplus_version: u32,
+    debug_event_callback: *mut c_void,
+    suppress_background_thread: i32,
+    suppress_external_codecs: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct RectF {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+}
+
+impl RectF {
+    fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
+        Self { x, y, w, h }
+    }
+
+    fn contains(self, x: f32, y: f32) -> bool {
+        x >= self.x && y >= self.y && x < self.x + self.w && y < self.y + self.h
+    }
+}
+
+unsafe extern "system" {
+    fn RegisterClassExW(class: *const WndClassExW) -> u16;
+    fn UnregisterClassW(class_name: *const u16, instance: Handle) -> i32;
+    fn CreateWindowExW(
+        ex_style: u32,
+        class_name: *const u16,
+        window_name: *const u16,
+        style: u32,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        parent: Handle,
+        menu: Handle,
+        instance: Handle,
+        param: *mut c_void,
+    ) -> Handle;
+    fn DestroyWindow(hwnd: Handle) -> i32;
+    fn DefWindowProcW(hwnd: Handle, msg: u32, wparam: usize, lparam: isize) -> isize;
+    fn GetMessageW(msg: *mut Msg, hwnd: Handle, min: u32, max: u32) -> i32;
+    fn TranslateMessage(msg: *const Msg) -> i32;
+    fn DispatchMessageW(msg: *const Msg) -> isize;
+    fn PostQuitMessage(code: i32);
+    fn UpdateWindow(hwnd: Handle) -> i32;
+    fn SetForegroundWindow(hwnd: Handle) -> i32;
+    fn SetFocus(hwnd: Handle) -> Handle;
+    fn InvalidateRect(hwnd: Handle, rect: *const Rect, erase: i32) -> i32;
+    fn GetClientRect(hwnd: Handle, rect: *mut Rect) -> i32;
+    fn BeginPaint(hwnd: Handle, paint: *mut PaintStruct) -> Handle;
+    fn EndPaint(hwnd: Handle, paint: *const PaintStruct) -> i32;
+    fn GetDC(hwnd: Handle) -> Handle;
+    fn ReleaseDC(hwnd: Handle, hdc: Handle) -> i32;
+    fn SetPropW(hwnd: Handle, name: *const u16, data: Handle) -> i32;
+    fn GetPropW(hwnd: Handle, name: *const u16) -> Handle;
+    fn RemovePropW(hwnd: Handle, name: *const u16) -> Handle;
+    fn SetCapture(hwnd: Handle) -> Handle;
+    fn GetCapture() -> Handle;
+    fn ReleaseCapture() -> i32;
+    fn TrackMouseEvent(event: *mut TrackMouseEventData) -> i32;
+    fn SetTimer(hwnd: Handle, id: usize, elapse: u32, func: *const c_void) -> usize;
+    fn KillTimer(hwnd: Handle, id: usize) -> i32;
+    fn GetKeyState(virtual_key: i32) -> i16;
+    fn GetDpiForWindow(hwnd: Handle) -> u32;
+    fn AdjustWindowRectExForDpi(
+        rect: *mut Rect,
+        style: u32,
+        menu: i32,
+        ex_style: u32,
+        dpi: u32,
+    ) -> i32;
+    fn SetWindowPos(
+        hwnd: Handle,
+        insert_after: Handle,
+        x: i32,
+        y: i32,
+        cx: i32,
+        cy: i32,
+        flags: u32,
+    ) -> i32;
+    fn GetCursorPos(point: *mut Point) -> i32;
+    fn MonitorFromPoint(point: Point, flags: u32) -> Handle;
+    fn GetMonitorInfoW(monitor: Handle, info: *mut MonitorInfo) -> i32;
+    fn SendMessageW(hwnd: Handle, msg: u32, wparam: usize, lparam: isize) -> isize;
+    fn GetModuleHandleW(name: *const u16) -> Handle;
+    fn LoadCursorW(instance: Handle, name: *const u16) -> Handle;
+    fn LoadImageW(
+        instance: Handle,
+        name: *const u16,
+        image_type: u32,
+        cx: i32,
+        cy: i32,
+        flags: u32,
+    ) -> Handle;
+    fn LoadIconW(instance: Handle, name: *const u16) -> Handle;
+    fn DestroyIcon(icon: Handle) -> i32;
+    fn ClipCursor(rect: *const Rect) -> i32;
+    fn OpenClipboard(hwnd: Handle) -> i32;
+    fn EmptyClipboard() -> i32;
+    fn SetClipboardData(format: u32, memory: Handle) -> Handle;
+    fn CloseClipboard() -> i32;
+    fn CreateCompatibleDC(hdc: Handle) -> Handle;
+    fn CreateCompatibleBitmap(hdc: Handle, width: i32, height: i32) -> Handle;
+    fn SelectObject(hdc: Handle, object: Handle) -> Handle;
+    fn DeleteObject(object: Handle) -> i32;
+    fn DeleteDC(hdc: Handle) -> i32;
+    fn BitBlt(
+        dest: Handle,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        source: Handle,
+        source_x: i32,
+        source_y: i32,
+        rop: u32,
+    ) -> i32;
+    fn GlobalAlloc(flags: u32, bytes: usize) -> Handle;
+    fn GlobalLock(memory: Handle) -> *mut c_void;
+    fn GlobalUnlock(memory: Handle) -> i32;
+    fn GlobalFree(memory: Handle) -> Handle;
+}
+
+#[link(name = "dwmapi")]
+unsafe extern "system" {
+    fn DwmSetWindowAttribute(
+        hwnd: Handle,
+        attribute: u32,
+        value: *const c_void,
+        value_size: u32,
+    ) -> i32;
+}
+
+#[link(name = "shell32")]
+unsafe extern "system" {
+    fn ShellExecuteW(
+        hwnd: Handle,
+        operation: *const u16,
+        file: *const u16,
+        parameters: *const u16,
+        directory: *const u16,
+        show_command: i32,
+    ) -> Handle;
+}
+
+#[link(name = "gdiplus")]
+unsafe extern "system" {
+    fn GdiplusStartup(
+        token: *mut usize,
+        input: *const GdiplusStartupInput,
+        output: *mut c_void,
+    ) -> i32;
+    fn GdiplusShutdown(token: usize);
+    fn GdipCreateFromHDC(hdc: Handle, graphics: *mut GpGraphics) -> i32;
+    fn GdipDeleteGraphics(graphics: GpGraphics) -> i32;
+    fn GdipSetSmoothingMode(graphics: GpGraphics, mode: i32) -> i32;
+    fn GdipSetTextRenderingHint(graphics: GpGraphics, hint: i32) -> i32;
+    fn GdipSetInterpolationMode(graphics: GpGraphics, mode: i32) -> i32;
+    fn GdipScaleWorldTransform(graphics: GpGraphics, sx: f32, sy: f32, order: i32) -> i32;
+    fn GdipGraphicsClear(graphics: GpGraphics, color: u32) -> i32;
+    fn GdipCreateSolidFill(color: u32, brush: *mut GpBrush) -> i32;
+    fn GdipDeleteBrush(brush: GpBrush) -> i32;
+    fn GdipCreatePen1(color: u32, width: f32, unit: i32, pen: *mut GpPen) -> i32;
+    fn GdipSetPenLineJoin(pen: GpPen, join: i32) -> i32;
+    fn GdipDeletePen(pen: GpPen) -> i32;
+    fn GdipCreatePath(fill_mode: i32, path: *mut GpPath) -> i32;
+    fn GdipAddPathArc(
+        path: GpPath,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        start_angle: f32,
+        sweep_angle: f32,
+    ) -> i32;
+    fn GdipClosePathFigure(path: GpPath) -> i32;
+    fn GdipDeletePath(path: GpPath) -> i32;
+    fn GdipFillPath(graphics: GpGraphics, brush: GpBrush, path: GpPath) -> i32;
+    fn GdipDrawPath(graphics: GpGraphics, pen: GpPen, path: GpPath) -> i32;
+    fn GdipDrawLine(graphics: GpGraphics, pen: GpPen, x1: f32, y1: f32, x2: f32, y2: f32) -> i32;
+    fn GdipCreateFontFamilyFromName(
+        name: *const u16,
+        collection: *mut c_void,
+        family: *mut GpFontFamily,
+    ) -> i32;
+    fn GdipDeleteFontFamily(family: GpFontFamily) -> i32;
+    fn GdipCreateFont(
+        family: GpFontFamily,
+        em_size: f32,
+        style: i32,
+        unit: i32,
+        font: *mut GpFont,
+    ) -> i32;
+    fn GdipDeleteFont(font: GpFont) -> i32;
+    fn GdipCreateStringFormat(attributes: i32, language: u16, format: *mut GpStringFormat) -> i32;
+    fn GdipDeleteStringFormat(format: GpStringFormat) -> i32;
+    fn GdipSetStringFormatAlign(format: GpStringFormat, align: i32) -> i32;
+    fn GdipSetStringFormatLineAlign(format: GpStringFormat, align: i32) -> i32;
+    fn GdipSetStringFormatFlags(format: GpStringFormat, flags: i32) -> i32;
+    fn GdipSetStringFormatTrimming(format: GpStringFormat, trimming: i32) -> i32;
+    fn GdipDrawString(
+        graphics: GpGraphics,
+        text: *const u16,
+        length: i32,
+        font: GpFont,
+        layout: *const RectF,
+        format: GpStringFormat,
+        brush: GpBrush,
+    ) -> i32;
+    fn GdipMeasureString(
+        graphics: GpGraphics,
+        text: *const u16,
+        length: i32,
+        font: GpFont,
+        layout: *const RectF,
+        format: GpStringFormat,
+        bounds: *mut RectF,
+        codepoints_fitted: *mut i32,
+        lines_filled: *mut i32,
+    ) -> i32;
+    fn GdipCreateBitmapFromHICON(icon: Handle, bitmap: *mut GpBitmap) -> i32;
+    fn GdipDisposeImage(image: *mut c_void) -> i32;
+    fn GdipDrawImageRectI(
+        graphics: GpGraphics,
+        image: *mut c_void,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    ) -> i32;
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(Some(0)).collect()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Close,
+    OpenCrashDir,
+    OpenExportDir,
+    Export,
+}
+
+struct ButtonLayout {
+    action: Action,
+    rect: RectF,
+    label: String,
+    primary: bool,
+}
+
+struct Layout {
+    buttons: Vec<ButtonLayout>,
+    copy: RectF,
+    /// Left edge of values; grows when a translation needs wider labels.
+    value_x: f32,
+}
+
+enum View {
+    Crashed,
+    Exported(ExportReport),
+    ExportFailed(String),
+}
+
+struct Fonts {
+    ui_family: GpFontFamily,
+    mono_family: GpFontFamily,
+    title: GpFont,
+    body: GpFont,
+    label: GpFont,
+    value: GpFont,
+    path: GpFont,
+    small: GpFont,
+    button: GpFont,
+    copy: GpFont,
+}
+
+impl Drop for Fonts {
+    fn drop(&mut self) {
+        unsafe {
+            for font in [
+                self.title,
+                self.body,
+                self.label,
+                self.value,
+                self.path,
+                self.small,
+                self.button,
+                self.copy,
+            ] {
+                if !font.is_null() {
+                    GdipDeleteFont(font);
+                }
+            }
+            if !self.ui_family.is_null() {
+                GdipDeleteFontFamily(self.ui_family);
+            }
+            if !self.mono_family.is_null() {
+                GdipDeleteFontFamily(self.mono_family);
+            }
+        }
+    }
+}
+
+struct DialogState {
+    dpi: u32,
+    info: CrashDialogInfo,
+    text: NativeCrashText,
+    export_done_heading: String,
+    export_done_subtitle: String,
+    export_package_label: String,
+    export_files_label: String,
+    open_export_dir: String,
+    export_failed_heading: String,
+    fonts: Option<Fonts>,
+    icon: Handle,
+    small_icon: Handle,
+    icons_owned: bool,
+    icon_bitmap: GpBitmap,
+    view: View,
+    hover: Option<usize>,
+    pressed: Option<usize>,
+    copy_hover: bool,
+    copy_pressed: bool,
+    copied: bool,
+    focus: usize,
+    keyboard_focus: bool,
+    tracking_mouse: bool,
+    layout: Option<Layout>,
+}
+
+impl Drop for DialogState {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.icon_bitmap.is_null() {
+                GdipDisposeImage(self.icon_bitmap);
+            }
+            if self.icons_owned {
+                if !self.icon.is_null() {
+                    DestroyIcon(self.icon);
+                }
+                if !self.small_icon.is_null() && self.small_icon != self.icon {
+                    DestroyIcon(self.small_icon);
+                }
+            }
+        }
+    }
+}
+
+impl DialogState {
+    fn fonts(&self) -> Option<&Fonts> {
+        self.fonts.as_ref()
+    }
+
+    fn view_copy_path(&self) -> String {
+        match &self.view {
+            View::Exported(report) => report.exported_to.display().to_string(),
+            View::Crashed | View::ExportFailed(_) => self.info.crash_dir.display().to_string(),
+        }
+    }
+
+    fn compute_layout(&self, canvas: &Canvas) -> Layout {
+        let Some(fonts) = self.fonts() else {
+            return Layout {
+                buttons: Vec::new(),
+                copy: RectF::new(0.0, 0.0, 0.0, 0.0),
+                value_x: VALUE_X,
+            };
+        };
+        let labels: Vec<&str> = match &self.view {
+            View::Exported(_) => vec![&self.export_package_label, &self.export_files_label],
+            View::Crashed | View::ExportFailed(_) => vec![
+                &self.text.error_type_label,
+                &self.text.address_label,
+                &self.text.thread_label,
+                &self.text.dump_label,
+                &self.text.dir_label,
+            ],
+        };
+        let widest_label = labels
+            .into_iter()
+            .map(|label| unsafe { canvas.measure(fonts.label, label) })
+            .fold(0.0f32, f32::max);
+        let value_x = (LABEL_X + widest_label + 14.0).clamp(VALUE_X, 186.0);
+        let items: Vec<(Action, String, f32, bool)> = match &self.view {
+            View::Crashed | View::ExportFailed(_) => vec![
+                (Action::Close, self.text.close.clone(), 78.0, false),
+                (
+                    Action::OpenCrashDir,
+                    self.text.open_crash_dir.clone(),
+                    122.0,
+                    false,
+                ),
+                (Action::Export, self.text.export_action.clone(), 116.0, true),
+            ],
+            View::Exported(_) => vec![
+                (Action::Close, self.text.close.clone(), 78.0, false),
+                (
+                    Action::OpenExportDir,
+                    self.open_export_dir.clone(),
+                    122.0,
+                    true,
+                ),
+            ],
+        };
+        let mut buttons = Vec::with_capacity(items.len());
+        let mut right = CONTENT_RIGHT;
+        for (action, label, min_width, primary) in items.into_iter().rev() {
+            let measured = unsafe { canvas.measure(fonts.button, &label) };
+            let width = (measured + 24.0).max(min_width).ceil();
+            right -= width;
+            buttons.push(ButtonLayout {
+                action,
+                rect: RectF::new(right, BUTTON_Y, width, BUTTON_H),
+                label,
+                primary,
+            });
+            right -= 10.0;
+        }
+        buttons.reverse();
+
+        let copy_measured = unsafe {
+            canvas
+                .measure(fonts.copy, &self.text.copy)
+                .max(canvas.measure(fonts.copy, &self.text.copied))
+        };
+        let copy_width = (copy_measured + 24.0).max(78.0).ceil();
+        let copy_y = match self.view {
+            View::Exported(_) => PANEL_TOP + (48.0 - 26.0) / 2.0,
+            View::Crashed | View::ExportFailed(_) => 228.0 + (46.0 - 26.0) / 2.0,
+        };
+        Layout {
+            buttons,
+            copy: RectF::new(DETAILS_RIGHT - copy_width, copy_y, copy_width, 26.0),
+            value_x,
+        }
+    }
+
+    unsafe fn ensure_layout_hwnd(&mut self, hwnd: Handle) {
+        if self.layout.is_some() {
+            return;
+        }
+        let layout = {
+            let hdc = unsafe { GetDC(hwnd) };
+            if hdc.is_null() {
+                None
+            } else {
+                let computed = unsafe { Canvas::new(hdc, self.dpi) }
+                    .map(|canvas| self.compute_layout(&canvas));
+                unsafe {
+                    ReleaseDC(hwnd, hdc);
+                }
+                computed
+            }
+        };
+        if layout.is_some() {
+            self.layout = layout;
+        }
+    }
+
+    fn activate(&mut self, hwnd: Handle, index: usize) {
+        let Some(action) = self
+            .layout
+            .as_ref()
+            .and_then(|layout| layout.buttons.get(index))
+            .map(|button| button.action)
+        else {
+            return;
+        };
+        match action {
+            Action::Close => unsafe {
+                DestroyWindow(hwnd);
+            },
+            Action::OpenCrashDir => open_folder(&self.info.crash_dir.display().to_string()),
+            Action::OpenExportDir => {
+                if let View::Exported(report) = &self.view {
+                    open_folder(&report.exported_to.display().to_string());
+                }
+            }
+            Action::Export => self.export(hwnd),
+        }
+    }
+
+    fn export(&mut self, hwnd: Handle) {
+        unsafe {
+            KillTimer(hwnd, COPY_TIMER);
+        }
+        self.copied = false;
+        self.hover = None;
+        self.pressed = None;
+        self.copy_hover = false;
+        self.copy_pressed = false;
+        self.keyboard_focus = false;
+        match export_runtime_diagnostics() {
+            Ok(report) => {
+                self.view = View::Exported(report);
+                self.focus = 1;
+            }
+            Err(error) => {
+                let text =
+                    crate::i18n::tr_fill("VERA:CrashDialogExportFailedText", &[("error", &error)]);
+                self.view = View::ExportFailed(text);
+                self.focus = 2;
+            }
+        }
+        self.layout = None;
+        unsafe {
+            InvalidateRect(hwnd, ptr::null(), 0);
+        }
+    }
+
+    fn copy_path(&mut self, hwnd: Handle) {
+        let path = self.view_copy_path();
+        if copy_to_clipboard(hwnd, &path) {
+            self.copied = true;
+            unsafe {
+                SetTimer(hwnd, COPY_TIMER, 1500, ptr::null());
+            }
+        }
+        unsafe {
+            InvalidateRect(hwnd, ptr::null(), 0);
+        }
+    }
+}
+
+struct Canvas {
+    graphics: GpGraphics,
+}
+
+impl Canvas {
+    unsafe fn new(hdc: Handle, dpi: u32) -> Option<Self> {
+        let mut graphics = ptr::null_mut();
+        if unsafe { GdipCreateFromHDC(hdc, &mut graphics) } != 0 || graphics.is_null() {
+            return None;
+        }
+        unsafe {
+            GdipSetSmoothingMode(graphics, 4);
+            GdipSetTextRenderingHint(graphics, 3);
+            GdipSetInterpolationMode(graphics, 7);
+            let scale = dpi.max(96) as f32 / 96.0;
+            if (scale - 1.0).abs() > 0.001 {
+                GdipScaleWorldTransform(graphics, scale, scale, 1);
+            }
+        }
+        Some(Self { graphics })
+    }
+
+    unsafe fn clear(&self, color: u32) {
+        unsafe {
+            GdipGraphicsClear(self.graphics, color);
+        }
+    }
+
+    unsafe fn fill_round_rect(&self, rect: RectF, radius: f32, color: u32) {
+        let path = unsafe { round_path(rect, radius) };
+        let Some(path) = path else {
+            return;
+        };
+        let mut brush = ptr::null_mut();
+        unsafe {
+            if GdipCreateSolidFill(color, &mut brush) == 0 && !brush.is_null() {
+                GdipFillPath(self.graphics, brush, path);
+                GdipDeleteBrush(brush);
+            }
+            GdipDeletePath(path);
+        }
+    }
+
+    unsafe fn stroke_round_rect(&self, rect: RectF, radius: f32, color: u32, width: f32) {
+        let Some(path) = (unsafe { round_path(rect, radius) }) else {
+            return;
+        };
+        let mut pen = ptr::null_mut();
+        unsafe {
+            if GdipCreatePen1(color, width, 2, &mut pen) == 0 && !pen.is_null() {
+                GdipSetPenLineJoin(pen, 2);
+                GdipDrawPath(self.graphics, pen, path);
+                GdipDeletePen(pen);
+            }
+            GdipDeletePath(path);
+        }
+    }
+
+    unsafe fn line(&self, x1: f32, y1: f32, x2: f32, y2: f32, color: u32, width: f32) {
+        let mut pen = ptr::null_mut();
+        unsafe {
+            if GdipCreatePen1(color, width, 2, &mut pen) == 0 && !pen.is_null() {
+                GdipDrawLine(self.graphics, pen, x1, y1, x2, y2);
+                GdipDeletePen(pen);
+            }
+        }
+    }
+
+    unsafe fn text_rect(
+        &self,
+        font: GpFont,
+        color: u32,
+        text: &str,
+        rect: RectF,
+        align: i32,
+        line_align: i32,
+        flags: i32,
+        trimming: i32,
+    ) {
+        if text.is_empty() || font.is_null() {
+            return;
+        }
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        let mut format = ptr::null_mut();
+        let mut brush = ptr::null_mut();
+        unsafe {
+            if GdipCreateStringFormat(0, 0, &mut format) != 0 || format.is_null() {
+                return;
+            }
+            if align != STRING_ALIGN_NEAR {
+                GdipSetStringFormatAlign(format, align);
+            }
+            if line_align != STRING_ALIGN_NEAR {
+                GdipSetStringFormatLineAlign(format, line_align);
+            }
+            if flags != 0 {
+                GdipSetStringFormatFlags(format, flags);
+            }
+            if trimming != STRING_TRIM_NONE {
+                GdipSetStringFormatTrimming(format, trimming);
+            }
+            if GdipCreateSolidFill(color, &mut brush) == 0 && !brush.is_null() {
+                GdipDrawString(
+                    self.graphics,
+                    wide.as_ptr(),
+                    wide.len() as i32,
+                    font,
+                    &rect,
+                    format,
+                    brush,
+                );
+                GdipDeleteBrush(brush);
+            }
+            GdipDeleteStringFormat(format);
+        }
+    }
+
+    unsafe fn measure(&self, font: GpFont, text: &str) -> f32 {
+        if text.is_empty() || font.is_null() {
+            return 0.0;
+        }
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        let mut format = ptr::null_mut();
+        let mut bounds = RectF::new(0.0, 0.0, 0.0, 0.0);
+        let layout = RectF::new(0.0, 0.0, 10_000.0, 1000.0);
+        unsafe {
+            if GdipCreateStringFormat(0, 0, &mut format) != 0 || format.is_null() {
+                return 0.0;
+            }
+            GdipSetStringFormatFlags(format, STRING_FORMAT_NO_WRAP);
+            let status = GdipMeasureString(
+                self.graphics,
+                wide.as_ptr(),
+                wide.len() as i32,
+                font,
+                &layout,
+                format,
+                &mut bounds,
+                ptr::null_mut(),
+                ptr::null_mut(),
+            );
+            GdipDeleteStringFormat(format);
+            if status == 0 { bounds.w } else { 0.0 }
+        }
+    }
+
+    unsafe fn draw_icon(&self, bitmap: GpBitmap, x: i32, y: i32, size: i32) {
+        if bitmap.is_null() {
+            return;
+        }
+        unsafe {
+            GdipDrawImageRectI(self.graphics, bitmap as *mut c_void, x, y, size, size);
+        }
+    }
+}
+
+impl Drop for Canvas {
+    fn drop(&mut self) {
+        if !self.graphics.is_null() {
+            unsafe {
+                GdipDeleteGraphics(self.graphics);
+            }
+        }
+    }
+}
+
+unsafe fn round_path(rect: RectF, radius: f32) -> Option<GpPath> {
+    let mut path = ptr::null_mut();
+    unsafe {
+        if GdipCreatePath(0, &mut path) != 0 || path.is_null() {
+            return None;
+        }
+        let diameter = radius * 2.0;
+        GdipAddPathArc(path, rect.x, rect.y, diameter, diameter, 180.0, 90.0);
+        GdipAddPathArc(
+            path,
+            rect.x + rect.w - diameter,
+            rect.y,
+            diameter,
+            diameter,
+            270.0,
+            90.0,
+        );
+        GdipAddPathArc(
+            path,
+            rect.x + rect.w - diameter,
+            rect.y + rect.h - diameter,
+            diameter,
+            diameter,
+            0.0,
+            90.0,
+        );
+        GdipAddPathArc(
+            path,
+            rect.x,
+            rect.y + rect.h - diameter,
+            diameter,
+            diameter,
+            90.0,
+            90.0,
+        );
+        GdipClosePathFigure(path);
+    }
+    Some(path)
+}
+
+unsafe fn create_family(name: &str) -> Option<GpFontFamily> {
+    let name = wide(name);
+    let mut family = ptr::null_mut();
+    let status =
+        unsafe { GdipCreateFontFamilyFromName(name.as_ptr(), ptr::null_mut(), &mut family) };
+    if status == 0 && !family.is_null() {
+        Some(family)
+    } else {
+        None
+    }
+}
+
+unsafe fn create_font(family: GpFontFamily, pixels: f32, bold: bool) -> Option<GpFont> {
+    let mut font = ptr::null_mut();
+    let style = i32::from(bold);
+    let status = unsafe { GdipCreateFont(family, pixels, style, 2, &mut font) };
+    if status == 0 && !font.is_null() {
+        Some(font)
+    } else {
+        None
+    }
+}
+
+unsafe fn create_fonts() -> Option<Fonts> {
+    let ui_family = unsafe { create_family("Segoe UI") }?;
+    let mono_family =
+        unsafe { create_family("Consolas") }.or_else(|| unsafe { create_family("Segoe UI") })?;
+    let title = unsafe { create_font(ui_family, 18.0, true) }?;
+    let body = unsafe { create_font(ui_family, 13.0, false) }?;
+    let label = unsafe { create_font(ui_family, 12.0, false) }?;
+    let value = unsafe { create_font(mono_family, 13.0, false) }?;
+    let path = unsafe { create_font(mono_family, 12.0, false) }?;
+    let small = unsafe { create_font(ui_family, 11.5, false) }?;
+    let button = unsafe { create_font(ui_family, 13.0, false) }?;
+    let copy = unsafe { create_font(ui_family, 12.0, false) }?;
+    Some(Fonts {
+        ui_family,
+        mono_family,
+        title,
+        body,
+        label,
+        value,
+        path,
+        small,
+        button,
+        copy,
+    })
+}
+
+fn load_icons(instance: Handle, dpi: u32) -> (Handle, Handle, bool) {
+    let body_px = ((36 * dpi as i32 + 48) / 96).max(16);
+    let small_px = ((16 * dpi as i32 + 48) / 96).max(12);
+    let resource = 1usize as *const u16;
+    let icon = unsafe {
+        LoadImageW(
+            instance,
+            resource,
+            IMAGE_ICON,
+            body_px,
+            body_px,
+            LR_DEFAULTCOLOR,
+        )
+    };
+    let small_icon = unsafe {
+        LoadImageW(
+            instance,
+            resource,
+            IMAGE_ICON,
+            small_px,
+            small_px,
+            LR_DEFAULTCOLOR,
+        )
+    };
+    if !icon.is_null() && !small_icon.is_null() {
+        return (icon, small_icon, true);
+    }
+    unsafe {
+        if !icon.is_null() {
+            DestroyIcon(icon);
+        }
+        if !small_icon.is_null() {
+            DestroyIcon(small_icon);
+        }
+        let fallback = LoadIconW(ptr::null_mut(), IDI_APPLICATION);
+        (fallback, fallback, false)
+    }
+}
+
+fn apply_dwm(hwnd: Handle) {
+    let light: u32 = 0;
+    let corner: i32 = DWMWCP_ROUND;
+    // #F1F1F3 and #1F1F1F in COLORREF byte order (0x00BBGGRR).
+    let caption: u32 = 0x00F3_F1F1;
+    let caption_text: u32 = 0x001F_1F1F;
+    unsafe {
+        let attribute = |id: u32, value: *const c_void| {
+            DwmSetWindowAttribute(hwnd, id, value, 4);
+        };
+        attribute(
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &light as *const u32 as *const c_void,
+        );
+        attribute(
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner as *const i32 as *const c_void,
+        );
+        attribute(DWMWA_CAPTION_COLOR, &caption as *const u32 as *const c_void);
+        attribute(
+            DWMWA_TEXT_COLOR,
+            &caption_text as *const u32 as *const c_void,
+        );
+    }
+}
+
+fn open_folder(path: &str) {
+    let operation = wide("open");
+    let path = wide(path);
+    unsafe {
+        let _ = ShellExecuteW(
+            ptr::null_mut(),
+            operation.as_ptr(),
+            path.as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            SW_SHOWNORMAL,
+        );
+    }
+}
+
+fn copy_to_clipboard(hwnd: Handle, text: &str) -> bool {
+    let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+    let bytes = wide.len() * std::mem::size_of::<u16>();
+    unsafe {
+        if OpenClipboard(hwnd) == 0 {
+            return false;
+        }
+        let _ = EmptyClipboard();
+        let memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
+        if memory.is_null() {
+            CloseClipboard();
+            return false;
+        }
+        let destination = GlobalLock(memory) as *mut u16;
+        if destination.is_null() {
+            GlobalFree(memory);
+            CloseClipboard();
+            return false;
+        }
+        ptr::copy_nonoverlapping(wide.as_ptr(), destination, wide.len());
+        GlobalUnlock(memory);
+        let ok = !SetClipboardData(CF_UNICODETEXT, memory).is_null();
+        if !ok {
+            GlobalFree(memory);
+        }
+        CloseClipboard();
+        ok
+    }
+}
+
+fn mouse_logical(lparam: isize, dpi: u32) -> (f32, f32) {
+    let x = (lparam & 0xFFFF) as i16 as f32;
+    let y = ((lparam >> 16) & 0xFFFF) as i16 as f32;
+    let scale = dpi.max(96) as f32 / 96.0;
+    (x / scale, y / scale)
+}
+
+fn hit_button(layout: &Layout, x: f32, y: f32) -> Option<usize> {
+    layout
+        .buttons
+        .iter()
+        .position(|button| button.rect.contains(x, y))
+}
+
+fn draw_button(
+    canvas: &Canvas,
+    fonts: &Fonts,
+    button: &ButtonLayout,
+    hovered: bool,
+    pressed: bool,
+    focused: bool,
+) {
+    let (fill, border, text_color) = if button.primary {
+        let fill = if pressed {
+            COLOR_ACCENT_PRESSED
+        } else if hovered {
+            COLOR_ACCENT_HOVER
+        } else {
+            COLOR_ACCENT
+        };
+        (fill, fill, COLOR_WHITE)
+    } else {
+        let fill = if pressed {
+            COLOR_BUTTON_PRESSED
+        } else if hovered {
+            COLOR_BUTTON_HOVER
+        } else {
+            COLOR_BUTTON_BG
+        };
+        let border = if pressed || hovered {
+            0xFFB8_B8BF
+        } else {
+            COLOR_BUTTON_BORDER
+        };
+        (fill, border, COLOR_BUTTON_TEXT)
+    };
+    unsafe {
+        canvas.fill_round_rect(button.rect, 4.0, fill);
+        if !button.primary {
+            canvas.stroke_round_rect(
+                RectF::new(
+                    button.rect.x + 0.5,
+                    button.rect.y + 0.5,
+                    button.rect.w - 1.0,
+                    button.rect.h - 1.0,
+                ),
+                4.0,
+                border,
+                1.0,
+            );
+        }
+        canvas.text_rect(
+            fonts.button,
+            text_color,
+            &button.label,
+            button.rect,
+            STRING_ALIGN_CENTER,
+            STRING_ALIGN_CENTER,
+            STRING_FORMAT_NO_WRAP,
+            STRING_TRIM_ELLIPSIS_CHARACTER,
+        );
+        if focused {
+            canvas.stroke_round_rect(
+                RectF::new(
+                    button.rect.x - 3.0,
+                    button.rect.y - 3.0,
+                    button.rect.w + 6.0,
+                    button.rect.h + 6.0,
+                ),
+                6.0,
+                COLOR_ACCENT,
+                1.5,
+            );
+        }
+    }
+}
+
+fn draw_copy_button(canvas: &Canvas, fonts: &Fonts, state: &DialogState, rect: RectF) {
+    let fill = if state.copy_pressed {
+        COLOR_BUTTON_PRESSED
+    } else if state.copy_hover {
+        COLOR_BUTTON_HOVER
+    } else {
+        COLOR_COPY_BG
+    };
+    let border = if state.copy_hover || state.copy_pressed {
+        0xFFB8_B8BF
+    } else {
+        COLOR_COPY_BORDER
+    };
+    let label = if state.copied {
+        &state.text.copied
+    } else {
+        &state.text.copy
+    };
+    let color = if state.copied {
+        COLOR_ACCENT
+    } else {
+        COLOR_PATH_TEXT
+    };
+    unsafe {
+        canvas.fill_round_rect(rect, 4.0, fill);
+        canvas.stroke_round_rect(
+            RectF::new(rect.x + 0.5, rect.y + 0.5, rect.w - 1.0, rect.h - 1.0),
+            4.0,
+            border,
+            1.0,
+        );
+        canvas.text_rect(
+            fonts.copy,
+            color,
+            label,
+            rect,
+            STRING_ALIGN_CENTER,
+            STRING_ALIGN_CENTER,
+            STRING_FORMAT_NO_WRAP,
+            STRING_TRIM_ELLIPSIS_CHARACTER,
+        );
+    }
+}
+
+fn draw_details_label(
+    canvas: &Canvas,
+    fonts: &Fonts,
+    label: &str,
+    top: f32,
+    height: f32,
+    value_x: f32,
+) {
+    unsafe {
+        canvas.text_rect(
+            fonts.label,
+            COLOR_LABEL_TEXT,
+            label,
+            RectF::new(LABEL_X, top, (value_x - LABEL_X - 12.0).max(10.0), height),
+            STRING_ALIGN_NEAR,
+            STRING_ALIGN_CENTER,
+            STRING_FORMAT_NO_WRAP,
+            STRING_TRIM_ELLIPSIS_CHARACTER,
+        );
+    }
+}
+
+fn draw_value(
+    canvas: &Canvas,
+    font: GpFont,
+    value: &str,
+    top: f32,
+    height: f32,
+    right: f32,
+    value_x: f32,
+) {
+    unsafe {
+        canvas.text_rect(
+            font,
+            COLOR_VALUE_TEXT,
+            value,
+            RectF::new(value_x, top, (right - value_x).max(10.0), height),
+            STRING_ALIGN_NEAR,
+            STRING_ALIGN_CENTER,
+            STRING_FORMAT_NO_WRAP,
+            STRING_TRIM_ELLIPSIS_CHARACTER,
+        );
+    }
+}
+
+fn draw_path_block(
+    canvas: &Canvas,
+    fonts: &Fonts,
+    parent: &str,
+    leaf: &str,
+    first_line_y: f32,
+    width: f32,
+    value_x: f32,
+) {
+    unsafe {
+        let first = if parent.is_empty() { leaf } else { parent };
+        canvas.text_rect(
+            fonts.path,
+            COLOR_PATH_TEXT,
+            first,
+            RectF::new(value_x, first_line_y, width.max(20.0), 17.0),
+            STRING_ALIGN_NEAR,
+            STRING_ALIGN_NEAR,
+            STRING_FORMAT_NO_WRAP,
+            STRING_TRIM_ELLIPSIS_PATH,
+        );
+        if !parent.is_empty() {
+            canvas.text_rect(
+                fonts.path,
+                COLOR_PATH_TEXT,
+                leaf,
+                RectF::new(value_x, first_line_y + 17.0, width.max(20.0), 17.0),
+                STRING_ALIGN_NEAR,
+                STRING_ALIGN_NEAR,
+                STRING_FORMAT_NO_WRAP,
+                STRING_TRIM_ELLIPSIS_PATH,
+            );
+        }
+    }
+}
+
+fn draw(canvas: &Canvas, state: &DialogState) {
+    let Some(fonts) = state.fonts() else {
+        return;
+    };
+    let Some(layout) = state.layout.as_ref() else {
+        return;
+    };
+    let text_x = 78.0;
+    let text_w = CONTENT_RIGHT - text_x;
+    let value_x = layout.value_x;
+    let path_width = layout.copy.x - 12.0 - value_x;
+    unsafe {
+        canvas.clear(COLOR_WINDOW);
+        canvas.draw_icon(state.icon_bitmap, PANEL_X as i32, 20, 36);
+    }
+    let (heading, subtitle) = match &state.view {
+        View::Crashed => (&state.text.heading, &state.text.subtitle),
+        View::Exported(_) => (&state.export_done_heading, &state.export_done_subtitle),
+        View::ExportFailed(error) => (&state.export_failed_heading, error),
+    };
+    unsafe {
+        canvas.text_rect(
+            fonts.title,
+            COLOR_TITLE_TEXT,
+            heading,
+            RectF::new(text_x, 17.0, text_w, 28.0),
+            STRING_ALIGN_NEAR,
+            STRING_ALIGN_NEAR,
+            STRING_FORMAT_NO_WRAP,
+            STRING_TRIM_ELLIPSIS_CHARACTER,
+        );
+        canvas.text_rect(
+            fonts.body,
+            COLOR_BODY_TEXT,
+            subtitle,
+            RectF::new(text_x, 46.0, text_w, 36.0),
+            STRING_ALIGN_NEAR,
+            STRING_ALIGN_NEAR,
+            0,
+            STRING_TRIM_ELLIPSIS_CHARACTER,
+        );
+    }
+
+    let privacy_y = match &state.view {
+        View::Exported(_) => {
+            let panel = RectF::new(PANEL_X, PANEL_TOP, PANEL_W, 88.0);
+            unsafe {
+                canvas.fill_round_rect(panel, 6.0, COLOR_WHITE);
+                canvas.stroke_round_rect(
+                    RectF::new(PANEL_X + 0.5, PANEL_TOP + 0.5, PANEL_W - 1.0, 87.0),
+                    6.0,
+                    COLOR_PANEL_BORDER,
+                    1.0,
+                );
+            }
+            draw_details_label(
+                canvas,
+                fonts,
+                &state.export_package_label,
+                PANEL_TOP,
+                48.0,
+                value_x,
+            );
+            if let View::Exported(report) = &state.view {
+                let (parent, leaf) = split_path_lines(&report.exported_to);
+                draw_path_block(
+                    canvas,
+                    fonts,
+                    &parent,
+                    &leaf,
+                    PANEL_TOP + 7.0,
+                    path_width,
+                    value_x,
+                );
+                unsafe {
+                    canvas.line(
+                        LABEL_X,
+                        PANEL_TOP + 48.0,
+                        DETAILS_RIGHT,
+                        PANEL_TOP + 48.0,
+                        COLOR_ROW_SEP,
+                        1.0,
+                    );
+                }
+                draw_details_label(
+                    canvas,
+                    fonts,
+                    &state.export_files_label,
+                    PANEL_TOP + 48.0,
+                    40.0,
+                    value_x,
+                );
+                let summary = native_export_summary(report);
+                draw_value(
+                    canvas,
+                    fonts.body,
+                    &summary,
+                    PANEL_TOP + 48.0,
+                    40.0,
+                    DETAILS_RIGHT,
+                    value_x,
+                );
+            }
+            draw_copy_button(canvas, fonts, state, layout.copy);
+            190.0
+        }
+        View::Crashed | View::ExportFailed(_) => {
+            let panel = RectF::new(PANEL_X, PANEL_TOP, PANEL_W, 188.0);
+            unsafe {
+                canvas.fill_round_rect(panel, 6.0, COLOR_WHITE);
+                canvas.stroke_round_rect(
+                    RectF::new(PANEL_X + 0.5, PANEL_TOP + 0.5, PANEL_W - 1.0, 187.0),
+                    6.0,
+                    COLOR_PANEL_BORDER,
+                    1.0,
+                );
+            }
+            let row1 = PANEL_TOP;
+            let row2 = PANEL_TOP + 40.0;
+            let row3 = PANEL_TOP + 74.0;
+            let row4 = PANEL_TOP + 108.0;
+            let row5 = PANEL_TOP + 142.0;
+            draw_details_label(
+                canvas,
+                fonts,
+                &state.text.error_type_label,
+                row1,
+                40.0,
+                value_x,
+            );
+            draw_value(
+                canvas,
+                fonts.body,
+                &state.text.error_type,
+                row1,
+                40.0,
+                DETAILS_RIGHT,
+                value_x,
+            );
+            unsafe {
+                canvas.line(LABEL_X, row2, DETAILS_RIGHT, row2, COLOR_ROW_SEP, 1.0);
+            }
+            draw_details_label(
+                canvas,
+                fonts,
+                &state.text.address_label,
+                row2,
+                34.0,
+                value_x,
+            );
+            draw_value(
+                canvas,
+                fonts.value,
+                &state.text.address,
+                row2,
+                34.0,
+                DETAILS_RIGHT,
+                value_x,
+            );
+            unsafe {
+                canvas.line(LABEL_X, row3, DETAILS_RIGHT, row3, COLOR_ROW_SEP, 1.0);
+            }
+            draw_details_label(canvas, fonts, &state.text.thread_label, row3, 34.0, value_x);
+            draw_value(
+                canvas,
+                fonts.value,
+                &state.text.thread_id,
+                row3,
+                34.0,
+                DETAILS_RIGHT,
+                value_x,
+            );
+            unsafe {
+                canvas.line(LABEL_X, row4, DETAILS_RIGHT, row4, COLOR_ROW_SEP, 1.0);
+            }
+            draw_details_label(canvas, fonts, &state.text.dump_label, row4, 34.0, value_x);
+            if let Some(size) = &state.text.dump_size {
+                draw_value(
+                    canvas,
+                    fonts.value,
+                    &state.text.dump_name,
+                    row4,
+                    34.0,
+                    DETAILS_RIGHT,
+                    value_x,
+                );
+                unsafe {
+                    canvas.text_rect(
+                        fonts.small,
+                        COLOR_LABEL_TEXT,
+                        size,
+                        RectF::new(value_x + 106.0, row4, 160.0, 34.0),
+                        STRING_ALIGN_NEAR,
+                        STRING_ALIGN_CENTER,
+                        STRING_FORMAT_NO_WRAP,
+                        STRING_TRIM_ELLIPSIS_CHARACTER,
+                    );
+                }
+            } else {
+                draw_value(
+                    canvas,
+                    fonts.body,
+                    &state.text.dump_name,
+                    row4,
+                    34.0,
+                    DETAILS_RIGHT,
+                    value_x,
+                );
+            }
+            unsafe {
+                canvas.line(LABEL_X, row5, DETAILS_RIGHT, row5, COLOR_ROW_SEP, 1.0);
+            }
+            draw_details_label(canvas, fonts, &state.text.dir_label, row5, 46.0, value_x);
+            draw_path_block(
+                canvas,
+                fonts,
+                &state.text.crash_dir_parent,
+                &state.text.crash_dir_leaf,
+                row5 + 7.0,
+                path_width,
+                value_x,
+            );
+            draw_copy_button(canvas, fonts, state, layout.copy);
+            288.0
+        }
+    };
+
+    unsafe {
+        canvas.text_rect(
+            fonts.small,
+            COLOR_PRIVACY_TEXT,
+            &state.text.privacy,
+            RectF::new(PANEL_X, privacy_y, PANEL_W, 32.0),
+            STRING_ALIGN_NEAR,
+            STRING_ALIGN_NEAR,
+            0,
+            STRING_TRIM_ELLIPSIS_CHARACTER,
+        );
+        canvas.line(PANEL_X, 322.0, CONTENT_RIGHT, 322.0, COLOR_FOOTER_SEP, 1.0);
+    }
+    for (index, button) in layout.buttons.iter().enumerate() {
+        let hovered = state.hover == Some(index) && !state.copy_pressed;
+        let pressed = state.pressed == Some(index);
+        let focused = state.keyboard_focus && state.focus == index;
+        draw_button(canvas, fonts, button, hovered, pressed, focused);
+    }
+}
+
+fn state_ptr(hwnd: Handle) -> *mut DialogState {
+    let name = wide("Vera20kCrashDialogState");
+    unsafe { GetPropW(hwnd, name.as_ptr()) as *mut DialogState }
+}
+
+unsafe fn state_mut<'a>(hwnd: Handle) -> Option<&'a mut DialogState> {
+    let pointer = state_ptr(hwnd);
+    if pointer.is_null() {
+        None
+    } else {
+        Some(unsafe { &mut *pointer })
+    }
+}
+
+fn paint(hwnd: Handle, state: &mut DialogState, hdc: Handle) {
+    let mut client = Rect::default();
+    if unsafe { GetClientRect(hwnd, &mut client) } == 0 {
+        return;
+    }
+    let width = client.right - client.left;
+    let height = client.bottom - client.top;
+    if width <= 0 || height <= 0 {
+        return;
+    }
+    let memory_dc = unsafe { CreateCompatibleDC(hdc) };
+    if memory_dc.is_null() {
+        return;
+    }
+    let bitmap = unsafe { CreateCompatibleBitmap(hdc, width, height) };
+    if bitmap.is_null() {
+        unsafe {
+            DeleteDC(memory_dc);
+        }
+        return;
+    }
+    let old = unsafe { SelectObject(memory_dc, bitmap) };
+    let Some(canvas) = (unsafe { Canvas::new(memory_dc, state.dpi) }) else {
+        unsafe {
+            SelectObject(memory_dc, old);
+            DeleteObject(bitmap);
+            DeleteDC(memory_dc);
+        }
+        return;
+    };
+    if state.layout.is_none() {
+        let layout = state.compute_layout(&canvas);
+        state.layout = Some(layout);
+    }
+    draw(&canvas, state);
+    unsafe {
+        BitBlt(hdc, 0, 0, width, height, memory_dc, 0, 0, SRCCOPY);
+    }
+    drop(canvas);
+    unsafe {
+        SelectObject(memory_dc, old);
+        DeleteObject(bitmap);
+        DeleteDC(memory_dc);
+    }
+}
+
+unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam: isize) -> isize {
+    match msg {
+        WM_ERASEBKGND => 1,
+        WM_PAINT => {
+            let mut paint_struct: PaintStruct = unsafe { std::mem::zeroed() };
+            let hdc = unsafe { BeginPaint(hwnd, &mut paint_struct) };
+            if !hdc.is_null() {
+                if let Some(state) = unsafe { state_mut(hwnd) } {
+                    paint(hwnd, state, hdc);
+                }
+                unsafe {
+                    EndPaint(hwnd, &paint_struct);
+                }
+            }
+            0
+        }
+        WM_SIZE => {
+            if let Some(state) = unsafe { state_mut(hwnd) } {
+                state.layout = None;
+                unsafe {
+                    InvalidateRect(hwnd, ptr::null(), 0);
+                }
+            }
+            0
+        }
+        WM_DPICHANGED => {
+            if let Some(state) = unsafe { state_mut(hwnd) } {
+                let dpi = ((wparam & 0xFFFF) as u32).max(96);
+                state.dpi = dpi;
+                if let Some(fonts) = unsafe { create_fonts() } {
+                    state.fonts = Some(fonts);
+                }
+                state.layout = None;
+                if lparam != 0 {
+                    let suggested = unsafe { &*(lparam as *const Rect) };
+                    unsafe {
+                        SetWindowPos(
+                            hwnd,
+                            ptr::null_mut(),
+                            suggested.left,
+                            suggested.top,
+                            suggested.right - suggested.left,
+                            suggested.bottom - suggested.top,
+                            SWP_NOZORDER | SWP_NOACTIVATE,
+                        );
+                    }
+                }
+                unsafe {
+                    InvalidateRect(hwnd, ptr::null(), 0);
+                }
+            }
+            0
+        }
+        WM_MOUSEMOVE => {
+            if let Some(state) = unsafe { state_mut(hwnd) } {
+                unsafe {
+                    state.ensure_layout_hwnd(hwnd);
+                }
+                let (x, y) = mouse_logical(lparam, state.dpi);
+                let hover = state
+                    .layout
+                    .as_ref()
+                    .and_then(|layout| hit_button(layout, x, y));
+                let copy_hover = state
+                    .layout
+                    .as_ref()
+                    .is_some_and(|layout| layout.copy.contains(x, y));
+                let changed = state.hover != hover || state.copy_hover != copy_hover;
+                state.hover = hover;
+                state.copy_hover = copy_hover;
+                if !state.tracking_mouse {
+                    let mut track = TrackMouseEventData {
+                        cb_size: std::mem::size_of::<TrackMouseEventData>() as u32,
+                        flags: TME_LEAVE,
+                        hwnd_track: hwnd,
+                        hover_time: 0,
+                    };
+                    if unsafe { TrackMouseEvent(&mut track) } != 0 {
+                        state.tracking_mouse = true;
+                    }
+                }
+                if changed {
+                    unsafe {
+                        InvalidateRect(hwnd, ptr::null(), 0);
+                    }
+                }
+            }
+            0
+        }
+        WM_MOUSELEAVE => {
+            if let Some(state) = unsafe { state_mut(hwnd) } {
+                state.tracking_mouse = false;
+                state.hover = None;
+                state.copy_hover = false;
+                unsafe {
+                    InvalidateRect(hwnd, ptr::null(), 0);
+                }
+            }
+            0
+        }
+        WM_LBUTTONDOWN => {
+            let Some(state) = (unsafe { state_mut(hwnd) }) else {
+                return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+            };
+            unsafe {
+                SetFocus(hwnd);
+                state.ensure_layout_hwnd(hwnd);
+            }
+            let (x, y) = mouse_logical(lparam, state.dpi);
+            let button = state
+                .layout
+                .as_ref()
+                .and_then(|layout| hit_button(layout, x, y));
+            let copy = state
+                .layout
+                .as_ref()
+                .is_some_and(|layout| layout.copy.contains(x, y));
+            state.keyboard_focus = false;
+            if button.is_some() || copy {
+                unsafe {
+                    SetCapture(hwnd);
+                }
+                state.pressed = button;
+                state.copy_pressed = copy && button.is_none();
+                if let Some(index) = button {
+                    state.focus = index;
+                }
+                unsafe {
+                    InvalidateRect(hwnd, ptr::null(), 0);
+                }
+            }
+            0
+        }
+        WM_LBUTTONUP => {
+            let Some(state) = (unsafe { state_mut(hwnd) }) else {
+                return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+            };
+            let captured = unsafe { GetCapture() } == hwnd;
+            if captured {
+                unsafe {
+                    ReleaseCapture();
+                }
+            }
+            let pressed = state.pressed.take();
+            let copy_pressed = state.copy_pressed;
+            state.copy_pressed = false;
+            let (x, y) = mouse_logical(lparam, state.dpi);
+            let over_button = state
+                .layout
+                .as_ref()
+                .and_then(|layout| hit_button(layout, x, y));
+            let over_copy = state
+                .layout
+                .as_ref()
+                .is_some_and(|layout| layout.copy.contains(x, y));
+            if let Some(index) = pressed {
+                if over_button == Some(index) {
+                    state.focus = index;
+                    state.activate(hwnd, index);
+                }
+            } else if copy_pressed && over_copy {
+                state.copy_path(hwnd);
+            }
+            if !state.info.crash_dir.as_os_str().is_empty() {
+                unsafe {
+                    InvalidateRect(hwnd, ptr::null(), 0);
+                }
+            }
+            0
+        }
+        WM_TIMER => {
+            if wparam == COPY_TIMER {
+                if let Some(state) = unsafe { state_mut(hwnd) } {
+                    state.copied = false;
+                }
+                unsafe {
+                    KillTimer(hwnd, COPY_TIMER);
+                    InvalidateRect(hwnd, ptr::null(), 0);
+                }
+                return 0;
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        WM_CHAR => 0,
+        WM_KEYDOWN => {
+            let Some(state) = (unsafe { state_mut(hwnd) }) else {
+                return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+            };
+            unsafe {
+                state.ensure_layout_hwnd(hwnd);
+            }
+            let count = state
+                .layout
+                .as_ref()
+                .map_or(0, |layout| layout.buttons.len());
+            if count == 0 {
+                return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+            }
+            let key = wparam as u32;
+            match key {
+                VK_TAB => {
+                    let backwards = unsafe { GetKeyState(VK_SHIFT) } < 0;
+                    let focus = state.focus.min(count - 1);
+                    state.focus = if backwards {
+                        (focus + count - 1) % count
+                    } else {
+                        (focus + 1) % count
+                    };
+                    state.keyboard_focus = true;
+                    state.hover = None;
+                    state.pressed = None;
+                    unsafe {
+                        InvalidateRect(hwnd, ptr::null(), 0);
+                    }
+                    0
+                }
+                VK_LEFT | VK_RIGHT => {
+                    let focus = state.focus.min(count - 1);
+                    state.focus = if key == VK_LEFT {
+                        (focus + count - 1) % count
+                    } else {
+                        (focus + 1) % count
+                    };
+                    state.keyboard_focus = true;
+                    state.hover = None;
+                    unsafe {
+                        InvalidateRect(hwnd, ptr::null(), 0);
+                    }
+                    0
+                }
+                VK_RETURN | VK_SPACE => {
+                    let index = state.focus.min(count - 1);
+                    state.activate(hwnd, index);
+                    0
+                }
+                VK_ESCAPE => {
+                    unsafe {
+                        DestroyWindow(hwnd);
+                    }
+                    0
+                }
+                _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+            }
+        }
+        WM_CLOSE => {
+            unsafe {
+                DestroyWindow(hwnd);
+            }
+            0
+        }
+        WM_DESTROY => {
+            unsafe {
+                PostQuitMessage(0);
+            }
+            0
+        }
+        WM_NCDESTROY => {
+            let name = wide("Vera20kCrashDialogState");
+            let pointer = unsafe { RemovePropW(hwnd, name.as_ptr()) } as *mut DialogState;
+            if !pointer.is_null() {
+                unsafe {
+                    drop(Box::from_raw(pointer));
+                }
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+/// Show the crash window and wait until the player closes it. Returns `false`
+/// without showing anything when the window or its fonts could not be created,
+/// so the caller can fall back to the message box.
+pub(super) fn show(info: &CrashDialogInfo) -> bool {
+    let mut token: usize = 0;
+    let startup = GdiplusStartupInput {
+        gdiplus_version: 1,
+        debug_event_callback: ptr::null_mut(),
+        suppress_background_thread: 0,
+        suppress_external_codecs: 0,
+    };
+    if unsafe { GdiplusStartup(&mut token, &startup, ptr::null_mut()) } != 0 {
+        return false;
+    }
+    let shown = unsafe { show_inner(info) };
+    unsafe {
+        GdiplusShutdown(token);
+    }
+    shown
+}
+
+unsafe fn show_inner(info: &CrashDialogInfo) -> bool {
+    let class_name = wide("Vera20kCrashDialog");
+    let instance = unsafe { GetModuleHandleW(ptr::null()) };
+    let cursor = unsafe { LoadCursorW(ptr::null_mut(), IDC_ARROW) };
+    let class = WndClassExW {
+        cb_size: std::mem::size_of::<WndClassExW>() as u32,
+        style: 0,
+        wnd_proc: Some(wnd_proc),
+        cls_extra: 0,
+        wnd_extra: 0,
+        instance,
+        icon: ptr::null_mut(),
+        cursor,
+        background: ptr::null_mut(),
+        menu_name: ptr::null(),
+        class_name: class_name.as_ptr(),
+        icon_small: ptr::null_mut(),
+    };
+    if unsafe { RegisterClassExW(&class) } == 0 {
+        return false;
+    }
+    let style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
+    let ex_style = WS_EX_TOPMOST | WS_EX_APPWINDOW;
+    let title = wide("VERA20k");
+    let hwnd = unsafe {
+        CreateWindowExW(
+            ex_style,
+            class_name.as_ptr(),
+            title.as_ptr(),
+            style,
+            0,
+            0,
+            CLIENT_W,
+            CLIENT_H,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            instance,
+            ptr::null_mut(),
+        )
+    };
+    if hwnd.is_null() {
+        unsafe {
+            UnregisterClassW(class_name.as_ptr(), instance);
+        }
+        return false;
+    }
+    let dpi = {
+        let dpi = unsafe { GetDpiForWindow(hwnd) };
+        if dpi == 0 { 96 } else { dpi.max(96) }
+    };
+    unsafe {
+        ClipCursor(ptr::null());
+    }
+    let (icon, small_icon, icons_owned) = load_icons(instance, dpi);
+    if !icon.is_null() {
+        unsafe {
+            SendMessageW(hwnd, WM_SETICON, ICON_BIG, icon as isize);
+        }
+    }
+    if !small_icon.is_null() {
+        unsafe {
+            SendMessageW(hwnd, WM_SETICON, ICON_SMALL, small_icon as isize);
+        }
+    }
+    let icon_bitmap = if icon.is_null() {
+        ptr::null_mut()
+    } else {
+        let mut bitmap = ptr::null_mut();
+        let status = unsafe { GdipCreateBitmapFromHICON(icon, &mut bitmap) };
+        if status == 0 && !bitmap.is_null() {
+            bitmap
+        } else {
+            ptr::null_mut()
+        }
+    };
+    let fonts = unsafe { create_fonts() };
+    if fonts.is_none() {
+        unsafe {
+            if !icon_bitmap.is_null() {
+                GdipDisposeImage(icon_bitmap);
+            }
+            if icons_owned {
+                if !icon.is_null() {
+                    DestroyIcon(icon);
+                }
+                if !small_icon.is_null() && small_icon != icon {
+                    DestroyIcon(small_icon);
+                }
+            }
+            DestroyWindow(hwnd);
+            UnregisterClassW(class_name.as_ptr(), instance);
+        }
+        return false;
+    }
+    let state = Box::new(DialogState {
+        dpi,
+        info: info.clone(),
+        text: native_crash_text(info),
+        export_done_heading: crate::i18n::tr("VERA:CrashDialogExportDoneHeading"),
+        export_done_subtitle: crate::i18n::tr("VERA:CrashDialogExportDoneSubtitle"),
+        export_package_label: crate::i18n::tr("VERA:CrashDialogExportPackage"),
+        export_files_label: crate::i18n::tr("VERA:CrashDialogExportFiles"),
+        open_export_dir: crate::i18n::tr("VERA:CrashDialogOpenExportDir"),
+        export_failed_heading: crate::i18n::tr("VERA:CrashDialogExportFailedHeading"),
+        fonts,
+        icon,
+        small_icon,
+        icons_owned,
+        icon_bitmap,
+        view: View::Crashed,
+        hover: None,
+        pressed: None,
+        copy_hover: false,
+        copy_pressed: false,
+        copied: false,
+        focus: 2,
+        keyboard_focus: false,
+        tracking_mouse: false,
+        layout: None,
+    });
+    let pointer = Box::into_raw(state);
+    let prop = wide("Vera20kCrashDialogState");
+    if unsafe { SetPropW(hwnd, prop.as_ptr(), pointer as Handle) } == 0 {
+        unsafe {
+            drop(Box::from_raw(pointer));
+            DestroyWindow(hwnd);
+            UnregisterClassW(class_name.as_ptr(), instance);
+        }
+        return false;
+    }
+    apply_dwm(hwnd);
+    let mut window_rect = Rect {
+        left: 0,
+        top: 0,
+        right: CLIENT_W,
+        bottom: CLIENT_H,
+    };
+    unsafe {
+        AdjustWindowRectExForDpi(&mut window_rect, style, 0, ex_style, dpi);
+    }
+    let outer_w = (window_rect.right - window_rect.left).max(CLIENT_W);
+    let outer_h = (window_rect.bottom - window_rect.top).max(CLIENT_H);
+    let mut position = Point { x: 0, y: 0 };
+    unsafe {
+        GetCursorPos(&mut position);
+    }
+    let monitor = unsafe { MonitorFromPoint(position, MONITOR_DEFAULTTOPRIMARY) };
+    let mut monitor_info = MonitorInfo {
+        cb_size: std::mem::size_of::<MonitorInfo>() as u32,
+        rc_monitor: Rect::default(),
+        rc_work: Rect::default(),
+        dw_flags: 0,
+    };
+    let has_monitor =
+        !monitor.is_null() && unsafe { GetMonitorInfoW(monitor, &mut monitor_info) } != 0;
+    let work = if has_monitor {
+        monitor_info.rc_work
+    } else {
+        Rect {
+            left: 0,
+            top: 0,
+            right: outer_w,
+            bottom: outer_h,
+        }
+    };
+    let x = work.left + ((work.right - work.left) - outer_w) / 2;
+    let y = work.top + ((work.bottom - work.top) - outer_h) / 2;
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            x.max(work.left),
+            y.max(work.top),
+            outer_w,
+            outer_h,
+            SWP_SHOWWINDOW,
+        );
+        UpdateWindow(hwnd);
+        SetForegroundWindow(hwnd);
+        SetFocus(hwnd);
+    }
+    let mut msg: Msg = unsafe { std::mem::zeroed() };
+    loop {
+        let result = unsafe { GetMessageW(&mut msg, ptr::null_mut(), 0, 0) };
+        if result <= 0 {
+            break;
+        }
+        unsafe {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    unsafe {
+        UnregisterClassW(class_name.as_ptr(), instance);
+    }
+    true
+}
