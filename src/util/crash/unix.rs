@@ -8,10 +8,39 @@
 use std::fs::OpenOptions;
 use std::os::fd::AsRawFd;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 
 static SIGNAL_FD: AtomicI32 = AtomicI32::new(-1);
 static HANDLER_ACTIVE: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "linux")]
+static IMAGE_BIAS: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn main_image_bias(
+    info: *mut libc::dl_phdr_info,
+    _size: libc::size_t,
+    data: *mut libc::c_void,
+) -> libc::c_int {
+    if info.is_null() || data.is_null() {
+        return 0;
+    }
+    let info = unsafe { &*info };
+    // The main program is the first loaded object and has an empty name.
+    if info.dlpi_name.is_null() || unsafe { *info.dlpi_name } == 0 {
+        unsafe { *data.cast::<usize>() = info.dlpi_addr as usize };
+        return 1;
+    }
+    0
+}
+
+#[cfg(target_os = "linux")]
+fn image_bias() -> usize {
+    let mut bias: usize = 0;
+    unsafe {
+        libc::dl_iterate_phdr(Some(main_image_bias), (&mut bias as *mut usize).cast());
+    }
+    bias
+}
 
 const ALT_STACK_BYTES: usize = 64 * 1024;
 
@@ -149,6 +178,15 @@ extern "C" fn signal_handler(
     unsafe {
         push_registers(context, &mut buffer, &mut len);
     }
+    #[cfg(target_os = "linux")]
+    {
+        push_bytes(&mut buffer, &mut len, b" image_bias=");
+        push_hex(
+            &mut buffer,
+            &mut len,
+            IMAGE_BIAS.load(Ordering::Acquire) as u64,
+        );
+    }
     push_bytes(&mut buffer, &mut len, b"\n");
     let fd = SIGNAL_FD.load(Ordering::Acquire);
     if fd >= 0 {
@@ -165,6 +203,8 @@ extern "C" fn signal_handler(
 }
 
 pub fn install(crash_dir: &Path) {
+    #[cfg(target_os = "linux")]
+    IMAGE_BIAS.store(image_bias(), Ordering::Release);
     let path = crash_dir.join("signal.txt");
     let Ok(file) = OpenOptions::new()
         .create(true)
@@ -199,5 +239,15 @@ pub fn install(crash_dir: &Path) {
         ] {
             let _ = libc::sigaction(signal, &action, std::ptr::null_mut());
         }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::image_bias;
+
+    #[test]
+    fn main_image_bias_is_page_aligned() {
+        assert_eq!(image_bias() % 4096, 0);
     }
 }

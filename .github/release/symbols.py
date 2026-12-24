@@ -76,7 +76,7 @@ def _symbol_command(kind, symbol_path, binary_name, target):
             f'{symbol_path}'
         )
     return (
-        'Linux (binutils / llvm-tools):\n'
+        'Linux (binutils / llvm-tools; subtract image_bias in signal.txt from rip on PIE builds):\n'
         f'  addr2line -e {symbol_path} -f -C 0xADDRESS\n'
         f'  llvm-symbolizer --obj={symbol_path} 0xADDRESS'
     )

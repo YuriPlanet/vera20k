@@ -23,8 +23,10 @@ Windows 上，致命硬件异常（访问冲突、非法指令、栈溢出、整
 Linux、macOS 与 Android 上，`SIGSEGV`、`SIGBUS`、`SIGILL`、`SIGFPE` 与 `SIGABRT`
 由信号处理器写入 `logs/crashes/<run>/signal.txt`（包含信号编号、`si_code`、
 地址与线程号），随后进程以非零状态退出；不生成 minidump。Linux 还会记录
-x86_64 的 `rip`/`rsp`/`rbp` 等寄存器。完整 core dump 由系统配置决定，需要时请检查
-`ulimit -c`、`/proc/sys/kernel/core_pattern` 或发行版的 `coredumpctl`/崩溃报告工具。
+x86_64 的 `rip`/`rsp`/`rbp` 等寄存器和主程序加载偏移 `image_bias`；对 PIE
+构建用 `addr2line`/`llvm-symbolizer` 解析 `rip` 前先减去 `image_bias`。完整
+core dump 由系统配置决定，需要时请检查 `ulimit -c`、`/proc/sys/kernel/core_pattern` 或
+发行版的 `coredumpctl`/崩溃报告工具。
 
 发生致命错误或启动失败时，错误对话框会直接显示日志与崩溃目录的路径，并询问是否
 立即导出一份诊断包；选择导出后会显示诊断包保存路径。也可以随时使用下面的命令行

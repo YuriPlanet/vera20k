@@ -29,8 +29,10 @@ On Linux, macOS and Android, `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE` and
 `SIGABRT` are recorded by a signal handler in
 `logs/crashes/<run>/signal.txt` (signal number, `si_code`, address and thread
 id), then the process exits non-zero; no minidump is produced. Linux also
-records the x86_64 `rip`/`rsp`/`rbp` registers. Full core dumps depend on the
-system configuration: check `ulimit -c`, `/proc/sys/kernel/core_pattern` or the
+records the x86_64 `rip`/`rsp`/`rbp` registers and the main executable's
+`image_bias`: subtract `image_bias` from `rip` before passing it to `addr2line`
+or `llvm-symbolizer` on a PIE build. Full core dumps depend on the system
+configuration: check `ulimit -c`, `/proc/sys/kernel/core_pattern` or the
 distribution's `coredumpctl`/crash reporter when one is needed.
 
 On a fatal error or startup failure, the error dialog shows the log and crash
