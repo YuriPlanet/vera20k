@@ -6180,6 +6180,80 @@ fn mech_same_cell_step_is_pure_and_matches_serial() {
     );
 }
 
+fn hover_serial_only_type_fixture(extra: &str) -> (Simulation, RuleSet, u64) {
+    use crate::util::native_x87::NativeF64Bits;
+    let mut rules = RuleSet::from_ini(&clear_ground_ini(&format!(
+        "[VehicleTypes]\n0=HOVERIDLE\n\
+         [HOVERIDLE]\nStrength=100\nSpeed=10\nSight=5\n{extra}"
+    )))
+    .unwrap();
+    rules.general.hover_height = 100;
+    rules.general.hover_bob = NativeF64Bits::from_bits(0.2_f64.to_bits());
+    rules.general.gravity = 6;
+    rules.general.hover_dampen = NativeF64Bits::from_bits(0.95_f64.to_bits());
+    rules.general.hover_acceleration = NativeF64Bits::from_bits(0.03_f64.to_bits());
+    rules.general.hover_brake = NativeF64Bits::from_bits(0.03_f64.to_bits());
+    let mut sim = rival_arena(&rules, 0xC1);
+    let id = sim
+        .spawn_object("HOVERIDLE", "Americans", 24, 24, 0, &rules)
+        .expect("hover unit");
+    let start = DriveCoord {
+        x: 24 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 100,
+    };
+    let head = DriveCoord {
+        x: 24 * 256 + 128 + 4,
+        y: 24 * 256 + 128,
+        z: 0,
+    };
+    let destination = DriveCoord {
+        x: 24 * 256 + 128 + 2,
+        y: 24 * 256 + 128,
+        z: 0,
+    };
+    let entity = sim.substrate.entities.get_mut(id).unwrap();
+    entity.position.put_location(start);
+    entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Hover));
+    entity
+        .foot_speed
+        .set_speed_fraction_native_bits(NativeF64Bits::ONE.bits());
+    {
+        let loco = entity.locomotor.as_mut().unwrap();
+        loco.set_powered_for_test(true);
+        let hover = loco.hover_runtime_mut().unwrap();
+        hover.assign_destination(Some(destination));
+        hover.set_head(Some(head));
+        hover.set_speed_request_for_test(NativeF64Bits::ONE);
+        for _ in 0..40 {
+            hover.ramp_speed(false, &rules);
+        }
+    }
+    sim.substrate.entities.suspend_foot_occupation(id);
+    (sim, rules, id)
+}
+
+#[test]
+fn active_balloon_hover_and_teleporter_in_cell_destinations_stay_deferred() {
+    for extra in ["BalloonHover=yes\n", "Teleporter=yes\n"] {
+        let (mut sim, rules, id) = hover_serial_only_type_fixture(extra);
+        let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+        let candidates = [MoveCandidate::new(id, slot, false)];
+        let (admitted, deferred) = {
+            let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+            let plans = compute_movement_batch(&view, &candidates);
+            assert!(
+                plans.planned_hover(0).is_none(),
+                "{extra} must keep the in-cell destination stop serial"
+            );
+            let mut rests = 0;
+            commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+        };
+        assert_eq!(admitted, vec![false], "{extra}");
+        assert_eq!(deferred, vec![0], "{extra}");
+    }
+}
+
 fn hover_moving_fixture(start: DriveCoord, head: DriveCoord) -> (Simulation, RuleSet, u64) {
     let (mut sim, mut rules, id) = hover_idle_fixture();
     rules.general.hover_acceleration =
