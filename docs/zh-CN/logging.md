@@ -8,14 +8,15 @@ VERA20k 每次运行写一份当前日志。桌面版与 Android 位于 VERA20k 
 - `logs/ra2-emergency.log` —— 仅在日志队列溢出或日志写入线程出错时产生。
   这里的内容绕过写入线程直接追写；每次启动重新创建，单次运行最多 1 MiB，
   放不下的记录改写 stderr，并在崩溃报告中标明。
-- `logs/map-picture.log` 与 `logs/map-picture-emergency.log` —— 隐藏的
-  `--map-picture` 辅助进程用同一个名字体系写自己的当前日志和应急日志，与主游戏
-  会话相互隔离。每次辅助运行还写入独立的 `logs/crashes/<run>/` 和
-  `logs/map-picture-<UTC>-<pid>-session.json`，因此并行服务不会共享会话、互相
-  标记异常或裁剪 `logs/crashes/`；全局崩溃目录保留和上次未正常退出的恢复由主游戏
-  负责。辅助进程会解析诊断模式并安装原生崩溃处理器，但不启动 watchdog。超过 7 天的
-  `map-picture-*-session.json`（包括旧版固定文件 `map-picture-session.json`）会在
-  之后任意一次启动中清理。
+- `logs/map-picture-<UTC>-<pid>.log`、`logs/map-picture-<UTC>-<pid>-emergency.log`
+  与 `logs/map-picture-<UTC>-<pid>-session.json` —— 隐藏的 `--map-picture` 辅助进程
+  每次运行使用独立的日志流、应急日志和会话文件，与主游戏及其他并行辅助进程相互
+  隔离。每次辅助运行还写入独立的 `logs/crashes/<run>/`，因此并行服务不会共享日志、
+  互相轮转或清理文件、共享会话、互相标记异常或裁剪 `logs/crashes/`；全局崩溃目录
+  保留和上次未正常退出的恢复由主游戏负责。辅助进程会解析诊断模式并安装原生崩溃
+  处理器，但不启动 watchdog。超过 7 天的 `map-picture-*` 日志、应急日志、归档和
+  会话文件（包括旧版固定文件 `map-picture.log`、`map-picture-emergency.log` 与
+  `map-picture-session.json`）会在之后任意一次启动中清理。
 - `logs/capture-<UTC>-<pid>.log`、`logs/capture-<UTC>-<pid>-emergency.log` 与
   `logs/capture-<UTC>-<pid>-session.json` —— 捕获运行（`--shell-capture`、
   `--tactical-capture`、`--replay-video`）每次启动使用独立的日志流、应急日志和
@@ -108,10 +109,12 @@ VERA AI 的决策细节（`vera_ai`）已降为 debug，默认级别不可见；
 - **Linux：** `journalctl -k --since @<epoch> --until @<epoch>`（UTC），不可用时
   退化读取 `/var/log/kern.log` 尾部并筛选 NVRM/Xid、amdgpu、i915、DRM、Wayland、
   PipeWire 等行。
-- **macOS：** 通过 `log show` 查询 IOAccelerator/GPU/Metal/NVRM 消息；不支持
-  `--timezone utc` 时回退并注明时间戳时区。
+- **macOS：** 通过 `log show` 查询 IOAccelerator/GPU/Metal/NVRM 消息；首选
+  `--timezone utc`，不支持时把查询窗口换算为本地时间再回退，并在报告中标记
+  `time_zone=local`。
 
-`logs/crashes/<run>/system.txt` 头部始终写明 UTC 查询窗口、数据源和状态。内容为匹配
+`logs/crashes/<run>/system.txt` 头部始终写明 UTC 查询窗口、数据源、事件时间戳时区
+（`time_zone=UTC|local`）和状态；本地时区回退还会在 `note=` 中说明时间戳处理方式。内容为匹配
 事件、明确的 `no matching events in the query window`，或带原因的
 `status=unavailable`（例如 permission denied）。没有匹配事件本身也是证据：某些驱动
 冻结不会留下 Xid/TDR，应结合 watchdog 行和 GPU 驱动版本判断。
@@ -133,10 +136,12 @@ vera20k --export-diagnostics [目录] [--quiet] [--include-replay]
 人类可读摘要写到 stderr；`--quiet` 只抑制该摘要。失败时返回非零退出码、错误写到
 stderr，stdout 不输出任何半截 JSON。
 
-诊断包收集当前运行的实时日志（`ra2.log`、`map-picture.log`，或正在使用的
-`capture-<UTC>-<pid>.log`）、另一条标准日志流（如存在）、`logs/` 中最多 4 条最近
-写入的 `capture-*` 日志流（因此独立运行 `--export-diagnostics` 也会带上捕获日志）、
-存在时各自的应急日志、最近最多 5 份 `.log.gz` 归档（合计，解压并脱敏为文本）、
+诊断包收集当前运行的实时日志（`ra2.log`，或正在使用的
+`map-picture-<UTC>-<pid>.log`／`capture-<UTC>-<pid>.log`）、其他存在的固定日志流
+（`ra2.log`、旧版 `map-picture.log`）、`logs/` 中最多 4 条最近写入的
+`map-picture-*` 与最多 4 条 `capture-*` 日志流（因此独立运行
+`--export-diagnostics` 也会带上最近的辅助与捕获日志）、存在时各自的应急日志、
+最近最多 5 份 `.log.gz` 归档（合计，解压并脱敏为文本）、
 `session.json`/`*-session.json`、
 最近最多 3 个崩溃目录（含 minidump）、环境信息、`VERA.INI` 中选定的图形/音频/
 网络字段，以及说明各文件用途的 `README.txt`。包内正文总量上限为 256 MiB；超出

@@ -889,26 +889,22 @@ pub fn begin_run(
     finish_start(start_in(log_dir, log_name, session_name, log_path, now))
 }
 
-fn helper_session_name(log_name: &str, now: SystemTime) -> String {
-    format!("{log_name}-{}-{}", utc_compact(now), std::process::id())
-}
-
 /// Open a hidden helper run (`--map-picture`) with a per-run session marker
 /// and without pruning the main game's crash directories. Parallel helpers
-/// never share a session file; helpers do not perform previous-session
-/// recovery because another helper's live session is indistinguishable from a
-/// crashed one without cross-process liveness checks.
+/// never share a log stream or session file; helpers do not perform
+/// previous-session recovery because another helper's live session is
+/// indistinguishable from a crashed one without cross-process liveness checks.
 pub fn begin_helper_run(
     log_dir: &Path,
     log_name: &str,
+    session_name: &str,
     log_path: &Path,
     now: SystemTime,
 ) -> RunStart {
-    let session_name = helper_session_name(log_name, now);
     finish_start(start_in_with(
         log_dir,
         log_name,
-        &session_name,
+        session_name,
         log_path,
         now,
         CrashRetention::Helper,
@@ -1079,10 +1075,10 @@ mod tests {
             session_path_for(dir, "map-picture-20261224T112857Z-42"),
             dir.join("map-picture-20261224T112857Z-42-session.json")
         );
-        let now = UNIX_EPOCH + Duration::from_secs(1_796_742_000);
-        let name = helper_session_name("map-picture", now);
-        assert!(name.starts_with("map-picture-"));
-        assert!(name.ends_with(&format!("-{}", std::process::id())));
+        assert_eq!(
+            session_path_for(dir, "capture-20261224T112857Z-073-42"),
+            dir.join("capture-20261224T112857Z-073-42-session.json")
+        );
     }
 
     #[test]

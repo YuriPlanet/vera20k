@@ -440,12 +440,13 @@ impl App {
             .is_some_and(|state| !state.renderer.gpu.has_surface())
         {
             let state = self.state.as_mut().expect("checked initialized app");
-            let wake = if Self::match_runs_while_hidden(
+            let match_running = Self::match_runs_while_hidden(
                 &state.platform,
                 &state.frontend,
                 &state.movie_player,
                 &state.match_state,
-            ) {
+            );
+            let wake = if match_running {
                 if Self::service_match_runtime(state, event_loop, true, true, false).quit_requested
                 {
                     return true;
@@ -459,13 +460,15 @@ impl App {
             // (winit#4673), so keep polling while its keyboard is up.
             let flow = if crate::app::input::ime::keyboard_active(state) {
                 ControlFlow::Poll
-            } else if let Some(wake) = wake {
-                ControlFlow::WaitUntil(wake)
             } else {
-                crate::util::observability::set_background_phase(
-                    crate::util::observability::Phase::Sleeping,
-                );
-                ControlFlow::Wait
+                // No surface and no running match: the loop is sleeping even
+                // when a bounded service deadline wakes it later.
+                if !match_running {
+                    crate::util::observability::set_background_phase(
+                        crate::util::observability::Phase::Sleeping,
+                    );
+                }
+                wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil)
             };
             event_loop.set_control_flow(flow);
             return true;
@@ -758,15 +761,14 @@ impl App {
             // window event (including the un-occlude edge). The shell's
             // services still wake it, so a lobby, a LAN room or a Quick
             // Match search keeps answering while the player is in
-            // another window.
-            if let Some(wake) = shell_scroll_wake {
-                event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
-            } else {
-                crate::util::observability::set_background_phase(
-                    crate::util::observability::Phase::Sleeping,
-                );
-                event_loop.set_control_flow(ControlFlow::Wait);
-            }
+            // another window. A bounded service deadline is still a sleep,
+            // not a stalled frame loop.
+            crate::util::observability::set_background_phase(
+                crate::util::observability::Phase::Sleeping,
+            );
+            event_loop.set_control_flow(
+                shell_scroll_wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil),
+            );
         }
     }
 

@@ -98,8 +98,11 @@ pub fn init_file_logger(name: &str, take_instance_lock: bool) -> io::Result<Path
 
     let now = SystemTime::now();
     let capture = is_capture_stream(name, take_instance_lock);
+    let helper = is_helper_stream(name);
     let stream = if capture {
         capture_stream_name(now, std::process::id())
+    } else if helper {
+        helper_stream_name(name, now, std::process::id())
     } else {
         name.to_owned()
     };
@@ -108,13 +111,13 @@ pub fn init_file_logger(name: &str, take_instance_lock: bool) -> io::Result<Path
     // the live log is rotated so a crash during startup still has an owner.
     let start = if capture {
         crate::util::crash::begin_capture_run(&log_dir, &stream, &log_path, now)
-    } else if is_helper_stream(name) {
-        crate::util::crash::begin_helper_run(&log_dir, name, &log_path, now)
+    } else if helper {
+        crate::util::crash::begin_helper_run(&log_dir, name, &stream, &log_path, now)
     } else {
         crate::util::crash::begin_run(&log_dir, name, name, &log_path, now)
     };
 
-    if !capture {
+    if !capture && !helper {
         // `ra2.log` is the live file, like Forge's `latest.log`: every reader in
         // the game, the docs and the tooling follows this one path. Slice the
         // previous run aside before opening a fresh one so the name is stable.
@@ -123,9 +126,9 @@ pub fn init_file_logger(name: &str, take_instance_lock: bool) -> io::Result<Path
         }
         prune_old_logs(&log_dir, name, KEPT_LOG_RUNS);
     }
-    // Captures own a fresh stream and never rotate or prune the main game's
-    // `ra2.log`, its emergency file or its archives; both kinds of launch clean
-    // up expired capture artifacts.
+    // Captures and helpers own fresh streams and never rotate or prune the
+    // main game's `ra2.log`, its emergency file or its archives; every launch
+    // cleans up expired run artifacts.
     prune_stale_capture_logs(&log_dir, now);
 
     let file = RollingFile::open(log_path.clone(), stream.clone(), LOG_ROLL_OVER_BYTES)?;
@@ -168,8 +171,8 @@ fn is_capture_stream(name: &str, take_instance_lock: bool) -> bool {
     name == "ra2" && !take_instance_lock
 }
 
-/// The hidden map-picture helper has its own log and session but never owns
-/// global crash-directory retention.
+/// The hidden map-picture helper gets a fresh per-run log stream and session
+/// but never owns global crash-directory retention.
 fn is_helper_stream(name: &str) -> bool {
     name == "map-picture"
 }
@@ -185,15 +188,29 @@ fn capture_stream_name(now: SystemTime, pid: u32) -> String {
     format!("capture-{stamp}-{millis:03}-{pid}")
 }
 
-/// Capture streams and per-run helper session markers stay for this long, then
-/// the next launch removes them.
+fn helper_stream_name(name: &str, now: SystemTime, pid: u32) -> String {
+    let stamp: String = utc_timestamp(now)
+        .chars()
+        .filter(|character| *character != '-' && *character != ':')
+        .collect();
+    format!("{name}-{stamp}-{pid}")
+}
+
+/// Capture and helper streams and per-run helper session markers stay for this
+/// long, then the next launch removes them.
 const CAPTURE_LOG_KEEP_SECS: u64 = 7 * 24 * 60 * 60;
 
 fn is_expired_run_artifact(name: &str) -> bool {
-    if name == "capture-session.json" || name == "map-picture-session.json" {
+    if name == "capture-session.json"
+        || name == "map-picture-session.json"
+        || name == "map-picture.log"
+        || name == "map-picture-emergency.log"
+    {
         return true;
     }
-    if name.starts_with("map-picture-") && name.ends_with("-session.json") {
+    if name.starts_with("map-picture-")
+        && (name.ends_with(".log") || name.ends_with(".log.gz") || name.ends_with("-session.json"))
+    {
         return true;
     }
     let Some(rest) = name.strip_prefix("capture-") else {
@@ -1732,9 +1749,9 @@ mod tests {
     use super::{
         CAPTURE_LOG_KEEP_SECS, EMERGENCY_LOG_MAX_BYTES, Filter, KEPT_LOG_RUNS, LogOnce, LogQueues,
         LogRing, QueueStats, RateLimited, RollingFile, append_emergency, archive_live_log,
-        capture_stream_name, claim_exception_dump, format_log_line, integrity_of,
-        is_capture_stream, is_helper_stream, prune_old_logs, prune_stale_capture_logs,
-        utc_timestamp, utc_timestamp_millis,
+        capture_stream_name, claim_exception_dump, format_log_line, helper_stream_name,
+        integrity_of, is_capture_stream, is_helper_stream, prune_old_logs,
+        prune_stale_capture_logs, utc_timestamp, utc_timestamp_millis,
     };
 
     #[test]
@@ -1751,6 +1768,13 @@ mod tests {
             first,
             capture_stream_name(pinned_time() + Duration::from_millis(7), 42)
         );
+        let helper = helper_stream_name("map-picture", pinned_time(), 42);
+        assert_eq!(helper, "map-picture-20261018T202436Z-42");
+        assert_ne!(helper, helper_stream_name("map-picture", pinned_time(), 43));
+        assert_ne!(
+            helper,
+            helper_stream_name("map-picture", pinned_time() + Duration::from_secs(1), 42)
+        );
     }
 
     #[test]
@@ -1764,8 +1788,13 @@ mod tests {
             "capture-20261224T112857Z-073-42-emergency.log",
             "capture-20261224T112857Z-073-42-20261224T113000Z.log.gz",
             "capture-20261224T112857Z-073-42-session.json",
+            "map-picture-20261224T112857Z-42.log",
+            "map-picture-20261224T112857Z-42-emergency.log",
+            "map-picture-20261224T112857Z-42-20261224T113000Z.log.gz",
             "map-picture-20261224T112857Z-42-session.json",
             "map-picture-session.json",
+            "map-picture.log",
+            "map-picture-emergency.log",
             "ra2.log",
             "ra2-emergency.log",
             "session.json",
@@ -1787,8 +1816,13 @@ mod tests {
             "capture-20261224T112857Z-073-42-emergency.log",
             "capture-20261224T112857Z-073-42-20261224T113000Z.log.gz",
             "capture-20261224T112857Z-073-42-session.json",
+            "map-picture-20261224T112857Z-42.log",
+            "map-picture-20261224T112857Z-42-emergency.log",
+            "map-picture-20261224T112857Z-42-20261224T113000Z.log.gz",
             "map-picture-20261224T112857Z-42-session.json",
             "map-picture-session.json",
+            "map-picture.log",
+            "map-picture-emergency.log",
         ] {
             assert!(!dir.join(name).exists(), "{name} should be pruned");
         }

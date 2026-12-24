@@ -10,17 +10,19 @@ VERA20k folder (the working directory, or the app's data folder on Android):
   log writer thread failed. Records here were written directly, bypassing the
   writer. It starts fresh on each launch and stops at 1 MiB per run; records
   that do not fit go to stderr and are reported in the crash report.
-- `logs/map-picture.log` and `logs/map-picture-emergency.log` — the hidden
-  `--map-picture` helper writes its live log and emergency log under its own
-  name, isolated from the main game session. Each helper run also writes its
-  own `logs/crashes/<run>/` directory and
-  `logs/map-picture-<UTC>-<pid>-session.json`, so parallel services never share
-  a session, mark each other's runs as crashed, or prune `logs/crashes/`; the
-  main game owns crash retention and previous-run recovery. The helper
-  resolves diagnostic mode and installs native crash handlers, but does not
-  start the watchdog. `map-picture-*-session.json` markers older than seven
-  days (including the old fixed `map-picture-session.json`) are removed by any
-  later launch.
+- `logs/map-picture-<UTC>-<pid>.log`,
+  `logs/map-picture-<UTC>-<pid>-emergency.log` and
+  `logs/map-picture-<UTC>-<pid>-session.json` — the hidden `--map-picture` helper
+  writes its own per-run live log, emergency log and session marker, isolated
+  from the main game and from parallel helpers. Each helper run also writes its
+  own `logs/crashes/<run>/` directory, so parallel services never share a log,
+  rotate or prune each other's files, share a session, mark each other's runs as
+  crashed, or prune `logs/crashes/`; the main game owns crash retention and
+  previous-run recovery. The helper resolves diagnostic mode and installs native
+  crash handlers, but does not start the watchdog. `map-picture-*` logs,
+  emergency logs, archives and session markers older than seven days (including
+  the old fixed `map-picture.log`, `map-picture-emergency.log` and
+  `map-picture-session.json`) are removed by any later launch.
 - `logs/capture-<UTC>-<pid>.log`, `logs/capture-<UTC>-<pid>-emergency.log` and
   `logs/capture-<UTC>-<pid>-session.json` — capture harnesses (`--shell-capture`,
   `--tactical-capture`, `--replay-video`) use a fresh stream, emergency file and
@@ -138,13 +140,16 @@ matching events and never blocks startup or opens a console window.
 - **Linux:** `journalctl -k --since @<epoch> --until @<epoch>` (UTC) with
   `/var/log/kern.log` as a fallback, filtered for NVRM/Xid, amdgpu, i915, DRM,
   Wayland and PipeWire lines.
-- **macOS:** `log show` for IOAccelerator/GPU/Metal/NVRM messages, with a
-  fallback when `--timezone utc` is unavailable.
+- **macOS:** `log show` for IOAccelerator/GPU/Metal/NVRM messages, preferring
+  `--timezone utc`; when that is unavailable the fallback converts the query
+  window to local time and marks the report `time_zone=local`.
 
-`logs/crashes/<run>/system.txt` always starts with the UTC query window, source
-and status. It contains matching events, an explicit
-`no matching events in the query window`, or `status=unavailable` with the
-reason (for example permission denied). An empty file is evidence too: some
+`logs/crashes/<run>/system.txt` always starts with the UTC query window, source,
+event timestamp time zone (`time_zone=UTC|local`) and status; local-time
+fallbacks describe the timestamp handling in `note=`. It contains matching
+events, an explicit `no matching events in the query window`, or
+`status=unavailable` with
+the reason (for example permission denied). An empty file is evidence too: some
 driver freezes leave no Xid or TDR event, so pair it with the watchdog lines and
 GPU driver version.
 
@@ -166,11 +171,13 @@ stdout is exactly one JSON line:
 A human-readable summary goes to stderr; `--quiet` suppresses only that
 summary. Errors exit non-zero, print to stderr and leave stdout empty.
 
-The package collects the current run's live log (`ra2.log`, `map-picture.log`,
-or the active `capture-<UTC>-<pid>.log`), the other standard log stream when
-present, up to four recent `capture-*` streams found in `logs/` (so a
-standalone `--export-diagnostics` run also includes capture logs), their
-emergency logs when present, up to five recent `.log.gz` archives in total
+The package collects the current run's live log (`ra2.log`, an active
+`map-picture-<UTC>-<pid>.log` or `capture-<UTC>-<pid>.log`), other fixed log
+streams when present (`ra2.log` and legacy `map-picture.log`), up to four recent
+`map-picture-*` streams and up to four recent `capture-*` streams found in
+`logs/` (so a standalone `--export-diagnostics` run also includes recent helper
+and capture logs), their emergency logs when present, up to five recent
+`.log.gz` archives in total
 (unpacked as redacted text), `session.json`/`*-session.json`, up to three
 recent crash directories (including minidumps), environment information,
 selected graphics/audio/network fields from `VERA.INI`, and a `README.txt`

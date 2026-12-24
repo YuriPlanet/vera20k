@@ -295,15 +295,19 @@ fn store_phase_if_background(phase: Phase) {
         });
 }
 
+fn wake_phase(current: Phase) -> Option<Phase> {
+    (current == Phase::Sleeping).then_some(Phase::Idle)
+}
+
 /// One event-loop turn reached `about_to_wait`, `new_events` or `window_event`.
 pub fn main_turn() {
     store_stamp(&HEARTBEATS.main_turn, now_stamp());
-    // Any wake ends an intentional indefinite wait; `about_to_wait` sets the
-    // next working phase after this.
+    // Any wake ends an intentional wait; `about_to_wait` sets the next working
+    // phase after this.
     let _ = HEARTBEATS
         .main_phase
         .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
-            (current == Phase::Sleeping as u8).then_some(Phase::Idle as u8)
+            wake_phase(Phase::from_u8(current)).map(|phase| phase as u8)
         });
 }
 
@@ -1128,6 +1132,23 @@ mod tests {
         assert_eq!(classify(&sleeping, &Thresholds::default()), None);
         assert_eq!(Phase::from_u8(Phase::Sleeping as u8), Phase::Sleeping);
         assert_eq!(Phase::Sleeping.label(), "Sleeping");
+    }
+
+    #[test]
+    fn waking_the_event_loop_clears_sleeping_but_keeps_other_phases() {
+        assert_eq!(wake_phase(Phase::Sleeping), Some(Phase::Idle));
+        for phase in [
+            Phase::Idle,
+            Phase::Draw,
+            Phase::Acquire,
+            Phase::HandoffWait,
+            Phase::Loading,
+            Phase::UserModal,
+            Phase::SimWait,
+            Phase::ShuttingDown,
+        ] {
+            assert_eq!(wake_phase(phase), None, "{phase:?} must be preserved");
+        }
     }
 
     #[test]

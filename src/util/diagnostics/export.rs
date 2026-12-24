@@ -15,8 +15,10 @@ use super::mode;
 const ARCHIVE_LIMIT: usize = 5;
 const CRASH_RUN_LIMIT: usize = 3;
 /// External `--export-diagnostics` runs have no in-process logger, so it also
-/// finds the most recently written capture log streams from the logs folder.
+/// finds the most recently written capture and helper log streams from the
+/// logs folder.
 const CAPTURE_STREAM_LIMIT: usize = 4;
+const HELPER_STREAM_LIMIT: usize = 4;
 const MAX_TEXT_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_ENV_VALUE_CHARS: usize = 240;
 /// Total payload budget for one diagnostics package. Text metadata is written
@@ -323,7 +325,12 @@ fn log_streams(current_log: Option<&Path>) -> Vec<String> {
     streams
 }
 
-fn recent_capture_streams(log_dir: &Path, skip: &[String], limit: usize) -> Vec<String> {
+fn recent_streams_with_prefix(
+    log_dir: &Path,
+    prefix: &str,
+    skip: &[String],
+    limit: usize,
+) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(log_dir) else {
         return Vec::new();
     };
@@ -332,7 +339,7 @@ fn recent_capture_streams(log_dir: &Path, skip: &[String], limit: usize) -> Vec<
         .filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
             let stream = name.strip_suffix(".log")?;
-            if !stream.starts_with("capture-")
+            if !stream.starts_with(prefix)
                 || stream.ends_with("-emergency")
                 || skip.iter().any(|existing| existing == stream)
             {
@@ -353,10 +360,17 @@ fn collect_logs(
     writer: &mut PackageWriter,
 ) -> Result<(), String> {
     let mut streams = log_streams(current_log);
-    streams.extend(recent_capture_streams(
+    streams.extend(recent_streams_with_prefix(
         log_dir,
+        "capture-",
         &streams,
         CAPTURE_STREAM_LIMIT,
+    ));
+    streams.extend(recent_streams_with_prefix(
+        log_dir,
+        "map-picture-",
+        &streams,
+        HELPER_STREAM_LIMIT,
     ));
     for stream in &streams {
         for name in [format!("{stream}.log"), format!("{stream}-emergency.log")] {
@@ -1388,6 +1402,13 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
             "capture emergency\n",
         )
         .unwrap();
+        let helper = "map-picture-20261224T112857Z-42";
+        std::fs::write(log_dir.join(format!("{helper}.log")), "helper line\n").unwrap();
+        std::fs::write(
+            log_dir.join(format!("{helper}-emergency.log")),
+            "helper emergency\n",
+        )
+        .unwrap();
         std::fs::write(log_dir.join("ra2.log"), "main line\n").unwrap();
         let mut writer = PackageWriter {
             root: temp.path().join("pkg"),
@@ -1404,6 +1425,12 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
             writer
                 .files
                 .contains_key(&format!("logs/{stream}-emergency.log"))
+        );
+        assert!(writer.files.contains_key(&format!("logs/{helper}.log")));
+        assert!(
+            writer
+                .files
+                .contains_key(&format!("logs/{helper}-emergency.log"))
         );
         assert!(writer.files.contains_key("logs/ra2.log"));
     }

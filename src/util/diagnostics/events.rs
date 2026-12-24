@@ -2,8 +2,9 @@
 //!
 //! Collection runs on a short-lived background thread and always writes a
 //! self-describing `system.txt`: either matching events or an explicit
-//! `unavailable` / `no matching events` reason. Timestamps in the header and
-//! query window are UTC.
+//! `unavailable` / `no matching events` reason. The header's query window is
+//! UTC; `time_zone` says whether event timestamps are UTC or local, and
+//! local-time fallbacks describe the timestamp handling in `note`.
 
 #[cfg(any(target_os = "linux", test))]
 use std::io::Read;
@@ -93,25 +94,26 @@ pub fn spawn_system_event_collection(request: SystemEventRequest) {
             update_report(&request.crash_dir, &status, &summary);
         });
     if let Err(error) = spawned {
-        let reason = format!("could not start system-event collection thread: {error}");
-        let (text, status, summary) =
-            format_system_report(&failure_request, Err(reason.clone()), unix_now());
-        let system_path = failure_request.crash_dir.join("system.txt");
-        if let Err(error) = std::fs::write(&system_path, text) {
-            log::warn!(
-                target: "diagnostics",
-                "could not write {}: {error}",
-                system_path.display()
-            );
-        }
-        update_report(&failure_request.crash_dir, &status, &summary);
-        if crate::util::crash::crash_directory().as_deref()
-            == Some(failure_request.crash_dir.as_path())
-        {
-            CURRENT_RUN_REQUESTED.store(false, Ordering::Release);
-        }
-        log::warn!(target: "diagnostics", "could not start system-event collection: {error}");
+        record_collection_start_failure(&failure_request, &error);
     }
+}
+
+fn record_collection_start_failure(request: &SystemEventRequest, error: &dyn std::fmt::Display) {
+    let reason = format!("could not start system-event collection thread: {error}");
+    let (text, status, summary) = format_system_report(request, Err(reason.clone()), unix_now());
+    let system_path = request.crash_dir.join("system.txt");
+    if let Err(error) = std::fs::write(&system_path, text) {
+        log::warn!(
+            target: "diagnostics",
+            "could not write {}: {error}",
+            system_path.display()
+        );
+    }
+    update_report(&request.crash_dir, &status, &summary);
+    if crate::util::crash::crash_directory().as_deref() == Some(request.crash_dir.as_path()) {
+        CURRENT_RUN_REQUESTED.store(false, Ordering::Release);
+    }
+    log::warn!(target: "diagnostics", "could not start system-event collection: {error}");
 }
 
 /// Collect system events for the currently running session when the GPU
@@ -1128,6 +1130,40 @@ mod tests {
                 "pred",
             ]
         );
+    }
+
+    #[test]
+    fn collection_spawn_failure_publishes_unavailable_system_and_report() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        std::fs::write(
+            dir.path().join("report.txt"),
+            "run_id=run-1\nstatus=finished\nsystem_events=pending\n",
+        )
+        .unwrap();
+        let req = SystemEventRequest {
+            crash_dir: dir.path().to_path_buf(),
+            ..request()
+        };
+
+        record_collection_start_failure(&req, &"resource limit");
+
+        let system = std::fs::read_to_string(dir.path().join("system.txt")).unwrap();
+        assert!(system.contains("status=unavailable"));
+        assert!(
+            system
+                .contains("reason=could not start system-event collection thread: resource limit")
+        );
+        assert!(system.contains("time_zone=UTC"));
+        assert!(system.contains("no_matching_events=false"));
+        assert!(!system.contains("no matching events in the query window"));
+        let report = std::fs::read_to_string(dir.path().join("report.txt")).unwrap();
+        assert!(report.contains(
+            "system_events=unavailable reason=could not start system-event collection thread: resource limit"
+        ));
+        assert!(report.contains(
+            "system_summary=could not start system-event collection thread: resource limit"
+        ));
+        assert!(!report.contains("pending"));
     }
 
     #[test]

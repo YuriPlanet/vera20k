@@ -264,7 +264,7 @@ impl MapPictures {
         // again, over and over.
         let drawn = super::read_png(output).is_some();
         if !drawn {
-            log::warn!("Could not draw the map picture {sha256} (logs/map-picture.log has why)");
+            log::warn!("Could not draw the map picture {sha256} (logs/map-picture-*.log has why)");
             self.failed.insert(sha256);
         }
         drawn
@@ -314,7 +314,7 @@ impl MapPictures {
                 log::info!("The helper drew the picture of {}", request.map);
             } else {
                 log::warn!(
-                    "The helper did not draw the map picture {} (logs/map-picture.log has why)",
+                    "The helper did not draw the map picture {} (logs/map-picture-*.log has why)",
                     request.sha256
                 );
                 self.failed.insert(request.sha256);
@@ -433,7 +433,7 @@ fn start(
     let executable = std::env::current_exe().context("find VERA20k's executable")?;
     let mut command = std::process::Command::new(executable);
     if let Some(profile) = crate::util::config::requested_settings_dir() {
-        command.env("VERA20K_SETTINGS_DIR",profile);
+        command.env("VERA20K_SETTINGS_DIR", profile);
     }
     command
         .args(request.run_args(mod_args, crate::util::ra2_launch::enabled()))
