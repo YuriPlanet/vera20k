@@ -43,7 +43,7 @@ pub struct CameraWorld<'a> {
     pub terrain_rect: Option<(f32, f32, f32, f32)>,
     pub scroll_rate: u32,
     pub is_replay: bool,
-    pub cheat_panel_dragging: bool,
+    pub panel_dragged: bool,
 }
 
 /// Arrow-key scroll distance in world pixels per scroll step.
@@ -1994,13 +1994,14 @@ fn mouse_scroll_step(
 
     // Edge scrolling pauses while hovering a planning mode node, while any
     // tactical mouse button holds capture (band-box or right-drag pan), while
-    // dragging the minimap or cheat panel, or while touch owns the pointer.
+    // dragging the minimap or a panel (the cheat panel, a client module's
+    // node), or while touch owns the pointer.
     // When the OS pointer leaves the client window unconfined, feed a centered
     // point so active edge scrolling stops and any existing coast decays cleanly.
     if !input.tactical_mouse().is_captured()
         && !input.minimap_press_active()
         && !touch_owns_pointer(input)
-        && !world.cheat_panel_dragging
+        && !world.panel_dragged
     {
         let rules = crate::app::shell_rules::active_rules(
             rules_source,
@@ -3752,14 +3753,14 @@ fn effective_edge_scroll_cursor(
 fn edge_scroll_cursor_direction(
     pointer_in_window: bool,
     touch_owned: bool,
-    cheat_panel_dragging: bool,
+    panel_dragged: bool,
     planning_hovered: bool,
     cursor: (f32, f32),
     sw: i32,
     sh: i32,
     edge_scroll: &EdgeScrollState,
 ) -> Option<ScrollDir> {
-    if !pointer_in_window || touch_owned || cheat_panel_dragging || planning_hovered {
+    if !pointer_in_window || touch_owned || panel_dragged || planning_hovered {
         return None;
     }
     edge_scroll_intent(cursor, sw, sh).or_else(|| edge_scroll.coasting_direction())
@@ -3796,7 +3797,7 @@ pub fn edge_scroll_cursor_state(
     let direction = edge_scroll_cursor_direction(
         pointer_in_window,
         touch_owns_pointer(input),
-        world.cheat_panel_dragging,
+        world.panel_dragged,
         planning_hovered,
         (input.cursor_x(), input.cursor_y()),
         sw as i32,
@@ -4299,7 +4300,7 @@ mod tests {
             terrain_rect: None,
             scroll_rate: DEFAULT_SCROLL_RATE,
             is_replay: false,
-            cheat_panel_dragging: false,
+            panel_dragged: false,
         };
         queue_keyboard_scroll(&mut input, world, false, frame);
         assert!(input.pending_camera_scroll().is_idle());
@@ -4883,7 +4884,7 @@ fn watcher_catch_up_slice_preserves_arrow_scroll_and_wheel_zoom() {
         terrain_rect: None,
         scroll_rate: 3,
         is_replay: false,
-        cheat_panel_dragging: false,
+        panel_dragged: false,
     };
     queue_keyboard_scroll(&mut input, world, false, steps);
     let moved = input

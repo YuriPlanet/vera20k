@@ -1,113 +1,125 @@
-import {PRINCIPAL, SPREAD, coupons, prices, maturities} from "./catalog";
-export {PRINCIPAL, SPREAD} from "./catalog";
-
-// All contracts follow the simulation, including pauses and speed changes.
-// A reference second is 60 ticks regardless of graphics refresh rate.
-export const TICKS:i32=60;
-export const MINUTE:i32=60*TICKS;
-export const STANDARD_MINUTES:i32=6;
-export const INTERVAL:i32=MINUTE/2;
-export const SLOTS:i32=5, OFFERS:i32=5;
-export const PURCHASE:u8=4, ISSUE:u8=5;
-export const PICK_INVEST:u8=6;
-export const FULL:u8=1, FUNDS:u8=2, STALE:u8=3, UNAVAILABLE:u8=4, LIMIT:u8=5, EMPTY:u8=6;
-
-export function price(code:i32):i32 {return prices[code];}
-export function minutesFor(code:i32):i32 {return maturities[code];}
-export function duration(code:i32):i32 {return minutesFor(code)*MINUTE;}
-export function rateFor(code:i32,loan:bool):i32 {
-  return coupons[code]+(loan?SPREAD*minutesFor(code)/STANDARD_MINUTES:0);
+export const TICKS = 60,
+  MINUTE = 3600,
+  SLOTS = 6,
+  SCALE: i64 = 3600000;
+export const LEND = 1,
+  BORROW = 2,
+  SELL = 3,
+  REPAY = 4,
+  MATURE = 5,
+  PAID = 6,
+  OVERDUE = 7,
+  STALE = 8,
+  FUNDS = 9,
+  FULL = 10,
+  REJECT = 11;
+export const sizes: StaticArray<i32> = [1000, 1500, 2500, 3500, 5000, 6500, 7500, 10000, 12500];
+export const rates: StaticArray<string> = ['TRQuote0', 'TRQuote1', 'TRQuote2', 'TRQuote3', 'TRQuote4', 'TRQuote5'];
+export const books: StaticArray<string> = ['TRBook0', 'TRBook1', 'TRBook2', 'TRBook3', 'TRBook4', 'TRBook5'];
+export const starts: StaticArray<string> = ['TRStart0', 'TRStart1', 'TRStart2', 'TRStart3', 'TRStart4', 'TRStart5'];
+export const flows: StaticArray<string> = ['TRFlow0', 'TRFlow1', 'TRFlow2', 'TRFlow3', 'TRFlow4', 'TRFlow5'];
+export const history: StaticArray<string> = [
+  'TRHistory0',
+  'TRHistory1',
+  'TRHistory2',
+  'TRHistory3',
+  'TRHistory4',
+  'TRHistory5',
+  'TRHistory6',
+  'TRHistory7',
+  'TRHistory8',
+  'TRHistory9',
+  'TRHistory10',
+  'TRHistory11',
+  'TRHistory12',
+  'TRHistory13',
+  'TRHistory14',
+];
+// Tenths of one percentage point per game minute.
+// Match expected coupons at the midpoint, then compensate the side taking rate risk.
+export const MAX_FLOAT = 50,
+  MID_FLOAT: i32 = MAX_FLOAT / 2,
+  RISK_SPREAD = 2;
+const FIXED_ONLY = 1 << 14;
+export function floats(e: i64): bool {
+  return e != 0 && ((<i32>e) & FIXED_ONLY) == 0;
 }
-export function interest(rate:i32):i32 {return PRINCIPAL*rate/1000;}
-export function payout(rate:i32):i32 {return PRINCIPAL+interest(rate);}
-
-// The five low nibbles of the public market are ordered oldest first.
-// The private fill mask moves with it. A player taking a quote cannot
-// exhaust the other players' offers. A new quote never revives an old ID.
-export function offerAt(market:i32,i:i32):i32 {return (market>>>(4*i))&15;}
-export function epoch(next:i32):i32 {return next/INTERVAL-1;}
-export function availableMask(consumed:i64,gen:i32):i32 {
-  const age=gen-<i32>(consumed>>>8);
-  const taken=age>=OFFERS?0:(<i32>consumed & 31)>>>max(0,age);
-  return 31^taken;
+export function baseRate(loan: bool, variable: bool): i32 {
+  const target = loan ? 124 : 105;
+  return variable ? target - MID_FLOAT + (loan ? -RISK_SPREAD : RISK_SPREAD) : target;
 }
-export function consume(mask:i32,gen:i32,i:i32):i64 {
-  return (<i64>gen<<8) | <i64>((31^mask)|(1<<i));
+export function coupon(e: i64, market: i32): i32 {
+  return fixed(e) + (floats(e) ? market : 0);
 }
-export function offerId(market:i32,gen:i32,i:i32):i32 {
-  return i<0?0:((gen+i+1)<<4)|offerAt(market,i);
+export function fixed(e: i64): i32 {
+  return (<i32>e) & 127;
 }
-// Stable across rotations while this exact listing remains available.
-// Equal prices in a future market belong to different listings.
-export function findOffer(market:i32,gen:i32,mask:i32,id:i32):i32 {
-  for(let i=0;i<OFFERS;i++){
-    if((mask&(1<<i))!=0 && offerId(market,gen,i)==id)return i;
+export function size(e: i64): i32 {
+  return ((<i32>e) >>> 7) & 15;
+}
+export function face(e: i64): i32 {
+  return sizes[size(e)];
+}
+export function term(e: i64): i32 {
+  return (((<i32>e) >>> 11) & 3) * 3;
+}
+export function debt(e: i64): bool {
+  return ((<i32>e) & 8192) != 0;
+}
+export function id(e: i64): i32 {
+  return <i32>(e >>> 32);
+}
+export function listed(e: i64): i32 {
+  return (id(e) >>> 3) - 200;
+}
+export function issue(second: i32, row: i32, f: i32, a: i32, m: i32, loan: bool, variable: bool): i64 {
+  return (
+    ((<i64>(((second + 200) << 3) + row + 1)) << 32) |
+    (<i64>(f | (a << 7) | (m << 11) | (loan ? 8192 : 0) | (variable ? 0 : FIXED_ONLY)))
+  );
+}
+// Discount the remaining payments at a yield in basis points per game minute.
+// One settlement per second, with a partial period for mid-second sales.
+// All intermediates fit in i64 even for the longest offer and largest face value.
+const UNIT: i64 = 1000000000;
+const SECOND_BP: i64 = 10000 * (MINUTE / TICKS);
+const FIXED_PASS_THROUGH: i32 = 1; // basis points of yield per 0.1 point in the short rate
+function discount(yieldBP: i64, remaining: i32): i64 {
+  let periods = remaining / TICKS;
+  const part = remaining % TICKS;
+  const div = SECOND_BP * TICKS + yieldBP * part;
+  let result = (UNIT * SECOND_BP * TICKS + div / 2) / div;
+  let factor = (UNIT * SECOND_BP + (SECOND_BP + yieldBP) / 2) / (SECOND_BP + yieldBP);
+  while (periods > 0) {
+    if (periods & 1) result = (result * factor + UNIT / 2) / UNIT;
+    periods >>= 1;
+    if (periods) factor = (factor * factor + UNIT / 2) / UNIT;
   }
-  return -1;
+  return result;
 }
-export function eligible(code:i32,loan:bool,cash:i64):bool {
-  const p=price(code);
-  return loan?cash<=2147483647-p:cash>=p;
+export function quote(e: i64, rate: i32, demand: i32, remaining: i32): i32 {
+  if (debt(e) || remaining <= 0) return face(e);
+  // The short rate can reset every few seconds. Longer fixed yields move
+  // less. For floaters, the coupon and the required yield reset together.
+  const variable = floats(e);
+  const yieldBP = baseRate(false, variable) * 10 + (variable ? rate * 10 : (rate - MID_FLOAT) * FIXED_PASS_THROUGH);
+  const spreadBP = coupon(e, rate) * 10 - yieldBP;
+  // PV of principal and the coupon annuity, expressed as a fraction of par.
+  let value = UNIT;
+  if (spreadBP != 0) value += (<i64>spreadBP * (UNIT - discount(yieldBP, remaining))) / yieldBP;
+  value += (value * demand * remaining) / (1000 * 9 * MINUTE);
+  return <i32>((value * face(e) + UNIT / 2) / UNIT);
 }
-// Select a previously absent quote uniformly. No unbounded reroll loop.
-export function roll(market:i32,pick:i32):i32 {
-  let seen=0;
-  for(let i=0;i<OFFERS;i++)seen|=1<<offerAt(market,i);
-  for(let k=0;k<prices.length;k++){
-    if((seen&(1<<k))==0 && pick--==0)return (market>>>4)|(k<<16);
-  }
-  return market;
+// Both the client and rules calculate unpaid interest from the last settlement.
+// The principal joins the running balance just once when the term ends.
+export function accrued(b: i64, balance: i64, at: i32, prev: i32, now: i32, r: i32): i64 {
+  const end = at + term(b) * MINUTE;
+  const elapsed = max(0, min(now, end) - max(prev, at));
+  balance += <i64>elapsed * face(b) * coupon(b, r);
+  if (prev < end && end <= now) balance += <i64>face(b) * SCALE;
+  return balance;
 }
-
-// Compare net gain (or borrowing cost) per credit per game minute.
-// This applies the price premium or discount once over the actual term.
-// Equal returns favor the soonest-expiring quote.
-export function best(market:i32,mask:i32,loan:bool,cash:i64):i32 {
-  let winner=-1,top=0,cost=1;
-  for (let i=0;i<OFFERS;i++) {
-    if((mask&(1<<i))==0)continue;
-    const code=offerAt(market,i), p=price(code);
-    if(!eligible(code,loan,cash))continue;
-    const net=payout(rateFor(code,loan))-p;
-    const exposure=p*minutesFor(code);
-    const a=<i64>net*cost, b=<i64>top*exposure;
-    if(winner<0 || (loan?a<b:a>b)) {
-      winner=i;top=net;cost=exposure;
-    }
-  }
-  return winner;
+export function owed(b: i64, balance: i64, at: i32, prev: i32, now: i32, r: i32): i32 {
+  const principal = now < at + term(b) * MINUTE ? face(b) : 0;
+  return principal + <i32>(accrued(b, balance, at, prev, now, r) / SCALE);
 }
-
-// The id, maturity, side and immutable quote code fit in a single saved
-// word. A second private value per slot records actual cash transferred.
-export function record(id:i32,when:i32,code:i32,loan:bool):i64 {
-  return (<i64>id<<40) | (<i64><u32>when<<8) | <i64>code | (loan?<i64>128:0);
-}
-export function serial(e:i64):i32 {return <i32>(e>>>40);}
-export function due(e:i64):i32 {return <i32>(e>>>8);}
-export function debt(e:i64):bool {return (e&128)!=0;}
-export function kindOf(e:i64):i32 {return <i32>(e&127);}
-export function term(e:i64):i32 {return duration(kindOf(e));}
-export function coupon(e:i64):i32 {return rateFor(kindOf(e),debt(e));}
-export function slot(i:i32):string {return "TCBond"+i.toString();}
-export function flow(i:i32):string {return "TCFlow"+i.toString();}
-
-// Fractions accumulate between ticks. By the last tick the entire locked
-// coupon has been earned. Principal is a separate one-time payment.
-export function accrued(e:i64,now:i32):i32 {
-  const span=term(e);
-  const elapsed=max(0,min(span,now-(due(e)-span)));
-  return elapsed*interest(coupon(e))/span;
-}
-export function owedBy(e:i64,now:i32):i32 {
-  return accrued(e,now)+(now>=due(e)?PRINCIPAL:0);
-}
-export function nextCredit(e:i64,paid:i32):i32 {
-  const amount=interest(coupon(e));
-  if(paid>=amount)return due(e);
-  const span=term(e);
-  return due(e)-span+((paid+1)*span+amount-1)/amount;
-}
-// Negative flow records that the one overdue-loan warning has been sent.
-export function transferred(raw:i64):i32 {return <i32>(raw<0?-raw-1:raw);}
-export function stillOwed(e:i64,paid:i32):i32 {return payout(coupon(e))-paid;}

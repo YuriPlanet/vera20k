@@ -15,16 +15,13 @@ const mod = resolve(here, '../../data/Mods/BullionVault');
 const work = mkdtempSync(join(tmpdir(), 'bullion-vault-'));
 try {
   // Generated bindings and intermediate outputs stay outside the mod.
-  for (const part of ['rules', 'ui', 'terms.ts', 'offers.mjs', 'offers.json']) {
+  for (const part of ['rules', 'ui', 'terms.ts']) {
     cpSync(join(here, part), join(work, part), { recursive: true });
   }
-  execFileSync(process.execPath, ['offers.mjs'], { cwd: work, stdio: 'inherit' });
   for (const part of ['rules', 'ui']) {
     execFileSync(process.execPath, [cli, 'build'], { cwd: join(work, part), stdio: 'inherit' });
   }
   const outputs = [
-    ['catalog.ts', join(here, 'catalog.ts')],
-    ['rules/vera.json', join(here, 'rules/vera.json')],
     ['rules/build/rules.wasm', join(mod, 'rules.wasm')],
     ['ui/build/ui.wasm', join(mod, 'ui.wasm')],
   ];

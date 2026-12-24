@@ -1,105 +1,280 @@
 {
   "kind": "rules",
   "entry": "src/index.ts",
+  "runtime": "stub",
   "vars": [
     {
-      "name": "TCMarket",
+      "name": "TRRate",
       "scope": "global",
       "visibility": "public",
-      "initial": 549920
+      "initial": 0
     },
     {
-      "name": "TCRenews",
+      "name": "TRDemand",
       "scope": "global",
       "visibility": "public",
-      "initial": 1800
+      "initial": 0
     },
     {
-      "name": "TCNext",
+      "name": "TRClock",
+      "scope": "global",
+      "visibility": "public",
+      "initial": 0
+    },
+    {
+      "name": "TRListed",
       "scope": "global",
       "visibility": "private",
       "initial": 0
     },
     {
-      "name": "TCSerial",
+      "name": "TRStarted",
+      "scope": "global",
+      "visibility": "public",
+      "initial": 0
+    },
+    {
+      "name": "TRCounter",
+      "scope": "global",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "TRQuote0",
+      "scope": "global",
+      "visibility": "public",
+      "initial": 0
+    },
+    {
+      "name": "TRQuote1",
+      "scope": "global",
+      "visibility": "public",
+      "initial": 0
+    },
+    {
+      "name": "TRQuote2",
+      "scope": "global",
+      "visibility": "public",
+      "initial": 0
+    },
+    {
+      "name": "TRQuote3",
+      "scope": "global",
+      "visibility": "public",
+      "initial": 0
+    },
+    {
+      "name": "TRQuote4",
+      "scope": "global",
+      "visibility": "public",
+      "initial": 0
+    },
+    {
+      "name": "TRQuote5",
+      "scope": "global",
+      "visibility": "public",
+      "initial": 0
+    },
+    {
+      "name": "TRHistory0",
+      "scope": "global",
+      "visibility": "public",
+      "initial": 0
+    },
+    {
+      "name": "TRHistory1",
+      "scope": "global",
+      "visibility": "public",
+      "initial": 0
+    },
+    {
+      "name": "TRHistory2",
+      "scope": "global",
+      "visibility": "public",
+      "initial": 0
+    },
+    {
+      "name": "TRHistory3",
+      "scope": "global",
+      "visibility": "public",
+      "initial": 0
+    },
+    {
+      "name": "TRHistory4",
+      "scope": "global",
+      "visibility": "public",
+      "initial": 0
+    },
+    {
+      "name": "TRHistory5",
+      "scope": "global",
+      "visibility": "public",
+      "initial": 0
+    },
+    {
+      "name": "TRHistory6",
+      "scope": "global",
+      "visibility": "public",
+      "initial": 0
+    },
+    {
+      "name": "TRHistory7",
+      "scope": "global",
+      "visibility": "public",
+      "initial": 0
+    },
+    {
+      "name": "TRHistory8",
+      "scope": "global",
+      "visibility": "public",
+      "initial": 0
+    },
+    {
+      "name": "TRHistory9",
+      "scope": "global",
+      "visibility": "public",
+      "initial": 0
+    },
+    {
+      "name": "TRHistory10",
+      "scope": "global",
+      "visibility": "public",
+      "initial": 0
+    },
+    {
+      "name": "TRHistory11",
+      "scope": "global",
+      "visibility": "public",
+      "initial": 0
+    },
+    {
+      "name": "TRHistory12",
+      "scope": "global",
+      "visibility": "public",
+      "initial": 0
+    },
+    {
+      "name": "TRHistory13",
+      "scope": "global",
+      "visibility": "public",
+      "initial": 0
+    },
+    {
+      "name": "TRHistory14",
+      "scope": "global",
+      "visibility": "public",
+      "initial": 0
+    },
+    {
+      "name": "TRActive",
       "scope": "house",
       "visibility": "private",
       "initial": 0
     },
     {
-      "name": "TCReview",
+      "name": "TRBook0",
       "scope": "house",
       "visibility": "private",
       "initial": 0
     },
     {
-      "name": "TCBond0",
+      "name": "TRBook1",
       "scope": "house",
       "visibility": "private",
       "initial": 0
     },
     {
-      "name": "TCBond1",
+      "name": "TRBook2",
       "scope": "house",
       "visibility": "private",
       "initial": 0
     },
     {
-      "name": "TCBond2",
+      "name": "TRBook3",
       "scope": "house",
       "visibility": "private",
       "initial": 0
     },
     {
-      "name": "TCBond3",
+      "name": "TRBook4",
       "scope": "house",
       "visibility": "private",
       "initial": 0
     },
     {
-      "name": "TCBond4",
+      "name": "TRBook5",
       "scope": "house",
       "visibility": "private",
       "initial": 0
     },
     {
-      "name": "TCWake",
+      "name": "TRStart0",
       "scope": "house",
       "visibility": "private",
       "initial": 0
     },
     {
-      "name": "TCUsed",
+      "name": "TRStart1",
       "scope": "house",
       "visibility": "private",
       "initial": 0
     },
     {
-      "name": "TCFlow0",
+      "name": "TRStart2",
       "scope": "house",
       "visibility": "private",
       "initial": 0
     },
     {
-      "name": "TCFlow1",
+      "name": "TRStart3",
       "scope": "house",
       "visibility": "private",
       "initial": 0
     },
     {
-      "name": "TCFlow2",
+      "name": "TRStart4",
       "scope": "house",
       "visibility": "private",
       "initial": 0
     },
     {
-      "name": "TCFlow3",
+      "name": "TRStart5",
       "scope": "house",
       "visibility": "private",
       "initial": 0
     },
     {
-      "name": "TCFlow4",
+      "name": "TRFlow0",
+      "scope": "house",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "TRFlow1",
+      "scope": "house",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "TRFlow2",
+      "scope": "house",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "TRFlow3",
+      "scope": "house",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "TRFlow4",
+      "scope": "house",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "TRFlow5",
       "scope": "house",
       "visibility": "private",
       "initial": 0
@@ -112,12 +287,6 @@
     }
   ],
   "notify": [
-    "TCInvested",
-    "TCPaid",
-    "TCRefused",
-    "TCDefault",
-    "TCIssued",
-    "TCRepaid",
-    "TCOverdue"
+    "TRResult"
   ]
 }

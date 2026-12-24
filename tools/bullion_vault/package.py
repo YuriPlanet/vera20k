@@ -12,14 +12,14 @@ FILES = frozenset("""
 mod.ini strings.ini tc-art.ini tc-rules.ini vault-art.ini vault-rules.ini
 rules.wasm ui.wasm
 VTRDC.png VTRDC.mask.png VTRDCMK.png VTRDCMK.mask.png VTLIFT.png VTLIFT.mask.png
-T5A.png T5N.png T8A.png T8N.png TCICON.png TCHINT.png TCHINT2.png TXART.png
-TCBACKA.png TCBACKN.png TCBOXA.png TCBOXN.png TCDKEY.png TCDRATE.png TCDTIME.png
-TCHOLD.png TCHOT.png TCINFO.png TCINVEST.png TCLITA.png TCLITN.png
-TCPKEY.png TCPRATE.png TCPTIME.png TCROW.png TCSHORTA.png TCSHORTN.png TCVIEWA.png TCVIEWN.png
-TXBACKA.png TXBACKN.png TXBOXA.png TXBOXN.png TXDKEY.png TXDRATE.png TXDTIME.png
-TXHOLD.png TXHOT.png TXINVEST.png TXLITA.png TXLITN.png
-TXPKEY.png TXPRATE.png TXPTIME.png TXROW.png TXSHORTA.png TXSHORTN.png TXVIEWA.png TXVIEWN.png
-""".split())
+TCICON.png
+""".split()) | frozenset(
+    f"Q{index}.png" for index in range(122)
+) | frozenset(
+    f"Q{index}.{state}.png"
+    for index in range(35, 44)
+    for state in ("hover", "pressed", "disabled")
+)
 
 
 def contents(source=SOURCE):

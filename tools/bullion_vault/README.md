@@ -24,11 +24,23 @@ node build.mjs "$SDK" --check
 node test-bonds.mjs
 ```
 
-Omit `--check` to regenerate the catalog, opening market, and both modules after a change. The rules module owns the offer rotation, order validation, balances, repayments and outstanding contracts. The client submits a quote ID and the selected building. The two modules share the contract format in `terms.ts` and values in `offers.json`. Keep both in sync when changing the sidebar.
+Omit `--check` to regenerate both modules. Run `node check/trends.mjs` for the market history and `node check/balance.mjs 4032` for the longer paired lending and borrowing tests. The checks run the same modules shipped to players with simulated balances and inputs.
+
+## Treasury
+
+Select a completed Trade Center to open the drawer. Its arrow or an upward drag opens the floating window. Drag the title bar down to dock it. Each player keeps their own layout. A new match starts with the drawer closed.
+
+The rules module generates six listings with a mix of lending and borrowing. Offers expire independently of existing contracts. The client sends the selected bank, action, listing ID and displayed price. The rules validate the owner and quote. Each house has six contract slots, and its holdings survive selling or losing the building. Interest settles every game second, with income credited before debts. An unpaid loan remains due. The ~ before a repayment amount marks a current estimate including unsettled interest. Repayment uses the amount due when the order arrives and rejects estimates that differ by more than one second of interest.
+
+The shared rate moves between 0% and 5%. A recent change biases the next step in the same direction, with a pull toward 2.5%. Only the displayed history is smoothed. The chart preserves the current rate. The expected floating lending premium is 0.2 percentage points per game minute. Floating borrowers receive the corresponding discount.
+
+The two modules share the contract representation and price function in `terms.ts`. Fixed payments are discounted at a yield that moves by a tenth of the market change. Floating payments and their discount rate move together. Demand also affects quotes. The price approaches face value at maturity.
+
+Use matching modules from the same version. Keep the previous package for games started with it. The version 2 UI uses the engine's draggable nodes, image sizing and Escape-only dismissal.
 
 ## Artwork
 
-The VERA20K Trade Center contributors rendered the Bullion Vault, construction stages, damage and lift from an original Blender model. The 60×48 construction cameo uses a low-angle render of the same model, with scenery, highlights and lettering drawn on the pixel grid. The War Bonds panels and controls were drawn for this mod, with generated illustrations for the certificates. The PNGs are runtime data in `data/Mods/BullionVault`. The project’s [contribution terms for code and data](../../CONTRIBUTING.md#license-terms-for-contributions) apply to these files under [GPLv3](../../LICENSE-GPL) with the [project’s additional terms](../../LEGAL.md#additional-terms). The player's installation supplies the surrounding buildings, terrain and fire effects.
+The VERA20K Trade Center contributors rendered the Bullion Vault, construction stages, damage and lift from an original Blender model. The 60×48 construction cameo uses a low-angle render of the same model, with scenery, highlights and lettering drawn on the pixel grid. The Treasury drawer and window use blue and red certificates with a gilt seal. The chart uses small stroke images for each direction and slope. The PNGs are runtime data in `data/Mods/BullionVault`. The project’s [contribution terms for code and data](../../CONTRIBUTING.md#license-terms-for-contributions) apply to these files under [GPLv3](../../LICENSE-GPL) with the [project’s additional terms](../../LEGAL.md#additional-terms). The player's installation supplies the surrounding buildings, terrain and fire effects.
 
 Only Allied countries can build the bank. The Allied Construction Yard and radar prerequisites put it at tech level 3. The rules module checks for an Airforce Command HQ (GAAIRC or AMRADR) so captured Soviet or Yuri radar alone cannot unlock it. Capturing a completed bank still works.
 
