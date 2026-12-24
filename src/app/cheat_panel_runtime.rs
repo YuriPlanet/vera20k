@@ -1281,6 +1281,12 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                 ) => format!("Spawned {placed}/{requested} {type_id} for {label}"),
                 _ => format_spawn_result(result),
             };
+            // An immediate At Base spawn supersedes any armed map placement;
+            // a stray left-click must not deploy the pending group too.
+            ctx.input.skirmish_spawn_slot_mut().take();
+            if ctx.input.cheat_building_placement() {
+                ctx.input.clear_targeting_mode();
+            }
             ctx.panel.set_status(status);
         }
         CheatPanelAction::CancelMapSpawn => {

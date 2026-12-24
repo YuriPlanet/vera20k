@@ -401,8 +401,9 @@ impl MatchPresentationState {
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
         actor: Option<u64>,
     ) {
-        let placement =
-            settings.effective_build_perimeter() && input.building_placement_issuer().is_some();
+        let placement = settings.effective_build_perimeter()
+            && input.building_placement_issuer().is_some()
+            && !input.cheat_building_placement();
         self.effects
             .frame_cache_mut()
             .request(host, placement, input.planning().active(), actor);

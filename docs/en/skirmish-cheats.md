@@ -56,8 +56,9 @@ active rules, including units and buildings added by a mod. Both `/spawn` and
 Building IDs (including walls and building upgrades) arm the same foundation
 placement cursor as ordinary construction, with its occupied-area grid and
 ghost preview. Cheat placement skips the completed factory product and the
-build-area proximity ring, but keeps the terrain, slope, bridge, occupancy and
-map-bounds checks. The first building aligns its foundation with the clicked
+build-area proximity ring and shroud, but keeps the terrain, slope, bridge,
+occupancy and map-bounds checks. Unexplored cells show their foundation preview
+and accept placement. The first building aligns its foundation with the clicked
 cell; further buildings fill suitable origins around it. The Cheat Panel's
 **Unit Spawner** lists these buildings under the **BLD** filter.
 

@@ -105,6 +105,11 @@ fn house_perimeter_rgb(
 /// Product expiry leaves an orphan type in the input machine, but it is no
 /// longer an armed placement and must not leave a stale base outline behind.
 fn active_building_target(input: &MatchInputState) -> Option<&BuildingPlacementTarget> {
+    // Cheat placement ignores the build-area ring, so drawing its boundary
+    // would suggest a restriction that does not apply.
+    if input.cheat_building_placement() {
+        return None;
+    }
     let target = input.building_placement_view().current?;
     input.building_placement_issuer().map(|_| target)
 }
