@@ -556,6 +556,9 @@ pub(crate) struct MovementScratch {
     /// Rocket steps whose host effects were planned in parallel and must be
     /// published in the deferred loop at their slot order.
     planned_rockets: Vec<(usize, Box<crate::sim::world::RocketStepPlan>)>,
+    /// Hover steps whose location-claim release must publish in the deferred
+    /// loop at their slot order.
+    planned_hovers: Vec<(usize, Box<super::hover::HoverMovePlan>)>,
     ground_edits: Vec<u32>,
     claimed_vehicle_cells: LookupSet<(u16, u16)>,
 }
@@ -599,6 +602,7 @@ impl MovementScratch {
             deferred,
             deferred_process_rests,
             planned_rockets,
+            planned_hovers,
             ground_edits,
             claimed_vehicle_cells,
         } = self;
@@ -606,6 +610,7 @@ impl MovementScratch {
         deferred.clear();
         deferred_process_rests.clear();
         planned_rockets.clear();
+        planned_hovers.clear();
         claimed_vehicle_cells.clear();
         for (page_idx, page) in pages.iter().enumerate() {
             *locomotor_rests += u64::from(page.rests);
@@ -721,6 +726,19 @@ impl MovementScratch {
                             deferred.push(idx);
                             continue;
                         }
+                        // A Hover step that releases its location claim keeps its slot in the
+                        // deferred loop. If an earlier mover may have left call follow-ups,
+                        // leave the whole wrapper to the serial loop instead.
+                        if let PureMove::HoverMove { step } = update
+                            && step.has_ordered_effects()
+                        {
+                            candidate.outcome = Motion::Skipped;
+                            if follow_ups_clear && deferred.is_empty() {
+                                planned_hovers.push((idx, step.clone()));
+                            }
+                            deferred.push(idx);
+                            continue;
+                        }
                         // A Rocket step with planned animations or sounds keeps its slot in the
                         // deferred loop, where its effects replay in order.
                         if let PureMove::RocketStep { step } = update
@@ -788,6 +806,15 @@ impl MovementScratch {
     /// deferred turn, if one was queued instead of committed directly.
     pub(crate) fn planned_rocket(&self, idx: usize) -> Option<&crate::sim::world::RocketStepPlan> {
         self.planned_rockets
+            .iter()
+            .find(|&&(queued, _)| queued == idx)
+            .map(|(_, step)| step.as_ref())
+    }
+
+    /// The planned Hover step whose location-claim release publishes in
+    /// `idx`'s deferred turn, if one was queued instead of committed directly.
+    pub(crate) fn planned_hover(&self, idx: usize) -> Option<&super::hover::HoverMovePlan> {
+        self.planned_hovers
             .iter()
             .find(|&&(queued, _)| queued == idx)
             .map(|(_, step)| step.as_ref())
@@ -3415,32 +3442,14 @@ fn apply_pure_one(
             }
         }
         PureMove::HoverMove { step } => {
-            let mut applied = false;
-            let Some(()) = entities.edit_movement(slot, id, true, |entity, mut hot| {
-                if let Some(loco) = entity.locomotor.as_mut()
-                    && let Some(installed) = loco.hover_runtime_mut()
-                {
-                    *installed = step.runtime.clone();
-                    applied = true;
-                }
-                if let Some(location) = step.location {
-                    entity.position.put_location(location);
-                }
-                if let Some(facing) = step.body_facing {
-                    hot.body_facing_mut().set(facing, binary_frame);
-                }
-                if let Some(facing) = step.shove_facing {
-                    hot.body_facing_mut().snap(facing, binary_frame);
-                }
-                entity
-                    .position
-                    .set_height(step.on_bridge, step.height, resolved_terrain, None);
-            }) else {
-                return false;
-            };
-            if !applied {
-                return false;
-            }
+            return super::hover::commit_hover_move_fields(
+                entities,
+                slot,
+                id,
+                step,
+                resolved_terrain,
+                binary_frame,
+            );
         }
         PureMove::MechTurn { body_facing } => {
             let Some(()) = entities.edit_movement(slot, id, true, |entity, mut hot| {

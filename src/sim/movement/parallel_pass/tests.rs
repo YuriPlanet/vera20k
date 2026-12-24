@@ -3472,6 +3472,159 @@ fn active_hover_same_cell_step_is_pure_and_matches_serial() {
 }
 
 #[test]
+fn first_hover_move_frame_releases_occupation_in_deferred_order_and_matches_serial() {
+    let start = DriveCoord {
+        x: 24 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 100,
+    };
+    let head = DriveCoord {
+        x: 24 * 256 + 128 + 200,
+        y: 24 * 256 + 128 - 200,
+        z: 0,
+    };
+    let (mut sim, rules, id) = hover_moving_fixture(start, head);
+    sim.substrate.entities.resume_foot_occupation(id);
+    Simulation::track_raw_mark_at(
+        &mut sim.substrate,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        id,
+        start,
+        true,
+        rules.ares_form(),
+    );
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let start_cell = coord_cell(start);
+    let start_key = RawCellKey::Real(start_cell.0 as u16, start_cell.1 as u16);
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
+    assert_eq!(plans.deferred(), &[0]);
+    let plan = plans
+        .planned_hover(0)
+        .expect("the first Hover moving frame records its occupation release")
+        .clone();
+    assert!(
+        sim.substrate.entities.foot_occupation_enabled_at(slot),
+        "planning must not release the location claim"
+    );
+    assert_ne!(
+        sim.substrate
+            .raw_cell_occupation
+            .bits_at(start_key, MovementLayer::Ground)
+            & VEHICLE_OCCUPATION_BIT,
+        0
+    );
+    assert!(crate::sim::movement::hover::apply_planned_hover_step(
+        &mut sim, id, slot, &plan, &rules
+    ));
+    assert!(!sim.substrate.entities.foot_occupation_enabled_at(slot));
+    assert_eq!(
+        sim.substrate
+            .raw_cell_occupation
+            .bits_at(start_key, MovementLayer::Ground)
+            & VEHICLE_OCCUPATION_BIT,
+        0,
+        "the deferred release must clear the start cell's vehicle occupation bit"
+    );
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let actual_hover = actual.locomotor.as_ref().unwrap().hover_runtime().unwrap();
+    let actual_body_facing = sim
+        .substrate
+        .entities
+        .body_facing_current(id, sim.session.binary_frame());
+    let actual_xyz = (
+        actual.position.rx(),
+        actual.position.ry(),
+        actual.position.exact_z_leptons(),
+    );
+
+    let (mut serial, serial_rules, serial_id) = hover_moving_fixture(start, head);
+    serial.substrate.entities.resume_foot_occupation(serial_id);
+    Simulation::track_raw_mark_at(
+        &mut serial.substrate,
+        &serial.map.path_grid,
+        &serial.map.resolved_terrain,
+        serial_id,
+        start,
+        true,
+        serial_rules.ares_form(),
+    );
+    serial
+        .process_hover_locomotor(
+            serial_id,
+            &serial_rules,
+            Some(serial_rules.overlay_registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    let serial_slot = serial
+        .substrate
+        .entities
+        .get_in_hot_slot(serial_id)
+        .unwrap()
+        .0;
+    assert!(
+        !serial
+            .substrate
+            .entities
+            .foot_occupation_enabled_at(serial_slot)
+    );
+    assert_eq!(
+        serial
+            .substrate
+            .raw_cell_occupation
+            .bits_at(start_key, MovementLayer::Ground)
+            & VEHICLE_OCCUPATION_BIT,
+        0
+    );
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    let expected_hover = expected
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .hover_runtime()
+        .unwrap();
+    assert_eq!(actual_hover, expected_hover);
+    assert_eq!(
+        actual_xyz,
+        (
+            expected.position.rx(),
+            expected.position.ry(),
+            expected.position.exact_z_leptons()
+        )
+    );
+    assert_eq!(
+        actual_body_facing,
+        serial
+            .substrate
+            .entities
+            .body_facing_current(serial_id, serial.session.binary_frame())
+    );
+}
+
+#[test]
 fn active_hover_same_cell_step_with_fix_enabled_is_pure_and_matches_serial() {
     let start = DriveCoord {
         x: 24 * 256 + 128,

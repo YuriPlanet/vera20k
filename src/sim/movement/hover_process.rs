@@ -43,7 +43,7 @@ use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_kernel::{native_xy_distance, native_xyz_distance};
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::{DriveCoord, NavTargetRef};
-use crate::sim::entity_store::EntityStore;
+use crate::sim::entity_store::{EntitySlot, EntityStore};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
@@ -1404,7 +1404,8 @@ pub(crate) fn plan_hover_idle_step(
 
 /// A moving Hover frame whose speed update, same-cell position step, altitude
 /// controller and shove-turn spin tail have no path, occupancy or bomb side
-/// effects.
+/// effects. The first moving frame's location-claim release is recorded for
+/// ordered commit instead of touching the raw occupation grid while planning.
 #[derive(Debug, Clone)]
 pub(crate) struct HoverMovePlan {
     pub(crate) runtime: HoverRuntime,
@@ -1415,15 +1416,103 @@ pub(crate) struct HoverMovePlan {
     pub(crate) shove_facing: Option<u16>,
     pub(crate) height: i32,
     pub(crate) on_bridge: bool,
+    pub(crate) release_occupation: Option<DriveCoord>,
+}
+
+impl HoverMovePlan {
+    pub(crate) fn has_ordered_effects(&self) -> bool {
+        self.release_occupation.is_some()
+    }
+}
+
+/// Publish the Hover fields of a planned frame. Shared by the pure commit path
+/// and the deferred ordered commit.
+pub(crate) fn commit_hover_move_fields(
+    entities: &mut EntityStore,
+    slot: EntitySlot,
+    id: u64,
+    step: &HoverMovePlan,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+) -> bool {
+    let mut applied = false;
+    let Some(()) = entities.edit_movement(slot, id, true, |entity, mut hot| {
+        if let Some(loco) = entity.locomotor.as_mut()
+            && let Some(installed) = loco.hover_runtime_mut()
+        {
+            *installed = step.runtime.clone();
+            applied = true;
+        }
+        if let Some(location) = step.location {
+            entity.position.put_location(location);
+        }
+        if let Some(facing) = step.body_facing {
+            hot.body_facing_mut().set(facing, binary_frame);
+        }
+        if let Some(facing) = step.shove_facing {
+            hot.body_facing_mut().snap(facing, binary_frame);
+        }
+        entity
+            .position
+            .set_height(step.on_bridge, step.height, resolved_terrain, None);
+    }) else {
+        return false;
+    };
+    applied
+}
+
+/// Publish a planned Hover frame that records the first moving frame's
+/// occupation release. The release runs at the pre-step location before the
+/// planned runtime and pose fields commit.
+pub(crate) fn apply_planned_hover_step(
+    sim: &mut Simulation,
+    id: u64,
+    slot: EntitySlot,
+    step: &HoverMovePlan,
+    rules: &RuleSet,
+) -> bool {
+    let Some((_, entity)) = sim.substrate.entities.get_at_slot(slot, id) else {
+        return false;
+    };
+    if !entity
+        .locomotor
+        .as_ref()
+        .and_then(|locomotor| locomotor.hover_runtime())
+        .is_some()
+    {
+        return false;
+    }
+    if let Some(coord) = step.release_occupation {
+        Simulation::track_raw_mark_at(
+            &mut sim.substrate,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            id,
+            coord,
+            false,
+            rules.ares_form(),
+        );
+        sim.substrate.entities.suspend_foot_occupation(id);
+        if let Some(entity) = sim.substrate.entities.get_mut(id) {
+            entity.navigation.path_runtime_mut().clear_blockage();
+        }
+    }
+    commit_hover_move_fields(
+        &mut sim.substrate.entities,
+        slot,
+        id,
+        step,
+        sim.map.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+    )
 }
 
 /// Plan `HoverLocomotionClass::Process` for a moving Hover whose step stays in
-/// its cell and whose speed/arrival paths do not run. Rejects the first moving
-/// frame's occupation release, cell crossings and arrivals, and shove turns
-/// that end over water, so the ordered Process keeps those effects. With
-/// FixOriginalBugs enabled the slide refusal is read-only and returns early
-/// for a same-cell step, so this planner's same-cell guarantee already covers
-/// it.
+/// its cell and whose speed/arrival paths do not run. Rejects cell crossings
+/// and arrivals, and shove turns that end over water, so the ordered Process
+/// keeps those effects. With FixOriginalBugs enabled the slide refusal is
+/// read-only and returns early for a same-cell step, so this planner's
+/// same-cell guarantee already covers it.
 pub(crate) fn plan_hover_move_step(
     entry: crate::sim::world::EntryReadContext<'_>,
     id: u64,
@@ -1449,9 +1538,6 @@ pub(crate) fn plan_hover_move_step(
         return None;
     }
     let (slot, _) = entry.entities.get_in_hot_slot(id)?;
-    if entry.entities.foot_occupation_enabled_at(slot) {
-        return None;
-    }
     let head = hover.head()?;
     let foot = ground_pose::position_world_coord(&entity.position);
     let airborne = hover_is_powered(
@@ -1495,6 +1581,8 @@ pub(crate) fn plan_hover_move_step(
     if speed == 0 && aligned {
         return None;
     }
+    let release_occupation =
+        (speed > 0 && entry.entities.foot_occupation_enabled_at(slot)).then_some(foot);
     let reach = native_xy_distance(
         foot.x.wrapping_sub(head_now.x),
         foot.y.wrapping_sub(head_now.y),
@@ -1577,6 +1665,7 @@ pub(crate) fn plan_hover_move_step(
         shove_facing,
         height: visible,
         on_bridge: status.on_bridge(),
+        release_occupation,
     })
 }
 
