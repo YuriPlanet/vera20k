@@ -771,8 +771,14 @@ impl JumpjetFlightHost for JumpjetPlanHost<'_> {
             .is_some_and(|entity| entity.landing_for_deploy())
     }
     fn deploy_facing(&self) -> Option<u16> {
-        self.failed.set(true);
-        None
+        if self.entry.rules.ares() {
+            let object = self.object_type()?;
+            object.deploying_anim.as_ref()?;
+            if let Some(dir) = object.techno_combat().movement().deploy_dir() {
+                return Some(u16::from(dir) << 13);
+            }
+        }
+        Some(u16::from(self.entry.rules.general.deploy_dir as u8) << 8)
     }
     fn touchdown(&mut self, _runtime: &mut JumpjetRuntime) -> bool {
         self.failed.set(true);
