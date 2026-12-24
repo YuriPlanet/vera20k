@@ -23,10 +23,9 @@ This archive matches the pre-signing release build binary whose SHA-256 is:
 
   {program_sha256}
 
-Platform code signing (Windows Authenticode, macOS codesign/notarization) can
-change the executable bytes after this file is collected. Match symbols by
-their debug identifiers (PDB GUID, Mach-O UUID, or ELF debug data), which
-signing preserves.
+Platform code-signing steps can change the executable bytes after this file is
+collected. Match symbols by their debug identifiers (PDB GUID, Mach-O UUID, or
+ELF debug data), which signing preserves.
 
 Build metadata
 --------------
