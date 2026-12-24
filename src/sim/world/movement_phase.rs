@@ -215,16 +215,23 @@ impl Simulation {
                 )
             }) {
                 Ok(super::LocomotorProcess::admitted())
-            } else if planned_rocket.is_some_and(|plan| {
+            } else if let Some(ended) = planned_rocket.and_then(|plan| {
                 crate::sim::world::apply_planned_rocket_step(
                     self,
                     stable_id,
                     actual_slot,
                     plan,
                     rules,
+                    &mut outcome.bridge_state_changed,
+                    &mut object_ctx.effects,
                 )
             }) {
-                Ok(super::LocomotorProcess::admitted())
+                Ok(super::LocomotorProcess {
+                    admitted: true,
+                    bridge_state_changed: outcome.bridge_state_changed,
+                    ended,
+                    ..super::LocomotorProcess::default()
+                })
             } else if planned_jumpjet.is_some_and(|step| {
                 crate::sim::world::apply_planned_jumpjet_step(
                     self,

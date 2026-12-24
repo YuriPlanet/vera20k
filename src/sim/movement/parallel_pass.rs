@@ -784,13 +784,27 @@ impl MovementScratch {
                             deferred.push(idx);
                             continue;
                         }
+                        // A Rocket step whose effects include detonation or a
+                        // tracker removal mutates shared world state. Leave any
+                        // Rocket after an earlier deferred mover or pending
+                        // call follow-up to the serial wrapper so its reads see
+                        // the ordered writes.
+                        if matches!(update, PureMove::RocketStep { .. })
+                            && (!follow_ups_clear || !deferred.is_empty())
+                        {
+                            candidate.outcome = Motion::Skipped;
+                            deferred.push(idx);
+                            continue;
+                        }
                         // A Rocket step with planned animations or sounds keeps its slot in the
                         // deferred loop, where its effects replay in order.
                         if let PureMove::RocketStep { step } = update
                             && step.has_ordered_effects()
                         {
                             candidate.outcome = Motion::Skipped;
-                            planned_rockets.push((idx, step.clone()));
+                            if follow_ups_clear && deferred.is_empty() {
+                                planned_rockets.push((idx, step.clone()));
+                            }
                             deferred.push(idx);
                             continue;
                         }
@@ -803,21 +817,6 @@ impl MovementScratch {
                             if follow_ups_clear && deferred.is_empty() {
                                 planned_jumpjets.push((idx, step.clone()));
                             }
-                            deferred.push(idx);
-                            continue;
-                        }
-                        // An AircraftTracker bucket move appends with the shared
-                        // order counter. Consume it here only when every earlier
-                        // mover was pure; a later serial mover still runs after
-                        // this commit and takes the next order, matching slot
-                        // order. If an earlier mover is deferred or a follow-up
-                        // is pending, leave the Rocket to the ordered loop.
-                        let rocket_bucket_move = matches!(
-                            update,
-                            PureMove::RocketStep { step } if step.tracker_bucket.is_some()
-                        );
-                        if rocket_bucket_move && (!follow_ups_clear || !deferred.is_empty()) {
-                            candidate.outcome = Motion::Skipped;
                             deferred.push(idx);
                             continue;
                         }

@@ -95,16 +95,38 @@ pub(crate) enum RocketEffect {
         put: bool,
     },
     SubmitDisplay,
+    TrackerRemove,
+    Explosion {
+        damage: i32,
+        warhead: String,
+        coord: [i32; 3],
+    },
+    CombatLight {
+        damage: i32,
+        warhead: String,
+        coord: [i32; 3],
+    },
+    AreaDamage {
+        coord: [i32; 3],
+        damage: i32,
+        warhead: String,
+    },
+    WeaponDetonation {
+        weapon: String,
+        coord: [i32; 3],
+    },
+    Uninit,
 }
 
-/// The host-owned writes a pure Rocket Process plan may publish: the runtime,
-/// one `FootClass::SetLocation`, one body facing, and an AircraftTracker cell
-/// update (within-bucket retention, or a bucket append committed with the
-/// shared order counter). Animations, aux sounds, foot marks and display
-/// resubmissions are recorded in `effects` and replayed in slot order around
-/// the planned `SetLocation` by the deferred turn. Any tracker add/remove,
-/// light, damage or UnInit request rejects the plan so the ordered loop runs
-/// the full host.
+/// The ordered host writes a pure Rocket Process plan may publish: the
+/// runtime, one `FootClass::SetLocation`, one body facing, one AircraftTracker
+/// cell update (within-bucket retention, or a bucket append committed with the
+/// shared order counter), and the effect list. Animations, aux sounds, foot
+/// marks, display resubmissions, tracker removal, detonation explosion/light/
+/// area damage/weapon detonation and UnInit are recorded in `effects` and
+/// replayed in slot order around the planned `SetLocation` by the deferred
+/// turn. A detonation plan is accepted only when no earlier mover was deferred
+/// and no call follow-up is pending.
 #[derive(Debug, Clone)]
 pub(crate) struct RocketStepPlan {
     pub(crate) runtime: RocketRuntime,
@@ -330,7 +352,10 @@ impl RocketHost for RocketPlanHost<'_> {
     }
 
     fn tracker_remove(&mut self) {
-        self.failed.set(true);
+        if self.failed.get() {
+            return;
+        }
+        self.effects.push(RocketEffect::TrackerRemove);
     }
 
     fn is_alive(&self) -> bool {
@@ -388,24 +413,54 @@ impl RocketHost for RocketPlanHost<'_> {
         rocket_structural_bridge_floor_and_deck(self.entry.terrain, self.location)
     }
 
-    fn explosion(&mut self, _damage: i32, _warhead: &str, _coord: [i32; 3]) {
-        self.failed.set(true);
+    fn explosion(&mut self, damage: i32, warhead: &str, coord: [i32; 3]) {
+        if self.failed.get() {
+            return;
+        }
+        self.effects.push(RocketEffect::Explosion {
+            damage,
+            warhead: warhead.to_owned(),
+            coord,
+        });
     }
 
-    fn combat_light(&mut self, _damage: i32, _warhead: &str, _coord: [i32; 3]) {
-        self.failed.set(true);
+    fn combat_light(&mut self, damage: i32, warhead: &str, coord: [i32; 3]) {
+        if self.failed.get() {
+            return;
+        }
+        self.effects.push(RocketEffect::CombatLight {
+            damage,
+            warhead: warhead.to_owned(),
+            coord,
+        });
     }
 
-    fn area_damage(&mut self, _coord: [i32; 3], _damage: i32, _warhead: &str) {
-        self.failed.set(true);
+    fn area_damage(&mut self, coord: [i32; 3], damage: i32, warhead: &str) {
+        if self.failed.get() {
+            return;
+        }
+        self.effects.push(RocketEffect::AreaDamage {
+            coord,
+            damage,
+            warhead: warhead.to_owned(),
+        });
     }
 
-    fn weapon_detonation(&mut self, _weapon: &str, _coord: [i32; 3]) {
-        self.failed.set(true);
+    fn weapon_detonation(&mut self, weapon: &str, coord: [i32; 3]) {
+        if self.failed.get() {
+            return;
+        }
+        self.effects.push(RocketEffect::WeaponDetonation {
+            weapon: weapon.to_owned(),
+            coord,
+        });
     }
 
     fn uninit(&mut self) {
-        self.failed.set(true);
+        if self.failed.get() {
+            return;
+        }
+        self.effects.push(RocketEffect::Uninit);
     }
 }
 
@@ -460,29 +515,31 @@ pub(crate) fn plan_rocket_step(
 }
 
 /// Publish a Rocket step whose host effects were recorded during planning.
-/// The runtime, pose and tracker cell commit first; animations, sounds, foot
-/// marks and display resubmissions then replay in the order the native host
-/// requested them around the planned `SetLocation`. Returns `false` before
-/// touching effects when the planned owner is gone.
+/// Pose, tracker cell and the effects before `SetLocation` commit first; the
+/// planned location and tracker bucket then publish; the remaining effects
+/// (including detonation and UnInit) replay in native order, and the working
+/// runtime copy is written back only when the owner survives as a Rocket.
+/// Returns `None` before touching effects when the planned owner is gone;
+/// otherwise returns whether the rocket ended this frame.
 pub(crate) fn apply_planned_rocket_step(
     sim: &mut Simulation,
     id: u64,
     slot: EntitySlot,
     plan: &RocketStepPlan,
     rules: &RuleSet,
-) -> bool {
+    bridge_state_changed: &mut bool,
+    frame_effects: &mut FrameEffects<'_>,
+) -> Option<bool> {
     let frame = sim.session.binary_frame();
     let mut applied = false;
     let Some(()) = sim
         .substrate
         .entities
         .edit_movement(slot, id, true, |entity, mut hot| {
-            if let Some(loco) = entity.locomotor.as_mut()
-                && let Some(installed) = loco.rocket_runtime_mut()
-            {
-                *installed = plan.runtime.clone();
-                applied = true;
-            }
+            applied = entity
+                .locomotor
+                .as_ref()
+                .is_some_and(|locomotor| locomotor.rocket_runtime().is_some());
             if let Some(facing) = plan.facing {
                 hot.body_facing_mut().set(facing, frame);
             }
@@ -491,14 +548,14 @@ pub(crate) fn apply_planned_rocket_step(
             }
         })
     else {
-        return false;
+        return None;
     };
     if !applied {
-        return false;
+        return None;
     }
     let split = plan.effects_before_location.min(plan.effects.len());
     for effect in &plan.effects[..split] {
-        apply_rocket_effect(sim, id, rules, effect);
+        *bridge_state_changed |= apply_rocket_effect(sim, id, rules, effect, frame_effects);
     }
     if let Some(location) = plan.location {
         let Some(()) = sim
@@ -508,7 +565,7 @@ pub(crate) fn apply_planned_rocket_step(
                 entity.position.put_location(location);
             })
         else {
-            return false;
+            return None;
         };
     }
     if let Some(bucket) = plan.tracker_bucket {
@@ -518,12 +575,29 @@ pub(crate) fn apply_planned_rocket_step(
             .set_air_membership(id, Some(bucket), order);
     }
     for effect in &plan.effects[split..] {
-        apply_rocket_effect(sim, id, rules, effect);
+        *bridge_state_changed |= apply_rocket_effect(sim, id, rules, effect, frame_effects);
     }
-    true
+    // Match process_rocket's write-back: it happens after every host callback,
+    // and skips a rocket UnInit removed or one whose locomotor was replaced.
+    if let Some(installed) = sim
+        .substrate
+        .entities
+        .get_mut(id)
+        .and_then(|entity| entity.locomotor.as_mut())
+        .and_then(|locomotor| locomotor.rocket_runtime_mut())
+    {
+        *installed = plan.runtime.clone();
+    }
+    Some(!sim.substrate.entities.is_object_alive(id))
 }
 
-fn apply_rocket_effect(sim: &mut Simulation, id: u64, rules: &RuleSet, effect: &RocketEffect) {
+fn apply_rocket_effect(
+    sim: &mut Simulation,
+    id: u64,
+    rules: &RuleSet,
+    effect: &RocketEffect,
+    frame_effects: &mut FrameEffects<'_>,
+) -> bool {
     match effect {
         RocketEffect::Anim {
             name,
@@ -558,13 +632,15 @@ fn apply_rocket_effect(sim: &mut Simulation, id: u64, rules: &RuleSet, effect: &
                 rocket_movement::PUFF_DRAW_FLAGS,
                 *z_adjust,
             );
+            false
         }
         RocketEffect::AuxSound { sound } => {
             let Some(position) = sim.substrate.entities.get(id).map(|owner| owner.position) else {
-                return;
+                return false;
             };
             let event = super::SimSoundEvent::voc_at(sound.clone(), &position);
             sim.sound_events.emit(event);
+            false
         }
         RocketEffect::Mark { put } => {
             if *put {
@@ -572,6 +648,7 @@ fn apply_rocket_effect(sim: &mut Simulation, id: u64, rules: &RuleSet, effect: &
             } else {
                 sim.foot_mark_remove(id, rules, Some(rules.overlay_registry()));
             }
+            false
         }
         RocketEffect::SubmitDisplay => {
             Simulation::submit_entity_display(
@@ -581,8 +658,245 @@ fn apply_rocket_effect(sim: &mut Simulation, id: u64, rules: &RuleSet, effect: &
                 id,
                 rules,
             );
+            false
+        }
+        RocketEffect::TrackerRemove => {
+            rocket_tracker_remove(sim, id);
+            false
+        }
+        RocketEffect::Explosion {
+            damage,
+            warhead,
+            coord,
+        } => {
+            rocket_explosion(sim, rules, id, *damage, warhead, *coord);
+            false
+        }
+        RocketEffect::CombatLight {
+            damage,
+            warhead,
+            coord,
+        } => {
+            rocket_combat_light(sim, rules, *damage, warhead, *coord);
+            false
+        }
+        RocketEffect::AreaDamage {
+            coord,
+            damage,
+            warhead,
+        } => rocket_area_damage(sim, rules, id, *coord, *damage, warhead, frame_effects),
+        RocketEffect::WeaponDetonation { weapon, coord } => {
+            rocket_weapon_detonation(sim, rules, id, weapon, *coord, frame_effects)
+        }
+        RocketEffect::Uninit => {
+            rocket_uninit(sim, rules, id, frame_effects);
+            false
         }
     }
+}
+
+fn rocket_warhead<'a>(
+    rules: &'a RuleSet,
+    id: u64,
+    name: &str,
+) -> Option<&'a crate::rules::warhead_type::WarheadType> {
+    let warhead = rules.warhead(name);
+    if warhead.is_none() {
+        log::warn!("rocket {} detonates with unknown warhead [{name}]", id);
+    }
+    warhead
+}
+
+fn rocket_tracker_remove(sim: &mut Simulation, id: u64) {
+    sim.substrate.aircraft_tracker_remove(id);
+}
+
+fn rocket_explosion(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    id: u64,
+    damage: i32,
+    warhead: &str,
+    coord: [i32; 3],
+) {
+    let Some(warhead_type) = rocket_warhead(rules, id, warhead) else {
+        return;
+    };
+    let coordinate = ProjectileCoord::new(coord[0], coord[1], coord[2]);
+    let land = crate::sim::combat::detonation_anim::land_at(
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        coordinate,
+    );
+    if let Some(effect) = crate::sim::combat::detonation_anim::explosion_effect(
+        &mut sim.interner,
+        &mut sim.scenario_rng,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        &sim.lightning_storm,
+        rules,
+        warhead_type,
+        damage,
+        land,
+        coordinate,
+        coordinate,
+        false,
+    ) {
+        super::damage_consequences::admit_explosion_effect(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.houses,
+            &sim.effect_anims,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            rules,
+            effect,
+        );
+    }
+}
+
+fn rocket_combat_light(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    damage: i32,
+    warhead: &str,
+    coord: [i32; 3],
+) {
+    let Some(warhead_type) = rules.warhead(warhead) else {
+        return;
+    };
+    if !crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
+        rules.phobos(),
+        Some(warhead_type),
+        &mut sim.main_rng,
+    ) {
+        return;
+    }
+    let warhead_ref = sim.interner.intern(warhead);
+    sim.combat_light_requests
+        .emit(crate::sim::combat::CombatLightRequest::Impact {
+            target_id: None,
+            damage,
+            warhead_ref,
+            coord: ProjectileCoord::new(coord[0], coord[1], coord[2]),
+            force_create: false,
+            flags: 0,
+        });
+}
+
+fn rocket_area_damage(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    id: u64,
+    coord: [i32; 3],
+    damage: i32,
+    warhead: &str,
+    frame_effects: &mut FrameEffects<'_>,
+) -> bool {
+    let Some(warhead_type) = rocket_warhead(rules, id, warhead) else {
+        return false;
+    };
+    let warhead_ref = sim.interner.intern(warhead);
+    crate::sim::combat::world_receiver::apply_area_damage(
+        sim,
+        rules,
+        Some(rules.overlay_registry()),
+        ProjectileCoord::new(coord[0], coord[1], coord[2]),
+        damage,
+        warhead_type,
+        true,
+        (id, None, warhead_ref),
+        frame_effects,
+    )
+    .bridge_state_changed
+}
+
+fn rocket_weapon_detonation(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    id: u64,
+    weapon: &str,
+    coord: [i32; 3],
+    frame_effects: &mut FrameEffects<'_>,
+) -> bool {
+    use crate::sim::projectile::{
+        ProjectileDetonation, ProjectileDetonationReason, ProjectilePayload, ProjectileTarget,
+    };
+    let Some(kind) = rules.weapon(weapon) else {
+        return false;
+    };
+    let Some(warhead) = kind.warhead.as_deref() else {
+        return false;
+    };
+    let interner = &mut sim.interner;
+    let payload = ProjectilePayload::new(
+        kind.damage,
+        interner.intern(warhead),
+        kind.projectile.as_deref().map(|name| interner.intern(name)),
+        kind.bright,
+    )
+    .with_installed_weapon(Some(interner.intern(&kind.id)));
+    // CreateBullet(owner, owner, ...) without Fire, then Remove: the
+    // Bullet stays at its constructor coordinate and detonates once at
+    // the impact, without the cluster loop.
+    let bullet_id = construct_projectile(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &sim.houses,
+        sim.session.binary_frame(),
+        id,
+        ProjectileTarget::Entity(id),
+        payload,
+        rules,
+    );
+    let bullet = sim
+        .projectiles
+        .get(bullet_id)
+        .expect("constructed Missile.Weapon Bullet");
+    let detonation = ProjectileDetonation {
+        projectile_id: bullet_id,
+        source_id: bullet.source_id(),
+        target: bullet.target(),
+        impact: ProjectileCoord::new(coord[0], coord[1], coord[2]),
+        payload: bullet.payload(),
+        reason: ProjectileDetonationReason::DeathWeapon,
+    };
+    let changed = sim.commit_projectile_detonations(
+        rules,
+        Some(rules.overlay_registry()),
+        &[detonation],
+        frame_effects,
+    );
+    // UnInit (vtable +0xF8) of the never-Fired Bullet.
+    destroy_unfired_projectile(&mut sim.substrate, &sim.projectiles, bullet_id);
+    sim.apply_call_follow_ups(rules, frame_effects);
+    changed
+}
+
+fn rocket_uninit(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    id: u64,
+    frame_effects: &mut FrameEffects<'_>,
+) {
+    sim.uninit_with_context(id, UninitContext::new(rules).with_effects(frame_effects));
 }
 
 impl<'a> RocketProcessHost<'a> {
@@ -592,15 +906,6 @@ impl<'a> RocketProcessHost<'a> {
             .entities
             .get(self.id)
             .expect("Rocket Process owner exists until its UnInit returns")
-    }
-
-    fn warhead(&self, name: &str) -> Option<&'a crate::rules::warhead_type::WarheadType> {
-        let rules: &'a RuleSet = self.rules;
-        let warhead = rules.warhead(name);
-        if warhead.is_none() {
-            log::warn!("rocket {} detonates with unknown warhead [{name}]", self.id);
-        }
-        warhead
     }
 }
 
@@ -695,7 +1000,7 @@ impl RocketHost for RocketProcessHost<'_> {
         );
     }
     fn tracker_remove(&mut self) {
-        self.sim.substrate.aircraft_tracker_remove(self.id);
+        rocket_tracker_remove(self.sim, self.id);
     }
     fn is_alive(&self) -> bool {
         self.sim.substrate.entities.is_object_alive(self.id)
@@ -774,161 +1079,34 @@ impl RocketHost for RocketProcessHost<'_> {
         )
     }
     fn explosion(&mut self, damage: i32, warhead: &str, coord: [i32; 3]) {
-        let Some(warhead) = self.warhead(warhead) else {
-            return;
-        };
-        let coordinate = ProjectileCoord::new(coord[0], coord[1], coord[2]);
-        let land = crate::sim::combat::detonation_anim::land_at(
-            self.sim.map.resolved_terrain.as_ref(),
-            &self.sim.map.shared_cell_dummy,
-            coordinate,
-        );
-        if let Some(effect) = crate::sim::combat::detonation_anim::explosion_effect(
-            &mut self.sim.interner,
-            &mut self.sim.scenario_rng,
-            self.sim.map.resolved_terrain.as_ref(),
-            &self.sim.map.shared_cell_dummy,
-            &self.sim.lightning_storm,
-            self.rules,
-            warhead,
-            damage,
-            land,
-            coordinate,
-            coordinate,
-            false,
-        ) {
-            super::damage_consequences::admit_explosion_effect(
-                self.sim.object_placement_scope_depth(),
-                &mut self.sim.substrate,
-                &mut self.sim.interner,
-                &mut self.sim.terrain_objects,
-                &self.sim.ore_growth_config,
-                &mut self.sim.ore_growth_state,
-                &self.sim.session,
-                &mut self.sim.scenario_rng,
-                &mut self.sim.native_unique_ids,
-                &mut self.sim.lifecycle_test_events,
-                &mut self.sim.sound_events,
-                &mut self.sim.projectiles,
-                &mut self.sim.houses,
-                &self.sim.effect_anims,
-                &mut self.sim.map.resolved_terrain,
-                &self.sim.map.shared_cell_dummy,
-                &mut self.sim.map.overlay_grid,
-                &mut self.sim.map.smudge_grid,
-                &mut self.sim.dirty_cells,
-                &mut self.sim.alpha_shapes,
-                self.rules,
-                effect,
-            );
-        }
+        rocket_explosion(self.sim, self.rules, self.id, damage, warhead, coord);
     }
     fn combat_light(&mut self, damage: i32, warhead: &str, coord: [i32; 3]) {
-        let rules = self.rules;
-        let Some(warhead_type) = rules.warhead(warhead) else {
-            return;
-        };
-        if !crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
-            rules.phobos(),
-            Some(warhead_type),
-            &mut self.sim.main_rng,
-        ) {
-            return;
-        }
-        let warhead_ref = self.sim.interner.intern(warhead);
-        self.sim
-            .combat_light_requests
-            .emit(crate::sim::combat::CombatLightRequest::Impact {
-                target_id: None,
-                damage,
-                warhead_ref,
-                coord: ProjectileCoord::new(coord[0], coord[1], coord[2]),
-                force_create: false,
-                flags: 0,
-            });
+        rocket_combat_light(self.sim, self.rules, damage, warhead, coord);
     }
     fn area_damage(&mut self, coord: [i32; 3], damage: i32, warhead: &str) {
-        let Some(warhead_type) = self.warhead(warhead) else {
-            return;
-        };
-        let warhead_ref = self.sim.interner.intern(warhead);
-        self.bridge_state_changed |= crate::sim::combat::world_receiver::apply_area_damage(
+        self.bridge_state_changed |= rocket_area_damage(
             self.sim,
             self.rules,
-            Some(self.rules.overlay_registry()),
-            ProjectileCoord::new(coord[0], coord[1], coord[2]),
+            self.id,
+            coord,
             damage,
-            warhead_type,
-            true,
-            (self.id, None, warhead_ref),
+            warhead,
             &mut self.frame_effects,
-        )
-        .bridge_state_changed;
+        );
     }
     fn weapon_detonation(&mut self, weapon: &str, coord: [i32; 3]) {
-        use crate::sim::projectile::{
-            ProjectileDetonation, ProjectileDetonationReason, ProjectilePayload, ProjectileTarget,
-        };
-        let rules = self.rules;
-        let Some(kind) = rules.weapon(weapon) else {
-            return;
-        };
-        let Some(warhead) = kind.warhead.as_deref() else {
-            return;
-        };
-        let interner = &mut self.sim.interner;
-        let payload = ProjectilePayload::new(
-            kind.damage,
-            interner.intern(warhead),
-            kind.projectile.as_deref().map(|name| interner.intern(name)),
-            kind.bright,
-        )
-        .with_installed_weapon(Some(interner.intern(&kind.id)));
-        // CreateBullet(owner, owner, ...) without Fire, then Remove: the
-        // Bullet stays at its constructor coordinate and detonates once at
-        // the impact, without the cluster loop.
-        let bullet_id = construct_projectile(
-            &mut self.sim.substrate,
-            &self.sim.interner,
-            &mut self.sim.native_unique_ids,
-            &mut self.sim.lifecycle_test_events,
-            &mut self.sim.projectiles,
-            &self.sim.houses,
-            self.sim.session.binary_frame(),
+        self.bridge_state_changed |= rocket_weapon_detonation(
+            self.sim,
+            self.rules,
             self.id,
-            ProjectileTarget::Entity(self.id),
-            payload,
-            self.rules,
-        );
-        let bullet = self
-            .sim
-            .projectiles
-            .get(bullet_id)
-            .expect("constructed Missile.Weapon Bullet");
-        let detonation = ProjectileDetonation {
-            projectile_id: bullet_id,
-            source_id: bullet.source_id(),
-            target: bullet.target(),
-            impact: ProjectileCoord::new(coord[0], coord[1], coord[2]),
-            payload: bullet.payload(),
-            reason: ProjectileDetonationReason::DeathWeapon,
-        };
-        self.bridge_state_changed |= self.sim.commit_projectile_detonations(
-            self.rules,
-            Some(self.rules.overlay_registry()),
-            &[detonation],
+            weapon,
+            coord,
             &mut self.frame_effects,
         );
-        // UnInit (vtable +0xF8) of the never-Fired Bullet.
-        destroy_unfired_projectile(&mut self.sim.substrate, &self.sim.projectiles, bullet_id);
-        self.sim
-            .apply_call_follow_ups(self.rules, &mut self.frame_effects);
     }
     fn uninit(&mut self) {
-        self.sim.uninit_with_context(
-            self.id,
-            UninitContext::new(self.rules).with_effects(&mut self.frame_effects),
-        );
+        rocket_uninit(self.sim, self.rules, self.id, &mut self.frame_effects);
     }
 }
 

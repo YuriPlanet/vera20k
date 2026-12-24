@@ -2036,9 +2036,20 @@ fn rocket_stock_tilt_effects_replay_in_deferred_order_and_match_serial() {
         "the planned effects keep native order: {:?}",
         plan.effects
     );
-    assert!(crate::sim::world::apply_planned_rocket_step(
-        &mut sim, id, slot, &plan, &rules
-    ));
+    let mut bridge_changed = false;
+    let mut effects = crate::sim::world::FrameEffects::empty();
+    assert!(
+        crate::sim::world::apply_planned_rocket_step(
+            &mut sim,
+            id,
+            slot,
+            &plan,
+            &rules,
+            &mut bridge_changed,
+            &mut effects,
+        )
+        .is_some()
+    );
     let actual = sim
         .substrate
         .entities
@@ -2320,9 +2331,20 @@ fn rocket_cmisl_pause_resubmit_mark_display_and_mark_are_deferred_in_order() {
         plan.location, None,
         "the pause resubmit keeps the old location, so every effect runs with no SetLocation between them"
     );
-    assert!(crate::sim::world::apply_planned_rocket_step(
-        &mut sim, id, slot, &plan, &rules
-    ));
+    let mut bridge_changed = false;
+    let mut effects = crate::sim::world::FrameEffects::empty();
+    assert!(
+        crate::sim::world::apply_planned_rocket_step(
+            &mut sim,
+            id,
+            slot,
+            &plan,
+            &rules,
+            &mut bridge_changed,
+            &mut effects,
+        )
+        .is_some()
+    );
 
     let (mut serial, serial_rules, serial_id) = rocket_cmisl_pause_resubmit_fixture();
     serial.process_rocket(
@@ -2658,6 +2680,241 @@ fn rocket_bucket_crossing_after_earlier_deferred_mover_stays_deferred() {
         before_order,
         "the deferred bucket move must not consume its order during commit"
     );
+}
+
+fn rocket_dive_detonation_fixture() -> (Simulation, RuleSet, u64) {
+    use crate::rules::art_data::ArtRegistry;
+    use crate::rules::ini_parser::IniFile;
+    use crate::sim::arena_fixture::rival_arena_with_size;
+    use crate::util::native_x87::NativeF32Bits;
+    let ini = clear_ground_ini(
+        "[VehicleTypes]\n0=ROCKETDIVE\n1=ROCKETCRUISE\n\
+         [Warheads]\n0=HE\n\
+         [HE]\nAnimList=BOOM\nSpread=0\n\
+         [Animations]\n0=BOOM\n\
+         [ROCKETDIVE]\nStrength=100\nSpeed=80\nSight=5\n\
+         [ROCKETCRUISE]\nStrength=100\nSpeed=80\nSight=5\n",
+    );
+    let art = IniFile::from_str("[BOOM]\nStart=0\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    let mut registry = ArtRegistry::from_ini(&art);
+    registry.bind_anim_frame_count_for_test("BOOM", 16);
+    rules.install_art_fixture(registry);
+    let block = &mut rules.missile_spawn.dmisl;
+    block.tilt_frames = 10;
+    block.pause_frames = 0;
+    block.pitch_initial = NativeF32Bits::POSITIVE_ZERO;
+    block.pitch_final = NativeF32Bits::POSITIVE_ZERO;
+    block.turn_rate = NativeF32Bits::POSITIVE_ZERO;
+    block.acceleration = NativeF32Bits::POSITIVE_ZERO;
+    block.lazy_curve = false;
+    block.damage = 50;
+    block.elite_damage = 50;
+    block.warhead = "HE".to_owned();
+    block.elite_warhead = "HE".to_owned();
+    let mut sim = rival_arena_with_size(&rules, 0xB7, 64);
+    let id = sim
+        .spawn_object("ROCKETDIVE", "Americans", 24, 24, 0, &rules)
+        .expect("rocket");
+    sim.foot_mark_remove(id, &rules, Some(rules.overlay_registry()));
+    let entity = sim.substrate.entities.get_mut(id).unwrap();
+    entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Rocket));
+    entity.position.put_location(DriveCoord {
+        x: 24 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 0,
+    });
+    let runtime = entity
+        .locomotor
+        .as_mut()
+        .unwrap()
+        .rocket_runtime_mut()
+        .unwrap();
+    crate::sim::movement::rocket_movement::move_to(
+        runtime,
+        &rules.missile_spawn.dmisl,
+        DriveCoord {
+            x: 28 * 256 + 128,
+            y: 24 * 256 + 128,
+            z: 0,
+        },
+        sim.session.binary_frame(),
+    );
+    runtime.set_mission_state_for_test(5);
+    Simulation::aircraft_tracker_add(&sim.session, &mut sim.substrate, id);
+    (sim, rules, id)
+}
+
+#[test]
+fn active_rocket_dive_detonation_replays_in_deferred_order_and_matches_serial() {
+    let (mut sim, rules, id) = rocket_dive_detonation_fixture();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let mut candidate_copy = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    let follow_ups_clear = sim.substrate.call_follow_ups.is_empty();
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        follow_ups_clear,
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut candidate_copy,
+    );
+    assert_eq!(candidate_copy[0].outcome, Motion::Skipped);
+    assert_eq!(plans.deferred(), &[0]);
+    let plan = plans
+        .planned_rocket(0)
+        .expect("a clean Rocket detonation is planned")
+        .clone();
+    assert!(
+        matches!(
+            plan.effects.as_slice(),
+            [
+                crate::sim::world::RocketEffect::TrackerRemove,
+                crate::sim::world::RocketEffect::Explosion { .. },
+                crate::sim::world::RocketEffect::CombatLight { .. },
+                crate::sim::world::RocketEffect::AreaDamage { .. },
+                crate::sim::world::RocketEffect::Uninit,
+            ]
+        ),
+        "detonation keeps native order: {:?}",
+        plan.effects
+    );
+    assert!(
+        sim.substrate.entities.is_object_alive(id),
+        "planning keeps the owner alive until the ordered commit"
+    );
+    assert!(
+        sim.combat_light_requests.is_empty(),
+        "planning emits no combat light"
+    );
+    let mut bridge_changed = false;
+    let mut effects = crate::sim::world::FrameEffects::empty();
+    let ended = crate::sim::world::apply_planned_rocket_step(
+        &mut sim,
+        id,
+        slot,
+        &plan,
+        &rules,
+        &mut bridge_changed,
+        &mut effects,
+    )
+    .expect("detonation plan applies");
+    assert!(ended, "UnInit ends the rocket's movement turn");
+    assert!(!sim.substrate.entities.is_object_alive(id));
+    assert_eq!(
+        sim.combat_light_requests.len(),
+        1,
+        "deferred detonation emits its combat light"
+    );
+
+    let (mut serial, serial_rules, serial_id) = rocket_dive_detonation_fixture();
+    let serial_outcome = serial.process_rocket(
+        serial_id,
+        &serial_rules,
+        &mut crate::sim::world::FrameEffects::empty(),
+    );
+    assert_eq!(
+        bridge_changed, serial_outcome.bridge_state_changed,
+        "detonation area damage reports the same bridge change"
+    );
+    assert_eq!(
+        sim.substrate.entities.is_object_alive(id),
+        serial.substrate.entities.is_object_alive(serial_id)
+    );
+    assert_eq!(
+        sim.combat_light_requests.len(),
+        serial.combat_light_requests.len(),
+        "detonation emits the same combat light request"
+    );
+    let actual_anims: Vec<_> = sim
+        .substrate
+        .anims
+        .iter()
+        .map(|(_, anim)| anim.clone())
+        .collect();
+    let expected_anims: Vec<_> = serial
+        .substrate
+        .anims
+        .iter()
+        .map(|(_, anim)| anim.clone())
+        .collect();
+    assert!(
+        !actual_anims.is_empty(),
+        "the HE warhead's AnimList spawns an explosion animation"
+    );
+    assert_eq!(
+        actual_anims, expected_anims,
+        "detonation spawns the same effects"
+    );
+    assert_eq!(
+        sim.substrate.entities.get(id).is_some(),
+        serial.substrate.entities.get(serial_id).is_some(),
+        "both paths leave the same UnInit object state"
+    );
+}
+
+#[test]
+fn rocket_dive_detonation_after_earlier_deferred_mover_stays_serial() {
+    let (mut sim, rules, rocket_id) = rocket_dive_detonation_fixture();
+    let jumpjet_id = spawn_moving_jumpjet(&mut sim, &rules);
+    let jumpjet_slot = sim
+        .substrate
+        .entities
+        .get_in_hot_slot(jumpjet_id)
+        .unwrap()
+        .0;
+    let rocket_slot = sim.substrate.entities.get_in_hot_slot(rocket_id).unwrap().0;
+    let candidates = [
+        MoveCandidate::new(jumpjet_id, jumpjet_slot, false),
+        MoveCandidate::new(rocket_id, rocket_slot, false),
+    ];
+    let mut candidate_copy = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    let follow_ups_clear = sim.substrate.call_follow_ups.is_empty();
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        follow_ups_clear,
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut candidate_copy,
+    );
+    assert_eq!(candidate_copy[0].outcome, Motion::Skipped);
+    assert_eq!(candidate_copy[1].outcome, Motion::Skipped);
+    assert_eq!(plans.deferred(), &[0, 1]);
+    assert!(
+        plans.planned_rocket(1).is_none(),
+        "an earlier deferred mover keeps the detonation in the serial loop"
+    );
+    assert!(
+        sim.substrate.entities.is_object_alive(rocket_id),
+        "commit leaves the unplanned detonation to the ordered loop"
+    );
+    assert!(sim.combat_light_requests.is_empty());
 }
 
 fn hover_idle_fixture() -> (Simulation, RuleSet, u64) {
