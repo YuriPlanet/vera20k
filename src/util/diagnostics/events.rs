@@ -20,6 +20,8 @@ use super::SystemEventRequest;
 const EVENT_LIMIT: usize = 200;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+const PIPE_READER_WAIT: Duration = Duration::from_millis(500);
 #[cfg(any(windows, test))]
 const MAX_EVENT_CHARS: usize = 400;
 
@@ -859,21 +861,25 @@ fn run_command(
         .stderr
         .take()
         .ok_or_else(|| format!("{program} stderr was not captured"))?;
-    let stdout_reader = std::thread::spawn(move || read_capped(stdout_pipe, max_bytes));
-    let stderr_reader =
-        std::thread::spawn(move || read_capped(stderr_pipe, max_bytes.min(64 * 1024)));
+    let (stdout_tx, stdout_rx) = std::sync::mpsc::channel();
+    let (stderr_tx, stderr_rx) = std::sync::mpsc::channel();
+    let _stdout_reader = std::thread::spawn(move || {
+        let _ = stdout_tx.send(read_capped(stdout_pipe, max_bytes));
+    });
+    let _stderr_reader = std::thread::spawn(move || {
+        let _ = stderr_tx.send(read_capped(stderr_pipe, max_bytes.min(64 * 1024)));
+    });
     let deadline = Instant::now() + timeout;
     let mut timed_out = false;
     let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status,
+            Ok(Some(status)) => break Some(status),
             Ok(None) => {
                 if Instant::now() >= deadline {
                     timed_out = true;
                     let _ = child.kill();
-                    break child
-                        .wait()
-                        .map_err(|error| format!("waiting for {program} failed: {error}"))?;
+                    let _ = child.wait();
+                    break None;
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
@@ -884,11 +890,16 @@ fn run_command(
             }
         }
     };
-    let stdout = stdout_reader.join().unwrap_or_default();
-    let stderr = stderr_reader.join().unwrap_or_default();
     if timed_out {
         return Err(format!("{program} timed out after {}s", timeout.as_secs()));
     }
+    let Some(status) = status else {
+        return Err(format!("{program} exited without a status"));
+    };
+    // A grandchild may inherit the pipe after the direct child exits. Never
+    // join its reader indefinitely; return the output received so far.
+    let stdout = stdout_rx.recv_timeout(PIPE_READER_WAIT).unwrap_or_default();
+    let stderr = stderr_rx.recv_timeout(PIPE_READER_WAIT).unwrap_or_default();
     Ok(CommandOutput {
         success: status.success(),
         stdout: decode_command_output(&stdout),

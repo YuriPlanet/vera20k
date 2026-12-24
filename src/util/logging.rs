@@ -436,6 +436,12 @@ struct QueueStats {
     ever_error_overflow: AtomicBool,
     /// First stderr notice for a failed emergency append.
     emergency_failed: AtomicBool,
+    /// Failed log file writes or flushes; the records may be missing on disk.
+    write_failures: AtomicU64,
+    /// Records in batches whose `RollingFile::write_lines` returned an error.
+    lost_write_lines: AtomicU64,
+    /// The emergency log reached its size cap and stopped accepting lines.
+    emergency_capped: AtomicBool,
 }
 
 /// Bounded queues and counters shared by logging threads and the writer.
@@ -513,14 +519,30 @@ impl LogQueues {
         self.stats
             .ever_error_overflow
             .store(true, Ordering::Release);
-        if append_emergency(&self.emergency_path, line).is_err() {
-            if !self.stats.emergency_failed.swap(true, Ordering::AcqRel) {
-                let _ = writeln!(
-                    io::stderr(),
-                    "VERA20k could not write the emergency log {}; writing records to stderr",
-                    self.emergency_path.display()
-                );
+        let emitted = match append_emergency(&self.emergency_path, line) {
+            Ok(true) => true,
+            Ok(false) => {
+                if !self.stats.emergency_capped.swap(true, Ordering::AcqRel) {
+                    let _ = writeln!(
+                        io::stderr(),
+                        "VERA20k emergency log {} reached its 1 MiB limit; further overflow records go to stderr",
+                        self.emergency_path.display()
+                    );
+                }
+                false
             }
+            Err(error) => {
+                if !self.stats.emergency_failed.swap(true, Ordering::AcqRel) {
+                    let _ = writeln!(
+                        io::stderr(),
+                        "VERA20k could not write the emergency log {}: {error}; writing records to stderr",
+                        self.emergency_path.display()
+                    );
+                }
+                false
+            }
+        };
+        if !emitted {
             let _ = writeln!(io::stderr(), "{}", line.trim_end());
         }
     }
@@ -665,7 +687,9 @@ impl LineWriter {
     }
 }
 
-fn append_emergency(path: &Path, line: &str) -> io::Result<()> {
+/// Append one record directly. `Ok(false)` means the file already reached its
+/// per-run size cap and the caller must report the record elsewhere.
+fn append_emergency(path: &Path, line: &str) -> io::Result<bool> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -679,10 +703,11 @@ fn append_emergency(path: &Path, line: &str) -> io::Result<()> {
     let mut file = OpenOptions::new().create(true).append(true).open(path)?;
     let existing = file.metadata()?.len();
     if existing.saturating_add(data.len() as u64) > EMERGENCY_LOG_MAX_BYTES {
-        return Ok(());
+        return Ok(false);
     }
     file.write_all(&data)?;
-    file.flush()
+    file.flush()?;
+    Ok(true)
 }
 
 fn flush_output(
@@ -690,8 +715,11 @@ fn flush_output(
     tail: &mut Option<crate::util::crash::TailMirror>,
     last_flush: &mut Instant,
     dirty: &mut bool,
+    queues: &LogQueues,
 ) {
+    let _flushing = crate::util::observability::LogFlushGuard::enter();
     if let Err(error) = file.flush() {
+        queues.stats.write_failures.fetch_add(1, Ordering::Relaxed);
         let _ = writeln!(io::stderr(), "Could not flush the log file: {error}");
     }
     if let Some(tail) = tail.as_mut() {
@@ -785,6 +813,11 @@ fn run_writer(
             match file.write_lines(&records) {
                 Ok(()) => write_error_reported = false,
                 Err(error) => {
+                    queues.stats.write_failures.fetch_add(1, Ordering::Relaxed);
+                    queues
+                        .stats
+                        .lost_write_lines
+                        .fetch_add(records.len() as u64, Ordering::Relaxed);
                     if !write_error_reported {
                         write_error_reported = true;
                         let _ = writeln!(
@@ -809,7 +842,7 @@ fn run_writer(
             crate::util::observability::bump_log_writer();
             dirty = true;
             if urgent {
-                flush_output(&mut file, &mut tail, &mut last_flush, &mut dirty);
+                flush_output(&mut file, &mut tail, &mut last_flush, &mut dirty, queues);
             }
         }
 
@@ -819,7 +852,7 @@ fn run_writer(
                 .map(|(target, _)| written >= *target)
                 .collect();
             if ready.iter().any(|ready| *ready) {
-                flush_output(&mut file, &mut tail, &mut last_flush, &mut dirty);
+                flush_output(&mut file, &mut tail, &mut last_flush, &mut dirty, queues);
             }
             let mut remaining = Vec::with_capacity(flush_requests.len());
             for ((target, ack), is_ready) in flush_requests.into_iter().zip(ready) {
@@ -833,11 +866,11 @@ fn run_writer(
         }
 
         if dirty && last_flush.elapsed() >= WRITER_FLUSH_INTERVAL {
-            flush_output(&mut file, &mut tail, &mut last_flush, &mut dirty);
+            flush_output(&mut file, &mut tail, &mut last_flush, &mut dirty, queues);
         }
 
         if stop_ack.is_some() && lines == 0 && notices == 0 {
-            flush_output(&mut file, &mut tail, &mut last_flush, &mut dirty);
+            flush_output(&mut file, &mut tail, &mut last_flush, &mut dirty, queues);
             for (_, pending) in flush_requests.drain(..) {
                 let _ = pending.send(());
             }
@@ -1138,21 +1171,34 @@ pub fn init_memory_logger(
 pub struct LogIntegrity {
     pub dropped: u64,
     pub error_overflow: bool,
+    /// Log file write or flush failures; the affected records may be missing.
+    pub write_failures: u64,
+    /// Records in batches whose file write failed.
+    pub lost_write_lines: u64,
+    /// The emergency log stopped accepting records at its 1 MiB cap.
+    pub emergency_capped: bool,
 }
 
 impl LogIntegrity {
     pub fn incomplete(self) -> bool {
-        self.dropped > 0 || self.error_overflow
+        self.dropped > 0 || self.error_overflow || self.write_failures > 0 || self.emergency_capped
+    }
+}
+
+fn integrity_of(stats: &QueueStats) -> LogIntegrity {
+    LogIntegrity {
+        dropped: stats.total_dropped.load(Ordering::Relaxed),
+        error_overflow: stats.ever_error_overflow.load(Ordering::Relaxed),
+        write_failures: stats.write_failures.load(Ordering::Relaxed),
+        lost_write_lines: stats.lost_write_lines.load(Ordering::Relaxed),
+        emergency_capped: stats.emergency_capped.load(Ordering::Relaxed),
     }
 }
 
 pub fn log_integrity() -> LogIntegrity {
     LOG_QUEUE_STATS
         .get()
-        .map_or_else(LogIntegrity::default, |stats| LogIntegrity {
-            dropped: stats.total_dropped.load(Ordering::Relaxed),
-            error_overflow: stats.ever_error_overflow.load(Ordering::Relaxed),
-        })
+        .map_or_else(LogIntegrity::default, |stats| integrity_of(stats))
 }
 
 /// Bytes of log lines the file writer has accepted for this process.
@@ -1186,7 +1232,7 @@ pub(crate) fn write_watchdog_emergency(message: &str) {
     );
     match EMERGENCY_LOG.get() {
         Some(path) => {
-            if append_emergency(path, &line).is_err() {
+            if !matches!(append_emergency(path, &line), Ok(true)) {
                 let _ = writeln!(io::stderr(), "{}", line.trim_end());
             }
         }
@@ -1562,9 +1608,10 @@ mod tests {
     use crate::util::time::Instant;
 
     use super::{
-        EMERGENCY_LOG_MAX_BYTES, Filter, KEPT_LOG_RUNS, LogOnce, LogQueues, LogRing, RateLimited,
-        RollingFile, append_emergency, archive_live_log, claim_exception_dump, crash_session_name,
-        format_log_line, prune_old_logs, utc_timestamp, utc_timestamp_millis,
+        EMERGENCY_LOG_MAX_BYTES, Filter, KEPT_LOG_RUNS, LogOnce, LogQueues, LogRing, QueueStats,
+        RateLimited, RollingFile, append_emergency, archive_live_log, claim_exception_dump,
+        crash_session_name, format_log_line, integrity_of, prune_old_logs, utc_timestamp,
+        utc_timestamp_millis,
     };
 
     #[test]
@@ -2071,14 +2118,35 @@ mod tests {
         let emergency = dir.join("ra2-emergency.log");
         let line = format!("{}\n", "x".repeat(1023));
         let enough = EMERGENCY_LOG_MAX_BYTES as usize / line.len() + 5;
+        let mut last = true;
         for _ in 0..enough {
-            append_emergency(&emergency, &line).unwrap();
+            last = append_emergency(&emergency, &line).unwrap();
         }
+        assert!(!last, "the last append is reported as capped");
         assert_eq!(
             std::fs::metadata(&emergency).unwrap().len(),
             EMERGENCY_LOG_MAX_BYTES
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn write_failures_and_the_emergency_cap_mark_the_log_incomplete() {
+        let stats = QueueStats::default();
+        assert!(!integrity_of(&stats).incomplete());
+
+        stats.write_failures.store(1, Ordering::Relaxed);
+        stats.lost_write_lines.store(7, Ordering::Relaxed);
+        let integrity = integrity_of(&stats);
+        assert!(integrity.incomplete());
+        assert_eq!(integrity.write_failures, 1);
+        assert_eq!(integrity.lost_write_lines, 7);
+
+        let capped = QueueStats::default();
+        capped.emergency_capped.store(true, Ordering::Relaxed);
+        let integrity = integrity_of(&capped);
+        assert!(integrity.incomplete());
+        assert!(integrity.emergency_capped);
     }
 
     #[test]

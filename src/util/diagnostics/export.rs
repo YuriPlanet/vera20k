@@ -16,6 +16,13 @@ const ARCHIVE_LIMIT: usize = 5;
 const CRASH_RUN_LIMIT: usize = 3;
 const MAX_TEXT_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_ENV_VALUE_CHARS: usize = 240;
+/// Total payload budget for one diagnostics package. Text metadata is written
+/// after the payload and gets a small reserve so the package stays under the
+/// advertised cap even when every collected file would otherwise fit exactly.
+const MAX_PACKAGE_BYTES: u64 = 256 * 1024 * 1024;
+const PACKAGE_METADATA_RESERVE: u64 = 128 * 1024;
+const MAX_OMITTED_ENTRIES: usize = 64;
+const LOG_STREAMS: [&str; 2] = ["ra2", "map-picture"];
 
 /// What the CLI returns on success; printed as one JSON line.
 #[derive(Debug, Clone)]
@@ -148,6 +155,10 @@ pub fn export_diagnostics(
         root: destination.clone(),
         home,
         files: BTreeMap::new(),
+        bytes: 0,
+        limit: MAX_PACKAGE_BYTES - PACKAGE_METADATA_RESERVE,
+        omitted: Vec::new(),
+        omitted_count: 0,
     };
 
     collect_logs(log_dir, &mut writer)?;
@@ -158,7 +169,13 @@ pub fn export_diagnostics(
     }
     writer.write_text("environment.txt", &environment_summary())?;
     writer.write_text("settings-summary.txt", &settings_summary(log_dir))?;
-    writer.write_text("README.txt", &package_readme(include_replay))?;
+    let readme = package_readme(
+        include_replay,
+        &writer.omitted,
+        writer.omitted_count,
+        MAX_PACKAGE_BYTES / (1024 * 1024),
+    );
+    writer.write_text("README.txt", &readme)?;
 
     let files: Vec<String> = writer.files.keys().cloned().collect();
     let size_bytes = writer.files.values().sum();
@@ -191,6 +208,11 @@ struct PackageWriter {
     root: PathBuf,
     home: Option<PathBuf>,
     files: BTreeMap<String, u64>,
+    bytes: u64,
+    /// Payload budget, leaving [`PACKAGE_METADATA_RESERVE`] for metadata files.
+    limit: u64,
+    omitted: Vec<(String, u64)>,
+    omitted_count: usize,
 }
 
 impl PackageWriter {
@@ -199,7 +221,22 @@ impl PackageWriter {
         self.write_bytes(relative, sanitized.as_bytes())
     }
 
+    fn fits(&self, relative: &str, size: u64) -> bool {
+        relative == "README.txt" || self.bytes.saturating_add(size) <= self.limit
+    }
+
+    fn note_omitted(&mut self, relative: &str, size: u64) {
+        self.omitted_count += 1;
+        if self.omitted.len() < MAX_OMITTED_ENTRIES {
+            self.omitted.push((relative.replace('\\', "/"), size));
+        }
+    }
+
     fn write_bytes(&mut self, relative: &str, bytes: &[u8]) -> Result<(), String> {
+        if !self.fits(relative, bytes.len() as u64) {
+            self.note_omitted(relative, bytes.len() as u64);
+            return Ok(());
+        }
         let path = self.root.join(relative);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
@@ -207,12 +244,25 @@ impl PackageWriter {
         }
         std::fs::write(&path, bytes)
             .map_err(|error| format!("could not write {}: {error}", path.display()))?;
-        self.files
-            .insert(relative.replace('\\', "/"), bytes.len() as u64);
+        let normalized = relative.replace('\\', "/");
+        let size = bytes.len() as u64;
+        if let Some(previous) = self.files.insert(normalized, size) {
+            self.bytes = self.bytes.saturating_sub(previous).saturating_add(size);
+        } else {
+            self.bytes = self.bytes.saturating_add(size);
+        }
         Ok(())
     }
 
     fn copy_file(&mut self, source: &Path, relative: &str) -> Result<(), String> {
+        let size = std::fs::metadata(source)
+            .map_err(|error| format!("could not read {}: {error}", source.display()))?
+            .len();
+        if !self.fits(relative, size) {
+            // Do not load a large replay or minidump into memory only to skip it.
+            self.note_omitted(relative, size);
+            return Ok(());
+        }
         let bytes = std::fs::read(source)
             .map_err(|error| format!("could not read {}: {error}", source.display()))?;
         if is_text_path(source) {
@@ -255,10 +305,12 @@ fn recent_files(dir: &Path, predicate: impl Fn(&Path) -> bool, limit: usize) -> 
 }
 
 fn collect_logs(log_dir: &Path, writer: &mut PackageWriter) -> Result<(), String> {
-    for name in ["ra2.log", "ra2-emergency.log"] {
-        let source = log_dir.join(name);
-        if source.is_file() {
-            writer.copy_file(&source, &format!("logs/{name}"))?;
+    for stream in LOG_STREAMS {
+        for name in [format!("{stream}.log"), format!("{stream}-emergency.log")] {
+            let source = log_dir.join(&name);
+            if source.is_file() {
+                writer.copy_file(&source, &format!("logs/{name}"))?;
+            }
         }
     }
     let archives = recent_files(
@@ -266,7 +318,12 @@ fn collect_logs(log_dir: &Path, writer: &mut PackageWriter) -> Result<(), String
         |path| {
             path.file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("ra2-") && name.ends_with(".log.gz"))
+                .is_some_and(|name| {
+                    name.ends_with(".log.gz")
+                        && LOG_STREAMS
+                            .iter()
+                            .any(|stream| name.starts_with(&format!("{stream}-")))
+                })
         },
         ARCHIVE_LIMIT,
     );
@@ -366,7 +423,16 @@ fn collect_crash_tree(
         return Ok(());
     };
     let mut entries: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
-    entries.sort();
+    // Keep small text evidence (report.txt, signal.txt, tail) ahead of the
+    // minidump when the package payload budget forces something to be omitted.
+    entries.sort_by(|left, right| {
+        let dump = |path: &Path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name == "minidump.dmp")
+        };
+        dump(left).cmp(&dump(right)).then_with(|| left.cmp(right))
+    });
     for path in entries {
         let Ok(meta) = std::fs::symlink_metadata(&path) else {
             continue;
@@ -416,8 +482,16 @@ fn copy_replay_reference(dir: &Path, writer: &mut PackageWriter) -> Result<(), S
     let Some(name) = replay_path.file_name().and_then(|name| name.to_str()) else {
         return Ok(());
     };
+    let relative = format!("replays/{name}");
+    let size = std::fs::metadata(&replay_path)
+        .map_err(|error| format!("could not read replay {}: {error}", replay_path.display()))?
+        .len();
+    if !writer.fits(&relative, size) {
+        writer.note_omitted(&relative, size);
+        return Ok(());
+    }
     writer.write_bytes(
-        &format!("replays/{name}"),
+        &relative,
         &std::fs::read(&replay_path)
             .map_err(|error| format!("could not read replay {}: {error}", replay_path.display()))?,
     )
@@ -539,25 +613,47 @@ pub(crate) fn summarize_settings(ini: &str) -> String {
     out
 }
 
-fn package_readme(include_replay: bool) -> String {
+fn package_readme(
+    include_replay: bool,
+    omitted: &[(String, u64)],
+    omitted_count: usize,
+    cap_mib: u64,
+) -> String {
     let replay_note = if include_replay {
-        "Replay files were included because --include-replay was given."
+        "Replay files were included unless the package size cap left no room."
     } else {
         "Replay data is not included; a crash report records only its path."
     };
-    format!(
+    let mut readme = format!(
         "VERA20k diagnostics package\n\
          \n\
-         Contents: current and recent logs, session records, recent crashes (up to {CRASH_RUN_LIMIT}),\n\
+         Contents: current and recent logs for ra2 and map-picture (up to {ARCHIVE_LIMIT} archives total),\n\
+         session records, recent crashes (up to {CRASH_RUN_LIMIT}),\n\
          system.txt files, environment.txt and settings-summary.txt.\n\
          {replay_note}\n\
+         The package payload is capped at {cap_mib} MiB; files that would exceed it are omitted.\n\
          \n\
          Privacy: home-directory prefixes are replaced with ~; Authorization/Bearer values,\n\
          launch tickets, relay grants and token/password fields are replaced with <redacted>.\n\
          VERA.INI is not copied whole: only selected graphics/audio/network fields are kept.\n\
          Minidumps are binary and are copied as-is; review the package before sharing it.\n\
          Nothing is uploaded automatically.\n"
-    )
+    );
+    if omitted_count > 0 {
+        readme.push_str(&format!(
+            "\nOmitted to keep the package under {cap_mib} MiB ({omitted_count} files):\n"
+        ));
+        for (relative, size) in omitted {
+            readme.push_str(&format!("- {relative} ({size} bytes)\n"));
+        }
+        if omitted_count > omitted.len() {
+            readme.push_str(&format!(
+                "- ... and {} more\n",
+                omitted_count - omitted.len()
+            ));
+        }
+    }
+    readme
 }
 
 // --- Redaction -----------------------------------------------------------
@@ -1117,6 +1213,38 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
     }
 
     #[test]
+    fn package_writer_caps_payload_and_lists_omitted_files_in_readme() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let root = temp.path().join("pkg");
+        let source_dir = temp.path().join("src");
+        std::fs::create_dir_all(&source_dir).unwrap();
+        let first = source_dir.join("first.dmp");
+        let second = source_dir.join("second.dmp");
+        std::fs::write(&first, [1u8; 6]).unwrap();
+        std::fs::write(&second, [2u8; 6]).unwrap();
+        let mut writer = PackageWriter {
+            root: root.clone(),
+            home: None,
+            files: BTreeMap::new(),
+            bytes: 0,
+            limit: 10,
+            omitted: Vec::new(),
+            omitted_count: 0,
+        };
+        writer.copy_file(&first, "first.dmp").unwrap();
+        writer.copy_file(&second, "second.dmp").unwrap();
+        assert!(writer.files.contains_key("first.dmp"));
+        assert!(!writer.files.contains_key("second.dmp"));
+        assert!(!root.join("second.dmp").exists());
+        assert_eq!(writer.omitted, vec![("second.dmp".to_owned(), 6)]);
+        let readme = package_readme(false, &writer.omitted, writer.omitted_count, 1);
+        writer.write_text("README.txt", &readme).unwrap();
+        let text = std::fs::read_to_string(root.join("README.txt")).unwrap();
+        assert!(text.contains("Omitted to keep the package under 1 MiB"));
+        assert!(text.contains("- second.dmp (6 bytes)"));
+    }
+
+    #[test]
     fn export_builds_redacted_package_with_expected_layout() {
         let temp = tempfile::tempdir().expect("temp dir");
         let log_dir = temp.path().join("logs");
@@ -1124,6 +1252,16 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         std::fs::write(
             log_dir.join("ra2.log"),
             format!("line\n[{HOME}\\game] Authorization: Bearer secret-token\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            log_dir.join("map-picture.log"),
+            format!("helper\n[{HOME}\\game] token=helper-secret\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            log_dir.join("map-picture-emergency.log"),
+            "emergency helper line\n",
         )
         .unwrap();
         std::fs::write(
@@ -1164,6 +1302,15 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         let copied_log = std::fs::read_to_string(out.join("logs/ra2.log")).unwrap();
         assert!(!copied_log.contains("secret-token"));
         assert!(copied_log.contains("Authorization: <redacted>"));
+        assert!(report.files.contains(&"logs/map-picture.log".to_owned()));
+        assert!(
+            report
+                .files
+                .contains(&"logs/map-picture-emergency.log".to_owned())
+        );
+        let copied_helper = std::fs::read_to_string(out.join("logs/map-picture.log")).unwrap();
+        assert!(!copied_helper.contains("helper-secret"));
+        assert!(copied_helper.contains("<redacted>"));
         let copied_session = std::fs::read_to_string(out.join("logs/session.json")).unwrap();
         assert!(!copied_session.contains(HOME_UNIX));
         let settings = std::fs::read_to_string(out.join("settings-summary.txt")).unwrap();

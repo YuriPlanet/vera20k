@@ -59,6 +59,10 @@ pub fn init_logging() -> Option<PathBuf> {
             STARTUP_REFUSED.store(true, std::sync::atomic::Ordering::Release);
             eprintln!("VERA20k is already running");
             crate::util::single_instance::raise_existing_window(crate::app::WINDOW_TITLE);
+            if is_interactive_invocation(&args) {
+                crate::i18n::init(None, None);
+                crate::app::system_dialog::report_already_running();
+            }
             return None;
         }
         Err(err) => {
@@ -261,6 +265,15 @@ pub fn run_with_loop_and_entry(
     run_with(launch_mode, app_bundle, event_loop, mod_switch).map(|end| end.status)
 }
 
+/// Whether these process arguments would open an interactive game window, so
+/// a single-instance refusal may show a dialog instead of only stderr.
+fn is_interactive_invocation(args: &[OsString]) -> bool {
+    let Ok((_, args)) = crate::app::mods::take_switch(args.to_vec()) else {
+        return false;
+    };
+    matches!(parse_launch_args(args), Ok(AppLaunchMode::Interactive(_)))
+}
+
 fn should_mark_session_clean(armed: bool, panicking: bool) -> bool {
     armed && !panicking
 }
@@ -445,9 +458,19 @@ pub fn finish(result: Result<RunEnd>) -> Result<i32> {
 
 #[cfg(all(test, tests_root))]
 mod tests {
-    use super::{run_with_args, should_mark_session_clean};
+    use super::{is_interactive_invocation, run_with_args, should_mark_session_clean};
     use std::ffi::OsString;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn only_an_interactive_launch_shows_the_already_running_dialog() {
+        assert!(is_interactive_invocation(&[]));
+        assert!(!is_interactive_invocation(&[OsString::from("-SPAWN")]));
+        assert!(!is_interactive_invocation(&[OsString::from("--replay")]));
+        assert!(!is_interactive_invocation(&[OsString::from(
+            "--shell-capture"
+        )]));
+    }
 
     #[test]
     fn an_unwinding_run_does_not_mark_its_session_clean() {

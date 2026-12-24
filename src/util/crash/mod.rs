@@ -422,10 +422,13 @@ fn build_report(runtime: &Runtime, event: &str, dump_status: &str, panic_summary
     ));
     let integrity = crate::util::logging::log_integrity();
     report.push_str(&format!(
-        "log_incomplete={}\nlog_dropped_records={}\nlog_error_overflow={}\n",
+        "log_incomplete={}\nlog_dropped_records={}\nlog_error_overflow={}\nlog_write_failures={}\nlog_lost_write_lines={}\nlog_emergency_capped={}\n",
         integrity.incomplete(),
         integrity.dropped,
         integrity.error_overflow,
+        integrity.write_failures,
+        integrity.lost_write_lines,
+        integrity.emergency_capped,
     ));
     report.push_str("heartbeat=");
     report.push_str(&heartbeat);

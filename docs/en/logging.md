@@ -8,7 +8,11 @@ VERA20k folder (the working directory, or the app's data folder on Android):
   way during play. The 20 newest slices are kept.
 - `logs/ra2-emergency.log` — only created when a log queue overflowed or the
   log writer thread failed. Records here were written directly, bypassing the
-  writer. It starts fresh on each launch and stops at 1 MiB per run.
+  writer. It starts fresh on each launch and stops at 1 MiB per run; records
+  that do not fit go to stderr and are reported in the crash report.
+- `logs/map-picture.log` and `logs/map-picture-emergency.log` — the hidden
+  `--map-picture` helper writes the same live log and emergency log under its
+  own name, isolated from the main game session.
 - `logs/session.json` and `logs/crashes/<run>/` — the current session marker
   and crash reports (`report.txt`, `meta.json`, `ra2-tail.log`, minidump on
   Windows where available). A session that did not exit cleanly is reported on
@@ -17,13 +21,15 @@ VERA20k folder (the working directory, or the app's data folder on Android):
 ## Native crash capture
 
 On Windows, fatal hardware faults (access violation, illegal instruction, stack
-overflow, integer divide-by-zero) are caught by both a first-chance vectored
-exception handler and the unhandled-exception filter, while Rust panics go
-through the panic hook. Only one path writes the report. The pre-started
-`--crash-helper` process writes `logs/crashes/<run>/minidump.dmp` and updates
-`signal.txt`/`report.txt`. `std::process::abort()` uses Windows fast-fail, which
-bypasses user-mode exception handlers: the next start still reports the unclean
-session, but no minidump is written.
+overflow, integer divide-by-zero) are caught by the unhandled-exception filter,
+while Rust panics go through the panic hook. No first-chance vectored exception
+handler is installed, so exceptions the application handles (for example a
+wasmtime trap) are not consumed by crash capture; only one path writes the
+report. The pre-started `--crash-helper` process writes
+`logs/crashes/<run>/minidump.dmp` and updates `signal.txt`/`report.txt`.
+`std::process::abort()` uses Windows fast-fail, which bypasses user-mode
+exception handlers: the next start still reports the unclean session, but no
+minidump is written.
 
 On Linux, macOS and Android, `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE` and
 `SIGABRT` are recorded by a signal handler in
@@ -141,16 +147,19 @@ stdout is exactly one JSON line:
 A human-readable summary goes to stderr; `--quiet` suppresses only that
 summary. Errors exit non-zero, print to stderr and leave stdout empty.
 
-The package collects the current `ra2.log`, up to five recent `.log.gz`
-archives (unpacked as redacted text), `ra2-emergency.log` when present,
-`session.json`/`*-session.json`, up to three recent crash directories
-(including minidumps), environment information, selected graphics/audio/network
-fields from `VERA.INI`, and a `README.txt` describing each item. Replay files
-are copied only with `--include-replay`; otherwise only a recorded path is
-kept. Home-directory prefixes are rewritten as `~`; `Authorization`/`Bearer`
-values, launch tickets, relay grants and token/password fields become
-`<redacted>`. Binary minidumps are copied as-is, so review the package before
-sharing it. Nothing is uploaded automatically.
+The package collects the current `ra2.log` and `map-picture.log`, their
+emergency logs when present, up to five recent `.log.gz` archives in total
+(unpacked as redacted text), `session.json`/`*-session.json`, up to three
+recent crash directories (including minidumps), environment information,
+selected graphics/audio/network fields from `VERA.INI`, and a `README.txt`
+describing each item. The payload is capped at 256 MiB; files that would
+exceed the cap are omitted and listed in `README.txt` (text evidence is kept
+ahead of minidumps). Replay files are copied only with `--include-replay`
+and within the same cap; otherwise only a recorded path is kept. Home-directory
+prefixes are rewritten as `~`; `Authorization`/`Bearer` values, launch tickets,
+relay grants and token/password fields become `<redacted>`. Binary minidumps
+are copied as-is, so review the package before sharing it. Nothing is uploaded
+automatically.
 
 ## Release symbols
 
@@ -166,14 +175,16 @@ the debug information separately and strip it from the shipped program:
 
 The archive is uploaded as the workflow artifact
 `symbols-vera20k-<version>-<platform>-<stamp>-<sha>` and kept for 90 days.
-Workflow artifacts follow the repository's access; do not attach them to a
-public release or issue. `metadata.json` records the target, version, build
+Workflow artifacts follow the repository's access; in this public repository
+they are downloadable workflow artifacts, so do not attach them to a release or
+issue. `metadata.json` records the target, version, build
 stamp, commit, and program and symbol SHA-256 values for the pre-signing build.
 Platform code-signing steps can change the executable bytes after collection;
 match symbols by their debug identifiers (PDB GUID, Mach-O UUID, or ELF debug
 data), which signing preserves. `README.txt` lists the matching commands.
 Installers never contain PDB, dSYM or `.debug` files. Symbols can expose source
-paths and internal names, so keep them private.
+paths and internal names; treat them as optional build artifacts rather than
+shipped files.
 
 ## Queue, flush and overflow
 
@@ -184,7 +195,15 @@ queue is full, `Info`, `Debug`, `Warning` and `Trace` records are dropped and th
 next batch writes `dropped N log records (log queue full)`. If the priority
 queue is full, the error is appended directly to `logs/ra2-emergency.log` and the
 log later notes `error queue overflowed`; crash reports then carry
-`log_incomplete=true`, `log_dropped_records` and `log_error_overflow`.
+`log_incomplete=true`, `log_dropped_records` and `log_error_overflow`. When
+the emergency file reaches its 1 MiB cap, further overflow records are written
+to stderr and the report sets `log_emergency_capped=true`.
+
+Failed log file writes and flushes are counted in the crash report as
+`log_write_failures` and `log_lost_write_lines`; either failure makes
+`log_incomplete=true`. The watchdog also writes an emergency alert when the
+log writer is stuck in a flush for more than two seconds, even if the queue is
+empty.
 
 On normal shutdown a flush waits at most two seconds; the panic hook waits up to
 five seconds per flush. A media failure or a stuck disk therefore cannot stop

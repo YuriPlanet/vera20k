@@ -123,12 +123,9 @@ struct CrashShared {
 }
 
 type UnhandledExceptionFilter = Option<unsafe extern "system" fn(*mut ExceptionPointers) -> i32>;
-type VectoredExceptionHandler = Option<unsafe extern "system" fn(*mut ExceptionPointers) -> i32>;
 
 unsafe extern "system" {
     fn SetUnhandledExceptionFilter(filter: UnhandledExceptionFilter) -> UnhandledExceptionFilter;
-    fn AddVectoredExceptionHandler(first: u32, handler: VectoredExceptionHandler) -> *mut c_void;
-    fn IsDebuggerPresent() -> i32;
     fn GetCurrentThreadId() -> u32;
     fn GetCurrentProcess() -> *mut c_void;
     fn GetCurrentProcessId() -> u32;
@@ -582,32 +579,6 @@ fn exception_details(info: *mut ExceptionPointers) -> (u32, *mut c_void) {
     }
 }
 
-/// Fatal hardware/OS faults that an exception handler should not recover from.
-/// First-chance debugger breaks and application-defined exceptions stay out.
-fn is_fatal_exception(code: u32) -> bool {
-    matches!(
-        code,
-        0xC000_0005 // EXCEPTION_ACCESS_VIOLATION
-            | 0xC000_0006 // EXCEPTION_IN_PAGE_ERROR
-            | 0xC000_001D // EXCEPTION_ILLEGAL_INSTRUCTION
-            | 0xC000_008C // EXCEPTION_ARRAY_BOUNDS_EXCEEDED
-            | 0xC000_0094 // EXCEPTION_INT_DIVIDE_BY_ZERO
-            | 0xC000_0095 // EXCEPTION_INT_OVERFLOW
-            | 0xC000_0096 // EXCEPTION_PRIV_INSTRUCTION
-            | 0xC000_00FD // EXCEPTION_STACK_OVERFLOW
-    )
-}
-
-unsafe extern "system" fn vectored_exception_handler(info: *mut ExceptionPointers) -> i32 {
-    let (code, _) = exception_details(info);
-    // Under a debugger the debugger owns first-chance exceptions, as it does
-    // the unhandled filter; do not turn its handled probes into crash dumps.
-    if unsafe { IsDebuggerPresent() } == 0 && is_fatal_exception(code) {
-        unsafe { capture_exception(info) };
-    }
-    EXCEPTION_CONTINUE_SEARCH
-}
-
 unsafe extern "system" fn unhandled_exception_filter(info: *mut ExceptionPointers) -> i32 {
     unsafe { capture_exception(info) };
     EXCEPTION_CONTINUE_SEARCH
@@ -625,10 +596,9 @@ unsafe fn capture_exception(info: *mut ExceptionPointers) {
         // hold it here until the process goes away rather than racing it.
         Err(CAPTURE_RUNNING) => loop {
             unsafe {
-                Sleep(1000);
+                Sleep(INFINITE);
             }
         },
-        // VEH and UEF both reached this exception; only one writes it.
         Err(_) => return,
     }
     let (code, address) = exception_details(info);
@@ -803,9 +773,9 @@ pub fn install(crash_dir: &Path) {
     }
     let _ = spawn_helper(crash_dir);
     unsafe {
-        // Some Windows configurations never call the unhandled filter. The
-        // first-chance vectored handler covers those; both share one capture.
-        let _ = AddVectoredExceptionHandler(1, Some(vectored_exception_handler));
+        // Only the unhandled filter: a first-chance vectored handler would also
+        // see exceptions the application handles (for example wasmtime traps)
+        // and consume this run's single capture.
         let _ = SetUnhandledExceptionFilter(Some(unhandled_exception_filter));
     }
 }
@@ -952,31 +922,6 @@ mod tests {
         assert_eq!(std::mem::offset_of!(CrashShared, dump_flags), OFF_FLAGS);
         assert_eq!(std::mem::offset_of!(CrashShared, last_error), OFF_ERROR);
         assert_eq!(std::mem::offset_of!(CrashShared, dump_size), OFF_SIZE);
-    }
-
-    #[test]
-    fn fatal_exception_classification_covers_native_faults_only() {
-        for code in [
-            0xC000_0005, // access violation
-            0xC000_0006, // in-page error
-            0xC000_001D, // illegal instruction
-            0xC000_008C, // array bounds
-            0xC000_0094, // integer divide by zero
-            0xC000_0095, // integer overflow
-            0xC000_0096, // privileged instruction
-            0xC000_00FD, // stack overflow
-        ] {
-            assert!(is_fatal_exception(code), "fatal code {code:#x}");
-        }
-        for code in [
-            0,
-            0x8000_0003, // breakpoint
-            0x8000_0004, // single step
-            0xC000_0008, // invalid handle
-            0xE06D_7363, // C++ exception
-        ] {
-            assert!(!is_fatal_exception(code), "non-fatal code {code:#x}");
-        }
     }
 
     #[test]

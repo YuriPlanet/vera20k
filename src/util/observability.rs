@@ -154,6 +154,8 @@ struct Heartbeats {
     sim_ticks: AtomicCounter,
     audio_state: AtomicU8,
     log_writer_seq: AtomicCounter,
+    log_flush_active: AtomicBool,
+    log_flush_since: AtomicStamp,
 }
 
 impl Heartbeats {
@@ -175,6 +177,8 @@ impl Heartbeats {
             sim_ticks: AtomicCounter::new(0),
             audio_state: AtomicU8::new(AudioState::Starting as u8),
             log_writer_seq: AtomicCounter::new(0),
+            log_flush_active: AtomicBool::new(false),
+            log_flush_since: AtomicStamp::new(0),
         }
     }
 
@@ -184,6 +188,8 @@ impl Heartbeats {
         let handoff_outstanding = self.handoff_active.load(Ordering::Acquire);
         let acquire_active = self.acquire_active.load(Ordering::Acquire);
         let sim_running = self.sim_running.load(Ordering::Acquire);
+        let log_flush_active = self.log_flush_active.load(Ordering::Acquire);
+        let log_writer_seq = read_counter(&self.log_writer_seq);
         StallSnapshot {
             main_phase,
             main_turn_age_ns: elapsed_ns(now, load_stamp(&self.main_turn)),
@@ -216,7 +222,13 @@ impl Heartbeats {
                 0
             },
             audio_state: AudioState::from_u8(self.audio_state.load(Ordering::Relaxed)),
-            log_writer_seq: read_counter(&self.log_writer_seq),
+            log_writer_seq,
+            log_flush_active,
+            log_flush_age_ns: if log_flush_active {
+                elapsed_ns(now, load_stamp(&self.log_flush_since))
+            } else {
+                0
+            },
         }
     }
 }
@@ -339,7 +351,9 @@ pub fn heartbeat_json() -> String {
             "\"sim_age_ns\":{},",
             "\"sim_progress_age_ns\":{},",
             "\"audio_state\":\"{}\",",
-            "\"log_writer_seq\":{}",
+            "\"log_writer_seq\":{},",
+            "\"log_flush_active\":{},",
+            "\"log_flush_age_ns\":{}",
             "}}"
         ),
         snapshot.main_phase.label(),
@@ -358,6 +372,8 @@ pub fn heartbeat_json() -> String {
         snapshot.sim_progress_age_ns,
         snapshot.audio_state.label(),
         snapshot.log_writer_seq,
+        snapshot.log_flush_active,
+        snapshot.log_flush_age_ns,
     )
 }
 
@@ -486,6 +502,27 @@ pub fn set_sim_expected_long(expected: bool) {
         .store(expected, Ordering::Release);
 }
 
+/// Keeps `sim_expected_long` set for one synchronous long operation (for
+/// example a fresh map load), restoring the previous value on return or panic.
+pub struct SimExpectedLongGuard {
+    previous: bool,
+}
+
+impl SimExpectedLongGuard {
+    pub fn enter() -> Self {
+        let previous = HEARTBEATS.sim_expected_long.swap(true, Ordering::AcqRel);
+        Self { previous }
+    }
+}
+
+impl Drop for SimExpectedLongGuard {
+    fn drop(&mut self) {
+        HEARTBEATS
+            .sim_expected_long
+            .store(self.previous, Ordering::Release);
+    }
+}
+
 /// Audio state at startup; diagnostic context only.
 pub fn set_audio_state(state: AudioState) {
     HEARTBEATS.audio_state.store(state as u8, Ordering::Relaxed);
@@ -494,6 +531,33 @@ pub fn set_audio_state(state: AudioState) {
 /// Called by the log writer after each batch.
 pub fn bump_log_writer() {
     bump_counter(&HEARTBEATS.log_writer_seq);
+}
+
+/// Marks the log writer as blocked in a flush until this guard drops, so the
+/// watchdog can report a stuck flush even when the queue itself is empty.
+pub struct LogFlushGuard {
+    previous: bool,
+}
+
+impl LogFlushGuard {
+    pub fn enter() -> Self {
+        let previous = HEARTBEATS.log_flush_active.load(Ordering::Acquire);
+        if !previous {
+            // Stamp before publishing `active` so a snapshot can never see an
+            // active flush with the previous flush's stale start time.
+            store_stamp(&HEARTBEATS.log_flush_since, now_stamp());
+            HEARTBEATS.log_flush_active.store(true, Ordering::Release);
+        }
+        Self { previous }
+    }
+}
+
+impl Drop for LogFlushGuard {
+    fn drop(&mut self) {
+        if !self.previous {
+            HEARTBEATS.log_flush_active.store(false, Ordering::Release);
+        }
+    }
 }
 
 /// Thresholds for classifying a stalled main loop.
@@ -540,6 +604,8 @@ pub struct StallSnapshot {
     pub sim_progress_age_ns: u64,
     pub audio_state: AudioState,
     pub log_writer_seq: u64,
+    pub log_flush_active: bool,
+    pub log_flush_age_ns: u64,
 }
 
 impl StallSnapshot {
@@ -562,6 +628,8 @@ impl StallSnapshot {
             sim_progress_age_ns: 0,
             audio_state: AudioState::Active,
             log_writer_seq: 0,
+            log_flush_active: false,
+            log_flush_age_ns: 0,
         }
         .with_age(now)
     }
@@ -770,6 +838,9 @@ impl WatchdogTracker {
 }
 
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+const LOG_WRITER_STALL_WATCH: Duration = Duration::from_secs(2);
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 struct WatchdogHandle {
     stop: Arc<(Mutex<bool>, Condvar)>,
     finished: Arc<(Mutex<bool>, Condvar)>,
@@ -847,17 +918,29 @@ fn start_native_watchdog() {
                 }
                 let backlog = crate::util::logging::log_queue_backlog();
                 crate::util::diagnostics::tick_watchdog(monotonic_millis());
-                if backlog > 0 {
+                let stalled_flush = snapshot
+                    .log_flush_active
+                    .then_some(Duration::from_nanos(snapshot.log_flush_age_ns))
+                    .filter(|age| *age >= LOG_WRITER_STALL_WATCH);
+                if backlog > 0 || stalled_flush.is_some() {
                     let since = *log_backlog_since.get_or_insert(now);
-                    let stalled_for = now.saturating_duration_since(since);
+                    let stalled_for = stalled_flush
+                        .unwrap_or_else(|| now.saturating_duration_since(since));
                     let due = last_log_alert.is_none_or(|last| {
                         now.saturating_duration_since(last) >= thresholds.repeat
                     });
-                    if stalled_for >= Duration::from_secs(2) && due {
-                        let message = format!(
-                            "log writer stalled: {backlog} queued records pending for {:.1}s",
-                            stalled_for.as_secs_f64()
-                        );
+                    if stalled_for >= LOG_WRITER_STALL_WATCH && due {
+                        let message = match stalled_flush {
+                            Some(flush_age) => format!(
+                                "log writer stalled: flush in progress for {:.1}s ({backlog} queued records pending, writer seq {})",
+                                flush_age.as_secs_f64(),
+                                snapshot.log_writer_seq
+                            ),
+                            None => format!(
+                                "log writer stalled: {backlog} queued records pending for {:.1}s",
+                                stalled_for.as_secs_f64()
+                            ),
+                        };
                         // The writer thread itself may be the stalled component;
                         // bypass it so the report reaches disk.
                         crate::util::logging::write_watchdog_emergency(&message);
@@ -1072,6 +1155,38 @@ mod tests {
         );
         assert!(elapsed >= Duration::from_millis(30));
         assert!(elapsed < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn expected_long_guard_restores_the_flag_after_drop() {
+        set_sim_expected_long(false);
+        {
+            let _guard = SimExpectedLongGuard::enter();
+            assert!(super::snapshot().sim_expected_long);
+        }
+        assert!(!super::snapshot().sim_expected_long);
+
+        // A guard nested inside an already expected-long operation keeps the
+        // outer declaration alive.
+        set_sim_expected_long(true);
+        {
+            let _guard = SimExpectedLongGuard::enter();
+            assert!(super::snapshot().sim_expected_long);
+        }
+        assert!(super::snapshot().sim_expected_long);
+        set_sim_expected_long(false);
+    }
+
+    #[test]
+    fn log_flush_guard_marks_a_flush_in_progress_until_dropped() {
+        assert!(!super::snapshot().log_flush_active);
+        {
+            let _guard = LogFlushGuard::enter();
+            assert!(super::snapshot().log_flush_active);
+        }
+        let snapshot = super::snapshot();
+        assert!(!snapshot.log_flush_active);
+        assert_eq!(snapshot.log_flush_age_ns, 0);
     }
 
     #[test]

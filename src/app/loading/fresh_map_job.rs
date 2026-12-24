@@ -107,6 +107,10 @@ impl FreshMapLoadJob {
             .take()
             .ok_or_else(|| anyhow::anyhow!("fresh-map continuation already consumed"))?;
         log::debug!(target: "vera20k::loading_attempt", "phase_begin {}", continuation.label);
+        // A continuation slice is a synchronous long operation on the loading
+        // path (rules, theater, scenario objects); keep the watchdog from
+        // treating its runtime as an ordinary slow tick.
+        let _expected_long = crate::util::observability::SimExpectedLongGuard::enter();
         match (continuation.run)(services)? {
             FreshMapLoadStep::Continue(next) => {
                 self.next = Some(next);

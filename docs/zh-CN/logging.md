@@ -6,16 +6,21 @@ VERA20k 每次运行写一份当前日志。桌面版与 Android 位于 VERA20k 
 - `logs/ra2.log` —— 本次运行。启动时上一次日志会 gzip 切片为
   `logs/ra2-<UTC>.log.gz`；运行中超过 10 MB 也会同样切片，最多保留最新 20 份。
 - `logs/ra2-emergency.log` —— 仅在日志队列溢出或日志写入线程出错时产生。
-  这里的内容绕过写入线程直接追写；每次启动重新创建，单次运行最多 1 MiB。
+  这里的内容绕过写入线程直接追写；每次启动重新创建，单次运行最多 1 MiB，
+  放不下的记录改写 stderr，并在崩溃报告中标明。
+- `logs/map-picture.log` 与 `logs/map-picture-emergency.log` —— 隐藏的
+  `--map-picture` 辅助进程用同一个名字体系写自己的当前日志和应急日志，与主游戏
+  会话相互隔离。
 - `logs/session.json` 与 `logs/crashes/<run>/` —— 本次会话标记和崩溃报告
   （`report.txt`、`meta.json`、`ra2-tail.log`，Windows 可用时还有 minidump）。
   上次未正常退出的会话会在下次启动时报告。
 
 ## 原生崩溃捕获
 
-Windows 上，致命硬件异常（访问冲突、非法指令、栈溢出、整数除零）同时由首机会
-向量异常处理器（VEH）和未处理异常过滤器（UEF）接住，Rust panic 走 panic hook；
-同一次异常只有一条路径写报告。预启动的 `--crash-helper` 进程生成
+Windows 上，致命硬件异常（访问冲突、非法指令、栈溢出、整数除零）由未处理异常
+过滤器（UEF）接住，Rust panic 走 panic hook；不安装首机会向量异常处理器（VEH），
+因此应用自己会处理的异常（例如 wasmtime trap）不会被崩溃捕获吞掉，同一次异常也
+仍只有一条路径写报告。预启动的 `--crash-helper` 进程生成
 `logs/crashes/<run>/minidump.dmp` 并更新 `signal.txt`/`report.txt`。
 `std::process::abort()` 使用 Windows fast-fail，会绕过用户态异常处理器：下次启动
 仍能识别未正常退出，但不会生成 minidump。
@@ -115,13 +120,15 @@ vera20k --export-diagnostics [目录] [--quiet] [--include-replay]
 人类可读摘要写到 stderr；`--quiet` 只抑制该摘要。失败时返回非零退出码、错误写到
 stderr，stdout 不输出任何半截 JSON。
 
-诊断包收集当前 `ra2.log`、最近最多 5 份 `.log.gz` 归档（解压并脱敏为文本）、存在时
-的 `ra2-emergency.log`、`session.json`/`*-session.json`、最近最多 3 个崩溃目录（含
-minidump）、环境信息、`VERA.INI` 中选定的图形/音频/网络字段，以及说明各文件用途的
-`README.txt`。只有指定 `--include-replay` 才复制 replay 文件，否则只保留记录路径。
-家目录前缀替换为 `~`；`Authorization`/`Bearer` 值、launch ticket、relay grant 以及
-token/password 字段替换为 `<redacted>`。二进制 minidump 按原样复制，分享前请自行
-检查。诊断包不会自动上传。
+诊断包收集当前 `ra2.log` 与 `map-picture.log`、存在时各自的应急日志、最近最多
+5 份 `.log.gz` 归档（合计，解压并脱敏为文本）、`session.json`/`*-session.json`、
+最近最多 3 个崩溃目录（含 minidump）、环境信息、`VERA.INI` 中选定的图形/音频/
+网络字段，以及说明各文件用途的 `README.txt`。包内正文总量上限为 256 MiB；超出
+上限的文件会被省略并列出在 `README.txt` 中（优先保留文本证据，minidump 排在
+后面）。只有指定 `--include-replay` 才复制 replay 文件，并且同样受该上限约束；
+否则只保留记录路径。家目录前缀替换为 `~`；`Authorization`/`Bearer` 值、launch
+ticket、relay grant 以及 token/password 字段替换为 `<redacted>`。二进制 minidump
+按原样复制，分享前请自行检查。诊断包不会自动上传。
 
 ## 发布符号
 
@@ -135,12 +142,13 @@ token/password 字段替换为 `<redacted>`。二进制 minidump 按原样复制
 | Linux | `vera20k.debug`（由 `objcopy --only-keep-debug` 生成） | `addr2line -e vera20k.debug -f -C 0xADDRESS` |
 
 符号作为工作流产物 `symbols-vera20k-<version>-<platform>-<stamp>-<sha>` 上传，
-保留 90 天，访问范围随仓库权限；不要把它们附到公开 release 或 issue。
+保留 90 天；工作流产物的访问范围随仓库权限。本仓库是公开仓库，因此这些产物
+仍是可下载的工作流产物，但不要把它们附到 release 或 issue。
 `metadata.json` 记录 target、version、build、commit 以及签名前构建产物的程序与
 符号 SHA-256，`README.txt` 列出对应平台的命令。平台签名步骤可能在归档后改变
 可执行文件字节；符号化时按调试标识（PDB GUID、Mach-O UUID 或 ELF 调试数据）
 匹配，签名会保留这些标识。安装包不包含 PDB、dSYM 或 `.debug` 文件。符号可能
-暴露源码路径和内部名称，请保持私有。
+暴露源码路径和内部名称，把它当作可选构建产物而非随游戏发布的文件。
 
 ## 队列、刷盘与溢出
 
@@ -149,7 +157,13 @@ token/password 字段替换为 `<redacted>`。二进制 minidump 按原样复制
 `Info`、`Debug`、`Warning`、`Trace` 被丢弃，下一批写入
 `dropped N log records (log queue full)` 汇总；优先队列也满时错误直接追写到
 `logs/ra2-emergency.log`，随后日志会补记 `error queue overflowed`，崩溃报告则带上
-`log_incomplete=true`、`log_dropped_records` 与 `log_error_overflow`。
+`log_incomplete=true`、`log_dropped_records` 与 `log_error_overflow`。应急日志
+达到 1 MiB 上限后，后续溢出记录改写 stderr，报告标记
+`log_emergency_capped=true`。
+
+日志文件写入或刷盘失败会计入崩溃报告的 `log_write_failures` 与
+`log_lost_write_lines`，并使 `log_incomplete=true`。即使队列为空，只要日志写入
+线程在刷盘阶段卡住超过两秒，watchdog 也会写应急告警。
 
 正常退出刷盘最多等待 2 秒，panic hook 每次刷盘最多等待 5 秒；因此磁盘故障或卡死
 不会让游戏或崩溃报告无限挂住。

@@ -144,6 +144,15 @@ fn crash_message(
     )
 }
 
+/// Tell the player that another VERA20k is already running and its window was
+/// raised. Only an interactive launch shows this; automation always ignores it.
+pub fn report_already_running() {
+    show_error(
+        &crate::i18n::tr("VERA:AlreadyRunningTitle"),
+        &crate::i18n::tr("VERA:AlreadyRunningText"),
+    );
+}
+
 /// Tell the player why startup failed, before the process exits.
 pub fn report_startup_failure(error: &anyhow::Error) {
     if error
