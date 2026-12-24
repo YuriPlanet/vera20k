@@ -236,27 +236,9 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         let there = self.cell_of([coord[0], coord[1]]);
         let cell_changed =
             (i32::from(here.0), i32::from(here.1)) != (i32::from(there.0), i32::from(there.1));
-        if cell_changed
-            && self
-                .sim
-                .substrate
-                .occupancy
-                .contains_entity(here.0, here.1, self.stable_id)
-        {
-            foot_pick_up(
-                self.sim.playfield_bounds(),
-                &mut self.sim.substrate,
-                &mut self.sim.lifecycle_test_events,
-                &mut self.sim.map.zone_grid,
-                &mut self.sim.map.path_grid,
-                &self.sim.map.structure_navigation_cells,
-                &mut self.sim.map.resolved_terrain,
-                &mut self.sim.map.overlay_grid,
-                self.stable_id,
-                self.rules,
-                Some(self.rules.overlay_registry()),
-                true,
-            );
+        if cell_changed {
+            self.sim
+                .jumpjet_pick_up_before_cell_change(self.stable_id, here, self.rules);
         }
         foot_set_location(
             &mut self.sim.substrate.entities,
@@ -269,48 +251,9 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             self.rules,
             &self.sim.interner,
         );
-        // Fix Original Gameplay Bugs: a Jumpjet that unlimboed outside the
-        // playfield keeps `+0x3D5` clear until PerCell's writer
-        // (`0x006F5139`) runs at touchdown, so until then no defense
-        // targets it (`0x006F7DF1`). Under the switch its own flight sets
-        // it on entering a playfield cell, through the same promote-only
-        // writer, as Fly's latch (`0x004CD5F0`) does for an aircraft. A
-        // BalloonHover Jumpjet is left to FootAI, which admits it natively
-        // the next frame (`0x004DA670`), and an object a Magnetron lifts is
-        // flown by the lift, not by its own Jumpjet, and is left alone.
-        if cell_changed
-            && self.rules.jumpjet_flight_enters_playfield()
-            && !self.balloon_hover()
-            && !self.piggyback_active()
-        {
-            super::playfield_membership::promote_entity_playfield_membership_after_move(
-                self.sim.playfield_bounds(),
-                &mut self.sim.substrate.entities,
-                self.sim.map.resolved_terrain.as_ref(),
-                self.stable_id,
-            );
-        }
-        // A Jumpjet runs PerCell only at touchdown, so in gamemd its
-        // `SensorsSight=` circle stays where it last unlimboed or landed.
-        // VERA moves a Jumpjet unit's as it crosses cells; an object a
-        // Magnetron lifts keeps gamemd's. No other PerCell work runs
-        // here.
         if cell_changed {
-            refresh_airborne_sensor_at_cell_change(
-                &self.sim.substrate.occupancy,
-                &mut self.sim.substrate.entities,
-                &mut self.sim.substrate.call_follow_ups,
-                &self.sim.interner,
-                &self.sim.session,
-                &mut self.sim.fog,
-                &mut self.sim.lifecycle_outputs,
-                &self.sim.houses,
-                self.stable_id,
-                self.rules,
-                Some(self.rules.overlay_registry()),
-            );
             self.sim
-                .apply_call_follow_ups(self.rules, &mut FrameEffects::default());
+                .jumpjet_after_cell_change(self.stable_id, self.rules);
         }
     }
     fn set_z(&mut self, z: i32) {
@@ -1056,6 +999,93 @@ fn factory_contact_notifies(
 }
 
 impl Simulation {
+    /// The cell-change step that runs before `FootClass::SetLocation` writes
+    /// a Jumpjet's new cell: take the owner out of the old cell list when it
+    /// is linked there.
+    pub(crate) fn jumpjet_pick_up_before_cell_change(
+        &mut self,
+        id: u64,
+        old_cell: (u16, u16),
+        rules: &RuleSet,
+    ) {
+        if self
+            .substrate
+            .occupancy
+            .contains_entity(old_cell.0, old_cell.1, id)
+        {
+            foot_pick_up(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &mut self.lifecycle_test_events,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &self.map.structure_navigation_cells,
+                &mut self.map.resolved_terrain,
+                &mut self.map.overlay_grid,
+                id,
+                rules,
+                Some(rules.overlay_registry()),
+                true,
+            );
+        }
+    }
+
+    /// The cell-change step that runs after `FootClass::SetLocation` writes a
+    /// Jumpjet's new cell: playfield promotion when the Fix Original Gameplay
+    /// Bugs switch is on, then airborne sensor refresh.
+    pub(crate) fn jumpjet_after_cell_change(&mut self, id: u64, rules: &RuleSet) {
+        let (balloon_hover, piggyback_active) = self
+            .substrate
+            .entities
+            .get(id)
+            .map(|owner| {
+                (
+                    owner
+                        .locomotor
+                        .as_ref()
+                        .is_some_and(|loco| loco.balloon_hover()),
+                    owner.lift().swap_active(),
+                )
+            })
+            .unwrap_or((false, false));
+        // Fix Original Gameplay Bugs: a Jumpjet that unlimboed outside the
+        // playfield keeps `+0x3D5` clear until PerCell's writer
+        // (`0x006F5139`) runs at touchdown, so until then no defense
+        // targets it (`0x006F7DF1`). Under the switch its own flight sets
+        // it on entering a playfield cell, through the same promote-only
+        // writer, as Fly's latch (`0x004CD5F0`) does for an aircraft. A
+        // BalloonHover Jumpjet is left to FootAI, which admits it natively
+        // the next frame (`0x004DA670`), and an object a Magnetron lifts is
+        // flown by the lift, not by its own Jumpjet, and is left alone.
+        if rules.jumpjet_flight_enters_playfield() && !balloon_hover && !piggyback_active {
+            super::playfield_membership::promote_entity_playfield_membership_after_move(
+                self.playfield_bounds(),
+                &mut self.substrate.entities,
+                self.map.resolved_terrain.as_ref(),
+                id,
+            );
+        }
+        // A Jumpjet runs PerCell only at touchdown, so in gamemd its
+        // `SensorsSight=` circle stays where it last unlimboed or landed.
+        // VERA moves a Jumpjet unit's as it crosses cells; an object a
+        // Magnetron lifts keeps gamemd's. No other PerCell work runs
+        // here.
+        refresh_airborne_sensor_at_cell_change(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &mut self.lifecycle_outputs,
+            &self.houses,
+            id,
+            rules,
+            Some(rules.overlay_registry()),
+        );
+        self.apply_call_follow_ups(rules, &mut FrameEffects::default());
+    }
+
     /// The visibility tail shared by serial Jumpjet Process and the deferred
     /// Jumpjet commit: deselect over the local player's shroud, then discover
     /// the owner for every represented player whose map can now see it.

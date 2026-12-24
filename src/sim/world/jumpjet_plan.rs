@@ -2,9 +2,10 @@
 //!
 //! A translation frame has no tracker, air-slot or ownership callbacks. A
 //! same-cell step only updates the Jumpjet runtime, position, body facing and
-//! speed fraction; a cell crossing is accepted only when its cell-change tail
-//! (pick-up, playfield promotion, sensor refresh) would not write. Anything
-//! else falls back to the ordered loop.
+//! speed fraction; a cell crossing also records whether its cell-change tail
+//! (pick-up, playfield promotion, sensor refresh) writes and the deferred
+//! commit replays that shared tail after the Location write. Anything else
+//! falls back to the ordered loop.
 
 use std::cell::Cell;
 
@@ -47,11 +48,14 @@ pub(crate) struct JumpjetStepPlan {
     /// The visibility tail needs its shroud deselect or discovery pass after
     /// the runtime and position commit.
     pub(crate) visibility_tail: bool,
+    /// A cell crossing needs its pick-up, playfield promotion or airborne
+    /// sensor refresh after the runtime and position commit.
+    pub(crate) cell_tail: bool,
 }
 
 impl JumpjetStepPlan {
     pub(crate) fn has_ordered_effects(&self) -> bool {
-        self.visibility_tail
+        self.visibility_tail || self.cell_tail
     }
 }
 
@@ -213,15 +217,18 @@ pub(crate) fn plan_jumpjet_step(
     }
     // A cell crossing updates Location and runs the Jumpjet cruise cell-change
     // tail: foot pick-up when this cell lists the owner, playfield promotion,
-    // and airborne sensor refresh. Reject the plan whenever any of those would
-    // write; a clear cell with the owner already in the playfield and no
-    // sensor deposit (or one already at the destination) only moves Location.
+    // and airborne sensor refresh. A marked owner stays on the serial path;
+    // otherwise the plan records whether any of those tails writes and the
+    // deferred commit replays the shared tail after the Location write.
     let start_cell = host.cell_of_xy([xy[0], xy[1]]);
     let end_cell = host.cell_of_xy([host.location[0], host.location[1]]);
+    let mut cell_tail = false;
     if start_cell != end_cell {
-        let here = (entity.position.rx() as u16, entity.position.ry() as u16);
-        if view.entry.occupancy.contains_entity(here.0, here.1, id)
-            || status.cell_marked()
+        if status.cell_marked() {
+            return None;
+        }
+        let here = (entity.position.rx(), entity.position.ry());
+        cell_tail = view.entry.occupancy.contains_entity(here.0, here.1, id)
             || !crate::sim::sensor_lifecycle::airborne_sensor_refresh_is_noop(
                 view.entry.entities,
                 view.entry.interner,
@@ -233,10 +240,7 @@ pub(crate) fn plan_jumpjet_step(
             || (view.entry.rules.jumpjet_flight_enters_playfield()
                 && !loco.balloon_hover()
                 && !entity.lift().swap_active()
-                && !status.in_playfield())
-        {
-            return None;
-        }
+                && !status.in_playfield());
     }
     Some(JumpjetStepPlan {
         runtime: next,
@@ -250,6 +254,7 @@ pub(crate) fn plan_jumpjet_step(
         tracker_cell: host.planned_tracker_cell,
         tracker_bucket: host.planned_tracker_bucket,
         visibility_tail: host.visibility_writes,
+        cell_tail,
     })
 }
 
@@ -298,8 +303,26 @@ pub(crate) fn apply_planned_jumpjet_step(
     effects: &mut FrameEffects<'_>,
 ) -> bool {
     let binary_frame = sim.session.binary_frame();
+    let old_cell = sim
+        .substrate
+        .entities
+        .get(id)
+        .map(|entity| (entity.position.rx(), entity.position.ry()));
+    let new_cell = (
+        lepton_to_cell_packed(step.location.x),
+        lepton_to_cell_packed(step.location.y),
+    );
+    let cell_changed = old_cell.is_some_and(|(x, y)| {
+        (i32::from(x), i32::from(y)) != (i32::from(new_cell.0), i32::from(new_cell.1))
+    });
+    if cell_changed && let Some(old_cell) = old_cell {
+        sim.jumpjet_pick_up_before_cell_change(id, old_cell, rules);
+    }
     if !commit_jumpjet_step_fields(&mut sim.substrate.entities, slot, id, step, binary_frame) {
         return false;
+    }
+    if cell_changed {
+        sim.jumpjet_after_cell_change(id, rules);
     }
     if let Some(bucket) = step.tracker_bucket {
         let order = sim.substrate.next_air_tracker_order.next();
