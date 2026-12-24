@@ -195,6 +195,7 @@ impl Simulation {
                     actual_slot,
                     step,
                     rules,
+                    object_ctx.overlay_registry,
                     &mut object_ctx.effects,
                 )
             }) {

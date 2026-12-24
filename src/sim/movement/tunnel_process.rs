@@ -934,13 +934,11 @@ fn tunnel_damage_smoke(
     }
 }
 
-/// A moving Tunnel frame whose only state write is its position, facing or
-/// state: underground travel, a vertical sink or unmarked rise below the
-/// surface-effect height, and a dig timer still waiting. The shroud deselect
-/// and damage-smoke retirement tail is recorded for ordered commit instead of
-/// running while planning. Zero, sandbag/arrival and mark transitions stay
-/// on the serial Process; timer completions are recorded on the plan and
-/// committed in the deferred loop.
+/// A moving Tunnel frame's planned state, position, facing, timer and ordered
+/// effects. The shroud deselect and damage-smoke retirement tail, surface
+/// effects, timer completions and the Digging arrival branch are recorded and
+/// committed in the deferred loop instead of running while planning. Zero and
+/// marked/follow-part frames stay on the serial Process.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TunnelStepPlan {
     pub(crate) state: Option<TunnelState>,
@@ -950,6 +948,7 @@ pub(crate) struct TunnelStepPlan {
     pub(crate) speed_fraction_full: bool,
     pub(crate) dig_timer_frames: Option<i32>,
     pub(crate) start_digging_in: bool,
+    pub(crate) digging_arrival: bool,
     pub(crate) run_tail: bool,
     pub(crate) surface_dig_out: bool,
     pub(crate) finish_digging_in: bool,
@@ -965,6 +964,7 @@ impl TunnelStepPlan {
             speed_fraction_full: false,
             dig_timer_frames: None,
             start_digging_in: false,
+            digging_arrival: false,
             run_tail: false,
             surface_dig_out: false,
             finish_digging_in: false,
@@ -996,18 +996,23 @@ impl TunnelStepPlan {
     }
 
     /// The step has work the parallel planner only records: a Process
-    /// tail, DIG_OUT surface effects, the PreDigIn start DIG_IN effect or
-    /// the DiggingIn completion effects and detach, committed in the
-    /// deferred loop.
+    /// tail, DIG_OUT surface effects, the PreDigIn start DIG_IN effect, the
+    /// DiggingIn completion effects/detach, or the Digging arrival branch,
+    /// committed in the deferred loop.
     pub(crate) const fn has_ordered_effects(&self) -> bool {
-        self.run_tail || self.surface_dig_out || self.start_digging_in || self.finish_digging_in
+        self.run_tail
+            || self.surface_dig_out
+            || self.start_digging_in
+            || self.digging_arrival
+            || self.finish_digging_in
     }
 }
 
 /// Plan a moving `process_tunnel_locomotor` frame. The Process tail's shroud
-/// deselect and damage-smoke retirement, surface effects and timer
-/// completion effects/detach are recorded on the plan and run in the deferred
-/// ordered commit. Zero, marked and arrival frames stay on the serial Process.
+/// deselect and damage-smoke retirement, surface effects, timer completion
+/// effects/detach and the Digging arrival branch are recorded on the plan and
+/// run in the deferred ordered commit. Zero and marked/follow-part frames stay
+/// on the serial Process.
 pub(crate) fn plan_tunnel_step(
     entry: crate::sim::world::EntryReadContext<'_>,
     id: u64,
@@ -1103,7 +1108,10 @@ pub(crate) fn plan_tunnel_step(
             let speed =
                 tunnel_travel_speed(&entry.entities, entry.interner, entry.houses, id, rules);
             if !tunnel_movement::beyond_travel_step(location, destination, speed) {
-                return None;
+                return Some(finish(TunnelStepPlan {
+                    digging_arrival: true,
+                    ..TunnelStepPlan::none()
+                }));
             }
             let next = tunnel_movement::underground_step(location, destination, speed);
             Some(finish(TunnelStepPlan::location(next)))
@@ -1215,6 +1223,7 @@ pub(crate) fn apply_planned_tunnel_step(
     slot: EntitySlot,
     step: &TunnelStepPlan,
     rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
 ) -> bool {
     if !commit_tunnel_step_fields(
@@ -1236,6 +1245,9 @@ pub(crate) fn apply_planned_tunnel_step(
         sim.tunnel_emit_dig_effects(id, DigEffects::DIG_IN, rules);
         let context = UninitContext::new(rules).with_effects(effects);
         sim.detach_all(id, false, context);
+    }
+    if step.digging_arrival {
+        sim.tunnel_digging_arrival(id, rules, registry, effects);
     }
     if step.run_tail {
         sim.tunnel_process_tail(id, rules);
@@ -1438,7 +1450,6 @@ impl Simulation {
         };
         let destination = tunnel_runtime(&self.substrate.entities, id)
             .map_or(NULL_COORD, TunnelRuntime::raw_destination);
-        let depth = tunnel_configured_height(&self.substrate.entities, &self.interner, id, rules);
         let speed = tunnel_travel_speed(
             &self.substrate.entities,
             &self.interner,
@@ -1471,6 +1482,30 @@ impl Simulation {
             );
             return;
         }
+        self.tunnel_digging_arrival(id, rules, registry, effects);
+    }
+
+    /// ProcessDigging's arrival branch: re-target a nearby passable cell when
+    /// the destination cell is blocked inside the playfield (or take C4 damage
+    /// when none exists); otherwise play the surfacing effect when above -50,
+    /// enter PreDigOut, put the mark and snap to the destination at depth Z.
+    fn tunnel_digging_arrival(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        let Some(location) = tunnel_location(
+            &self.substrate.entities,
+            self.map.resolved_terrain.as_ref(),
+            id,
+        ) else {
+            return;
+        };
+        let destination = tunnel_runtime(&self.substrate.entities, id)
+            .map_or(NULL_COORD, TunnelRuntime::raw_destination);
+        let depth = tunnel_configured_height(&self.substrate.entities, &self.interner, id, rules);
         let arrival = DriveCoord {
             x: destination.x,
             y: destination.y,
