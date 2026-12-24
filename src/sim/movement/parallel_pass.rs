@@ -123,6 +123,7 @@ pub(crate) struct ParallelMoveView<'a> {
     pub(crate) module_motion_active: bool,
     pub(crate) module_path_found_active: bool,
     pub(crate) structure_navigation_cells: &'a crate::sim::world::StructureNavigationCells,
+    pub(crate) particle_systems: &'a crate::sim::particles::ParticleSystemStore,
     pub(crate) dummy: &'a SharedCellDummy,
 }
 
@@ -409,6 +410,11 @@ enum PureMove {
     HoverMove {
         step: Box<super::hover::HoverMovePlan>,
     },
+    /// Moving Tunnel frame whose only write is an underground/sink location,
+    /// or a timed phase with no side effects yet.
+    TunnelStep {
+        step: super::tunnel_process::TunnelStepPlan,
+    },
     /// Locomotor resting fast path (counts toward `idle_sleep.locomotor`).
     RestingSlope { slope: Option<u8> },
     /// Idle Walk tail (`walk_step::finish_idle`).
@@ -680,6 +686,16 @@ impl MovementScratch {
                         {
                             candidate.outcome = Motion::Skipped;
                             deferred_process_rests.insert(candidate.id);
+                            deferred.push(idx);
+                            continue;
+                        }
+                        // The Tunnel wrapper applies pending call follow-ups before
+                        // Process, so leave the step to the ordered loop when an
+                        // earlier mover or the caller may have left any.
+                        if matches!(update, PureMove::TunnelStep { .. })
+                            && (!follow_ups_clear || !deferred.is_empty())
+                        {
+                            candidate.outcome = Motion::Skipped;
                             deferred.push(idx);
                             continue;
                         }
@@ -955,10 +971,17 @@ fn special_process_plan(
                 .teleport_runtime()
                 .is_none_or(|runtime| runtime.warp().is_none()))
         .then_some(PureMove::ProcessRest),
-        LocomotorKind::Tunnel => loco
-            .tunnel_runtime()
-            .is_none_or(|runtime| !runtime.is_moving())
-            .then_some(PureMove::ProcessRest),
+        LocomotorKind::Tunnel => {
+            let Some(runtime) = loco.tunnel_runtime() else {
+                return Some(PureMove::ProcessRest);
+            };
+            if !runtime.is_moving() {
+                return Some(PureMove::ProcessRest);
+            }
+            let presented_smoke = view.particle_systems.presented_damage_smoke(id).is_some();
+            super::tunnel_process::plan_tunnel_step(view.entry, id, runtime, presented_smoke)
+                .map(|step| PureMove::TunnelStep { step })
+        }
         _ => None,
     }
 }
@@ -3267,6 +3290,15 @@ fn apply_pure_one(
             };
             if !applied {
                 return false;
+            }
+        }
+        PureMove::TunnelStep { step } => {
+            if let Some(location) = step.location {
+                let Some(()) = entities.edit_movement(slot, id, true, |entity, _hot| {
+                    entity.position.put_location(location);
+                }) else {
+                    return false;
+                };
             }
         }
         &PureMove::RestingSlope { slope } => {

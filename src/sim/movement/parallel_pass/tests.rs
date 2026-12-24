@@ -63,6 +63,7 @@ fn move_view<'a>(
         module_motion_active: false,
         module_path_found_active: false,
         structure_navigation_cells: &sim.map.structure_navigation_cells,
+        particle_systems: &sim.substrate.particle_systems,
     }
 }
 
@@ -2731,5 +2732,226 @@ fn active_hover_cell_crossing_stays_deferred() {
         deferred,
         vec![0],
         "a Hover step crossing a cell marks and unmarks its cell list serially"
+    );
+}
+
+fn tunnel_moving_fixture(
+    state: crate::sim::movement::tunnel_movement::TunnelState,
+    start: DriveCoord,
+    destination: DriveCoord,
+    dig_timer_frames: i32,
+) -> (Simulation, RuleSet, u64) {
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=TUNNELMOVE\n\
+         [TUNNELMOVE]\nStrength=300\nSpeed=10\nROT=8\nSight=5\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 0xD1);
+    let id = sim
+        .spawn_object("TUNNELMOVE", "Americans", 24, 24, 0, &rules)
+        .expect("tunnel");
+    {
+        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        entity.position.put_location(start);
+        entity
+            .foot_speed
+            .set_speed_fraction_native_bits(crate::util::native_x87::NativeF64Bits::ONE.bits());
+        let mut loco = LocomotorState::for_test_kind(LocomotorKind::Tunnel);
+        let runtime = loco.tunnel_runtime_mut().expect("tunnel runtime");
+        runtime.set_state(state);
+        runtime.set_destination(destination);
+        if dig_timer_frames > 0 {
+            runtime.start_dig_timer(0, dig_timer_frames);
+        }
+        entity.locomotor = Some(loco);
+    }
+    sim.substrate
+        .entities
+        .status_mut_for_test(id)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(false);
+    (sim, rules, id)
+}
+
+#[test]
+fn active_tunnel_underground_travel_is_pure_and_matches_serial() {
+    let start = DriveCoord {
+        x: 24 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: crate::sim::movement::tunnel_movement::TUNNEL_DEPTH_Z,
+    };
+    let destination = DriveCoord {
+        x: 30 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 0,
+    };
+    let (mut sim, rules, id) = tunnel_moving_fixture(
+        crate::sim::movement::tunnel_movement::TunnelState::Digging,
+        start,
+        destination,
+        0,
+    );
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![true], "underground Tunnel travel is pure");
+    assert!(
+        deferred.is_empty(),
+        "an unmarked Tunnel travel step must not enter the serial loop"
+    );
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let actual_xyz = (
+        actual.position.rx(),
+        actual.position.ry(),
+        actual.position.exact_z_leptons(),
+    );
+    let actual_runtime = *actual.locomotor.as_ref().unwrap().tunnel_runtime().unwrap();
+
+    let (mut serial, serial_rules, serial_id) = tunnel_moving_fixture(
+        crate::sim::movement::tunnel_movement::TunnelState::Digging,
+        start,
+        destination,
+        0,
+    );
+    serial.process_tunnel_locomotor(
+        serial_id,
+        &serial_rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(
+        actual_xyz,
+        (
+            expected.position.rx(),
+            expected.position.ry(),
+            expected.position.exact_z_leptons()
+        )
+    );
+    assert_eq!(
+        actual_runtime,
+        *expected
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .tunnel_runtime()
+            .unwrap()
+    );
+}
+
+#[test]
+fn active_tunnel_timer_waits_are_pure_and_match_serial() {
+    use crate::sim::movement::tunnel_movement::TunnelState;
+    for state in [
+        TunnelState::DiggingIn,
+        TunnelState::DiggingOut,
+        TunnelState::DugOut,
+    ] {
+        let start = DriveCoord {
+            x: 24 * 256 + 128,
+            y: 24 * 256 + 128,
+            z: 100,
+        };
+        let (mut sim, rules, id) = tunnel_moving_fixture(state, start, start, 100);
+        let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+        let candidates = [MoveCandidate::new(id, slot, false)];
+        let (admitted, deferred) = {
+            let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+            let plans = compute_movement_batch(&view, &candidates);
+            let mut rests = 0;
+            commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+        };
+        assert_eq!(admitted, vec![true], "{state:?} timer wait is pure");
+        assert!(
+            deferred.is_empty(),
+            "{state:?} timer wait must not enter the serial loop"
+        );
+        let actual = sim.substrate.entities.get(id).unwrap();
+        let actual_xyz = (
+            actual.position.rx(),
+            actual.position.ry(),
+            actual.position.exact_z_leptons(),
+        );
+        let actual_runtime = *actual.locomotor.as_ref().unwrap().tunnel_runtime().unwrap();
+
+        let (mut serial, serial_rules, serial_id) = tunnel_moving_fixture(state, start, start, 100);
+        serial.process_tunnel_locomotor(
+            serial_id,
+            &serial_rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        let expected = serial.substrate.entities.get(serial_id).unwrap();
+        assert_eq!(
+            actual_xyz,
+            (
+                expected.position.rx(),
+                expected.position.ry(),
+                expected.position.exact_z_leptons()
+            ),
+            "{state:?}"
+        );
+        assert_eq!(
+            actual_runtime,
+            *expected
+                .locomotor
+                .as_ref()
+                .unwrap()
+                .tunnel_runtime()
+                .unwrap(),
+            "{state:?}"
+        );
+    }
+}
+
+#[test]
+fn active_tunnel_arrival_and_finished_timer_stay_deferred() {
+    use crate::sim::movement::tunnel_movement::TunnelState;
+    let start = DriveCoord {
+        x: 24 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: crate::sim::movement::tunnel_movement::TUNNEL_DEPTH_Z,
+    };
+    let destination = DriveCoord {
+        x: start.x + 10,
+        y: start.y,
+        z: 0,
+    };
+    let (mut sim, rules, id) = tunnel_moving_fixture(TunnelState::Digging, start, destination, 0);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![false]);
+    assert_eq!(
+        deferred,
+        vec![0],
+        "a Tunnel travel arrival runs surfacing effects and state changes serially"
+    );
+
+    let (mut sim, rules, id) = tunnel_moving_fixture(TunnelState::DiggingIn, start, start, 0);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![false]);
+    assert_eq!(
+        deferred,
+        vec![0],
+        "a finished Tunnel dig timer runs effects, detach or state changes serially"
     );
 }

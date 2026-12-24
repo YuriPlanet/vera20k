@@ -913,6 +913,94 @@ fn tunnel_damage_smoke(
     }
 }
 
+/// A moving Tunnel frame whose only state write is its position: underground
+/// travel, a vertical sink or a dig timer still waiting. Zero, sandbag/arrival,
+/// mark transitions, effects and timer completions stay on the serial Process.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TunnelStepPlan {
+    pub(crate) location: Option<DriveCoord>,
+}
+
+/// Plan a pure `process_tunnel_locomotor` frame. The Process tail deselects a
+/// selected owner over player shroud and retires attached damage smoke, so
+/// selected owners and any attached/presented damage smoke stay serial.
+pub(crate) fn plan_tunnel_step(
+    entry: crate::sim::world::EntryReadContext<'_>,
+    id: u64,
+    runtime: &TunnelRuntime,
+    presented_damage_smoke: bool,
+) -> Option<TunnelStepPlan> {
+    let rules = entry.rules;
+    let frame = entry.session.binary_frame();
+    if !runtime.is_moving() || !entry.entities.is_object_alive(id) {
+        return None;
+    }
+    let (entity, status) = entry.entities.get_with_status(id)?;
+    if entry.entities.is_selected(id)
+        || entity.seldom.damage_smoke_system_id.system().is_some()
+        || presented_damage_smoke
+    {
+        return None;
+    }
+    let location = tunnel_location(&entry.entities, entry.terrain, id)?;
+    match runtime.state() {
+        TunnelState::Idle => None,
+        TunnelState::PreDigIn => {
+            let waits_turning = entry
+                .entities
+                .body_facing(id)
+                .map_or(true, |body_facing| body_facing.is_rotating(frame));
+            waits_turning.then_some(TunnelStepPlan { location: None })
+        }
+        TunnelState::DiggingIn => (tunnel_height(&entry.entities, entry.terrain, id) >= 0
+            && !runtime.dig_timer_done(frame))
+        .then_some(TunnelStepPlan { location: None }),
+        TunnelState::DugIn => {
+            let depth = tunnel_configured_height(&entry.entities, entry.interner, id, rules);
+            if location.z <= depth || status.cell_marked() || tunnel_follows_parts(entity) {
+                return None;
+            }
+            let step = tunnel_movement::vertical_step(
+                tunnel_current_speed(&entry.entities, entry.interner, entry.houses, id, rules),
+                rules.general.tunnel_speed,
+            );
+            let z = location.z.wrapping_sub(step).max(depth);
+            Some(TunnelStepPlan {
+                location: (z != location.z).then_some(DriveCoord { z, ..location }),
+            })
+        }
+        TunnelState::Digging => {
+            let destination = runtime.raw_destination();
+            if status.cell_marked() || tunnel_follows_parts(entity) {
+                return None;
+            }
+            let speed =
+                tunnel_travel_speed(&entry.entities, entry.interner, entry.houses, id, rules);
+            if !tunnel_movement::beyond_travel_step(location, destination, speed) {
+                return None;
+            }
+            let next = tunnel_movement::underground_step(location, destination, speed);
+            Some(TunnelStepPlan {
+                location: Some(next),
+            })
+        }
+        TunnelState::PreDigOut => None,
+        TunnelState::DiggingOut | TunnelState::DugOut => {
+            (!runtime.dig_timer_done(frame)).then_some(TunnelStepPlan { location: None })
+        }
+    }
+}
+
+/// The `foot_set_location` side effects beyond the position write: a parasite
+/// or OpenTopped cargo follows the owner.
+fn tunnel_follows_parts(entity: &crate::sim::game_entity::GameEntity) -> bool {
+    entity.parasite().eater().is_some()
+        || entity
+            .passenger_role()
+            .cargo()
+            .is_some_and(|cargo| !cargo.passengers().is_empty())
+}
+
 /// ProcessPreDigIn (`0x007291F0`): while the owner's body is not
 /// turning, face Destination (Do_Turn, `0x0072A0E0`), then start the
 /// dig-in timer of `64 / ROT / TunnelSpeed` frames, enter DiggingIn and
