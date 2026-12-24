@@ -1410,9 +1410,9 @@ pub(crate) fn plan_hover_idle_step(
 }
 
 /// A moving Hover frame whose speed update, same-cell position step, altitude
-/// controller and shove-turn spin tail have no path, occupancy or bomb side
-/// effects. The first moving frame's location-claim release is recorded for
-/// ordered commit instead of touching the raw occupation grid while planning.
+/// controller and shove-turn spin tail have no path or occupancy side effects
+/// beyond a first moving frame's location-claim release and a same-cell
+/// location step carrying OpenTopped riders or a parasite follower.
 #[derive(Debug, Clone)]
 pub(crate) struct HoverMovePlan {
     pub(crate) runtime: HoverRuntime,
@@ -1423,13 +1423,16 @@ pub(crate) struct HoverMovePlan {
     pub(crate) shove_facing: Option<u16>,
     pub(crate) height: i32,
     pub(crate) on_bridge: bool,
+    /// The location step moves OpenTopped riders or a parasite follower, so
+    /// the deferred commit replays `foot_set_location` before setting height.
+    pub(crate) follows_tail: bool,
     pub(crate) release_occupation: Option<DriveCoord>,
     pub(crate) drop_as_bomb: bool,
 }
 
 impl HoverMovePlan {
     pub(crate) fn has_ordered_effects(&self) -> bool {
-        self.release_occupation.is_some() || self.drop_as_bomb
+        self.release_occupation.is_some() || self.drop_as_bomb || self.follows_tail
     }
 }
 
@@ -1451,18 +1454,27 @@ pub(crate) fn commit_hover_move_fields(
             *installed = step.runtime.clone();
             applied = true;
         }
-        if let Some(location) = step.location {
-            entity.position.put_location(location);
+        if !step.follows_tail {
+            if let Some(location) = step.location {
+                entity.position.put_location(location);
+            }
+            if let Some(facing) = step.body_facing {
+                hot.body_facing_mut().set(facing, binary_frame);
+            }
+            if let Some(facing) = step.shove_facing {
+                hot.body_facing_mut().snap(facing, binary_frame);
+            }
+            entity
+                .position
+                .set_height(step.on_bridge, step.height, resolved_terrain, None);
+        } else {
+            if let Some(facing) = step.body_facing {
+                hot.body_facing_mut().set(facing, binary_frame);
+            }
+            if let Some(facing) = step.shove_facing {
+                hot.body_facing_mut().snap(facing, binary_frame);
+            }
         }
-        if let Some(facing) = step.body_facing {
-            hot.body_facing_mut().set(facing, binary_frame);
-        }
-        if let Some(facing) = step.shove_facing {
-            hot.body_facing_mut().snap(facing, binary_frame);
-        }
-        entity
-            .position
-            .set_height(step.on_bridge, step.height, resolved_terrain, None);
     }) else {
         return false;
     };
@@ -1562,6 +1574,23 @@ pub(crate) fn apply_planned_hover_step(
     ) {
         return false;
     }
+    if step.follows_tail
+        && let Some(location) = step.location
+    {
+        crate::sim::movement::ground_pose::foot_set_location(
+            &mut sim.substrate.entities,
+            id,
+            location,
+            rules,
+            &sim.interner,
+        );
+        let terrain = sim.map.resolved_terrain.as_ref();
+        if let Some(entity) = sim.substrate.entities.get_mut(id) {
+            entity
+                .position
+                .set_height(step.on_bridge, step.height, terrain, None);
+        }
+    }
     if step.drop_as_bomb {
         sim.drop_as_bomb(
             id,
@@ -1593,14 +1622,12 @@ pub(crate) fn plan_hover_move_step(
     if !hover.is_moving() || hover.head().is_none() {
         return None;
     }
-    if entity.parasite().eater().is_some()
+    let has_followers = (rules.parasite_follows_set_location()
+        && entity.parasite().eater().is_some())
         || entity
             .passenger_role()
             .cargo()
-            .is_some_and(|cargo| !cargo.passengers().is_empty())
-    {
-        return None;
-    }
+            .is_some_and(|cargo| !cargo.passengers().is_empty());
     let (slot, _) = entry.entities.get_in_hot_slot(id)?;
     let head = hover.head()?;
     let foot = ground_pose::position_world_coord(&entity.position);
@@ -1726,6 +1753,7 @@ pub(crate) fn plan_hover_move_step(
         shove_facing,
         height: visible,
         on_bridge: status.on_bridge(),
+        follows_tail: has_followers && location.is_some(),
         release_occupation,
         drop_as_bomb,
     })

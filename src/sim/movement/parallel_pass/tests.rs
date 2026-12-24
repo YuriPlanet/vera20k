@@ -3960,6 +3960,52 @@ fn hover_moving_fixture(start: DriveCoord, head: DriveCoord) -> (Simulation, Rul
     (sim, rules, id)
 }
 
+fn hover_moving_follows_fixture(
+    start: DriveCoord,
+    head: DriveCoord,
+) -> (Simulation, RuleSet, u64, u64) {
+    use crate::util::native_x87::NativeF64Bits;
+    let mut rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=HOVERIDLE\n\
+         [HOVERIDLE]\nStrength=100\nSpeed=10\nSight=5\nOpenTopped=yes\n",
+    ))
+    .unwrap();
+    rules.general.hover_height = 100;
+    rules.general.hover_bob = NativeF64Bits::from_bits(0.2_f64.to_bits());
+    rules.general.gravity = 6;
+    rules.general.hover_dampen = NativeF64Bits::from_bits(0.95_f64.to_bits());
+    rules.general.hover_acceleration = NativeF64Bits::from_bits(0.03_f64.to_bits());
+    rules.general.hover_brake = NativeF64Bits::from_bits(0.03_f64.to_bits());
+    let mut sim = rival_arena(&rules, 0xC1);
+    let id = sim
+        .spawn_object("HOVERIDLE", "Americans", 24, 24, 0, &rules)
+        .expect("hover unit");
+    let rider = sim
+        .spawn_object("HOVERIDLE", "Americans", 26, 24, 0, &rules)
+        .expect("open-topped rider");
+    let entity = sim.substrate.entities.get_mut(id).unwrap();
+    entity.position.put_location(start);
+    entity
+        .foot_speed
+        .set_speed_fraction_native_bits(NativeF64Bits::ONE.bits());
+    entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Hover));
+    let loco = entity.locomotor.as_mut().unwrap();
+    loco.set_powered_for_test(true);
+    let hover = loco.hover_runtime_mut().unwrap();
+    hover.assign_destination(Some(head));
+    hover.set_head(Some(head));
+    hover.set_speed_request_for_test(NativeF64Bits::ONE);
+    for _ in 0..40 {
+        hover.ramp_speed(false, &rules);
+    }
+    entity
+        .passenger_role_mut_for_test()
+        .ensure_hold()
+        .set_passengers_for_test(vec![rider]);
+    sim.substrate.entities.suspend_foot_occupation(id);
+    (sim, rules, id, rider)
+}
+
 #[test]
 fn active_hover_same_cell_step_is_pure_and_matches_serial() {
     let start = DriveCoord {
@@ -4186,6 +4232,143 @@ fn first_hover_move_frame_releases_occupation_in_deferred_order_and_matches_seri
             .substrate
             .entities
             .body_facing_current(serial_id, serial.session.binary_frame())
+    );
+}
+
+#[test]
+fn active_hover_same_cell_step_with_open_topped_followers_replays_in_deferred_order_and_matches_serial()
+ {
+    let start = DriveCoord {
+        x: 24 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 100,
+    };
+    let head = DriveCoord {
+        x: 24 * 256 + 128 + 200,
+        y: 24 * 256 + 128 - 200,
+        z: 0,
+    };
+    let (mut sim, rules, id, rider) = hover_moving_follows_fixture(start, head);
+    let rider_before = {
+        let rider_entity = sim.substrate.entities.get(rider).unwrap();
+        (
+            rider_entity.position.rx(),
+            rider_entity.position.ry(),
+            rider_entity.position.exact_z_leptons(),
+        )
+    };
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
+    assert_eq!(plans.deferred(), &[0]);
+    let plan = plans
+        .planned_hover(0)
+        .expect("a same-cell Hover step with followers records its location tail")
+        .clone();
+    assert!(plan.follows_tail);
+    let rider_planned = {
+        let rider_entity = sim.substrate.entities.get(rider).unwrap();
+        (
+            rider_entity.position.rx(),
+            rider_entity.position.ry(),
+            rider_entity.position.exact_z_leptons(),
+        )
+    };
+    assert_eq!(
+        rider_planned, rider_before,
+        "planning must not move the open-topped rider"
+    );
+    assert!(crate::sim::movement::hover::apply_planned_hover_step(
+        &mut sim,
+        id,
+        slot,
+        &plan,
+        &rules,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    let frame = sim.session.binary_frame();
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let actual_xyz = (
+        actual.position.rx(),
+        actual.position.ry(),
+        actual.position.exact_z_leptons(),
+    );
+    let actual_hover = actual.locomotor.as_ref().unwrap().hover_runtime().unwrap();
+    let actual_body_facing = sim.substrate.entities.body_facing_current(id, frame);
+    let rider_actual = {
+        let rider_entity = sim.substrate.entities.get(rider).unwrap();
+        (
+            rider_entity.position.rx(),
+            rider_entity.position.ry(),
+            rider_entity.position.exact_z_leptons(),
+        )
+    };
+    assert_eq!(
+        rider_actual, actual_xyz,
+        "the deferred follower tail moves the rider with the Hover"
+    );
+
+    let (mut serial, serial_rules, serial_id, serial_rider) =
+        hover_moving_follows_fixture(start, head);
+    let serial_frame = serial.session.binary_frame();
+    serial
+        .process_hover_locomotor(
+            serial_id,
+            &serial_rules,
+            Some(serial_rules.overlay_registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    let expected_xyz = (
+        expected.position.rx(),
+        expected.position.ry(),
+        expected.position.exact_z_leptons(),
+    );
+    let expected_hover = expected
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .hover_runtime()
+        .unwrap();
+    let serial_rider_entity = serial.substrate.entities.get(serial_rider).unwrap();
+    assert_eq!(actual_hover, expected_hover);
+    assert_eq!(actual_xyz, expected_xyz);
+    assert_eq!(
+        actual_body_facing,
+        serial
+            .substrate
+            .entities
+            .body_facing_current(serial_id, serial_frame)
+    );
+    assert_eq!(
+        rider_actual,
+        (
+            serial_rider_entity.position.rx(),
+            serial_rider_entity.position.ry(),
+            serial_rider_entity.position.exact_z_leptons()
+        )
     );
 }
 
