@@ -12,14 +12,18 @@ VERA20k folder (the working directory, or the app's data folder on Android):
   that do not fit go to stderr and are reported in the crash report.
 - `logs/map-picture.log` and `logs/map-picture-emergency.log` — the hidden
   `--map-picture` helper writes the same live log and emergency log under its
-  own name, isolated from the main game session.
+  own name, isolated from the main game session. It never prunes
+  `logs/crashes/`; the main game owns crash retention.
 - `logs/capture-<UTC>-<pid>.log`, `logs/capture-<UTC>-<pid>-emergency.log` and
   `logs/capture-<UTC>-<pid>-session.json` — capture harnesses (`--shell-capture`,
   `--tactical-capture`, `--replay-video`) use a fresh stream, emergency file and
   session per run, so parallel captures never rotate, truncate or prune
-  `ra2.log` or its session. Capture runs do not prune `logs/crashes/`; the main
-  game owns crash retention. Files older than seven days are removed by a later
-  launch.
+  `ra2.log` or its session. Capture runs never prune the main game's crash
+  directories; they only remove expired `capture-*` crash directories, and the
+  main game owns global crash retention. Capture log files older than seven
+  days are removed by any later launch; expired `capture-*` crash directories
+  are removed by a later capture launch, while the main game also applies its
+  global crash retention.
 - `logs/session.json` and `logs/crashes/<run>/` — the current session marker
   and crash reports (`report.txt`, `meta.json`, `ra2-tail.log`, minidump on
   Windows where available). A session that did not exit cleanly is reported on
@@ -157,8 +161,9 @@ summary. Errors exit non-zero, print to stderr and leave stdout empty.
 
 The package collects the current run's live log (`ra2.log`, `map-picture.log`,
 or the active `capture-<UTC>-<pid>.log`), the other standard log stream when
-present, their emergency logs when present, up to five recent `.log.gz`
-archives in total
+present, up to four recent `capture-*` streams found in `logs/` (so a
+standalone `--export-diagnostics` run also includes capture logs), their
+emergency logs when present, up to five recent `.log.gz` archives in total
 (unpacked as redacted text), `session.json`/`*-session.json`, up to three
 recent crash directories (including minidumps), environment information,
 selected graphics/audio/network fields from `VERA.INI`, and a `README.txt`

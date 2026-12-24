@@ -14,6 +14,9 @@ use super::mode;
 
 const ARCHIVE_LIMIT: usize = 5;
 const CRASH_RUN_LIMIT: usize = 3;
+/// External `--export-diagnostics` runs have no in-process logger, so it also
+/// finds the most recently written capture log streams from the logs folder.
+const CAPTURE_STREAM_LIMIT: usize = 4;
 const MAX_TEXT_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_ENV_VALUE_CHARS: usize = 240;
 /// Total payload budget for one diagnostics package. Text metadata is written
@@ -320,12 +323,41 @@ fn log_streams(current_log: Option<&Path>) -> Vec<String> {
     streams
 }
 
+fn recent_capture_streams(log_dir: &Path, skip: &[String], limit: usize) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(log_dir) else {
+        return Vec::new();
+    };
+    let mut candidates: Vec<(String, SystemTime)> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let stream = name.strip_suffix(".log")?;
+            if !stream.starts_with("capture-")
+                || stream.ends_with("-emergency")
+                || skip.iter().any(|existing| existing == stream)
+            {
+                return None;
+            }
+            let modified = entry.metadata().ok()?.modified().ok()?;
+            Some((stream.to_owned(), modified))
+        })
+        .collect();
+    candidates.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+    candidates.truncate(limit);
+    candidates.into_iter().map(|(stream, _)| stream).collect()
+}
+
 fn collect_logs(
     log_dir: &Path,
     current_log: Option<&Path>,
     writer: &mut PackageWriter,
 ) -> Result<(), String> {
-    let streams = log_streams(current_log);
+    let mut streams = log_streams(current_log);
+    streams.extend(recent_capture_streams(
+        log_dir,
+        &streams,
+        CAPTURE_STREAM_LIMIT,
+    ));
     for stream in &streams {
         for name in [format!("{stream}.log"), format!("{stream}-emergency.log")] {
             let source = log_dir.join(&name);
@@ -652,7 +684,8 @@ fn package_readme(
     let mut readme = format!(
         "VERA20k diagnostics package\n\
          \n\
-         Contents: current and recent logs for ra2 and map-picture (up to {ARCHIVE_LIMIT} archives total),\n\
+         Contents: current and recent logs for ra2, map-picture and recent capture streams\n\
+         (up to {ARCHIVE_LIMIT} archives total),\n\
          session records, recent crashes (up to {CRASH_RUN_LIMIT}),\n\
          system.txt files, environment.txt and settings-summary.txt.\n\
          {replay_note}\n\
@@ -1341,6 +1374,38 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         assert!(writer.files.contains_key("logs/ra2.log"));
         let streams = log_streams(Some(&log_dir.join("ra2.log")));
         assert_eq!(streams, vec!["ra2", "map-picture"]);
+    }
+
+    #[test]
+    fn external_export_discovers_recent_capture_log_streams_without_a_logger() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let log_dir = temp.path().join("logs");
+        std::fs::create_dir_all(&log_dir).unwrap();
+        let stream = "capture-20261224T112857Z-073-42";
+        std::fs::write(log_dir.join(format!("{stream}.log")), "capture line\n").unwrap();
+        std::fs::write(
+            log_dir.join(format!("{stream}-emergency.log")),
+            "capture emergency\n",
+        )
+        .unwrap();
+        std::fs::write(log_dir.join("ra2.log"), "main line\n").unwrap();
+        let mut writer = PackageWriter {
+            root: temp.path().join("pkg"),
+            home: None,
+            files: BTreeMap::new(),
+            bytes: 0,
+            limit: 1_000_000,
+            omitted: Vec::new(),
+            omitted_count: 0,
+        };
+        collect_logs(&log_dir, None, &mut writer).unwrap();
+        assert!(writer.files.contains_key(&format!("logs/{stream}.log")));
+        assert!(
+            writer
+                .files
+                .contains_key(&format!("logs/{stream}-emergency.log"))
+        );
+        assert!(writer.files.contains_key("logs/ra2.log"));
     }
 
     #[test]

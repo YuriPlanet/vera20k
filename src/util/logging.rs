@@ -108,6 +108,8 @@ pub fn init_file_logger(name: &str, take_instance_lock: bool) -> io::Result<Path
     // the live log is rotated so a crash during startup still has an owner.
     let start = if capture {
         crate::util::crash::begin_capture_run(&log_dir, &stream, &log_path, now)
+    } else if is_helper_stream(name) {
+        crate::util::crash::begin_helper_run(&log_dir, name, name, &log_path, now)
     } else {
         crate::util::crash::begin_run(&log_dir, name, name, &log_path, now)
     };
@@ -164,6 +166,12 @@ pub fn init_file_logger(name: &str, take_instance_lock: bool) -> io::Result<Path
 /// name so parallel captures and the main game never share a live log.
 fn is_capture_stream(name: &str, take_instance_lock: bool) -> bool {
     name == "ra2" && !take_instance_lock
+}
+
+/// The hidden map-picture helper has its own log and session but never owns
+/// global crash-directory retention.
+fn is_helper_stream(name: &str) -> bool {
+    name == "map-picture"
 }
 
 fn capture_stream_name(now: SystemTime, pid: u32) -> String {
@@ -1721,8 +1729,8 @@ mod tests {
         CAPTURE_LOG_KEEP_SECS, EMERGENCY_LOG_MAX_BYTES, Filter, KEPT_LOG_RUNS, LogOnce, LogQueues,
         LogRing, QueueStats, RateLimited, RollingFile, append_emergency, archive_live_log,
         capture_stream_name, claim_exception_dump, format_log_line, integrity_of,
-        is_capture_stream, prune_old_logs, prune_stale_capture_logs, utc_timestamp,
-        utc_timestamp_millis,
+        is_capture_stream, is_helper_stream, prune_old_logs, prune_stale_capture_logs,
+        utc_timestamp, utc_timestamp_millis,
     };
 
     #[test]
@@ -1730,6 +1738,8 @@ mod tests {
         assert!(!is_capture_stream("ra2", true));
         assert!(is_capture_stream("ra2", false));
         assert!(!is_capture_stream("map-picture", false));
+        assert!(is_helper_stream("map-picture"));
+        assert!(!is_helper_stream("ra2"));
         let first = capture_stream_name(pinned_time(), 42);
         assert_eq!(first, "capture-20261018T202436Z-000-42");
         assert_ne!(first, capture_stream_name(pinned_time(), 43));

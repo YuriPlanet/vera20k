@@ -30,6 +30,9 @@ pub const KEPT_CRASH_DIRS: usize = 10;
 pub const MAX_CRASH_BYTES: u64 = 200 * 1024 * 1024;
 /// Size cap for a single minidump file.
 pub const MAX_MINIDUMP_BYTES: u64 = 64 * 1024 * 1024;
+/// Capture-owned crash directories older than this are removed by a later
+/// capture start; the main game still applies the global count/size limits.
+const CAPTURE_CRASH_KEEP_SECS: u64 = 7 * 24 * 60 * 60;
 
 /// GPU fields recorded in `meta.json` and `session.json` once graphics starts.
 #[derive(Clone, Debug, Default)]
@@ -316,6 +319,50 @@ fn directory_size(path: &Path) -> u64 {
         }
     }
     total
+}
+
+/// Remove only expired capture-owned crash directories. A capture may run in
+/// parallel with the main game or another capture, so this never touches main
+/// crash evidence or a recent capture run.
+fn prune_stale_capture_crash_dirs(dir: &Path, now: SystemTime) -> Vec<String> {
+    let mut warnings = Vec::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return warnings;
+    };
+    let now_secs = now
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let cutoff = now_secs.saturating_sub(CAPTURE_CRASH_KEEP_SECS);
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if !name.starts_with("capture-") {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if !metadata.is_dir() {
+            continue;
+        }
+        let modified = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map_or(u64::MAX, |since| since.as_secs());
+        if modified >= cutoff {
+            continue;
+        }
+        if let Err(error) = fs::remove_dir_all(&path) {
+            warnings.push(format!(
+                "could not remove expired capture crash directory {}: {error}",
+                path.display()
+            ));
+        }
+    }
+    warnings
 }
 
 fn prune_crash_dirs(
@@ -678,6 +725,17 @@ pub fn current_tid() -> u64 {
     0
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CrashRetention {
+    /// The main game owns global crash-directory retention.
+    Main,
+    /// Hidden helpers keep their own session recovery but never prune crashes.
+    Helper,
+    /// Captures leave the main game's crash evidence alone and only expire
+    /// their own old directories.
+    Capture,
+}
+
 fn start_in(
     log_dir: &Path,
     log_name: &str,
@@ -685,7 +743,14 @@ fn start_in(
     log_path: &Path,
     now: SystemTime,
 ) -> (Runtime, RunStart) {
-    start_in_with(log_dir, log_name, session_name, log_path, now, true)
+    start_in_with(
+        log_dir,
+        log_name,
+        session_name,
+        log_path,
+        now,
+        CrashRetention::Main,
+    )
 }
 
 fn start_in_with(
@@ -694,7 +759,7 @@ fn start_in_with(
     session_name: &str,
     log_path: &Path,
     now: SystemTime,
-    prune_crashes: bool,
+    retention: CrashRetention,
 ) -> (Runtime, RunStart) {
     let session_path = session_path_for(log_dir, session_name);
     let crashes_dir = log_dir.join("crashes");
@@ -736,15 +801,24 @@ fn start_in_with(
     }
     // Prune after preserving the previous unclean run: otherwise newer hidden
     // capture runs can push its minidump and signal files out of retention
-    // before the next main launch reports them. Capture harnesses never prune:
-    // the main game's session owns crash retention.
-    if prune_crashes && crashes_dir.exists() {
-        warnings.extend(prune_crash_dirs(
-            &crashes_dir,
-            KEPT_CRASH_DIRS,
-            MAX_CRASH_BYTES,
-            protect_previous.as_deref(),
-        ));
+    // before the next main launch reports them. Only the main game prunes the
+    // global crash directories; helpers leave retention to it, and captures
+    // only expire their own old directories.
+    match retention {
+        CrashRetention::Main => {
+            if crashes_dir.exists() {
+                warnings.extend(prune_crash_dirs(
+                    &crashes_dir,
+                    KEPT_CRASH_DIRS,
+                    MAX_CRASH_BYTES,
+                    protect_previous.as_deref(),
+                ));
+            }
+        }
+        CrashRetention::Helper => {}
+        CrashRetention::Capture => {
+            warnings.extend(prune_stale_capture_crash_dirs(&crashes_dir, now));
+        }
     }
     let started_at = crate::util::logging::utc_timestamp(now);
     let run_id = format!("{log_name}-{}-{}", utc_compact(now), std::process::id());
@@ -787,17 +861,7 @@ fn start_in_with(
     (runtime, run_start)
 }
 
-/// Open the current run's session and crash directory before rotating the log.
-/// `session_name` names the session file; hidden helpers pass their own so they
-/// never overwrite the main game's `session.json`.
-pub fn begin_run(
-    log_dir: &Path,
-    log_name: &str,
-    session_name: &str,
-    log_path: &Path,
-    now: SystemTime,
-) -> RunStart {
-    let (runtime, mut start) = start_in(log_dir, log_name, session_name, log_path, now);
+fn finish_start((runtime, mut start): (Runtime, RunStart)) -> RunStart {
     let pending_events = start.system_events.take();
     let _ = RUNTIME.set(runtime);
     if let Some(request) = pending_events {
@@ -806,24 +870,56 @@ pub fn begin_run(
     start
 }
 
+/// Open the main game's session and crash directory before rotating the log.
+/// The main game owns global crash-directory retention.
+pub fn begin_run(
+    log_dir: &Path,
+    log_name: &str,
+    session_name: &str,
+    log_path: &Path,
+    now: SystemTime,
+) -> RunStart {
+    finish_start(start_in(log_dir, log_name, session_name, log_path, now))
+}
+
+/// Open a hidden helper run (`--map-picture`) with its own session recovery
+/// but without pruning the main game's crash directories.
+pub fn begin_helper_run(
+    log_dir: &Path,
+    log_name: &str,
+    session_name: &str,
+    log_path: &Path,
+    now: SystemTime,
+) -> RunStart {
+    finish_start(start_in_with(
+        log_dir,
+        log_name,
+        session_name,
+        log_path,
+        now,
+        CrashRetention::Helper,
+    ))
+}
+
 /// Open a capture harness run without touching the main game's crash retention
 /// or its session. Capture session names are unique per run, so there is no
 /// previous capture session to recover; crash directories still use the
-/// `capture-<UTC>-<pid>` run id.
+/// `capture-<UTC>-<pid>` run id, and only expired capture-owned directories
+/// are removed.
 pub fn begin_capture_run(
     log_dir: &Path,
     session_name: &str,
     log_path: &Path,
     now: SystemTime,
 ) -> RunStart {
-    let (runtime, mut start) =
-        start_in_with(log_dir, "capture", session_name, log_path, now, false);
-    let pending_events = start.system_events.take();
-    let _ = RUNTIME.set(runtime);
-    if let Some(request) = pending_events {
-        crate::util::diagnostics::spawn_system_event_collection(request);
-    }
-    start
+    finish_start(start_in_with(
+        log_dir,
+        "capture",
+        session_name,
+        log_path,
+        now,
+        CrashRetention::Capture,
+    ))
 }
 
 /// Rewrite the session and metadata diagnostic flag after diagnostic mode
@@ -1145,7 +1241,7 @@ mod tests {
             "capture-20261224T112857Z-073-42",
             &dir.join("capture-20261224T112857Z-073-42.log"),
             SystemTime::now(),
-            false,
+            CrashRetention::Capture,
         );
         for index in 0..=KEPT_CRASH_DIRS {
             assert!(
@@ -1159,6 +1255,74 @@ mod tests {
             dir.join("capture-20261224T112857Z-073-42-session.json")
         );
         assert!(start.run_id.unwrap().starts_with("capture-"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn capture_runs_prune_only_expired_capture_crash_directories() {
+        let dir = temp_log_dir("capture-crash-prune");
+        let crashes = dir.join("crashes");
+        let capture_dir = crashes.join("capture-20261224T112857Z-073-42");
+        let main_dir = crashes.join("main-run-01");
+        fs::create_dir_all(&capture_dir).unwrap();
+        fs::create_dir_all(&main_dir).unwrap();
+        fs::write(capture_dir.join("report.txt"), b"capture").unwrap();
+        fs::write(main_dir.join("report.txt"), b"main").unwrap();
+
+        let now = SystemTime::now();
+        assert!(prune_stale_capture_crash_dirs(&crashes, now).is_empty());
+        assert!(
+            capture_dir.exists(),
+            "a recent capture crash directory stays"
+        );
+
+        let expired = now + Duration::from_secs(CAPTURE_CRASH_KEEP_SECS + 1);
+        assert!(prune_stale_capture_crash_dirs(&crashes, expired).is_empty());
+        assert!(!capture_dir.exists(), "an expired capture run is pruned");
+        assert!(
+            main_dir.exists(),
+            "main crash directories are never touched"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn helper_runs_recover_their_session_without_pruning_main_crash_directories() {
+        let dir = temp_log_dir("helper-no-prune");
+        let crashes = dir.join("crashes");
+        fs::create_dir_all(&crashes).unwrap();
+        for index in 0..=KEPT_CRASH_DIRS {
+            let run = crashes.join(format!("main-run-{index:02}"));
+            fs::create_dir_all(&run).unwrap();
+            fs::write(run.join("report.txt"), b"report").unwrap();
+        }
+        let previous = "map-picture-20261224T112857Z-42";
+        fs::write(
+            dir.join("map-picture-session.json"),
+            format!(r#"{{"run_id":"{previous}","clean":false}}"#),
+        )
+        .unwrap();
+        let (_runtime, start) = start_in_with(
+            &dir,
+            "map-picture",
+            "map-picture",
+            &dir.join("map-picture.log"),
+            SystemTime::now(),
+            CrashRetention::Helper,
+        );
+        for index in 0..=KEPT_CRASH_DIRS {
+            assert!(
+                crashes.join(format!("main-run-{index:02}")).exists(),
+                "helper start must keep main crash directory {index}"
+            );
+        }
+        assert!(crashes.join(previous).join("report.txt").exists());
+        assert!(
+            start
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("did not exit cleanly"))
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 

@@ -10,13 +10,14 @@ VERA20k 每次运行写一份当前日志。桌面版与 Android 位于 VERA20k 
   放不下的记录改写 stderr，并在崩溃报告中标明。
 - `logs/map-picture.log` 与 `logs/map-picture-emergency.log` —— 隐藏的
   `--map-picture` 辅助进程用同一个名字体系写自己的当前日志和应急日志，与主游戏
-  会话相互隔离。
+  会话相互隔离。它不裁剪 `logs/crashes/`，全局崩溃目录保留由主游戏负责。
 - `logs/capture-<UTC>-<pid>.log`、`logs/capture-<UTC>-<pid>-emergency.log` 与
   `logs/capture-<UTC>-<pid>-session.json` —— 捕获运行（`--shell-capture`、
   `--tactical-capture`、`--replay-video`）每次启动使用独立的日志流、应急日志和
   会话文件，因此并行捕获不会轮转、截断或清理 `ra2.log` 及其会话。捕获运行不裁剪
-  `logs/crashes/`，崩溃目录保留由主游戏负责。超过 7 天的捕获日志文件会在之后的
-  启动中被清理。
+  主游戏的崩溃目录，只清理超过 7 天的 `capture-*` 崩溃目录，全局崩溃目录保留由
+  主游戏负责。超过 7 天的捕获日志文件会在之后任意一次启动中清理；过期
+  `capture-*` 崩溃目录会在之后的捕获启动中清理，主游戏也会执行全局崩溃目录保留。
 - `logs/session.json` 与 `logs/crashes/<run>/` —— 本次会话标记和崩溃报告
   （`report.txt`、`meta.json`、`ra2-tail.log`，Windows 可用时还有 minidump）。
   上次未正常退出的会话会在下次启动时报告。
@@ -128,8 +129,9 @@ vera20k --export-diagnostics [目录] [--quiet] [--include-replay]
 stderr，stdout 不输出任何半截 JSON。
 
 诊断包收集当前运行的实时日志（`ra2.log`、`map-picture.log`，或正在使用的
-`capture-<UTC>-<pid>.log`）、另一条标准日志流（如存在）、存在时各自的应急日志、
-最近最多 5 份 `.log.gz` 归档（合计，解压并脱敏为文本）、
+`capture-<UTC>-<pid>.log`）、另一条标准日志流（如存在）、`logs/` 中最多 4 条最近
+写入的 `capture-*` 日志流（因此独立运行 `--export-diagnostics` 也会带上捕获日志）、
+存在时各自的应急日志、最近最多 5 份 `.log.gz` 归档（合计，解压并脱敏为文本）、
 `session.json`/`*-session.json`、
 最近最多 3 个崩溃目录（含 minidump）、环境信息、`VERA.INI` 中选定的图形/音频/
 网络字段，以及说明各文件用途的 `README.txt`。包内正文总量上限为 256 MiB；超出
