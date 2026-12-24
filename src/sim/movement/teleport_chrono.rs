@@ -96,7 +96,7 @@ use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
 use crate::sim::movement::teleport_movement::teleport_warp_anim;
-use crate::sim::movement::teleport_movement::{ChronoWarp, WarpSound};
+use crate::sim::movement::teleport_movement::{ChronoWarp, TeleportStepPlan, WarpSound};
 use crate::sim::movement::track_host::force_track;
 use crate::sim::movement::walk_head::foot_force_immediate_destination;
 use crate::sim::occupancy::CellObjectMember;
@@ -350,6 +350,22 @@ fn foot(category: EntityCategory) -> bool {
     )
 }
 
+/// The State 0 Chronosphere pre-delay in frames: the type's Phobos
+/// `ChronoSpherePreDelay` when present, otherwise the global key under Phobos
+/// or the stock 60-frame timer.
+pub(crate) fn chrono_warp_out_pre_delay(
+    rules: &RuleSet,
+    object: Option<&crate::rules::object_type::ObjectType>,
+) -> i32 {
+    object
+        .map(|object| object.chrono_sphere_pre_delay(rules))
+        .unwrap_or(if rules.phobos() {
+            rules.general.phobos_chrono_sphere_pre_delay
+        } else {
+            CHRONO_WARP_OUT_FRAMES
+        })
+}
+
 /// Object `+0x90`.
 fn chrono_owner_alive(entities: &EntityStore, id: u64) -> bool {
     entities.is_active(id)
@@ -413,17 +429,14 @@ impl Simulation {
             0 => {
                 // 7197E4: Phobos replaces the stock 60-frame ECX with the
                 // type's ChronoSpherePreDelay (global when the type is unset).
-                let pre_delay = self
-                    .substrate
-                    .entities
-                    .get(id)
-                    .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
-                    .map(|object| object.chrono_sphere_pre_delay(rules))
-                    .unwrap_or(if rules.phobos() {
-                        rules.general.phobos_chrono_sphere_pre_delay
-                    } else {
-                        CHRONO_WARP_OUT_FRAMES
-                    });
+                let pre_delay = {
+                    let object = self
+                        .substrate
+                        .entities
+                        .get(id)
+                        .and_then(|entity| self.interner.object_type(entity.type_ref(), rules));
+                    chrono_warp_out_pre_delay(rules, object)
+                };
                 if let Some((entity, status)) = self.substrate.entities.get_mut_with_status(id) {
                     status.enter_warp_out(); // 7197D0
                     if let Some(warp) = entity.chrono_warp_mut() {
@@ -681,6 +694,51 @@ impl Simulation {
             _ => {}
         }
         Ok(bridge_state_changed)
+    }
+
+    /// Publish an active Chronosphere warp step whose serial body only writes
+    /// the owner's status and warp fields or waits on a live timer.
+    pub(crate) fn apply_planned_chrono_warp_step(
+        &mut self,
+        id: u64,
+        plan: &TeleportStepPlan,
+    ) -> bool {
+        match plan {
+            TeleportStepPlan::ChronoStart { pre_delay } => {
+                let frame = self.session.binary_frame();
+                let Some((entity, status)) = self.substrate.entities.get_mut_with_status(id) else {
+                    return false;
+                };
+                if entity.chrono_warp().is_none() {
+                    return false;
+                }
+                status.enter_warp_out();
+                let Some(warp) = entity.chrono_warp_mut() else {
+                    return false;
+                };
+                warp.set_bytes(true, false);
+                warp.start_timer(frame, *pre_delay);
+                warp.set_state(1);
+                true
+            }
+            TeleportStepPlan::ChronoPending { next_state } => {
+                let Some(warp) = self.substrate.chrono_warp_mut(id) else {
+                    return false;
+                };
+                warp.set_state(*next_state);
+                true
+            }
+            TeleportStepPlan::ChronoWait => true,
+            TeleportStepPlan::ChronoAdvance { next_state } => {
+                let Some(warp) = self.substrate.chrono_warp_mut(id) else {
+                    return false;
+                };
+                warp.set_warping_in(false);
+                warp.set_state(*next_state);
+                true
+            }
+            _ => false,
+        }
     }
 }
 

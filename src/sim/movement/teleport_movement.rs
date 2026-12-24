@@ -1353,6 +1353,63 @@ pub(crate) enum TeleportStepPlan {
     /// ordered commit runs `teleport_timer_check`, which clears the warp and
     /// then runs the passive scan or idle callback.
     ExpireReacquire,
+    /// Active Chronosphere warp State 0: enter warp-out and start the
+    /// pre-delay timer before entering State 1.
+    ChronoStart { pre_delay: i32 },
+    /// Active Chronosphere warp State 0 with a pending reinforcement state:
+    /// transfer the pending state to the warp.
+    ChronoPending { next_state: u8 },
+    /// Active Chronosphere warp waiting on a timer that has not expired.
+    ChronoWait,
+    /// Active Chronosphere warp timer expiry with no empty attack target: clear
+    /// WarpingIn and advance to the next state (state 0 stays 0).
+    ChronoAdvance { next_state: u8 },
+}
+
+/// Pure classifier for an active Chronosphere warp's side-effect-free states:
+/// State 0's start and pending-state transfer, and states 0/1/6 while their
+/// timer still runs. Heavy warp states keep the serial wrapper.
+pub(crate) fn plan_active_chrono_warp_step(
+    entry: crate::sim::world::EntryReadContext<'_>,
+    id: u64,
+) -> Option<TeleportStepPlan> {
+    if !entry.entities.is_object_alive(id) {
+        return None;
+    }
+    let entity = entry.entities.get(id)?;
+    let warp = entity.active_chrono_warp()?;
+    let frame = entry.session.binary_frame() as i32;
+    let empty_target = entry
+        .entities
+        .attack_target(id)
+        .is_some_and(|target| target.target().is_none());
+    if warp.state() == 0 && warp.warping_in() && warp.pending_state() == 0 {
+        if !warp.timer().expired(frame) {
+            return Some(TeleportStepPlan::ChronoWait);
+        }
+        return (!empty_target).then_some(TeleportStepPlan::ChronoAdvance { next_state: 0 });
+    }
+    if warp.state() == 0 && warp.pending_state() != 0 {
+        return Some(TeleportStepPlan::ChronoPending {
+            next_state: warp.pending_state(),
+        });
+    }
+    match warp.state() {
+        0 => {
+            let object = entry.interner.object_type(entity.type_ref(), entry.rules);
+            let pre_delay = super::teleport_chrono::chrono_warp_out_pre_delay(entry.rules, object);
+            Some(TeleportStepPlan::ChronoStart { pre_delay })
+        }
+        1 | 6 => {
+            if !warp.timer().expired(frame) {
+                return Some(TeleportStepPlan::ChronoWait);
+            }
+            (!empty_target).then_some(TeleportStepPlan::ChronoAdvance {
+                next_state: warp.state() + 1,
+            })
+        }
+        _ => None,
+    }
 }
 
 /// Pure Teleport Process classifier. An ordinary Relocate warp (reached or
@@ -1421,12 +1478,33 @@ pub(crate) fn teleport_plan_matches(
     id: u64,
     plan: &TeleportStepPlan,
 ) -> bool {
-    let Some(current) = plan_teleport_step(entry, id) else {
+    let Some(current) =
+        plan_active_chrono_warp_step(entry, id).or_else(|| plan_teleport_step(entry, id))
+    else {
         return false;
     };
     match (current, plan) {
         (TeleportStepPlan::Reached, TeleportStepPlan::Reached) => true,
         (TeleportStepPlan::ExpireReacquire, TeleportStepPlan::ExpireReacquire) => true,
+        (
+            TeleportStepPlan::ChronoStart {
+                pre_delay: current_pre_delay,
+            },
+            TeleportStepPlan::ChronoStart { pre_delay },
+        ) => current_pre_delay == *pre_delay,
+        (
+            TeleportStepPlan::ChronoPending {
+                next_state: current_next,
+            },
+            TeleportStepPlan::ChronoPending { next_state },
+        ) => current_next == *next_state,
+        (TeleportStepPlan::ChronoWait, TeleportStepPlan::ChronoWait) => true,
+        (
+            TeleportStepPlan::ChronoAdvance {
+                next_state: current_next,
+            },
+            TeleportStepPlan::ChronoAdvance { next_state },
+        ) => current_next == *next_state,
         (
             TeleportStepPlan::Relocate {
                 destination: current_destination,

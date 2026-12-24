@@ -987,7 +987,7 @@ fn jumpjet_discovery_due(
 /// `GDIBarracks=`, `NODBarracks=` or `YuriBarracks=` BuildingType reaches the
 /// notify at `0x54BCA3`. Phobos' `0x54BC99` hook jumps there as well whenever
 /// `BarracksExitCell` is set, before the stock `YuriBarracks` byte is tested.
-fn factory_contact_notifies(
+pub(crate) fn factory_contact_notifies(
     rules: &RuleSet,
     contact: &crate::rules::object_type::ObjectType,
 ) -> bool {

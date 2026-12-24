@@ -1807,6 +1807,446 @@ fn active_teleport_chrono_delay_expiry_with_owed_destination_setter_stays_deferr
     assert_eq!(phase, Some(TeleportPhase::ChronoDelay));
 }
 
+fn teleport_active_chrono_fixture(
+    configure: impl FnOnce(&mut crate::sim::movement::teleport_movement::ChronoWarp, u32),
+) -> (Simulation, RuleSet, u64) {
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=CHRONOWAIT\n\
+         [CHRONOWAIT]\nStrength=100\nSpeed=10\nSight=5\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 0xB5);
+    let id = sim
+        .spawn_object("CHRONOWAIT", "Americans", 10, 10, 0, &rules)
+        .expect("chrono test object");
+    let frame = sim.session.binary_frame();
+    let mut loco = LocomotorState::for_test_kind(LocomotorKind::Teleport);
+    let mut warp = crate::sim::movement::teleport_movement::ChronoWarp::new(
+        DriveCoord {
+            x: 12 * 256 + 128,
+            y: 10 * 256 + 128,
+            z: 0,
+        },
+        frame,
+    );
+    configure(&mut warp, frame);
+    loco.teleport_runtime_mut()
+        .expect("teleport runtime")
+        .arm_chrono(warp);
+    sim.substrate.entities.get_mut(id).unwrap().locomotor = Some(loco);
+    (sim, rules, id)
+}
+
+#[test]
+fn active_chrono_warp_state0_start_plans_and_matches_serial() {
+    use crate::sim::movement::teleport_movement::TeleportStepPlan;
+    let setup = || teleport_active_chrono_fixture(|_, _| {});
+    let (mut sim, rules, id) = setup();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .active_chrono_warp()
+            .map(|warp| warp.state()),
+        Some(0)
+    );
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (planned, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let mut plans = compute_movement_batch(&view, &candidates);
+        let mut candidates = candidates.to_vec();
+        let mut rests = 0;
+        plans.commit(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.occupancy,
+            &sim.substrate.hidden_occupation,
+            &mut sim.substrate.raw_cell_occupation,
+            &mut sim.path_batch,
+            &mut rests,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            rules.ares_form(),
+            sim.substrate.call_follow_ups.is_empty(),
+            sim.session.binary_frame(),
+            &mut sim.substrate.next_air_tracker_order,
+            &mut candidates,
+        );
+        (
+            plans.planned_teleport(0).cloned(),
+            plans.deferred().to_vec(),
+        )
+    };
+    assert_eq!(deferred, vec![0]);
+    let planned = planned.expect("active chrono state 0 plans its pre-delay start");
+    assert!(matches!(planned, TeleportStepPlan::ChronoStart { .. }));
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .active_chrono_warp()
+            .map(|warp| warp.state()),
+        Some(0),
+        "planning must not start the warp"
+    );
+    assert!(!sim.substrate.entities.is_warped_out(id));
+    let mut ctx = crate::sim::world::ObjectAiCtx {
+        effects: crate::sim::world::FrameEffects::default(),
+        overlay_registry: Some(rules.overlay_registry()),
+    };
+    sim.process_planned_teleport_locomotor(id, &rules, &mut ctx, &planned)
+        .expect("planned chrono start");
+    assert!(sim.substrate.entities.is_warped_out(id));
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .active_chrono_warp()
+            .map(|warp| warp.state()),
+        Some(1)
+    );
+
+    let (mut serial, serial_rules, serial_id) = setup();
+    serial
+        .process_active_locomotor(
+            serial_id,
+            &serial_rules,
+            &mut crate::sim::world::ObjectAiCtx {
+                effects: crate::sim::world::FrameEffects::default(),
+                overlay_registry: Some(serial_rules.overlay_registry()),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        sim.substrate.entities.get(id).unwrap().active_chrono_warp(),
+        serial
+            .substrate
+            .entities
+            .get(serial_id)
+            .unwrap()
+            .active_chrono_warp()
+    );
+    assert_eq!(
+        sim.substrate.entities.is_warped_out(id),
+        serial.substrate.entities.is_warped_out(serial_id)
+    );
+}
+
+#[test]
+fn active_chrono_warp_pending_state_transfer_plans_and_matches_serial() {
+    use crate::sim::movement::teleport_movement::TeleportStepPlan;
+    let setup = || {
+        teleport_active_chrono_fixture(|warp, _| {
+            warp.set_pending_state(3);
+        })
+    };
+    let (mut sim, rules, id) = setup();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let planned = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let mut plans = compute_movement_batch(&view, &candidates);
+        let mut committed = candidates.to_vec();
+        let mut rests = 0;
+        plans.commit(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.occupancy,
+            &sim.substrate.hidden_occupation,
+            &mut sim.substrate.raw_cell_occupation,
+            &mut sim.path_batch,
+            &mut rests,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            rules.ares_form(),
+            sim.substrate.call_follow_ups.is_empty(),
+            sim.session.binary_frame(),
+            &mut sim.substrate.next_air_tracker_order,
+            &mut committed,
+        );
+        assert_eq!(plans.deferred(), &[0]);
+        plans.planned_teleport(0).cloned()
+    };
+    let planned = planned.expect("a pending reinforcement state plans its transfer");
+    assert!(matches!(
+        planned,
+        TeleportStepPlan::ChronoPending { next_state: 3 }
+    ));
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .active_chrono_warp()
+            .map(|warp| warp.state()),
+        Some(0),
+        "planning must not transfer the pending state"
+    );
+    let mut ctx = crate::sim::world::ObjectAiCtx {
+        effects: crate::sim::world::FrameEffects::default(),
+        overlay_registry: Some(rules.overlay_registry()),
+    };
+    sim.process_planned_teleport_locomotor(id, &rules, &mut ctx, &planned)
+        .unwrap();
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .active_chrono_warp()
+            .map(|warp| warp.state()),
+        Some(3)
+    );
+
+    let (mut serial, serial_rules, serial_id) = setup();
+    serial
+        .process_active_locomotor(
+            serial_id,
+            &serial_rules,
+            &mut crate::sim::world::ObjectAiCtx {
+                effects: crate::sim::world::FrameEffects::default(),
+                overlay_registry: Some(serial_rules.overlay_registry()),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        sim.substrate.entities.get(id).unwrap().active_chrono_warp(),
+        serial
+            .substrate
+            .entities
+            .get(serial_id)
+            .unwrap()
+            .active_chrono_warp()
+    );
+}
+
+#[test]
+fn active_chrono_warp_live_timer_wait_plans_and_matches_serial() {
+    use crate::sim::movement::teleport_movement::TeleportStepPlan;
+    for state in [1_u8, 6_u8] {
+        let setup = || {
+            teleport_active_chrono_fixture(|warp, frame| {
+                warp.set_state(state);
+                warp.start_timer(frame, 60);
+            })
+        };
+        let (mut sim, rules, id) = setup();
+        let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+        let candidates = [MoveCandidate::new(id, slot, false)];
+        let planned = {
+            let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+            let mut plans = compute_movement_batch(&view, &candidates);
+            let mut committed = candidates.to_vec();
+            let mut rests = 0;
+            plans.commit(
+                &mut sim.substrate.entities,
+                &mut sim.substrate.occupancy,
+                &sim.substrate.hidden_occupation,
+                &mut sim.substrate.raw_cell_occupation,
+                &mut sim.path_batch,
+                &mut rests,
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
+                rules.ares_form(),
+                sim.substrate.call_follow_ups.is_empty(),
+                sim.session.binary_frame(),
+                &mut sim.substrate.next_air_tracker_order,
+                &mut committed,
+            );
+            assert_eq!(plans.deferred(), &[0]);
+            plans.planned_teleport(0).cloned()
+        };
+        let planned = planned.expect("a live chrono timer wait plans as a no-op");
+        assert!(matches!(planned, TeleportStepPlan::ChronoWait));
+        let before = *sim
+            .substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .active_chrono_warp()
+            .unwrap();
+        let mut ctx = crate::sim::world::ObjectAiCtx {
+            effects: crate::sim::world::FrameEffects::default(),
+            overlay_registry: Some(rules.overlay_registry()),
+        };
+        let _process = sim
+            .process_planned_teleport_locomotor(id, &rules, &mut ctx, &planned)
+            .unwrap();
+        assert_eq!(
+            *sim.substrate
+                .entities
+                .get(id)
+                .unwrap()
+                .active_chrono_warp()
+                .unwrap(),
+            before
+        );
+
+        let (mut serial, serial_rules, serial_id) = setup();
+        serial
+            .process_active_locomotor(
+                serial_id,
+                &serial_rules,
+                &mut crate::sim::world::ObjectAiCtx {
+                    effects: crate::sim::world::FrameEffects::default(),
+                    overlay_registry: Some(serial_rules.overlay_registry()),
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            sim.substrate.entities.get(id).unwrap().active_chrono_warp(),
+            serial
+                .substrate
+                .entities
+                .get(serial_id)
+                .unwrap()
+                .active_chrono_warp()
+        );
+    }
+}
+
+#[test]
+fn active_chrono_warp_timer_expiry_advances_state_and_matches_serial() {
+    use crate::sim::movement::teleport_movement::TeleportStepPlan;
+    for (state, next_state) in [(1_u8, 2_u8), (6_u8, 7_u8)] {
+        let setup = || {
+            teleport_active_chrono_fixture(|warp, frame| {
+                warp.set_state(state);
+                if state == 6 {
+                    warp.set_bytes(false, true);
+                }
+                warp.start_timer(frame, 0);
+            })
+        };
+        let (mut sim, rules, id) = setup();
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(id)
+            .expect("chrono test attack target")
+            .set_for_test(Some(crate::sim::combat::TargetKind::Entity(id)));
+        let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+        let candidates = [MoveCandidate::new(id, slot, false)];
+        let planned = {
+            let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+            let mut plans = compute_movement_batch(&view, &candidates);
+            let mut committed = candidates.to_vec();
+            let mut rests = 0;
+            plans.commit(
+                &mut sim.substrate.entities,
+                &mut sim.substrate.occupancy,
+                &sim.substrate.hidden_occupation,
+                &mut sim.substrate.raw_cell_occupation,
+                &mut sim.path_batch,
+                &mut rests,
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
+                rules.ares_form(),
+                sim.substrate.call_follow_ups.is_empty(),
+                sim.session.binary_frame(),
+                &mut sim.substrate.next_air_tracker_order,
+                &mut committed,
+            );
+            assert_eq!(plans.deferred(), &[0]);
+            plans.planned_teleport(0).cloned()
+        };
+        let planned = planned.expect("timer expiry without an empty target advances the state");
+        assert!(matches!(
+            planned,
+            TeleportStepPlan::ChronoAdvance { next_state: next }
+                if next == next_state
+        ));
+        let mut ctx = crate::sim::world::ObjectAiCtx {
+            effects: crate::sim::world::FrameEffects::default(),
+            overlay_registry: Some(rules.overlay_registry()),
+        };
+        sim.process_planned_teleport_locomotor(id, &rules, &mut ctx, &planned)
+            .unwrap();
+        let advance = sim
+            .substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .active_chrono_warp()
+            .unwrap();
+        assert_eq!(advance.state(), next_state);
+        assert!(!advance.warping_in());
+
+        let (mut serial, serial_rules, serial_id) = setup();
+        serial
+            .substrate
+            .entities
+            .attack_target_mut_for_test(serial_id)
+            .expect("chrono test attack target")
+            .set_for_test(Some(crate::sim::combat::TargetKind::Entity(serial_id)));
+        serial
+            .process_active_locomotor(
+                serial_id,
+                &serial_rules,
+                &mut crate::sim::world::ObjectAiCtx {
+                    effects: crate::sim::world::FrameEffects::default(),
+                    overlay_registry: Some(serial_rules.overlay_registry()),
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            sim.substrate.entities.get(id).unwrap().active_chrono_warp(),
+            serial
+                .substrate
+                .entities
+                .get(serial_id)
+                .unwrap()
+                .active_chrono_warp()
+        );
+    }
+}
+
+#[test]
+fn active_chrono_warp_timer_expiry_with_empty_target_stays_serial() {
+    let (mut sim, rules, id) = teleport_active_chrono_fixture(|warp, frame| {
+        warp.set_state(1);
+        warp.start_timer(frame, 0);
+    });
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(id)
+        .expect("chrono test attack target")
+        .set_for_test(None);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (planned, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let mut plans = compute_movement_batch(&view, &candidates);
+        let mut committed = candidates.to_vec();
+        let mut rests = 0;
+        plans.commit(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.occupancy,
+            &sim.substrate.hidden_occupation,
+            &mut sim.substrate.raw_cell_occupation,
+            &mut sim.path_batch,
+            &mut rests,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            rules.ares_form(),
+            sim.substrate.call_follow_ups.is_empty(),
+            sim.session.binary_frame(),
+            &mut sim.substrate.next_air_tracker_order,
+            &mut committed,
+        );
+        (
+            plans.planned_teleport(0).cloned(),
+            plans.deferred().to_vec(),
+        )
+    };
+    assert_eq!(deferred, vec![0]);
+    assert!(
+        planned.is_none(),
+        "an expired chrono timer with an empty target runs its passive scan serially"
+    );
+}
+
 #[test]
 fn active_teleport_chrono_delay_expiry_with_empty_target_plans_reacquire() {
     use crate::sim::movement::teleport_movement::TeleportStepPlan;
@@ -4439,6 +4879,39 @@ fn jumpjet_takeoff_fixture() -> (Simulation, RuleSet, u64) {
 }
 
 fn jumpjet_ascend_fixture() -> (Simulation, RuleSet, u64) {
+    jumpjet_ascend_fixture_at(
+        50,
+        DriveCoord {
+            x: 24 * 256 + 128,
+            y: 24 * 256 + 128,
+            z: 0,
+        },
+    )
+}
+
+fn jumpjet_ascend_gate_fixture() -> (Simulation, RuleSet, u64) {
+    jumpjet_ascend_fixture_at(
+        125,
+        DriveCoord {
+            x: 24 * 256 + 128,
+            y: 24 * 256 + 128,
+            z: 0,
+        },
+    )
+}
+
+fn jumpjet_ascend_cruise_fixture() -> (Simulation, RuleSet, u64) {
+    jumpjet_ascend_fixture_at(
+        495,
+        DriveCoord {
+            x: 24 * 256 + 128,
+            y: 24 * 256 + 128,
+            z: 0,
+        },
+    )
+}
+
+fn jumpjet_ascend_fixture_at(z: i32, destination: DriveCoord) -> (Simulation, RuleSet, u64) {
     use crate::sim::arena_fixture::rival_arena_with_size;
     let rules = jumpjet_descend_fixture_rules();
     let mut sim = rival_arena_with_size(&rules, 0xC7, 128);
@@ -4448,12 +4921,7 @@ fn jumpjet_ascend_fixture() -> (Simulation, RuleSet, u64) {
     let start = DriveCoord {
         x: 24 * 256 + 128,
         y: 24 * 256 + 128,
-        z: 50,
-    };
-    let destination = DriveCoord {
-        x: start.x,
-        y: start.y,
-        z: 0,
+        z,
     };
     let mut loco = LocomotorState::for_test_kind(LocomotorKind::Jumpjet);
     let runtime = loco.jumpjet_runtime_mut().expect("jumpjet runtime");
@@ -5163,6 +5631,135 @@ fn active_jumpjet_hold_arrival_releases_air_slot_in_deferred_order_and_matches_s
             expected.position.ry(),
             expected.position.exact_z_leptons()
         )
+    );
+}
+
+#[test]
+fn active_jumpjet_hold_balloon_hover_replays_tail_unmark_and_matches_serial() {
+    let setup = || {
+        let (mut sim, rules, id, cell) = jumpjet_hold_fixture();
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .locomotor
+            .as_mut()
+            .unwrap()
+            .set_balloon_hover_for_test(true);
+        (sim, rules, id, cell)
+    };
+    let (mut sim, rules, id, _cell) = setup();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    assert!(sim.substrate.entities.status(id).unwrap().cell_marked());
+    assert!(sim.substrate.occupancy.contains_entity(24, 24, id));
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
+    assert_eq!(plans.deferred(), &[0]);
+    let step = plans
+        .planned_jumpjet(0)
+        .expect("a hovering unit's Hold arrival records its tail unmark")
+        .clone();
+    assert!(!step.mark_remove);
+    assert!(!step.mark_put);
+    assert!(step.tail_mark_remove);
+    assert!(step.arrival_notify);
+    assert!(step.release_air_slots.is_empty());
+    assert_eq!(
+        step.runtime.phase(),
+        crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_HOLD
+    );
+    assert!(crate::sim::world::apply_planned_jumpjet_step(
+        &mut sim,
+        id,
+        slot,
+        &step,
+        &rules,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    assert_eq!(sim.substrate.air_slots.holder(24, 24), Some(id));
+    assert!(sim.substrate.entities.status(id).unwrap().cell_marked());
+    assert!(!sim.substrate.occupancy.contains_entity(24, 24, id));
+
+    let (mut serial, serial_rules, serial_id, serial_cell) = setup();
+    serial
+        .tick_air_movement_with_cell_lists_one(
+            serial_id,
+            &serial_rules,
+            Some(serial_rules.overlay_registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(
+        actual
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .jumpjet_runtime()
+            .unwrap(),
+        expected
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .jumpjet_runtime()
+            .unwrap()
+    );
+    assert_eq!(
+        (
+            actual.position.rx(),
+            actual.position.ry(),
+            actual.position.exact_z_leptons()
+        ),
+        (
+            expected.position.rx(),
+            expected.position.ry(),
+            expected.position.exact_z_leptons()
+        )
+    );
+    assert_eq!(
+        sim.substrate.air_slots.holder(24, 24),
+        serial
+            .substrate
+            .air_slots
+            .holder(serial_cell.0 as u16, serial_cell.1 as u16)
+    );
+    assert_eq!(
+        sim.substrate.entities.status(id).unwrap().cell_marked(),
+        serial
+            .substrate
+            .entities
+            .status(serial_id)
+            .unwrap()
+            .cell_marked()
+    );
+    assert_eq!(
+        sim.substrate.occupancy.contains_entity(24, 24, id),
+        serial
+            .substrate
+            .occupancy
+            .contains_entity(24, 24, serial_id)
     );
 }
 
@@ -6214,6 +6811,261 @@ fn active_jumpjet_ascend_frame_replays_mark_pair_and_matches_serial() {
 }
 
 #[test]
+fn active_jumpjet_ascend_gate_same_cell_transition_replays_tail_mark_and_matches_serial() {
+    let (mut sim, rules, id) = jumpjet_ascend_gate_fixture();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    assert!(sim.substrate.entities.status(id).unwrap().cell_marked());
+    assert!(sim.substrate.occupancy.contains_entity(24, 24, id));
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
+    assert_eq!(plans.deferred(), &[0]);
+    let step = plans
+        .planned_jumpjet(0)
+        .expect("the ascend gate's same-cell transition records its tail unmark")
+        .clone();
+    assert!(step.mark_remove);
+    assert!(step.mark_put);
+    assert!(step.tail_mark_remove);
+    assert_eq!(
+        step.runtime.phase(),
+        crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_TRANSLATE
+    );
+    assert_eq!(step.location.z, 130);
+    assert!(
+        sim.substrate.entities.status(id).unwrap().cell_marked(),
+        "planning must not remove the cell mark"
+    );
+    assert!(
+        sim.substrate.occupancy.contains_entity(24, 24, id),
+        "planning must not unlink the owner from its cell"
+    );
+    assert!(crate::sim::world::apply_planned_jumpjet_step(
+        &mut sim,
+        id,
+        slot,
+        &step,
+        &rules,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    let actual = sim.substrate.entities.get(id).unwrap();
+    assert_eq!(
+        (
+            actual.position.rx(),
+            actual.position.ry(),
+            actual.position.exact_z_leptons()
+        ),
+        (24, 24, Some(130))
+    );
+    assert!(sim.substrate.entities.status(id).unwrap().cell_marked());
+    assert!(
+        !sim.substrate.occupancy.contains_entity(24, 24, id),
+        "the gate's tail unmark leaves the byte set but unlinks the cell list"
+    );
+    let actual_runtime = actual
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .jumpjet_runtime()
+        .unwrap();
+
+    let (mut serial, serial_rules, serial_id) = jumpjet_ascend_gate_fixture();
+    serial
+        .tick_air_movement_with_cell_lists_one(
+            serial_id,
+            &serial_rules,
+            Some(serial_rules.overlay_registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    let expected_runtime = expected
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .jumpjet_runtime()
+        .unwrap();
+    assert_eq!(actual_runtime, expected_runtime);
+    assert_eq!(actual.air_tracker_cell(), expected.air_tracker_cell());
+    assert_eq!(
+        (
+            actual.position.rx(),
+            actual.position.ry(),
+            actual.position.exact_z_leptons()
+        ),
+        (
+            expected.position.rx(),
+            expected.position.ry(),
+            expected.position.exact_z_leptons()
+        )
+    );
+    assert_eq!(
+        sim.substrate.entities.status(id).unwrap().cell_marked(),
+        serial
+            .substrate
+            .entities
+            .status(serial_id)
+            .unwrap()
+            .cell_marked()
+    );
+    assert_eq!(
+        sim.substrate.occupancy.contains_entity(24, 24, id),
+        serial
+            .substrate
+            .occupancy
+            .contains_entity(24, 24, serial_id)
+    );
+}
+
+#[test]
+fn active_jumpjet_ascend_cruise_claim_plans_air_slot_and_matches_serial() {
+    let (mut sim, rules, id) = jumpjet_ascend_cruise_fixture();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    assert!(sim.substrate.entities.status(id).unwrap().cell_marked());
+    assert_eq!(sim.substrate.air_slots.holder(24, 24), None);
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
+    assert_eq!(plans.deferred(), &[0]);
+    let step = plans
+        .planned_jumpjet(0)
+        .expect("the ascend cruise gate records its slot claim and tail unmark")
+        .clone();
+    assert!(step.mark_remove);
+    assert!(step.mark_put);
+    assert!(step.tail_mark_remove);
+    assert_eq!(step.claim_air_slot, Some((24, 24)));
+    assert_eq!(
+        step.runtime.phase(),
+        crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_HOLD
+    );
+    assert_eq!(step.location.z, 500);
+    assert_eq!(
+        sim.substrate.air_slots.holder(24, 24),
+        None,
+        "planning must not claim the air slot"
+    );
+    assert!(crate::sim::world::apply_planned_jumpjet_step(
+        &mut sim,
+        id,
+        slot,
+        &step,
+        &rules,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    let actual = sim.substrate.entities.get(id).unwrap();
+    assert_eq!(
+        (
+            actual.position.rx(),
+            actual.position.ry(),
+            actual.position.exact_z_leptons()
+        ),
+        (24, 24, Some(500))
+    );
+    assert_eq!(sim.substrate.air_slots.holder(24, 24), Some(id));
+    assert!(sim.substrate.entities.status(id).unwrap().cell_marked());
+    assert!(!sim.substrate.occupancy.contains_entity(24, 24, id));
+    let actual_runtime = actual
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .jumpjet_runtime()
+        .unwrap();
+
+    let (mut serial, serial_rules, serial_id) = jumpjet_ascend_cruise_fixture();
+    serial
+        .tick_air_movement_with_cell_lists_one(
+            serial_id,
+            &serial_rules,
+            Some(serial_rules.overlay_registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    let expected_runtime = expected
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .jumpjet_runtime()
+        .unwrap();
+    assert_eq!(actual_runtime, expected_runtime);
+    assert_eq!(actual.air_tracker_cell(), expected.air_tracker_cell());
+    assert_eq!(
+        (
+            actual.position.rx(),
+            actual.position.ry(),
+            actual.position.exact_z_leptons()
+        ),
+        (
+            expected.position.rx(),
+            expected.position.ry(),
+            expected.position.exact_z_leptons()
+        )
+    );
+    assert_eq!(sim.substrate.air_slots.holder(24, 24), Some(id));
+    assert_eq!(
+        sim.substrate.air_slots.holder(24, 24),
+        serial.substrate.air_slots.holder(24, 24)
+    );
+    assert_eq!(
+        sim.substrate.entities.status(id).unwrap().cell_marked(),
+        serial
+            .substrate
+            .entities
+            .status(serial_id)
+            .unwrap()
+            .cell_marked()
+    );
+    assert_eq!(
+        sim.substrate.occupancy.contains_entity(24, 24, id),
+        serial
+            .substrate
+            .occupancy
+            .contains_entity(24, 24, serial_id)
+    );
+}
+
+#[test]
 fn active_jumpjet_descend_cell_crossing_replays_mark_pair_and_matches_serial() {
     let (mut sim, rules, id) = jumpjet_descend_crossing_fixture();
     let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
@@ -6791,8 +7643,9 @@ fn active_jumpjet_targeted_arrival_claims_air_slot_in_deferred_order_and_matches
         .clone();
     assert_eq!(step.runtime.phase(), STATE_HOLD);
     assert_eq!(step.claim_air_slot, Some(cell));
-    assert!(step.mark_remove);
+    assert!(!step.mark_remove);
     assert!(!step.mark_put);
+    assert!(step.tail_mark_remove);
     assert_eq!(
         sim.substrate.air_slots.holder(cell.0 as u16, cell.1 as u16),
         None,

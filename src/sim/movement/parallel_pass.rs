@@ -1158,7 +1158,11 @@ fn special_process_plan(
         }
         LocomotorKind::Teleport => {
             if entity.active_chrono_warp().is_some() {
-                return None;
+                return super::teleport_movement::plan_active_chrono_warp_step(view.entry, id).map(
+                    |step| PureMove::TeleportStep {
+                        step: Box::new(step),
+                    },
+                );
             }
             let Some(runtime) = loco.teleport_runtime() else {
                 return Some(PureMove::ProcessRest);

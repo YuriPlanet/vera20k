@@ -70,6 +70,9 @@ pub(crate) struct JumpjetStepPlan {
     /// write and puts it back afterwards (Update's Mark pair).
     pub(crate) mark_remove: bool,
     pub(crate) mark_put: bool,
+    /// State 1's same-cell gate transition removes the owner from the cell
+    /// lists again after Update's Mark pair and restores the status byte.
+    pub(crate) tail_mark_remove: bool,
     /// The status byte the serial host leaves after its Mark calls and direct
     /// `replace_marked_byte` restores; applied after the Mark pair.
     pub(crate) final_cell_marked: bool,
@@ -86,6 +89,7 @@ impl JumpjetStepPlan {
             || self.follows_tail
             || self.mark_remove
             || self.mark_put
+            || self.tail_mark_remove
     }
 }
 
@@ -95,6 +99,7 @@ struct JumpjetPlanHost<'a> {
     playfield_size_height: Option<i32>,
     id: u64,
     frame: u32,
+    lifted_update: bool,
     location: [i32; 3],
     height: i32,
     marked: bool,
@@ -110,6 +115,7 @@ struct JumpjetPlanHost<'a> {
     release_air_slots: Vec<(i16, i16)>,
     mark_remove: bool,
     mark_put: bool,
+    tail_mark_remove: bool,
 }
 
 impl JumpjetPlanHost<'_> {
@@ -249,6 +255,7 @@ pub(crate) fn plan_jumpjet_step(
         playfield_size_height: view.playfield_size_height,
         id,
         frame,
+        lifted_update: !matches!(initial_phase, STATE_HOLD | STATE_TRANSLATE),
         location: [xy[0], xy[1], z],
         height,
         marked,
@@ -264,6 +271,7 @@ pub(crate) fn plan_jumpjet_step(
         release_air_slots: Vec::new(),
         mark_remove: false,
         mark_put: false,
+        tail_mark_remove: false,
     };
     let mut next = runtime.clone();
     let state = jumpjet_flight::process(&mut next, &mut host);
@@ -271,7 +279,7 @@ pub(crate) fn plan_jumpjet_step(
         initial_phase != STATE_DESCEND && state == STATE_DESCEND && next.phase() == STATE_DESCEND;
     let state_allowed = match initial_phase {
         STATE_GROUND => state == STATE_ASCEND,
-        STATE_ASCEND => state == STATE_ASCEND,
+        STATE_ASCEND => state == STATE_ASCEND || state == STATE_TRANSLATE || state == STATE_HOLD,
         STATE_TRANSLATE => state == STATE_TRANSLATE || state == STATE_HOLD || arrival,
         STATE_HOLD => state == STATE_HOLD || state == STATE_TRANSLATE || arrival,
         STATE_DESCEND => state == STATE_DESCEND && next.phase() == STATE_DESCEND,
@@ -329,6 +337,7 @@ pub(crate) fn plan_jumpjet_step(
         follows_tail: has_followers && host.location != [xy[0], xy[1], z],
         mark_remove: host.mark_remove,
         mark_put: host.mark_put,
+        tail_mark_remove: host.tail_mark_remove,
         final_cell_marked: host.marked,
     })
 }
@@ -442,6 +451,9 @@ pub(crate) fn apply_planned_jumpjet_step(
     }
     if step.mark_put {
         sim.foot_mark_put(id, rules, Some(rules.overlay_registry()));
+    }
+    if step.tail_mark_remove {
+        sim.foot_mark_remove(id, rules, Some(rules.overlay_registry()));
     }
     let byte_needs_set = sim
         .substrate
@@ -824,7 +836,22 @@ impl JumpjetFlightHost for JumpjetPlanHost<'_> {
         runtime.phase()
     }
     fn factory_contact_notify(&mut self, _runtime: &mut JumpjetRuntime) {
-        self.failed.set(true);
+        let factory_contact = self
+            .entity()
+            .and_then(|owner| owner.seldom.radio_contacts.slot(0))
+            .and_then(|contact| self.entry.entities.get(contact))
+            .filter(|contact| contact.category() == crate::map::entities::EntityCategory::Structure)
+            .and_then(|contact| {
+                self.entry
+                    .interner
+                    .object_type(contact.type_ref(), self.entry.rules)
+            })
+            .is_some_and(|contact| {
+                super::jumpjet_cruise::factory_contact_notifies(self.entry.rules, contact)
+            });
+        if factory_contact {
+            self.failed.set(true);
+        }
     }
     fn cell_high_bridge_at(&self, cell: (i16, i16)) -> bool {
         self.terrain().is_some_and(|terrain| {
@@ -887,7 +914,7 @@ impl JumpjetFlightHost for JumpjetPlanHost<'_> {
             if self.marked {
                 return;
             }
-            if self.mark_put {
+            if !self.lifted_update || self.mark_put {
                 self.failed.set(true);
                 return;
             }
@@ -895,6 +922,24 @@ impl JumpjetFlightHost for JumpjetPlanHost<'_> {
             self.mark_put = true;
         } else {
             if !self.marked {
+                return;
+            }
+            if !self.lifted_update {
+                if self.tail_mark_remove {
+                    self.failed.set(true);
+                    return;
+                }
+                self.marked = false;
+                self.tail_mark_remove = true;
+                return;
+            }
+            if self.mark_put {
+                if self.tail_mark_remove {
+                    self.failed.set(true);
+                    return;
+                }
+                self.marked = false;
+                self.tail_mark_remove = true;
                 return;
             }
             if self.mark_remove {

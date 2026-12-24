@@ -701,7 +701,13 @@ impl Simulation {
             .get(stable_id)
             .is_some_and(|entity| entity.active_chrono_warp().is_some())
         {
-            let bridge_state_changed = self.process_chrono_warp(stable_id, rules, ctx)?;
+            let bridge_state_changed = if let Some(plan) = planned
+                && self.apply_planned_chrono_warp_step(stable_id, plan)
+            {
+                false
+            } else {
+                self.process_chrono_warp(stable_id, rules, ctx)?
+            };
             return Ok(LocomotorProcess {
                 admitted: true,
                 bridge_state_changed,
@@ -835,6 +841,21 @@ impl Simulation {
             }
             Some(teleport_movement::TeleportStepPlan::ExpireReacquire) => {
                 sim.teleport_timer_check(stable_id, rules, ctx);
+            }
+            Some(
+                teleport_movement::TeleportStepPlan::ChronoStart { .. }
+                | teleport_movement::TeleportStepPlan::ChronoPending { .. }
+                | teleport_movement::TeleportStepPlan::ChronoWait
+                | teleport_movement::TeleportStepPlan::ChronoAdvance { .. },
+            ) => {
+                if process_teleport(
+                    &mut sim.substrate.entities,
+                    &sim.map,
+                    sim.session.binary_frame(),
+                    stable_id,
+                ) {
+                    sim.teleport_timer_check(stable_id, rules, ctx);
+                }
             }
             None => {
                 if process_teleport(
