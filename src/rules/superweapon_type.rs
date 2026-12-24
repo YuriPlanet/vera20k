@@ -18,7 +18,9 @@
 //! - Part of rules/ — no dependencies on sim/, render/, ui/, etc.
 
 use crate::rules::ini_parser::IniSection;
-use crate::rules::ini_value::{NPATCH_ACTION_NAMES, truncate_native_bytes};
+use crate::rules::ini_value::{
+    NPATCH_ACTION_NAMES, PSYCHICGAS_ACTION_NAMES, truncate_native_bytes,
+};
 
 /// `SuperWeaponTypeClass` constructor recharge, `0x1194` frames (5 minutes)
 /// at `0x006CE5E9`.
@@ -88,6 +90,10 @@ pub enum SuperWeaponKind {
     /// or map that lists such a type plays it. One ion blast at the cell
     /// (`sim::superweapon::ion_cannon`).
     IonCannon,
+    /// DeeZire mode swap `Type=PsychicGas` (`PsychicGasSpecial`): gamemd,
+    /// Ares and Phobos have no such SuperWeaponType, so VERA parses it
+    /// explicitly and launches it with a deterministic no-effect outcome.
+    PsychicGas,
     /// Constructor Type=-1: no recognized name has replaced it. Launch's
     /// unsigned guard6CC3AC returns without a case; ordinary ClickFire still
     /// consumes readiness or its one-time grant. This is not an extension.
@@ -229,6 +235,7 @@ impl SuperWeaponKind {
             // VERA's tag, past gamemd's twelve slots and the Ares tags.
             Self::IonCannon => 0x201,
             Self::GenericWarhead => -1,
+            Self::PsychicGas => -1,
             Self::NoEffect => -1,
         }
     }
@@ -265,6 +272,11 @@ impl SuperWeaponKind {
             // reads Type= the same way (ReadString 0x28, a case-insensitive
             // compare). No gamemd, Ares or Phobos Type has this name.
             "ioncannon" => Some(Self::IonCannon),
+            // DeeZire v8.0 mode swap (`PsychicGasSpecial`). gamemd contains no
+            // PsychicGas Type string; keep it as an explicit no-effect kind so
+            // the mod's Type/Action parse deterministically instead of being
+            // silently dropped.
+            "psychicgas" => Some(Self::PsychicGas),
             _ => None,
         }
     }
@@ -968,6 +980,11 @@ impl SuperWeaponType {
                 // gamemd's lacks; this type reads it beside gamemd's names.
                 SuperWeaponKind::IonCannon => section
                     .read_action_name_with("Action", &["IonCannon"])
+                    .map(str::to_string),
+                // DeeZire's PsychicGas action is not in gamemd's table; its
+                // Type and Action parse together as an explicit no-effect kind.
+                SuperWeaponKind::PsychicGas => section
+                    .read_action_name_with("Action", &PSYCHICGAS_ACTION_NAMES)
                     .map(str::to_string),
                 // NPatch Extended patches ReadAction474EE0's name table, and
                 // the `Action=` it accepts are its `[MouseCursors]` keys (NPSE
@@ -2909,5 +2926,26 @@ Type=BogusType
         let sw = SuperWeaponType::from_ini_section("Drop", ini.section("Drop").unwrap());
         assert_eq!(sw.kind, SuperWeaponKind::NoEffect);
         assert!(!sw.kind.is_extension());
+    }
+
+    /// DeeZire mode files swap `[PsychicGasSpecial]` onto the Psychic Beacon
+    /// with `Type=PsychicGas` and `Action=PsychicGas`. gamemd has neither name;
+    /// VERA parses both explicitly and launches them as a deterministic
+    /// no-effect kind, so the mod data is never silently dropped.
+    #[test]
+    fn deezire_compat_psychic_gas_type_and_action_parse_as_no_effect() {
+        let ini = IniFile::from_str(
+            "[PsychicGasSpecial]\nName=Psychic Gas\nType=PsychicGas\n\
+             Action=PsychicGas\nSidebarImage=PGASICON\nRechargeTime=8\n",
+        );
+        let sw =
+            SuperWeaponType::from_ini_section("PsychicGasSpecial", ini.section("PsychicGasSpecial").unwrap());
+        assert_eq!(sw.kind, SuperWeaponKind::PsychicGas);
+        assert_eq!(sw.kind.native_index(), -1);
+        assert_eq!(sw.action.as_deref(), Some("PsychicGas"));
+        assert!(!sw.kind.is_extension());
+        assert!(!sw.kind.has_ares_handler());
+        assert_eq!(SuperWeaponKind::from_ini_str("psychicgas"), Some(SuperWeaponKind::PsychicGas));
+        assert_eq!(sw.recharge_time_frames, 7200);
     }
 }
