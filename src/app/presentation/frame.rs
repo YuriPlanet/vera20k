@@ -588,32 +588,6 @@ pub(crate) struct StructureArt {
 }
 
 impl StructureArt {
-    fn civilian_exterior(
-        entity: &GameEntity,
-        at: &Capture<'_>,
-        object: &crate::rules::object_type::ObjectType,
-    ) -> Option<InternedId> {
-        if !object.can_be_occupied || !at.observer_fog_of_war {
-            return None;
-        }
-        let sim = at.sim;
-        let viewer = at.player_viewer_id?;
-        let origin = entity.initial_owner();
-        let sight = sim.fog().client_sight(viewer);
-        if sim.object_tech_level(object) != -1
-            || (entity.owner() != origin && !sight.match_requires_sight(entity.owner())?)
-            || !sim.houses().get(&origin)?.multiplay_passive()
-            || sight.match_requires_sight(origin)?
-            || !sim.requires_local_sight(viewer)
-        {
-            return None;
-        }
-        let terrain = sim.resolved_terrain();
-        (!sight.shows_building(entity, true, terrain)
-            && sight.shows_building(entity, false, terrain))
-        .then_some(origin)
-    }
-
     fn of(
         entity: &GameEntity,
         health: crate::sim::combat::Health,
@@ -634,7 +608,11 @@ impl StructureArt {
             .gate
             .then(|| art.map_or(9, |entry| entry.building_gate_stages));
         Some(Self {
-            civilian_exterior: Self::civilian_exterior(entity, at, object),
+            civilian_exterior: at.player_viewer_id.and_then(|viewer| {
+                crate::app::match_runtime::tactical_queries::civilian_exterior_owner(
+                    at.sim, viewer, entity, object,
+                )
+            }),
             invisible_in_game: object.invisible_in_game,
             image: [
                 building_art::building_image(entity, false),

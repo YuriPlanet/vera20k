@@ -506,7 +506,7 @@ fn translucent_fog_radar_handles_refinery_sensor_allies_and_dummy_guard() {
 /// exposes its real owner only while the player can see its footprint.
 #[test]
 fn translucent_fog_keeps_civilian_exteriors_and_hides_enemy_contacts() {
-    use crate::app::match_runtime::tactical_queries::translucent_fog_conceals_entity;
+    use crate::app::input::entity_pick::{PickSource, PresentedWorld};
     use crate::app::presentation::frame::PresentationFrame;
     use crate::render::snapshot::SnapshotObject;
     use crate::rules::ini_parser::IniFile;
@@ -570,7 +570,14 @@ fn translucent_fog_keeps_civilian_exteriors_and_hides_enemy_contacts() {
         PresentationFrame::of_test(sim, &rules)
     };
     let hidden = |sim: &Simulation, id| {
-        translucent_fog_conceals_entity(sim, viewer, sim.entities().get(id).unwrap())
+        PresentedWorld {
+            sim,
+            rules: Some(&rules),
+            painted_anchors: None,
+            translucent_viewer: Some(viewer),
+            high_terrain: crate::render::locomotor_visual::HighTerrainLift::Native,
+        }
+        .conceals(sim.entities().get(id).unwrap())
     };
     let contact = |sim: &Simulation, frame: &PresentationFrame, id| {
         let cells = sim
@@ -596,7 +603,12 @@ fn translucent_fog_keeps_civilian_exteriors_and_hides_enemy_contacts() {
     };
     sim.fog_mut_for_test().increment_sensor_at(viewer, 28, 20);
     let initial = capture(&mut sim);
-    for id in [house, tech, truck, friend] {
+    assert!(
+        hidden(&sim, house),
+        "an empty exterior cannot give a live cursor"
+    );
+    assert!(contact(&sim, &initial, house));
+    for id in [tech, truck, friend] {
         assert!(!hidden(&sim, id), "map object {id}");
         assert!(contact(&sim, &initial, id), "map contact {id}");
     }
@@ -673,6 +685,7 @@ fn translucent_fog_keeps_civilian_exteriors_and_hides_enemy_contacts() {
         .unwrap()
         .clear_all_visible();
     let lost = capture(&mut sim);
+    assert!(hidden(&sim, house));
     assert_eq!(
         lost.object(house)
             .unwrap()

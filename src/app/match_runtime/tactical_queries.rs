@@ -153,6 +153,32 @@ pub fn translucent_fog_conceals(
     translucent_fog_conceals_with_building(sim, viewer, owner, position, building, fog_of_war)
 }
 
+/// An empty house and an enemy-held one look alike on explored ground
+/// outside sight. A neutral picture must not expose a live cursor target
+/// or tooltip. Shroud and hostile gaps still hide the whole building.
+pub fn civilian_exterior_owner(
+    sim: &Simulation,
+    viewer: InternedId,
+    entity: &crate::sim::game_entity::GameEntity,
+    object: &crate::rules::object_type::ObjectType,
+) -> Option<InternedId> {
+    if !object.can_be_occupied || !sim.requires_local_sight(viewer) {
+        return None;
+    }
+    let origin = entity.initial_owner();
+    let sight = sim.fog().client_sight(viewer);
+    if sim.object_tech_level(object) != -1
+        || (entity.owner() != origin && !sight.match_requires_sight(entity.owner())?)
+        || !sim.houses().get(&origin)?.multiplay_passive()
+        || sight.match_requires_sight(origin)?
+    {
+        return None;
+    }
+    let terrain = sim.resolved_terrain();
+    (!sight.shows_building(entity, true, terrain) && sight.shows_building(entity, false, terrain))
+        .then_some(origin)
+}
+
 /// Translucent-fog concealment for a live entity without an extra entity-store
 /// lookup (used by picking on the live world).
 pub fn translucent_fog_conceals_entity(
