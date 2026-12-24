@@ -140,11 +140,14 @@ pub(crate) struct RocketStepPlan {
     /// Number of `effects` emitted before `location` was planned, so replay
     /// can put `SetLocation` in the same place in the frame's ordered writes.
     pub(crate) effects_before_location: usize,
+    /// The location write is a marked or follower-carrying owner's
+    /// `FootClass::SetLocation`, so it needs the deferred replay.
+    pub(crate) location_tail: bool,
 }
 
 impl RocketStepPlan {
     pub(crate) fn has_ordered_effects(&self) -> bool {
-        !self.effects.is_empty()
+        !self.effects.is_empty() || self.location_tail
     }
 }
 
@@ -162,6 +165,8 @@ struct RocketPlanHost<'a> {
     planned_tracker_bucket: Option<u16>,
     effects: Vec<RocketEffect>,
     effects_before_location: usize,
+    marked: bool,
+    location_tail: bool,
 }
 
 impl RocketPlanHost<'_> {
@@ -221,21 +226,13 @@ impl RocketHost for RocketPlanHost<'_> {
             self.failed.set(true);
             return;
         };
-        let marked = self
-            .entry
-            .entities
-            .status(self.id)
-            .is_some_and(|status| status.cell_marked());
         let has_passengers = entity
             .passenger_role()
             .cargo()
             .is_some_and(|cargo| !cargo.passengers().is_empty());
         let follows =
             self.entry.rules.parasite_follows_set_location() && entity.parasite().eater().is_some();
-        if marked || has_passengers || follows {
-            self.failed.set(true);
-            return;
-        }
+        self.location_tail = self.marked || has_passengers || follows;
         self.effects_before_location = self.effects.len();
         self.planned_location = Some(DriveCoord {
             x: coord[0],
@@ -274,6 +271,14 @@ impl RocketHost for RocketPlanHost<'_> {
             return;
         }
         self.effects.push(RocketEffect::Mark { put });
+        let in_limbo = self
+            .entry
+            .entities
+            .status(self.id)
+            .is_some_and(|status| status.in_limbo());
+        if !in_limbo {
+            self.marked = put;
+        }
     }
 
     fn submit_display(&mut self) {
@@ -471,7 +476,7 @@ pub(crate) fn plan_rocket_step(
     id: u64,
     runtime: &RocketRuntime,
 ) -> Option<RocketStepPlan> {
-    let (entity, _) = view.entry.entities.get_with_status(id)?;
+    let (entity, status) = view.entry.entities.get_with_status(id)?;
     let frame = view.entry.session.binary_frame();
     let owner_location = position_world_coord(&entity.position);
     let location = [owner_location.x, owner_location.y, owner_location.z];
@@ -497,6 +502,8 @@ pub(crate) fn plan_rocket_step(
         planned_tracker_bucket: None,
         effects: Vec::new(),
         effects_before_location: 0,
+        marked: status.cell_marked(),
+        location_tail: false,
     };
     let mut next = runtime.clone();
     rocket_movement::process(&mut next, block, cmisl, &ext, &mut host);
@@ -511,6 +518,7 @@ pub(crate) fn plan_rocket_step(
         tracker_bucket: host.planned_tracker_bucket,
         effects: host.effects,
         effects_before_location: host.effects_before_location,
+        location_tail: host.location_tail,
     })
 }
 
@@ -558,15 +566,22 @@ pub(crate) fn apply_planned_rocket_step(
         *bridge_state_changed |= apply_rocket_effect(sim, id, rules, effect, frame_effects);
     }
     if let Some(location) = plan.location {
-        let Some(()) = sim
-            .substrate
-            .entities
-            .edit_movement(slot, id, true, |entity, _hot| {
-                entity.position.put_location(location);
-            })
-        else {
-            return None;
-        };
+        if plan.location_tail {
+            if sim.substrate.entities.get(id).is_none() {
+                return None;
+            }
+            sim.foot_set_location_marked(id, location, rules, Some(rules.overlay_registry()));
+        } else {
+            let Some(()) = sim
+                .substrate
+                .entities
+                .edit_movement(slot, id, true, |entity, _hot| {
+                    entity.position.put_location(location);
+                })
+            else {
+                return None;
+            };
+        }
     }
     if let Some(bucket) = plan.tracker_bucket {
         let order = sim.substrate.next_air_tracker_order.next();

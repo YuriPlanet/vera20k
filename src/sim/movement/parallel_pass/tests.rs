@@ -2406,12 +2406,22 @@ fn rocket_cmisl_pause_resubmit_mark_display_and_mark_are_deferred_in_order() {
 }
 
 fn rocket_cruise_fixture(start_rx: u16, destination_rx: u16) -> (Simulation, RuleSet, u64) {
+    rocket_cruise_fixture_with(start_rx, destination_rx, false, false)
+}
+
+fn rocket_cruise_fixture_with(
+    start_rx: u16,
+    destination_rx: u16,
+    keep_marked: bool,
+    open_topped: bool,
+) -> (Simulation, RuleSet, u64) {
     use crate::sim::arena_fixture::rival_arena_with_size;
     use crate::util::native_x87::NativeF32Bits;
-    let mut rules = RuleSet::from_ini(&clear_ground_ini(
+    let open_topped_key = if open_topped { "OpenTopped=yes\n" } else { "" };
+    let mut rules = RuleSet::from_ini(&clear_ground_ini(&format!(
         "[VehicleTypes]\n0=ROCKETCRUISE\n\
-         [ROCKETCRUISE]\nStrength=100\nSpeed=80\nSight=5\n",
-    ))
+         [ROCKETCRUISE]\nStrength=100\nSpeed=80\nSight=5\n{open_topped_key}"
+    )))
     .unwrap();
     let block = &mut rules.missile_spawn.dmisl;
     block.tilt_frames = 10;
@@ -2425,7 +2435,9 @@ fn rocket_cruise_fixture(start_rx: u16, destination_rx: u16) -> (Simulation, Rul
     let id = sim
         .spawn_object("ROCKETCRUISE", "Americans", start_rx, 24, 0, &rules)
         .expect("rocket");
-    sim.foot_mark_remove(id, &rules, Some(rules.overlay_registry()));
+    if !keep_marked {
+        sim.foot_mark_remove(id, &rules, Some(rules.overlay_registry()));
+    }
     let entity = sim.substrate.entities.get_mut(id).unwrap();
     entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Rocket));
     entity.position.put_location(DriveCoord {
@@ -2516,6 +2528,248 @@ fn active_rocket_cruise_updates_tracker_cell_pure_and_matches_serial() {
             .substrate
             .entities
             .body_facing_current(serial_id, serial.session.binary_frame())
+    );
+}
+
+#[test]
+fn active_rocket_cruise_marked_location_replays_in_deferred_order_and_matches_serial() {
+    let (mut sim, rules, id) = rocket_cruise_fixture_with(24, 28, true, false);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    assert!(sim.substrate.entities.status(id).unwrap().cell_marked());
+    let before_ground = sim.substrate.raw_cell_occupation.ground_bits(24, 24);
+    let before_deck = sim.substrate.raw_cell_occupation.deck_bits(24, 24);
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
+    assert_eq!(plans.deferred(), &[0]);
+    let plan = plans
+        .planned_rocket(0)
+        .expect("a marked Rocket SetLocation takes the ordered commit")
+        .clone();
+    assert!(plan.location_tail);
+    assert!(plan.effects.is_empty());
+    assert!(
+        sim.substrate.entities.status(id).unwrap().cell_marked(),
+        "planning must not remove the Rocket mark"
+    );
+    assert_eq!(
+        (
+            sim.substrate.entities.get(id).unwrap().position.rx(),
+            sim.substrate.entities.get(id).unwrap().position.ry(),
+            sim.substrate
+                .entities
+                .get(id)
+                .unwrap()
+                .position
+                .exact_z_leptons()
+        ),
+        (24, 24, Some(500)),
+        "planning must not move the marked Rocket"
+    );
+    assert_eq!(
+        sim.substrate.raw_cell_occupation.ground_bits(24, 24),
+        before_ground
+    );
+    assert_eq!(
+        sim.substrate.raw_cell_occupation.deck_bits(24, 24),
+        before_deck
+    );
+    let mut bridge_changed = false;
+    let ended = crate::sim::world::apply_planned_rocket_step(
+        &mut sim,
+        id,
+        slot,
+        &plan,
+        &rules,
+        &mut bridge_changed,
+        &mut crate::sim::world::FrameEffects::empty(),
+    )
+    .expect("marked Rocket plan applies");
+    assert!(!ended);
+    assert!(sim.substrate.entities.status(id).unwrap().cell_marked());
+
+    let (mut serial, serial_rules, serial_id) = rocket_cruise_fixture_with(24, 28, true, false);
+    serial.process_rocket(
+        serial_id,
+        &serial_rules,
+        &mut crate::sim::world::FrameEffects::empty(),
+    );
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(
+        (
+            actual.position.rx(),
+            actual.position.ry(),
+            actual.position.exact_z_leptons()
+        ),
+        (
+            expected.position.rx(),
+            expected.position.ry(),
+            expected.position.exact_z_leptons()
+        )
+    );
+    assert_eq!(actual.air_tracker_cell(), expected.air_tracker_cell());
+    assert_eq!(
+        actual.locomotor.as_ref().unwrap().rocket_runtime().unwrap(),
+        expected
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .rocket_runtime()
+            .unwrap()
+    );
+    assert_eq!(
+        sim.substrate.entities.status(id).unwrap().cell_marked(),
+        serial
+            .substrate
+            .entities
+            .status(serial_id)
+            .unwrap()
+            .cell_marked()
+    );
+    for (rx, ry) in [(24_u16, 24_u16), (25, 24)] {
+        assert_eq!(
+            sim.substrate.raw_cell_occupation.ground_bits(rx, ry),
+            serial.substrate.raw_cell_occupation.ground_bits(rx, ry),
+            "ground occupation at ({rx}, {ry})"
+        );
+        assert_eq!(
+            sim.substrate.raw_cell_occupation.deck_bits(rx, ry),
+            serial.substrate.raw_cell_occupation.deck_bits(rx, ry),
+            "deck occupation at ({rx}, {ry})"
+        );
+    }
+}
+
+#[test]
+fn active_rocket_cruise_with_open_topped_passengers_replays_in_deferred_order_and_matches_serial() {
+    let (mut sim, rules, id) = rocket_cruise_fixture_with(24, 28, false, true);
+    let rider = sim
+        .spawn_object("ROCKETCRUISE", "Americans", 26, 24, 0, &rules)
+        .expect("rocket rider");
+    sim.substrate
+        .entities
+        .get_mut(id)
+        .unwrap()
+        .passenger_role_mut_for_test()
+        .ensure_hold()
+        .set_passengers_for_test(vec![rider]);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let mut committed_candidates = candidates.to_vec();
+    let mut plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        &mut rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules.ares_form(),
+        sim.substrate.call_follow_ups.is_empty(),
+        sim.session.binary_frame(),
+        &mut sim.substrate.next_air_tracker_order,
+        &mut committed_candidates,
+    );
+    assert_eq!(committed_candidates[0].outcome, Motion::Skipped);
+    assert_eq!(plans.deferred(), &[0]);
+    let plan = plans
+        .planned_rocket(0)
+        .expect("a Rocket carrying OpenTopped passengers takes the ordered commit")
+        .clone();
+    assert!(plan.location_tail);
+    assert_eq!(
+        (
+            sim.substrate.entities.get(rider).unwrap().position.rx(),
+            sim.substrate.entities.get(rider).unwrap().position.ry()
+        ),
+        (26, 24),
+        "planning must not move the rider"
+    );
+    let mut bridge_changed = false;
+    let ended = crate::sim::world::apply_planned_rocket_step(
+        &mut sim,
+        id,
+        slot,
+        &plan,
+        &rules,
+        &mut bridge_changed,
+        &mut crate::sim::world::FrameEffects::empty(),
+    )
+    .expect("passenger-carrying Rocket plan applies");
+    assert!(!ended);
+
+    let (mut serial, serial_rules, serial_id) = rocket_cruise_fixture_with(24, 28, false, true);
+    let serial_rider = serial
+        .spawn_object("ROCKETCRUISE", "Americans", 26, 24, 0, &serial_rules)
+        .expect("serial rocket rider");
+    serial
+        .substrate
+        .entities
+        .get_mut(serial_id)
+        .unwrap()
+        .passenger_role_mut_for_test()
+        .ensure_hold()
+        .set_passengers_for_test(vec![serial_rider]);
+    serial.process_rocket(
+        serial_id,
+        &serial_rules,
+        &mut crate::sim::world::FrameEffects::empty(),
+    );
+    let actual_owner = sim.substrate.entities.get(id).unwrap();
+    let expected_owner = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(
+        (
+            actual_owner.position.rx(),
+            actual_owner.position.ry(),
+            actual_owner.position.exact_z_leptons()
+        ),
+        (
+            expected_owner.position.rx(),
+            expected_owner.position.ry(),
+            expected_owner.position.exact_z_leptons()
+        )
+    );
+    let actual_rider = sim.substrate.entities.get(rider).unwrap();
+    let expected_rider = serial.substrate.entities.get(serial_rider).unwrap();
+    assert_eq!(
+        (
+            actual_rider.position.rx(),
+            actual_rider.position.ry(),
+            actual_rider.position.exact_z_leptons()
+        ),
+        (
+            expected_rider.position.rx(),
+            expected_rider.position.ry(),
+            expected_rider.position.exact_z_leptons()
+        ),
+        "the OpenTopped rider follows the Rocket's stepped location"
     );
 }
 
