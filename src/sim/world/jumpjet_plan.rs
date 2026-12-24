@@ -170,10 +170,11 @@ impl JumpjetPlanHost<'_> {
 
 /// Plan one Jumpjet Process frame without touching the world. Same-cell pure
 /// translation, side-effect-free cell crossings, Hold transitions whose
-/// air-slot release is deferred and a latched mid-air descent whose Mark pair
-/// and Location write are deferred are accepted; arrivals, callbacks,
-/// tracker/visibility writes and any other cell-change tail write reject the
-/// plan.
+/// air-slot release is deferred and a same-cell mid-air descent whose Mark
+/// pair and Location write are deferred are accepted; an unlatched descent is
+/// planned only under the Enter mission, which skips landing admission and its
+/// raw-receiver callback. Arrivals, callbacks, tracker/visibility writes and
+/// any other cell-change tail write reject the plan.
 pub(crate) fn plan_jumpjet_step(
     view: &crate::sim::movement::parallel_pass::ParallelMoveView<'_>,
     id: u64,
@@ -181,10 +182,13 @@ pub(crate) fn plan_jumpjet_step(
 ) -> Option<JumpjetStepPlan> {
     let (entity, status) = view.entry.entities.get_with_status(id)?;
     let initial_phase = runtime.phase();
+    let enters = crate::sim::movement::jumpjet_movement::owner_mission_is_enter(
+        view.entry.entities.mission(id).unwrap_or_default(),
+    );
     let phase_runs = match initial_phase {
         STATE_TRANSLATE => runtime.moving() && runtime.is_moving_now(),
         STATE_HOLD => runtime.moving(),
-        STATE_DESCEND => runtime.moving() && runtime.landing_latched(),
+        STATE_DESCEND => runtime.moving() && (runtime.landing_latched() || enters),
         _ => false,
     };
     if !phase_runs {
