@@ -2972,6 +2972,73 @@ fn active_hover_same_cell_step_is_pure_and_matches_serial() {
 }
 
 #[test]
+fn active_hover_same_cell_step_with_fix_enabled_is_pure_and_matches_serial() {
+    let start = DriveCoord {
+        x: 24 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 100,
+    };
+    let head = DriveCoord {
+        x: 24 * 256 + 128 + 200,
+        y: 24 * 256 + 128 - 200,
+        z: 0,
+    };
+    let (mut sim, mut rules, id) = hover_moving_fixture(start, head);
+    rules.general.fix_original_bugs = true;
+    assert!(rules.blocks_hover_slide_into_impassable());
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(
+        admitted,
+        vec![true],
+        "a same-cell Hover step stays pure with FixOriginalBugs"
+    );
+    assert!(deferred.is_empty());
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let actual_xyz = (
+        actual.position.rx(),
+        actual.position.ry(),
+        actual.position.exact_z_leptons(),
+    );
+    let actual_hover = actual.locomotor.as_ref().unwrap().hover_runtime().unwrap();
+
+    let (mut serial, mut serial_rules, serial_id) = hover_moving_fixture(start, head);
+    serial_rules.general.fix_original_bugs = true;
+    serial
+        .process_hover_locomotor(
+            serial_id,
+            &serial_rules,
+            Some(serial_rules.overlay_registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(
+        actual_xyz,
+        (
+            expected.position.rx(),
+            expected.position.ry(),
+            expected.position.exact_z_leptons()
+        )
+    );
+    assert_eq!(
+        actual_hover,
+        expected
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .hover_runtime()
+            .unwrap()
+    );
+}
+
+#[test]
 fn active_hover_cell_crossing_stays_deferred() {
     let start = DriveCoord {
         x: 24 * 256 + 128,

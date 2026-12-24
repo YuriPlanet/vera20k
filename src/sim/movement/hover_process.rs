@@ -1415,8 +1415,10 @@ pub(crate) struct HoverMovePlan {
 
 /// Plan `HoverLocomotionClass::Process` for a moving Hover whose step stays in
 /// its cell and whose speed/arrival paths do not run. Rejects the first moving
-/// frame's occupation release, cell crossings, slide-refusal fixes, shove
-/// turns, and arrivals so the ordered Process keeps those effects.
+/// frame's occupation release, cell crossings, shove turns, and arrivals so
+/// the ordered Process keeps those effects. With FixOriginalBugs enabled the
+/// slide refusal is read-only and returns early for a same-cell step, so this
+/// planner's same-cell guarantee already covers it.
 pub(crate) fn plan_hover_move_step(
     entry: crate::sim::world::EntryReadContext<'_>,
     id: u64,
@@ -1439,9 +1441,6 @@ pub(crate) fn plan_hover_move_step(
             .cargo()
             .is_some_and(|cargo| !cargo.passengers().is_empty())
     {
-        return None;
-    }
-    if rules.blocks_hover_slide_into_impassable() {
         return None;
     }
     let (slot, _) = entry.entities.get_in_hot_slot(id)?;
