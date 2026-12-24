@@ -42,8 +42,15 @@ fn run() -> Result<i32> {
     // SAFETY: nothing has started a thread yet; the worker pool starts below.
     unsafe { vera20k::util::launch_ticket::take_from_env() };
     // The Windows crash helper is the game executable in a hidden mode. It
-    // must never initialize logging, open a window or touch the main session.
-    if let Some(code) = vera20k::util::crash::run_crash_helper_from_args() {
+    // must never initialize logging or touch the main session; after writing
+    // a crash dump from an interactive launch it may show the crash dialog.
+    #[cfg(target_os = "windows")]
+    let crash_helper = vera20k::util::crash::run_crash_helper_from_args(
+        vera20k::app::system_dialog::report_native_crash,
+    );
+    #[cfg(not(target_os = "windows"))]
+    let crash_helper = vera20k::util::crash::run_crash_helper_from_args(|_| {});
+    if let Some(code) = crash_helper {
         return Ok(code);
     }
     // Training starts its own simulation pool. The final installer build
@@ -141,7 +148,7 @@ fn run() -> Result<i32> {
     // A launch from the macOS app bundle or the Linux AppImage works in the
     // app's data folder. Enter it before the logger opens logs/ there.
     let app_bundle = vera20k::app::app_bundle::enter_data_folder();
-    let log_path = vera20k::entry::init_logging();
+    let log_path = vera20k::entry::init_logging_with_args(&args);
     if vera20k::entry::startup_refused() {
         // Another main game copy owns logs/ra2.lock; the existing window was
         // raised on Windows and stderr says why where a console exists.

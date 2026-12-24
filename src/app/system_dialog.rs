@@ -144,6 +144,45 @@ fn crash_message(
     )
 }
 
+/// Show the crash box from the pre-started Windows crash helper after it
+/// wrote the minidump. The helper is a separate process started at launch, so
+/// the crashing game's exception handler never creates a window or waits for a
+/// click. Only an interactive launch asks the helper to call this.
+#[cfg(target_os = "windows")]
+pub fn report_native_crash(info: &crate::util::crash::CrashDialogInfo) {
+    crate::i18n::init(None, None);
+    let (title, message) = native_crash_message(info);
+    if ask_export(
+        &title,
+        &message,
+        &crate::i18n::tr("VERA:DiagnosticsExportPrompt"),
+        &crate::i18n::tr("VERA:DiagnosticsExportAction"),
+        &crate::i18n::tr("VERA:DiagnosticsExportClose"),
+    ) {
+        let (title, message) =
+            export_result_message(crate::util::diagnostics::export_runtime_diagnostics());
+        show_error(&title, &message);
+    }
+}
+
+fn native_crash_message(info: &crate::util::crash::CrashDialogInfo) -> (String, String) {
+    let details = format!(
+        "code=0x{:08X} addr=0x{:X} tid={}",
+        info.exception_code, info.exception_address, info.thread_id
+    );
+    let crash_dir = crate::i18n::tr_fill(
+        "VERA:DiagnosticsDirectory",
+        &[("path", &info.crash_dir.display().to_string())],
+    );
+    (
+        crate::i18n::tr("VERA:CrashTitle"),
+        crate::i18n::tr_fill(
+            "VERA:CrashText",
+            &[("panic", &details), ("log", &crash_dir)],
+        ),
+    )
+}
+
 /// Tell the player that another VERA20k is already running and its window was
 /// raised. Only an interactive launch shows this; automation always ignores it.
 pub fn report_already_running() {
@@ -757,6 +796,23 @@ mod tests {
             ..lost
         });
         assert!(!text.contains("Skirmish Game"), "{text}");
+    }
+
+    #[test]
+    fn native_crash_message_names_the_fault_and_the_crash_directory() {
+        let info = crate::util::crash::CrashDialogInfo {
+            crash_dir: std::path::PathBuf::from("logs/crashes/ra2-test"),
+            exception_code: 0xC000_0005,
+            exception_address: 0x1234_5678,
+            thread_id: 4242,
+        };
+        let (title, text) = native_crash_message(&info);
+        assert_eq!(title, crate::i18n::tr("VERA:CrashTitle"));
+        assert!(text.contains("code=0xC0000005"), "{text}");
+        assert!(text.contains("addr=0x12345678"), "{text}");
+        assert!(text.contains("tid=4242"), "{text}");
+        assert!(text.contains("logs/crashes/ra2-test"), "{text}");
+        assert!(!text.contains('{'), "{text}");
     }
 
     #[test]

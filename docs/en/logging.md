@@ -53,7 +53,13 @@ and it accepts only fatal exception codes, so exceptions the application handles
 (for example a wasmtime trap) are not consumed by crash capture. Both entry
 points share one capture state, so only one path writes the report. The
 pre-started `--crash-helper` process writes `logs/crashes/<run>/minidump.dmp`
-and updates `signal.txt`/`report.txt`. `std::process::abort()` uses Windows
+and updates `signal.txt`/`report.txt`. For an interactive player launch the
+helper then shows the error dialog with the exception code, address, thread id
+and crash directory, and offers to export a diagnostics package; captures,
+`-SPAWN` and other automation launches do not show it. The helper shows the
+dialog after signalling the crashing game, so the exception handler never waits
+on a click, and it reads the system language because it starts before the
+settings folder's language is loaded. `std::process::abort()` uses Windows
 fast-fail, which bypasses user-mode exception handlers: the next start still
 reports the unclean session, but no minidump is written.
 

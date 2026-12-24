@@ -120,7 +120,10 @@ struct CrashShared {
     dump_flags: u32,
     last_error: u32,
     dump_size: u64,
-    reserved: u64,
+    /// Set at startup by the game: 1 when the helper should show the crash
+    /// dialog after writing the minidump, 0 for automation launches.
+    show_dialog: u32,
+    reserved: u32,
 }
 
 type UnhandledExceptionFilter = Option<unsafe extern "system" fn(*mut ExceptionPointers) -> i32>;
@@ -427,7 +430,7 @@ fn shared_names(pid: u32) -> (Vec<u16>, Vec<u16>, Vec<u16>) {
     )
 }
 
-fn spawn_helper(crash_dir: &Path) -> bool {
+fn spawn_helper(crash_dir: &Path, show_dialog: bool) -> bool {
     let exe = std::env::current_exe().ok();
     let Some(exe) = exe else {
         return false;
@@ -473,6 +476,7 @@ fn spawn_helper(crash_dir: &Path) -> bool {
         let shared = &mut *(view as *mut CrashShared);
         shared.magic = CRASH_SHARED_MAGIC;
         shared.state = 0;
+        shared.show_dialog = u32::from(show_dialog);
     }
     let exe_wide = wide_path(&exe);
     let crash_dir_text = crash_dir.to_string_lossy();
@@ -574,6 +578,7 @@ const OFF_STATUS: usize = 24;
 const OFF_FLAGS: usize = 28;
 const OFF_ERROR: usize = 32;
 const OFF_SIZE: usize = 40;
+const OFF_DIALOG: usize = 48;
 
 fn exception_details(info: *mut ExceptionPointers) -> (u32, *mut c_void) {
     if info.is_null() {
@@ -799,7 +804,7 @@ fn push_u32(buffer: &mut [u8; 512], len: &mut usize, value: u32) {
     push_u64(buffer, len, value as u64);
 }
 
-pub fn install(crash_dir: &Path) {
+pub fn install(crash_dir: &Path, show_dialog: bool) {
     let signal_path = crash_dir.join("signal.txt");
     let report_path = crash_dir.join("report.txt");
     let _ = MINIDUMP_PATH.set(wide_path(&crash_dir.join("minidump.dmp")));
@@ -809,7 +814,7 @@ pub fn install(crash_dir: &Path) {
     if let Some(handle) = open_append(&report_path, false) {
         REPORT_HANDLE.store(handle as isize, Ordering::Release);
     }
-    let _ = spawn_helper(crash_dir);
+    let _ = spawn_helper(crash_dir, show_dialog);
     install_handlers();
 }
 
@@ -825,7 +830,11 @@ fn install_handlers() {
 }
 
 /// Entry point for `vera20k --crash-helper <pid> <crash-dir>`.
-pub fn run_helper(parent_pid: u32, crash_dir: &Path) -> i32 {
+pub fn run_helper(
+    parent_pid: u32,
+    crash_dir: &Path,
+    show_dialog: &mut dyn FnMut(&super::CrashDialogInfo),
+) -> i32 {
     let temp_path = wide_path(&crash_dir.join("minidump-helper.tmp"));
     let final_path = wide_path(&crash_dir.join("minidump.dmp"));
     let _ = HELPER_MINIDUMP_TEMP.set(temp_path);
@@ -884,6 +893,7 @@ pub fn run_helper(parent_pid: u32, crash_dir: &Path) -> i32 {
     let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
     if wait == WAIT_OBJECT_0 {
         let shared = view as *mut CrashShared;
+        let dialog_requested = read_shared_u32(shared, OFF_DIALOG) != 0;
         let (status, flags, error, size) = if let (Some(temp), Some(final_path)) =
             (HELPER_MINIDUMP_TEMP.get(), HELPER_MINIDUMP_FINAL.get())
         {
@@ -912,7 +922,7 @@ pub fn run_helper(parent_pid: u32, crash_dir: &Path) -> i32 {
         } else {
             (-1, 0u32, 0, 0)
         };
-        unsafe {
+        let dialog = unsafe {
             write_shared_i32(shared, OFF_STATUS, status);
             write_shared_u32(shared, OFF_FLAGS, flags);
             write_shared_u32(shared, OFF_ERROR, error);
@@ -920,11 +930,23 @@ pub fn run_helper(parent_pid: u32, crash_dir: &Path) -> i32 {
             write_shared_u32(shared, OFF_STATE, 2);
             std::sync::atomic::fence(Ordering::SeqCst);
             let _ = SetEvent(done_event);
+            // The game is free to leave as soon as `done_event` is set; read
+            // the exception details for the dialog before unmapping.
+            let dialog = dialog_requested.then(|| super::CrashDialogInfo {
+                crash_dir: crash_dir.to_path_buf(),
+                exception_code: read_shared_u32(shared, OFF_CODE),
+                exception_address: read_shared_u64(shared, OFF_ADDR),
+                thread_id: read_shared_u32(shared, OFF_TID),
+            });
             let _ = CloseHandle(process);
             let _ = UnmapViewOfFile(view);
             let _ = CloseHandle(mapping);
             let _ = CloseHandle(signal_event);
             let _ = CloseHandle(done_event);
+            dialog
+        };
+        if let Some(info) = dialog {
+            show_dialog(&info);
         }
         return 0;
     }
@@ -980,6 +1002,7 @@ mod tests {
         assert_eq!(std::mem::offset_of!(CrashShared, dump_flags), OFF_FLAGS);
         assert_eq!(std::mem::offset_of!(CrashShared, last_error), OFF_ERROR);
         assert_eq!(std::mem::offset_of!(CrashShared, dump_size), OFF_SIZE);
+        assert_eq!(std::mem::offset_of!(CrashShared, show_dialog), OFF_DIALOG);
     }
 
     #[test]
@@ -1175,7 +1198,25 @@ mod tests {
             return;
         };
         let (pid, dir) = spec.split_once('|').expect("pid|dir");
-        let code = run_helper(pid.parse().expect("parent pid"), Path::new(dir));
+        let marker =
+            std::env::var_os("VERA20K_TEST_CRASH_HELPER_DIALOG").map(std::path::PathBuf::from);
+        let mut show_dialog = |info: &crate::util::crash::CrashDialogInfo| {
+            if let Some(marker) = &marker {
+                let text = format!(
+                    "{}|{:08x}|{:x}|{}",
+                    info.crash_dir.display(),
+                    info.exception_code,
+                    info.exception_address,
+                    info.thread_id
+                );
+                let _ = std::fs::write(marker, text);
+            }
+        };
+        let code = run_helper(
+            pid.parse().expect("parent pid"),
+            Path::new(dir),
+            &mut show_dialog,
+        );
         std::process::exit(code);
     }
 
@@ -1210,6 +1251,7 @@ mod tests {
         let done_event = unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, done_name.as_ptr()) };
         assert!(!signal_event.is_null() && !done_event.is_null());
 
+        let marker = dir.join("dialog.txt");
         let exe = std::env::current_exe().unwrap();
         let mut child = std::process::Command::new(exe)
             .args([
@@ -1221,6 +1263,7 @@ mod tests {
                 "VERA20K_TEST_CRASH_HELPER_CHILD",
                 format!("{}|{}", pid, dir.display()),
             )
+            .env("VERA20K_TEST_CRASH_HELPER_DIALOG", &marker)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -1231,6 +1274,7 @@ mod tests {
         unsafe {
             (*shared).magic = CRASH_SHARED_MAGIC;
             (*shared).state = 0;
+            write_shared_u32(shared, OFF_DIALOG, 1);
             write_shared_u32(shared, OFF_CODE, 0xC000_0005);
             write_shared_u32(shared, OFF_TID, current_tid() as u32);
             write_shared_u64(shared, OFF_ADDR, 0x1234);
@@ -1246,6 +1290,11 @@ mod tests {
             -1
         };
         let size = read_shared_u64(shared, OFF_SIZE);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !marker.is_file() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let dialog = std::fs::read_to_string(&marker).unwrap_or_default();
         let _ = child.kill();
         let _ = child.wait();
         unsafe {
@@ -1262,6 +1311,11 @@ mod tests {
         assert!(dump.is_file());
         assert_eq!(std::fs::metadata(&dump).unwrap().len(), size);
         assert!(!dir.join("minidump-helper.tmp").exists());
+        assert_eq!(
+            dialog,
+            format!("{}|c0000005|1234|{}", dir.display(), current_tid() as u32),
+            "the helper dialog callback did not receive the crash details"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1296,7 +1350,7 @@ mod tests {
         let (sender, receiver) = std::sync::mpsc::channel();
         let crash_dir = dir.clone();
         let handle = std::thread::spawn(move || {
-            let _ = sender.send(run_helper(pid, &crash_dir));
+            let _ = sender.send(run_helper(pid, &crash_dir, &mut |_| {}));
         });
         let code = receiver
             .recv_timeout(std::time::Duration::from_secs(3))

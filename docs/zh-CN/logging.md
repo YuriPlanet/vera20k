@@ -40,7 +40,11 @@ panic hook。末尾的 VEH 排在 wasmtime 等库用于处理自身异常的靠�
 并且只处理致命异常代码，因此应用自己会处理的异常（例如 wasmtime trap）不会被
 崩溃捕获吞掉；两个入口共享同一次捕获状态，同一次异常仍只有一条路径写报告。
 预启动的 `--crash-helper` 进程生成 `logs/crashes/<run>/minidump.dmp` 并更新
-`signal.txt`/`report.txt`。`std::process::abort()` 使用 Windows fast-fail，
+`signal.txt`/`report.txt`。交互式启动时，辅助进程写完转储后会弹出错误对话框，
+显示异常代码、地址、线程号和崩溃目录，并询问是否导出诊断包；捕获、`-SPAWN`
+及其他自动化启动不弹窗。辅助进程在通知崩溃中的游戏之后才显示对话框，因此异常
+处理器不会等待用户点击；辅助进程在设置目录的语言加载前启动，所以对话框使用
+系统语言。`std::process::abort()` 使用 Windows fast-fail，
 会绕过用户态异常处理器：下次启动仍能识别未正常退出，但不会生成 minidump。
 
 Linux、macOS 与 Android 上，`SIGSEGV`、`SIGBUS`、`SIGILL`、`SIGFPE` 与 `SIGABRT`

@@ -1031,28 +1031,50 @@ pub fn crash_directory() -> Option<PathBuf> {
     RUNTIME.get().map(|runtime| runtime.crash_dir.clone())
 }
 
+/// What the pre-started Windows crash helper gives the dialog callback after
+/// it has written the minidump. It is read from the shared block the crashing
+/// process filled before signalling the helper.
+#[derive(Clone, Debug)]
+pub struct CrashDialogInfo {
+    pub crash_dir: PathBuf,
+    pub exception_code: u32,
+    pub exception_address: u64,
+    pub thread_id: u32,
+}
+
 /// Install the platform native crash handler for the current run.
-pub fn install_native_handlers() {
+/// `show_dialog` is true only for an interactive player launch; the Windows
+/// helper uses it to decide whether to show the crash dialog after writing the
+/// dump. Captures, spawn and headless launches leave it false.
+pub fn install_native_handlers(show_dialog: bool) {
     let Some(runtime) = RUNTIME.get() else {
         return;
     };
     #[cfg(unix)]
-    unix::install(&runtime.crash_dir);
+    {
+        let _ = show_dialog;
+        unix::install(&runtime.crash_dir);
+    }
     #[cfg(windows)]
-    windows::install(&runtime.crash_dir);
+    windows::install(&runtime.crash_dir, show_dialog);
     #[cfg(not(any(unix, windows)))]
-    let _ = runtime;
+    let _ = (runtime, show_dialog);
 }
 
 /// Run the Windows pre-started crash helper when the process was launched
 /// with `--crash-helper <pid> <crash-dir>`. Returns the helper exit code, or
 /// `None` for an ordinary launch. Other platforms never have a helper.
-pub fn run_crash_helper_from_args() -> Option<i32> {
+/// After a crash dump was written, `show_dialog` is called when the crashing
+/// launch was interactive; it must not run in the game's exception handler.
+pub fn run_crash_helper_from_args(show_dialog: impl FnMut(&CrashDialogInfo)) -> Option<i32> {
     #[cfg(windows)]
     {
+        let mut show_dialog = show_dialog;
         let request = windows::helper_request_from_args()?;
         return Some(match request {
-            Ok((parent_pid, crash_dir)) => windows::run_helper(parent_pid, &crash_dir),
+            Ok((parent_pid, crash_dir)) => {
+                windows::run_helper(parent_pid, &crash_dir, &mut show_dialog)
+            }
             // The flag alone selects helper mode; bad arguments must not start
             // a second game window or take the instance lock.
             Err(()) => 2,
@@ -1060,6 +1082,7 @@ pub fn run_crash_helper_from_args() -> Option<i32> {
     }
     #[cfg(not(windows))]
     {
+        let _ = show_dialog;
         None
     }
 }

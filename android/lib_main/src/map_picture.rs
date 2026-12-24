@@ -62,7 +62,7 @@ pub extern "system" fn Java_org_vera20k_MapPictureService_nativeRun(
             vera20k::util::logging::install_panic_hook(None, None);
         }
     }
-    vera20k::util::crash::install_native_handlers();
+    vera20k::util::crash::install_native_handlers(false);
     // The engine's map load needs an 8 MiB stack; the platform's JNI thread is
     // smaller, so the run gets a thread of its own and this call waits for it.
     let outcome = std::thread::Builder::new()

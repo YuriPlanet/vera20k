@@ -33,10 +33,17 @@ pub fn startup_refused() -> bool {
 /// main game copy owns `logs/ra2.lock`, startup is refused: the existing
 /// window is raised on Windows and callers exit non-zero without opening logs.
 pub fn init_logging() -> Option<PathBuf> {
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    init_logging_with_args(&args)
+}
+
+/// [`init_logging`] with the already filtered command line: desktop `main`
+/// removed `--settings-dir` and `--diagnostic` before calling it, so the
+/// interactive check below sees the same launch arguments as the game.
+pub fn init_logging_with_args(args: &[OsString]) -> Option<PathBuf> {
     // Main already resolved `--diagnostic`; this also covers Android and any
     // other entry that reaches logging through the environment.
     crate::util::diagnostics::configure_from_env_or_cli(false);
-    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     // A hidden map-picture run, which the menus start while the game is
     // running, keeps its own log beside the game's.
     let is_map_picture = crate::app::map_picture::is_invocation(args.iter().cloned());
@@ -50,6 +57,7 @@ pub fn init_logging() -> Option<PathBuf> {
         })
     });
     let take_instance_lock = name == "ra2" && !is_capture;
+    let interactive = is_interactive_invocation(args);
     let log_path = match crate::util::logging::init_file_logger(name, take_instance_lock) {
         Ok(path) => {
             eprintln!("Logging to {}", path.display());
@@ -59,7 +67,7 @@ pub fn init_logging() -> Option<PathBuf> {
             STARTUP_REFUSED.store(true, std::sync::atomic::Ordering::Release);
             eprintln!("VERA20k is already running");
             crate::util::single_instance::raise_existing_window(crate::app::WINDOW_TITLE);
-            if is_interactive_invocation(&args) {
+            if interactive {
                 crate::i18n::init(None, None);
                 crate::app::system_dialog::report_already_running();
             }
@@ -76,7 +84,7 @@ pub fn init_logging() -> Option<PathBuf> {
         log_path.as_deref(),
         Some(crate::app::system_dialog::report_panic),
     );
-    crate::util::crash::install_native_handlers();
+    crate::util::crash::install_native_handlers(interactive);
     crate::util::observability::start_watchdog();
 
     log_path
@@ -463,12 +471,15 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     #[test]
-    fn only_an_interactive_launch_shows_the_already_running_dialog() {
+    fn only_an_interactive_launch_shows_player_dialogs() {
         assert!(is_interactive_invocation(&[]));
         assert!(!is_interactive_invocation(&[OsString::from("-SPAWN")]));
         assert!(!is_interactive_invocation(&[OsString::from("--replay")]));
         assert!(!is_interactive_invocation(&[OsString::from(
             "--shell-capture"
+        )]));
+        assert!(!is_interactive_invocation(&[OsString::from(
+            "--map-picture"
         )]));
     }
 
