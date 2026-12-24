@@ -34,13 +34,14 @@ VERA20k 每次运行写一份当前日志。桌面版与 Android 位于 VERA20k 
 
 ## 原生崩溃捕获
 
-Windows 上，致命硬件异常（访问冲突、非法指令、栈溢出、整数除零）由未处理异常
-过滤器（UEF）接住，Rust panic 走 panic hook；不安装首机会向量异常处理器（VEH），
-因此应用自己会处理的异常（例如 wasmtime trap）不会被崩溃捕获吞掉，同一次异常也
-仍只有一条路径写报告。预启动的 `--crash-helper` 进程生成
-`logs/crashes/<run>/minidump.dmp` 并更新 `signal.txt`/`report.txt`。
-`std::process::abort()` 使用 Windows fast-fail，会绕过用户态异常处理器：下次启动
-仍能识别未正常退出，但不会生成 minidump。
+Windows 上，致命硬件异常（访问冲突、非法指令、栈溢出、整数除零）由安装在向量
+异常处理器（VEH）列表末尾的处理器和未处理异常过滤器（UEF）接住，Rust panic 走
+panic hook。末尾的 VEH 排在 wasmtime 等库用于处理自身异常的靠前处理器之后，
+并且只处理致命异常代码，因此应用自己会处理的异常（例如 wasmtime trap）不会被
+崩溃捕获吞掉；两个入口共享同一次捕获状态，同一次异常仍只有一条路径写报告。
+预启动的 `--crash-helper` 进程生成 `logs/crashes/<run>/minidump.dmp` 并更新
+`signal.txt`/`report.txt`。`std::process::abort()` 使用 Windows fast-fail，
+会绕过用户态异常处理器：下次启动仍能识别未正常退出，但不会生成 minidump。
 
 Linux、macOS 与 Android 上，`SIGSEGV`、`SIGBUS`、`SIGILL`、`SIGFPE` 与 `SIGABRT`
 由信号处理器写入 `logs/crashes/<run>/signal.txt`（包含信号编号、`si_code`、

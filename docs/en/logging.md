@@ -45,15 +45,17 @@ VERA20k folder (the working directory, or the app's data folder on Android):
 ## Native crash capture
 
 On Windows, fatal hardware faults (access violation, illegal instruction, stack
-overflow, integer divide-by-zero) are caught by the unhandled-exception filter,
-while Rust panics go through the panic hook. No first-chance vectored exception
-handler is installed, so exceptions the application handles (for example a
-wasmtime trap) are not consumed by crash capture; only one path writes the
-report. The pre-started `--crash-helper` process writes
-`logs/crashes/<run>/minidump.dmp` and updates `signal.txt`/`report.txt`.
-`std::process::abort()` uses Windows fast-fail, which bypasses user-mode
-exception handlers: the next start still reports the unclean session, but no
-minidump is written.
+overflow, integer divide-by-zero) are caught by a vectored exception handler
+installed at the end of the vectored list and by the unhandled-exception filter,
+while Rust panics go through the panic hook. The tail handler runs after front
+handlers installed by wasmtime and other libraries for exceptions they handle,
+and it accepts only fatal exception codes, so exceptions the application handles
+(for example a wasmtime trap) are not consumed by crash capture. Both entry
+points share one capture state, so only one path writes the report. The
+pre-started `--crash-helper` process writes `logs/crashes/<run>/minidump.dmp`
+and updates `signal.txt`/`report.txt`. `std::process::abort()` uses Windows
+fast-fail, which bypasses user-mode exception handlers: the next start still
+reports the unclean session, but no minidump is written.
 
 On Linux, macOS and Android, `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE` and
 `SIGABRT` are recorded by a signal handler in
