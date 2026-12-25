@@ -108,6 +108,8 @@ const KEYS_OUTSIDE_THE_DIGEST: &[&str] = &[
     "NoCursor.MiniFrame",
     "NoCursor.MiniCount",
     "NoCursor.HotSpot",
+    // Phobos's unit description, which only a tooltip shows.
+    "UIDescription",
 ];
 
 #[test]

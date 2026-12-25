@@ -252,18 +252,7 @@ impl App {
                 )
             };
             if let Some(close) = close {
-                match close {
-                    crate::app::input::keyboard::KeyboardCloseRequest::SlideOutLauncher(exit) => {
-                        App::leave_shell_dialog_then(
-                            state,
-                            crate::app::frontend::shell_chrome::ShellSlideKind::Keyboard,
-                            crate::app::shell_driver::ShellExitThen::CloseKeyboard(exit),
-                        );
-                    }
-                    crate::app::input::keyboard::KeyboardCloseRequest::CommitImmediate(exit) => {
-                        crate::app::shell_driver::ShellExitThen::CloseKeyboard(exit).run(state);
-                    }
-                }
+                crate::app::menus_driver::close_keyboard(state, close);
             }
         }
         // cursor lock: the OS drops the clip on focus loss /

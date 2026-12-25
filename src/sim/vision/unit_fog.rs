@@ -6,7 +6,7 @@
 //! rebuilt from admitted sources after the tick. It never writes exploration,
 //! discovery, the source counters or the retained sight radius.
 
-use super::{FLAG_GAP_COVERED, FLAG_REVEALED, FogState, InternedId};
+use super::{FLAG_GAP_COVERED, FLAG_REVEALED, FogState, InternedId, SatellitePass};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::movement::ground_pose_state;
@@ -208,6 +208,7 @@ impl FogState {
         entities: &EntityStore,
         terrain: Option<&ResolvedTerrainGrid>,
         rules: &crate::rules::ruleset::RuleSet,
+        satellite: Option<SatellitePass>,
     ) {
         let fog = &mut self.unit_fog;
         let Some(plane) = self.by_owner.get(&viewer) else {
@@ -226,6 +227,9 @@ impl FogState {
         fog.require_sight = require_sight;
         fog.strength.resize(len, 0);
         fog.strength.fill(0);
+        if let Some(pass) = satellite {
+            pass.illuminate(size, &mut fog.strength);
+        }
         let levels = terrain
             .filter(|_| rules.general.reveal_by_height)
             .map(super::CellLevels::Terrain);

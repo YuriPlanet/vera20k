@@ -1102,6 +1102,8 @@ pub fn schedule_command_in_sim(
                 | Command::Destruct
                 | Command::RemovePlayer { .. }
                 | Command::Ally { .. }
+                | Command::DropshipLoadout { .. }
+                | Command::DropshipDraft { .. }
         )
     {
         return None;
@@ -1142,6 +1144,14 @@ pub fn schedule_command_in_sim(
         }
         Command::ModuleMessage { source, data } => {
             let record = sim.encode_module_message_record(owner_id, source, &data)?;
+            CommandEnvelope::synchronized(record, execute_tick)
+        }
+        Command::DropshipLoadout { picks, base } => {
+            let record = sim.encode_dropship_loadout_record(owner_id, &picks, &base)?;
+            CommandEnvelope::synchronized(record, execute_tick)
+        }
+        Command::DropshipDraft { picks, base } => {
+            let record = sim.encode_dropship_draft_record(owner_id, &picks, &base)?;
             CommandEnvelope::synchronized(record, execute_tick)
         }
         Command::ExitMatch => {
@@ -2131,6 +2141,8 @@ mod tests {
                 },
                 detailed_eva_text: false,
                 campaign_faction_colors: false,
+                chat_box: None,
+                chat_box_top_left: Default::default(),
             },
         };
         let mut match_audio = MatchAudioState::default();

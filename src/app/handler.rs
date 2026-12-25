@@ -291,6 +291,10 @@ impl App {
     /// routed to the region that captured it (the release that would free it
     /// was lost).
     pub(crate) fn release_in_game_pointer_state(match_state: &mut MatchState) {
+        crate::app::dropship_screen::release_pointer(
+            match_state.dropship_screen.as_mut(),
+            match_state.sim_runtime.runtime(),
+        );
         match_state.input.tactical_mouse_mut().reset_on_focus_loss();
         match_state.input.selection_state_mut().cancel_drag();
         // VERA right-click orders: a double-click cannot span a focus change.

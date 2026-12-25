@@ -80,6 +80,27 @@ fn example() -> MapCaptureProfile {
 }
 
 #[test]
+fn dropship_profile_round_trips_only_when_present() {
+    let mut ordinary = serde_json::to_value(example()).unwrap();
+    assert!(ordinary.get("dropship_loadout").is_none());
+    ordinary["schema_version"] = json!(PROFILE_V2);
+    ordinary["dropship_loadout"] = json!({"picks": ["E1", "E1", "GGI"]});
+    let profile: MapCaptureProfile = serde_json::from_value(ordinary).unwrap();
+    profile.validate().unwrap();
+    assert_eq!(
+        profile.dropship_loadout.as_ref().unwrap().picks,
+        ["E1", "E1", "GGI"]
+    );
+    assert_eq!(
+        serde_json::to_value(&profile).unwrap()["dropship_loadout"],
+        json!({"picks": ["E1", "E1", "GGI"]})
+    );
+    let mut invalid = serde_json::to_value(profile).unwrap();
+    invalid["dropship_loadout"] = json!({"picks": [], "extra": true});
+    assert!(serde_json::from_value::<MapCaptureProfile>(invalid).is_err());
+}
+
+#[test]
 fn ordinary_capture_admission_uses_canonical_color_and_source_roster() {
     let mut profile = example();
     profile.launch.use_live_house_rows();

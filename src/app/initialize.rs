@@ -929,6 +929,100 @@ impl App {
             .map(|cfg| u64::from(cfg.gameplay.input_delay_ticks))
             .unwrap_or_else(|| u64::from(crate::util::config::default_input_delay_ticks()));
         let sidebar_layout_spec = SidebarChromeLayoutSpec::stock();
+        #[cfg(target_os = "horizon")]
+        let mut horizon_startup_progress = if capture_dimensions.is_none() && !map_picture {
+            gpu.set_color_vision_matrix(options_profile.color_vision_matrix());
+            let mut progress = startup_splash::HorizonStartupProgress::new(
+                &gpu,
+                &batch_renderer,
+                options_profile.font().uses_noto(),
+                game_config.as_ref().map(|cfg| cfg.paths.ra2_dir.as_path()),
+            );
+            let _ = progress.present(
+                &gpu,
+                &batch_renderer,
+                &shell_surface_presenter,
+                &depth_view,
+                0.02,
+            );
+            Some(progress)
+        } else {
+            None
+        };
+        #[cfg(target_os = "horizon")]
+        let mut startup_asset_manager = game_config.as_ref().and_then(|config| {
+            let result = if let Some(progress) = horizon_startup_progress.as_mut() {
+                crate::assets::asset_manager::reset_horizon_archive_progress();
+                let ra2_dir = config.paths.ra2_dir.clone();
+                let mod_dir = mods.dir().map(std::path::Path::to_path_buf);
+                let media_mode = startup_options.media_archive_mode;
+                let resources_for_thread = resources.clone();
+                match std::thread::Builder::new()
+                    .name("horizon-asset-init".to_string())
+                    .stack_size(8 * 1024 * 1024)
+                    .spawn(move || {
+                        AssetManager::with_mod_and_ares(
+                            &ra2_dir,
+                            mod_dir.as_deref(),
+                            media_mode,
+                            ares_setting,
+                            &resources_for_thread.archives,
+                        )
+                        .and_then(|assets| assets.with_resource_config(&resources_for_thread))
+                    }) {
+                    Ok(handle) => {
+                        while !handle.is_finished() {
+                            let archives =
+                                crate::assets::asset_manager::horizon_archive_progress();
+                            let archive_frac = (archives as f32 / 26.0).min(1.0);
+                            let time_creep = (progress.elapsed_secs() / 28.0).min(0.82);
+                            let target = (0.04 + archive_frac * 0.78)
+                                .max(0.04 + time_creep * 0.76)
+                                .min(0.84);
+                            let _ = progress.present(
+                                &gpu,
+                                &batch_renderer,
+                                &shell_surface_presenter,
+                                &depth_view,
+                                target,
+                            );
+                            std::thread::sleep(crate::util::time::Duration::from_millis(16));
+                        }
+                        match handle.join() {
+                            Ok(res) => res,
+                            Err(_) => Err(crate::assets::error::AssetError::Io(
+                                std::io::Error::other("horizon startup asset thread panicked"),
+                            )),
+                        }
+                    }
+                    Err(err) => {
+                        log::warn!("Could not spawn Horizon startup asset thread: {err}");
+                        AssetManager::with_mod_and_ares(
+                            &config.paths.ra2_dir,
+                            mods.dir(),
+                            startup_options.media_archive_mode,
+                            ares_setting,
+                            &resources.archives,
+                        )
+                        .and_then(|assets| assets.with_resource_config(&resources))
+                    }
+                }
+            } else {
+                AssetManager::with_mod_and_ares(
+                    &config.paths.ra2_dir,
+                    mods.dir(),
+                    startup_options.media_archive_mode,
+                    ares_setting,
+                    &resources.archives,
+                )
+                .and_then(|assets| assets.with_resource_config(&resources))
+            };
+            startup_asset_or_error(
+                result.with_context(|| crate::i18n::tr("VERA:CannotLoadArchives")),
+                &mut main_menu_shell_error,
+            )
+        });
+        #[cfg(not(target_os = "horizon"))]
         let mut startup_asset_manager = game_config.as_ref().and_then(|config| {
             startup_asset_or_error(
                 AssetManager::with_mod_and_ares(
@@ -943,6 +1037,16 @@ impl App {
                 &mut main_menu_shell_error,
             )
         });
+        #[cfg(target_os = "horizon")]
+        if let Some(progress) = horizon_startup_progress.as_mut() {
+            let _ = progress.present(
+                &gpu,
+                &batch_renderer,
+                &shell_surface_presenter,
+                &depth_view,
+                0.86,
+            );
+        }
         // This is the game the launch plays (`util::ares_launch`).
         if let Some(assets) = &mut startup_asset_manager {
             assets.set_kratos_setting(kratos_setting);
@@ -1040,32 +1144,49 @@ impl App {
             // frame loop that follows.
             gpu.set_color_vision_matrix(options_profile.color_vision_matrix());
             let splash = startup_splash.as_mut().filter(|_| !play_startup);
-            match startup_splash::render_and_present(
-                &gpu,
-                &batch_renderer,
-                &shell_surface_presenter,
-                &depth_view,
-                &performance_overlay,
-                &bit_font,
-                splash.as_deref(),
-                // No simulation host, and so no simulation thread, yet.
-                crate::util::time::Duration::ZERO,
-            ) {
-                Ok(true) => {
-                    if let Some(splash) = splash {
-                        splash.mark_presented(Instant::now());
-                        crate::app::startup_timing::mark("startup splash presented");
-                    } else {
-                        crate::app::startup_timing::mark("initial frame presented (black)");
+            #[cfg(target_os = "horizon")]
+            let skip_black_clear = horizon_startup_progress.is_some() && splash.is_none();
+            #[cfg(not(target_os = "horizon"))]
+            let skip_black_clear = false;
+            if skip_black_clear {
+                #[cfg(target_os = "horizon")]
+                if let Some(progress) = horizon_startup_progress.as_mut() {
+                    let _ = progress.present(
+                        &gpu,
+                        &batch_renderer,
+                        &shell_surface_presenter,
+                        &depth_view,
+                        0.90,
+                    );
+                }
+            } else {
+                match startup_splash::render_and_present(
+                    &gpu,
+                    &batch_renderer,
+                    &shell_surface_presenter,
+                    &depth_view,
+                    &performance_overlay,
+                    &bit_font,
+                    splash.as_deref(),
+                    // No simulation host, and so no simulation thread, yet.
+                    crate::util::time::Duration::ZERO,
+                ) {
+                    Ok(true) => {
+                        if let Some(splash) = splash {
+                            splash.mark_presented(Instant::now());
+                            crate::app::startup_timing::mark("startup splash presented");
+                        } else {
+                            crate::app::startup_timing::mark("initial frame presented (black)");
+                        }
                     }
-                }
-                Ok(false) => {
-                    crate::app::startup_timing::mark("initial frame present deferred");
-                    log::warn!("Initial startup present deferred: no surface frame");
-                }
-                Err(err) => {
-                    crate::app::startup_timing::mark("initial frame present deferred");
-                    log::warn!("Initial startup present deferred: {err:#}");
+                    Ok(false) => {
+                        crate::app::startup_timing::mark("initial frame present deferred");
+                        log::warn!("Initial startup present deferred: no surface frame");
+                    }
+                    Err(err) => {
+                        crate::app::startup_timing::mark("initial frame present deferred");
+                        log::warn!("Initial startup present deferred: {err:#}");
+                    }
                 }
             }
         }
@@ -1120,6 +1241,16 @@ impl App {
             };
             if !defer_shell {
                 crate::app::startup_timing::mark("startup rules loaded");
+            }
+            #[cfg(target_os = "horizon")]
+            if let Some(progress) = horizon_startup_progress.as_mut() {
+                let _ = progress.present(
+                    &gpu,
+                    &batch_renderer,
+                    &shell_surface_presenter,
+                    &depth_view,
+                    0.94,
+                );
             }
             // With a splash, load the shell during its minimum display time.
             InitializationStep::pending(window.clone(), move || {
@@ -1264,6 +1395,15 @@ impl App {
                         &gpu,
                     );
                 crate::app::startup_timing::mark("terrain renderer ready");
+                #[cfg(target_os = "horizon")]
+                if let Some(mut progress) = horizon_startup_progress.take() {
+                    progress.finish(
+                        &gpu,
+                        &batch_renderer,
+                        &shell_surface_presenter,
+                        &depth_view,
+                    );
+                }
                 let replay_retention = config.replay_config();
                 let mut match_diagnostics =
                     crate::app::match_diagnostics::MatchDiagnosticsState::default();
@@ -1315,6 +1455,7 @@ impl App {
                                 },
                             ),
                         menus: Default::default(),
+                        dropship_screen: None,
                         match_audio: Default::default(),
                         match_diagnostics,
                         network_quality: Default::default(),

@@ -1600,7 +1600,36 @@ fn upload_to_gpu(
         .match_presentation
         .huds_mut()
         .take_message_hud();
-    let (mut message_fill, mut message_text) =
+    // The experimental chat box sits at the battlefield's bottom left. It
+    // takes typing in a network match, and online it can add buddies.
+    if state.match_state.messages.chat_box_on() {
+        let can_type = state.match_state.session_mode().is_network();
+        let online_buddies = state.frontend.online_buddies;
+        state
+            .match_state
+            .messages
+            .chat_box_mut()
+            .set_modes(can_type, online_buddies);
+    }
+    let chat_box_scene = state.match_state.messages.chat_box_on().then(|| {
+        let (x, y, w, h) = crate::app::input::camera::tactical_viewport_px(
+            state.platform,
+            state.renderer,
+            state.frontend.screen,
+            state.match_state.match_presentation.sidebar_layout_spec(),
+            state.settings,
+        );
+        crate::app::presentation::messages_render::ChatBoxScene {
+            chat_box: state.match_state.messages.chat_box(),
+            tactical: crate::ui::chat_box::BoxRect::new(x as i32, y as i32, w as i32, h as i32),
+            owns_edit: state.match_state.messages.box_owns_edit(),
+            now_ms: state
+                .match_state
+                .match_diagnostics
+                .presentation_now_ms(state.diag, state.match_state.sim_runtime),
+        }
+    });
+    let (mut message_fill, mut message_text, chat_box_drawn) =
         crate::app::presentation::messages_render::build_message_instances(
             &state.platform.ime,
             &state.renderer.bit_font,
@@ -1608,8 +1637,17 @@ fn upload_to_gpu(
             state.match_state.messages.list(),
             show_messages,
             [state.match_state.input.camera_x(), state.match_state.input.camera_y()],
+            chat_box_scene,
             &mut message_hud,
         );
+    match chat_box_drawn {
+        Some(drawn) => {
+            let chat_box = state.match_state.messages.chat_box_mut();
+            chat_box.set_rows(drawn.counted.key, &drawn.counted.rows);
+            chat_box.set_drawn(drawn.layout, drawn.names);
+        }
+        None => state.match_state.messages.chat_box_mut().clear_drawn(),
+    }
     state
         .match_state
         .match_presentation

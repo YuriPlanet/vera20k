@@ -494,6 +494,7 @@ fn match_fog_removes_baked_crates_and_hostile_walls_as_sight_changes() {
         sim.entities(),
         Some(&resolved),
         &rules,
+        None,
     );
     let project = |map: &OverlayGrid| {
         MinimapPlayfieldProjection::derive(

@@ -513,16 +513,23 @@ impl MatchSession {
     }
 
     /// One in-battle chat packet to `recipients`.
-    pub fn request_chat(&mut self, recipients: Vec<usize>, text: String) {
+    pub fn request_chat(
+        &mut self,
+        recipients: Vec<usize>,
+        text: String,
+        scope: crate::net::lan_messages::ingame::ChatScope,
+    ) {
         if let Some(network) = self.network.as_mut()
             && matches!(
                 network.phase,
                 NetworkPhase::Frozen { .. } | NetworkPhase::CooperativeRound { .. }
             )
         {
-            network
-                .send_requests
-                .push(NetworkSendRequest::Chat { recipients, text });
+            network.send_requests.push(NetworkSendRequest::Chat {
+                recipients,
+                text,
+                scope,
+            });
         }
     }
 

@@ -64,6 +64,39 @@ pub(crate) fn in_game_pointer(
     down: Option<bool>,
 ) {
     match menu {
+        InGameMenuState::DropshipLoadout => {
+            let screen = frontend.chrome.screen();
+            let (x, y) = match_state
+                .input
+                .window_cursor_position(renderer.tactical_zoom(screen));
+            let size = [
+                renderer.render_width(screen) as i32,
+                renderer.render_height(screen) as i32,
+            ];
+            let settings_dir = config
+                .game_config()
+                .map(|game| game.paths.settings_dir().to_path_buf());
+            let finish = crate::app::dropship_driver::with_screen(
+                match_state,
+                process_assets,
+                audio,
+                |screen, keys, rules| {
+                    let finish = screen.pointer(
+                        [x.round() as i32, y.round() as i32],
+                        size,
+                        down,
+                        keys,
+                        rules,
+                    );
+                    screen.save_layout(settings_dir.as_deref());
+                    finish
+                },
+            )
+            .unwrap_or(false);
+            if finish {
+                crate::app::dropship_driver::commit(match_state);
+            }
+        }
         InGameMenuState::Menu | InGameMenuState::GameControls => {
             let rules = active_rules(rules_source, shell_rules, match_state.sim_runtime.rules());
             let match_ending =
@@ -921,15 +954,12 @@ pub(crate) fn open_keyboard(
     );
     #[cfg(target_os = "horizon")]
     if !crate::app::input::controller::keyboard_present() {
-        let keyboard_dialog = frontend.main_menu.keyboard_dialog_mut();
-        if let Some(keyboard) = keyboard_dialog {
-            keyboard.reset_interaction();
-        }
+        let (keyboard, controller) = frontend.main_menu.keyboard_and_controller_slots_mut();
         crate::app::input::controller::open(
             platform,
             config.game_config(),
-            None,
-            frontend.main_menu.controller_dialog_slot_mut(),
+            keyboard.as_mut(),
+            controller,
         );
     }
 }
@@ -964,13 +994,8 @@ fn in_game_surface(
 /// Route one input to Keyboard Options and do what it asks.
 pub(crate) fn keyboard_input(state: &mut AppState, input: KeyboardInput<'_>) {
     #[cfg(target_os = "horizon")]
-    let horizon_close = match input {
-        KeyboardInput::Move => {
-            if state.frontend.main_menu.controller_dialog().is_some() {
-                return;
-            }
-            None
-        }
+    let (handled, close) = match input {
+        KeyboardInput::Move => (state.frontend.main_menu.controller_dialog().is_some(), None),
         KeyboardInput::Button(button, pressed) => {
             let rules = active_rules(
                 state.frontend.chrome.rules_source(),
@@ -979,7 +1004,7 @@ pub(crate) fn keyboard_input(state: &mut AppState, input: KeyboardInput<'_>) {
             );
             let (keyboard_dialog, controller_dialog) =
                 state.frontend.main_menu.keyboard_and_controller_slots_mut();
-            let (handled, close) = crate::app::input::controller::mouse(
+            crate::app::input::controller::mouse(
                 &state.platform,
                 &state.config,
                 &state.renderer,
@@ -996,78 +1021,34 @@ pub(crate) fn keyboard_input(state: &mut AppState, input: KeyboardInput<'_>) {
                 &state.settings,
                 button,
                 pressed,
-            );
-            if handled {
-                if let Some(close) = close {
-                    match close {
-                        KeyboardCloseRequest::SlideOutLauncher(exit) => {
-                            App::leave_shell_dialog_then(
-                                state,
-                                ShellSlideKind::Keyboard,
-                                ShellExitThen::CloseKeyboard(exit),
-                            );
-                        }
-                        KeyboardCloseRequest::CommitImmediate(exit) => {
-                            ShellExitThen::CloseKeyboard(exit).run(state);
-                        }
-                    }
-                }
-                return;
-            }
-            close
+            )
         }
         KeyboardInput::Wheel(lines) => {
             if let Some(page) = state.frontend.main_menu.controller_dialog_mut() {
                 page.scroll(lines);
                 return;
             }
-            None
+            (false, None)
         }
         KeyboardInput::Key(event) => {
             let (keyboard_dialog, controller_dialog) =
                 state.frontend.main_menu.keyboard_and_controller_slots_mut();
-            let (handled, close) = crate::app::input::controller::key(
+            crate::app::input::controller::key(
                 &state.platform,
                 &state.config,
                 keyboard_dialog,
                 controller_dialog,
                 event,
-            );
-            if handled {
-                if let Some(close) = close {
-                    match close {
-                        KeyboardCloseRequest::SlideOutLauncher(exit) => {
-                            App::leave_shell_dialog_then(
-                                state,
-                                ShellSlideKind::Keyboard,
-                                ShellExitThen::CloseKeyboard(exit),
-                            );
-                        }
-                        KeyboardCloseRequest::CommitImmediate(exit) => {
-                            ShellExitThen::CloseKeyboard(exit).run(state);
-                        }
-                    }
-                }
-                return;
-            }
-            close
+            )
         }
-        KeyboardInput::Cancel => None,
+        KeyboardInput::Cancel => (false, None),
     };
     #[cfg(target_os = "horizon")]
-    if let Some(close) = horizon_close {
-        match close {
-            KeyboardCloseRequest::SlideOutLauncher(exit) => {
-                App::leave_shell_dialog_then(
-                    state,
-                    ShellSlideKind::Keyboard,
-                    ShellExitThen::CloseKeyboard(exit),
-                );
-            }
-            KeyboardCloseRequest::CommitImmediate(exit) => {
-                ShellExitThen::CloseKeyboard(exit).run(state);
-            }
+    if handled {
+        if let Some(close) = close {
+            close_keyboard(state, close);
         }
+        return;
     }
     let Some(parent) = state
         .frontend
@@ -1120,20 +1101,23 @@ pub(crate) fn keyboard_input(state: &mut AppState, input: KeyboardInput<'_>) {
         output.sounds,
     );
     if let Some(close) = output.close {
-        match close {
-            KeyboardCloseRequest::SlideOutLauncher(exit) => {
-                App::leave_shell_dialog_then(
-                    state,
-                    ShellSlideKind::Keyboard,
-                    ShellExitThen::CloseKeyboard(exit),
-                );
-            }
-            KeyboardCloseRequest::CommitImmediate(exit) => {
-                ShellExitThen::CloseKeyboard(exit).run(state);
-            }
-        }
+        close_keyboard(state, close);
     }
 }
+
+pub(crate) fn close_keyboard(state: &mut AppState, close: KeyboardCloseRequest) {
+    match close {
+        KeyboardCloseRequest::SlideOutLauncher(exit) => {
+            App::leave_shell_dialog_then(
+                state,
+                ShellSlideKind::Keyboard,
+                ShellExitThen::CloseKeyboard(exit),
+            );
+        }
+        KeyboardCloseRequest::CommitImmediate(exit) => ShellExitThen::CloseKeyboard(exit).run(state),
+    }
+}
+
 impl App {
     pub(super) fn saved_game_layout(
         platform: &PlatformState,

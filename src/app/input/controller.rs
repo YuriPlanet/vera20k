@@ -22,6 +22,7 @@ use winit::event::{KeyEvent, MouseButton};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::platform::horizon::{ACTIONS, Chord, MAX_DEAD_ZONE, PadSample, PadSettings};
 
+use super::controller_capture::{Binding, Capture, LONG_PRESS};
 use super::keyboard::{self, KeyboardCloseRequest, KeyboardExit};
 
 /// Rows shown in each of the two mapping columns. The list stops above the
@@ -29,7 +30,6 @@ use super::keyboard::{self, KeyboardCloseRequest, KeyboardExit};
 pub const MAPPING_ROWS: usize = 11;
 /// Mapping rows on screen at once (two columns).
 pub const MAPPING_VISIBLE: usize = MAPPING_ROWS * 2;
-const LONG_PRESS: Duration = Duration::from_millis(650);
 
 pub use crate::util::input_device::keyboard_present;
 
@@ -218,13 +218,6 @@ pub fn tab_rect(
     RectPx::new(back.x, first_y + index as i32 * back.h, back.w, back.h)
 }
 
-#[derive(Clone, Copy)]
-struct Capture {
-    action: usize,
-    ready: bool,
-    first: Option<(u8, Instant)>,
-}
-
 pub struct ControllerPage {
     pub tab: Tab,
     pub settings: PadSettings,
@@ -267,6 +260,7 @@ impl ControllerPage {
 
     fn tab(&mut self, tab: Tab) {
         self.tab = tab;
+        self.plus_started = None;
         self.capture = None;
         self.selected = 0;
         self.scroll_top = 0;
@@ -282,11 +276,7 @@ impl ControllerPage {
     }
 
     fn record(&mut self, action: usize) {
-        self.capture = Some(Capture {
-            action,
-            ready: false,
-            first: None,
-        });
+        self.capture = Some(Capture::new(action));
         self.selected = action;
         self.ensure_visible();
         self.notice = None;
@@ -306,12 +296,12 @@ impl ControllerPage {
     }
 
     pub fn scroll(&mut self, lines: f32) {
-        if self.tab == Tab::Mapping && self.capture.is_none() {
+        if self.tab == Tab::Mapping && self.capture.is_none() && lines.is_finite() && lines != 0.0 {
             let steps = lines.round() as i32;
             self.scroll_by(if steps == 0 {
                 -lines.signum() as i32
             } else {
-                -steps
+                steps.saturating_neg()
             });
         }
     }
@@ -334,7 +324,7 @@ impl ControllerPage {
     /// scroll never hides the focused row.
     fn scroll_by(&mut self, delta: i32) {
         self.scroll_top =
-            (self.scroll_top as i32 + delta).clamp(0, self.max_scroll_top() as i32) as usize;
+            (self.scroll_top as i32).saturating_add(delta).clamp(0, self.max_scroll_top() as i32) as usize;
         if self.selected < self.scroll_top {
             self.selected = self.scroll_top;
         } else if self.selected >= self.scroll_top + MAPPING_VISIBLE {
@@ -380,43 +370,18 @@ impl ControllerPage {
         }
 
         if let Some(mut capture) = self.capture {
-            if !capture.ready {
-                capture.ready = held == 0;
-                self.capture = Some(capture);
-                return None;
-            }
-            if capture.first.is_none() && pressed != 0 {
-                // In one sample, prefer a shoulder as the prefix for the
-                // familiar Switch chords. Otherwise use the lower button ID.
-                let shoulder = pressed & 0x3c0;
-                let first = if shoulder != 0 { shoulder } else { pressed }.trailing_zeros() as u8;
-                capture.first = Some((first, now));
-            }
-            if let Some((first, started)) = capture.first {
-                let other = pressed & held & !(1 << first);
-                if held & (1 << first) != 0 && other != 0 {
-                    self.finish_capture(
-                        capture.action,
-                        Chord::new(other.trailing_zeros() as u8, Some(first)),
-                        strings,
-                    );
-                    return None;
+            match capture.sample(held, pressed, now) {
+                Some(Binding::Button(button, modifier)) => {
+                    self.finish_capture(capture.action, Chord::new(button, modifier), strings);
                 }
-                if first == 1 && now.duration_since(started) >= LONG_PRESS {
-                    // Long B means "leave this action unbound"; a short tap
-                    // still records B itself or cancels with the page's Back.
+                Some(Binding::Clear) => {
                     self.settings.unbind(capture.action);
                     self.capture = None;
                     self.suppress_until_release = true;
                     self.notice = Some(crate::i18n::tr("VERA:PadCleared"));
-                    return None;
                 }
-                if held & (1 << first) == 0 {
-                    self.finish_capture(capture.action, Chord::new(first, None), strings);
-                    return None;
-                }
+                None => self.capture = Some(capture),
             }
-            self.capture = Some(capture);
             return None;
         }
 
@@ -489,9 +454,7 @@ pub fn action_label(index: usize, strings: &Strings) -> String {
         .iter()
         .find(|metadata| metadata.ini_name == key)
     {
-        // Command names live in the game's string table (`TXT_*`) or VERA's
-        // language files (`VERA:*`); only `Strings` resolves both.
-        return strings.command_label(metadata.name_key, metadata.parameter);
+        return keyboard::localized(strings, metadata.name_key, metadata.parameter);
     }
     for (prefix, text) in [("Create", "VERA:PadCreate"), ("Select", "VERA:PadSelect")] {
         if let Some(number) = key.strip_prefix(prefix) {

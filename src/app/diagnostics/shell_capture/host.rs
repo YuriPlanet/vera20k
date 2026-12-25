@@ -349,6 +349,7 @@ impl<'a> ShellFrontendView<'a> {
             scroll_text: self.multiplayer_shell_runtime.scroll_text(mode),
             replays_playing: self.replays.playing(),
             keyboard_dialog_open: self.main_menu.keyboard_dialog().is_some(),
+            online_buddies: false,
         }
     }
 
@@ -455,6 +456,7 @@ impl ShellFrontendMut<'_> {
             scroll_text: self.multiplayer_shell_runtime.scroll_text(mode),
             replays_playing: self.replays.playing(),
             keyboard_dialog_open: self.main_menu.keyboard_dialog().is_some(),
+            online_buddies: false,
         }
     }
 
@@ -1114,6 +1116,10 @@ pub trait ShellCaptureHost {
     fn owners(&self) -> ShellCaptureOwners<'_>;
     fn owners_mut(&mut self) -> ShellCaptureOwnersMut<'_>;
     fn dispatch(&mut self, command: ShellCaptureCommand) -> Result<ShellCaptureReply>;
+
+    /// Whether the root shell's match state still holds an open dropship
+    /// loadout screen (capture waits out the loadout phase).
+    fn dropship_screen_open(&self) -> bool;
 }
 
 /// Internal typed dispatch wrappers used across `shell_capture` modules.

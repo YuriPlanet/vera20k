@@ -268,7 +268,7 @@ pub fn sync(
     Some(layout)
 }
 
-fn localized(strings: &Strings, key: &str, parameter: Option<u8>) -> String {
+pub(super) fn localized(strings: &Strings, key: &str, parameter: Option<u8>) -> String {
     // Extension commands can be available without the matching string table.
     // Keep an installed or mod-supplied command name whenever one exists.
     let fallback = match key {

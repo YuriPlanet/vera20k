@@ -365,6 +365,132 @@ pub fn create_unorm_texture_view_on_device(
     texture.create_view(&Default::default())
 }
 
+/// Retires queued Horizon staging uploads so unified-memory staging buffers
+/// are reclaimed before the next chunk allocates.
+#[cfg(target_os = "horizon")]
+pub(crate) fn retire_horizon_upload(device: &wgpu::Device, queue: &wgpu::Queue, label: &str) {
+    let submission_index = queue.submit(std::iter::empty());
+    if let Err(error) = device.poll(wgpu::PollType::Wait {
+        submission_index,
+        timeout: Some(std::time::Duration::from_secs(10)),
+    }) {
+        log::warn!("Horizon {label} upload could not wait for the GPU: {error}");
+    }
+}
+
+/// Each write covers complete rows. Reject truncated levels before queuing
+/// any part of one, including when the last band is shorter than the rest.
+#[cfg(any(target_os = "horizon", all(test, tests_render_a_r)))]
+fn horizon_upload_bands(
+    row_bytes: u32,
+    height: u32,
+    available: usize,
+) -> Option<impl Iterator<Item = std::ops::Range<u32>>> {
+    const MAX_BYTES: u32 = 2 * 1024 * 1024;
+    let rows = MAX_BYTES.checked_div(row_bytes)?;
+    let needed = (height as usize).checked_mul(row_bytes as usize)?;
+    if rows == 0 || height == 0 || needed > available {
+        return None;
+    }
+    Some((0..height).step_by(rows as usize).map(move |y| y..y.saturating_add(rows).min(height)))
+}
+
+#[cfg(target_os = "horizon")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn write_texture_level_chunked_horizon(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    mip_level: u32,
+    width: u32,
+    height: u32,
+    bytes_per_pixel: u32,
+    data: &[u8],
+    label: &str,
+) {
+    const RETIRE_THRESHOLD_BYTES: usize = 256 * 1024;
+    let Some(bytes_per_row) = width.checked_mul(bytes_per_pixel) else {
+        return;
+    };
+    let Some(bands) = horizon_upload_bands(bytes_per_row, height, data.len()) else {
+        log::warn!("Invalid Horizon texture level for {label}");
+        return;
+    };
+    let retire_each = data.len() >= RETIRE_THRESHOLD_BYTES;
+    for band in bands {
+        let y = band.start;
+        let rows = band.end - y;
+        let start = y as usize * bytes_per_row as usize;
+        let end = band.end as usize * bytes_per_row as usize;
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level,
+                origin: wgpu::Origin3d { x: 0, y, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            &data[start..end],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(bytes_per_row),
+                rows_per_image: None,
+            },
+            wgpu::Extent3d {
+                width,
+                height: rows,
+                depth_or_array_layers: 1,
+            },
+        );
+        if retire_each {
+            retire_horizon_upload(device, queue, label);
+        }
+    }
+}
+
+#[cfg(target_os = "horizon")]
+#[allow(clippy::too_many_arguments)]
+fn create_mip_chain_texture_horizon(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    width: u32,
+    height: u32,
+    mip_level_count: u32,
+    format: wgpu::TextureFormat,
+    mip_chain_rgba: &[u8],
+) -> wgpu::Texture {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let mut offset = 0usize;
+    for level in 0..mip_level_count {
+        let mip_w = (width >> level).max(1);
+        let mip_h = (height >> level).max(1);
+        let len = (mip_w as usize) * (mip_h as usize) * 4;
+        let Some(slice) = mip_chain_rgba.get(offset..offset + len) else {
+            break;
+        };
+        write_texture_level_chunked_horizon(
+            device, queue, &texture, level, mip_w, mip_h, 4, slice, label,
+        );
+        offset += len;
+    }
+    retire_horizon_upload(device, queue, label);
+    texture
+}
+
 /// The sampled colour texture behind a page.
 fn page_texture_on_device(
     device: &wgpu::Device,
@@ -373,6 +499,38 @@ fn page_texture_on_device(
     [width, height]: [u32; 2],
     format: wgpu::TextureFormat,
 ) -> wgpu::Texture {
+    #[cfg(target_os = "horizon")]
+    {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
+            label: Some("Batch Texture"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let bytes_per_pixel = format.block_copy_size(None).unwrap_or(4);
+        write_texture_level_chunked_horizon(
+            device,
+            queue,
+            &texture,
+            0,
+            width,
+            height,
+            bytes_per_pixel,
+            rgba_data,
+            "Batch Texture",
+        );
+        texture
+    }
+    #[cfg(not(target_os = "horizon"))]
     device.create_texture_with_data(
         queue,
         &wgpu::TextureDescriptor {
@@ -403,6 +561,37 @@ fn source_index_texture_on_device(
     height: u32,
 ) -> wgpu::TextureView {
     assert_eq!(bytes.len(), (width * height) as usize);
+    #[cfg(target_os = "horizon")]
+    {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
+            label: Some("SHP source palette indices"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        write_texture_level_chunked_horizon(
+            device,
+            queue,
+            &texture,
+            0,
+            width,
+            height,
+            1,
+            bytes,
+            "SHP source palette indices",
+        );
+        texture.create_view(&Default::default())
+    }
+    #[cfg(not(target_os = "horizon"))]
     device
         .create_texture_with_data(
             queue,
@@ -2481,6 +2670,18 @@ impl BatchRenderer {
             [width, height],
             wgpu::TextureFormat::Rgba8UnormSrgb,
         );
+        #[cfg(target_os = "horizon")]
+        let mip_texture = create_mip_chain_texture_horizon(
+            device,
+            queue,
+            "RGBA Atlas sRGB Mips",
+            width,
+            height,
+            mip_level_count,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            mip_chain_rgba,
+        );
+        #[cfg(not(target_os = "horizon"))]
         let mip_texture = device.create_texture_with_data(
             queue,
             &wgpu::TextureDescriptor {
@@ -2639,6 +2840,18 @@ impl BatchRenderer {
             [width, height],
             wgpu::TextureFormat::Rgba8Unorm,
         );
+        #[cfg(target_os = "horizon")]
+        let mip_texture = create_mip_chain_texture_horizon(
+            device,
+            queue,
+            "Tile Atlas sRGB Mips",
+            width,
+            height,
+            mip_level_count,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            mip_chain_rgba,
+        );
+        #[cfg(not(target_os = "horizon"))]
         let mip_texture = device.create_texture_with_data(
             queue,
             &wgpu::TextureDescriptor {
@@ -3439,26 +3652,44 @@ impl BatchRenderer {
         height: u32,
         filter: wgpu::FilterMode,
     ) -> (wgpu::Texture, BatchTexture) {
+        let descriptor = wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
+            label: Some("Updatable Batch Texture"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        };
+        #[cfg(not(target_os = "horizon"))]
         let texture: wgpu::Texture = device.create_texture_with_data(
             queue,
-            &wgpu::TextureDescriptor {
-                texture_binding_view_dimension: None,
-                label: Some("Updatable Batch Texture"),
-                size: wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8UnormSrgb,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            },
+            &descriptor,
             wgpu::util::TextureDataOrder::LayerMajor,
             rgba_data,
         );
+        #[cfg(target_os = "horizon")]
+        let texture: wgpu::Texture = {
+            let texture = device.create_texture(&descriptor);
+            write_texture_level_chunked_horizon(
+                device,
+                queue,
+                &texture,
+                0,
+                width,
+                height,
+                4,
+                rgba_data,
+                "Updatable Batch Texture",
+            );
+            texture
+        };
         let batch_tex = self.updatable_batch_texture(device, &texture, width, height, filter);
         (texture, batch_tex)
     }
@@ -4373,6 +4604,22 @@ fn camera_group(
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn horizon_uploads_cover_whole_rows_and_reject_short_levels() {
+        let bands = |row, height, len| {
+            horizon_upload_bands(row, height, len).map(|ranges| ranges.collect::<Vec<_>>())
+        };
+        assert_eq!(bands(1, 1, 1), Some(vec![0..1]));
+        assert_eq!(bands(4096, 512, 2 << 20), Some(vec![0..512]));
+        assert_eq!(
+            bands(16_384, 257, 16_384 * 257),
+            Some(vec![0..128, 128..256, 256..257])
+        );
+        assert_eq!(bands(16_384, 257, 16_384 * 257 - 1), None);
+        assert_eq!(bands(0, 1, 0), None);
+        assert_eq!(bands(4, 0, 0), None);
+    }
 
     #[test]
     fn a_stream_only_following_its_camera_shows_the_same_picture() {

@@ -703,7 +703,7 @@ pub(crate) fn report_enemy_loss(
         if count > 0 {
             let center = ((sx / count) as u16, (sy / count) as u16);
             if distance_sq(cell, center) <= PROGRESS_CELLS * PROGRESS_CELLS {
-                army.progress_frame = session.binary_frame();
+                army.progress_frame = session.battle_frame();
                 army.progress_destroyed = commander.memory.destroyed;
             }
         }

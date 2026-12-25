@@ -73,6 +73,13 @@ fn apply_chat_effects(state: &mut AppState, effects: ChatEffects) {
         &mut state.audio.sfx_player,
         effects.sounds,
     );
+    for name in effects.add_friends {
+        crate::app::shell_wol::buddies::add_in_match(
+            state.frontend.wol.as_mut(),
+            &mut state.frontend.wol_buddies,
+            name,
+        );
+    }
     if effects.cancel_skirmish_spawn {
         let rules_source = crate::app::shell_rules::RulesSource::of(
             state.frontend.chrome.shell_route(),
@@ -688,6 +695,7 @@ pub(crate) fn chat_receive_packet(
     name: &str,
     color: i32,
     text: &str,
+    scope: crate::net::lan_messages::ingame::ChatScope,
 ) {
     let units = {
         let mut ctx = match_state.message_ctx(
@@ -699,8 +707,12 @@ pub(crate) fn chat_receive_packet(
             shell_rules,
             settings,
         );
-        chat::receive_packet(&mut ctx, sounds, name, color, text)
+        chat::receive_packet(&mut ctx, sounds, name, color, text, scope)
     };
+    if units.is_empty() {
+        // Nothing to translate: the chat box has muted the player.
+        return;
+    }
     crate::app::shell_wol::translation::received(
         frontend.wol.as_mut(),
         settings,
@@ -709,6 +721,7 @@ pub(crate) fn chat_receive_packet(
         crate::app::shell_wol::translation::TranslatedLine::Match {
             name: name.to_owned(),
             color,
+            scope,
         },
     );
 }
@@ -1918,6 +1931,18 @@ pub(crate) fn handle_mouse_input(
     button: MouseButton,
     btn_state: ElementState,
 ) {
+    // Any button lets go of the chat box's scrollbar, wherever the cursor is
+    // by then; nothing else saw the press that took it.
+    if state.match_state.messages.chat_box().dragging() {
+        let now_ms = state
+            .match_state
+            .match_diagnostics
+            .presentation_now_ms(&state.diag, &state.match_state.sim_runtime);
+        let released = state.match_state.messages.chat_box_mut().release_bar(now_ms);
+        if released && button == MouseButton::Left && !btn_state.is_pressed() {
+            return;
+        }
+    }
     // The window path routes these pages in its own handler from the same
     // decision (`input::precedence`); captures enter here directly.
     let rules = crate::app::shell_rules::active_rules(
@@ -2011,6 +2036,10 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         Some(ModalPage::NetworkWait) => {
             if !pressed {
                 state.match_state.input.cancel_tactical_drag();
+                crate::app::dropship_screen::release_pointer(
+                    state.match_state.dropship_screen.as_mut(),
+                    state.match_state.sim_runtime.runtime(),
+                );
                 crate::app::input::chrome_input::cancel(&mut state.match_state.match_presentation);
             }
             let mut sounds = UiSounds::default();
@@ -2104,6 +2133,28 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                         crate::app::shell_saved_games::SavedGameInput::InGamePointer(Some(pressed)),
                     );
                 }
+            }
+            // PR 2270: a right click sells (command 2).
+            crate::ui::pause_menu::InGameMenuState::DropshipLoadout
+                if button == MouseButton::Right && pressed =>
+            {
+                let screen = state.frontend.chrome.screen();
+                let (x, y) = state
+                    .match_state
+                    .input
+                    .window_cursor_position(state.renderer.tactical_zoom(screen));
+                let size = [
+                    state.renderer.render_width(screen) as i32,
+                    state.renderer.render_height(screen) as i32,
+                ];
+                crate::app::dropship_driver::with_screen(
+                    &mut state.match_state,
+                    &state.process_assets,
+                    &mut state.audio,
+                    |screen, keys, rules| {
+                        screen.right_click([x.round() as i32, y.round() as i32], size, keys, rules)
+                    },
+                );
             }
             menu if button == MouseButton::Left => {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
@@ -2290,6 +2341,25 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
             button,
             pressed,
         );
+    if !handled_left_sw
+        && pressed
+        && !state.platform.capture.map_picture()
+        && !state.platform.capture.running()
+        && let Some(effects) = chat_box_pointer(
+            &state.platform,
+            &state.renderer,
+            &state.diag,
+            &state.frontend,
+            &mut state.match_state,
+            &state.shell_rules,
+            &state.strings,
+            &state.settings,
+            button,
+        )
+    {
+        apply_chat_effects(state, effects);
+        return;
+    }
     if !handled_left_sw {
         match chrome_mouse_button(
             &mut state.platform,
@@ -2320,23 +2390,32 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                     && !state.platform.capture.running()
                     && state.match_state.input.captured_cursor().is_none()
                     && !state.match_state.input.minimap_press_active()
-                    && state.settings.effective_left_sw_bar()
-                    && state
+                    && (state
                         .match_state
-                        .match_presentation
-                        .sidebar()
-                        .projection()
-                        .view()
+                        .messages
+                        .chat_box()
+                        .hit(
+                            state.match_state.input.cursor_x() as i32,
+                            state.match_state.input.cursor_y() as i32,
+                        )
                         .is_some()
-                    && state
-                        .match_state
-                        .match_presentation
-                        .sidebar_mut()
-                        .left_sw_bar_mut()
-                        .contains_point(
-                            state.match_state.input.cursor_x(),
-                            state.match_state.input.cursor_y(),
-                        );
+                        || (state.settings.effective_left_sw_bar()
+                            && state
+                                .match_state
+                                .match_presentation
+                                .sidebar()
+                                .projection()
+                                .view()
+                                .is_some()
+                            && state
+                                .match_state
+                                .match_presentation
+                                .sidebar_mut()
+                                .left_sw_bar_mut()
+                                .contains_point(
+                                    state.match_state.input.cursor_x(),
+                                    state.match_state.input.cursor_y(),
+                                )));
                 if swallow_overlay_release {
                     return;
                 }
@@ -2448,6 +2527,20 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
     // Cursor motion reads the live world for hover, action and preview
     // queries; keep any off-map lookups off the simulation's shared fallback cell.
     let _input = state.process_assets.shared_cell_dummy.detach();
+    if state.match_state.messages.chat_box_on() {
+        // VERA's chat box opens while the game's cursor is over it.
+        let x = state.match_state.input.cursor_x() as i32;
+        let y = state.match_state.input.cursor_y() as i32;
+        let now_ms = state
+            .match_state
+            .match_diagnostics
+            .presentation_now_ms(&state.diag, &state.match_state.sim_runtime);
+        state
+            .match_state
+            .messages
+            .chat_box_mut()
+            .point_at(x, y, now_ms);
+    }
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
             state.frontend.chrome.shell_route(),
@@ -2963,6 +3056,109 @@ pub(crate) fn begin_replay_observer_view(
     ) {
         apply_watch_view_switched(platform, match_state, sfx_player, switched);
     }
+}
+
+/// The mouse wheel over the open chat box scrolls its history; true when the
+/// box took it.
+pub(crate) fn handle_chat_box_wheel(match_state: &mut MatchState, lines: f32) -> bool {
+    if !match_state.messages.chat_box_on() {
+        return false;
+    }
+    let x = match_state.input.cursor_x() as i32;
+    let y = match_state.input.cursor_y() as i32;
+    let chat_box = match_state.messages.chat_box_mut();
+    if chat_box.hit(x, y).is_none() {
+        return false;
+    }
+    chat_box.turn_wheel(lines);
+    true
+}
+
+/// The experimental chat box's share of a mouse press: what the caller must
+/// carry out when the box took it, else `None`. Over the idle box only the input
+/// bar takes clicks; the rest of it lets them through to the battlefield.
+/// Releases go on to the chrome, which swallows those over the box with the
+/// other overlays'.
+#[allow(clippy::too_many_arguments)]
+fn chat_box_pointer(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
+    button: MouseButton,
+) -> Option<ChatEffects> {
+    if !match_state.messages.chat_box_on() {
+        return None;
+    }
+    let x = match_state.input.cursor_x() as i32;
+    let y = match_state.input.cursor_y() as i32;
+    let Some(hit) = match_state.messages.chat_box().hit(x, y) else {
+        // The battlefield's click closes a name's menu and still counts.
+        let now_ms = match_state
+            .match_diagnostics
+            .presentation_now_ms(diag, &match_state.sim_runtime);
+        match_state.messages.chat_box_mut().close_menu(now_ms);
+        return None;
+    };
+    if !matches!(button, MouseButton::Left | MouseButton::Right) {
+        return Some(ChatEffects::default());
+    }
+    if hit == crate::ui::chat_box::ChatBoxHit::Bar && button == MouseButton::Left {
+        match_state.messages.chat_box_mut().press_bar(y);
+        return Some(ChatEffects::default());
+    }
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        frontend.chrome.shell_route(),
+        frontend.chrome.screen(),
+    );
+    let session_mode = match_state.session_mode();
+    let scroll_text = frontend
+        .multiplayer_shell_runtime
+        .scroll_text(session_mode);
+    let mut effects = ChatEffects::default();
+    {
+        let rules = crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        );
+        let parts = match_state.match_presentation.selection_parts_mut();
+        let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
+            platform,
+            renderer,
+            diag,
+            frontend.chrome.screen(),
+            scroll_text,
+            parts.sidebar_layout_spec,
+            &match_state.match_diagnostics,
+            &match_state.sim_runtime,
+            parts.house_color_map,
+            rules,
+            &mut match_state.messages,
+            settings,
+        );
+        if button == MouseButton::Right {
+            let (wol, buddies) = (frontend.wol.as_ref(), &frontend.wol_buddies);
+            let account = &frontend.wol_account;
+            chat::box_right_click(&mut ctx, &match_state.session, &hit, (x, y), |name| {
+                crate::app::shell_wol::buddies::can_add_in_match(wol, buddies, name, account)
+            });
+        } else {
+            chat::box_pointer(
+                &mut ctx,
+                &match_state.session,
+                strings,
+                session_mode,
+                hit,
+                &mut effects,
+            );
+        }
+    }
+    Some(effects)
 }
 
 #[cfg(all(test, tests_app_input_d_z))]

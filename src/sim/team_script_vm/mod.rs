@@ -958,16 +958,6 @@ impl TeamScriptVm {
             .map_or(&[], |task_force| &task_force.entries)
     }
 
-    /// Entry `index` of TaskForce `id`, for a walk whose body takes the
-    /// simulation.
-    pub(crate) fn task_force_entry(
-        &self,
-        id: InternedId,
-        index: usize,
-    ) -> Option<TeamTaskForceEntry> {
-        self.task_force_entries_of(id).get(index).copied()
-    }
-
     /// The TaskForce of TeamType `team_type_id`, if it resolved.
     pub fn task_force_of(&self, team_type_id: InternedId) -> Option<&TeamTaskForceDefinition> {
         let team_type = self.definitions.team_type(team_type_id)?;

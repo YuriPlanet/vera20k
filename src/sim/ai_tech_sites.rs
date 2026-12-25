@@ -502,7 +502,8 @@ pub(crate) fn read_scene(test: &OpenSiteTest) -> Option<Scene> {
         }
     }
     let state = house.vera_commander();
-    let frame = test.session.binary_frame();
+    // The commander's own clock.
+    let frame = test.session.battle_frame();
     let mut bases: BTreeMap<InternedId, (i64, i64, i64)> = BTreeMap::new();
     let mut ships = false;
     let mut reach = SHIP_RANGE;

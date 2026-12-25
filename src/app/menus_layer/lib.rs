@@ -76,6 +76,8 @@ pub mod app {
         pub mod connection;
         #[cfg(target_os = "horizon")]
         pub mod controller;
+        #[cfg(any(target_os = "horizon", all(test, tests_app_menus)))]
+        mod controller_capture;
         pub mod dialog_page;
         pub mod diplomacy;
         pub mod in_game_options;
