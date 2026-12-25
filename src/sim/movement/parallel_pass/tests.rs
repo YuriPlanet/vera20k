@@ -1922,6 +1922,38 @@ fn stationary_landable_fly_turn_without_cruise_is_pure_and_matches_serial() {
 }
 
 #[test]
+fn non_landable_fly_without_cruise_stays_deferred_for_phase_force() {
+    let (mut sim, rules, id) = airborne_fly_fixture(false, false, false);
+    assert!(
+        !sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .fly_runtime()
+            .unwrap()
+            .cruise_mode(),
+        "fixture must start outside cruise mode"
+    );
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![false]);
+    assert_eq!(
+        deferred,
+        vec![0],
+        "non-Landable Fly outside cruise mode needs complete_fly_phase's force pass"
+    );
+}
+
+#[test]
 fn stationary_fly_with_residual_speed_and_stale_tracker_stays_deferred() {
     let (mut sim, rules, id) = airborne_fly_fixture(true, false, false);
     {

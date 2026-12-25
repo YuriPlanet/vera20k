@@ -1353,7 +1353,12 @@ fn fly_process_rests(
     let non_landable_aircraft = loco.is_powered()
         && entity.category() == EntityCategory::Aircraft
         && object.is_some_and(|object| !object.landable);
-    if non_landable_aircraft && (!state.cruise_mode() || state.flight_level() != flight_level) {
+    if non_landable_aircraft
+        && (!state.cruise_mode()
+            || state.landing()
+            || state.taking_off()
+            || state.flight_level() != flight_level)
+    {
         return None;
     }
     // Enter drops cruise mode in prepare_process; a non-Landable aircraft's

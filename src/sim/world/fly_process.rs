@@ -538,6 +538,12 @@ pub(crate) fn plan_fly_cruise_step(
     if state.restore_flight_level_changes(flight_level) || state.flight_level() != flight_level {
         return None;
     }
+    // complete_fly_phase forces a non-Landable Aircraft to cruise mode at its
+    // type FlightLevel; pure frames skip that phase, so accept only states the
+    // force pass would leave unchanged.
+    if !object.landable && (!state.cruise_mode() || state.landing() || state.taking_off()) {
+        return None;
+    }
     let cell = coord_cell(owner);
     if cell != entity.air_tracker_cell() && state.is_moving_now() {
         return None;
