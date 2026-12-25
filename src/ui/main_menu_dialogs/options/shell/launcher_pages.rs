@@ -87,7 +87,9 @@ pub(super) fn controls(
                 column(CATEGORY_BUTTONS[slot], button);
                 slot += 1;
             };
-            next_slot(Exit(Profiles));
+            if plan.shows_profiles() {
+                next_slot(Exit(Profiles));
+            }
             if plan.shows_option(OptionsControlKey::EnhancementsPage) {
                 next_slot(Link(Category::Enhancements));
             }
@@ -136,7 +138,9 @@ pub(super) fn controls(
         Category::LauncherMain => {
             let x = 137;
             let right = 352;
-            profile_selector(&mut row, 36, 600);
+            if plan.shows_profiles() {
+                profile_selector(&mut row, 36, 600);
+            }
             // Give the short Display section some of the room normally taken
             // by the hardware controls. The full page keeps its original rows.
             let plain_display = !plan.shows_system(SystemElement::VSync)
@@ -343,7 +347,12 @@ pub(super) fn controls(
                 302
             };
             check_with_width(&mut row, Check::PerFactoryQueues, x, below, 420);
-            let next_y = below + 26;
+            // The chat box and its top-left list share a row: a three-row
+            // list opening any lower would run past the status line at 800x600.
+            let chat_y = below + 26;
+            check_with_width(&mut row, Check::ChatBox, x, chat_y, 200);
+            combo(&mut row, Combo::ChatBoxTopLeft, right, chat_y);
+            let next_y = chat_y + 62;
             check_with_width(&mut row, Check::LeftSupportPowerBar, x, next_y, 420);
             combo(&mut row, Combo::LeftSupportPowerLayout, x, next_y + 28);
             combo(&mut row, Combo::LeftSupportPowerScale, right, next_y + 28);
@@ -462,7 +471,9 @@ impl WideColumns {
     /// The main page's controls, each once, as the 4:3 page has them.
     fn main(&self, plan: MenuPlan, row: &mut impl FnMut(Control, RectPx)) {
         let [display, middle, audio] = self.0;
-        profile_selector(row, display, audio + WIDE_COLUMN_W);
+        if plan.shows_profiles() {
+            profile_selector(row, display, audio + WIDE_COLUMN_W);
+        }
         let y = wide_heading(row, Category::Display, display, WIDE_TOP);
         slider(row, Slider::Detail, display, y, 181);
         let lists = [

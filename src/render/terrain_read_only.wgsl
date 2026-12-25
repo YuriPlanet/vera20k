@@ -13,13 +13,13 @@
 
 @fragment
 fn fs_read_only_body(input: VertexOutput) -> @location(0) u32 {
-    let admitted = admitted_pixel(input);
+    let admitted = admitted_pixel(input, false);
     return (input.command_ordinal << 16u) | body_word(body_color(input, admitted.index));
 }
 
 @fragment
 fn fs_read_only_shadow(input: VertexOutput) -> @location(0) vec4f {
-    let admitted = admitted_pixel(input);
+    let admitted = admitted_pixel(input, true);
     let last_body = textureLoad(read_only_bodies, vec2i(input.position.xy), 0).r >> 16u;
     if input.command_ordinal <= last_body { discard; }
     return vec4f(1.0 / 255.0);

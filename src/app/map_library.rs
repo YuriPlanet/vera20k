@@ -1008,6 +1008,7 @@ mod tests {
                     maps: vec![],
                     modes: vec![],
                     theme: Default::default(),
+                    default_option_code: vec![],
                 })),
                 ..Default::default()
             });

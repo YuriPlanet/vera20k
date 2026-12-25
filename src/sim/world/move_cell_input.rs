@@ -136,14 +136,8 @@ impl Simulation {
     /// (`0x004DC8D3`) and clears it before returning (`0x004DCE6B`), and it
     /// asks What_Action only for a waypoint from those empty paths.
     ///
-    /// Not modelled, each answering another action where native reaches it:
-    /// the attack rungs (`0x007008A6..0x00700AB4`), which callers ask first
-    /// (Ctrl's forced shot, and [`Self::cell_attack_rung_admits`]); the fogged-object scans; and
-    /// DirectRocker (`+0x2A8`, `0x00700617`), which nothing in retail sets.
-    /// The harvest rungs' FogOfWar scan (`0x0074052A..0x0074056C`) needs a fog
-    /// record of WhatAmI 0x14 (Overlay), which only FoggedObjectClass's overlay
-    /// constructor (`0x004D0980`) makes, and nothing calls it. The rungs then
-    /// read the live Cell, as here.
+    /// Callers check forced and unforced attacks first. Retail leaves
+    /// DirectRocker disabled. Harvest queries read the live cell because overlays have no fog records.
     pub fn cell_move_action(
         &self,
         viewer: InternedId,
@@ -221,14 +215,8 @@ impl Simulation {
 /// (`0x004DC8D3`) and clears it before returning (`0x004DCE6B`), and it
 /// asks What_Action only for a waypoint from those empty paths.
 ///
-/// Not modelled, each answering another action where native reaches it:
-/// the attack rungs (`0x007008A6..0x00700AB4`), which callers ask first
-/// (Ctrl's forced shot, and [`Self::cell_attack_rung_admits`]); the fogged-object scans; and
-/// DirectRocker (`+0x2A8`, `0x00700617`), which nothing in retail sets.
-/// The harvest rungs' FogOfWar scan (`0x0074052A..0x0074056C`) needs a fog
-/// record of WhatAmI 0x14 (Overlay), which only FoggedObjectClass's overlay
-/// constructor (`0x004D0980`) makes, and nothing calls it. The rungs then
-/// read the live Cell, as here.
+/// Callers check forced and unforced attacks first. Retail leaves
+/// DirectRocker disabled. Harvest queries read the live cell because overlays have no fog records.
 pub fn cell_move_action(
     playfield_bounds: Option<PlayfieldBounds>,
     object_placement_scope_depth: u32,
@@ -883,10 +871,11 @@ impl Simulation {
     /// - 0 for a berserk or warped object (`0x00700609`, `0x00700731`,
     ///   `0x00700743`), and the rung needs a human player's object
     ///   (`0x007008AC`) holding a current weapon (vt+0x3F4, `0x007008BD`);
-    /// - the Cell must hold a LegalTarget overlay (`0x0070092E..0x0070093E`)
+    /// - on tactical hover, FogOfWar can supply a legal enemy building from the
+    ///   viewer's last sighting. Otherwise the cell must hold a legal overlay
     ///   or be a destroyable cliff (`0x00486900`) for a warhead without
     ///   `Fire=` (`0x00700908..0x00700924`);
-    /// - then it attacks with no overlay (the cliff), a live veinhole monster,
+    /// - then it attacks with no overlay, a live veinhole monster,
     ///   or a Wall overlay its owner (`CellClass+0x50`) is not allied with
     ///   (`0x0070097E`), when the warhead has `Wall=`, or `Wood=` against an
     ///   `Armor=wood` overlay (`0x007009C8..0x007009F1`);
@@ -895,14 +884,10 @@ impl Simulation {
     ///   then the same tail. The tails match, so it admits here.
     ///
     /// The planning rung before it (`0x00700840`) never answers in YR; see
-    /// [`Self::cell_move_action`]. Residuals: the fogged-object scan
-    /// behind the scenario's FogOfWar flag
-    /// (`0x00700761..0x0070080F`: a fogged enemy building admits the rung)
-    /// and the veinhole monster (`0x00700990`, no VERA owner) are not
-    /// modelled. The scan's fogged-overlay arm never fires: no overlay fog
-    /// record exists (`0x004D0980` has no caller).
+    /// [`Self::cell_move_action`]. The veinhole monster is not modelled.
     pub fn cell_attack_rung_admits(
         &self,
+        fog_viewer: Option<InternedId>,
         id: u64,
         cell: (u16, u16),
         rules: &RuleSet,
@@ -917,6 +902,7 @@ impl Simulation {
             &self.houses,
             Some(&self.bombs),
             Some(&self.substrate.occupancy),
+            fog_viewer.map(|viewer| (&self.fog, viewer)),
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             id,
@@ -934,10 +920,11 @@ impl Simulation {
 /// - 0 for a berserk or warped object (`0x00700609`, `0x00700731`,
 ///   `0x00700743`), and the rung needs a human player's object
 ///   (`0x007008AC`) holding a current weapon (vt+0x3F4, `0x007008BD`);
-/// - the Cell must hold a LegalTarget overlay (`0x0070092E..0x0070093E`)
+/// - on tactical hover, FogOfWar can supply a legal enemy building from the
+///   viewer's last sighting. Otherwise the cell must hold a legal overlay
 ///   or be a destroyable cliff (`0x00486900`) for a warhead without
 ///   `Fire=` (`0x00700908..0x00700924`);
-/// - then it attacks with no overlay (the cliff), a live veinhole monster,
+/// - then it attacks with no overlay, a live veinhole monster,
 ///   or a Wall overlay its owner (`CellClass+0x50`) is not allied with
 ///   (`0x0070097E`), when the warhead has `Wall=`, or `Wood=` against an
 ///   `Armor=wood` overlay (`0x007009C8..0x007009F1`);
@@ -946,12 +933,8 @@ impl Simulation {
 ///   then the same tail. The tails match, so it admits here.
 ///
 /// The planning rung before it (`0x00700840`) never answers in YR; see
-/// [`Self::cell_move_action`]. Residuals: the fogged-object scan
-/// behind the scenario's FogOfWar flag
-/// (`0x00700761..0x0070080F`: a fogged enemy building admits the rung)
-/// and the veinhole monster (`0x00700990`, no VERA owner) are not
-/// modelled. The scan's fogged-overlay arm never fires: no overlay fog
-/// record exists (`0x004D0980` has no caller).
+/// [`Self::cell_move_action`]. The veinhole monster is not modelled.
+#[allow(clippy::too_many_arguments)]
 pub fn cell_attack_rung_admits(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -961,6 +944,7 @@ pub fn cell_attack_rung_admits(
     houses: &Houses,
     bombs: Option<&BombList>,
     occupancy: Option<&OccupancyGrid>,
+    fog: Option<(&crate::sim::vision::FogState, InternedId)>,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
     id: u64,
@@ -968,6 +952,10 @@ pub fn cell_attack_rung_admits(
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
 ) -> bool {
+    let fog = fog.filter(|&(_, viewer)| {
+        !session.is_observer_view()
+            && crate::sim::world::effective_fog_of_war(session, houses, Some(viewer))
+    });
     cell_attack_rung_admits_with(
         entities,
         interner,
@@ -976,6 +964,7 @@ pub fn cell_attack_rung_admits(
         houses,
         bombs,
         occupancy,
+        fog,
         terrain,
         overlays,
         session.binary_frame(),
@@ -996,6 +985,7 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
     ) -> bool {
+        // Re-evaluate orders on release without the hover-only fog scan.
         cell_attack_rung_admits_with(
             &self.substrate.entities,
             &self.interner,
@@ -1004,6 +994,7 @@ impl Simulation {
             &self.houses,
             Some(&self.bombs),
             Some(&self.substrate.occupancy),
+            None,
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
@@ -1016,6 +1007,40 @@ impl Simulation {
     }
 }
 
+fn fogged_enemy_building_on_cell(
+    fog: &crate::sim::vision::FogState,
+    viewer: InternedId,
+    cell: (u16, u16),
+    alliances: &HouseAlliances,
+    interner: &StringInterner,
+    rules: &RuleSet,
+) -> bool {
+    let Some(ids) = fog.fogged_object_cells().get(&(viewer, cell.0, cell.1)) else {
+        return false;
+    };
+    ids.iter().any(|fog_id| {
+        fog.fogged_objects()
+            .get(fog_id)
+            .and_then(|record| record.drawing.as_ref())
+            .is_some_and(|frozen| {
+                frozen.visible
+                    && !alliances.is_allied(interner, viewer, frozen.owner)
+                    && frozen
+                        .records
+                        .first()
+                        .and_then(|record| {
+                            interner.object_type_in_category(
+                                record.type_ref,
+                                crate::rules::object_type::ObjectCategory::Building,
+                                rules,
+                            )
+                        })
+                        .is_none_or(|building| building.legal_target)
+            })
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn cell_attack_rung_admits_with(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -1024,6 +1049,7 @@ pub fn cell_attack_rung_admits_with(
     houses: &Houses,
     bombs: Option<&BombList>,
     occupancy: Option<&OccupancyGrid>,
+    fog: Option<(&crate::sim::vision::FogState, InternedId)>,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
     binary_frame: u32,
@@ -1051,6 +1077,10 @@ pub fn cell_attack_rung_admits_with(
     ) else {
         return false;
     };
+    let remembered_target = fog.is_some_and(|(fog, viewer)| {
+        !(entity.category() == EntityCategory::Structure && object.undeploys_into.is_some())
+            && fogged_enemy_building_on_cell(fog, viewer, cell, alliances, interner, rules)
+    });
     let warhead = rules.weapon_warhead(weapon);
     let overlay_cell = overlays.map(|grid| grid.cell(cell.0, cell.1));
     let overlay = overlay_cell
@@ -1059,8 +1089,9 @@ pub fn cell_attack_rung_admits_with(
     let cliff = resolved_terrain
         .is_some_and(|terrain| terrain.is_destroyable_cliff(cell.0, cell.1))
         && !warhead.is_some_and(|warhead| warhead.fire);
+    let legal = remembered_target || cliff || overlay.is_some_and(|overlay| overlay.legal_target);
     let attack_rung = match overlay {
-        _ if !(overlay.is_some_and(|overlay| overlay.legal_target) || cliff) => false,
+        _ if !legal => false,
         None => true,
         Some(overlay) => {
             let enemy_owned = overlay_cell

@@ -62,10 +62,29 @@ pub fn write_replay_log(
     }
 }
 
+/// An offline match records what its bots and computer players do from its
+/// first frame on, so its replay needs neither. Network peers keep the hashes
+/// they agree on.
+fn record_offline_actions(sim_runtime: &mut SimHost) {
+    let starts_offline = sim_runtime.runtime().is_some_and(|rt| {
+        let session = rt.simulation.session();
+        session.is_offline_skirmish()
+            && session.started()
+            && session.tick() == 0
+            && !rt.simulation.records_actions()
+    });
+    if starts_offline
+        && let Some(rt) = sim_runtime.write_sim(super::sim_host::SimWrite::Lifecycle)
+        && let Err(reason) = rt.simulation.begin_action_recording()
+    {
+        log::info!("This match's replay will run its computer players again: {reason:#}");
+    }
+}
+
 /// Capture the initial world before either a frame or a skirmish cheat can change it.
 #[allow(clippy::too_many_arguments)]
 pub fn prepare_replay_recording(
-    sim_runtime: &SimHost,
+    sim_runtime: &mut SimHost,
     session: &MatchSession,
     startup: &MatchStartup,
     match_diagnostics: &mut MatchDiagnosticsState,
@@ -74,8 +93,18 @@ pub fn prepare_replay_recording(
     every_frame_network: bool,
     process_assets: &ProcessAssets,
 ) {
+    if startup.offline_launch().is_some() && match_diagnostics.replay_startup_needed() {
+        record_offline_actions(sim_runtime);
+    }
+    if match_diagnostics.resumes_replay()
+        && let Some(rt) = sim_runtime.write_sim(super::sim_host::SimWrite::Lifecycle)
+    {
+        match_diagnostics.resume_replay(rt, every_frame_network);
+    }
     if let Some(rt) = sim_runtime.runtime() {
         let _ = match_diagnostics.get_or_begin_replay(rt);
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        match_diagnostics.begin_match_file(loaded_map_source, process_assets.manager());
         if !match_diagnostics.replay_startup_needed() {
             return;
         }
@@ -108,6 +137,8 @@ pub fn prepare_replay_recording(
             },
             session,
         );
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        match_diagnostics.begin_match_file(loaded_map_source, process_assets.manager());
     }
 }
 
@@ -653,11 +684,7 @@ pub fn record_replay_frame(log: Option<&mut ReplayLog>, output: &mut SimFrameOut
     if let Some(log) = log
         && should_record_replay_tick(&output.tick)
     {
-        log.record_tick(
-            output.tick.tick,
-            output.take_admitted_commands(),
-            output.tick.state_hash,
-        );
+        log.record_frame(output);
     }
 }
 
@@ -898,6 +925,34 @@ mod tests {
     };
     use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
     use std::collections::BTreeMap;
+
+    #[test]
+    fn only_a_fresh_offline_skirmish_records_its_controllers() {
+        use crate::app::match_runtime::sim_host::SimHost;
+        use crate::sim::scenario_session::ScenarioGameMode;
+        let records = |mode, started: bool, frames: u32| {
+            let mut sim = crate::sim::world::Simulation::with_seed(5);
+            sim.install_session_mode(mode);
+            if started {
+                sim.session_mut_for_test().publish_started();
+            }
+            let mut runtime = crate::sim::runtime::SimRuntime::from_simulation(sim);
+            for _ in 0..frames {
+                let lane = crate::sim::world::TickLane::Ordinary;
+                let mut effects = crate::sim::world::FrameEffects::empty();
+                runtime.advance_frame(&[], 66, lane, &mut effects).unwrap();
+            }
+            let mut host = SimHost::without_drivers_for_test();
+            host.install(Some(runtime));
+            super::record_offline_actions(&mut host);
+            host.runtime().unwrap().simulation.records_actions()
+        };
+        assert!(records(ScenarioGameMode::Skirmish, true, 0));
+        assert!(!records(ScenarioGameMode::Skirmish, false, 0));
+        assert!(!records(ScenarioGameMode::Skirmish, true, 1));
+        assert!(!records(ScenarioGameMode::Lan, true, 0));
+        assert!(!records(ScenarioGameMode::Campaign, true, 0));
+    }
 
     #[test]
     fn exact_receipt_accepts_one_wrapping_gameplay_frame() {

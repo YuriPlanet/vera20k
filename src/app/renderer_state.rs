@@ -15,11 +15,29 @@ use crate::render::voxel_image_cache::VoxelImageCache;
 use crate::render::zshape_skips::ZShapeSkips;
 use crate::ui::game_screen::GameScreen;
 
+/// How far down the battlefield an overlay reached on its last frame, in
+/// frame pixels, so the message list starts below it.
+#[derive(Default)]
+pub struct OverlayReach(i32);
+
+impl OverlayReach {
+    pub fn set(&mut self, rows: i32) {
+        self.0 = rows;
+    }
+
+    pub fn rows(&self) -> i32 {
+        self.0
+    }
+}
+
 pub struct RendererState {
     pub gpu: GpuContext,
     pub batch_renderer: BatchRenderer,
     pub performance_overlay:
         crate::app::diagnostics::performance_overlay::PerformanceOverlay,
+    /// How far down the battlefield, in frame pixels, the watchers' loadout
+    /// overlay reached on its last frame; 0 while it is hidden.
+    pub loadout_overlay_reach: OverlayReach,
     pub terrain_draw_renderer: crate::render::terrain_draw::TerrainDrawRenderer,
     /// GPU sub-cell lepton lightmap shared by world shaders when smooth
     /// lighting is enabled at runtime.
@@ -28,6 +46,8 @@ pub struct RendererState {
     /// new or growing, for a player's log of a GPU that cannot keep up.
     pub pass_log: FramePassLog,
     pub combat_light_renderer: crate::render::combat_light::CombatLightRenderer,
+    /// VERA's radar coverage sheet and contacts.
+    pub radar_coverage: crate::render::radar_coverage::RadarCoverageRenderer,
     /// Process GPU resources for the native final client-pixel shake copy.
     pub screen_presentation: crate::render::screen_presentation::ScreenPresentationPass,
     /// Reusable GPU instance buffers — avoids per-frame GPU buffer allocation.
@@ -454,10 +474,14 @@ impl RendererState {
             shell_surface_presenter,
         } = parts;
         let window_size = (gpu.config().width, gpu.config().height);
+        let radar_coverage =
+            crate::render::radar_coverage::RadarCoverageRenderer::new(gpu.surface_format());
         Self {
             gpu,
+            radar_coverage,
             batch_renderer,
             performance_overlay,
+            loadout_overlay_reach: OverlayReach::default(),
             combat_light_renderer,
             screen_presentation: crate::render::screen_presentation::ScreenPresentationPass::new(),
             terrain_draw_renderer,

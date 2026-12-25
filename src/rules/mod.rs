@@ -166,6 +166,7 @@ mod phobos_crush_tilt_tests;
 #[path = "phobos_custom_wake_tests.rs"]
 mod phobos_custom_wake_tests;
 pub mod phobos_damaged_speed;
+pub mod phobos_dropship_loadout;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_explodes_tests.rs"]
 mod phobos_explodes_tests;

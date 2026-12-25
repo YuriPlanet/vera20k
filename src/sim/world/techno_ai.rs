@@ -2099,6 +2099,7 @@ fn structure_ai_tail(
         &sim.power_states,
         &mut sim.alpha_shapes,
         &sim.trigger_runtime,
+        &sim.debug_tools,
         rules,
         id,
         ctx.overlay_registry,
@@ -2281,6 +2282,10 @@ fn aircraft_ai_body(
     // airborne drop to the cloaked-target test: an aircraft keeps an
     // airborne Target.
     let dropped = !rules.ares()
+        && sim.substrate.entities.attack_target_of(id).is_some()
+        && !sim
+            .flight_panel(id, rules)
+            .is_some_and(|p| p.loaded == super::FlightLoad::Air)
         && drop_airborne_target_step(
             &sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,
@@ -2343,6 +2348,7 @@ fn aircraft_ai_body(
     if !mission_counter_step(sim, id, rules, ctx, outcome) {
         return;
     }
+    let flight = !sim.ext_modules.is_empty() && sim.service_flight(id, rules, &mut ctx.effects);
     // MissionClass::AI, inside this slot and before Fly Process
     // (FootClass::AI4DA530). A Mission_Attack strike fires here.
     if let Some(receipt) = crate::sim::aircraft::dispatch_mission(sim, id, rules, ctx) {
@@ -2354,7 +2360,7 @@ fn aircraft_ai_body(
         return;
     }
     techno_common_post(sim, id, rules, &mut ctx.effects);
-    if rules.phobos() {
+    if !flight && rules.phobos() {
         aircraft_guard::aircraft_unlandable_damage(sim, id, rules, ctx);
     }
 }

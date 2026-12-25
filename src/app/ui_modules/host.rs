@@ -280,8 +280,13 @@ impl ClientHost for FrameHost<'_, '_> {
     }
 
     fn send_message(&mut self, data: &[u8]) -> Result<Status, Invalid> {
-        self.local
-            .send_message(self.effects, self.view, self.source, data)
+        self.local.send_message(
+            self.effects,
+            self.view,
+            self.source,
+            self.inputs.message_frame,
+            data,
+        )
     }
 
     fn storage_read(&mut self, key: &str) -> Result<(Option<Vec<u8>>, Status), Invalid> {

@@ -93,6 +93,7 @@ pub use crate::sim::ext_state::{
     vars,
 };
 
+use crate::sim::ext_state::recorded::BotOperation;
 pub mod actions;
 mod bots;
 mod cells;
@@ -110,6 +111,7 @@ pub mod orders;
 pub mod projectiles;
 mod props;
 mod random;
+mod recorded;
 mod rules;
 mod supers;
 mod triggers;
@@ -352,6 +354,24 @@ impl ExtRuntimeBackend for ExtRuntime {
                 let globals = slot.module.globals().iter().flat_map(|g| g.to_le_bytes());
                 fnv1a(globals.chain(slot.digests.bytes()))
             })
+            .collect()
+    }
+
+    fn hash_bot_orders(&self, hasher: &mut dyn Hasher) {
+        let mut h = DynHasher(hasher);
+        let len: usize = self.slots.iter().map(|s| s.orders.len()).sum();
+        len.hash(&mut h);
+        for slot in &self.slots {
+            for order in &slot.orders {
+                order.hash(&mut h);
+            }
+        }
+    }
+
+    fn waiting_orders(&self) -> Vec<orders::PendingOrder> {
+        self.slots
+            .iter()
+            .flat_map(|slot| slot.orders.iter().cloned())
             .collect()
     }
 
@@ -623,6 +643,96 @@ pub struct Host<'a, 'f> {
 }
 
 impl Host<'_, '_> {
+    fn write_property_checked(
+        &mut self,
+        reference: i64,
+        prop: i32,
+        value: i64,
+    ) -> Result<Status, Invalid> {
+        let name = property_name(prop).unwrap_or_default();
+        // A bot writes its own house's `ControlDomains`, `InstantProduction`
+        // and `IgnorePrerequisites`, its objects' `Mission` and its triggers'
+        // `Enabled` (RFC 0001 6j).
+        if self.source.is_bot() {
+            let own = match (decode_ref(reference)?, name) {
+                (
+                    Some(Ref::House(_)),
+                    "ControlDomains" | "InstantProduction" | "IgnorePrerequisites",
+                ) => self.is_seat_house(reference),
+                (Some(Ref::Object(id)), "Mission") => self.owns_object(id),
+                (Some(Ref::Object(_)), "Enabled") => !self.others_trigger(reference),
+                _ => false,
+            };
+            if !own {
+                return Ok(Status::Refused);
+            }
+        }
+        if let Some((_, status)) = self.trigger_property(reference, prop, Some(value)) {
+            return Ok(status);
+        }
+        if let Some(Ref::House(index)) = decode_ref(reference)? {
+            match name {
+                "ControlDomains" => return self.write_control_domains(index, value),
+                "IgnorePrerequisites" | "InstantProduction" => {
+                    let written = self.write_house_controls(index, name, value);
+                    if value != 0 && matches!(written, Ok(Status::Ok)) {
+                        self.count_bot_help(|help| match name {
+                            "IgnorePrerequisites" => help.ignore_prerequisites += 1,
+                            _ => help.instant_production += 1,
+                        });
+                    }
+                    return written;
+                }
+                _ => {}
+            }
+        }
+        if let Some(Ref::SuperWeapon { house, index }) = decode_ref(reference)? {
+            return self.write_super_weapon(house, index, name, value);
+        }
+        if let Some(Ref::Object(id)) = decode_ref(reference)?
+            && self.sim.entities().get(id).is_none()
+            && self.sim.projectiles().get(id).is_some()
+        {
+            if name == "Target" {
+                use crate::sim::combat::module_projectile::in_flight;
+                decode_ref(value)?;
+                return Ok(
+                    if !in_flight(self.sim.projectiles(), self.sim.logic(), id) {
+                        Status::Gone
+                    } else if self.sim.retarget_module_projectile(id, value) {
+                        Status::Ok
+                    } else {
+                        Status::Refused
+                    },
+                );
+            }
+            let now = self.sim.session().binary_frame();
+            let modules = self.sim.ext_modules_mut();
+            return Ok(projectiles::write_property(modules, id, now, name, value));
+        }
+        if let Some(Ref::Object(id)) = decode_ref(reference)?
+            && self.sim.entities().get(id).is_some()
+        {
+            match name {
+                "Health" => return Ok(self.write_health(id, value)),
+                "Owner" => return self.write_owner(id, value),
+                "Rank" => return self.write_rank(id, value),
+                "Mission" => return self.order_mission(id, value, None),
+                "Ammo" => return Ok(self.write_ammo(id, value)),
+                "Online" => return Ok(self.write_online(id, value)),
+                "DoorOpen" => return self.write_door(id, value),
+                "ImageOverride" => return self.write_image_override(id, value),
+                "TurretFacing" => return self.write_turret_facing(id, value),
+                _ => {}
+            }
+        }
+        let (_, status) = self.reader().read(reference, prop)?;
+        Ok(match status {
+            Status::Ok => Status::Refused,
+            other => other,
+        })
+    }
+
     /// The house the calling bot plays, by array index (RFC 0001 6j);
     /// `None` for the mod's and the map's modules.
     fn seat_house(&self) -> Option<usize> {
@@ -1074,88 +1184,18 @@ impl SimHost for Host<'_, '_> {
     }
 
     fn set(&mut self, reference: i64, prop: i32, value: i64) -> Result<Status, Invalid> {
-        let name = property_name(prop).unwrap_or_default();
-        // A bot writes its own house's `ControlDomains`, `InstantProduction`
-        // and `IgnorePrerequisites`, its objects' `Mission` and its triggers'
-        // `Enabled` (RFC 0001 6j).
-        if self.source.is_bot() {
-            let own = match (decode_ref(reference)?, name) {
-                (
-                    Some(Ref::House(_)),
-                    "ControlDomains" | "InstantProduction" | "IgnorePrerequisites",
-                ) => self.is_seat_house(reference),
-                (Some(Ref::Object(id)), "Mission") => self.owns_object(id),
-                (Some(Ref::Object(_)), "Enabled") => !self.others_trigger(reference),
-                _ => false,
-            };
-            if !own {
-                return Ok(Status::Refused);
-            }
+        let result = self.write_property_checked(reference, prop, value)?;
+        if result == Status::Ok && property_name(prop) != Some("Enabled") {
+            self.sim
+                .ext_modules_mut()
+                .recorded_bots_mut()
+                .capture(self.source, || BotOperation::Set {
+                    reference,
+                    prop,
+                    value,
+                });
         }
-        if let Some((_, status)) = self.trigger_property(reference, prop, Some(value)) {
-            return Ok(status);
-        }
-        if let Some(Ref::House(index)) = decode_ref(reference)? {
-            match name {
-                "ControlDomains" => return self.write_control_domains(index, value),
-                "IgnorePrerequisites" | "InstantProduction" => {
-                    let written = self.write_house_controls(index, name, value);
-                    if value != 0 && matches!(written, Ok(Status::Ok)) {
-                        self.count_bot_help(|help| match name {
-                            "IgnorePrerequisites" => help.ignore_prerequisites += 1,
-                            _ => help.instant_production += 1,
-                        });
-                    }
-                    return written;
-                }
-                _ => {}
-            }
-        }
-        if let Some(Ref::SuperWeapon { house, index }) = decode_ref(reference)? {
-            return self.write_super_weapon(house, index, name, value);
-        }
-        if let Some(Ref::Object(id)) = decode_ref(reference)?
-            && self.sim.entities().get(id).is_none()
-            && self.sim.projectiles().get(id).is_some()
-        {
-            if name == "Target" {
-                use crate::sim::combat::module_projectile::in_flight;
-                decode_ref(value)?;
-                return Ok(
-                    if !in_flight(self.sim.projectiles(), self.sim.logic(), id) {
-                        Status::Gone
-                    } else if self.sim.retarget_module_projectile(id, value) {
-                        Status::Ok
-                    } else {
-                        Status::Refused
-                    },
-                );
-            }
-            let now = self.sim.session().binary_frame();
-            let modules = self.sim.ext_modules_mut();
-            return Ok(projectiles::write_property(modules, id, now, name, value));
-        }
-        if let Some(Ref::Object(id)) = decode_ref(reference)?
-            && self.sim.entities().get(id).is_some()
-        {
-            match name {
-                "Health" => return Ok(self.write_health(id, value)),
-                "Owner" => return self.write_owner(id, value),
-                "Rank" => return self.write_rank(id, value),
-                "Mission" => return self.order_mission(id, value, None),
-                "Ammo" => return Ok(self.write_ammo(id, value)),
-                "Online" => return Ok(self.write_online(id, value)),
-                "DoorOpen" => return self.write_door(id, value),
-                "ImageOverride" => return self.write_image_override(id, value),
-                "TurretFacing" => return self.write_turret_facing(id, value),
-                _ => {}
-            }
-        }
-        let (_, status) = self.reader().read(reference, prop)?;
-        Ok(match status {
-            Status::Ok => Status::Refused,
-            other => other,
-        })
+        Ok(result)
     }
 
     fn modify(
@@ -1313,6 +1353,17 @@ impl SimHost for Host<'_, '_> {
             source: self.source,
         };
         let done = run_action(self.sim, kind, target, params, context);
+        if matches!(done, Ok((_, Status::Ok))) {
+            self.sim
+                .ext_modules_mut()
+                .recorded_bots_mut()
+                .capture(self.source, || BotOperation::Action {
+                    kind,
+                    target,
+                    params: *params,
+                    text: text.to_owned(),
+                });
+        }
         if kind == ACTION_ADD_MONEY && matches!(done, Ok((_, Status::Ok))) {
             self.count_bot_help(|help| {
                 help.add_money += 1;
@@ -1413,7 +1464,20 @@ impl SimHost for Host<'_, '_> {
     }
 
     fn order(&mut self, house: i64, order: &Order) -> Result<Status, Invalid> {
-        self.queue_order(house, order)
+        let status = self.queue_order(house, order)?;
+        if status == Status::Ok {
+            self.sim
+                .ext_modules_mut()
+                .recorded_bots_mut()
+                .capture(self.source, || BotOperation::Order {
+                    house,
+                    kind: order.kind,
+                    target: order.target,
+                    value: order.value,
+                    units: order.units.clone(),
+                });
+        }
+        Ok(status)
     }
 
     /// `send_notify` (RFC 0001 section 10): `to` is a house reference or 0
@@ -2590,6 +2654,9 @@ impl SimExtRuntime for Simulation {
                 Err(fault) => disable_ext_module(self, index, Export::Frame, fault),
             }
         }
+        if self.ext_modules().recorded_bots().playing() {
+            recorded::deliver(self, rules, overlay_registry, frame_effects);
+        }
         clear_stopped_bot_house_queues(self, rules, frame_effects);
         // This frame's share of every module's memory digests, a stopped
         // module's frozen memory included (RFC 15.1, item 7).
@@ -2809,13 +2876,16 @@ fn clear_stopped_bot_house_queues(
     frame_effects: &mut FrameEffects<'_>,
 ) {
     let claims = sim.ext_modules().claims();
-    let houses: Vec<_> = ext_slots(sim.ext_modules())
+    let stopped = ext_slots(sim.ext_modules())
         .iter()
         .filter(|slot| slot.disabled.is_some())
         .filter_map(|slot| match slot.source {
-            ModuleSource::Bot(seat) => claims.bot_house(seat),
+            ModuleSource::Bot(seat) => Some(seat),
             _ => None,
-        })
+        });
+    let houses: Vec<_> = stopped
+        .chain(sim.ext_modules().recorded_bots().stopped().iter().copied())
+        .filter_map(|seat| claims.bot_house(seat))
         .filter(|&index| claims.mask(index) & vera20k_wasm_ext::DOMAIN_PRODUCTION == 0)
         .filter_map(|index| sim.houses().order().get(index).copied())
         .collect();
@@ -2849,5 +2919,10 @@ pub fn disable_ext_module(sim: &mut Simulation, index: usize, export: Export, fa
     // bots ends even when one stops; the house stays the bot seat's, so no
     // other module claims it, and the phase's end clears the house queues
     // the bot left (`clear_stopped_bot_house_queues`, RFC 0001 6j).
+    sim.ext_modules_mut()
+        .recorded_bots_mut()
+        .capture(source, || BotOperation::Stop {
+            reason: reason.chars().take(256).collect(),
+        });
     sim.retire_ext_module_source(source, reason);
 }

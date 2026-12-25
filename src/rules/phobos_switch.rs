@@ -220,14 +220,14 @@
 //! kept out of the switch recorder so the Ares key still belongs to Ares.
 //! Phobos also turns on from the mind-control threat delay (`[General]` and a
 //! WarheadType's `MindControl.ThreatDelay`), nonprovocative warheads
-//! (`Nonprovocative`) and allied berserk
-//! (`[CombatDamage] AllowBerzerkOnAllies`), and the MultiWeapon and warp-weapon
-//! keys (a TechnoType's `MultiWeapon`, `MultiWeapon.SelectCount`,
-//! `MultiWeapon.IsSecondary`, `VoiceWeaponNAttack`/
-//! `VoiceEliteWeaponNAttack`, `VoiceIFVRepair`, `WarpInWeapon`,
-//! `WarpInMinRangeWeapon`, `WarpInWeapon.UseDistanceAsDamage` and
-//! `WarpOutWeapon`), whereas
-//! `AllowParallelAIQueues`, which Ares reads too, turns neither switch on.
+//! (`Nonprovocative`), allied berserk
+//! (`[CombatDamage] AllowBerzerkOnAllies`), weapon selection and voices
+//! (`MultiWeapon`, `VoiceWeaponNAttack`, `VoiceEliteWeaponNAttack` and
+//! `VoiceIFVRepair`), warp weapons (`WarpInWeapon`, `WarpInMinRangeWeapon`,
+//! `WarpInWeapon.UseDistanceAsDamage` and `WarpOutWeapon`) and the dropship loadout's
+//! `[Basic] DropshipLoadout.*` keys (`rules::phobos_dropship_loadout`),
+//! whereas `AllowParallelAIQueues`, which Ares reads too, turns neither
+//! switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
 //! key: the shared locomotor resolver notes `[Locomotor] Alias` when it selects
 //! one, and the resolver's owner clears the aliases again if the master switch

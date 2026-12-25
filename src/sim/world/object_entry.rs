@@ -84,9 +84,6 @@ pub struct EntryReadContext<'a> {
     pub(in crate::sim) overlays: Option<&'a OverlayGrid>,
     ares_firestorm: &'a FirestormHouses,
     pub(in crate::sim) rules: &'a RuleSet,
-    /// The bomb store, when the caller holds the whole simulation. Manual
-    /// entry views leave it out and fall back to pure weapon selection.
-    bombs: Option<&'a crate::sim::bomb::BombList>,
     /// A path search's kept cell and blocker facts ([`EntryFacts`]); `None`
     /// reads the world at each ask.
     pub(in crate::sim) facts: Option<&'a EntryFacts>,
@@ -95,7 +92,7 @@ pub struct EntryReadContext<'a> {
 impl Simulation {
     /// Lend the same immutable map and object data to all cell-entry queries.
     pub fn entry_reads<'a>(&'a self, rules: &'a RuleSet) -> EntryReadContext<'a> {
-        let mut reads = entry_reads(
+        entry_reads(
             self.playfield_bounds(),
             self.object_placement_scope_depth(),
             &self.substrate.occupancy,
@@ -114,9 +111,7 @@ impl Simulation {
             self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             rules,
-        );
-        reads.bombs = Some(&self.bombs);
-        reads
+        )
     }
 }
 
@@ -161,7 +156,6 @@ pub fn entry_reads<'a>(
         overlays,
         ares_firestorm,
         rules,
-        bombs: None,
         facts: None,
     }
 }
@@ -2015,7 +2009,6 @@ fn full_foot_entry_inner<'a>(
                 // has no Techno bit and is not a Cell (746CD0 ->6F3330).
                 let attacker = combat_weapon::attacker_facts(e, *mover.mission_com, obj);
                 let selected = if let Some(terrain_target) = terrain_target.as_ref()
-                    && let Some(bombs) = live.bombs
                     && combat_weapon::phobos_world_sensitive_weapon_selection(
                         live.rules,
                         obj,
@@ -2030,22 +2023,18 @@ fn full_foot_entry_inner<'a>(
                             )
                         },
                     ) {
-                    let world = crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
-                        houses: live.houses,
-                        bombs,
-                        occupancy: Some(live.occupancy),
-                    };
-                    crate::sim::combat::phobos_multiweapon::what_weapon_should_i_use_with_world(
+                    crate::sim::combat::phobos_multiweapon::terrain_weapon(
                         live.rules,
                         e,
                         live.entities,
                         live.terrain,
-                        Some(&world),
-                        Some(live.alliances),
+                        live.houses,
+                        live.occupancy,
+                        live.alliances,
                         live.interner,
                         obj,
                         &attacker,
-                        Some(terrain_target),
+                        terrain_target,
                         |index| {
                             combat_weapon::get_weapon(
                                 e,

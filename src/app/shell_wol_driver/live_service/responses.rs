@@ -144,12 +144,13 @@ pub(super) fn route(state: &mut AppState, service: &mut LiveService, step: Step)
                     &state.shell_rules,
                     &state.settings,
                 );
-                crate::app::input::messages::post_chat_line(
+                crate::app::input::messages::post_chat_line_kind(
                     &mut ctx,
                     &mut sounds,
                     &in_match.name,
                     &in_match.text,
                     rgb,
+                    crate::app::input::chat::translated_kind(in_match.scope),
                 );
             }
             play_ui_sounds(
@@ -267,6 +268,7 @@ fn sign_in(
             campaign_rooms,
             official_rulesets,
             auto_ready_option,
+            chat_box,
             start_prompt,
         } if attempt == service.auth_attempt()
             && frontend
@@ -300,6 +302,7 @@ fn sign_in(
                 campaign_rooms,
                 official_rulesets,
                 auto_ready_option,
+                chat_box,
                 start_prompt,
             })))]
         }
@@ -595,6 +598,22 @@ fn room(
             "logout" => {
                 service.logout_failed(id, Instant::now());
                 Vec::new()
+            }
+            // VERA: asked from the match's chat box. A guest cannot be added.
+            "add_buddy" if frontend.wol_buddies.adding() => {
+                let refused = frontend.wol_buddies.take_refused();
+                // The match it was asked in is over: say it as any refusal.
+                if *frontend.chrome.screen() != crate::ui::game_screen::GameScreen::InGame {
+                    return vec![Effect::Notice(tr("VERA:OnlineRequestRefused"))];
+                }
+                let line = |name: String| {
+                    let text = tr("VERA:ChatBoxFriendRefused").replace("{name}", &name);
+                    Effect::Events(super::events::Step::WatcherLine {
+                        from: None,
+                        text: Some(text),
+                    })
+                };
+                refused.map(line).into_iter().collect()
             }
             "options"
                 if service

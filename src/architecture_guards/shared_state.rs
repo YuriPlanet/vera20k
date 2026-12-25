@@ -72,6 +72,11 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "never looks a cell up: a read-ahead thread touches a mapped file's pages",
     ),
     (
+        "headless_scenario/ai_batch.rs",
+        2,
+        "batch workers launch independent benchmark processes and collect exit results. They never access a simulation or its cells.",
+    ),
+    (
         "map/rmg/build.rs",
         1,
         "never looks a cell up: Fair Starts' candidate maps generate on random-map \
@@ -206,6 +211,12 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "sim/secret_lab.rs",
         1,
         "never looks a cell up: the filter reads each building's type in the rules",
+    ),
+    (
+        "sim/replay/archive.rs",
+        2,
+        "never looks a cell up: the thread compresses a match's packed minutes, \
+         which hold no reference to the world",
     ),
     (
         "sim/snapshot.rs",
@@ -848,6 +859,12 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
         "the browser build's decode cache of one declared model: admission's \
          skeleton until binding ends, then the full decode its first draw makes; \
          the digest and sizes the simulation reads are fixed at binding",
+    ),
+    (
+        "sim/base/ai_observation.rs",
+        4,
+        "opt-in headless AI observer's per-thread capture and last-outcome map; drained \
+         between ticks and never read by simulation state, saves, RNG or hashes",
     ),
     (
         "sim/frame_profile.rs",

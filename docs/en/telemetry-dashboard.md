@@ -67,6 +67,63 @@ it to start, so a recording opens on the match's own frame zero.
 `RA2_QUICKPLAY_HOLD` is the older name). Save loads and network games never
 wait.
 
+## Headless AI records and comparison runs
+
+`sim-bench --scenario skirmish` runs an AI-only match with no window or
+renderer. Add `--ai-report-dir <dir>` (skirmish only; incompatible with
+`--record-skirmish-replay` and `--state-isolation-report`) and, optionally,
+`--ai-sample-every <ticks>` (default about one simulated second) to write a
+structured record:
+
+- `meta.json`: map, seed, inputs, houses and final tick/hash/status.
+- `samples.jsonl`: one snapshot per interval with per-house credits, power,
+  population/roster, factories and queues, teams/composition and base plans.
+- `events.jsonl`: AI decision reason codes (`team_creation.*`, `building.*`,
+  `production.*`) with tick, house, subject and detail numbers, plus
+  `derived.*` transition markers observed from snapshots.
+- `summary.json`, `digest.json` and `digest.md`: final totals, outcome,
+  downsampled curves and reason-code counts for batch comparison or sending
+  the compact digest to an analysis model.
+
+Use `--watchers 1` with at least two computers to record the winning
+computer seats when only one side survives. Without an observer, an
+offline benchmark records statistics for its tick budget without
+determining a winner. Choose a fresh report directory for each run.
+Existing report files are never overwritten.
+
+The recorder observes the simulation without changing commands, timers or
+random draws. To compare two AI profiles, save this example as `experiment.json`
+beside the candidate's tuning file.
+
+```json
+{
+  "map": "GoldSt.mmx",
+  "computers": 2,
+  "ticks": 9000,
+  "seeds": [1, 2, 3],
+  "swap_seats": true,
+  "base_args": ["--difficulty", "vera"],
+  "contestants": {
+    "baseline": [],
+    "candidate": ["--seat-vera-ai-ini", "{seat}:candidate.ini"]
+  }
+}
+```
+
+Run `sim-bench --ai-batch experiment.json --out comparison` with `RA2_DIR` set
+or add `ra2_dir` to the JSON. The output directory must be new. Add
+`--dry-run` to inspect the plan without playing, `--jobs 2` to run two
+matches at once or `--seeds 2,3` to select seeds. Each match runs the
+same benchmark executable with one observer. Each contestant controls half
+the computer seats. Mirrored games exchange those seats for each seed.
+Use `{seat}` for contestant-specific arguments. INI paths are relative to
+the experiment file.
+
+Read `batch_report.md` for the comparison and `batch_summary.json` for
+the per-match assignments, decision counts and metrics. Timeouts are
+reported separately from draws. Failed matches cause a nonzero exit
+and are excluded from win rates and averages.
+
 ## The four controls
 
 - **Start** releases the pre-match hold. It is ignored once the match runs.

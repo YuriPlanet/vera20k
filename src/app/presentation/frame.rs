@@ -122,6 +122,11 @@ pub struct ObjectRecord {
     pub(crate) in_tube: bool,
     pub(crate) locomotor: Option<crate::rules::locomotor_type::LocomotorKind>,
     pub(crate) has_destination: bool,
+    /// Only a cell order supplies a direction beyond the hull's own facing.
+    pub(crate) radar_destination: Option<(u16, u16)>,
+    pub(crate) radar_jammed: bool,
+    pub(crate) high_flying: bool,
+    pub(crate) dying: bool,
     pub(crate) last_fire_frame: crate::sim::combat::world_fire::LastFireFrame,
     /// Copied as the object keeps it: only a Structure that wrote its art
     /// copies the allocation, and every other record carries one pointer
@@ -570,6 +575,9 @@ pub(crate) struct Contact {
 /// A Structure's `sim::building_art` answers for its own type.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct StructureArt {
+    /// While an enemy garrison is out of sight only the civilian exterior
+    /// belongs to the map. The live object remains concealed.
+    pub(crate) civilian_exterior: Option<InternedId>,
     pub(crate) invisible_in_game: bool,
     /// `building_image` without and with a Buildup.
     pub(crate) image: [crate::sim::building_art::BuildingImage; 2],
@@ -605,6 +613,11 @@ impl StructureArt {
             .gate
             .then(|| art.map_or(9, |entry| entry.building_gate_stages));
         Some(Self {
+            civilian_exterior: at.player_viewer_id.and_then(|viewer| {
+                crate::app::match_runtime::tactical_queries::civilian_exterior_owner(
+                    at.sim, viewer, entity, object,
+                )
+            }),
             invisible_in_game: object.invisible_in_game,
             image: [
                 building_art::building_image(entity, false),
@@ -832,7 +845,7 @@ impl ObjectRecord {
     ) -> Self {
         let status = hot.status();
         let primary_facing = hot.body_facing().current(at.binary_frame);
-        let pose = RenderPose::read(
+        let mut pose = RenderPose::read(
             entity,
             primary_facing,
             status.on_bridge(),
@@ -858,9 +871,38 @@ at.options.high_terrain_lift,
         );
         let place = Place::of(entity, hot, &pose, at);
         let object = at.object_type(entity);
-        let seen = Seen::of(entity, at, object);
+        let destination = entity.navigation.nav_com();
+        let radar_destination = match destination {
+            Some(crate::sim::components::NavTargetRef::Cell { rx, ry })
+                if object.is_some_and(|ty| ty.is_directional_radar()) =>
+            {
+                Some((rx, ry))
+            }
+            _ => None,
+        };
+        // Ground units already have their height in this frame. Aircraft
+        // can have a flight override even before clearing the height limit.
+        let high_flying = (entity.category() == EntityCategory::Aircraft
+            || place.flight_height >= crate::util::lepton::HIGH_FLIGHT_THRESHOLD_LEPTONS as i32)
+            && at.cells.as_ref().is_some_and(|cells| {
+                crate::sim::movement::air_movement::is_high_flying_in_query(
+                    entity,
+                    status,
+                    cells,
+                    Some((at.rules, at.sim.interner())),
+                )
+            });
+        if let Some(ty) = object.filter(|ty| ty.flight_weapons.is_some()) {
+            pose.flight_tilt = at.sim.flight_tilt(entity.stable_id(), ty);
+        }
+        let mut seen = Seen::of(entity, at, object);
         let details =
             ObjectDetails::capture(entity, hot, at, seen, object, place.psychically_detected);
+        // Occupants can arrive before the building changes hands. Conceal the
+        // live art on both sides of that handoff, even while the house is empty.
+        seen.translucent_fog_concealed |= details
+            .structure
+            .is_some_and(|art| art.civilian_exterior.is_some());
         let hud = crate::app::presentation::ui_overlays::HudFacts::capture(
             entity,
             status,
@@ -896,7 +938,11 @@ at.options.high_terrain_lift,
             lifecycle: status.lifecycle(),
             in_tube: entity.low_bridge_tube_state().is_some(),
             locomotor: entity.locomotor.as_ref().map(|l| l.active_kind()),
-            has_destination: entity.navigation.nav_com().is_some(),
+            has_destination: destination.is_some(),
+            radar_destination,
+            radar_jammed: at.rules.ares_form() && entity.seldom.ares.radar_jam.is_jammed(),
+            high_flying,
+            dying: status.is_dying(),
             last_fire_frame: hot.last_fire_frame(),
             // The frame owns what it draws: the simulation moves on before
             // the frame reaches the screen. Only a Structure holds art.
@@ -974,6 +1020,11 @@ at.options.high_terrain_lift,
         self.on_bridge
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_on_bridge_for_test(&mut self, on_bridge: bool) {
+        self.on_bridge = on_bridge;
+    }
+
     pub(crate) fn ion_blast_lift_pixels(&self) -> i8 {
         self.ion_blast_lift
     }
@@ -1012,6 +1063,10 @@ at.options.high_terrain_lift,
 
     pub(crate) fn details(&self) -> &ObjectDetails {
         &self.details
+    }
+
+    fn civilian_exterior_owner(&self) -> Option<InternedId> {
+        self.details.structure.as_ref()?.civilian_exterior
     }
 
     pub(crate) fn structure_art(&self) -> Option<StructureArt> {
@@ -1145,7 +1200,7 @@ impl crate::render::snapshot::SnapshotObject for ObjectRecord {
         self.category
     }
     fn owner(&self) -> InternedId {
-        self.owner
+        self.civilian_exterior_owner().unwrap_or(self.owner)
     }
     fn type_ref(&self) -> InternedId {
         self.type_ref
@@ -1211,6 +1266,12 @@ impl crate::render::snapshot::SnapshotObject for ObjectRecord {
     }
     fn radar_disguise_house(&self, allied: bool) -> Option<InternedId> {
         self.details.radar_house[usize::from(allied)]
+    }
+    fn radar_input_cell(&self) -> Option<(i16, i16)> {
+        if self.civilian_exterior_owner().is_some() {
+            return None;
+        }
+        self.radar.navigation_cell_words
     }
     fn radar(&self) -> &crate::render::radar::RadarFacts {
         &self.radar

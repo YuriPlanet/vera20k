@@ -634,6 +634,7 @@ pub fn take_due_orders(
         slot.orders = waiting;
         due.extend(ready);
     }
+    due.extend(ext_modules.recorded_bots_mut().take_due(now));
     due.into_iter()
         .filter_map(|order| {
             let owner = *houses.order().get(order.house)?;

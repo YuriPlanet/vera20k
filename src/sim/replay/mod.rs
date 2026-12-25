@@ -1,13 +1,20 @@
 //! Replay files and playback. File access and decompression belong to the
 //! snapshot crate. Simulation fixtures use the same in-memory player.
 
+use std::io::Read;
 use std::path::Path;
+
+const MAX_REPLAY_BYTES: u64 = 512 << 20;
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
 mod player;
 pub use player::*;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+mod archive;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub use archive::LiveMinutes;
 
 impl ReplayLog {
     pub fn load(path: &Path) -> Result<Self> {
@@ -16,9 +23,18 @@ impl ReplayLog {
 
     /// Decode and bind the exact immutable bytes used by a rendered capture.
     pub fn load_bound(path: &Path) -> Result<(Self, String)> {
-        use std::io::Read;
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        if archive::matches(path) {
+            return archive::open(path);
+        }
         let mut bytes = Vec::new();
-        replay_reader(path)?.read_to_end(&mut bytes)?;
+        replay_reader(path)?
+            .take(MAX_REPLAY_BYTES + 1)
+            .read_to_end(&mut bytes)?;
+        anyhow::ensure!(
+            bytes.len() as u64 <= MAX_REPLAY_BYTES,
+            "replay exceeds size limit"
+        );
         let replay = Self::decode_json(&bytes)?;
         Ok((replay, crate::util::sha256::sha256_hex(&bytes)))
     }
@@ -27,6 +43,10 @@ impl ReplayLog {
     pub fn inspect(
         path: &Path,
     ) -> Result<(String, crate::sim::scenario_session::ScenarioGameMode)> {
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        if archive::matches(path) {
+            return archive::inspect(path);
+        }
         #[derive(Deserialize)]
         struct Inspection {
             header: ReplayHeader,
@@ -34,8 +54,9 @@ impl ReplayLog {
             ending: Option<serde::de::IgnoredAny>,
         }
 
-        let file: Inspection =
-            serde_json::from_reader(std::io::BufReader::new(replay_reader(path)?))?;
+        let file: Inspection = serde_json::from_reader(std::io::BufReader::new(
+            replay_reader(path)?.take(MAX_REPLAY_BYTES),
+        ))?;
         let startup = file
             .startup
             .context("diagnostic log has no standalone startup")?;
@@ -72,6 +93,20 @@ mod tests {
         let old_startup = br#"{"header":{"version":7},"startup":{"version":5},"ticks":[]}"#;
         let error = ReplayLog::decode_json(old_startup).unwrap_err().to_string();
         assert!(error.contains("incompatible replay startup version 5; expected 6"));
+
+        // Version 8 was never released, and 10 is newer than this build.
+        for version in [8, 10] {
+            let log = format!(
+                r#"{{"header":{{"version":7}},"startup":{{"version":{version}}},"ticks":[]}}"#
+            );
+            let error = ReplayLog::decode_json(log.as_bytes()).unwrap_err();
+            assert!(
+                error.to_string().contains(&format!(
+                    "incompatible replay startup version {version}; expected 6"
+                )),
+                "{error}"
+            );
+        }
     }
 
     use crate::sim::command::Command;

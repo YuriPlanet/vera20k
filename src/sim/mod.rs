@@ -24,10 +24,10 @@
 pub(crate) mod abduction; // Ares Abductor= weapons (conductAbduction 10054A80)
 pub(crate) mod ai_base_building;
 pub(crate) mod ai_base_defense;
+pub mod ai_tower_caps; // VERA AI TowerCaps= base defenses held to the threat seen
 pub(crate) mod ai_base_site;
 pub(crate) mod ai_ore_sites; // VERA AI RefineryAtOre= refinery sites
 pub(crate) mod ai_tech_sites; // VERA AI TechSiting=/TechWalls= tech building sites
-pub mod ai_tower_caps; // VERA AI TowerCaps= base defenses held to the threat seen
 pub mod ammo;
 pub mod anim_class;
 #[cfg(any(test, feature = "test-support"))]
@@ -49,14 +49,16 @@ pub(crate) mod ares_veterancy; // Ares UpdateVeterancy 10046AF0 and academies
 pub use vera20k_sim_base::sim::health_ratio_fixture;
 pub use vera20k_sim_base::sim::warhead_anim;
 pub use vera20k_sim_base::sim::{
-    StageClass, ai_buildable, base_plan, dirty_cells, door, game_options, intern, ion_blast_ripple,
-    live_read_check_enabled, parallel, rng, timer, type_handle_table,
+    StageClass, ai_buildable, ai_observation, base_plan, dirty_cells, door, game_options, intern,
+    ion_blast_ripple, live_read_check_enabled, parallel, rng, timer, type_handle_table,
 };
-pub(crate) use vera20k_sim_base::sim::{cell_map, estimated_health, object_fall, sim_geo, stage};
+pub(crate) use vera20k_sim_base::sim::{
+    cell_map, estimated_health, object_fall, sim_geo, stage,
+};
 pub(crate) use vera20k_sim_storage::sim::touch_log;
 pub use vera20k_sim_storage::sim::{paged_index, touch_log::Touched};
-pub use vera20k_sim_world::sim::attach_effect_state;
 
+pub use vera20k_sim_world::sim::attach_effect_state;
 pub mod attach_effect;
 pub(crate) mod base_plan_generation;
 pub mod bomb;
@@ -215,6 +217,8 @@ pub use vera20k_sim_radiation::sim::radiation;
 
 // --- Phobos DigitalDisplay: read-only numeric projections ---
 pub mod digital_display;
+// Tiberian Sun dropship loadout: scenario keys, House loadouts, delivery.
+pub mod dropship_loadout;
 // --- Phobos Shields: per-object shield points, absorption and recovery ---
 pub mod shield;
 
@@ -236,9 +240,9 @@ pub mod rocking;
 pub(crate) mod terrain_fire; // Ares terrain fire (Catch_Fire 0x71C5B0, 1004F530)
 pub mod terrain_object;
 pub mod terrain_spawn;
+pub mod veinhole; // Phobos Veinholes & Weeds: TS monster growth, shrink, attack anim
 pub mod tiberium;
 mod tiberium_germinate;
-pub mod veinhole; // Phobos Veinholes & Weeds: TS monster growth, shrink, attack anim
 
 // --- Per-match settings, per-player state ---
 pub mod house_diplomacy; // ally graph: install, MakeAlly/MakeEnemy, Computer_Paranoid
@@ -263,6 +267,7 @@ pub use vera20k_sim_world::sim::ai_team_oracle_fixture;
 pub mod ai_unit_choice;
 pub use vera20k_sim_base::sim::commander_state;
 pub mod commander_bridge;
+pub mod computer_inputs;
 pub mod drivers;
 pub(crate) mod naval_base_placement;
 pub mod runtime;

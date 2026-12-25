@@ -102,6 +102,7 @@ const OTHER_SOURCES: &[&str] = &[
     "bin/lan-fault-proxy.rs",
     "bin/movement-trace.rs",
     "bin/parity-digest.rs",
+    "bin/scenario-check.rs",
     "bin/sim-bench.rs",
     "bin/sim_bench_audit.rs",
     "bin/sim_bench_bots.rs",
@@ -303,6 +304,7 @@ struct Why(&'static str, &'static str);
 /// Client files whose cells stay, with their reason.
 #[rustfmt::skip]
 const KEPT_CELLS: &[(&str, usize, Why)] = &[
+    ("app/dropship_screen.rs", 4, BROWSER_PAGE),
     ("app/graphics_recovery.rs", 4, BROWSER_GPU),
     ("app/initialize.rs", 5, BROWSER_GPU),
     ("app/loading/init.rs", 1, FN_CALLBACK),
@@ -545,6 +547,7 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
     ("render/cursor_atlas.rs", "Atomic*", 1, SERIAL),
     ("render/gpu.rs", "Mutex", 1, PANIC_HOOK),
     ("render/gpu.rs", "OnceLock", 1, PANIC_HOOK),
+    ("render/hd_ground.rs", "OnceLock", 1, PROCESS_INPUT),
     ("render/hd_switch.rs", "OnceLock", 2, PROCESS_INPUT),
     ("render/overlay_assets.rs", "OnceLock", 2, PROCESS_INPUT),
     ("render/overlay_atlas.rs", "OnceLock", 1, PROCESS_INPUT),

@@ -1206,7 +1206,7 @@ impl SpriteAtlas {
         let (count, mut on_pages) = (frames.len(), 0);
         // A phone's staging copies of the page uploads, retired a page's
         // worth at a time (`retire_page_upload`).
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "horizon"))]
         let mut staged = 0u64;
         for (id, mut frame) in frames {
             // As the budget draws a frame again (`redraw_page_sprites`): a
@@ -1222,7 +1222,7 @@ impl SpriteAtlas {
                     .add_frame(&gpu, &mut atlas, &id, frame.canvas, &frame.sprite);
             drop(frame);
             if let Some((place, uploaded)) = placed {
-                #[cfg(target_os = "android")]
+                #[cfg(any(target_os = "android", target_os = "horizon"))]
                 if uploaded > 0 {
                     staged += uploaded;
                     if staged >= 32 << 20 {
@@ -1230,7 +1230,7 @@ impl SpriteAtlas {
                         staged = 0;
                     }
                 }
-                #[cfg(not(target_os = "android"))]
+                #[cfg(not(any(target_os = "android", target_os = "horizon")))]
                 let _ = uploaded;
                 if Some(place.page) != self.picture_budget.blank() {
                     on_pages += 1;
@@ -1238,7 +1238,7 @@ impl SpriteAtlas {
                 atlas.frames.insert(id, Some(place));
             }
         }
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "horizon"))]
         if staged > 0 {
             crate::render::picture_zoom::retire_page_upload(device, queue);
         }
@@ -1892,9 +1892,8 @@ fn object_pairs<'a>(
 }
 
 /// The (type, house colour) pairs `objects` draw: each non-voxel object in
-/// its owner's colour, and each active Infantry disguise in its disguise
-/// house's colour. Objects of one type and owner give one pair between them,
-/// at the first.
+/// its owner's colour, plus the alternate appearance of an infantry
+/// disguise or a garrisoned map building. Keep the first of each pair.
 fn entity_pairs<'a>(
     objects: impl Iterator<Item = &'a crate::sim::game_entity_state::GameEntity> + 'a,
     house_colors: &'a HouseColorMap,
@@ -1908,17 +1907,24 @@ fn entity_pairs<'a>(
             // @ 0x00705D70 (branch 0x00705DAB) select its type and house. Keep both
             // images resident across the viewer-dependent cycle, even when
             // no real infantryman supplies that type/colour to the atlas.
-            let disguise = if entity.category() == EntityCategory::Infantry {
+            let alternate = if entity.category() == EntityCategory::Infantry {
                 entity.active_disguise().and_then(|disguise| {
                     Some((
                         disguise.type_id()?,
                         disguise.house().unwrap_or(entity.owner()),
                     ))
                 })
+            } else if entity.category() == EntityCategory::Structure
+                && entity.initial_owner() != entity.owner()
+                && !entity.passenger_role().occupants().is_empty()
+            {
+                // A loaded match may start with the house already occupied.
+                // Its civilian exterior must be available when sight recedes.
+                Some((entity.type_ref(), entity.initial_owner()))
             } else {
                 None
             };
-            [Some((entity.type_ref(), entity.owner())), disguise]
+            [Some((entity.type_ref(), entity.owner())), alternate]
                 .into_iter()
                 .flatten()
         })

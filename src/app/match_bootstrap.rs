@@ -593,6 +593,11 @@ pub enum LoadingStartup {
         game_mode: ScenarioGameMode,
         native_id_prefix: u32,
         smudge_placement: crate::sim::smudge_grid::MapSmudgePlacement,
+        /// The file with the map's bytes: the recorded name, or a copy that
+        /// came with the replay.
+        local_map: String,
+        /// How often the recorded match had been loaded from a save.
+        saved_loads: u32,
     },
     AuthoredCampaignReplay {
         start: Box<crate::sim::scenario_bootstrap::AuthoredCampaignStart>,
@@ -635,6 +640,14 @@ impl MatchSpec {
 }
 
 impl LoadingStartup {
+    /// How often a replay's match had been loaded from a save.
+    pub fn saved_loads(&self) -> u32 {
+        match self {
+            Self::Replay { saved_loads, .. } => *saved_loads,
+            _ => 0,
+        }
+    }
+
     pub fn smudge_placement(&self) -> crate::sim::smudge_grid::MapSmudgePlacement {
         match self {
             Self::Replay {
@@ -760,7 +773,9 @@ impl LoadingStartup {
     }
 
     pub fn physical_map_file(&self) -> &str {
-        if let Self::AuthoredCampaignReplay { local_map, .. } = self {
+        if let Self::Replay { local_map, .. } | Self::AuthoredCampaignReplay { local_map, .. } =
+            self
+        {
             return local_map;
         }
         if let Self::Network(startup) = self
@@ -1270,8 +1285,10 @@ mod tests {
                 seed_authority_certifying: false,
             },
             game_mode,
+            local_map: "test.map".into(),
             native_id_prefix: 0,
             smudge_placement: Default::default(),
+            saved_loads: 0,
         };
         let wol_replay = replay(SessionMode::Wol);
         assert_eq!(
@@ -1726,8 +1743,10 @@ mod tests {
                 ),
                 seed,
                 game_mode: mode,
+                local_map: "test.map".into(),
                 native_id_prefix: 0,
                 smudge_placement: Default::default(),
+                saved_loads: 0,
             };
             assert!(!replay.allows_player_copilot(), "replay {mode:?}");
         }

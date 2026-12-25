@@ -14,7 +14,7 @@ use crate::app::state::CapturePresentation;
 use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::ui::chat_translation::ChatTranslation;
 use crate::ui::main_menu_dialogs::options::{
-    ColorVisionMode, DisplayTarget, HealthBarMode, LauncherCheckboxId,
+    ChatBoxTopLeft, ColorVisionMode, DisplayTarget, HealthBarMode, LauncherCheckboxId,
     LeftSupportPowerLayout, LeftSupportPowerScale, SidebarColumns, SidebarSize, Zoom,
 };
 #[cfg(target_os = "android")]
@@ -559,6 +559,13 @@ pub struct RetailOptionsProfile {
     /// multi-silo slots in the experimental left support powers sidebar.
     /// Default off.
     left_support_power_numbers: bool,
+    /// `[VERA] ChatBox=`: a tabbed chat box at the bottom left during
+    /// matches, while `experimental_master` holds. Off by default. Client
+    /// presentation only.
+    chat_box: bool,
+    /// `[VERA] ChatBoxTopLeft=`: `system` (default), `classic` or `hidden`,
+    /// what the original top-left message area shows while the chat box is on.
+    chat_box_top_left: ChatBoxTopLeft,
     /// `[VERA] BuildPerimeter=`: draw the build area perimeter when placing a
     /// building. Client presentation only.
     build_perimeter: bool,
@@ -569,8 +576,9 @@ pub struct RetailOptionsProfile {
     /// under it and a pop-up when it gains one. Client presentation only.
     /// Default on.
     upgrade_symbols: bool,
-    /// Active Play Profile. Empty selects Basic.
+    /// Keep the previous selection for compatibility. Loading it does not enable profiles.
     active_profile: String,
+    play_profiles_enabled: bool,
 }
 
 /// The two process-start products obtained from one physical `VERA.INI`
@@ -718,10 +726,13 @@ impl Default for RetailOptionsProfile {
             left_support_power_layout: LeftSupportPowerLayout::default(),
             left_support_power_scale: LeftSupportPowerScale::default(),
             left_support_power_numbers: false,
+            chat_box: false,
+            chat_box_top_left: ChatBoxTopLeft::default(),
             build_perimeter: true,
             placement_preview: false,
             upgrade_symbols: true,
             active_profile: String::new(),
+            play_profiles_enabled: false,
         }
     }
 }
@@ -739,7 +750,7 @@ pub struct FormattedProfileSections {
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
     /// Android also stores the gesture choice and the two targeting offsets.
-    pub vera: [(&'static str, String); 89 + 3 * cfg!(target_os = "android") as usize],
+    pub vera: [(&'static str, String); 91 + 3 * cfg!(target_os = "android") as usize],
 }
 
 impl RetailOptionsLoad {
@@ -1132,6 +1143,10 @@ impl RetailOptionsProfile {
             ));
             self.left_support_power_numbers =
                 vera.read_bool("LeftSupportPowerNumbers", self.left_support_power_numbers);
+            self.chat_box = vera.read_bool("ChatBox", self.chat_box);
+            if let Some(choice) = vera.read_name("ChatBoxTopLeft", 24) {
+                self.chat_box_top_left = ChatBoxTopLeft::from_ini_value(choice);
+            }
             // The retired Always value and unknown values read as off.
             self.build_perimeter =
                 vera.read_int("BuildPerimeter", i32::from(self.build_perimeter)) == 1;
@@ -1484,6 +1499,11 @@ impl RetailOptionsProfile {
                 (
                     "LeftSupportPowerNumbers",
                     format_bool(self.left_support_power_numbers).to_string(),
+                ),
+                ("ChatBox", format_bool(self.chat_box).to_string()),
+                (
+                    "ChatBoxTopLeft",
+                    self.chat_box_top_left.ini_value().to_owned(),
                 ),
                 (
                     "BuildPerimeter",
@@ -2136,6 +2156,16 @@ impl RetailOptionsProfile {
         self.left_support_power_numbers
     }
 
+    /// Whether the experimental chat box draws: its box under the
+    /// experimental master switch.
+    pub fn effective_chat_box(&self) -> bool {
+        self.experimental_master && self.chat_box
+    }
+
+    pub fn chat_box_top_left(&self) -> ChatBoxTopLeft {
+        self.chat_box_top_left
+    }
+
     pub fn build_perimeter(&self) -> bool {
         self.build_perimeter
     }
@@ -2164,6 +2194,15 @@ impl RetailOptionsProfile {
     /// Update `[VERA] UpgradeSymbols=`.
     pub fn set_upgrade_symbols(&mut self, on: bool) {
         self.upgrade_symbols = on;
+    }
+
+    /// Session-only opt-in for explicit profile captures. Never read from player settings.
+    pub fn enable_play_profiles(&mut self) {
+        self.play_profiles_enabled = true;
+    }
+
+    pub fn play_profiles_enabled(&self) -> bool {
+        self.play_profiles_enabled
     }
 
     /// Currently active Play Profile id (`"default"` when unset).
@@ -2311,6 +2350,7 @@ macro_rules! stored_box {
             C::LeftSupportPowerBar => $($borrow)+ $profile.left_support_power_bar,
             C::LeftSupportPowerNumbers => $($borrow)+ $profile.left_support_power_numbers,
             C::BuildPerimeter => $($borrow)+ $profile.build_perimeter,
+            C::ChatBox => $($borrow)+ $profile.chat_box,
             C::PlacementPreview => $($borrow)+ $profile.placement_preview,
             C::AllowCheats => $($borrow)+ $profile.skirmish_cheats,
         })
@@ -2436,6 +2476,11 @@ impl RetailOptionsProfile {
     /// The Experimental page's Left Support Powers cameo scale.
     pub fn choose_left_support_power_scale(&mut self, scale: LeftSupportPowerScale) {
         self.left_support_power_scale = scale;
+    }
+
+    /// The Experimental page's top-left message area choice for the chat box.
+    pub fn choose_chat_box_top_left(&mut self, choice: ChatBoxTopLeft) {
+        self.chat_box_top_left = choice;
     }
 
     /// The Options page's Language list, once the language is in use.
@@ -4164,6 +4209,37 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             reloaded.left_support_power_scale(),
             LeftSupportPowerScale::Full100
         );
+    }
+
+    #[test]
+    fn chat_box_needs_master_switch_and_round_trips_both_keys() {
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+        let defaults = read(b"");
+        assert!(!defaults.chat_box, "default off");
+        assert!(!defaults.effective_chat_box());
+        assert_eq!(defaults.chat_box_top_left(), ChatBoxTopLeft::SystemOnly);
+        assert_eq!(
+            read(b"[VERA]\nChatBoxTopLeft=bogus\n").chat_box_top_left(),
+            ChatBoxTopLeft::SystemOnly,
+            "unknown values read as system only"
+        );
+        let mut profile =
+            read(b"[VERA]\nExperimentalMaster=no\nChatBox=yes\nChatBoxTopLeft=hidden\n");
+        assert!(profile.chat_box, "the box keeps its tick");
+        assert!(!profile.effective_chat_box(), "the master switch is off");
+        assert_eq!(profile.chat_box_top_left(), ChatBoxTopLeft::Hidden);
+        profile.tick_box(LauncherCheckboxId::ExperimentalMaster, true);
+        assert!(profile.effective_chat_box());
+        let reloaded = read(&profile.transform_settings(b""));
+        assert!(reloaded.effective_chat_box());
+        assert_eq!(reloaded.chat_box_top_left(), ChatBoxTopLeft::Hidden);
+        let mut classic = reloaded;
+        classic.choose_chat_box_top_left(ChatBoxTopLeft::Classic);
+        classic.tick_box(LauncherCheckboxId::ChatBox, false);
+        let reloaded = read(&classic.transform_settings(b""));
+        assert!(!reloaded.effective_chat_box());
+        assert_eq!(reloaded.chat_box_top_left(), ChatBoxTopLeft::Classic);
     }
 
     #[test]

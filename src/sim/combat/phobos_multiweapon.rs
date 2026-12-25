@@ -47,7 +47,7 @@ struct WorldCheck<'a> {
     houses: &'a Houses,
     alliances: Option<&'a HouseAlliances>,
     interner: &'a StringInterner,
-    bombs: &'a BombList,
+    bombs: Option<&'a BombList>,
     occupancy: Option<&'a OccupancyGrid>,
     terrain: Option<&'a ResolvedTerrainGrid>,
 }
@@ -158,7 +158,7 @@ impl WorldCheck<'_> {
                 }
                 if let Some(entity) = flight.entity() {
                     let warhead = self.rules.weapon_warhead(weapon);
-                    let attached_bomb = self.bombs.has_bomb(entity.stable_id());
+                    let attached_bomb = self.bombs.is_some_and(|bombs| bombs.has_bomb(entity.stable_id()));
                     if warhead.is_some_and(|w| {
                         if attached_bomb {
                             w.ivan_bomb
@@ -403,10 +403,51 @@ fn with_world_check<R>(
         houses: world.houses,
         alliances,
         interner,
-        bombs: world.bombs,
+        bombs: Some(world.bombs),
         occupancy: world.occupancy,
         terrain,
     };
+    run_world_check(check, run)
+}
+
+/// Terrain has no attached bombs. Both path searches and immediate movement
+/// can evaluate the same target from the entry view's existing owners.
+pub(crate) fn terrain_weapon<'r>(
+    rules: &'r RuleSet,
+    firer: &GameEntity,
+    entities: &EntityStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    houses: &Houses,
+    occupancy: &OccupancyGrid,
+    alliances: &HouseAlliances,
+    interner: &StringInterner,
+    obj: &ObjectType,
+    attacker: &AttackerFacts,
+    target: &TargetFacts<'_>,
+    get_weapon: impl FnMut(i32) -> Option<&'r WeaponType>,
+) -> i32 {
+    let check = WorldCheck {
+        rules,
+        firer,
+        entities,
+        houses,
+        alliances: Some(alliances),
+        interner,
+        bombs: None,
+        occupancy: Some(occupancy),
+        terrain,
+    };
+    run_world_check(check, |extra| {
+        what_weapon_should_i_use_with_extra_check(
+            rules, obj, attacker, Some(target), extra, get_weapon,
+        )
+    })
+}
+
+fn run_world_check<R>(
+    check: WorldCheck<'_>,
+    run: impl FnOnce(Option<&MultiWeaponExtraCheck<'_>>) -> R,
+) -> R {
     let can_fire = |attacker: &AttackerFacts, target: &TargetFacts<'_>, weapon: &WeaponType| {
         check.allows(attacker, target, weapon)
     };
@@ -753,7 +794,7 @@ mod tests {
                 houses,
                 alliances: None,
                 interner,
-                bombs,
+                bombs: Some(bombs),
                 occupancy: Some(occupancy),
                 terrain: None,
             }
@@ -834,9 +875,8 @@ mod tests {
         ));
     }
 
-    /// `IsInAir` (`0x005F6B90`) is marked + two levels (208 leptons), not any
-    /// positive altitude: 207 is still below the threshold, while an unmarked
-    /// target never reports airborne.
+    /// A marked target becomes airborne at two levels (208 leptons).
+    /// An unmarked target never reports airborne.
     #[test]
     fn multi_weapon_is_in_air_uses_marked_two_level_threshold() {
         let rules = RuleSet::from_ini(&IniFile::from_str(

@@ -616,15 +616,18 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        self.detonate_weapon_at_object(
+        if let Some(hit) = crate::sim::world::sim_combat_commit::self_detonation(
+            &self.substrate.entities,
+            &mut self.interner,
+            self.map.resolved_terrain.as_ref(),
             building_id,
             weapon_name,
             None,
             crate::sim::projectile::ProjectileDetonationReason::GrindingWeapon,
             rules,
-            registry,
-            effects,
-        );
+        ) {
+            self.commit_projectile_detonations(rules, registry, &[hit], effects);
+        }
     }
 }
 

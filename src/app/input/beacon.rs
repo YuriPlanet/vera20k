@@ -13,11 +13,9 @@
 //! turn the mode off. The beacons themselves belong to
 //! [`crate::app::match_runtime::beacons`].
 //!
-//! RESIDUAL: DetermineAction answers 0x3D only when the hovered object
-//! passes its owner/cloak and type `+0xC9A` gates (`0x00692677..0x006926D9`);
-//! VERA answers it over any beacon. Trigger: an unselected player hovers a
-//! beacon cell holding a cloaked enemy or such a type. Effect: the click
-//! selects the beacon instead of nothing. Frequency: rare.
+//! Hover and release share the cell lookup. Point picking has already
+//! discarded concealed occupants. A second search could reveal them by
+//! changing the cursor over a beacon.
 //!
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
@@ -227,9 +225,14 @@ fn cell_coord(sim_runtime: &SimHost, cell: (u16, u16)) -> [i32; 3] {
     ]
 }
 
-/// DetermineAction's 0x3D test (`0x00431090` at `0x006927BC`).
-pub fn beacon_at_cell(beacons: &BeaconManager, sim_runtime: &SimHost, cell: (u16, u16)) -> bool {
-    beacons.find_at(cell_coord(sim_runtime, cell)).is_some()
+/// Find the exact house and slot for the cursor or a click. The click
+/// repeats the lookup in case the beacon moved since the last frame.
+pub fn beacon_at_cell(
+    beacons: &BeaconManager,
+    sim_runtime: &SimHost,
+    cell: (u16, u16),
+) -> Option<(usize, usize)> {
+    beacons.find_at(cell_coord(sim_runtime, cell))
 }
 
 /// BandBox_LeftUp's action 0x3C: PlaceBeacon for PlayerPtr unless the
@@ -278,13 +281,14 @@ pub fn place_at_cell(
     minimap_effects
 }
 
-/// BandBox_LeftUp's action 0x3D: `SelectBeacon 0x00430F70` at the Cell.
-pub fn select_at_cell(ctx: &mut SelectionCtx<'_>, sounds: &mut UiSounds, cell: (u16, u16)) {
-    let coord = cell_coord(ctx.bus.sim_runtime, cell);
-    if let Some((house, slot)) = ctx.beacons.find_at(coord) {
-        crate::app::input::dispatch::unselect_all(ctx, sounds);
-        ctx.beacons.set_selected(house, slot);
-    }
+/// Apply the selection resolved for this release before handling any unit.
+pub fn select_beacon(
+    ctx: &mut SelectionCtx<'_>,
+    sounds: &mut UiSounds,
+    (house, slot): (usize, usize),
+) {
+    crate::app::input::dispatch::unselect_all(ctx, sounds);
+    ctx.beacons.set_selected(house, slot);
 }
 
 /// `DeleteCommand 0x00731A10`'s beacon arm: with no planning node to delete,
@@ -310,6 +314,7 @@ mod tests {
     use super::*;
     use crate::app::match_runtime::beacons::feedback_mode;
     use crate::app::match_runtime::session::SessionMode;
+    use crate::sim::vision_fixtures::FogStateFixtures;
 
     const OFF: DisplayModes = DisplayModes {
         repair: false,
@@ -415,5 +420,87 @@ mod tests {
             ),
             "the mode is already on"
         );
+    }
+
+    fn hover_gate_fixture() -> (
+        crate::sim::world::Simulation,
+        crate::rules::ruleset::RuleSet,
+        crate::sim::intern::InternedId,
+    ) {
+        let rules = crate::rules::ruleset::RuleSet::from_ini(
+            &crate::rules::ini_parser::IniFile::from_str(
+                "[InfantryTypes]\n0=E1\n\
+                 [BuildingTypes]\n0=LAMP\n1=GAPB\n\
+                 [E1]\nStrength=100\nCloakable=yes\n\
+                 [LAMP]\nStrength=6000\nInvisibleInGame=yes\nSelectable=no\n\
+                 [GAPB]\nStrength=500\nCloakable=yes\n",
+            ),
+        )
+        .unwrap();
+        let mut sim = crate::sim::world::Simulation::new();
+        sim.fog_mut_for_test().set_width_for_test(32);
+        sim.fog_mut_for_test().set_height_for_test(32);
+        sim.resolve_type_handles(&rules);
+        let player = sim.intern("Player");
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(player));
+        sim.fog_mut_for_test().reveal_all_for_owner(player);
+        (sim, rules, player)
+    }
+
+    fn cell_world_point(cell: (u16, u16)) -> (f32, f32) {
+        let (nw_x, nw_y) = crate::map::terrain::iso_to_screen(cell.0, cell.1, 0);
+        (
+            nw_x + crate::map::terrain::TILE_WIDTH / 2.0,
+            nw_y + crate::map::terrain::TILE_HEIGHT / 2.0,
+        )
+    }
+
+    #[test]
+    fn concealed_occupants_do_not_disclose_themselves_through_beacon_selection() {
+        use crate::app::input::entity_pick::{hover_object_at_point, presented_for};
+        use crate::sim::cloak_disguise::CloakRuntime;
+
+        let cell = (10, 10);
+        let (x, y) = cell_world_point(cell);
+        for kind in [None, Some("E1"), Some("LAMP"), Some("GAPB")] {
+            let (mut sim, rules, _) = hover_gate_fixture();
+            if let Some(kind) = kind {
+                let id = sim.spawn_object(kind, "Enemy", cell.0, cell.1, 0, &rules).unwrap();
+                if kind != "LAMP" {
+                    let mut cloak = CloakRuntime::new(0);
+                    if kind == "E1" {
+                        cloak.set_state_for_test(2);
+                    } else {
+                        cloak.set_building_stage_for_test(15);
+                    }
+                    sim.entities_mut_for_test()
+                        .get_mut(id)
+                        .unwrap()
+                        .set_cloak_for_test(Some(Box::new(cloak)));
+                }
+            }
+            let mut runtime = crate::sim::runtime::SimRuntime::from_simulation(sim);
+            runtime.resources_mut().rules = rules.clone();
+            let mut host = SimHost::without_drivers_for_test();
+            host.install(Some(runtime));
+            let config = crate::app::config::Config::new(None);
+            let sim = &host.runtime().unwrap().simulation;
+            let world = presented_for(&config, &host, false, None, Some(&rules), sim);
+            assert!(hover_object_at_point(world, x, y, "Player", false).is_none(), "{kind:?}");
+
+            let mut beacons = BeaconManager::default();
+            assert_eq!(beacon_at_cell(&beacons, &host, cell), None);
+            let slot = beacons.store(0, cell_coord(&host, cell), None).unwrap();
+            assert_eq!(beacon_at_cell(&beacons, &host, cell), Some((0, slot)));
+            let (house, hit) = beacon_at_cell(&beacons, &host, cell).unwrap();
+            beacons.set_selected(house, hit);
+            assert_eq!(beacons.selected_of(0), Some(slot));
+
+            // A replacement between cursor update and release must not
+            // leave the old location selectable.
+            beacons.store(0, cell_coord(&host, (24, 24)), Some(slot)).unwrap();
+            assert_eq!(beacon_at_cell(&beacons, &host, cell), None);
+        }
     }
 }

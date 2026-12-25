@@ -185,6 +185,9 @@ pub fn profile_choices(
     mod_ctx: Option<&ActiveModProfile>,
     options: &RetailOptionsProfile,
 ) -> Vec<SkirmishProfileChoice> {
+    if !options.play_profiles_enabled() {
+        return Vec::new();
+    }
     let profiles = available_profiles(settings_dir, mod_ctx, options);
     let active_id = active_id_in(&profiles, options);
     profiles
@@ -300,6 +303,9 @@ pub fn menu_plan(
     mod_ctx: Option<&ActiveModProfile>,
     options: &RetailOptionsProfile,
 ) -> MenuPlan {
+    if !options.play_profiles_enabled() {
+        return MenuPlan::standard();
+    }
     menu_plan_for_active(&active_profile(settings_dir, mod_ctx, options), options)
 }
 
@@ -332,6 +338,9 @@ pub fn skirmish_menu_plan(
     options: &RetailOptionsProfile,
     skirmish: &SessionOptions,
 ) -> MenuPlan {
+    if !options.play_profiles_enabled() {
+        return MenuPlan::standard();
+    }
     let active = active_profile(settings_dir, mod_ctx, options);
     let mut plan = menu_plan_for_active(&active, options);
     for spec in SETTING_SPECS {
@@ -1423,6 +1432,9 @@ pub fn sync_skirmish_game_options_into_active_profile(
     options: &mut RetailOptionsProfile,
     skirmish: &SessionOptions,
 ) -> Option<String> {
+    if !options.play_profiles_enabled() {
+        return None;
+    }
     sync_skirmish_game_options_into_active_profile_with(
         settings_dir,
         mod_ctx,
@@ -1603,6 +1615,9 @@ pub fn sync_options_edits_into_active_profile_mut(
     mod_ctx: Option<&ActiveModProfile>,
     options: &mut RetailOptionsProfile,
 ) -> bool {
+    if !options.play_profiles_enabled() {
+        return false;
+    }
     sync_options_edits_into_active_profile_mut_with(settings_dir, mod_ctx, options, save_baseline)
 }
 
@@ -1908,7 +1923,10 @@ pub fn sync_options_edits_into_active_profile(
     options: &RetailOptionsProfile,
 ) {
     let id = options.active_profile_id();
-    if is_built_in_preset_id(id) || !profile_exists_on_disk(settings_dir, id) {
+    if !options.play_profiles_enabled()
+        || is_built_in_preset_id(id)
+        || !profile_exists_on_disk(settings_dir, id)
+    {
         return;
     }
     let Some(mut current) = load_exact_profile(settings_dir, id) else {
@@ -2336,6 +2354,12 @@ mod tests {
     use crate::util::play_profiles::load_baseline;
     use std::path::PathBuf;
 
+    fn options_with_profiles() -> RetailOptionsProfile {
+        let mut options = RetailOptionsProfile::default();
+        options.enable_play_profiles();
+        options
+    }
+
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "vera-play-profiles-persist-{name}-{}",
@@ -2344,6 +2368,76 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn standard_menus_show_all_controls_regardless_of_saved_profile() {
+        let session = SessionOptions::default();
+        let mut shell = SkirmishShellState::default();
+        for selection in [
+            "",
+            "ActiveProfile=default",
+            "ActiveProfile=@advanced",
+            "ActiveProfile=classic-yr",
+            "ActiveProfile=skirmish-sandbox",
+            "ActiveProfile=mod-default",
+            "ActiveProfile=missing",
+            "MenuLevel=Full",
+        ] {
+            let options = RetailOptionsProfile::from_ini_text(&format!("[VERA]\n{selection}\n"));
+            let plan = menu_plan(None, None, &options);
+            assert!(plan.is_full(), "{selection}");
+            assert!(!plan.shows_profiles(), "{selection}");
+            assert!(!options.skirmish_cheats());
+            assert!(!options.box_ticked(C::ExperimentalMaster));
+            assert_eq!(
+                visible_skirmish_controls(None, None, &options, &session),
+                SkirmishControlKey::ALL
+            );
+            refresh_skirmish_profile_choices(None, None, &mut shell, &options);
+            assert_eq!(shell.menu_plan(), plan);
+            assert!(shell.profile_choices().is_empty());
+        }
+    }
+
+    #[test]
+    fn standard_menu_edits_persist_without_rewriting_a_saved_profile() {
+        let dir = temp_dir("standard-menu-edits");
+        let mut custom = PlayProfile::default_profile().duplicate_as("Mine", "mine".into());
+        custom.set_setting("AutoRepair", SettingValue::Bool(false));
+        custom.set_setting("FogOfWar", SettingValue::Bool(false));
+        let path = save_profile(&dir, &custom).unwrap();
+        let original = std::fs::read(&path).unwrap();
+        let mut options = RetailOptionsProfile::from_ini_text("[VERA]\nActiveProfile=mine\n");
+        assert!(menu_plan(Some(&dir), None, &options).is_full());
+        assert!(profile_choices(Some(&dir), None, &options).is_empty());
+        let before = options.clone();
+        options.tick_box(C::AutoRepair, true);
+        let session = SessionOptions::default();
+        let mut edited = session;
+        edited.fog_of_war = true;
+        assert!(!sync_options_edits_into_active_profile_mut(
+            &dir,
+            None,
+            &mut options
+        ));
+        assert_eq!(
+            sync_skirmish_game_options_into_active_profile(
+                &dir, None, &before, &session, &mut options, &edited,
+            ),
+            None
+        );
+        commit_options_and_skirmish(&dir, &options, &edited).unwrap();
+        sync_options_edits_into_active_profile(&dir, &options);
+        let saved = RetailOptionsLoad::from_settings(&dir, &RetailStartupOptions::default())
+            .retained_profile;
+        assert!(saved.auto_repair());
+        assert!(read_saved_skirmish_session(&dir).fog_of_war);
+        assert_eq!(saved.active_profile_id(), "mine");
+        assert!(!saved.play_profiles_enabled());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert!(!baseline_file_path(&dir).exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2438,7 +2532,7 @@ mod tests {
 
     #[test]
     fn production_queue_limit_can_be_saved_and_reset_from_a_basic_profile() {
-        let mut options = RetailOptionsProfile::default();
+        let mut options = options_with_profiles();
         let mut skirmish = SessionOptions::default();
         let key = "ProductionQueueLimit";
         for total in [0, 100, 500, 0] {
@@ -2457,7 +2551,7 @@ mod tests {
     #[test]
     fn superweapon_limits_travel_with_profiles_and_non_default_hidden_rules_surface() {
         let dir = temp_dir("superweapon-limits-and-hidden");
-        let mut options = RetailOptionsProfile::default();
+        let mut options = options_with_profiles();
         let mut skirmish = SessionOptions::default();
 
         // Stock Basic shows no extra Game Options rules.
@@ -2507,7 +2601,7 @@ mod tests {
     #[test]
     fn editing_inactive_preset_clones_without_hijacking_and_game_options_edit_forks_active_preset() {
         let dir = temp_dir("preset-clone-and-fork");
-        let mut options = RetailOptionsProfile::default();
+        let mut options = options_with_profiles();
         let mut skirmish = SessionOptions::default();
 
         // Editing an INACTIVE preset creates a custom copy without hijacking Default!
@@ -2766,7 +2860,7 @@ mod tests {
     #[test]
     fn mod_shipped_profile_reconciles_updates_forks_and_restores_vanilla_cleanly() {
         let dir = temp_dir("mod-shipped-lifecycle");
-        let mut options = RetailOptionsProfile::default();
+        let mut options = options_with_profiles();
         options.choose_health_bars(HealthBarMode::Always);
         options.choose_color_vision(ColorVisionMode::Deuteranopia);
         options.commit_settings(&dir).unwrap();
@@ -3342,7 +3436,7 @@ mod tests {
     #[test]
     fn refresh_skirmish_profile_choices_populates_localized_and_custom_descriptions() {
         let dir = temp_dir("profile-choice-descriptions");
-        let options = RetailOptionsProfile::default();
+        let options = options_with_profiles();
         let mut skirmish_shell = SkirmishShellState::default();
 
         let mut custom =
@@ -3414,7 +3508,7 @@ mod tests {
         use crate::ui::main_menu_dialogs::options::Zoom;
         use crate::util::play_profiles::{baseline_file_path, profiles_dir};
         let dir = temp_dir("global-controls");
-        let mut options = RetailOptionsProfile::default();
+        let mut options = options_with_profiles();
         let mut session = SessionOptions::default();
         let toggles = [
             ("RightClickOrders", C::RightClickOrders),
@@ -3482,7 +3576,7 @@ mod tests {
     #[test]
     fn basic_and_advanced_switch_without_forking_or_changing_live_settings() {
         let dir = temp_dir("basic-advanced");
-        let mut options = RetailOptionsProfile::default();
+        let mut options = options_with_profiles();
         options.tick_box(C::RightClickOrders, true);
         options.choose_language("de".into());
         let mut session = SessionOptions::default();
@@ -3516,9 +3610,11 @@ mod tests {
             assert!(options.box_ticked(C::AllowCheats));
             assert_eq!(session.tech_level, 6);
             assert_eq!(options.language(), Some("de"));
-            let saved = RetailOptionsLoad::from_settings(&dir, &RetailStartupOptions::default())
+            let mut saved = RetailOptionsLoad::from_settings(&dir, &RetailStartupOptions::default())
                 .retained_profile;
             assert_eq!(saved.active_profile_id(), target.id);
+            assert!(!saved.play_profiles_enabled());
+            saved.enable_play_profiles();
             let plan = skirmish_menu_plan(Some(&dir), None, &saved, &session);
             assert_eq!(plan.is_full(), target.id == ADVANCED_PROFILE_ID);
             assert!(plan.shows(UiElement::Rule(SkirmishControlKey::TechLevel)));
@@ -3530,7 +3626,7 @@ mod tests {
     #[test]
     fn customizing_advanced_remembers_exceptions_in_a_copy_and_keeps_the_original_complete() {
         let dir = temp_dir("advanced-menu-copy");
-        let mut options = RetailOptionsProfile::default();
+        let mut options = options_with_profiles();
         let mut session = SessionOptions::default();
         let advanced = PlayProfile::advanced_profile();
         switch_active_profile(&dir, None, &advanced, &mut options, &mut session).unwrap();
@@ -3742,7 +3838,7 @@ mod tests {
     #[test]
     fn existing_named_selections_and_mod_memory_survive_the_two_menu_presets() {
         let dir = temp_dir("menu-profile-upgrade");
-        let mut options = RetailOptionsProfile::default();
+        let mut options = options_with_profiles();
         let mut session = SessionOptions::default();
         let advanced_name = crate::i18n::tr("VERA:ProfileNameAdvanced");
         let saved = PlayProfile::default_profile().duplicate_as(&advanced_name, "advanced".into());
@@ -3785,7 +3881,7 @@ mod tests {
         use crate::util::play_profiles::FeatureGroup;
 
         let dir = temp_dir("menu-plan-basic-advanced");
-        let mut options = RetailOptionsProfile::default();
+        let mut options = options_with_profiles();
         let mut skirmish = SessionOptions::default();
 
         // Basic keeps touch controls available on Android.
@@ -3821,7 +3917,7 @@ mod tests {
         assert_eq!(menu_plan(Some(&dir), None, &options), expected_clean);
 
         // The legacy Classic preset keeps its own rules as the reference.
-        let mut classic_options = RetailOptionsProfile::default();
+        let mut classic_options = options_with_profiles();
         let classic = PlayProfile::classic_yr_preset();
         switch_active_profile(&dir, None, &classic, &mut classic_options, &mut skirmish).unwrap();
         assert_eq!(menu_plan(Some(&dir), None, &classic_options), expected_clean);
@@ -3870,7 +3966,7 @@ mod tests {
         assert!(!sandbox_plan.shows_general_page());
 
         // Customizing Basic should never affect other profiles.
-        let mut default_opts = RetailOptionsProfile::default();
+        let mut default_opts = options_with_profiles();
         let mut default_profile = load_profile(&dir, DEFAULT_PROFILE_ID);
         default_profile
             .visible
@@ -3890,7 +3986,7 @@ mod tests {
                 .shows_option(OptionsControlKey::ExperimentalPage)
         );
         assert_eq!(menu_plan(Some(&dir), None, &classic_options), sandbox_plan);
-        let mut selected = RetailOptionsProfile::default();
+        let mut selected = options_with_profiles();
         selected.set_active_profile_id(&editing_classic.id);
         assert_eq!(
             profile_menu_plan(&editing_classic),
@@ -3924,7 +4020,7 @@ mod tests {
         writable_default.set_setting("AutoRepair", SettingValue::Bool(true));
         save_profile(&dir, &writable_default).unwrap();
 
-        let mut options = RetailOptionsProfile::default();
+        let mut options = options_with_profiles();
         options.choose_color_vision(ColorVisionMode::Deuteranopia);
         options.choose_health_bars(HealthBarMode::Always);
         options.commit_settings(&dir).unwrap();
@@ -4294,7 +4390,7 @@ mod tests {
         };
         save_baseline(&sync_dir, &init_baseline).unwrap();
 
-        let mut custom_opts = RetailOptionsProfile::default();
+        let mut custom_opts = options_with_profiles();
         custom_opts.set_active_profile_id("my-custom");
         let before_opts = custom_opts.clone();
         let before_sk = SessionOptions::default();
@@ -4649,7 +4745,7 @@ mod tests {
     #[test]
     fn per_factory_queues_surfaces_experimental_page_in_basic_only_when_active() {
         let dir = temp_dir("per-factory-queues-visibility");
-        let mut options = RetailOptionsProfile::default();
+        let mut options = options_with_profiles();
         let skirmish = SessionOptions::default();
 
         // Off by default -> ExperimentalPage hidden in Basic.

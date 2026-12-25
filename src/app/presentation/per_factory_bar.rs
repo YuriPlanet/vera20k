@@ -62,7 +62,28 @@ pub struct PerFactoryBarState {
     captured: (bool, bool),
 }
 
+impl MatchPresentationState {
+    /// The production strip owns its presses separately from the tactical
+    /// mouse and from the retained command buttons.
+    pub fn over_factory_bar(&self, x: f32, y: f32) -> bool {
+        self.sidebar()
+            .per_factory_bar()
+            .layout
+            .hit_test(x, y)
+            .is_some()
+    }
+
+    pub fn factory_button_captured(&self, right: bool) -> bool {
+        let (left, other) = self.sidebar().per_factory_bar().captured;
+        if right { other } else { left }
+    }
+}
+
 impl PerFactoryBarState {
+    pub(super) fn occupied_area(&self) -> Option<Rect> {
+        self.layout.visible.then_some(self.layout.area)
+    }
+
     /// A new world starts with no retained factories, scroll or clicks.
     pub(crate) fn reset(&mut self) {
         *self = Self::default();

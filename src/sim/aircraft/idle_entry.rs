@@ -390,6 +390,61 @@ pub(crate) fn enter_idle_mode_with(
     let Some(object) = entity_object_type(&sim.interner, entity, rules) else {
         return false;
     };
+    // Player flights hold over their last order. Preserve explicit docking
+    // and queued orders, and let mission aircraft follow their own scripts.
+    if object.flight_weapons.is_some()
+        && sim.flight_panel(id, rules).is_some()
+        && crate::sim::movement::air_movement::current_fly_height(
+            entity,
+            status.on_bridge(),
+            sim.map.resolved_terrain.as_ref(),
+        ) > 0
+        && let Some(mission) = sim.substrate.entities.mission(id)
+        && mission.suspended() == MissionId::NONE
+        && mission.queued() == MissionId::NONE
+        && matches!(
+            mission.current().known(),
+            Some(
+                MissionType::Move
+                    | MissionType::Attack
+                    | MissionType::Guard
+                    | MissionType::AreaGuard
+                    | MissionType::Stop
+                    | MissionType::QMove
+            )
+        )
+    {
+        let here = NavTargetRef::cell(entity.position.rx(), entity.position.ry());
+        let station = if mission.current().known() == Some(MissionType::Move) {
+            entity
+                .navigation
+                .nav_com()
+                .filter(|n| matches!(n, NavTargetRef::Cell { .. }))
+                .unwrap_or(here)
+        } else {
+            here
+        };
+        // Fuelled jets can still fly their planned exit after the last
+        // shot. Only start holding when there is no committed leg left.
+        if sim.planning_start_actor(id, rules) {
+            return false;
+        }
+        let _ = sim.assign_target_represented(id, None, rules, frame_effects);
+        if let Some(plane) = sim.substrate.entities.get_mut(id) {
+            plane.set_archive_target(Some(station.into()));
+            plane.mission_leaf.set_aircraft_transition_ready(1);
+        }
+        sim.assign_aircraft_destination(id, Some(station), rules, frame_effects);
+        crate::sim::mission::authority::queue_mission(
+            &mut sim.substrate.entities,
+            id,
+            MissionType::Guard,
+        );
+        let _ = sim
+            .substrate
+            .mission_commence_exact(id, sim.session.binary_frame());
+        return false;
+    }
     // Phobos `0x4179F7`/`0x417B82` (`EnterIdleMode_NoCrash`): with a non-negative
     // `ExtendedAircraftMissions.UnlandDamage`, an Aircraft that would enter idle
     // without a dock does not crash. It keeps circling a friendly airfield cell
@@ -500,6 +555,38 @@ pub(crate) fn enter_idle_mode_with(
             planning_arrival: entry == IdleEntry::Ordinary,
         },
     )
+}
+
+/// Divert through the normal bay reservation and landing handshake.
+/// A destroyed or occupied pad can be retried while fuel remains.
+pub(crate) fn return_to_airfield(
+    sim: &mut Simulation,
+    id: u64,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) -> bool {
+    let mut host = WorldIdle {
+        sim,
+        id,
+        rules,
+        frame_effects: effects.reborrow(),
+        planning_arrival: false,
+    };
+    let Some(dock) = host.find_dock() else {
+        return false;
+    };
+    if !host.entity().seldom.radio_contacts.contains(dock) && !host.hello(dock) {
+        return false;
+    }
+    host.clear_target();
+    if let Some(plane) = host.sim.substrate.entities.get_mut(id) {
+        plane.set_archive_target(None);
+        plane.mission_leaf.set_aircraft_transition_ready(1);
+    }
+    host.assign_dock(dock);
+    host.queue(MissionType::Enter);
+    host.commence();
+    true
 }
 
 struct WorldIdle<'a> {

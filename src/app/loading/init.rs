@@ -1165,6 +1165,12 @@ pub(super) fn prepare_scenario_rules(
         log::info!("Network match AI file: the original game's; it seats no computer");
     }
     let mut ext_modules = load_scenario_ext_modules(owner, assets, map_ini, mod_ai_seats)?;
+    // VERA: a dropship loadout brings the engine's own dropship along.
+    let with_dropship = crate::map::default_dropship::added_to(
+        map_ini,
+        std::iter::once(owner.selected_rules_root()).chain(prefix.named_rules()),
+    );
+    let map_ini = with_dropship.as_ref().unwrap_or(map_ini);
     let (native, team_ai_registry, rules_at_ai_read) = if let Some(tmcj4f) = tmcj4f {
         let after_map = |rules_at_read| {
             (
@@ -3746,6 +3752,19 @@ fn load_map_first_step(
                                                             Some(output)
                                                         } else {
                                                             None
+                                                        };
+                                                        // A replay that continues a saved game plays and draws with the rules
+                                                        // that its loads left.
+                                                        let rules = if startup.saved_loads() == 0 {
+                                                            rules
+                                                        } else {
+                                                            crate::sim::snapshot::player_restore::rules_after_loads(
+                                                                services.native_rules_owner,
+                                                                &rules,
+                                                                startup.saved_loads(),
+                                                                services.asset_manager,
+                                                                &map_data.header.theater,
+                                                            )?
                                                         };
                                                         // Playable maps prepare their initial atlases before the post-map
                                                         // steps and can grow them as new objects appear.

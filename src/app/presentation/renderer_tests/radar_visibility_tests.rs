@@ -501,3 +501,261 @@ fn translucent_fog_radar_handles_refinery_sensor_allies_and_dummy_guard() {
         true,
     ));
 }
+
+/// The same occupied map house has a neutral exterior outside sight and
+/// exposes its real owner only while the player can see its footprint.
+#[test]
+fn translucent_fog_keeps_civilian_exteriors_and_hides_enemy_contacts() {
+    use crate::app::input::entity_pick::{PickSource, PresentedWorld};
+    use crate::app::presentation::frame::PresentationFrame;
+    use crate::render::snapshot::SnapshotObject;
+    use crate::rules::ini_parser::IniFile;
+    use crate::sim::house_state::HouseState;
+    use crate::sim::world::Simulation;
+
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(
+            "[Clear]\nBuildable=yes\n[Sides]\nGDI=Americans,French\nNod=Russians\nCivilian=Neutral\n\
+             [Countries]\n0=Americans\n1=Russians\n2=French\n3=Neutral\n\
+             [Neutral]\nSide=Civilian\nMultiplayPassive=yes\n\
+             [VehicleTypes]\n0=CAR\n[CAR]\nStrength=100\nSpeed=4\n\
+             [BuildingTypes]\n0=HOUSE\n1=TECH\n2=BUNKER\n\
+             [HOUSE]\nStrength=600\nTechLevel=-1\nCanBeOccupied=yes\nMaxNumberOccupants=5\n\
+             [TECH]\nStrength=800\nTechLevel=-1\nCapturable=yes\n\
+             [BUNKER]\nStrength=500\nTechLevel=2\nCanBeOccupied=yes\n",
+        ),
+        &IniFile::from_str("[HOUSE]\nFoundation=2x2\n[TECH]\nFoundation=1x1\n[BUNKER]\nFoundation=1x1\n"),
+    ).unwrap();
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 42, 64);
+    let viewer = sim.intern("Americans");
+    let enemy = sim.intern("Russians");
+    let ally = sim.intern("French");
+    let neutral = sim.intern("Neutral");
+    let mut civilian = HouseState::new(neutral, 2, Some(neutral), false, 0, 10);
+    civilian.make_multiplay_passive();
+    sim.houses_mut_for_test().register(civilian);
+    sim.houses_mut_for_test()
+        .register(HouseState::new(ally, 0, None, false, 0, 10));
+    sim.house_alliances_mut_for_test().insert(
+        "AMERICANS".into(),
+        std::collections::BTreeSet::from(["FRENCH".into()]),
+    );
+    sim.session_mut_for_test()
+        .set_game_mode(ScenarioGameMode::Wol);
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(viewer));
+    sim.session_mut_for_test()
+        .game_options_mut_for_test()
+        .fog_of_war = true;
+    let mut spawn = |ty, owner, x| sim.spawn_object(ty, owner, x, 20, 0, &rules).unwrap();
+    let house = spawn("HOUSE", "Neutral", 16);
+    let tech = spawn("TECH", "Neutral", 20);
+    let bunker = spawn("BUNKER", "Russians", 22);
+    let truck = spawn("CAR", "Neutral", 24);
+    let friend = spawn("CAR", "French", 26);
+    let tank = spawn("CAR", "Russians", 28);
+    let mut fog = FogState::new(64, 64);
+    for x in 16..=28 {
+        for y in [20, 21] {
+            fog.set_ground_bits_for_test(viewer, x, y, 0x08);
+            fog.set_cell_object_fogged_for_test(viewer, (x, y), true);
+        }
+    }
+    for id in [house, tech, bunker] {
+        fog.set_object_fogged_for_test(viewer, id, true);
+    }
+    *sim.fog_mut_for_test() = fog;
+    let capture = |sim: &mut Simulation| {
+        sim.prepare_match_fog_view("Americans", &rules);
+        PresentationFrame::of_test(sim, &rules)
+    };
+    let hidden = |sim: &Simulation, id| {
+        PresentedWorld {
+            sim,
+            rules: Some(&rules),
+            painted_anchors: None,
+            translucent_viewer: Some(viewer),
+            high_terrain: crate::render::locomotor_visual::HighTerrainLift::Native,
+        }
+        .conceals(sim.entities().get(id).unwrap())
+    };
+    let update = |sim: &Simulation, frame: &PresentationFrame, id| {
+        let cells = sim
+            .resolved_terrain()
+            .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
+        build_radar_object_update(
+            frame.object(id).unwrap(),
+            Some(viewer),
+            sim.fog(),
+            sim.house_alliances(),
+            false,
+            &ControlProjection::for_native_view(sim.session(), sim.houses()),
+            Some(&rules),
+            Some(sim.interner()),
+            visibility_projection(),
+            None,
+            cells.as_ref(),
+            true,
+        )
+    };
+    let contact = |sim: &Simulation, frame: &PresentationFrame, id| {
+        update(sim, frame, id).visibility.evaluate(false).visible
+    };
+    let house_target = |sim: &Simulation, frame: &PresentationFrame| {
+        use crate::render::radar::geometry::NativeRadarSurfaceGeometry;
+        use crate::render::radar::interaction::{RadarPick, native_input_target_at_pixel};
+        use crate::render::radar::tracker::RetainedRadarTracker;
+
+        let surface = NativeRadarSurfaceGeometry::from_raw_rect(30, 20, 100, 100).unwrap();
+        let mut tracker = RetainedRadarTracker::default();
+        let mut marker = update(sim, frame, house);
+        marker.origin = (40, 60);
+        marker.radar_scale = 1.0;
+        tracker.update_object(marker, false);
+        let pixel = tracker
+            .clickable_pixel(house, |_| true)
+            .expect("house is on the minimap");
+        let pick = RadarPick::native(surface, pixel);
+        let target = native_input_target_at_pixel(pick, &tracker, frame);
+        if target.tracker_hit.is_none() {
+            let ground =
+                native_input_target_at_pixel(pick, &RetainedRadarTracker::default(), frame);
+            assert_eq!(target.cell, ground.cell);
+        }
+        target.tracker_hit
+    };
+    sim.fog_mut_for_test().increment_sensor_at(viewer, 28, 20);
+    let initial = capture(&mut sim);
+    assert!(
+        hidden(&sim, house),
+        "an empty exterior cannot give a live cursor"
+    );
+    assert!(contact(&sim, &initial, house));
+    assert_eq!(house_target(&sim, &initial), None);
+    for id in [tech, truck, friend] {
+        assert!(!hidden(&sim, id), "map object {id}");
+        assert!(contact(&sim, &initial, id), "map contact {id}");
+    }
+    for id in [tank, bunker] {
+        assert!(hidden(&sim, id));
+        assert!(!contact(&sim, &initial, id));
+    }
+    assert_eq!(
+        initial
+            .object(house)
+            .unwrap()
+            .structure_art()
+            .unwrap()
+            .civilian_exterior,
+        Some(neutral)
+    );
+    assert!(sim.fog().simulation_sight(viewer).is_object_fogged(tech));
+    assert!(!sim.fog().is_object_fogged(viewer, tech));
+
+    sim.change_owner(house, enemy);
+    sim.change_owner(tech, enemy);
+    let occupied = capture(&mut sim);
+    let shell = occupied.object(house).unwrap();
+    assert_eq!(
+        shell.structure_art().unwrap().civilian_exterior,
+        Some(neutral)
+    );
+    assert!(shell.seen.translucent_fog_concealed && hidden(&sim, house));
+    assert_eq!(SnapshotObject::owner(shell), neutral);
+    assert_eq!(house_target(&sim, &occupied), None);
+    assert_eq!(
+        contact(&sim, &occupied, house),
+        contact(&sim, &initial, house)
+    );
+    assert_eq!(sim.entities().get(house).unwrap().owner(), enemy);
+    assert!(!crate::app::presentation::ui_overlays::health_bar_drawable(
+        &sim,
+        shell,
+        Some(house),
+        Some("Americans"),
+        false,
+    ));
+    assert!(hidden(&sim, tech) && !contact(&sim, &occupied, tech));
+    assert!(
+        occupied
+            .object(tech)
+            .unwrap()
+            .structure_art()
+            .unwrap()
+            .civilian_exterior
+            .is_none()
+    );
+    assert!(
+        occupied
+            .object(bunker)
+            .unwrap()
+            .structure_art()
+            .unwrap()
+            .civilian_exterior
+            .is_none()
+    );
+
+    // Only the far corner of the house is scouted.
+    sim.fog_mut_for_test()
+        .mark_visible_for_owner(viewer, 17, 21);
+    let scouted = capture(&mut sim);
+    let seen = scouted.object(house).unwrap();
+    assert!(!hidden(&sim, house) && !seen.seen.translucent_fog_concealed);
+    assert!(seen.structure_art().unwrap().civilian_exterior.is_none());
+    assert_eq!(SnapshotObject::owner(seen), enemy);
+    assert!(contact(&sim, &scouted, house));
+    assert_eq!(house_target(&sim, &scouted), Some(house));
+    sim.fog_mut_for_test()
+        .by_owner_mut_for_test()
+        .get_mut(&viewer)
+        .unwrap()
+        .clear_all_visible();
+    let lost = capture(&mut sim);
+    assert!(hidden(&sim, house));
+    assert_eq!(house_target(&sim, &lost), None);
+    assert_eq!(
+        lost.object(house)
+            .unwrap()
+            .structure_art()
+            .unwrap()
+            .civilian_exterior,
+        Some(neutral)
+    );
+
+    sim.change_owner(house, ally);
+    let friendly = capture(&mut sim);
+    assert!(!hidden(&sim, house));
+    assert!(
+        friendly
+            .object(house)
+            .unwrap()
+            .structure_art()
+            .unwrap()
+            .civilian_exterior
+            .is_none()
+    );
+    assert_eq!(SnapshotObject::owner(friendly.object(house).unwrap()), ally);
+    sim.house_alliances_mut_for_test().clear();
+    let former_ally = capture(&mut sim);
+    assert!(hidden(&sim, friend) && !contact(&sim, &former_ally, friend));
+    assert_eq!(
+        SnapshotObject::owner(former_ally.object(house).unwrap()),
+        neutral
+    );
+
+    // A real shroud still hides all unrevealed map art.
+    *sim.fog_mut_for_test() = FogState::new(64, 64);
+    sim.fog_mut_for_test()
+        .set_ground_bits_for_test(viewer, 2, 2, 0x08);
+    let shrouded = capture(&mut sim);
+    assert!(hidden(&sim, truck) && hidden(&sim, house));
+    assert!(
+        shrouded
+            .object(house)
+            .unwrap()
+            .structure_art()
+            .unwrap()
+            .civilian_exterior
+            .is_none()
+    );
+}

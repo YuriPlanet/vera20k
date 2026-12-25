@@ -2970,7 +2970,7 @@ fn phobos_mind_controlled_by_enemy(
 }
 
 /// Phobos `TechnoClass::IsInAir` for its AA/AG and target-type gates:
-/// `ObjectClass::IsInAir @ 0x005F6B90`, marked and at least two levels above
+/// Airborne targets are marked and at least two levels above
 /// the ground or bridge deck.
 fn phobos_is_in_air(
     candidate: &GameEntity,

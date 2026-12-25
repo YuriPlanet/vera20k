@@ -473,8 +473,8 @@ impl TargetFacts<'_> {
         }
     }
 
-    /// Phobos `MultiWeaponCanFire` calls `pTechno->IsInAir()` (`0x005F6B90`):
-    /// the same marked and two-level threshold as [`Self::is_high_flying`].
+    /// Multi-weapon selection uses the same marked and two-level threshold
+    /// as [`Self::is_high_flying`].
     pub fn is_in_air(&self) -> bool {
         self.is_high_flying()
     }
@@ -3900,9 +3900,7 @@ mod tests {
         );
     }
 
-    /// Phobos `MultiWeaponCanFire` tests `pTechno->IsInAir()` (`0x005F6B90`),
-    /// which is the same marked two-level threshold as the stock ladder's
-    /// high-flying test: a target below that threshold still uses an AG weapon.
+    /// A marked target below two levels still uses a ground weapon.
     #[test]
     fn phobos_multi_weapon_in_air_uses_high_flight_threshold() {
         let rules = RuleSet::from_ini(&IniFile::from_str(

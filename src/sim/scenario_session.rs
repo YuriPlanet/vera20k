@@ -917,6 +917,11 @@ pub struct ScenarioSession {
     /// (`0x0050166D`), and VERA's RA2 Mode enemy search, which then passes
     /// the computer's allies (`house_strategy::pick_enemy`).
     computer_slot_has_team: bool,
+    /// Scenario `StartingDropships`/`AllowableUnits`/`AllowableUnitMaximums`,
+    /// their running counts and every House's dropship loadouts (gamemd's
+    /// Scenario+0x34D0..0x350C and House `DropshipLoadouts`/`CurrentDropship`).
+    #[serde(default)]
+    dropship_loadouts: crate::sim::dropship_loadout::DropshipLoadouts,
     /// `[0xB779C4]`: OnGameStart's copy of the WOL channel's tournament
     /// value `+0x14`, or 2 in a clan room (`0x007A7D0E..0x007A7D49`). Its
     /// in-match readers all gate on GameMode 4 ([`Self::wol_tournament_game`]).
@@ -1197,6 +1202,18 @@ impl ScenarioSession {
         &self.game_options
     }
 
+    /// Skirmish and network players share the match's Fog of War choice.
+    /// Campaign maps keep their own discovery rules, including in replays.
+    pub fn uses_match_fog(&self) -> bool {
+        self.game_options.fog_of_war
+            && self.rule_policy.bootstrap().uses_multiplayer_rules()
+            && !self.rule_policy.uses_campaign_discovery()
+    }
+
+    pub fn uses_spy_sat_passes(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        rules.general.spy_sat_passes && self.uses_match_fog()
+    }
+
     pub const fn fog_regrow_timer(&self) -> CdTimer {
         self.fog_regrow_timer
     }
@@ -1215,6 +1232,14 @@ impl ScenarioSession {
 
     pub const fn binary_frame(&self) -> u32 {
         self.binary_frame
+    }
+
+    /// VERA: the frames the battle has run, [`Self::binary_frame`] less the
+    /// closed dropship loadout phase. What a map or a plan times from the
+    /// match's start counts these.
+    pub fn battle_frame(&self) -> u32 {
+        self.binary_frame
+            .saturating_sub(self.dropship_loadouts.phase_length())
     }
 
     // ---- Operations ------------------------------------------------------
@@ -1437,6 +1462,21 @@ impl ScenarioSession {
     }
     pub const fn execution_topology(&self) -> ExecutionTopology {
         self.game_mode.execution_topology()
+    }
+
+    /// One machine's skirmish against computer players. Only this session can
+    /// continue exactly from a checkpoint.
+    pub const fn is_offline_skirmish(&self) -> bool {
+        matches!(self.game_mode, ScenarioGameMode::Skirmish)
+    }
+
+    /// A match between lobby seats, offline or over a network. Campaign
+    /// missions keep their triggers and teams outside an action recording.
+    pub const fn is_battle(&self) -> bool {
+        matches!(
+            self.game_mode,
+            ScenarioGameMode::Skirmish | ScenarioGameMode::Lan | ScenarioGameMode::Wol
+        )
     }
 
     /// A fullscreen trigger movie can suspend only the local campaign session.
@@ -2297,6 +2337,12 @@ impl ScenarioSession {
         if s.input_locked {
             b"scenario-input-lock-v1".hash(hasher);
         }
+        // ScenarioClass::Compute_CRC folds StartingDropships; VERA folds the
+        // whole loadout owner, and only while a map turns it on.
+        if s.dropship_loadouts.enabled() {
+            b"scenario-dropship-loadouts-v1".hash(hasher);
+            s.dropship_loadouts.hash(hasher);
+        }
         if s.chrono_screen.active() {
             b"scenario-chrono-screen-v1".hash(hasher);
             s.chrono_screen.hash(hasher);
@@ -2538,6 +2584,29 @@ impl ScenarioSession {
         self.ice_growth = value as u8;
     }
 
+    /// The dropship loadout owner ([`crate::sim::dropship_loadout`]).
+    pub fn dropship_loadouts(&self) -> &crate::sim::dropship_loadout::DropshipLoadouts {
+        &self.dropship_loadouts
+    }
+
+    pub(crate) fn dropship_loadouts_mut(
+        &mut self,
+    ) -> &mut crate::sim::dropship_loadout::DropshipLoadouts {
+        &mut self.dropship_loadouts
+    }
+
+    /// `Read_INI_Basic`'s dropship keys (`0x0068A2AD..0x0068A6C8`) for a
+    /// freshly read scenario.
+    pub(crate) fn read_map_dropship_loadouts(
+        &mut self,
+        basic: &crate::map::basic::BasicSection,
+        rules: &crate::rules::ruleset::RuleSet,
+        house_types: &[(InternedId, &str)],
+    ) {
+        self.dropship_loadouts =
+            crate::sim::dropship_loadout::DropshipLoadouts::from_basic(basic, rules, house_types);
+    }
+
     /// Destination Basic policy, retained with the scenario across save/load.
     pub(crate) fn campaign_money_policy(&self) -> (crate::util::native_x87::NativeF64Bits, i32) {
         (
@@ -2586,6 +2655,7 @@ impl ScenarioSession {
             tiberium_spreads_flag: desc.tiberium_spreads_flag,
             harvester_immune: desc.harvester_immune,
             computer_slot_has_team: false,
+            dropship_loadouts: Default::default(),
             wol_tournament: 0,
             wol_squad_lists: Default::default(),
             fixed_alliance: false,

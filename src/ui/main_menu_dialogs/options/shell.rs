@@ -231,11 +231,11 @@ pub const fn show_mods_button(plan: MenuPlan, has_mods: bool) -> bool {
 /// stands on the tile above Back. None for a page the launcher reaches only
 /// through the older column.
 pub fn launcher_slide_column(category: Category) -> Option<(u32, bool)> {
-    launcher_slide_column_for(category, MenuPlan::full(), true)
+    launcher_slide_column_for(category, MenuPlan::standard(), true)
 }
 
 /// Same as [`launcher_slide_column`], reflecting the active [`MenuPlan`]'s
-/// visible right-rail subpages (`Keyboard`, `Profiles`, visible optional subpages)
+/// visible right-rail subpages (Keyboard, optional Profiles and settings pages)
 /// and whether `Mods` stands above `Main Menu`.
 pub fn launcher_slide_column_for(
     category: Category,
@@ -244,7 +244,7 @@ pub fn launcher_slide_column_for(
 ) -> Option<(u32, bool)> {
     match category {
         Category::LauncherMain => Some((
-            2 + plan.optional_options_subpage_count(),
+            1 + u32::from(plan.shows_profiles()) + plan.optional_options_subpage_count(),
             show_mods_button(plan, has_mods),
         )),
         Category::Enhancements
@@ -582,7 +582,7 @@ impl LauncherOptionsLayout {
     /// `RETAIL_SCALE`, or fitted where the panel is too short for the
     /// column ([`retail_column_fits`]).
     pub fn new(width: i32, height: i32, category: Category) -> Self {
-        Self::new_with_plan(width, height, category, MenuPlan::full(), true)
+        Self::new_with_plan(width, height, category, MenuPlan::standard(), true)
     }
 
     /// Same as [`Self::new`], applying the active [`MenuPlan`] and mod state.
@@ -608,7 +608,7 @@ impl LauncherOptionsLayout {
     /// panel moves. All four pages go wide together. None in a window that
     /// cannot hold the columns, and for a page the launcher does not show.
     pub fn wide(width: i32, height: i32, category: Category) -> Option<Self> {
-        Self::wide_with_plan(width, height, category, MenuPlan::full(), true)
+        Self::wide_with_plan(width, height, category, MenuPlan::standard(), true)
     }
 
     /// Same as [`Self::wide`], applying the active [`MenuPlan`] and mod state.
@@ -673,7 +673,7 @@ impl LauncherOptionsLayout {
 
     /// The same dialog scaled to fit the window.
     pub fn responsive(width: i32, height: i32, category: Category) -> Self {
-        Self::responsive_with_plan(width, height, category, MenuPlan::full(), true)
+        Self::responsive_with_plan(width, height, category, MenuPlan::standard(), true)
     }
 
     /// Same as [`Self::responsive`], applying the active [`MenuPlan`] and mod state.
@@ -846,7 +846,7 @@ impl LauncherOptionsLayout {
             ff_group,
             game_speed,
             window,
-            MenuPlan::full(),
+            MenuPlan::standard(),
         )
     }
 
@@ -1015,7 +1015,7 @@ impl LauncherOptionsLayout {
         scale: ShellScale,
         text_width: impl Fn(&str) -> u32,
     ) -> Self {
-        Self::esc_menu_with_plan(width, height, scale, MenuPlan::full(), text_width)
+        Self::esc_menu_with_plan(width, height, scale, MenuPlan::standard(), text_width)
     }
 
     /// Same as [`Self::esc_menu`], applying `plan` so Basic hides
@@ -1423,6 +1423,14 @@ impl OptionsDialogState {
         id: LauncherButton,
         layout: &LauncherOptionsLayout,
     ) -> Cow<'_, str> {
+        #[cfg(target_os = "horizon")]
+        if matches!(
+            id,
+            LauncherButton::Exit(LauncherParentResult::Keyboard) | LauncherButton::InGameKeyboard
+        ) && !crate::util::input_device::keyboard_present()
+        {
+            return Cow::Owned(crate::i18n::tr("VERA:Controller"));
+        }
         self.text(match id {
             LauncherButton::Exit(LauncherParentResult::Keyboard)
             | LauncherButton::InGameKeyboard => "GUI:Keyboard",
@@ -1652,6 +1660,12 @@ impl OptionsDialogState {
                 &v.left_support_power_scale,
                 |scale| scale.label(),
                 E::LeftSupportPowerScaleSelected,
+            ),
+            LauncherComboId::ChatBoxTopLeft => LauncherList::new(
+                super::ChatBoxTopLeft::CHOICES.to_vec(),
+                &v.chat_box_top_left,
+                |choice| choice.label(),
+                E::ChatBoxTopLeftSelected,
             ),
             LauncherComboId::Copilot => {
                 let choices = self.copilot_choices();
@@ -3476,6 +3490,81 @@ mod tests {
         }
     }
 
+    #[test]
+    fn chat_box_controls_fit_and_grey_until_enabled() {
+        use super::super::ChatBoxTopLeft;
+        for layout in [
+            LauncherOptionsLayout::responsive(800, 600, Category::Experimental),
+            LauncherOptionsLayout::responsive(1600, 900, Category::Experimental),
+            in_game((640, 480), Category::Experimental, false),
+            in_game((1920, 1080), Category::Experimental, false),
+        ] {
+            let chat_box = layout.checkbox_rect(LauncherCheckboxId::ChatBox).unwrap();
+            let top_left = layout.combo_rect(LauncherComboId::ChatBoxTopLeft).unwrap();
+            for other in [
+                layout.checkbox_rect(LauncherCheckboxId::BuildPerimeter),
+                layout.checkbox_rect(LauncherCheckboxId::LeftSupportPowerNumbers),
+                layout.combo_rect(LauncherComboId::LeftSupportPowerLayout),
+                layout.combo_rect(LauncherComboId::LeftSupportPowerScale),
+            ]
+            .into_iter()
+            .map(Option::unwrap)
+            {
+                assert!(disjoint(chat_box, other), "{chat_box:?} overlaps {other:?}");
+                assert!(disjoint(top_left, other), "{top_left:?} overlaps {other:?}");
+            }
+            assert!(disjoint(chat_box, top_left));
+            assert!(top_left.y + top_left.h <= layout.status_help.y);
+
+            // Off by default and greyed until the master switch is ticked; the
+            // list needs the chat box too.
+            let mut dialog = state();
+            dialog.select_category(Category::Experimental);
+            assert!(!dialog.shell_checkbox_checked(LauncherCheckboxId::ChatBox));
+            assert!(!dialog.checkbox_enabled(LauncherCheckboxId::ChatBox));
+            let wanted = dialog.shell_wanted(&layout);
+            let (_, node) = wanted
+                .iter()
+                .find(|(control, _)| {
+                    *control == Control::Setting(Setting::List(LauncherComboId::ChatBoxTopLeft))
+                })
+                .unwrap();
+            assert!(node.props.contains(&(Prop::Enabled, Value::Bool(false))));
+            dialog.shell_mouse_down(top_left.x + 5, top_left.y + top_left.h / 2, &layout);
+            assert!(dialog.shell_popup(&layout).is_none());
+
+            dialog.set_checkbox(LauncherCheckboxId::ExperimentalMaster, true);
+            dialog.shell_mouse_down(chat_box.x + 5, chat_box.y + chat_box.h / 2, &layout);
+            dialog.shell_mouse_up(chat_box.x + 5, chat_box.y + chat_box.h / 2, &layout);
+            assert!(dialog.shell_checkbox_checked(LauncherCheckboxId::ChatBox));
+            assert!(
+                dialog
+                    .drain_output()
+                    .events
+                    .contains(&LauncherOptionsEvent::Toggled(
+                        LauncherCheckboxId::ChatBox,
+                        true
+                    ))
+            );
+            dialog.shell_mouse_down(top_left.x + 5, top_left.y + top_left.h / 2, &layout);
+            let popup = dialog.shell_popup(&layout).unwrap();
+            assert_eq!(popup.combo, LauncherComboId::ChatBoxTopLeft);
+            assert!(
+                popup.rect.y + popup.rect.h <= layout.status_help.y,
+                "{:?} {:?} {:?}",
+                popup.rect,
+                top_left,
+                layout.status_help
+            );
+            let hidden = popup.row_rect(2);
+            dialog.shell_mouse_down(hidden.x + 4, hidden.y + hidden.h / 2, &layout);
+            assert_eq!(dialog.values.chat_box_top_left, ChatBoxTopLeft::Hidden);
+            assert!(dialog.drain_output().events.contains(
+                &LauncherOptionsEvent::ChatBoxTopLeftSelected(ChatBoxTopLeft::Hidden)
+            ));
+        }
+    }
+
     fn assert_build_perimeter_layout(layout: &LauncherOptionsLayout) {
         let perimeter = layout
             .checkbox_rect(LauncherCheckboxId::BuildPerimeter)
@@ -3619,6 +3708,37 @@ mod tests {
     }
 
     #[test]
+    fn standard_options_show_every_page_without_a_profile_picker_or_editor() {
+        for layout in [
+            LauncherOptionsLayout::new(640, 480, Category::LauncherMain),
+            LauncherOptionsLayout::responsive(800, 600, Category::LauncherMain),
+            LauncherOptionsLayout::wide(1920, 1080, Category::LauncherMain).unwrap(),
+        ] {
+            assert!(layout.combo_rect(LauncherComboId::Profile).is_none());
+            let description = Control::Label(PageLabel::ProfileDescription);
+            let profiles = LauncherButton::Exit(LauncherParentResult::Profiles);
+            let keyboard = LauncherButton::Exit(LauncherParentResult::Keyboard);
+            assert!(layout.rect(description).is_none());
+            assert!(layout.button_rect(profiles).is_none());
+            let mut previous = button(&layout, keyboard);
+            for page in [
+                Category::Enhancements,
+                Category::Experimental,
+                Category::Extensions,
+                Category::General,
+            ] {
+                let current = button(&layout, LauncherButton::Category(page));
+                assert!(current.y >= previous.y + previous.h);
+                previous = current;
+            }
+        }
+        assert_eq!(
+            launcher_slide_column(Category::LauncherMain),
+            Some((5, HAS_MODS))
+        );
+    }
+
+    #[test]
     fn launcher_profile_picker_stays_put_and_emits_only_a_new_selection() {
         use crate::ui::skirmish_shell::SkirmishProfileChoice;
         use crate::util::play_profiles::{ADVANCED_PROFILE_ID, DEFAULT_PROFILE_ID};
@@ -3701,7 +3821,13 @@ mod tests {
         use crate::ui::skirmish_shell::SkirmishProfileChoice;
 
         let mut dialog = state();
-        let layout = page(Category::LauncherMain);
+        let layout = LauncherOptionsLayout::new_with_plan(
+            800,
+            600,
+            Category::LauncherMain,
+            MenuPlan::full(),
+            true,
+        );
         dialog.set_profile_choices(
             (0..15)
                 .map(|i| SkirmishProfileChoice {

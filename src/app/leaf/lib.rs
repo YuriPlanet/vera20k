@@ -131,6 +131,8 @@ pub mod app {
         pub mod autosave;
         #[cfg(any(target_os = "android", test, feature = "test-support"))]
         pub mod chat_hint;
+        #[cfg(target_os = "horizon")]
+        pub mod controller;
         pub mod intro_play;
         pub mod keyboard;
         pub mod options;

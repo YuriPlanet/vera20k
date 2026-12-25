@@ -221,6 +221,12 @@ pub fn restore_replay_startup(
 }
 
 impl Simulation {
+    /// Take the seed a loaded match went on with, before its saved world
+    /// replaces this one, which was rebuilt from the match's first seed.
+    pub fn resume_loaded_seed(&mut self, seed: u64) {
+        self.session.record_random_seed(seed);
+    }
+
     /// Init_Random_Number_System52FC20. The caller supplies the resolved
     /// clock/override seed. Both Scenario and this simulation's Main are
     /// reseeded; MapGen is untouched.

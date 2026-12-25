@@ -775,15 +775,18 @@ impl Simulation {
             if rules.phobos()
                 && let Some(weapon) = warp_out_weapon.as_deref()
             {
-                sim.detonate_weapon_at_object(
+                if let Some(hit) = crate::sim::world::sim_combat_commit::self_detonation(
+                    &sim.substrate.entities,
+                    &mut sim.interner,
+                    sim.map.resolved_terrain.as_ref(),
                     stable_id,
                     weapon,
                     None,
                     crate::sim::projectile::ProjectileDetonationReason::WarpWeapon,
                     rules,
-                    overlay_registry,
-                    &mut ctx.effects,
-                );
+                ) {
+                    sim.commit_projectile_detonations(rules, overlay_registry, &[hit], &mut ctx.effects);
+                }
             }
             if rules.phobos() {
                 warp_distance = sim.substrate.entities.get_with_status(stable_id).and_then(
@@ -955,15 +958,18 @@ impl Simulation {
                     let damage = use_distance.then(|| {
                         warp_distance.unwrap_or(0) / crate::util::lepton::LEPTONS_PER_CELL_I32
                     });
-                    sim.detonate_weapon_at_object(
+                    if let Some(hit) = crate::sim::world::sim_combat_commit::self_detonation(
+                        &sim.substrate.entities,
+                        &mut sim.interner,
+                        sim.map.resolved_terrain.as_ref(),
                         stable_id,
                         &weapon,
                         damage,
                         crate::sim::projectile::ProjectileDetonationReason::WarpWeapon,
                         rules,
-                        overlay_registry,
-                        &mut ctx.effects,
-                    );
+                    ) {
+                        sim.commit_projectile_detonations(rules, overlay_registry, &[hit], &mut ctx.effects);
+                    }
                 }
             }
         }

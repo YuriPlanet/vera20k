@@ -184,11 +184,18 @@ impl Simulation {
     /// weak/derived identities, and reconstructs skipped indexes in dependency
     /// order.
     pub fn restore_after_snapshot_load(&mut self) -> Result<(), SnapshotRestoreError> {
-        let retain_continuation = retains_snapshot_continuation(&self.session);
+        self.restore_snapshot_references(retains_snapshot_continuation(&self.session))
+    }
+
+    pub(super) fn restore_snapshot_references(
+        &mut self,
+        retain_continuation: bool,
+    ) -> Result<(), SnapshotRestoreError> {
         // Wasm extension modules come back with their memory and globals;
         // no module code runs.
         self.restore_ext_modules_after_load()
             .map_err(SnapshotRestoreError::ExtModule)?;
+        self.restore_fuel_speed();
         for (_, entity) in self.substrate.entities.iter_sorted() {
             if !entity.seldom.type_facts.foundation().valid() {
                 return Err(SnapshotRestoreError::InvalidFoundation {
@@ -524,7 +531,13 @@ impl Simulation {
         overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry,
         prepare_terrain_assets: Option<&mut SnapshotTerrainAssetPreparation<'_>>,
     ) -> Result<SnapshotMapRestoreOutput, SnapshotRestoreError> {
-        self.restore_map_authority_after_load(rules, overlay_registry, prepare_terrain_assets, None)
+        self.restore_map_authority_after_load(
+            rules,
+            overlay_registry,
+            prepare_terrain_assets,
+            None,
+            retains_snapshot_continuation(&self.session),
+        )
     }
 
     /// Player-file load: the saved Cell Land values replace the map's, and the
@@ -542,15 +555,17 @@ impl Simulation {
             overlay_registry,
             prepare_terrain_assets,
             Some(saved_land),
+            retains_snapshot_continuation(&self.session),
         )
     }
 
-    fn restore_map_authority_after_load(
+    pub(super) fn restore_map_authority_after_load(
         &mut self,
         rules: &crate::rules::ruleset::RuleSet,
         overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry,
         prepare_terrain_assets: Option<&mut SnapshotTerrainAssetPreparation<'_>>,
         saved_land: Option<crate::map::resolved_terrain::SavedCellLandValues>,
+        retain_continuation: bool,
     ) -> Result<SnapshotMapRestoreOutput, SnapshotRestoreError> {
         self.validate_type_tech_levels(rules)?;
         for (id, name, _) in self.voxel_type_damage_identity_entries() {
@@ -834,7 +849,7 @@ impl Simulation {
             .as_ref()
             .expect("validated overlay cache")
             .occupied_entries();
-        let native_tiberium_stats = if retains_snapshot_continuation(&self.session) {
+        let native_tiberium_stats = if retain_continuation {
             crate::sim::ore_growth::NativeTiberiumRebuildStats::default()
         } else {
             rebuild_native_tiberium_queues_after_snapshot_load(

@@ -480,14 +480,17 @@ impl OverlayAtlas {
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
         on: bool,
+        far: bool,
     ) {
         let Some(twin) = self.hd.as_mut() else {
             return;
         };
+        let (on, own_cover) = (twin.draws(on, far), twin.own_cover());
         let indices = &self.texture.source_indices;
-        twin.bind(device, queue, &mut self.texture.bind_group, on, |hd| {
-            batch.create_picture_hd_binding(device, hd, indices, None)
+        let bound = twin.bind(device, queue, &mut self.texture.bind_group, on, |hd| {
+            batch.create_twin_binding(device, hd, indices, own_cover)
         });
+        self.texture.own_cover = bound && own_cover;
     }
 
     /// VERA-only, experimental: a number that changes whenever the HD
@@ -2117,6 +2120,8 @@ fn pack_overlay_sprites(
                 [atlas_width, atlas_height],
                 pictures,
                 [255, 0, 255],
+                true,
+                mip_levels,
             )
         })
         .flatten();

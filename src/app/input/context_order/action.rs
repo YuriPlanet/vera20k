@@ -50,6 +50,18 @@ pub enum OrderModifier {
     Shift,
 }
 
+impl OrderModifier {
+    /// A plain contact order fires at the estimated ground cell. Existing
+    /// movement commands and explicit modifier keys keep their meaning.
+    pub fn at_contact(self, mode: crate::app::types::OrderMode) -> Self {
+        if self == Self::Normal && mode == crate::app::types::OrderMode::Move {
+            Self::ForceFire
+        } else {
+            self
+        }
+    }
+}
+
 /// Resolve the retail modifier verb from the three held-key states.
 ///
 /// Ordering mirrors the binary: the Ctrl+Shift chord is tested against the raw

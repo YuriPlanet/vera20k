@@ -63,6 +63,50 @@ use crate::sim::world::sim_object_admission::admit_wave;
 use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
 use crate::sim::world::techno_ai::wave_update_context;
 
+/// Grinding and warp weapons detonate at their owner. The caller commits
+/// the resulting hit through the normal projectile damage path.
+pub(crate) fn self_detonation(
+    entities: &EntityStore,
+    interner: &mut StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    object_id: u64,
+    weapon_name: &str,
+    damage_override: Option<i32>,
+    reason: crate::sim::projectile::ProjectileDetonationReason,
+    rules: &RuleSet,
+) -> Option<crate::sim::projectile::ProjectileDetonation> {
+    let weapon = rules.weapon(weapon_name)?;
+    let warhead_name = weapon.warhead.as_deref()?;
+    let (object, object_status) = entities.get_with_status(object_id)?;
+    let impact = crate::sim::movement::ground_pose::object_get_coords(
+        object,
+        object_status.on_bridge(),
+        terrain,
+    );
+    let owner = object.owner();
+    let warhead_ref = interner.intern(warhead_name);
+    let weapon_ref = interner.intern(&weapon.id);
+    let projectile = weapon
+        .projectile
+        .as_deref()
+        .map(|name| interner.intern(name));
+    Some(crate::sim::projectile::ProjectileDetonation {
+        projectile_id: object_id,
+        source_id: object_id,
+        target: crate::sim::projectile::ProjectileTarget::Entity(object_id),
+        impact: ProjectileCoord::new(impact.x, impact.y, impact.z),
+        payload: crate::sim::projectile::ProjectilePayload::new(
+            damage_override.unwrap_or(weapon.damage),
+            warhead_ref,
+            projectile,
+            weapon.bright,
+        )
+        .with_installed_weapon(Some(weapon_ref))
+        .with_source_house(Some(owner)),
+        reason,
+    })
+}
+
 impl Simulation {
     /// The live CellClass level of a cell in the terrain the simulation owns,
     /// or `None` without terrain or off the map. Bridge-body and cliff writes
@@ -403,60 +447,6 @@ impl Simulation {
             crate::sim::combat::receiver_fixture::observe_fire_visit(self, id, "return");
         }
         receipt
-    }
-
-    /// Phobos `TechnoExt::FireWeaponAtSelf` / `WeaponTypeExt::DetonateAt`:
-    /// build an instant bullet at the object and detonate it there, targeting
-    /// the object itself (`source_id` and target both that object, house its
-    /// owner). Grinding and Warp weapons share this one owner.
-    pub(crate) fn detonate_weapon_at_object(
-        &mut self,
-        object_id: u64,
-        weapon_name: &str,
-        damage_override: Option<i32>,
-        reason: crate::sim::projectile::ProjectileDetonationReason,
-        rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(weapon) = rules.weapon(weapon_name) else {
-            return;
-        };
-        let Some(warhead_name) = weapon.warhead.as_deref() else {
-            return;
-        };
-        let Some((object, object_status)) = self.substrate.entities.get_with_status(object_id)
-        else {
-            return;
-        };
-        let impact = crate::sim::movement::ground_pose::object_get_coords(
-            object,
-            object_status.on_bridge(),
-            self.map.resolved_terrain.as_ref(),
-        );
-        let owner = object.owner();
-        let warhead_ref = self.interner.intern(warhead_name);
-        let weapon_ref = self.interner.intern(&weapon.id);
-        let projectile = weapon
-            .projectile
-            .as_deref()
-            .map(|name| self.interner.intern(name));
-        let detonation = crate::sim::projectile::ProjectileDetonation {
-            projectile_id: object_id,
-            source_id: object_id,
-            target: crate::sim::projectile::ProjectileTarget::Entity(object_id),
-            impact: ProjectileCoord::new(impact.x, impact.y, impact.z),
-            payload: crate::sim::projectile::ProjectilePayload::new(
-                damage_override.unwrap_or(weapon.damage),
-                warhead_ref,
-                projectile,
-                weapon.bright,
-            )
-            .with_installed_weapon(Some(weapon_ref))
-            .with_source_house(Some(owner)),
-            reason,
-        };
-        self.commit_projectile_detonations(rules, overlay_registry, &[detonation], effects);
     }
 
     /// Commit completed detonations through the Bullet receiver chain: a

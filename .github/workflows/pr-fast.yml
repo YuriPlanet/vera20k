@@ -56,6 +56,26 @@ jobs:
             python -m tools.pr_fast_plan --all --github-output "$GITHUB_OUTPUT"
           fi
 
+  code-index:
+    name: Code index summary
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Summarize affected code in this run
+        run: |
+          python -m tools.code_index --no-cache pr-assess --pr-merge-head \
+            --summary-out "$GITHUB_STEP_SUMMARY"
+
   quick-checks:
     name: Quick checks
     needs: plan

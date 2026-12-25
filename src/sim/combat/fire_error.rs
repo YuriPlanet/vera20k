@@ -1582,8 +1582,7 @@ pub fn weapon_value(facts: &FireFacts, query: &mut impl FireQuery) -> i32 {
     )
 }
 
-/// `TechnoClass::GetWeaponDamageValue(-1) @ 0x006F3970` with Phobos hook
-/// `0x6F398E` at entry. The stock ladder is Damage + AmbientDamage of the
+/// Default weapon damage. Retail adds Damage and AmbientDamage of the
 /// current weapon for a non-gattling `TurretCount` type, else the truncated
 /// average over the non-empty slots 0 and 1. With Phobos on, the hook returns
 /// its type-level `CombatDamages` average unless the building can occupy fire

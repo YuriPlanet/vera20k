@@ -40,7 +40,7 @@ fn main() {
     if !browser && std::env::var_os("VERA20K_LANGUAGE_FOLDER").is_none() {
         println!("cargo::rustc-cfg=packed_fonts");
     }
-    if browser || target_os == "android" {
+    if browser || target_os == "android" || target_os == "horizon" {
         println!("cargo::rustc-cfg=picture_budget");
     }
 }

@@ -81,6 +81,8 @@ pub struct TileAtlas {
     /// VERA's HD art terrain (`render::hd_terrain::RgbaTwin`), when this
     /// start has a pack with tiles.
     hd: Option<crate::render::hd_terrain::RgbaTwin>,
+    /// VERA's HD art ground (`render::hd_ground`), when the pack has one.
+    ground: Option<crate::render::hd_ground::HdGround>,
 }
 
 impl TileAtlas {
@@ -99,6 +101,9 @@ impl TileAtlas {
         let Some(twin) = self.hd.as_mut() else {
             return;
         };
+        // Below 1x, keep the native tile mips. They exclude slope filler
+        // even when a partial pack provides custom outlines for objects.
+        // Ground materials have their own zoom and independent binding.
         let depth = &self.depth_texture_view;
         twin.bind(device, queue, &mut self.zdepth_bind_group, on, |hd| {
             batch.create_zdepth_hd_bind_group(device, hd, depth)
@@ -108,9 +113,34 @@ impl TileAtlas {
     /// VERA-only, experimental: a number that changes whenever the HD
     /// twin's art changes under `zdepth_bind_group` (`RgbaTwin::generation`).
     pub fn hd_generation(&self) -> u64 {
-        self.hd
+        let twin = self
+            .hd
             .as_ref()
-            .map_or(0, crate::render::hd_terrain::RgbaTwin::generation)
+            .map_or(0, crate::render::hd_terrain::RgbaTwin::generation);
+        let ground = self
+            .ground
+            .as_ref()
+            .map_or(0, crate::render::hd_ground::HdGround::generation);
+        twin.wrapping_add(ground << 32)
+    }
+
+    /// VERA-only: whether this frame's ground draws from the pack's materials
+    /// (`on`: HD art is on), at every zoom (`hd_ground::HdGround::update`).
+    pub fn update_ground(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        batch: &BatchRenderer,
+        on: bool,
+    ) {
+        if let Some(ground) = self.ground.as_mut() {
+            ground.update(device, queue, batch, on);
+        }
+    }
+
+    /// VERA-only: HD art's ground, when the pack has one for this map.
+    pub fn ground(&self) -> Option<&crate::render::hd_ground::HdGround> {
+        self.ground.as_ref()
     }
 
     /// Look up UV and rendering data for a tile. Returns None if not in the atlas.
@@ -151,6 +181,7 @@ pub fn build_atlas(
             mip_levels: 1,
             uv_map: LookupMap::default(),
             hd: None,
+            ground: None,
         };
     }
 
@@ -229,6 +260,8 @@ pub fn build_atlas(
         (width as u64 * height as u64) as f64 / 1024.0,
     );
 
+    let ground =
+        crate::render::hd_ground::HdGround::new(device, &base_rgba, [width, height], &pictures);
     // The HD twin hashes unmodified 1x tile bytes (`hd_terrain::RgbaTwin`).
     let hd = preserve_hd_headroom
         .then(|| {
@@ -238,6 +271,8 @@ pub fn build_atlas(
                 [width, height],
                 pictures,
                 [255, 0, 255],
+                false,
+                mip_levels,
             )
         })
         .flatten();
@@ -249,6 +284,7 @@ pub fn build_atlas(
         mip_levels,
         uv_map,
         hd,
+        ground,
     }
 }
 
@@ -397,10 +433,9 @@ fn create_r8_texture(
     width: u32,
     height: u32,
 ) -> wgpu::TextureView {
-    use wgpu::util::DeviceExt;
-    let texture = device.create_texture_with_data(
-        queue,
-        &wgpu::TextureDescriptor {
+    #[cfg(target_os = "horizon")]
+    {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
             texture_binding_view_dimension: None,
             label: Some("Tile Depth Atlas R8"),
             size: wgpu::Extent3d {
@@ -412,13 +447,47 @@ fn create_r8_texture(
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::R8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
-        },
-        wgpu::util::TextureDataOrder::LayerMajor,
-        data,
-    );
-    texture.create_view(&Default::default())
+        });
+        crate::render::batch::write_texture_level_chunked_horizon(
+            device,
+            queue,
+            &texture,
+            0,
+            width,
+            height,
+            1,
+            data,
+            "Tile Depth Atlas R8",
+        );
+        texture.create_view(&Default::default())
+    }
+    #[cfg(not(target_os = "horizon"))]
+    {
+        use wgpu::util::DeviceExt;
+        let texture = device.create_texture_with_data(
+            queue,
+            &wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
+                label: Some("Tile Depth Atlas R8"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::R8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            data,
+        );
+        texture.create_view(&Default::default())
+    }
 }
 
 /// Copy tile depth bytes (R8) into the depth atlas buffer at position (px, py).
@@ -1069,12 +1138,22 @@ mod tests {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            batch.draw_with_buffer_zdepth(
-                &mut pass,
-                &atlas.zdepth_bind_group,
-                &buffer,
-                instances.len() as u32,
-            );
+            let count = instances.len() as u32;
+            match atlas.ground().and_then(|ground| ground.draw()) {
+                Some(ground) => batch.draw_ground_range(
+                    &mut pass,
+                    ground,
+                    &atlas.zdepth_bind_group,
+                    &buffer,
+                    0..count,
+                ),
+                None => batch.draw_with_buffer_zdepth(
+                    &mut pass,
+                    &atlas.zdepth_bind_group,
+                    &buffer,
+                    count,
+                ),
+            }
         }
         let readback = crate::render::frame_readback::PendingTextureReadback::encode(
             device, &mut encoder, &color, format, size[0], size[1],
@@ -1110,6 +1189,101 @@ mod tests {
             z_adjust,
             palette_light,
             ..Default::default()
+        }
+    }
+
+    /// HD art's ground (`hd_ground`): a planned tile draws its material's
+    /// colour times its shade, at every zoom; a tile the pack does not know,
+    /// and the part a plan leaves out, keep the tile's own pixels, and the
+    /// cutout stays the tile's.
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    #[ignore = "requires a GPU adapter"]
+    fn gpu_hd_ground_draws_materials_where_the_plan_says() {
+        let (device, queue) = test_gpu();
+        let mut batch =
+            BatchRenderer::new_with_device(&device, &queue, wgpu::TextureFormat::Bgra8UnormSrgb);
+        let key = |tile_id| TileKey {
+            tile_id,
+            sub_tile: 0,
+            variant: 0,
+        };
+        let tiles: HashMap<TileKey, TileImage> = [(1, [200, 40, 40]), (2, [40, 40, 200])]
+            .into_iter()
+            .map(|(id, colour)| (key(id), diamond_tile(60, 30, |_, _| colour, [0; 3])))
+            .collect();
+        let mut atlas = build_atlas(&device, &queue, &batch, &tiles);
+        let page = [atlas.texture.width, atlas.texture.height];
+        let origin = |id| {
+            let uv = atlas.get_uv(key(id)).unwrap().uv_origin;
+            [0, 1].map(|axis| (uv[axis] * page[axis] as f32).round() as u32)
+        };
+
+        let temp = crate::assets::asset_manager::test_support::TestDirectory::new("hd-ground");
+        let dir = temp.path();
+        let picture = |name: &str, side: u32, colour: [u8; 4]| {
+            image::RgbaImage::from_pixel(side, side, image::Rgba(colour))
+                .save(dir.join(name))
+                .unwrap();
+        };
+        picture("grass.png", 2048, [60, 160, 60, 128]);
+        picture("waves.png", 1024, [128, 128, 128, 128]);
+        // All grass at three quarters light, but for a corner left out.
+        image::RgbaImage::from_fn(60, 30, |x, _| {
+            image::Rgba([if x < 40 { 255 } else { 0 }, 0, 0, 96])
+        })
+        .save(dir.join("plans_t.png"))
+        .unwrap();
+        std::fs::write(
+            dir.join("plans_t.tsv"),
+            "00000000000000aa\t0\t0\t60\t30\tgrass\n",
+        )
+        .unwrap();
+        let known = [(origin(1), [60, 30], 0xaa), (origin(2), [60, 30], 0xbb)];
+        atlas.ground =
+            crate::render::hd_ground::HdGround::loaded(&device, &queue, &batch, dir, page, &known);
+        assert!(
+            atlas
+                .ground
+                .as_ref()
+                .is_some_and(|ground| ground.draw().is_some())
+        );
+
+        let light = crate::render::palette_light::PaletteLight::default();
+        let instances = [
+            tile_instance(&atlas, key(1), [0.0, 0.0], 0.0, light),
+            tile_instance(&atlas, key(2), [60.0, 0.0], 0.0, light),
+        ];
+        let near = |pixel: [u8; 4], colour: [i32; 3]| {
+            (0..3).all(|c| (i32::from(pixel[c]) - colour[c]).abs() <= 6)
+        };
+        for zoom in [1.0, 1.5, 2.0] {
+            let size = [(120.0 * zoom) as u32, (30.0 * zoom) as u32];
+            let pixels = render_tile_instances(
+                &device, &queue, &mut batch, &atlas, &instances, size, [0.0; 2], zoom,
+            );
+            let at =
+                |x: f32, y: f32| pixels[((y * zoom) as u32 * size[0] + (x * zoom) as u32) as usize];
+            assert!(
+                near(at(25.5, 15.5), [45, 120, 45]),
+                "grass at {zoom}: {:?}",
+                at(25.5, 15.5)
+            );
+            assert!(
+                near(at(50.5, 15.5), [200, 40, 40]),
+                "left out at {zoom}: {:?}",
+                at(50.5, 15.5)
+            );
+            assert!(
+                near(at(90.5, 15.5), [40, 40, 200]),
+                "unknown at {zoom}: {:?}",
+                at(90.5, 15.5)
+            );
+            assert!(
+                near(at(1.5, 1.5), [0, 0, 0]),
+                "cutout at {zoom}: {:?}",
+                at(1.5, 1.5)
+            );
         }
     }
 

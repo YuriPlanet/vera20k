@@ -11,6 +11,23 @@ use crate::rules::weapon_type::WeaponType;
 
 use super::{RuleSet, TypeHandle};
 
+/// These five retail defenses opt out of the Behind marker (#6431). Check
+/// the art and footprint too, since mods can reuse the building IDs.
+fn is_stock_defense_turret(obj: &ObjectType) -> bool {
+    let (turret, foundation) = match obj.id.as_str() {
+        "YAGGUN" => ("YAGGUN", "1x1"),
+        "NALASR" => ("LASER", "1x1"),
+        "NAFLAK" => ("FLAKTUR", "1x1"),
+        "NASAM" => ("SAM", "1x1"),
+        "GTGCAN" => ("GTGCANTUR", "2x2"),
+        _ => return false,
+    };
+    obj.has_turret
+        && obj.turret_anim.as_deref() == Some(turret)
+        && obj.image == obj.id
+        && obj.foundation == foundation
+}
+
 impl RuleSet {
     /// Whether Kratos plays once the fixed ART snapshot `art` is installed:
     /// the same ART-only automatic switch [`Self::install_art_data`] applies
@@ -57,6 +74,7 @@ impl RuleSet {
         // Projectile ART is already projected from the per-pass registry owner.
         // A final-image reread here would lose omission/cache/default semantics.
         let ai_base_spacing = self.ai_base_spacing;
+        let fix_turret_markers = self.fixes_original_bugs();
         let mut dock_patched: u32 = 0;
         let mut buildings_checked: u32 = 0;
         for obj in self.object_list.iter_mut() {
@@ -76,6 +94,11 @@ impl RuleSet {
             }
             buildings_checked += 1;
             obj.hidden_occupancy = art.building_hidden_occupancy_profile(&obj.id, art_key);
+            // Keep the cell's self-cover check and the local Show Hidden
+            // option intact. Only marker eligibility changes.
+            if fix_turret_markers && is_stock_defense_turret(obj) {
+                obj.can_be_hidden = true;
+            }
             obj.project_phobos_aircraft_docking_dir_default_to_pose_dir(art);
             // +EF0 and ToOverlay are supplied by the sole pass owner in
             // from_processed_rules. Repeating461225 here changes late
