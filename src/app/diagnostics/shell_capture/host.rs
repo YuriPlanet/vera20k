@@ -1116,6 +1116,10 @@ pub trait ShellCaptureHost {
     fn owners(&self) -> ShellCaptureOwners<'_>;
     fn owners_mut(&mut self) -> ShellCaptureOwnersMut<'_>;
     fn dispatch(&mut self, command: ShellCaptureCommand) -> Result<ShellCaptureReply>;
+
+    /// Whether the root shell's match state still holds an open dropship
+    /// loadout screen (capture waits out the loadout phase).
+    fn dropship_screen_open(&self) -> bool;
 }
 
 /// Internal typed dispatch wrappers used across `shell_capture` modules.

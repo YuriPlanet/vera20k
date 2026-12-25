@@ -944,10 +944,16 @@ fn load_with_inputs(
         slot_launch.map_or(0, |launch| launch.session().mod_ai_slots.len()),
         native_rules_owner.personal_rules().automation_allowed(),
     )?;
+    // VERA: a dropship loadout brings the engine's own dropship along.
+    let with_dropship = crate::map::default_dropship::added_to(
+        &map.ini,
+        std::iter::once(native_rules_owner.selected_rules_root()).chain(rules_prefix.named_rules()),
+    );
+    let map_ini = with_dropship.as_ref().unwrap_or(&map.ini);
     let (scenario_rules, _) = native_rules_owner
         .load_scenario_with_ext_rules(
             rules_prefix,
-            &map.ini,
+            map_ini,
             None::<(
                 &crate::rules::ini_parser::IniFile,
                 fn(crate::rules::ruleset::RuleSet),
@@ -974,7 +980,7 @@ fn load_with_inputs(
             .unwrap_or_else(|| game_mode.stock_rule_policy_for_bootstrap(construction, mode_class))
     };
     let team_ai_registry =
-        crate::rules::team_ai_ini::TeamAiIniRegistry::load_retail(&assets, &map.ini, rule_policy)?;
+        crate::rules::team_ai_ini::TeamAiIniRegistry::load_retail(&assets, map_ini, rule_policy)?;
     let theater = theater::load_scenario_theater(assets, &map.header.theater, &map.ini, false)
         .map_err(|error| format!("{error:#}"))?
         .ok_or_else(|| format!("load theater {}", map.header.theater))?;

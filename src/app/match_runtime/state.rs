@@ -73,6 +73,8 @@ pub(crate) struct MatchState {
     /// frame remains visible but simulation is frozen; its destination is
     /// committed only after the retail fade/voice-wait sequence completes.
     pub(crate) scenario_exit: Option<crate::app::match_runtime::scenario_exit::ScenarioExitCascade>,
+    /// Draft and art for TS `Dropship_Screen` (0x004B6C30); absent after Continue.
+    pub(crate) dropship_screen: Option<crate::app::dropship_screen::DropshipScreen>,
     /// Match elapsed wall time for the retail score screen. App-local and never
     /// serialized, hashed, or read by deterministic simulation.
     pub(crate) scenario_elapsed_clock: crate::app::match_runtime::frame_pacer::ScenarioElapsedClock,
@@ -442,9 +444,45 @@ impl MatchState {
         self.control.debug_pause() || self.local_paused_excluding_debug_pause()
     }
 
+    /// The `paused` and `menu_open` the frame decision reads. Offline, the
+    /// loadout screen over its phase lets frames run, as online: the phase
+    /// holds the world itself and counts the countdowns. Presentation, the
+    /// Sidebar clocks and every other reader still see the menu's pause.
+    pub(crate) fn frame_pause_inputs(&self) -> (bool, bool) {
+        if !self.session_mode().is_network() && self.dropship_phase_under_screen() {
+            let paused = self.control.debug_pause()
+                || self.local_pause_with_menu(false)
+                || self.multiplayer_paused();
+            (paused, false)
+        } else {
+            (self.paused(), self.menus.is_open())
+        }
+    }
+
+    /// Whether the loadout screen is on top over a running loadout phase:
+    /// offline, the in-game menu over it pauses the countdown too.
+    fn dropship_phase_under_screen(&self) -> bool {
+        self.menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::DropshipLoadout
+            && self.choosing_dropship_loadout()
+    }
+
+    /// Whether the player's loadout screen is open, also under the in-game
+    /// menu, over a running loadout phase.
+    pub(crate) fn choosing_dropship_loadout(&self) -> bool {
+        self.dropship_screen.is_some()
+            && self
+                .sim_runtime
+                .runtime()
+                .is_some_and(|runtime| runtime.simulation.dropship_phase_pending_or_active())
+    }
+
     fn local_paused_excluding_debug_pause(&self) -> bool {
+        self.local_pause_with_menu(self.menus.is_open())
+    }
+
+    fn local_pause_with_menu(&self, menu_open: bool) -> bool {
         local_pause_excluding_debug_pause(
-            self.menus.is_open(),
+            menu_open,
             self.match_presentation.effects().narrative_sync().pending(),
             self.control.spectate_hold(),
             self.control.spectate_pause(),

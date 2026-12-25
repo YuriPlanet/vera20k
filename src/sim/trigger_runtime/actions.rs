@@ -523,6 +523,14 @@ impl Simulation {
             | ACTION_CLEAR_GLOBAL
             | ACTION_SET_LOCAL
             | ACTION_CLEAR_LOCAL => self.execute_trigger_team_action(input, effects, frame_effects),
+            // Phobos PR 2270's action, only while Phobos plays, or with VERA
+            // `DropshipDelivery=Trigger`.
+            901 if rules.phobos()
+                || rules.general.dropship_delivery
+                    == crate::rules::ruleset::general::DropshipDeliveryMode::Trigger =>
+            {
+                self.execute_trigger_team_action(input, effects, frame_effects)
+            }
             52 | 60 | 61 | 62 | 111 => {
                 self.execute_building_tag_action(input, effects, frame_effects)
             }
@@ -1377,6 +1385,27 @@ impl Simulation {
                         matches!(action.kind, ACTION_SET_GLOBAL | ACTION_SET_LOCAL),
                     );
                 }
+            }
+            // Phobos PR 2270 action 901, Create Dropship Loadout Transport:
+            // `901,1,TeamType,DropshipIndex,OverwriteOwner,OwnerIndex,PersistentCargo,A`
+            // (`TActionExt::CreateDropshipLoadoutTransport`).
+            901 => {
+                let Some(DefinitionReference::Team(team)) = reference else {
+                    return Some(true);
+                };
+                let team_id = self
+                    .interner
+                    .intern(&self.trigger_runtime.tables().team_types[team]);
+                let param = |index: usize| action.params.get(index).map_or(0, |v| crt_atoi(v));
+                return Some(self.dropship_transport(
+                    team_id,
+                    param(2),
+                    param(5) == 1,
+                    (param(3) == 1).then(|| param(4)),
+                    rules,
+                    overlay_registry,
+                    frame_effects,
+                ));
             }
             _ => return Some(false), // routed only execute_trigger_team_action
         }

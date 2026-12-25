@@ -99,6 +99,16 @@ impl App {
             {
                 Self::screen_wheel_in_game_options(state, lines);
             }
+            ScreenPage::InGameShell(InGameMenuState::DropshipLoadout) => {
+                // PR 2270: the wheel scrolls the unit list.
+                let size = [
+                    state.renderer.render_width(state.frontend.chrome.screen()) as i32,
+                    state.renderer.render_height(state.frontend.chrome.screen()) as i32,
+                ];
+                if let Some(screen) = state.match_state.dropship_screen.as_mut() {
+                    screen.wheel(lines, size);
+                }
+            }
             ScreenPage::InGameShell(_) | ScreenPage::Battlefield
                 if !state.match_state.paused() && !state.match_state.is_input_locked() =>
             {

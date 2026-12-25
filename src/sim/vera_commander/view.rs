@@ -678,7 +678,7 @@ impl View {
         }
         let map_size = (sim.fog().width(), sim.fog().height());
         Some(Self {
-            frame: sim.session().binary_frame(),
+            frame: sim.session().battle_frame(),
             owner,
             enemies: relations.enemies,
             own,
