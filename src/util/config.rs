@@ -707,6 +707,7 @@ impl GameConfig {
             "VERA20K_INPUT_DELAY_TICKS",
             "VERA20K_EXTRA_ANIMATIONS",
             "VERA20K_TRANSLUCENT_FOG",
+            "VERA20K_FOG_HIDES_OBJECTS",
             "VERA20K_HIGH_TERRAIN_BUILDING_LIFT",
             "VERA20K_PAUSE_ON_FOCUS_LOSS",
         ] {
@@ -975,6 +976,7 @@ mod tests {
     #[test]
     fn fog_object_concealment_keeps_match_visibility_and_can_use_classic_shading() {
         let f = ConfigFixture::new();
+        std::fs::write(f.0.join("launch/VERA.INI"), "").unwrap();
         let mut graphics = f.load().unwrap().graphics;
         assert!(!graphics.fog_hides_objects);
         assert!(graphics.translucent_shroud(true));
