@@ -53,6 +53,22 @@ beforeEach(() => {
 });
 
 describe('Game Options editor', () => {
+  it('does not expose the retired Original AI checkbox from an older engine', async () => {
+    call.mockResolvedValueOnce({ ...initial, rows: [
+      ...initial.rows,
+      { id: 'OriginalAi', label: 'Original AI', page: 'Gameplay', kind: 'toggle', value: true },
+      { id: 'BuildingProductionQueue', label: 'Building queue', page: 'Gameplay', kind: 'toggle', value: false },
+    ] });
+    await open();
+    const search = find<HTMLInputElement>('.go-find');
+    search.value = 'Original AI';
+    search.dispatchEvent(new Event('input'));
+    expect(input('OriginalAi')).toBeNull();
+    search.value = 'Building queue';
+    search.dispatchEvent(new Event('input'));
+    expect(input('BuildingProductionQueue')).not.toBeNull();
+  });
+
   it('switches zoom choices between physical window and full-screen sizes', async () => {
     const screen = initial.screens[0];
     call.mockResolvedValueOnce({...initial,screens:[screen,

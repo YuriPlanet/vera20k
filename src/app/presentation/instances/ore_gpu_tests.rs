@@ -310,6 +310,7 @@ impl Probe {
                         fallback_house_colors: None,
                         fog: None,
                         fog_of_war: false,
+                        smooth_lighting: false,
                     },
                     &mut bodies,
                 );

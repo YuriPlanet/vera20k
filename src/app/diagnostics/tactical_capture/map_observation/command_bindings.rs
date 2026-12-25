@@ -114,17 +114,21 @@ impl MapScheduledCommand {
                     )
                 }
                 Symbol::Actor(selector) => {
-                    let mut matches = sim.entities().iter_with_core().filter(|&(_, entity, core)| {
-                        let status = core.status();
-                        status.is_active()
-                            && !status.in_limbo()
-                            && core.is_alive()
-                            && sim.interner().resolve(entity.type_ref()) == selector.type_id
-                            && sim.interner().resolve(entity.owner()) == selector.owner
-                            && selector.cell.is_none_or(|cell| {
-                                cell == [entity.position.rx(), entity.position.ry()]
-                            })
-                    });
+                    let mut matches =
+                        sim.entities()
+                            .iter_with_core()
+                            .filter(|&(_, entity, core)| {
+                                let status = core.status();
+                                status.is_active()
+                                    && !status.in_limbo()
+                                    && core.is_alive()
+                                    && sim.interner().resolve(entity.type_ref()) == selector.type_id
+                                    && (sim.interner().resolve(entity.owner()) == selector.owner
+                                        || sim.house_display_name(entity.owner()) == selector.owner)
+                                    && selector.cell.is_none_or(|cell| {
+                                        cell == [entity.position.rx(), entity.position.ry()]
+                                    })
+                            });
                     let (id, entity, _) = matches.next().with_context(|| format!(
                         "actor selector {selector:?} at {pointer} matched no living non-limbo actor"))?;
                     if let Some((other_id, _, _)) = matches.next() {
@@ -136,7 +140,7 @@ impl MapScheduledCommand {
                     (
                         json!(id),
                         json!({"stable_id": id,
-                        "owner": sim.interner().resolve(entity.owner()),
+                        "owner": sim.house_display_name(entity.owner()),
                         "type_id": sim.interner().resolve(entity.type_ref()),
                         "cell": [entity.position.rx(), entity.position.ry()]}),
                     )

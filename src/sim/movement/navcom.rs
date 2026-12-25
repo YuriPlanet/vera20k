@@ -40,6 +40,7 @@ use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 #[cfg(test)]
 use crate::util::fixed_math::SimFixed;
+pub use vera20k_sim_world::sim::movement::navcom_state::target_cell_coord;
 
 pub use vera20k_sim_world::sim::movement::nav_state::NavigationState;
 
@@ -105,37 +106,6 @@ fn is_hover_locomotor(entity: &GameEntity) -> bool {
         .locomotor
         .as_ref()
         .is_some_and(|loco| matches!(loco.active_kind(), LocomotorKind::Hover))
-}
-
-/// `CellClass::GetCoords` (`0x00486840`) of the cell `MapClass::Get_CellClass`
-/// (`0x005657A0`) gives for `(rx, ry)` through `cells`, which stamps the
-/// query's fallback CellClass on a miss. Z 0 for an unsupported slope
-/// ([`CellRef::get_coords`]).
-///
-/// [`CellRef::get_coords`]: crate::sim::cell_rect::CellRef::get_coords
-pub fn target_cell_coord(
-    rx: u16,
-    ry: u16,
-    cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
-) -> DriveCoord {
-    if let Some(cells) = cells {
-        return crate::sim::cell_rect::native_cell_ref(cells, cells.lookup((rx as i16, ry as i16)))
-            .get_coords();
-    }
-    // Map-less fixtures take the centre at Z 0. Every gameplay world (app,
-    // headless, replay, sim-bench) comes from a map load.
-    let point = crate::sim::cell_kernel::cell_center(
-        crate::sim::cell_kernel::CellCoordinate {
-            x: i32::from(rx as i16),
-            y: i32::from(ry as i16),
-        },
-        0,
-    );
-    DriveCoord {
-        x: point.x,
-        y: point.y,
-        z: point.z,
-    }
 }
 
 /// Cell486840 through an already-retained pointer (virtual+48/+4C).

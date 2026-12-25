@@ -239,3 +239,65 @@ fn campaign_type_select_gathers_a_player_controlled_houses_units() {
     assert_eq!(tap.outcome, crate::app::types::TypeSelectOutcome::Screen);
     assert_eq!(tap.mutation.select, vec![2, 4]);
 }
+
+#[test]
+fn directional_radar_yields_to_troops_but_a_radar_only_box_keeps_both_trucks() {
+    use crate::rules::ini_parser::IniFile;
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=ARRAY\n1=E2\n2=SECOND\n3=RADIO\n\
+         [ARRAY]\nStrength=230\nSpeed=7\nRadar=yes\nRadar.Arc=120\nTurret=yes\n\
+         [E2]\nStrength=100\nSpeed=4\nIsSelectableCombatant=yes\n\
+         [SECOND]\nStrength=300\nSpeed=5\n\
+         [RADIO]\nStrength=250\nSpeed=4\nRadar=yes\nRadar.Arc=400\nTurret=yes\n",
+    ))
+    .unwrap();
+    assert!(rules.object("ARRAY").unwrap().is_directional_radar());
+    assert!(!rules.object("RADIO").unwrap().is_directional_radar());
+    let (mut sim, houses) = world(false, true);
+    spawn_mobile(&mut sim, 4, 10, 10, houses.local, "ARRAY");
+    spawn_mobile(&mut sim, 5, 14, 10, houses.local, "ARRAY");
+    spawn_mobile(&mut sim, 6, 11, 10, houses.local, "SECOND");
+    spawn_mobile(&mut sim, 7, 12, 10, houses.local, "RADIO");
+    let drag = |ids: &[u64], selected: &[u64]| {
+        compute_box_selection_snapshot_for_source(
+            &sim,
+            ids,
+            ids,
+            selected,
+            None,
+            Some("Russians"),
+            BOX.0,
+            BOX.1,
+            BOX.2,
+            BOX.3,
+            !selected.is_empty(),
+            Some(&rules),
+            Some(sim.houses()),
+            Some(sim.interner()),
+        )
+    };
+    // A computer soldier is ineligible and must not suppress the array pair.
+    assert_eq!(drag(&[5, 3, 4], &[]).unwrap().select, [5, 4]);
+    assert_eq!(drag(&[5, 2, 4, 6], &[]).unwrap().select, [2, 6]);
+    assert_eq!(drag(&[5, 7, 4], &[]).unwrap().select, [7]);
+    assert!(drag(&[5, 2, 4], &[2]).is_none());
+    let ids = [4, 2, 5, 6];
+    let by_type = compute_type_select_box_mutation(
+        &sim,
+        &ids,
+        &ids,
+        &[],
+        None,
+        Some("Russians"),
+        BOX.0,
+        BOX.1,
+        BOX.2,
+        BOX.3,
+        false,
+        Some(&rules),
+        Some(sim.interner()),
+        false,
+    );
+    assert_eq!(by_type.select, [2, 6]);
+    assert!(matches!(by_type.kind,SelectionKind::TypeBand { starts } if starts == [1]));
+}

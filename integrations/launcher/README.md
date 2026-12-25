@@ -16,6 +16,15 @@ Native desktop multiplayer launcher for **VERA20k** (*Command & Conquer: Red Ale
   - Live `vera20k --version`, `--probe`, `--generate-map` (`VR1-…` share codes), and `-SPAWN` (`spawn.ini`) launch handoff
   - Ed25519-verified engine & desktop launcher update checks and one-click in-place installs via `downloads.vera20k.org` (with SHA-256 verified GitHub Releases fallback)
 
+## Returning to a match
+
+If the game crashes or the computer loses power during a match started
+from the launcher, reopen it on the same computer and choose **Reconnect
+to Match** in VERA Online before signing in again. Guests can reconnect
+too. The other players keep playing. The server holds your seat for ten
+minutes after losing contact. Wait for the game to catch up before giving
+orders. Quitting or closing the game normally ends your participation.
+
 ## Game Options
 
 The settings gear opens Game Options once an installation is selected. The
@@ -39,10 +48,10 @@ the keyboard to preview a map, then select it. A room password is optional.
 Turning off Require password clears the entry before creating the room.
 
 * **Campaign** remembers the mission selection, speed, difficulty and cheats.
-* **Skirmish** keeps its own speed, rules, map, roster and cheats. More Options
-  includes Original AI when supported by the game. Presets apply match rules
-  across maps, keeping the players, AI type and cheats. Saving with an existing
-  name offers Replace. Restore defaults also clears cheats and Original AI.
+* **Skirmish** keeps its own speed, rules, map, roster and cheats. Easy, Medium
+  and Brutal use the original AI. VERA AI selects the adaptive commander.
+  Presets apply match rules across maps, keeping the players, AI type and cheats.
+  Saving with an existing name offers Replace. Restore defaults also clears cheats.
 * **Multiplayer** remembers locally edited custom room rules. Joining a room
   respects the host and reopening keeps room settings. Quick Match remembers
   preferred country and color independently of the host's fixed rules.
@@ -71,8 +80,7 @@ Older games reject the new switch without starting a game window.
 For startup and game exit, `{"version":1,"defaultsOnly":true}` reads just
 `matchDefaults`. Its `gameSpeed` is the stored launch code and `difficulty`
 is the campaign level (0–2). The optional `offlineCheats` field indicates the
-engine accepts the offline launch override. The optional `originalAi` field
-reflects the game profile. Changing it refreshes the rules before play.
+engine accepts the offline launch override.
 Full snapshots include these values too.
 The launcher can also read the original version 1 sliders. Games without
 the options command retain the previous launcher setup.

@@ -308,6 +308,11 @@ pub fn service_event(
                 .and_then(|launch| launch.humans.get(index))
                 .map(|human| human.name.clone());
             session.remove_network_participant(index)?;
+            if let Some(name) = name.as_deref()
+                && let Some(chooser) = skirmish_shell_state.choose_map_modal_mut()
+            {
+                chooser.guest_left(name);
+            }
             // Online the part sink tells it, as it knows a kick
             // (super::wol::user_left).
             if !dialog.wol()
@@ -1286,6 +1291,28 @@ pub fn prepare_lan_guest_handoff(
     }
     protocol.as_mut().expect("checked setup").lan_go = Some(LanGoWait::GuestSending);
     Ok(())
+}
+
+/// Which notice a failed GO handoff opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GoFailure {
+    /// The handoff could not go on.
+    Handoff,
+    /// GO's delivery failed: the other system is not responding.
+    Delivery,
+}
+
+impl GoFailure {
+    /// The notice's string label and its fallback text.
+    pub fn notice(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Handoff => ("TXT_UNABLE_PLAY_WAAUGH", "TXT_UNABLE_PLAY_WAAUGH"),
+            Self::Delivery => (
+                "TXT_SYSTEM_NOT_RESPONDING",
+                "The other system is not responding.",
+            ),
+        }
+    }
 }
 
 /// Record a GO handoff failure and open its notice modal, returning `true`

@@ -40,7 +40,31 @@ fn fixture_with_drawer(
     ramp: u8,
     use_cell_drawer: bool,
 ) -> (Simulation, RuleSet, u64, SpriteAtlas) {
-    let rules_ini = IniFile::from_str(&format!("[Animations]\n0={name}\n"));
+    fixture_with_options(
+        name,
+        keys,
+        draw_flags,
+        ramp,
+        use_cell_drawer,
+        "",
+        AnimWorldCoord {
+            x: 16512,
+            y: 16512,
+            z: 0,
+        },
+    )
+}
+
+fn fixture_with_options(
+    name: &str,
+    keys: &str,
+    draw_flags: u32,
+    ramp: u8,
+    use_cell_drawer: bool,
+    general: &str,
+    coord: AnimWorldCoord,
+) -> (Simulation, RuleSet, u64, SpriteAtlas) {
+    let rules_ini = IniFile::from_str(&format!("[General]\n{general}[Animations]\n0={name}\n"));
     let art_ini = IniFile::from_str(&format!("[{name}]\nEnd=20\nTranslucency=50\n{keys}"));
     let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini).unwrap();
     // Fixed ART supplies the ordered reader's inputs; map loading separately
@@ -49,11 +73,6 @@ fn fixture_with_drawer(
     rules.bind_anim_frame_count_for_test(name, 20);
     let mut sim = Simulation::with_seed(31);
     let type_id = sim.intern(name);
-    let coord = AnimWorldCoord {
-        x: 16512,
-        y: 16512,
-        z: 0,
-    };
     let (rx, ry, sub_x, sub_y, z) = coord.to_cell_sub_z();
     let id = sim
         .spawn_anim_at_world(
@@ -81,6 +100,7 @@ fn fixture_with_drawer(
             house_color: HouseColorIndex(0),
         },
         ShpSpriteEntry {
+            custom_palette: false,
             uv_origin: [0.25, 0.125],
             uv_size: [0.125, 0.25],
             pixel_size: [8., 6.],
@@ -278,6 +298,7 @@ fn retained_squid_light_follows_event_order_and_keeps_live_palette_colours() {
             ..global_key.clone()
         },
         ShpSpriteEntry {
+            custom_palette: false,
             source_palette: 9,
             ..*global_atlas.get(&global_key).unwrap()
         },
@@ -524,7 +545,9 @@ fn retained_squid_light_follows_event_order_and_keeps_live_palette_colours() {
     let drawer_atlas = SpriteAtlas::from_test_entries(HashMap::from([(
         ShpSpriteKey {
             palette_context: ShpPaletteContext::AnimCell,
-            house_color: HouseColorIndex(3),
+            // Cell-drawer keys are registered with house 0 even when a
+            // house remap exists; UseCellLightConvert precedes AltPalette.
+            house_color: HouseColorIndex(0),
             ..global_key.clone()
         },
         *drawer_global.get(&global_key).unwrap(),
@@ -573,6 +596,7 @@ fn remapped_free_anim_uses_constructor_light_and_native_material() {
         house_color: HouseColorIndex(0),
     };
     let remap_entry = ShpSpriteEntry {
+        custom_palette: false,
         page: 3,
         source_palette: 9,
         ..*global_atlas.get(&key).unwrap()
@@ -622,6 +646,7 @@ fn remapped_free_anim_uses_constructor_light_and_native_material() {
             house_color: HouseColorIndex(3),
         },
         ShpSpriteEntry {
+            custom_palette: false,
             source_palette: 0,
             ..remap_entry
         },
@@ -701,14 +726,43 @@ fn free_anim_material_transport_preserves_special_draw_fallbacks() {
     }
 }
 
+#[test]
+fn mixed_case_free_effect_draws_the_custom_palette_and_its_shadow() {
+    let (sim, rules, id, source) = fixture("dEbRis", "Shadow=yes\n", 0x600, 0);
+    let mut key = ShpSpriteKey {
+        palette_context: ShpPaletteContext::GlobalAnim,
+        type_id: "dEbRis".into(),
+        facing: 0,
+        frame: 0,
+        house_color: HouseColorIndex(0),
+    };
+    let entry = ShpSpriteEntry {
+        custom_palette: true,
+        source_palette: 11,
+        ..*source.get(&key).unwrap()
+    };
+    key.type_id = "DEBRIS".into();
+    let atlas = SpriteAtlas::from_test_entries(HashMap::from([
+        (key.clone(), entry),
+        (ShpSpriteKey { frame: 10, ..key }, entry),
+    ]));
+    let out = emit(&sim, &rules, id, &atlas);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].pieces.len(), 2);
+    for piece in &out[0].pieces {
+        assert_eq!(piece.instance.source_palette, 11);
+    }
+}
+
 /// The free-anim caller hands DrawIt's Tiled column AC + Start (423055) and
 /// the view's top, 70 rows above the point: frame 0 is 10 tall, so the rows
 /// climb by 10 from 65 below that top, and the eighth, 5 above it, is last.
 #[test]
 fn a_free_tiled_anim_draws_its_start_frame_column_through_anim_pal() {
     use crate::render::sprite_atlas::tiled_anim_key;
-    let (sim, rules, id, _) = fixture("TILED", "Tiled=yes\nStart=1\n", 0x600, 0);
+    let (sim, rules, id, _) = fixture("Tiled", "Tiled=yes\nStart=1\n", 0x600, 0);
     let entry = ShpSpriteEntry {
+        custom_palette: false,
         uv_origin: [0.25, 0.125],
         uv_size: [0.125, 0.25],
         pixel_size: [8., 6.],
@@ -723,6 +777,7 @@ fn a_free_tiled_anim_draws_its_start_frame_column_through_anim_pal() {
         (
             tiled_anim_key("TILED", 0),
             ShpSpriteEntry {
+                custom_palette: false,
                 pixel_size: [8., 10.],
                 page: 1,
                 ..entry
@@ -750,6 +805,428 @@ fn a_free_tiled_anim_draws_its_start_frame_column_through_anim_pal() {
             crate::render::palette_light::PaletteLight::plain(53, 1000)
         );
     }
+}
+
+/// A free `IsVeins=yes` animation uses the local player's indexed scheme
+/// ahead of cell palettes, explicit remaps and `AltPalette`.
+#[test]
+fn free_anim_is_veins_uses_local_player_scheme_ahead_of_remap_theater_and_alt_palette() {
+    use crate::render::palette_light::PaletteLight;
+    use crate::sim::anim_class::AnimRemap;
+
+    let cell = (64u16, 60u16);
+    let coord = AnimWorldCoord {
+        x: i32::from(cell.0) * 256 + 128,
+        y: i32::from(cell.1) * 256 + 128,
+        z: 0,
+    };
+    let (mut sim, rules, id, global_atlas) = fixture_with_options(
+        "YVEIN",
+        "IsVeins=yes\nTheaterPalette=yes\nShouldUseCellDrawer=no\nAltPalette=yes\n",
+        0x600,
+        0,
+        true,
+        "Phobos=yes\n",
+        coord,
+    );
+    assert!(rules.phobos());
+    let player = sim.intern("Player");
+    let remap_house = sim.intern("A");
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(player));
+    assert!(
+        sim.anims_mut_for_test()
+            .set_anim_remap(id, AnimRemap::House(remap_house))
+    );
+    let house_colors = HouseColorMap::from([
+        ("Player".to_owned(), HouseColorIndex(1)),
+        ("A".to_owned(), HouseColorIndex(2)),
+        ("Neutral".to_owned(), crate::rules::house_colors::NO_REMAP),
+    ]);
+    let global_key = ShpSpriteKey {
+        palette_context: ShpPaletteContext::GlobalAnim,
+        type_id: "YVEIN".into(),
+        facing: 0,
+        frame: 0,
+        house_color: HouseColorIndex(0),
+    };
+    let base = *global_atlas.get(&global_key).expect("fixture entry");
+    let entry = |source_palette| ShpSpriteEntry {
+        source_palette,
+        ..base
+    };
+    let key = |palette_context, house_color| ShpSpriteKey {
+        palette_context,
+        type_id: "YVEIN".into(),
+        facing: 0,
+        frame: 0,
+        house_color,
+    };
+    let atlas = SpriteAtlas::from_test_entries(HashMap::from([
+        (
+            key(ShpPaletteContext::AnimScheme, HouseColorIndex(1)),
+            entry(7),
+        ),
+        (
+            key(ShpPaletteContext::AnimScheme, HouseColorIndex(2)),
+            entry(11),
+        ),
+        (
+            key(ShpPaletteContext::AnimScheme, HouseColorIndex(0)),
+            entry(12),
+        ),
+        (
+            key(ShpPaletteContext::AnimCell, HouseColorIndex(0)),
+            entry(8),
+        ),
+        (
+            key(ShpPaletteContext::GlobalAnim, HouseColorIndex(0)),
+            entry(9),
+        ),
+    ]));
+    let grid = CellLightGrid::new();
+    let out = emit_with_lighting(&sim, &rules, id, &atlas, &house_colors, &grid, None);
+    assert_eq!(out.len(), 1);
+    let piece = &out[0].pieces[0].instance;
+    assert_eq!(
+        piece.source_palette, 7,
+        "IsVeins must select the local player's AnimScheme, not the remap/building/Alt/cell/global arm"
+    );
+    assert_eq!(piece.palette_light.rows(), 53);
+    assert_eq!(
+        piece.palette_light,
+        PaletteLight::color_scheme(grid.color_scheme_rgb(), 1000)
+    );
+    assert_eq!(piece.tint, [1.; 3]);
+    assert_eq!(piece.alpha, 1.);
+    assert_eq!(piece.draw_state.native_selector_bits(), 4);
+
+    // A NO_REMAP local player falls back to scheme 0 while still taking the
+    // IsVeins arm, ahead of the explicit remap and AltPalette default.
+    let neutral = sim.intern("Neutral");
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(neutral));
+    let fallback = emit_with_lighting(&sim, &rules, id, &atlas, &house_colors, &grid, None);
+    assert_eq!(fallback[0].pieces[0].instance.source_palette, 12);
+}
+
+/// Free `IsVeins` animations take the draw cell's common brightness unless
+/// `UseNormalLight=yes` fixes the intensity at 1000.
+#[test]
+fn free_anim_is_veins_dims_with_cell_common_unless_use_normal_light() {
+    use crate::map::lighting::{
+        build_cell_light_grid_from_heights_and_units, parse_lighting_profiles,
+    };
+    use crate::render::palette_light::PaletteLight;
+
+    let cell = (64u16, 60u16);
+    let coord = AnimWorldCoord {
+        x: i32::from(cell.0) * 256 + 128,
+        y: i32::from(cell.1) * 256 + 128,
+        z: 0,
+    };
+    let profile = parse_lighting_profiles(&IniFile::from_str(
+        "[Lighting]\nAmbient=1\nGround=0\nLevel=0\nRed=.24\nGreen=.48\nBlue=.80\n",
+    ))
+    .normal;
+    let grid = build_cell_light_grid_from_heights_and_units([(cell, 0)], profile);
+    let light = grid.cell_light_at(cell).expect("fixture cell light");
+    assert_eq!((light.top_scalar, light.common_scalar), (1000, 799));
+    let global_key = ShpSpriteKey {
+        palette_context: ShpPaletteContext::GlobalAnim,
+        type_id: "YVEIND".into(),
+        facing: 0,
+        frame: 0,
+        house_color: HouseColorIndex(0),
+    };
+    let key = |palette_context, house_color| ShpSpriteKey {
+        palette_context,
+        type_id: "YVEIND".into(),
+        facing: 0,
+        frame: 0,
+        house_color,
+    };
+    for (keys, use_normal_light, expected_brightness) in [
+        ("IsVeins=yes\nTheaterPalette=yes\n", false, 799),
+        ("IsVeins=yes\nTheaterPalette=no\n", false, 799),
+        ("IsVeins=yes\nTheaterPalette=yes\n", true, 1000),
+    ] {
+        let art_keys = format!(
+            "{keys}{}",
+            if use_normal_light {
+                "UseNormalLight=yes\n"
+            } else {
+                ""
+            }
+        );
+        let (mut sim, rules, id, global_atlas) =
+            fixture_with_options("YVEIND", &art_keys, 0x600, 0, true, "Phobos=yes\n", coord);
+        let player = sim.intern("Player");
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(player));
+        let house_colors = HouseColorMap::from([("Player".to_owned(), HouseColorIndex(1))]);
+        let base = *global_atlas.get(&global_key).expect("fixture entry");
+        let atlas = SpriteAtlas::from_test_entries(HashMap::from([
+            (
+                key(ShpPaletteContext::AnimScheme, HouseColorIndex(1)),
+                ShpSpriteEntry {
+                    source_palette: 7,
+                    ..base
+                },
+            ),
+            (
+                key(ShpPaletteContext::AnimCell, HouseColorIndex(0)),
+                ShpSpriteEntry {
+                    source_palette: 8,
+                    ..base
+                },
+            ),
+            (
+                key(ShpPaletteContext::GlobalAnim, HouseColorIndex(0)),
+                ShpSpriteEntry {
+                    source_palette: 9,
+                    ..base
+                },
+            ),
+        ]));
+        let out = emit_with_lighting(&sim, &rules, id, &atlas, &house_colors, &grid, None);
+        assert_eq!(out.len(), 1, "[{keys}]");
+        let piece = &out[0].pieces[0].instance;
+        assert_eq!(piece.source_palette, 7, "[{keys}]");
+        assert_eq!(
+            piece.palette_light,
+            PaletteLight::color_scheme(grid.color_scheme_rgb(), expected_brightness),
+            "[{keys}] IsVeins brightness must be common unless UseNormalLight=yes"
+        );
+        assert_eq!(piece.tint, [1.; 3], "[{keys}]");
+    }
+}
+
+/// A tiled animation uses `ANIM.PAL` or its Phobos custom palette and
+/// retains the brightness selected by `IsVeins`.
+#[test]
+fn free_anim_is_veins_tiled_uses_anim_palette_and_keeps_palette_arm_brightness() {
+    use crate::map::lighting::{
+        build_cell_light_grid_from_heights_and_units, parse_lighting_profiles,
+    };
+    use crate::render::palette_light::PaletteLight;
+    use crate::render::sprite_atlas::tiled_anim_key;
+
+    let cell = (64u16, 60u16);
+    let coord = AnimWorldCoord {
+        x: i32::from(cell.0) * 256 + 128,
+        y: i32::from(cell.1) * 256 + 128,
+        z: 0,
+    };
+    let profile = parse_lighting_profiles(&IniFile::from_str(
+        "[Lighting]\nAmbient=1\nGround=0\nLevel=0\nRed=.24\nGreen=.48\nBlue=.80\n",
+    ))
+    .normal;
+    let grid = build_cell_light_grid_from_heights_and_units([(cell, 0)], profile);
+    let light = grid.cell_light_at(cell).expect("fixture cell light");
+    assert_eq!((light.top_scalar, light.common_scalar), (1000, 799));
+    let global_key = ShpSpriteKey {
+        palette_context: ShpPaletteContext::GlobalAnim,
+        type_id: "YVEINT".into(),
+        facing: 0,
+        frame: 0,
+        house_color: HouseColorIndex(0),
+    };
+    let key = |palette_context, house_color| ShpSpriteKey {
+        palette_context,
+        type_id: "YVEINT".into(),
+        facing: 0,
+        frame: 0,
+        house_color,
+    };
+    for (keys, use_normal_light, expected_brightness) in [
+        ("Tiled=yes\nIsVeins=yes\nTheaterPalette=yes\n", false, 799),
+        ("Tiled=yes\nIsVeins=yes\nTheaterPalette=no\n", false, 799),
+        ("Tiled=yes\nIsVeins=yes\nTheaterPalette=yes\n", true, 1000),
+    ] {
+        let art_keys = format!(
+            "{keys}{}",
+            if use_normal_light {
+                "UseNormalLight=yes\n"
+            } else {
+                ""
+            }
+        );
+        let (mut sim, rules, id, global_atlas) =
+            fixture_with_options("YVEINT", &art_keys, 0x600, 0, false, "Phobos=yes\n", coord);
+        let player = sim.intern("Player");
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(player));
+        let house_colors = HouseColorMap::from([("Player".to_owned(), HouseColorIndex(1))]);
+        let base = *global_atlas.get(&global_key).expect("fixture entry");
+        let atlas = SpriteAtlas::from_test_entries(HashMap::from([
+            (
+                tiled_anim_key("YVEINT", 0),
+                ShpSpriteEntry {
+                    source_palette: 9,
+                    pixel_size: [8., 10000.],
+                    page: 4,
+                    ..base
+                },
+            ),
+            (
+                key(ShpPaletteContext::AnimScheme, HouseColorIndex(1)),
+                ShpSpriteEntry {
+                    source_palette: 7,
+                    ..base
+                },
+            ),
+            (
+                key(ShpPaletteContext::AnimCell, HouseColorIndex(0)),
+                ShpSpriteEntry {
+                    source_palette: 8,
+                    ..base
+                },
+            ),
+        ]));
+        let out = emit_with_lighting(&sim, &rules, id, &atlas, &house_colors, &grid, None);
+        assert_eq!(out.len(), 1, "[{keys}]");
+        let pieces = &out[0].pieces;
+        assert!(!pieces.is_empty(), "[{keys}]");
+        for tile in pieces {
+            assert_eq!(tile.target, ObjectTexture::ShpPage(4), "[{keys}]");
+            assert_eq!(
+                tile.instance.source_palette, 9,
+                "[{keys}] Tiled uses AnimPalette with house colour 0"
+            );
+            assert_eq!(
+                tile.instance.palette_light,
+                PaletteLight::plain(53, expected_brightness),
+                "[{keys}] Tiled keeps the palette arm's brightness"
+            );
+            assert_eq!(tile.instance.tint, [1.; 3], "[{keys}]");
+            assert_eq!(tile.instance.alpha, 1., "[{keys}]");
+            assert_eq!(
+                tile.instance.draw_state.native_selector_bits(),
+                4,
+                "[{keys}]"
+            );
+        }
+    }
+}
+
+#[test]
+fn free_anim_cloaked_translucency_uses_techno_cloak_state_1_2_only() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::cloak_disguise::CloakRuntime;
+    use crate::sim::combat::Health;
+    use crate::sim::game_entity::GameEntity;
+
+    let art = IniFile::from_str("[CLOAKED]\nEnd=20\nTranslucency=25\nTranslucency.Cloaked=75\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str("[General]\nPhobos=yes\n[Animations]\n0=CLOAKED\n"),
+        &art,
+    )
+    .unwrap();
+    assert!(rules.phobos());
+    let mut art_reg = ArtRegistry::from_ini(&art);
+    art_reg.bind_anim_frame_count_for_test("CLOAKED", 20);
+    rules.install_art_data(art_reg);
+
+    let mut sim = Simulation::with_seed(31);
+    let type_id = sim.intern("CLOAKED");
+    let coord = AnimWorldCoord {
+        x: 16512,
+        y: 16512,
+        z: 0,
+    };
+    let (rx, ry, sub_x, sub_y, z) = coord.to_cell_sub_z();
+    let mut descriptor = AnimClassSpawnDescriptor::new(type_id, rx, ry, sub_x, sub_y, z);
+    descriptor.use_cell_drawer = true;
+    let id = sim.spawn_anim_at_world(&rules, descriptor, coord).unwrap();
+    let (entity, _) = GameEntity::new_at_frame_zero_for_test(
+        9001,
+        rx,
+        ry,
+        0,
+        0,
+        sim.intern("Americans"),
+        Health::new(100),
+        sim.intern("MTNK"),
+        EntityCategory::Unit,
+        0,
+        5,
+        false,
+    );
+    sim.entities_mut_for_test().insert(entity);
+    sim.anims_mut_for_test()
+        .set_owner_entity_for_test(id, Some(9001));
+    let atlas = SpriteAtlas::from_test_entries(HashMap::from([(
+        ShpSpriteKey {
+            palette_context: ShpPaletteContext::AnimCell,
+            type_id: "CLOAKED".into(),
+            facing: 0,
+            frame: 0,
+            house_color: HouseColorIndex(0),
+        },
+        ShpSpriteEntry {
+            custom_palette: false,
+            uv_origin: [0.0, 0.0],
+            uv_size: [1.0, 1.0],
+            pixel_size: [8.0, 8.0],
+            offset_x: -4.0,
+            offset_y: -4.0,
+            canvas_rect: [-4.0, -4.0, 8.0, 8.0],
+            extended: false,
+            page: 2,
+            source_palette: 5,
+        },
+    )]));
+    for (state, expected_bits) in [(0, 2), (1, 6), (2, 6), (3, 2)] {
+        let mut cloak = CloakRuntime::new(0);
+        cloak.set_state_for_test(state);
+        sim.entities_mut_for_test()
+            .get_mut_for_test(9001)
+            .unwrap()
+            .set_cloak_for_test(Some(Box::new(cloak)));
+        let out = emit(&sim, &rules, id, &atlas);
+        assert_eq!(out.len(), 1, "cloak state {state}");
+        assert_eq!(
+            out[0].pieces[0].instance.draw_state.native_selector_bits(),
+            expected_bits,
+            "Phobos counts only CloakState 1/2 as cloaked (state {state})"
+        );
+    }
+
+    // A missing/non-Techno owner never counts as cloaked even when the
+    // attached object id cannot resolve to a Techno entity.
+    let mut cloak = CloakRuntime::new(0);
+    cloak.set_state_for_test(2);
+    sim.entities_mut_for_test()
+        .get_mut_for_test(9001)
+        .unwrap()
+        .set_cloak_for_test(Some(Box::new(cloak)));
+    sim.anims_mut_for_test()
+        .set_owner_entity_for_test(id, Some(777_777));
+    let non_techno = emit(&sim, &rules, id, &atlas);
+    assert_eq!(
+        non_techno[0].pieces[0]
+            .instance
+            .draw_state
+            .native_selector_bits(),
+        2
+    );
+
+    // A terrain-attached anim has no Techno OwnerObject, so Cloaked does not
+    // override its ordinary curve.
+    sim.anims_mut_for_test().set_owner_entity_for_test(id, None);
+    sim.anims_mut_for_test()
+        .get_mut(id)
+        .unwrap()
+        .set_terrain_attached_for_test(true);
+    let terrain = emit(&sim, &rules, id, &atlas);
+    assert_eq!(
+        terrain[0].pieces[0]
+            .instance
+            .draw_state
+            .native_selector_bits(),
+        2
+    );
 }
 
 #[test]

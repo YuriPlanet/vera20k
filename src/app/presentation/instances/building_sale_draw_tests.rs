@@ -5,6 +5,7 @@ use crate::app::presentation::frame::ObjectRecord;
 use crate::app::presentation::render::draw_plan_lowering::{NativeDisplayOrder, ObjectTexture};
 use crate::sim::building_construction::BuildingUp;
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::game_entity::EntityStoreFixtures;
 use crate::sim::runtime::SimRuntime;
 use crate::sim::world::Simulation;
 
@@ -123,6 +124,7 @@ fn retail_gate_make_body_uses_native_gate_and_selling_reflections() {
                     house_color: crate::rules::house_colors::NO_REMAP,
                 },
                 ShpSpriteEntry {
+                    custom_palette: false,
                     uv_origin: [f32::from(frame), 0.0],
                     uv_size: [1.0, 1.0],
                     pixel_size: [8.0, 8.0],
@@ -234,6 +236,7 @@ fn an_ares_trench_sale_holds_its_buildup_at_frame_zero() {
                     house_color: crate::rules::house_colors::NO_REMAP,
                 },
                 ShpSpriteEntry {
+                    custom_palette: false,
                     uv_origin: [f32::from(frame), 0.0],
                     uv_size: [1.0, 1.0],
                     pixel_size: [8.0, 8.0],
@@ -393,6 +396,7 @@ fn an_opening_gate_draws_without_the_buildngz_zshape_or_extra_light() {
                     house_color: crate::rules::house_colors::NO_REMAP,
                 },
                 ShpSpriteEntry {
+                    custom_palette: false,
                     uv_origin: [f32::from(frame), 0.0],
                     uv_size: [1.0, 1.0],
                     pixel_size: [8.0, 8.0],

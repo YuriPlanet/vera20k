@@ -436,7 +436,17 @@ impl SpawnRequest {
             relay.room = Some(room);
         }
         match &mut request.game {
-            SpawnGame::Skirmish(session) => resolve_client_map(directory, session, None)?,
+            SpawnGame::Skirmish(session) => {
+                // Some launchers write Windows separators even on Unix. Prefer
+                // an existing literal filename before trying the portable path.
+                if let Some(raw) = session.selected_map_file.as_mut()
+                    && raw.contains('\\')
+                    && !crate::util::file_system::is_file(directory.join(&*raw))
+                {
+                    *raw = raw.replace('\\', "/");
+                }
+                resolve_client_map(directory, session, None)?;
+            }
             SpawnGame::Network(network) => {
                 let room_map = match &network.transport {
                     SpawnTransport::Relay(relay) => {

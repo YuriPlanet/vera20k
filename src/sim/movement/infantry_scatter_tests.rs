@@ -3,6 +3,7 @@ use crate::map::entities::EntityCategory;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity::GameEntityFixtures;
 use crate::sim::house_state::HouseState;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::world::intern_rule_type_ids;

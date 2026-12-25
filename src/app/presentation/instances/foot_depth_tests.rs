@@ -96,7 +96,7 @@ fn unit_bridge_split_in_runtime_on_bridge(
     unloading_body: bool,
 ) -> bool {
     with_record_on_bridge(runtime, entity, on_bridge, |world, record| {
-        super::unit_bridge_condition(world, record, unloading_body, true, None)
+        super::unit_depth(world, record, unloading_body, None).split
     })
 }
 
@@ -367,18 +367,8 @@ fn interpolated_voxel_split_waits_for_the_displayed_bridge_cell() {
         runtime: host.presentation(),
         frame: Some(&frame),
     };
-    assert!(super::unit_bridge_split(
-        world,
-        record,
-        true,
-        Some([edge + 1, y, 0])
-    ));
-    assert!(!super::unit_bridge_split(
-        world,
-        record,
-        true,
-        Some([edge - 1, y, 0])
-    ));
+    assert!(super::unit_depth(world, record, true, Some([edge + 1, y, 0])).split);
+    assert!(!super::unit_depth(world, record, true, Some([edge - 1, y, 0])).split);
 }
 
 #[test]

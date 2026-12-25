@@ -165,6 +165,15 @@ pub fn retains_snapshot_continuation(session: &ScenarioSession) -> bool {
     !session.has_stock_rule_policy() || session.has_custom_control_grants()
 }
 
+/// A stock load drops temporary targeting lists and the shared formation
+/// click. Each mobile unit keeps its own destination and queued route.
+pub(super) fn clear_transient_orders_after_load(entity: &mut crate::sim::game_entity::GameEntity) {
+    entity.clear_distributed_fire_after_load();
+    if entity.category().is_foot() {
+        entity.navigation.clear_nav_com_aux();
+    }
+}
+
 impl Simulation {
     /// Validate and re-register a deserialized simulation before it can resume.
     ///
@@ -175,11 +184,18 @@ impl Simulation {
     /// weak/derived identities, and reconstructs skipped indexes in dependency
     /// order.
     pub fn restore_after_snapshot_load(&mut self) -> Result<(), SnapshotRestoreError> {
-        let retain_continuation = retains_snapshot_continuation(&self.session);
+        self.restore_snapshot_references(retains_snapshot_continuation(&self.session))
+    }
+
+    pub(super) fn restore_snapshot_references(
+        &mut self,
+        retain_continuation: bool,
+    ) -> Result<(), SnapshotRestoreError> {
         // Wasm extension modules come back with their memory and globals;
         // no module code runs.
         self.restore_ext_modules_after_load()
             .map_err(SnapshotRestoreError::ExtModule)?;
+        self.restore_fuel_speed();
         for (_, entity) in self.substrate.entities.iter_sorted() {
             if !entity.seldom.type_facts.foundation().valid() {
                 return Err(SnapshotRestoreError::InvalidFoundation {
@@ -445,17 +461,15 @@ impl Simulation {
         }
 
         validate_passenger_size_tables(&self.substrate.entities)?;
-        // Concrete Unit74451C/Aircraft41B4DC/Infantry521A0C/Building453ECF
-        // Load reconstructs Techno's three empty vectors through NoInit
-        //6F43AB..6F4410. Their raw headers have no element swizzles; discard
-        // them before validating strong references, retaining real TarCom.
+        // Only the surviving references must resolve in the restored world.
         if !retain_continuation {
             // Each reset writes only its own object, so visit order is free.
             for entity in self.substrate.entities.values_mut() {
-                entity.clear_distributed_fire_after_load();
+                clear_transient_orders_after_load(entity);
             }
         }
         restore_object_references(self)?;
+        self.restore_air_tracker_buckets();
 
         // EntityStore already restored its indexes during Deserialize (Clone
         // retains them too). Reference restoration above changes no indexed identity.
@@ -517,7 +531,13 @@ impl Simulation {
         overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry,
         prepare_terrain_assets: Option<&mut SnapshotTerrainAssetPreparation<'_>>,
     ) -> Result<SnapshotMapRestoreOutput, SnapshotRestoreError> {
-        self.restore_map_authority_after_load(rules, overlay_registry, prepare_terrain_assets, None)
+        self.restore_map_authority_after_load(
+            rules,
+            overlay_registry,
+            prepare_terrain_assets,
+            None,
+            retains_snapshot_continuation(&self.session),
+        )
     }
 
     /// Player-file load: the saved Cell Land values replace the map's, and the
@@ -535,15 +555,17 @@ impl Simulation {
             overlay_registry,
             prepare_terrain_assets,
             Some(saved_land),
+            retains_snapshot_continuation(&self.session),
         )
     }
 
-    fn restore_map_authority_after_load(
+    pub(super) fn restore_map_authority_after_load(
         &mut self,
         rules: &crate::rules::ruleset::RuleSet,
         overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry,
         prepare_terrain_assets: Option<&mut SnapshotTerrainAssetPreparation<'_>>,
         saved_land: Option<crate::map::resolved_terrain::SavedCellLandValues>,
+        retain_continuation: bool,
     ) -> Result<SnapshotMapRestoreOutput, SnapshotRestoreError> {
         self.validate_type_tech_levels(rules)?;
         for (id, name, _) in self.voxel_type_damage_identity_entries() {
@@ -827,7 +849,7 @@ impl Simulation {
             .as_ref()
             .expect("validated overlay cache")
             .occupied_entries();
-        let native_tiberium_stats = if retains_snapshot_continuation(&self.session) {
+        let native_tiberium_stats = if retain_continuation {
             crate::sim::ore_growth::NativeTiberiumRebuildStats::default()
         } else {
             rebuild_native_tiberium_queues_after_snapshot_load(

@@ -586,6 +586,14 @@ impl RuleSet {
         self.weapon_handle(id).map(|handle| handle.0)
     }
 
+    /// Weapon `id` as this set resolves it, for [`Self::resolved_weapon`].
+    pub fn resolve_weapon(&self, id: &str) -> ResolvedWeapon {
+        ResolvedWeapon {
+            rules_serial: self.serial,
+            handle: self.weapon_handle(id),
+        }
+    }
+
     /// The weapon at [`Self::weapon_index`] `index`.
     #[inline]
     pub fn weapon_at(&self, index: u32) -> Option<&WeaponType> {
@@ -993,6 +1001,18 @@ impl RuleSet {
         self.kratos
     }
 
+    /// Kratos DamageText `Awake`: `[AudioVisual] DamageText.Hidden=yes`
+    /// (or its `DamageText.0.` layer) disables the whole display component.
+    #[inline]
+    pub fn kratos_damage_text_disabled(&self) -> bool {
+        self.kratos_damage_text_disabled
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn kratos_damage_text_default(&self) -> &crate::rules::kratos_damage_text::DamageTextData {
+        &self.kratos_damage_text_default
+    }
+
     /// Kratos `[CombatDamage] AllowAIAttackFriendlies=`: whether a computer
     /// house's `TechnoClass::AI_Update` allied-target drop is skipped. False
     /// without the per-game Kratos switch, including under the Off setting.
@@ -1124,6 +1144,22 @@ impl RuleSet {
     /// wall cell, and orders that keep reversing it carry it through.
     #[inline]
     pub fn blocks_hover_slide_into_impassable(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
+    /// Whether a refinery rechecks a vehicle's eligibility on DOCKING
+    /// (0x0043C7F6), including orders copied from a miner's planning path.
+    #[inline]
+    pub fn checks_refinery_docking(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
+    /// With [`Self::fixes_original_bugs`], an unsuccessful pass lets the
+    /// plane look for open ground nearby. The original keeps trying the same
+    /// target even when soldiers or vehicles fill every landing cell within
+    /// `ParadropRadius=`.
+    #[inline]
+    pub fn paradrops_beside_crowd(&self) -> bool {
         self.fixes_original_bugs()
     }
 
@@ -1985,6 +2021,13 @@ impl RuleSet {
         crate::util::native_string::with_ascii_uppercase(id, |key| {
             self.phobos_super_weapon_metadata.get(key)
         })
+    }
+
+    /// The dropship loadout settings under VERA's and Phobos's names
+    /// ([`crate::rules::phobos_dropship_loadout`]); the Phobos names count only
+    /// while Phobos plays.
+    pub fn dropship_loadout(&self) -> &crate::rules::phobos_dropship_loadout::DropshipLoadoutRules {
+        &self.dropship_loadout
     }
 
     /// The `[GlobalControls]` parallel AI queue switches (Phobos extension).

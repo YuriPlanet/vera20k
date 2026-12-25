@@ -326,12 +326,6 @@ pub(crate) fn death_weapon_detonation(
 /// UnInit follows the concrete death effects before the next outer receiver.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FatalLifecycleStage {
-    /// Surviving Techno ReceiveDamage postlude, before Infantry scatter and
-    /// synchronous retaliation. The world owns ParticleSystem storage and the
-    /// shared LogicVector, so maintenance crosses the existing inline hook.
-    MaintainDamageSmoke {
-        state: damage::DamageState,
-    },
     /// Building442625..44264C: eject its garrison and switch off its light
     /// after Techno death effects and saved-contact callbacks, immediately
     /// before DestructionEffects442665. Cargo cleanup follows SpawnSurvivors.

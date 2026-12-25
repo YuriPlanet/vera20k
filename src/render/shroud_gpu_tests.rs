@@ -484,9 +484,22 @@ fn production_world_a_sampling_matches_cpu_source_at_fractional_scroll_and_zoom(
             };
             // Every iteration replaces the source view, even at identical size.
             batch.bind_shroud(&gpu.device, Some(&source));
+            // Cover the entire target even when the zoomed camera shifts
+            // the first world pixel past a sample centre. Keep one texel
+            // per world pixel for the filtered health strip.
+            let [w, h] = virtual_size.map(|v| v + 4);
+            let pixels = (w * h) as usize;
+            let strip = batch.create_texture_on_device(
+                &gpu.device,
+                &gpu.queue,
+                &[200, 100, 50, 255].repeat(pixels),
+                w,
+                h,
+                Some(&vec![1; pixels]),
+            );
             let instance = SpriteInstance {
-                position: cam.camera_pos,
-                size: virtual_size.map(|v| v as f32),
+                position: cam.camera_pos.map(|v| v - 2.0),
+                size: [w as f32, h as f32],
                 uv_size: [1.0; 2],
                 tint: [1.0; 3],
                 alpha: 1.0,
@@ -494,9 +507,63 @@ fn production_world_a_sampling_matches_cpu_source_at_fractional_scroll_and_zoom(
                 ..Default::default()
             };
             let data = buffer(&gpu, &[instance]);
+            // Repeat a two-texel pip across the row. Every interior pixel
+            // must match the opaque reference, even across tile seams.
+            let row = buffer(
+                &gpu,
+                &[SpriteInstance {
+                    uv_size: [2.0 / w as f32, 1.0],
+                    ..instance
+                }],
+            );
+            let cpu_a_texel = |ix: i64, iy: i64| -> f32 {
+                if ix < 0
+                    || iy < 0
+                    || ix >= i64::from(virtual_size[0])
+                    || iy >= i64::from(virtual_size[1])
+                {
+                    return 127.0;
+                }
+                f32::from(a[(iy * i64::from(virtual_size[0]) + ix) as usize])
+            };
+            let cpu_a_smooth = |world: [f32; 2]| -> f32 {
+                let sx = world[0] - scroll[0].floor();
+                let sy = world[1] - scroll[1].floor();
+                let cx = sx.floor() as i64;
+                let cy = sy.floor() as i64;
+                let max_x = i64::from(virtual_size[0]) - 1;
+                let max_y = i64::from(virtual_size[1]) - 1;
+                if cx < 0 || cy < 0 || cx > max_x || cy > max_y {
+                    return 127.0;
+                }
+                let wx = sx - 0.5;
+                let wy = sy - 0.5;
+                let px = wx.floor() as i64;
+                let py = wy.floor() as i64;
+                let fx = wx - px as f32;
+                let fy = wy - py as f32;
+                let c0x = px.clamp(0, max_x);
+                let c0y = py.clamp(0, max_y);
+                let c1x = (px + 1).clamp(0, max_x);
+                let c1y = (py + 1).clamp(0, max_y);
+                let a00 = cpu_a_texel(c0x, c0y);
+                let a10 = cpu_a_texel(c1x, c0y);
+                let a01 = cpu_a_texel(c0x, c1y);
+                let a11 = cpu_a_texel(c1x, c1y);
+                let top = a00 + (a10 - a00) * fx;
+                let bot = a01 + (a11 - a01) * fx;
+                let raw = top + (bot - top) * fy;
+                if translucent {
+                    (127.0 + (raw - 127.0) * 0.5).clamp(0.0, 255.0)
+                } else {
+                    raw
+                }
+            };
             for disabled in [false, true] {
-                batch.bind_shroud(&gpu.device, if disabled { None } else { Some(&source) });
-                for route in ["batch", "tmp", "voxel"] {
+                let shroud = (!disabled).then_some(&source);
+                batch.bind_shroud(&gpu.device, shroud);
+                let cameras = batch.create_frame_world_cameras(&gpu.device, zoom, shroud);
+                for route in ["batch", "health", "tmp", "voxel"] {
                     let mut encoder = gpu.device.create_command_encoder(&Default::default());
                     clear(
                         &mut encoder,
@@ -511,6 +578,13 @@ fn production_world_a_sampling_matches_cpu_source_at_fractional_scroll_and_zoom(
                             "batch" => {
                                 batch.draw_passthrough_range(&mut pass, &texture, &data, 0, 1)
                             }
+                            "health" => batch.draw_frame_passthrough_range(
+                                &mut pass,
+                                &strip,
+                                &row,
+                                &cameras[0],
+                                0..1,
+                            ),
                             "tmp" => batch.draw_with_buffer_zdepth(&mut pass, &tmp, &data, 1),
                             "voxel" => batch.draw_voxel_sprites_range(
                                 &mut pass,
@@ -530,41 +604,301 @@ fn production_world_a_sampling_matches_cpu_source_at_fractional_scroll_and_zoom(
                         for x in 0..size[0] {
                             // Invert the production world-block transform:
                             // tactical_a.wgsl shifts non-1x blocks by 1/64 of
-                            // a target pixel to keep edges off sample centers.
-                            // Ignoring the shift picks the adjacent A texel at
-                            // exact boundaries (e.g. x=4 at zoom 0.75).
+                            // a target pixel plus `subpixel_offset` at zoom > 1.
                             let block_shift = if zoom == 1.0 { 0.0 } else { 1.0 / 64.0 };
-                            let a = if disabled {
-                                127
-                            } else {
-                                cpu_a([
-                                    (x as f32 + 0.5 - block_shift) / zoom + cam.camera_pos[0],
-                                    (y as f32 + 0.5 - block_shift) / zoom + cam.camera_pos[1],
-                                ])
-                            };
+                            let world = std::array::from_fn(|axis| {
+                                let sample = [x, y][axis] as f32 + 0.5;
+                                (sample - cam.subpixel_offset[axis] - block_shift) / zoom
+                                    + cam.camera_pos[axis]
+                            });
                             let offset = ((y * size[0] + x) * 4) as usize;
-                            // The elective style has no native color golden.
-                            // Compare its real GPU output with the CPU palette
-                            // owner using the same sampled A; opaque views
-                            // continue to assert executed native colors.
-                            let expected = if translucent {
-                                PaletteLight::color_scheme([1000; 3], 1000).rgb565(
-                                    [200, 100, 50],
-                                    1,
-                                    a,
-                                )
+                            if zoom < 1.0 - 1e-4 && route != "health" {
+                                // Below 100% zoom, world blitters use bilinear
+                                // tactical A and continuous float lighting.
+                                let a_f = if disabled { 127.0 } else { cpu_a_smooth(world) };
+                                let a_eff = if a_f < 127.0 {
+                                    (a_f - 2.0).max(0.0) * (127.0 / 125.0)
+                                } else {
+                                    a_f
+                                };
+                                let row_f = (a_eff * 127.0 * 52.0 / 32258.0).min(52.0);
+                                let scale = 2.0 * row_f / 52.0;
+                                let expect_rgb = [200.0_f32, 100.0, 50.0].map(|c| {
+                                    ((c / 255.0 * scale).clamp(0.0, 1.0) * 255.0).round() as u8
+                                });
+                                let got = &output[0][offset..offset + 4];
+                                let got_rgb = [got[2], got[1], got[0]];
+                                assert!(
+                                    got_rgb[0].abs_diff(expect_rgb[0]) <= 1
+                                        && got_rgb[1].abs_diff(expect_rgb[1]) <= 1
+                                        && got_rgb[2].abs_diff(expect_rgb[2]) <= 1
+                                        && got[3] == 255,
+                                    "{route} zoom{zoom} scroll{scroll:?} disabled{disabled} pixel{x},{y} A={a_f:.2}: got {got_rgb:?} expected {expect_rgb:?}"
+                                );
                             } else {
-                                expected_colors[a as usize]
-                            };
-                            assert_eq!(
-                                &output[0][offset..offset + 4],
-                                &encoded(expected, format),
-                                "{route} zoom{zoom} scroll{scroll:?} disabled{disabled} pixel{x},{y} A{a}"
-                            );
+                                let a = if disabled { 127 } else { cpu_a(world) };
+                                // The elective style has no native color golden.
+                                // Compare its real GPU output with the CPU palette
+                                // owner using the same sampled A; opaque views
+                                // continue to assert executed native colors.
+                                let expected = if translucent {
+                                    PaletteLight::color_scheme([1000; 3], 1000).rgb565(
+                                        [200, 100, 50],
+                                        1,
+                                        a,
+                                    )
+                                } else {
+                                    expected_colors[a as usize]
+                                };
+                                assert_eq!(
+                                    &output[0][offset..offset + 4],
+                                    &encoded(expected, format),
+                                    "{route} zoom{zoom} scroll{scroll:?} disabled{disabled} pixel{x},{y} A{a}"
+                                );
+                            }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires GPU; zoomed-out shroud edge smoothness and full-shroud black floor"]
+fn zoomed_out_shroud_edge_is_smooth_band_free_and_keeps_full_shroud_black() {
+    let gpu = Gpu::new();
+    let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+    let mut batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, format);
+    let tile_page = batch.create_encoded_texture_on_device(
+        &gpu.device,
+        &gpu.queue,
+        &[200, 180, 140, 255],
+        1,
+        1,
+    );
+    let zero = gpu.device.create_texture_with_data(
+        &gpu.queue,
+        &wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
+            label: Some("Shroud smoothness zero Z"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        wgpu::util::TextureDataOrder::LayerMajor,
+        &[0],
+    );
+    let tmp = batch.create_zdepth_bind_group_on_device(
+        &gpu.device,
+        &tile_page.view,
+        &zero.create_view(&Default::default()),
+    );
+
+    // 140-world-pixel shroud transition: A=2 (full shroud) on left, ramp 2..127
+    // in middle, A=127 (fully revealed) on right.
+    const W: u32 = 140;
+    const H: u32 = 4;
+    let mut a_bytes = vec![127u8; (W * H) as usize];
+    for y in 0..H {
+        for x in 0..W {
+            let v = if x < 8 {
+                2
+            } else if x < 133 {
+                (2 + (x - 8)) as u8
+            } else {
+                127
+            };
+            a_bytes[(y * W + x) as usize] = v;
+        }
+    }
+    let source = ShroudBuffer::fixture(&gpu.device, &gpu.queue, [W, H], [0.0, 0.0], &a_bytes);
+    batch.bind_shroud(&gpu.device, Some(&source));
+
+    let instance = SpriteInstance {
+        position: [0.0, 0.0],
+        size: [W as f32, H as f32],
+        uv_size: [1.0; 2],
+        tint: [1.0; 3],
+        alpha: 1.0,
+        palette_light: PaletteLight::new([1000; 3], 27, 1000, false),
+        ..Default::default()
+    };
+    let data = buffer(&gpu, &[instance]);
+
+    let render_at = |batch: &mut BatchRenderer, out_size: [u32; 2], zoom: f32| -> Vec<[u8; 4]> {
+        batch.update_camera_on_queue(
+            &gpu.queue,
+            out_size[0] as f32,
+            out_size[1] as f32,
+            0.0,
+            0.0,
+            zoom,
+            DepthAxis::NONE,
+        );
+        let color = gpu.target(out_size, format);
+        let cv = color.create_view(&Default::default());
+        let depth = gpu.target(out_size, wgpu::TextureFormat::Depth32Float);
+        let dv = depth.create_view(&Default::default());
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        clear(
+            &mut encoder,
+            &cv,
+            &dv,
+            65535,
+            wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+        );
+        {
+            let mut pass = load_pass(&mut encoder, &cv, &dv);
+            batch.draw_with_buffer_zdepth(&mut pass, &tmp, &data, 1);
+        }
+        let reads = [gpu.read(&mut encoder, &color)];
+        let raw = gpu.finish(encoder, &reads, out_size);
+        raw[0]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|bgra| [bgra[2], bgra[1], bgra[0], bgra[3]])
+            .collect()
+    };
+
+    let row_100 = render_at(&mut batch, [W, H], 1.0);
+    let row_50 = render_at(&mut batch, [W / 2, H / 2], 0.5);
+
+    // Full shroud (A=2) must remain pitch black at both 100% and 50% zoom.
+    assert_eq!(row_100[0], [0, 0, 0, 255]);
+    assert_eq!(row_50[0], [0, 0, 0, 255]);
+    assert_eq!(row_50[1], [0, 0, 0, 255]);
+
+    // Fully revealed (A=127) at 50% zoom matches the source colour [200, 180, 140].
+    let lit_50 = row_50[(W / 2 - 1) as usize];
+    assert!(
+        lit_50[0].abs_diff(200) <= 1
+            && lit_50[1].abs_diff(180) <= 1
+            && lit_50[2].abs_diff(140) <= 1,
+        "50% revealed terrain expected ~[200,180,140], got {lit_50:?}"
+    );
+
+    // Count distinct red steps along the 27-row shroud ramp:
+    // 100% zoom is quantized to <= 14 integer rows (0..13), whereas 50% zoom
+    // produces a smooth band-free ramp (> 50 distinct red values across 62 px).
+    let distinct_100: std::collections::HashSet<u8> =
+        row_100[0..W as usize].iter().map(|p| p[0]).collect();
+    let distinct_50: std::collections::HashSet<u8> =
+        row_50[0..(W / 2) as usize].iter().map(|p| p[0]).collect();
+    assert!(
+        distinct_100.len() <= 16,
+        "100% 27-row shroud should stay quantized, got {} red levels",
+        distinct_100.len()
+    );
+    assert!(
+        distinct_50.len() >= 50,
+        "50% smooth shroud should be band-free, got only {} red levels",
+        distinct_50.len()
+    );
+
+    // Full-shroud (A=2) viewport border check: no bright 127 leak along ANY
+    // edge at zoom 0.99 (top/left border) or zoom 0.5 with fractional scroll
+    // (cam.fract() >= 0.5, right/bottom border).
+    for (zoom, scroll, out_size) in [
+        (0.99_f32, [0.0_f32, 0.0_f32], [32u32, 16]),
+        (0.5_f32, [13.75_f32, -7.75_f32], [32u32, 16]),
+    ] {
+        batch.update_camera_on_queue(
+            &gpu.queue,
+            out_size[0] as f32,
+            out_size[1] as f32,
+            scroll[0],
+            scroll[1],
+            zoom,
+            DepthAxis::NONE,
+        );
+        let cam = batch.camera_uniform();
+        let v_size = out_size.map(|v| (v as f32 / zoom).ceil() as u32);
+        let full_shroud = ShroudBuffer::fixture(
+            &gpu.device,
+            &gpu.queue,
+            v_size,
+            scroll,
+            &vec![2u8; (v_size[0] * v_size[1]) as usize],
+        );
+        batch.bind_shroud(&gpu.device, Some(&full_shroud));
+        let quad = SpriteInstance {
+            position: [cam.camera_pos[0] - 2.0, cam.camera_pos[1] - 2.0],
+            size: v_size.map(|v| v as f32 + 4.0),
+            uv_size: [1.0; 2],
+            tint: [1.0; 3],
+            alpha: 1.0,
+            palette_light: PaletteLight::color_scheme([1000; 3], 1000),
+            ..Default::default()
+        };
+        let qbuf = buffer(&gpu, &[quad]);
+        let color = gpu.target(out_size, format);
+        let cv = color.create_view(&Default::default());
+        let depth = gpu.target(out_size, wgpu::TextureFormat::Depth32Float);
+        let dv = depth.create_view(&Default::default());
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        clear(
+            &mut encoder,
+            &cv,
+            &dv,
+            65535,
+            wgpu::LoadOp::Clear(wgpu::Color::BLUE),
+        );
+        {
+            let mut pass = load_pass(&mut encoder, &cv, &dv);
+            batch.draw_with_buffer_zdepth(&mut pass, &tmp, &qbuf, 1);
+        }
+        let reads = [gpu.read(&mut encoder, &color)];
+        let raw = gpu.finish(encoder, &reads, out_size);
+        for (idx, bgra) in raw[0].as_chunks::<4>().0.iter().enumerate() {
+            let px = [bgra[2], bgra[1], bgra[0], bgra[3]];
+            assert_eq!(
+                px,
+                [0, 0, 0, 255],
+                "full-shroud border leak at zoom {zoom} scroll {scroll:?} pixel {idx}: {px:?}"
+            );
+        }
+
+        // Emissive window (index 244, color_scheme = true) must also go pitch
+        // black under full shroud (A=2) below 100% zoom.
+        let emissive_tex = batch.create_texture_on_device(
+            &gpu.device,
+            &gpu.queue,
+            &[255, 255, 0, 255],
+            1,
+            1,
+            Some(&[244]),
+        );
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        clear(
+            &mut encoder,
+            &cv,
+            &dv,
+            65535,
+            wgpu::LoadOp::Clear(wgpu::Color::BLUE),
+        );
+        {
+            let mut pass = load_pass(&mut encoder, &cv, &dv);
+            batch.draw_passthrough_range(&mut pass, &emissive_tex, &qbuf, 0, 1);
+        }
+        let reads = [gpu.read(&mut encoder, &color)];
+        let raw = gpu.finish(encoder, &reads, out_size);
+        for (idx, bgra) in raw[0].as_chunks::<4>().0.iter().enumerate() {
+            let px = [bgra[2], bgra[1], bgra[0], bgra[3]];
+            assert_eq!(
+                px,
+                [0, 0, 0, 255],
+                "emissive index 244 leaked under full shroud at zoom {zoom} pixel {idx}: {px:?}"
+            );
         }
     }
 }

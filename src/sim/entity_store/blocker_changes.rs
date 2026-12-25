@@ -55,10 +55,12 @@ impl BlockerChanges {
     }
 }
 
-#[cfg(all(test, tests_sim_c_g))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
-    use crate::sim::{entity_store::EntityStore, game_entity::GameEntity, intern::InternedId};
+    use crate::sim::{
+        entity_store::EntityStore, game_entity_state::GameEntity, intern::InternedId,
+    };
 
     #[test]
     fn sparse_edits_are_consumed_once_or_superseded_by_rebuild() {

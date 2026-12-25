@@ -37,6 +37,102 @@ fn discovery() -> IniFile {
 }
 
 #[test]
+fn selection_priority_uses_the_resolved_primary_at_each_actor_read() {
+    let root = IniFile::from_str(
+        "[VehicleTypes]\n0=Tank\n1=Other\n[Tank]\nPrimary=Gun\nSecondary=Repair\n\
+         [Other]\nPrimary=Quiet\nElitePrimary=Gun\n[Gun]\nDamage=10\n\
+         [Repair]\nDamage=-2\n[Quiet]\nDamage=0\n",
+    );
+    let check = |passes: &[&str], expected_front, expected_damage| {
+        let mut layers = RulesLayerStack::new(root.clone());
+        for pass in passes {
+            layers.push(RulesLayerKind::Scenario, IniFile::from_str(pass));
+        }
+        let rules = RuleSet::from_rules_layers(&layers).unwrap();
+        let tank = rules.object("Tank").unwrap();
+        let damage = tank
+            .primary()
+            .and_then(|id| rules.weapon(id))
+            .map(|w| w.damage);
+        assert_eq!(damage, expected_damage, "{passes:?}");
+        assert_eq!(tank.select_at_front, expected_front, "{passes:?}");
+    };
+
+    let actor = "[Tank]\nStrength=120\n";
+    let disarm = "[Gun]\nDamage=0\n";
+    check(&[], false, Some(10));
+    check(&[actor], true, Some(10));
+    check(&["[Gun]\nDamage=5\n"], false, Some(5));
+    check(&[actor, disarm], true, Some(0));
+    check(&[actor, disarm, actor], false, Some(0));
+    check(&["[Gun]\nDamage=0\n[Tank]\nStrength=100\n"], true, Some(0));
+    check(
+        &[disarm, "[Tank]\nStrength=100\n[Gun]\nDamage=10\n"],
+        false,
+        Some(10),
+    );
+
+    // A new weapon starts at zero. A numbered turret reads Weapon1 as
+    // its normal primary. A secondary or elite cannot supply priority.
+    check(
+        &["[Tank]\nPrimary=New\n[New]\nDamage=12\n"],
+        false,
+        Some(12),
+    );
+    check(
+        &["[Tank]\nPrimary=Repair\nElitePrimary=Gun\n"],
+        false,
+        Some(-2),
+    );
+    check(&["[Tank]\nPrimary=Quiet\nSecondary=Gun\n"], false, Some(0));
+    check(&["[Tank]\nPrimary=none\n"], false, None);
+    check(&["[Tank]\nClearAllWeapons=yes\n"], false, None);
+    check(
+        &[
+            "[Tank]\nPrimary=Quiet\n",
+            "[Tank]\nTurretCount=1\nWeaponCount=1\nWeapon1=Gun\n",
+        ],
+        true,
+        Some(10),
+    );
+}
+
+#[test]
+fn a_later_actor_read_can_use_the_retained_primary_of_a_restored_registry() {
+    let root = IniFile::from_str("[VehicleTypes]\n0=Tank\n[Tank]\nPrimary=Gun\n[Gun]\nDamage=10\n");
+    let first = RulesLayerStack::new(root).process().unwrap();
+    let bytes = save_codec::serialize(&first).unwrap();
+    let restored: ProcessedRulesLayers = save_codec::deserialize(&bytes).unwrap();
+    let (_, trace) = restored.into_ini_and_native_type_construction_trace();
+    let next = RulesLayerStack::new(IniFile::from_str("[Tank]\nStrength=120\n"))
+        .process_with_fixed_art_and_registry_state(
+            &IniFile::empty(),
+            trace.into_registry_state_discarding_events(),
+        )
+        .unwrap();
+    let rules = RuleSet::from_processed_rules(&next).unwrap();
+    assert!(rules.object("Tank").unwrap().select_at_front);
+}
+
+#[test]
+fn selection_priority_keeps_the_actual_primary_when_stored_weapon_names_collide() {
+    let prefix = "ABCDEFGHIJKLMNOPQRSTUVWX";
+    let mut layers = RulesLayerStack::new(IniFile::from_str(&format!(
+        "[VehicleTypes]\n0=Tank\n[Tank]\nPrimary={prefix}\n[{prefix}]\nDamage=10\n",
+    )));
+    // The new weapon has zero damage even though the first entry with the
+    // same stored name has already read its damage.
+    for pass in [
+        format!("[Tank]\nPrimary={prefix}_MORE\n"),
+        "[Tank]\nStrength=120\n".to_owned(),
+    ] {
+        layers.push(RulesLayerKind::Scenario, IniFile::from_str(&pass));
+        let rules = RuleSet::from_rules_layers(&layers).unwrap();
+        assert!(!rules.object("Tank").unwrap().select_at_front);
+    }
+}
+
+#[test]
 fn weapon_registry_retains_original_damage_and_warhead_controls_through_save_and_reset() {
     let native = &native()["weapon_field_controls"];
     let mut processed = RulesLayerStack::new(discovery()).process().unwrap();

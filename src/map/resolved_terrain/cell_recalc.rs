@@ -783,7 +783,7 @@ impl ResolvedTerrainGrid {
                     let neighbor_index = self
                         .native_fixed_cell_index(nx, ny)
                         .expect("verified real neighbor");
-                    self.cells[neighbor_index].level as i8
+                    self.cells.hot_cell(neighbor_index).level as i8
                 },
             )
         };
@@ -1019,7 +1019,10 @@ impl ResolvedTerrainGrid {
 
     fn authored_load_neighbor_tile(&mut self, x: i16, y: i16) -> i32 {
         if let Some(index) = self.native_fixed_cell_index(x, y) {
-            self.cells[index].final_tile_index
+            self.cells
+                .attributes(index)
+                .expect("real slot")
+                .final_tile_index
         } else {
             self.shared_cell_dummy
                 .stamp_coord(i32::from(x), i32::from(y));
@@ -1029,7 +1032,7 @@ impl ResolvedTerrainGrid {
 
     fn authored_load_neighbor_slope(&mut self, x: i16, y: i16) -> u8 {
         if let Some(index) = self.native_fixed_cell_index(x, y) {
-            self.cells[index].slope_type
+            self.cells.hot_cell(index).slope_type
         } else {
             self.shared_cell_dummy
                 .stamp_coord(i32::from(x), i32::from(y));
@@ -1056,7 +1059,7 @@ impl ResolvedTerrainGrid {
             cell.level as i8,
             |nx, ny| {
                 if let Some(neighbor_index) = self.native_fixed_cell_index(nx, ny) {
-                    self.cells[neighbor_index].level as i8
+                    self.cells.hot_cell(neighbor_index).level as i8
                 } else {
                     if map_lookup {
                         self.shared_cell_dummy

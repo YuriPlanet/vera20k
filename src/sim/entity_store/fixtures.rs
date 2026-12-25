@@ -5,19 +5,24 @@
 //! Fixture access through the same component writers as simulation turns.
 
 use super::{EntityStore, HotComponents, HotRow, HotStatus};
-use crate::sim::animation::{Animation, BodyFrameCounter, UnitDeathCounter, UnitFiringCounter};
+use crate::sim::animation_state::{
+    Animation, BodyFrameCounter, UnitDeathCounter, UnitFiringCounter,
+};
 use crate::sim::combat::TarCom;
-use crate::sim::combat::gattling::TurretAnimCounter;
+use crate::sim::combat::gattling_state::TurretAnimCounter;
 use crate::sim::combat::rof::RearmTimer;
-use crate::sim::combat::world_fire::LastFireFrame;
+use crate::sim::combat::state::LastFireFrame;
 use crate::sim::estimated_health::EstimatedHealth;
-use crate::sim::flashing::Flashing;
-use crate::sim::game_entity::GameEntity;
-use crate::sim::house_threat::SpatialThreat;
+use crate::sim::flashing_state::Flashing;
+use crate::sim::game_entity_state::GameEntity;
+use crate::sim::house_threat_state::SpatialThreat;
 use crate::sim::movement::FacingClass;
 use crate::sim::stage::StageClass;
-use crate::sim::world::unit_post::TurretRotationLatch;
-use crate::sim::world::{MoveSoundState, MoverFacts, PassiveScan, TurretRotateLatch};
+use crate::sim::world::move_sound_state::MoveSoundState;
+use crate::sim::world::mover_facts_state::MoverFacts;
+use crate::sim::world::passive_scan_state::PassiveScan;
+use crate::sim::world::turret_rotate_state::TurretRotateLatch;
+use crate::sim::world::unit_post_state::TurretRotationLatch;
 
 macro_rules! fixture_access {
     ($vis:vis $test:ident, $edit:ident, $ty:ty) => {
@@ -29,8 +34,8 @@ macro_rules! fixture_access {
 
 impl EntityStore {
     /// Observe the raw hand-outs before the expiry reader filters by changed names.
-    #[cfg(test)]
-    pub(crate) fn take_expiry_touches_for_test(&mut self) -> super::Touched {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn take_expiry_touches_for_test(&mut self) -> super::Touched {
         self.touched.expiry.take()
     }
 
@@ -52,28 +57,9 @@ impl EntityStore {
         self.set_native_stage_value(stable_id, value);
     }
 
-    pub(crate) fn install_native_stage_fixture(&mut self, stable_id: u64, stage: StageClass) {
+    pub fn install_native_stage_fixture(&mut self, stable_id: u64, stage: StageClass) {
         if let Some(slot) = self.stage_mut(stable_id) {
             *slot = stage;
-        }
-    }
-
-    pub fn install_building_up_for_test(
-        &mut self,
-        stable_id: u64,
-        entry: crate::sim::building_construction::BuildingUp,
-        now: i32,
-    ) {
-        if let Some((entity, mut hot)) = self.hot_slot_mut(stable_id) {
-            let (stage, mission) = hot.stage_and_mission_mut();
-            entity.install_building_up(stage, mission, entry, now);
-        }
-    }
-
-    pub fn finish_building_construction_for_test(&mut self, stable_id: u64) {
-        if let Some((entity, mut hot)) = self.hot_slot_mut(stable_id) {
-            let (stage, mission) = hot.stage_and_mission_mut();
-            entity.finish_building_construction_for_test(stage, mission);
         }
     }
 
@@ -97,7 +83,7 @@ impl EntityStore {
             .is_some()
     }
 
-    pub(crate) fn turret_rotation_latch_mut_for_test(
+    pub fn turret_rotation_latch_mut_for_test(
         &mut self,
         stable_id: u64,
     ) -> Option<&mut TurretRotationLatch> {
@@ -132,9 +118,9 @@ impl EntityStore {
     fixture_access!(pub passive_scan_mut_for_test, passive_scan_mut, PassiveScan);
     fixture_access!(pub move_sound_mut_for_test, move_sound_mut, MoveSoundState);
     fixture_access!(pub flashing_mut_for_test, flashing_mut, Flashing);
-    fixture_access!(pub(crate) mover_facts_mut_for_test, mover_facts_mut, MoverFacts);
-    fixture_access!(pub(crate) turret_rotate_latch_mut_for_test, turret_rotate_latch_mut, TurretRotateLatch);
-    fixture_access!(pub(crate) cached_spatial_threat_mut_for_test, cached_spatial_threat_mut, SpatialThreat);
+    fixture_access!(pub mover_facts_mut_for_test, mover_facts_mut, MoverFacts);
+    fixture_access!(pub turret_rotate_latch_mut_for_test, turret_rotate_latch_mut, TurretRotateLatch);
+    fixture_access!(pub cached_spatial_threat_mut_for_test, cached_spatial_threat_mut, SpatialThreat);
     fixture_access!(pub rearm_timer_mut_for_test, rearm_timer_mut, RearmTimer);
     fixture_access!(pub body_facing_mut_for_test, body_facing_mut, FacingClass);
     fixture_access!(pub status_mut_for_test, status_mut, HotStatus);

@@ -415,6 +415,10 @@ impl FerryState {
         self.armed
     }
 
+    pub fn has_routes(&self) -> bool {
+        !self.routes.is_empty()
+    }
+
     /// Drop the armed click; whether there was one.
     pub fn disarm(&mut self) -> bool {
         self.via_key = None;
@@ -660,7 +664,7 @@ fn on_the_way_aboard(sim: &Simulation, id: u64) -> bool {
 
 /// The live transport of a route: the owner's own controllable vehicle or
 /// aircraft of a type with `Passengers=`.
-fn ferry_transport<'a>(
+pub fn ferry_transport<'a>(
     sim: &'a Simulation,
     control: &ControlProjection<'_>,
     rules: &'a RuleSet,

@@ -118,7 +118,7 @@ fn attached_rof_parent_hit_fireat_expiry_and_restore_share_one_owner() {
         .seldom
         .ares
         .attach_effects
-        .rof_multiplier = NativeF64Bits::ONE;
+        .fold_rof(NativeF64Bits::ONE);
     assert_ne!(loaded.state_hash(), hash);
     assert!(
         validate_attached_stats_after_restore(

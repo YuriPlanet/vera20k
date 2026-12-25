@@ -5,7 +5,7 @@ use crate::map::terrain::build_terrain_grid_from_resolved;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::bridge_state::{BridgeDamageEvent, BridgeRuntimeState};
-use crate::sim::world::Simulation;
+use crate::sim_runtime::world::Simulation;
 
 const SIDE: u16 = 64;
 const CENTER: (u16, u16) = (25, 25);
@@ -102,7 +102,7 @@ fn gsi_04_01_bridge_collapse_publishes_variant_preorder_before_setter_radar() {
         RuleSet::from_ini(&IniFile::from_str("[General]\n")).expect("minimal bridge damage rules");
     sim.resolve_type_handles(&rules);
 
-    let collapsed = crate::sim::world::bridge_orchestrator::apply_bridge_damage_events(
+    let collapsed = crate::sim_runtime::world::bridge_orchestrator::apply_bridge_damage_events(
         &mut sim,
         &rules,
         &[BridgeDamageEvent {

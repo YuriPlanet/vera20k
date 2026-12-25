@@ -11,9 +11,9 @@ use std::collections::BTreeMap;
 use std::collections::btree_map;
 use std::sync::OnceLock;
 
+use crate::rules::rule_policy::RulePolicy;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
-use crate::rules::rule_policy::RulePolicy;
 
 /// The House array. Iteration through [`Self::iter`] and [`Self::values`] is
 /// in name-id order; [`Self::order`] and [`Self::in_order`] give the native
@@ -48,6 +48,15 @@ pub struct Houses {
     /// Monotonic counter bumped on mutable House access (never saved or hashed).
     #[serde(skip)]
     writes: u64,
+}
+
+/// [`Houses::display_name`], for the world's method of the same name.
+pub fn house_display_name<'a>(
+    houses: &'a Houses,
+    interner: &'a crate::sim::intern::StringInterner,
+    owner: InternedId,
+) -> &'a str {
+    houses.display_name(owner, interner)
 }
 
 impl Houses {
@@ -103,11 +112,12 @@ impl Houses {
     pub(crate) fn cell_grid(&self) -> crate::map::cell_index::CellGrid {
         self.cell_grid
     }
-    /// Append a constructed House to the array under its own name.
+    /// Append a constructed House to the array under its interned owner key.
     ///
-    /// Panics when a House of that name is already registered: scenario
-    /// construction admits distinct House names only (the map's `[Houses]`
-    /// reader, `parse_house_roster`, drops a repeated name).
+    /// Panics when that key is already registered. Map `[Houses]` entries that
+    /// repeat a stored name still get distinct roster keys from
+    /// `HouseRoster::house_key`, while their native scenario name stays the
+    /// authored stored name.
     #[track_caller]
     pub fn register(&mut self, mut house: HouseState) -> &mut HouseState {
         self.note_write();
@@ -128,6 +138,29 @@ impl Houses {
 
     pub fn get(&self, name: &InternedId) -> Option<&HouseState> {
         self.states.get(name)
+    }
+
+    /// Name for telemetry, logs and diagnostics. Internal keys of repeated
+    /// `[Houses]` entries (`\0HOUSE:{index}:{name}`) resolve to the House's
+    /// native stored scenario name; ordinary owner keys and every lookup,
+    /// alliance, colour and save identity stay as interned.
+    pub fn display_name<'a>(
+        &'a self,
+        owner: InternedId,
+        interner: &'a crate::sim::intern::StringInterner,
+    ) -> &'a str {
+        let key = interner.resolve(owner);
+        let Some(rest) = key.strip_prefix(crate::map::houses::INTERNAL_HOUSE_KEY_PREFIX) else {
+            return key;
+        };
+        if let Some(name) = self
+            .states
+            .get(&owner)
+            .and_then(HouseState::native_scenario_name)
+        {
+            return name;
+        }
+        rest.split_once(':').map_or(key, |(_, name)| name)
     }
 
     /// Mobile objects on revealed ground need current sight under Fog of War

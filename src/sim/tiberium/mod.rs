@@ -38,6 +38,8 @@ use crate::sim::world::WorldMap;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 
+pub use vera20k_sim_world::sim::tiberium::tiberium_state::ReduceTiberiumOutcome;
+
 /// 8 adjacent directions for spread: N, NE, E, SE, S, SW, W, NW.
 pub(crate) const ADJACENT_OFFSETS: [(i32, i32); 8] = crate::util::direction::DIRECTION_DELTAS;
 
@@ -947,26 +949,6 @@ fn spawner_cell_spread(
 
 fn adjacent_cells_in_range(range: i32) -> Vec<(i16, i16)> {
     crate::sim::cell_rect::cell_spread_offsets(range as u32 as usize).collect()
-}
-
-/// Result of one `Reduce_Tiberium` call.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ReduceTiberiumOutcome {
-    pub tiberium_type: Option<TiberiumTypeId>,
-    pub removed_amount: u16,
-    pub resource_type: Option<ResourceType>,
-    pub fully_removed: bool,
-}
-
-impl ReduceTiberiumOutcome {
-    fn none() -> Self {
-        Self {
-            removed_amount: 0,
-            tiberium_type: None,
-            resource_type: None,
-            fully_removed: false,
-        }
-    }
 }
 
 /// Apply gamemd-shaped tiberium reduction to one cell.

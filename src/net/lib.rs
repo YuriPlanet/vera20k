@@ -4,9 +4,10 @@
 
 //! VERA20k multiplayer lockstep transport (`vera20k-net`).
 //!
-//! Sits above `vera20k-sim-world`, `vera20k-skirmish-launch`, `vera20k-util`, and
-//! `vera20k-relay-protocol`; its tests drive the whole simulation
-//! (`vera20k-sim-runtime`).
+//! Sits above `vera20k-sim-command`, `vera20k-util`, and
+//! `vera20k-relay-protocol`, and reaches the neutral `vera20k-values`
+//! vocabulary through `vera20k-sim-command`; its tests drive the whole
+//! simulation (`vera20k-sim-runtime`).
 
 #![cfg_attr(
     all(feature = "test-support", not(test)),
@@ -28,20 +29,21 @@
 #[cfg(all(target_arch = "wasm32", target_os = "unknown", not(feature = "wasm")))]
 compile_error!("browser builds require --features wasm");
 
-// The world's command vocabulary and the queues' trait from
-// `vera20k-sim-world`, at the same paths the simulation runtime re-exports
+// The shared command vocabulary, command queues and NetworkQueues trait from
+// `vera20k-sim-command`, at the same paths the simulation runtime re-exports
 // them, which the tests drive.
+#[cfg(not(test))]
+use vera20k_sim_command::sim;
 #[cfg(test)]
 use vera20k_sim_runtime::sim;
-#[cfg(not(test))]
-use vera20k_sim_world::sim;
-use vera20k_skirmish_launch::skirmish_launch;
 use vera20k_util::util;
 
 #[cfg(test)]
 use vera20k_map::{map, rules};
 #[cfg(test)]
 use vera20k_rules::test_fixture;
+
+use vera20k_sim_command::sim::NETWORK_PLAYER_SLOT_COUNT;
 
 #[path = "mod.rs"]
 pub mod net;

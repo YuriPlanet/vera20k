@@ -131,54 +131,6 @@ pub(super) fn spin_rate_bits(
     X87Chop53::store_f32(value).expect("a spin rate is a finite f32")
 }
 
-/// `FootClass+0x425`, the crash latch, and `+0x426`, the latch as the
-/// previous `FootClass::AI` saw it (whose rising edge plays the crash voice
-/// and sound, `0x004DACDD..0x004DADC2`). The constructor clears both
-/// (`0x006F2FF9`). A crashing object is alive (Object+90) with Health 0 (a
-/// dropped one keeps its Health) and falls under its locomotor until the
-/// impact.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct CrashLatch {
-    crashing: bool,
-    seen: bool,
-}
-
-impl CrashLatch {
-    /// `FootClass+0x425`: the object is crashing.
-    pub const fn is_crashing(self) -> bool {
-        self.crashing
-    }
-
-    /// `FootClass+0x426`: the latch as the previous `FootClass::AI` saw it.
-    pub const fn seen(self) -> bool {
-        self.seen
-    }
-
-    /// Whether [`Simulation::crash_edge_sounds`] has an unobserved transition
-    /// to emit or latch this frame.
-    pub(crate) const fn sound_edge_pending(self) -> bool {
-        self.crashing != self.seen
-    }
-
-    /// Raise the latch: `FootClass::Crash @ 0x004DEBB0` (`0x004DEC7F`,
-    /// [`Simulation::foot_crash`]) and a Magnetron dropping an airborne
-    /// object (`0x0070FF25`, `sim::locomotor_lift`).
-    pub(crate) fn raise(&mut self) {
-        self.crashing = true;
-    }
-
-    /// Lower the latch: a Jumpjet Descend touchdown (`0x0054CA12`).
-    pub(crate) fn lower(&mut self) {
-        self.crashing = false;
-    }
-
-    /// Install a fixture's latch.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_crashing_for_test(&mut self, crashing: bool) {
-        self.crashing = crashing;
-    }
-}
-
 impl Simulation {
     /// `FootClass::Crash @ 0x004DEBB0`, the shared vtable `+0x3DC` body of
     /// Unit, Infantry and Aircraft. Returns false, and changes nothing, for an
@@ -467,7 +419,6 @@ pub(super) fn fly_crash_fall(
             &map.resolved_terrain,
             id,
             rules,
-            None,
         );
     }
     let Some((entity, status)) = substrate.entities.get_with_status(id) else {
@@ -747,12 +698,8 @@ impl Simulation {
                     payload: bullet.payload(),
                     reason: crate::sim::projectile::ProjectileDetonationReason::DeathWeapon,
                 };
-                bridge_state_changed |= self.commit_logic_projectile_detonations(
-                    rules,
-                    registry,
-                    &[detonation],
-                    effects,
-                );
+                bridge_state_changed |=
+                    self.commit_projectile_detonations(rules, registry, &[detonation], effects);
                 // Release7462E2/74637A destroys this Bullet before the next
                 // constructor, including its common pointer-expiry broadcast.
                 destroy_unfired_projectile(&mut self.substrate, &self.projectiles, bullet_id);
@@ -862,10 +809,10 @@ impl Simulation {
         let Some(entity) = substrate.entities.get(id) else {
             return;
         };
-        if entity.crash.crashing == entity.crash.seen {
+        if !entity.crash.sound_edge_pending() {
             return;
         }
-        if entity.crash.crashing {
+        if entity.crash.is_crashing() {
             // Foot4DAD01 releases the shared handle even if its MoveSound
             // latch was already cleared by the preceding tail.
             sound_events.emit(super::SimSoundEvent::ObjectSoundReleased { owner: id });
@@ -905,10 +852,10 @@ impl Simulation {
         if let Some(entity) = substrate.entities.get_mut(id) {
             // Falling crash edge4DADA9..4DADB7 leaves an active MoveSound's
             // shared handle alone; otherwise it releases the crash sound.
-            if !entity.crash.crashing && !move_sound_active {
+            if !entity.crash.is_crashing() && !move_sound_active {
                 sound_events.emit(super::SimSoundEvent::ObjectSoundReleased { owner: id });
             }
-            entity.crash.seen = entity.crash.crashing;
+            entity.crash.observe();
         }
     }
 }

@@ -25,7 +25,6 @@ pub(super) struct SignIn {
     lobby: String,
     name: String,
     token: String,
-    #[cfg(any(test, not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))))]
     account: bool,
 }
 
@@ -123,6 +122,12 @@ impl Slot {
         self.ready(lobby)
             .filter(|sign_in| sign_in.name.eq_ignore_ascii_case(nickname))
             .map(|sign_in| sign_in.token.clone())
+    }
+
+    fn is_guest(&self, lobby: &str, nickname: &str) -> bool {
+        self.ready(lobby).is_some_and(|sign_in| {
+            !sign_in.account && sign_in.name.eq_ignore_ascii_case(nickname)
+        })
     }
 
     fn forget_for(&mut self, lobby: &str) -> bool {
@@ -258,6 +263,11 @@ impl LauncherSignIn {
     /// password uses.
     pub fn credential(&self, lobby: &str, nickname: &str) -> Option<String> {
         self.slot().credential(lobby, nickname)
+    }
+
+    /// Whether the launcher's sign-in for `nickname` on `lobby` is a guest's.
+    pub fn is_guest(&self, lobby: &str, nickname: &str) -> bool {
+        self.slot().is_guest(lobby, nickname)
     }
 
     /// The player left online: the next visit shows the sign-in form, which
@@ -403,6 +413,11 @@ mod tests {
         assert!(good.account);
         let guest = parse(LOBBY, &json!({"nickname": "Rookie", "sign_in_token": TOKEN})).unwrap();
         assert!(!guest.account);
+        let mut slot = ready("Commander");
+        assert!(!slot.is_guest(LOBBY, "Commander"));
+        slot.state = State::Ready(guest);
+        assert!(slot.is_guest(LOBBY, "rookie"));
+        assert!(!slot.is_guest(LOBBY, "Commander"), "another name");
         for bad in [
             json!({"nickname": "Commander", "sign_in_token": "short"}),
             json!({"nickname": "bad name", "sign_in_token": TOKEN}),

@@ -13,9 +13,8 @@ mod generated;
 pub use generated::{GeneratedTechnoInitError, GeneratedTechnoInitTable};
 mod mcv_deploy;
 mod wall_unlimbo;
+pub(crate) use construction::MoverFacts;
 pub use construction::TypeFacts;
-pub(in crate::sim) use construction::TypeProjectionWrite;
-pub(crate) use construction::{CrushableFacts, MoverFacts};
 pub(crate) use mcv_deploy::deploy_origin_from_unit_cell;
 use mcv_deploy::undeploy_unit_cell;
 
@@ -181,11 +180,7 @@ pub fn insert_synthetic_techno_for_diagnostics(
     let stable_id = substrate.allocate_stable_id();
     let (entity, hot) = GameEntity::construct(ActorInit {
         // Diagnostics spend a scenario word and leave the numeric ID cursor alone.
-        identity: SpawnIdentity {
-            stable_id,
-            native_unique_id: 0,
-            word: rng.next_u32() as u16,
-        },
+        identity: SpawnIdentity::issue(stable_id, 0, rng.next_u32() as u16),
         cell: (rx, ry),
         z,
         facing,
@@ -225,41 +220,18 @@ impl Simulation {
     }
 }
 
-/// Issued once by the spawn transaction. Neither the live nor the generated
-/// path can build a row with an unbound identity or reuse a previous one.
-pub(in crate::sim) struct SpawnIdentity {
+pub(in crate::sim) use vera20k_sim_world::sim::world::world_spawn_state::SpawnIdentity;
+
+/// The spawn transaction's identity: a fresh stable id with the next native
+/// unique id and the constructor word.
+fn fresh_spawn_identity(
     stable_id: u64,
-    native_unique_id: i32,
-    word: u16,
-}
-
-impl SpawnIdentity {
-    fn fresh(
-        stable_id: u64,
-        rng: &mut crate::sim::rng::SimRng,
-        ids: &mut Option<NativeUniqueIdCursor>,
-    ) -> Self {
-        // Spend the word before assigning the numeric ID, even on failed placement.
-        let word = rng.next_u32() as u16;
-        Self {
-            stable_id,
-            native_unique_id: next_native_runtime_id(ids),
-            word,
-        }
-    }
-
-    pub(in crate::sim) fn into_parts(self) -> (u64, i32, u16) {
-        (self.stable_id, self.native_unique_id, self.word)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(in crate::sim) fn for_test(stable_id: u64) -> Self {
-        Self {
-            stable_id,
-            native_unique_id: 0,
-            word: 0,
-        }
-    }
+    rng: &mut crate::sim::rng::SimRng,
+    ids: &mut Option<NativeUniqueIdCursor>,
+) -> SpawnIdentity {
+    // Spend the word before assigning the numeric ID, even on failed placement.
+    let word = rng.next_u32() as u16;
+    SpawnIdentity::issue(stable_id, next_native_runtime_id(ids), word)
 }
 
 #[derive(Clone, Copy)]
@@ -500,12 +472,12 @@ impl Simulation {
                 };
                 let type_id = self.interner.intern(&map_ent.type_id);
                 let identity = match init {
-                    Some(row) => SpawnIdentity {
+                    Some(row) => SpawnIdentity::issue(
                         stable_id,
-                        native_unique_id: row.native_unique_id,
-                        word: row.techno_ctor_random_word,
-                    },
-                    None => SpawnIdentity::fresh(
+                        row.native_unique_id,
+                        row.techno_ctor_random_word,
+                    ),
+                    None => fresh_spawn_identity(
                         stable_id,
                         &mut self.scenario_rng,
                         &mut self.native_unique_ids,
@@ -631,6 +603,8 @@ impl Simulation {
                     ge,
                     hot,
                     map_ent.health,
+                    init.is_none() && map_ent.category == EntityCategory::Infantry,
+                    resolved_terrain,
                     rules,
                     overlay_registry,
                 );
@@ -648,17 +622,8 @@ impl Simulation {
                     continue;
                 }
                 if matches!(outcome, RevealOutcome::Revealed { .. }) {
-                    Self::initialize_cloak_after_unlimbo(
-                        &self.interner,
-                        &self.session,
-                        &mut self.substrate,
-                        stable_id,
-                        rules,
-                    );
-                    // ReadScenarioBuildings (0x0044F820) makes no sensor call:
-                    // a map building stamps only if the first opening its
-                    // Unlimbo already ran (0x00440D61 / 0x00440E76) passed
-                    // Is_Operational.
+                    // Map-placed buildings only stamp sensors if their opening
+                    // during reveal passed the operational check.
                 }
                 commit_map_placement_mission(
                     &mut self.substrate,
@@ -1417,13 +1382,6 @@ impl Simulation {
             self.discard_constructed_limbo(stable_id, rules, &mut FrameEffects::default());
             return None;
         }
-        Self::initialize_cloak_after_unlimbo(
-            &self.interner,
-            &self.session,
-            &mut self.substrate,
-            stable_id,
-            rules,
-        );
         self.substrate.ready_finished_spawn_adapter(stable_id);
         Some(stable_id)
     }
@@ -2994,7 +2952,7 @@ impl Simulation {
     /// Unit/Infantry constructor cloak ability plus UnitClass::Unlimbo's
     /// exceptional state-2 establishment. Active evidence: constructor copy at
     /// 0x007355B6/0x00517D88 and UnitClass::Unlimbo @ 0x00737BA0.
-    fn initialize_cloak_after_unlimbo(
+    pub(in crate::sim::world) fn initialize_cloak_after_unlimbo(
         interner: &StringInterner,
         session: &ScenarioSession,
         substrate: &mut ObjectSubstrate,
@@ -3044,10 +3002,7 @@ impl Simulation {
 /// type can stand at its origin turns to the type's `DeployFacing=` or,
 /// already facing it, becomes that building. False when it refuses.
 ///
-/// Not carried over to the building: the unit's AttachedTag
-/// (`+0x34`, `0x007399EE`), `DiscoveredBy(owner)` (vt+0x198,
-/// `0x00739848`) and the turret facing a `+0x16CA`/`+0x16C4` type starts
-/// at (`0x007397FB`).
+/// Not carried over to the building: the turret facing a type starts at.
 /// Phobos `TechnoExt::SyncInvulnerability` (`Techno/Body.cpp:156`): a
 /// deploy or undeploy conversion carries an active curtain to the new
 /// object when the source type's `KeptOnDeploy` (else its global) allows
@@ -3806,13 +3761,6 @@ impl Simulation {
         if let Some(building) = self.substrate.entities.get_mut(new_sid) {
             building.mission_leaf.set_building_ready_latch(1);
         }
-        Self::initialize_cloak_after_unlimbo(
-            &self.interner,
-            &self.session,
-            &mut self.substrate,
-            new_sid,
-            rules,
-        );
         self.mission_spawned_entities = true;
         // Phobos `AISetBaseCenter=no` skips `0x7398D9..0x73992B` once the
         // deploy leaves the owner with more than one Construction Yard:
@@ -3958,6 +3906,9 @@ impl Simulation {
             new_sid,
             rules,
         );
+        // Move any attached trigger tag onto the deployed building before the
+        // source vehicle is uninitialized.
+        self.trigger_runtime.move_object_tag(stable_id, new_sid);
         self.uninit_with_context(
             stable_id,
             super::UninitContext::new(rules).with_effects(frame_effects),
@@ -4268,13 +4219,6 @@ impl Simulation {
             }
             return;
         }
-        Self::initialize_cloak_after_unlimbo(
-            &self.interner,
-            &self.session,
-            &mut self.substrate,
-            new_sid,
-            rules,
-        );
         converted_health.apply_in_store(&mut self.substrate.entities, new_sid);
         // Undeploy carries the raw membership before the group and rank.
         // This does not run selection voice or discovery callbacks.
@@ -4382,6 +4326,9 @@ impl Simulation {
         self.raise_module_event(rules, frame_effects, deployed);
         let birth = ModuleEvent::birth(new_sid, Some(sid));
         self.raise_module_event(rules, frame_effects, birth);
+        // Move any attached trigger tag onto the repacked vehicle before the
+        // source building is uninitialized.
+        self.trigger_runtime.move_object_tag(sid, new_sid);
         self.uninit_with_context(
             sid,
             super::UninitContext::new(rules).with_effects(frame_effects),

@@ -1353,7 +1353,8 @@ mod tests {
         order(&mut sim, &rules, owner, "PTNK", &[]).expect("the second waits");
         assert_eq!(sim.production.demands().len(), 1);
         sim.uninit_with_rules(lab, &rules);
-        let abandons = super::super::factory_lifecycle::recalculate_strips(&sim, &rules, owner);
+        let abandons =
+            super::super::factory_lifecycle::recalculate_strips(&sim, &rules, owner, None);
         assert!(!abandons.is_empty(), "the recheck abandons the prism tanks");
         for envelope in abandons {
             sim.apply_command("carrier", &envelope.payload, Some(&rules));

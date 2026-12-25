@@ -45,6 +45,7 @@ use super::refinery_dock_oracle_tests::{Scene, cell};
 use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::{DriveCoord, NavTargetRef};
+use crate::sim::game_entity::EntityStoreFixtures;
 use crate::sim::miner::{CargoBale, ResourceType};
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;

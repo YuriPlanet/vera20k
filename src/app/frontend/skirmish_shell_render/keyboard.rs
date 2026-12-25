@@ -80,6 +80,32 @@ pub fn render_keyboard_shell(
         )
         .expect("active A3 frame")
     });
+    let exit_wave = (!active).then_some(exit_wave).flatten();
+    let leaving = exit_wave.is_some();
+    #[cfg(target_os = "horizon")]
+    if !leaving && let Some(page) = main_menu.controller_dialog() {
+        platform.window.request_redraw();
+        return super::controller::render(
+            platform,
+            renderer,
+            shell_art,
+            chrome.screen(),
+            main_menu.keyboard_dialog(),
+            shell_layout,
+            sim_runtime,
+            input,
+            match_presentation,
+            menus,
+            rules,
+            settings,
+            cursor_ctx,
+            encoder,
+            destination,
+            shell,
+            page,
+            strings,
+        );
+    }
     let (width, height) = shell.map_or(
         (
             renderer.window_chrome_width(chrome.screen()) as i32,
@@ -90,8 +116,6 @@ pub fn render_keyboard_shell(
     // The front-end page slides like its family: the teardown slide keeps
     // every child blank, and the entry slide suppresses the heading, status
     // line and Back (`0x00606800`) while the left-side controls paint.
-    let exit_wave = (!active).then_some(exit_wave).flatten();
-    let leaving = exit_wave.is_some();
     let wave = exit_wave.or_else(|| {
         (!active)
             .then(|| chrome.first_paint_slide().cloned())
@@ -380,8 +404,54 @@ pub fn render_keyboard_shell(
     // every control and text.
     paint.drain_lane(Material::Side, &mut art);
     let popup = paint.take_lane(Material::Popup);
-    let controls = paint.take_lane(Material::Controls);
+    #[allow(unused_mut)]
+    let mut controls = paint.take_lane(Material::Controls);
     let (mut texts, popup_texts) = (paint.texts, paint.popup_texts);
+    #[cfg(target_os = "horizon")]
+    if !sliding {
+        let rect = crate::app::input::controller::keyboard_link(layout);
+        let label = crate::i18n::tr("VERA:Controller");
+        if let Some(side) = side {
+            super::gui_paint::push_side_button(
+                &mut art,
+                &mut texts,
+                bit_font,
+                side,
+                rect,
+                Some(&label),
+                crate::ui::shell::pause_menu::PauseMenuButtonState {
+                    pressed: false,
+                    highlighted: false,
+                    enabled: true,
+                },
+                layout.scale.factor(),
+            );
+        } else {
+            super::chrome::push_right_panel_button_shp(
+                &mut controls,
+                atlas,
+                rect,
+                vera20k_gui::shell::button::ButtonVisual {
+                    pressed: false,
+                    highlighted: false,
+                },
+                false,
+                SHELL_CONTROL_DEPTH,
+            );
+            let at = super::gui_paint::button_text_rect(rect, false);
+            texts.push(crate::render::shell_text::draw_in_rect_scaled(
+                bit_font,
+                &label,
+                crate::render::shell_text::TextRect::of(at),
+                super::SHELL_LABEL_TEXT_RGB,
+                crate::ui::shell::geom::ShellAlign::H_CENTER
+                    | crate::ui::shell::geom::ShellAlign::V_CENTER,
+                [0.0; 2],
+                super::SHELL_CONTROL_TEXT_DEPTH,
+                layout.scale.factor(),
+            ));
+        }
+    }
     // The status line is a family static like the heading: it scales with the
     // page, as on every other family page.
     let status = status_label.map(PanelStatic::status);

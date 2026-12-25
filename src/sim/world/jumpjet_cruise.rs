@@ -918,7 +918,6 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             &self.sim.map.resolved_terrain,
             self.stable_id,
             self.rules,
-            None,
         );
     }
     fn mark(&mut self, put: bool) {

@@ -117,8 +117,14 @@ pub fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .create_new(true)
         .open(path)
     {
-        Ok(mut file) => match file.write_all(bytes) {
-            Ok(()) => Ok(()),
+        Ok(mut file) => match file
+            .write_all(bytes)
+            .and_then(|()| crate::util::file_system::sync_file(&file))
+        {
+            Ok(()) => {
+                drop(file);
+                crate::util::file_system::commit_storage()
+            }
             Err(error) => {
                 drop(file);
                 let _ = crate::util::file_system::remove_file(path);
@@ -130,14 +136,28 @@ pub fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
 }
 
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn read_regular_bytes(path: &Path) -> io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut file = crate::util::file_system::regular_file(path)?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+fn read_regular_bytes(path: &Path) -> io::Result<Vec<u8>> {
+    crate::util::file_system::read(path)
+}
+
 /// Read current disk bytes for every update, so independent section owners
 /// cannot erase each other's newer settings.
 pub fn update(directory: &Path, transform: impl FnOnce(&[u8]) -> Vec<u8>) -> io::Result<()> {
     crate::util::file_system::create_dir_all(directory)?;
     update_with(
         directory,
-        |path| crate::util::file_system::read(path),
-        |path, bytes| crate::util::file_system::write(path, bytes),
+        read_regular_bytes,
+        |path, bytes| crate::util::file_system::write_regular_atomic(path, bytes),
         transform,
     )
 }
@@ -235,5 +255,55 @@ mod tests {
         );
         assert!(!retail.join(FILENAME).exists());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn update_replaces_atomically_and_rejects_symlinks() {
+        let root = std::env::temp_dir().join(format!(
+            "vera-profile-atomic-symlink-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        update(&root, |_| b"[VERA]\nZoom=150\n".to_vec()).unwrap();
+        assert_eq!(std::fs::read(path(&root)).unwrap(), b"[VERA]\nZoom=150\n");
+        let leftover_tmp: Vec<_> = std::fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftover_tmp.is_empty());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let outside = root.join("outside.ini");
+            std::fs::write(&outside, b"KEEP").unwrap();
+            let linked_dir = root.join("linked");
+            std::fs::create_dir_all(&linked_dir).unwrap();
+            symlink(&outside, linked_dir.join(FILENAME)).unwrap();
+            assert_eq!(
+                update(&linked_dir, |_| b"OVERWRITE".to_vec())
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::InvalidData
+            );
+            assert_eq!(std::fs::read(&outside).unwrap(), b"KEEP");
+
+            let dangling_dir = root.join("dangling");
+            let missing_target = root.join("must-not-exist.ini");
+            std::fs::create_dir_all(&dangling_dir).unwrap();
+            symlink(&missing_target, dangling_dir.join(FILENAME)).unwrap();
+            assert_eq!(
+                update(&dangling_dir, |_| b"OVERWRITE".to_vec())
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::InvalidData
+            );
+            assert!(!missing_target.exists());
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -26,7 +26,9 @@
 //! house. [`seat_bot_houses`] gives each bot its house's four bits once the
 //! launch houses exist. A bot that stops releases them as any module does
 //! (`disable_ext_module`), and the native AI plays on for the house; the house
-//! keeps its `bot_seat`, so no other module claims there.
+//! keeps its `bot_seat`, so no other module claims there. While the bot holds
+//! `Forces`, its units keep own and allied targets as a player's units do.
+//! A mod or map module holding the same domain keeps the computer rules.
 //!
 //! "Mod AI" seats: the launch session marks computer seats
 //! (`SkirmishLaunchSession::mod_ai_slots`). Once the launch houses exist
@@ -123,6 +125,11 @@
 //! - `SuperWeapons`: `HouseClass::AI_TryFireSW @ 0x005098F0`
 //!   (`superweapon::ai_fire::try_fire`), choosing and firing.
 //!
+//! With `Production` claimed, a module may order a computer's Construction
+//! Yard to redeploy as a player would. The usual multiplayer, `MCVRedeploy`
+//! and mind-control checks still apply. VERA AI's own orders retain the
+//! computer's restrictions.
+//!
 //! Residuals:
 //! - The strategy tick still runs for a claimed house: the enemy search, the
 //!   anger nodes and its timer draw keep their place; only the decisions
@@ -144,6 +151,8 @@
 //!   discovered.
 //! - A frozen team of a house that claimed `Forces` is not dissolved while
 //!   the claim lasts, even when emptied.
+//! - A claim still leaves the computer's restriction on firing at targets
+//!   protected by the Iron Curtain in place.
 
 use std::collections::BTreeMap;
 
@@ -254,6 +263,23 @@ pub struct DomainClaims {
 }
 
 impl DomainClaims {
+    /// Bot seats are fixed at launch, but their owners can relinquish
+    /// domains. Reapply just the allowed bits to the original seat so that
+    /// ownership and the sight marker still have to match exactly.
+    pub(crate) fn matches_checkpoint_roster(&self, launch: &Self) -> bool {
+        self.houses.len() == launch.houses.len()
+            && launch.houses.iter().all(|(index, &start)| {
+                let Some(&saved) = self.houses.get(index) else {
+                    return false;
+                };
+                let mut expected = start;
+                if let Some(seat) = start.bot_seat.checked_sub(1) {
+                    expected.set(ModuleSource::Bot(seat), saved.by_bot & DOMAIN_ALL as u8);
+                }
+                saved == expected
+            })
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.houses.is_empty()
     }
@@ -309,6 +335,15 @@ impl DomainClaims {
             .iter()
             .filter(|(_, claim)| claim.bot_seat != 0)
             .map(|(&index, _)| index as usize)
+    }
+
+    /// The seat (`raw_slot_index`) of the bot that plays house `index`, also
+    /// after it stopped; `None` for a house no bot plays (RFC 0001 6j).
+    pub fn bot_seat(&self, index: usize) -> Option<u8> {
+        u32::try_from(index)
+            .ok()
+            .and_then(|index| self.houses.get(&index))
+            .and_then(|claim| claim.bot_seat.checked_sub(1))
     }
 
     /// Whether a bot plays house `index`.
@@ -546,10 +581,11 @@ pub fn seat_bot_houses(
     }
     for (seat, name) in seats {
         let number = u16::from(*seat) + 1;
-        let loaded = ext_modules
-            .status()
-            .iter()
-            .any(|(source, _)| *source == ModuleSource::Bot(*seat));
+        let loaded = ext_modules.recorded_bots().seats().contains(seat)
+            || ext_modules
+                .status()
+                .iter()
+                .any(|(source, _)| *source == ModuleSource::Bot(*seat));
         let index = interner
             .get(name)
             .filter(|id| houses_owner.get(id).is_some_and(|house| !house.is_human()))

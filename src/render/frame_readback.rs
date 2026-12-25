@@ -1,5 +1,5 @@
 //! Lossless readback of an already-composed GPU texture: a BGRA8 frame or a
-//! rectangle of the R8 tactical A plane.
+//! rectangle of the tactical light and fog texture.
 //!
 //! This module never renders a replacement. The app gives it the actual
 //! texture after the production draws have been encoded, and it adds one copy
@@ -95,6 +95,20 @@ impl PendingTextureReadback {
             return Err(FrameReadbackError::UnsupportedFormat(texture.format()));
         }
         Self::encode_rect(device, encoder, texture, origin, size, 1, false)
+    }
+
+    /// Read both bytes of each light and mist texel.
+    pub(super) fn encode_rg8(
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        texture: &wgpu::Texture,
+        origin: [u32; 2],
+        size: [u32; 2],
+    ) -> Result<Self, FrameReadbackError> {
+        if texture.format() != wgpu::TextureFormat::Rg8Unorm {
+            return Err(FrameReadbackError::UnsupportedFormat(texture.format()));
+        }
+        Self::encode_rect(device, encoder, texture, origin, size, 2, false)
     }
 
     fn encode_rect(

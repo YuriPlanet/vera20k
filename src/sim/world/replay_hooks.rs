@@ -6,13 +6,20 @@ use crate::sim::movement::path_batch::{batch_path_searches, path_batch_stats};
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::world::{
-    Simulation, batch_target_scans, restore_replay_startup,
-};
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::install_fixture_path_grid;
+use crate::sim::world::{Simulation, batch_target_scans, restore_replay_startup};
 
 impl Simulation {
+    pub(crate) fn bind_checkpoint_drivers(
+        &mut self,
+        fresh: &Self,
+    ) -> Result<(), crate::util::save_codec::Error> {
+        self.commander_driver = fresh.commander_driver;
+        self.team_driver = fresh.team_driver;
+        self.wake_teams()
+    }
+
     /// Whether this simulation has the normal App's batched paths, target
     /// scans, presentation effect anims, and separate turn streams enabled.
     pub fn replay_presentation_enabled(&self) -> bool {

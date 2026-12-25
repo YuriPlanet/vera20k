@@ -25,14 +25,14 @@ AllowBerzerkOnAllies=false         ; 布尔值
 效果免疫的目标也仍会被拒绝。
 
 弹头自身的瞄准标志仍然生效：`AffectsAllies=no` 继续拒绝友军目标，因此这个开关只对
-本来就允许命中友军的弹头开放友军狂暴。当 Phobos 与 Ares 同时启用时，对
-`Psychedelic=yes` 弹头会跳过 Ares 的阵营目标检查（`CanTargetHouse`），与 Phobos 的
-Ares 兼容钩子一致；未启用 Ares 时本来就没有该检查。
+本来就允许命中友军的弹头开放友军狂暴。当 Phobos 与 Ares 同时启用时，Ares 的
+阵营目标检查（`CanTargetHouse`，含 `AffectsOwner`、`AffectsAllies`、`AffectsEnemies`）
+仍会先执行；Phobos 只移除 Ares 后面那道 Psychedelic 友军检查，再由 Phobos 自己的
+友军/狂暴门控决定是否放行。
+
+该开关只影响 `Psychedelic=yes` 的狂暴判定：不会让其他心控弹头作用于友军；心灵免疫
+和建筑免疫仍会拒绝目标。Phobos 与 Ares 同时启用时，Ares 自己的 `AffectsOwner=no`
+仍会在狂暴门控之前拒绝同属方目标。
 
 该键是布尔值，默认 `false`。Phobos 关闭或保持默认值时，原版的友军拒绝仍然存在。
 该值与默认值不同时会进入多人规则摘要。
-
-## 残余差异
-
-该开关只影响 `Psychedelic=yes` 的狂暴判定；不会让其他心控弹头作用于友军，也不会
-绕过 `AffectsAllies`、`AffectsOwn`、心灵免疫或建筑免疫。

@@ -3,56 +3,10 @@
 
 #[cfg(all(test, tests_sim_world_p_s))]
 use super::Simulation;
-use super::UninitContext;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
-
-/// `TechnoClass+0x3D5`, the stored fact that the object is inside the map's
-/// playfield. Consumers read it rather than a fresh bounds query, which would
-/// erase the native movement hysteresis. The constructor clears it
-/// (`0x006F2F5B`).
-///
-/// Writers:
-/// - [`Self::enter`]: `BuildingClass::ExitObject_Main`'s prelude
-///   (`0x00443C81`), whatever the exit's outcome; Fly's playfield latch
-///   (`0x004CD5F0`); FootAI's BalloonHover admission (`0x004DA63B..0x004DA670`);
-///   ordinary cell movement (`0x006F511A..0x006F5139`, the Teleport warp's
-///   PerCell(2) included); and, under Fix Original Gameplay Bugs only, a
-///   Jumpjet's flight into a playfield cell
-///   ([`RuleSet::jumpjet_flight_enters_playfield`](crate::rules::ruleset::RuleSet::jumpjet_flight_enters_playfield)).
-///   These writers only promote.
-/// - [`Self::store`]: the exact mode-one result of `TechnoClass::Unlimbo`
-///   (`0x006F6CFE`) and of `MapClass::Set_Clipped_LocalSize @ 0x00567230`
-///   (`0x0056730E`), which may demote as well as promote.
-/// - [`Self::leave`]: the Chronosphere warp's arrival outside the playfield
-///   (`0x00719A99`, `movement::teleport_chrono`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct PlayfieldMembership(bool);
-
-impl PlayfieldMembership {
-    /// The stored membership.
-    pub(crate) const fn get(self) -> bool {
-        self.0
-    }
-
-    /// Promote to a member through the admitted native writer.
-    pub(crate) fn enter(&mut self) {
-        self.0 = true;
-    }
-
-    /// Store an exact recomputation: Unlimbo and `Set_Clipped_LocalSize`.
-    pub(crate) fn store(&mut self, member: bool) {
-        self.0 = member;
-    }
-
-    /// The Chronosphere arrival's clear outside the playfield.
-    pub(crate) fn leave(&mut self) {
-        self.0 = false;
-    }
-}
 
 /// FootAI4DA63B..670, after Techno/radiation and before Process: an
 /// unadmitted BalloonHover Foot enters when its physical Cell is inside.
@@ -123,14 +77,10 @@ pub(super) fn establish_entity_playfield_membership_on_unlimbo(
     entities: &mut EntityStore,
     terrain: Option<&ResolvedTerrainGrid>,
     stable_id: u64,
-    context: UninitContext<'_>,
 ) {
-    let Some(member) = entity_playfield_membership_mode_one(
-        playfield_bounds,
-        &*entities,
-        stable_id,
-        context.terrain().or(terrain),
-    ) else {
+    let Some(member) =
+        entity_playfield_membership_mode_one(playfield_bounds, &*entities, stable_id, terrain)
+    else {
         return;
     };
     if let Some(status) = entities.status_mut(stable_id) {

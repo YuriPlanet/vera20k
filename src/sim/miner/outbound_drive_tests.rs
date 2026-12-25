@@ -289,7 +289,7 @@ fn spawn_stock_miner(
     assert!(sim.in_logic_vector(entity.stable_id()));
     assert!(sim.live_object_order_snapshot().contains(&id));
     assert_eq!(
-        sim.miner_of(entity).expect("miner component").kind,
+        sim.miner_of(entity).expect("miner component").kind(),
         expected_kind,
     );
     assert_eq!(
@@ -383,16 +383,18 @@ fn spawn_stock_refinery(
 
 fn arm_full_ore_return(sim: &mut Simulation, entity_id: u64, rules: &RuleSet) {
     sim.substrate.update_miner(entity_id, |miner| {
-        miner.cargo = (0..miner.capacity_bales)
-            .map(|_| {
-                CargoBale::of_type(
-                    crate::rules::tiberium_type::TiberiumTypeId(0),
-                    ResourceType::Ore,
-                    rules,
-                )
-                .expect("rules list the first Tiberium type")
-            })
-            .collect();
+        miner.load_cargo(
+            (0..miner.capacity_bales())
+                .map(|_| {
+                    CargoBale::of_type(
+                        crate::rules::tiberium_type::TiberiumTypeId(0),
+                        ResourceType::Ore,
+                        rules,
+                    )
+                    .expect("rules list the first Tiberium type")
+                })
+                .collect(),
+        );
     });
     sim.substrate
         .entities
@@ -817,7 +819,7 @@ fn production_stock_harv_far_return_preserves_existing_navcom_owner() {
                 .and_then(|r| r.retained())
                 .expect("Drive runtime")
                 .clone(),
-            miner.cargo.clone(),
+            miner.cargo().to_vec(),
             sim.substrate.entities.stage(entity_id).unwrap(),
             (*entity.seldom.radio_contacts).clone(),
             entity.seldom.tether.partner(),
@@ -867,7 +869,7 @@ fn production_stock_harv_far_return_preserves_existing_navcom_owner() {
             .and_then(|r| r.retained()),
         Some(&drive_before)
     );
-    assert_eq!(miner.cargo, cargo_before);
+    assert_eq!(miner.cargo(), cargo_before);
     assert_eq!(timers_after, timers_before);
     assert_eq!(*entity.seldom.radio_contacts, miner_contacts_before);
     assert_eq!(entity.seldom.tether.partner(), dock_entered_before);
@@ -1075,7 +1077,7 @@ fn cmin_full_close_return_warps_onto_the_pad_and_deposits() {
             assert_eq!(e.navigation.nav_com(), None);
             assert_eq!(e.seldom.radio_contacts.slot(0), Some(refinery_id));
         }
-        if sim.miner_of(e).expect("miner comp").cargo.is_empty() {
+        if sim.miner_of(e).expect("miner comp").cargo().is_empty() {
             deposited_at = Some(tick);
             break;
         }
@@ -1102,8 +1104,8 @@ fn cmin_full_close_return_warps_onto_the_pad_and_deposits() {
     }
     let e = sim.substrate.entities.get(entity_id).expect("miner");
     let m = sim.miner_of(e).expect("miner comp");
-    assert!(m.cargo.is_empty());
-    assert!(!m.unload_active);
+    assert!(m.cargo().is_empty());
+    assert!(!m.unload_active());
     assert!(
         e.seldom.radio_contacts.is_empty(),
         "OVER_OUT at the end of the unload"
@@ -1125,7 +1127,7 @@ fn get_capacity(sim: &Simulation, entity_id: u64) -> u16 {
         .get(entity_id)
         .and_then(|entity| sim.miner_of(entity))
         .expect("miner")
-        .capacity_bales
+        .capacity_bales()
 }
 
 fn assert_contract_section(contract: &IniFile, retail: &IniFile, section_name: &str) {

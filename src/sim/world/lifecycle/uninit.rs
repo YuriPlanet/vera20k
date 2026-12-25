@@ -252,13 +252,28 @@ impl Simulation {
     fn finish_uninit_kind(&mut self, stable_id: u64, kind: ObjectKind, context: UninitContext<'_>) {
         match kind {
             ObjectKind::Spotlight => {
-                self.notify_pointer_expired(stable_id, context);
+                if self
+                    .substrate
+                    .spotlights
+                    .get(stable_id)
+                    .is_some_and(|light| light.alive())
+                {
+                    self.notify_pointer_expired(stable_id, context);
+                }
                 finish_spotlight_retirement(&mut self.substrate, stable_id);
             }
             ObjectKind::Smudge => {
-                // Whole Smudge6B4A50 delegates to Object5F65F0. Its Mark(0)
-                // writes no cell data; preserve its existing fused Conceal tail.
-                self.notify_pointer_expired(stable_id, context);
+                // Smudge retirement omits cell unmarking and performs its
+                // limbo-phase expiry broadcast only while not yet in limbo.
+                if self
+                    .map
+                    .smudge_grid
+                    .as_ref()
+                    .and_then(|grid| grid.object(stable_id))
+                    .is_some_and(|smudge| !smudge.in_limbo())
+                {
+                    self.notify_pointer_expired(stable_id, context);
+                }
                 self.map
                     .smudge_grid
                     .as_mut()
@@ -276,13 +291,13 @@ impl Simulation {
                 // Alive, clear +90, then queue the same retained body.
                 let _ = self.object_conceal_with_context(stable_id, context);
                 if let Some(piece) = self.substrate.voxel_anims.get_mut(stable_id) {
-                    piece.lifecycle_mut().object_alive = false;
+                    piece.lifecycle_mut().clear_alive();
                 }
             }
             ObjectKind::Entity => {
                 let _ = self.techno_limbo_with_context(stable_id, context);
                 if let Some(status) = self.substrate.entities.status_mut(stable_id) {
-                    status.lifecycle_mut().object_alive = false;
+                    status.lifecycle_mut().clear_alive();
                     status.death_mut().begin();
                 }
             }
@@ -501,6 +516,10 @@ impl Simulation {
             infantry,
         );
         self.run_common_destructor_shared_teardown(stable_id, &mut context, kind);
+        if kind == Some(ObjectKind::Entity) {
+            let frame = self.session.binary_frame() as i32;
+            self.substrate.release_spawned_child(stable_id, frame);
+        }
         let removed = remove_finalized_object(
             &mut self.substrate,
             &mut self.production,
@@ -1015,7 +1034,7 @@ fn finish_foot_destructor_expiry(entities: &mut EntityStore, stable_id: u64, inf
     // Infantry517E75 announces expiry while still Alive;517F83 clears it
     // only afterward, before delegated Foot517F89. HP/kill state survive.
     if infantry && let Some(status) = entities.status_mut(stable_id) {
-        status.lifecycle_mut().object_alive = false;
+        status.lifecycle_mut().clear_alive();
     }
 }
 

@@ -293,8 +293,9 @@ const PANIC_PINS: &[(&str, &str, usize, &str)] = &[
     (
         "i18n/mod.rs",
         "expect",
-        1,
-        "the compiled plural rules hold the root locale, the fallback for any tag",
+        4,
+        "the compiled plural rules include the root locale. The build checks embedded language \
+         files for UTF-8 and verifies that decompression restores the exact bytes",
     ),
     (
         "i18n/mod.rs",

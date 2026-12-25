@@ -5,136 +5,42 @@
 //! Original executable controls: tools/spatial_oracle/jumpjet_states.py
 //! (`stock_taken_state1_arrival`, `slot_claim_replacement_release`).
 
+#[cfg(test)]
 use super::GameEntity;
 use crate::map::entities::EntityCategory;
 use crate::sim::occupancy::air_spatial_bucket_index;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
-
-const NATIVE_NULL_CELL: (i16, i16) = (0, 0);
-
-/// Saved native Foot Cells and the ordered airborne-vector projection.
-/// Bucket and order retain their serialized names and constructor values;
-/// the entity store keeps the tracked entities in enter order beside them
-/// (`EntityStore::airborne`), so they change only through the store.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(super) struct FootAirState {
-    air_spatial_bucket: Option<u16>,
-    air_spatial_enter_order: u64,
-    air_tracker_cell: (i16, i16),
-    air_slot_cell: (i16, i16),
-}
-
-impl FootAirState {
-    pub(super) fn new(stable_id: u64) -> Self {
-        Self {
-            air_spatial_enter_order: stable_id,
-            ..Self::default()
-        }
-    }
-}
-
-impl GameEntity {
-    fn foot_air_mut(&mut self) -> &mut FootAirState {
-        let stable_id = self.stable_id;
-        self.attachments_mut()
-            .foot_air
-            .get_or_insert_with(|| Box::new(FootAirState::new(stable_id)))
-    }
-
-    /// Native Foot+560, written by the tracker callback41C160.
-    pub fn air_tracker_cell(&self) -> (i16, i16) {
-        self.attachments
-            .as_ref()
-            .and_then(|a| a.foot_air.as_deref())
-            .map_or(NATIVE_NULL_CELL, |air| air.air_tracker_cell)
-    }
-
-    /// Native Foot+564, retained by the concrete Cell-slot notification4E00B0.
-    pub fn air_slot_cell(&self) -> (i16, i16) {
-        self.attachments
-            .as_ref()
-            .and_then(|a| a.foot_air.as_deref())
-            .map_or(NATIVE_NULL_CELL, |air| air.air_slot_cell)
-    }
-
-    pub fn air_spatial_bucket(&self) -> Option<u16> {
-        self.attachments
-            .as_ref()
-            .and_then(|a| a.foot_air.as_deref())
-            .and_then(|air| air.air_spatial_bucket)
-    }
-
-    pub fn air_spatial_enter_order(&self) -> u64 {
-        self.attachments
-            .as_ref()
-            .and_then(|a| a.foot_air.as_deref())
-            .map_or(self.stable_id, |air| air.air_spatial_enter_order)
-    }
-
-    /// The bucket and enter order write, made only by
-    /// [`EntityStore::set_air_membership`](crate::sim::entity_store::EntityStore::set_air_membership).
-    pub(crate) fn set_air_membership_from_store(
-        &mut self,
-        bucket: Option<u16>,
-        enter_order: u64,
-        _: crate::sim::entity_store::AirMembershipAuthority,
-    ) {
-        if self
-            .attachments
-            .as_ref()
-            .is_none_or(|a| a.foot_air.is_none())
-            && bucket.is_none()
-            && enter_order == self.stable_id
-        {
-            return;
-        }
-        let air = self.foot_air_mut();
-        air.air_spatial_bucket = bucket;
-        air.air_spatial_enter_order = enter_order;
-    }
-
-    /// Owner virtual+2F8 receiver41C160. Add, Remove and Update share this
-    /// one retained+560 write; slot notification4E00B0 owns a different Cell.
-    fn retain_air_tracker_cell(&mut self, cell: (i16, i16)) {
-        if self
-            .attachments
-            .as_ref()
-            .is_none_or(|a| a.foot_air.is_none())
-            && cell == NATIVE_NULL_CELL
-        {
-            return;
-        }
-        self.foot_air_mut().air_tracker_cell = cell;
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn with_air_spatial_membership_for_test(
-        mut self,
-        bucket: Option<u16>,
-        enter_order: u64,
-    ) -> Self {
-        let air = self.foot_air_mut();
-        air.air_spatial_bucket = bucket;
-        air.air_spatial_enter_order = enter_order;
-        self
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn with_air_tracker_cell_for_test(mut self, cell: (i16, i16)) -> Self {
-        self.foot_air_mut().air_tracker_cell = cell;
-        self
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn with_air_slot_cell_for_test(mut self, cell: (i16, i16)) -> Self {
-        self.foot_air_mut().air_slot_cell = cell;
-        self
-    }
-}
+use vera20k_sim_world::sim::game_entity::foot_air_state::NATIVE_NULL_CELL;
+use vera20k_sim_world::sim::occupancy_buckets::migrated_air_bucket;
 
 impl Simulation {
+    /// Older saves used the entire allocation for air buckets. Re-index only
+    /// changed memberships from the retained flight cell, which can differ
+    /// from the current position. Keep the original entry order and counter.
+    pub(crate) fn restore_air_tracker_buckets(&mut self) {
+        let width = self.session.map_width();
+        let height = self.session.map_height();
+        let entities = &mut self.substrate.entities;
+        let changes: Vec<_> = entities
+            .airborne_ids()
+            .filter_map(|id| {
+                let entity = entities.get(id)?;
+                let bucket = migrated_air_bucket(
+                    entity.air_tracker_cell(),
+                    entity.air_spatial_bucket()?,
+                    width,
+                    height,
+                )?;
+                Some((id, bucket, entity.air_spatial_enter_order()))
+            })
+            .collect();
+        for (id, bucket, order) in changes {
+            entities.set_air_membership(id, Some(bucket), order);
+        }
+    }
+
     /// AircraftTracker::Add4134A0 appends the current Cell's bucket and invokes
     /// Foot's virtual+2F8 callback41C160 at4134CA, retaining that Cell in+560.
     /// BeginTakeoff4CF9B9 and Jumpjet State0 call this for an untracked Foot.
@@ -230,7 +136,7 @@ impl crate::sim::world::ObjectSubstrate {
         let Some(entity) = self.entities.get(id) else {
             return;
         };
-        if entity.category == EntityCategory::Structure {
+        if entity.category() == EntityCategory::Structure {
             return;
         }
         let old_cell = entity.air_slot_cell();
@@ -245,7 +151,7 @@ impl crate::sim::world::ObjectSubstrate {
                 .get_mut(id)
                 .unwrap()
                 .foot_air_mut()
-                .air_slot_cell = new_cell;
+                .occupy_air_slot(new_cell);
         }
     }
     /// Foot destructor's selected cache block4D3632..4D366E, with EBX0 from
@@ -258,7 +164,7 @@ impl crate::sim::world::ObjectSubstrate {
         let Some(entity) = self.entities.get(id) else {
             return;
         };
-        if entity.category == EntityCategory::Structure {
+        if entity.category() == EntityCategory::Structure {
             return;
         }
         let cell = entity.air_slot_cell();
@@ -276,9 +182,9 @@ mod tests {
 
     fn native_control_world() -> Simulation {
         let mut sim = Simulation::new();
-        // Composed native controls initialize the tracker with extent40x40.
-        sim.session.set_map_width_for_test(40);
-        sim.session.set_map_height_for_test(40);
+        // A 40 by 40 tracking span plus storage for index zero.
+        sim.session.set_map_width_for_test(41);
+        sim.session.set_map_height_for_test(41);
         for (id, rx) in [(1, 10), (2, 12)] {
             sim.substrate.entities.insert(GameEntity::test_default(
                 id,

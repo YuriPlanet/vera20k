@@ -98,7 +98,7 @@ fn load_campaign(
         initial,
         context,
         rules_prefix: mut prepared_rules_prefix,
-    } = request.prepare_initial(initial).unwrap();
+    } = *request.prepare_initial(initial).unwrap();
     let dummy = process.shared_cell_dummy.clone();
     let (rules, cache, audio) = process.native_rules_mut_with_tile_cache();
     let mut result = init::load_map_from_initial(

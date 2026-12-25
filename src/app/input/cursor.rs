@@ -138,7 +138,7 @@ pub struct CursorPresentationFacts<'a> {
     pub over_left_sw_bar: bool,
     pub over_super_timer_toggle: bool,
     pub pointer_over_chrome: bool,
-    pub pointer_over_cheat_panel: bool,
+    pub pointer_over_panel: bool,
     pub gadgets: &'a SidebarGadgetState,
     pub beacons: &'a BeaconManager,
     pub painted_anchors: &'a PaintedAnchors,
@@ -202,7 +202,7 @@ fn find_cursor_feedback_kind(
     if facts.in_game_menu_open {
         return None;
     }
-    if facts.pointer_over_cheat_panel {
+    if facts.pointer_over_panel {
         return Some(CursorFeedbackKind::Default);
     }
     let (x, y) = (input.cursor_x(), input.cursor_y());
@@ -309,10 +309,10 @@ fn find_cursor_feedback_kind(
     // a selection the best object's What_Action answers below.
     let pointer_mode = input.tactical_pointer_mode(facts.gadgets, selected.is_empty());
     if let super::state::TacticalPointerMode::SuperWeapon(section) = pointer_mode {
+        let mut shrouded = false;
         if let Some(runtime) = sim_runtime.runtime()
             && let Some(owner) = preferred_local_owner_name(sim_runtime)
                 .and_then(|name| runtime.simulation.interner().get(&name))
-            && let Some(sw_type) = runtime.simulation.interner().get(section)
         {
             let cell = crate::app::input::camera::screen_point_to_world_cell(
                 input,
@@ -320,21 +320,33 @@ fn find_cursor_feedback_kind(
                 input.cursor_x(),
                 input.cursor_y(),
             );
-            let allowed = runtime
-                .simulation
-                .super_weapon_target_check(&runtime.resources.rules, owner, sw_type, cell, false)
-                .is_ok();
-            // Ares SWTypeExt::ExtData::WhatAction 10033EB0 (hook 0x6CEF84):
-            // a handled type shows its Cursor or NoCursor.
-            if let Some(cursor) =
-                super::ares_cursor::super_weapon_cursor(&runtime.resources.rules, section, allowed)
-            {
-                return Some(CursorFeedbackKind::SuperWeaponTarget(
-                    super::ares_cursor::cursor_id(cursor, false),
-                ));
-            }
-            if !allowed {
-                return Some(CursorFeedbackKind::SuperWeaponTarget(CursorId::Default));
+            shrouded = !sandbox_full_visibility
+                && runtime.simulation.clicked_cell_is_shrouded(owner, cell) == Ok(true);
+            if let Some(sw_type) = runtime.simulation.interner().get(section) {
+                let allowed = runtime
+                    .simulation
+                    .super_weapon_target_check(
+                        &runtime.resources.rules,
+                        owner,
+                        sw_type,
+                        cell,
+                        false,
+                    )
+                    .is_ok();
+                // Ares SWTypeExt::ExtData::WhatAction 10033EB0 (hook 0x6CEF84):
+                // a handled type shows its Cursor or NoCursor.
+                if let Some(cursor) = super::ares_cursor::super_weapon_cursor(
+                    &runtime.resources.rules,
+                    section,
+                    allowed,
+                ) {
+                    return Some(CursorFeedbackKind::SuperWeaponTarget(
+                        super::ares_cursor::cursor_id(cursor, false),
+                    ));
+                }
+                if !allowed {
+                    return Some(CursorFeedbackKind::SuperWeaponTarget(CursorId::Default));
+                }
             }
         }
         if !crate::app::input::commands::super_weapon_pointer_target_at_cursor_is_valid(
@@ -347,7 +359,7 @@ fn find_cursor_feedback_kind(
         let cursor_id = rules
             .and_then(|r| r.super_weapon(section))
             .and_then(|sw| sw.action.as_deref())
-            .and_then(super_weapon_cursor_id)
+            .and_then(|action| super_weapon_cursor_id_for_cell(action, shrouded))
             .unwrap_or(CursorId::Default);
         return Some(CursorFeedbackKind::SuperWeaponTarget(cursor_id));
     }
@@ -474,7 +486,7 @@ fn find_cursor_feedback_kind(
             input.cursor_x(),
             input.cursor_y(),
         );
-        if crate::app::input::beacon::beacon_at_cell(facts.beacons, sim_runtime, cell) {
+        if crate::app::input::beacon::beacon_at_cell(facts.beacons, sim_runtime, cell).is_some() {
             return Some(CursorFeedbackKind::Select);
         }
     }
@@ -503,7 +515,9 @@ fn find_cursor_feedback_kind(
     };
     // Over a shrouded or fogged Cell no object is offered, and the Cell's
     // What_Action answers, drawn through the shrouded switch over shroud.
-    if !query.cell_visible(cell) {
+    // VERA's radar contacts are offered there too.
+    let contact = matches!(targets.hover, Some(HoverObject::Contact(_)));
+    if !contact && !query.cell_visible(cell) {
         let shrouded = query.cell_shrouded(cell);
         let (kind, overrides) = query.selection_action(cell, None);
         return kind.map(|kind| {
@@ -518,6 +532,9 @@ fn find_cursor_feedback_kind(
     let owner = preferred_local_owner_name(sim_runtime)?;
     let hover_object = targets.hover;
     if selected.is_empty() {
+        if contact {
+            return None;
+        }
         let fog = (!sandbox_full_visibility).then(|| sim.fog());
         let player = sim.interner().get(&owner);
         let hover = hover_object.and_then(HoverObject::techno).filter(|hover| {
@@ -675,6 +692,13 @@ impl<'a> ActionQuery<'a> {
         Option<CursorFeedbackKind>,
         super::ares_cursor::CursorOverrides,
     ) {
+        if let Some(HoverObject::Contact(contact)) = hover_object {
+            let ground = Self {
+                modifier: self.modifier.at_contact(self.order_mode),
+                ..*self
+            };
+            return ground.selection_action(contact.cell, None);
+        }
         // Ares writes its cursor overrides while the best object answers
         // ([`super::ares_cursor`]): the Techno entry's (hooks 0x6FFEC0,
         // 0x700600, 0x7000CD, 0x7400F0) before, the Attack ones (0x70055D,
@@ -839,16 +863,7 @@ impl<'a> ActionQuery<'a> {
             }
         }
         if let Some((id, feedback)) = best_id.and_then(|id| {
-            unforced_cell_attack_feedback(
-                sim,
-                id,
-                cell,
-                modifier,
-                selected.len(),
-                self.rules,
-                self.overlays,
-            )
-            .map(|feedback| (id, feedback))
+            unforced_cell_attack_feedback(self, id, cell).map(|feedback| (id, feedback))
         }) {
             return Some(self.foot_cell_shroud_feedback(id, cell).unwrap_or(feedback));
         }
@@ -961,25 +976,33 @@ pub fn terrain_object_feedback(
 ///
 /// [`Simulation::cell_attack_rung_admits`]: crate::sim::world::Simulation::cell_attack_rung_admits
 fn unforced_cell_attack_feedback(
-    sim: &crate::sim::world::Simulation,
+    query: &ActionQuery<'_>,
     id: u64,
     cell: (u16, u16),
-    modifier: crate::app::input::context_order::OrderModifier,
-    selected_count: usize,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
-    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) -> Option<CursorFeedbackKind> {
     use crate::app::input::context_order::OrderModifier;
+    let fog_viewer = query
+        .viewer
+        .filter(|_| query.mouse_over && !query.full_visibility);
     if matches!(
-        modifier,
+        query.modifier,
         OrderModifier::ForceFire | OrderModifier::GuardArea
-    ) || !sim.cell_attack_rung_admits(id, cell, rules?, overlay_registry)
+    ) || !query
+        .sim
+        .cell_attack_rung_admits(fog_viewer, id, cell, query.rules?, query.overlays)
     {
         return None;
     }
     let target = combat::TargetKind::Cell(cell.0, cell.1);
     // The arrow here is a healing Unit's AttackSupport, which stops the rungs.
-    match force_fire_feedback(sim, id, &target, selected_count, rules, overlay_registry)? {
+    match force_fire_feedback(
+        query.sim,
+        id,
+        &target,
+        query.selected.len(),
+        query.rules,
+        query.overlays,
+    )? {
         Some(
             feedback @ (CursorFeedbackKind::EnemyUnit
             | CursorFeedbackKind::EnemyOutOfRange
@@ -1184,8 +1207,12 @@ pub(super) fn capability_cursor_for_hover(
     {
         return CursorFeedbackKind::Enter;
     }
-    // Techno's key rungs ([`super::context_order::object_key_action`]):
-    // Shift answers ToggleSelect before every class row.
+    // Attached-bomb self-detonation precedes Shift toggle-select across all
+    // unit, infantry, aircraft, and structure categories; Engineer disarm,
+    // healer infantry self-guard, and healer vehicle self-select override it.
+    let detonates = rules.is_some_and(|rules| {
+        super::context_order::self_detonates(sim, rules, selected, hover.stable_id)
+    });
     let key_action = rules.and_then(|rules| {
         super::context_order::object_key_action(
             sim,
@@ -1197,7 +1224,7 @@ pub(super) fn capability_cursor_for_hover(
             force_move_key,
         )
     });
-    if key_action == Some(super::context_order::ObjectKeyAction::ToggleSelect) {
+    if key_action == Some(super::context_order::ObjectKeyAction::ToggleSelect) && !detonates {
         return CursorFeedbackKind::Select;
     }
 
@@ -1212,6 +1239,7 @@ pub(super) fn capability_cursor_for_hover(
         viewer,
         modifier,
         force_move_key,
+        detonates,
         overrides,
     ) {
         return kind;
@@ -1254,9 +1282,7 @@ pub(super) fn capability_cursor_for_hover(
         return CursorFeedbackKind::GuardArea;
     }
 
-    if let Some(rules) = rules
-        && super::context_order::self_detonates(sim, rules, selected, hover.stable_id)
-    {
+    if detonates {
         return CursorFeedbackKind::Detonate;
     }
 
@@ -1376,6 +1402,26 @@ pub(super) fn capability_cursor_for_hover(
             };
         }
 
+        let is_infantry = sel_entity.category() == EntityCategory::Infantry;
+
+        // 4b. Infantry garrison precedes vehicle theft, hospital, armory,
+        //     transport, and grinder entry actions.
+        if is_infantry
+            && rules.is_some_and(|rules| {
+                super::context_order::infantry_garrisons(
+                    sim,
+                    rules,
+                    best_id,
+                    hover.stable_id,
+                    modifier,
+                    force_move_key,
+                )
+            })
+        {
+            overrides.note_capture();
+            return CursorFeedbackKind::Enter;
+        }
+
         if rules.is_some_and(|rules| {
             super::context_order::vehicle_capture_action(
                 sim,
@@ -1387,14 +1433,28 @@ pub(super) fn capability_cursor_for_hover(
                 force_move_key,
             )
         }) {
-            // Ares 10049690 (hook 0x51E7BF): Capture with TakeVehicle
-            // (0x5C), whose default copies Enter's descriptor.
-            overrides.set_cursor(
-                crate::rules::ares_mouse_cursor::index::TAKE_VEHICLE,
-                super::ares_cursor::action::CAPTURE,
-            );
+            if rules.is_some_and(|rules| rules.ares()) {
+                overrides.set_cursor(
+                    crate::rules::ares_mouse_cursor::index::TAKE_VEHICLE,
+                    super::ares_cursor::action::CAPTURE,
+                );
+            }
             overrides.note_capture();
             return CursorFeedbackKind::Enter;
+        }
+
+        if rules.is_some_and(|rules| {
+            super::context_order::stock_vehicle_thief_selects(
+                sim,
+                &control,
+                rules,
+                best_id,
+                hover.stable_id,
+                modifier,
+                force_move_key,
+            )
+        }) {
+            return CursorFeedbackKind::Select;
         }
 
         // 5. Entry: a Unit's Select over a friendly building it may enter
@@ -1419,30 +1479,11 @@ pub(super) fn capability_cursor_for_hover(
             return match action {
                 crate::sim::world::EntryClickAction::NoEnter => CursorFeedbackKind::NoEnter,
                 crate::sim::world::EntryClickAction::Grind => CursorFeedbackKind::Grind,
-                crate::sim::world::EntryClickAction::Enter => CursorFeedbackKind::Enter,
+                crate::sim::world::EntryClickAction::Enter
+                | crate::sim::world::EntryClickAction::FuelDock { .. } => CursorFeedbackKind::Enter,
                 crate::sim::world::EntryClickAction::Tote => CursorFeedbackKind::Tote,
                 crate::sim::world::EntryClickAction::Nothing => CursorFeedbackKind::Default,
             };
-        }
-
-        let is_infantry = sel_entity.category() == EntityCategory::Infantry;
-
-        // 6. Infantry's garrison arm, shared with the click.
-        if is_infantry
-            && rules.is_some_and(|rules| {
-                super::context_order::infantry_garrisons(
-                    sim,
-                    rules,
-                    best_id,
-                    hover.stable_id,
-                    modifier,
-                    force_move_key,
-                )
-            })
-        {
-            // Infantry51E3B0's occupy arm answers Capture (9).
-            overrides.note_capture();
-            return CursorFeedbackKind::Enter;
         }
 
         if key_action == Some(super::context_order::ObjectKeyAction::GuardArea) {
@@ -1793,16 +1834,31 @@ fn unit_repair_feedback(
     issuing_house: Option<crate::sim::intern::InternedId>,
     modifier: super::context_order::OrderModifier,
     force_move_key: bool,
+    detonates: bool,
     overrides: &mut super::ares_cursor::CursorOverrides,
 ) -> Option<CursorFeedbackKind> {
     use super::context_order::HealerAction;
     use crate::sim::world::{InfantryHealAction, UnitRepairAction};
-    if selected == [hover.stable_id] || hover.kind == HoverTargetKind::HiddenEnemy {
+    let self_unit_detonate = detonates
+        && selected == [hover.stable_id]
+        && best_id == Some(hover.stable_id)
+        && sim
+            .entities()
+            .get(hover.stable_id)
+            .is_some_and(|entity| entity.category() == crate::map::entities::EntityCategory::Unit);
+    if (selected == [hover.stable_id] && !self_unit_detonate)
+        || hover.kind == HoverTargetKind::HiddenEnemy
+    {
         return None;
     }
     let id = best_id?;
     let rules = rules?;
     let house = issuing_house?;
+    let effective_modifier = if self_unit_detonate {
+        super::context_order::OrderModifier::Normal
+    } else {
+        modifier
+    };
     let heal_cursor = |organic: bool| {
         if organic {
             crate::rules::ares_mouse_cursor::index::INFANTRY_HEAL
@@ -1817,7 +1873,7 @@ fn unit_repair_feedback(
             id,
             hover.stable_id,
             house,
-            modifier,
+            effective_modifier,
             force_move_key,
         )? {
             HealerAction::Unit(UnitRepairAction::Repair) => {
@@ -2479,38 +2535,123 @@ fn sidebar_view_hit(frame: crate::ui::sidebar::SidebarFrame, cursor_x: f32, curs
     strip_rect.contains(cursor_x, cursor_y) || panel_rect.contains(cursor_x, cursor_y)
 }
 
-/// Map a SuperWeaponType `Action=` INI string to its targeting cursor.
+/// Map a SuperWeaponType `Action=` INI string to its targeting cursor over a
+/// revealed cell.
 ///
 /// Action strings come from `[SWType] Action=` in rulesmd.ini. Cursor
 /// frame ranges are pre-loaded in `render/cursor_atlas.rs`.
 ///
-/// Returns `None` for any unrecognized string. Caller should fall back to
-/// `CursorId::Default`.
+/// Returns `None` for `"None"`, actions that map to the default arrow, or any
+/// unrecognized string. Caller should fall back to `CursorId::Default`.
 pub fn super_weapon_cursor_id(action: &str) -> Option<CursorId> {
-    match action {
-        "Attack" => Some(CursorId::Attack),
-        "Nuke" => Some(CursorId::Nuke),
-        "ChronoSphere" => Some(CursorId::Chronosphere),
-        "ChronoWarp" => Some(CursorId::Chronosphere),
-        "IronCurtain" => Some(CursorId::IronCurtain),
+    super_weapon_cursor_id_for_cell(action, false)
+}
+
+/// Map a SuperWeaponType `Action=` INI string to its targeting cursor, taking
+/// shrouded-cell cursor remapping into account.
+///
+/// Matches case-insensitively so non-canonical action names from custom
+/// extension readers also resolve cleanly.
+pub fn super_weapon_cursor_id_for_cell(action: &str, shrouded: bool) -> Option<CursorId> {
+    let mut buf = [0u8; 32];
+    if action.len() > buf.len() {
+        return None;
+    }
+    for (dst, &src) in buf.iter_mut().zip(action.as_bytes()) {
+        *dst = src.to_ascii_lowercase();
+    }
+    let key = std::str::from_utf8(&buf[..action.len()]).ok()?;
+    if shrouded {
+        return match key {
+            "nuke" => Some(CursorId::Nuke),
+            "chronosphere" | "chronowarp" | "newchronosphere" | "newchronowarp" => {
+                Some(CursorId::Chronosphere)
+            }
+            "ironcurtain" | "newironcurtain" => Some(CursorId::IronCurtain),
+            "lightningstorm" => Some(CursorId::LightningStorm),
+            "paradrop" | "amerparadrop" => Some(CursorId::Paradrop),
+            "psychicdominator" => Some(CursorId::PsychicDominator),
+            "spyplane" => Some(CursorId::SpyPlane),
+            "geneticconverter" => Some(CursorId::GeneticMutator),
+            "forceshield" => Some(CursorId::ForceShield),
+            "noforceshield" => Some(CursorId::NoForceShield),
+            "psychicreveal" => Some(CursorId::PsychicReveal),
+            "ioncannon" => Some(CursorId::Attack),
+            // Shrouded-cell remapping for reused stock non-superweapon actions:
+            // Attack shares the Move cursor over shroud; EnterWaypoint falls
+            // through to the Beacon cursor; Sell/SellUnit show NoSell; Eaten
+            // (the sidebar-repair action) shows NoRepair; NoEnterTunnel shows
+            // NoEnter; and actions without a shrouded row return to Default.
+            "move" | "attack" => Some(CursorId::Move),
+            "nomove" => Some(CursorId::NoMove),
+            "noenter" | "noentertunnel" => Some(CursorId::NoEnter),
+            "nodeploy" => Some(CursorId::NoDeploy),
+            "sell" | "sellunit" | "nosell" => Some(CursorId::NoSell),
+            "eaten" | "norepair" | "nogrepair" => Some(CursorId::NoRepair),
+            "disarmbomb" => Some(CursorId::Disarm),
+            "selectbeacon" => Some(CursorId::Select),
+            "guardarea" => Some(CursorId::GuardArea),
+            "attackmovenav" | "attackmovetar" => Some(CursorId::AttackMove),
+            "placebeacon" | "enterwaypoint" => Some(CursorId::Beacon),
+            "tote" | "heal" | "togglepower" | "notogglepower" | "placewaypoint" | "tibsunbug"
+            | "enterwaypointmode" | "followwaypoint" | "selectwaypoint" | "loopwaypointpath"
+            | "attackwaypoint" | "patrolwaypoint" => Some(CursorId::NoTogglePower),
+            _ => None,
+        };
+    }
+    match key {
+        "attack" => Some(CursorId::Attack),
+        "nuke" => Some(CursorId::Nuke),
+        "chronosphere" | "chronowarp" => Some(CursorId::Chronosphere),
+        "ironcurtain" => Some(CursorId::IronCurtain),
         // NPatch's patched ReadAction accepts these names for its own animated
         // superweapon cursors. VERA has YR's stock frames only, so it aims with
         // the stock cursor the action replaces.
         // RESIDUAL: NPatch's animated frames need a cursor atlas owner.
-        "NewIronCurtain" => Some(CursorId::IronCurtain),
-        "NewChronoSphere" | "NewChronoWarp" => Some(CursorId::Chronosphere),
-        "LightningStorm" => Some(CursorId::LightningStorm),
-        "ParaDrop" => Some(CursorId::Paradrop),
-        "AmerParaDrop" => Some(CursorId::Paradrop),
-        "PsychicDominator" => Some(CursorId::PsychicDominator),
-        "SpyPlane" => Some(CursorId::SpyPlane),
-        "GeneticConverter" => Some(CursorId::GeneticMutator),
-        "ForceShield" => Some(CursorId::ForceShield),
-        "PsychicReveal" => Some(CursorId::PsychicReveal),
+        "newironcurtain" => Some(CursorId::IronCurtain),
+        "newchronosphere" | "newchronowarp" => Some(CursorId::Chronosphere),
+        "lightningstorm" => Some(CursorId::LightningStorm),
+        "paradrop" | "amerparadrop" => Some(CursorId::Paradrop),
+        "psychicdominator" => Some(CursorId::PsychicDominator),
+        "spyplane" => Some(CursorId::SpyPlane),
+        "geneticconverter" => Some(CursorId::GeneticMutator),
+        "forceshield" => Some(CursorId::ForceShield),
+        "noforceshield" => Some(CursorId::NoForceShield),
+        "psychicreveal" => Some(CursorId::PsychicReveal),
         // VERA's Tiberian Sun Ion Cannon action (Firestorm 2.0 action 37).
         // RESIDUAL: Firestorm's own ion cursor art is not in YR's mouse
         // shapes, so it aims with the Attack cursor.
-        "IonCannon" => Some(CursorId::Attack),
+        "ioncannon" => Some(CursorId::Attack),
+        // Stock action names that vanilla mods borrow for additional
+        // superweapons (e.g. a second Iron Curtain using `Action=Tote`) so
+        // their action IDs stay unique. Each maps to its exact retail cursor
+        // row (including row 60 / NoTogglePower for Tote, Heal, TogglePower,
+        // and the waypoint actions, and retail's swapped INI names where
+        // `Eaten` selects sidebar repair and `Repair` selects enter/eaten).
+        "move" => Some(CursorId::Move),
+        "nomove" | "noivanbomb" => Some(CursorId::NoMove),
+        "enter" | "capture" | "repair" | "entertunnel" => Some(CursorId::Enter),
+        "eaten" => Some(CursorId::EngineerRepair),
+        "noenter" => Some(CursorId::NoEnter),
+        "self" | "areaattack" => Some(CursorId::Deploy),
+        "nodeploy" => Some(CursorId::NoDeploy),
+        "harvest" => Some(CursorId::AttackOutOfRange),
+        "select" | "toggleselect" | "selectbeacon" => Some(CursorId::Select),
+        "grepair" => Some(CursorId::Repair),
+        "norepair" | "nogrepair" => Some(CursorId::NoRepair),
+        "sell" => Some(CursorId::Sell),
+        "sellunit" => Some(CursorId::SellUnit),
+        "nosell" => Some(CursorId::NoSell),
+        "sabotage" | "detonate" | "detonateall" | "demolish" => Some(CursorId::Demolish),
+        "disarmbomb" => Some(CursorId::Disarm),
+        "ivanbomb" => Some(CursorId::IvanBomb),
+        "tote" | "heal" | "togglepower" | "notogglepower" | "placewaypoint" | "tibsunbug"
+        | "enterwaypointmode" | "followwaypoint" | "selectwaypoint" | "loopwaypointpath"
+        | "attackwaypoint" | "enterwaypoint" | "patrolwaypoint" => Some(CursorId::NoTogglePower),
+        "guardarea" => Some(CursorId::GuardArea),
+        "attackmovenav" | "attackmovetar" => Some(CursorId::AttackMove),
+        "placebeacon" => Some(CursorId::Beacon),
+        "airstrike" => Some(CursorId::AirStrike),
         _ => None,
     }
 }
@@ -2661,6 +2802,188 @@ mod tests {
         }
     }
 
+    #[test]
+    fn stock_superweapon_actions_match_cursor_table_oracle() {
+        use super::super_weapon_cursor_id_for_cell;
+
+        // Every canonical retail ActionType name in INI index order (0..=72).
+        const STOCK_ACTIONS: [&str; 73] = [
+            "None",
+            "Move",
+            "NoMove",
+            "Enter",
+            "Self",
+            "Attack",
+            "Harvest",
+            "Select",
+            "ToggleSelect",
+            "Capture",
+            "Eaten",
+            "Repair",
+            "Sell",
+            "SellUnit",
+            "NoSell",
+            "NoRepair",
+            "Sabotage",
+            "Tote",
+            "DontUse2",
+            "DontUse3",
+            "Nuke",
+            "DontUse4",
+            "DontUse5",
+            "DontUse6",
+            "DontUse7",
+            "DontUse8",
+            "GuardArea",
+            "Heal",
+            "Damage",
+            "GRepair",
+            "NoDeploy",
+            "NoEnter",
+            "NoGRepair",
+            "TogglePower",
+            "NoTogglePower",
+            "EnterTunnel",
+            "NoEnterTunnel",
+            "IronCurtain",
+            "LightningStorm",
+            "ChronoSphere",
+            "ChronoWarp",
+            "ParaDrop",
+            "PlaceWaypoint",
+            "TibSunBug",
+            "EnterWaypointMode",
+            "FollowWaypoint",
+            "SelectWaypoint",
+            "LoopWaypointPath",
+            "DragWaypoint",
+            "AttackWaypoint",
+            "EnterWaypoint",
+            "PatrolWaypoint",
+            "AreaAttack",
+            "IvanBomb",
+            "NoIvanBomb",
+            "Detonate",
+            "DetonateAll",
+            "DisarmBomb",
+            "SelectNode",
+            "AttackSupport",
+            "PlaceBeacon",
+            "SelectBeacon",
+            "AttackMoveNav",
+            "AttackMoveTar",
+            "Demolish",
+            "AmerParaDrop",
+            "PsychicDominator",
+            "SpyPlane",
+            "GeneticConverter",
+            "ForceShield",
+            "NoForceShield",
+            "Airstrike",
+            "PsychicReveal",
+        ];
+
+        let table: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
+            "tools/mouse_oracle/cursor_table.json",
+        ))
+        .unwrap();
+        assert_eq!(super_weapon_cursor_id("None"), None);
+        assert_eq!(super_weapon_cursor_id("UnknownAction"), None);
+
+        for entry in table["action_switch"]["entries"].as_array().unwrap() {
+            let action_idx = entry["action"].as_u64().unwrap() as usize;
+            let name = STOCK_ACTIONS[action_idx];
+            let expected_row = match action_idx {
+                26 => Some(22u16),      // GuardArea
+                28 => None,             // Damage (does not change cursor)
+                62 | 63 => Some(71u16), // AttackMoveNav / AttackMoveTar
+                _ => entry["row"].as_u64().map(|r| r as u16).filter(|&r| r != 0),
+            };
+            let actual_row = super_weapon_cursor_id(name).map(|id| {
+                let (row, mini) = crate::render::cursor_atlas::vanilla_row(id)
+                    .expect("returned CursorId must have a vanilla row");
+                assert!(!mini, "Action={name} must return a main cursor row");
+                row
+            });
+            assert_eq!(actual_row, expected_row, "Action={name} (index {action_idx})");
+            // Case-insensitive lookup must agree with canonical lookup on both
+            // revealed and shrouded cells.
+            assert_eq!(
+                super_weapon_cursor_id(&name.to_ascii_lowercase()),
+                super_weapon_cursor_id(name),
+                "case-insensitive Action={name}"
+            );
+            assert_eq!(
+                super_weapon_cursor_id_for_cell(&name.to_ascii_lowercase(), true),
+                super_weapon_cursor_id_for_cell(name, true),
+                "case-insensitive shrouded Action={name}"
+            );
+        }
+
+        // Verify parsing a second Iron Curtain with borrowed `Action=Tote`.
+        let rules = crate::rules::ruleset::RuleSet::from_ini_with_fixed_art_for_test(
+            &crate::rules::ini_parser::IniFile::from_str(
+                "[SuperWeaponTypes]\n\
+                 0=IronCurtainSpecial\n\
+                 1=IronCurtainSpecialAlt\n\
+                 [IronCurtainSpecial]\nType=IronCurtain\nAction=IronCurtain\n\
+                 [IronCurtainSpecialAlt]\nType=IronCurtain\nAction=Tote\n",
+            ),
+            &crate::rules::ini_parser::IniFile::empty(),
+        )
+        .unwrap();
+        let alt_action = rules
+            .super_weapon("IronCurtainSpecialAlt")
+            .unwrap()
+            .action
+            .as_deref()
+            .unwrap();
+        assert_eq!(alt_action, "Tote");
+        assert_eq!(
+            super_weapon_cursor_id(alt_action),
+            Some(CursorId::NoTogglePower)
+        );
+        assert_eq!(
+            super_weapon_cursor_id_for_cell(alt_action, true),
+            Some(CursorId::NoTogglePower)
+        );
+
+        // Verify shrouded-cell remappings for borrowed and standard actions.
+        for (action, expected_shrouded) in [
+            ("IronCurtain", Some(CursorId::IronCurtain)),
+            ("Nuke", Some(CursorId::Nuke)),
+            ("Tote", Some(CursorId::NoTogglePower)),
+            ("TogglePower", Some(CursorId::NoTogglePower)),
+            ("NoEnterTunnel", Some(CursorId::NoEnter)),
+            ("NoEnter", Some(CursorId::NoEnter)),
+            ("Sell", Some(CursorId::NoSell)),
+            ("SellUnit", Some(CursorId::NoSell)),
+            ("Eaten", Some(CursorId::NoRepair)),
+            ("Attack", Some(CursorId::Move)),
+            ("Move", Some(CursorId::Move)),
+            ("NoMove", Some(CursorId::NoMove)),
+            ("EnterWaypoint", Some(CursorId::Beacon)),
+            ("PlaceBeacon", Some(CursorId::Beacon)),
+            ("SelectBeacon", Some(CursorId::Select)),
+            ("DisarmBomb", Some(CursorId::Disarm)),
+            ("Enter", None),
+            ("Repair", None),
+            ("GRepair", None),
+            ("Demolish", None),
+            ("IvanBomb", None),
+            ("NoIvanBomb", None),
+            ("Airstrike", None),
+            ("Self", None),
+            ("None", None),
+        ] {
+            assert_eq!(
+                super_weapon_cursor_id_for_cell(action, true),
+                expected_shrouded,
+                "shrouded Action={action}"
+            );
+        }
+    }
+
     /// Rules for the cell-action and best-object contracts: one plain armed
     /// tank, one unarmed truck, one unit armed only through `Secondary=`.
     fn cell_action_rules() -> RuleSet {
@@ -2769,6 +3092,56 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         // terrain and navigation through the shared component-arena owner.
         crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
         (sim, rules, tank)
+    }
+
+    #[test]
+    fn fogged_building_attack_cursor_is_for_tactical_hover_only() {
+        let (mut sim, rules, tank) = stationary_attack_fixture();
+        let viewer = sim.entities().get(tank).unwrap().owner();
+        let enemy = sim.interner_mut_for_test().intern("Enemy");
+        sim.session_mut_for_test()
+            .game_options_mut_for_test()
+            .fog_of_war = true;
+        let cell = (4, 2);
+        sim.fog_mut_for_test().insert_frozen_building(
+            viewer,
+            42,
+            vec![cell],
+            crate::sim::vision::FrozenBuilding {
+                owner: enemy,
+                location: crate::sim::components::DriveCoord {
+                    x: 1152,
+                    y: 640,
+                    z: 0,
+                },
+                level: 0,
+                visible: true,
+                records: Vec::new(),
+            },
+        );
+        let mut query = super::ActionQuery {
+            sim: &sim,
+            rules: Some(&rules),
+            overlays: None,
+            viewer: Some(viewer),
+            selected: &[tank],
+            modifier: crate::app::input::context_order::OrderModifier::Normal,
+            force_move_key: false,
+            force_fire_key: false,
+            order_mode: crate::app::types::OrderMode::Move,
+            planning: false,
+            mouse_over: true,
+            full_visibility: false,
+        };
+        assert!(matches!(
+            super::unforced_cell_attack_feedback(&query, tank, cell),
+            Some(CursorFeedbackKind::EnemyUnit | CursorFeedbackKind::EnemyOutOfRange)
+        ));
+        query.mouse_over = false;
+        assert!(super::unforced_cell_attack_feedback(&query, tank, cell).is_none());
+        query.mouse_over = true;
+        query.full_visibility = true;
+        assert!(super::unforced_cell_attack_feedback(&query, tank, cell).is_none());
     }
 
     #[test]

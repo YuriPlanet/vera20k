@@ -592,6 +592,12 @@ pub enum LoadingStartup {
         seed: MatchSeed,
         game_mode: ScenarioGameMode,
         native_id_prefix: u32,
+        smudge_placement: crate::sim::smudge_grid::MapSmudgePlacement,
+        /// The file with the map's bytes: the recorded name, or a copy that
+        /// came with the replay.
+        local_map: String,
+        /// How often the recorded match had been loaded from a save.
+        saved_loads: u32,
     },
     AuthoredCampaignReplay {
         start: Box<crate::sim::scenario_bootstrap::AuthoredCampaignStart>,
@@ -602,6 +608,7 @@ pub enum LoadingStartup {
         game_mode: ScenarioGameMode,
         game_speed: i32,
         native_id_prefix: u32,
+        smudge_placement: crate::sim::smudge_grid::MapSmudgePlacement,
     },
     Campaign(PreparedCampaignStartup),
     Accepted(PreparedMatchStartup),
@@ -633,6 +640,26 @@ impl MatchSpec {
 }
 
 impl LoadingStartup {
+    /// How often a replay's match had been loaded from a save.
+    pub fn saved_loads(&self) -> u32 {
+        match self {
+            Self::Replay { saved_loads, .. } => *saved_loads,
+            _ => 0,
+        }
+    }
+
+    pub fn smudge_placement(&self) -> crate::sim::smudge_grid::MapSmudgePlacement {
+        match self {
+            Self::Replay {
+                smudge_placement, ..
+            }
+            | Self::AuthoredCampaignReplay {
+                smudge_placement, ..
+            } => *smudge_placement,
+            _ => crate::sim::smudge_grid::MapSmudgePlacement::Authored,
+        }
+    }
+
     pub fn authored_campaign(
         &self,
     ) -> Option<crate::sim::scenario_bootstrap::AuthoredCampaignLaunch<'_>> {
@@ -664,6 +691,22 @@ impl LoadingStartup {
             self,
             Self::Replay { .. } | Self::AuthoredCampaignReplay { .. }
         )
+    }
+
+    /// Whether this startup may load the local player's `[VERA] Copilot=`
+    /// client module (`Source::Player`). Only offline single-player startups
+    /// permit it; network matches (LAN, WOL, Quick Match, live watch) and
+    /// replays never do.
+    pub fn allows_player_copilot(&self) -> bool {
+        match self {
+            Self::Campaign(_)
+            | Self::Accepted(_)
+            | Self::UnverifiedLegacy { .. }
+            | Self::Generic { .. } => self.session_mode().is_single_player(),
+            Self::Network(_)
+            | Self::Replay { .. }
+            | Self::AuthoredCampaignReplay { .. } => false,
+        }
     }
 
     pub fn match_spec(&self) -> MatchSpec {
@@ -730,7 +773,9 @@ impl LoadingStartup {
     }
 
     pub fn physical_map_file(&self) -> &str {
-        if let Self::AuthoredCampaignReplay { local_map, .. } = self {
+        if let Self::Replay { local_map, .. } | Self::AuthoredCampaignReplay { local_map, .. } =
+            self
+        {
             return local_map;
         }
         if let Self::Network(startup) = self
@@ -1240,7 +1285,10 @@ mod tests {
                 seed_authority_certifying: false,
             },
             game_mode,
+            local_map: "test.map".into(),
             native_id_prefix: 0,
+            smudge_placement: Default::default(),
+            saved_loads: 0,
         };
         let wol_replay = replay(SessionMode::Wol);
         assert_eq!(
@@ -1629,5 +1677,78 @@ mod tests {
             .acknowledge(),
             Err(RustL0Error::DuplicateReceipt)
         );
+    }
+
+    #[test]
+    fn loading_startup_allows_player_copilot_only_for_offline_non_replay_sessions() {
+        use crate::app::match_runtime::session::{SessionMode, WolStartTerms};
+
+        let seed = MatchSeed {
+            value: 42,
+            source: MatchSeedSource::Controlled,
+            seed_authority_certifying: false,
+        };
+        let ini = crate::rules::ini_parser::IniFile::from_str(
+            "[Battles]\n0=ALL1\n\
+             [ALL1]\nCD=2\nScenario=ALL01UMD.MAP\n",
+        );
+        let mut campaigns = crate::rules::campaigns::CampaignRegistry::default();
+        campaigns.apply_ini(&ini, &crate::rules::movies::MovieRegistry::default());
+        let mut clock = CountingClock { value: 42, reads: 0 };
+        let campaign =
+            prepare_campaign_startup(&campaigns, "ALL1", 1, None, None, &mut clock).unwrap();
+
+        assert!(LoadingStartup::Campaign(campaign).allows_player_copilot());
+        assert!(LoadingStartup::Accepted(prepared(42)).allows_player_copilot());
+        assert!(
+            LoadingStartup::UnverifiedLegacy {
+                session: explicit_session(),
+                seed,
+            }
+            .allows_player_copilot()
+        );
+        assert!(
+            LoadingStartup::Generic {
+                selected_map_file: "test.map".into(),
+            }
+            .allows_player_copilot()
+        );
+
+        for mode in [SessionMode::Lan, SessionMode::Wol] {
+            let network = LoadingStartup::Network(std::sync::Arc::new(
+                PreparedNetworkStartup::new(
+                    explicit_session(),
+                    42,
+                    mode,
+                    true,
+                    48,
+                    WolStartTerms::default(),
+                ),
+            ));
+            assert!(!network.allows_player_copilot(), "{mode:?}");
+        }
+
+        for mode in [
+            SessionMode::Campaign,
+            SessionMode::Skirmish,
+            SessionMode::Lan,
+            SessionMode::Wol,
+        ] {
+            let replay = LoadingStartup::Replay {
+                launch: Box::new(
+                    crate::sim::scenario_bootstrap::MatchLaunchDescriptor::from_resolved(
+                        explicit_session(),
+                    )
+                    .unwrap(),
+                ),
+                seed,
+                game_mode: mode,
+                local_map: "test.map".into(),
+                native_id_prefix: 0,
+                smudge_placement: Default::default(),
+                saved_loads: 0,
+            };
+            assert!(!replay.allows_player_copilot(), "replay {mode:?}");
+        }
     }
 }

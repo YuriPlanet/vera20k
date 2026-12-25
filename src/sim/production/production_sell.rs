@@ -1310,12 +1310,11 @@ pub(crate) fn sell_complete(
     // may change the owner, detach the Tag or remove the receiver. The
     // retained sentinel also applies to their nested accounting callbacks.
     building.suppress_building_sale_loss();
-    // A sale is no death: no Wasm module `FatalDamage` (`record_the_kill`).
-    sim.record_the_kill_by_warhead(
+    // A sale is no death: no Wasm module `FatalDamage`.
+    sim.record_the_kill(
         id,
         KillSource::Techno(None),
-        KillCallback::Terminal,
-        -1,
+        KillCallback::Settled { warhead: -1 },
         context.reborrow(),
     );
     // Ares BuildingClass_Mi_Selling_DetonatePostBuildup (hook 0x44A1FF),

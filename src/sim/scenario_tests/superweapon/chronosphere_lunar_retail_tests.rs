@@ -1,3 +1,5 @@
+//! Also covers the loss of a charged Chronosphere in a retail XMP08T2 battle.
+//!
 //! Paid Moon Patrol AMCV -> concrete wall -> living sink through the bound runtime.
 //!
 //! Native Cell4865D0, UnitCanEnter73F48F/73FCD3, launch6CC864/6CC91D,
@@ -295,6 +297,30 @@ fn isolated_source(sim: &Simulation, mover: u64, at: (u16, u16)) -> bool {
     })
 }
 
+fn build_chronosphere(scene: &mut HeadlessScenario, owner: InternedId, initial_mcv: u64) -> (u16, u16) {
+    let mcv = scene.sim().entities().get(initial_mcv).unwrap();
+    let anchor = (mcv.position.rx(), mcv.position.ry());
+    advance(
+        scene,
+        Some(Command::DeployMcv {
+            entity_id: initial_mcv,
+        }),
+    );
+    wait_for(
+        scene,
+        1200,
+        "initial paid-input base deployment",
+        |scene| placed_type(scene.sim(), owner, "GACNST").is_some(),
+    );
+    for name in [
+        "GAPOWR", "GAPILE", "GAREFN", "GAWEAP", "AMRADR", "GADEPT", "GAPOWR", "GATECH", "GAPOWR",
+        "GACSPH",
+    ] {
+        buy_building(scene, name, anchor);
+    }
+    anchor
+}
+
 #[test]
 #[ignore = "slow; paid retail Moon Patrol base, AMCV and natural Chronosphere recharge"]
 fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
@@ -347,25 +373,7 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
     assert_eq!(starting.len(), 1);
     let initial_mcv = starting[0].0;
     assert_eq!(sim.test_parts().interner.resolve(starting[0].1.type_ref()), "AMCV");
-    let anchor = (starting[0].1.position.rx(), starting[0].1.position.ry());
-    advance(
-        &mut scene,
-        Some(Command::DeployMcv {
-            entity_id: initial_mcv,
-        }),
-    );
-    wait_for(
-        &mut scene,
-        1200,
-        "initial paid-input base deployment",
-        |scene| placed_type(scene.sim(), owner, "GACNST").is_some(),
-    );
-    for name in [
-        "GAPOWR", "GAPILE", "GAREFN", "GAWEAP", "AMRADR", "GADEPT", "GAPOWR", "GATECH", "GAPOWR",
-        "GACSPH",
-    ] {
-        buy_building(&mut scene, name, anchor);
-    }
+    let anchor = build_chronosphere(&mut scene, owner, initial_mcv);
     let wall = buy_building(&mut scene, "GAWALL", anchor);
     eprintln!("MOON_WALL real clear target={wall:?} initial_mcv={initial_mcv}");
 
@@ -622,4 +630,155 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         Some(owner)
     );
     assert!(placed_type(sim, owner, "GACNST").is_some());
+}
+
+#[test]
+#[ignore = "slow; paid retail base and natural Chronosphere recharge"]
+fn chronosphere_provider_loss() {
+    let mut loss_tick = None;
+    for (fix, before_loss) in [(true, false), (true, true), (false, false)] {
+        let (root, _) = crate::rules::retail_ini_fixture::retail_assets().unwrap();
+        // Keep the second seat idle so an AI raid cannot destroy the base
+        // during the charge or change the frame of the final friendly shot.
+        let mut launch = battle_session("XMP08T2.MAP", &[]);
+        launch.local_player_mut().name = OWNER.to_owned();
+        launch.local_slot_mut().start_position = LaunchStartPosition::Position(0);
+        let mut opponent = launch.humans[0].clone();
+        opponent.raw_slot_index = Some(1);
+        opponent.name = "Opponent".to_owned();
+        opponent.slot.country = LaunchCountry::Russia;
+        opponent.slot.color_index = 1;
+        opponent.slot.start_position = LaunchStartPosition::Position(1);
+        launch.humans.push(opponent);
+        launch.options.starting_credits = 10_000;
+        launch.options.unit_count = 10;
+        launch.options.tech_level = 10;
+        launch.options.game_speed = 1;
+        launch.options.short_game = false;
+        launch.options.bases = true;
+        launch.options.super_weapons = true;
+        launch.options.crates = false;
+        launch.options.shroud = true;
+        let mut launch =
+            crate::sim::scenario_bootstrap::MatchLaunchDescriptor::from_resolved(launch).unwrap();
+        let mut rules = crate::rules::personal_rules::PersonalRules::default();
+        rules.set_fix_original_bugs(fix);
+        launch.set_personal_rules(rules);
+        let mut scene =
+            crate::headless_scenario::load_with_launch(&root, "XMP08T2.MAP", 1, launch).unwrap();
+        vera20k_sim_teams::attach(&mut scene.runtime.simulation);
+        assert_eq!(scene.runtime.resources.rules.fixes_original_bugs(), fix);
+        scene
+            .runtime
+            .simulation
+            .hash_state_every(std::num::NonZeroU64::new(MAX_FRAMES).unwrap());
+        let owner = scene.sim().test_parts().interner.get(OWNER).unwrap();
+        let mcv = placed_type(scene.sim(), owner, "AMCV").unwrap();
+        build_chronosphere(&mut scene, owner, mcv);
+        let sim = scene.sim();
+        let sphere = sim
+            .test_parts()
+            .interner
+            .get("ChronoSphereSpecial")
+            .unwrap();
+        let warp = sim.test_parts().interner.get("ChronoWarpSpecial").unwrap();
+        let building = placed_type(sim, owner, "GACSPH").unwrap();
+        let tank = placed_type(sim, owner, "MTNK").unwrap();
+        let b = sim.entities().get(building).unwrap();
+        let aim = (b.position.rx() + 1, b.position.ry() + 1);
+        let attacker_id = sim
+            .entities()
+            .iter_sorted()
+            .filter(|(id, e)| {
+                *id != tank
+                    && e.owner() == owner
+                    && sim.test_parts().interner.resolve(e.type_ref()) == "MTNK"
+            })
+            .min_by_key(|(_, e)| e.position.rx().abs_diff(aim.0) + e.position.ry().abs_diff(aim.1))
+            .unwrap()
+            .0;
+        wait_for(&mut scene, 7000, "charge", |s| {
+            s.sim().test_parts().super_weapons[&owner][&sphere].is_ready()
+        });
+        let position = |s: &HeadlessScenario| {
+            let t = s.sim().entities().get(tank).unwrap();
+            (t.position.rx(), t.position.ry())
+        };
+        let source = position(&scene);
+        let destination = (35, 50);
+        advance(
+            &mut scene,
+            Some(Command::ForceAttackCell {
+                attacker_id,
+                target_rx: aim.0,
+                target_ry: aim.1,
+            }),
+        );
+        advance(
+            &mut scene,
+            Some(Command::LaunchSuperWeapon {
+                sw_type_id: sphere,
+                target_rx: source.0,
+                target_ry: source.1,
+            }),
+        );
+        assert_eq!(
+            scene.sim().test_parts().super_weapons[&owner][&sphere].chrono_cell(),
+            source
+        );
+        if before_loss {
+            // Commands run at the frame tail. Launch one full frame before the hit.
+            wait_for(&mut scene, 2000, "last shot", |s| {
+                Some(s.sim().test_parts().session.tick() + 2) == loss_tick
+            });
+        } else {
+            wait_for(&mut scene, 2000, "provider destroyed", |s| {
+                s.sim().entities().get(building).is_none()
+            });
+            loss_tick = Some(scene.sim().test_parts().session.tick());
+        }
+        let sw = &scene.sim().test_parts().super_weapons[&owner][&sphere];
+        assert_eq!(sw.is_active(), before_loss);
+        assert!(!sw.is_suspended());
+        assert_eq!(position(&scene), source);
+        eprintln!(
+            "fix={fix} building={building} active={before_loss} tank={tank} source={source:?}"
+        );
+        advance(
+            &mut scene,
+            Some(Command::LaunchSuperWeapon {
+                sw_type_id: warp,
+                target_rx: destination.0,
+                target_ry: destination.1,
+            }),
+        );
+        assert_eq!(scene.sim().entities().get(building).is_some(), before_loss);
+        let launched = !fix || before_loss;
+        assert_eq!(
+            scene
+                .sim()
+                .entities()
+                .get(tank)
+                .unwrap()
+                .chrono_warp_latch(),
+            launched
+        );
+        if before_loss {
+            advance(&mut scene, None);
+            assert!(scene.sim().entities().get(building).is_none());
+            assert!(scene.sim().entities().get(tank).unwrap().chrono_warp_latch());
+        }
+        for _ in 0..200 {
+            advance(&mut scene, None);
+        }
+        eprintln!(
+            "tick={} tank={tank} at {:?}",
+            scene.sim().test_parts().session.tick(),
+            position(&scene)
+        );
+        assert_eq!(
+            position(&scene),
+            if launched { destination } else { source }
+        );
+    }
 }

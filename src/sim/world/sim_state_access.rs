@@ -221,6 +221,12 @@ pub fn restore_replay_startup(
 }
 
 impl Simulation {
+    /// Take the seed a loaded match went on with, before its saved world
+    /// replaces this one, which was rebuilt from the match's first seed.
+    pub fn resume_loaded_seed(&mut self, seed: u64) {
+        self.session.record_random_seed(seed);
+    }
+
     /// Init_Random_Number_System52FC20. The caller supplies the resolved
     /// clock/override seed. Both Scenario and this simulation's Main are
     /// reseeded; MapGen is untouched.
@@ -439,6 +445,15 @@ impl Simulation {
 
     pub fn projectiles(&self) -> &crate::sim::projectile::ProjectileStore {
         &self.projectiles
+    }
+
+    /// Object `id`'s experience, for a module's `Rank` and `AddExperience`.
+    pub fn veterancy_mut(
+        &mut self,
+        id: u64,
+    ) -> Option<&mut crate::sim::combat::veterancy::Veterancy> {
+        let entity = self.substrate.entities.get_mut(id)?;
+        Some(&mut entity.veterancy)
     }
 
     pub fn waves(&self) -> &crate::sim::wave::WaveStore {
@@ -1094,11 +1109,7 @@ impl Simulation {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn bomb_defuse_for_test(&mut self, carrier: u64) {
-        bomb_defuse_for_test(
-            &mut self.sound_events,
-            &mut self.bombs,
-            carrier,
-        )
+        bomb_defuse_for_test(&mut self.sound_events, &mut self.bombs, carrier)
     }
 }
 
@@ -1245,6 +1256,7 @@ impl Simulation {
         bomb_attach_for_test(
             &mut self.substrate,
             &self.interner,
+            &self.houses,
             &self.house_alliances,
             &mut self.sound_events,
             self.map.resolved_terrain.as_ref(),
@@ -1261,6 +1273,7 @@ impl Simulation {
 pub fn bomb_attach_for_test(
     substrate: &mut crate::sim::world::ObjectSubstrate,
     interner: &crate::sim::intern::StringInterner,
+    houses: &crate::sim::houses::Houses,
     alliances: &HouseAlliances,
     sounds: &mut crate::sim::world::FrameChannel<crate::sim::world::SimSoundEvent>,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -1273,6 +1286,7 @@ pub fn bomb_attach_for_test(
     crate::sim::bomb::bomb_attach(
         substrate,
         interner,
+        houses,
         alliances,
         sounds,
         terrain,

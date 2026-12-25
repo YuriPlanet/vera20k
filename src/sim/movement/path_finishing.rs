@@ -160,6 +160,6 @@ pub(super) fn finish(
     Ok(directions)
 }
 
-#[cfg(all(test, tests_sim_movement))]
+#[cfg(all(test, tests_sim_movement_core))]
 #[path = "path_finishing_identity_tests.rs"]
 mod identity_tests;

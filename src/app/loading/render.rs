@@ -457,9 +457,7 @@ fn build_native_loading_instances(
         push_campaign_loading_chrome(
             &mut instances,
             &campaign.layout,
-            atlas
-                .background
-                .expect("campaign atlas has its required background"),
+            atlas.background,
             atlas.title_bar,
             atlas.progress_background,
             atlas.solid_texel,
@@ -560,12 +558,12 @@ fn push_loading_participant_row(
 }
 
 /// DrawLoading552F65..553057: unscaled frame0 at the three executed rectangle
-/// origins. Missing title/bar shapes fill the original black background
+/// origins. A missing picture, title or bar fills the original black background
 /// (4E8120 initializesA83CD9..DB), with no country layers.
 fn push_campaign_loading_chrome(
     out: &mut Vec<SpriteInstance>,
     layout: &CampaignLoadingLayout,
-    background: LoadingScreenEntry,
+    background: Option<LoadingScreenEntry>,
     title_bar: Option<LoadingScreenEntry>,
     progress_background: Option<LoadingScreenEntry>,
     solid_texel: LoadingScreenEntry,
@@ -573,7 +571,7 @@ fn push_campaign_loading_chrome(
 ) {
     for (entry, rect) in [
         (title_bar, layout.title),
-        (Some(background), layout.body),
+        (background, layout.body),
         (progress_background, layout.bar),
     ] {
         if let Some(entry) = entry {
@@ -1192,7 +1190,7 @@ mod tests {
                 push_campaign_loading_chrome(
                     &mut instances,
                     &CampaignLoadingLayout::for_authored_size(size),
-                    background,
+                    Some(background),
                     Some(title),
                     Some(bar),
                     solid,

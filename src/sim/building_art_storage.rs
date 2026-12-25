@@ -4,7 +4,6 @@ use super::Simulation;
 use super::{RuleSet, requested_damage_state};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
-use crate::sim::ares_tiberium_storage::TiberiumStore;
 use crate::sim::ares_tiberium_storage::ares_ledger_store;
 use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::building_art::set_building_anim_slot;
@@ -31,77 +30,11 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::gated::LifecycleTestEvents;
-use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF32Bits, NativeF64Bits};
+#[cfg(test)]
+use crate::util::native_x87::NativeF32Bits;
 
-/// Four retained Techno StorageClass float slots and Building's last refinery
-/// tier+6F0. Building load reads the raw body; placement construction preserves
-/// this owner. Ordinary construction6C95E0/43B9AF starts with all zeros.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct BuildingStorage {
-    amounts: [NativeF32Bits; 4],
-    refinery_tier: i32,
-}
+pub(crate) use vera20k_sim_world::sim::building_art_state::BuildingStorage;
 
-impl BuildingStorage {
-    /// A fixture's value.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_amounts_for_test(&mut self, amounts: [NativeF32Bits; 4]) {
-        self.amounts = amounts;
-    }
-
-    /// A fixture's value.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_refinery_tier_for_test(&mut self, refinery_tier: i32) {
-        self.refinery_tier = refinery_tier;
-    }
-}
-impl Default for BuildingStorage {
-    fn default() -> Self {
-        Self {
-            amounts: [NativeF32Bits::POSITIVE_ZERO; 4],
-            refinery_tier: 0,
-        }
-    }
-}
-impl super::BuildingArt {
-    /// The store leaves the building for its House at Added_To_Game
-    /// (`sim::ares_tiberium_storage`, while the money takes its Ares form).
-    pub(crate) fn take_storage_amounts(&mut self) -> [NativeF32Bits; 4] {
-        std::mem::replace(&mut self.storage.amounts, [NativeF32Bits::POSITIVE_ZERO; 4])
-    }
-
-    /// The store comes back from its House at Removed_From_Game.
-    pub(crate) fn restore_storage_amounts(&mut self, amounts: [NativeF32Bits; 4]) {
-        self.storage.amounts = amounts;
-    }
-}
-impl BuildingStorage {
-    /// `StorageClass::GetTotalAmount @ 0x006C9650` of these four slots, through
-    /// its one port ([`TiberiumStore::total_amount`]).
-    fn total(self) -> i32 {
-        TiberiumStore::from_amounts(self.amounts).total_amount()
-    }
-    /// gamemd's IDIV (445FE4, 450DAA, 450E12) traps on `Storage=0` under a
-    /// stored total (and on MIN/-1); VERA carries on with the empty tier.
-    fn tier(self, capacity: i32) -> i32 {
-        let total = self.total();
-        if total == 0 {
-            return 0;
-        }
-        total.wrapping_shl(2).checked_div(capacity).unwrap_or(0)
-    }
-    fn silo_frame(self, capacity: i32) -> i32 {
-        if capacity <= 0 {
-            return 0;
-        }
-        let numerator = self.total().wrapping_shl(2);
-        X87::ftol_i32_low_masked(X87::add(
-            X87::div(X87::load_i32(numerator), X87::load_i32(capacity)),
-            X87::load_f64(NativeF64Bits::HALF),
-        ))
-        .clamp(0, 3)
-    }
-}
 fn active_slot(tier: i32) -> Option<u8> {
     match tier {
         i32::MIN..=-1 => None,
@@ -115,12 +48,9 @@ fn active_slot(tier: i32) -> Option<u8> {
 /// in game (only while the money takes its Ares form) comes from that
 /// House ([`Simulation::ares_ledger_store`]).
 fn storage_view(entities: &EntityStore, houses: &Houses, id: u64) -> Option<BuildingStorage> {
-    let storage = entities.get(id)?.building_art.storage;
+    let storage = *entities.get(id)?.building_art.storage();
     if let Some(store) = ares_ledger_store(entities, houses, id) {
-        return Some(BuildingStorage {
-            amounts: store.amounts(),
-            ..storage
-        });
+        return Some(storage.with_amounts(store.amounts()));
     }
     Some(storage)
 }
@@ -245,8 +175,7 @@ pub(super) fn initialize_refinery_storage_anim(
         .get_mut(id)
         .expect("storage_view found the building just above")
         .building_art
-        .storage
-        .refinery_tier = tier;
+        .show_refinery_tier(tier);
     if let Some(slot) = active_slot(tier) {
         allocate_storage_slot(
             object_placement_scope_depth,
@@ -342,7 +271,7 @@ pub(crate) fn update_building_storage_anims(
                     .get(id)
                     .expect("building checked live at the top of this update")
                     .building_art
-                    .anim_slots[10]
+                    .anim_slots()[10]
             };
             if slot_anim(&substrate.entities).is_none() {
                 allocate_storage_slot(
@@ -396,10 +325,10 @@ pub(crate) fn update_building_storage_anims(
     let storage = storage_view(&substrate.entities, houses, id)
         .expect("building checked live at the top of this update");
     let tier = storage.tier(capacity);
-    if tier == storage.refinery_tier {
+    if tier == storage.refinery_tier() {
         return;
     }
-    if let Some(slot) = active_slot(storage.refinery_tier) {
+    if let Some(slot) = active_slot(storage.refinery_tier()) {
         clear_building_anim_slot(
             &mut *substrate,
             &mut *terrain_objects,
@@ -421,8 +350,7 @@ pub(crate) fn update_building_storage_anims(
         .get_mut(id)
         .expect("building checked live at the top of this update")
         .building_art
-        .storage
-        .refinery_tier = tier;
+        .show_refinery_tier(tier);
     if let Some(slot) = active_slot(tier) {
         allocate_storage_slot(
             object_placement_scope_depth,
@@ -498,10 +426,8 @@ mod tests {
         );
         entity.set_type_ref_for_test(sim.interner.intern("B"));
         entity.set_owner_for_test(sim.interner.intern("A"));
-        entity.building_art.storage = BuildingStorage {
-            amounts: [NativeF32Bits::from_bits(50.0f32.to_bits()); 4],
-            refinery_tier: 0,
-        };
+        *entity.building_art.storage_mut_for_test() =
+            BuildingStorage::from_raw_for_test([NativeF32Bits::from_bits(50.0f32.to_bits()); 4], 0);
         sim.substrate.entities.insert(entity);
         sim.substrate
             .entities
@@ -545,7 +471,7 @@ mod tests {
             );
         }
         assert_eq!(
-            sim.entities().get(id).unwrap().building_art.anim_slots[10],
+            sim.entities().get(id).unwrap().building_art.anim_slots()[10],
             None
         );
         assert_eq!(sim.substrate.anims.iter().count(), 0);
@@ -611,14 +537,14 @@ mod tests {
             None,
             &mut crate::sim::world::FrameEffects::default(),
         );
-        let opening = sim.entities().get(id).unwrap().building_art.anim_slots;
+        let opening = *sim.entities().get(id).unwrap().building_art.anim_slots();
         // A full store: total 100 over Storage=100 is tier 4, slot 6.
         sim.substrate
             .entities
             .get_mut(id)
             .unwrap()
             .building_art
-            .storage
+            .storage_mut_for_test()
             .set_amounts_for_test([NativeF32Bits::from_bits(25.0f32.to_bits()); 4]);
         update_building_storage_anims(
             sim.object_placement_scope_depth(),
@@ -651,8 +577,8 @@ mod tests {
         let entity = sim.entities().get(id).unwrap();
         (
             opening,
-            entity.building_art.anim_slots,
-            entity.building_art.storage.refinery_tier,
+            *entity.building_art.anim_slots(),
+            entity.building_art.storage().refinery_tier(),
         )
     }
 
@@ -735,15 +661,17 @@ mod tests {
             );
             entity.set_type_ref_for_test(sim.interner.intern("B"));
             entity.set_owner_for_test(sim.interner.intern("A"));
-            entity.building_art.damage_state_active = current <= 50;
-            entity.building_art.storage = BuildingStorage {
-                amounts: std::array::from_fn(|i| {
+            entity
+                .building_art
+                .set_damage_state_active_for_test(current <= 50);
+            *entity.building_art.storage_mut_for_test() = BuildingStorage::from_raw_for_test(
+                std::array::from_fn(|i| {
                     NativeF32Bits::from_bits(
                         u32::from_str_radix(input["amount_bits"][i].as_str().unwrap(), 16).unwrap(),
                     )
                 }),
-                refinery_tier: tier,
-            };
+                tier,
+            );
             sim.substrate.entities.insert(entity);
             sim.substrate
                 .entities
@@ -821,8 +749,8 @@ mod tests {
                     .get(id)
                     .unwrap()
                     .building_art
-                    .storage
-                    .refinery_tier,
+                    .storage()
+                    .refinery_tier(),
                 output["tier"].as_i64().unwrap() as i32,
                 "tier row{index}"
             );
@@ -861,7 +789,7 @@ mod tests {
                 })
                 .collect();
             assert_eq!(actual, expected, "allocation row{index}");
-            let silo_frame = sim.entities().get(id).unwrap().building_art.anim_slots[10]
+            let silo_frame = sim.entities().get(id).unwrap().building_art.anim_slots()[10]
                 .map(|a| sim.anim(a).unwrap().runtime().current_frame);
             assert_eq!(
                 silo_frame,

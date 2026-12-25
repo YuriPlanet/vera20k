@@ -33,6 +33,12 @@ use vera20k_core::sim::runtime::{SimResources, SimRuntime};
 use vera20k_core::sim::telemetry::{SessionContext, TerrainGrid};
 use vera20k_core::sim::world::Simulation;
 
+fn session_local_owner(sim: &Simulation) -> Option<String> {
+    sim.session()
+        .current_house()
+        .map(|owner| sim.house_display_name(owner).to_owned())
+}
+
 /// Entities per house per category.
 const DEFAULT_PER_CATEGORY: u16 = 120;
 /// Structures per house.
@@ -452,10 +458,7 @@ fn main() -> Result<(), String> {
                 game_speed: vera20k::sim::game_options::clamp_game_speed(
                     sim.session().game_options().game_speed,
                 ),
-                local_owner: sim
-                    .session()
-                    .current_house()
-                    .map(|owner| sim.interner().resolve(owner).to_owned()),
+                local_owner: session_local_owner(sim),
                 local_outcome: sim
                     .session()
                     .current_house()

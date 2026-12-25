@@ -76,9 +76,9 @@ pub(super) use events::{
 };
 pub(super) use help::locale_name;
 pub use help::{badge_help, player_badge, status_help};
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "horizon")))]
 pub use input::ime_edit_rect;
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "horizon"))]
 pub use input::ime_gui;
 pub use input::{create_layout, key_press, popup_scale, sync};
 pub(super) use input::{cursor_moved, mouse};
@@ -3189,18 +3189,18 @@ fn popup_action(
                     rt.dialogs,
                     rt.strings,
                     match_id,
-                    password.replace(' ', "_"),
+                    super::live_service::requests::normalize_room_password(&password),
                 );
                 return;
             }
             match channel {
-                // Spaces become '_' (0x00789AB6).
+                // Spaces become '_' across create, join, and watch.
                 Some(channel) => join_channel(
                     owners,
                     rt,
                     effects,
                     channel,
-                    &password.replace(' ', "_"),
+                    &super::live_service::requests::normalize_room_password(&password),
                     true,
                     false,
                 ),

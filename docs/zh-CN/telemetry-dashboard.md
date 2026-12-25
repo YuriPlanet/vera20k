@@ -45,6 +45,38 @@ Start-Process (Get-Content logs\dashboard-url.txt)
 
 这次启动加载的对局会停在第一帧，等面板让它开始，这样录像就从对局自己的第 0 帧开拍。`RA2_HOLD_MATCH_START=0` 让它加载即开始（显式 `1`/`0` 说了算；旧名 `RA2_QUICKPLAY_HOLD` 仍然有效）。读档和联机对局从不等待。
 
+## 无头 AI 对局记录与对比
+
+`sim-bench --scenario skirmish` 不需要窗口和渲染器就能跑纯 AI 对局。加上 `--ai-report-dir <目录>`（仅 skirmish，不能与 `--record-skirmish-replay`、`--state-isolation-report` 同时使用）以及可选的 `--ai-sample-every <tick>`（默认约模拟 1 秒），会写出结构化记录：
+
+- `meta.json`：地图、种子、输入参数、阵营和最终 tick/哈希/状态。
+- `samples.jsonl`：每个采样间隔一行的快照，包含各阵营资金、电力、人口/兵种、工厂与队列、队伍编成和基地规划。
+- `events.jsonl`：AI 决策原因码（`team_creation.*`、`building.*`、`production.*`），带 tick、阵营、主体和三个细节数字，另有从快照观察到的 `derived.*` 状态转换标记。
+- `summary.json`、`digest.json` 和 `digest.md`：终局统计、胜负、降采样曲线和原因码计数，便于批量对比或直接把摘要发给分析模型。
+
+至少安排两台电脑并加上 `--watchers 1`，当场上只剩一方时，报告会记录获胜电脑的席位。没有观察者的离线基准测试只统计指定时长内的数据，不判定胜负。每次运行请选择新的报告目录，已有的报告文件不会被覆盖。
+
+记录器只观察模拟过程，不改变命令、计时器或随机数序列。要对比两套 AI 配置，可将下面的示例保存为 `experiment.json`，与待测的 AI 参数文件放在同一目录。
+
+```json
+{
+  "map": "GoldSt.mmx",
+  "computers": 2,
+  "ticks": 9000,
+  "seeds": [1, 2, 3],
+  "swap_seats": true,
+  "base_args": ["--difficulty", "vera"],
+  "contestants": {
+    "baseline": [],
+    "candidate": ["--seat-vera-ai-ini", "{seat}:candidate.ini"]
+  }
+}
+```
+
+设置 `RA2_DIR` 或在 JSON 中指定 `ra2_dir`，然后运行 `sim-bench --ai-batch experiment.json --out comparison`。输出目录必须是新目录。加上 `--dry-run` 只查看对局计划，`--jobs 2` 同时运行两场，`--seeds 2,3` 指定种子。每场对局都使用同一个基准测试程序，设一名观察者。双方各占一半电脑席位，每个种子再交换席位打一场。用 `{seat}` 指定各自的席位参数。INI 路径相对于实验配置文件解析。
+
+`batch_report.md` 汇总对比结果，`batch_summary.json` 列出各场的席位分配、决策次数和统计数据。超时与平局分开统计。若有对局运行失败，程序会返回非零退出码，计算胜率和平均值时会排除失败的对局。
+
 ## 四个按钮
 
 - **开始对局**：放行开局前的挂起；对局已经在跑时忽略。

@@ -48,6 +48,8 @@ pub enum DeferredEffect {
     ProductionRequestCleared(crate::sim::production::BuildTypeId),
     /// Ares bounty text reached its native call.
     Bounty(crate::sim::bounty::BountyText),
+    /// Kratos damage text reached the damage-end hook.
+    DamageText(crate::sim::combat::damage_text::DamageTextNotice),
     /// `Queue_AI_Multiplayer` stored this frame's checksum (history
     /// `0x00B04474[Frame & 0xFF]`).
     FrameChecksum { frame: u32, checksum: u32 },
@@ -177,6 +179,16 @@ impl FrameClient for DeferredClientEffects {
         text: crate::sim::bounty::BountyText,
     ) {
         self.record(DeferredEffect::Bounty(text));
+    }
+
+    // Only Kratos DamageText emits damage notices.
+    fn damage_text(
+        &mut self,
+        _sim: ClientWorld<'_>,
+        _rules: &RuleSet,
+        notice: crate::sim::combat::damage_text::DamageTextNotice,
+    ) {
+        self.record(DeferredEffect::DamageText(notice));
     }
 }
 

@@ -151,17 +151,19 @@ impl<T> TerrainBatches<T> {
         self.tile_dependencies = 0;
     }
 
-    /// The caller supplies the *same* cached clipped rect used for snapshot and
-    /// edit scissors. Out-of-attachment rectangles retain the old sequential
-    /// draw/validation path instead of acquiring unchecked grid addressing.
+    #[cfg(test)]
     pub fn push(&mut self, command: TerrainCommand<T>) -> bool {
         self.push_replaying(command, |_, _| false)
     }
 
-    /// [`Self::push`], where `replays(earlier, command)` says whether the
-    /// command can replay an earlier command it overlaps. It then joins that
-    /// command's wave when every earlier member it overlaps there shares its
-    /// window, and records them in [`TerrainCommand::earlier`].
+    /// The caller supplies the *same* cached clipped rect used for snapshot and
+    /// edit scissors, where `replays(earlier, command)` says whether the
+    /// command can replay an earlier command it overlaps. Out-of-attachment
+    /// rectangles retain the sequential draw/validation path instead of
+    /// acquiring unchecked grid addressing. When `replays` returns true, the
+    /// command joins the earlier command's wave if every earlier member it
+    /// overlaps there shares its window, and records them in
+    /// [`TerrainCommand::earlier`].
     pub fn push_replaying(
         &mut self,
         mut command: TerrainCommand<T>,

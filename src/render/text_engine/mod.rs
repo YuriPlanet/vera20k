@@ -195,6 +195,10 @@ fn original_family(families: &[(f32, String)], fit: Fit) -> Option<&str> {
 
 impl TextEngine {
     pub fn new(gpu: Option<(&wgpu::Device, &wgpu::Queue, &BatchRenderer)>) -> Self {
+        #[cfg(target_os = "android")]
+        if fonts::map_picture() {
+            return Self::with_fonts(gpu, [], None);
+        }
         Self::with_fonts(gpu, fonts::bundled(), crate::i18n::installed_language_dir())
     }
 

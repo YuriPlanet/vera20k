@@ -748,8 +748,9 @@ impl ObjectType {
 
     /// Phobos `BuildingClass_Mission_Unload_DeployFire` reaches its arm only
     /// when the building is neither a `GapGenerator=`, nor a `Factory=` (whose
-    /// primary-factory self action owns the click). Actual passengers keep the
-    /// stock unload arm ahead of it; an empty `Passengers=` capacity does not.
+    /// primary-factory self action owns the click). An absorber building with
+    /// actual cargo runs the stock absorber arm ahead of it; other passengers
+    /// and an empty `Passengers=` capacity do not block DeployFire.
     pub fn building_deploy_fire_admitted(&self) -> bool {
         self.deploy_fire && !self.gap_generator && !self.has_factory()
     }
@@ -2597,6 +2598,17 @@ impl ObjectType {
             return considered_vehicle;
         }
         self.undeploys_into.is_some() && self.foundation.dimensions() == (1, 1)
+    }
+
+    /// Mobile search arrays steer their own unarmed turret. Only vehicles
+    /// that opt into a directional sector use the separate selection group.
+    pub fn is_directional_radar(&self) -> bool {
+        self.category == ObjectCategory::Vehicle
+            && self.radar
+            && self.radar_arc < 360
+            && self.has_turret
+            && !self.turret_spins
+            && self.weapon_list.iter().all(Option::is_none)
     }
 
     /// BuildingType::ReadINI at 0x0046108A negates a negative `Power=`

@@ -1108,7 +1108,8 @@ fn building_animation_retains_the_pre_techno_airstrike_sample() {
     let input = PaletteLight::color_scheme([1000; 3], 500);
     let mut record = ObjectRecord::of_test(&building);
     record.details_mut_for_test().airstrike_tint = tint;
-    let (_, retained) = building_anim_light(&record, TINT, input, &sim, None);
+    let grid = CellLightGrid::new();
+    let (_, retained) = building_anim_light(&record, TINT, input, &grid, &sim, None);
     let (_, body) =
         techno_effect_light_at(&record, TINT, input, 1010, true, 0, 0, TechnoDraw::Shape);
     assert_eq!(retained.brightness(), 1000);
@@ -1125,11 +1126,77 @@ fn building_animation_retains_the_pre_techno_airstrike_sample() {
     let serialized = serde_json::to_value(&building.building_art).unwrap();
     building.building_art = serde_json::from_value(serialized).unwrap();
     assert_eq!(
-        building_anim_light(&ObjectRecord::of_test(&building), TINT, input, &sim, None)
-            .1
-            .brightness(),
+        building_anim_light(
+            &ObjectRecord::of_test(&building),
+            TINT,
+            input,
+            &grid,
+            &sim,
+            None
+        )
+        .1
+        .brightness(),
         retained.brightness()
     );
+}
+
+#[test]
+fn building_slots_apply_retained_effects_to_the_full_lamp_light() {
+    let mut building = GameEntity::test_default_of_category(
+        1,
+        "GAPOWR",
+        "Americans",
+        10,
+        10,
+        EntityCategory::Structure,
+    );
+    let mut sim = Simulation::new();
+    sim.session_mut_for_test().set_binary_frame_for_test(20);
+    let cell = (10, 10);
+    let mut grid = lighting::build_cell_light_grid_from_heights(
+        [(cell, 0)],
+        &LightingConfig {
+            ambient: 0.5,
+            ground: 0.0,
+            ..Default::default()
+        },
+    );
+    let centre = 10 * 256 + 128;
+    let lamp = lighting::point_light_from_object([centre; 2], 1024, 200, [0; 3]).unwrap();
+    lighting::accumulate_point_lights(&mut grid, &[lamp]);
+    let smooth = body_palette_light_with_smooth(&grid, cell, 0, Some(15));
+    assert_eq!(smooth.brightness(), 500);
+    let slot =
+        |record: &ObjectRecord| building_anim_light(record, TINT, smooth, &grid, &sim, None).1;
+    let mut record = ObjectRecord::of_test(&building);
+    assert_eq!(slot(&record), smooth);
+    record.flashed = true;
+    assert_eq!(slot(&record), PaletteLight::color_scheme([1000; 3], 1200));
+
+    // The saved airstrike phase doubles the whole 700, even though the
+    // current building is no longer marked. No second lamp sample follows.
+    let strike = crate::sim::superweapon::airstrike_tint::AirstrikeTintState::with_tint(
+        2,
+        CdTimer::from_raw(10, 4),
+    );
+    building
+        .building_art
+        .capture_tint_sample(10, false, None, &strike, true);
+    assert_eq!(
+        slot(&ObjectRecord::of_test(&building)),
+        PaletteLight::color_scheme([1000; 3], 1400)
+    );
+
+    // An active curtain on the slot's frame has expired by the body draw.
+    let shield = InvulnerabilityState::new(CdTimer::from_raw(10, 4), InvulnKind::ForceShield);
+    building
+        .building_art
+        .capture_tint_sample(11, false, Some(&shield), &Default::default(), false);
+    assert!(!slot(&ObjectRecord::of_test(&building)).is_smooth());
+    building
+        .building_art
+        .capture_tint_sample(19, false, Some(&shield), &Default::default(), false);
+    assert_eq!(slot(&ObjectRecord::of_test(&building)), smooth);
 }
 
 /// Phobos `AnimClass_Draw_TintColor` (`0x423420`) checks

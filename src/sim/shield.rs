@@ -36,428 +36,21 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::timer::CdTimer;
 use crate::sim::vision::FogState;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{
     AlphaShapes, ExpiryListeners, FrameChannel, ObjectSubstrate, SimSoundEvent, Simulation,
 };
+pub(crate) use vera20k_sim_world::sim::shield_state::{
+    can_be_penetrated, warhead_armor_for_target,
+};
+use vera20k_sim_world::sim::shield_state::{
+    override_or_fallback, parsed_shield_type_names, restart_armor, shield_armor,
+    shield_type_eligible,
+};
 
-/// One `CDTimerClass` with the one bit [`CdTimer`] cannot carry: whether it was
-/// ever started. A never-started timer is neither `Completed` nor `InProgress`;
-/// a paused timer keeps its remaining frames and resumes.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
-)]
-pub(crate) struct ShieldTimer {
-    timer: CdTimer,
-    started: bool,
-}
-
-impl ShieldTimer {
-    fn start(&mut self, frame: i32, duration: i32) {
-        self.timer.start(frame, duration);
-        self.started = true;
-    }
-
-    fn stop(&mut self) {
-        self.timer = CdTimer::default();
-        self.started = false;
-    }
-
-    fn pause(&mut self, frame: i32) {
-        if self.started {
-            self.timer.pause(frame);
-        }
-    }
-
-    fn resume_if_paused(&mut self, frame: i32) {
-        if self.started && !timer_started(self.timer) {
-            self.timer.resume(frame);
-        }
-    }
-
-    fn has_started(self) -> bool {
-        timer_started(self.timer)
-    }
-
-    fn completed(self, frame: i32) -> bool {
-        self.has_started() && self.timer.expired(frame)
-    }
-
-    fn in_progress(self, frame: i32) -> bool {
-        self.has_started() && !self.timer.expired(frame)
-    }
-
-    /// `timer->TimeLeft = X`: replace the stored countdown, keeping the frame
-    /// anchor. A running timer's remaining therefore still shrinks by the
-    /// frames since its original start, and a paused timer freezes the new
-    /// value.
-    fn set_time_left(&mut self, time_left: i32) {
-        self.timer = CdTimer::from_raw(self.timer.start_frame(), time_left);
-    }
-}
-
-/// The four `CDTimerClass` instances `ShieldClass` uses for recovery plus the
-/// two warhead-modifier timers of `ShieldClass::Timers`
-/// (`src/New/Entity/ShieldClass.h:184..197`). The timers are frame-anchored,
-/// so pausing stores the remaining frames and resuming re-anchors, matching
-/// [`CdTimer`]'s native contract.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ShieldTimers {
-    pub(crate) self_healing_combat_restart: ShieldTimer,
-    pub(crate) self_healing: ShieldTimer,
-    pub(crate) self_healing_wh_modifier: ShieldTimer,
-    pub(crate) respawn_combat_restart: ShieldTimer,
-    pub(crate) respawn: ShieldTimer,
-    pub(crate) respawn_wh_modifier: ShieldTimer,
-}
-
-/// `ShieldClass`'s warhead recovery modifier
-/// (`src/New/Entity/ShieldClass.h:170..179`): the values a warhead's
-/// `Shield.Respawn.*`/`Shield.SelfHealing.*` install for
-/// `duration` frames. `rate`/`delay` follow the constructor's `-1` sentinel
-/// (`ShieldClass.cpp:27..28`); `amount` is only read while the matching
-/// modifier timer is in progress, which is exactly when it was written.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ShieldRecoveryModifier {
-    amount: f64,
-    rate: i32,
-    restart_in_combat: bool,
-    restart_in_combat_delay: i32,
-    anim: Vec<String>,
-    weapon: Option<String>,
-}
-
-impl std::hash::Hash for ShieldRecoveryModifier {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.amount.to_bits().hash(state);
-        self.rate.hash(state);
-        self.restart_in_combat.hash(state);
-        self.restart_in_combat_delay.hash(state);
-        self.anim.hash(state);
-        self.weapon.hash(state);
-    }
-}
-
-impl Eq for ShieldRecoveryModifier {}
-
-/// One object's shield. `type_name` is the bound `[ShieldTypes]` entry; a
-/// shield whose entry disappeared from the catalog keeps no behaviour.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub struct ShieldState {
-    type_name: String,
-    hp: i32,
-    online: bool,
-    temporal: bool,
-    self_healing_enabled: bool,
-    /// `ShieldClass::LastBreakFrame`, the age the
-    /// `Shield.MinimumReplaceDelay` replace gate reads.
-    last_break_frame: u32,
-    timers: ShieldTimers,
-    /// `Respawn_Warhead`/`Respawn_Rate_Warhead`/... while
-    /// `Timers.Respawn_WHModifier` runs.
-    respawn_modifier: Option<ShieldRecoveryModifier>,
-    /// `SelfHealing_Warhead`/`SelfHealing_Rate_Warhead`/... while
-    /// `Timers.SelfHealing_WHModifier` runs.
-    self_healing_modifier: Option<ShieldRecoveryModifier>,
-    /// `ShieldClass::IdleAnim`, the live attached idle animation.
-    #[serde(default)]
-    idle_anim: Option<crate::sim::anim_class::AnimId>,
-    /// The chosen `IdleAnim*` name, kept to detect a `Damageable` selection
-    /// change without resolving the anim's interned type again.
-    #[serde(default)]
-    idle_anim_name: Option<String>,
-    /// Whether this shield came from a warhead's `Shield.AttachTypes` rather
-    /// than the TechnoType's own `ShieldType=`. `AllowTransfer` defaults to
-    /// this flag when the key is unset.
-    #[serde(default)]
-    attached: bool,
-}
-
-impl ShieldState {
-    /// `ShieldClass`'s constructor: `SetHP(InitialStrength.Get(Strength))`,
-    /// `Online=true`, `Respawn_Rate_Warhead`/`SelfHealing_Rate_Warhead` -1,
-    /// no timer started (`ShieldClass.cpp:20..37`).
-    pub(crate) fn new(type_name: String, initial_strength: i32, strength: i32) -> Self {
-        Self {
-            type_name,
-            hp: initial_strength.min(strength),
-            online: true,
-            temporal: false,
-            self_healing_enabled: true,
-            last_break_frame: 0,
-            timers: ShieldTimers::default(),
-            respawn_modifier: None,
-            self_healing_modifier: None,
-            idle_anim: None,
-            idle_anim_name: None,
-            attached: false,
-        }
-    }
-
-    pub(crate) fn new_attached(type_name: String, initial_strength: i32, strength: i32) -> Self {
-        let mut state = Self::new(type_name, initial_strength, strength);
-        state.attached = true;
-        state
-    }
-
-    pub(crate) fn is_attached(&self) -> bool {
-        self.attached
-    }
-
-    pub fn type_name(&self) -> &str {
-        &self.type_name
-    }
-
-    pub fn hp(&self) -> i32 {
-        self.hp
-    }
-
-    pub fn is_active(&self) -> bool {
-        self.hp > 0 && self.online
-    }
-
-    /// `ShieldClass`'s `EnabledByCheck` runs each AI visit; see [`tick`].
-    pub fn online(&self) -> bool {
-        self.online
-    }
-
-    /// `ShieldClass::IsBrokenAndNonRespawning` (`ShieldClass.h:66..69`): no
-    /// points and no recovery — the warhead's `Shield.Respawn.*` amount
-    /// counts while its modifier timer is in progress.
-    pub fn broken_non_respawning(&self, ty: &ShieldType, frame: i32) -> bool {
-        if self.hp > 0 {
-            return false;
-        }
-        let respawning = match &self.respawn_modifier {
-            Some(modifier) if self.timers.respawn_wh_modifier.in_progress(frame) => {
-                modifier.amount != 0.0
-            }
-            _ => ty.respawn() != 0.0,
-        };
-        !respawning
-    }
-
-    /// `ShieldClass::GetFramesSinceLastBroken`
-    /// (`ShieldClass.h:77`): `CurrentFrame - LastBreakFrame`.
-    pub(crate) fn frames_since_last_broken(&self, frame: i32) -> i32 {
-        (frame as i64 - i64::from(self.last_break_frame)) as i32
-    }
-
-    /// `ShieldClass::GetHealthRatio` (`ShieldClass.h:45..48`).
-    fn health_ratio(&self, ty: &ShieldType) -> f64 {
-        f64::from(self.hp) / f64::from(ty.strength())
-    }
-
-    /// `ShieldClass::SetHP` (`ShieldClass.h:50..53`): `std::min` only.
-    fn set_hp(&mut self, ty: &ShieldType, amount: i32) {
-        self.hp = amount.min(ty.strength());
-    }
-
-    /// `ShieldClass::ConvertCheck`'s type-change tail: rebind the entry,
-    /// scale HP by the two `Strength` values, and rescale or restart the
-    /// recovery timer the new state uses.
-    fn retype(&mut self, old: &ShieldType, new: &ShieldType, frame: i32) {
-        self.type_name = new.name().to_owned();
-        // `ConvertCheck`: `if (!pNewType->Powered) this->Online = true;`
-        if !new.powered() {
-            self.online = true;
-        }
-        // `ConvertCheck`: an empty `SelfHealing.EnabledBy` turns the saved
-        // flag on before the same-type early return.
-        if new.self_healing_enabled_by().is_empty() {
-            self.self_healing_enabled = true;
-        }
-        let respawning = self.hp <= 0;
-        if !respawning && old.strength() > 0 {
-            self.hp = ((f64::from(self.hp) * f64::from(new.strength())) / f64::from(old.strength()))
-                .round() as i32;
-        }
-        let respawning = respawning || self.hp <= 0;
-        let (timer, modifier_timer, old_rate, new_rate, old_gain, new_gain) = if respawning {
-            (
-                &mut self.timers.respawn,
-                &self.timers.respawn_wh_modifier,
-                old.respawn_rate(),
-                new.respawn_rate(),
-                old.respawn(),
-                new.respawn(),
-            )
-        } else {
-            (
-                &mut self.timers.self_healing,
-                &self.timers.self_healing_wh_modifier,
-                old.self_healing_rate(),
-                new.self_healing_rate(),
-                old.self_healing(),
-                new.self_healing(),
-            )
-        };
-        if modifier_timer.in_progress(frame) {
-            return;
-        }
-        if new_gain == 0.0 {
-            timer.stop();
-            return;
-        }
-        if old_gain != 0.0 {
-            if old_rate > 0 {
-                let ratio = f64::from(new_rate) / f64::from(old_rate);
-                let remaining = f64::from(timer.timer.remaining(frame)) * ratio;
-                timer.set_time_left(remaining as i32);
-            }
-        } else {
-            let combat_timer = if respawning {
-                &self.timers.respawn_combat_restart
-            } else {
-                &self.timers.self_healing_combat_restart
-            };
-            if !combat_timer.in_progress(frame) {
-                timer.start(frame, new_rate);
-            }
-        }
-    }
-
-    /// `ShieldClass::SetRespawn` (`ShieldClass.cpp:930..963`): `duration > 0`
-    /// installs the warhead modifier for that many frames; a broken shield
-    /// then restarts or rescales its respawn timer.
-    fn set_respawn(
-        &mut self,
-        rules: &RuleSet,
-        ty: &ShieldType,
-        frame: i32,
-        duration: i32,
-        amount: f64,
-        rate: i32,
-        restart_in_combat: bool,
-        restart_in_combat_delay: i32,
-        reset_timer: bool,
-        anim: Vec<String>,
-        weapon: Option<String>,
-    ) {
-        let old_rate = match &self.respawn_modifier {
-            Some(modifier) if modifier.rate >= 0 => modifier.rate,
-            _ => ty.respawn_rate(),
-        };
-
-        if duration > 0 {
-            self.respawn_modifier = Some(ShieldRecoveryModifier {
-                amount,
-                rate: if rate >= 0 { rate } else { ty.respawn_rate() },
-                restart_in_combat,
-                restart_in_combat_delay: if restart_in_combat_delay >= 0 {
-                    restart_in_combat_delay
-                } else {
-                    ty.respawn_restart_in_combat_delay()
-                },
-                anim: if anim.is_empty() {
-                    ty.respawn_anim().to_vec()
-                } else {
-                    anim
-                },
-                weapon: weapon
-                    .filter(|name| rules.weapon(name).is_some())
-                    .or_else(|| {
-                        ty.respawn_weapon()
-                            .filter(|name| rules.weapon(name).is_some())
-                            .map(str::to_owned)
-                    }),
-            });
-            self.timers.respawn_wh_modifier.start(frame, duration);
-        }
-
-        if self.hp > 0 {
-            return;
-        }
-
-        let rate = match &self.respawn_modifier {
-            Some(modifier) if modifier.rate >= 0 => modifier.rate,
-            _ => ty.respawn_rate(),
-        };
-        if reset_timer {
-            if !self.timers.respawn_combat_restart.in_progress(frame) {
-                self.timers.respawn.start(frame, rate);
-            }
-        } else if duration > 0 && rate != old_rate && self.timers.respawn.has_started() {
-            // `timer->TimeLeft = GetTimeLeft() * (oldRate > 0 ? new/old : 1)`
-            // (`ShieldClass.cpp:958..962`).
-            let ratio = if old_rate > 0 {
-                f64::from(rate) / f64::from(old_rate)
-            } else {
-                1.0
-            };
-            let remaining = f64::from(self.timers.respawn.timer.remaining(frame)) * ratio;
-            self.timers.respawn.set_time_left(remaining as i32);
-        }
-    }
-
-    /// `ShieldClass::SetSelfHealing` (`ShieldClass.cpp:987..1017`), the
-    /// active-shield counterpart of [`Self::set_respawn`].
-    fn set_self_healing(
-        &mut self,
-        ty: &ShieldType,
-        frame: i32,
-        duration: i32,
-        amount: f64,
-        rate: i32,
-        restart_in_combat: bool,
-        restart_in_combat_delay: i32,
-        reset_timer: bool,
-    ) {
-        let old_rate = match &self.self_healing_modifier {
-            Some(modifier) if modifier.rate >= 0 => modifier.rate,
-            _ => ty.self_healing_rate(),
-        };
-
-        if duration > 0 {
-            self.self_healing_modifier = Some(ShieldRecoveryModifier {
-                amount,
-                rate: if rate >= 0 {
-                    rate
-                } else {
-                    ty.self_healing_rate()
-                },
-                restart_in_combat,
-                restart_in_combat_delay: if restart_in_combat_delay >= 0 {
-                    restart_in_combat_delay
-                } else {
-                    ty.self_healing_restart_in_combat_delay()
-                },
-                anim: Vec::new(),
-                weapon: None,
-            });
-            self.timers.self_healing_wh_modifier.start(frame, duration);
-        }
-
-        if self.hp <= 0 {
-            return;
-        }
-
-        let rate = match &self.self_healing_modifier {
-            Some(modifier) if modifier.rate >= 0 => modifier.rate,
-            _ => ty.self_healing_rate(),
-        };
-        if reset_timer {
-            if !self.timers.self_healing_combat_restart.in_progress(frame) {
-                self.timers.self_healing.start(frame, rate);
-            }
-        } else if duration > 0 && rate != old_rate && self.timers.self_healing.has_started() {
-            let ratio = if old_rate > 0 {
-                f64::from(rate) / f64::from(old_rate)
-            } else {
-                1.0
-            };
-            let remaining = f64::from(self.timers.self_healing.timer.remaining(frame)) * ratio;
-            self.timers.self_healing.set_time_left(remaining as i32);
-        }
-    }
-}
-
-/// `CDTimerClass::HasStarted`.
-fn timer_started(timer: CdTimer) -> bool {
-    timer.start_frame() != crate::sim::timer::PAUSED_START_FRAME
-}
+pub use vera20k_sim_world::sim::shield_state::ShieldState;
+use vera20k_sim_world::sim::shield_state::ShieldTrack;
 
 /// `ShieldClass::GetPercentageAmount`.
 fn percentage_amount(status: f64, strength: i32) -> i32 {
@@ -497,32 +90,6 @@ fn clamp_native(value: i32, min: i32, max: i32) -> i32 {
     }
 }
 
-/// `ShieldClass::GetArmorType`: inherit the techno armor when the shield type
-/// asks for it and the type's name gates allow it, otherwise the shield type's
-/// own armor.
-fn shield_armor(
-    ty: &ShieldType,
-    object: Option<&crate::rules::object_type::ObjectType>,
-) -> crate::rules::armor::ArmorId {
-    if ty.inherit_armor_from_techno()
-        && let Some(object) = object
-    {
-        let allowed = ty.inherit_armor_allowed().is_empty()
-            || ty
-                .inherit_armor_allowed()
-                .iter()
-                .any(|name| name.eq_ignore_ascii_case(&object.id))
-                && !ty
-                    .inherit_armor_disallowed()
-                    .iter()
-                    .any(|name| name.eq_ignore_ascii_case(&object.id));
-        if allowed {
-            return object.armor_id();
-        }
-    }
-    crate::rules::armor::armor_index(ty.armor())
-}
-
 /// `WarheadTypeExt::CanTargetHouse` (`src/Ext/WarheadType/Body.cpp:9..35`):
 /// neutral, owner and ally/enemy gates in that native order. A null source
 /// house passes, as native does. `HouseClass::IsNeutral` reads the house's
@@ -554,41 +121,6 @@ pub(crate) fn can_target_house(
         return target_owner != source;
     }
     warhead.affects_enemies && !allied
-}
-
-/// The parsed `ShieldTypeClass*` vector a Phobos list reader built: tokens
-/// the catalog does not know never reached the native vector
-/// (`detail::parse_values`, `Utilities/TemplateDef.h:1728..1741`, drops
-/// every token whose `Parser<T>::Parse` fails).
-fn parsed_shield_type_names<'a>(
-    rules: &'a RuleSet,
-    tokens: &'a [String],
-) -> impl Iterator<Item = &'a str> + 'a {
-    tokens
-        .iter()
-        .map(String::as_str)
-        .filter(|token| rules.shield_type(token).is_some())
-}
-
-/// `isShieldTypeEligible` (`Detonate.cpp:437..440`):
-/// `!(list.size() > 0 && !list.contains(shieldType))` over the parsed list,
-/// so a list with no catalog entry reaches every shield type.
-fn shield_type_eligible(rules: &RuleSet, tokens: &[String], current: &str) -> bool {
-    for token in parsed_shield_type_names(rules, tokens) {
-        if token.eq_ignore_ascii_case(current) {
-            return true;
-        }
-    }
-    parsed_shield_type_names(rules, tokens).next().is_none()
-}
-
-/// `NullableVector::GetElements(default)` (`Utilities/Template.h:366..375`):
-/// an unset override falls back to `Shield.AffectTypes`.
-fn override_or_fallback<'a>(
-    override_list: Option<&'a Vec<String>>,
-    fallback: &'a [String],
-) -> &'a [String] {
-    override_list.map(Vec::as_slice).unwrap_or(fallback)
 }
 
 /// `ShieldClass::BreakShield`'s animation list (`ShieldClass.cpp:852`):
@@ -724,7 +256,7 @@ pub(crate) fn pre_receive_damage(
         .entities
         .get(event.target_id)
         .and_then(|target| target.seldom.shield.as_ref())
-        .is_some_and(|state| state.hp <= 0)
+        .is_some_and(|state| state.hp() <= 0)
         && let Some(mut state) = world
             .substrate
             .entities
@@ -954,7 +486,7 @@ fn shield_stage(
             // `ShieldClass.cpp:249..255` gates the firer-visible response and
             // the `DecloakDamagedTargets` uncloak on this post-clamp value.
             shield_damage_positive = true;
-            let residue = shield_damage - state.hp;
+            let residue = shield_damage - state.hp();
             if residue >= 0 {
                 // `BreakShield(pWHExt->Shield_BreakAnim,
                 // pWHExt->Shield_BreakWeapon.Get(nullptr))`
@@ -975,14 +507,14 @@ fn shield_stage(
                     });
                 }
                 if ty.absorb_over_damage() {
-                    break_shield_state(&mut state, ty, frame);
+                    state.break_shield(ty, frame);
                     remaining = health_damage;
                 } else {
                     let verses = f64::from_bits(arms_multiplier.bits());
                     let raw_residue =
-                        f64::from(original_shield_damage - state.hp) * armor_multiplier / verses;
+                        f64::from(original_shield_damage - state.hp()) * armor_multiplier / verses;
                     let actual_residue = raw_residue.max(0.0) as i32;
-                    break_shield_state(&mut state, ty, frame);
+                    state.break_shield(ty, frame);
                     remaining = actual_residue.wrapping_add(health_damage);
                 }
             } else {
@@ -1027,11 +559,11 @@ fn shield_stage(
                         owner_object,
                     });
                 }
-                state.hp = -residue;
+                state.break_with_residue(residue);
                 remaining = health_damage;
             }
         } else if shield_damage < 0 {
-            let lost = ty.strength().wrapping_sub(state.hp);
+            let lost = ty.strength().wrapping_sub(state.hp());
             if lost == 0 {
                 let mut result = receiver_input;
                 let verses = f64::from_bits(
@@ -1047,9 +579,9 @@ fn shield_stage(
             } else {
                 let remain_lost = lost.wrapping_add(shield_damage);
                 if remain_lost < 0 {
-                    state.hp = ty.strength();
+                    state.fill(ty.strength());
                 } else {
-                    state.hp = state.hp.wrapping_sub(shield_damage);
+                    state.absorb(shield_damage);
                 }
                 remaining = 0;
             }
@@ -1085,56 +617,6 @@ fn shield_stage(
         hit_flash_size,
         hit_flash_flags,
     ))
-}
-
-/// `GeneralUtils::GetWarheadVersusArmor(WH, Techno, Type)` for the split
-/// targeting check: the shield's armor while it is active and the warhead
-/// cannot penetrate it, else the TechnoType's.
-#[allow(dead_code)] // called by the Phobos airburst targeting module compiled in its own test group
-pub(crate) fn warhead_armor_for_target(
-    interner: &crate::sim::intern::StringInterner,
-    rules: &crate::rules::ruleset::RuleSet,
-    entity: &crate::sim::game_entity::GameEntity,
-    warhead: &crate::rules::warhead_type::WarheadType,
-) -> crate::rules::armor::ArmorId {
-    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
-        return crate::rules::armor::ArmorId::NONE;
-    };
-    let Some(state) = entity.shield() else {
-        return object.armor_id();
-    };
-    let Some(ty) = rules.shield_type(state.type_name()) else {
-        return object.armor_id();
-    };
-    restart_armor(rules, state, ty, warhead, object)
-}
-
-/// Phobos `ShieldClass::CanBePenetrated`, used by the receive hook at
-/// `0x701900+0x6`: Psychedelic selects ImmuneToBerserk before Shield.Penetrate.
-/// Source: Phobos b90ab4bc, src/New/Entity/ShieldClass.cpp:379..395.
-pub(crate) fn can_be_penetrated(
-    rules: &RuleSet,
-    state: &ShieldState,
-    ty: &ShieldType,
-    warhead: &crate::rules::warhead_type::WarheadType,
-) -> bool {
-    // `affectedTypes = Penetrate_Types.GetElements(AffectTypes)`; the
-    // `size > 0 && !contains` test runs over the parsed vector.
-    if !shield_type_eligible(
-        rules,
-        override_or_fallback(
-            warhead.shield.penetrate_types.as_ref(),
-            &warhead.shield.affect_types,
-        ),
-        state.type_name(),
-    ) {
-        return false;
-    }
-    if warhead.psychedelic {
-        !ty.immune_to_berserk()
-    } else {
-        warhead.shield.penetrate
-    }
 }
 
 /// Whether an active, damaged shield makes its carrier look damaged to a
@@ -1176,23 +658,6 @@ pub(crate) fn warhead_versus_armor(
     {
         Some((state, ty)) => restart_armor(rules, state, ty, warhead, target_type),
         None => target_type.armor_id(),
-    }
-}
-
-/// `GeneralUtils::GetWarheadVersusArmor(WH, Techno, Type)`: the shield's own
-/// armor while it is active and the warhead cannot penetrate it, else the
-/// techno's.
-fn restart_armor(
-    rules: &RuleSet,
-    state: &ShieldState,
-    ty: &ShieldType,
-    warhead: &crate::rules::warhead_type::WarheadType,
-    target_type: &crate::rules::object_type::ObjectType,
-) -> crate::rules::armor::ArmorId {
-    if state.is_active() && !can_be_penetrated(rules, state, ty, warhead) {
-        shield_armor(ty, Some(target_type))
-    } else {
-        target_type.armor_id()
     }
 }
 
@@ -1274,40 +739,19 @@ fn divisor_multiplier(divisors: &DefenceDivisors) -> f64 {
     house * unit * rank
 }
 
-/// `ShieldClass::BreakShield`'s state part (`ShieldClass.cpp:836..849`):
-/// clear points, start the respawn timer under the active warhead modifier
-/// or the type's configuration, stop self-healing, remember the frame.
-fn break_shield_state(state: &mut ShieldState, ty: &ShieldType, frame: i32) {
-    state.hp = 0;
-    let has_modifier = state.timers.respawn_wh_modifier.in_progress(frame);
-    let respawning = match state.respawn_modifier.as_ref() {
-        Some(modifier) if has_modifier => modifier.amount != 0.0,
-        _ => ty.respawn() != 0.0,
-    };
-    if respawning {
-        let rate = match state.respawn_modifier.as_ref() {
-            Some(modifier) if has_modifier => modifier.rate,
-            _ => ty.respawn_rate(),
-        };
-        state.timers.respawn.start(frame, rate);
-    }
-    state.timers.self_healing.stop();
-    state.last_break_frame = frame as u32;
-}
-
 /// `SetRespawnRestartInCombat` (`ShieldClass.cpp:965..985`) and
 /// `SetSelfHealingRestartInCombat` (`:1019..1037`) together: the warhead
 /// modifier's values govern while its timer is in progress.
 fn restart_recovery_in_combat(state: &mut ShieldState, ty: &ShieldType, frame: i32) {
     let respawn_modifier = state
-        .respawn_modifier
+        .respawn_modifier()
         .as_ref()
-        .filter(|_| state.timers.respawn_wh_modifier.in_progress(frame));
+        .filter(|_| state.timers().respawn_wh_modifier.in_progress(frame));
     let (respawn_restart, respawn_delay, respawn_rate) = match respawn_modifier {
         Some(modifier) => (
-            modifier.restart_in_combat,
-            modifier.restart_in_combat_delay,
-            modifier.rate,
+            modifier.restart_in_combat(),
+            modifier.restart_in_combat_delay(),
+            modifier.rate(),
         ),
         None => (
             ty.respawn_restart_in_combat(),
@@ -1317,24 +761,21 @@ fn restart_recovery_in_combat(state: &mut ShieldState, ty: &ShieldType, frame: i
     };
     if respawn_restart {
         if respawn_delay > 0 {
-            state
-                .timers
-                .respawn_combat_restart
-                .start(frame, respawn_delay);
-            state.timers.respawn.stop();
-        } else if state.hp <= 0 && respawn_rate != 0 {
-            state.timers.respawn.start(frame, respawn_rate);
+            state.start_combat_restart(ShieldTrack::Respawn, frame, respawn_delay);
+            state.stop_track(ShieldTrack::Respawn);
+        } else if state.hp() <= 0 && respawn_rate != 0 {
+            state.start_track(ShieldTrack::Respawn, frame, respawn_rate);
         }
     }
     let healing_modifier = state
-        .self_healing_modifier
+        .self_healing_modifier()
         .as_ref()
-        .filter(|_| state.timers.self_healing_wh_modifier.in_progress(frame));
+        .filter(|_| state.timers().self_healing_wh_modifier.in_progress(frame));
     let (healing_restart, healing_delay, healing_rate) = match healing_modifier {
         Some(modifier) => (
-            modifier.restart_in_combat,
-            modifier.restart_in_combat_delay,
-            modifier.rate,
+            modifier.restart_in_combat(),
+            modifier.restart_in_combat_delay(),
+            modifier.rate(),
         ),
         None => (
             ty.self_healing_restart_in_combat(),
@@ -1344,13 +785,10 @@ fn restart_recovery_in_combat(state: &mut ShieldState, ty: &ShieldType, frame: i
     };
     if healing_restart {
         if healing_delay > 0 {
-            state
-                .timers
-                .self_healing_combat_restart
-                .start(frame, healing_delay);
-            state.timers.self_healing.stop();
-        } else if state.hp > 0 && healing_rate != 0 {
-            state.timers.self_healing.start(frame, healing_rate);
+            state.start_combat_restart(ShieldTrack::SelfHealing, frame, healing_delay);
+            state.stop_track(ShieldTrack::SelfHealing);
+        } else if state.hp() > 0 && healing_rate != 0 {
+            state.start_track(ShieldTrack::SelfHealing, frame, healing_rate);
         }
     }
 }
@@ -1472,10 +910,9 @@ impl ShieldWorld<'_> {
 /// `ShieldClass::KillAnim`: drop the idle animation with the same full
 /// destructor `UnInit` runs, not a bare store removal.
 fn kill_idle_anim(world: &mut ShieldWorld<'_>, state: &mut ShieldState) {
-    if let Some(anim) = state.idle_anim.take() {
+    if let Some(anim) = state.take_idle_anim() {
         world.kill_anim(anim);
     }
-    state.idle_anim_name = None;
 }
 
 /// Phobos TemporalClass_AI (71A88D) -> TechnoExt::UpdateTemporal ->
@@ -1492,17 +929,17 @@ pub(crate) fn enter_temporal(
                 .seldom
                 .shield
                 .as_ref()
-                .is_some_and(|shield| !shield.temporal)
+                .is_some_and(|shield| !shield.temporal())
         })
         .and_then(|entity| entity.seldom.shield.as_deref_mut())
     else {
         return;
     };
-    state.temporal = true;
-    if state.hp <= 0 {
-        state.timers.respawn.pause(frame);
+    state.enter_temporal();
+    if state.hp() <= 0 {
+        state.pause_track(ShieldTrack::Respawn, frame);
     } else {
-        state.timers.self_healing.pause(frame);
+        state.pause_track(ShieldTrack::SelfHealing, frame);
     }
 }
 
@@ -1529,7 +966,7 @@ fn apply_convert_check(
     }
     // `ConvertCheck` turns the flag on for the same-type early return too.
     if chosen_ty.self_healing_enabled_by().is_empty() {
-        state.self_healing_enabled = true;
+        state.enable_self_healing();
     }
 }
 
@@ -1560,11 +997,10 @@ pub(crate) fn convert_shield_for_type_change(
     if let Some(mut state) = actor.seldom.shield.take() {
         let old_name = state.type_name().to_owned();
         let Some(old_ty) = rules.shield_type(&old_name).cloned() else {
-            return state.idle_anim;
+            return state.idle_anim();
         };
         let Some(new_ty) = destination_ty else {
-            let idle_anim = state.idle_anim.take();
-            state.idle_anim_name = None;
+            let idle_anim = state.take_idle_anim();
             actor.seldom.saved_shield = Some(state);
             return idle_anim;
         };
@@ -1649,8 +1085,7 @@ pub(crate) fn sync_shield_to_another(
         .filter(|ty| ty.strength() > 0);
     // The idle animation belongs to the source object's attachment; the
     // destination creates its own on the next shield visit.
-    state.idle_anim = None;
-    state.idle_anim_name = None;
+    state.forget_idle_anim();
     if let Some(new_ty) = destination_type {
         let allow_transfer = old_ty.allow_transfer(destination_attached);
         apply_convert_check(&mut state, Some(&old_ty), &new_ty, allow_transfer, frame);
@@ -1811,12 +1246,12 @@ pub(crate) fn tick(world: &mut ShieldWorld<'_>, id: u64, rules: &RuleSet) -> Shi
             .map_or(1, |object| object.strength);
         health.ratio(strength)
     };
-    state.temporal = status.is_warped_out();
-    if state.temporal {
-        if state.hp <= 0 {
-            state.timers.respawn.pause(frame);
+    state.observe_temporal(status.is_warped_out());
+    if state.temporal() {
+        if state.hp() <= 0 {
+            state.pause_track(ShieldTrack::Respawn, frame);
         } else {
-            state.timers.self_healing.pause(frame);
+            state.pause_track(ShieldTrack::SelfHealing, frame);
         }
         apply_temporal_idle_action(world, ty, &mut state);
         if let Some(entity) = world.substrate.entities.get_mut(id) {
@@ -1846,7 +1281,7 @@ pub(crate) fn tick(world: &mut ShieldWorld<'_>, id: u64, rules: &RuleSet) -> Shi
         enabled_by,
         rules,
     ) {
-        state.self_healing_enabled = enabled;
+        state.allow_self_healing(enabled);
     }
 
     // `OnlineCheck` for a Powered shield type.
@@ -1860,9 +1295,9 @@ pub(crate) fn tick(world: &mut ShieldWorld<'_>, id: u64, rules: &RuleSet) -> Shi
                 world.interner,
             );
         if !active {
-            state.online = false;
-        } else if !state.online {
-            state.online = true;
+            state.go_offline();
+        } else if !state.online() {
+            state.go_online();
         }
     }
 
@@ -1894,22 +1329,22 @@ pub(crate) fn tick(world: &mut ShieldWorld<'_>, id: u64, rules: &RuleSet) -> Shi
             coords: [coords.x, coords.y, coords.z],
         }
     };
-    if state.online && state.self_healing_enabled {
+    if state.online() && state.self_healing_enabled() {
         // Resume the recovery timer when it is paused; Resume on a never
         // started timer leaves it due immediately, and the bodies below start
         // a fresh one through their `!HasStarted` failsafe.
-        if state.hp <= 0 {
-            state.timers.respawn.resume_if_paused(frame);
+        if state.hp() <= 0 {
+            state.resume_track(ShieldTrack::Respawn, frame);
             respawn(&mut state, ty, frame, &context, &mut emissions);
             self_healing(&mut state, ty, frame, &context, &mut emissions);
         } else {
-            state.timers.self_healing.resume_if_paused(frame);
+            state.resume_track(ShieldTrack::SelfHealing, frame);
             self_healing(&mut state, ty, frame, &context, &mut emissions);
         }
-    } else if state.hp <= 0 {
-        state.timers.respawn.pause(frame);
+    } else if state.hp() <= 0 {
+        state.pause_track(ShieldTrack::Respawn, frame);
     } else {
-        state.timers.self_healing.pause(frame);
+        state.pause_track(ShieldTrack::SelfHealing, frame);
     }
 
     sync_idle_anim(
@@ -1942,7 +1377,7 @@ fn apply_temporal_idle_action(
     ty: &ShieldType,
     state: &mut ShieldState,
 ) {
-    let Some(anim_id) = state.idle_anim else {
+    let Some(anim_id) = state.idle_anim() else {
         return;
     };
     let action = ty.idle_anim_temporal_action();
@@ -1951,8 +1386,7 @@ fn apply_temporal_idle_action(
         return;
     }
     let Some(anim) = world.substrate.anims.get_mut(anim_id) else {
-        state.idle_anim = None;
-        state.idle_anim_name = None;
+        state.forget_idle_anim();
         return;
     };
     if action.temporal() {
@@ -1982,11 +1416,10 @@ fn sync_idle_anim(
     }
     // A destroyed anim (finished, owner gone) leaves a stale id behind.
     let live = state
-        .idle_anim
+        .idle_anim()
         .filter(|anim| world.substrate.anims.get(*anim).is_some());
     if live.is_none() {
-        state.idle_anim = None;
-        state.idle_anim_name = None;
+        state.forget_idle_anim();
     }
 
     let yellow = ty.condition_yellow(rules.shield_globals().condition_yellow());
@@ -2000,19 +1433,19 @@ fn sync_idle_anim(
         .flatten()
         .or_else(|| ty.idle_anim(shield_ratio, yellow, red));
 
-    if state.hp <= 0 {
+    if state.hp() <= 0 {
         kill_idle_anim(world, state);
         return;
     }
 
-    if state.idle_anim_name.as_deref() != desired {
+    if state.idle_anim_name().as_deref() != desired {
         kill_idle_anim(world, state);
     }
-    if state.idle_anim.is_none() {
+    if state.idle_anim().is_none() {
         let Some(name) = desired else {
             return;
         };
-        if !state.online {
+        if !state.online() {
             return;
         }
         let type_name = world.interner.intern(name);
@@ -2029,30 +1462,28 @@ fn sync_idle_anim(
             // Phobos `CreateAnim`: `RemainingIterations = 0xFF`.
             anim.hold_loops();
         }
-        state.idle_anim = Some(anim);
-        state.idle_anim_name = Some(name.to_owned());
+        state.attach_idle_anim(anim, name.to_owned());
     }
 
-    let Some(anim_id) = state.idle_anim else {
+    let Some(anim_id) = state.idle_anim() else {
         return;
     };
 
-    if state.temporal {
+    if state.temporal() {
         // The temporal visit never reaches this normal-AI owner; keep the
         // guard so a future caller cannot create an anim under a freeze.
         apply_temporal_idle_action(world, ty, state);
         return;
     }
 
-    let offline_action = (!state.online).then(|| ty.idle_anim_offline_action());
+    let offline_action = (!state.online()).then(|| ty.idle_anim_offline_action());
     if offline_action.is_some_and(|action| action.hides()) {
         kill_idle_anim(world, state);
         return;
     }
 
     let Some(anim) = world.substrate.anims.get_mut(anim_id) else {
-        state.idle_anim = None;
-        state.idle_anim_name = None;
+        state.forget_idle_anim();
         return;
     };
 
@@ -2080,30 +1511,34 @@ fn self_healing(
     context: &ShieldObjectContext,
     emissions: &mut ShieldEmissions,
 ) {
-    if state.hp <= 0 {
+    if state.hp() <= 0 {
         return;
     }
-    if state.timers.self_healing_combat_restart.in_progress(frame) {
+    if state
+        .timers()
+        .self_healing_combat_restart
+        .in_progress(frame)
+    {
         return;
     }
     // Capture the modifier before the expiry block stops its timer: the
     // values still govern this visit.
-    let has_modifier = state.timers.self_healing_wh_modifier.in_progress(frame);
-    let modifier = state.self_healing_modifier.clone();
-    let modifier_rate = modifier.as_ref().map(|modifier| modifier.rate);
+    let has_modifier = state.timers().self_healing_wh_modifier.in_progress(frame);
+    let modifier = state.self_healing_modifier().clone();
+    let modifier_rate = modifier.as_ref().map(|modifier| modifier.rate());
     let rate = if has_modifier {
         modifier_rate.unwrap_or_else(|| ty.self_healing_rate())
     } else {
         ty.self_healing_rate()
     };
-    if state.timers.self_healing_combat_restart.completed(frame) {
-        state.timers.self_healing.start(frame, rate);
-        state.timers.self_healing_combat_restart.stop();
+    if state.timers().self_healing_combat_restart.completed(frame) {
+        state.start_track(ShieldTrack::SelfHealing, frame, rate);
+        state.stop_combat_restart(ShieldTrack::SelfHealing);
     }
 
-    if state.timers.self_healing_wh_modifier.completed(frame) {
-        state.timers.self_healing_wh_modifier.stop();
-        if state.timers.self_healing.has_started() {
+    if state.timers().self_healing_wh_modifier.completed(frame) {
+        state.stop_warhead_modifier(ShieldTrack::SelfHealing);
+        if state.timers().self_healing.has_started() {
             if ty.self_healing() != 0.0 {
                 // `timer->TimeLeft = GetTimeLeft() * (Rate_Warhead > 0 ?
                 // type/warhead : 0)` (`ShieldClass.cpp:788..796`).
@@ -2111,10 +1546,11 @@ fn self_healing(
                     Some(rate) if rate > 0 => f64::from(ty.self_healing_rate()) / f64::from(rate),
                     _ => 0.0,
                 };
-                let remaining = f64::from(state.timers.self_healing.timer.remaining(frame)) * ratio;
-                state.timers.self_healing.set_time_left(remaining as i32);
+                let remaining =
+                    f64::from(state.timers().self_healing.timer().remaining(frame)) * ratio;
+                state.rescale_track(ShieldTrack::SelfHealing, remaining as i32);
             } else {
-                state.timers.self_healing.stop();
+                state.stop_track(ShieldTrack::SelfHealing);
                 return;
             }
         }
@@ -2122,21 +1558,22 @@ fn self_healing(
 
     let amount = percentage_amount(
         match modifier.as_ref() {
-            Some(modifier) if has_modifier => modifier.amount,
+            Some(modifier) if has_modifier => modifier.amount(),
             _ => ty.self_healing(),
         },
         ty.strength(),
     );
     if amount != 0 {
-        if !state.timers.self_healing.has_started() && (state.hp < ty.strength() || amount < 0) {
-            state.timers.self_healing.start(frame, rate);
+        if !state.timers().self_healing.has_started() && (state.hp() < ty.strength() || amount < 0)
+        {
+            state.start_track(ShieldTrack::SelfHealing, frame, rate);
         }
-        if state.timers.self_healing.completed(frame) {
-            state.hp = state.hp.wrapping_add(amount);
-            if state.hp > ty.strength() {
-                state.hp = ty.strength();
-                state.timers.self_healing.stop();
-            } else if state.hp <= 0 {
+        if state.timers().self_healing.completed(frame) {
+            state.heal(amount);
+            if state.hp() > ty.strength() {
+                state.fill(ty.strength());
+                state.stop_track(ShieldTrack::SelfHealing);
+            } else if state.hp() <= 0 {
                 // `BreakShield(nothing)` (`ShieldClass.cpp:824..827`): the
                 // type's break animation and weapon.
                 emissions.anims.push(PendingShieldAnim {
@@ -2152,9 +1589,9 @@ fn self_healing(
                         impact: context.coords,
                     });
                 }
-                break_shield_state(state, ty, frame);
+                state.break_shield(ty, frame);
             } else {
-                state.timers.self_healing.start(frame, rate);
+                state.start_track(ShieldTrack::SelfHealing, frame, rate);
             }
         }
     }
@@ -2174,28 +1611,28 @@ fn respawn(
     context: &ShieldObjectContext,
     emissions: &mut ShieldEmissions,
 ) {
-    if state.hp > 0 {
+    if state.hp() > 0 {
         return;
     }
-    if state.timers.respawn_combat_restart.in_progress(frame) {
+    if state.timers().respawn_combat_restart.in_progress(frame) {
         return;
     }
-    let has_modifier = state.timers.respawn_wh_modifier.in_progress(frame);
-    let modifier = state.respawn_modifier.clone();
-    let modifier_rate = modifier.as_ref().map(|modifier| modifier.rate);
+    let has_modifier = state.timers().respawn_wh_modifier.in_progress(frame);
+    let modifier = state.respawn_modifier().clone();
+    let modifier_rate = modifier.as_ref().map(|modifier| modifier.rate());
     let rate = if has_modifier {
         modifier_rate.unwrap_or_else(|| ty.respawn_rate())
     } else {
         ty.respawn_rate()
     };
-    if state.timers.respawn_combat_restart.completed(frame) {
-        state.timers.respawn.start(frame, rate);
-        state.timers.respawn_combat_restart.stop();
+    if state.timers().respawn_combat_restart.completed(frame) {
+        state.start_track(ShieldTrack::Respawn, frame, rate);
+        state.stop_combat_restart(ShieldTrack::Respawn);
     }
 
-    if state.timers.respawn_wh_modifier.completed(frame) {
-        state.timers.respawn_wh_modifier.stop();
-        if state.timers.respawn.has_started() {
+    if state.timers().respawn_wh_modifier.completed(frame) {
+        state.stop_warhead_modifier(ShieldTrack::Respawn);
+        if state.timers().respawn.has_started() {
             if ty.respawn() != 0.0 {
                 // `timer->TimeLeft = GetTimeLeft() * (Rate_Warhead > 0 ?
                 // type/warhead : 0)` (`ShieldClass.cpp:886..903`).
@@ -2203,10 +1640,10 @@ fn respawn(
                     Some(rate) if rate > 0 => f64::from(ty.respawn_rate()) / f64::from(rate),
                     _ => 0.0,
                 };
-                let remaining = f64::from(state.timers.respawn.timer.remaining(frame)) * ratio;
-                state.timers.respawn.set_time_left(remaining as i32);
+                let remaining = f64::from(state.timers().respawn.timer().remaining(frame)) * ratio;
+                state.rescale_track(ShieldTrack::Respawn, remaining as i32);
             } else {
-                state.timers.respawn.stop();
+                state.stop_track(ShieldTrack::Respawn);
                 return;
             }
         }
@@ -2214,24 +1651,24 @@ fn respawn(
 
     let amount = percentage_amount(
         match modifier.as_ref() {
-            Some(modifier) if has_modifier => modifier.amount,
+            Some(modifier) if has_modifier => modifier.amount(),
             _ => ty.respawn(),
         },
         ty.strength(),
     );
     if amount > 0 {
-        if !state.timers.respawn.has_started() {
-            state.timers.respawn.start(frame, rate);
+        if !state.timers().respawn.has_started() {
+            state.start_track(ShieldTrack::Respawn, frame, rate);
         }
-        if state.timers.respawn.completed(frame) {
-            state.timers.respawn.stop();
-            state.hp = amount;
+        if state.timers().respawn.completed(frame) {
+            state.stop_track(ShieldTrack::Respawn);
+            state.fill(amount);
             // `CreateRandomAnim(pAnimList, pTechno->Location, pTechno,
             // pTechno->Owner, true, true)` and `FireWeaponAtSelf`
             // (`ShieldClass.cpp:916..925`).
             emissions.anims.push(PendingShieldAnim {
                 names: match modifier.as_ref() {
-                    Some(modifier) if has_modifier => modifier.anim.clone(),
+                    Some(modifier) if has_modifier => modifier.anim().clone(),
                     _ => ty.respawn_anim().to_vec(),
                 },
                 coord: context.location,
@@ -2239,7 +1676,7 @@ fn respawn(
                 owner_object: context.owner_object,
             });
             if let Some(weapon) = match modifier.as_ref() {
-                Some(modifier) if has_modifier => modifier.weapon.clone(),
+                Some(modifier) if has_modifier => modifier.weapon().clone(),
                 _ => ty.respawn_weapon().map(str::to_owned),
             } {
                 emissions.shots.push(BreakShot {
@@ -2453,8 +1890,8 @@ pub(crate) fn apply_shield_modifiers(
                 });
             }
             if let Some(current) = state.as_mut() {
-                break_shield_state(current, ty, frame);
-                if current.hp <= 0 {
+                current.break_shield(ty, frame);
+                if current.hp() <= 0 {
                     kill_idle_anim(world, current);
                 }
             }

@@ -13,14 +13,21 @@ use crate::sim::combat::world_receiver::apply_area_damage;
 use crate::sim::combat::{CombatLightRequest, RAD_NO_ATTACKER, detonation_anim};
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::houses::Houses;
-use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::projectile::ProjectileCoord;
+use crate::sim::projectile::ProjectileDetonation;
+use crate::sim::projectile::ProjectileDetonationReason;
+use crate::sim::projectile::ProjectilePayload;
 use crate::sim::projectile::ProjectileStore;
+use crate::sim::projectile::ProjectileTarget;
+use crate::sim::projectile::SpecialDetonationAction;
+use crate::sim::projectile::SpecialDetonationFlags;
+use crate::sim::projectile::SpecialDetonationTarget;
+use crate::sim::projectile::projectile_special_detonation_action;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
@@ -74,71 +81,6 @@ pub(crate) fn trigger_explosion_at_waypoint(
 ) -> Option<()> {
     let cell = session.waypoint_cell(waypoint)?;
     let weapon = rules.weapon_by_array_index(weapon_index)?;
-    trigger_explosion_at_cell(
-        object_placement_scope_depth,
-        substrate,
-        interner,
-        terrain_objects,
-        ore_growth_config,
-        ore_growth_state,
-        session,
-        rng,
-        main_rng,
-        native_unique_ids_slot,
-        lifecycle_test_events,
-        sounds,
-        combat_light_requests,
-        projectiles,
-        houses,
-        effect_anims,
-        resolved_terrain,
-        shared_cell_dummy,
-        overlay_grid,
-        smudge_grid_slot,
-        dirty_cells,
-        lightning_storm,
-        alpha_shapes,
-        rules,
-        weapon,
-        cell,
-        (RAD_NO_ATTACKER, None),
-    )
-}
-
-/// [`trigger_explosion_at_waypoint`] after the waypoint's cell and
-/// the weapon are resolved. A Wasm module's `DetonateWeapon`
-/// ([`super::Simulation::detonate_weapon_at_cell`]) passes its cell and an
-/// optional `source` (object, house) for kill credit, which the trigger
-/// action never has.
-fn trigger_explosion_at_cell(
-    object_placement_scope_depth: u32,
-    substrate: &mut ObjectSubstrate,
-    interner: &mut StringInterner,
-    terrain_objects: &mut TerrainObjectStore,
-    ore_growth_config: &OreGrowthConfig,
-    ore_growth_state: &mut OreGrowthState,
-    session: &ScenarioSession,
-    rng: &mut SimRng,
-    main_rng: &mut SimRng,
-    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
-    lifecycle_test_events: &mut LifecycleTestEvents,
-    sounds: &mut FrameChannel<SimSoundEvent>,
-    combat_light_requests: &mut FrameChannel<CombatLightRequest>,
-    projectiles: &mut ProjectileStore,
-    houses: &mut Houses,
-    effect_anims: &EffectAnims,
-    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
-    shared_cell_dummy: &SharedCellDummy,
-    overlay_grid: &mut Option<OverlayGrid>,
-    smudge_grid_slot: &mut Option<SmudgeGrid>,
-    dirty_cells: &mut DirtyCells,
-    lightning_storm: &LightningStorm,
-    alpha_shapes: &mut AlphaShapes,
-    rules: &RuleSet,
-    weapon: &WeaponType,
-    cell: (i16, i16),
-    source: (u64, Option<InternedId>),
-) -> Option<()> {
     // 6E23A8..6E2426: signed centre, ground, then separate raw bridge
     // flag queries. Share their existing owner, including Dummy writes.
     let [x, y, z] = trigger_cell_coord(resolved_terrain.as_ref(), cell)?;
@@ -206,61 +148,99 @@ fn trigger_explosion_at_cell(
             flags: 0,
         });
     }
-    let (attacker, attacker_house) = source;
     substrate.call_follow_ups.damage(DamageNote::Area {
         impact: coordinate,
         damage,
         affects_tiberium: true,
-        origin: (attacker, attacker_house, warhead_ref),
+        origin: (RAD_NO_ATTACKER, None, warhead_ref),
     });
     Some(())
 }
 
 impl super::Simulation {
-    /// A Wasm module's `DetonateWeapon`: the trigger explosion of `weapon` at
-    /// `cell` (`trigger_explosion_at_cell`), crediting `source` and its
-    /// house with the kills, then the damage's follow-ups, so the module
-    /// reads the result at once. `false` when nothing detonates there.
+    /// A Wasm module's `DetonateWeapon`: a bullet of `weapon` that is created
+    /// at the centre of `cell`, on a bridge's deck, and explodes there at
+    /// once, as Phobos `WeaponTypeExt::DetonateAt` does. Unlike the trigger
+    /// action above it goes through the Bullet receiver chain, so the
+    /// weapon's radiation, its projectile's shrapnel and its warhead's
+    /// effects apply too; a warhead whose arm claims the impact (mind
+    /// control, Temporal and so on) deals no area damage, as when fired.
+    /// The bullet's target is `target`, an object standing in the cell, or
+    /// the cell. `source` and its house get the credit. A bridge it breaks
+    /// publishes `BridgeStateChanged`, as a trigger action's damage does.
+    /// `false` when the cell has no coordinate.
+    ///
+    /// A `Parasite=` warhead has no source here: its arm takes the owner to
+    /// be in limbo on its way to the victim (LimboLaunch) and puts it back
+    /// on the map or removes it, which would lose a source that never left.
+    ///
+    /// RESIDUAL: an `Airburst=` projectile does not split here; its children
+    /// need the live bullet, which no shot detonated in place has in VERA.
     pub fn detonate_weapon_at_cell(
         &mut self,
         rules: &RuleSet,
+        overlay_registry: Option<&OverlayTypeRegistry>,
         weapon: &WeaponType,
         cell: (i16, i16),
+        target: Option<u64>,
         source: Option<u64>,
         frame_effects: &mut super::FrameEffects<'_>,
     ) -> bool {
+        let Some([x, y, z]) = trigger_cell_coord(self.map.resolved_terrain.as_ref(), cell) else {
+            return false;
+        };
+        let Some(warhead) = rules.weapon_warhead(weapon) else {
+            return true;
+        };
         let source_house = source.and_then(|id| self.substrate.entities.get(id).map(|e| e.owner()));
-        let detonated = trigger_explosion_at_cell(
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &mut self.terrain_objects,
-            &self.ore_growth_config,
-            &mut self.ore_growth_state,
-            &self.session,
-            &mut self.scenario_rng,
-            &mut self.main_rng,
-            &mut self.native_unique_ids,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &mut self.combat_light_requests,
-            &mut self.projectiles,
-            &mut self.houses,
-            &self.effect_anims,
-            &mut self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            &mut self.map.overlay_grid,
-            &mut self.map.smudge_grid,
-            &mut self.dirty_cells,
-            &self.lightning_storm,
-            &mut self.alpha_shapes,
+        let parasite = projectile_special_detonation_action(
+            SpecialDetonationFlags::of(warhead),
+            SpecialDetonationTarget::default(),
+        ) == SpecialDetonationAction::Parasite;
+        let source_id = source.filter(|_| !parasite).unwrap_or(RAD_NO_ATTACKER);
+        let payload = ProjectilePayload::new(
+            weapon.damage,
+            self.interner.intern(&warhead.id),
+            weapon
+                .projectile
+                .as_deref()
+                .map(|name| self.interner.intern(name)),
+            weapon.bright,
+        )
+        .with_installed_weapon(Some(self.interner.intern(&weapon.id)))
+        .with_source_house(source_house);
+        let detonation = ProjectileDetonation {
+            // No bullet flies: like the other shots exploded in place, it
+            // stands at its target, or nowhere for a cell.
+            projectile_id: target.unwrap_or(0),
+            source_id,
+            target: target.map_or_else(
+                || {
+                    ProjectileTarget::looked_up_cell(
+                        self.map.resolved_terrain.as_ref(),
+                        cell.0 as u16,
+                        cell.1 as u16,
+                    )
+                },
+                ProjectileTarget::Entity,
+            ),
+            impact: ProjectileCoord::new(x, y, z),
+            payload,
+            reason: ProjectileDetonationReason::ModuleWeapon,
+        };
+        let bridge_changed = self.commit_projectile_detonations(
             rules,
-            weapon,
-            cell,
-            (source.unwrap_or(RAD_NO_ATTACKER), source_house),
+            overlay_registry,
+            &[detonation],
+            frame_effects,
         );
         self.apply_call_follow_ups(rules, frame_effects);
-        detonated.is_some()
+        if bridge_changed {
+            self.publish_trigger_effects([
+                crate::sim::trigger_runtime::TriggerEffect::BridgeStateChanged,
+            ]);
+        }
+        true
     }
 
     /// A Wasm module's `DetonateWarhead`: `damage` of `warhead` around
@@ -298,3 +278,7 @@ impl super::Simulation {
         }
     }
 }
+
+#[cfg(all(test, tests_sim_world_t_z))]
+#[path = "trigger_explosion_tests.rs"]
+mod tests;

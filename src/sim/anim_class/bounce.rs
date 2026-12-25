@@ -557,7 +557,7 @@ impl Simulation {
                 // stock, even for a meteor) and the custom Splash or stock
                 // SplashList pick, each owned by the landing anim.
                 if kratos_takeover && rules.combat_damage.allow_damage_if_debris_hit_water {
-                    bridge_state_changed = self.kratos_anim_damage_with_snapshot(
+                    bridge_state_changed = self.kratos_anim_damage(
                         id,
                         config,
                         rules,
@@ -748,10 +748,10 @@ impl Simulation {
                         ),
                         reason: crate::sim::projectile::ProjectileDetonationReason::CritWarhead,
                     };
-                    changed = self.commit_attach_effect_detonations(
-                        &[detonation],
+                    changed = self.commit_projectile_detonations(
                         rules,
                         overlay_registry,
+                        &[detonation],
                         frame_effects,
                     );
                 } else {
@@ -855,7 +855,7 @@ impl Simulation {
                     // Kratos hook 0x423E7B: dry landing uses
                     // `Explosion_Damage(true, true)` and skips stock/Ares damage
                     // and flash, then continues after the ExpireAnim prefix.
-                    bridge_state_changed = self.kratos_anim_damage_with_snapshot(
+                    bridge_state_changed = self.kratos_anim_damage(
                         id,
                         config,
                         rules,

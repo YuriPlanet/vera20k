@@ -246,6 +246,7 @@ fn damage_receiver_matches_original_packet_result_and_disguise_consequence() {
             Some(resolved),
             None,
             &mut crate::sim::world::FrameEffects::default(),
+            None,
             false,
         )
         .expect("ordinary Object/Techno health commit");

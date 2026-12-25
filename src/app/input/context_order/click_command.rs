@@ -254,6 +254,7 @@ pub(super) fn object_key_target(
 ) -> Option<(u64, Option<u64>)> {
     match object {
         HoverObject::Terrain(id) => Some((id, None)),
+        HoverObject::Contact(_) => None,
         HoverObject::Techno(_) => hover
             .filter(|target| target.kind != HoverTargetKind::HiddenEnemy)
             .map(|target| (target.stable_id, Some(target.stable_id))),

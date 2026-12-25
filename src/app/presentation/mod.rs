@@ -6,6 +6,7 @@ pub(crate) mod airstrike_lines;
 pub mod ares_tactical_text;
 pub mod beacon_labels;
 pub mod building_anim;
+pub(crate) mod chat_box_render;
 pub mod combat_lights;
 pub(crate) mod control_links;
 pub mod detail;
@@ -27,6 +28,7 @@ pub(crate) mod frame_scene;
 pub mod house_ui;
 pub mod instances;
 pub(crate) mod ion_blasts;
+pub(crate) mod kratos_damage_text;
 pub(crate) mod kratos_health_text;
 pub mod lasers;
 pub mod left_sw_bar;
@@ -43,6 +45,7 @@ pub mod per_factory_bar;
 pub(crate) mod placement_geometry;
 pub(crate) mod placement_preview;
 pub(crate) mod radial_indicators;
+pub mod radar_coverage;
 pub mod radiation_beams;
 pub mod render;
 pub mod render_pose;
@@ -65,6 +68,7 @@ pub mod talk_bubble;
 pub mod target_lines;
 pub mod ui_overlays;
 pub mod unit_motion;
+pub mod unit_panel;
 /// Upgrade symbols under units and the pop-up of a gain.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub mod upgrade_icons;
@@ -90,3 +94,6 @@ pub mod lighting;
 
 #[cfg(all(test, tests_app_presentation))]
 mod lighting_gpu_tests;
+
+#[cfg(all(test, tests_app_presentation))]
+mod placement_preview_tests;

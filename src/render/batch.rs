@@ -27,6 +27,115 @@ pub const BATCH_SHADER: &str = include_str!("batch_shader.wgsl");
 /// Samples a parallel R8 depth atlas to compute per-pixel terrain depth.
 pub const ZDEPTH_SHADER: &str = include_str!("zdepth_shader.wgsl");
 
+/// WGSL of the ground draw with HD art's materials over the tile's own colour
+/// (`render::hd_ground`): the Z-depth shader with `ground_over` called where
+/// it marks the place, on the fragment's continuous texel and world pixel.
+pub fn ground_shader() -> String {
+    let over = "color = ground_over(color, tile_origin_px + select(input.uv * depth_dims - tile_origin_px, \
+         local_world, is_one_to_one), tile_origin_px, tile_size_px, shared_world + camera.camera_pos);";
+    format!(
+        "{}\n{}",
+        ZDEPTH_SHADER.replacen("// GROUND_OVER", over, 1),
+        include_str!("hd_ground.wgsl")
+    )
+}
+
+/// What a [`GroundPipeline`] is made of, for a thread to make it on.
+pub struct GroundPipelineMaker {
+    camera: wgpu::BindGroupLayout,
+    tiles: wgpu::BindGroupLayout,
+    format: wgpu::TextureFormat,
+}
+
+/// The ground draw's pipeline with HD art's materials bound at group 2.
+pub struct GroundPipeline {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+}
+
+impl GroundPipelineMaker {
+    pub fn make(&self, device: &wgpu::Device) -> GroundPipeline {
+        let picture = |binding, sample_type, view_dimension| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type,
+                view_dimension,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let sampler = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        };
+        let colour = wgpu::TextureSampleType::Float { filterable: true };
+        let flat = wgpu::TextureViewDimension::D2;
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("HD Ground BGL"),
+            entries: &[
+                picture(0, colour, flat),
+                picture(1, wgpu::TextureSampleType::Uint, flat),
+                picture(2, colour, wgpu::TextureViewDimension::D2Array),
+                picture(3, colour, flat),
+                sampler(4),
+                sampler(5),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let pipeline = zdepth_pipeline(
+            device,
+            "HD Ground",
+            &crate::render::tactical_shader::world_source(&ground_shader()),
+            &[Some(&self.camera), Some(&self.tiles), Some(&layout)],
+            self.format,
+        );
+        GroundPipeline { pipeline, layout }
+    }
+}
+
+impl GroundPipeline {
+    pub fn pipeline(&self) -> &wgpu::RenderPipeline {
+        &self.pipeline
+    }
+
+    /// The group-2 binding of the plan, ids, materials and waves, their
+    /// clamped and repeating samplers, and the uniform (`hd_ground.wgsl`).
+    pub fn bind(
+        &self,
+        device: &wgpu::Device,
+        pictures: [&wgpu::TextureView; 4],
+        samplers: [&wgpu::Sampler; 2],
+        uniform: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        let resources = pictures
+            .map(wgpu::BindingResource::TextureView)
+            .into_iter()
+            .chain(samplers.map(wgpu::BindingResource::Sampler))
+            .chain([uniform.as_entire_binding()]);
+        let entries: Vec<_> = (0u32..)
+            .zip(resources)
+            .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource })
+            .collect();
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("HD Ground Bind Group"),
+            layout: &self.layout,
+            entries: &entries,
+        })
+    }
+}
+
 /// WGSL per-pixel Z-tested SHP shader: native row Z from the gradient table,
 /// optional BUILDNGZ z-shape subtraction, `frag_depth` on the shared axis.
 pub const ZSPRITE_SHADER: &str = include_str!("zsprite_shader.wgsl");
@@ -87,9 +196,39 @@ pub struct SpriteInstance {
     /// an RGBA page. Voxel pages use 0 for the theater/house palette and
     /// 1 for the native global UNITSNO palette, bypassing house substitution.
     pub source_palette: u32,
+    /// VERA-only: the quad's 2x2 shape about its top left, as its offset
+    /// from identity `[a, b, c, d]`: a quad point `(x, y)` from the top left
+    /// lands at `(x + a*x + b*y, y + c*x + d*y)`. Zero draws the plain
+    /// rectangle; HD art's level pictures use it to lean with a slope.
+    pub affine: [f32; 4],
 }
 
-/// Number of vertex attributes in SpriteInstance: 7 base, 4 DrawState fields,
+impl SpriteInstance {
+    /// World-space bounds of the same quad the sprite vertex shaders draw.
+    /// The affine offset is relative to the top left, as in sprite_affine.
+    #[inline]
+    pub fn world_bounds(&self) -> [f32; 4] {
+        let [x, y] = self.position;
+        let [w, h] = self.size;
+        if self.affine == [0.0; 4] {
+            return [x, y, x + w, y + h];
+        }
+        let [a, b, c, d] = self.affine;
+        let mut bounds = [x, y, x, y];
+        for [u, v] in [[w, 0.0], [0.0, h], [w, h]] {
+            let px = x + (u + a * u + b * v);
+            let py = y + (v + c * u + d * v);
+            bounds[0] = bounds[0].min(px);
+            bounds[1] = bounds[1].min(py);
+            bounds[2] = bounds[2].max(px);
+            bounds[3] = bounds[3].max(py);
+        }
+        bounds
+    }
+}
+
+/// Number of vertex attributes in SpriteInstance: 7 base (tint and alpha read
+/// as one, the affine in alpha's old slot), 4 DrawState fields,
 /// 3 native-Z fields (z_adjust, z_gradient, zshape_origin / voxel z_rect), the
 /// PaletteLight and the source palette row: the WebGPU default limit of 16.
 /// A shader that also takes `vertex_index` declares at most 15 of them, or the
@@ -112,8 +251,9 @@ pub const SPRITE_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; INSTANCE_ATTRIBUTE
     instance_attribute!(2, Float32x2, uv_origin),
     instance_attribute!(3, Float32x2, uv_size),
     instance_attribute!(4, Float32, depth),
-    instance_attribute!(5, Float32x3, tint),
-    instance_attribute!(6, Float32, alpha),
+    // `tint` and the `alpha` after it, read as one vec4.
+    instance_attribute!(5, Float32x4, tint),
+    instance_attribute!(6, Float32x4, affine),
     instance_attribute!(7, Uint32, draw_state.remap_row),
     instance_attribute!(8, Uint32, draw_state.fx_flags),
     instance_attribute!(9, Float32x4, draw_state.fx_params),
@@ -190,6 +330,41 @@ pub struct CameraUniform {
     ///
     /// [`native_z::ZSeed`]: super::native_z::ZSeed
     pub native_z_pan: f32,
+    /// Whole-target-pixel shift applied after world-block scaling when zooming
+    /// in (`zoom > 1.0`), so sub-world-pixel camera motion advances 1 target
+    /// pixel at a time while keeping `camera_pos` on whole world pixels.
+    /// Zero at `zoom <= 1.0` and on UI cameras.
+    pub subpixel_offset: [f32; 2],
+}
+
+// 48 bytes: exact 16-byte WebGL2 uniform block alignment across all shaders.
+const _: () = assert!(std::mem::size_of::<CameraUniform>() == 48);
+
+/// Whole-target-pixel residual between `rounded` (`camera.round()`) and the
+/// exact world `camera` when zooming in (`zoom > 1.0`), or `[0.0, 0.0]` at
+/// `zoom <= 1.0`.
+///
+/// Adding this integer shift after `world_block_corner`'s scale keeps every
+/// world pixel a crisp `zoom`-sized block with `ZOOM_BLOCK_SHIFT` intact while
+/// advancing the view by one target pixel at a time instead of jumping by
+/// `zoom` pixels whenever the rounded world camera steps.
+///
+/// Clamping to `[lo, hi]` with `hi - lo == floor(zoom)` ensures that crossing a
+/// `.5` world-pixel rounding boundary shifts the projected scene by
+/// `-zoom.fract() ∈ (-1, 0]` — strictly monotonic with zero backward ping-pong
+/// wobble at odd-integer-plus-fraction zooms such as `1.03` or `3.03`.
+pub fn camera_subpixel_offset(camera: [f32; 2], rounded: [f32; 2], zoom: f32) -> [f32; 2] {
+    if zoom > 1.0 {
+        let span = zoom.floor();
+        let lo = -((span + 1.0) * 0.5).floor();
+        let hi = span + lo;
+        [
+            ((rounded[0] - camera[0]) * zoom).round().clamp(lo, hi) + 0.0,
+            ((rounded[1] - camera[1]) * zoom).round().clamp(lo, hi) + 0.0,
+        ]
+    } else {
+        [0.0, 0.0]
+    }
 }
 
 impl CameraUniform {
@@ -299,6 +474,132 @@ pub fn create_unorm_texture_view_on_device(
     texture.create_view(&Default::default())
 }
 
+/// Retires queued Horizon staging uploads so unified-memory staging buffers
+/// are reclaimed before the next chunk allocates.
+#[cfg(target_os = "horizon")]
+pub(crate) fn retire_horizon_upload(device: &wgpu::Device, queue: &wgpu::Queue, label: &str) {
+    let submission_index = queue.submit(std::iter::empty());
+    if let Err(error) = device.poll(wgpu::PollType::Wait {
+        submission_index,
+        timeout: Some(std::time::Duration::from_secs(10)),
+    }) {
+        log::warn!("Horizon {label} upload could not wait for the GPU: {error}");
+    }
+}
+
+/// Each write covers complete rows. Reject truncated levels before queuing
+/// any part of one, including when the last band is shorter than the rest.
+#[cfg(any(target_os = "horizon", all(test, tests_render_a_r)))]
+fn horizon_upload_bands(
+    row_bytes: u32,
+    height: u32,
+    available: usize,
+) -> Option<impl Iterator<Item = std::ops::Range<u32>>> {
+    const MAX_BYTES: u32 = 2 * 1024 * 1024;
+    let rows = MAX_BYTES.checked_div(row_bytes)?;
+    let needed = (height as usize).checked_mul(row_bytes as usize)?;
+    if rows == 0 || height == 0 || needed > available {
+        return None;
+    }
+    Some((0..height).step_by(rows as usize).map(move |y| y..y.saturating_add(rows).min(height)))
+}
+
+#[cfg(target_os = "horizon")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn write_texture_level_chunked_horizon(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    mip_level: u32,
+    width: u32,
+    height: u32,
+    bytes_per_pixel: u32,
+    data: &[u8],
+    label: &str,
+) {
+    const RETIRE_THRESHOLD_BYTES: usize = 256 * 1024;
+    let Some(bytes_per_row) = width.checked_mul(bytes_per_pixel) else {
+        return;
+    };
+    let Some(bands) = horizon_upload_bands(bytes_per_row, height, data.len()) else {
+        log::warn!("Invalid Horizon texture level for {label}");
+        return;
+    };
+    let retire_each = data.len() >= RETIRE_THRESHOLD_BYTES;
+    for band in bands {
+        let y = band.start;
+        let rows = band.end - y;
+        let start = y as usize * bytes_per_row as usize;
+        let end = band.end as usize * bytes_per_row as usize;
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level,
+                origin: wgpu::Origin3d { x: 0, y, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            &data[start..end],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(bytes_per_row),
+                rows_per_image: None,
+            },
+            wgpu::Extent3d {
+                width,
+                height: rows,
+                depth_or_array_layers: 1,
+            },
+        );
+        if retire_each {
+            retire_horizon_upload(device, queue, label);
+        }
+    }
+}
+
+#[cfg(target_os = "horizon")]
+#[allow(clippy::too_many_arguments)]
+fn create_mip_chain_texture_horizon(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    width: u32,
+    height: u32,
+    mip_level_count: u32,
+    format: wgpu::TextureFormat,
+    mip_chain_rgba: &[u8],
+) -> wgpu::Texture {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let mut offset = 0usize;
+    for level in 0..mip_level_count {
+        let mip_w = (width >> level).max(1);
+        let mip_h = (height >> level).max(1);
+        let len = (mip_w as usize) * (mip_h as usize) * 4;
+        let Some(slice) = mip_chain_rgba.get(offset..offset + len) else {
+            break;
+        };
+        write_texture_level_chunked_horizon(
+            device, queue, &texture, level, mip_w, mip_h, 4, slice, label,
+        );
+        offset += len;
+    }
+    retire_horizon_upload(device, queue, label);
+    texture
+}
+
 /// The sampled colour texture behind a page.
 fn page_texture_on_device(
     device: &wgpu::Device,
@@ -307,6 +608,38 @@ fn page_texture_on_device(
     [width, height]: [u32; 2],
     format: wgpu::TextureFormat,
 ) -> wgpu::Texture {
+    #[cfg(target_os = "horizon")]
+    {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
+            label: Some("Batch Texture"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let bytes_per_pixel = format.block_copy_size(None).unwrap_or(4);
+        write_texture_level_chunked_horizon(
+            device,
+            queue,
+            &texture,
+            0,
+            width,
+            height,
+            bytes_per_pixel,
+            rgba_data,
+            "Batch Texture",
+        );
+        texture
+    }
+    #[cfg(not(target_os = "horizon"))]
     device.create_texture_with_data(
         queue,
         &wgpu::TextureDescriptor {
@@ -337,6 +670,37 @@ fn source_index_texture_on_device(
     height: u32,
 ) -> wgpu::TextureView {
     assert_eq!(bytes.len(), (width * height) as usize);
+    #[cfg(target_os = "horizon")]
+    {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
+            label: Some("SHP source palette indices"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        write_texture_level_chunked_horizon(
+            device,
+            queue,
+            &texture,
+            0,
+            width,
+            height,
+            1,
+            bytes,
+            "SHP source palette indices",
+        );
+        texture.create_view(&Default::default())
+    }
+    #[cfg(not(target_os = "horizon"))]
     device
         .create_texture_with_data(
             queue,
@@ -380,6 +744,10 @@ pub struct BatchTexture {
     pub width: u32,
     /// Texture height in pixels.
     pub height: u32,
+    /// VERA's HD art: whether `bind_group` is now a twin's whose pictures
+    /// bring their own outline (`hd_terrain::RgbaTwin::own_cover`), so that
+    /// `source_indices` no longer says which pixels a sprite covers.
+    pub own_cover: bool,
 }
 
 /// A reusable GPU instance buffer entry. Tracks the wgpu buffer and its current
@@ -434,13 +802,28 @@ fn followed_camera(
 /// Usage pattern:
 /// 1. Call `upload()` for each named buffer (mutably borrows pool).
 /// 2. Call `get()` during the render pass to retrieve buffer refs (immutably borrows pool).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum PoolKey {
+    Static(&'static str, usize),
+    Named(String),
+}
+
+impl PoolKey {
+    fn label(&self) -> &str {
+        match self {
+            Self::Static(name, _) => name,
+            Self::Named(name) => name,
+        }
+    }
+}
+
 pub struct InstanceBufferPool {
     /// Named buffers keyed by a static string (e.g., "terrain", "units") and,
     /// for streams split per atlas page, the page (0 for unpaged streams).
-    buffers: HashMap<(&'static str, usize), PooledBuffer>,
+    buffers: HashMap<PoolKey, PooledBuffer>,
     /// Instance counts for each buffer written this frame.
     /// Stored separately so `get()` can return count without needing the data.
-    counts: HashMap<(&'static str, usize), u32>,
+    counts: HashMap<PoolKey, u32>,
     /// The staging chunks [`Self::record_uploads`] copies from, created on its
     /// first use. A chunk is reused once the GPU has copied out of it.
     belt: Option<wgpu::util::StagingBelt>,
@@ -476,6 +859,60 @@ pub struct RecordedUploads<'a> {
 }
 
 impl RecordedUploads<'_> {
+    /// Upload the two short lookup tables before any draw that references
+    /// them. Sharing the instance staging belt avoids waiting on the frame
+    /// hand-off thread for separate queue writes during the object walk.
+    pub fn upload_voxel_tables(
+        &mut self,
+        batch: &BatchRenderer,
+        tables: &super::voxel_groups::VoxelTables,
+    ) {
+        self.texture_rows(batch.voxel_depth.texture(), tables.depth.rows());
+        self.texture_rows(batch.voxel_shapes.texture(), tables.groups.rows());
+    }
+
+    pub(crate) fn texture_rows<T: bytemuck::Pod, const N: usize>(
+        &mut self,
+        texture: &wgpu::Texture,
+        rows: &[[T; N]],
+    ) {
+        if rows.is_empty() {
+            return;
+        }
+        let alignment = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let bytes = size_of::<[T; N]>() as u32;
+        let pitch = bytes.next_multiple_of(alignment);
+        let height = rows.len() as u32;
+        let belt = self.pool.belt.get_or_insert_with(|| {
+            wgpu::util::StagingBelt::new(self.device.clone(), UPLOAD_CHUNK_BYTES)
+        });
+        let size = wgpu::BufferSize::new(u64::from(pitch) * u64::from(height)).unwrap();
+        let slice = belt.allocate(size, wgpu::BufferSize::new(u64::from(alignment)).unwrap());
+        self.encoder.copy_buffer_to_texture(
+            wgpu::TexelCopyBufferInfo {
+                buffer: slice.buffer(),
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: slice.offset(),
+                    bytes_per_row: Some(pitch),
+                    rows_per_image: None,
+                },
+            },
+            texture.as_image_copy(),
+            wgpu::Extent3d {
+                height,
+                ..texture.size()
+            },
+        );
+        if let Ok(mut mapping) = slice.get_mapped_range_mut() {
+            for (y, source) in rows.iter().enumerate() {
+                let offset = y * pitch as usize;
+                mapping
+                    .slice(offset..offset + bytes as usize)
+                    .copy_from_slice(bytemuck::cast_slice(source));
+            }
+        }
+    }
+
     pub fn upload(&mut self, key: &'static str, instances: &[SpriteInstance]) {
         self.upload_page(key, 0, instances);
     }
@@ -492,7 +929,8 @@ impl RecordedUploads<'_> {
         self.pool.upload_keyed(
             self.device,
             UploadPath::Recorded(self.encoder),
-            (key, 0),
+            key,
+            0,
             instances,
             camera,
         );
@@ -504,7 +942,8 @@ impl RecordedUploads<'_> {
         self.pool.upload_keyed(
             self.device,
             UploadPath::Recorded(self.encoder),
-            (key, page),
+            key,
+            page,
             instances,
             [0.0; 2],
         );
@@ -519,12 +958,25 @@ impl RecordedUploads<'_> {
         self.pool.upload_records(
             self.device,
             UploadPath::Recorded(self.encoder),
-            (key, 0),
+            PoolKey::Static(key, 0),
             &pieces,
             [0.0; 2],
             |_, _| false,
         );
         self.pool.stroke_pieces = pieces;
+    }
+
+    /// A stream keyed by a runtime string, used when the rules name the
+    /// asset (Kratos DamageText SHP files).
+    pub fn upload_named(&mut self, key: &str, instances: &[SpriteInstance]) {
+        self.pool.upload_records(
+            self.device,
+            UploadPath::Recorded(self.encoder),
+            PoolKey::Named(key.to_owned()),
+            instances,
+            [0.0; 2],
+            |_, _| false,
+        );
     }
 }
 
@@ -564,6 +1016,12 @@ impl InstanceBufferPool {
         device: &'a wgpu::Device,
         encoder: &'a mut wgpu::CommandEncoder,
     ) -> RecordedUploads<'a> {
+        // Runtime-named streams are present only while uploaded this frame.
+        for (key, count) in &mut self.counts {
+            if matches!(key, PoolKey::Named(_)) {
+                *count = 0;
+            }
+        }
         RecordedUploads {
             pool: self,
             device,
@@ -595,7 +1053,8 @@ impl InstanceBufferPool {
         self.upload_keyed(
             gpu.device(),
             UploadPath::Queue(gpu.queue()),
-            (key, page),
+            key,
+            page,
             instances,
             [0.0; 2],
         );
@@ -611,7 +1070,8 @@ impl InstanceBufferPool {
         self.upload_keyed(
             device,
             UploadPath::Queue(queue),
-            (key, 0),
+            key,
+            0,
             instances,
             [0.0; 2],
         );
@@ -621,13 +1081,19 @@ impl InstanceBufferPool {
         &mut self,
         device: &wgpu::Device,
         path: UploadPath<'_>,
-        key: (&'static str, usize),
+        key: &'static str,
+        page: usize,
         instances: &[SpriteInstance],
         camera: [f32; 2],
     ) {
-        self.upload_records(device, path, key, instances, camera, |old, old_camera| {
-            followed_camera(old, old_camera, instances, camera)
-        });
+        self.upload_records(
+            device,
+            path,
+            PoolKey::Static(key, page),
+            instances,
+            camera,
+            |old, old_camera| followed_camera(old, old_camera, instances, camera),
+        );
     }
 
     /// Upload `records` into a named buffer. `followed` says whether the
@@ -638,13 +1104,13 @@ impl InstanceBufferPool {
         &mut self,
         device: &wgpu::Device,
         path: UploadPath<'_>,
-        key: (&'static str, usize),
+        key: PoolKey,
         records: &[T],
         camera: [f32; 2],
         followed: impl FnOnce(&[u8], [f32; 2]) -> bool,
     ) {
         let needed: usize = records.len();
-        let previous_count = self.counts.insert(key, needed as u32);
+        let previous_count = self.counts.insert(key.clone(), needed as u32);
         if needed == 0 {
             if let Some(entry) = self.buffers.get_mut(&key)
                 && previous_count != Some(0)
@@ -654,11 +1120,12 @@ impl InstanceBufferPool {
             return;
         }
 
+        let label = key.label().to_owned();
         let byte_data: &[u8] = bytemuck::cast_slice(records);
         let entry: &mut PooledBuffer = self.buffers.entry(key).or_insert_with(|| {
             let cap: usize = byte_data.len().max(MIN_POOL_BYTES);
             PooledBuffer {
-                buffer: Self::alloc_buffer(device, key.0, cap),
+                buffer: Self::alloc_buffer(device, &label, cap),
                 capacity: cap,
                 contents: Vec::new(),
                 camera,
@@ -685,7 +1152,7 @@ impl InstanceBufferPool {
         // Grow if the current buffer is too small.
         if byte_data.len() > entry.capacity {
             let new_cap: usize = (entry.capacity * 2).max(byte_data.len());
-            entry.buffer = Self::alloc_buffer(device, key.0, new_cap);
+            entry.buffer = Self::alloc_buffer(device, &label, new_cap);
             entry.capacity = new_cap;
         }
 
@@ -718,7 +1185,7 @@ impl InstanceBufferPool {
     /// A number that changes whenever what `key`'s stream draws changes.
     pub fn generation(&self, key: &'static str) -> u64 {
         self.buffers
-            .get(&(key, 0))
+            .get(&PoolKey::Static(key, 0))
             .map_or(0, |entry| entry.generation)
     }
 
@@ -732,12 +1199,31 @@ impl InstanceBufferPool {
 
     /// Get one page of a stream uploaded with [`Self::upload_page`].
     pub fn get_page(&self, key: &'static str, page: usize) -> Option<(&wgpu::Buffer, u32)> {
-        let count: u32 = *self.counts.get(&(key, page))?;
+        let count: u32 = *self.counts.get(&PoolKey::Static(key, page))?;
         if count == 0 {
             return None;
         }
-        let entry: &PooledBuffer = self.buffers.get(&(key, page))?;
+        let entry: &PooledBuffer = self.buffers.get(&PoolKey::Static(key, page))?;
         Some((&entry.buffer, count))
+    }
+
+    /// Every non-empty runtime-named stream and its buffer/count, sorted by
+    /// name for deterministic draw order.
+    pub fn named_buffers(&self) -> Vec<(&str, &wgpu::Buffer, u32)> {
+        let mut out = Vec::new();
+        for (key, &count) in &self.counts {
+            if count == 0 {
+                continue;
+            }
+            let PoolKey::Named(name) = key else {
+                continue;
+            };
+            if let Some(entry) = self.buffers.get(key) {
+                out.push((name.as_str(), &entry.buffer, count));
+            }
+        }
+        out.sort_by(|a, b| a.0.cmp(b.0));
+        out
     }
 
     /// Allocate a GPU buffer with VERTEX + COPY_DST usage of `capacity` bytes.
@@ -758,6 +1244,74 @@ struct UploadedCameras {
     ui: CameraUniform,
 }
 
+/// Tracks the currently bound pipeline, bind groups 0..=2, and vertex buffer 0
+/// within one `wgpu::RenderPass` so consecutive ordinary sprite draws skip
+/// redundant state-binding commands. Call [`Self::reset`] after any draw that
+/// binds another pipeline, bind group, or vertex buffer on the same pass.
+#[derive(Default)]
+pub struct SpritePassState {
+    family: u8,
+    pipeline: usize,
+    group0: usize,
+    group1: usize,
+    group2: usize,
+    vertex0: usize,
+}
+
+impl SpritePassState {
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn bind<'a>(
+        &mut self,
+        render_pass: &mut wgpu::RenderPass<'a>,
+        family: u8,
+        pipeline: &'a wgpu::RenderPipeline,
+        group0: &'a wgpu::BindGroup,
+        group1: &'a wgpu::BindGroup,
+        group2: Option<&'a wgpu::BindGroup>,
+        vertex0: &'a wgpu::Buffer,
+    ) {
+        let p = pipeline as *const wgpu::RenderPipeline as usize;
+        if self.pipeline != p {
+            render_pass.set_pipeline(pipeline);
+            self.pipeline = p;
+            if self.family != family {
+                // All ordinary sprite pipelines share `camera_bind_group_layout`
+                // at group 0 and `SPRITE_INSTANCE_ATTRIBUTES` at vertex slot 0,
+                // while groups 1..=2 differ across families.
+                self.family = family;
+                self.group1 = 0;
+                self.group2 = 0;
+            }
+        }
+        let g0 = group0 as *const wgpu::BindGroup as usize;
+        if self.group0 != g0 {
+            render_pass.set_bind_group(0, group0, &[]);
+            self.group0 = g0;
+        }
+        let g1 = group1 as *const wgpu::BindGroup as usize;
+        if self.group1 != g1 {
+            render_pass.set_bind_group(1, group1, &[]);
+            self.group1 = g1;
+        }
+        if let Some(bg2) = group2 {
+            let g2 = bg2 as *const wgpu::BindGroup as usize;
+            if self.group2 != g2 {
+                render_pass.set_bind_group(2, bg2, &[]);
+                self.group2 = g2;
+            }
+        }
+        let v0 = vertex0 as *const wgpu::Buffer as usize;
+        if self.vertex0 != v0 {
+            render_pass.set_vertex_buffer(0, vertex0.slice(..));
+            self.vertex0 = v0;
+        }
+    }
+}
+
 /// Instanced sprite batch renderer.
 ///
 /// Draws many textured quads in a single draw call using GPU instancing.
@@ -768,6 +1322,9 @@ struct UploadedCameras {
 /// - `overlay_pipeline` (UI/debug): depth write ON, LessEqual — for passes that
 ///   intentionally update the shared depth buffer.
 pub struct BatchRenderer {
+    /// World atlases normally support every zoom level. A still picture
+    /// stays at native scale and downsamples the completed frame instead.
+    static_preview_atlases: bool,
     /// Render pipeline with depth write ON, LessEqual compare.
     /// Used for UI/debug passes that intentionally write depth.
     overlay_pipeline: wgpu::RenderPipeline,
@@ -801,9 +1358,8 @@ pub struct BatchRenderer {
     /// depth write OFF. Overlays draw unconditionally over terrain because
     /// tiles without Z-data skip Z-testing entirely.
     overlay_passthrough_pipeline: wgpu::RenderPipeline,
-    /// The same direct store with quads on the frame's own pixel lattice
-    /// (`vs_frame`), for the frame health strips a zoomed frame draws after
-    /// its world (`object_extras::defer_health_to_frame`).
+    /// Deferred health strips. Preserve fractional geometry and filter
+    /// the original artwork between whole pixel scales.
     frame_passthrough_pipeline: wgpu::RenderPipeline,
     /// The same direct store through VERA's smooth client (`fs_shell_smooth`).
     smooth_chrome_pipeline: wgpu::RenderPipeline,
@@ -837,6 +1393,9 @@ pub struct BatchRenderer {
     /// binding (`sprite_source.wgsl`): no house layer, and a 1x1 placeholder
     /// for the house ramps, which tells the shader the page is not one.
     default_source_house: wgpu::TextureView,
+    /// [`Self::create_twin_binding`]'s mark of pictures with their own
+    /// outline: a clear house layer of 2x1 texels.
+    own_cover_house: wgpu::TextureView,
     default_source_ramps: wgpu::TextureView,
     /// VERA-only, experimental (`docs/en/picture-model-art.md`): the house ramps
     /// every RGBA HD page binds at binding 5 (`picture_atlas::RAMP_STRIP`),
@@ -844,8 +1403,12 @@ pub struct BatchRenderer {
     /// ([`Self::write_picture_ramps`]); zero until then.
     picture_ramps: wgpu::Texture,
     picture_ramps_view: wgpu::TextureView,
-    /// Layout for zdepth texture bind groups (group 1): color + sampler + R8 depth.
+    /// Layout for zdepth texture bind groups (group 1): color + sampler + R8
+    /// depth + sRGB mip view + mip parameters uniform.
     zdepth_texture_bind_group_layout: wgpu::BindGroupLayout,
+    /// Zeroed 16-byte mip parameters uniform (`max_lod = 0.0`) bound by
+    /// single-level and HD zdepth bind groups.
+    default_zdepth_mip_uniform: wgpu::Buffer,
     /// Layout for the unit-atlas R8Uint texture (binding 0). Used by the voxel
     /// sprite pipeline; tiles store palette indices, not RGB.
     unit_atlas_bind_group_layout: wgpu::BindGroupLayout,
@@ -858,6 +1421,11 @@ pub struct BatchRenderer {
     /// `unit_atlas_bind_group_layout` (group 1) + `voxel_palette_bind_group_layout`
     /// (group 2). Same vertex layout as the other batch pipelines.
     voxel_sprite_pipeline: wgpu::RenderPipeline,
+    voxel_group_pipeline: wgpu::RenderPipeline,
+    voxel_coverage_pipeline: wgpu::RenderPipeline,
+    voxel_visible_pipeline: wgpu::RenderPipeline,
+    /// The terrain snapshot scratch also holds transient unit coverage.
+    snapshot_layout: wgpu::BindGroupLayout,
     voxel_passthrough_pipeline: wgpu::RenderPipeline,
     /// Layout for camera uniform bind group (group 0).
     /// Stored so other pipelines (e.g., fog shader) can reuse the same layout.
@@ -879,18 +1447,45 @@ pub struct BatchRenderer {
     surface_camera_bind_group: wgpu::BindGroup,
     /// Derived bind-group cache key. The ShroudBuffer view changes on resize
     /// or replacement; camera movement updates its existing source uniform.
-    bound_shroud_view: Option<wgpu::TextureView>,
+    bound_shroud: Option<(wgpu::TextureView, wgpu::Buffer)>,
+    /// Shared by all camera groups. Only tagged voxel vertices sample the pages.
+    voxel_depth: wgpu::TextureView,
+    voxel_shapes: wgpu::TextureView,
+    /// Derived bind-group cache for the smooth sub-cell lepton lightmap.
+    bound_smooth_light: Option<(wgpu::TextureView, wgpu::Sampler, wgpu::Buffer, u64)>,
     /// UI camera uniform buffer — always zoom=1.0 for screen-fixed elements.
     ui_camera_buffer: wgpu::Buffer,
     /// UI camera bind group — always zoom=1.0.
     ui_camera_bind_group: wgpu::BindGroup,
     /// Neutral A, for the camera groups that sample no shroud.
     neutral_a: (wgpu::TextureView, wgpu::Buffer),
+    /// Neutral 1×1 smooth lightmap (`enabled = 0.0`) for UI/surface cameras and
+    /// classic lighting mode.
+    neutral_smooth_light: crate::render::smooth_lightmap::NeutralSmoothLight,
     /// The colour format every pipeline here draws into.
     surface_format: wgpu::TextureFormat,
 }
 
 impl BatchRenderer {
+    /// Select native-size-only textures before building the first world.
+    /// Only for a renderer dedicated to pictures at fixed 1:1 zoom.
+    pub fn use_static_preview_atlases(&mut self) {
+        self.static_preview_atlases = true;
+    }
+
+    /// The world is fixed for this renderer's entire lifetime.
+    pub fn static_preview_atlases(&self) -> bool {
+        self.static_preview_atlases
+    }
+
+    pub(crate) fn world_mip_levels(&self) -> u32 {
+        if self.static_preview_atlases {
+            1
+        } else {
+            crate::render::atlas_mips::MAX_MIP_LEVELS
+        }
+    }
+
     /// Create a new BatchRenderer. Compiles shader, creates pipeline and camera uniform.
     pub fn new(gpu: &GpuContext) -> Self {
         Self::new_with_device(gpu.device(), gpu.queue(), gpu.surface_format())
@@ -905,11 +1500,7 @@ impl BatchRenderer {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Batch Shader"),
                 source: wgpu::ShaderSource::Wgsl(
-                    crate::render::webgl::camera_source(
-                        device,
-                        crate::render::tactical_shader::sprite_source(BATCH_SHADER),
-                    )
-                    .into(),
+                    crate::render::tactical_shader::sprite_source(BATCH_SHADER).into(),
                 ),
             });
 
@@ -945,6 +1536,52 @@ impl BatchRenderer {
                             ty: wgpu::BufferBindingType::Uniform,
                             has_dynamic_offset: false,
                             min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 4,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 5,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 6,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Uint,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 7,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
                         },
                         count: None,
                     },
@@ -1010,14 +1647,18 @@ impl BatchRenderer {
             });
 
         let default_source_indices = source_index_texture_on_device(device, queue, &[1], 1, 1);
-        let default_source_house = page_texture_on_device(
-            device,
-            queue,
-            &[0; 2],
-            [1, 1],
-            wgpu::TextureFormat::Rg8Unorm,
-        )
-        .create_view(&Default::default());
+        let clear_house = |width: u32| {
+            page_texture_on_device(
+                device,
+                queue,
+                &vec![0; width as usize * 2],
+                [width, 1],
+                wgpu::TextureFormat::Rg8Unorm,
+            )
+            .create_view(&Default::default())
+        };
+        let default_source_house = clear_house(1);
+        let own_cover_house = clear_house(2);
         let default_source_ramps = page_texture_on_device(
             device,
             queue,
@@ -1062,6 +1703,7 @@ impl BatchRenderer {
 
             native_z_origin_y: 0.0,
             native_z_pan: 0.0,
+            subpixel_offset: [0.0, 0.0],
         };
         let camera_buffer: wgpu::Buffer =
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1075,12 +1717,21 @@ impl BatchRenderer {
 
         let (neutral_a, neutral_a_uniform) =
             crate::render::shroud_buffer::neutral_gpu_source(device, queue);
+        let neutral_smooth_light =
+            crate::render::smooth_lightmap::neutral_gpu_source(device, queue);
+        let voxel_depth = super::foot_depth::gpu::texture(device).create_view(&Default::default());
+        let voxel_shapes = super::voxel_groups::texture(device).create_view(&Default::default());
         let surface_camera_bind_group = camera_group(
             device,
             &camera_bind_group_layout,
             &camera_buffer,
             &neutral_a,
             &neutral_a_uniform,
+            &neutral_smooth_light.view,
+            &neutral_smooth_light.sampler,
+            &neutral_smooth_light.uniform,
+            &voxel_depth,
+            &voxel_shapes,
         );
         let camera_bind_group = surface_camera_bind_group.clone();
 
@@ -1100,6 +1751,11 @@ impl BatchRenderer {
             &ui_camera_buffer,
             &neutral_a,
             &neutral_a_uniform,
+            &neutral_smooth_light.view,
+            &neutral_smooth_light.sampler,
+            &neutral_smooth_light.uniform,
+            &voxel_depth,
+            &voxel_shapes,
         );
 
         // Instance buffer vertex layout: SPRITE_INSTANCE_ATTRIBUTES, one
@@ -1205,7 +1861,7 @@ impl BatchRenderer {
         let overlay_passthrough_pipeline =
             passthrough("Batch Pipeline (Overlay Passthrough)", "vs_main", "fs_main");
         let frame_passthrough_pipeline =
-            passthrough("Batch Pipeline (Frame Passthrough)", "vs_frame", "fs_main");
+            passthrough("Batch Pipeline (Frame Passthrough)", "vs_frame", "fs_frame");
         let smooth_chrome_pipeline = passthrough(
             "Batch Pipeline (Smooth Chrome)",
             "vs_main",
@@ -1357,7 +2013,8 @@ impl BatchRenderer {
                 cache: None,
             });
 
-        // Z-depth bind group layout: color texture + sampler + R8 depth texture.
+        // Z-depth bind group layout: color texture + sampler + R8 depth + sRGB
+        // mip view + 16-byte mip parameters uniform (`x = max_lod`).
         let zdepth_texture_bind_group_layout: wgpu::BindGroupLayout = device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("ZDepth Texture BGL"),
@@ -1388,70 +2045,46 @@ impl BatchRenderer {
                         },
                         count: None,
                     },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 4,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(16),
+                        },
+                        count: None,
+                    },
                 ],
+            });
+        let default_zdepth_mip_uniform: wgpu::Buffer =
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("ZDepth Default Mip Uniform"),
+                contents: bytemuck::cast_slice(&[0.0f32; 4]),
+                usage: wgpu::BufferUsages::UNIFORM,
             });
 
         // Z-depth pipeline: per-pixel depth via frag_depth, Less compare.
-        let zdepth_shader: wgpu::ShaderModule =
-            device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("ZDepth Shader"),
-                source: wgpu::ShaderSource::Wgsl(
-                    crate::render::webgl::camera_source(
-                        device,
-                        crate::render::tactical_shader::world_source(ZDEPTH_SHADER),
-                    )
-                    .into(),
-                ),
-            });
-        let zdepth_pipeline_layout: wgpu::PipelineLayout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("ZDepth Pipeline Layout"),
-                bind_group_layouts: &[
-                    Some(&camera_bind_group_layout),
-                    Some(&zdepth_texture_bind_group_layout),
-                ],
-                immediate_size: 0,
-            });
-        let zdepth_pipeline: wgpu::RenderPipeline =
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("ZDepth Pipeline (Terrain)"),
-                layout: Some(&zdepth_pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &zdepth_shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: INSTANCE_STRIDE,
-                        step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &instance_attrs,
-                    })],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &zdepth_shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: surface_format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(true),
-                    // `TMP_TileBlitter @ 0x00547CF0`: `base + zdata <= zbuf`.
-                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                    stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
-                }),
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
-            });
+        let zdepth_pipeline = zdepth_pipeline(
+            device,
+            "ZDepth",
+            &crate::render::tactical_shader::world_source(ZDEPTH_SHADER),
+            &[
+                Some(&camera_bind_group_layout),
+                Some(&zdepth_texture_bind_group_layout),
+            ],
+            surface_format,
+        );
 
         // Z-shape bind group layout (group 2 of the zsprite pipelines): the
         // z-shape and the skip table.
@@ -1526,11 +2159,7 @@ impl BatchRenderer {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("ZSprite Shader"),
                 source: wgpu::ShaderSource::Wgsl(
-                    crate::render::webgl::camera_source(
-                        device,
-                        crate::render::tactical_shader::sprite_source(ZSPRITE_SHADER),
-                    )
-                    .into(),
+                    crate::render::tactical_shader::sprite_source(ZSPRITE_SHADER).into(),
                 ),
             });
         let zsprite_pipeline_layout: wgpu::PipelineLayout =
@@ -1683,11 +2312,7 @@ impl BatchRenderer {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Voxel Sprite Shader"),
                 source: wgpu::ShaderSource::Wgsl(
-                    crate::render::webgl::camera_source(
-                        device,
-                        crate::render::tactical_shader::world_source(VOXEL_SPRITE_SHADER),
-                    )
-                    .into(),
+                    crate::render::tactical_shader::world_source(VOXEL_SPRITE_SHADER).into(),
                 ),
             });
         let voxel_sprite_pipeline_layout: wgpu::PipelineLayout =
@@ -1700,13 +2325,36 @@ impl BatchRenderer {
                 ],
                 immediate_size: 0,
             });
-        let voxel_pipeline = |label, depth_compare| {
+        let snapshot_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Terrain snapshot and unit coverage"),
+            entries: &[0, 1].map(|binding| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Uint,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }),
+        });
+        let visible_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Visible unit palette lookup"),
+            bind_group_layouts: &[
+                Some(&camera_bind_group_layout),
+                Some(&unit_atlas_bind_group_layout),
+                Some(&voxel_palette_bind_group_layout),
+                Some(&snapshot_layout),
+            ],
+            immediate_size: 0,
+        });
+        let voxel_pipeline = |label, layout, vertex, fragment, depth_compare, coverage: bool| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
-                layout: Some(&voxel_sprite_pipeline_layout),
+                layout: Some(layout),
                 vertex: wgpu::VertexState {
                     module: &voxel_shader,
-                    entry_point: Some("vs_main"),
+                    entry_point: Some(vertex),
                     buffers: &[Some(wgpu::VertexBufferLayout {
                         array_stride: INSTANCE_STRIDE,
                         step_mode: wgpu::VertexStepMode::Instance,
@@ -1716,13 +2364,14 @@ impl BatchRenderer {
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &voxel_shader,
-                    entry_point: Some(match depth_compare {
-                        wgpu::CompareFunction::Always => "fs_unread",
-                        _ => "fs_main",
-                    }),
+                    entry_point: Some(fragment),
                     targets: &[Some(wgpu::ColorTargetState {
-                        format: surface_format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        format: if coverage {
+                            wgpu::TextureFormat::R32Uint
+                        } else {
+                            surface_format
+                        },
+                        blend: (!coverage).then_some(wgpu::BlendState::ALPHA_BLENDING),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                     compilation_options: Default::default(),
@@ -1744,12 +2393,44 @@ impl BatchRenderer {
             })
         };
 
-        let voxel_sprite_pipeline =
-            voxel_pipeline("Voxel Sprite Pipeline", wgpu::CompareFunction::Less);
-        let voxel_passthrough_pipeline =
-            voxel_pipeline("Voxel Color/A Only Pipeline", wgpu::CompareFunction::Always);
+        let sprite = |label, vertex, fragment, depth| {
+            voxel_pipeline(
+                label,
+                &voxel_sprite_pipeline_layout,
+                vertex,
+                fragment,
+                depth,
+                false,
+            )
+        };
+        let less = wgpu::CompareFunction::Less;
+        let voxel_sprite_pipeline = sprite("Voxel Sprite Pipeline", "vs_main", "fs_main", less);
+        let voxel_group_pipeline = sprite("Voxel unit parts", "vs_group", "fs_main", less);
+        let voxel_passthrough_pipeline = sprite(
+            "Voxel Color/A Only Pipeline",
+            "vs_main",
+            "fs_unread",
+            wgpu::CompareFunction::Always,
+        );
+        let voxel_coverage_pipeline = voxel_pipeline(
+            "Voxel body coverage",
+            &voxel_sprite_pipeline_layout,
+            "vs_ordered_group",
+            "fs_coverage",
+            less,
+            true,
+        );
+        let voxel_visible_pipeline = voxel_pipeline(
+            "Visible voxel parts",
+            &visible_layout,
+            "vs_ordered_group",
+            "fs_visible_group",
+            less,
+            false,
+        );
 
         Self {
+            static_preview_atlases: false,
             overlay_pipeline,
             zsprite_read_pipeline,
             zsprite_write_pipeline,
@@ -1772,13 +2453,19 @@ impl BatchRenderer {
             texture_bind_group_layout,
             default_source_indices,
             default_source_house,
+            own_cover_house,
             default_source_ramps,
             picture_ramps,
             picture_ramps_view,
             zdepth_texture_bind_group_layout,
+            default_zdepth_mip_uniform,
             unit_atlas_bind_group_layout,
             voxel_palette_bind_group_layout,
             voxel_sprite_pipeline,
+            voxel_group_pipeline,
+            voxel_coverage_pipeline,
+            voxel_visible_pipeline,
+            snapshot_layout,
             voxel_passthrough_pipeline,
             camera_bind_group_layout,
             camera_buffer,
@@ -1788,10 +2475,14 @@ impl BatchRenderer {
             }),
             camera_bind_group,
             surface_camera_bind_group,
-            bound_shroud_view: None,
+            bound_shroud: None,
+            voxel_depth,
+            voxel_shapes,
+            bound_smooth_light: None,
             ui_camera_buffer,
             ui_camera_bind_group,
             neutral_a: (neutral_a, neutral_a_uniform),
+            neutral_smooth_light,
             surface_format,
         }
     }
@@ -1929,6 +2620,7 @@ impl BatchRenderer {
             source_indices: self.default_source_indices.clone(),
             width,
             height,
+            own_cover: false,
         }
     }
 
@@ -2016,6 +2708,133 @@ impl BatchRenderer {
         self.batch_texture(device, &texture, source_indices, width, height)
     }
 
+    /// Upload an RGBA sprite atlas page paired with a prebuilt multi-level
+    /// dilated sRGB mip chain (`OverlayAtlas`, `BridgeAtlas`).
+    ///
+    /// Keeps unmodified level-0 RGBA on binding 0 (`t_sprite`) for pixel-exact
+    /// 100%/zoomed-in reads and crisp cutouts, binds the multi-level
+    /// `Rgba8UnormSrgb` mip chain on binding 4 (`source_house`), and encodes
+    /// `max_lod` in a 1x1 `Rgba8Unorm` texture on binding 5 (`source_ramps`,
+    /// preserving `textureDimensions(source_ramps).x == 1` so `source_hd()`
+    /// stays false).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors create_texture_on_device plus contiguous mip chain and level count"
+    )]
+    pub fn create_mip_texture_on_device(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        base_rgba: &[u8],
+        mip_chain_rgba: &[u8],
+        [width, height]: [u32; 2],
+        mip_level_count: u32,
+        indices: Option<&[u8]>,
+    ) -> BatchTexture {
+        if mip_level_count <= 1 || mip_chain_rgba.is_empty() || (width <= 1 && height <= 1) {
+            return self.create_texture_on_device(device, queue, base_rgba, width, height, indices);
+        }
+        let source_indices = indices
+            .map(|bytes| source_index_texture_on_device(device, queue, bytes, width, height));
+        let source_indices = source_indices
+            .as_ref()
+            .unwrap_or(&self.default_source_indices);
+        let base_texture = page_texture_on_device(
+            device,
+            queue,
+            base_rgba,
+            [width, height],
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+        );
+        #[cfg(target_os = "horizon")]
+        let mip_texture = create_mip_chain_texture_horizon(
+            device,
+            queue,
+            "RGBA Atlas sRGB Mips",
+            width,
+            height,
+            mip_level_count,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            mip_chain_rgba,
+        );
+        #[cfg(not(target_os = "horizon"))]
+        let mip_texture = device.create_texture_with_data(
+            queue,
+            &wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
+                label: Some("RGBA Atlas sRGB Mips"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            mip_chain_rgba,
+        );
+        let max_lod_byte = mip_level_count.saturating_sub(1).min(255) as u8;
+        let mip_params_view = page_texture_on_device(
+            device,
+            queue,
+            &[max_lod_byte, 0, 0, 0],
+            [1, 1],
+            wgpu::TextureFormat::Rgba8Unorm,
+        )
+        .create_view(&Default::default());
+        let mip_view = mip_texture.create_view(&Default::default());
+        let base_view = base_texture.create_view(&Default::default());
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("RGBA Mip Sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Batch Mip Texture BG"),
+            layout: &self.texture_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&base_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(source_indices),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&mip_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&mip_params_view),
+                },
+            ],
+        });
+        BatchTexture {
+            bind_group,
+            view: base_view,
+            source_indices: source_indices.clone(),
+            width,
+            height,
+            own_cover: false,
+        }
+    }
+
     /// VERA-only, experimental (`docs/en/picture-model-art.md`): an RGBA source
     /// page with its palette-index plane, both of which a render pass can draw
     /// into (`render::model_draw`), for the SHP blitters' RGBA source mode.
@@ -2078,6 +2897,68 @@ impl BatchRenderer {
         )
     }
 
+    /// A mipmapped terrain tile page: an unmodified encoded `Rgba8Unorm` level-0
+    /// texture (for pixel-exact 100%/zoomed-in reads and crisp cutouts) paired
+    /// with a multi-level `Rgba8UnormSrgb` mipmap texture (for linear-light
+    /// zoom-out filtering with edge-dilated corners and slope filler excluded).
+    pub fn create_encoded_mip_texture_on_device(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        base_rgba: &[u8],
+        mip_chain_rgba: &[u8],
+        [width, height]: [u32; 2],
+        mip_level_count: u32,
+    ) -> (BatchTexture, wgpu::TextureView) {
+        let base_texture = page_texture_on_device(
+            device,
+            queue,
+            base_rgba,
+            [width, height],
+            wgpu::TextureFormat::Rgba8Unorm,
+        );
+        #[cfg(target_os = "horizon")]
+        let mip_texture = create_mip_chain_texture_horizon(
+            device,
+            queue,
+            "Tile Atlas sRGB Mips",
+            width,
+            height,
+            mip_level_count,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            mip_chain_rgba,
+        );
+        #[cfg(not(target_os = "horizon"))]
+        let mip_texture = device.create_texture_with_data(
+            queue,
+            &wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
+                label: Some("Tile Atlas sRGB Mips"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            mip_chain_rgba,
+        );
+        let page = self.batch_texture(
+            device,
+            &base_texture,
+            &self.default_source_indices,
+            width,
+            height,
+        );
+        (page, mip_texture.create_view(&Default::default()))
+    }
+
     /// A zeroed palette-index page for the SHP atlas, writable with
     /// `Queue::write_texture`. Its pixels are only the R8 indices: `palette`,
     /// the atlas's palette rows, takes the colour binding, and each instance's
@@ -2115,6 +2996,7 @@ impl BatchRenderer {
                 view,
                 width,
                 height,
+                own_cover: false,
             },
             indices,
         )
@@ -2147,6 +3029,7 @@ impl BatchRenderer {
             source_indices: source_indices.clone(),
             width,
             height,
+            own_cover: false,
         }
     }
 
@@ -2215,6 +3098,21 @@ impl BatchRenderer {
             house.unwrap_or(&self.default_source_house),
             &self.picture_ramps_view,
         )
+    }
+
+    /// [`Self::create_picture_hd_binding`] of an overlay or bridge page's HD
+    /// art twin (`hd_terrain::RgbaTwin`). `own_cover`: its pictures bring their
+    /// own outline, which `sprite_source.wgsl` (`source_cover`) learns from the
+    /// house layer, as these pages have no house colour.
+    pub fn create_twin_binding(
+        &self,
+        device: &wgpu::Device,
+        color: &wgpu::TextureView,
+        indices: &wgpu::TextureView,
+        own_cover: bool,
+    ) -> wgpu::BindGroup {
+        let house = own_cover.then_some(&self.own_cover_house);
+        self.create_picture_hd_binding(device, color, indices, house)
     }
 
     /// VERA-only, experimental (`docs/en/picture-model-art.md`): store `strip`,
@@ -2309,21 +3207,63 @@ impl BatchRenderer {
         source: Option<&crate::render::shroud_buffer::ShroudBuffer>,
     ) {
         let source = source.map(|source| source.gpu_source());
-        if self.bound_shroud_view.as_ref() == source.map(|(view, _)| view) {
+        if self.bound_shroud.as_ref().map(|(v, _)| v) == source.map(|(view, _)| view) {
             return;
         }
-        self.camera_bind_group = if let Some((view, uniform)) = source {
-            camera_group(
-                device,
-                &self.camera_bind_group_layout,
-                &self.camera_buffer,
-                view,
-                uniform,
-            )
-        } else {
-            self.surface_camera_bind_group.clone()
-        };
-        self.bound_shroud_view = source.map(|(view, _)| view.clone());
+        self.bound_shroud = source.map(|(view, uniform)| (view.clone(), uniform.clone()));
+        self.rebuild_camera_bind_group(device);
+    }
+
+    /// Select the smooth sub-cell lepton lightmap on the world camera bind
+    /// group, independently of shroud binding so full-visibility/sandbox views
+    /// still sample live smooth lighting.
+    pub fn bind_smooth_lightmap(
+        &mut self,
+        device: &wgpu::Device,
+        source: Option<&crate::render::smooth_lightmap::SmoothLightmap>,
+    ) {
+        let next_id = source
+            .filter(|lm| lm.is_enabled())
+            .map(|lm| lm.view_id());
+        if self.bound_smooth_light.as_ref().map(|(_, _, _, id)| *id) == next_id {
+            return;
+        }
+        self.bound_smooth_light = source.filter(|lm| lm.is_enabled()).map(|lm| {
+            let (view, sampler, uniform, id) = lm.gpu_source();
+            (view.clone(), sampler.clone(), uniform.clone(), id)
+        });
+        self.rebuild_camera_bind_group(device);
+    }
+
+    fn rebuild_camera_bind_group(&mut self, device: &wgpu::Device) {
+        if self.bound_shroud.is_none() && self.bound_smooth_light.is_none() {
+            self.camera_bind_group = self.surface_camera_bind_group.clone();
+            return;
+        }
+        let (a_view, a_uniform) = self
+            .bound_shroud
+            .as_ref()
+            .map_or((&self.neutral_a.0, &self.neutral_a.1), |(v, u)| (v, u));
+        let (lm_view, lm_sampler, lm_uniform) = self.bound_smooth_light.as_ref().map_or(
+            (
+                &self.neutral_smooth_light.view,
+                &self.neutral_smooth_light.sampler,
+                &self.neutral_smooth_light.uniform,
+            ),
+            |(v, s, u, _)| (v, s, u),
+        );
+        self.camera_bind_group = camera_group(
+            device,
+            &self.camera_bind_group_layout,
+            &self.camera_buffer,
+            a_view,
+            a_uniform,
+            lm_view,
+            lm_sampler,
+            lm_uniform,
+            &self.voxel_depth,
+            &self.voxel_shapes,
+        );
     }
 
     /// Update the camera uniform with current viewport size and scroll position.
@@ -2400,9 +3340,13 @@ impl BatchRenderer {
         ui_zoom: f32,
         depth_axis: DepthAxis,
     ) {
-        // Round camera to integer pixels — sub-pixel camera offsets cause
-        // visible seams between adjacent terrain tiles.
-        let cam = [camera_x.round(), camera_y.round()];
+        // Round camera to integer world pixels so adjacent terrain tiles,
+        // native Z rows and the A plane stay on one exact world lattice. When
+        // zoomed in (`zoom > 1.0`), carry the residual as an exact integer
+        // target-pixel shift so zooming and panning move one target pixel at a
+        // time without stepping by whole `zoom`-sized blocks.
+        let cam = [camera_x.round() + 0.0, camera_y.round() + 0.0];
+        let subpixel_offset = camera_subpixel_offset([camera_x, camera_y], cam, zoom);
         // `RA2_DEBUG_DEPTH_VIEW=1`: the Z-tested shaders paint their fragment
         // depth as grey (wrapping every 128 world rows) instead of colour.
         static DEBUG_DEPTH_VIEW: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
@@ -2423,6 +3367,7 @@ impl BatchRenderer {
 
             native_z_origin_y: 0.0,
             native_z_pan: 0.0,
+            subpixel_offset,
         };
         self.write_cameras(queue, uniform, ui_zoom);
     }
@@ -2477,13 +3422,18 @@ impl BatchRenderer {
             &buffer,
             &self.neutral_a.0,
             &self.neutral_a.1,
+            &self.neutral_smooth_light.view,
+            &self.neutral_smooth_light.sampler,
+            &self.neutral_smooth_light.uniform,
+            &self.voxel_depth,
+            &self.voxel_shapes,
         );
         (buffer, group)
     }
 
     /// A world projection at `zoom` (the world camera's) for the zoomed
-    /// frame's health strips (`docs/en/zoom-one-pass.md`), already placed on the
-    /// frame's pixel lattice; they draw through `vs_frame`, unsnapped.
+    /// frame's health strips (`docs/en/zoom-one-pass.md`). Their common
+    /// origin is already aligned, so `vs_frame` preserves local offsets.
     /// Separate bindings keep E00's live A lookup and 600's neutral A; queue
     /// writes must not change the camera used by already encoded passes. Bind
     /// groups retain their uniform buffer.
@@ -2495,6 +3445,7 @@ impl BatchRenderer {
     ) -> [wgpu::BindGroup; 2] {
         let uniform = CameraUniform {
             zoom,
+            subpixel_offset: self.camera_uniform().subpixel_offset,
             ..self.ui_camera_uniform()
         };
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -2508,6 +3459,11 @@ impl BatchRenderer {
             &buffer,
             &self.neutral_a.0,
             &self.neutral_a.1,
+            &self.neutral_smooth_light.view,
+            &self.neutral_smooth_light.sampler,
+            &self.neutral_smooth_light.uniform,
+            &self.voxel_depth,
+            &self.voxel_shapes,
         );
         let world = if let Some(shroud) = shroud {
             let (view, source) = shroud.gpu_source();
@@ -2517,6 +3473,11 @@ impl BatchRenderer {
                 &buffer,
                 view,
                 source,
+                &self.neutral_smooth_light.view,
+                &self.neutral_smooth_light.sampler,
+                &self.neutral_smooth_light.uniform,
+                &self.voxel_depth,
+                &self.voxel_shapes,
             )
         } else {
             neutral.clone()
@@ -2586,6 +3547,31 @@ impl BatchRenderer {
         count: u32,
         render_z: crate::render::tactical_draw_plan::RenderZPolicy,
     ) {
+        let mut state = SpritePassState::default();
+        self.draw_voxel_sprites_range_cached(
+            render_pass,
+            &mut state,
+            atlas,
+            palette_bind_group,
+            buffer,
+            start,
+            count,
+            render_z,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_voxel_sprites_range_cached<'a>(
+        &'a self,
+        render_pass: &mut wgpu::RenderPass<'a>,
+        state: &mut SpritePassState,
+        atlas: &'a BatchTexture,
+        palette_bind_group: &'a wgpu::BindGroup,
+        buffer: &'a wgpu::Buffer,
+        start: u32,
+        count: u32,
+        render_z: crate::render::tactical_draw_plan::RenderZPolicy,
+    ) {
         if count == 0 {
             return;
         }
@@ -2594,12 +3580,104 @@ impl BatchRenderer {
         } else {
             &self.voxel_sprite_pipeline
         };
-        render_pass.set_pipeline(pipeline);
-        render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
-        render_pass.set_bind_group(1, &atlas.bind_group, &[]);
-        render_pass.set_bind_group(2, palette_bind_group, &[]);
-        render_pass.set_vertex_buffer(0, buffer.slice(..));
+        state.bind(
+            render_pass,
+            1,
+            pipeline,
+            &self.camera_bind_group,
+            &atlas.bind_group,
+            Some(palette_bind_group),
+            buffer,
+        );
         render_pass.draw(0..6, start..start + count);
+    }
+
+    /// Write the last visible body at each pixel of a read-only layer.
+    /// These two passes use the same atlas, camera, scissor and live Z.
+    #[allow(clippy::too_many_arguments)]
+    pub fn mark_voxel_bodies<'a>(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        coverage: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+        [x, y, width, height]: [u32; 4],
+        palette: &wgpu::BindGroup,
+        buffer: &wgpu::Buffer,
+        groups: impl IntoIterator<Item = (&'a BatchTexture, std::ops::Range<u32>)>,
+    ) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Visible unit bodies"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: coverage,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth,
+                stencil_ops: None,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                }),
+            }),
+            ..Default::default()
+        });
+        pass.set_scissor_rect(x, y, width, height);
+        pass.set_pipeline(&self.voxel_coverage_pipeline);
+        pass.set_bind_group(0, &self.camera_bind_group, &[]);
+        pass.set_bind_group(2, palette, &[]);
+        pass.set_vertex_buffer(0, buffer.slice(..));
+        for (page, units) in groups {
+            pass.set_bind_group(1, &page.bind_group, &[]);
+            pass.draw(0..3 * 6, units);
+        }
+    }
+
+    pub fn draw_visible_voxels(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        atlas: &BatchTexture,
+        palette: &wgpu::BindGroup,
+        buffer: &wgpu::Buffer,
+        units: std::ops::Range<u32>,
+        snapshot: &wgpu::BindGroup,
+    ) {
+        pass.set_pipeline(&self.voxel_visible_pipeline);
+        pass.set_bind_group(0, &self.camera_bind_group, &[]);
+        pass.set_bind_group(1, &atlas.bind_group, &[]);
+        pass.set_bind_group(2, palette, &[]);
+        pass.set_bind_group(3, snapshot, &[]);
+        pass.set_vertex_buffer(0, buffer.slice(..));
+        pass.draw(0..4 * 6, units);
+    }
+
+    /// One contiguous instance expands to up to four quads in the original
+    /// order, without changing depth writes or the palette bindings.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_voxel_groups<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        state: &mut SpritePassState,
+        atlas: &'a BatchTexture,
+        palette: &'a wgpu::BindGroup,
+        buffer: &'a wgpu::Buffer,
+        start: u32,
+        count: u32,
+    ) {
+        state.bind(
+            pass,
+            1,
+            &self.voxel_group_pipeline,
+            &self.camera_bind_group,
+            &atlas.bind_group,
+            Some(palette),
+            buffer,
+        );
+        pass.draw(0..4 * 6, start..start + count);
     }
 
     /// Access the camera bind group for use by external pipelines (e.g., fog shader).
@@ -2630,6 +3708,10 @@ impl BatchRenderer {
     /// voxel sprite pipeline reads at group 2.
     pub fn voxel_palette_bind_group_layout(&self) -> &wgpu::BindGroupLayout {
         &self.voxel_palette_bind_group_layout
+    }
+
+    pub(super) fn snapshot_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.snapshot_layout
     }
 
     /// Access the camera bind group layout so external pipelines can share it.
@@ -2664,26 +3746,44 @@ impl BatchRenderer {
         height: u32,
         filter: wgpu::FilterMode,
     ) -> (wgpu::Texture, BatchTexture) {
+        let descriptor = wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
+            label: Some("Updatable Batch Texture"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        };
+        #[cfg(not(target_os = "horizon"))]
         let texture: wgpu::Texture = device.create_texture_with_data(
             queue,
-            &wgpu::TextureDescriptor {
-                texture_binding_view_dimension: None,
-                label: Some("Updatable Batch Texture"),
-                size: wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8UnormSrgb,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            },
+            &descriptor,
             wgpu::util::TextureDataOrder::LayerMajor,
             rgba_data,
         );
+        #[cfg(target_os = "horizon")]
+        let texture: wgpu::Texture = {
+            let texture = device.create_texture(&descriptor);
+            write_texture_level_chunked_horizon(
+                device,
+                queue,
+                &texture,
+                0,
+                width,
+                height,
+                4,
+                rgba_data,
+                "Updatable Batch Texture",
+            );
+            texture
+        };
         let batch_tex = self.updatable_batch_texture(device, &texture, width, height, filter);
         (texture, batch_tex)
     }
@@ -2768,6 +3868,7 @@ impl BatchRenderer {
             source_indices: self.default_source_indices.clone(),
             width,
             height,
+            own_cover: false,
         }
     }
 
@@ -2824,6 +3925,72 @@ impl BatchRenderer {
                     binding: 2,
                     resource: wgpu::BindingResource::TextureView(depth_view),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&self.default_source_ramps),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: self.default_zdepth_mip_uniform.as_entire_binding(),
+                },
+            ],
+        })
+    }
+
+    /// Create a mipmapped bind group for the Z-depth terrain pipeline:
+    /// encoded `color_view` for exact 100%/zoomed-in reads and crisp cutouts,
+    /// `mip_view` (`Rgba8UnormSrgb`) sampled linearly below 100% zoom, and the
+    /// parallel R8 `depth_view`.
+    pub fn create_zdepth_mip_bind_group_on_device(
+        &self,
+        device: &wgpu::Device,
+        color_view: &wgpu::TextureView,
+        mip_view: &wgpu::TextureView,
+        depth_view: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        // The shader selects integer mip levels and performs its own per-level
+        // clamped trilinear blend, so mipmap_filter stays Nearest to prevent any
+        // cross-level hardware blend across tile slot bounds.
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("ZDepth Mip Sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        let max_lod = mip_view.texture().mip_level_count().saturating_sub(1) as f32;
+        let mip_uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ZDepth Mip Uniform"),
+            contents: bytemuck::cast_slice(&[max_lod, 0.0, 0.0, 0.0]),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ZDepth Mip Bind Group"),
+            layout: &self.zdepth_texture_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(color_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(depth_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(mip_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: mip_uniform.as_entire_binding(),
+                },
             ],
         })
     }
@@ -2855,6 +4022,14 @@ impl BatchRenderer {
                     binding: 2,
                     resource: wgpu::BindingResource::TextureView(depth_view),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&self.default_source_ramps),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: self.default_zdepth_mip_uniform.as_entire_binding(),
+                },
             ],
         })
     }
@@ -2871,6 +4046,36 @@ impl BatchRenderer {
         count: u32,
     ) {
         self.draw_zdepth_range(render_pass, bind_group, buffer, 0..count);
+    }
+
+    /// What makes the ground draw's pipeline with HD art's materials.
+    pub fn ground_pipeline_maker(&self) -> GroundPipelineMaker {
+        GroundPipelineMaker {
+            camera: self.camera_bind_group_layout.clone(),
+            tiles: self.zdepth_texture_bind_group_layout.clone(),
+            format: self.surface_format,
+        }
+    }
+
+    /// [`Self::draw_zdepth_range`] through HD art's `ground` pipeline, with
+    /// its materials bound (`hd_ground::HdGround::draw`).
+    pub fn draw_ground_range<'a>(
+        &'a self,
+        render_pass: &mut wgpu::RenderPass<'a>,
+        (pipeline, materials): (&'a wgpu::RenderPipeline, &'a wgpu::BindGroup),
+        bind_group: &'a wgpu::BindGroup,
+        buffer: &'a wgpu::Buffer,
+        range: std::ops::Range<u32>,
+    ) {
+        if range.is_empty() {
+            return;
+        }
+        render_pass.set_pipeline(pipeline);
+        render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
+        render_pass.set_bind_group(1, bind_group, &[]);
+        render_pass.set_bind_group(2, materials, &[]);
+        render_pass.set_vertex_buffer(0, buffer.slice(..));
+        render_pass.draw(0..6, range);
     }
 
     /// [`Self::draw_with_buffer_zdepth`] for the instances in `range`.
@@ -3148,12 +4353,49 @@ impl BatchRenderer {
         count: u32,
         write: bool,
     ) {
+        let mut state = SpritePassState::default();
+        self.draw_zsprite_range_cached(
+            render_pass,
+            &mut state,
+            texture,
+            zshape,
+            buffer,
+            start,
+            count,
+            write,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_zsprite_range_cached<'a>(
+        &'a self,
+        render_pass: &mut wgpu::RenderPass<'a>,
+        state: &mut SpritePassState,
+        texture: &'a BatchTexture,
+        zshape: &'a wgpu::BindGroup,
+        buffer: &'a wgpu::Buffer,
+        start: u32,
+        count: u32,
+        write: bool,
+    ) {
+        if count == 0 {
+            return;
+        }
         let pipeline = if write {
             &self.zsprite_write_pipeline
         } else {
             &self.zsprite_read_pipeline
         };
-        self.draw_zsprites(render_pass, pipeline, texture, zshape, buffer, start, count);
+        state.bind(
+            render_pass,
+            2,
+            pipeline,
+            &self.camera_bind_group,
+            &texture.bind_group,
+            Some(zshape),
+            buffer,
+        );
+        render_pass.draw(0..6, start..start + count);
     }
 
     /// [`Self::draw_zsprite_range`] of opaque bodies inside a depth-tested
@@ -3217,6 +4459,30 @@ impl BatchRenderer {
             start,
             count,
         );
+    }
+
+    pub fn draw_passthrough_range_cached<'a>(
+        &'a self,
+        render_pass: &mut wgpu::RenderPass<'a>,
+        state: &mut SpritePassState,
+        texture: &'a BatchTexture,
+        buffer: &'a wgpu::Buffer,
+        start: u32,
+        count: u32,
+    ) {
+        if count == 0 {
+            return;
+        }
+        state.bind(
+            render_pass,
+            3,
+            &self.overlay_passthrough_pipeline,
+            &self.camera_bind_group,
+            &texture.bind_group,
+            None,
+            buffer,
+        );
+        render_pass.draw(0..6, start..start + count);
     }
 
     /// [`Self::draw_passthrough_range_bound`] for instances already placed
@@ -3311,6 +4577,65 @@ impl BatchRenderer {
     }
 }
 
+/// A ground draw's pipeline: `shader`'s `vs_main` and `fs_main` over sprite
+/// instances, writing the fragment's own depth.
+fn zdepth_pipeline(
+    device: &wgpu::Device,
+    label: &str,
+    shader: &str,
+    layouts: &[Option<&wgpu::BindGroupLayout>],
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(shader.into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some(label),
+        bind_group_layouts: layouts,
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: Some("vs_main"),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: INSTANCE_STRIDE,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &SPRITE_INSTANCE_ATTRIBUTES,
+            })],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fs_main"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: Some(true),
+            // `TMP_TileBlitter @ 0x00547CF0`: `base + zdata <= zbuf`.
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
 /// The UI camera for a world camera: zoom 1, and never the debug depth view.
 /// The sampler of an HD twin (`docs/en/zoom-one-pass.md`): linear within and
 /// between its levels, clamped at its edges.
@@ -3334,6 +4659,7 @@ fn ui_camera(world: CameraUniform, zoom: f32) -> CameraUniform {
     CameraUniform {
         zoom,
         _pad: 0.0,
+        subpixel_offset: [0.0, 0.0],
         ..world
     }
 }
@@ -3350,11 +4676,7 @@ fn stroke_pipeline(
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("Surface strokes"),
         source: wgpu::ShaderSource::Wgsl(
-            crate::render::webgl::camera_source(
-                device,
-                crate::render::tactical_shader::world_source(SURFACE_STROKE_SHADER),
-            )
-            .into(),
+            crate::render::tactical_shader::world_source(SURFACE_STROKE_SHADER).into(),
         ),
     });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -3410,15 +4732,21 @@ fn stroke_pipeline(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn camera_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     camera: &wgpu::Buffer,
     a: &wgpu::TextureView,
     source: &wgpu::Buffer,
+    smooth_lightmap: &wgpu::TextureView,
+    smooth_sampler: &wgpu::Sampler,
+    smooth_params: &wgpu::Buffer,
+    voxel_depth: &wgpu::TextureView,
+    voxel_shapes: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("Camera and tactical A source"),
+        label: Some("Camera, tactical A, and smooth lightmap"),
         layout,
         entries: &[
             wgpu::BindGroupEntry {
@@ -3433,6 +4761,26 @@ fn camera_group(
                 binding: 2,
                 resource: source.as_entire_binding(),
             },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(smooth_lightmap),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::Sampler(smooth_sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: smooth_params.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: wgpu::BindingResource::TextureView(voxel_depth),
+            },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: wgpu::BindingResource::TextureView(voxel_shapes),
+            },
         ],
     })
 }
@@ -3440,6 +4788,22 @@ fn camera_group(
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn horizon_uploads_cover_whole_rows_and_reject_short_levels() {
+        let bands = |row, height, len| {
+            horizon_upload_bands(row, height, len).map(|ranges| ranges.collect::<Vec<_>>())
+        };
+        assert_eq!(bands(1, 1, 1), Some(vec![0..1]));
+        assert_eq!(bands(4096, 512, 2 << 20), Some(vec![0..512]));
+        assert_eq!(
+            bands(16_384, 257, 16_384 * 257),
+            Some(vec![0..128, 128..256, 256..257])
+        );
+        assert_eq!(bands(16_384, 257, 16_384 * 257 - 1), None);
+        assert_eq!(bands(0, 1, 0), None);
+        assert_eq!(bands(4, 0, 0), None);
+    }
 
     #[test]
     fn a_stream_only_following_its_camera_shows_the_same_picture() {
@@ -3457,5 +4821,64 @@ mod tests {
         assert!(!followed(&[quad(110.0, 20.0, 1.0)]));
         assert!(!followed(&[quad(135.0, 17.0, 0.5)]));
         assert!(!followed(&[]));
+    }
+
+    #[test]
+    fn camera_subpixel_offset_glides_one_pixel_across_half_world_crossings() {
+        for zoom in [0.25_f32, 0.5, 0.99, 1.0] {
+            let off = camera_subpixel_offset([300.49, 200.51], [300.0, 201.0], zoom);
+            assert_eq!(off, [0.0, 0.0]);
+            assert_eq!(off[0].to_bits(), 0);
+            assert_eq!(off[1].to_bits(), 0);
+        }
+        // Negative tiny residuals normalize -0.0 to +0.0 so byte equality stays stable.
+        let near_zero = camera_subpixel_offset([300.001, 200.001], [300.0, 200.0], 2.0);
+        assert_eq!(near_zero[0].to_bits(), 0);
+        assert_eq!(near_zero[1].to_bits(), 0);
+
+        let world = 350.0_f32;
+        for zoom in [
+            1.03_f32, 1.15, 1.25, 1.5, 1.99, 2.0, 2.01, 2.37, 2.99, 3.0, 3.03, 3.5, 3.99, 4.0,
+        ] {
+            for start in [300.0_f32, -302.0] {
+                let mut prev_projected: Option<f32> = None;
+                for step in 0..=2000 {
+                    let cam = start + step as f32 * 0.001;
+                    let rounded = cam.round() + 0.0;
+                    let [sub, _] = camera_subpixel_offset([cam, 0.0], [rounded, 0.0], zoom);
+                    assert_eq!(sub.fract(), 0.0, "offset must stay an exact target integer");
+                    let projected = (world - rounded) * zoom + sub;
+                    let exact = (world - cam) * zoom;
+                    assert!(
+                        (projected - exact).abs() <= 1.001,
+                        "zoom={zoom} cam={cam}: projected={projected} drifted from exact={exact}"
+                    );
+                    if let Some(prev) = prev_projected {
+                        let drop = prev - projected;
+                        assert!(
+                            (-1e-4..=1.005).contains(&drop),
+                            "zoom={zoom} cam={cam}: non-monotonic or oversized step drop={drop} (prev={prev}, now={projected})"
+                        );
+                    }
+                    prev_projected = Some(projected);
+                }
+            }
+        }
+
+        let world_cam = CameraUniform {
+            screen_size: [1280.0, 720.0],
+            camera_pos: [301.0, 200.0],
+            zoom: 3.0,
+            world_origin_y: 0.0,
+            world_height: 100.0,
+            _pad: 1.0,
+            native_z_origin_y: 0.0,
+            native_z_pan: 0.0,
+            subpixel_offset: [2.0, -1.0],
+        };
+        let ui = ui_camera(world_cam, 1.5);
+        assert_eq!(ui.zoom, 1.5);
+        assert_eq!(ui._pad, 0.0);
+        assert_eq!(ui.subpixel_offset, [0.0, 0.0]);
     }
 }

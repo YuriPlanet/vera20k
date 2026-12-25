@@ -19,7 +19,12 @@ mod hunt_mission;
 mod idle_entry;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use idle_entry::record_idle_calls_for_test;
-pub(crate) use idle_entry::{IdleEntry, enter_idle_mode_for, enter_idle_mode_with};
+pub(crate) use idle_entry::{
+    IdleEntry, enter_idle_mode_for, enter_idle_mode_with, return_to_airfield,
+};
+
+pub use vera20k_sim_world::sim::aircraft::aircraft_state::MissionOnly;
+
 pub(crate) mod landing_base;
 mod leave_map;
 pub(crate) mod move_mission;
@@ -64,46 +69,6 @@ pub(crate) use leave_map::aircraft_may_leave_map;
 pub(crate) use leave_map::remove_aircraft_off_map;
 use std::ops::ControlFlow;
 pub(crate) use trailer::emit_aircraft_trailer;
-
-/// Techno `+0x3D4` (VERA name; the native name is unconfirmed): the object
-/// was placed for a mission rather than for its owner to command. The
-/// constructor clears it (`0x006F2F55`); Aircraft UnLimbo writes the stock
-/// Selectable/Landable/camera answer, or Phobos `IsALoaner` when authored,
-/// and every other writer only sets it ([`Self::mark`]):
-/// - `AircraftClass::Unlimbo` (`0x004143EB`), for a type that is not
-///   `Selectable=`, not `Landable=` or whose weapon 0 is a Camera;
-/// - the reinforcement spawners, `TeamTypeClass::SpawnReinforcements`
-///   (`0x0065DBF2`, the drop pod plane) and `CreateReinforcementMembers`
-///   (`0x0065DFA1`, an air transport with an unload script);
-/// - `HouseClass::SendParadropPlanes` (`0x0065E6BE`) and `SendSpyPlanes`
-///   (`0x0065EB10`).
-///
-/// `Create_Air_Reinforcement` (`0x0065E8FF`) sets it for AirstrikeClass's
-/// planes too. Never infer the flag from the
-/// current type, mission, cargo or `+0x3D5`. The aircraft missions read it
-/// to leave the map, and the ordinary click action (`0x00692766`) reads it;
-/// forced `ObjectSelect @ 0x005F4578` has a separate vt+0xA0 prerequisite.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub struct MissionOnly(bool);
-
-impl MissionOnly {
-    /// Whether the object is mission-only.
-    pub(crate) const fn get(self) -> bool {
-        self.0
-    }
-
-    /// Mark the object mission-only, for the rest of its life.
-    pub fn mark(&mut self) {
-        self.0 = true;
-    }
-
-    /// Apply an authored `IsALoaner` at UnLimbo. `no` must clear the stock
-    /// determination as well as `yes` setting it.
-    pub(crate) fn apply_is_a_loaner(&mut self, value: bool) {
-        self.0 = value;
-    }
-}
 
 /// Batch driver for fixtures that dispatch every aircraft without the live
 /// object pass, returning the aircraft whose visit was a strike. Production
@@ -505,7 +470,19 @@ fn attack_visit(
             )
         }
         3 => {
+            let bomb_ready = sim.flight_bomb_run(id, rules).and_then(|run| {
+                run.ready_to_drop(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.substrate.voxel_anims,
+                    &sim.terrain_objects,
+                    sim.map.resolved_terrain.as_ref(),
+                    id,
+                    rules,
+                )
+            });
             let state = match aircraft_approach(
+                bomb_ready,
                 &sim.substrate.entities,
                 &mut sim.substrate.call_follow_ups,
                 &sim.interner,
@@ -518,6 +495,12 @@ fn attack_visit(
                 rules,
             ) {
                 ControlFlow::Break(state) => state,
+                // The flight controller steers the dive. Passing the edge
+                // of a building cannot authorize an off-course release.
+                ControlFlow::Continue(_) if bomb_ready == Some(false) => {
+                    sim.apply_call_follow_ups(rules, frame_effects);
+                    3
+                }
                 ControlFlow::Continue(target) => {
                     sim.apply_call_follow_ups(rules, frame_effects);
                     let state = aircraft_approach_face(

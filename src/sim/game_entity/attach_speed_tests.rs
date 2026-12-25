@@ -91,7 +91,7 @@ fn area_damage_attaches_the_warheads_ares_effect() {
             .seldom
             .ares
             .attach_effects
-            .entries
+            .entries()
             .len(),
         1,
         "the area detonation recorded the warhead's AttachEffect"
@@ -355,9 +355,9 @@ fn attached_speed_native_histories_include_crates_refresh_expiry_and_discard() {
                         .seldom
                         .ares
                         .attach_effects
-                        .entries
+                        .entries()
                         .iter()
-                        .map(|e| e.remaining)
+                        .map(|e| e.remaining())
                         .collect::<Vec<_>>()
                 ),
                 step["remaining"],
@@ -405,8 +405,8 @@ fn attached_speed_parent_bullet_reaches_drive_and_validated_snapshot() {
             .seldom
             .ares
             .attach_effects
-            .entries[0]
-            .remaining,
+            .entries()[0]
+            .remaining(),
         60
     );
     assert_eq!(
@@ -492,8 +492,8 @@ fn attached_speed_parent_bullet_reaches_drive_and_validated_snapshot() {
                         .seldom
                         .ares
                         .attach_effects
-                        .entries[0]
-                        .remaining,
+                        .entries()[0]
+                        .remaining(),
                     60 - visit as i32,
                     "one attachment update per admitted Drive visit"
                 );
@@ -519,8 +519,8 @@ fn attached_speed_parent_bullet_reaches_drive_and_validated_snapshot() {
             .seldom
             .ares
             .attach_effects
-            .entries[0]
-            .remaining,
+            .entries()[0]
+            .remaining(),
         44
     );
 }
