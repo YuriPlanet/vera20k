@@ -377,6 +377,11 @@ struct CallOutput {
 }
 
 impl UiModules {
+    /// Native panel actions and mod UI actions share the same message limits.
+    pub fn try_mod_message(&mut self, frame: u32, send: impl FnOnce() -> bool) -> bool {
+        self.local.try_message_slot(Source::Mod, frame, send)
+    }
+
     /// Visible drawers in frame pixels. Decorative overlays do not claim a dock.
     pub(crate) fn panel_rects<'a>(
         &'a self,

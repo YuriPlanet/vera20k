@@ -1060,6 +1060,7 @@ fn advance_in_game_runtime_mode(
         return false;
     }
     if !replaying && !state.match_state.is_watching() {
+        crate::app::input_driver::issue_flight_orders(&mut state.match_state);
         let mut sounds = UiSounds::default();
         let rules_source = crate::app::shell_rules::RulesSource::of(
             state.frontend.chrome.shell_route(),

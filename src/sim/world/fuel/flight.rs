@@ -256,10 +256,14 @@ impl Simulation {
             core.status().on_bridge(),
             self.map.resolved_terrain.as_ref(),
         ) > 0;
+        let holder = Holder::Object(id);
+        let locked = plane.module_ignores_orders();
         if airborne && !tick {
+            if locked && self.ext_modules.vars().read(keys.recall, Some(holder)).0 != 0 {
+                self.set_module_var(keys.recall, holder, 0);
+            }
             return true;
         }
-        let holder = Holder::Object(id);
         let vars = self.ext_modules.vars();
         let read = |key| vars.read(key, Some(holder)).0;
         let used = read(keys.used).clamp(0, FULL);
@@ -272,12 +276,9 @@ impl Simulation {
             let load = panel(vars, keys, plane, ty, rules);
             if let Some(load) = load
                 && load.loaded != load.next
-                && !plane.module_ignores_orders()
+                && !locked
             {
                 self.fit_flight_load(id, ty, load.next, rules, effects);
-            }
-            if recall {
-                self.set_module_var(keys.recall, holder, 0);
             }
             let left = if tick {
                 (used - FULL / 20).max(0)
@@ -326,7 +327,7 @@ impl Simulation {
                         .filter_map(to_pad)
                         .min()
                 });
-            let returning = recall
+            let returning = (recall && !locked)
                 || matches!(flow, FuelFlow::Returning | FuelFlow::Holding)
                 || needs_return(spent, range, distance);
             let signal = if entering {
@@ -343,6 +344,9 @@ impl Simulation {
             };
             (spent, signal)
         };
+        if recall && (!airborne || locked) {
+            self.set_module_var(keys.recall, holder, 0);
+        }
         if new_used != used {
             self.set_module_var(keys.used, holder, new_used);
         }
@@ -373,8 +377,7 @@ mod tests {
         assert!(needs_return(FULL, range, None));
     }
 
-    #[test]
-    fn only_the_docked_human_jet_swaps_weapons_and_refuels() {
+    fn flight_fixture() -> (Simulation, RuleSet, u64, u64) {
         let mut ini = clear_ground_ini(concat!(
             "[AircraftTypes]\n0=ORCA\n[BuildingTypes]\n0=GAAIRC\n",
             "[GAAIRC]\nStrength=600\nHelipad=yes\nUnitReload=yes\nNumberOfDocks=4\n",
@@ -383,6 +386,7 @@ mod tests {
             "Locomotor={4A582746-9839-11D1-B709-00A024DDAFD1}\n",
             "[Ground]\nDamage=20\nProjectile=GroundShot\nRange=6\n[GroundShot]\nROT=60\n",
             "[AAHeatSeeker]\nAA=yes\nAG=no\nROT=80\n",
+            "[Warheads]\n0=C4\n[C4]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
         ));
         // As with the mod's include list, apply aircraft additions as an
         // overlay. Duplicate sections in a single INI keep the first entry.
@@ -412,6 +416,116 @@ mod tests {
         sim.ext_modules_mut()
             .declare_vars(std::iter::once((ModuleSource::Mod, vars.as_slice())));
         assert!(sim.flight_panel(ai, &rules).is_none());
+        (sim, rules, pad, jet)
+    }
+
+    #[test]
+    fn airfield_destruction_releases_inbound_flights_but_still_destroys_parked_jets() {
+        use crate::sim::combat::{
+            EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags, world_receiver,
+        };
+        let (mut sim, rules, pad, jet) = flight_fixture();
+        let parked = sim
+            .spawn_object("ORCA", "Americans", 11, 10, 0, &rules)
+            .unwrap();
+        sim.substrate
+            .entities
+            .get_mut(jet)
+            .unwrap()
+            .position
+            .set_exact_z_leptons_for_test(Some(1500));
+        for id in [jet, parked] {
+            sim.substrate
+                .entities
+                .get_mut(id)
+                .unwrap()
+                .seldom
+                .radio_contacts
+                .insert(pad)
+                .unwrap();
+            sim.substrate
+                .entities
+                .get_mut(pad)
+                .unwrap()
+                .seldom
+                .radio_contacts
+                .insert(id)
+                .unwrap();
+        }
+        let event = EntityDamageEvent::direct_receiver(
+            pad,
+            2000,
+            0,
+            RAD_NO_ATTACKER,
+            None,
+            sim.interner.intern("C4"),
+            ReceiverCallFlags {
+                ignore_defenses: true,
+                arg6: true,
+            },
+        );
+        world_receiver::commit_entities(
+            &mut sim,
+            &mut world_receiver::ReceiverRun::default(),
+            &[event],
+            None,
+            &rules,
+            Some(crate::sim::tiberium::test_support::overlay_registry()),
+            &mut Vec::new(),
+        );
+        assert!(!sim.substrate.entities.is_alive(pad));
+        assert!(!sim.substrate.entities.is_alive(parked));
+        assert!(sim.substrate.entities.is_alive(jet));
+        let flying = sim.substrate.entities.get(jet).unwrap();
+        assert!(!flying.crash.is_crashing());
+        assert!(!flying.seldom.radio_contacts.contains(pad));
+    }
+
+    #[test]
+    fn locked_jet_discards_manual_recall_but_respects_the_fuel_reserve() {
+        let (mut sim, rules, _, jet) = flight_fixture();
+        sim.substrate
+            .entities
+            .get_mut(jet)
+            .unwrap()
+            .position
+            .set_exact_z_leptons_for_test(Some(1500));
+        let keys = FlightKeys::bind(sim.ext_modules.vars()).unwrap();
+        let holder = Holder::Object(jet);
+        let mut effects = FrameEffects::default();
+        sim.add_module_modifier(
+            &rules,
+            &mut effects,
+            Modifier {
+                target: jet,
+                stat: Stat::IgnoreOrders,
+                op: ModifierOp::Override,
+                value: 1,
+                expires: None,
+                source: 0,
+                group: 99,
+                origin: ModuleSource::Mod,
+            },
+        )
+        .unwrap();
+        sim.set_module_var(keys.recall, holder, 1);
+        sim.session.set_binary_frame_for_test(INTERVAL);
+        sim.service_flight(jet, &rules, &mut effects);
+        let read = |sim: &Simulation, key| sim.ext_modules.vars().read(key, Some(holder)).0;
+        assert_eq!(read(&sim, keys.recall), 0);
+        assert_eq!(read(&sim, keys.flow), FuelFlow::Idle as i64);
+        sim.set_module_var(keys.used, holder, 900_000);
+        sim.session.set_binary_frame_for_test(2 * INTERVAL);
+        sim.service_flight(jet, &rules, &mut effects);
+        assert!(matches!(
+            FuelFlow::from_var(read(&sim, keys.flow)),
+            FuelFlow::Returning | FuelFlow::Holding
+        ));
+    }
+
+    #[test]
+    fn only_the_docked_human_jet_swaps_weapons_and_refuels() {
+        let (mut sim, rules, pad, jet) = flight_fixture();
         let keys = FlightKeys::bind(sim.ext_modules.vars()).unwrap();
         let holder = Holder::Object(jet);
         let mut effects = FrameEffects::default();

@@ -2082,29 +2082,36 @@ fn take_panel_dispatch(world: &mut MatchState) -> Option<PanelDispatch> {
     }
 }
 
-fn queue_flight_order(world: &mut MatchState, jets: &[u64], order: u8) {
+pub(crate) fn issue_flight_orders(world: &mut MatchState) {
     use crate::app::input::commands::{preferred_command_owner, try_schedule_command};
+    let orders = world.input.flight_orders_mut();
+    if !orders.pending() {
+        return;
+    }
     let Some(owner) = preferred_command_owner(&world.sim_runtime) else {
         return;
     };
-    // A mod message fits 23 creation numbers and a two-byte header.
-    for group in jets.chunks(23) {
-        let mut data = vec![b'F', order];
-        for &id in group {
-            if let Ok(id) = u32::try_from(id) {
-                data.extend(id.to_le_bytes());
-            }
-        }
-        if data.len() > 2 {
+    let Some(runtime) = world.sim_runtime.runtime() else {
+        return;
+    };
+    let clock = runtime.simulation.session();
+    let frame = clock.binary_frame();
+    orders.issue(&owner, clock.tick(), |data| {
+        let submit = || {
             try_schedule_command(
                 &mut world.sim_runtime,
                 &world.match_diagnostics,
                 world.live_network.as_ref(),
                 &owner,
                 crate::sim::command::Command::ModuleMessage { source: 0, data },
-            );
+            )
+            .is_some()
+        };
+        match world.ui_modules.as_mut() {
+            Some(ui) => ui.try_mod_message(frame, submit),
+            None => submit(),
         }
-    }
+    });
 }
 
 fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state: ElementState) {
@@ -2348,7 +2355,13 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                 );
             }
             Some(PanelDispatch::Flight { jets, order }) => {
-                queue_flight_order(&mut state.match_state, &jets, order);
+                let world = &mut state.match_state;
+                if let Some(owner) =
+                    crate::app::input::commands::preferred_command_owner(&world.sim_runtime)
+                {
+                    world.input.flight_orders_mut().enqueue(&owner, &jets, order);
+                    issue_flight_orders(world);
+                }
             }
             Some(PanelDispatch::Hotkey(hotkey)) => {
                 crate::app::in_game_dispatch::hotkeys::dispatch_retail_hotkey(

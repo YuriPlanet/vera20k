@@ -353,7 +353,23 @@ impl Simulation {
             ];
             // `0x00442586`: the truncated length against 0x100.
             let far = d.iter().map(|v| v * v).sum::<i64>() >= 0x100 * 0x100;
-            if far && !helipad {
+            // A returning Extended jet reserves a slot while still flying.
+            // Losing that reservation must not inflict the damage of a
+            // parked plane. Keep the ordinary treatment of ground contacts.
+            let inbound = helipad
+                && self.flight_panel(contact, rules).is_some()
+                && self
+                    .substrate
+                    .entities
+                    .get_with_status(contact)
+                    .is_some_and(|(plane, status)| {
+                        crate::sim::movement::air_movement::current_fly_height(
+                            plane,
+                            status.on_bridge(),
+                            self.map.resolved_terrain.as_ref(),
+                        ) > 0
+                    });
+            if (far && !helipad) || inbound {
                 #[cfg(any(test, feature = "test-support"))]
                 trace_lifecycle_for_test(
                     &mut self.lifecycle_test_events,
