@@ -1041,15 +1041,14 @@ pub(crate) fn keyboard_input(state: &mut AppState, input: KeyboardInput<'_>) {
                 event,
             )
         }
-        KeyboardInput::Cancel => (false, None),
+        KeyboardInput::Cancel | KeyboardInput::ControllerClose(_) => (false, None),
     };
     #[cfg(target_os = "horizon")]
-    if handled {
-        if let Some(close) = close {
-            close_keyboard(state, close);
-        }
-        return;
-    }
+    let input = match (handled, close) {
+        (_, Some(request)) => KeyboardInput::ControllerClose(request),
+        (true, None) => return,
+        (false, None) => input,
+    };
     let Some(parent) = state
         .frontend
         .main_menu
@@ -1100,21 +1099,18 @@ pub(crate) fn keyboard_input(state: &mut AppState, input: KeyboardInput<'_>) {
         &mut state.audio.sfx_player,
         output.sounds,
     );
-    if let Some(close) = output.close {
-        close_keyboard(state, close);
-    }
-}
-
-pub(crate) fn close_keyboard(state: &mut AppState, close: KeyboardCloseRequest) {
-    match close {
-        KeyboardCloseRequest::SlideOutLauncher(exit) => {
+    match output.close {
+        Some(KeyboardCloseRequest::SlideOutLauncher(exit)) => {
             App::leave_shell_dialog_then(
                 state,
                 ShellSlideKind::Keyboard,
                 ShellExitThen::CloseKeyboard(exit),
             );
         }
-        KeyboardCloseRequest::CommitImmediate(exit) => ShellExitThen::CloseKeyboard(exit).run(state),
+        Some(KeyboardCloseRequest::CommitImmediate(exit)) => {
+            ShellExitThen::CloseKeyboard(exit).run(state);
+        }
+        None => {}
     }
 }
 

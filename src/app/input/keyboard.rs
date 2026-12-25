@@ -44,6 +44,9 @@ pub use hotkeys::key_name;
 /// One input of the open page.
 #[derive(Debug, Clone, Copy)]
 pub enum KeyboardInput<'a> {
+    /// A controller page requested the same transition as Keyboard Options.
+    #[cfg(target_os = "horizon")]
+    ControllerClose(KeyboardCloseRequest),
     Key(&'a KeyEvent),
     Move,
     Button(MouseButton, bool),
@@ -599,6 +602,13 @@ pub fn input(
     let mut redraw = false;
     let mut typed = None;
     let events = match (input, surface) {
+        #[cfg(target_os = "horizon")]
+        (KeyboardInput::ControllerClose(close), _) => {
+            return KeyboardOutput {
+                close: Some(close),
+                ..Default::default()
+            };
+        }
         (KeyboardInput::Key(event), _) => {
             let (events, taken) = key_events(page, event);
             typed = (!taken).then_some(event);

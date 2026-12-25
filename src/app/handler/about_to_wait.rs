@@ -252,7 +252,10 @@ impl App {
                 )
             };
             if let Some(close) = close {
-                crate::app::menus_driver::close_keyboard(state, close);
+                crate::app::menus_driver::keyboard_input(
+                    state,
+                    crate::app::input::keyboard::KeyboardInput::ControllerClose(close),
+                );
             }
         }
         // cursor lock: the OS drops the clip on focus loss /
