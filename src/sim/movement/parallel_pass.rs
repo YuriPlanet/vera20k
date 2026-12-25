@@ -785,6 +785,20 @@ impl MovementScratch {
                             deferred.push(idx);
                             continue;
                         }
+                        // Hover's Process wrapper runs complete_pending_order and
+                        // apply_call_follow_ups before hover_process_locomotor. A pure
+                        // Hover step committed ahead of pending call follow-ups or
+                        // earlier deferred movers can miss a destination setter they
+                        // drain (or apply it after this Hover already processed).
+                        if matches!(
+                            update,
+                            PureMove::HoverIdle { .. } | PureMove::HoverMove { .. }
+                        ) && (!follow_ups_clear || !deferred.is_empty())
+                        {
+                            candidate.outcome = Motion::Skipped;
+                            deferred.push(idx);
+                            continue;
+                        }
                         // A Hover step that releases its location claim keeps its slot in the
                         // deferred loop. If an earlier mover may have left call follow-ups,
                         // leave the whole wrapper to the serial loop instead.
@@ -3730,7 +3744,7 @@ fn apply_pure_one(
         }
         PureMove::HoverIdle { step } => {
             let mut applied = false;
-            let Some(()) = entities.edit_movement(slot, id, true, |entity, mut hot| {
+            let Some(()) = entities.edit_movement(slot, id, false, |entity, mut hot| {
                 if let Some(loco) = entity.locomotor.as_mut()
                     && let Some(installed) = loco.hover_runtime_mut()
                 {

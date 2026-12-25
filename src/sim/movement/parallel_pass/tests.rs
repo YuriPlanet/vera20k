@@ -5588,6 +5588,46 @@ fn idle_hover_altitude_is_pure_and_matches_serial() {
 }
 
 #[test]
+fn idle_hover_defers_to_the_serial_wrapper_when_call_follow_ups_are_pending() {
+    let (mut sim, rules, id) = hover_idle_fixture();
+    sim.substrate.call_follow_ups.team_add(0, id);
+    let before = sim
+        .substrate
+        .entities
+        .get(id)
+        .unwrap()
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .hover_runtime()
+        .unwrap()
+        .clone();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![false]);
+    assert_eq!(deferred, vec![0]);
+    assert_eq!(
+        *sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .hover_runtime()
+            .unwrap(),
+        before,
+        "pending follow-ups must leave the idle Hover for the serial wrapper"
+    );
+}
+
+#[test]
 fn moving_hover_stays_deferred() {
     let (mut sim, rules, id) = hover_idle_fixture();
     sim.substrate
@@ -8746,6 +8786,7 @@ fn active_jumpjet_ascend_gate_crossing_away_plans_facing_and_speed_and_matches_s
 #[test]
 fn active_jumpjet_ascend_cruise_claim_plans_air_slot_and_matches_serial() {
     let (mut sim, rules, id) = jumpjet_ascend_cruise_fixture();
+    let initial_layer = sim.display_layers().layer_of(id).unwrap();
     let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
     assert!(sim.substrate.entities.status(id).unwrap().cell_marked());
     assert_eq!(sim.substrate.air_slots.holder(24, 24), None);
@@ -8799,6 +8840,7 @@ fn active_jumpjet_ascend_cruise_claim_plans_air_slot_and_matches_serial() {
         &rules,
         &mut crate::sim::world::FrameEffects::default()
     ));
+    let actual_layer = sim.display_layers().layer_of(id).unwrap();
     let actual = sim.substrate.entities.get(id).unwrap();
     assert_eq!(
         (
@@ -8827,6 +8869,15 @@ fn active_jumpjet_ascend_cruise_claim_plans_air_slot_and_matches_serial() {
             &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
+    let expected_layer = serial.display_layers().layer_of(serial_id).unwrap();
+    assert_ne!(
+        expected_layer, initial_layer,
+        "the cruise gate frame must exercise a display-layer change"
+    );
+    assert_eq!(
+        actual_layer, expected_layer,
+        "the planned Jumpjet step must run the display-layer tail"
+    );
     let expected = serial.substrate.entities.get(serial_id).unwrap();
     let expected_runtime = expected
         .locomotor

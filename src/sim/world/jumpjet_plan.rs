@@ -389,6 +389,13 @@ pub(crate) fn apply_planned_jumpjet_step(
     effects: &mut FrameEffects<'_>,
 ) -> bool {
     let binary_frame = sim.session.binary_frame();
+    let layer_before = super::entity_display_layer(
+        &sim.substrate.entities,
+        &sim.interner,
+        sim.map.resolved_terrain.as_ref(),
+        id,
+        rules,
+    );
     let old_cell = sim
         .substrate
         .entities
@@ -491,6 +498,16 @@ pub(crate) fn apply_planned_jumpjet_step(
         {
             *installed = runtime;
         }
+    }
+    if let Some(before) = layer_before {
+        Simulation::complete_jumpjet_display_process(
+            &sim.interner,
+            &mut sim.substrate,
+            &sim.map.resolved_terrain,
+            id,
+            before,
+            rules,
+        );
     }
     true
 }

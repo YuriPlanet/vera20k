@@ -1636,7 +1636,7 @@ pub(crate) fn commit_hover_move_fields(
     binary_frame: u32,
 ) -> bool {
     let mut applied = false;
-    let Some(()) = entities.edit_movement(slot, id, true, |entity, mut hot| {
+    let Some(()) = entities.edit_movement(slot, id, false, |entity, mut hot| {
         if let Some(loco) = entity.locomotor.as_mut()
             && let Some(installed) = loco.hover_runtime_mut()
         {
@@ -1688,7 +1688,7 @@ pub(crate) fn apply_planned_hover_idle_step(
     let Some(()) = sim
         .substrate
         .entities
-        .edit_movement(slot, id, true, |entity, mut hot| {
+        .edit_movement(slot, id, false, |entity, mut hot| {
             if let Some(loco) = entity.locomotor.as_mut()
                 && let Some(installed) = loco.hover_runtime_mut()
             {
