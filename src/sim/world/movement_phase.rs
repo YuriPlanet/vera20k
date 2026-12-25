@@ -88,6 +88,7 @@ impl Simulation {
 
         let view = movement::parallel_pass::ParallelMoveView {
             spawn_managers: &self.substrate.spawn_managers,
+            miners: &self.substrate.miners,
             entry: self
                 .entry_reads(rules)
                 .prepared(movement::path_batch::entry_facts(&self.path_batch)),

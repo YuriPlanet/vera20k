@@ -53,6 +53,7 @@ fn move_view<'a>(
 ) -> ParallelMoveView<'a> {
     ParallelMoveView {
         spawn_managers: &sim.substrate.spawn_managers,
+        miners: &sim.substrate.miners,
         entry: sim.entry_reads(rules),
         playfield_size_height: sim.playfield_size_height(),
         zone_grid: sim.map.zone_grid.as_ref(),
@@ -1661,6 +1662,63 @@ fn idle_fly_guard_with_nav_com_plans_queued_move_and_matches_serial() {
         .unwrap();
     let actual = sim.substrate.entities.mission(id).unwrap();
     let expected = serial.substrate.entities.mission(serial_id).unwrap();
+    assert_eq!(actual.effective(), expected.effective());
+    assert_eq!(actual.queued(), expected.queued());
+}
+
+#[test]
+fn idle_fly_ready_queued_mission_plans_commence_and_matches_serial() {
+    use crate::sim::mission::MissionId;
+    use crate::sim::mission::MissionType;
+    let setup = || {
+        let (mut sim, rules, id) = landed_fly_fixture();
+        {
+            let entity = sim.substrate.entities.get_mut(id).unwrap();
+            entity.mission_leaf.set_aircraft_transition_ready(1);
+        }
+        sim.substrate
+            .entities
+            .mission_mut_for_test(id)
+            .unwrap()
+            .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
+        crate::sim::mission::authority::queue_mission(
+            &mut sim.substrate.entities,
+            id,
+            MissionType::Move,
+        );
+        (sim, rules, id)
+    };
+    let (mut sim, rules, id) = setup();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![true]);
+    assert!(
+        deferred.is_empty(),
+        "ready queued mission Commence must be a pure Fly rest"
+    );
+    let actual = sim.substrate.entities.mission(id).unwrap();
+    assert_eq!(actual.current(), MissionId::from_known(MissionType::Move));
+    assert_eq!(actual.queued(), MissionId::NONE);
+
+    let (mut serial, serial_rules, serial_id) = setup();
+    serial
+        .process_active_locomotor(
+            serial_id,
+            &serial_rules,
+            &mut crate::sim::world::ObjectAiCtx {
+                effects: crate::sim::world::FrameEffects::default(),
+                overlay_registry: Some(serial_rules.overlay_registry()),
+            },
+        )
+        .unwrap();
+    let expected = serial.substrate.entities.mission(serial_id).unwrap();
+    assert_eq!(actual.current(), expected.current());
     assert_eq!(actual.effective(), expected.effective());
     assert_eq!(actual.queued(), expected.queued());
 }

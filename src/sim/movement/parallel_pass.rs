@@ -114,6 +114,7 @@ impl MoveCandidate {
 /// Read-only narrow-component view consumed by [`MovementScratch::plan`].
 pub(crate) struct ParallelMoveView<'a> {
     pub(crate) spawn_managers: &'a crate::sim::spawn_manager::SpawnManagerStore,
+    pub(crate) miners: &'a crate::sim::miner::MinerStore,
     pub(crate) entry: EntryReadContext<'a>,
     pub(crate) path_grid: Option<&'a PathGrid>,
     pub(crate) zone_grid: Option<&'a ZoneGrid>,
@@ -394,10 +395,15 @@ enum PureMove {
     /// advances nothing. Kept distinct from NoOp so the commit can check
     /// pending world call follow-ups before skipping the exclusive Process call.
     ProcessRest,
-    /// Landed Fly rest whose only Process writes are dropping cruise mode on
+    /// Landed Fly rest whose only Process writes are commencing a ready queued
+    /// mission (clearing the Aircraft action latch), dropping cruise mode on
     /// an effective Enter mission and/or queueing Move for a Guard with NavCom
     /// that is not AirportBound.
-    FlyRest { drop_cruise: bool, queue_move: bool },
+    FlyRest {
+        commence: bool,
+        drop_cruise: bool,
+        queue_move: bool,
+    },
     /// Rocket Process frame whose only writes are its runtime, one location
     /// update and/or one body facing update; any host callback stayed deferred.
     RocketStep {
@@ -1134,11 +1140,12 @@ fn special_process_plan(
                 }
             })
         }
-        LocomotorKind::Fly => fly_process_rests(view, slot, entity, status, loco).map(|ops| {
+        LocomotorKind::Fly => fly_process_rests(view, slot, id, entity, status, loco).map(|ops| {
             if ops.is_noop() {
                 PureMove::ProcessRest
             } else {
                 PureMove::FlyRest {
+                    commence: ops.commence,
                     drop_cruise: ops.drop_cruise,
                     queue_move: ops.queue_move,
                 }
@@ -1212,19 +1219,21 @@ fn special_process_plan(
 
 #[derive(Debug, Clone, Copy, Default)]
 struct FlyRestOps {
+    commence: bool,
     drop_cruise: bool,
     queue_move: bool,
 }
 
 impl FlyRestOps {
     fn is_noop(self) -> bool {
-        !self.drop_cruise && !self.queue_move
+        !self.commence && !self.drop_cruise && !self.queue_move
     }
 }
 
 fn fly_process_rests(
     view: &ParallelMoveView<'_>,
     slot: EntitySlot,
+    id: u64,
     entity: &GameEntity,
     status: &HotStatus,
     loco: &crate::sim::movement::locomotor::LocomotorState,
@@ -1233,10 +1242,48 @@ fn fly_process_rests(
     let rules = view.entry.rules;
     let entities = view.entry.entities;
     let mission = entities.mission_at(slot);
-    let effective = mission.effective();
     let enter = crate::sim::mission::MissionId::from_known(MissionType::Enter);
     let guard = crate::sim::mission::MissionId::from_known(MissionType::Guard);
     let retreat = crate::sim::mission::MissionId::from_known(MissionType::Retreat);
+    let current = mission.current();
+    let queued = mission.queued();
+    let action_latch = entity
+        .mission_leaf
+        .as_aircraft()
+        .map_or(0, |aircraft| aircraft.action_latch());
+    // Aircraft Ready_To_Commence reads only the mission leaf; other
+    // categories' readiness can depend on world moves and stay on the wrapper.
+    let ready = entity.category() == EntityCategory::Aircraft
+        && crate::sim::mission::authority::mission_ready_to_commence(
+            view.entry.occupancy,
+            entities,
+            view.miners,
+            view.entry.interner,
+            view.entry.houses,
+            view.entry.terrain,
+            view.entry.session.binary_frame(),
+            id,
+            rules,
+        );
+    let action_latch_cleared =
+        ready && action_latch != 0 && current != crate::sim::mission::MissionId::from_raw(0x1e);
+    let action_latch_after = if action_latch_cleared {
+        0
+    } else {
+        action_latch
+    };
+    // An unready queued mission or a surviving action latch stays on the
+    // exclusive path. A ready queued mission is promoted by Commence first.
+    if action_latch_after != 0 || (!ready && queued != crate::sim::mission::MissionId::NONE) {
+        return None;
+    }
+    let commence =
+        ready && (queued != crate::sim::mission::MissionId::NONE || action_latch_cleared);
+    let effective = if ready && queued != crate::sim::mission::MissionId::NONE {
+        queued
+    } else {
+        mission.effective()
+    };
 
     // `ensure_fly_secondary_facing` inserts the secondary controller when an
     // old/headless fixture lacks one; that insertion is a write.
@@ -1255,17 +1302,6 @@ fn fly_process_rests(
         object.flight_level(rules.general.flight_level)
     });
     if state.restore_flight_level_changes(flight_level) {
-        return None;
-    }
-    // Commencing an empty queue is a no-op, but an aircraft action latch is
-    // cleared before the shared base call. Keep any non-empty queue or armed
-    // aircraft action on the exclusive path.
-    if mission.queued() != crate::sim::mission::MissionId::NONE
-        || entity
-            .mission_leaf
-            .as_aircraft()
-            .is_some_and(|aircraft| aircraft.action_latch() != 0)
-    {
         return None;
     }
     // Ares HunterSeeker Process can reacquire (RNG/assign target) and land.
@@ -1319,6 +1355,7 @@ fn fly_process_rests(
         }
     }
     Some(FlyRestOps {
+        commence,
         drop_cruise,
         queue_move,
     })
@@ -3520,9 +3557,20 @@ fn apply_pure_one(
     match update {
         PureMove::NoOp | PureMove::ProcessRest => {}
         PureMove::FlyRest {
+            commence,
             drop_cruise,
             queue_move,
         } => {
+            if *commence {
+                let Some((entity, mission)) = entities.get_mut_with_mission(id) else {
+                    return false;
+                };
+                crate::sim::mission::authority::commence_entity_mission(
+                    entity,
+                    mission,
+                    binary_frame,
+                );
+            }
             if *drop_cruise {
                 let Some(()) = entities.edit_movement(slot, id, true, |entity, _hot| {
                     if let Some(state) = entity
