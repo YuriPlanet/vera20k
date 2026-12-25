@@ -58,6 +58,7 @@ Kratos=yes
 - [血量文字](kratos-health-text.md)（`HealthText.*`）
 - [可建造范围](kratos-building-range.md)（`BuildingRange.Mode`、`BuildingRange.Color`、`BuildingRange.Dashed`、`BuildingRange.SHP`、`BuildingRange.ZeroFrameIndex`）
 - [飞行器俯仰与子机起降朝向](kratos-aircraft-attitude.md)（`DisableAircraftAutoPitch`、`SpawnTakingOffDir`、`SpawnLandingDir`）
+- [伤害数字](kratos-damage-text.md)（`DamageText.*`）
 
 ## 原作者与项目
 
@@ -106,6 +107,10 @@ VERA20K 的 GPLv3 组合作品保留该许可证。
   与 `src/Hooks/TechnoExtHook.cpp`。
 - 可建造范围（`BuildingRange.*`）— **双杀步枪（ChrisLv_CN）**，
   `src/Ext/TechnoType/BuildingRangeData.h` 与 `src/Hooks/MapExtHook.cpp`。
+- 伤害数字（`DamageText.*`）— **双杀步枪（ChrisLv_CN）**，
+  `src/Ext/TechnoType/DamageTextData.h`、`src/Ext/TechnoType/DamageText.cpp`、
+  `src/Ext/Common/PrintTextData.h`、`src/Ext/Common/PrintTextManager.cpp`、
+  `src/Hooks/TechnoExtHook.cpp` 与 `src/Hooks/GScreenHook.cpp`。
 
 ## VERA20K 移植署名
 

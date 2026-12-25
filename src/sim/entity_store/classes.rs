@@ -171,11 +171,11 @@ impl EntityStore {
         Some(self.cols.slots.ids()[row])
     }
 
-    pub(crate) fn techno_registry_at(&self, index: usize) -> Option<u64> {
+    pub fn techno_registry_at(&self, index: usize) -> Option<u64> {
         self.registry_at(Class::All, index)
     }
 
-    pub(crate) fn techno_registry_len(&self) -> usize {
+    pub fn techno_registry_len(&self) -> usize {
         self.len()
     }
 
@@ -195,16 +195,16 @@ impl EntityStore {
         self.cols.classes.total().len(Class::Foot)
     }
 
-    pub(crate) fn infantry_registry_at(&self, index: usize) -> Option<u64> {
+    pub fn infantry_registry_at(&self, index: usize) -> Option<u64> {
         self.registry_at(Class::Infantry, index)
     }
 
-    pub(crate) fn infantry_registry_len(&self) -> usize {
+    pub fn infantry_registry_len(&self) -> usize {
         self.cols.classes.total().len(Class::Infantry)
     }
 
     /// Read-only walks can filter the column directly in construction order.
-    pub(crate) fn ids_of_categories(&self, keep: impl Fn(EntityCategory) -> bool) -> Vec<u64> {
+    pub fn ids_of_categories(&self, keep: impl Fn(EntityCategory) -> bool) -> Vec<u64> {
         self.check_attached();
         self.cols
             .slots
@@ -216,7 +216,7 @@ impl EntityStore {
     }
 }
 
-#[cfg(all(test, tests_sim_c_g))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
     use std::collections::BTreeMap;

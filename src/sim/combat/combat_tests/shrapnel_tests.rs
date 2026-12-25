@@ -1,6 +1,7 @@
 //! Projectile shrapnel: admission, counts, aim and the shared dummy lookups.
 
 use super::*;
+use crate::sim::occupancy::OccupancyGridFixtures;
 use crate::sim::world::intern_rule_type_ids;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::set_next_stable_object_id_for_test;

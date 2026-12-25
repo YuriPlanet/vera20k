@@ -30,9 +30,9 @@ PACKAGE_FILES = {
 SIGNED_FILES = {"vera20k.exe", "uninstaller.exe"}
 LANGUAGES = "languages"
 PACKAGE_RESOURCES = {
+    "BundledMods": {"VERA20kExtended.zip"},
     "Maps": {"Arctic_Circle_16_Ice_Passages.map"},
     "Terrain": {"vera_ice.mix", "vera_ice_tiles.ini"},
-    "Copilots": {"autoplay_copilot.wasm"},
 }
 PACKAGE_FOLDERS = {LANGUAGES, *PACKAGE_RESOURCES}
 LANGUAGE_FILE = re.compile(

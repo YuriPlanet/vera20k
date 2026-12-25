@@ -60,17 +60,25 @@ fn ares_custom_palette_reaches_bullets_and_plain_anims_only() {
     let schemed = key(ShpPaletteContext::AnimScheme, "NANOBALLSM");
     let alt = key(ShpPaletteContext::GlobalAnim, "ALTANIM");
     let loose = key(ShpPaletteContext::BulletDefault, "LooseP");
-    let mut ares = AresCustomPalettes::default();
+    let mut custom = CustomPalettes::default();
     let mut opened = Vec::new();
     for key in bullets.iter().chain([&anim, &schemed, &alt, &loose]) {
-        ares.register(key, Some(&rules), Some(rules.art()), "sno", &mut |file| {
-            opened.push(file.to_owned());
-            true
-        });
+        custom.register(
+            key,
+            Some(&rules),
+            Some(rules.art()),
+            "sno",
+            false,
+            &mut |file| {
+                opened.push(file.to_owned());
+                true
+            },
+        );
     }
     assert_eq!(opened, ["axessno.pal", "axessno.pal", "altsno~~~"]);
     let empty = HashSet::new();
-    let choose = |key| sprite_palette_for_key(key, Some(rules.art()), &empty, &empty, None, &ares);
+    let choose =
+        |key| sprite_palette_for_key(key, Some(rules.art()), &empty, &empty, None, &custom, false);
     for key in &bullets {
         assert_eq!(
             choose(key),
@@ -83,6 +91,144 @@ fn ares_custom_palette_reaches_bullets_and_plain_anims_only() {
     assert_eq!(choose(&schemed), SpritePaletteChoice::Unit);
     assert_eq!(choose(&alt), SpritePaletteChoice::Unit);
     assert_eq!(choose(&loose), SpritePaletteChoice::Bullet);
+}
+
+#[test]
+fn phobos_tiled_anim_prefers_its_custom_palette_or_falls_back_to_anim_pal() {
+    let rules = rules(
+        "[General]\nPhobos=yes\n[Animations]\n0=TILEDANIM\n1=PLAIN\n2=VEINS\n",
+        "[TILEDANIM]\nTiled=yes\nCustomPalette=axes~~~.pal\n\
+         [PLAIN]\nCustomPalette=axes~~~.pal\n\
+         [VEINS]\nTiled=yes\nIsVeins=yes\nCustomPalette=axes~~~.pal\n",
+    );
+    assert!(rules.phobos());
+    assert!(
+        !rules.ares(),
+        "CustomPalette= is Phobos-only here and must not turn Ares on"
+    );
+    let key = tiled_anim_key("TILEDANIM", 0);
+    assert_eq!(key.palette_context, ShpPaletteContext::AnimPalette);
+
+    let mut custom = CustomPalettes::default();
+    let mut opened = Vec::new();
+    custom.register(
+        &key,
+        Some(&rules),
+        Some(rules.art()),
+        "sno",
+        true,
+        &mut |file| {
+            opened.push(file.to_owned());
+            true
+        },
+    );
+    assert_eq!(opened, ["axessno.pal"]);
+    let empty = HashSet::new();
+    assert_eq!(
+        sprite_palette_for_key(&key, Some(rules.art()), &empty, &empty, None, &custom, true),
+        SpritePaletteChoice::AresCustom,
+        "Phobos 0x4236F0 substitutes a loaded CustomPalette for Tiled"
+    );
+    assert_eq!(
+        sprite_palette_for_key(
+            &key,
+            Some(rules.art()),
+            &empty,
+            &empty,
+            None,
+            &custom,
+            false
+        ),
+        SpritePaletteChoice::Anim,
+        "stock Tiled keeps ANIM.PAL when Phobos is off"
+    );
+
+    // 0x4236F0 has no IsVeins guard (unlike Ares' 0x4232CE), so a Tiled
+    // IsVeins anim also reaches its loaded CustomPalette.
+    let veins = tiled_anim_key("VEINS", 0);
+    custom.register(
+        &veins,
+        Some(&rules),
+        Some(rules.art()),
+        "sno",
+        true,
+        &mut |file| {
+            opened.push(file.to_owned());
+            true
+        },
+    );
+    assert_eq!(opened, ["axessno.pal", "axessno.pal"]);
+    assert_eq!(
+        sprite_palette_for_key(
+            &veins,
+            Some(rules.art()),
+            &empty,
+            &empty,
+            None,
+            &custom,
+            true
+        ),
+        SpritePaletteChoice::AresCustom
+    );
+
+    let plain_key = ShpSpriteKey {
+        palette_context: ShpPaletteContext::AnimPalette,
+        type_id: "PLAIN".into(),
+        facing: 0,
+        frame: 0,
+        house_color: crate::rules::house_colors::NO_REMAP,
+    };
+    custom.register(
+        &plain_key,
+        Some(&rules),
+        Some(rules.art()),
+        "sno",
+        true,
+        &mut |_| true,
+    );
+    assert_eq!(
+        sprite_palette_for_key(
+            &plain_key,
+            Some(rules.art()),
+            &empty,
+            &empty,
+            None,
+            &custom,
+            true
+        ),
+        SpritePaletteChoice::Anim,
+        "only Tiled's AnimPalette hook uses CustomPalette; frozen ANIM.PAL does not"
+    );
+
+    // A custom palette that fails to load keeps the stock ANIM.PAL convert.
+    let mut failed = CustomPalettes::default();
+    failed.register(
+        &key,
+        Some(&rules),
+        Some(rules.art()),
+        "sno",
+        true,
+        &mut |_| false,
+    );
+    assert_eq!(
+        sprite_palette_for_key(&key, Some(rules.art()), &empty, &empty, None, &failed, true),
+        SpritePaletteChoice::Anim
+    );
+
+    // Phobos off skips registration and keeps the stock ANIM.PAL path.
+    let mut stock = CustomPalettes::default();
+    stock.register(
+        &key,
+        Some(&rules),
+        Some(rules.art()),
+        "sno",
+        false,
+        &mut |_| panic!("Phobos-off Tiled must not load CustomPalette"),
+    );
+    assert_eq!(
+        sprite_palette_for_key(&key, Some(rules.art()), &empty, &empty, None, &stock, false),
+        SpritePaletteChoice::Anim
+    );
 }
 
 #[test]
@@ -108,7 +254,8 @@ fn bullet_palette_context_ignores_animation_aliases_and_alt_palette() {
                 &effects,
                 &cells,
                 None,
-                &AresCustomPalettes::default()
+                &CustomPalettes::default(),
+                false,
             ),
             expected
         );
@@ -258,6 +405,7 @@ fn firer_registration_covers_each_house_scheme_and_lookup_uses_the_supplied_one(
             .all(|key| key.palette_context == ShpPaletteContext::BulletFirer)
     );
     let entry = |page| ShpSpriteEntry {
+        custom_palette: false,
         uv_origin: [0.0; 2],
         uv_size: [1.0; 2],
         pixel_size: [4.0; 2],

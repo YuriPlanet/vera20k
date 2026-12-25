@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::Simulation;
 
 const WATER: (u16, u16) = (20, 20);

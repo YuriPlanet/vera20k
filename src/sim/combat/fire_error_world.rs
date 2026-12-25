@@ -568,7 +568,8 @@ impl<'a> FireSubject<'a> {
                 .get(firer.stable_id())
                 .map(|manager| SpawnCounts {
                     not_regenerating: manager.count_alive_spawns() as i32,
-                    launched_missiles: manager.count_launched_missiles(
+                    launched_missiles: crate::sim::spawn_manager::count_launched_missiles(
+                        manager,
                         self.entities,
                         self.rules,
                         self.interner,
@@ -711,6 +712,7 @@ impl<'a> FireSubject<'a> {
                             bomb_fixed: false,
                             in_limbo: target_status.in_limbo(),
                             crashing: entity.crash.is_crashing(),
+                            untargetable: !entity.module_targetable(),
                             sinking,
                             on_bridge: target_status.on_bridge(),
                             // Computed lazily by `WorldQuery::bridge_parasite_z_gap`.

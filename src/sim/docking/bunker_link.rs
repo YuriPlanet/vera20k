@@ -50,79 +50,7 @@ use crate::sim::world::object_deselect;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 use crate::util::fixed_math::SIM_ONE;
 
-/// The installed unit side of the tank-bunker reciprocal link. Distinct from
-/// `PassengerRole` cargo: a bunker is a single reciprocal link, never cargo.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
-)]
-pub enum BunkerLink {
-    /// Not installed in a bunker; an approach is held by radio contacts.
-    #[default]
-    None,
-    /// Installed inside bunker `id` (reciprocal of the building's occupant).
-    Installed(u64),
-}
-
-impl BunkerLink {
-    /// The bunker this unit is installed in, if any.
-    pub fn installed_in(self) -> Option<u64> {
-        match self {
-            BunkerLink::Installed(id) => Some(id),
-            _ => None,
-        }
-    }
-}
-
-/// Both ends of the tank-bunker reciprocal link:
-/// - `occupant`: the unit installed in a `Bunker=yes` building. It mirrors
-///   the live `BuildingClass+0x2E4` role for tank bunkers: an empty bunker
-///   can be skipped by the NumberImpassableRows helper, while an occupied
-///   bunker remains a normal building blocker.
-/// - `link`: the installed unit side ([`BunkerLink`]).
-///
-/// This module's install, break and release helpers write both.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct BunkerLinks {
-    #[serde(default)]
-    occupant: Option<u64>,
-    #[serde(default)]
-    link: BunkerLink,
-}
-
-const DEFAULT_BUNKER_LINKS: BunkerLinks = BunkerLinks {
-    occupant: None,
-    link: BunkerLink::None,
-};
-
-impl crate::util::sparse::SparseDefault for BunkerLinks {
-    fn sparse_default() -> &'static Self {
-        &DEFAULT_BUNKER_LINKS
-    }
-}
-
-impl BunkerLinks {
-    /// The unit installed in this bunker.
-    pub const fn occupant(self) -> Option<u64> {
-        self.occupant
-    }
-
-    /// This unit's link to a bunker.
-    pub const fn link(self) -> BunkerLink {
-        self.link
-    }
-
-    /// Install a fixture's occupant.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_bunker_occupant_for_test(&mut self, occupant: Option<u64>) {
-        self.occupant = occupant;
-    }
-
-    /// Install a fixture's link.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_bunker_link_for_test(&mut self, link: BunkerLink) {
-        self.link = link;
-    }
-}
+pub use vera20k_sim_world::sim::docking::bunker_link_state::{BunkerLink, BunkerLinks};
 
 /// The tank bunker admission at `0x0070FB50`: the object's type is
 /// `Bunkerable=` (`+0xD2E`) and has a `Turret=` (`+0xCA1`), its current
@@ -257,10 +185,10 @@ pub(crate) fn install_bunker_link(
         return;
     }
     if let Some(b) = substrate.entities.get_mut(building_id) {
-        b.bunker.occupant = Some(unit_id);
+        b.bunker.admit_occupant(unit_id);
     }
     if let Some(u) = substrate.entities.get_mut(unit_id) {
-        u.bunker.link = BunkerLink::Installed(building_id);
+        u.bunker.install_in(building_id);
         u.assign_object_group(-1);
     }
     object_deselect(&mut substrate.entities, &mut *lifecycle_outputs, unit_id);
@@ -331,10 +259,10 @@ pub(crate) fn break_bunker_link(
         crate::rules::ruleset::RuleSet::empty_for_test(),
     );
     if let Some(u) = substrate.entities.get_mut(unit_id) {
-        u.bunker.link = BunkerLink::None;
+        u.bunker.leave_bunker();
     }
     if let Some(b) = substrate.entities.get_mut(building_id) {
-        b.bunker.occupant = None;
+        b.bunker.release_occupant();
     }
     Some(unit_id)
 }
@@ -492,7 +420,7 @@ pub(crate) fn release_normal(
     }
     //4596E6 precedes Power_On; the building link survives until459814.
     if let Some(unit) = sim.substrate.entities.get_mut(unit_id) {
-        unit.bunker.link = BunkerLink::None;
+        unit.bunker.leave_bunker();
     }
     #[cfg(test)]
     release_tests::record(&sim.substrate.entities, building_id, unit_id, "unit-link");
@@ -581,7 +509,7 @@ pub(crate) fn release_normal(
     #[cfg(test)]
     release_tests::record(&sim.substrate.entities, building_id, unit_id, "move");
     if let Some(building) = sim.substrate.entities.get_mut(building_id) {
-        building.bunker.occupant = None;
+        building.bunker.release_occupant();
     }
     reset_bunker_idle(&mut sim.substrate, building_id);
     queue_guard(
@@ -725,12 +653,12 @@ pub(crate) fn release_sell_destroy(
         );
     }
     if let Some(u) = substrate.entities.get_mut(unit_id) {
-        u.bunker.link = BunkerLink::None;
+        u.bunker.leave_bunker();
     }
     #[cfg(test)]
     release_tests::record(&substrate.entities, building_id, unit_id, "unit-link");
     if let Some(b) = substrate.entities.get_mut(building_id) {
-        b.bunker.occupant = None;
+        b.bunker.release_occupant();
     }
     #[cfg(test)]
     release_tests::record(&substrate.entities, building_id, unit_id, "building-link");
@@ -1263,10 +1191,10 @@ pub(crate) fn clear_bunker(
         rules,
     );
     if let Some(u) = substrate.entities.get_mut(unit_id) {
-        u.bunker.link = BunkerLink::None;
+        u.bunker.leave_bunker();
     }
     if let Some(b) = substrate.entities.get_mut(building_id) {
-        b.bunker.occupant = None;
+        b.bunker.release_occupant();
     }
     reset_bunker_idle(&mut *substrate, building_id);
     queue_guard(
@@ -1294,12 +1222,12 @@ pub fn break_links_on_despawn(substrate: &mut ObjectSubstrate, id: u64) {
     if let Some(unit_id) = occupant
         && let Some(u) = substrate.entities.get_mut(unit_id)
     {
-        u.bunker.link = BunkerLink::None;
+        u.bunker.leave_bunker();
     }
     if let Some(building_id) = host
         && let Some(b) = substrate.entities.get_mut(building_id)
     {
-        b.bunker.occupant = None;
+        b.bunker.release_occupant();
         if let Some(rt) = b.building.bunker_runtime.as_mut() {
             *rt = BunkerRuntime::idle();
         }

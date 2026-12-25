@@ -75,6 +75,7 @@ pub const STOCK_EVENTS: std::ops::RangeInclusive<i32> = 0..=61;
 /// 24 and `Module` entry 36 (`AddMoney`, entry 15, is the engine's
 /// `ACTION_ADD_MONEY`).
 pub const ACTION_SET_VAR: i32 = 1024;
+pub const ACTION_CREATE_PROJECTILE: i32 = 1027;
 pub const ACTION_MODULE: i32 = 1036;
 /// `RaiseEvent` (RFC 0001 appendix 5.3).
 pub const ACTION_RAISE_EVENT: i32 = 1042;

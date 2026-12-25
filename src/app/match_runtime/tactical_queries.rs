@@ -52,16 +52,15 @@ pub enum CellVisibilityState {
 }
 
 /// Is `owner`'s object at `pos` shown to the local player? The one rule
-/// VERA's fog object concealment (`TranslucentFog` or `FogHidesObjects`) and
-/// input picking (TypeSelect's screen stage, fog pick concealment) share;
-/// callers keep their own full-visibility switch. Screen selection and the
-/// band preflight take no shroud test (`TacticalClass::AddSelectable @
-/// 0x006D9EF0`).
+/// VERA's translucent fog and input picking (TypeSelect's screen stage,
+/// translucent pick concealment) share; callers keep their own
+/// full-visibility switch. Screen selection and the band preflight take no
+/// shroud test (`TacticalClass::AddSelectable @ 0x006D9EF0`).
 ///
 /// Without a known local player everything is shown. The local player's
 /// allies, as its house counts them, always are (VERA's policy, with no native
 /// ally test). Anyone else's object needs an explored anchor cell no hostile
-/// gap covers; `current_sight_only` (fog concealment under FogOfWar) also
+/// gap covers; `current_sight_only` (translucent fog under FogOfWar) also
 /// needs the viewer's current sight there.
 pub fn object_shown_to_local_owner(
     local_owner: Option<&str>,
@@ -86,14 +85,11 @@ pub fn object_shown_to_local_owner(
         )
 }
 
-/// VERA's fog object concealment (`[VERA] TranslucentFog` or
-/// `[VERA] FogHidesObjects`, shared by the draw plan, pickers and radar)
-/// removes the A buffer's native concealment for `TranslucentFog`, and the
-/// optional fog-object fix for `FogHidesObjects`: an enemy cell shows no
-/// object until the viewer actually sees it. `TranslucentFog` keeps terrain
-/// visible through the shroud; `FogHidesObjects` leaves the shroud look alone.
-/// Friendly and allied objects always draw.
-pub fn fog_conceals_cell(
+/// VERA's translucent fog removes the A buffer's native concealment, so what
+/// it used to black out must leave the draw plan instead. Terrain stays
+/// visible, but an enemy cell shows no object until the viewer actually sees
+/// it; friendly and allied objects always draw.
+pub fn translucent_fog_conceals_cell(
     viewer: Option<InternedId>,
     fog: Option<&FogState>,
     rx: u16,
@@ -107,27 +103,25 @@ pub fn fog_conceals_cell(
     !fog.shows_objects_to(viewer, rx, ry, fog_of_war, terrain)
 }
 
-/// The local house VERA's fog object concealment hides other houses' unseen
-/// objects from, or `None` under retail fog or full visibility. Both
-/// `TranslucentFog` and `FogHidesObjects` enable it. The draw plan, radar and
-/// tactical pickers all read it, so whatever the fog takes out of the plan no
-/// pick finds.
-pub fn fog_concealment_viewer_for(
+/// The local house VERA's translucent fog conceals other houses' unseen
+/// objects from, or `None` under the retail fog or full visibility. The draw
+/// plan and the tactical pickers both read it, so whatever the fog takes out
+/// of the plan no pick finds.
+pub fn translucent_fog_viewer_for(
     config: &Config,
     sandbox_full_visibility: bool,
     local_owner: Option<&str>,
     sim: &Simulation,
 ) -> Option<InternedId> {
-    if !config.fog_conceals_objects() || sandbox_full_visibility {
+    if !config.fog_conceals_objects(sim.session()) || sandbox_full_visibility {
         return None;
     }
     sim.interner().get(local_owner?)
 }
 
-/// [`object_shown_to_local_owner`] as VERA's fog object concealment applies
-/// it to one live object: everyone but the viewer's allies follows the
-/// viewer's sight at the anchor cell, current sight under FogOfWar. Shared by
-/// `[VERA] TranslucentFog` and `[VERA] FogHidesObjects`.
+/// [`object_shown_to_local_owner`] as VERA's translucent fog applies it to
+/// one live object: everyone but the viewer's allies follows the viewer's
+/// sight at the anchor cell, current sight under FogOfWar.
 ///
 /// Native draws such an object and lets the A buffer darken it: the IsFogged
 /// gates of `Tactical_ObjectRenderingLoop @ 0x006D8DB0` (`0x006D8FDA`,
@@ -137,13 +131,10 @@ pub fn fog_concealment_viewer_for(
 /// FogOfWar (`0x006924A4..0x006924FA`) only for a fogged Building (`+0x6E7`)
 /// on the clicked cell, and otherwise asks that same stub.
 ///
-/// A live building under FogOfWar does not follow current sight: it stays
-/// while its anchor is explored until fog has stamped its whole foundation
-/// (IsAllFogged `0x00457A10`), the moment FreezeInFog swaps in its saved
-/// picture. Following sight hid it from the first unseen frame until that
-/// picture appeared, and on and off at a moving sight edge.
+/// In a match, a hostile building needs current sight on its footprint.
+/// Other modes keep the live building until a saved picture replaces it.
 #[cfg(any(test, feature = "test-support"))]
-pub fn fog_conceals(
+pub fn translucent_fog_conceals(
     sim: &Simulation,
     viewer: InternedId,
     id: u64,
@@ -159,12 +150,38 @@ pub fn fog_conceals(
         .then(|| sim.entities().get(id))
         .flatten()
         .filter(|entity| entity.category() == EntityCategory::Structure);
-    fog_conceals_with_building(sim, viewer, position, building, fog_of_war)
+    translucent_fog_conceals_with_building(sim, viewer, owner, position, building, fog_of_war)
 }
 
-/// Fog object concealment for a live entity without an extra entity-store
+/// An empty house and an enemy-held one look alike on explored ground
+/// outside sight. A neutral picture must not expose a live cursor target
+/// or tooltip. Shroud and hostile gaps still hide the whole building.
+pub fn civilian_exterior_owner(
+    sim: &Simulation,
+    viewer: InternedId,
+    entity: &crate::sim::game_entity::GameEntity,
+    object: &crate::rules::object_type::ObjectType,
+) -> Option<InternedId> {
+    if !object.can_be_occupied || !sim.requires_local_sight(viewer) {
+        return None;
+    }
+    let origin = entity.initial_owner();
+    let sight = sim.fog().client_sight(viewer);
+    if sim.object_tech_level(object) != -1
+        || (entity.owner() != origin && !sight.match_requires_sight(entity.owner())?)
+        || !sim.houses().get(&origin)?.multiplay_passive()
+        || sight.match_requires_sight(origin)?
+    {
+        return None;
+    }
+    let terrain = sim.resolved_terrain();
+    (!sight.shows_building(entity, true, terrain) && sight.shows_building(entity, false, terrain))
+        .then_some(origin)
+}
+
+/// Translucent-fog concealment for a live entity without an extra entity-store
 /// lookup (used by picking on the live world).
-pub fn fog_conceals_entity(
+pub fn translucent_fog_conceals_entity(
     sim: &Simulation,
     viewer: InternedId,
     entity: &crate::sim::game_entity::GameEntity,
@@ -175,68 +192,55 @@ pub fn fog_conceals_entity(
         return false;
     }
     let fog_of_war = sim.effective_fog_of_war(Some(viewer));
-    fog_conceals_with_building(
+    translucent_fog_conceals_with_building(
         sim,
         viewer,
+        owner,
         &entity.position,
         (entity.category() == EntityCategory::Structure).then_some(entity),
         fog_of_war,
     )
 }
 
-/// [`fog_conceals_entity`] when the caller already verified the
+/// [`translucent_fog_conceals_entity`] when the caller already verified the
 /// entity is neither owned by nor allied to `viewer` and computed
 /// `sim.effective_fog_of_war(Some(viewer))` once for the frame.
-pub fn fog_conceals_hostile_entity(
+pub fn translucent_fog_conceals_hostile_entity(
     sim: &Simulation,
     viewer: InternedId,
     entity: &crate::sim::game_entity::GameEntity,
     fog_of_war: bool,
 ) -> bool {
-    fog_conceals_with_building(
+    translucent_fog_conceals_with_building(
         sim,
         viewer,
+        entity.owner(),
         &entity.position,
         (entity.category() == EntityCategory::Structure).then_some(entity),
         fog_of_war,
     )
 }
 
-fn fog_conceals_with_building(
+fn translucent_fog_conceals_with_building(
     sim: &Simulation,
     viewer: InternedId,
+    owner: InternedId,
     position: &Position,
     building: Option<&crate::sim::game_entity::GameEntity>,
     fog_of_war: bool,
 ) -> bool {
+    let sight = sim.fog().client_sight(viewer);
+    let current = sight.match_requires_sight(owner);
+    let terrain = sim.resolved_terrain();
     if fog_of_war && let Some(building) = building {
-        let terrain = sim.resolved_terrain();
-        let mut cells = building
-            .seldom
-            .type_facts
-            .foundation()
-            .cell_offsets()
-            .filter_map(|(dx, dy)| {
-                Some((
-                    building.position.rx().checked_add_signed(dx)?,
-                    building.position.ry().checked_add_signed(dy)?,
-                ))
-            })
-            .peekable();
-        let shown = if cells.peek().is_some() {
-            cells.any(|(x, y)| sim.fog().shows_objects_to(viewer, x, y, false, terrain))
-        } else {
-            sim.fog()
-                .shows_objects_to(viewer, position.rx(), position.ry(), false, terrain)
-        };
-        return !shown || sim.fog().building_all_fogged(viewer, building, terrain);
+        return !sight.shows_building(building, current.unwrap_or(false), terrain)
+            || (current.is_none() && sim.fog().building_all_fogged(viewer, building, terrain));
     }
-    !sim.fog().shows_objects_to(
-        viewer,
+    !sight.shows_objects_at(
         position.rx(),
         position.ry(),
-        sim.houses().requires_local_sight(viewer, fog_of_war),
-        sim.resolved_terrain(),
+        current.unwrap_or_else(|| sim.houses().requires_local_sight(viewer, fog_of_war)),
+        terrain,
     )
 }
 
@@ -434,20 +438,19 @@ impl TargetLineState {
 /// The Repair and Sell modes need a building the issuing seat can manage.
 pub fn local_has_manageable_building(sim: &Simulation) -> bool {
     let control = sim.control_projection();
+    if control.local_command_house().is_none() {
+        return false;
+    }
     let tracked_buildings = |owner| {
         sim.houses()
             .get(&owner)
             .is_some_and(|house| house.tracking().buildings() > 0)
     };
-    if sim.session().has_custom_control_grants() {
-        sim.houses()
-            .order()
-            .iter()
-            .copied()
-            .any(|owner| control.can_manage(owner) && tracked_buildings(owner))
-    } else {
-        control.local_command_house().is_some_and(tracked_buildings)
-    }
+    sim.houses()
+        .order()
+        .iter()
+        .copied()
+        .any(|owner| control.can_manage(owner) && tracked_buildings(owner))
 }
 
 /// The local player's queue of record, in queue order (empty without a sim).

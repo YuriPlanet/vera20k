@@ -14,12 +14,12 @@ fn word(value: &Value) -> NativeF32Bits {
 }
 
 fn state(bits: [u32; 4]) -> RockingState {
-    RockingState {
-        angle_sideways: NativeF32Bits::from_bits(bits[0]),
-        angle_forwards: NativeF32Bits::from_bits(bits[1]),
-        vel_sideways: NativeF32Bits::from_bits(bits[2]),
-        vel_forwards: NativeF32Bits::from_bits(bits[3]),
-    }
+    RockingState::from_native_for_test(
+        NativeF32Bits::from_bits(bits[0]),
+        NativeF32Bits::from_bits(bits[1]),
+        NativeF32Bits::from_bits(bits[2]),
+        NativeF32Bits::from_bits(bits[3]),
+    )
 }
 
 fn bits(value: &Value) -> [u32; 4] {

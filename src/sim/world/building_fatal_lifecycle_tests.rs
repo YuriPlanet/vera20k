@@ -13,6 +13,7 @@ use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::building_art::set_building_damage_state;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags, TargetKind};
 use crate::sim::components::DriveCoord;
+use crate::sim::game_entity::EntityStoreFixtures;
 use crate::sim::house_state::{HouseState, MatchStatistics};
 use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionDispatchTimer, MissionId};

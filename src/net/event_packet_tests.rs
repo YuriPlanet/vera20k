@@ -354,3 +354,68 @@ fn move_together_keeps_click_and_distinct_members_on_the_wire() {
         orders
     );
 }
+
+#[test]
+fn colossal_moves_keep_their_destination_through_group_compression_and_cache_reuse() {
+    use crate::sim::command::{MegaMissionOrder, MegaMissionRecord, MegaMissionTarget};
+
+    let mut sender = EventPacketCodec::default();
+    let mut receiver = EventPacketCodec::default();
+    for (frame, x) in [(42, 999), (43, 1000), (44, 999)] {
+        let orders = [5, 13, 39].map(|source_id| MegaMissionRecord {
+            house_id: 1,
+            frame,
+            source_id,
+            order: MegaMissionOrder::Move {
+                target_x: x,
+                target_y: 510,
+            },
+            auxiliary: MegaMissionTarget::Null,
+        });
+        let records = orders.map(|order| {
+            let mut record = CommandRecord::encode(0, 0, 0, &[]).unwrap();
+            order.write_into(&mut record).unwrap();
+            record
+        });
+        let header = EventPacketHeader::Vera {
+            frame_info: FrameInfo {
+                house_id: 1,
+                event_frame: frame,
+                checksum: 0,
+                timing_word: 0,
+                delay: 0,
+            },
+            command_frontier: frame as u64,
+        };
+        let packet = sender
+            .encode_packet(
+                &records.each_ref(),
+                header,
+                frame,
+                NATIVE_EVENT_PACKET_CAPACITY,
+            )
+            .unwrap();
+        assert_eq!(
+            packet.bytes[LIVE_EVENT_PREFIX_LEN + HEADER_LEN + 1],
+            if frame == 42 { 3 } else { 0 }
+        );
+        let mut received = Vec::new();
+        receiver
+            .decode_packet(&packet.bytes, |record| {
+                if record.opcode() == MEGAMISSION_OPCODE {
+                    received.push(MegaMissionRecord::decode(&record).unwrap());
+                }
+                true
+            })
+            .unwrap();
+        assert_eq!(received, orders);
+        assert_eq!(
+            packet
+                .mirrors
+                .iter()
+                .filter_map(MegaMissionRecord::decode)
+                .collect::<Vec<_>>(),
+            orders
+        );
+    }
+}

@@ -88,7 +88,6 @@ simulation, session and network command owners.
 - [RA2 Mode](ra2-mode.md): switch between original Red Alert 2 and Yuri’s Revenge.
 - [Lobby player colours](skirmish-colors.md): the thirty colours a lobby lists, and `[SkirmishColors]` for a mod's own.
 - [Interface layout](interface-layout.md): `veraui.ini`, a mod's own places for the sidebar, the command bar and the sidebar's parts.
-- [Play Profiles](play-profiles.md) let you switch between Basic and Advanced menus and share your own settings and Skirmish rules.
 - [VERA AI](vera-ai.md): the stronger computer opponent skirmish and online matches play, and the Options box that brings back the original game's AI.
 - [Computer players pick the nearest enemy](ai-nearest-enemy.md): the `[General] AINearestEnemy=` rules key that stops every computer player in a free-for-all from choosing the human as its enemy.
 - [Jumpjets land beside a taken cell](jumpjet-land-nearby.md): the `[JumpjetControls] LandNearby=` rules key that sends a Nighthawk refused its landing cell to the nearest clear one.
@@ -101,6 +100,7 @@ simulation, session and network command owners.
 - [Per-factory production queues](multi-factory-production.md): the experimental Options box that gives every factory its own production queue and a bottom bar to pick the factories an order goes to; offline games only.
 - [Random map Extras](random-map-extras.md): share codes, presets and choices that add to a generated map, and `RMGMD.INI [Extras]` for a mod's own.
 - [External launches](spawn.md): `vera20k --probe` and `--generate-map`, which a launcher runs before a `-SPAWN` match, and the browser's `probe()` and `generate_map()`.
+- [In-match chat box](in-match-chat-box.md): an experimental chat panel at the bottom left with All, Allies, PM and System tabs; online, PMs reach players outside the match.
 - [Relation colours](relation-colours.md): press Alt+A to draw your side blue, your allies green and your enemies red, or Alt+T to give each enemy team a colour of its own.
 - [SHP building turrets](ini-shp-turret-anims.md): the rules keys for a building turret drawn as a 32-frame animation.
 - [Sidebar build-list columns](sidebar-columns.md): the Options list that lays three to five build pictures a row inside the sidebar's own width.
@@ -112,6 +112,7 @@ simulation, session and network command owners.
 - [Upgrade Crate Limit](upgrade-crate-limit.md): the skirmish Game Options slider that lets one unit take the same Armor, Firepower or Speed crate up to 1024 times.
 - [Extra Upgrade Crates](extra-upgrade-crates.md): the skirmish Game Options checkbox that adds Range, Rate of Fire, HP and Healing crates.
 - [Upgrade Symbols](upgrade-symbols.md): the symbols under a unit for the upgrade crates it holds, and the pop-up of a gain.
+- [Dropship loadout](dropship-loadout.md): `[Basic] StartingDropships=`, Tiberian Sun's screen for buying units before a mission and the dropship reinforcements that bring them.
 - [Tiberian Sun ice](ts-ice.md): Ice Lake, the bundled ice tiles for snow maps, and Firestorm's ice mechanics.
 - [Stock rules retail leaves off](dormant-stock-rules.md): `Assaulter=`, `CanDetonateTimeBomb=` and other gamemd keys only a mod or map switches on.
 - [Tiberian Sun Ion Cannon](ts-ion-cannon.md): `Type=IonCannon`, the Tiberian Sun superweapon that fires an ion blast at a cell, which a mod or map switches on by listing it.

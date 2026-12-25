@@ -337,7 +337,7 @@ module; a game refusal is `Err(Refused)`.
 | `add_passenger(transport, passenger)` | Boards at once if the transport would load it | v1 |
 | `set_property(target, prop, value)` | The action form of `set` | v1 |
 | `modify(target, prop, op, value, frames, group) -> Modifier`, `remove_modifiers(target, group, prop)` | Action forms of modifiers | v1 |
-| `detonate_weapon(at, weapon, source)` | Detonates a weapon at a cell or object without a projectile | v1 |
+| `detonate_weapon(at, weapon, source)` | Fully detonates a weapon at a cell or object without a flight, as a fired round would: damage, radiation, shrapnel, or the warhead's own effect on an object | v1 |
 | `detonate_warhead(at, warhead, damage)` | A warhead's area damage | v1 |
 | `fire_weapon(shooter, slot)`, `fire_weapon_at(shooter, slot, at)`, `fire_weapon_at_cell(shooter, slot, at)` | Fires weapon slot 0 or 1 now; `Refused` when it cannot fire (reloading, out of range) | v1 |
 | `launch_super_weapon(house, kind, at)` | Launches the house's superweapon | v1 |
@@ -363,7 +363,9 @@ comes from `TypeRef::new(NameKind::TeamType, lookup(NameKind::TeamType, name)?)`
 
 `Action::run(kind, target, &params)` and `Action::run_text(kind, target, text)` run any
 action number with raw `sys::ActionParams`; `Action::FIRE_WEAPON` ... `Action::SET_FACING`
-are the atomic numbers.
+are the atomic numbers. The stock functions above take a `Waypoint` only. From RFC 0.6.13
+the engine also takes a cell or an object there: until the SDK's functions do, pass that
+reference to `Action::run`, for example action 90 (`LightningStrike`) on a cell.
 
 ## Missions and house orders
 
@@ -508,7 +510,8 @@ Event kinds are constants of `Event`. Delivered events reach `on_events` as an
 | Stock events 1..61 (`ENTERED_BY`, `DESTROYED_BY_ANY_HOUSE`, `CREDITS_EXCEED`, `ELAPSED_TIME`, `COMES_NEAR_WAYPOINT`, ...) | `StockEvent`: `subject`, `other`, `house`, `bound_cell` | v1 |
 | Ares events 62..88 | `StockEvent` | only when Ares is on |
 | `MISSION_CHANGED` | `MissionChangedEvent` | later: not raised (`has_kind` 0) |
-| `HIT_BY_WARHEAD`, `SPAWN_FIRE`, `HIT_TARGET`, `PROJECTILE_INCOMING`, `HOUSE_TRANSFER`, `PRODUCTION_CANCELLED` | — | later: not raised |
+| `HIT_BY_WARHEAD`, `HIT_TARGET`, `PROJECTILE_INCOMING` | `&EventRecord` ([appendix 4.3](../rfcs/0001-wasm-extension-modules-api.md#43-new-delivered-events)) | preview, RFC 0.6.14 |
+| `SPAWN_FIRE`, `HOUSE_TRANSFER`, `PRODUCTION_CANCELLED` | — | later: not raised |
 
 The INI-only records `INI_ENTRY` and `INI_KEY` are delivered without a trigger
 ([INI registration](#ini-registration)).
@@ -697,7 +700,8 @@ share the 8 lines a frame shown with every module; the log file keeps them all.
 
 **Same bytes everywhere.** A launch names each bot by file name and SHA-256, every game
 reads it from its own `Bots` folder, and a missing or different file refuses the match.
-Saves carry the bots; replays name them.
+Saves carry the bots. An offline replay names them and records what they did, so it
+plays without them; other replays run them again.
 
 # Client modules
 

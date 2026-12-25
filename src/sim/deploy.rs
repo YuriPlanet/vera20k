@@ -46,40 +46,6 @@ use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::shorten_passive_scan_timer;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
-/// Techno `+0x2A4`, a deployed infantryman's crush immunity, which the crush
-/// test reads (`movement::bump_crush`). Construction clears it. The
-/// deployment completion of an infantryman whose type is not
-/// `DeployedCrushable=` grants it after the Deployed request ([`Self::grant`],
-/// `0x00520B4E`) and revokes it after the Ready request ([`Self::revoke`],
-/// `0x00520BAD`), even when the requested sequence refuses. It is retained
-/// independently of Doing.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct CrushImmunity(u8);
-
-impl CrushImmunity {
-    /// A fixture's raw byte.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn from_raw(raw: u8) -> Self {
-        Self(raw)
-    }
-
-    /// The raw byte.
-    pub(crate) const fn get(self) -> u8 {
-        self.0
-    }
-
-    /// The Deployed completion's store of 1 (`0x00520B4E`).
-    pub(crate) fn grant(&mut self) {
-        self.0 = 1;
-    }
-
-    /// The Ready completion's store of 0 (`0x00520BAD`).
-    pub(crate) fn revoke(&mut self) {
-        self.0 = 0;
-    }
-}
-
 /// Event9 DEPLOY4C76BC..4C7812. MCV conversion, simple deployment, the
 /// deploy-fire arm, Unit transports, garrison Buildings and a tank bunker's
 /// occupant share this event. Each class uses its existing Unload branch.
@@ -112,6 +78,7 @@ pub(crate) fn issue_order(
             status.is_object_alive()
                 && !status.in_limbo()
             && e.seldom.tether.partner().is_none()
+            && e.emp_remaining() <= 0
             // Event9 has no occupant/cargo gate. Selection730B28 owns the
             // garrison D admission; an accepted Building event may be empty.
             && (matches!(e.category(), EntityCategory::Structure | EntityCategory::Infantry)
@@ -124,9 +91,8 @@ pub(crate) fn issue_order(
     }) {
         return false;
     }
-    // Event9 checks the current cell's slope before the Techno70C620 terrain
-    // projection query. It does not test health/dying. EMP504 has no active
-    // state producer in this engine yet.
+    // Deploy checks the current cell's slope before the terrain projection
+    // query. It does not test health/dying, and active EMP is gated above.
     if crate::sim::movement::ground_pose::event_hidden_flat_cell(
         &sim.substrate.entities,
         sim.map.resolved_terrain.as_ref(),
@@ -213,6 +179,18 @@ pub(crate) fn own_map_cell(
 ) -> Option<(u16, u16)> {
     let coord = foot_navigation_coordinate(entities, terrain, id).ok()?;
     packed_map_cell(terrain, coord.x, coord.y)
+}
+
+/// A Building's own cell: BuildingClass::GetCell reads its Location directly
+/// (a building has no Foot locomotor), then MapClass::Get_CellClass
+/// (`0x005657A0`) resolves the cell through [`packed_map_cell`]. None without
+/// terrain.
+pub(crate) fn building_own_map_cell(
+    entity: &crate::sim::game_entity::GameEntity,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) -> Option<(u16, u16)> {
+    let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
+    packed_map_cell(terrain, x, y)
 }
 
 /// `MapClass::Get_CellClass @ 0x005657A0` for world XY divided by 256
@@ -999,7 +977,7 @@ impl Simulation {
             //70E120 uses the SprayAttack selector70DD70, not GetCurrentWeapon
             //70E1A0. The shared owner forwards it through GetWeapon70E140.
             let actor = self.substrate.entities.get(id).expect("same Unload actor");
-            let (_, deployed_weapon) = combat_weapon::deploy_weapon(object, actor.veterancy.rank());
+            let (_, deployed_weapon) = combat_weapon::deploy_weapon(actor, object, rules);
             let area_fire = deployed_weapon
                 .and_then(|(weapon, _)| rules.weapon(weapon))
                 .is_some_and(|weapon| weapon.area_fire);

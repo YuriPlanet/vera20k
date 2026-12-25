@@ -43,87 +43,10 @@ use crate::util::native_x87::{
     NativeF32Bits, NativeF64Bits, NativeX87Error, X87Chop53, X87Ordering, sqrt_approx_f32,
 };
 use glam::IVec3;
+#[cfg(test)]
+pub(crate) use vera20k_sim_world::sim::particles::spawn_state::AttachedParticleSystem;
 
-/// A Techno's retained ParticleSystem link: `+0x304` the Fire system
-/// FireAt6FF1A7 creates, `+0x308` the Spark system, shared by FireAt6FF1F5
-/// and the Cyborg AI producer6FAEDA, `+0x314` the Railgun system
-/// FireAt6FF26E creates, and a Building's `+0x30C` natural and `+0x320`
-/// destroy-smoke systems. Constructor6F3231 clears them;
-/// PointerExpired707AC2..707AD7 clears an exact match for either control byte.
-/// The system's actual Logic/child lifetime owns expiry, not a Techno timer.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct AttachedParticleSystem {
-    system: Option<u64>,
-}
-
-impl crate::util::sparse::SparseDefault for AttachedParticleSystem {
-    fn sparse_default() -> &'static Self {
-        static DEFAULT: std::sync::LazyLock<AttachedParticleSystem> =
-            std::sync::LazyLock::new(AttachedParticleSystem::default);
-        &DEFAULT
-    }
-}
-
-impl AttachedParticleSystem {
-    pub(crate) const fn system(self) -> Option<u64> {
-        self.system
-    }
-
-    /// The native producer stores the constructor result, including NULL.
-    pub(crate) fn bind(&mut self, system: Option<u64>, _: crate::sim::game_entity::NameNote) {
-        self.system = system;
-    }
-
-    pub(crate) fn forget(&mut self) {
-        self.system = None;
-    }
-
-    /// Install a fixture's system.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_for_test(&mut self, system: Option<u64>) {
-        self.bind(system, crate::sim::game_entity::NameNote::fixture());
-    }
-}
-
-/// The object's damage-Smoke `ParticleSystemClass` (`TechnoClass+0x310`).
-/// The surviving ReceiveDamage postlude creates the system synchronously and
-/// records it here (`maintain_damage_smoke_after_receive`); it
-/// UnInits the system when health recovers above `ConditionYellow`, and
-/// `TechnoClass::PointerExpired` drops the handle when the system expires
-/// ([`Self::forget`]).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub struct DamageSmoke {
-    system: Option<u64>,
-}
-
-impl crate::util::sparse::SparseDefault for DamageSmoke {
-    fn sparse_default() -> &'static Self {
-        static DEFAULT: std::sync::LazyLock<DamageSmoke> =
-            std::sync::LazyLock::new(DamageSmoke::default);
-        &DEFAULT
-    }
-}
-
-impl DamageSmoke {
-    /// The live system's stable id.
-    pub(crate) const fn system(self) -> Option<u64> {
-        self.system
-    }
-
-    /// PointerExpired's drop of the expiring system.
-    pub(crate) fn forget(&mut self) {
-        self.system = None;
-    }
-
-    /// Install a fixture's system.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_for_test(&mut self, system: Option<u64>) {
-        crate::sim::game_entity::NameNote::fixture();
-        self.system = system;
-    }
-}
+pub use vera20k_sim_world::sim::particles::spawn_state::DamageSmoke;
 
 /// Whether the Cyborg spark producer ([`Simulation::update_damage_spark_after_ai`])
 /// admits `entity`, of type `object`, past its first two tests: the type
@@ -631,9 +554,9 @@ impl Simulation {
     /// ([`begin_presenting_particles`]), which changes the unique ids later
     /// objects take, the Scenario draws and the state hash and sync checksum
     /// with them. It runs in each frame but outside the lockstep state: no
-    /// save keeps it, so after a load a damaged object has no smoke until a
-    /// hit makes it red, or yellow again after a repair
-    /// ([`maintain_damage_smoke_after_receive`]).
+    /// save keeps it. A damaged object's presentation smoke is rebuilt on a
+    /// player load from the loaded health by
+    /// `Simulation::restore_presented_damage_smoke_after_load`.
     pub fn spawn_effect_particle_system(
         &mut self,
         type_id: ParticleSystemTypeId,
@@ -679,9 +602,9 @@ impl Simulation {
 /// ([`begin_presenting_particles`]), which changes the unique ids later
 /// objects take, the Scenario draws and the state hash and sync checksum
 /// with them. It runs in each frame but outside the lockstep state: no
-/// save keeps it, so after a load a damaged object has no smoke until a
-/// hit makes it red, or yellow again after a repair
-/// ([`maintain_damage_smoke_after_receive`]).
+/// save keeps it. A damaged object's presentation smoke is rebuilt on a
+/// player load from the loaded health by
+/// `Simulation::restore_presented_damage_smoke_after_load`.
 pub(crate) fn spawn_effect_particle_system(
     substrate: &mut ObjectSubstrate,
     interner: &StringInterner,
@@ -1054,11 +977,9 @@ pub(crate) fn maintain_damage_smoke_after_receive(
     let Some((entity, core)) = substrate.entities.get_with_core(stable_id) else {
         return;
     };
-    let smoking = entity.seldom.damage_smoke_system_id.system().is_some()
-        || substrate
-            .particle_systems
-            .presented_damage_smoke(stable_id)
-            .is_some();
+    let shared = entity.seldom.damage_smoke_system_id.system().is_some();
+    let visual = substrate.particle_systems.presented_damage_smoke(stable_id);
+    let smoking = shared || visual.is_some();
     let yellow_or_red = matches!(
         state,
         crate::sim::combat::damage::DamageState::Yellow
@@ -1082,7 +1003,7 @@ pub(crate) fn maintain_damage_smoke_after_receive(
         return;
     }
 
-    if smoking || !yellow_or_red {
+    if shared || !yellow_or_red {
         return;
     }
 
@@ -1098,6 +1019,18 @@ pub(crate) fn maintain_damage_smoke_after_receive(
     if system_types.is_empty() {
         return;
     }
+    // Conversion preserves the owner id. A visual from its former type can
+    // prevent a second visual, but must never suppress gameplay smoke.
+    let presentation_only = effect_anims_presented(effect_anims)
+        && system_types
+            .iter()
+            .all(|&kind| rules.particle_system_presentation_only(kind));
+    if presentation_only && visual.is_some() {
+        return;
+    }
+    let _dummy = presentation_only.then(|| {
+        effective_shared_cell_dummy(resolved_terrain.as_ref(), shared_cell_dummy).detach()
+    });
 
     // Original702952..70295F queries height only after the existing-slot,
     // damage-result and nonempty-type-list gates. Strictly greater than-10;
@@ -1117,48 +1050,26 @@ pub(crate) fn maintain_damage_smoke_after_receive(
     // presentation system and `+0x310` stays empty, so nothing the
     // simulation reads or hashes names it. The presentation keeps the
     // link instead: it makes no second smoke while the first lasts, takes
-    // the pick from its own stream, and ends the smoke's emission on a
-    // heal as `retire_attached_damage_smoke` does a shared one's.
-    // RESIDUAL: a save keeps no presentation smoke, and a hit makes one
-    // only as it makes the object yellow or red, so after a load a damaged
-    // object has none until a hit makes it red, or yellow again after a
-    // repair. Frequency: each load; an object already red stays without
-    // smoke until repaired. Nothing in the simulation reads it.
-    if effect_anims_presented(effect_anims)
-        && system_types
-            .iter()
-            .all(|&kind| rules.particle_system_presentation_only(kind))
-    {
-        let presentation = begin_presenting_particles(
-            &mut substrate.particle_systems,
-            resolved_terrain.as_ref(),
-            shared_cell_dummy,
-        );
-        let selected = particle_rng(&mut substrate.particle_systems, &mut *rng)
-            .next_range_u32_inclusive(0, system_types.len().saturating_sub(1) as u32)
-            as usize;
-        if let Some(system) = spawn_particle_system(
-            &mut *substrate,
+    // the pick from its own stream, ends the smoke's emission on a heal as
+    // `retire_attached_damage_smoke` does a shared one's, and is rebuilt
+    // after a player load by `Simulation::restore_presented_damage_smoke_after_load`.
+    if presentation_only {
+        spawn_presented_damage_smoke(
+            substrate,
             interner,
-            &mut *terrain_objects,
-            &mut *native_unique_ids_slot,
-            &mut *lifecycle_test_events,
-            &mut *projectiles,
-            resolved_terrain.as_ref(),
-            &mut *alpha_shapes,
-            system_types[selected],
+            terrain_objects,
+            rng,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            projectiles,
+            resolved_terrain,
+            shared_cell_dummy,
+            alpha_shapes,
+            owner_entity,
             coords,
-            None,
-            Some(owner_entity),
-            IVec3::ZERO,
-            None,
+            &system_types,
             rules,
-        ) {
-            substrate
-                .particle_systems
-                .link_presented_damage_smoke(owner_entity, system);
-        }
-        end_presenting_particles(&mut substrate.particle_systems, presentation);
+        );
         return;
     }
     let selected =
@@ -1182,10 +1093,166 @@ pub(crate) fn maintain_damage_smoke_after_receive(
     ) else {
         return;
     };
+    if let Some(old) = visual {
+        substrate.particle_systems.retire_presented(old);
+    }
     if let Some(entity) = substrate.entities.get_mut(stable_id) {
         // A name the pointer-expiry index reads.
         let _ = entity.note_names();
-        entity.seldom.damage_smoke_system_id.system = Some(system_id);
+        entity.seldom.damage_smoke_system_id.attach(system_id);
+    }
+}
+
+/// Create one presentation damage smoke for `owner_entity` and link it in
+/// the presentation store. The caller owns the gates shared with
+/// [`maintain_damage_smoke_after_receive`]. The creation runs on the
+/// presentation id and RNG stream and writes no simulation state.
+fn spawn_presented_damage_smoke(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    alpha_shapes: &mut AlphaShapes,
+    owner_entity: u64,
+    coords: IVec3,
+    system_types: &[ParticleSystemTypeId],
+    rules: &RuleSet,
+) {
+    let presentation = begin_presenting_particles(
+        &mut substrate.particle_systems,
+        resolved_terrain.as_ref(),
+        shared_cell_dummy,
+    );
+    let selected = particle_rng(&mut substrate.particle_systems, &mut *rng)
+        .next_range_u32_inclusive(0, system_types.len().saturating_sub(1) as u32)
+        as usize;
+    if let Some(system) = spawn_particle_system(
+        &mut *substrate,
+        interner,
+        &mut *terrain_objects,
+        &mut *native_unique_ids_slot,
+        &mut *lifecycle_test_events,
+        &mut *projectiles,
+        resolved_terrain.as_ref(),
+        &mut *alpha_shapes,
+        system_types[selected],
+        coords,
+        None,
+        Some(owner_entity),
+        IVec3::ZERO,
+        None,
+        rules,
+    ) {
+        substrate
+            .particle_systems
+            .link_presented_damage_smoke(owner_entity, system);
+    }
+    end_presenting_particles(&mut substrate.particle_systems, presentation);
+}
+
+impl Simulation {
+    /// Rebuild the presentation-only damage smoke that a save cannot keep.
+    ///
+    /// Picture-only smoke runs as a presentation system (`PresentedSystems`),
+    /// which is not saved and starts empty after a load. A loaded object at or
+    /// below `ConditionYellow` with a smoke type and no saved shared smoke gets
+    /// its presentation smoke again here, using the same gates as
+    /// [`maintain_damage_smoke_after_receive`]. Only the presentation store,
+    /// its id/RNG stream and alpha shapes change; the simulation state, the
+    /// Scenario RNG and the state hash stay those of the save.
+    pub(crate) fn restore_presented_damage_smoke_after_load(&mut self, rules: &RuleSet) {
+        if !effect_anims_presented(&self.effect_anims) {
+            return;
+        }
+        // Height queries can stamp the fallback cell before the smoke
+        // constructor starts. Keep those lookups local to presentation too.
+        let _dummy = self.effective_shared_cell_dummy().detach();
+        let mut candidates = Vec::new();
+        for stable_id in self.substrate.entities.keys_sorted() {
+            let Some((entity, core)) = self.substrate.entities.get_with_core(stable_id) else {
+                continue;
+            };
+            if entity.seldom.damage_smoke_system_id.system().is_some()
+                || self
+                    .substrate
+                    .particle_systems
+                    .presented_damage_smoke(stable_id)
+                    .is_some()
+            {
+                continue;
+            }
+            let status = core.status();
+            // A hit can start uncloaking (state 3) before it creates smoke.
+            // Only cloaking and fully hidden owners still suppress it.
+            if !status.is_active()
+                || !status.is_live_on_map(core.is_alive())
+                || status.is_warped_out()
+                || entity.crash.is_crashing()
+                || entity.sinking().is_active()
+                || entity
+                    .cloak()
+                    .is_some_and(|cloak| matches!(cloak.state(), 1 | 2))
+            {
+                continue;
+            }
+            let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
+                continue;
+            };
+            let above_yellow = core
+                .health()
+                .compare_ratio(object.strength, rules.general.condition_yellow)
+                == crate::util::native_x87::MaskedX87Ordering::Greater;
+            if above_yellow {
+                continue;
+            }
+            let system_types = smoke_types_last_first(&object.damage_particle_systems, rules);
+            if system_types.is_empty()
+                || !system_types
+                    .iter()
+                    .all(|&kind| rules.particle_system_presentation_only(kind))
+            {
+                continue;
+            }
+            if Simulation::damage_particle_owner_height(
+                &self.map.resolved_terrain,
+                entity,
+                status.on_bridge(),
+            ) <= -10
+            {
+                continue;
+            }
+            let offset = damage_particle_offset(object);
+            let raw = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+            let coords = IVec3::new(
+                raw.x.wrapping_add(offset.x),
+                raw.y.wrapping_add(offset.y),
+                raw.z.wrapping_add(offset.z),
+            );
+            candidates.push((stable_id, coords, system_types));
+        }
+        for (stable_id, coords, system_types) in candidates {
+            spawn_presented_damage_smoke(
+                &mut self.substrate,
+                &self.interner,
+                &mut self.terrain_objects,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.projectiles,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.alpha_shapes,
+                stable_id,
+                coords,
+                &system_types,
+                rules,
+            );
+        }
     }
 }
 

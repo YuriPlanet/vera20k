@@ -63,12 +63,6 @@
 //!     retains the previous cloak state. Ordinary in-playfield MTNK
 //!     passengers do not meet this gate; cloakable passengers at the map
 //!     edge remain a separate placement limitation.
-//!   - The selection hand-over reads `HouseClass::IsHumanPlayer
-//!     @ 0x0050B6F0` as "owned by the local player". That is its skirmish
-//!     arm. In a campaign it admits any house with IsHuman (`+0x1EC`) or
-//!     PlayerControl (`+0x1ED`). Trigger: a selected unit of a
-//!     player-controlled allied campaign house dying. Effect: its escapees
-//!     and crewman stay unselected. Frequency: rare.
 //!   - A foreign open-topped escapee's Assign_Target(NULL) runs
 //!     `InfantryClass::Assign_Target`'s head (`0x0051B203..0x0051B24F`).
 //!     The head clears the fire latch `+0x68D`, then forces Deployed,
@@ -148,70 +142,6 @@ pub(crate) use ares_survivors::ares_survivor_spot;
 const SURVIVOR_REQUEST_X: i32 = 0x80;
 const SURVIVOR_REQUEST_Y: i32 = 0xA4;
 
-/// A building's HasBeenCaptured byte, `BuildingClass+0x6E3`. The
-/// BuildingClass constructor clears it (`0x0043B96C`) and every
-/// `BuildingClass::ChangeOwner` sets it (`0x00448723`, [`Self::mark`]). The
-/// survivor count, the survivor roll and the building crew pick read it.
-/// Hashed and persisted (v194).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct HasBeenCaptured {
-    set: bool,
-}
-
-impl HasBeenCaptured {
-    /// The building has changed owner.
-    pub(crate) const fn is_set(self) -> bool {
-        self.set
-    }
-
-    /// `BuildingClass::ChangeOwner`'s write (`0x00448723`).
-    pub(crate) fn mark(&mut self) {
-        self.set = true;
-    }
-
-    /// Install a fixture's byte.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_for_test(&mut self, set: bool) {
-        self.set = set;
-    }
-}
-
-/// A building's NoSurvivor byte, `BuildingClass+0x6E0`. The constructor
-/// clears it (`0x0043B95A`) and DestructionEffects sets it from the killing
-/// ReceiveDamage's IgnoreDefenses (`0x00441EFC..0x00441F0B`, [`Self::mark`]).
-/// With Ares, or under Fix Original Gameplay Bugs, Mission_Selling's stage-1
-/// tail sets it once the sale's survivors are out
-/// (BuildingClass_Mi_Selling_Crew 1005C530, hook 0x44A8A2).
-/// How_Many_Survivors (`0x00451334`), SpawnSurvivors' absorbed passengers
-/// (`0x00442F2A`) and Mission_Selling (`0x0044A4CA`) read it, and the frame CRC
-/// hashes it (`0x00454407`). A building that outlives its killing blow at
-/// Health 0 keeps it for its Update's second SpawnSurvivors (`0x004400D4`).
-/// Hashed and persisted (v453).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct NoSurvivor {
-    set: bool,
-}
-
-impl NoSurvivor {
-    /// No survivor leaves the building.
-    pub(crate) const fn is_set(self) -> bool {
-        self.set
-    }
-
-    /// DestructionEffects' write (`0x00441F0B`).
-    pub(crate) fn mark(&mut self) {
-        self.set = true;
-    }
-
-    /// Install a fixture's byte.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_for_test(&mut self, set: bool) {
-        self.set = set;
-    }
-}
-
 /// The building's foundation cells in `vt+0x108(0)` list order (the order
 /// Phase B walks), from its origin cell.
 pub(crate) use crate::sim::sim_geo::foundation_cells;
@@ -267,7 +197,7 @@ impl CrewUnlimbo {
 /// What `UnitClass::ReceiveDamage` holds for a dying transport's passenger
 /// block: the killing call's attacker (arg4, credited for each passenger that
 /// dies) and IgnoreDefenses (arg5), and whether the unit was selected by the
-/// local player on entry (`0x00737C98..0x00737CB6`: IsSelected `+0x83` and
+/// human player on entry (`0x00737C98..0x00737CB6`: IsSelected `+0x83` and
 /// `HouseClass::IsHumanPlayer @ 0x0050B6F0`), before the kill's Destroy
 /// callback (`ObjectClass::Detach_All @ 0x005F5280`) deselected it.
 #[derive(Clone, Copy, Debug)]
@@ -341,7 +271,7 @@ impl Simulation {
     }
 
     /// `BuildingClass::How_Many_Survivors @ 0x00451330`: zero when
-    /// [`NoSurvivor`] (`+0x6E0`), uncrewed or owned by a house outside the
+    /// [`NoSurvivor`](vera20k_sim_world::sim::crew_survival_state::NoSurvivor) (`+0x6E0`), uncrewed or owned by a house outside the
     /// three sides; otherwise the refund over the side's divisor (doubled once
     /// captured), clamped to 1..5.
     pub fn building_survivor_count(&self, rules: &RuleSet, building_id: u64) -> i32 {
@@ -357,7 +287,7 @@ impl Simulation {
 }
 
 /// `BuildingClass::How_Many_Survivors @ 0x00451330`: zero when
-/// [`NoSurvivor`] (`+0x6E0`), uncrewed or owned by a house outside the
+/// [`NoSurvivor`](vera20k_sim_world::sim::crew_survival_state::NoSurvivor) (`+0x6E0`), uncrewed or owned by a house outside the
 /// three sides; otherwise the refund over the side's divisor (doubled once
 /// captured), clamped to 1..5.
 pub fn building_survivor_count(
@@ -421,7 +351,7 @@ impl Simulation {
     /// `BuildingClass::SpawnSurvivors @ 0x00442D90`: from DestructionEffects
     /// for a dying building still on the map, and again from Update after
     /// the Limbo of one that outlived its killing blow (`0x004400D4`). Its
-    /// [`NoSurvivor`] byte holds the killing call's IgnoreDefenses; a C4
+    /// [`NoSurvivor`](vera20k_sim_world::sim::crew_survival_state::NoSurvivor) byte holds the killing call's IgnoreDefenses; a C4
     /// expiry passes it set (`0x00440345`). `commit_cell_smudge` places one
     /// foundation cell's scorch/crater mark through the smudge owner, after
     /// that cell's survivor roll.

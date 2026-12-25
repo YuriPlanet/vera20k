@@ -63,10 +63,10 @@
 //!   answer (Rearm, Facing, Moving, Busy, Cloaked, MustDeploy, Ammo) reads
 //!   as `Ok` when in range, and hides an Illegal check GetFireError makes
 //!   after it.
-//! - `Visible` follows VERA's fog object concealment rule (current sight
-//!   under FogOfWar), the same for every client; retail rendering under
-//!   FogOfWar darkens but still draws objects on explored cells. A tunnel
-//!   unit's underground ripple counts as visible.
+//! - `Visible` follows the translucent fog's rule (current sight under
+//!   FogOfWar), the same for every client; retail rendering under FogOfWar
+//!   darkens but still draws objects on explored cells. A tunnel unit's
+//!   underground ripple counts as visible.
 //! - `Team` and `Tag` answer `Unsupported` for an object in a team or with a
 //!   tag: the appendix gives teams and tags kind 0 handles from the shared
 //!   creation counter, but teams number from their own counter and tags are
@@ -558,6 +558,11 @@ impl Reader<'_> {
         reference: Ref,
         name: &str,
     ) -> Result<Option<Result<String, Status>>, Invalid> {
+        if let Ref::House(index) = reference
+            && let Some(text) = self.bot_text(index, name)
+        {
+            return Ok(Some(text));
+        }
         Ok(Some(match (reference, name) {
             (Ref::Type { kind, id }, "Name") => match type_name(self.rules, kind, id)? {
                 Some(text) => Ok(text.to_owned()),
@@ -586,13 +591,12 @@ impl Reader<'_> {
                     self.interner,
                     self.session,
                     self.houses,
-                    self.fog,
+                    self.fog.simulation_sight(viewer),
                     self.alliances,
                     self.resolved_terrain,
                     self.rules,
                     entity,
                     status,
-                    viewer,
                 )),
                 Status::Ok,
             ),

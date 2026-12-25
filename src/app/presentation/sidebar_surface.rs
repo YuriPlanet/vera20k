@@ -286,7 +286,10 @@ pub fn message_lane_view(
     );
     let (_, tactical_y, _, tactical_h) =
         tactical_viewport_px_for_spec(platform, renderer, screen, spec, settings);
-    let top = renderer.performance_overlay.message_top();
+    let top = renderer
+        .performance_overlay
+        .message_top()
+        .max(renderer.loadout_overlay_reach.rows());
     #[cfg(target_os = "android")]
     let (x, mut y) = {
         let window = platform.window.inner_size();
@@ -398,6 +401,8 @@ pub struct SidebarPicture {
     pub textures: Vec<Option<wgpu::BindGroup>>,
     /// The generations of the minimap's and the housing's pictures.
     pub radar: [u64; 2],
+    /// Generation of the locally drawn coverage and contact layer.
+    pub coverage: u64,
     /// The generation of the [`VIEWPORT_OUTLINE`], and whether it lies
     /// wholly on the minimap's quad.
     pub outline: u64,
@@ -516,6 +521,7 @@ impl SidebarSurface {
             Some(drawn) if *drawn == inputs => SidebarRedraw::Nothing,
             Some(drawn) => {
                 drawn.0.radar[0] = inputs.0.radar[0];
+                drawn.0.coverage = inputs.0.coverage;
                 // The quad repaints an outline that was and stays on it.
                 if drawn.0.outline_on_minimap && inputs.0.outline_on_minimap {
                     drawn.0.outline = inputs.0.outline;
@@ -532,20 +538,35 @@ impl SidebarSurface {
         redraw
     }
 
+    /// Where `quad` lies on the column, in its pixels: its corner and size.
+    pub fn column_rect(&self, quad: &crate::render::batch::SpriteInstance) -> [f32; 4] {
+        let origin = self.column_camera.camera_pos;
+        let scale = self.frame.draw_scale();
+        [
+            (quad.position[0] - origin[0]) * scale,
+            (quad.position[1] - origin[1]) * scale,
+            quad.size[0] * scale,
+            quad.size[1] * scale,
+        ]
+    }
+
+    /// The column's size in its pixels, and how many of them a sidebar pixel
+    /// spans.
+    pub fn column_size(&self) -> ((u32, u32), f32) {
+        (self.frame.surface_draw_size(), self.frame.draw_scale())
+    }
+
     /// The column's pixels under `quad`, as a scissor rect; None if it is off
     /// the surface.
     pub fn column_area(
         &self,
         quad: &crate::render::batch::SpriteInstance,
     ) -> Option<[u32; 4]> {
-        let origin = self.column_camera.camera_pos;
-        let scale = self.frame.draw_scale();
-        let left = (quad.position[0] - origin[0]) * scale;
-        let top = (quad.position[1] - origin[1]) * scale;
+        let [left, top, across, down] = self.column_rect(quad);
         let (width, height) = self.frame.surface_draw_size();
         // Float casts saturate, so a quad past the corner clamps to it.
-        let right = ((left + quad.size[0] * scale).ceil() as u32).min(width);
-        let bottom = ((top + quad.size[1] * scale).ceil() as u32).min(height);
+        let right = ((left + across).ceil() as u32).min(width);
+        let bottom = ((top + down).ceil() as u32).min(height);
         let (left, top) = (
             (left.floor() as u32).min(width),
             (top.floor() as u32).min(height),
@@ -1274,6 +1295,7 @@ mod tests {
             streams: vec![stream],
             textures: Vec::new(),
             radar: [minimap, housing],
+            coverage: 0,
             outline,
             outline_on_minimap,
             text_in_surface: true,
@@ -1304,6 +1326,18 @@ mod tests {
             surface.redraw_for(picture(2, 3, 2, 4, false)),
             SidebarRedraw::Nothing
         );
+
+        // A moving radar contact invalidates only the minimap. The rest of
+        // the sidebar stays cached even if the camera outline is unchanged.
+        for (coverage, expected) in [
+            (1, SidebarRedraw::Minimap),
+            (1, SidebarRedraw::Nothing),
+            (2, SidebarRedraw::Minimap),
+        ] {
+            let mut changed = picture(2, 3, 2, 4, false);
+            changed.coverage = coverage;
+            assert_eq!(surface.redraw_for(changed), expected);
+        }
 
         let origin = surface.column_camera.camera_pos;
         let quad = |x, y| crate::render::batch::SpriteInstance {

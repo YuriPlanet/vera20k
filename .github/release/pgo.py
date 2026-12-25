@@ -27,6 +27,10 @@ def build(target, cargo_dir, profile_flag):
     # Windows CRT that release.yml sets. Carry those flags into both passes.
     rustflags_key = 'CARGO_TARGET_' + target.upper().replace('-', '_') + '_RUSTFLAGS'
     flags = os.environ.get(rustflags_key, '').split() + [profile_flag]
+    # The instrumented game exceeds the reach of some ARM64 branch instructions.
+    # LLD inserts long-branch thunks. Keep the same linker for both passes.
+    if target == 'aarch64-unknown-linux-gnu':
+        flags.append('-Clink-arg=-fuse-ld=lld')
     # Only the instrumented game includes the benchmark entry point.
     if profile_flag.startswith('-Cprofile-generate='):
         flags.append('--cfg=vera20k_pgo_train')

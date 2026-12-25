@@ -24,9 +24,12 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::sim_house_ownership::owner_is_human;
+use vera20k_sim_world::sim::authority_tokens::TypeProjectionWrite;
 
-/// Grants the type projection its write to the actor's retained house-count inputs.
-pub(in crate::sim) struct TypeProjectionWrite(());
+pub use vera20k_sim_world::sim::world::construction_state::TypeFacts;
+#[cfg(test)]
+use vera20k_sim_world::sim::world::construction_state::default_foundation;
+pub(crate) use vera20k_sim_world::sim::world::mover_facts_state::MoverFacts;
 
 /// Existing initialization differences are explicit here. In particular map
 /// import currently omits Ship state and Fly Idle setup.
@@ -190,7 +193,7 @@ pub(super) fn construct_resolved_runtime_techno(
     let sight_range = sight_radius(obj.sight, rules.ares());
     let stable_id = substrate.allocate_stable_id();
     let (mut ge, mut hot) = GameEntity::construct(ActorInit {
-        identity: super::SpawnIdentity::fresh(stable_id, rng, native_unique_ids_slot),
+        identity: super::fresh_spawn_identity(stable_id, rng, native_unique_ids_slot),
         cell: (rx, ry),
         z,
         facing,
@@ -305,7 +308,8 @@ fn attach_starting_effects(
         None,
         &[],
         incoming,
-    );
+    )
+    .attached;
     if let Some(country) = country {
         attached += crate::sim::attach_effect::attach_country_effects(
             &mut initial,
@@ -317,7 +321,8 @@ fn attach_starting_effects(
             country,
             &[],
             incoming,
-        );
+        )
+        .attached;
     }
     ge.set_phobos_attach_effects(initial);
     if attached > 0 {
@@ -395,7 +400,7 @@ impl Simulation {
             ge.initialize_building_loss_index(i32::from(index.0));
         }
 
-        ge.refresh_type_projection(obj, rules);
+        ge.refresh_type_projection(TypeProjectionWrite::issue(), obj, rules);
         // Phobos `TechnoClass_Init` (`Hooks.cpp:297..301`): allocate the
         // ShieldClass only when the bound type resolves and its `Strength` is
         // above zero; `SetHP(InitialStrength.Get(Strength))` clamps at creation.
@@ -611,42 +616,6 @@ impl Simulation {
     }
 }
 
-impl GameEntity {
-    pub(in crate::sim) fn refresh_after_type_store(
-        &mut self,
-        _: crate::sim::game_entity::LiveTypeStore,
-        destination: &ObjectType,
-        rules: &RuleSet,
-    ) {
-        self.refresh_type_projection(destination, rules);
-    }
-
-    /// Derived reads of the live Type pointer. Construction, native bare type
-    /// stores and Ares conversion10043740 share these caches without replaying constructors,
-    /// manager allocation, passenger setup or discovery-history writes.
-    fn refresh_type_projection(&mut self, object: &ObjectType, rules: &RuleSet) {
-        self.stamp_scoring_flags(TypeProjectionWrite(()), object, rules);
-        self.seldom.sight.stamp_type_sight(object.sight);
-        self.seldom.crushable_facts = CrushableFacts::stamp(object);
-        self.seldom.removal_facts.stamp_occupier(object.occupier);
-        // Keep the building part sparse for units without a spotlight.
-        if self.building.building_light.spotlight_capable() != object.has_spotlight {
-            self.building.building_light.stamp(object.has_spotlight);
-        }
-        let category = self.category();
-        self.seldom.type_facts.stamp(category, object);
-    }
-
-    /// Whether `barrel_facing` models the `+0x3A0` Secondary: a turreted
-    /// unit's turret and every aircraft's Secondary. A building aims its
-    /// `+0x388`, and `barrel_facing.is_some()` means "has a turret" to its
-    /// readers, so every other object keeps none.
-    pub(crate) fn type_has_secondary_facing(object: &ObjectType, category: EntityCategory) -> bool {
-        (object.has_turret && category != EntityCategory::Structure)
-            || category == EntityCategory::Aircraft
-    }
-}
-
 fn install_authored_bridge(
     ge: &mut GameEntity,
     hot: &mut crate::sim::entity_store::HotRow,
@@ -663,357 +632,6 @@ fn install_authored_bridge(
             loco.store_ground_layer(true);
         }
         hot.status_mut().on_bridge_mut().store(true);
-    }
-}
-
-/// `Crushable=` and `DeployedCrushable=`, copied when the object is built for
-/// the crush passes (natively read through the type pointer). Only the
-/// shared type projection writes them.
-///
-/// Nothing reads the `DeployedCrushable=` copy: the deploy completion
-/// re-reads the type's key (`0x00520B3B`, `0x00520B9A`) and stamps the
-/// object's crush immunity byte instead. The copy stays because saves carry
-/// it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CrushableFacts {
-    /// `Crushable=`: a crusher may crush the object.
-    crushable: bool,
-    /// `DeployedCrushable=`: a deployed infantryman stays crushable by a
-    /// regular crusher; `no` (low-silhouette infantry) blocks it. Unread
-    /// (see the type doc).
-    #[serde(default = "default_true")]
-    deployed_crushable: bool,
-}
-
-impl Default for CrushableFacts {
-    /// The object before the stamp: not crushable, crushable when deployed.
-    fn default() -> Self {
-        Self {
-            crushable: false,
-            deployed_crushable: true,
-        }
-    }
-}
-
-impl CrushableFacts {
-    /// Copy the type's facts.
-    pub(in crate::sim) fn stamp(obj: &ObjectType) -> Self {
-        Self {
-            crushable: obj.crushable,
-            deployed_crushable: obj.deployed_crushable,
-        }
-    }
-
-    /// `Crushable=`.
-    pub(crate) const fn crushable(self) -> bool {
-        self.crushable
-    }
-
-    /// Install a fixture's `Crushable=`.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_crushable_for_test(&mut self, value: bool) {
-        self.crushable = value;
-    }
-}
-
-/// `OmniCrusher=`, `Crusher=`, `Accelerates=`, `OmniCrushResistant=` and
-/// `ImmuneToRadiation=`, copied when the object is built for the crush, drive
-/// and radiation passes (natively read through the type pointer). Only the
-/// construction stamp writes them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct MoverFacts {
-    /// `OmniCrusher=`: crushes targets that are not `Crushable=` (only the
-    /// Battle Fortress in YR).
-    omni_crusher: bool,
-    /// `Crusher=`: the ordinary crush, kept apart from MovementZone and
-    /// `OmniCrusher=`; it acts on the Drive PerCellProcess path.
-    #[serde(default)]
-    regular_crusher: bool,
-    /// `Accelerates=`: Drive/Ship locomotion ramps toward its target speed
-    /// fraction.
-    #[serde(default = "default_true")]
-    drive_accelerates: bool,
-    /// `OmniCrushResistant=`: immune to every crush.
-    omni_crush_resistant: bool,
-    /// `ImmuneToRadiation=`: per-cell radiation does no damage.
-    #[serde(default)]
-    immune_to_radiation: bool,
-}
-
-impl Default for MoverFacts {
-    /// The object before the stamp: accelerates, nothing else.
-    fn default() -> Self {
-        Self {
-            omni_crusher: false,
-            regular_crusher: false,
-            drive_accelerates: true,
-            omni_crush_resistant: false,
-            immune_to_radiation: false,
-        }
-    }
-}
-
-impl MoverFacts {
-    /// Copy the type's facts.
-    pub(in crate::sim) fn stamp(obj: &ObjectType) -> Self {
-        Self {
-            omni_crusher: obj.omni_crusher,
-            regular_crusher: obj.crusher,
-            drive_accelerates: obj.accelerates,
-            omni_crush_resistant: obj.omni_crush_resistant,
-            immune_to_radiation: obj.immune_to_radiation,
-        }
-    }
-
-    /// `OmniCrusher=`.
-    pub(crate) const fn omni_crusher(self) -> bool {
-        self.omni_crusher
-    }
-
-    /// `Crusher=`.
-    pub(crate) const fn regular_crusher(self) -> bool {
-        self.regular_crusher
-    }
-
-    /// `Accelerates=`.
-    pub(crate) const fn drive_accelerates(self) -> bool {
-        self.drive_accelerates
-    }
-
-    /// `OmniCrushResistant=`.
-    pub(crate) const fn omni_crush_resistant(self) -> bool {
-        self.omni_crush_resistant
-    }
-
-    /// `ImmuneToRadiation=`.
-    pub(crate) const fn immune_to_radiation(self) -> bool {
-        self.immune_to_radiation
-    }
-
-    /// Install a fixture's `OmniCrusher=`.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_omni_crusher_for_test(&mut self, value: bool) {
-        self.omni_crusher = value;
-    }
-
-    /// Install a fixture's `Crusher=`.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_regular_crusher_for_test(&mut self, value: bool) {
-        self.regular_crusher = value;
-    }
-
-    /// Install a fixture's `Accelerates=`.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_drive_accelerates_for_test(&mut self, value: bool) {
-        self.drive_accelerates = value;
-    }
-
-    /// Install a fixture's `OmniCrushResistant=`.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_omni_crush_resistant_for_test(&mut self, value: bool) {
-        self.omni_crush_resistant = value;
-    }
-}
-
-fn default_true() -> bool {
-    true
-}
-
-/// Building-only type facts, nested at the old TypeFacts wire position so
-/// existing saves keep the same field order and bytes.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-struct BuildingTypeFacts {
-    /// A building's hidden-object counter inputs.
-    #[serde(default)]
-    building_hidden_occupancy:
-        Option<Box<crate::rules::object_type::BuildingHiddenOccupancyProfile>>,
-    /// `[AI] AIBaseSpacing=` for a building that runs the House base
-    /// reservation writer; `None` is the native BuildingType gate.
-    #[serde(default)]
-    base_reservation_spacing: Option<i32>,
-    /// Membership in the resolved `[AI] BuildConst=` vector.
-    #[serde(default)]
-    build_const_eligible: bool,
-    /// The BuildingType registry index ordered House BasePlan nodes use.
-    #[serde(default = "default_base_plan_type_index")]
-    base_plan_type_index: i32,
-    /// `IsBaseDefense=`.
-    #[serde(default)]
-    base_plan_is_defense: bool,
-    /// `UndeploysInto=` resolved to a type.
-    #[serde(default)]
-    base_plan_has_undeploy_target: bool,
-}
-
-impl Default for BuildingTypeFacts {
-    fn default() -> Self {
-        Self {
-            building_hidden_occupancy: None,
-            base_reservation_spacing: None,
-            build_const_eligible: false,
-            base_plan_type_index: default_base_plan_type_index(),
-            base_plan_is_defense: false,
-            base_plan_has_undeploy_target: false,
-        }
-    }
-}
-
-impl crate::util::sparse::SparseDefault for BuildingTypeFacts {
-    fn sparse_default() -> &'static Self {
-        static DEFAULT: std::sync::LazyLock<BuildingTypeFacts> =
-            std::sync::LazyLock::new(BuildingTypeFacts::default);
-        &DEFAULT
-    }
-}
-
-/// Facts the object's type fixes, copied when the object is built. The
-/// cell-list exits of UnInit and Limbo, the House base lists, BasePlan and
-/// owner transfer read the copies. Natively a building
-/// reads each through its type pointer (`BuildingClass+0x520`); the rules
-/// reader owns the native reads (the matching `ObjectType` fields). Only the
-/// construction stamp writes them.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct TypeFacts {
-    /// Aircraft `Spawned=yes` and `MissileSpawn=no`, read by Techno6FCE05
-    /// before its mid-attack retarget rejection. Independent of SpawnOwner.
-    #[serde(default)]
-    spawned_non_missile_aircraft: bool,
-    /// `Foundation=`, as its rules string: the structure footprint the cell
-    /// lists cover; `1x1` for a type without one.
-    #[serde(default = "default_foundation")]
-    foundation: crate::rules::foundation::Foundation,
-    /// The six fields only a Building stamps, absent from nonstructure storage.
-    #[serde(default)]
-    building: crate::util::sparse::Sparse<BuildingTypeFacts>,
-}
-
-fn default_foundation() -> crate::rules::foundation::Foundation {
-    crate::rules::foundation::Foundation::default()
-}
-
-fn default_base_plan_type_index() -> i32 {
-    -1
-}
-
-impl TypeFacts {
-    /// A new object's facts before the construction stamp: a building's
-    /// empty hidden-occupancy profile, no other type's.
-    pub fn new(category: EntityCategory) -> Self {
-        let mut building = crate::util::sparse::Sparse::default();
-        if category == EntityCategory::Structure {
-            *building = BuildingTypeFacts {
-                building_hidden_occupancy: Some(Box::default()),
-                ..BuildingTypeFacts::default()
-            };
-        }
-        Self {
-            spawned_non_missile_aircraft: false,
-            foundation: default_foundation(),
-            building,
-        }
-    }
-
-    /// Copy the type's facts: the foundation for every object, the rest for
-    /// a building.
-    fn stamp(&mut self, category: EntityCategory, obj: &ObjectType) {
-        self.spawned_non_missile_aircraft =
-            category == EntityCategory::Aircraft && obj.spawned && !obj.missile_spawn;
-        self.foundation = obj.foundation.clone();
-        if category == EntityCategory::Structure {
-            let building = &mut *self.building;
-            building.building_hidden_occupancy = Some(Box::new(obj.hidden_occupancy));
-            building.base_reservation_spacing = obj.base_reservation_spacing;
-            building.build_const_eligible = obj.build_const_eligible();
-            building.base_plan_type_index = obj.base_plan_type_index;
-            building.base_plan_is_defense = obj.is_base_defense;
-            building.base_plan_has_undeploy_target = obj.undeploys_into.is_some();
-        }
-    }
-
-    /// The resolved type foundation, including Ares cells and ordered exits.
-    pub fn foundation(&self) -> &crate::rules::foundation::Foundation {
-        &self.foundation
-    }
-
-    pub(crate) fn spawned_non_missile_aircraft(&self) -> bool {
-        self.spawned_non_missile_aircraft
-    }
-
-    /// A building's hidden-object counter inputs.
-    pub(crate) fn building_hidden_occupancy(
-        &self,
-    ) -> Option<crate::rules::object_type::BuildingHiddenOccupancyProfile> {
-        self.building.building_hidden_occupancy.as_deref().copied()
-    }
-
-    /// `[AI] AIBaseSpacing=` for a base-reserving building.
-    pub(crate) fn base_reservation_spacing(&self) -> Option<i32> {
-        self.building.base_reservation_spacing
-    }
-
-    /// In `[AI] BuildConst=`.
-    pub(crate) fn build_const_eligible(&self) -> bool {
-        self.building.build_const_eligible
-    }
-
-    /// The BuildingType registry index, `-1` for any other type.
-    pub fn base_plan_type_index(&self) -> i32 {
-        self.building.base_plan_type_index
-    }
-
-    /// `IsBaseDefense=`.
-    pub(crate) fn base_plan_is_defense(&self) -> bool {
-        self.building.base_plan_is_defense
-    }
-
-    /// `UndeploysInto=` names a type.
-    pub(crate) fn base_plan_has_undeploy_target(&self) -> bool {
-        self.building.base_plan_has_undeploy_target
-    }
-
-    /// Install a fixture's `foundation`.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_foundation_for_test(&mut self, value: crate::rules::foundation::Foundation) {
-        self.foundation = value;
-    }
-
-    /// Install a fixture's `building_hidden_occupancy`.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_building_hidden_occupancy_for_test(
-        &mut self,
-        value: Option<crate::rules::object_type::BuildingHiddenOccupancyProfile>,
-    ) {
-        self.building.building_hidden_occupancy = value.map(Box::new);
-    }
-
-    /// Install a fixture's `base_reservation_spacing`.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_base_reservation_spacing_for_test(&mut self, value: Option<i32>) {
-        self.building.base_reservation_spacing = value;
-    }
-
-    /// Install a fixture's `build_const_eligible`.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_build_const_eligible_for_test(&mut self, value: bool) {
-        self.building.build_const_eligible = value;
-    }
-
-    /// Install a fixture's `base_plan_type_index`.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_base_plan_type_index_for_test(&mut self, value: i32) {
-        self.building.base_plan_type_index = value;
-    }
-
-    /// Install a fixture's `base_plan_is_defense`.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_base_plan_is_defense_for_test(&mut self, value: bool) {
-        self.building.base_plan_is_defense = value;
-    }
-
-    /// Install a fixture's `base_plan_has_undeploy_target`.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_base_plan_has_undeploy_target_for_test(&mut self, value: bool) {
-        self.building.base_plan_has_undeploy_target = value;
     }
 }
 
@@ -1042,9 +660,9 @@ fn sparse_building_facts_keep_the_original_type_facts_wire_layout() {
     }
 
     let facts = TypeFacts::new(EntityCategory::Unit);
-    assert!(!facts.building.is_stored());
+    assert!(!facts.building().is_stored());
     let structure = TypeFacts::new(EntityCategory::Structure);
-    assert!(structure.building.is_stored());
+    assert!(structure.building().is_stored());
     assert!(structure.building_hidden_occupancy().is_some());
     let legacy = LegacyTypeFacts {
         spawned_non_missile_aircraft: false,
@@ -1068,7 +686,7 @@ fn sparse_building_facts_keep_the_original_type_facts_wire_layout() {
     facts.set_base_plan_type_index_for_test(3);
     facts.set_base_plan_is_defense_for_test(true);
     facts.set_base_plan_has_undeploy_target_for_test(true);
-    assert!(facts.building.is_stored());
+    assert!(facts.building().is_stored());
     let legacy = LegacyTypeFacts {
         building_hidden_occupancy: Some(Box::default()),
         base_reservation_spacing: Some(7),

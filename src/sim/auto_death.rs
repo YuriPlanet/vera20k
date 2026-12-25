@@ -23,7 +23,7 @@
 //! registers the kill, uninits, and settles the transport it was riding.
 //!
 //! This module owns that collection ([`AutoDeathObjects`]) and each object's
-//! `ShouldBeDead` flag ([`ShouldBeDead`]).
+//! `ShouldBeDead` flag ([`ShouldBeDead`](vera20k_sim_world::sim::auto_death_state::ShouldBeDead)).
 //!
 //! Never depends on render/ui/audio/net (sim invariant #1).
 
@@ -44,6 +44,8 @@ use crate::sim::world::{
     CallFollowUp, CallFollowUps, FrameChannel, FrameEffects, ObjectSubstrate, SimSoundEvent,
     Simulation, Teardown, UninitContext,
 };
+#[cfg(test)]
+pub(crate) use vera20k_sim_world::sim::auto_death_state::RevertOnExitLatch;
 
 /// Phobos `ScenarioExt::AutoDeathObjects`: the Technos the limbo sweep
 /// ([`Simulation::update_auto_death_objects_in_limbo`]) visits, in
@@ -94,56 +96,6 @@ impl AutoDeathObjects {
     /// replace the list.
     fn finish_sweep(&mut self, survivors: Vec<u64>) {
         self.ids = survivors;
-    }
-}
-
-/// Phobos `TechnoExt::ShouldBeDead` (`Ext/Techno/Body.h`): the verdict the
-/// owner-change hook stores ([`check_auto_death_owner_change`]) and
-/// [`check_auto_death`] kills on before every other trigger
-/// (`Ext/Techno/Body.Update.cpp:159-163`). Saved and hashed.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct ShouldBeDead {
-    set: bool,
-}
-
-impl ShouldBeDead {
-    /// Whether the next death check kills the object.
-    pub(crate) const fn is_set(self) -> bool {
-        self.set
-    }
-
-    /// The AutoDeath owner-change block's store
-    /// (`TechnoClass_Captured_UpdateTracking @ 0x7015C9`,
-    /// `Ext/House/Hooks.cpp:231-259`): its direction arms raise the flag, and
-    /// its revert and transporter arms lower it again.
-    fn record_owner_change(&mut self, dies: bool) {
-        self.set = dies;
-    }
-}
-
-/// Phobos `FootExt::IsOwnerChangeFromRevertOnExit` (`Ext/Foot/Body.h:27`):
-/// held only across the owner change a transport exit's revert makes
-/// (`Ext/Techno/Hooks.Transport.cpp:115-117`), which the AutoDeath
-/// owner-change hook reads (`Ext/House/Hooks.cpp:225`). RESIDUAL: VERA has no
-/// `Passengers.SyncOwner` revert-on-exit caller, so nothing holds it and it
-/// reads clear.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct RevertOnExitLatch {
-    held: bool,
-}
-
-impl RevertOnExitLatch {
-    /// Whether the owner change under way is an exit revert's.
-    pub(crate) const fn is_held(self) -> bool {
-        self.held
-    }
-
-    /// A fixture for the two consumers of the transport-exit revert.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn held_for_test() -> Self {
-        Self { held: true }
     }
 }
 
@@ -353,7 +305,7 @@ fn auto_death_verdict(
                     .map_or(InternedId::default(), |entity| entity.owner()),
             )
             .is_some_and(crate::sim::power_system::PowerState::is_low_power);
-        let first_frame = session.binary_frame() == 0;
+        let first_frame = session.battle_frame() == 0;
         let dies = (power_state == AutoDeathPowerStatus::Full && !low_power)
             || (power_state == AutoDeathPowerStatus::Low && low_power && !first_frame);
         if dies {

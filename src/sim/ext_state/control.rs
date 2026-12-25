@@ -54,6 +54,14 @@
 //!   queues Guard (without the EVA), a simple deployer's or an
 //!   infantryman's Unload ends in Guard without deploying, the others stay
 //!   as they stand. Undeploys are not asked.
+//! - `TargetChanged` (0.6.14): the represented class setter `Assign_Target`
+//!   before its store, for a non-null target other than the one held. The
+//!   result is a reference: the native target (an object or cell, also in
+//!   `other` or `cell`), another object or cell, or 0 for none. A reference
+//!   to no live object, to an off-map cell, or to a target GetFireError
+//!   answers ILLEGAL or CANT for (range aside) keeps the native target. A
+//!   scan asks again on each scan whose target the object does not hold.
+//!   The bare writes listed below are not asked.
 //!
 //! Delivered events (tier `v1`):
 //! - `TargetChanged`: after the represented class setter `Assign_Target`
@@ -252,6 +260,56 @@ pub(crate) fn destination_set_answer(
         }
         _ => None,
     }
+}
+
+/// `TargetChanged`'s decision form for `subject` about to take the non-null
+/// `native` target (module docs): the request, `None` without a decider or
+/// when the target is the one it holds ([`target_changed_answer`]).
+pub(crate) fn target_changed_ask(
+    trigger_runtime: &TriggerRuntime,
+    entities: &EntityStore,
+    subject: u64,
+    native: TargetKind,
+) -> Option<DecideAsk<'static>> {
+    if !trigger_runtime.module_decides(EVENT_TARGET_CHANGED)
+        || entities.attack_target_of(subject) == Some(native)
+    {
+        return None;
+    }
+    let native_ref = destination_ref(native.into());
+    let (other, cell) = target_fields(entities, Some(native));
+    let event = ModuleEvent {
+        other,
+        cell,
+        value: native_ref,
+        ..ModuleEvent::new(EVENT_TARGET_CHANGED, subject)
+    };
+    Some(DecideAsk::new(event, native_ref, object_or_cell))
+}
+
+/// What the decision's `answer` makes of the `native` target, as
+/// [`destination_set_answer`]: `None` keeps it, `Some(None)` sets no target.
+/// Whether the subject may attack a replacement is the caller's.
+pub(crate) fn target_changed_answer(
+    entities: &EntityStore,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    native: TargetKind,
+    answer: Option<i64>,
+) -> Option<Option<TargetKind>> {
+    destination_set_answer(
+        entities,
+        playfield_bounds,
+        playfield_size_height,
+        native.into(),
+        answer,
+    )
+    .map(|replacement| {
+        replacement.map(|replacement| match replacement {
+            NavTargetRef::Cell { rx, ry } => TargetKind::Cell(rx, ry),
+            NavTargetRef::Object { id } => TargetKind::Entity(id),
+        })
+    })
 }
 
 /// `CrushAllowed` for `crusher` about to crush `victim` (module docs): the

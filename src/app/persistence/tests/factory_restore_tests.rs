@@ -1,4 +1,5 @@
 use super::*;
+use crate::sim::game_entity::EntityStoreFixtures;
 use crate::sim::intern::InternedId;
 use crate::sim::production::{Factory, PRODUCTION_STEPS, ProductionCategory};
 

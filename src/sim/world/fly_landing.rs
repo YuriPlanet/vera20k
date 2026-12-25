@@ -1086,7 +1086,6 @@ mod tests {
             &sim.map.resolved_terrain,
             id,
             &rules,
-            None,
         );
         let e = sim.substrate.entities.get_mut(id).unwrap();
         e.position
@@ -1567,6 +1566,7 @@ mod tests {
             health,
             Some(terrain),
             Some((&rules, &sim.interner)),
+            None,
         );
         assert_eq!(aircraft.position.exact_z_leptons(), Some(deck_z));
         assert!(hot.status().on_bridge());

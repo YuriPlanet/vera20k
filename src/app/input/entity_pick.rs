@@ -10,7 +10,7 @@
 
 use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::match_runtime::tactical_queries;
-use crate::app::types::{HoverTargetKind, PaintedAnchors, ScreenSpan};
+use crate::app::types::{HoverTargetKind, PaintedAnchors, RadarContact, ScreenSpan};
 use crate::map::entities::EntityCategory;
 use crate::render::locomotor_visual::HighTerrainLift;
 use crate::rules::ruleset::RuleSet;
@@ -63,9 +63,8 @@ pub trait PickSource: Copy {
         true
     }
     /// Has the presentation left this object out of the draw plan? No pick
-    /// may find what is not drawn. VERA's fog object concealment
-    /// (`TranslucentFog` or `FogHidesObjects`) does this; native draws every
-    /// object and lets the A buffer darken it.
+    /// may find what is not drawn. Only VERA's translucent fog does this;
+    /// native draws every object and lets the A buffer darken it.
     fn conceals(&self, _entity: &crate::sim::game_entity::GameEntity) -> bool {
         false
     }
@@ -92,6 +91,12 @@ pub trait PickSource: Copy {
     fn selection_control(&self) -> Option<ControlProjection<'_>> {
         None
     }
+    /// Full runtime selectability check matching simulation selection gates
+    /// (limbo, warp-out, disguise concealment, mission-only, spawned aircraft).
+    /// Bare `EntityStore` fixtures without a simulation leave this open.
+    fn can_select_entity(&self, _stable_id: u64, _rules: &RuleSet) -> bool {
+        true
+    }
     /// `VeinholeMonsterClass::Add_To_Selectables @ 0x6D4656`: the monster is
     /// not a Cell occupier, so native scores it in the anchor pass from its
     /// hole cell centre. Return `(Terrain id, projected anchor)`.
@@ -111,6 +116,11 @@ impl PickSource for &EntityStore {
 /// as the player's `[graphics] high_terrain_building_lift` draws them; the
 /// bare stores of the tests place them as gamemd does.
 pub trait ScreenPickSource: PickSource {
+    /// A tag can still alter the selection before this input commits.
+    fn selection_may_change(&self) -> bool {
+        false
+    }
+
     /// Where `entity` is drawn, in projected world pixels.
     fn screen_position(&self, entity: &crate::sim::game_entity::GameEntity) -> (f32, f32);
 }
@@ -154,6 +164,9 @@ impl PickSource for &crate::sim::world::Simulation {
     fn selection_control(&self) -> Option<ControlProjection<'_>> {
         Some(self.control_projection())
     }
+    fn can_select_entity(&self, stable_id: u64, rules: &RuleSet) -> bool {
+        self.can_select_object(stable_id, rules)
+    }
     fn selectable_veinholes(&self) -> Vec<(u64, (f32, f32))> {
         self.terrain_objects()
             .veinhole_ids()
@@ -183,6 +196,10 @@ impl PickSource for &crate::sim::world::Simulation {
 }
 #[cfg(any(test, feature = "test-support"))]
 impl ScreenPickSource for &crate::sim::world::Simulation {
+    fn selection_may_change(&self) -> bool {
+        self.has_pending_selection_gesture()
+    }
+
     fn screen_position(&self, entity: &crate::sim::game_entity::GameEntity) -> (f32, f32) {
         crate::render::locomotor_visual::screen_position(entity, HighTerrainLift::Native)
     }
@@ -199,8 +216,8 @@ pub struct PresentedWorld<'a> {
     pub sim: &'a crate::sim::world::Simulation,
     pub rules: Option<&'a RuleSet>,
     pub painted_anchors: Option<&'a PaintedAnchors>,
-    /// [`crate::app::match_runtime::tactical_queries::fog_concealment_viewer_for`].
-    pub fog_viewer: Option<InternedId>,
+    /// [`crate::app::match_runtime::tactical_queries::translucent_fog_viewer_for`].
+    pub translucent_viewer: Option<InternedId>,
     /// Where buildings on high terrain are drawn, and so picked
     /// ([`crate::app::config::Config::high_terrain_building_lift`]).
     pub high_terrain: HighTerrainLift,
@@ -237,22 +254,38 @@ impl PickSource for PresentedWorld<'_> {
         PickSource::object_fog_active(&self.sim, player)
     }
     fn conceals(&self, entity: &crate::sim::game_entity::GameEntity) -> bool {
-        self.fog_viewer.is_some_and(|viewer| {
-            tactical_queries::fog_conceals_entity(self.sim, viewer, entity)
-        })
+        let Some(viewer) = self.translucent_viewer else {
+            return false;
+        };
+        tactical_queries::translucent_fog_conceals_entity(self.sim, viewer, entity)
+            || (entity.category() == EntityCategory::Structure
+                && self
+                    .rules
+                    .and_then(|rules| self.sim.object_type(entity.type_ref(), rules))
+                    .and_then(|object| {
+                        tactical_queries::civilian_exterior_owner(self.sim, viewer, entity, object)
+                    })
+                    .is_some())
     }
     fn selection_control(&self) -> Option<ControlProjection<'_>> {
         Some(self.sim.control_projection())
+    }
+    fn can_select_entity(&self, stable_id: u64, rules: &RuleSet) -> bool {
+        self.sim.can_select_object(stable_id, rules)
     }
     fn selectable_veinholes(&self) -> Vec<(u64, (f32, f32))> {
         PickSource::selectable_veinholes(&self.sim)
     }
 }
 impl ScreenPickSource for PresentedWorld<'_> {
+    fn selection_may_change(&self) -> bool {
+        self.sim.has_pending_selection_gesture()
+    }
+
     fn screen_position(&self, entity: &crate::sim::game_entity::GameEntity) -> (f32, f32) {
         if let Some(&[x, y]) = self
             .painted_anchors
-            .and_then(|drawn| drawn.get(&entity.stable_id()))
+            .and_then(|drawn| drawn.units.get(&entity.stable_id()))
         {
             return (x, y);
         }
@@ -287,7 +320,7 @@ pub fn presented_for<'a>(
         sim,
         rules,
         painted_anchors,
-        fog_viewer: tactical_queries::fog_concealment_viewer_for(
+        translucent_viewer: tactical_queries::translucent_fog_viewer_for(
             config,
             sandbox_full_visibility,
             sim_runtime.local_player_owner(),
@@ -304,16 +337,8 @@ const PICK_DISTANCE_THRESHOLD: f32 = 200.0;
 /// The simulation's house table, as the picker needs it: owner → player state.
 type HouseStates = crate::sim::houses::Houses;
 
-/// Ordered calls into the native selection vector. `clear` runs first,
-/// `deselect` removes exact members without disturbing survivors, and `select`
-/// is consumed in source encounter order (the insertion policy is owned by the
-/// app selection ledger).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SelectionMutation {
-    pub clear: bool,
-    pub deselect: Vec<u64>,
-    pub select: Vec<u64>,
-}
+use crate::sim::command::SelectionKind;
+pub use crate::sim::command::SelectionMutation;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypeSelectTapResult {
@@ -391,7 +416,7 @@ pub fn pick_object_with_spans<'a>(
             let nearby: Vec<u64> = source
                 .painted_anchors()
                 .into_iter()
-                .flatten()
+                .flat_map(|drawn| drawn.units.iter())
                 .filter_map(|(&id, &[x, y])| {
                     (pick_distance_sq(x - world_x, y - world_y) < PICK_DISTANCE_THRESHOLD)
                         .then_some(id)
@@ -443,6 +468,15 @@ pub fn tactical_hover_object_at_point<'a>(
         return None;
     }
     let sim = source.simulation();
+    // A radar contact stands over the shroud and the fog.
+    if let Some(painted) = source.painted_anchors()
+        && let Some(contact) =
+            painted.nearest_contact([world_x, world_y], painted.radar_contact_reach, |contact| {
+                contact.world
+            })
+    {
+        return Some(HoverObject::Contact(contact));
+    }
     match pick_object_with_spans(
         source,
         pick_spans,
@@ -500,6 +534,9 @@ pub fn hover_target_at_point(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HoverObject {
     Techno(HoverTargetKindWithId),
+    /// VERA's radar contact of an enemy out of sight: a target for orders,
+    /// never selected and with nothing of the enemy itself shown.
+    Contact(RadarContact),
     /// A Terrain object, reached only through the clicked cell's list.
     Terrain(u64),
 }
@@ -508,7 +545,7 @@ impl HoverObject {
     pub fn techno(self) -> Option<HoverTargetKindWithId> {
         match self {
             Self::Techno(target) => Some(target),
-            Self::Terrain(_) => None,
+            Self::Contact(_) | Self::Terrain(_) => None,
         }
     }
 
@@ -516,6 +553,7 @@ impl HoverObject {
     pub fn id(self) -> u64 {
         match self {
             Self::Techno(target) => target.stable_id,
+            Self::Contact(contact) => contact.stable_id,
             Self::Terrain(id) => id,
         }
     }
@@ -599,7 +637,8 @@ pub fn compute_click_selection_snapshot_for_source(
     let object_fog_active = player.is_none_or(|p| source.object_fog_active(p));
     let admitted = (!current_selection.is_empty()
         || !no_selection_refuses_select(picked, fog, player, object_fog_active))
-        && static_selection_gate(picked, picked_core, type_str, rules);
+        && static_selection_gate(picked, picked_core, type_str, rules)
+        && rules.is_none_or(|rules| source.can_select_entity(picked_sid, rules));
     // A shift-click adds when the selection it is joining is the local player's,
     // whatever was clicked. The native toggle-select arm (action 8,
     // `cmp ebx, 8` at 0x004ABD24; the ordinary ACTION_SELECT arm at
@@ -638,21 +677,29 @@ pub fn compute_click_selection_snapshot_for_source(
     // both production call sites always pass a resolved owner and interner.
     let selection_is_local =
         first_selected_is_players(source, current_selection, local_owner, interner);
+    let kind = if additive && admitted && source.selection_may_change() {
+        SelectionKind::Toggle
+    } else {
+        SelectionKind::Direct
+    };
 
     if !additive || current_selection.is_empty() || !selection_is_local {
-        return Some(SelectionMutation {
+        return admitted.then(|| SelectionMutation {
+            kind,
             clear: true,
-            select: admitted.then_some(picked_sid).into_iter().collect(),
+            select: vec![picked_sid],
             ..Default::default()
         });
     }
     if current_selection.contains(&picked_sid) {
         Some(SelectionMutation {
+            kind,
             deselect: vec![picked_sid],
             ..Default::default()
         })
     } else {
         admitted.then(|| SelectionMutation {
+            kind,
             select: vec![picked_sid],
             ..Default::default()
         })
@@ -870,7 +917,7 @@ pub fn compute_box_selection_snapshot_for_source(
     if !band_rect_contains_drawn_object(source, preflight_order, min_x, min_y, max_x, max_y) {
         return None;
     }
-    let candidates = entities_in_rect(
+    let mut candidates = entities_in_rect(
         source,
         encounter_order,
         fog.map(|(fog, _)| fog),
@@ -883,25 +930,18 @@ pub fn compute_box_selection_snapshot_for_source(
         houses,
         interner,
     );
-    if additive {
-        // The native band callback only ever calls Select — there is no Deselect
-        // anywhere on this path, and the shift branch merely skips the clear. So
-        // a shift drag across units already in the group keeps them.
-        let candidates: Vec<u64> = candidates
-            .into_iter()
-            .filter(|sid| !current_selection.contains(sid))
-            .collect();
-        if candidates.is_empty() {
-            return None;
-        }
-        return Some(SelectionMutation {
-            select: candidates,
-            ..Default::default()
-        });
+    // A shift band only adds. With pending callbacks, a predicted member
+    // may still need its own attempt after those callbacks finish.
+    if additive && !source.selection_may_change() {
+        candidates.retain(|id| !current_selection.contains(id));
+    }
+    if additive && candidates.is_empty() {
+        return None;
     }
     Some(SelectionMutation {
-        clear: true,
+        clear: !additive,
         select: candidates,
+        kind: SelectionKind::Band,
         ..Default::default()
     })
 }
@@ -1305,9 +1345,15 @@ pub fn compute_type_select_click_mutation(
     interner: Option<&crate::sim::intern::StringInterner>,
     ifv_type_select: bool,
 ) -> SelectionMutation {
-    let Some(clicked) = source.entities().get(clicked_id) else {
+    let Some((clicked, clicked_core)) = source.entities().get_with_core(clicked_id) else {
         return SelectionMutation::default();
     };
+    let clicked_type_str = interner.map_or("", |i| i.resolve(clicked.type_ref()));
+    if !static_selection_gate(clicked, clicked_core, clicked_type_str, rules)
+        || !rules.is_none_or(|rules| source.can_select_entity(clicked_id, rules))
+    {
+        return SelectionMutation::default();
+    }
     let clicked_type = entity_type_selection_seed(clicked, rules, interner, ifv_type_select);
     let control = source.selection_control();
     let additive = additive
@@ -1460,9 +1506,9 @@ pub fn compute_type_select_box_mutation(
     }
 
     let control = source.selection_control();
-    let mut select = Vec::new();
+    let mut groups = Vec::with_capacity(represented_types.len());
     for type_ref in represented_types {
-        select.extend(matching_type_group(
+        let group = matching_type_group(
             source,
             control.as_ref(),
             scope_order,
@@ -1472,12 +1518,28 @@ pub fn compute_type_select_box_mutation(
             interner,
             ifv_type_select,
             true,
-        ));
+        );
+        groups.push(group);
     }
-    select.retain(|id| !additive || !current_selection.contains(id));
+    // Choose the group before suppressing already-selected members. A shift
+    // drag spanning the same army should not add the radars it just skipped.
+    troops_before_radars(&mut groups, entities, rules, interner);
+    let mut select = Vec::new();
+    let mut starts = Vec::new();
+    let skip_selected = additive && !source.selection_may_change();
+    for mut group in groups {
+        if skip_selected {
+            group.retain(|id| !current_selection.contains(id));
+        }
+        if !group.is_empty() && !select.is_empty() {
+            starts.push(select.len() as u32);
+        }
+        select.extend(group);
+    }
     SelectionMutation {
         clear: !additive,
         select,
+        kind: SelectionKind::TypeBand { starts },
         ..Default::default()
     }
 }
@@ -1558,7 +1620,48 @@ fn entities_in_rect(
             Some(entity.stable_id())
         })
         .collect();
-    units_over_buildings(covered, entities, rules)
+    let mut covered = units_over_buildings(covered, entities, rules);
+    troops_before_radars(std::slice::from_mut(&mut covered), entities, rules, interner);
+    covered
+}
+
+/// Room to drag an army past a scout without taking it off watch. Only
+/// admitted mobile candidates count. Preserve encounter order and type
+/// boundaries, and allow a box containing just arrays to pick all of them.
+fn troops_before_radars(
+    groups: &mut [Vec<u64>],
+    entities: &EntityStore,
+    rules: Option<&RuleSet>,
+    interner: Option<&crate::sim::intern::StringInterner>,
+) {
+    let Some((rules, interner)) = rules.zip(interner) else {
+        return;
+    };
+    let radar = |id: &u64| {
+        let actor = entities.get(*id)?;
+        if actor.category() == EntityCategory::Structure {
+            return None;
+        }
+        Some(actor.category() == EntityCategory::Unit
+            && interner.object_type(actor.type_ref(), rules)
+                .is_some_and(|kind| kind.is_directional_radar()))
+    };
+    let mut found = (false, false);
+    for id in groups.iter().flatten() {
+        match radar(id) {
+            Some(true) => found.0 = true,
+            Some(false) => found.1 = true,
+            None => continue,
+        }
+        if found == (true, true) {
+            break;
+        }
+    }
+    if found == (true, true) {
+        for group in groups {
+            group.retain(|id| radar(id) != Some(true));
+        }
+    }
 }
 
 /// VERA `PerFactoryQueues=yes` (docs/en/multi-factory-production.md):
@@ -1760,8 +1863,8 @@ pub fn pick_entity_at_point<'a>(
 /// building over its whole foundation, a unit standing beyond the ellipse, or
 /// a Terrain object. The bridge-deck list (`+0xE8`) is never read. An
 /// unadmitted head picks nothing; the pick never looks behind it. An object
-/// VERA's fog object concealment leaves undrawn ([`PickSource::conceals`])
-/// is not admitted either. An InvisibleInGame building is never registered
+/// VERA's translucent fog leaves undrawn ([`PickSource::conceals`]) is not
+/// admitted either. An InvisibleInGame building is never registered
 /// ([`PickSource::invisible_in_game_building`]): only the cell fallback can
 /// reach one, and the TypeInvisible gate below then refuses it.
 ///
@@ -1912,7 +2015,7 @@ pub fn no_selection_refuses_select(
 /// map border). Only next/previous-object cycling checks playfield membership
 /// (see [`is_local_player_selectable_object`]).
 fn static_selection_gate(
-    _entity: &crate::sim::game_entity::GameEntity,
+    entity: &crate::sim::game_entity::GameEntity,
     core: crate::sim::entity_store::HotCore,
     entity_type: &str,
     rules: Option<&RuleSet>,
@@ -1922,6 +2025,7 @@ fn static_selection_gate(
         && core.is_alive()
         && !status.in_limbo()
         && !status.is_warped_out()
+        && entity.module_selectable()
         && type_is_selectable(entity_type, rules)
 }
 
@@ -2213,12 +2317,12 @@ mod tests {
             .insert_with_hot_for_test(unit, hot);
         sim.resubmit_entity_display_for_test(1);
         let mut drawn = PaintedAnchors::default();
-        drawn.insert(1, [x + 48.0, y]);
+        drawn.units.insert(1, [x + 48.0, y]);
         let world = PresentedWorld {
             sim: &sim,
             rules: None,
             painted_anchors: Some(&drawn),
-            fog_viewer: None,
+            translucent_viewer: None,
             high_terrain: HighTerrainLift::Native,
         };
         let span = ScreenSpan {
@@ -2379,9 +2483,12 @@ mod tests {
                 false,
                 None,
                 Some(&interner),
-            )
-            .unwrap();
-            assert_eq!(!result.select.is_empty(), row["click_action"] == 7, "{row}");
+            );
+            assert_eq!(
+                result.is_some_and(|m| !m.select.is_empty()),
+                row["click_action"] == 7,
+                "{row}"
+            );
         }
     }
 
@@ -2768,5 +2875,78 @@ mod tests {
             ),
             "next/previous object cycling must still reject objects outside the playfield"
         );
+    }
+
+    #[test]
+    fn clicking_unselectable_object_preserves_existing_selection_and_type_select_click() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::sim::house_state::HouseState;
+        use crate::sim::world::Simulation;
+
+        let ini = crate::sim::arena_fixture::clear_ground_ini(
+            "[Countries]\n0=Americans\n[VehicleTypes]\n0=TANK\n1=PROP\n\
+             [TANK]\nStrength=300\nSpeed=6\nSelectable=yes\n\
+             [PROP]\nStrength=300\nSpeed=6\nSelectable=no\n",
+        );
+        let rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &IniFile::empty()).unwrap();
+        let mut sim = Simulation::with_seed(7);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+        let owner = sim.intern("Americans");
+        sim.houses_mut_for_test()
+            .register(HouseState::new(owner, 0, None, true, 1000, 10));
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(owner));
+
+        let tank = sim.spawn_object("TANK", "Americans", 10, 10, 0, &rules).unwrap();
+        let unselectable = sim.spawn_object("PROP", "Americans", 14, 10, 0, &rules).unwrap();
+        let warped = sim.spawn_object("TANK", "Americans", 18, 10, 0, &rules).unwrap();
+        sim.entities_mut_for_test()
+            .status_mut_for_test(warped)
+            .unwrap()
+            .set_warped_out_for_test(true);
+
+        let order = [tank, unselectable, warped];
+        for blocked in [unselectable, warped] {
+            let (wx, wy) = crate::render::locomotor_visual::screen_position(
+                sim.entities().get(blocked).unwrap(),
+                HighTerrainLift::Native,
+            );
+            let click = compute_click_selection_snapshot_for_source(
+                &sim,
+                &order,
+                &[tank],
+                None,
+                Some("Americans"),
+                wx,
+                wy,
+                false,
+                Some(&rules),
+                Some(sim.interner()),
+                sim.resolved_terrain(),
+            );
+            assert_eq!(
+                click, None,
+                "clicking unselectable entity {blocked} must not wipe current selection"
+            );
+
+            let type_click = compute_type_select_click_mutation(
+                &sim,
+                &order,
+                &[tank],
+                blocked,
+                false,
+                Some("Americans"),
+                Some(&rules),
+                Some(sim.interner()),
+                false,
+            );
+            assert_eq!(
+                type_click,
+                SelectionMutation::default(),
+                "type-select click on unselectable entity {blocked} must not wipe current selection"
+            );
+        }
     }
 }

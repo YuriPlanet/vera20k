@@ -115,6 +115,7 @@ impl CombatLightRenderer {
 
                     native_z_origin_y: 0.0,
                     native_z_pan: 0.0,
+                    subpixel_offset: [0.0; 2],
                 }),
             ),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -179,8 +180,7 @@ impl CombatLightRenderer {
             PASS_WINDOW,
             16,
         );
-        let source =
-            super::webgl::camera_source(device, shader_source(super::gpu::webgl_fallback(device)));
+        let source = shader_source(super::gpu::webgl_fallback(device));
         // Its per-pixel loop replays at most `PASS_LIGHTS` earlier lights.
         let shader = super::gpu::bounded_loop_module(
             device,
@@ -288,22 +288,15 @@ impl CombatLightRenderer {
         self.spotlight_radius = Some(radius);
     }
 
+    /// Prepare one tactical frame using the uploaded world camera. The
+    /// composition surface is recreated only when the render resolution changes.
     pub fn prepare(
         &mut self,
         gpu: &GpuContext,
         records: &[CombatLightDrawRecord],
-        screen_size: [f32; 2],
-        camera_pos: [f32; 2],
-        zoom: f32,
+        camera: CameraUniform,
     ) {
-        self.prepare_with_device(
-            gpu.device(),
-            gpu.queue(),
-            records,
-            screen_size,
-            camera_pos,
-            zoom,
-        );
+        self.prepare_with_camera(gpu.device(), gpu.queue(), records, camera);
     }
 
     /// Prepare one tactical frame. The composition surface is recreated only
@@ -317,8 +310,35 @@ impl CombatLightRenderer {
         camera_pos: [f32; 2],
         zoom: f32,
     ) {
-        let width = screen_size[0].max(1.0) as u32;
-        let height = screen_size[1].max(1.0) as u32;
+        self.prepare_with_camera(
+            device,
+            queue,
+            records,
+            CameraUniform {
+                screen_size,
+                camera_pos,
+                zoom,
+                world_origin_y: 0.0,
+                world_height: 1.0,
+                _pad: 0.0,
+                native_z_origin_y: 0.0,
+                native_z_pan: 0.0,
+                subpixel_offset: [0.0; 2],
+            },
+        );
+    }
+
+    /// Prepare one tactical frame with a full [`CameraUniform`], including any
+    /// integer target-pixel `subpixel_offset`.
+    pub fn prepare_with_camera(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        records: &[CombatLightDrawRecord],
+        camera: CameraUniform,
+    ) {
+        let width = camera.screen_size[0].max(1.0) as u32;
+        let height = camera.screen_size[1].max(1.0) as u32;
         if self.targets.width != width || self.targets.height != height {
             self.targets = create_composition_targets(
                 device,
@@ -329,17 +349,6 @@ impl CombatLightRenderer {
                 height,
             );
         }
-        let camera = CameraUniform {
-            screen_size,
-            camera_pos,
-            zoom,
-            world_origin_y: 0.0,
-            world_height: 1.0,
-            _pad: 0.0,
-
-            native_z_origin_y: 0.0,
-            native_z_pan: 0.0,
-        };
         queue.write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&camera));
         self.prepared_indices.clear();
         self.instances.clear();
@@ -524,6 +533,10 @@ fn light_copy_bounds(center: [i32; 2], camera: &CameraUniform, target: [u32; 2])
             .camera_pos
             .iter()
             .any(|value| !value.is_finite() || value.abs() > LIMIT)
+        || camera
+            .subpixel_offset
+            .iter()
+            .any(|value| !value.is_finite() || value.abs() > LIMIT)
         || !(1.0 / 16.0..=16.0).contains(&camera.zoom)
     {
         return full;
@@ -532,10 +545,11 @@ fn light_copy_bounds(center: [i32; 2], camera: &CameraUniform, target: [u32; 2])
     for axis in 0..2 {
         let center = f64::from(center[axis]);
         let camera_pos = f64::from(camera.camera_pos[axis]);
+        let subpixel_offset = f64::from(camera.subpixel_offset[axis]);
         let zoom = f64::from(camera.zoom);
         let half = f64::from([MASK_WIDTH, MASK_HEIGHT][axis]) / 2.0 * zoom;
         let extent = f64::from(target[axis]);
-        let screen_center = (center - camera_pos) * zoom;
+        let screen_center = (center - camera_pos) * zoom + subpixel_offset;
         // Outward rounding includes a conservative error budget for the small
         // f32 vertex expression (including reassociation and clip/viewport
         // conversion), plus two pixels of raster margin (the shader's quad
@@ -546,7 +560,8 @@ fn light_copy_bounds(center: [i32; 2], camera: &CameraUniform, target: [u32; 2])
         // the bounded domain above:
         // https://www.w3.org/TR/WGSL/#floating-point-accuracy
         // https://www.w3.org/TR/WGSL/#floating-point-reassociation
-        let magnitude = (center.abs() + camera_pos.abs()) * zoom + half + extent;
+        let magnitude =
+            (center.abs() + camera_pos.abs()) * zoom + subpixel_offset.abs() + half + extent;
         let margin = magnitude * f64::from(f32::EPSILON) * 64.0 + 2.0;
         // All operands are finite and bounded. Clamp before converting, so no
         // non-finite/out-of-range float-to-integer cast enters copy commands.
@@ -1210,5 +1225,25 @@ mod tests {
         assert_eq!(native_channel(160, 64, 6, 2), 160);
         assert_eq!(native_channel(160, 64, 6, 4), 160);
         assert_eq!(native_channel(160, 64, 6, 8), 200);
+    }
+
+    #[test]
+    fn light_copy_bounds_tracks_subpixel_offset() {
+        let target = [1920, 1080];
+        let mut camera = CameraUniform {
+            screen_size: [1920.0, 1080.0],
+            camera_pos: [100.0, 200.0],
+            zoom: 3.0,
+            world_origin_y: 0.0,
+            world_height: 1.0,
+            _pad: 0.0,
+            native_z_origin_y: 0.0,
+            native_z_pan: 0.0,
+            subpixel_offset: [0.0, 0.0],
+        };
+        let base = light_copy_bounds([400, 380], &camera, target);
+        camera.subpixel_offset = [2.0, -3.0];
+        let shifted = light_copy_bounds([400, 380], &camera, target);
+        assert_eq!(shifted, [base[0] + 2, base[1] - 3, base[2] + 2, base[3] - 3]);
     }
 }

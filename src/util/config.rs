@@ -40,6 +40,14 @@ pub fn requested_settings_dir() -> Option<&'static Path> {
     SETTINGS_DIR.get().map(PathBuf::as_path)
 }
 
+/// Only an explicit -SPAWN launch can opt into a launcher-owned profile.
+/// An environment override alone must never select the ordinary game profile.
+#[cfg(windows)]
+pub fn isolated_spawn_dir() -> Option<&'static Path> {
+    requested_settings_dir()
+        .filter(|_| std::env::var("VERA20K_ISOLATED_SPAWN").is_ok_and(|value| value == "1"))
+}
+
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 thread_local! {
     static WEB_MOD: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
@@ -67,6 +75,55 @@ pub struct GameConfig {
     pub gameplay: GameplayConfig,
     /// Local player profile (name pre-filled into skirmish/multiplayer setup).
     pub profile: ProfileConfig,
+    /// How finished diagnostic replay segments are retained on disk.
+    pub replay: ReplayConfig,
+}
+
+/// How the files of finished matches under `replays/` are retained.
+///
+/// A match leaves one `.vrep` file or, where it cannot be played back, a
+/// diagnostic segment of plain JSON. This setting only controls what happens
+/// to *older* files afterwards: delete the oldest of each kind, and gzip the
+/// segments before that. It is app-owned bookkeeping, never simulation input.
+///
+/// `[VERA] CompressReplays=` is explicit so a player can keep every finished
+/// match. When it is off nothing the game wrote to `replays/` is archived or
+/// deleted, so the newest file is always identifiable by its name and
+/// modification time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReplayConfig {
+    /// Gzip older segments and prune beyond `keep_segments`, or keep every
+    /// segment as plain JSON. Defaults to `true` for compatibility.
+    pub compress: bool,
+    /// `.vrep` files, and apart from them segments (gzip included), kept when
+    /// `compress` is on.
+    pub keep_segments: usize,
+    /// Newest segments left as plain JSON when `compress` is on.
+    pub keep_plain_segments: usize,
+}
+
+impl Default for ReplayConfig {
+    fn default() -> Self {
+        Self {
+            compress: true,
+            keep_segments: 20,
+            keep_plain_segments: 5,
+        }
+    }
+}
+
+impl ReplayConfig {
+    /// Clamp counts to a safe range: at least one segment is kept, and the
+    /// plain count never exceeds the total. Applied at load time so a bad
+    /// hand-edited value cannot delete the segment just written.
+    pub fn normalized(mut self) -> Self {
+        self.keep_segments = self.keep_segments.max(1);
+        // Keep at least the newest segment plain: the replay-history archive
+        // reads that exact .json path right after the flush, so gzipping it
+        // here would make the archive step fail.
+        self.keep_plain_segments = self.keep_plain_segments.clamp(1, self.keep_segments);
+        self
+    }
 }
 
 /// Local player profile settings.
@@ -372,13 +429,15 @@ pub struct GraphicsConfig {
     /// Retained for sealed capture checks. Interactive sparkles follow the
     /// Options page's DetailLevel.
     pub extra_animations: bool,
-    /// VERA presentation option: show terrain through translucent fog while
-    /// concealing unseen enemy objects. Off by default for the retail look.
+    /// Opt in to translucent rendering outside matches that already use
+    /// mist. Fog of War enables mist in skirmish, LAN and online play.
     pub translucent_fog: bool,
-    /// VERA presentation option: hide enemy objects the local player cannot
-    /// currently see under FogOfWar without changing the shroud's appearance.
-    /// Off by default to keep gamemd's `MapClass::IsLocationFogged` stub.
+    /// Keep original shroud shading while concealing objects under Fog of War.
     pub fog_hides_objects: bool,
+    /// Local skirmish radar. An unset preference follows the active mod.
+    pub radar_coverage: Option<bool>,
+    /// Selection drawer. An unset preference follows the active mod.
+    pub unit_command_panel: Option<bool>,
     /// VERA presentation option: draw buildings on terrain level 15 and up at
     /// their tile row (`locomotor_visual::building_terrain_correction`). Off
     /// by default: the original game draws them 1-2 px lower.
@@ -386,10 +445,13 @@ pub struct GraphicsConfig {
 }
 
 impl GraphicsConfig {
-    /// Whether either client fog option hides unseen enemy objects. Only
-    /// `translucent_fog` also changes the shroud's appearance.
-    pub fn conceals_objects(&self) -> bool {
-        self.translucent_fog || self.fog_hides_objects
+    /// An explicit translucent preference wins when both settings are on.
+    pub fn translucent_shroud(&self, match_fog: bool) -> bool {
+        self.translucent_fog || (match_fog && !self.fog_hides_objects)
+    }
+
+    pub fn conceals_objects(&self, match_fog: bool, fog_of_war: bool) -> bool {
+        match_fog || self.translucent_fog || (self.fog_hides_objects && fog_of_war)
     }
 }
 
@@ -399,6 +461,8 @@ impl Default for GraphicsConfig {
             extra_animations: true,
             translucent_fog: false,
             fog_hides_objects: false,
+            radar_coverage: None,
+            unit_command_panel: None,
             high_terrain_building_lift: false,
         }
     }
@@ -906,20 +970,43 @@ mod tests {
             GameConfig::load_in(&fixture.0.join("launch"), &fixture.0.join("app")).unwrap();
         assert_eq!(config.paths.ra2_dir, fixture.0.join("app"));
         assert_eq!(config.paths.settings_dir(), fixture.0.join("launch"));
-        assert!(!config.graphics.translucent_fog);
-        assert!(!config.graphics.fog_hides_objects);
     }
 
     #[test]
-    fn fog_hides_objects_conceals_without_enabling_translucent_fog() {
-        let mut graphics = GraphicsConfig::default();
-        assert!(!graphics.conceals_objects());
-        graphics.fog_hides_objects = true;
-        assert!(graphics.conceals_objects());
-        assert!(!graphics.translucent_fog);
-        graphics.fog_hides_objects = false;
+    fn fog_object_concealment_keeps_match_visibility_and_can_use_classic_shading() {
+        let f = ConfigFixture::new();
+        let mut graphics = f.load().unwrap().graphics;
+        assert!(!graphics.fog_hides_objects);
+        assert!(graphics.translucent_shroud(true));
+        assert!(graphics.conceals_objects(true, true));
+        assert!(!graphics.conceals_objects(false, true));
+        std::fs::write(f.0.join("launch/VERA.INI"), "[VERA]\nFogHidesObjects=yes\n").unwrap();
+        graphics = f.load().unwrap().graphics;
+        assert!(graphics.fog_hides_objects);
+        assert!(!graphics.translucent_shroud(true));
+        assert!(!graphics.translucent_shroud(false));
+        assert!(graphics.conceals_objects(true, true));
+        assert!(graphics.conceals_objects(false, true));
+        assert!(!graphics.conceals_objects(false, false));
         graphics.translucent_fog = true;
-        assert!(graphics.conceals_objects());
+        assert!(graphics.translucent_shroud(true));
+        assert!(graphics.conceals_objects(false, false));
+    }
+
+    #[test]
+    fn hud_preferences_distinguish_a_missing_value_from_a_player_opt_out() {
+        let f = ConfigFixture::new();
+        let defaults = f.load().unwrap().graphics;
+        assert_eq!(defaults.unit_command_panel, None);
+        assert_eq!(defaults.radar_coverage, None);
+        let profile = f.0.join("launch/VERA.INI");
+        std::fs::write(&profile, "[VERA]\nUnitCommandPanel=no\nRadarCoverage=yes\n").unwrap();
+        let config = f.load().unwrap();
+        assert_eq!(config.graphics.unit_command_panel, Some(false));
+        assert_eq!(config.graphics.radar_coverage, Some(true));
+        assert!(!config.graphics.translucent_fog);
+        std::fs::write(&profile, "[VERA]\nUnitCommandPanel=\n").unwrap();
+        assert_eq!(f.load().unwrap().graphics.unit_command_panel, None);
     }
 
     #[test]
@@ -928,14 +1015,13 @@ mod tests {
         let launch = f.0.join("launch");
         let file = launch.join("vera.ini");
         std::fs::write(f.0.join("app/VERA.INI"), b"[Paths]\nGameDir=app-copy\n").unwrap();
-        let original = b"[MultiPlayer]\nHandle=Jos\xe9\n[paths]\ngamEdir=game\nMod=Winter War\n[VERA]\nTranslucentFog=Yes ; test\nFogHidesObjects=Yes\nInputDelayTicks=2\n[INI]\nProfile=custom\nRules=test.ini\nArt=art.ini\nAI=AI.ini\n";
+        let original = b"[MultiPlayer]\nHandle=Jos\xe9\n[paths]\ngamEdir=game\nMod=Winter War\n[VERA]\nTranslucentFog=Yes ; test\nInputDelayTicks=2\n[INI]\nProfile=custom\nRules=test.ini\nArt=art.ini\nAI=AI.ini\n";
         std::fs::write(&file, original).unwrap();
         let config = f.load().unwrap();
         assert_eq!(config.paths.ra2_dir, launch.join("game"));
         assert_eq!(config.paths.mod_name(), Some("Winter War"));
         assert_eq!(config.gameplay.input_delay_ticks, 2);
         assert!(config.graphics.translucent_fog);
-        assert!(config.graphics.fog_hides_objects);
         assert_eq!(config.ini.rules.as_deref(), Some("test.ini"));
         let game = launch.join(r#"C:\Red Alert 2\尤里; Mod"#);
         select_game_folder(&launch, &game).unwrap();
@@ -962,12 +1048,11 @@ mod tests {
             b"[VERA]\nPauseOnFocusLoss=no\n[Audio]\nSoundVolume=0.1\n",
         )
         .unwrap();
-        std::fs::write(&old,"[paths]\nra2_dir='retail'\nsettings_dir='player'\nmod='冬天'\n[profile]\nname=\"Commander\"\n[gameplay]\ninput_delay_ticks=1_0\npause_on_focus_loss=true\n[ini]\ntheater_suffix='xx'\n[graphics]\ntranslucent_fog=true\nfog_hides_objects=true\n").unwrap();
+        std::fs::write(&old,"[paths]\nra2_dir='retail'\nsettings_dir='player'\nmod='冬天'\n[profile]\nname=\"Commander\"\n[gameplay]\ninput_delay_ticks=1_0\npause_on_focus_loss=true\n[ini]\ntheater_suffix='xx'\n[graphics]\ntranslucent_fog=true\n").unwrap();
         let config = f.portable().unwrap();
         assert_eq!(config.paths.settings_dir(), root.join("player"));
         assert!(!config.gameplay.pause_on_focus_loss);
         assert!(config.graphics.translucent_fog);
-        assert!(config.graphics.fog_hides_objects);
         assert_eq!(config.gameplay.input_delay_ticks, 10);
         assert_eq!(config.ini.theater_suffix.as_deref(), Some("xx"));
         assert_eq!(config.profile.player_name(), Some("Commander"));
@@ -976,7 +1061,6 @@ mod tests {
         config.paths.commit_migration().unwrap();
         let bytes = std::fs::read(&profile).unwrap();
         assert!(bytes.windows(15).any(|s| s == b"SoundVolume=0.1"));
-        assert!(bytes.windows(19).any(|s| s == b"FogHidesObjects=yes"));
         assert!(!needs_import(&bytes));
         std::fs::write(&old, "broken").unwrap();
         assert_eq!(f.portable().unwrap().paths.ra2_dir, root.join("retail"));
@@ -1673,7 +1757,6 @@ mod tests {
             "[VERA]\nInputDelayTicks=-1",
             "[INI]\nProfile=custom",
             "[VERA]\nTranslucentFog=maybe",
-            "[VERA]\nFogHidesObjects=maybe",
         ] {
             std::fs::write(&path, bad).unwrap();
             assert!(
@@ -1785,6 +1868,58 @@ mod tests {
         assert_eq!(
             join_folder(Path::new("sdmc:/switch/vera20k"), Path::new("sdmc:/game")),
             Path::new("sdmc:/game")
+        );
+    }
+
+    #[test]
+    fn replay_retention_defaults_and_explicit_values() {
+        // No key: compatibility defaults.
+        let cfg = StartupIni::new(b"")
+            .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+            .unwrap();
+        assert_eq!(
+            cfg.replay,
+            ReplayConfig {
+                compress: true,
+                keep_segments: 20,
+                keep_plain_segments: 5,
+            }
+        );
+
+        // Explicit off plus custom counts.
+        let cfg = StartupIni::new(
+            b"[VERA]\nCompressReplays=no\nReplayKeepSegments=50\nReplayKeepPlain=40\n",
+        )
+        .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+        .unwrap();
+        assert_eq!(
+            cfg.replay,
+            ReplayConfig {
+                compress: false,
+                keep_segments: 50,
+                keep_plain_segments: 40,
+            }
+        );
+
+        // Counts are clamped so a bad value cannot delete the just-written
+        // segment or leave more "plain" than "total".
+        let cfg = StartupIni::new(b"[VERA]\nReplayKeepSegments=0\nReplayKeepPlain=9\n")
+            .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+            .unwrap();
+        assert_eq!(cfg.replay.keep_segments, 1);
+        assert_eq!(cfg.replay.keep_plain_segments, 1);
+        // keep_plain has a floor of 1 so the just-written segment stays plain
+        // for the replay-history archive step.
+        let cfg = StartupIni::new(b"[VERA]\nReplayKeepPlain=0\n")
+            .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+            .unwrap();
+        assert_eq!(cfg.replay.keep_plain_segments, 1);
+
+        // A bad boolean is rejected, not silently defaulted.
+        assert!(
+            StartupIni::new(b"[VERA]\nCompressReplays=maybe\n")
+                .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+                .is_err()
         );
     }
 }

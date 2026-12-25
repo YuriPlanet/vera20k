@@ -825,6 +825,338 @@ fn a_vera_ai_commander_never_picks_a_tank_bunker() {
     }
 }
 
+/// A Yuri's Revenge house `Computer` of country `C0` playing `profile`, with
+/// a power plant (Power=500) at its plan center, `standing` buildings of its
+/// own and `nodes`; every side's `[AI] *BaseDefenses=` list is `lists`; no
+/// enemy (`TowerCaps=`).
+fn tower_house(
+    rules: &RuleSet,
+    profile: crate::rules::vera_ai::AiProfile,
+    standing: &[(&str, (u16, u16))],
+    nodes: Vec<BasePlanNode>,
+) -> (Simulation, InternedId) {
+    let mut sim = Simulation::new();
+    crate::sim::arena_fixture::flat_ground(&mut sim, rules);
+    let owner = sim.interner.intern("Computer");
+    let country = sim.interner.intern("C0");
+    let mut house = HouseState::new(owner, 0, Some(country), false, 0, 10);
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(profile, rules, 0, 0);
+    house.set_base_plan_center_for_test((10, 10));
+    house.base_plan_mut().set_nodes_for_test(nodes);
+    house.project_country_mults(rules, &sim.interner);
+    sim.houses.register(house);
+    sim.spawn_object("POWR", "Computer", 10, 10, 0, rules)
+        .expect("POWR spawns");
+    for &(name, (x, y)) in standing {
+        sim.spawn_object(name, "Computer", x, y, 0, rules)
+            .expect("a standing building spawns");
+    }
+    let reservation = sim.houses.get_mut(&owner).unwrap().base_reservation_mut();
+    *reservation = Default::default();
+    reservation.update_bounds(0, 0, 20, 20);
+    for x in 8..=12 {
+        for y in 8..=12 {
+            if x == 8 || x == 12 || y == 8 || y == 12 {
+                reservation.append_perimeter_cell_if_absent(pack_base_plan_cell(x, y));
+            }
+        }
+    }
+    (sim, owner)
+}
+
+/// One open generic defense node.
+fn open_defense_node() -> Vec<BasePlanNode> {
+    vec![BasePlanNode {
+        type_or_control: -1,
+        packed_cell: pack_base_plan_cell(10, 13),
+        filled: false,
+        retry_count: 0,
+    }]
+}
+
+/// A power plant, a flak cannon (hits aircraft only, draws 50), a prism
+/// tower (1500, draws 75) and a pillbox, listed as `lists`.
+fn tower_rules(lists: &str) -> RuleSet {
+    let text = format!(
+        "[AI]\nAlliedBaseDefenses={lists}\nSovietBaseDefenses={lists}\nThirdBaseDefenses={lists}\n\
+         BuildPower=POWR\n\
+         [Countries]\n0=C0\n[C0]\nParentCountry=C0\n\
+         [InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n\
+         [BuildingTypes]\n0=POWR\n1=FLAK\n2=PRISM\n3=PILL\n4=PSYT\n5=SILO\n\
+         [Warheads]\n0=AP\n\
+         [POWR]\nStrength=500\nOwner=C0\nTechLevel=1\nPower=500\n\
+         [FLAK]\nStrength=900\nCost=1000\nPower=-50\nIsBaseDefense=yes\nOwner=C0\nTechLevel=1\n\
+         Primary=FlakGun\nAntiAirValue=25\nAntiArmorValue=0\nAntiInfantryValue=0\n\
+         [PRISM]\nStrength=600\nCost=1500\nPower=-75\nIsBaseDefense=yes\nOwner=C0\nTechLevel=1\n\
+         Primary=Gun\nAntiAirValue=0\nAntiArmorValue=25\nAntiInfantryValue=25\n\
+         [PSYT]\nBuildCat=Combat\nStrength=600\nCost=1500\nPower=-100\nOwner=C0\nTechLevel=1\n\
+         Primary=Gun\nAntiAirValue=0\nAntiArmorValue=25\nAntiInfantryValue=25\n\
+         [SILO]\nBuildCat=Combat\nStrength=600\nCost=2000\nPower=-100\nOwner=C0\nTechLevel=1\n\
+         [PILL]\nStrength=500\nCost=500\nIsBaseDefense=yes\nOwner=C0\nTechLevel=1\n\
+         Primary=Gun\nAntiAirValue=0\nAntiArmorValue=10\nAntiInfantryValue=25\n\
+         [FlakGun]\nDamage=50\nROF=20\nRange=8\nProjectile=FlakProj\nWarhead=AP\n\
+         [Gun]\nDamage=90\nROF=65\nRange=6\nProjectile=Cannon\nWarhead=AP\n\
+         [Cannon]\nAG=yes\n[FlakProj]\nAA=yes\nAG=no\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+    );
+    RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&text)).unwrap()
+}
+
+/// The house's production step for its node 0 over `seeds` seeds: what it
+/// planned there each time ("" when the choice failed).
+fn tower_plans(
+    rules: &RuleSet,
+    profile: crate::rules::vera_ai::AiProfile,
+    standing: &[(&str, (u16, u16))],
+    seeds: u64,
+) -> Vec<String> {
+    (0..seeds)
+        .map(|seed| {
+            let (mut sim, owner) = tower_house(rules, profile, standing, open_defense_node());
+            sim.scenario_rng = SimRng::new(seed);
+            let planned = choose_next_production(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.base_reservations,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &mut sim.scenario_rng,
+                &mut sim.houses,
+                sim.map.zone_grid.as_ref(),
+                sim.map.path_grid.as_deref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
+                rules,
+                owner,
+                0,
+            );
+            if !planned {
+                return String::new();
+            }
+            let node = sim.houses[&owner].base_plan().nodes()[0];
+            rules
+                .building_type_at(node.type_or_control)
+                .map(|ty| ty.id.clone())
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+#[test]
+fn a_vera_ai_commander_caps_armed_combat_towers_without_the_defense_flag() {
+    use crate::rules::vera_ai::AiProfile;
+    let rules = tower_rules("PSYT");
+    assert!(!rules.object("PSYT").unwrap().is_base_defense);
+    let plans = |profile, building| tower_plans(&rules, profile, &[(building, (2, 2))], 4);
+    assert!(
+        plans(AiProfile::Adaptive, "PSYT")
+            .iter()
+            .all(String::is_empty)
+    );
+    assert!(
+        plans(AiProfile::Adaptive, "SILO")
+            .iter()
+            .all(|id| id == "PSYT")
+    );
+    assert!(plans(AiProfile::Vera, "PSYT").iter().all(|id| id == "PSYT"));
+}
+
+/// VERA improvement (`TowerCaps=`), through the production step: with no
+/// enemy aircraft seen, VERA AI's commander plans one flak cannon and no
+/// second; the historical commander (`vera_ai.ini` keeps the key off)
+/// plans a second.
+#[test]
+fn a_vera_ai_commander_plans_no_flak_past_the_air_threat() {
+    use crate::rules::vera_ai::AiProfile;
+    let rules = tower_rules("FLAK");
+    let flak = [("FLAK", (2, 2))];
+    assert!(
+        tower_plans(&rules, AiProfile::Adaptive, &[], 4)
+            .iter()
+            .all(|id| id == "FLAK")
+    );
+    assert!(
+        tower_plans(&rules, AiProfile::Adaptive, &flak, 4)
+            .iter()
+            .all(String::is_empty)
+    );
+    assert!(
+        tower_plans(&rules, AiProfile::Vera, &flak, 4)
+            .iter()
+            .all(|id| id == "FLAK")
+    );
+}
+
+/// VERA improvement (`TowerCaps=`), through the production step: with a
+/// prism tower standing and no raid lately, VERA AI's commander plans no
+/// second (the pillbox instead); with none, or for the historical
+/// commander, it sometimes plans one.
+#[test]
+fn a_vera_ai_commander_plans_no_second_prism_tower_without_a_raid() {
+    use crate::rules::vera_ai::AiProfile;
+    let rules = tower_rules("PRISM,PILL");
+    let one = [("PRISM", (2, 2))];
+    let prisms = |profile, standing: &[(&str, (u16, u16))]| {
+        let plans = tower_plans(&rules, profile, standing, 40);
+        assert!(
+            plans.iter().all(|id| id == "PRISM" || id == "PILL"),
+            "{profile:?}: {plans:?}"
+        );
+        plans.iter().any(|id| id == "PRISM")
+    };
+    assert!(!prisms(AiProfile::Adaptive, &one));
+    assert!(prisms(AiProfile::Adaptive, &[]));
+    assert!(prisms(AiProfile::Vera, &one));
+}
+
+/// VERA improvement (`TowerCaps=`), through the production step: with two
+/// pillboxes standing and no raid lately, VERA AI's commander plans no
+/// third; with one, or for the historical commander, it does.
+#[test]
+fn a_vera_ai_commander_plans_no_third_pillbox_without_a_raid() {
+    use crate::rules::vera_ai::AiProfile;
+    let rules = tower_rules("PILL");
+    let two = [("PILL", (2, 2)), ("PILL", (2, 17))];
+    let plans =
+        |profile, standing: &[(&str, (u16, u16))]| tower_plans(&rules, profile, standing, 4);
+    assert!(
+        plans(AiProfile::Adaptive, &two)
+            .iter()
+            .all(String::is_empty)
+    );
+    assert!(
+        plans(AiProfile::Adaptive, &two[..1])
+            .iter()
+            .all(|id| id == "PILL")
+    );
+    assert!(plans(AiProfile::Vera, &two).iter().all(|id| id == "PILL"));
+}
+
+/// VERA improvement (`TowerCaps=`), through `AI_Choose_Building`: with two
+/// pillboxes standing, no raid lately and only pillboxes to choose, VERA AI's
+/// commander leaves its open defense node waiting in the plan (neither
+/// filled with another defense nor dropped) and builds its next planned
+/// building; with one pillbox, or for the historical commander, the node
+/// takes a pillbox.
+#[test]
+fn a_vera_ai_commander_keeps_a_defense_node_waiting_past_the_caps() {
+    use crate::rules::vera_ai::AiProfile;
+    let rules = tower_rules("PILL");
+    let powr = rules.building_type_index("POWR").unwrap();
+    let pill = rules.building_type_index("PILL").unwrap();
+    let choose = |profile, standing: &[(&str, (u16, u16))]| {
+        let mut nodes = open_defense_node();
+        nodes.push(BasePlanNode {
+            type_or_control: powr,
+            packed_cell: 0,
+            filled: false,
+            retry_count: 0,
+        });
+        let (mut sim, owner) = tower_house(&rules, profile, standing, nodes);
+        let yard = sim
+            .spawn_object("POWR", "Computer", 4, 4, 0, &rules)
+            .unwrap();
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .set_build_const_order_for_test(vec![yard]);
+        sim.scenario_rng = SimRng::new(3);
+        crate::sim::ai_base_building::choose_building(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &mut sim.houses,
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            &sim.power_states,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            None,
+        );
+        let house = &sim.houses[&owner];
+        (
+            house
+                .base_plan()
+                .nodes()
+                .iter()
+                .map(|node| node.type_or_control)
+                .collect::<Vec<_>>(),
+            house.ai_production().building_choice(),
+        )
+    };
+    let two = [("PILL", (2, 2)), ("PILL", (2, 17))];
+    assert_eq!(choose(AiProfile::Adaptive, &two), (vec![-1, powr], powr));
+    assert_eq!(
+        choose(AiProfile::Adaptive, &two[..1]),
+        (vec![pill, powr], pill)
+    );
+    assert_eq!(choose(AiProfile::Vera, &two), (vec![pill, powr], pill));
+}
+
+/// VERA improvement (`TowerCaps=`), through `Find_Node`: a planned flak
+/// cannon past the cap (one the commander asked for, or one that fell)
+/// waits and the next open node goes first; under the cap, or for the
+/// historical commander, it is the next.
+#[test]
+fn a_vera_ai_commander_waits_with_a_flak_node_past_the_cap() {
+    use crate::rules::vera_ai::AiProfile;
+    let rules = tower_rules("FLAK");
+    let nodes = || {
+        vec![
+            BasePlanNode {
+                type_or_control: rules.building_type_index("FLAK").unwrap(),
+                packed_cell: 0,
+                filled: false,
+                retry_count: 0,
+            },
+            BasePlanNode {
+                type_or_control: rules.building_type_index("PILL").unwrap(),
+                packed_cell: 0,
+                filled: false,
+                retry_count: 0,
+            },
+        ]
+    };
+    let next = |profile, standing: &[(&str, (u16, u16))]| {
+        let (mut sim, owner) = tower_house(&rules, profile, standing, nodes());
+        crate::sim::ai_base_building::find_node(
+            &sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.houses,
+            None,
+            &rules,
+            owner,
+            -1,
+            None,
+        )
+    };
+    let flak = [("FLAK", (2, 2))];
+    assert_eq!(next(AiProfile::Adaptive, &[]), Some(0));
+    assert_eq!(next(AiProfile::Adaptive, &flak), Some(1));
+    assert_eq!(next(AiProfile::Vera, &flak), Some(0));
+}
+
 /// The house's production step through its plan (`AI_ChooseNextProduction`,
 /// its Scenario RNG, the site search and the node it fills): over many
 /// seeds, VERA AI's commander plans only the pillbox where the historical

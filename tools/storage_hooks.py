@@ -16,8 +16,8 @@ from tools import _cargo_cache as cache, _cargo_compress
 from tools import cargo_run, share_worktree_assets, storage_maintenance
 
 HOOKS = ('post-checkout', 'post-commit', 'post-merge')
-MODULES = ('_cargo_cache', '_cargo_compress', '_cargo_macho', '_cargo_pe', '_cargo_queue', 'cargo_run',
-           'share_worktree_assets', 'storage_maintenance', 'storage_hooks')
+MODULES = ('_cargo_cache', '_cargo_compress', '_cargo_elf', '_cargo_macho', '_cargo_pe', '_cargo_queue',
+           'cargo_run', 'share_worktree_assets', 'storage_maintenance', 'storage_hooks')
 MARKER = '# VERA20k local storage maintenance v1'
 
 

@@ -86,7 +86,11 @@ pub(super) fn prepare_ground_unit_shadow(
 /// A real StartCloaking703799/+224=0 is still character0; presentation FX
 /// therefore cannot supply this decision. This owner serves cache and emit.
 /// Native caller references: tools/procedural_drawing_oracle/translucent_blitter_a.md.
-fn unit_shadow_admitted(entity: &ObjectRecord, no_shadow: bool, band: EntityDrawBand) -> bool {
+pub(super) fn unit_shadow_admitted(
+    entity: &ObjectRecord,
+    no_shadow: bool,
+    band: EntityDrawBand,
+) -> bool {
     entity.category() == EntityCategory::Unit
         && !entity.sinking
         && (band == EntityDrawBand::Ground || has_lifted_unit_shadow(entity))
@@ -94,6 +98,47 @@ fn unit_shadow_admitted(entity: &ObjectRecord, no_shadow: bool, band: EntityDraw
         // Tunnel's (0x0072A060) refuses while it sinks, travels and rises.
         && entity.tunnel().is_none_or(|tunnel| tunnel.has_shadow())
         && techno_shadow_admitted(entity, no_shadow)
+}
+
+/// Project the cargo from its carrier's smoothed location. The body hangs
+/// below the carrier. Only the final draw point gets the drop and bridge
+/// corrections, so the silhouette mask keeps the full height offset.
+pub(super) fn carried_shadow_pose(
+    entity: &ObjectRecord,
+    terrain: &crate::map::resolved_terrain::ResolvedTerrainGrid,
+    xyz: [i32; 3],
+    body: [f32; 2],
+) -> Option<crate::render::unit_shadow::UnitShadowPose> {
+    use crate::map::bridge_facts::{BRIDGE_FLAG_DIRECTION_ZERO, BRIDGE_FLAG_STRUCTURAL};
+    use crate::render::unit_shadow::{UnitShadowContext, pose};
+    use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS;
+
+    let coord = [(xyz[0] / 256) as i16, (xyz[1] / 256) as i16];
+    let cell = foot_depth::depth_cell(terrain, None, None, coord);
+    let mut shadow = pose(
+        UnitShadowContext {
+            xyz,
+            on_bridge: entity.on_bridge(),
+            marked: entity.lifecycle.cell_marked(),
+            primary_facing: entity.primary_facing,
+        },
+        |_| cell,
+    )?;
+    let projection = crate::util::native_x87::adjust_for_z_standard(shadow.height) as f32;
+    shadow.anchor = [body[0], body[1] - super::CARRIED_DROP_PIXELS + projection];
+    if !entity.on_bridge()
+        && shadow.height >= BRIDGE_DECK_HEIGHT_LEPTONS
+        && cell.flags & BRIDGE_FLAG_STRUCTURAL != 0
+    {
+        let mut neighbor = cell.coord;
+        let axis = usize::from(cell.flags & BRIDGE_FLAG_DIRECTION_ZERO != 0);
+        neighbor[axis] = neighbor[axis].wrapping_sub(1);
+        if foot_depth::depth_cell(terrain, None, None, neighbor).flags & BRIDGE_FLAG_STRUCTURAL != 0 {
+            // The span raises the landing point by four projected levels.
+            shadow.anchor[1] -= 60.0;
+        }
+    }
+    Some(shadow)
 }
 
 /// Whether a Unit draws its shadow through [`emit_lifted_unit_shadow`], the
@@ -108,11 +153,12 @@ fn unit_shadow_admitted(entity: &ObjectRecord, no_shadow: bool, band: EntityDraw
 /// ILocomotion tables, Drive's at `0x007E7EAC`), so a Unit on them that is
 /// falling (ObjectClass `+0x8D`, a paradropped vehicle) draws its shadow on
 /// the ground too, and Drive's and Ship's Shadow_Matrix end in the same base
-/// once their slope is stable. Every other Unit stays on the ground (height 0,
-/// offset 0) and keeps the flat-ground path.
+/// once their slope is stable. Carried units also project from flight height,
+/// using the carrier's draw point and the terrain under it.
 pub(super) fn has_lifted_unit_shadow(entity: &ObjectRecord) -> bool {
     entity.category() == EntityCategory::Unit
-        && (entity.is_falling_down()
+        && (entity.on_carryall
+            || entity.is_falling_down()
             || matches!(
                 entity.locomotor,
                 Some(LocomotorKind::Jumpjet | LocomotorKind::Hover)
@@ -232,7 +278,7 @@ impl GroundShadowDraw<'_> {
             return;
         };
         if matches!(shadow, GroundUnitShadow::UnmaskedFallback) {
-            self.emit_body(images, *shadow, key, pieces);
+            let _ = self.emit_body(images, *shadow, key, pieces);
         }
         let Some(guns) = guns else {
             return;
@@ -270,12 +316,14 @@ impl GroundShadowDraw<'_> {
         &self,
         images: &mut VoxelImageCache,
         pieces: &mut Vec<ObjectPieceInstance>,
-    ) {
-        if let Some((mask @ (GroundUnitShadow::Retained | GroundUnitShadow::PoseMasked(_)), key)) =
-            &self.shadow
-        {
-            self.emit_body(images, *mask, key, pieces);
-        }
+    ) -> Option<UnitSpriteEntry> {
+        let (mask @ (GroundUnitShadow::Retained | GroundUnitShadow::PoseMasked(_)), key) =
+            self.shadow.as_ref()?
+        else {
+            return None;
+        };
+        self.emit_body(images, *mask, key, pieces)
+            .filter(|_| matches!(mask, GroundUnitShadow::Retained))
     }
 
     fn emit_body(
@@ -284,7 +332,7 @@ impl GroundShadowDraw<'_> {
         shadow: GroundUnitShadow,
         key: &UnitSpriteKey,
         pieces: &mut Vec<ObjectPieceInstance>,
-    ) {
+    ) -> Option<UnitSpriteEntry> {
         let lookup_key =
             shadow_lookup_key(key.clone(), matches!(shadow, GroundUnitShadow::Retained));
         let (drawn, entry, source) = match shadow {
@@ -292,12 +340,9 @@ impl GroundShadowDraw<'_> {
                 (key, entry, UnitTextureSource::Pose(entry.page))
             }
             GroundUnitShadow::Retained | GroundUnitShadow::UnmaskedFallback => {
-                let Some((drawn, entry)) = [&lookup_key, key]
+                let (drawn, entry) = [&lookup_key, key]
                     .into_iter()
-                    .find_map(|drawn| self.atlas.get(drawn).map(|entry| (drawn, entry)))
-                else {
-                    return;
-                };
+                    .find_map(|drawn| self.atlas.get(drawn).map(|entry| (drawn, entry)))?;
                 (drawn, entry, UnitTextureSource::Stable(entry.page))
             }
         };
@@ -336,6 +381,7 @@ impl GroundShadowDraw<'_> {
             1.0,
             pieces,
         );
+        Some(entry)
     }
 }
 
@@ -419,6 +465,15 @@ pub(super) fn lifted_unit_shadow_pose(
     terrain: &crate::map::resolved_terrain::ResolvedTerrainGrid,
     geometry: &VehicleGeometry,
 ) -> Option<crate::render::unit_shadow::UnitShadowPose> {
+    lifted_shadow_at(entity, terrain, geometry, None)
+}
+
+fn lifted_shadow_at(
+    entity: &ObjectRecord,
+    terrain: &crate::map::resolved_terrain::ResolvedTerrainGrid,
+    geometry: &VehicleGeometry,
+    flat_level: Option<i8>,
+) -> Option<crate::render::unit_shadow::UnitShadowPose> {
     let primary_facing = geometry
         .sample
         .map_or(entity.primary_facing, |_| geometry.pose.body);
@@ -429,7 +484,14 @@ pub(super) fn lifted_unit_shadow_pose(
             marked: entity.lifecycle.cell_marked(),
             primary_facing,
         },
-        |coord| foot_depth::depth_cell(terrain, None, None, coord),
+        |coord| match flat_level {
+            Some(level) => crate::render::foot_depth::DepthCell {
+                coord,
+                level,
+                ..Default::default()
+            },
+            None => foot_depth::depth_cell(terrain, None, None, coord),
+        },
     )?;
     geometry.align_shadow(&mut shadow.anchor);
     shadow.anchor[1] -= f32::from(entity.ion_blast_lift_pixels());
@@ -515,12 +577,34 @@ fn lifted_shadow_mask_parts(
         }))
 }
 
+/// Resolve admission, the live ground anchor and mask once. A grouped
+/// flight and an individual stencil must make identical decisions here.
+pub(super) fn admitted_lifted_shadow(
+    scene: &UnitScene<'_>,
+    entity: &ObjectRecord,
+    geometry: &VehicleGeometry,
+    no_shadow: bool,
+    band: EntityDrawBand,
+    flat_level: Option<i8>,
+) -> Option<crate::render::unit_shadow::UnitShadowPose> {
+    if !has_lifted_unit_shadow(entity) || !unit_shadow_admitted(entity, no_shadow, band) {
+        return None;
+    }
+    lifted_shadow_at(
+        entity,
+        scene.runtime.view().resolved_terrain()?,
+        geometry,
+        flat_level,
+    )
+}
+
 /// The original Unit suffix follows stable, split-gun and posed bodies alike.
 /// Its composed mask reads those exact pieces; a high-flight stencil is
 /// unmasked, and positive low flight uses the existing frame-local pages.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn emit_lifted_unit_shadow(
     scene: &UnitScene<'_>,
+    parts: &mut super::FrameParts,
     cache: &mut VxlPoseFrameCache,
     images: &mut VoxelImageCache,
     drawer: VoxelDrawer,
@@ -528,30 +612,17 @@ pub(super) fn emit_lifted_unit_shadow(
     type_id: &str,
     body_anchor: [f32; 2],
     geometry: &VehicleGeometry,
+    z_adjust: i32,
     slope_state: UnitRenderSlopeState,
-    no_shadow: bool,
+    pose: crate::render::unit_shadow::UnitShadowPose,
     draw_state: DrawState,
-    band: EntityDrawBand,
     pieces: &mut Vec<ObjectPieceInstance>,
     picture_shadow_parts: LiftedShadowParts,
 ) {
     let rules = scene.rules;
     let atlas = scene.atlas;
     use crate::render::unit_shadow::UnitShadowMask;
-    if !has_lifted_unit_shadow(entity)
-        || !unit_shadow_admitted(entity, no_shadow, band)
-        || pieces.is_empty()
-    {
-        return;
-    }
-    let runtime = scene.runtime;
-    let view = runtime.view();
-    let Some(terrain) = view.resolved_terrain() else {
-        return;
-    };
-    let Some(pose) = lifted_unit_shadow_pose(entity, terrain, geometry) else {
-        return;
-    };
+    let view = scene.runtime.view();
     let key = pose.key(type_id);
     // `0x0073C21E..0x0073C287`, `0x0073C43F..0x0073C472`: a BalloonHover or
     // Track/Wheel type keys its grounded mask apart and its low flight -1;
@@ -579,23 +650,27 @@ pub(super) fn emit_lifted_unit_shadow(
             }),
         }
     };
-    let uncached_bit_blit = draw_voxel_shadow(
-        images,
-        atlas,
-        drawer,
-        image.map(|sprite| {
-            crate::render::voxel_image_cache::VoxelImageKey::new(
-                crate::render::voxel_image_cache::VoxelCache::Shadow,
-                sprite,
-            )
-        }),
-        &key,
-    );
-    let Some(entry) = atlas.get(&key).filter(|e| e.native_draw_bounds.is_some()) else {
+    use crate::render::voxel_image_cache::{VoxelCache, VoxelImageKey};
+    let image = image
+        .filter(|_| !drawer.disable_shadow_cache)
+        .map(|sprite| VoxelImageKey::new(VoxelCache::Shadow, sprite));
+    // Only the stencil is reusable. The mask below still reads this body's
+    // parts and the current height, including on a stencil cache hit.
+    let Some(stencil) = parts.resolve(images, drawer.use_buffer, image, &key, |images, image| {
+        let bit_blit = draw_voxel_shadow(images, atlas, drawer, image, &key);
+        let entry = atlas.get(&key).filter(|e| e.native_draw_bounds.is_some())?;
+        Some(super::VoxelPartDraw {
+            entry,
+            source: UnitTextureSource::Stable(entry.page),
+            bit_blit,
+        })
+    }) else {
         return;
     };
+    let entry = stencil.entry;
+    let uncached_bit_blit = stencil.bit_blit;
     let (entry, source) = if pose.mask == UnitShadowMask::None {
-        (entry, UnitTextureSource::Stable(entry.page))
+        (entry, stencil.source)
     } else {
         let parts = lifted_shadow_mask_parts(pieces, picture_shadow_parts, body_anchor);
         let flushes = images.flushes();
@@ -621,8 +696,6 @@ pub(super) fn emit_lifted_unit_shadow(
         geometry.lift_correction,
         scene.frame.high_terrain_lift(),
     );
-    let z_adjust =
-        foot_depth::unit_z_adjust(scene.depth_world(), entity, true, Some(geometry.depth_xyz));
     let arm = if entity.locomotor == Some(LocomotorKind::Jumpjet) {
         ShadowHeightArm::Jumpjet
     } else {
@@ -658,7 +731,9 @@ pub(super) fn model_shadow_draw(
     no_shadow: bool,
     band: EntityDrawBand,
     aircraft_shadow: Option<&crate::render::aircraft_shadow::AircraftShadowPose>,
+    cargo_shadow: Option<crate::render::unit_shadow::UnitShadowPose>,
     geometry: &VehicleGeometry,
+    body_z_adjust: i32,
     body_facing: u8,
     shadow_slope: u8,
     body_anchor: [f32; 2],
@@ -688,13 +763,13 @@ pub(super) fn model_shadow_draw(
     if !unit_shadow_admitted(entity, no_shadow, band) {
         return None;
     }
-    let z_adjust =
-        foot_depth::unit_z_adjust(scene.depth_world(), entity, true, Some(geometry.depth_xyz))
-            as f32;
+    let z_adjust = body_z_adjust as f32;
     if has_lifted_unit_shadow(entity) {
-        let runtime = scene.runtime;
-        let view = runtime.view();
-        let pose = lifted_unit_shadow_pose(entity, view.resolved_terrain()?, geometry)?;
+        let pose = if entity.on_carryall {
+            cargo_shadow?
+        } else {
+            lifted_unit_shadow_pose(entity, scene.runtime.view().resolved_terrain()?, geometry)?
+        };
         return Some(ModelShadowDraw {
             anchor: pose.anchor,
             facing: pose.facing,

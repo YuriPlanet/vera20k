@@ -146,7 +146,7 @@ impl PanelPlacement {
     /// The battlefield's top rows, in frame pixels, that a match panel ending
     /// at window y `bottom` takes, with an `EDGE` gap below it. A frame pixel
     /// is one font pixel at the match zoom.
-    fn battlefield_rows(self, bottom: f32) -> i32 {
+    pub fn battlefield_rows(self, bottom: f32) -> i32 {
         ((bottom - self.top) / self.scale + 2.0 * EDGE).ceil() as i32
     }
 }
@@ -389,6 +389,7 @@ impl PerformanceOverlay {
             _pad: 0.0,
             native_z_origin_y: 0.0,
             native_z_pan: 0.0,
+            subpixel_offset: [0.0; 2],
         };
         gpu.queue()
             .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&camera));

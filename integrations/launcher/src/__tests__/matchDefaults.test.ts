@@ -280,30 +280,16 @@ describe('Independent mode preferences', () => {
     expect(app.state.campaign).toMatchObject({ gameSpeed: 8, difficulty: 2 });
   });
 
-  it('updates Original AI through the profile revision and waits for fresh rules before starting', async () => {
-    const off = profile(8, 2);
-    off.matchDefaults!.originalAi = false;
-    const on = { ...off, rulesChanged: true, revision: 'two', matchDefaults: { ...off.matchDefaults!, originalAi: true } };
-    vi.mocked(gameOptions).mockResolvedValueOnce(off).mockResolvedValueOnce(on);
+  it('ignores the retired AI override from an older engine and keeps offline cheats', async () => {
+    const legacy = profile(8, 2);
+    Object.assign(legacy.matchDefaults!, { originalAi: true });
+    vi.mocked(gameOptions).mockResolvedValueOnce(legacy);
     await loadMatchDefaults();
     app.setTopSection('skirmish');
     document.getElementById('sk-more-options-btn')!.click();
-    const ai = document.querySelector<HTMLInputElement>('#sk-original-ai')!;
-    expect(ai.checked).toBe(false);
-    ai.click();
-    expect(app.state.engine.savingSkirmishRules).toBe(true);
-    await app.triggerRealSkirmishLaunch();
-    expect(mocks.launchSkirmish).not.toHaveBeenCalled();
-    await flushAsync();
-    expect(gameOptions).toHaveBeenLastCalledWith(target, {revision: 'one', changes: {OriginalAi: true}});
-    expect(mocks.runVeraProbe).toHaveBeenCalled();
-    expect(currentDefaults()?.originalAi).toBe(true);
-    expect(app.state.engine.savingSkirmishRules).toBe(false);
-    vi.mocked(gameOptions).mockRejectedValueOnce('PROFILE_CHANGED').mockResolvedValueOnce(on);
-    document.getElementById('sk-original-ai')!.click();
-    await flushAsync();
-    expect(currentDefaults()?.originalAi).toBe(true);
-    expect(document.getElementById('toast-root')?.textContent).toContain('Could not save');
+    expect(document.getElementById('sk-original-ai')).toBeNull();
+    expect(document.getElementById('sk-cheats')).not.toBeNull();
+    expect(currentDefaults()).not.toHaveProperty('originalAi');
     app.state.skirmish.moreOptionsOpen = false;
   });
 

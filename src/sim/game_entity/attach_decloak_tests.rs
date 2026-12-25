@@ -103,7 +103,7 @@ fn attached_force_decloak_reverses_cloaking_but_not_visible_or_flag_off_targets(
             .seldom
             .ares
             .attach_effects
-            .entries
+            .entries()
             .is_empty()
     );
     assert_eq!(

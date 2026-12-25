@@ -80,6 +80,7 @@ and executes the saved command before it accepts the fixture.
 | `phobos-veinhole-weeds.sav` | `abb143b0ea` (Phobos veinhole monsters, weeder harvesting and weeds) | `skirmish` |
 | `phobos-team-considered-as.sav` | `68abc655db` (Phobos considered-as team members, PR #6115) | `skirmish` |
 | `phobos-timer-blink-color.sav` | `88e5cda1c8` (Phobos `TimerBlinkColorScheme` runtime switch) | `skirmish` |
+| `v0.4.9-units.sav` | `f46268e28` | `units` |
 | `phobos-keep-target-on-move.sav` | `a169875fd6` (Phobos `[VehicleType] KeepTargetOnMove`) | `skirmish` |
 | `phobos-prone-speed-land-only.sav` | `cf04c93238` (Phobos prone speed and land-only secondary-fire sequences, PR #6157) | `skirmish` |
 | `phobos-destroy-anim.sav` | `8f313e2d82` (main after PR #6171; Phobos `DestroyAnim.Random` from PR #6167) | `skirmish` |
@@ -115,6 +116,25 @@ and executes the saved command before it accepts the fixture.
 | `phobos-anim-weapon-attach-and-crater-detached.sav` | `phobos-anim-weapon-attach` (converted) | `skirmish` |
 | `phobos-shield-transfer-state.sav` | `phobos-anim-weapon-attach-and-crater-detached` (converted) | `skirmish` |
 | `kratos-aircraft-pitch.sav` | `phobos-shield-transfer-state` (converted) | `skirmish` |
+
+A file named for a layout id, such as `9ABC1234.sav`, is the frozen save of
+that layout: the frozen save of the newest layout in the save history,
+converted through the migration of the build that writes the layout. Once a
+new layout's entry is at the end of `src/sim/snapshot/migration/history.rs`,
+one command from the checkout root writes it and appends its line to
+`SHA256SUMS`:
+
+```sh
+python -m tools.cargo_run -- test --locked -p vera20k-sim-snapshot --lib -- sim::snapshot::release_save_tests::freeze_the_current_layout --exact --ignored --nocapture
+```
+
+It needs no game files, and it does nothing when a frozen save already holds
+the layout. It prints the file it wrote; the runner then reports that the
+source changed during the tests and exits with status 2, since a run that
+writes files is not a validation. Run the tests again to validate the new
+save. Such a file has no row in this table or in the release tests: the
+tests find every frozen save by the layout its header names, and the history
+entry says what that layout adds. Commit the file with its checksum line.
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -494,7 +514,7 @@ converted through the Kratos aircraft-attitude writer's migration, layout
 `0xE752322A`. It adds the optional `GameEntity::kratos_aircraft_attitude`
 record storing a voxel Fly aircraft's pitch, target, location and type id.
 Every earlier world converts with the option absent; the record is also hashed
-into world state when active. It is the current writer's frozen player save.
+into world state when active. It was the last frozen save converted by hand.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.
@@ -524,6 +544,13 @@ serialize their type families from a HashMap. Two independent writes put
 Animation first in one file and Vehicle first in the other. Their headers,
 rules hashes and restored results matched. `SHA256SUMS` identifies the
 specific bytes frozen for the tests.
+
+The `units` case holds four objects written by the v0.4.9 release commit: a
+mind controller with the enemy APC it captured, and a cloakable tank ordered
+to attack an enemy vehicle. The ordinary worlds hold no object, so this save
+is the one that shows how that release stored its objects: manager records in
+the envelope, not on each object. The writer and the desktop loading test
+check the capture, the cloak and the order before and after the next tick.
 
 The `commander` case uses the game's compressed save format for a partially paid
 APC in Brutal VERA's vehicle queue.

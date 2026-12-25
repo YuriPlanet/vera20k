@@ -87,6 +87,9 @@ pub(super) fn detonation_source_house(
     if live_house.is_some() {
         return live_house;
     }
+    if detonation.reason == crate::sim::projectile::ProjectileDetonationReason::ModuleWeapon {
+        return detonation.payload.source_house();
+    }
     if rules.kratos() && detonation.payload.kratos_source_house_explicit() {
         return detonation.payload.source_house();
     }

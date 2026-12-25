@@ -198,6 +198,7 @@ pub fn switch_profile_by_id(
     }
     apply_live_side_effects(
         platform,
+        settings_dir,
         renderer,
         shell_art,
         shell_layout,
@@ -642,6 +643,7 @@ fn edit_at(
 #[allow(clippy::too_many_arguments)]
 fn apply_live_side_effects(
     platform: &mut PlatformState,
+    settings_dir: Option<&std::path::Path>,
     renderer: &mut RendererState,
     shell_art: &mut ShellArt,
     shell_layout: &mut ShellLayout,
@@ -655,11 +657,20 @@ fn apply_live_side_effects(
     session: crate::skirmish_launch::SessionOptions,
 ) {
     if *skirmish_shell.session() != session {
+        let prev_bases = skirmish_shell.session().bases;
+        let short_game_override = if !session.bases {
+            Some(false)
+        } else if !prev_bases {
+            settings_dir.and_then(persist::read_ini_short_game)
+        } else {
+            None
+        };
         skirmish_shell.set_session(session);
-        if !session.bases {
-            skirmish_shell.set_short_game(false);
+        if let Some(short_game) = short_game_override {
+            skirmish_shell.set_short_game(short_game);
         }
-        multiplayer_shell_runtime.sync_skirmish_session_options(session);
+        multiplayer_shell_runtime
+            .sync_skirmish_session_options_with_short_game(session, short_game_override);
     }
     persist::sync_process_assets_from_options(settings, process_assets);
 
@@ -1372,6 +1383,7 @@ fn delete_or_reset_selected(
                 if was_active {
                     apply_live_side_effects(
                         platform,
+                        Some(dir),
                         renderer,
                         shell_art,
                         shell_layout,
@@ -1416,6 +1428,7 @@ fn delete_or_reset_selected(
             if switched_live {
                 apply_live_side_effects(
                     platform,
+                    Some(dir),
                     renderer,
                     shell_art,
                     shell_layout,
@@ -1584,6 +1597,7 @@ fn edit_row(
             if outcome.applied_live {
                 apply_live_side_effects(
                     platform,
+                    Some(dir),
                     renderer,
                     shell_art,
                     shell_layout,

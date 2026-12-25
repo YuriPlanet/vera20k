@@ -16,35 +16,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 
-/// Foot+0x53C and signed dword+0x540. The sound may have finished (or playback
-/// may have been rejected) while the latch remains set. Device state must
-/// never rewrite this state or decide whether simulation spends a Main draw.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct MoveSoundState {
-    active: bool,
-    countdown: i32,
-}
-
-impl MoveSoundState {
-    pub fn is_active(self) -> bool {
-        self.active
-    }
-
-    pub fn countdown(self) -> i32 {
-        self.countdown
-    }
-
-    /// Update only the move-sound countdown when the sound remains active (or
-    /// refreshes to 3 without starting a new sound).
-    pub(crate) fn update_countdown(&mut self, countdown: i32) {
-        self.countdown = countdown;
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn from_raw_for_test(active: bool, countdown: i32) -> Self {
-        Self { active, countdown }
-    }
-}
+pub use vera20k_sim_world::sim::world::move_sound_state::MoveSoundState;
 
 /// Pure parallel classification of one Foot's post-Process move-sound step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,7 +59,7 @@ impl PostMovePlan {
     ) -> (Self, bool) {
         let state = entities.move_sound_at(slot);
         if entity.category() == EntityCategory::Structure || entity.locomotor.is_none() {
-            return (Self::STILL, state.active);
+            return (Self::STILL, state.is_active());
         }
         let moving =
             motion_query::is_moving_now(entity, entities.body_facing_at(slot), speed, frame);
@@ -122,7 +94,8 @@ impl PostMovePlan {
                 .wrapping_add(u32::from(body_frame_due))
                 != before
         });
-        let (move_sound, active) = state.plan(entity, object, moving || advanced, rules);
+        let (move_sound, active) =
+            plan_move_sound(state, entity, object, moving || advanced, rules);
         (
             Self {
                 body_frame_due,
@@ -133,43 +106,41 @@ impl PostMovePlan {
     }
 }
 
-impl MoveSoundState {
-    fn plan(
-        self,
-        entity: &GameEntity,
-        object: Option<&ObjectType>,
-        changed_or_moving: bool,
-        rules: &RuleSet,
-    ) -> (MoveSoundPlan, bool) {
-        let falling_or_crashing = entity.is_falling_down() || entity.crash.is_crashing();
-        // The unpowered-victim fix also suppresses the sound selection draw.
-        let magnetron_held =
-            rules.lifts_magnetron_victim_unpowered() && entity.lift().source().is_some();
-        if changed_or_moving && !falling_or_crashing && !magnetron_held {
-            if !self.active {
-                let has_sounds = object.is_some_and(|object| !object.move_sound.is_empty());
-                if has_sounds {
-                    return (MoveSoundPlan::Start, true);
-                }
+fn plan_move_sound(
+    state: MoveSoundState,
+    entity: &GameEntity,
+    object: Option<&ObjectType>,
+    changed_or_moving: bool,
+    rules: &RuleSet,
+) -> (MoveSoundPlan, bool) {
+    let falling_or_crashing = entity.is_falling_down() || entity.crash.is_crashing();
+    // The unpowered-victim fix also suppresses the sound selection draw.
+    let magnetron_held =
+        rules.lifts_magnetron_victim_unpowered() && entity.lift().source().is_some();
+    if changed_or_moving && !falling_or_crashing && !magnetron_held {
+        if !state.is_active() {
+            let has_sounds = object.is_some_and(|object| !object.move_sound.is_empty());
+            if has_sounds {
+                return (MoveSoundPlan::Start, true);
             }
-            let plan = if self.countdown != 3 {
-                MoveSoundPlan::UpdateCountdown(3)
-            } else {
-                MoveSoundPlan::NoOp
-            };
-            (plan, self.active)
-        } else if self.active {
-            if self.countdown == 0 || falling_or_crashing {
-                (MoveSoundPlan::Release, false)
-            } else {
-                (
-                    MoveSoundPlan::UpdateCountdown(self.countdown.wrapping_sub(1)),
-                    true,
-                )
-            }
-        } else {
-            (MoveSoundPlan::NoOp, false)
         }
+        let plan = if state.countdown() != 3 {
+            MoveSoundPlan::UpdateCountdown(3)
+        } else {
+            MoveSoundPlan::NoOp
+        };
+        (plan, state.is_active())
+    } else if state.is_active() {
+        if state.countdown() == 0 || falling_or_crashing {
+            (MoveSoundPlan::Release, false)
+        } else {
+            (
+                MoveSoundPlan::UpdateCountdown(state.countdown().wrapping_sub(1)),
+                true,
+            )
+        }
+    } else {
+        (MoveSoundPlan::NoOp, false)
     }
 }
 
@@ -270,10 +241,8 @@ impl MoveSoundPlan {
                     sound_id: rules.sound_name(&sounds[index]),
                     world,
                 });
-                *entities.move_sound_mut(stable_id).expect("live mover") = MoveSoundState {
-                    active: true,
-                    countdown: 3,
-                };
+                *entities.move_sound_mut(stable_id).expect("live mover") =
+                    MoveSoundState::started();
             }
         }
     }

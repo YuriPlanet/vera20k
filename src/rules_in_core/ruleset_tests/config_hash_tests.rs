@@ -610,6 +610,10 @@ fn simulation_config_hash_covers_radiation_globals_and_weapon_rad_level() {
             Box::new(|rules| rules.radiation.application_delay_building += 1),
         ),
         (
+            "RadBuildingDamageMaxCount",
+            Box::new(|rules| rules.radiation.building_damage_max_count += 1),
+        ),
+        (
             "RadLevelMax",
             Box::new(|rules| rules.radiation.level_max += 1),
         ),
@@ -680,12 +684,6 @@ fn simulation_config_hash_covers_radiation_globals_and_weapon_rad_level() {
         base,
         "weapon RadLevel="
     );
-
-    // Phobos reads this counter but never increments it, so changing it
-    // cannot change play and must not refuse a multiplayer start by itself.
-    let mut inert = rules.clone();
-    inert.radiation.building_damage_max_count += 1;
-    assert_eq!(inert.simulation_config_hash(), base);
 }
 
 #[test]

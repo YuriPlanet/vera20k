@@ -23,8 +23,8 @@ Cloakable=no                        ; the carrier gains cloak ability
 ForceDecloak=no                     ; attach decloaks the carrier
 Unkillable=no                       ; clamps lethal damage; the carrier survives
 PenetratesIronCurtain=no
-AllowTransfer=                      ; retained; no transfer site consumes it
-AllowTransfer.Convert=              ; retained; no transfer site consumes it
+AllowTransfer=                      ; a type conversion keeps the effect; default no for the type's own, yes for others
+AllowTransfer.Convert=              ; overrides AllowTransfer for a type conversion
 Animation=                          ; AnimType shown on the carrier
 Animation.ResetOnReapply=no         ; refresh kills and recreates the AnimClass
 Animation.TemporalAction=none       ; none/hides/temporal/paused/pausedtemporal
@@ -261,8 +261,12 @@ With `ApplyPerTargetEffectsOnDetonate=yes`, special impacts such as mind control
 
 - `LaserTrail.Type` is retained as the raw key text: VERA20K has no
   LaserTrail catalog or trail owner yet, so no trail is drawn.
-- `AllowTransfer` is retained (`Nullable<bool>`, `AllowTransfer.Convert`
-  alongside) but no transfer site consumes it yet.
+- `AllowTransfer` and `AllowTransfer.Convert` apply to a type conversion
+  only: the old type's own effects leave unless the key keeps them or the new
+  type attaches them too, effects from elsewhere stay unless the key or
+  `AffectTypes`/`IgnoreTypes`/`AffectsTarget` rules the new type out, and the
+  new type's `AttachEffect.AttachTypes` list attaches. No effect moves from
+  one techno to another yet.
 - `Duration.ApplyFirepowerMult` and `Duration.ApplyArmorMultOnTarget` fold
   the invoking Techno's current firepower and the target's current armor into
   `RefreshDuration`, including an override duration. A refreshed animation

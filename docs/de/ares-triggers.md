@@ -67,7 +67,7 @@ HasOccureds Lookups des Ereigniswerts (Hooks `0x71ED01`, `0x71ED33`, `0x71F06C`,
 ## Wo VERA20K es besitzt
 
 - `sim/trigger_runtime_ares.rs`: HasOccured, TechTypeExists, die Ares erhöhen Einträge und die Aktionen; `sim/trigger_runtime.rs` ruft sie zuerst auf und besitzt GetFlags und die House-Parametersuche.
-- Raise-Sites: `sim/combat/object_health.rs`, `sim/combat/record_kill.rs`, `sim/world/spotlight.rs`, `sim/abduction.rs`, `sim/reverse_engineering.rs`, `sim/superweapon/fire.rs` und `sim/superweapon/mod.rs`.
+- Raise-Sites: `sim/combat/receiver_health.rs`, `sim/combat/record_kill.rs`, `sim/world/spotlight.rs`, `sim/abduction.rs`, `sim/reverse_engineering.rs`, `sim/superweapon/fire.rs` und `sim/superweapon/mod.rs`.
 - `sim/house_tracking.rs` (KeepAlive Buildings), `sim/power_system.rs` (AuxPower), `sim/vehicle_theft/driver_kill.rs` (KillDriver), `sim/world/object_sound.rs` (Aktion 98), `audio/vox.rs` (die Stimme).
 
 ## Nicht im Lieferumfang enthalten

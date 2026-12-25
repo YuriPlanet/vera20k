@@ -116,7 +116,8 @@
 //!
 //! ## Dependency rules
 //! - rules/ depends on: assets/ (reads INI files extracted from .mix archives)
-//! - rules/ is depended on by: sim/, map/, render/, app/, audio/, ui/, net/
+//!   and the neutral Layer-0 `vera20k-values` vocabulary
+//! - rules/ is depended on by: sim/, map/, render/, app/, audio/, ui/
 //! - rules/ does NOT depend on (outside tests): sim/, render/, ui/, audio/, net/
 
 pub mod aircraft_trailer;
@@ -132,6 +133,7 @@ pub mod kratos_aircraft_attitude;
 pub mod kratos_base_normal;
 pub mod kratos_building_range;
 pub mod kratos_crawling_flh;
+pub mod kratos_damage_text;
 pub mod kratos_debris;
 pub mod kratos_freeze;
 pub mod kratos_health_text;
@@ -164,6 +166,7 @@ mod phobos_crush_tilt_tests;
 #[path = "phobos_custom_wake_tests.rs"]
 mod phobos_custom_wake_tests;
 pub mod phobos_damaged_speed;
+pub mod phobos_dropship_loadout;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_explodes_tests.rs"]
 mod phobos_explodes_tests;
@@ -317,6 +320,8 @@ mod kratos_crawling_flh_tests;
 #[cfg(all(test, tests_rules_a_n))]
 mod kratos_debris_tests;
 #[cfg(all(test, tests_rules_a_n))]
+mod kratos_damage_text_tests;
+#[cfg(all(test, tests_rules_a_n))]
 mod kratos_health_text_tests;
 pub mod locomotor_type;
 pub mod mind_control_rules;
@@ -348,6 +353,9 @@ pub mod rules_type_references;
 pub mod ruleset;
 pub mod secret_lab;
 pub mod shp_vehicle_sequence;
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "simulation_digest_pin_tests.rs"]
+mod simulation_digest_pin_tests;
 pub mod skirmish_colors;
 pub mod smudge_type;
 pub mod sound_ini;

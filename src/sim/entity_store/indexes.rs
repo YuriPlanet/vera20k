@@ -62,24 +62,20 @@ impl Indexes {
 }
 
 impl EntityStore {
-    pub(in crate::sim) fn hold_parachute_animation(
-        &mut self,
-        holder: u64,
-        anim: u64,
-    ) -> Option<()> {
+    pub fn hold_parachute_animation(&mut self, holder: u64, anim: u64) -> Option<()> {
         self.write_held_anim(holder, |entity, authority| {
             entity.hold_parachute_animation(anim, authority)
         })
     }
 
-    pub(in crate::sim) fn hold_emp_sparkle(&mut self, holder: u64, anim: u64) -> Option<()> {
+    pub fn hold_emp_sparkle(&mut self, holder: u64, anim: u64) -> Option<()> {
         self.write_held_anim(holder, |entity, authority| {
             entity.hold_emp_sparkle(anim, authority)
         })
     }
 
     /// Return the Anim replaced at `index`, if the effect held one.
-    pub(in crate::sim) fn hold_attached_effect_anim(
+    pub fn hold_attached_effect_anim(
         &mut self,
         holder: u64,
         index: usize,
@@ -91,11 +87,7 @@ impl EntityStore {
         .flatten()
     }
 
-    pub(in crate::sim) fn begin_parasite_grapple(
-        &mut self,
-        holder: u64,
-        anim: Option<u64>,
-    ) -> Option<()> {
+    pub fn begin_parasite_grapple(&mut self, holder: u64, anim: Option<u64>) -> Option<()> {
         self.write_held_anim(holder, |entity, authority| {
             entity
                 .parasite_if_stored_mut()?
@@ -135,7 +127,7 @@ impl EntityStore {
     /// it: the caller, `Simulation::notify_anim_pointer_expired`, clears
     /// every such field naming it. Debug builds check that every stored
     /// entity holding it is among them (the live-read check).
-    pub(crate) fn take_anim_holders(&mut self, anim: u64) -> Vec<u64> {
+    pub fn take_anim_holders(&mut self, anim: u64) -> Vec<u64> {
         let mut holders: Vec<u64> = self
             .cols
             .indexes
@@ -212,12 +204,7 @@ impl EntityStore {
     /// not tracked) and enter order, and the airborne set with it. The
     /// tracker's Add, Remove and Update (`Simulation::aircraft_tracker_add`
     /// and its siblings) are the only callers. No-op if the entity is absent.
-    pub(crate) fn set_air_membership(
-        &mut self,
-        stable_id: u64,
-        bucket: Option<u16>,
-        enter_order: u64,
-    ) {
+    pub fn set_air_membership(&mut self, stable_id: u64, bucket: Option<u16>, enter_order: u64) {
         let Some(idx) = self.slot(stable_id) else {
             return;
         };
@@ -240,14 +227,14 @@ impl EntityStore {
     }
 
     /// The ids the AircraftTracker holds, in no order a caller may rely on.
-    pub(crate) fn airborne_ids(&self) -> impl Iterator<Item = u64> + '_ {
+    pub fn airborne_ids(&self) -> impl Iterator<Item = u64> + '_ {
         self.cols.indexes.airborne.iter().map(|&(_, _, id)| id)
     }
 
     /// The stored entities the AircraftTracker holds, by enter order and,
     /// for the ties only fixtures make, stable_id.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn airborne(&self) -> impl Iterator<Item = &GameEntity> {
+    pub fn airborne(&self) -> impl Iterator<Item = &GameEntity> {
         let mut entries: Vec<(u64, u64)> = self
             .cols
             .indexes
@@ -267,9 +254,9 @@ impl EntityStore {
     /// against a walk of every entity on every call (the live-read check).
     /// The ids are read as the caller takes them, from the store it borrows,
     /// so the copy needs no list of its own.
-    pub(crate) fn airborne_in_query_order(
+    pub fn airborne_in_query_order(
         &self,
-        center_cell: &crate::sim::cell_rect::CellRef<'_>,
+        center_cell: &crate::sim::sim_geo::CellRef<'_>,
         radius_cells: i32,
         map_extent: (u16, u16),
     ) -> impl Iterator<Item = u64> + use<'_> {
@@ -288,7 +275,7 @@ impl EntityStore {
             !crate::sim::live_read_check_enabled() || *airborne == self.walk_airborne(),
             "the airborne set disagrees with the entities"
         );
-        crate::sim::occupancy::air_spatial_query_bucket_order(
+        crate::sim::occupancy_buckets::air_spatial_query_bucket_order(
             center.0,
             center.1,
             radius_cells,

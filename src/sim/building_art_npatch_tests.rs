@@ -49,7 +49,7 @@ fn npatch_tech_derrick_pump_starts_on_capture_not_placement() {
         .make_multiplay_passive();
 
     let pump =
-        |sim: &Simulation, id: u64| sim.entities().get(id).unwrap().building_art.anim_slots[3];
+        |sim: &Simulation, id: u64| sim.entities().get(id).unwrap().building_art.anim_slots()[3];
 
     let derrick = sim
         .spawn_object("CAOILD", "Neutral", 10, 10, 0, &rules)

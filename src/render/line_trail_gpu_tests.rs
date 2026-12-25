@@ -272,3 +272,70 @@ fn surface_line_snapshot_joins_tile_runs_and_skips_pixels_off_the_target() {
     cover.snapshot_rects(&mut rects);
     assert_eq!(rects, [[31, 0, 33, 32], [64, 32, 32, 9]]);
 }
+
+/// Off-screen surface-line points spanning top and left can produce a non-empty
+/// chunk scissor with zero snapshot rects; drawing them on a fresh renderer
+/// (before any other pass allocates a rect buffer chunk) must not panic.
+#[test]
+#[ignore = "requires GPU; empty surface-line snapshot pass on a fresh TerrainDrawRenderer"]
+fn offscreen_surface_line_points_with_empty_snapshot_do_not_panic_on_fresh_renderer() {
+    let gpu = Gpu::new();
+    let size = [64, 64];
+    let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+    let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, format);
+    let mut terrain = TerrainDrawRenderer::new(&gpu.device, &gpu.queue, format, &batch);
+    batch.write_camera(&gpu.queue, camera(size));
+    let color = gpu.target(size, format);
+    let cv = color.create_view(&Default::default());
+    let depth = gpu.target(size, wgpu::TextureFormat::Depth32Float);
+    let dv = depth.create_view(&Default::default());
+    terrain.prepare(&gpu.device, &color, &dv, batch.camera_uniform());
+    terrain.begin_surface_lines();
+    let draws = [
+        SurfaceDraw::Point(crate::render::tactical_compat::PreparedSparkPoint {
+            screen: glam::IVec2::new(-2, 10),
+            candidate_z: 0,
+            rgb: [255, 0, 0],
+        }),
+        SurfaceDraw::Point(crate::render::tactical_compat::PreparedSparkPoint {
+            screen: glam::IVec2::new(10, -2),
+            candidate_z: 0,
+            rgb: [0, 255, 0],
+        }),
+    ];
+    let viewport = SurfaceLineViewport {
+        camera: [0, 0],
+        clip: [0, 0, size[0] as i32, size[1] as i32],
+        z_origin_y: 0,
+        zoom: 1.0,
+    };
+    let prepared = terrain.prepare_surface_lines(
+        &gpu.device,
+        &gpu.queue,
+        std::iter::empty(),
+        draws.into_iter(),
+        &[],
+        &[],
+        &[],
+        viewport,
+        |_| true,
+    );
+    assert!(
+        terrain.surface_lines.batches[prepared.start].scissor[2] > 0
+            && terrain.surface_lines.batches[prepared.start].scissor[3] > 0
+            && terrain.surface_lines.batches[prepared.start].snapshot.is_empty(),
+        "test must exercise a non-empty chunk scissor with zero snapshot rects"
+    );
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    clear(
+        &mut encoder,
+        &cv,
+        &dv,
+        0,
+        wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+    );
+    terrain.draw_surface_lines(&mut encoder, &cv, &[prepared]);
+    let reads = [gpu.read(&mut encoder, &color)];
+    let output = gpu.finish(encoder, &reads, size);
+    assert!(output[0].iter().all(|&b| b == 0));
+}

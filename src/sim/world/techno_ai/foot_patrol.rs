@@ -47,20 +47,6 @@ use crate::sim::world::techno_ai::target_scan::greatest_threat_represented;
 #[path = "foot_patrol_tests.rs"]
 mod tests;
 
-/// Foot+5DC. Constructor4D3314 stores NULL; Load4DB5DA swizzles the saved
-/// Cell pointer. A mission change alone never clears it. The shared Dummy
-/// remains the same allocation when later map queries change its coordinates.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct PatrolPost {
-    cell: Option<NativeCellIdentity>,
-}
-
-impl PatrolPost {
-    pub(crate) const fn cell(self) -> Option<NativeCellIdentity> {
-        self.cell
-    }
-}
-
 pub(super) fn mission_patrol(
     sim: &mut Simulation,
     id: u64,
@@ -175,7 +161,7 @@ pub(super) fn mission_patrol(
                     .unwrap()
                     .seldom
                     .patrol_post
-                    .cell = Some(post);
+                    .take_post(post);
                 if cell_bridge(sim.map.resolved_terrain.as_ref(), post)
                     && !should_bridge(
                         &sim.substrate.entities,
@@ -210,7 +196,7 @@ pub(super) fn mission_patrol(
                             .unwrap()
                             .seldom
                             .patrol_post
-                            .cell = None;
+                            .leave_post();
                         return 60;
                     };
                     post = found;
@@ -220,7 +206,7 @@ pub(super) fn mission_patrol(
                         .unwrap()
                         .seldom
                         .patrol_post
-                        .cell = Some(post);
+                        .take_post(post);
                 }
                 let actor = sim.substrate.entities.get(id).unwrap();
                 if actor.archive_target().is_none() {
@@ -316,7 +302,7 @@ pub(super) fn mission_patrol(
                         let (actor, mission) =
                             sim.substrate.entities.get_mut_with_mission(id).unwrap();
                         actor.set_archive_target(None);
-                        actor.seldom.patrol_post.cell = None;
+                        actor.seldom.patrol_post.leave_post();
                         mission.set_handler_state(0);
                         return 45;
                     }
@@ -586,7 +572,7 @@ pub(super) fn mission_patrol(
                 );
                 let (actor, mission) = sim.substrate.entities.get_mut_with_mission(id).unwrap();
                 actor.set_archive_target(None);
-                actor.seldom.patrol_post.cell = None;
+                actor.seldom.patrol_post.leave_post();
                 mission.set_handler_state(0);
             }
         }
@@ -615,7 +601,7 @@ fn post_of(entities: &EntityStore, id: u64) -> NativeCellIdentity {
         .unwrap()
         .seldom
         .patrol_post
-        .cell
+        .cell()
         .expect("Patrol states1/2 require the retained post")
 }
 
