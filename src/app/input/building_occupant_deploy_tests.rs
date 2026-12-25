@@ -1398,3 +1398,290 @@ fn retail_garrison_deploy_key_clears_target_before_releasing_real_occupants() {
         );
     }
 }
+
+/// Issue #6579: a second Campaign house with `PlayerControl=yes` admits
+/// structure self-click actions (factory primary selection and Gap Generator
+/// supercharge), while absorber cargo keeps its strict owner check and
+/// Skirmish refuses another house's structures.
+#[test]
+fn a_second_player_controlled_campaign_house_admits_factory_primary_and_gap_self_click() {
+    use crate::app::input::context_order::{OrderModifier, self_click_command};
+    use crate::app::input::cursor::capability_cursor_for_hover;
+    use crate::app::input::entity_pick::hover_object_by_id;
+    use crate::app::types::CursorFeedbackKind;
+    use crate::rules::ruleset::RuleSet;
+    use crate::sim::command::Command;
+    use crate::sim::passenger::{PassengerCargo, PassengerRole};
+    use crate::sim::scenario_session::ScenarioGameMode::{Campaign, Skirmish};
+
+    const RULES_INI: &str = "\
+[Sides]
+GDI=Americans
+Nod=Russians
+
+[Countries]
+0=Americans
+1=Russians
+
+[Americans]
+Side=GDI
+
+[Russians]
+Side=Nod
+
+[InfantryTypes]
+0=INIT
+
+[INIT]
+Name=Initiate
+Strength=125
+Armor=none
+TechLevel=1
+Sight=5
+Owner=Americans,Russians
+Cost=150
+
+[BuildingTypes]
+0=GAPOWR
+1=GAPILE
+2=GAGAP
+3=YAPOWR
+
+[GAPOWR]
+Name=Power Plant
+Strength=750
+Armor=wood
+TechLevel=1
+Sight=4
+Owner=Americans,Russians
+Power=200
+
+[GAPILE]
+Name=Barracks
+Strength=500
+Armor=steel
+Factory=InfantryType
+TechLevel=1
+Sight=5
+Owner=Americans,Russians
+Power=-10
+
+[GAGAP]
+Name=Gap Generator
+Strength=600
+Armor=wood
+GapGenerator=yes
+GapRadiusInCells=10
+SuperGapRadiusInCells=24
+Power=-60
+ExtraPower=-100
+TechLevel=1
+Sight=5
+Owner=Americans,Russians
+
+[YAPOWR]
+Name=Bio Reactor
+Strength=600
+Armor=wood
+InfantryAbsorb=yes
+Passengers=5
+TechLevel=1
+Sight=4
+Owner=Americans,Russians
+Power=150
+";
+
+    const ART_INI: &str = "\
+[GAPOWR]
+Foundation=2x2
+[GAPILE]
+Foundation=2x2
+[GAGAP]
+Foundation=1x1
+[YAPOWR]
+Foundation=2x2
+";
+
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &crate::sim::arena_fixture::clear_ground_ini(RULES_INI),
+        &IniFile::from_str(ART_INI),
+    )
+    .unwrap();
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 6579);
+    *sim.overlay_grid_mut_for_test() = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let player = sim.interner().get("Americans").unwrap();
+    let second = sim.interner().get("Russians").unwrap();
+    sim.session_mut_for_test().set_current_house_for_test(Some(player));
+    sim.session_mut_for_test().set_game_mode(Campaign);
+    sim.session_mut_for_test().game_options_mut_for_test().short_game = false;
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(32, 32);
+    for house in [player, second] {
+        sim.houses_mut_for_test()
+            .get_mut(&house)
+            .unwrap()
+            .set_current_iq_for_test(0);
+        sim.fog_mut_for_test().reveal_all_for_owner(house);
+    }
+    sim.houses_mut_for_test()
+        .get_mut(&second)
+        .unwrap()
+        .set_player_control_for_test(true);
+
+    // Give the second house power, two barracks (so the second is non-primary),
+    // a Gap Generator with enough surplus power to supercharge, and a Bio Reactor
+    // with absorbed infantry.
+    let _power1 = sim
+        .spawn_object_with_map_overlays("GAPOWR", "Russians", 6, 6, 0, &rules)
+        .unwrap();
+    let _power2 = sim
+        .spawn_object_with_map_overlays("GAPOWR", "Russians", 10, 6, 0, &rules)
+        .unwrap();
+    let _barracks1 = sim
+        .spawn_object_with_map_overlays("GAPILE", "Russians", 6, 12, 0, &rules)
+        .unwrap();
+    let barracks2 = sim
+        .spawn_object_with_map_overlays("GAPILE", "Russians", 12, 12, 0, &rules)
+        .unwrap();
+    let gap = sim
+        .spawn_object_with_map_overlays("GAGAP", "Russians", 18, 12, 0, &rules)
+        .unwrap();
+    let reactor = sim
+        .spawn_object_with_map_overlays("YAPOWR", "Russians", 10, 20, 0, &rules)
+        .unwrap();
+    let init = sim
+        .spawn_object("INIT", "Russians", 12, 20, 0, &rules)
+        .unwrap();
+    let mut cargo = PassengerCargo::new(5, 0.0);
+    cargo.board_forced_chain(&[(init, 1.0)]);
+    sim.entity_mut_for_test(reactor)
+        .unwrap()
+        .set_passenger_role_for_test(PassengerRole::transport(cargo));
+    sim.advance_tick(&[], Some(&rules), None, None, 33);
+
+    let hover_for = |sim: &crate::sim::world::Simulation, id: u64| {
+        hover_object_by_id(sim, id, sim.interner().resolve(player))
+            .and_then(|object| object.techno())
+            .unwrap()
+    };
+
+    // Campaign: non-primary factory offers TogglePrimaryFactory + Deploy cursor.
+    let barracks_hover = hover_for(&sim, barracks2);
+    assert_eq!(
+        self_click_command(
+            &sim,
+            &rules,
+            None,
+            player,
+            &[barracks2],
+            Some(&barracks_hover),
+            false,
+        ),
+        Some(Command::TogglePrimaryFactory {
+            entity_id: barracks2,
+        })
+    );
+    assert_eq!(
+        capability_cursor_for_hover(
+            &sim,
+            &[barracks2],
+            Some(barracks2),
+            &barracks_hover,
+            Some(&rules),
+            None,
+            OrderModifier::Normal,
+            false,
+            false,
+            &mut Default::default(),
+        ),
+        CursorFeedbackKind::Deploy
+    );
+
+    // Campaign: Gap Generator offers UnloadPassengers (supercharge) + Deploy cursor.
+    let gap_hover = hover_for(&sim, gap);
+    assert_eq!(
+        self_click_command(
+            &sim,
+            &rules,
+            None,
+            player,
+            &[gap],
+            Some(&gap_hover),
+            false,
+        ),
+        Some(Command::UnloadPassengers { transport_id: gap })
+    );
+    assert_eq!(
+        capability_cursor_for_hover(
+            &sim,
+            &[gap],
+            Some(gap),
+            &gap_hover,
+            Some(&rules),
+            None,
+            OrderModifier::Normal,
+            false,
+            false,
+            &mut Default::default(),
+        ),
+        CursorFeedbackKind::Deploy
+    );
+
+    // Campaign: Bio Reactor absorber cargo still keeps strict owner comparison.
+    let reactor_hover = hover_for(&sim, reactor);
+    assert_eq!(
+        self_click_command(
+            &sim,
+            &rules,
+            None,
+            player,
+            &[reactor],
+            Some(&reactor_hover),
+            false,
+        ),
+        None
+    );
+    assert_eq!(
+        capability_cursor_for_hover(
+            &sim,
+            &[reactor],
+            Some(reactor),
+            &reactor_hover,
+            Some(&rules),
+            None,
+            OrderModifier::Normal,
+            false,
+            false,
+            &mut Default::default(),
+        ),
+        CursorFeedbackKind::Default
+    );
+
+    // Skirmish: another house's structures are rejected even if player_control is set.
+    sim.session_mut_for_test().set_game_mode(Skirmish);
+    assert_eq!(
+        self_click_command(
+            &sim,
+            &rules,
+            None,
+            player,
+            &[barracks2],
+            Some(&barracks_hover),
+            false,
+        ),
+        None
+    );
+    assert_eq!(
+        self_click_command(
+            &sim,
+            &rules,
+            None,
+            player,
+            &[gap],
+            Some(&gap_hover),
+            false,
+        ),
+        None
+    );
+}

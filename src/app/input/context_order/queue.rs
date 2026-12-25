@@ -976,13 +976,15 @@ fn queue_context_order(
         let enemy_object = hover.as_ref().is_some_and(|target| match target.kind {
             HoverTargetKind::EnemyUnit => true,
             // A campaign can give control without an outgoing alliance. Let
-            // the selected building answer its own click before its garrison
-            // can consume the click as an attack on itself.
+            // the lone selected player-controlled building answer its own
+            // click before an armed building or garrison consumes the click
+            // through the enemy-object attack branch.
             HoverTargetKind::EnemyStructure => {
                 current_objects.as_ref() != [target.stable_id]
-                    || !sim.entities().get(target.stable_id).is_some_and(|entity| {
-                        super::super::transport_orders::controlled_garrison(&control, entity)
-                    })
+                    || !sim
+                        .entities()
+                        .get(target.stable_id)
+                        .is_some_and(|entity| control.can_order(entity.owner()))
             }
             _ => false,
         });

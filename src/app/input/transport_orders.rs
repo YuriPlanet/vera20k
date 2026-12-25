@@ -13,43 +13,17 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::world::ControlProjection;
 
-/// A campaign can assign the player several houses through PlayerControl.
-/// A civilian building takes its first occupant's house when garrisoned.
-pub(super) fn controlled_garrison(
-    control: &ControlProjection<'_>,
-    entity: &GameEntity,
-) -> bool {
-    entity.category() == EntityCategory::Structure
-        && !entity.passenger_role().occupants().is_empty()
-        && control.can_order(entity.owner())
-}
-
-/// A mobile/field unit the player commands through a second campaign
-/// `PlayerControl` house. `0x007000D3` asks `HouseClass::IsHumanPlayer`
-/// (`0x0050B6F0`), which is `IsHuman || PlayerControl` in Campaign, so that
-/// house's Units, Infantry and Aircraft keep the self action; cursor/click
-/// then apply their category-specific deploy/unload rules (including loaded
-/// transports, whose hold still gates the native Unit/Aircraft self answer).
-/// Structures keep the garrison-only rule (a Bio Reactor's absorber cargo is
-/// not an evacuation).
-pub(super) fn controlled_field_unit(control: &ControlProjection<'_>, entity: &GameEntity) -> bool {
-    matches!(
-        entity.category(),
-        EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
-    ) && control.can_order(entity.owner())
-}
-
-/// Absorber cargo keeps the literal owner comparison. Occupied garrisons,
-/// loaded mobile transports and other field units can additionally be
-/// ordered through campaign control, matching the `IsHumanPlayer` predicate.
+/// `TechnoClass::What_Action_OnObject` (`0x007000D3`) asks
+/// `HouseClass::IsHumanPlayer` (`0x0050B6F0`), which is `IsHuman ||
+/// PlayerControl` in Campaign, across every Techno category (Units, Infantry,
+/// Aircraft, and Structures). Absorber cargo keeps a separate literal-owner
+/// gate inside [`unload_command_with`].
 pub(super) fn can_order_self(
     control: &ControlProjection<'_>,
     entity: &GameEntity,
     player: InternedId,
 ) -> bool {
-    control.can_order_from(entity.owner(), player)
-        || controlled_garrison(control, entity)
-        || controlled_field_unit(control, entity)
+    control.can_order_from(entity.owner(), player) || control.can_order(entity.owner())
 }
 
 /// Resolve self-click/cursor unload and the aircraft deploy key.
@@ -88,9 +62,15 @@ pub(super) fn unload_command_with(
         .is_some_and(|cargo| !cargo.is_empty());
     let can_unload = match entity.category() {
         // Building44731C..447358 reads independent Cargo+114 and Occupants+694.
+        // Absorber cargo keeps the literal owner comparison (a Bio Reactor's
+        // absorber cargo is not an evacuation).
         EntityCategory::Structure => {
+            let owns_absorber = match local_owner {
+                Some(owner) => control.can_order_from(entity.owner(), owner),
+                None => true,
+            };
             !entity.passenger_role().occupants().is_empty()
-                || (obj.absorbs_passengers() && has_passengers)
+                || (owns_absorber && obj.absorbs_passengers() && has_passengers)
         }
         EntityCategory::Unit => obj.passengers > 0 && has_passengers,
         // Aircraft417DCD..417DDA keeps Self while the hold (+0x114) holds
