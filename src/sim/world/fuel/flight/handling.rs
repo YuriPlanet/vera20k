@@ -245,8 +245,8 @@ impl Simulation {
                 fly.current_speed(),
             ))
             .max(1) as f32;
-        let pitch = (-(motion.climb as f32) / speed).atan();
-        let roll = (motion.bank as f32 / 1000.0).atan();
+        let pitch = libm::atanf(-(motion.climb as f32) / speed);
+        let roll = libm::atanf(motion.bank as f32 / 1000.0);
         Some([pitch, roll])
     }
 }
