@@ -9,13 +9,13 @@ dialog's seven rows, so nothing scrolls:
 |---|---|
 | Map | The original dialog: Terrain Type, Time of Day, Climate, Map Size, Resources, Players |
 | Land | Water, Hills, Plateau Size, Accessibility, Vegetation, Ore Fields, Ore Layout |
-| Towns | Buildings, Town Layout, Countryside, Landmark, Town Fences, Roads |
+| Towns | Buildings, Town Layout, Town Style, Countryside, Landmark, Town Fences, Roads |
 | Neutral | Tech Buildings, Derelicts, Damage, War Damage, Civilians, Animals, Neutral Defenders |
 | Extras | Base Room, Sea Access, Fair Derricks, Centre Gems, Mood |
 | Share | Share Code, Use a Code, Previous Map, My Preset |
 
 The sliders are 0..100; a choice row steps to its next value when pressed, and a tool row does its
-job. Every choice starts at Original or Off, and a map with all of them
+job. Every choice starts at Original, Off or Classic, and a map with all of them
 there is the same map as before. In a room the host's Extras travel with the random map's options,
 and every player's game builds the same map from them.
 
@@ -88,6 +88,7 @@ and ride in the share code; a code from before they existed reads back with all 
 |---|---|---|---|
 | Ore Layout | Land | Original, 1 to 9 | Draws other ore fields on the same land. |
 | Town Layout | Towns | Original, 1 to 9 | Draws other towns on the same land (with Buildings above 0). |
+| Town Style | Towns | Classic, Planned | Classic keeps the original districts. With Buildings above zero, Planned places blocks along streets on level ground, keeping towns away from starting positions. Large towns can have a central square, a monument and parks. A theater without the road tiles keeps the classic layout. |
 | Base Room | Extras | Off, On | Clears the trees round every base, and prefers maps whose tightest base has more room. |
 | Sea Access | Extras | Off, On | Prefers maps where every base has about the same water nearby. |
 | Fair Derricks | Extras | Off, On | Gives every base one tech building at the same distance: an oil derrick unless `FairTech=` names another. |
