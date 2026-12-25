@@ -394,6 +394,10 @@ enum PureMove {
     /// advances nothing. Kept distinct from NoOp so the commit can check
     /// pending world call follow-ups before skipping the exclusive Process call.
     ProcessRest,
+    /// Landed Fly rest whose only Process writes are dropping cruise mode on
+    /// an effective Enter mission and/or queueing Move for a Guard with NavCom
+    /// that is not AirportBound.
+    FlyRest { drop_cruise: bool, queue_move: bool },
     /// Rocket Process frame whose only writes are its runtime, one location
     /// update and/or one body facing update; any host callback stayed deferred.
     RocketStep {
@@ -732,7 +736,7 @@ impl MovementScratch {
                         // wrapper to apply. Otherwise keep it for the ordered
                         // loop, where an unchanged actor may still skip after
                         // the live follow-up check.
-                        if matches!(update, PureMove::ProcessRest)
+                        if matches!(update, PureMove::ProcessRest | PureMove::FlyRest { .. })
                             && (!follow_ups_clear || !deferred.is_empty())
                         {
                             candidate.outcome = Motion::Skipped;
@@ -1130,9 +1134,16 @@ fn special_process_plan(
                 }
             })
         }
-        LocomotorKind::Fly => {
-            fly_process_rests(view, slot, entity, status, loco).then_some(PureMove::ProcessRest)
-        }
+        LocomotorKind::Fly => fly_process_rests(view, slot, entity, status, loco).map(|ops| {
+            if ops.is_noop() {
+                PureMove::ProcessRest
+            } else {
+                PureMove::FlyRest {
+                    drop_cruise: ops.drop_cruise,
+                    queue_move: ops.queue_move,
+                }
+            }
+        }),
         LocomotorKind::Hover => {
             if let Some(step) = super::hover::plan_hover_idle_step(view.entry, id) {
                 return Some(PureMove::HoverIdle {
@@ -1199,16 +1210,26 @@ fn special_process_plan(
     }
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+struct FlyRestOps {
+    drop_cruise: bool,
+    queue_move: bool,
+}
+
+impl FlyRestOps {
+    fn is_noop(self) -> bool {
+        !self.drop_cruise && !self.queue_move
+    }
+}
+
 fn fly_process_rests(
     view: &ParallelMoveView<'_>,
     slot: EntitySlot,
     entity: &GameEntity,
     status: &HotStatus,
     loco: &crate::sim::movement::locomotor::LocomotorState,
-) -> bool {
-    let Some(state) = loco.fly_runtime() else {
-        return false;
-    };
+) -> Option<FlyRestOps> {
+    let state = loco.fly_runtime()?;
     let rules = view.entry.rules;
     let entities = view.entry.entities;
     let mission = entities.mission_at(slot);
@@ -1227,18 +1248,14 @@ fn fly_process_rests(
         || entity.flight_attitude().blocks_landing()
         || state.spin().is_some()
     {
-        return false;
+        return None;
     }
     let object = view.entry.interner.object_type(entity.type_ref(), rules);
     let flight_level = object.map_or(rules.general.flight_level, |object| {
         object.flight_level(rules.general.flight_level)
     });
     if state.restore_flight_level_changes(flight_level) {
-        return false;
-    }
-    // Enter drops cruise mode; a landed Fly already clear is unchanged.
-    if effective == enter && state.cruise_mode() {
-        return false;
+        return None;
     }
     // Commencing an empty queue is a no-op, but an aircraft action latch is
     // cleared before the shared base call. Keep any non-empty queue or armed
@@ -1249,15 +1266,11 @@ fn fly_process_rests(
             .as_aircraft()
             .is_some_and(|aircraft| aircraft.action_latch() != 0)
     {
-        return false;
+        return None;
     }
     // Ares HunterSeeker Process can reacquire (RNG/assign target) and land.
     if rules.ares() && object.is_some_and(|object| object.hunter_seeker) {
-        return false;
-    }
-    // Guard with a NavCom queues Move unless AirportBound.
-    if effective == guard && entity.navigation.nav_com().is_some() && !state.airport_bound() {
-        return false;
+        return None;
     }
     // Horizontal_Step needs a non-empty destination above the ground.
     let null_destination = state.destination() == DriveCoord { x: 0, y: 0, z: 0 };
@@ -1268,17 +1281,23 @@ fn fly_process_rests(
             view.entry.terrain,
         ) > 0
     {
-        return false;
+        return None;
     }
     // complete_fly_phase forces non-Landable aircraft back to their type
     // FlightLevel before returning. Accept only the already-forced state.
-    if loco.is_powered()
+    let non_landable_aircraft = loco.is_powered()
         && entity.category() == EntityCategory::Aircraft
-        && object.is_some_and(|object| !object.landable)
-        && (!state.cruise_mode() || state.flight_level() != flight_level)
-    {
-        return false;
+        && object.is_some_and(|object| !object.landable);
+    if non_landable_aircraft && (!state.cruise_mode() || state.flight_level() != flight_level) {
+        return None;
     }
+    // Enter drops cruise mode in prepare_process; a non-Landable aircraft's
+    // complete_fly_phase immediately forces it back, so that branch is a no-op.
+    let drop_cruise = effective == enter && state.cruise_mode() && !non_landable_aircraft;
+    // Guard with a NavCom queues Move unless AirportBound (the deferred queue
+    // helper applies AircraftClass's filter when the commit runs it).
+    let queue_move =
+        effective == guard && entity.navigation.nav_com().is_some() && !state.airport_bound();
     // fly_playfield_latch promotes an inside object and pushes a teardown for
     // a retreating one outside. An already-promoted inside object is a no-op.
     if let Some(bounds) = view.entry.playfield_bounds {
@@ -1293,13 +1312,16 @@ fn fly_process_rests(
             view.entry.terrain,
         ) {
             if !status.in_playfield() {
-                return false;
+                return None;
             }
         } else if effective == retreat {
-            return false;
+            return None;
         }
     }
-    true
+    Some(FlyRestOps {
+        drop_cruise,
+        queue_move,
+    })
 }
 
 fn sampled_slope_change(
@@ -3497,6 +3519,33 @@ fn apply_pure_one(
     };
     match update {
         PureMove::NoOp | PureMove::ProcessRest => {}
+        PureMove::FlyRest {
+            drop_cruise,
+            queue_move,
+        } => {
+            if *drop_cruise {
+                let Some(()) = entities.edit_movement(slot, id, true, |entity, _hot| {
+                    if let Some(state) = entity
+                        .locomotor
+                        .as_mut()
+                        .and_then(|locomotor| locomotor.fly_runtime_mut())
+                    {
+                        state.prepare_process(crate::sim::mission::MissionId::from_known(
+                            crate::sim::mission::MissionType::Enter,
+                        ));
+                    }
+                }) else {
+                    return false;
+                };
+            }
+            if *queue_move {
+                crate::sim::mission::authority::queue_mission(
+                    entities,
+                    id,
+                    crate::sim::mission::MissionType::Move,
+                );
+            }
+        }
         PureMove::RocketStep { step } => {
             let mut applied = false;
             let Some(()) = entities.edit_movement(slot, id, true, |entity, mut hot| {

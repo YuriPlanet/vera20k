@@ -1568,8 +1568,7 @@ fn idle_jumpjet_is_pure_air_rest() {
     );
 }
 
-#[test]
-fn idle_fly_is_pure_air_rest() {
+fn landed_fly_fixture() -> (Simulation, RuleSet, u64) {
     let rules = RuleSet::from_ini(&clear_ground_ini(
         "[AircraftTypes]\n0=FLYTEST\n\
          [FLYTEST]\nStrength=100\nSpeed=10\nSight=5\nLandable=yes\n",
@@ -1579,7 +1578,6 @@ fn idle_fly_is_pure_air_rest() {
     let id = sim
         .spawn_object("FLYTEST", "Americans", 10, 10, 0, &rules)
         .expect("fly");
-    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
     {
         let entity = sim.substrate.entities.get_mut(id).unwrap();
         entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Fly));
@@ -1591,6 +1589,13 @@ fn idle_fly_is_pure_air_rest() {
         .status_mut(id)
         .unwrap()
         .set_in_playfield_for_test(true);
+    (sim, rules, id)
+}
+
+#[test]
+fn idle_fly_is_pure_air_rest() {
+    let (mut sim, rules, id) = landed_fly_fixture();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
     let candidates = [MoveCandidate::new(id, slot, false)];
     let (admitted, deferred) = {
         let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
@@ -1603,6 +1608,148 @@ fn idle_fly_is_pure_air_rest() {
         deferred.is_empty(),
         "idle Fly must not enter the serial deferred loop"
     );
+}
+
+#[test]
+fn idle_fly_guard_with_nav_com_plans_queued_move_and_matches_serial() {
+    use crate::sim::mission::MissionId;
+    use crate::sim::mission::MissionType;
+    let setup = || {
+        let (mut sim, rules, id) = landed_fly_fixture();
+        {
+            let entity = sim.substrate.entities.get_mut(id).unwrap();
+            entity
+                .navigation
+                .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(12, 10)));
+        }
+        sim.substrate
+            .entities
+            .mission_mut_for_test(id)
+            .unwrap()
+            .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
+        (sim, rules, id)
+    };
+    let (mut sim, rules, id) = setup();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![true]);
+    assert!(
+        deferred.is_empty(),
+        "Guard-with-NavCom Move queue must be a pure Fly rest"
+    );
+    assert_eq!(
+        sim.substrate.entities.mission(id).unwrap().queued(),
+        MissionId::from_known(MissionType::Move),
+    );
+
+    let (mut serial, serial_rules, serial_id) = setup();
+    serial
+        .process_active_locomotor(
+            serial_id,
+            &serial_rules,
+            &mut crate::sim::world::ObjectAiCtx {
+                effects: crate::sim::world::FrameEffects::default(),
+                overlay_registry: Some(serial_rules.overlay_registry()),
+            },
+        )
+        .unwrap();
+    let actual = sim.substrate.entities.mission(id).unwrap();
+    let expected = serial.substrate.entities.mission(serial_id).unwrap();
+    assert_eq!(actual.effective(), expected.effective());
+    assert_eq!(actual.queued(), expected.queued());
+}
+
+#[test]
+fn idle_fly_enter_with_cruise_mode_plans_cruise_drop_and_matches_serial() {
+    use crate::sim::mission::MissionId;
+    use crate::sim::mission::MissionType;
+    let setup = || {
+        let (mut sim, rules, id) = landed_fly_fixture();
+        {
+            let entity = sim.substrate.entities.get_mut(id).unwrap();
+            let state = entity
+                .locomotor
+                .as_mut()
+                .unwrap()
+                .fly_runtime_mut()
+                .expect("fly runtime");
+            state.set_destination_for_test(DriveCoord { x: 0, y: 0, z: 500 }, false);
+            state.select_destination_mode(0, false, false, false);
+            assert!(state.cruise_mode());
+        }
+        sim.substrate
+            .entities
+            .mission_mut_for_test(id)
+            .unwrap()
+            .set_current_for_test(MissionId::from_known(MissionType::Enter), 0);
+        (sim, rules, id)
+    };
+    let (mut sim, rules, id) = setup();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![true]);
+    assert!(
+        deferred.is_empty(),
+        "Enter dropping landed cruise mode must be a pure Fly rest"
+    );
+    assert!(
+        !sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .fly_runtime()
+            .unwrap()
+            .cruise_mode()
+    );
+
+    let (mut serial, serial_rules, serial_id) = setup();
+    serial
+        .process_active_locomotor(
+            serial_id,
+            &serial_rules,
+            &mut crate::sim::world::ObjectAiCtx {
+                effects: crate::sim::world::FrameEffects::default(),
+                overlay_registry: Some(serial_rules.overlay_registry()),
+            },
+        )
+        .unwrap();
+    let actual = sim
+        .substrate
+        .entities
+        .get(id)
+        .unwrap()
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .fly_runtime()
+        .unwrap();
+    let expected = serial
+        .substrate
+        .entities
+        .get(serial_id)
+        .unwrap()
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .fly_runtime()
+        .unwrap();
+    assert_eq!(actual.cruise_mode(), expected.cruise_mode());
+    assert_eq!(actual.destination(), expected.destination());
 }
 
 #[test]
