@@ -27,6 +27,115 @@ pub const BATCH_SHADER: &str = include_str!("batch_shader.wgsl");
 /// Samples a parallel R8 depth atlas to compute per-pixel terrain depth.
 pub const ZDEPTH_SHADER: &str = include_str!("zdepth_shader.wgsl");
 
+/// WGSL of the ground draw with HD art's materials over the tile's own colour
+/// (`render::hd_ground`): the Z-depth shader with `ground_over` called where
+/// it marks the place, on the fragment's continuous texel and world pixel.
+pub fn ground_shader() -> String {
+    let over = "color = ground_over(color, tile_origin_px + select(input.uv * depth_dims - tile_origin_px, \
+         local_world, is_one_to_one), tile_origin_px, tile_size_px, shared_world + camera.camera_pos);";
+    format!(
+        "{}\n{}",
+        ZDEPTH_SHADER.replacen("// GROUND_OVER", over, 1),
+        include_str!("hd_ground.wgsl")
+    )
+}
+
+/// What a [`GroundPipeline`] is made of, for a thread to make it on.
+pub struct GroundPipelineMaker {
+    camera: wgpu::BindGroupLayout,
+    tiles: wgpu::BindGroupLayout,
+    format: wgpu::TextureFormat,
+}
+
+/// The ground draw's pipeline with HD art's materials bound at group 2.
+pub struct GroundPipeline {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+}
+
+impl GroundPipelineMaker {
+    pub fn make(&self, device: &wgpu::Device) -> GroundPipeline {
+        let picture = |binding, sample_type, view_dimension| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type,
+                view_dimension,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let sampler = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        };
+        let colour = wgpu::TextureSampleType::Float { filterable: true };
+        let flat = wgpu::TextureViewDimension::D2;
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("HD Ground BGL"),
+            entries: &[
+                picture(0, colour, flat),
+                picture(1, wgpu::TextureSampleType::Uint, flat),
+                picture(2, colour, wgpu::TextureViewDimension::D2Array),
+                picture(3, colour, flat),
+                sampler(4),
+                sampler(5),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let pipeline = zdepth_pipeline(
+            device,
+            "HD Ground",
+            &crate::render::tactical_shader::world_source(&ground_shader()),
+            &[Some(&self.camera), Some(&self.tiles), Some(&layout)],
+            self.format,
+        );
+        GroundPipeline { pipeline, layout }
+    }
+}
+
+impl GroundPipeline {
+    pub fn pipeline(&self) -> &wgpu::RenderPipeline {
+        &self.pipeline
+    }
+
+    /// The group-2 binding of the plan, ids, materials and waves, their
+    /// clamped and repeating samplers, and the uniform (`hd_ground.wgsl`).
+    pub fn bind(
+        &self,
+        device: &wgpu::Device,
+        pictures: [&wgpu::TextureView; 4],
+        samplers: [&wgpu::Sampler; 2],
+        uniform: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        let resources = pictures
+            .map(wgpu::BindingResource::TextureView)
+            .into_iter()
+            .chain(samplers.map(wgpu::BindingResource::Sampler))
+            .chain([uniform.as_entire_binding()]);
+        let entries: Vec<_> = (0u32..)
+            .zip(resources)
+            .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource })
+            .collect();
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("HD Ground Bind Group"),
+            layout: &self.layout,
+            entries: &entries,
+        })
+    }
+}
+
 /// WGSL per-pixel Z-tested SHP shader: native row Z from the gradient table,
 /// optional BUILDNGZ z-shape subtraction, `frag_depth` on the shared axis.
 pub const ZSPRITE_SHADER: &str = include_str!("zsprite_shader.wgsl");
@@ -635,6 +744,10 @@ pub struct BatchTexture {
     pub width: u32,
     /// Texture height in pixels.
     pub height: u32,
+    /// VERA's HD art: whether `bind_group` is now a twin's whose pictures
+    /// bring their own outline (`hd_terrain::RgbaTwin::own_cover`), so that
+    /// `source_indices` no longer says which pixels a sprite covers.
+    pub own_cover: bool,
 }
 
 /// A reusable GPU instance buffer entry. Tracks the wgpu buffer and its current
@@ -1280,6 +1393,9 @@ pub struct BatchRenderer {
     /// binding (`sprite_source.wgsl`): no house layer, and a 1x1 placeholder
     /// for the house ramps, which tells the shader the page is not one.
     default_source_house: wgpu::TextureView,
+    /// [`Self::create_twin_binding`]'s mark of pictures with their own
+    /// outline: a clear house layer of 2x1 texels.
+    own_cover_house: wgpu::TextureView,
     default_source_ramps: wgpu::TextureView,
     /// VERA-only, experimental (`docs/en/picture-model-art.md`): the house ramps
     /// every RGBA HD page binds at binding 5 (`picture_atlas::RAMP_STRIP`),
@@ -1531,14 +1647,18 @@ impl BatchRenderer {
             });
 
         let default_source_indices = source_index_texture_on_device(device, queue, &[1], 1, 1);
-        let default_source_house = page_texture_on_device(
-            device,
-            queue,
-            &[0; 2],
-            [1, 1],
-            wgpu::TextureFormat::Rg8Unorm,
-        )
-        .create_view(&Default::default());
+        let clear_house = |width: u32| {
+            page_texture_on_device(
+                device,
+                queue,
+                &vec![0; width as usize * 2],
+                [width, 1],
+                wgpu::TextureFormat::Rg8Unorm,
+            )
+            .create_view(&Default::default())
+        };
+        let default_source_house = clear_house(1);
+        let own_cover_house = clear_house(2);
         let default_source_ramps = page_texture_on_device(
             device,
             queue,
@@ -1955,62 +2075,16 @@ impl BatchRenderer {
             });
 
         // Z-depth pipeline: per-pixel depth via frag_depth, Less compare.
-        let zdepth_shader: wgpu::ShaderModule =
-            device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("ZDepth Shader"),
-                source: wgpu::ShaderSource::Wgsl(
-                    crate::render::tactical_shader::world_source(ZDEPTH_SHADER).into(),
-                ),
-            });
-        let zdepth_pipeline_layout: wgpu::PipelineLayout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("ZDepth Pipeline Layout"),
-                bind_group_layouts: &[
-                    Some(&camera_bind_group_layout),
-                    Some(&zdepth_texture_bind_group_layout),
-                ],
-                immediate_size: 0,
-            });
-        let zdepth_pipeline: wgpu::RenderPipeline =
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("ZDepth Pipeline (Terrain)"),
-                layout: Some(&zdepth_pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &zdepth_shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: INSTANCE_STRIDE,
-                        step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &instance_attrs,
-                    })],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &zdepth_shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: surface_format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(true),
-                    // `TMP_TileBlitter @ 0x00547CF0`: `base + zdata <= zbuf`.
-                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                    stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
-                }),
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
-            });
+        let zdepth_pipeline = zdepth_pipeline(
+            device,
+            "ZDepth",
+            &crate::render::tactical_shader::world_source(ZDEPTH_SHADER),
+            &[
+                Some(&camera_bind_group_layout),
+                Some(&zdepth_texture_bind_group_layout),
+            ],
+            surface_format,
+        );
 
         // Z-shape bind group layout (group 2 of the zsprite pipelines): the
         // z-shape and the skip table.
@@ -2379,6 +2453,7 @@ impl BatchRenderer {
             texture_bind_group_layout,
             default_source_indices,
             default_source_house,
+            own_cover_house,
             default_source_ramps,
             picture_ramps,
             picture_ramps_view,
@@ -2545,6 +2620,7 @@ impl BatchRenderer {
             source_indices: self.default_source_indices.clone(),
             width,
             height,
+            own_cover: false,
         }
     }
 
@@ -2755,6 +2831,7 @@ impl BatchRenderer {
             source_indices: source_indices.clone(),
             width,
             height,
+            own_cover: false,
         }
     }
 
@@ -2919,6 +2996,7 @@ impl BatchRenderer {
                 view,
                 width,
                 height,
+                own_cover: false,
             },
             indices,
         )
@@ -2951,6 +3029,7 @@ impl BatchRenderer {
             source_indices: source_indices.clone(),
             width,
             height,
+            own_cover: false,
         }
     }
 
@@ -3019,6 +3098,21 @@ impl BatchRenderer {
             house.unwrap_or(&self.default_source_house),
             &self.picture_ramps_view,
         )
+    }
+
+    /// [`Self::create_picture_hd_binding`] of an overlay or bridge page's HD
+    /// art twin (`hd_terrain::RgbaTwin`). `own_cover`: its pictures bring their
+    /// own outline, which `sprite_source.wgsl` (`source_cover`) learns from the
+    /// house layer, as these pages have no house colour.
+    pub fn create_twin_binding(
+        &self,
+        device: &wgpu::Device,
+        color: &wgpu::TextureView,
+        indices: &wgpu::TextureView,
+        own_cover: bool,
+    ) -> wgpu::BindGroup {
+        let house = own_cover.then_some(&self.own_cover_house);
+        self.create_picture_hd_binding(device, color, indices, house)
     }
 
     /// VERA-only, experimental (`docs/en/picture-model-art.md`): store `strip`,
@@ -3774,6 +3868,7 @@ impl BatchRenderer {
             source_indices: self.default_source_indices.clone(),
             width,
             height,
+            own_cover: false,
         }
     }
 
@@ -3951,6 +4046,36 @@ impl BatchRenderer {
         count: u32,
     ) {
         self.draw_zdepth_range(render_pass, bind_group, buffer, 0..count);
+    }
+
+    /// What makes the ground draw's pipeline with HD art's materials.
+    pub fn ground_pipeline_maker(&self) -> GroundPipelineMaker {
+        GroundPipelineMaker {
+            camera: self.camera_bind_group_layout.clone(),
+            tiles: self.zdepth_texture_bind_group_layout.clone(),
+            format: self.surface_format,
+        }
+    }
+
+    /// [`Self::draw_zdepth_range`] through HD art's `ground` pipeline, with
+    /// its materials bound (`hd_ground::HdGround::draw`).
+    pub fn draw_ground_range<'a>(
+        &'a self,
+        render_pass: &mut wgpu::RenderPass<'a>,
+        (pipeline, materials): (&'a wgpu::RenderPipeline, &'a wgpu::BindGroup),
+        bind_group: &'a wgpu::BindGroup,
+        buffer: &'a wgpu::Buffer,
+        range: std::ops::Range<u32>,
+    ) {
+        if range.is_empty() {
+            return;
+        }
+        render_pass.set_pipeline(pipeline);
+        render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
+        render_pass.set_bind_group(1, bind_group, &[]);
+        render_pass.set_bind_group(2, materials, &[]);
+        render_pass.set_vertex_buffer(0, buffer.slice(..));
+        render_pass.draw(0..6, range);
     }
 
     /// [`Self::draw_with_buffer_zdepth`] for the instances in `range`.
@@ -4450,6 +4575,65 @@ impl BatchRenderer {
         render_pass.set_vertex_buffer(0, buffer.slice(..));
         render_pass.draw(0..6, instances);
     }
+}
+
+/// A ground draw's pipeline: `shader`'s `vs_main` and `fs_main` over sprite
+/// instances, writing the fragment's own depth.
+fn zdepth_pipeline(
+    device: &wgpu::Device,
+    label: &str,
+    shader: &str,
+    layouts: &[Option<&wgpu::BindGroupLayout>],
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(shader.into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some(label),
+        bind_group_layouts: layouts,
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: Some("vs_main"),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: INSTANCE_STRIDE,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &SPRITE_INSTANCE_ATTRIBUTES,
+            })],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fs_main"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: Some(true),
+            // `TMP_TileBlitter @ 0x00547CF0`: `base + zdata <= zbuf`.
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 /// The UI camera for a world camera: zoom 1, and never the debug depth view.

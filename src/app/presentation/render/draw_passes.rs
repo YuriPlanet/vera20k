@@ -469,6 +469,14 @@ pub(super) fn dispatch_draw_passes<S>(
             settings,
         ),
     );
+    if let Some(ground) = match_state
+        .match_presentation
+        .atlases()
+        .tile_atlas()
+        .and_then(|atlas| atlas.ground())
+    {
+        ground.see(data.terrain);
+    }
     let ground = GroundFrame {
         terrain: data.terrain,
         smudge: data.smudge,
@@ -503,7 +511,13 @@ pub(super) fn dispatch_draw_passes<S>(
                 atlases
                     .tile_atlas()
                     .map_or(0, |atlas| atlas.hd_generation()),
-                overlay_atlas.map_or(0, |atlas| atlas.hd_generation()),
+                overlay_atlas
+                    .map_or(0, |atlas| atlas.hd_generation())
+                    .wrapping_add(
+                        atlases
+                            .bridge_atlas()
+                            .map_or(0, |atlas| atlas.hd_generation() << 32),
+                    ),
             ],
             targets: [view.texture().clone(), world_depth.texture().clone()],
         };
@@ -1918,7 +1932,12 @@ fn draw_tiles_and_smudges<'a>(
     let draw_tiles = |pass: &mut wgpu::RenderPass<'a>, range: std::ops::Range<u32>| {
         if let Some((atlas, (buffer, count))) = tiles {
             let range = range.start.min(count)..range.end.min(count);
-            batch.draw_zdepth_range(pass, &atlas.zdepth_bind_group, buffer, range);
+            match atlas.ground().and_then(|ground| ground.draw()) {
+                Some(ground) => {
+                    batch.draw_ground_range(pass, ground, &atlas.zdepth_bind_group, buffer, range);
+                }
+                None => batch.draw_zdepth_range(pass, &atlas.zdepth_bind_group, buffer, range),
+            }
         }
     };
     let mut drawn = 0;
