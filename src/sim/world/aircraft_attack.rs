@@ -159,6 +159,7 @@ pub(super) fn bomb_aim(
 /// retained firing position, not a freshly substituted target cell.
 /// Corpus: aircraft_approach.*.
 pub(crate) fn aircraft_approach(
+    bomb_ready: Option<bool>,
     entities: &EntityStore,
     call_follow_ups: &mut CallFollowUps,
     interner: &StringInterner,
@@ -185,13 +186,14 @@ pub(crate) fn aircraft_approach(
     if combat_weapon::aircraft_strafes(rules, object, entity) {
         let weapon =
             combat_weapon::own_primary(entity, object, rules).expect("strafe classifier's weapon");
-        let in_position = if object
+        let in_position = if let Some(ready) = bomb_ready {
+            ready
+        } else if object
             .flight_weapons
             .as_ref()
             .is_some_and(|weapons| weapon.id.eq_ignore_ascii_case(&weapons[1]))
         {
-            // The edge of a large building is in weapon range long before
-            // the aircraft crosses its centre. Aim for the actual drop point.
+            // Loadout-only modules retain the overhead approach.
             let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
             bomb_aim(target, entities, terrain_objects, terrain).is_some_and(|[tx, ty]| {
                 crate::sim::cell_kernel::native_xy_distance(tx - x, ty - y) < 160

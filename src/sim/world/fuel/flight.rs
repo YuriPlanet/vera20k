@@ -385,11 +385,16 @@ mod tests {
     }
 
     fn flight_fixture() -> (Simulation, RuleSet, u64, u64) {
+        flight_fixture_with(1500, true)
+    }
+
+    fn flight_fixture_with(level: i32, controls: bool) -> (Simulation, RuleSet, u64, u64) {
         let mut ini = clear_ground_ini(concat!(
+            "[AudioVisual]\nGravity=6\n",
             "[AircraftTypes]\n0=ORCA\n[BuildingTypes]\n0=GAAIRC\n",
             "[GAAIRC]\nStrength=600\nHelipad=yes\nUnitReload=yes\nNumberOfDocks=4\n",
             "[ORCA]\nStrength=150\nSpeed=14\nAmmo=1\nAirportBound=yes\n",
-            "SpeedType=Winged\nROT=3\nFlightLevel=1500\n",
+            "SpeedType=Winged\nROT=3\n",
             "Landable=yes\nFighter=yes\nDock=GAAIRC\nPrimary=Ground\n",
             "Locomotor={4A582746-9839-11D1-B709-00A024DDAFD1}\n",
             "[Ground]\nDamage=20\nProjectile=GroundShot\nRange=6\n[GroundShot]\nROT=60\n",
@@ -402,6 +407,9 @@ mod tests {
         // overlay. Duplicate sections in a single INI keep the first entry.
         ini.merge(&crate::rules::ini_parser::IniFile::from_str(include_str!(
             "../../../../data/Mods/BullionVault/flight.ini"
+        )));
+        ini.merge(&crate::rules::ini_parser::IniFile::from_str(&format!(
+            "[ORCA]\nFlightLevel={level}\n"
         )));
         let rules = RuleSet::from_ini(&ini).unwrap();
         let ty = rules.object("ORCA").unwrap();
@@ -439,8 +447,13 @@ mod tests {
             visibility: Visibility::Private,
             default: 0,
         });
+        let vars = if controls {
+            vars.as_slice()
+        } else {
+            &vars[..4]
+        };
         sim.ext_modules_mut()
-            .declare_vars(std::iter::once((ModuleSource::Mod, vars.as_slice())));
+            .declare_vars(std::iter::once((ModuleSource::Mod, vars)));
         assert!(sim.flight_panel(ai, &rules).is_none());
         assert_eq!(
             sim.planning_selection_refusal(&[jet, ai], Some(&rules)),
@@ -510,6 +523,55 @@ mod tests {
         );
     }
 
+    fn arm_bomb(sim: &mut Simulation, rules: &RuleSet, jet: u64) {
+        let keys = FlightKeys::bind(sim.ext_modules.vars()).unwrap();
+        sim.set_module_var(keys.next, Holder::Object(jet), FlightLoad::Bomb as i64);
+        sim.fit_flight_load(
+            jet,
+            rules.object("ORCA").unwrap(),
+            FlightLoad::Bomb,
+            rules,
+            &mut FrameEffects::default(),
+        );
+    }
+
+    #[test]
+    fn bomb_runs_support_loadout_only_modules_and_low_flight_levels() {
+        for (level, controls) in [(1500, false), (320, true), (500, true)] {
+            let (mut sim, rules, _, jet) = flight_fixture_with(level, controls);
+            arm_bomb(&mut sim, &rules, jet);
+            let strike = Command::ForceAttackCell {
+                attacker_id: jet,
+                target_rx: 39,
+                target_ry: 21,
+            };
+            plot(&mut sim, &rules, jet, &[leg(jet, 26, 16), strike]);
+            start_route(&mut sim, &rules);
+            let (pos, velocity) = (0..1000)
+                .find_map(|_| {
+                    fly_frame(&mut sim, &rules);
+                    sim.projectiles
+                        .iter()
+                        .find(|(_, p)| p.source_id() == jet && p.collision().dropping)
+                        .map(|(_, p)| (p.position(), p.velocity().integer_projection()))
+                })
+                .unwrap_or_else(|| panic!("no drop at level {level}, controls={controls}"));
+            let distance = crate::sim::cell_kernel::native_xy_distance(
+                pos.x - (39 * 256 + 128),
+                pos.y - (21 * 256 + 128),
+            );
+            if controls {
+                assert!(
+                    velocity.x > 0 && distance > 256,
+                    "{level}: {pos:?} {velocity:?}"
+                );
+            } else {
+                assert_eq!((velocity.x, velocity.y), (0, 0));
+                assert!(velocity.z < 0 && distance < 256, "{pos:?} {velocity:?}");
+            }
+        }
+    }
+
     #[test]
     fn jet_waypoints_continue_after_the_bomb_and_hold_at_the_last_cell() {
         use crate::sim::combat::TargetKind;
@@ -517,14 +579,7 @@ mod tests {
         let owner = sim.interner.intern("Americans");
         let keys = FlightKeys::bind(sim.ext_modules.vars()).unwrap();
         let holder = Holder::Object(jet);
-        sim.set_module_var(keys.next, holder, FlightLoad::Bomb as i64);
-        sim.fit_flight_load(
-            jet,
-            rules.object("ORCA").unwrap(),
-            FlightLoad::Bomb,
-            &rules,
-            &mut FrameEffects::default(),
-        );
+        arm_bomb(&mut sim, &rules, jet);
         let strike = Command::ForceAttackCell {
             attacker_id: jet,
             target_rx: 39,
@@ -538,17 +593,41 @@ mod tests {
         );
         start_route(&mut sim, &rules);
         let mut inbound = false;
-        let mut dropped = false;
+        let mut arc = Vec::new();
         for _ in 0..1000 {
             fly_frame(&mut sim, &rules);
             let plane = sim.substrate.entities.get(jet).unwrap();
-            let pos = (plane.position.rx(), plane.position.ry());
-            inbound |= pos.0.abs_diff(26) <= 3 && pos.1.abs_diff(16) <= 3;
-            dropped |= inbound
-                && plane.ammo().unwrap().current() == 0
-                && pos.0.abs_diff(39) <= 2
-                && pos.1.abs_diff(21) <= 2;
-            if dropped && plane.archive_target() == Some(TargetKind::Cell(49, 37)) {
+            inbound |=
+                plane.position.rx().abs_diff(26) <= 3 && plane.position.ry().abs_diff(16) <= 3;
+            if let Some((_, bomb)) = sim
+                .projectiles
+                .iter()
+                .find(|(_, p)| p.source_id() == jet && p.collision().dropping)
+            {
+                assert!(inbound);
+                arc.push((bomb.position(), bomb.velocity().integer_projection()));
+            }
+            if plane.archive_target() == Some(TargetKind::Cell(49, 37)) {
+                assert!(inbound && plane.ammo().unwrap().current() == 0);
+                assert!(arc.len() >= 4, "the bomb must travel visibly before impact");
+                let (first, velocity) = arc[0];
+                let last = arc.last().unwrap().0;
+                let distance = |p: crate::sim::projectile::ProjectileCoord| {
+                    crate::sim::cell_kernel::native_xy_distance(
+                        p.x - (39 * 256 + 128),
+                        p.y - (21 * 256 + 128),
+                    )
+                };
+                assert!(
+                    distance(first) > 256 && distance(last) < 256,
+                    "drop from {first:?} to {last:?}"
+                );
+                assert!(velocity.z < 0 && velocity.x > 0);
+                for pair in arc.windows(2) {
+                    let [(prev, v0), (now, v1)] = [pair[0], pair[1]];
+                    assert_eq!((now.x - prev.x, now.y - prev.y), (velocity.x, velocity.y));
+                    assert!(now.z < prev.z && v1.z < v0.z);
+                }
                 assert!(sim.planning_paths(owner).is_empty());
                 assert!(sim.ext_modules.vars().read(keys.used, Some(holder)).0 > 0);
                 assert_eq!(
@@ -565,7 +644,7 @@ mod tests {
         }
         let plane = sim.substrate.entities.get(jet).unwrap();
         panic!(
-            "inbound={inbound} dropped={dropped} pos={:?} nav={:?} mission={:?} path={:?}",
+            "inbound={inbound} arc={arc:?} pos={:?} nav={:?} mission={:?} path={:?}",
             plane.position,
             plane.navigation.nav_com(),
             sim.substrate.entities.mission(jet).unwrap().effective(),

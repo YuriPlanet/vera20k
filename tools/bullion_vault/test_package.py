@@ -137,6 +137,7 @@ class ExtendedRelease(unittest.TestCase):
                 self.assertTrue(projectile.getboolean("AG"))
                 self.assertFalse(projectile.getboolean("AA"))
                 self.assertTrue(projectile.getboolean("Dropping"))
+                self.assertTrue(projectile.getboolean("Floater"))
                 self.assertEqual(projectile.getint("ROT"), 0)
 
     def test_missing_turret_blocks_packaging(self):

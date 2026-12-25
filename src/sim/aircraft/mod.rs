@@ -470,7 +470,19 @@ fn attack_visit(
             )
         }
         3 => {
+            let bomb_ready = sim.flight_bomb_run(id, rules).and_then(|run| {
+                run.ready_to_drop(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.substrate.voxel_anims,
+                    &sim.terrain_objects,
+                    sim.map.resolved_terrain.as_ref(),
+                    id,
+                    rules,
+                )
+            });
             let state = match aircraft_approach(
+                bomb_ready,
                 &sim.substrate.entities,
                 &mut sim.substrate.call_follow_ups,
                 &sim.interner,
@@ -483,6 +495,12 @@ fn attack_visit(
                 rules,
             ) {
                 ControlFlow::Break(state) => state,
+                // The flight controller steers the dive. Passing the edge
+                // of a building cannot authorize an off-course release.
+                ControlFlow::Continue(_) if bomb_ready == Some(false) => {
+                    sim.apply_call_follow_ups(rules, frame_effects);
+                    3
+                }
                 ControlFlow::Continue(target) => {
                     sim.apply_call_follow_ups(rules, frame_effects);
                     let state = aircraft_approach_face(

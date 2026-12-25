@@ -8,9 +8,14 @@ use crate::sim::combat::TargetKind;
 use crate::sim::components::DriveCoord;
 use crate::sim::ext_state::{ExtModules, vars::set_module_var};
 use crate::sim::mission::MissionType;
-use crate::sim::movement::{air_movement, ground_pose::position_world_xy};
+use crate::sim::movement::{
+    air_movement,
+    ground_pose::{self, position_world_xy},
+};
+use crate::sim::projectile::{ProjectileCoord, ProjectileVelocity, projectile_gravity};
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::util::direction_tables::facing16_between;
 use crate::util::fixed_math::ra2_speed_to_leptons_per_frame;
 use crate::util::native_trig::facing_step_world_xy;
@@ -221,7 +226,159 @@ pub(crate) fn has_flight_controls(vars: &VarStore) -> bool {
     Controls::bind(vars).is_some()
 }
 
+/// Compare the distance along the ground track with the forward travel
+/// until impact. Reject passes missing the target by more than half a cell.
+fn in_drop_window(
+    here: DriveCoord,
+    target: DriveCoord,
+    velocity: ProjectileCoord,
+    gravity: f64,
+) -> bool {
+    let dx = i64::from(target.x) - i64::from(here.x);
+    let dy = i64::from(target.y) - i64::from(here.y);
+    let vx = i64::from(velocity.x);
+    let vy = i64::from(velocity.y);
+    let speed2 = vx * vx + vy * vy;
+    let tolerance = speed2.isqrt() * i64::from(CELL / 2);
+    let ahead = dx * vx + dy * vy;
+    let cross = (dx * vy - dy * vx).abs();
+    // Fly through and make another pass if the target is behind us or
+    // too far off the wing. Never turn a falling bomb toward its target.
+    if velocity.z > 0 || ahead <= 0 || cross > tolerance {
+        return false;
+    }
+    // The strike fires one movement frame after the approach authorizes it.
+    let mut z = here.z.saturating_add(velocity.z);
+    let mut vz = f64::from(velocity.z);
+    // The ordinary projectile applies gravity before moving and truncates
+    // its world height each frame. Bound the lookahead for custom rules.
+    for fall in 1..=96_i64 {
+        vz -= gravity;
+        z = (f64::from(z) + vz) as i32;
+        if z <= target.z {
+            let travel = speed2 * (fall + 1);
+            return ahead <= travel + speed2 / 2 && ahead + tolerance >= travel;
+        }
+    }
+    false
+}
+
+pub(crate) enum BombRun {
+    Overhead,
+    Approach {
+        velocity: ProjectileVelocity,
+        diving: bool,
+    },
+}
+
+/// Use the ground track and dive speed on separation. The nose can
+/// point ahead of the track while the jet is banking.
+fn flight_bomb_run(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    vars: &VarStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    teams: &dyn TeamRoster,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<BombRun> {
+    let (plane, core) = entities.get_with_core(id)?;
+    let ty = interner.object_type(plane.type_ref(), rules)?;
+    let keys = flight_keys(plane, ty, vars, session, houses, teams)?;
+    if panel(vars, keys, plane, ty, rules)?.loaded != FlightLoad::Bomb {
+        return None;
+    }
+    let (Some(controls), Some(fly)) = (
+        Controls::bind(vars),
+        plane.locomotor.as_ref().and_then(|l| l.fly_runtime()),
+    ) else {
+        return Some(BombRun::Overhead);
+    };
+    let speed = plane
+        .module_scaled_speed(air_movement::current_fly_speed(
+            ra2_speed_to_leptons_per_frame(ty.speed),
+            fly.current_speed(),
+        ))
+        .clamp(0, 255);
+    let heading = core.body_facing().current(session.binary_frame());
+    let here = position_world_xy(&plane.position);
+    let [x, y] = facing_step_world_xy(here, heading, speed);
+    let motion = controls.read(vars, Holder::Object(id));
+    Some(BombRun::Approach {
+        velocity: ProjectileVelocity::new(x - here[0], y - here[1], motion.climb),
+        diving: motion.diving,
+    })
+}
+
+impl BombRun {
+    pub(crate) fn release_velocity(self) -> ProjectileVelocity {
+        match self {
+            Self::Overhead => ProjectileVelocity::new(0, 0, -1),
+            Self::Approach { velocity, .. } => velocity,
+        }
+    }
+
+    /// Project an unguided drop onto the target's surface, including bridges.
+    /// Overhead drops use the normal proximity check in the attack mission.
+    pub(crate) fn ready_to_drop(
+        self,
+        entities: &EntityStore,
+        interner: &StringInterner,
+        voxel_anims: &VoxelAnimStore,
+        terrain_objects: &TerrainObjectStore,
+        terrain: Option<&ResolvedTerrainGrid>,
+        id: u64,
+        rules: &RuleSet,
+    ) -> Option<bool> {
+        let Self::Approach { velocity, diving } = self else {
+            return None;
+        };
+        // A low pass can reach the dive floor and level out before release.
+        // Only allow it once the pilot has actually begun the bombing run.
+        if !diving {
+            return Some(false);
+        }
+        let (plane, status) = entities.get_with_status(id)?;
+        let here = ground_pose::object_get_coords(plane, status.on_bridge(), terrain);
+        let target = ground_pose::target_get_target_coords(
+            entities.attack_target_of(id)?,
+            entities,
+            voxel_anims,
+            terrain_objects,
+            terrain,
+        )?;
+        let ty = interner.object_type(plane.type_ref(), rules)?;
+        let weapon = crate::sim::combat::combat_weapon::own_primary(plane, ty, rules)?;
+        let shot = rules.weapon_projectile(weapon)?;
+        let gravity = projectile_gravity(
+            rules.general.gravity,
+            shot.gravity(rules.phobos()).filter(|_| !shot.floater),
+            shot.floater,
+        );
+        Some(in_drop_window(
+            here,
+            target,
+            velocity.integer_projection(),
+            f64::from_bits(gravity.bits()),
+        ))
+    }
+}
+
 impl Simulation {
+    pub(crate) fn flight_bomb_run(&self, id: u64, rules: &RuleSet) -> Option<BombRun> {
+        flight_bomb_run(
+            &self.substrate.entities,
+            &self.interner,
+            self.ext_modules.vars(),
+            &self.session,
+            &self.houses,
+            &*self.team_script_vm,
+            id,
+            rules,
+        )
+    }
+
     /// Draw-only angles in model space, sampled from the live controls.
     pub fn flight_tilt(&self, id: u64, ty: &ObjectType) -> Option<[f32; 2]> {
         let vars = self.ext_modules.vars();
@@ -374,6 +531,28 @@ pub(crate) fn flight_controls(
 mod tests {
     use super::*;
     use crate::sim::movement::fly_height::{FlyRuntime, HeightInput};
+
+    #[test]
+    fn bomb_release_accounts_for_elevation_gravity_and_direction() {
+        let jet = DriveCoord { x: 0, y: 0, z: 900 };
+        let ready = |x, y, z, vz, gravity| {
+            in_drop_window(
+                jet,
+                DriveCoord { x, y, z },
+                ProjectileCoord::new(35, 0, vz),
+                gravity,
+            )
+        };
+        // One frame to release, then 19 steps to ground level. A raised
+        // target or stronger gravity shortens the fall to 14 steps.
+        assert!(ready(700, 0, 0, -20, 3.0));
+        assert!(!ready(700, 0, 300, -20, 3.0));
+        assert!(ready(525, 0, 300, -20, 3.0));
+        assert!(ready(525, 0, 0, -20, 6.0));
+        assert!(!ready(700, 150, 0, -20, 3.0));
+        assert!(!ready(-700, 0, 0, -20, 3.0));
+        assert!(!ready(700, 0, 0, 10, 3.0));
+    }
 
     #[test]
     fn the_wings_lead_the_turn_and_speed_widens_the_arc() {
