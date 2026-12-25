@@ -1343,9 +1343,18 @@ impl SimTeamReinforcements for Simulation {
                 }
                 self.set_reinforcement_veteran_level(member, metadata.veteran_level());
                 let bracket = self.open_object_placement_scope();
-                // A configured replacement carrier flies the same team script
-                // even though its type differs from the task force entry.
-                self.team_add_member(team, member, substitute, rules);
+                // A replacement carrier must fly the team script even if
+                // its type is missing from the task force. Keep normal slot
+                // accounting for types accepted by TeamMember.ConsideredAs.
+                let unmatched = substitute
+                    && self.entities().get(member).is_some_and(|entity| {
+                        let vm = self.team_script_vm().vm();
+                        let entries = vm.task_force_entries_of(task_force_id);
+                        vm.definitions()
+                            .entry_slot(entries, super::member_type_identity(entity))
+                            .is_none()
+                    });
+                self.team_add_member(team, member, unmatched, rules);
                 self.apply_call_follow_ups(rules, effects);
 
                 self.close_object_placement_scope(bracket);
