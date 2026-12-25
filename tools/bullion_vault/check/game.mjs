@@ -125,6 +125,7 @@ function checkBar(game, raised = false) {
   assert.equal(nodes.filter((n) => n.label === bonus).length, 6 - fixedOnly);
   const buttons = nodes.filter((n) => n.kind === game.BTN);
   assert.equal(buttons.length, 10);
+  assert(!nodes.some(n => n.label?.startsWith('Fuel ')), 'Treasury only offers financial orders');
   const wide = base.Width >= 656;
   const chart = chartFor(game);
   assert.equal(!!chart, wide, 'Chart visibility does not follow the available width');

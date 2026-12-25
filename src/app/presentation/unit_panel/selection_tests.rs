@@ -470,3 +470,104 @@ fn no_icon_or_order_can_cover_the_native_strip_or_a_neighbouring_key() {
         }
     }
 }
+
+#[test]
+fn vehicles_keep_veterancy_without_a_written_rank() {
+    let mut f = fixture();
+    let ids = f.tanks;
+    f.show(&ids);
+    let group = &mut f.view.unit_panel_mut().selection.groups[0];
+    for ranks in [0, 1, 2, 4, 7] {
+        group.ranks = ranks;
+        assert_eq!(group.rank_name(), "");
+    }
+    f.show(&[f.soldier]);
+    let infantry = &mut f.view.unit_panel_mut().selection.groups[0];
+    infantry.ranks = 2;
+    assert!(!infantry.rank_name().is_empty());
+}
+
+#[test]
+fn fuel_controls_isolate_only_low_vehicles_and_keep_the_regular_orders() {
+    use crate::sim::world::{FuelFlow, FuelGauge};
+    let mut f = fixture();
+    let [a, b] = f.tanks;
+    for ids in [vec![a, b], vec![a, b, f.soldier]] {
+        f.show(&ids);
+        let group = &mut f.view.unit_panel_mut().selection.groups[0];
+        group.gauge = Some(FuelGauge {
+            level: 110,
+            remaining: 22,
+            cargo: false,
+            signal: FuelFlow::Idle,
+        });
+        group.low_fuel.push(b);
+        f.paint();
+        assert_eq!(f.click(Hit::LowFuel), Some(Action::Isolate(vec![b])));
+        assert_eq!(
+            f.click(Hit::Order(Command::Stop)),
+            Some(Action::Issue(Command::Stop))
+        );
+    }
+}
+
+#[test]
+fn fuel_truck_mode_keys_work_while_the_pump_is_busy() {
+    use crate::app::input::hotkeys::HotkeyCommand;
+    use crate::sim::world::{FuelFlow, FuelGauge};
+    use Command::{AutoSupply, HoldSupply, Scatter};
+    let mut f = fixture();
+    let ids = f.tanks;
+    f.show(&ids);
+    let commands = [AutoSupply, HoldSupply, Scatter];
+    f.view.unit_panel_mut().selection.orders.keys = commands.to_vec();
+    for held in 0..=2 {
+        let group = &mut f.view.unit_panel_mut().selection.groups[0];
+        group.trucks_held = held;
+        group.gauge = Some(FuelGauge {
+            level: 500,
+            remaining: 30,
+            cargo: true,
+            signal: FuelFlow::Supplying,
+        });
+        f.paint();
+        for cmd in commands {
+            assert_eq!(f.click(Hit::Order(cmd)), Some(Action::Issue(cmd)));
+        }
+    }
+    assert_eq!(AutoSupply.hotkey(), Some(HotkeyCommand::GuardObject));
+    assert_eq!(HoldSupply.hotkey(), Some(HotkeyCommand::StopObject));
+}
+
+#[test]
+fn refinery_hud_has_no_mobile_orders_or_empty_tank_action() {
+    use crate::sim::world::{FuelFlow, FuelGauge};
+    let mut f = fixture();
+    f.show(&[f.tanks[0]]);
+    for signal in [
+        FuelFlow::Idle,
+        FuelFlow::Offline,
+        FuelFlow::Filling,
+        FuelFlow::OneWell,
+        FuelFlow::TwoWells,
+        FuelFlow::Supplying,
+    ] {
+        let g = &mut f.view.unit_panel_mut().selection.groups[0];
+        g.refinery = true;
+        g.max_loads = 6;
+        g.gauge = Some(FuelGauge {
+            level: 0,
+            remaining: 0,
+            cargo: true,
+            signal,
+        });
+        f.paint();
+        assert!(
+            !f.view
+                .unit_panel()
+                .slots
+                .iter()
+                .any(|(_, hit)| matches!(hit, Hit::LowFuel | Hit::Order(_)))
+        );
+    }
+}

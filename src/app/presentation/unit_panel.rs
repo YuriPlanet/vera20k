@@ -103,11 +103,12 @@ impl UnitPanel {
         let layout = self.layout?;
         let [x, y] = layout.local(cursor);
         let chrome = layout.hit(cursor)?;
-        Some(if chrome == Hit::Case {
-            self.slots
+        Some(if chrome == Hit::Case || chrome == Hit::Grip {
+            let hit = self
+                .slots
                 .iter()
-                .find(|(r, _)| r.contains(x, y))
-                .map_or(chrome, |(_, hit)| *hit)
+                .find(|(r, h)| r.contains(x, y) && (chrome == Hit::Case || *h == Hit::LowFuel));
+            hit.map_or(chrome, |(_, hit)| *hit)
         } else {
             chrome
         })
@@ -140,6 +141,7 @@ enum Hit {
     Close,
     Order(Command),
     Group(usize),
+    LowFuel,
     Page(usize),
     More(usize),
 }
@@ -268,6 +270,17 @@ impl UnitPanel {
                     Hit::Close => self.pending = Some(Action::Dismiss),
                     Hit::Order(order) if self.selection.orders.keys.contains(&order) => {
                         self.pending = Some(Action::Issue(order));
+                    }
+                    Hit::LowFuel => {
+                        let ids: Vec<_> = self
+                            .selection
+                            .groups
+                            .iter()
+                            .flat_map(|g| g.low_fuel.iter().copied())
+                            .collect();
+                        if !ids.is_empty() {
+                            self.pending = Some(Action::Isolate(ids));
+                        }
                     }
                     Hit::Group(index) => {
                         if let Some(group) = self.selection.groups.get(index) {

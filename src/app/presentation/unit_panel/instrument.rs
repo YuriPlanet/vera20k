@@ -6,6 +6,7 @@ use super::selection::{Group, Portrait, Selection};
 use super::{Command, Face, Hit, Rect, Tint};
 use crate::app::input::state::MatchInputState;
 use crate::render::batch::SpriteInstance;
+use crate::sim::world::FuelFlow;
 
 const fn rgb(c: u32) -> Tint {
     [
@@ -270,6 +271,7 @@ impl Face<'_> {
             Some(Hit::Toggle) => "Float panel",
             Some(Hit::Close) => "Deselect",
             Some(Hit::Order(order)) => order.tip(),
+            Some(Hit::LowFuel) => "Select low fuel",
             Some(Hit::Page(_)) => "More units",
             Some(Hit::More(_)) => "More orders",
             _ => status,
@@ -362,6 +364,21 @@ impl Face<'_> {
             self.over.push(self.rectangle(badge, rgb(0x081120)));
             self.label(badge, &count, YELLOW);
         }
+        if let Some(g) = group.gauge {
+            let tone = if g.level <= 200 {
+                ORANGE
+            } else {
+                rgb(0xffcb67)
+            };
+            self.fill(x + 2., y + h - 3., w - 4., 2., HEAD);
+            self.fill(
+                x + 2.,
+                y + h - 3.,
+                (w - 4.) * f32::from(g.level) / 1000.,
+                2.,
+                tone,
+            );
+        }
         self.health(
             x + 2.,
             y + h + if index.is_none() { 1. } else { 0. },
@@ -394,6 +411,75 @@ impl Face<'_> {
             if i < live {
                 self.fill(xx, y + 2., 3., 1., mix(tone, ICE, 0.38));
             }
+        }
+    }
+
+    fn fuel_dial(&mut self, area: Rect, group: &Group) {
+        let Some(g) = group.gauge else { return };
+        let Rect { x, y, w, h } = area;
+        if w <= 8. {
+            return;
+        }
+        let hot = self.hover == Some(Hit::LowFuel);
+        if !group.low_fuel.is_empty() {
+            self.slots.push((area, Hit::LowFuel));
+        }
+        let ink = if hot {
+            YELLOW
+        } else if g.signal == FuelFlow::Offline {
+            ORANGE
+        } else if !matches!(g.signal, FuelFlow::Idle | FuelFlow::Parked) {
+            GREEN
+        } else if g.level <= 200 {
+            ORANGE
+        } else {
+            rgb(0xffcb67)
+        };
+        let detail = if g.cargo {
+            format!(
+                "{}.{}/{} loads",
+                g.remaining / 10,
+                g.remaining % 10,
+                group.max_loads
+            )
+        } else if g.level == 0 {
+            "25% speed".to_string()
+        } else {
+            format!("{} cells", g.remaining)
+        };
+        let number = if w > 95. {
+            self.font.text_width(&detail) as f32 + 5.
+        } else {
+            0.
+        };
+        let icon = if w - number >= 46. { 16. } else { 0. };
+        if icon > 0. {
+            let top = y + 4.;
+            self.fill(x + 1., top, 8., 12., ink);
+            self.fill(x + 2., top + 1., 6., 4., FACE);
+            self.fill(x, top + 11., 10., 2., ink);
+            self.fill(x + 8., top + 6., 3., 1., ink);
+            self.fill(x + 10., top + 6., 1., 4., ink);
+            self.fill(x + 10., top + 9., 3., 1., ink);
+            self.fill(x + 12., top + 3., 1., 7., ink);
+            self.fill(x + 11., top + 2., 1., 2., ink);
+        }
+        let dx = x + icon;
+        let width = (w - icon - number).floor().max(5.);
+        let n = ((width - 2.) / 5.).floor().max(1.) as usize;
+        self.fill(dx, y + 5., width, 11., EDGE);
+        self.fill(dx + 1., y + 6., width - 2., 9., rgb(0x020918));
+        let pitch = (width - 3.) / n as f32;
+        for k in 0..n {
+            let lit = k * 1000 < usize::from(g.level) * n;
+            let color = if lit { ink } else { rgb(0x233350) };
+            let left = dx + 2. + (pitch * k as f32).floor();
+            let len = ((pitch * (k + 1) as f32).floor() - (pitch * k as f32).floor() - 1.).max(1.);
+            self.fill(left, y + 7., len, 7., color);
+            self.fill(left, y + 7., len, 1., mix(color, ICE, 0.3));
+        }
+        if number > 0. {
+            self.text(box_at(x + w - number, y, number, h), &detail, ink, 1.);
         }
     }
 
@@ -504,6 +590,35 @@ impl Face<'_> {
         });
     }
 
+    fn refinery(&mut self, group: &Group, dragging: bool) {
+        let l = self.layout;
+        let x = l.keys_left();
+        let width = l.width() - l.inset() - x;
+        let signal = group.gauge.map_or(FuelFlow::Idle, |d| d.signal);
+        let (label, tone, detail) = match signal {
+            FuelFlow::Filling => ("Refining", GREEN, "Oil Derricks boost production"),
+            FuelFlow::Loading => ("Loading", GREEN, "Fuel Truck at the pumps"),
+            FuelFlow::Docked => ("Docked", GREEN, "Truck full and ready to leave"),
+            FuelFlow::OneWell => ("Refining", GREEN, "Oil Derrick bonus  +50%"),
+            FuelFlow::TwoWells => ("Refining", GREEN, "Oil Derrick bonus  +100%"),
+            FuelFlow::Offline => ("Low power", ORANGE, "Restore power to resume"),
+            _ if group.gauge.is_some_and(|d| d.level == 1000) => {
+                ("Storage full", YELLOW, "Production resumes on delivery")
+            }
+            _ => ("Starting", ICE, "Bring the refinery online"),
+        };
+        self.heading(&group.portrait.name, label, tone, dragging);
+        self.fuel_dial(box_at(x, l.content_y(), width, 21.), group);
+        self.fill(x, l.content_y() + 23., width, 1., RULE);
+        self.text(
+            box_at(x, l.order_y(), width, 20.),
+            "Dock alongside for priority",
+            ICE,
+            0.,
+        );
+        self.text(box_at(x, l.footer(), width, 20.), detail, tone, 0.);
+    }
+
     fn orders(&mut self, selection: &Selection, input: &MatchInputState, page: &mut usize) {
         let g = &selection.groups[0];
         let l = self.layout;
@@ -539,7 +654,7 @@ impl Face<'_> {
             right
         };
         let mut x = left;
-        if !g.rank().is_empty() {
+        if g.ranks != 0 {
             let rank_color = if g.ranks == 4 || g.ranks == 2 {
                 rgb(0xffcc71)
             } else {
@@ -564,9 +679,12 @@ impl Face<'_> {
             if bars > 0 {
                 x += 14.;
             }
-            let text_width = (self.font.text_width(g.rank()) as f32 + 3.).min((until - x) * 0.55);
-            self.text(box_at(x, y, text_width, 21.), g.rank(), rank_color, 0.);
-            x += text_width + 3.;
+            let name = g.rank_name();
+            if !name.is_empty() {
+                let text_width = (self.font.text_width(name) as f32 + 3.).min((until - x) * 0.55);
+                self.text(box_at(x, y, text_width, 21.), name, rank_color, 0.);
+                x += text_width + 3.;
+            }
         }
         let summary = if g.room > 0 {
             format!("Load {} / {}", g.cargo, g.room)
@@ -579,7 +697,16 @@ impl Face<'_> {
         } else {
             String::new()
         };
-        if !summary.is_empty() {
+        if g.gauge.is_some() {
+            let end = if g.room > 0 || g.magazine > 0 {
+                until - (self.font.text_width(&summary) as f32 + 8.).min((until - x) * 0.65)
+            } else {
+                until
+            };
+            self.fuel_dial(box_at(x, y, end - x - 2., 21.), g);
+            x = end;
+        }
+        if !summary.is_empty() && until - x > 4. {
             self.text(
                 box_at(x, y, until - x - 2., 21.),
                 &summary,
@@ -625,6 +752,8 @@ impl Face<'_> {
         for (row, y) in [(top_row, l.order_y()), (bottom, l.footer())] {
             self.order_row(row, left, right, y, |command| {
                 command.active(input)
+                    || (command == Command::AutoSupply && g.trucks_held == 0)
+                    || (command == Command::HoldSupply && g.trucks_held == g.ids.len())
                     || (command == Command::Guard
                         && !g.mixed
                         && g.mission == Some(crate::sim::mission::MissionType::AreaGuard))
@@ -728,17 +857,35 @@ impl Face<'_> {
         let groups = &selection.groups;
         if groups.len() > 1 {
             let title = format!("Task force  ·  {}", selection.ids.len());
-            let count = format!("{} types", groups.len());
+            let low: usize = groups.iter().map(|g| g.low_fuel.len()).sum();
+            let count = if low > 0 {
+                let l = self.layout;
+                let right = l.toggle_rect().x - 7.;
+                self.slots
+                    .push((box_at(right - 90., l.grip_y() + 1., 90., 18.), Hit::LowFuel));
+                format!("{} low fuel", low)
+            } else {
+                format!("{} types", groups.len())
+            };
             let status = match self.hover {
                 Some(Hit::Group(i)) if i < groups.len() => groups[i].portrait.name.as_str(),
                 _ => &count,
             };
-            self.heading(&title, status, ACCENT, dragging);
+            self.heading(
+                &title,
+                status,
+                if low > 0 { ORANGE } else { ACCENT },
+                dragging,
+            );
             self.roster(selection, input, page, order_page);
             return;
         }
         let g = &groups[0];
         self.identity(g);
+        if g.refinery {
+            self.refinery(g, dragging);
+            return;
+        }
         let status = if input.ferry().armed() {
             "Pick drop zone"
         } else if input.guard_zone().armed() {
@@ -747,13 +894,32 @@ impl Face<'_> {
             "Pick target"
         } else if input.attack_move_chord() {
             "Pick destination"
+        } else if g.trucks_held > 0 && g.trucks_held < g.ids.len() {
+            "Mixed modes"
+        } else if let Some(f) = g.gauge {
+            match (f.cargo, f.signal, f.level) {
+                (_, FuelFlow::Filling, _) => "Refueling",
+                (true, FuelFlow::Supplying, _) => "Supplying",
+                (true, FuelFlow::Outbound, _) => "On delivery",
+                (true, FuelFlow::Returning, _) => "Returning",
+                (true, FuelFlow::Holding, _) => "Hold position",
+                (true, FuelFlow::Loading, _) => "Loading",
+                (true, FuelFlow::Docked, _) => "Docked - Full",
+                (true, FuelFlow::Offline, _) => "No power",
+                (true, _, 0) => "Needs fuel",
+                (true, FuelFlow::Parked, _) => "Pump ready",
+                (true, _, _) => "Park to supply",
+                (_, _, 0) => "Low speed",
+                (_, _, 1..=200) => "Low fuel",
+                _ => g.status(),
+            }
         } else {
             g.status()
         };
         self.heading(
             &g.portrait.name,
             status,
-            if g.band == HealthBand::Red {
+            if g.band == HealthBand::Red || !g.low_fuel.is_empty() {
                 ORANGE
             } else {
                 GREEN

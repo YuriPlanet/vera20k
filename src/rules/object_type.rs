@@ -1823,6 +1823,17 @@ pub struct ObjectType {
     /// Radar=yes in rules.ini. Used by GARADR (Allied), NARADR (Soviet), YARADR (Yuri).
     /// SpySat=yes is a separate full-map reveal authority and does not imply Radar=yes.
     pub radar: bool,
+    /// Optional ground logistics. Range is in cells per tank, cargo in full
+    /// vehicle refills and service radius in cells. Zero disables each role.
+    pub fuel_range: u16,
+    pub fuel_cargo: u16,
+    pub fuel_radius: u8,
+    /// Initial fill percentage. A scenario can start a stranded convoy.
+    pub fuel_initial: u8,
+    /// Frames per full load at a working refinery. A captured well can
+    /// increase production without requiring an oil site at the start.
+    pub fuel_production: u16,
+    pub fuel_well: bool,
     /// When true, this unit does NOT appear on enemy radar even when in line of sight.
     /// RadarInvisible= in rules.ini. Used by subs, Night Hawk, dolphins, giant squid.
     pub radar_invisible: bool,

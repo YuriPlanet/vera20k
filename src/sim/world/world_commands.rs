@@ -1001,6 +1001,7 @@ impl Simulation {
                 {
                     return Ok(());
                 }
+                self.fuel_player_order(*entity_id, super::fuel::DispatchOrder::Hold, rules);
                 // Event6 IDLE4C74CB..4C76BB retains the committed/queued
                 // mission and its dispatch timer. Only the ore-miner exception
                 // below writes Guard. Ordinary Move/Attack handlers see the
@@ -3111,6 +3112,18 @@ impl Simulation {
         {
             return MegaMissionExecution::TokenRefused;
         }
+        // A tanker guarding without a fixed post resumes automatic dispatch.
+        // The normal Guard mission releases its previous destination.
+        let mission = if mission == MissionType::AreaGuard
+            && target.is_none()
+            && destination.is_none()
+            && self.fuel_player_order(entity_id, super::fuel::DispatchOrder::Auto, rules)
+        {
+            MissionType::Guard
+        } else {
+            self.fuel_player_order(entity_id, super::fuel::DispatchOrder::Manual, rules);
+            mission
+        };
         // Assign_Target_Command reads the event tokens only for mission 29.
         // The destination/radio owners handle any existing dock contact.
         queue_megamission(

@@ -1468,7 +1468,8 @@ pub(super) fn capability_cursor_for_hover(
             return match action {
                 crate::sim::world::EntryClickAction::NoEnter => CursorFeedbackKind::NoEnter,
                 crate::sim::world::EntryClickAction::Grind => CursorFeedbackKind::Grind,
-                crate::sim::world::EntryClickAction::Enter => CursorFeedbackKind::Enter,
+                crate::sim::world::EntryClickAction::Enter
+                | crate::sim::world::EntryClickAction::FuelDock { .. } => CursorFeedbackKind::Enter,
                 crate::sim::world::EntryClickAction::Tote => CursorFeedbackKind::Tote,
                 crate::sim::world::EntryClickAction::Nothing => CursorFeedbackKind::Default,
             };

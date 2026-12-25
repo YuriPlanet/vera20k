@@ -12,10 +12,12 @@ use crate::rules::{object_type::ObjectType, ruleset::RuleSet};
 use crate::sim::combat::veterancy::VeterancyRank;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::MissionType;
-use crate::sim::world::{ControlProjection, Simulation};
+use crate::sim::world::{ControlProjection, FuelGauge, Simulation};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
+    AutoSupply,
+    HoldSupply,
     Stop,
     Guard,
     Scatter,
@@ -34,8 +36,8 @@ impl Command {
     /// Attack move and force fire are one-click pointer modes.
     pub fn hotkey(self) -> Option<HotkeyCommand> {
         Some(match self {
-            Self::Stop => HotkeyCommand::StopObject,
-            Self::Guard => HotkeyCommand::GuardObject,
+            Self::HoldSupply | Self::Stop => HotkeyCommand::StopObject,
+            Self::AutoSupply | Self::Guard => HotkeyCommand::GuardObject,
             Self::Scatter => HotkeyCommand::ScatterObject,
             Self::Zone => HotkeyCommand::GuardZone,
             Self::Ferry => HotkeyCommand::Ferry,
@@ -53,6 +55,8 @@ impl Command {
 
     pub(super) fn label(self) -> &'static str {
         match self {
+            Self::AutoSupply => "Auto",
+            Self::HoldSupply => "Hold",
             Self::Stop => "Stop",
             Self::Guard => "Guard",
             Self::Scatter => "Scatter",
@@ -69,6 +73,8 @@ impl Command {
 
     pub(super) fn tip(self) -> &'static str {
         match self {
+            Self::AutoSupply => "Run convoys",
+            Self::HoldSupply => "Supply here",
             Self::Stop => "Halt orders",
             Self::Guard => "Defend here",
             Self::Scatter => "Spread out",
@@ -180,6 +186,7 @@ impl Source<'_> {
                 dispatch::Deployment::Deploy => Deploy,
             });
         orders.include(first, |key| match key {
+            AutoSupply | HoldSupply => false,
             Stop => mobile && dispatch::stop_qualifies(sim, control, rules, id),
             Guard => mobile && sim.area_guard_key_command(id, rules).is_some(),
             Scatter => mobile && object.speed > 0 && sim.scatter_key_command(id, rules).is_some(),
@@ -218,9 +225,15 @@ pub(super) struct Group {
     pub portrait: Portrait,
     pub ids: Vec<u64>,
     pub health: i64,
+    pub gauge: Option<FuelGauge>,
+    pub max_loads: u16,
+    pub trucks_held: usize,
+    pub refinery: bool,
+    pub low_fuel: Vec<u64>,
     pub strength: i64,
     pub band: HealthBand,
     pub ranks: u8,
+    show_rank_name: bool,
     pub mission: Option<MissionType>,
     pub mixed: bool,
     pub deployed: bool,
@@ -254,9 +267,15 @@ impl Group {
             portrait,
             ids: Vec::new(),
             health: 0,
+            gauge: None,
+            max_loads: object.fuel_cargo,
+            trucks_held: 0,
+            refinery: object.fuel_production > 0,
+            low_fuel: Vec::new(),
             strength: 0,
             band: HealthBand::Green,
             ranks: 0,
+            show_rank_name: object.category != crate::rules::object_type::ObjectCategory::Vehicle,
             mission: None,
             mixed: false,
             deployed: false,
@@ -270,7 +289,10 @@ impl Group {
         }
     }
 
-    pub fn rank(&self) -> &'static str {
+    pub fn rank_name(&self) -> &'static str {
+        if !self.show_rank_name {
+            return "";
+        }
         match self.ranks {
             0 => "",
             1 => "Rookie",
@@ -364,6 +386,7 @@ impl Selection {
             atlas: presentation.atlases().sidebar_cameo_atlas(),
         };
         let frame = presentation.frame(host)?;
+        let fuel = sim.fuel_readings();
         let mut view = Self {
             ids: ids.to_vec(),
             ..Default::default()
@@ -385,7 +408,8 @@ impl Selection {
             let occupants = role.occupants().count();
             // Leave the building UI, including the Treasury, to its owner.
             if record.category() == EntityCategory::Structure
-                && (occupants == 0 || view.ids.len() != 1)
+                && (view.ids.len() != 1
+                    || (occupants == 0 && (object.fuel_production == 0 || fuel.is_none())))
             {
                 return None;
             }
@@ -409,6 +433,15 @@ impl Selection {
                     group.mission != current || group.deployed != record.is_fully_deployed();
             }
             group.ids.push(id);
+            if let Some(gauge) = fuel.as_ref().and_then(|readings| readings.read(id, object)) {
+                if gauge.level <= 200 && !group.refinery {
+                    group.low_fuel.push(id);
+                }
+                // The shortest remaining range determines how far this group can go.
+                if group.gauge.is_none_or(|other| gauge.level < other.level) {
+                    group.gauge = Some(gauge);
+                }
+            }
             group.health += i64::from(record.health.current());
             group.strength += i64::from(object.strength.max(1));
             if object.trainable {
@@ -459,6 +492,27 @@ impl Selection {
                 rules.general.condition_red,
                 rules.general.condition_yellow,
             );
+        }
+        // Keep mixed-force orders intact. For a tanker selection, name the
+        // existing guard and stop bindings by the dispatch modes they set.
+        if let [group] = view.groups.as_mut_slice()
+            && !group.refinery
+            && group.gauge.is_some_and(|g| g.cargo)
+            && view.orders.keys.contains(&Command::Stop)
+            && view.orders.keys.contains(&Command::Guard)
+            && sim.fuel_dispatch_held(group.ids[0], rules).is_some()
+        {
+            group.trucks_held = group
+                .ids
+                .iter()
+                .filter(|&&id| sim.fuel_dispatch_held(id, rules) == Some(true))
+                .count();
+            view.orders
+                .keys
+                .retain(|k| !matches!(k, Command::Stop | Command::Guard));
+            view.orders
+                .keys
+                .splice(..0, [Command::AutoSupply, Command::HoldSupply]);
         }
         (!view.groups.is_empty()).then_some(view)
     }

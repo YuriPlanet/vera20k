@@ -72,23 +72,44 @@ class ExtendedRelease(unittest.TestCase):
             self.assertTrue(mod["HUD"].getboolean("RadarCoverage"))
             rules = read_ini(mod["Files"]["Rules"])
             self.assertTrue(rules["General"].getboolean("SpySatPasses"))
-            for key, base, bank, radar in (
-                ("Rules", "rulesmd.ini", "vault-rules.ini", "vehicle.ini"),
-                ("Art", "artmd.ini", "vault-art.ini", "graphics.ini"),
+            for key, base, bank, radar, fuel in (
+                ("Rules", "rulesmd.ini", "vault-rules.ini", "vehicle.ini", "fuel.ini"),
+                ("Art", "artmd.ini", "vault-art.ini", "graphics.ini", "fuel-art.ini"),
             ):
                 root = read_ini(mod["Files"][key])
-                self.assertEqual(dict(root["$Include"]), {"1": base, "2": bank, "3": radar})
+                self.assertEqual(dict(root["$Include"]), {"1": base, "2": bank, "3": radar, "4": fuel})
                 self.assertNotIn(base, z.namelist())
                 self.assertIn("VTRDC", read_ini(bank))
                 self.assertIn("DXSGNL", read_ini(radar))
+                self.assertIn("VFUEL", read_ini(fuel))
+                self.assertIn("VFOIL", read_ini(fuel))
             strings = read_ini("strings.ini")["Strings"]
             for unit, art, name in (
-                ("VTRDC", "vault-art.ini", "Trade Center"),
+                ("VTRDC", "vault-art.ini", "Treasury"),
                 ("DXSGNL", "graphics.ini", "Firefinder"),
+                ("VFUEL", "fuel-art.ini", "Fuel Truck"),
+                ("VFOIL", "fuel-art.ini", "Oil Refinery"),
             ):
                 self.assertEqual(strings["NAME:" + unit], name)
                 self.assertTrue(strings["STT:" + unit])
                 self.assertIn(read_ini(art)[unit]["CameoPicture"], z.namelist())
+            self.assertEqual(read_ini("vault-rules.ini")["VTRDC"]["Name"], "Treasury")
+            fuel = read_ini("fuel.ini")
+            self.assertNotIn("VTRDC", fuel)
+            self.assertEqual(fuel["VFUEL"].getint("Fuel.Radius"), 1)
+            self.assertEqual(fuel["VFUEL"].getint("Fuel.Initial"), 0)
+            self.assertEqual(fuel["BuildingTypes"]["OilRefinery"], "VFOIL")
+            self.assertEqual(fuel["VFOIL"]["Prerequisite"], "FACTORY")
+            self.assertNotIn("RequiredHouses", fuel["VFOIL"])
+            self.assertEqual(fuel["VFOIL"]["Owner"], fuel["VFUEL"]["Owner"])
+            for faction in ("Americans", "Russians", "YuriCountry"):
+                self.assertIn(faction, fuel["VFOIL"]["Owner"].split(","))
+            self.assertTrue(fuel["VFOIL"].getboolean("Powered"))
+            self.assertGreater(fuel["VFOIL"].getint("Fuel.Production"), 0)
+            self.assertTrue(fuel["CAOILD"].getboolean("Fuel.Well"))
+            for asset in ("vfuel.vxl", "vfuel.hva", "VFOIL.png", "VFOIL.mask.png",
+                          "VFOILMK.png", "VFOILMK.mask.png"):
+                self.assertGreater(len(z.read(asset)), 0)
             original = package.SOURCE.parent / "Firefinder"
             for name in (
                 "DXSGNL.png", "dxsgnl.vxl", "dxsgnl.hva", "dxsgnltur.vxl",
@@ -115,14 +136,29 @@ class ExtendedRelease(unittest.TestCase):
         self.assertEqual(bank.getint("TechLevel"), 3)
 
     def test_art_timing_and_complete_masks(self):
-        # Each APNG's second half supplies the shadow frames. The same
-        # 25 buildup poses as the Lab give the same construction control.
-        for name, count in (("VTRDC", 2), ("VTRDCMK", 25), ("VTLIFT", 90)):
+        # Each APNG's second half supplies matching shadows. Body frames
+        # are intact and damaged. Buildup length sets construction timing.
+        for name, count in (
+            ("VTRDC", 2), ("VTRDCMK", 25), ("VTLIFT", 90),
+            ("VFOIL", 2), ("VFOILMK", 18),
+        ):
             for suffix in (".png", ".mask.png"):
                 art = (package.SOURCE / (name + suffix)).read_bytes()
                 self.assertEqual(art[:8], b"\x89PNG\r\n\x1a\n")
                 self.assertEqual(struct.unpack_from(">II", art, 16), (240, 200))
                 self.assertEqual(struct.unpack_from(">I", art, art.index(b"acTL") + 4)[0], 2 * count)
+
+    def test_refinery_art_bindings(self):
+        art = configparser.ConfigParser()
+        art.read(package.SOURCE / "fuel-art.ini")
+        refinery = art["VFOIL"]
+        self.assertEqual(refinery["Foundation"], "3x3")
+        self.assertEqual(refinery["Picture"], "VFOIL.png")
+        self.assertEqual(refinery["PictureSize"], "240,200")
+        self.assertEqual(refinery["Buildup"], "VFOILMK")
+        self.assertTrue(refinery.getboolean("Remapable"))
+        icon = (package.SOURCE / refinery["CameoPicture"]).read_bytes()
+        self.assertEqual(struct.unpack_from(">II", icon, 16), (60, 48))
 
     def test_missing_or_modified_files_fail(self):
         source = self.root / "input"
