@@ -824,6 +824,8 @@ fn tactical_left_up(
     if let SelectAction::Click(sx, sy) = action
         && selection_empty
     {
+        let world_point =
+            crate::app::input::camera::screen_point_to_world(&match_state.input, sx, sy);
         let cell = crate::app::input::camera::screen_point_to_world_cell(
             &match_state.input,
             &match_state.sim_runtime,
@@ -832,7 +834,16 @@ fn tactical_left_up(
         );
         if crate::app::input::beacon::beacon_at_cell(
             match_state.match_presentation.beacons(),
+            config,
             &match_state.sim_runtime,
+            Some(match_state.match_presentation.effects().unit_motion().painted_anchors()),
+            match_state.control.sandbox_full_visibility(),
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                match_state.sim_runtime.rules(),
+            ),
+            world_point,
             cell,
         ) {
             let mut ctx = match_state.selection_ctx(

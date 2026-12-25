@@ -13,12 +13,6 @@
 //! turn the mode off. The beacons themselves belong to
 //! [`crate::app::match_runtime::beacons`].
 //!
-//! RESIDUAL: DetermineAction answers 0x3D only when the hovered object
-//! passes its owner/cloak and type `+0xC9A` gates (`0x00692677..0x006926D9`);
-//! VERA answers it over any beacon. Trigger: an unselected player hovers a
-//! beacon cell holding a cloaked enemy or such a type. Effect: the click
-//! selects the beacon instead of nothing. Frequency: rare.
-//!
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
@@ -227,9 +221,48 @@ fn cell_coord(sim_runtime: &SimHost, cell: (u16, u16)) -> [i32; 3] {
     ]
 }
 
-/// DetermineAction's 0x3D test (`0x00431090` at `0x006927BC`).
-pub fn beacon_at_cell(beacons: &BeaconManager, sim_runtime: &SimHost, cell: (u16, u16)) -> bool {
-    beacons.find_at(cell_coord(sim_runtime, cell)).is_some()
+/// DetermineAction's 0x3D test (`0x00431090` at `0x006927BC`), gated by the
+/// hovered object's owner/cloak, type `+0xC9A`, and faded-out Building checks
+/// (`0x00692677..0x0069272C`).
+#[allow(clippy::too_many_arguments)]
+pub fn beacon_at_cell(
+    beacons: &BeaconManager,
+    config: &crate::app::config::Config,
+    sim_runtime: &SimHost,
+    painted_anchors: Option<&crate::app::types::PaintedAnchors>,
+    sandbox_full_visibility: bool,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    world_point: (f32, f32),
+    cell: (u16, u16),
+) -> bool {
+    if beacons.find_at(cell_coord(sim_runtime, cell)).is_none() {
+        return false;
+    }
+    let Some(runtime) = sim_runtime.runtime() else {
+        return true;
+    };
+    let sim = &runtime.simulation;
+    let effective_rules = rules.or(Some(&runtime.resources.rules));
+    let source = crate::app::input::entity_pick::presented_for(
+        config,
+        sim_runtime,
+        sandbox_full_visibility,
+        painted_anchors,
+        effective_rules,
+        sim,
+    );
+    let observer_view = sim.session().is_observer_view();
+    let player = sim.session().active_player_view_house();
+    let fog = (!sandbox_full_visibility && !observer_view).then_some(sim.fog());
+    !crate::app::input::entity_pick::hovered_object_blocks_beacon_select(
+        source,
+        fog,
+        player,
+        observer_view,
+        world_point.0,
+        world_point.1,
+        sim.resolved_terrain(),
+    )
 }
 
 /// BandBox_LeftUp's action 0x3C: PlaceBeacon for PlayerPtr unless the
@@ -310,6 +343,7 @@ mod tests {
     use super::*;
     use crate::app::match_runtime::beacons::feedback_mode;
     use crate::app::match_runtime::session::SessionMode;
+    use crate::sim::vision_fixtures::FogStateFixtures;
 
     const OFF: DisplayModes = DisplayModes {
         repair: false,
@@ -414,6 +448,283 @@ mod tests {
                 true
             ),
             "the mode is already on"
+        );
+    }
+
+    fn hover_gate_fixture() -> (
+        crate::sim::world::Simulation,
+        crate::rules::ruleset::RuleSet,
+        crate::sim::intern::InternedId,
+    ) {
+        let rules = crate::rules::ruleset::RuleSet::from_ini(
+            &crate::rules::ini_parser::IniFile::from_str(
+                "[InfantryTypes]\n0=E1\n\
+                 [BuildingTypes]\n0=LAMP\n1=GAPB\n\
+                 [E1]\nStrength=100\nCloakable=yes\n\
+                 [LAMP]\nStrength=6000\nInvisibleInGame=yes\nSelectable=no\n\
+                 [GAPB]\nStrength=500\nCloakable=yes\n",
+            ),
+        )
+        .unwrap();
+        let mut sim = crate::sim::world::Simulation::new();
+        sim.fog_mut_for_test().set_width_for_test(32);
+        sim.fog_mut_for_test().set_height_for_test(32);
+        sim.resolve_type_handles(&rules);
+        let player = sim.intern("Player");
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(player));
+        sim.fog_mut_for_test().reveal_all_for_owner(player);
+        (sim, rules, player)
+    }
+
+    fn cell_world_point(cell: (u16, u16)) -> (f32, f32) {
+        let (nw_x, nw_y) = crate::map::terrain::iso_to_screen(cell.0, cell.1, 0);
+        (
+            nw_x + crate::map::terrain::TILE_WIDTH / 2.0,
+            nw_y + crate::map::terrain::TILE_HEIGHT / 2.0,
+        )
+    }
+
+    fn beacon_select_at(
+        sim: &crate::sim::world::Simulation,
+        rules: &crate::rules::ruleset::RuleSet,
+        cell: (u16, u16),
+        sandbox_full_visibility: bool,
+    ) -> bool {
+        let mut runtime = crate::sim::runtime::SimRuntime::from_simulation(sim.clone());
+        runtime.resources_mut().rules = rules.clone();
+        let mut host = SimHost::without_drivers_for_test();
+        host.install(Some(runtime));
+        let mut beacons = BeaconManager::default();
+        beacons.store(0, cell_coord(&host, cell), None);
+        let config = crate::app::config::Config::new(None);
+        beacon_at_cell(
+            &beacons,
+            &config,
+            &host,
+            None,
+            sandbox_full_visibility,
+            Some(rules),
+            cell_world_point(cell),
+            cell,
+        )
+    }
+
+    #[test]
+    fn cloaked_unsensed_enemy_and_ally_block_beacon_select_until_sensed_or_owned() {
+        let (mut sim, rules, player) = hover_gate_fixture();
+        let cell = (10, 10);
+        assert!(
+            beacon_select_at(&sim, &rules, cell, false),
+            "empty beacon cell allows 0x3D"
+        );
+
+        let enemy = sim
+            .spawn_object("E1", "Enemy", cell.0, cell.1, 0, &rules)
+            .unwrap();
+        assert!(
+            beacon_select_at(&sim, &rules, cell, false),
+            "visible enemy does not fail the cloak gate"
+        );
+
+        let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
+        cloak.set_state_for_test(2);
+        sim.entities_mut_for_test()
+            .get_mut(enemy)
+            .unwrap()
+            .set_cloak_for_test(Some(Box::new(cloak)));
+        assert!(
+            !beacon_select_at(&sim, &rules, cell, false),
+            "cloaked unsensed enemy blocks 0x3D"
+        );
+        assert!(
+            beacon_select_at(&sim, &rules, cell, true),
+            "sandbox full visibility disables fog/cloak blocking"
+        );
+
+        sim.fog_mut_for_test()
+            .increment_sensor_at(player, cell.0, cell.1);
+        assert!(
+            beacon_select_at(&sim, &rules, cell, false),
+            "sensor detection lets 0x3D pass"
+        );
+
+        // Native +0x41A is local-house only: an ally's cloaked unsensed unit
+        // still blocks 0x3D.
+        let ally_cell = (11, 11);
+        let ally = sim
+            .spawn_object("E1", "Ally", ally_cell.0, ally_cell.1, 0, &rules)
+            .unwrap();
+        sim.house_alliances_mut_for_test()
+            .entry("Player".to_owned())
+            .or_default()
+            .insert("Ally".to_owned());
+        sim.house_alliances_mut_for_test()
+            .entry("Ally".to_owned())
+            .or_default()
+            .insert("Player".to_owned());
+        let mut ally_cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
+        ally_cloak.set_state_for_test(2);
+        sim.entities_mut_for_test()
+            .get_mut(ally)
+            .unwrap()
+            .set_cloak_for_test(Some(Box::new(ally_cloak)));
+        assert!(
+            !beacon_select_at(&sim, &rules, ally_cell, false),
+            "ally cloaked unsensed unit blocks 0x3D (+0x41A does not exempt allies)"
+        );
+
+        let own_cell = (12, 12);
+        let own = sim
+            .spawn_object("E1", "Player", own_cell.0, own_cell.1, 0, &rules)
+            .unwrap();
+        let mut own_cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
+        own_cloak.set_state_for_test(2);
+        sim.entities_mut_for_test()
+            .get_mut(own)
+            .unwrap()
+            .set_cloak_for_test(Some(Box::new(own_cloak)));
+        assert!(
+            beacon_select_at(&sim, &rules, own_cell, false),
+            "own cloaked unit passes +0x41A owner gate"
+        );
+    }
+
+    #[test]
+    fn nonlocal_invisible_type_blocks_beacon_select_unless_visible_anchor_or_own() {
+        let (mut sim, rules, _player) = hover_gate_fixture();
+        let enemy_cell = (10, 10);
+        sim.spawn_object("LAMP", "Neutral", enemy_cell.0, enemy_cell.1, 0, &rules)
+            .unwrap();
+        assert!(rules.object("LAMP").unwrap().invisible);
+        assert!(
+            !beacon_select_at(&sim, &rules, enemy_cell, false),
+            "nonlocal type +0xC9A invisible object blocks 0x3D"
+        );
+        assert!(
+            !beacon_select_at(&sim, &rules, enemy_cell, true),
+            "type +0xC9A gate still applies under sandbox full visibility"
+        );
+
+        // A visible unit whose anchor wins the ellipse pass over an
+        // InvisibleInGame building passes the gate instead of falling back to LAMP.
+        sim.spawn_object("E1", "Enemy", enemy_cell.0, enemy_cell.1, 0, &rules)
+            .unwrap();
+        assert!(
+            beacon_select_at(&sim, &rules, enemy_cell, false),
+            "visible anchor winning over LAMP lets 0x3D pass"
+        );
+
+        let own_cell = (14, 14);
+        sim.spawn_object("LAMP", "Player", own_cell.0, own_cell.1, 0, &rules)
+            .unwrap();
+        assert!(
+            beacon_select_at(&sim, &rules, own_cell, false),
+            "own invisible object passes +0x41A owner gate"
+        );
+    }
+
+    #[test]
+    fn faded_out_building_gate_matches_stage_sensor_and_owner() {
+        let (mut sim, rules, player) = hover_gate_fixture();
+        let cell = (10, 10);
+        let bld = sim
+            .spawn_object("GAPB", "Enemy", cell.0, cell.1, 0, &rules)
+            .unwrap();
+
+        let mut partial = crate::sim::cloak_disguise::CloakRuntime::new(0);
+        partial.set_building_stage_for_test(14);
+        sim.entities_mut_for_test()
+            .get_mut(bld)
+            .unwrap()
+            .set_cloak_for_test(Some(Box::new(partial)));
+        assert!(
+            beacon_select_at(&sim, &rules, cell, false),
+            "building cloak stage < 15 does not block 0x3D"
+        );
+
+        let mut faded = crate::sim::cloak_disguise::CloakRuntime::new(0);
+        faded.set_building_stage_for_test(15);
+        sim.entities_mut_for_test()
+            .get_mut(bld)
+            .unwrap()
+            .set_cloak_for_test(Some(Box::new(faded)));
+        assert!(
+            !beacon_select_at(&sim, &rules, cell, false),
+            "unsensed faded-out enemy building (stage 15) blocks 0x3D"
+        );
+        assert!(
+            beacon_select_at(&sim, &rules, cell, true),
+            "sandbox full visibility bypasses faded-building gate"
+        );
+
+        sim.fog_mut_for_test()
+            .increment_sensor_at(player, cell.0, cell.1);
+        assert!(
+            beacon_select_at(&sim, &rules, cell, false),
+            "sensor detection lets 0x3D pass over faded-out building"
+        );
+
+        let own_cell = (16, 16);
+        let own_bld = sim
+            .spawn_object("GAPB", "Player", own_cell.0, own_cell.1, 0, &rules)
+            .unwrap();
+        let mut own_faded = crate::sim::cloak_disguise::CloakRuntime::new(0);
+        own_faded.set_building_stage_for_test(15);
+        sim.entities_mut_for_test()
+            .get_mut(own_bld)
+            .unwrap()
+            .set_cloak_for_test(Some(Box::new(own_faded)));
+        assert!(
+            beacon_select_at(&sim, &rules, own_cell, false),
+            "own faded-out building passes +0x41A owner gate"
+        );
+    }
+
+    #[test]
+    fn shrouded_cell_and_observer_view_follow_native_visibility_rules() {
+        let (mut sim, rules, player) = hover_gate_fixture();
+        // Start shrouded (do not reveal cell (10, 10)).
+        let mut shrouded_sim = crate::sim::world::Simulation::new();
+        shrouded_sim.fog_mut_for_test().set_width_for_test(32);
+        shrouded_sim.fog_mut_for_test().set_height_for_test(32);
+        shrouded_sim.resolve_type_handles(&rules);
+        let shrouded_player = shrouded_sim.intern("Player");
+        shrouded_sim
+            .session_mut_for_test()
+            .set_current_house_for_test(Some(shrouded_player));
+        let cell = (10, 10);
+        shrouded_sim
+            .spawn_object("LAMP", "Neutral", cell.0, cell.1, 0, &rules)
+            .unwrap();
+        assert!(
+            beacon_select_at(&shrouded_sim, &rules, cell, false),
+            "shrouded cell hands DetermineAction NULL, so hidden LAMP does not block 0x3D"
+        );
+
+        // Seated observer view: cloaked units do not block, while TypeInvisible still blocks.
+        let cloak_cell = (10, 10);
+        let enemy = sim
+            .spawn_object("E1", "Enemy", cloak_cell.0, cloak_cell.1, 0, &rules)
+            .unwrap();
+        let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
+        cloak.set_state_for_test(2);
+        sim.entities_mut_for_test()
+            .get_mut(enemy)
+            .unwrap()
+            .set_cloak_for_test(Some(Box::new(cloak)));
+        let own_lamp_cell = (14, 14);
+        sim.spawn_object("LAMP", "Player", own_lamp_cell.0, own_lamp_cell.1, 0, &rules)
+            .unwrap();
+        sim.session_mut_for_test()
+            .install_observer_houses_for_test(vec![player]);
+        assert!(
+            beacon_select_at(&sim, &rules, cloak_cell, false),
+            "observer view ignores cloak blocking"
+        );
+        assert!(
+            !beacon_select_at(&sim, &rules, own_lamp_cell, false),
+            "observer view does not exempt previously-owned TypeInvisible objects"
         );
     }
 }
