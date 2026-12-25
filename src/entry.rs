@@ -58,7 +58,20 @@ pub fn init_logging_with_args(args: &[OsString]) -> Option<PathBuf> {
     });
     let take_instance_lock = name == "ra2" && !is_capture;
     let interactive = is_interactive_invocation(args);
-    let log_path = match crate::util::logging::init_file_logger(name, take_instance_lock) {
+    let mut on_session_ready = |path: &Path| {
+        crate::util::logging::install_panic_hook(
+            Some(path),
+            Some(crate::app::system_dialog::report_panic),
+        );
+        crate::util::crash::install_native_handlers(interactive);
+        crate::util::observability::start_watchdog();
+        crate::util::crash::breadcrumb("startup/capture_ready", 0);
+    };
+    let log_path = match crate::util::logging::init_file_logger(
+        name,
+        take_instance_lock,
+        &mut on_session_ready,
+    ) {
         Ok(path) => {
             eprintln!("Logging to {}", path.display());
             Some(path)
@@ -79,13 +92,6 @@ pub fn init_logging_with_args(args: &[OsString]) -> Option<PathBuf> {
             None
         }
     };
-
-    crate::util::logging::install_panic_hook(
-        log_path.as_deref(),
-        Some(crate::app::system_dialog::report_panic),
-    );
-    crate::util::crash::install_native_handlers(interactive);
-    crate::util::observability::start_watchdog();
 
     log_path
 }
@@ -299,6 +305,7 @@ fn run_with(
         }
     }
     let _watchdog_stop = StopWatchdogOnDrop;
+    crate::util::crash::breadcrumb("lifecycle/run_start", 0);
     struct CleanSessionOnDrop {
         armed: bool,
     }
@@ -319,6 +326,7 @@ fn run_with(
     // this function leaves it unclean so the next start reports the crash.
     let mut clean_session = CleanSessionOnDrop { armed: true };
     crate::app::startup_timing::mark("event loop ready");
+    crate::util::crash::breadcrumb("lifecycle/event_loop_ready", 0);
     // Android reaches here without `main`; on the desktop `main` started it.
     #[cfg(not(target_arch = "wasm32"))]
     crate::sim::parallel::start_worker_pool();
@@ -409,6 +417,7 @@ fn run_with(
     app.set_mod_switch(mod_switch);
     app.set_sim_wake(event_loop.create_proxy());
     crate::app::startup_timing::mark("app ready");
+    crate::util::crash::breadcrumb("lifecycle/app_ready", 0);
     // A panic skips `exiting`, where the match replay is saved. winit stops
     // its loop and hands the panic back here (macOS and Windows catch it in
     // their callbacks; elsewhere it unwinds straight out), with `app` intact.
@@ -432,6 +441,7 @@ fn run_with(
     let spawn_status = app.finish_spawn_launch();
     let restart = app.finish_run()?;
     crate::util::observability::stop_watchdog();
+    crate::util::crash::breadcrumb("lifecycle/shutdown", 0);
 
     log::info!("VERA20k shut down cleanly");
     Ok(RunEnd {

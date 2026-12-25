@@ -12,6 +12,10 @@ mod tail;
 
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub mod analysis;
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+mod breadcrumbs;
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub mod history;
 #[cfg(any(unix, test))]
 pub mod minidump;
 #[cfg(unix)]
@@ -20,6 +24,46 @@ mod unix;
 mod windows;
 
 pub use tail::TailMirror;
+
+/// Record a low-frequency lifecycle breadcrumb for later crash/hang reports.
+/// Browser builds have no native crash capture and compile this to a no-op.
+pub fn breadcrumb(label: &str, detail: u32) {
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    breadcrumbs::record(label, detail);
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let _ = (label, detail);
+}
+
+/// Record a `stage/phase` breadcrumb without allocating.
+pub fn breadcrumb_stage(stage: &str, phase: &str, detail: u32) {
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    breadcrumbs::record_stage(stage, phase, detail);
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let _ = (stage, phase, detail);
+}
+
+/// `breadcrumb=` report lines for the newest retained entries.
+pub fn breadcrumb_lines() -> String {
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    {
+        return breadcrumbs::format_lines();
+    }
+    #[allow(unreachable_code)]
+    String::new()
+}
+
+/// Handler-safe breadcrumb lines into a fixed buffer.
+pub fn breadcrumb_async(buffer: &mut [u8]) -> usize {
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    {
+        return breadcrumbs::fill_async(buffer);
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = buffer;
+        0
+    }
+}
 
 use crate::util::time::{SystemTime, UNIX_EPOCH};
 use std::fs::{self, OpenOptions};
@@ -302,6 +346,8 @@ fn ensure_previous_crash_artifacts(
     } else if let Ok(existing) = fs::read_to_string(&report)
         && !existing.contains("status=unclean")
         && !existing.contains("event=native-crash")
+        && !existing.contains("event=native-fastfail")
+        && !existing.contains("event=native-abrupt-exit")
         && !existing.contains("event=native-signal")
         && !existing.contains("event=panic")
     {
@@ -495,6 +541,7 @@ fn build_report(runtime: &Runtime, event: &str, dump_status: &str, panic_summary
     report.push_str("heartbeat=");
     report.push_str(&heartbeat);
     report.push('\n');
+    report.push_str(&breadcrumb_lines());
     if !panic_summary.is_empty() {
         report.push_str("panic_summary=\n");
         report.push_str(panic_summary);
@@ -630,7 +677,7 @@ impl Runtime {
             },
         );
         let body = format!(
-            "VERA20k panic\nrun_id={}\nlog_name={}\ntime={}\nthread={}\ntid={}\ngpu={}\nheartbeat={}\nfirst_panic={}\n\n{}\n\n{}",
+            "VERA20k panic\nrun_id={}\nlog_name={}\ntime={}\nthread={}\ntid={}\ngpu={}\nheartbeat={}\n{}\nfirst_panic={}\n\n{}\n\n{}",
             self.run_id,
             self.log_name,
             crate::util::logging::utc_timestamp(now),
@@ -642,6 +689,7 @@ impl Runtime {
             tid,
             gpu_text,
             crate::util::observability::heartbeat_json(),
+            breadcrumb_lines(),
             first,
             info,
             backtrace,
@@ -708,6 +756,7 @@ impl Runtime {
         }
         // A normal exit must not leave the armed minidump template behind;
         // after this point a late fatal signal reports dump_status=unavailable.
+        breadcrumb("run/clean_exit", 0);
         #[cfg(unix)]
         unix::discard_pending_dump();
         self.write_session(true);
@@ -893,6 +942,7 @@ fn start_in_with(
 fn finish_start((runtime, mut start): (Runtime, RunStart)) -> RunStart {
     let pending_events = start.system_events.take();
     let _ = RUNTIME.set(runtime);
+    breadcrumb("run/start", 0);
     if let Some(request) = pending_events {
         crate::util::diagnostics::spawn_system_event_collection(request);
     }
@@ -1110,8 +1160,9 @@ fn build_hang_report(
     heartbeat: &str,
 ) -> String {
     format!(
-        "status=hang\nevent=main-loop-stall\ntime={time}\nrun_id={run_id}\nlog_name={log_name}\nkind={kind}\nstalled_s={:.3}\nstall={stall_line}\nheartbeat={heartbeat}\n",
-        age.as_secs_f64()
+        "status=hang\nevent=main-loop-stall\ntime={time}\nrun_id={run_id}\nlog_name={log_name}\nkind={kind}\nstalled_s={:.3}\nstall={stall_line}\nheartbeat={heartbeat}\n{}",
+        age.as_secs_f64(),
+        breadcrumb_lines()
     )
 }
 

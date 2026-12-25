@@ -44,8 +44,24 @@ const STARTF_USESHOWWINDOW: u32 = 1;
 const MOVEFILE_REPLACE_EXISTING: u32 = 1;
 
 const MINIDUMP_NORMAL: u32 = 0;
+const MINIDUMP_WITH_DATA_SEGS: u32 = 0x1;
 const MINIDUMP_WITH_UNLOADED_MODULES: u32 = 0x20;
+const MINIDUMP_WITH_INDIRECTLY_REFERENCED_MEMORY: u32 = 0x40;
+const MINIDUMP_WITH_PROCESS_THREAD_DATA: u32 = 0x100;
+const MINIDUMP_WITH_FULL_MEMORY_INFO: u32 = 0x800;
 const MINIDUMP_WITH_THREAD_INFO: u32 = 0x1000;
+/// First pass: PEB/TEB, data sections, stack-referenced memory (the crash's
+/// call chain) and memory metadata, still bounded by the shared dump budget.
+const MINIDUMP_RICH_FLAGS: u32 = MINIDUMP_NORMAL
+    | MINIDUMP_WITH_DATA_SEGS
+    | MINIDUMP_WITH_UNLOADED_MODULES
+    | MINIDUMP_WITH_INDIRECTLY_REFERENCED_MEMORY
+    | MINIDUMP_WITH_PROCESS_THREAD_DATA
+    | MINIDUMP_WITH_FULL_MEMORY_INFO
+    | MINIDUMP_WITH_THREAD_INFO;
+/// Fallback when the richer dump exceeds the size budget.
+const MINIDUMP_COMPACT_FLAGS: u32 =
+    MINIDUMP_NORMAL | MINIDUMP_WITH_UNLOADED_MODULES | MINIDUMP_WITH_THREAD_INFO;
 const HELPER_WAIT_MS: u32 = 10_000;
 const CRASH_SHARED_MAGIC: u32 = 0x5645_5241; // "VERA"
 const CRASH_SHARED_SIZE: usize = 4096;
@@ -234,6 +250,7 @@ unsafe extern "system" {
         milliseconds: u32,
     ) -> u32;
     fn OpenProcess(access: u32, inherit: i32, process_id: u32) -> *mut c_void;
+    fn GetExitCodeProcess(process: *mut c_void, exit_code: *mut u32) -> i32;
     fn CreateProcessW(
         application: *const u16,
         command_line: *mut u16,
@@ -370,19 +387,19 @@ fn push_hex(buffer: &mut [u8; 512], len: &mut usize, value: u64) {
     }
 }
 
-/// Returns `(status, flags, last_error, size)`; status is 1 for full flags,
-/// 2 for lite flags, 3 for a dump over the size limit, and -1 on failure.
+/// Returns `(status, flags, last_error, size)`; status is 1 for the rich flags,
+/// 2 for the compact fallback, 3 for a dump over the size limit, and -1 on
+/// failure.
 unsafe fn write_minidump_to(
     wide_path: &[u16],
     process: *mut c_void,
     process_id: u32,
     exception_param: *mut c_void,
 ) -> (i32, u32, u32, u64) {
-    let mut flags = MINIDUMP_NORMAL | MINIDUMP_WITH_UNLOADED_MODULES | MINIDUMP_WITH_THREAD_INFO;
-    for pass in 0..2 {
-        if pass == 1 {
-            flags = MINIDUMP_NORMAL;
-        }
+    for (pass, flags) in [MINIDUMP_RICH_FLAGS, MINIDUMP_COMPACT_FLAGS]
+        .into_iter()
+        .enumerate()
+    {
         let file = unsafe {
             CreateFileW(
                 wide_path.as_ptr(),
@@ -435,7 +452,7 @@ unsafe fn write_minidump_to(
         }
         return (if pass == 0 { 1 } else { 2 }, flags, 0, size.max(0) as u64);
     }
-    (-1, flags, 0, 0)
+    (-1, 0, 0, 0)
 }
 
 unsafe fn write_minidump() -> (i32, u32, u32, u64) {
@@ -723,6 +740,20 @@ pub unsafe extern "C" fn _seh_filter_exe(code: u32, info: *mut ExceptionPointers
 }
 
 unsafe fn capture_exception(info: *mut ExceptionPointers) {
+    let (code, address) = exception_details(info);
+    unsafe { capture_fault(code, address) };
+}
+
+#[cfg(target_env = "msvc")]
+unsafe extern "C" fn abort_signal_handler(_signal: i32) {
+    // UCRT's `abort()` raises SIGABRT before terminating through the fast-fail
+    // path. Capturing here gives C `abort()` the same minidump and report as a
+    // native fault; Rust's `std::process::abort()` bypasses this dispatch and
+    // is reported by the helper's fatal-exit fallback instead.
+    unsafe { capture_fault(0xC000_0409, std::ptr::null_mut()) };
+}
+
+unsafe fn capture_fault(code: u32, address: *mut c_void) {
     match CAPTURE_STATE.compare_exchange(
         CAPTURE_IDLE,
         CAPTURE_RUNNING,
@@ -739,7 +770,6 @@ unsafe fn capture_exception(info: *mut ExceptionPointers) {
         },
         Err(_) => return,
     }
-    let (code, address) = exception_details(info);
     let tid = current_tid();
     let mut buffer = [0u8; 512];
     let mut len = 0usize;
@@ -750,7 +780,13 @@ unsafe fn capture_exception(info: *mut ExceptionPointers) {
     push_bytes(&mut buffer, &mut len, b" tid=");
     push_u64(&mut buffer, &mut len, tid);
     push_bytes(&mut buffer, &mut len, b"\n");
-    write_raw(handle_from_atomic(&SIGNAL_HANDLE), &buffer[..len]);
+    let signal_handle = handle_from_atomic(&SIGNAL_HANDLE);
+    write_raw(signal_handle, &buffer[..len]);
+    let mut crumbs = [0u8; 2048];
+    let crumbs_len = crate::util::crash::breadcrumb_async(&mut crumbs);
+    if crumbs_len > 0 {
+        write_raw(signal_handle, &crumbs[..crumbs_len]);
+    }
 
     let mut helper_attempted = false;
     let mut helper_ok = false;
@@ -882,6 +918,9 @@ unsafe fn capture_exception(info: *mut ExceptionPointers) {
     }
     let report_handle = handle_from_atomic(&REPORT_HANDLE);
     write_raw(report_handle, &report[..report_len]);
+    if crumbs_len > 0 {
+        write_raw(report_handle, &crumbs[..crumbs_len]);
+    }
     if let Some(handle) = handle_from_atomic(&SIGNAL_HANDLE) {
         unsafe {
             let _ = FlushFileBuffers(handle);
@@ -1066,6 +1105,28 @@ fn install_handlers() {
         // they recover from. On MSVC the main thread is captured by the
         // unhandled-stage `_seh_filter_exe` override instead (see above).
         let _ = AddVectoredExceptionHandler(0, Some(vectored_exception_handler));
+        install_abort_signal_handler();
+    }
+}
+
+/// Hook UCRT's SIGABRT dispatch so C `abort()` reaches the crash pipeline
+/// before fast-fail exits the process. Rust's `std::process::abort()` bypasses
+/// UCRT and is handled by the helper's fatal exit-code fallback. The handler
+/// runs on the aborting thread and only calls the lock-free capture path.
+unsafe fn install_abort_signal_handler() {
+    #[cfg(target_env = "msvc")]
+    {
+        const SIGABRT: i32 = 22;
+        unsafe extern "C" {
+            fn signal(signal: i32, handler: usize) -> usize;
+        }
+        // SAFETY: UCRT exports the standard C `signal`; the handler matches
+        // the `void(int)` calling convention and only uses the capture path.
+        let handler = abort_signal_handler as *const () as usize;
+        let previous = unsafe { signal(SIGABRT, handler) };
+        if previous == usize::MAX {
+            // Leave the runtime's default abort behaviour in place.
+        }
     }
 }
 
@@ -1244,6 +1305,21 @@ pub fn run_helper(
                     dump_size: size,
                 });
             }
+        } else if wait == WAIT_OBJECT_0 + 2 {
+            let shared = view as *mut CrashShared;
+            let mut exit_code = 0u32;
+            let got_exit = unsafe { GetExitCodeProcess(process, &mut exit_code) } != 0;
+            let state = read_shared_u32(shared, OFF_STATE);
+            let dialog_requested = read_shared_u32(shared, OFF_DIALOG) != 0;
+            // A fast-fail (notably Rust's `std::process::abort()`) terminates
+            // without dispatching VEH/SEH or UCRT's SIGABRT handler, so no
+            // in-process handler ran and the report still says `running`.
+            // Record what the exit status proves; the process memory is gone,
+            // so this path cannot write a minidump.
+            if got_exit && state != 2 && is_fatal_exit_code(exit_code) {
+                dialog = record_helper_abrupt_exit(crash_dir, exit_code, dialog_requested);
+            }
+            break;
         } else {
             break;
         }
@@ -1263,6 +1339,77 @@ pub fn run_helper(
         show_dialog(&info);
     }
     0
+}
+
+/// Exit codes that mean the process died from a fatal fault or fast-fail even
+/// when none of the in-process hooks observed it.
+fn is_fatal_exit_code(code: u32) -> bool {
+    is_fatal_exception(code)
+        || matches!(
+            code,
+            0xC000_0374 // STATUS_HEAP_CORRUPTION
+                | 0xC000_0409 // STATUS_STACK_BUFFER_OVERRUN / Rust abort fast-fail
+                | 0xC000_0602 // STATUS_FAIL_FAST_EXCEPTION
+        )
+}
+
+/// Best-effort fallback report when the helper sees its parent terminate with
+/// a fatal exit code and no in-process handler wrote a crash report. Returns
+/// the crash dialog payload when the player should be told.
+fn record_helper_abrupt_exit(
+    crash_dir: &Path,
+    exit_code: u32,
+    dialog_requested: bool,
+) -> Option<super::CrashDialogInfo> {
+    use std::io::Write;
+
+    let report_path = crash_dir.join("report.txt");
+    let existing = std::fs::read_to_string(&report_path).unwrap_or_default();
+    if existing.contains("event=native-crash")
+        || existing.contains("event=native-fastfail")
+        || existing.contains("event=native-abrupt-exit")
+        || existing.contains("event=panic")
+    {
+        return None;
+    }
+    let (event, reason) = if matches!(exit_code, 0xC000_0409 | 0xC000_0602) {
+        (
+            "native-fastfail",
+            "fast-fail bypassed in-process exception handlers",
+        )
+    } else {
+        (
+            "native-abrupt-exit",
+            "the process exited with a fatal status before a dump was written",
+        )
+    };
+    let event_line = format!("event={event} code=0x{exit_code:08x} addr=0x0 tid=0\n");
+    let report_text =
+        format!("status=crash\n{event_line}dump_status=unavailable reason={reason}\n");
+    if let Ok(mut report) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&report_path)
+    {
+        let _ = report.write_all(report_text.as_bytes());
+        let _ = report.flush();
+    }
+    if let Ok(mut signal) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(crash_dir.join("signal.txt"))
+    {
+        let _ = signal.write_all(event_line.as_bytes());
+        let _ = signal.flush();
+    }
+    dialog_requested.then(|| super::CrashDialogInfo {
+        crash_dir: crash_dir.to_path_buf(),
+        exception_code: exit_code,
+        exception_address: 0,
+        thread_id: 0,
+        dump_status: -1,
+        dump_size: 0,
+    })
 }
 
 /// Read the stall kind and duration already written by the watchdog into
@@ -1410,6 +1557,13 @@ mod tests {
                 })
                 .join();
             }
+            Ok("abort") => std::process::abort(),
+            Ok("c-abort") => unsafe {
+                unsafe extern "C" {
+                    fn abort() -> !;
+                }
+                abort();
+            },
             #[cfg(target_env = "msvc")]
             Ok("seh-filter") => {
                 let mut record = ExceptionRecord {
@@ -1525,6 +1679,48 @@ mod tests {
             "report.txt: {report:?}"
         );
         assert!(dump_size > 0, "minidump.dmp was not written");
+    }
+
+    #[test]
+    fn c_abort_reaches_signal_handler() {
+        let (success, signal, report, dump_size, _) = native_crash_child(Some("c-abort"));
+        assert!(!success, "c abort child unexpectedly exited cleanly");
+        assert!(
+            signal.starts_with("event=native-crash code=0xc0000409 "),
+            "signal.txt: {signal:?}"
+        );
+        assert!(report.contains("status=crash\n"), "report.txt: {report:?}");
+        assert!(dump_size > 0, "minidump.dmp was not written");
+    }
+
+    #[test]
+    fn helper_records_a_fastfail_exit_without_an_in_process_dump() {
+        let dir = std::env::temp_dir().join(format!(
+            "vera20k-fastfail-reports-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("report.txt"), "status=running\nevent=running\n").unwrap();
+        assert!(is_fatal_exit_code(0xC000_0409));
+        assert!(is_fatal_exit_code(0xC000_0602));
+        assert!(is_fatal_exit_code(0xC000_0005));
+        assert!(!is_fatal_exit_code(0));
+        assert!(!is_fatal_exit_code(1));
+
+        let info = record_helper_abrupt_exit(&dir, 0xC000_0409, true).expect("dialog info");
+        assert_eq!(info.exception_code, 0xC000_0409);
+        assert_eq!(info.dump_status, -1);
+        let report = std::fs::read_to_string(dir.join("report.txt")).unwrap();
+        assert!(report.contains("status=crash\nevent=native-fastfail code=0xc0000409"));
+        assert!(report.contains("dump_status=unavailable reason=fast-fail"));
+        let signal = std::fs::read_to_string(dir.join("signal.txt")).unwrap();
+        assert!(signal.contains("event=native-fastfail code=0xc0000409"));
+        assert!(record_helper_abrupt_exit(&dir, 0xC000_0409, true).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -65,9 +65,26 @@ size instead of opening a second message box. Captures, `-SPAWN` and
 other automation launches do not show it. The helper shows the window after
 signalling the crashing game, so the exception handler never waits on a click,
 and it reads the system language because it starts before the settings
-folder's language is loaded. `std::process::abort()` uses Windows
-fast-fail, which bypasses user-mode exception handlers: the next start still
-reports the unclean session, but no minidump is written.
+folder's language is loaded. A normal launch creates its crash session and installs the panic hook, native
+handlers and watchdog before config loading, the worker pool or the event loop;
+the session is ready before `ra2.log` is rotated, so crashes during early
+startup also get a report and dump. On Windows the C runtime's `abort()` reaches
+the same capture path through UCRT's `SIGABRT` dispatch and writes a minidump.
+Rust's `std::process::abort()` goes straight to fast-fail, which bypasses
+user-mode exception handlers: the helper sees the parent exit with a fatal
+status such as `0xC0000409` / `0xC0000602`, appends `event=native-fastfail`
+(other fatal exit codes use `event=native-abrupt-exit`) and
+`dump_status=unavailable` to `signal.txt` and `report.txt`, and an interactive
+launch still shows the crash window. Process memory is already gone at that
+point, so no minidump can be written for this kind of fast-fail.
+
+Pre-crash breadcrumbs live in a fixed 32-slot in-memory ring. They record
+low-frequency `startup/*`, `lifecycle/*`, `screen/*`, `loading/*`, `save/*` and
+`load/*` checkpoints (ASCII labels up to 32 bytes, integer `detail`).
+`report.txt`, `hang-<n>.txt`, panic reports and native crash lines include up
+to the newest 16 lines as
+`breadcrumb={"age_ms":...,"label":"...","detail":...}`; signal and exception
+handlers only copy from the fixed buffer without allocating.
 
 A hang raises no exception, so the watchdog records it separately. When the
 main loop has no heartbeat for more than 10 seconds (60 seconds while loading,
@@ -75,7 +92,13 @@ or 30 seconds during a `sim_expected_long` simulation) and has not recovered,
 the watchdog writes `hang-<n>.txt` into this run's crash directory with the
 stall kind, duration, heartbeat snapshot and `stall=` line, and asks the same
 pre-started helper to write an all-thread dump `hang-<n>.dmp` of the still
-running game. Each continuous stall is captured once; a later stall after
+running game. A hand-off job outstanding past the threshold, or a simulation
+job with no fresh `sim_progress` past the threshold, is classified as
+`gpu-handoff` / `sim-tick` independently of main-loop progress (the log line
+starts `worker stalled ...`), so a stuck worker is still reported while the
+event loop keeps servicing window messages. The Loading and
+`sim_expected_long` thresholds and the modal, sleeping and shutdown
+suppressions apply to these worker stalls as well. Each continuous stall is captured once; a later stall after
 recovery gets a new sequence number. A run keeps at most 3 hang dumps and starts
 a new one only when the existing hang dumps plus the 64 MB per-dump limit stay
 within 128 MB; beyond that it writes only `hang-<n>.txt` with
@@ -108,10 +131,15 @@ renames it to `logs/crashes/<run>/minidump.dmp`; `report.txt` then records
 `dump_status=ok (minidump.dmp)`, or `failed` / `unavailable` if arming, writing
 or renaming failed. Signals map to Windows exception codes (`0xC0000005`
 access violation, `0xC0000006` in-page error, `0xC000001D` illegal instruction,
-`0xC0000094` integer divide by zero, `0xC0000409` fail-fast). A clean exit
-removes the unused `minidump.tmp`. The dump has no stack memory or other
-threads; use an external debugger (for example `gdb` catching the signal and
-running `gcore`) when a full memory dump is needed. `signal.txt` also records
+`0xC0000094` integer divide by zero, `0xC0000409` fail-fast). The template
+reserves a 64 KiB stack range on Linux/Android; on a fatal signal the handler
+reads up to 64 KiB from the page-aligned stack pointer through
+`/proc/self/mem`, writes it into the dump's MemoryList stream and patches the
+memory descriptor. macOS has no equivalent file interface, so its dump still
+holds only the register context and module list. A clean exit removes the
+unused `minidump.tmp`. Unix dumps on every platform omit other threads' stacks;
+use an external debugger (for example `gdb` catching the signal and running
+`gcore`) when a full memory dump is needed. `signal.txt` also records
 the x64 or arm64 registers, and on Linux the main executable's `image_bias`:
 subtract `image_bias` from `rip` before passing it to `addr2line` or
 `llvm-symbolizer` on a PIE build. After recording the report the handler exits
@@ -270,14 +298,29 @@ status lines (`status`, `event`, `kind`, `stalled_s`, `dump_status`, crash
 (Windows or Unix) it reads the MDMP header, system architecture, exception
 stream, x64 or arm64 register context and module list without a debugger, then
 reports the exception code, address, thread id and `crash_location` as
-`module.dll+0xOFFSET`. Helper-written
-crash dumps may have no exception stream; in directory mode the summary then
-takes `code`/`addr`/`tid` from `report.txt`'s `event=native-crash` line, notes
-that source, and still resolves the address against the dump's modules. A hang
-dump has no exception stream and is labeled as a live-process dump. Malformed or
-truncated dumps are rejected instead of panicking; nothing is uploaded or
-modified. Pass the reported address or module offset to the local symbolizer
-listed below for source lines.
+`module.dll+0xOFFSET`; a dump with a MemoryList stream also prints a
+`memory: <bytes> in <ranges> range(s) ...` summary. Helper-written crash dumps
+may have no exception stream; in directory mode the summary then takes
+`code`/`addr`/`tid` from `report.txt`'s `event=native-crash` (or
+`event=native-fastfail` / `event=native-abrupt-exit`) line, notes that source,
+and still resolves the address against the dump's modules. A hang dump has no
+exception stream and is labeled as a live-process dump. Malformed or truncated
+dumps are rejected instead of panicking; nothing is uploaded or modified. Pass
+the reported address or module offset to the local symbolizer listed below for
+source lines.
+
+## Local crash history
+
+```text
+vera20k --crash-history [--limit N] [--dir <logs/crashes>] [--json]
+```
+
+`--crash-history` lists recent crash, hang, panic and unclean-session records
+in `logs/crashes/` (or the directory given with `--dir`). It shows the newest
+10 by default; `--limit` accepts 1–100. Each record prints one summary line
+(time, kind, `event`/`code`/`addr`/`tid`, hang count, dump file and size, run
+ID) plus its crash directory path; `--json` prints the same fields in a
+machine-readable form. Clean sessions without hang records are omitted.
 
 ## Release symbols
 

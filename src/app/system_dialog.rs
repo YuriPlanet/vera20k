@@ -323,6 +323,7 @@ fn native_error_type(code: u32) -> String {
         0xC000_0095 => "VERA:CrashErrorIntegerOverflow",
         0xC000_0096 => "VERA:CrashErrorPrivilegedInstruction",
         0xC000_00FD => "VERA:CrashErrorStackOverflow",
+        0xC000_0409 | 0xC000_0602 => "VERA:CrashErrorFastFail",
         _ => "VERA:CrashErrorUnknown",
     });
     let code = format!("0x{code:08X}");

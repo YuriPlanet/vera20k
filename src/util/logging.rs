@@ -75,7 +75,11 @@ pub use telemetry::{enable_telemetry_capture, ring};
 /// is true, acquires `logs/ra2.lock` before touching the previous session or
 /// rotating the live log; a second main game process gets an `AlreadyExists`-style
 /// refusal reported as `io::ErrorKind::WouldBlock`.
-pub fn init_file_logger(name: &str, take_instance_lock: bool) -> io::Result<PathBuf> {
+pub fn init_file_logger(
+    name: &str,
+    take_instance_lock: bool,
+    on_session_ready: &mut dyn FnMut(&Path),
+) -> io::Result<PathBuf> {
     mark_main_thread();
     // A platform that hands the engine a data directory (Android) keeps its
     // logs there; desktop launches keep the working-directory convention.
@@ -116,6 +120,11 @@ pub fn init_file_logger(name: &str, take_instance_lock: bool) -> io::Result<Path
     } else {
         crate::util::crash::begin_run(&log_dir, name, name, &log_path, now)
     };
+    crate::util::crash::breadcrumb("startup/log_session", 0);
+    // Publish the crash session's owner before touching the live log so the
+    // panic hook, native handlers and watchdog already cover log rotation and
+    // the rest of startup.
+    on_session_ready(&log_path);
 
     if !capture && !helper {
         // `ra2.log` is the live file, like Forge's `latest.log`: every reader in
@@ -162,6 +171,7 @@ pub fn init_file_logger(name: &str, take_instance_lock: bool) -> io::Result<Path
     for warning in crate::util::crash::take_startup_warnings() {
         log::warn!(target: "crash", "{warning}");
     }
+    crate::util::crash::breadcrumb("startup/logging_ready", 0);
     Ok(log_path)
 }
 

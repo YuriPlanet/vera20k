@@ -25,6 +25,8 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use crate::util::crash::minidump::memory_descriptor;
 use crate::util::crash::minidump::{
     Architecture, Arm64Registers, DumpModule, X64Registers, arm64_context, build_template,
     exception_stream, x64_context,
@@ -33,6 +35,10 @@ use crate::util::crash::minidump::{
 static SIGNAL_FD: AtomicI32 = AtomicI32::new(-1);
 static REPORT_FD: AtomicI32 = AtomicI32::new(-1);
 static DUMP_FD: AtomicI32 = AtomicI32::new(-1);
+/// `/proc/self/mem`, opened at install time so the signal handler can snapshot
+/// stack pages with `pread` without faulting on a guard page.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+static MEM_FD: AtomicI32 = AtomicI32::new(-1);
 static HANDLER_ACTIVE: AtomicBool = AtomicBool::new(false);
 #[cfg(target_os = "linux")]
 static IMAGE_BIAS: AtomicUsize = AtomicUsize::new(0);
@@ -49,6 +55,12 @@ struct DumpHandles {
     context_rva: u32,
     context_size: u32,
     architecture: Architecture,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    memory_descriptor_rva: u32,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    memory_data_rva: u32,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    memory_data_size: u32,
 }
 
 static DUMP_LAYOUT: OnceLock<DumpHandles> = OnceLock::new();
@@ -163,6 +175,14 @@ impl CapturedRegisters {
         match self {
             Self::X64(registers) => registers.rip,
             Self::Arm64(registers) => registers.pc,
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    fn sp(&self) -> u64 {
+        match self {
+            Self::X64(registers) => registers.rsp,
+            Self::Arm64(registers) => registers.sp,
         }
     }
 }
@@ -521,6 +541,9 @@ fn write_crash_dump(
         }
     }
     if ok {
+        ok = capture_stack_memory(fd, handles, registers);
+    }
+    if ok {
         ok = unsafe { libc::fsync(fd) == 0 };
     }
     if ok {
@@ -532,6 +555,76 @@ fn write_crash_dump(
         };
     }
     Some(ok)
+}
+
+/// Copy up to the template's reserved stack range (starting at the page holding
+/// the faulting stack pointer, growing upward through caller frames) into the
+/// dump file. Linux/Android read through `/proc/self/mem`, where an unmapped
+/// guard page returns an error instead of faulting inside the handler. Other
+/// platforms leave the memory descriptor empty.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn capture_stack_memory(
+    fd: libc::c_int,
+    handles: &DumpHandles,
+    registers: Option<&CapturedRegisters>,
+) -> bool {
+    let mem_fd = MEM_FD.load(Ordering::Acquire);
+    if mem_fd < 0 {
+        return true;
+    }
+    let Some(sp) = registers.map(CapturedRegisters::sp) else {
+        return true;
+    };
+    if sp < 0x1000 {
+        return true;
+    }
+    let base = sp & !0xfff;
+    let max = handles.memory_data_size as usize;
+    let mut captured = 0usize;
+    let mut buffer = [0u8; 4096];
+    while captured < max {
+        let chunk = (max - captured).min(buffer.len());
+        let Some(address) = base.checked_add(captured as u64) else {
+            break;
+        };
+        let read = unsafe {
+            libc::pread(
+                mem_fd,
+                buffer.as_mut_ptr().cast(),
+                chunk,
+                address as libc::off_t,
+            )
+        };
+        if read <= 0 {
+            break;
+        }
+        let read = read as usize;
+        if !pwrite_all(
+            fd,
+            i64::from(handles.memory_data_rva) + captured as i64,
+            &buffer[..read],
+        ) {
+            return false;
+        }
+        captured += read;
+        if read < chunk {
+            break;
+        }
+    }
+    if captured == 0 {
+        return true;
+    }
+    let descriptor = memory_descriptor(base, captured as u32, handles.memory_data_rva);
+    pwrite_all(fd, i64::from(handles.memory_descriptor_rva), &descriptor)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn capture_stack_memory(
+    _fd: libc::c_int,
+    _handles: &DumpHandles,
+    _registers: Option<&CapturedRegisters>,
+) -> bool {
+    true
 }
 
 extern "C" fn signal_handler(
@@ -586,10 +679,15 @@ extern "C" fn signal_handler(
     }
     push_bytes(&mut buffer, &mut len, b"\n");
     let dump = write_crash_dump(signal, registers.as_ref(), address);
+    let mut crumbs = [0u8; 2048];
+    let crumbs_len = crate::util::crash::breadcrumb_async(&mut crumbs);
     let fd = SIGNAL_FD.load(Ordering::Acquire);
     if fd >= 0 {
         unsafe {
             let _ = libc::write(fd, buffer.as_ptr().cast(), len);
+            if crumbs_len > 0 {
+                let _ = libc::write(fd, crumbs.as_ptr().cast(), crumbs_len);
+            }
             let _ = libc::fsync(fd);
         }
     }
@@ -605,6 +703,9 @@ extern "C" fn signal_handler(
             let _ = libc::write(report_fd, marker.as_ptr().cast(), marker.len());
             let _ = libc::write(report_fd, buffer.as_ptr().cast(), len);
             let _ = libc::write(report_fd, dump_status.as_ptr().cast(), dump_status.len());
+            if crumbs_len > 0 {
+                let _ = libc::write(report_fd, crumbs.as_ptr().cast(), crumbs_len);
+            }
             let _ = libc::fsync(report_fd);
         }
     }
@@ -652,9 +753,20 @@ fn install_dump(crash_dir: &Path) {
         context_rva: layout.context_rva,
         context_size: layout.context_size,
         architecture,
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        memory_descriptor_rva: layout.memory_descriptor_rva,
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        memory_data_rva: layout.memory_data_rva,
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        memory_data_size: layout.memory_data_size,
     };
     if DUMP_LAYOUT.set(handles).is_ok() {
         DUMP_FD.store(fd, Ordering::Release);
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        if let Ok(memory) = std::fs::File::open("/proc/self/mem") {
+            MEM_FD.store(memory.as_raw_fd(), Ordering::Release);
+            std::mem::forget(memory);
+        }
     } else {
         unsafe {
             libc::close(fd);
@@ -673,6 +785,15 @@ pub fn discard_pending_dump() {
     if fd >= 0 {
         unsafe {
             libc::close(fd);
+        }
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        let memory_fd = MEM_FD.swap(-1, Ordering::AcqRel);
+        if memory_fd >= 0 {
+            unsafe {
+                libc::close(memory_fd);
+            }
         }
     }
     let _ = std::fs::remove_file(&handles.tmp_path);

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 const MDMP_SIGNATURE: u32 = 0x504d_444d;
 const STREAM_MODULE_LIST: u32 = 4;
+const STREAM_MEMORY_LIST: u32 = 5;
 const STREAM_EXCEPTION: u32 = 6;
 const STREAM_SYSTEM_INFO: u32 = 7;
 const PROCESSOR_ARCHITECTURE_AMD64: u16 = 9;
@@ -18,8 +19,10 @@ const CONTEXT_AMD64: u32 = 0x0010_0000;
 const CONTEXT_ARM64: u32 = 0x0040_0000;
 const MAX_MODULES: usize = 4096;
 const MAX_MODULE_NAME_BYTES: usize = 4096;
+const MAX_MEMORY_RANGES: usize = 4096;
 const MAX_REPORT_BYTES: u64 = 256 * 1024;
 const MODULE_ENTRY_BYTES: usize = 108;
+const MEMORY_DESCRIPTOR_BYTES: usize = 16;
 
 /// Entry point for `vera20k --crash-summary <crash-dir | dump-file>`.
 pub fn try_cli(args: &[OsString]) -> Option<i32> {
@@ -134,6 +137,7 @@ fn summarize_directory(dir: &Path) -> Result<String, String> {
                         | "stall"
                         | "dump_status"
                         | "dump_file"
+                        | "breadcrumb"
                 ) || line.starts_with("event=native-crash")
                     || line.starts_with("code=")
                     || line.starts_with("addr=")
@@ -201,9 +205,12 @@ struct ReportFault {
 }
 
 fn parse_report_fault(text: &str) -> Option<ReportFault> {
-    let line = text
-        .lines()
-        .find(|line| line.trim_start().starts_with("event=native-crash"))?;
+    let line = text.lines().find(|line| {
+        let line = line.trim_start();
+        line.starts_with("event=native-crash")
+            || line.starts_with("event=native-fastfail")
+            || line.starts_with("event=native-abrupt-exit")
+    })?;
     let mut code = None;
     let mut address = None;
     let mut thread_id = None;
@@ -297,6 +304,16 @@ fn summarize_dump_bytes_with_hint(
         out.push_str("exception: none (live process dump or missing exception stream)\n");
     }
     out.push_str(&format!("modules: {}\n", dump.modules.len()));
+    if !dump.memory.is_empty() {
+        let total: u64 = dump.memory.iter().map(|range| u64::from(range.size)).sum();
+        let first = dump.memory[0];
+        out.push_str(&format!(
+            "memory: {total} bytes in {} range(s) (first at 0x{:X}, {} bytes)\n",
+            dump.memory.len(),
+            first.start,
+            first.size
+        ));
+    }
     let fault_address = dump
         .exception
         .as_ref()
@@ -342,6 +359,13 @@ struct MinidumpSummary {
     processor_arch: Option<u16>,
     modules: Vec<ModuleInfo>,
     exception: Option<ExceptionInfo>,
+    memory: Vec<MemoryInfo>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct MemoryInfo {
+    start: u64,
+    size: u32,
 }
 
 #[derive(Debug)]
@@ -410,6 +434,7 @@ fn parse_minidump(data: &[u8]) -> Result<MinidumpSummary, String> {
     let mut modules_rva = None;
     let mut exception_rva = None;
     let mut system_info_rva = None;
+    let mut memory_rva = None;
     for index in 0..usize::try_from(stream_count).unwrap_or(0) {
         let entry = slice_at(directory, index * 12, 12)
             .ok_or_else(|| "stream directory entry is truncated".to_owned())?;
@@ -421,6 +446,8 @@ fn parse_minidump(data: &[u8]) -> Result<MinidumpSummary, String> {
             exception_rva = Some(rva);
         } else if stream_type == STREAM_SYSTEM_INFO && system_info_rva.is_none() {
             system_info_rva = Some(rva);
+        } else if stream_type == STREAM_MEMORY_LIST && memory_rva.is_none() {
+            memory_rva = Some(rva);
         }
     }
 
@@ -436,6 +463,10 @@ fn parse_minidump(data: &[u8]) -> Result<MinidumpSummary, String> {
         Some(rva) => parse_exception(data, rva, processor_arch),
         None => None,
     };
+    let memory = match memory_rva {
+        Some(rva) => parse_memory_ranges(data, rva)?,
+        None => Vec::new(),
+    };
     Ok(MinidumpSummary {
         stream_count,
         flags,
@@ -443,7 +474,45 @@ fn parse_minidump(data: &[u8]) -> Result<MinidumpSummary, String> {
         processor_arch,
         modules,
         exception,
+        memory,
     })
+}
+
+fn parse_memory_ranges(data: &[u8], list_rva: u32) -> Result<Vec<MemoryInfo>, String> {
+    let start = usize::try_from(list_rva).map_err(|_| "memory list offset overflows".to_owned())?;
+    let count =
+        read_u32(data, start).ok_or_else(|| "memory list header is truncated".to_owned())? as usize;
+    if count > MAX_MEMORY_RANGES {
+        return Err(format!("memory list has implausible count {count}"));
+    }
+    let entries_len = count
+        .checked_mul(MEMORY_DESCRIPTOR_BYTES)
+        .ok_or_else(|| "memory list size overflows".to_owned())?;
+    let entries_start = start
+        .checked_add(4)
+        .ok_or_else(|| "memory list offset overflows".to_owned())?;
+    let entries = slice_at(data, entries_start, entries_len)
+        .ok_or_else(|| "memory list is truncated".to_owned())?;
+    let mut ranges = Vec::with_capacity(count.min(64));
+    for index in 0..count {
+        let entry =
+            &entries[index * MEMORY_DESCRIPTOR_BYTES..(index + 1) * MEMORY_DESCRIPTOR_BYTES];
+        let range_start = read_u64(entry, 0).unwrap_or(0);
+        let size = read_u32(entry, 8).unwrap_or(0);
+        let rva = read_u32(entry, 12).unwrap_or(0);
+        if size == 0 {
+            continue;
+        }
+        let range_rva =
+            usize::try_from(rva).map_err(|_| "memory range offset overflows".to_owned())?;
+        slice_at(data, range_rva, size as usize)
+            .ok_or_else(|| "memory range data is truncated".to_owned())?;
+        ranges.push(MemoryInfo {
+            start: range_start,
+            size,
+        });
+    }
+    Ok(ranges)
 }
 
 fn parse_modules(data: &[u8], list_rva: u32) -> Result<Vec<ModuleInfo>, String> {

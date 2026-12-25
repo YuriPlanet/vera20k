@@ -11,12 +11,12 @@
 //! in the private `tests` child.
 
 mod screen;
-use super::render;
 pub(crate) use super::progress_state::{
     EarlyCountryLoading, LoadingProgressState, NativeLoadingArt, NativeLoadingProgressCadence,
-    NativeLoadingScreenState, gamemd_ftol_positive_domain,
-    loading_art_variant_from_launch_country, normalize_rgb,
+    NativeLoadingScreenState, gamemd_ftol_positive_domain, loading_art_variant_from_launch_country,
+    normalize_rgb,
 };
+use super::render;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 pub(crate) use screen::{CampaignButton, LoadingScreen};
@@ -1214,6 +1214,7 @@ fn play_startup_personal_rules(
 }
 
 pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
+    crate::util::crash::breadcrumb("loading/begin", 0);
     // Retiring the Radar FIFO can record an outgoing scenario service.
     crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
     // gamemd reaches Play_Movie only from the shell, whose own Bink loop ends
@@ -1301,7 +1302,8 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     }
     request.the_team_enabled = state
         .frontend
-        .main_menu.main_menu_shell_state()
+        .main_menu
+        .main_menu_shell_state()
         .typed_codes
         .the_team_enabled();
     let mut session = LoadingSession::from_request(request);
@@ -1344,7 +1346,10 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     // GPU allocations (SHP pages up to the texture limit). Nothing draws them
     // once loading begins and the install replaces them, so free them before
     // this load builds its own.
-    state.match_state.match_presentation.drop_outgoing_map_atlases();
+    state
+        .match_state
+        .match_presentation
+        .drop_outgoing_map_atlases();
     state.renderer.unit_frame.zshape_skips().forget_frames();
     // Release any bind groups the kept terrain layer holds on those outgoing
     // atlases and their HD twins so GPU memory actually frees before the new
@@ -1802,7 +1807,11 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
     let result = (|| -> anyhow::Result<Option<MapLoadResult>> {
         let native_theater_cache_mismatch = theater_cache_mismatch(
             state.match_state.map_meta.source().is_some(),
-            state.match_state.match_presentation.map_view().theater_name(),
+            state
+                .match_state
+                .match_presentation
+                .map_view()
+                .theater_name(),
             initial.theater_name(),
         );
         // All mid-load milestones (12..98) are emitted inside the loader; the
@@ -1879,7 +1888,8 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
         }
         let the_team_enabled = state
             .frontend
-            .main_menu.main_menu_shell_state()
+            .main_menu
+            .main_menu_shell_state()
             .typed_codes
             .the_team_enabled();
         let load_result = {
@@ -2023,9 +2033,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
             // VERA adaptation: a returning process has nobody to wait for, the
             // others left their own loading long ago and report nothing more.
             if matches!(result.scenario.startup, LoadingStartup::Network(_))
-                && !crate::app::lan_service::online_restore(
-                    state.match_state.lan_service.as_ref(),
-                )
+                && !crate::app::lan_service::online_restore(state.match_state.lan_service.as_ref())
             {
                 let native = native.expect("network load retains its source progress rows");
                 let now = (crate::app::match_runtime::frame_pacer::wall_clock_ms() >> 4) as i32;
@@ -3621,8 +3629,12 @@ pub(crate) fn present_saved_game_loading(
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     saved_games: &mut crate::app::saved_games_page::SavedGamesPage,
 ) -> anyhow::Result<bool> {
-    if !crate::app::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings)
-    {
+    if !crate::app::shell_skirmish::ensure_skirmish_shell_chrome(
+        renderer,
+        shell_art,
+        process_assets,
+        settings,
+    ) {
         anyhow::bail!("Saved-game loading dialog has no shell chrome");
     }
     let Some(output) = renderer

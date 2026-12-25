@@ -3,9 +3,10 @@
 //! Unix native signal handlers cannot allocate while handling a fatal signal.
 //! `build_template` does all allocation at install time: it lays out the
 //! header, stream directory, system info, one thread entry, the module list,
-//! an exception stream placeholder, and a context slot. The signal handler
-//! then overwrites only the exception stream, the thread id and the register
-//! context with `pwrite` before renaming the file into place.
+//! an exception stream placeholder, a context slot and one empty stack-memory
+//! range. The signal handler then overwrites only the exception stream, the
+//! thread id, the register context and (where the platform can read it safely)
+//! the stack memory range with `pwrite` before renaming the file into place.
 //!
 //! The format is the normal MDMP stream layout, so `--crash-summary` and
 //! external minidump readers can inspect Unix crash dumps the same way as the
@@ -15,13 +16,18 @@ pub const X64_CONTEXT_SIZE: usize = 0x4d0;
 pub const ARM64_CONTEXT_SIZE: usize = 0x390;
 pub const EXCEPTION_STREAM_SIZE: usize = 168;
 pub const THREAD_LIST_SIZE: usize = 4 + 48;
+pub const MEMORY_DESCRIPTOR_SIZE: usize = 16;
+pub const MEMORY_LIST_SIZE: usize = 4 + MEMORY_DESCRIPTOR_SIZE;
+/// Reserved stack snapshot range in the pre-built dump template.
+pub const STACK_MEMORY_BYTES: usize = 64 * 1024;
 const SYSTEM_INFO_SIZE: usize = 56;
 const MODULE_ENTRY_SIZE: usize = 108;
 const HEADER_SIZE: usize = 32;
 const DIRECTORY_ENTRY_SIZE: usize = 12;
-const STREAM_COUNT: usize = 4;
+const STREAM_COUNT: usize = 5;
 const STREAM_THREAD_LIST: u32 = 3;
 const STREAM_MODULE_LIST: u32 = 4;
+const STREAM_MEMORY_LIST: u32 = 5;
 const STREAM_EXCEPTION: u32 = 6;
 const STREAM_SYSTEM_INFO: u32 = 7;
 const MDMP_SIGNATURE: u32 = 0x504d_444d;
@@ -71,6 +77,11 @@ pub struct DumpLayout {
     pub context_rva: u32,
     pub context_size: u32,
     pub architecture: Architecture,
+    /// The single memory descriptor in the MemoryListStream (start/size are
+    /// written by the signal handler once the stack snapshot is captured).
+    pub memory_descriptor_rva: u32,
+    pub memory_data_rva: u32,
+    pub memory_data_size: u32,
 }
 
 pub fn build_template(
@@ -118,6 +129,19 @@ pub fn build_template(
         exception_rva,
     );
 
+    let memory_list_rva = align_to(&mut bytes, 4);
+    bytes.resize(bytes.len() + MEMORY_LIST_SIZE, 0);
+    write_u32(&mut bytes, memory_list_rva as usize, 1);
+    let memory_descriptor_rva = memory_list_rva + 4;
+    let memory_data_rva = align_to(&mut bytes, 16);
+    write_u32(
+        &mut bytes,
+        memory_descriptor_rva as usize + 12,
+        memory_data_rva,
+    );
+    bytes.resize(bytes.len() + STACK_MEMORY_BYTES, 0);
+    directory[4] = (STREAM_MEMORY_LIST, MEMORY_LIST_SIZE as u32, memory_list_rva);
+
     let context_size = architecture.context_size();
     let context_rva = if context_size > 0 {
         let rva = align_to(&mut bytes, 16);
@@ -156,7 +180,20 @@ pub fn build_template(
         context_rva,
         context_size,
         architecture,
+        memory_descriptor_rva,
+        memory_data_rva,
+        memory_data_size: STACK_MEMORY_BYTES as u32,
     }
+}
+
+/// One entry for MemoryListStream: captured stack range start, bytes actually
+/// written, and the reserved file offset holding those bytes.
+pub fn memory_descriptor(start: u64, size: u32, data_rva: u32) -> [u8; MEMORY_DESCRIPTOR_SIZE] {
+    let mut out = [0u8; MEMORY_DESCRIPTOR_SIZE];
+    write_u64(&mut out, 0, start);
+    write_u32(&mut out, 8, size);
+    write_u32(&mut out, 12, data_rva);
+    out
 }
 
 fn build_module_stream(stream_rva: u32, modules: &[DumpModule]) -> Vec<u8> {
@@ -345,12 +382,18 @@ mod tests {
         });
         bytes[layout.context_rva as usize..layout.context_rva as usize + X64_CONTEXT_SIZE]
             .copy_from_slice(&context);
+        let memory = memory_descriptor(0x7fff_0000, 64, layout.memory_data_rva);
+        bytes[layout.memory_descriptor_rva as usize
+            ..layout.memory_descriptor_rva as usize + MEMORY_DESCRIPTOR_SIZE]
+            .copy_from_slice(&memory);
+        bytes[layout.memory_data_rva as usize..layout.memory_data_rva as usize + 64].fill(0xaa);
 
         let summary = summarize_dump_bytes(&bytes).expect("summary");
         assert!(summary.contains("architecture: x86_64"));
         assert!(summary.contains("exception: code=0xC0000005 address=0x401234 tid=77"));
         assert!(summary.contains("registers: rip=0x401234 rsp=0x7FFF1234 rbp=0x7FFF5678"));
         assert!(summary.contains("modules: 1"));
+        assert!(summary.contains("memory: 64 bytes in 1 range(s) (first at 0x7FFF0000, 64 bytes)"));
         assert!(summary.contains("crash_location: vera20k+0x1234"));
     }
 

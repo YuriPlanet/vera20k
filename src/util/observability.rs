@@ -700,10 +700,9 @@ pub fn classify(snapshot: &StallSnapshot, thresholds: &Thresholds) -> Option<Sta
     } else {
         thresholds.normal
     };
-    let main_age_ns = snapshot.main_turn_age_ns.min(snapshot.main_frame_age_ns);
-    if main_age_ns <= duration_ns(threshold) {
-        return None;
-    }
+    // Independent workers are checked on their own age rather than only after
+    // the main loop stalls: the event loop can keep servicing window messages
+    // while the hand-off or simulation thread is already stuck.
     if snapshot.handoff_outstanding && snapshot.handoff_age_ns > duration_ns(threshold) {
         return Some(StallObservation {
             kind: StallKind::GpuHandoff(snapshot.handoff_stage),
@@ -731,6 +730,10 @@ pub fn classify(snapshot: &StallSnapshot, thresholds: &Thresholds) -> Option<Sta
         }
         // The main thread waits for a simulation that is still advancing or
         // has declared itself expected-long: not a stall.
+        return None;
+    }
+    let main_age_ns = snapshot.main_turn_age_ns.min(snapshot.main_frame_age_ns);
+    if main_age_ns <= duration_ns(threshold) {
         return None;
     }
     Some(StallObservation {
@@ -773,8 +776,12 @@ pub fn format_stall(snapshot: &StallSnapshot, kind: StallKind, age: Duration) ->
     } else {
         "idle".to_owned()
     };
+    let subject = match kind {
+        StallKind::MainLoop | StallKind::GpuAcquire => "main loop stalled",
+        StallKind::GpuHandoff(_) | StallKind::SimTick => "worker stalled",
+    };
     format!(
-        "main loop stalled {:.1}s ({}): frame={} tick={} phase={} handoff={} acquire={} sim={} audio={} log_seq={}",
+        "{subject} {:.1}s ({}): frame={} tick={} phase={} handoff={} acquire={} sim={} audio={} log_seq={}",
         age.as_secs_f64(),
         kind.label(),
         snapshot.frame_seq,
@@ -996,7 +1003,7 @@ fn start_native_watchdog() {
                     Some(WatchdogEvent::Recovered { kind, age }) => {
                         log::info!(
                             target: "watchdog",
-                            "main loop recovered after {:.1}s ({}): frame={} tick={} phase={}",
+                            "stall cleared after {:.1}s ({}): frame={} tick={} phase={}",
                             age.as_secs_f64(),
                             kind.label(),
                             snapshot.frame_seq,
@@ -1142,6 +1149,39 @@ mod tests {
         let line = format_stall(&snapshot, observation.kind, minutes(4));
         assert!(line.contains("gpu-handoff"));
         assert!(line.contains("stage=Present"));
+    }
+
+    #[test]
+    fn independent_thread_stalls_are_reported_while_the_main_loop_stays_fresh() {
+        let thresholds = Thresholds::default();
+        let fresh = Duration::from_millis(100);
+        let mut handoff = snapshot_stalled(fresh);
+        handoff.handoff_outstanding = true;
+        handoff.handoff_stage = HandoffStage::Submit;
+        handoff.handoff_age_ns = duration_ns(minutes(4));
+        assert_eq!(
+            classify(&handoff, &thresholds).map(|observation| observation.kind),
+            Some(StallKind::GpuHandoff(HandoffStage::Submit))
+        );
+
+        let mut sim = snapshot_stalled(fresh);
+        sim.sim_running = true;
+        sim.sim_age_ns = duration_ns(minutes(4));
+        sim.sim_progress_age_ns = duration_ns(minutes(4));
+        assert_eq!(
+            classify(&sim, &thresholds).map(|observation| observation.kind),
+            Some(StallKind::SimTick)
+        );
+
+        // Progress on the worker still clears the report even when the main
+        // loop keeps running.
+        sim.sim_progress_age_ns = duration_ns(fresh);
+        assert_eq!(classify(&sim, &thresholds), None);
+
+        // A suppressed main phase suppresses background reports too.
+        sim.main_phase = Phase::UserModal;
+        sim.sim_progress_age_ns = duration_ns(minutes(4));
+        assert_eq!(classify(&sim, &thresholds), None);
     }
 
     #[test]

@@ -49,14 +49,32 @@ MSVC UCRT 的顶层异常过滤函数 `_seh_filter_exe` 接住：只有内部 SE
 完成后在同一窗口显示压缩包路径和文件大小，不再弹出第二个消息框。捕获、`-SPAWN`
 及其他自动化启动不弹窗。辅助进程在通知崩溃中的游戏之后才显示窗口，因此异常处理
 器不会等待用户点击；辅助进程在设置目录的语言加载前启动，所以窗口使用系统语言。
-`std::process::abort()` 使用 Windows fast-fail，会绕过用户态异常处理器：下次启动
-仍能识别未正常退出，但不会生成 minidump。
+正常启动会在读取配置、启动工作池和事件循环之前创建崩溃会话、安装 panic hook、
+原生处理器与 watchdog；会话在轮转 `ra2.log` 前就已就绪，因此早期启动阶段的崩溃
+同样有报告和转储。Windows 上 C 运行库的 `abort()` 通过 UCRT 的 `SIGABRT` 分派
+进入同一套捕获流程并生成 minidump；Rust 的 `std::process::abort()` 直接走
+fast-fail，绕过用户态异常处理器，此时辅助进程在父进程以 `0xC0000409` /
+`0xC0000602` 等致命状态退出后，向 `signal.txt` 和 `report.txt` 追加
+`event=native-fastfail`（其他致命退出码记为 `native-abrupt-exit`）和
+`dump_status=unavailable`；交互式启动仍会显示崩溃窗口，但进程内存已随退出释放，
+无法为这类 fast-fail 生成 minidump。
+
+崩溃前面包屑保存在内存中的固定 32 槽环形缓冲里，记录 `startup/*`、
+`lifecycle/*`、`screen/*`、`loading/*`、`save/*`、`load/*` 等低频节点（标签为
+不超过 32 字节的 ASCII，`detail` 为整数）。`report.txt`、`hang-<n>.txt`、panic
+报告以及原生崩溃行都会附带最多最近 16 条
+`breadcrumb={"age_ms":...,"label":"...","detail":...}` 行；信号与异常处理器只从
+固定缓冲区复制，不分配内存。
 
 卡死没有异常可抓，由 watchdog 单独记录：主循环超过 10 秒无心跳（Loading 阶段超过
 60 秒，或 `sim_expected_long` 的模拟超过 30 秒）且尚未恢复时，watchdog 会在本次
 运行的崩溃目录写入 `hang-<n>.txt`（包含卡死类别 `kind`、持续时间、阶段心跳快照和
 `stall=` 行），并请求同一个预启动的辅助进程为仍在运行的游戏写全线程转储
-`hang-<n>.dmp`。同一次连续卡死只捕获一次，恢复后再次卡死会生成新的序号文件。
+`hang-<n>.dmp`。handoff 线程超过阈值仍未完成，或模拟任务超过阈值没有新的
+`sim_progress` 时，即使主循环仍在处理窗口事件，watchdog 也会按独立线程卡死分别
+报告 `gpu-handoff` / `sim-tick`（日志写 `worker stalled ...`），不再要求主循环
+先停住；Loading 阈值、`sim_expected_long` 阈值以及模态对话框、最小化等待和退出
+阶段的抑制同样作用于独立线程。同一次连续卡死只捕获一次，恢复后再次卡死会生成新的序号文件。
 单次运行最多生成 3 个卡死转储，且新转储开始前要求已有卡死转储加上单文件 64 MB
 上限不超过 128 MB；超出后只写 `hang-<n>.txt` 并记 `dump_status=skipped_run_limit`。
 辅助进程写完卡死转储后继续等待后续真正的崩溃请求；辅助进程不可用或返回失败时
@@ -80,8 +98,11 @@ Linux、macOS 与 Android 上，`SIGSEGV`、`SIGBUS`、`SIGILL`、`SIGFPE` 与 `
 记录 `dump_status=ok (minidump.dmp)`，若模板准备、写入或重命名失败则记为
 `failed` / `unavailable`。信号映射为 Windows 异常码（`0xC0000005` 访问冲突、
 `0xC0000006` 页内错误、`0xC000001D` 非法指令、`0xC0000094` 整数除零、
-`0xC0000409` fail-fast）。正常退出会删除未使用的 `minidump.tmp`。该转储不含
-栈内存和其他线程；需要完整内存转储时请使用外部调试器（例如 gdb 捕获信号后
+`0xC0000409` fail-fast）。模板为 Linux/Android 预留 64 KiB 栈区，致命信号到来时
+处理器从页对齐的栈指针起通过 `/proc/self/mem` 读取最多 64 KiB，写入转储的
+MemoryList 流并修补内存描述符；macOS 没有等价接口，转储仍只含寄存器上下文和
+模块列表。正常退出会删除未使用的 `minidump.tmp`。所有平台的 Unix 转储都不含
+其他线程的栈；需要完整内存转储时请使用外部调试器（例如 gdb 捕获信号后
 `gcore`）。`signal.txt` 还会记录 x64 或 arm64 寄存器和 Linux 主程序加载偏移
 `image_bias`；对 PIE 构建用 `addr2line`/`llvm-symbolizer` 解析 `rip` 前先减去
 `image_bias`。信号处理器记录后直接以 `128+signal` 退出，因此这些已捕获的信号
@@ -211,12 +232,26 @@ vera20k --crash-summary <崩溃目录 | dmp 文件>
 与 `hang-<n>.txt` 的关键状态行（`status`、`event`、`kind`、`stalled_s`、
 `dump_status` 及崩溃 `code`/`addr`/`tid`），并摘要目录中的每个 `.dmp`。传入
 minidump（Windows 或 Unix）时，它不依赖调试器，直接读取 MDMP 头、系统架构、
-异常流、x64 或 arm64 寄存器上下文与模块列表，输出异常码、地址、线程号，以及
-`module.dll+0xOFFSET` 形式的 `crash_location`。辅助进程写的崩溃转储可能没有异常
-流，此时目录模式会从 `report.txt` 的 `event=native-crash` 行读取 `code`/`addr`/`tid`
+异常流、x64 或 arm64 寄存器上下文与模块列表，输出异常码、地址、线程号，
+以及 `module.dll+0xOFFSET` 形式的 `crash_location`；转储带 MemoryList 流时还会
+输出 `memory: <字节数> in <段数> range(s) ...` 摘要。辅助进程写的崩溃转储可能没有异常
+流，此时目录模式会从 `report.txt` 的 `event=native-crash`（以及
+`event=native-fastfail` / `event=native-abrupt-exit`）行读取 `code`/`addr`/`tid`
 并注明来源，仍会用转储的模块列表解析地址。卡死转储没有异常流，会标注为活动进程
 转储。损坏或截断的转储会被当作错误拒绝而不会 panic；不会上传或修改任何文件。
 把输出的地址或模块偏移交给下方对应平台的本地符号化命令即可解析源码行。
+
+## 本地崩溃历史
+
+```text
+vera20k --crash-history [--limit N] [--dir <logs/crashes>] [--json]
+```
+
+`--crash-history` 只读地列出 `logs/crashes/`（或用 `--dir` 指定的目录）中最近的
+崩溃、卡死、panic 与未正常退出会话，默认显示最新 10 条，`--limit` 可取 1–100。
+每条记录给出一行摘要（时间、类型、`event`/`code`/`addr`/`tid`、挂起次数、转储文件
+与大小、运行 ID）以及崩溃目录路径；`--json` 输出同样字段的机器可读结果。正常退出
+且没有卡死记录的会话不会列出。
 
 ## 发布符号
 
