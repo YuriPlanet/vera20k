@@ -204,6 +204,21 @@ fn reserve_stores_only_spare_production_and_loads_only_at_the_pumps() {
 }
 
 #[test]
+fn a_quiet_link_is_distinct_from_an_unchecked_reserve() {
+    let mut sites = [setup()];
+    let mut stores = [reserve(7, [5, 5], 0)];
+    assert_eq!(FuelFlow::from_var(0), FuelFlow::Idle);
+    balance_reserves(&mut stores, &mut sites);
+    assert_eq!(
+        FuelFlow::from_var(stores[0].signal as i64),
+        FuelFlow::Linked
+    );
+    sites[0].powered = false;
+    balance_reserves(&mut stores, &mut sites);
+    assert_eq!(stores[0].signal, FuelFlow::Offline);
+}
+
+#[test]
 fn a_reserve_relinks_on_power_loss_capture_and_destruction() {
     let mut sites = [setup(), setup(), setup()];
     let enemy = InternedId::from_index(2);

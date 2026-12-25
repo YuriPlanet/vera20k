@@ -430,7 +430,10 @@ impl Face<'_> {
             YELLOW
         } else if g.signal == FuelFlow::Offline || (group.flight.is_some() && g.level <= 200) {
             ORANGE
-        } else if !matches!(g.signal, FuelFlow::Idle | FuelFlow::Parked) {
+        } else if !matches!(
+            g.signal,
+            FuelFlow::Idle | FuelFlow::Parked | FuelFlow::Linked
+        ) {
             GREEN
         } else if g.level <= 200 {
             ORANGE
@@ -604,10 +607,11 @@ impl Face<'_> {
             FuelFlow::Offline if reserve => ("No link", ORANGE, "Needs powered refinery nearby"),
             FuelFlow::Supplying if reserve => ("Supplying", GREEN, "Feeding refinery pumps"),
             FuelFlow::Filling if reserve => ("Storing", GREEN, "Taking refinery overflow"),
-            _ if reserve && group.gauge.is_some_and(|d| d.level == 1000) => {
+            FuelFlow::Linked if reserve && group.gauge.is_some_and(|d| d.level == 1000) => {
                 ("Full", YELLOW, "Ready for deliveries")
             }
-            _ if reserve => ("Linked", ICE, "Stores excess production"),
+            FuelFlow::Linked if reserve => ("Linked", ICE, "Stores excess production"),
+            _ if reserve => ("Starting", ICE, "Checking refinery link"),
             FuelFlow::Supplying => ("Storing", GREEN, "Filling nearby fuel storage"),
             FuelFlow::Filling => ("Refining", GREEN, "Oil Derricks boost production"),
             FuelFlow::Loading => ("Loading", GREEN, "Fuel Truck at the pumps"),

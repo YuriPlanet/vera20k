@@ -225,7 +225,7 @@ impl Refinery {
             }
             FuelFlow::Filling
         } else {
-            FuelFlow::Idle
+            FuelFlow::Linked
         };
     }
 }
@@ -445,6 +445,8 @@ pub enum FuelFlow {
     Docked,
     Returning,
     Holding,
+    /// A reserve has a powered refinery but no fuel moved this interval.
+    Linked,
 }
 
 impl FuelFlow {
@@ -461,6 +463,7 @@ impl FuelFlow {
             9 => Self::Docked,
             10 => Self::Returning,
             11 => Self::Holding,
+            12 => Self::Linked,
             _ => Self::Idle,
         }
     }

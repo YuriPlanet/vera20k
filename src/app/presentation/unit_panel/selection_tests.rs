@@ -552,6 +552,7 @@ fn fuel_buildings_have_no_mobile_orders_or_empty_tank_action() {
             FuelFlow::Filling,
             FuelFlow::OneWell,
             FuelFlow::TwoWells,
+            FuelFlow::Linked,
             FuelFlow::Supplying,
         ] {
             let g = &mut f.view.unit_panel_mut().selection.groups[0];
