@@ -876,6 +876,29 @@ impl Profile {
         profile
     }
 
+    /// An unarmed carrier with a fixed fighting crew belongs to the army
+    /// only while that crew is aboard. Empty hulls keep their production role.
+    pub(super) fn field_kind(&self, profiles: &Profiles, id: InternedId, cargo: &[InternedId]) -> Kind {
+        if self.kind != Kind::Other || !self.no_manual_enter || cargo.is_empty() {
+            return self.kind;
+        }
+        let armed = |part| profiles.part(part).is_some_and(|p| p.hits_ground() || p.hits_air());
+        let fights = if self.gunner {
+            armed(Part::Gunner(id, cargo[0]))
+        } else {
+            self.open_topped && cargo.iter().any(|&rider| armed(Part::Rider(id, rider)))
+        };
+        if !fights {
+            self.kind
+        } else if self.flies {
+            Kind::Air
+        } else if self.naval {
+            Kind::Naval
+        } else {
+            Kind::Vehicle
+        }
+    }
+
     /// In RA2 Mode, an occupiable building fires its own Primary weapon once
     /// per occupant; without a usable Primary weapon it cannot fire when
     /// occupied.
@@ -1174,13 +1197,9 @@ impl Profiles {
         let repair_kit = gunners
             .iter()
             .copied()
-            .find(|&((carrier, _), idx)| {
-                profiles[idx as usize].repairs()
-                    && by_type
-                        .get(carrier.index() as usize)
-                        .copied()
-                        .filter(|&slot| slot != MISSING_PROFILE)
-                        .is_none_or(|slot| !profiles[slot as usize].no_manual_enter)
+            .find(|&(_, idx)| {
+                let kit = &profiles[idx as usize];
+                kit.repairs() && !kit.no_manual_enter
             })
             .map(|((carrier, gunner), idx)| (carrier, gunner, idx));
 
@@ -2393,6 +2412,10 @@ pub(crate) fn toward(from: (u16, u16), to: (u16, u16), steps: i32) -> (u16, u16)
         (i32::from(from.1) + dy * steps / distance).clamp(0, i32::from(u16::MAX)) as u16,
     )
 }
+
+#[cfg(all(test, tests_sim_commander))]
+#[path = "transport_profile_tests.rs"]
+mod transport_profile_tests;
 
 #[cfg(all(test, tests_sim_commander))]
 mod tests {

@@ -4241,6 +4241,7 @@ fn fill_carriers(
                 && find(id).zip(find(to)).is_some_and(|(unit, carrier)| {
                     let reach = 2 * board_reach(state, carrier, unit);
                     distance_sq(unit.cell, carrier.cell) <= reach * reach
+                        && profiles.get(carrier.type_id).is_some_and(|p| !p.no_manual_enter)
                 })
         })
         .collect();

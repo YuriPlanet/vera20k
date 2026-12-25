@@ -228,10 +228,6 @@ pub(super) fn ferry(
             orders.move_to(state, &[transport], state.rally);
             continue;
         }
-        let free_seats = (profile.passengers - transport.passengers as i32).max(0);
-        if free_seats <= 0 {
-            continue;
-        }
         let mut load = Vec::new();
         let mut used = 0;
         for unit in &candidates {
@@ -239,13 +235,13 @@ pub(super) fn ferry(
                 continue;
             }
             let size = profiles.get(unit.type_id).map_or(1, |p| p.size);
-            if size > profile.size_limit.max(1) || used + size > free_seats {
+            if size > profile.size_limit.max(1) || used + size > profile.passengers {
                 continue;
             }
             used += size;
             load.push(unit.id);
         }
-        if load.is_empty() || used * 2 < free_seats {
+        if load.is_empty() || used * 2 < profile.passengers {
             continue;
         }
         taken.extend(load.iter().copied());
@@ -1815,13 +1811,7 @@ pub(super) fn air_drops(
         let mut loads: Vec<(Vec<u64>, i32, i32)> = to_fill
             .iter()
             .map(|lift| {
-                let cap = profiles.get(lift.type_id).map_or(0, |p| {
-                    if p.no_manual_enter {
-                        0
-                    } else {
-                        (p.passengers - lift.passengers as i32).max(0)
-                    }
-                });
+                let cap = profiles.get(lift.type_id).map_or(0, |p| p.passengers);
                 (Vec::new(), 0, cap)
             })
             .collect();
