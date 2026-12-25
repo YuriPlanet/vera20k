@@ -669,16 +669,6 @@ pub mod answered_process {
     }
 }
 
-/// Whether the Infantry NULL destination setter returns before clearing the
-/// path or running Foot's NULL arm (a human owner mid-deploy).
-pub(crate) fn infantry_null_destination_is_noop(
-    session: &ScenarioSession,
-    houses: &Houses,
-    actor: &crate::sim::game_entity::GameEntity,
-) -> bool {
-    infantry_setter_refuses(session, houses, actor)
-}
-
 /// The Infantry setter's first test (`0x0051AA49..0x0051AA7E`): a human
 /// owner's (`0x0050B730`) infantryman whose Doing is in the deploy family
 /// refuses the destination before any write.

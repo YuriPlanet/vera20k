@@ -699,7 +699,8 @@ impl Simulation {
     /// Publish an active Chronosphere warp step whose serial body only writes
     /// the owner's status and warp fields or waits on a live timer; an empty
     /// target's expired timer runs the serial `teleport_timer_check` passive
-    /// scan at its deferred commit.
+    /// scan, and State 7 replays the serial NULL destination callback and its
+    /// follow-ups at the deferred commit.
     pub(crate) fn apply_planned_chrono_warp_step(
         &mut self,
         id: u64,
@@ -742,28 +743,29 @@ impl Simulation {
                 true
             }
             TeleportStepPlan::ChronoExpireReacquire => self.teleport_timer_check(id, rules, ctx),
-            TeleportStepPlan::ChronoFinish {
-                post_delay,
-                clear_destination,
-            } => {
-                let Some(entity) = self.substrate.entities.get_mut(id) else {
-                    return false;
-                };
-                if let Some(warp) = entity.chrono_warp_mut() {
-                    warp.set_warping_in(false);
+            TeleportStepPlan::ChronoFinish { post_delay } => {
+                {
+                    let Some(entity) = self.substrate.entities.get_mut(id) else {
+                        return false;
+                    };
+                    if let Some(warp) = entity.chrono_warp_mut() {
+                        warp.set_warping_in(false);
+                    }
+                    entity.seldom.warp_in_extra_delay.keep_until(*post_delay);
+                    entity.set_archive_target(None);
                 }
-                entity.seldom.warp_in_extra_delay.keep_until(*post_delay);
-                entity.set_archive_target(None);
-                if *clear_destination {
-                    // set_unit_null_destination: the deployment refusal clears
-                    // Force_Reassign and stops the Unit's NavCom before any
-                    // Foot NULL arm.
-                    entity.seldom.setter_force_reassign.clear();
-                    entity.navigation.stop_moving();
-                }
-                if let Some(runtime) = entity
-                    .locomotor
-                    .as_mut()
+                // Serial State 7 ends with `Set_Destination(NULL)` and the
+                // wrapper's call follow-ups before `End_Chrono`; replay the
+                // same calls at the ordered commit so every owner category
+                // (deployed Unit stop, BalloonHover mission, Infantry refusal,
+                // NavCom clear) matches without duplicating their rules here.
+                self.assign_null_destination(id, rules);
+                self.apply_call_follow_ups(rules, &mut ctx.effects);
+                if let Some(runtime) = self
+                    .substrate
+                    .entities
+                    .get_mut(id)
+                    .and_then(|entity| entity.locomotor.as_mut())
                     .and_then(|locomotor| locomotor.warp_teleport_mut())
                 {
                     runtime.end_chrono();

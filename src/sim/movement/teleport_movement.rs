@@ -1368,22 +1368,17 @@ pub(crate) enum TeleportStepPlan {
     /// ordered commit runs `teleport_timer_check`, which clears WarpingIn and
     /// runs the passive scan or idle callback before advancing the state.
     ChronoExpireReacquire,
-    /// Active Chronosphere warp State 7 on a Unit whose NULL destination
-    /// assignment is a no-op, or stops moving a deployed Unit through
-    /// `Set_Destination`'s deployment refusal (`clear_destination`): latch
-    /// Phobos' post-warp freeze, drop the archive target and end the warp
-    /// runtime.
-    ChronoFinish {
-        post_delay: i32,
-        clear_destination: bool,
-    },
+    /// Active Chronosphere warp State 7: latch Phobos' post-warp freeze, drop
+    /// the archive target, run the serial NULL destination callback and its
+    /// follow-ups at the deferred commit, then end the warp runtime.
+    ChronoFinish { post_delay: i32 },
 }
 
-/// Pure classifier for an active Chronosphere warp's side-effect-free states:
-/// State 0's start and pending-state transfer, states 0/1/6 while their
-/// timer still runs, and State 7 finishing a Unit whose NULL destination
-/// assignment is a no-op (or an Infantry whose NULL destination setter
-/// refuses mid-deploy). Heavy warp states keep the serial wrapper.
+/// Classifier for an active Chronosphere warp's states: State 0's start and
+/// pending-state transfer, states 0/1/6 while their timer still runs or its
+/// expiry (ordinary advance, or deferred `teleport_timer_check` on an empty
+/// target), and State 7's deferred NULL destination callback. Heavy warp
+/// states keep the serial wrapper.
 pub(crate) fn plan_active_chrono_warp_step(
     entry: crate::sim::world::EntryReadContext<'_>,
     id: u64,
@@ -1432,57 +1427,20 @@ pub(crate) fn plan_active_chrono_warp_step(
             })
         }
         7 => {
-            let object = entry.interner.object_type(entity.type_ref(), entry.rules);
-            let (null_destination_noop, clear_destination) = match entity.category() {
-                crate::map::entities::EntityCategory::Unit => {
-                    let has_nav = entity.navigation.nav_com().is_some();
-                    let force_reassign = entity.seldom.setter_force_reassign.is_raised();
-                    if !has_nav && !force_reassign {
-                        (true, false)
-                    } else if super::track_path::unit_deployment_refuses_destination(entity)
-                        && !super::track_path::balloon_hover_keeps_nav_com_at(
-                            entry.occupancy,
-                            entry.entities,
-                            entry.interner,
-                            entry.terrain_objects,
-                            entry.terrain,
-                            entry.session.binary_frame(),
-                            id,
-                            entry.rules,
-                        )
-                    {
-                        (true, true)
-                    } else {
-                        (false, false)
-                    }
-                }
-                crate::map::entities::EntityCategory::Infantry => (
-                    super::infantry_scatter::infantry_null_destination_is_noop(
-                        entry.session,
-                        entry.houses,
-                        entity,
-                    ),
-                    false,
-                ),
-                _ => (false, false),
-            };
-            if !null_destination_noop
-                || !entity
-                    .locomotor
-                    .as_ref()
-                    .is_some_and(|locomotor| locomotor.active_kind() == LocomotorKind::Teleport)
+            if !entity
+                .locomotor
+                .as_ref()
+                .is_some_and(|locomotor| locomotor.active_kind() == LocomotorKind::Teleport)
             {
                 return None;
             }
+            let object = entry.interner.object_type(entity.type_ref(), entry.rules);
             let post_delay = super::teleport_chrono::chrono_sphere_post_delay(
                 object,
                 entry.rules,
                 warp.pending_state() != 0,
             );
-            Some(TeleportStepPlan::ChronoFinish {
-                post_delay,
-                clear_destination,
-            })
+            Some(TeleportStepPlan::ChronoFinish { post_delay })
         }
         _ => None,
     }
@@ -1585,13 +1543,9 @@ pub(crate) fn teleport_plan_matches(
         (
             TeleportStepPlan::ChronoFinish {
                 post_delay: current_post_delay,
-                clear_destination: current_clear_destination,
             },
-            TeleportStepPlan::ChronoFinish {
-                post_delay,
-                clear_destination,
-            },
-        ) => current_post_delay == *post_delay && current_clear_destination == *clear_destination,
+            TeleportStepPlan::ChronoFinish { post_delay },
+        ) => current_post_delay == *post_delay,
         (
             TeleportStepPlan::Relocate {
                 destination: current_destination,
