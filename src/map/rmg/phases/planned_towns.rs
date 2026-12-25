@@ -1,6 +1,6 @@
 //! VERA extension: planned towns, the Town Style Extra's second choice.
 //!
-//! The urban pass of `0x005A5020` grows a ragged patch of pavement, crosses
+//! The classic urban pass grows a ragged patch of pavement, crosses
 //! it with roads where its probes happen to pass and drops buildings on
 //! random cells of it, so its towns read as scattered rather than built.
 //! A planned town is laid out the way authored maps draw theirs:
@@ -61,7 +61,7 @@ const PARK_ONE_IN: i32 = 7;
 
 /// The pieces of the paved road set (`PavedRoads`) a town draws, by offset.
 /// An x-street runs along x (north-west to south-east on screen), a y-street
-/// along y. The native pass (`PlacePavedRoads @ 0x005A5B50`) uses the
+/// along y. The classic pass uses the
 /// straights, the crossing and the two T-junctions on an x-street; the
 /// others are named from their art.
 const ROAD_ALONG_X: i32 = 0;
@@ -465,7 +465,6 @@ fn found_town(
                 continue;
             };
             seed.level = level;
-            let town = grow(ctx, map, taken, seed, level, most);
             let (cx, cy) = (x + PITCH / 2, y + PITCH / 2);
             let room = map.free_in((cx - reach, cy - reach, cx + reach, cy + reach));
             let place = if first {
@@ -478,7 +477,17 @@ fn found_town(
                     .unwrap_or(0)
                     .min(i64::from(PITCH * PITCH * 16))
             };
-            let score = (town.blocks.len(), room * 4 + place);
+            let location = room * 4 + place;
+            // Growth makes no random draws. Skip it if even a full town
+            // here could not beat the current choice.
+            if best
+                .as_ref()
+                .is_some_and(|(held, _)| *held >= (most as usize, location))
+            {
+                continue;
+            }
+            let town = grow(ctx, map, taken, seed, level, most);
+            let score = (town.blocks.len(), location);
             if best.as_ref().is_none_or(|(held, _)| score > *held) {
                 best = Some((score, town));
             }
@@ -571,7 +580,7 @@ fn build_town(
             }
         }
     }
-    lay_streets(ctx, town);
+    lay_streets(ctx, map, town);
 
     let blocks = town.blocks.len();
     let (mx, my) = town.middle();
@@ -631,7 +640,7 @@ fn build_town(
         match kind {
             BlockKind::Buildings => fill_block(ctx, out, rect, away),
             BlockKind::Park => park(ctx, out, rect, tree.as_deref()),
-            BlockKind::Square => square_block(ctx, out, rect),
+            BlockKind::Square => square_block(ctx, out, rect, town.level),
         }
         if args.civilian_amount > 0 {
             people(ctx, out, rect, args.civilian_amount);
@@ -648,13 +657,13 @@ fn stamp(ctx: &mut PlannedCtx<'_>, tile: i32, origin: (i32, i32)) {
 /// crossings round the middle of a town), a T-junction, or a straight. A
 /// corner, where the set has no piece, is the T-junction whose third arm
 /// ends at once in a road end: the town's ways in.
-fn lay_streets(ctx: &mut PlannedCtx<'_>, town: &Town) {
+fn lay_streets(ctx: &mut PlannedCtx<'_>, map: &SiteMap, town: &Town) {
     let roads = ctx.ids.paved_roads;
     let ends = ctx.ids.paved_road_ends;
     // A road end past the town stands only on flat open ground at its level.
     let end_fits = |ctx: &mut PlannedCtx<'_>, x: i32, y: i32| {
         (y..y + ROAD).all(|y| {
-            ctx.grid.is_valid(x, y) && {
+            map.free_at(x, y, town.level, false) && {
                 let cell = *ctx.grid.cell_native(x, y);
                 (ctx.ids.is_open_ground(cell.tile) || ctx.ids.is_pave(cell.tile))
                     && cell.slope == 0
@@ -929,10 +938,13 @@ fn park(
     (x0, y0, x1, y1): (i32, i32, i32, i32),
     tree: Option<&str>,
 ) {
+    let mut grass = Vec::new();
     for y in y0 + 1..y1 - 1 {
         for x in x0 + 1..x1 - 1 {
             let cell = ctx.grid.cell_native_mut(x, y);
-            if ctx.ids.is_pave(cell.tile) && !cell.occupied {
+            if cell.tile == ctx.ids.pave && !cell.occupied && cell.overlay == -1 && cell.slope == 0
+            {
+                grass.push((x, y));
                 cell.tile = ctx.ids.clear;
                 cell.sub_tile = 0;
             }
@@ -954,21 +966,28 @@ fn park(
         return;
     };
     let names = &ctx.catalog.trees;
-    for y in y0 + 1..y1 - 1 {
-        for x in x0 + 1..x1 - 1 {
-            let cell = *ctx.grid.cell_native(x, y);
-            if cell.tile != ctx.ids.clear || cell.occupied || ctx.rng.uniform(0, 2) != 0 {
-                continue;
-            }
-            let name = if names.is_empty() {
-                tree.to_string()
-            } else {
-                names[ctx.rng.uniform(0, names.len() as i32 - 1) as usize].clone()
-            };
-            ctx.grid.cell_native_mut(x, y).occupied = true;
-            out.trees.push((name, x as i16, y as i16));
+    for (x, y) in grass {
+        let cell = *ctx.grid.cell_native(x, y);
+        if cell.tile != ctx.ids.clear || cell.occupied || ctx.rng.uniform(0, 2) != 0 {
+            continue;
         }
+        let name = if names.is_empty() {
+            tree.to_string()
+        } else {
+            names[ctx.rng.uniform(0, names.len() as i32 - 1) as usize].clone()
+        };
+        ctx.grid.cell_native_mut(x, y).occupied = true;
+        out.trees.push((name, x as i16, y as i16));
     }
+}
+
+/// A plaza may replace only flat, unoccupied pavement laid at the town level.
+fn plaza_cell(cell: &crate::map::rmg::grid::GridCell, pave: i32, level: i64) -> bool {
+    cell.tile == pave
+        && i64::from(cell.level) == level
+        && cell.overlay == -1
+        && cell.slope == 0
+        && !cell.occupied
 }
 
 /// The town square: the plaza pavement over the core and a monument in the
@@ -977,13 +996,34 @@ fn square_block(
     ctx: &mut PlannedCtx<'_>,
     out: &mut PlannedOutput<'_>,
     (x0, y0, x1, y1): (i32, i32, i32, i32),
+    level: i64,
 ) {
-    let plaza = ctx.ids.misc_pave + 8 + ctx.rng.uniform(0, 5);
+    let plaza = ctx
+        .ids
+        .misc_pave
+        .checked_add(8 + ctx.rng.uniform(0, 5))
+        .filter(|&tile| {
+            ctx.ids.misc_pave > 0
+                && ctx
+                    .blocks
+                    .block(tile)
+                    .is_some_and(|block| block.width == 2 && block.height == 2)
+        });
     let mut y = y0 + 1;
     while y + 2 <= y1 - 1 {
         let mut x = x0 + 1;
         while x + 2 <= x1 - 1 {
-            stamp(ctx, plaza, (x, y));
+            if let Some(tile) = plaza
+                && [(0, 0), (1, 0), (0, 1), (1, 1)]
+                    .into_iter()
+                    .all(|(dx, dy)| {
+                        ctx.grid
+                            .get(x + dx, y + dy)
+                            .is_some_and(|cell| plaza_cell(cell, ctx.ids.pave, level))
+                    })
+            {
+                stamp(ctx, tile, (x, y));
+            }
             x += 2;
         }
         y += 2;
@@ -1301,6 +1341,28 @@ mod tests {
             trees,
             grid,
         }
+    }
+
+    #[test]
+    fn a_plaza_preserves_ore_slopes_objects_and_unpaved_gaps() {
+        use crate::map::rmg::grid::GridCell;
+        let cell = GridCell {
+            tile: PAVE,
+            ..Default::default()
+        };
+        let eligible = |c| plaza_cell(&c, PAVE, i64::from(cell.level));
+        assert!(eligible(cell));
+        assert!(!eligible(GridCell { tile: 0, ..cell }));
+        assert!(!eligible(GridCell { overlay: 2, ..cell }));
+        assert!(!eligible(GridCell { slope: 1, ..cell }));
+        assert!(!eligible(GridCell {
+            occupied: true,
+            ..cell
+        }));
+        assert!(!eligible(GridCell {
+            level: cell.level + 1,
+            ..cell
+        }));
     }
 
     #[test]
