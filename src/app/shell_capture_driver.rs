@@ -598,6 +598,7 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                     &name,
                     color,
                     &text,
+                    crate::net::lan_messages::ingame::ChatScope::Unknown,
                 );
                 let rules = active_rules(
                     rules_source,

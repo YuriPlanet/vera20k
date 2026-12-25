@@ -169,6 +169,7 @@ In a match
 │   │   ├─ Display → Display Options, including Set Window Size beside Zoom (desktop)
 │   │   ├─ Gameplay → Game Options, including Connection and Game Speed in non-relay Internet matches (sent on Resume)
 │   │   ├─ General → language, menus, startup, Experimental and the audio output device in single player
+│   │   │      Experimental: New chat box【[VERA] ChatBox】, Top-left messages【[VERA] ChatBoxTopLeft】(see in-match-chat-box.md)
 │   │   ├─ Interface (single player) → radar, health bars, timers and Edit Layout
 │   │   ├─ Mouse (single player, Controls on Android) → scrolling, orders, beacons, wheel zoom and queues
 │   │   └─ Back → Game Controls from a settings tab, then the pause menu

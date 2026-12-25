@@ -306,6 +306,8 @@ pub enum NetworkSendRequest {
     Chat {
         recipients: Vec<usize>,
         text: String,
+        /// VERA's scope tag (`ChatScope`), which the chat box sorts by.
+        scope: crate::net::lan_messages::ingame::ChatScope,
     },
     /// The taunt packet `0x1D` (`0x00536350`) to these participants; `byte`
     /// is `(country << 4) | n` at packet `+0x30`.
