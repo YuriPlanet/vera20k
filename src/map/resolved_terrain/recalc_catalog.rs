@@ -7,6 +7,7 @@
 use super::build::{TileMetadata, merge_tmp_file_metadata, ordinary_variant_selection_enabled};
 use super::tubes::auto_tube_direction_from_bases;
 use super::*;
+use crate::map::retail_asset_fixes::parse_terrain_tmp;
 use crate::map::tile_variant_selector::TileVariantSelector;
 use crate::util::lookup_hash::LookupMap;
 
@@ -84,11 +85,12 @@ fn read_resident_tmp(
             tile,
             reason: format!("missing {filename}"),
         })?;
-    let tmp =
-        TmpFile::from_bytes(&bytes).map_err(|error| BridgeRecalcCatalogError::Unavailable {
+    let tmp = parse_terrain_tmp(filename, &bytes).map_err(|error| {
+        BridgeRecalcCatalogError::Unavailable {
             tile,
             reason: format!("{filename}: {error}"),
-        })?;
+        }
+    })?;
     let count = tmp.tiles.len().min(256);
     if count == 0 {
         return Err(BridgeRecalcCatalogError::Unavailable {
