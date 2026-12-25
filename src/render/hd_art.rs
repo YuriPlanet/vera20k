@@ -167,10 +167,12 @@ pub const HD_MIN_ZOOM: f32 = 1.0;
 /// drawn (and after the unit atlas uploads). While the camera is at zoom 1
 /// or in (`camera_zoom`, the world camera's zoom, [`twins_on`]) with HD art
 /// on (`hd_art_on`, `app::state::hd_art_on`), the SHP atlas hands out its HD
-/// page entries ([`SpriteAtlas::bind_hd_art`]) and the tile and overlay atlases bind their
-/// twins ([`TileAtlas::bind_hd_twin`], [`OverlayAtlas::bind_hd_twin`]); each
+/// page entries ([`SpriteAtlas::bind_hd_art`]) and the tile, overlay and bridge atlases bind
+/// their twins ([`TileAtlas::bind_hd_twin`], [`OverlayAtlas::bind_hd_twin`]); each
 /// reads a few more pack files a frame until it has them all. Otherwise
-/// every page has its 1x binding back. Voxels need no call: their HD pages
+/// every page has its 1x binding back. A twin with the pack's `objects`
+/// pictures, and the pack's ground, go on zoomed out
+/// (`hd_terrain::FAR_MIN_ZOOM`). Voxels need no call: their HD pages
 /// are bound beside the 1x ones and read by the camera's zoom
 /// (`sprite_voxel_shader.wgsl` `voxel_byte_at`).
 #[allow(clippy::too_many_arguments)]
@@ -181,18 +183,26 @@ pub fn bind_hd_twins(
     sprites: Option<&mut SpriteAtlas>,
     tiles: Option<&mut TileAtlas>,
     overlays: Option<&mut OverlayAtlas>,
+    bridges: Option<&mut super::bridge_atlas::BridgeAtlas>,
     camera_zoom: f32,
     hd_art_on: bool,
 ) {
     let on = twins_on(device, camera_zoom, hd_art_on);
+    let far = hd_art_on
+        && camera_zoom > super::hd_terrain::FAR_MIN_ZOOM
+        && !super::gpu::webgl_fallback(device);
     if let Some(sprites) = sprites {
         sprites.bind_hd_art(device, queue, batch, on);
     }
     if let Some(tiles) = tiles {
         tiles.bind_hd_twin(device, queue, batch, on);
+        tiles.update_ground(device, queue, batch, far);
     }
     if let Some(overlays) = overlays {
-        overlays.bind_hd_twin(device, queue, batch, on);
+        overlays.bind_hd_twin(device, queue, batch, on, far);
+    }
+    if let Some(bridges) = bridges {
+        bridges.bind_hd_twin(device, queue, batch, on, far);
     }
 }
 
@@ -240,34 +250,6 @@ pub fn write_twin(
     }
     super::atlas_growth::write_texels(queue, texture, origin, size, 4, texels);
     write_level_one(queue, texture, origin, size, &half_level(texels, size));
-}
-
-/// `texels` (as [`write_twin`] takes them) followed by their level 1, for
-/// [`write_twin_levels`]: made where the work can take its time, such as a
-/// pack reader thread (`hd_loader::Prepare`).
-pub fn with_half_level(mut texels: Vec<u8>, size: [u32; 2]) -> Vec<u8> {
-    let half = half_level(&texels, size);
-    texels.extend_from_slice(&half);
-    texels
-}
-
-/// [`write_twin`] of texels already followed by their level 1
-/// ([`with_half_level`]): the render thread only copies them.
-pub fn write_twin_levels(
-    queue: &wgpu::Queue,
-    texture: &wgpu::Texture,
-    origin: [u32; 2],
-    size: [u32; 2],
-    levels: &[u8],
-) {
-    let [width, height] = size;
-    let base = (width * height * 4) as usize;
-    if width == 0 || height == 0 || levels.len() != base + (width / 2 * (height / 2) * 4) as usize {
-        return;
-    }
-    let (level_zero, level_one) = levels.split_at(base);
-    super::atlas_growth::write_texels(queue, texture, origin, size, 4, level_zero);
-    write_level_one(queue, texture, origin, size, level_one);
 }
 
 /// Write `half` at level 1 under the level-0 rectangle `origin`, `size`.
@@ -780,6 +762,7 @@ impl ShpHd {
             source_indices: indices.clone(),
             width: self.side,
             height: self.side,
+            own_cover: false,
         });
         log::info!(
             "HD art page {} (sprite atlas page {atlas_page}, {}x{})",
