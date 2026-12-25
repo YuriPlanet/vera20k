@@ -13,7 +13,7 @@
 use crate::app::match_runtime::session::MatchSession;
 use crate::skirmish_launch::{MAX_SEAT_CREDITS, SeatCredits, SkirmishLaunchSession};
 
-const COMMAND: &str = "/hc";
+pub(crate) const COMMAND: &str = "/hc";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Command {
@@ -204,6 +204,9 @@ pub(super) fn summary_line(launch: &SkirmishLaunchSession, name: impl Fn(u8) -> 
 /// own, for its roster row: only a row that builds a House, and only while
 /// the same player sits there.
 pub(super) fn row_credits(launch: &SkirmishLaunchSession, row: u8) -> Option<i32> {
+    if launch.options.seat_credits.is_empty() {
+        return None;
+    }
     let (_, player) = launch
         .army_seats()
         .into_iter()

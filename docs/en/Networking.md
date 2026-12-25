@@ -1313,9 +1313,10 @@ players one amount each in seat order, `/hc -950` or `/hc +950` moves that much 
 the first of two players to the second or back, from the room's Credits, and `/hc off`
 gives everyone the room's Credits again. A player is a House: spectators are passed
 over, and players who share a start count once. The line is never sent as chat; the
-host's chat log answers it. The amounts are exact, 0 to 1,000,000, and stay when the
-room's Credits change. They belong to the seat while the same person (or an AI) sits
-there; whoever takes the seat later starts with the room's Credits. Each such player's
+host's chat log answers it. Amounts range from 0 to 1,000,000. An amount equal to
+the room's Credits follows later changes to that setting. Other amounts stay fixed
+while the same person (or an AI) occupies the seat. A new player starts with the
+room's Credits. Each such player's
 roster row shows its credits after its name, and its House starts with them in place of
 the room's Credits (`NormalizedSkirmishSlot::starting_credits`); an AI's difficulty
 bonus still comes on top, as it does on the room's Credits. A cooperative mission

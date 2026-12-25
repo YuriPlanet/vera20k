@@ -1120,7 +1120,13 @@ pub fn room_input(
             // NewEdit consumes all keyboard input while chat has focus. Escape is
             // inert there; a free Escape opens VERA's Esc menu before it gets here.
             // Enter appends CRLF before shared 5EDD00/5DE360 submission.
-            let chat = crate::ui::lan_shell::chat_key(dialogs, view.page().dialog, code, text);
+            let chat = crate::ui::lan_shell::chat_key_with_command(
+                dialogs,
+                view.page().dialog,
+                code,
+                text,
+                Some(crate::app::shell_network_setup::SEAT_CREDITS_COMMAND),
+            );
             out.effects
                 .extend(chat.map(|line| RoomEffect::Action(SetupAction::Chat(line))));
             false
