@@ -225,7 +225,17 @@ fn entry_action_with(
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) -> Option<crate::sim::world::EntryClickAction> {
     use crate::sim::world::EntryBaseAction;
-    if modifier == OrderModifier::GuardArea {
+    let ra2_unit_guard_area = modifier == OrderModifier::GuardArea
+        && rules.ra2()
+        && sim
+            .entities()
+            .get(actor_id)
+            .is_some_and(|actor| actor.category() == EntityCategory::Unit)
+        && sim
+            .entities()
+            .get(target_id)
+            .is_some_and(|target| target.category() == EntityCategory::Structure);
+    if modifier == OrderModifier::GuardArea && !ra2_unit_guard_area {
         return None;
     }
     let key = object_key_action_with(
@@ -240,7 +250,14 @@ fn entry_action_with(
     );
     let force_fire = modifier == OrderModifier::ForceFire;
     let (base, moves) = match key {
-        Some(ObjectKeyAction::ToggleSelect | ObjectKeyAction::GuardArea) => return None,
+        Some(ObjectKeyAction::ToggleSelect) => return None,
+        Some(ObjectKeyAction::GuardArea) => {
+            if ra2_unit_guard_area {
+                (EntryBaseAction::Attack, false)
+            } else {
+                return None;
+            }
+        }
         Some(ObjectKeyAction::Move) => (EntryBaseAction::Other, true),
         Some(ObjectKeyAction::NoMove) => (EntryBaseAction::Other, false),
         None => match attack_action_with(
@@ -327,23 +344,60 @@ pub(super) fn entry_orders(
         || (modifier == OrderModifier::AttackMove && force_move_key);
     if !force_move {
         let owner = cursor_owner(sim, rules, current_objects, hover.stable_id)?;
-        if action(owner).is_none()
-            && left_release(
-                sim,
-                rules,
-                attack_action_with(
+        let owner_dispatches = action(owner).is_some()
+            || if modifier == OrderModifier::GuardArea {
+                match object_key_action_with(
                     sim,
                     &control,
                     rules,
                     owner,
-                    &TargetKind::Entity(hover.stable_id),
-                    modifier == OrderModifier::ForceFire,
-                    overlay_registry,
-                )
-                .into(),
-                Some(hover.stable_id),
-            ) != LeftRelease::Dispatch
-        {
+                    hover.stable_id,
+                    Some(hover.stable_id),
+                    modifier,
+                    force_move_key,
+                ) {
+                    Some(
+                        ObjectKeyAction::GuardArea
+                        | ObjectKeyAction::Move
+                        | ObjectKeyAction::NoMove,
+                    ) => true,
+                    Some(ObjectKeyAction::ToggleSelect) => false,
+                    None => {
+                        left_release(
+                            sim,
+                            rules,
+                            attack_action_with(
+                                sim,
+                                &control,
+                                rules,
+                                owner,
+                                &TargetKind::Entity(hover.stable_id),
+                                true,
+                                overlay_registry,
+                            )
+                            .into(),
+                            Some(hover.stable_id),
+                        ) == LeftRelease::Dispatch
+                    }
+                }
+            } else {
+                left_release(
+                    sim,
+                    rules,
+                    attack_action_with(
+                        sim,
+                        &control,
+                        rules,
+                        owner,
+                        &TargetKind::Entity(hover.stable_id),
+                        modifier == OrderModifier::ForceFire,
+                        overlay_registry,
+                    )
+                    .into(),
+                    Some(hover.stable_id),
+                ) == LeftRelease::Dispatch
+            };
+        if !owner_dispatches {
             return None;
         }
     }

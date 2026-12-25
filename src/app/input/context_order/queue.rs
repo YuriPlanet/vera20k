@@ -993,18 +993,34 @@ fn queue_context_order(
         {
             // Foot's shroud wrapper takes a Foot's forced shot at a shrouded
             // Cell back.
-            // At depth a transport can still answer Enter or NoEnter. Let
-            // the same passenger rules as hover handle those receivers below
-            // before a rejected Ctrl attack can turn into click-selection.
+            // At depth a transport can still answer Enter or NoEnter. In RA2
+            // mode a Unit's building-entry arm also
+            // runs over Ctrl's Attack base action. Let the entry rules handle
+            // those receivers below before force-fire attacks the target.
             let submerged = hover.as_ref().filter(|target| {
                 force_fire && super::action::below_attack_depth(sim, target.stable_id)
+            });
+            let ra2_structure_target = hover.as_ref().filter(|target| {
+                force_fire
+                    && resources.rules.ra2()
+                    && sim
+                        .entities()
+                        .get(target.stable_id)
+                        .is_some_and(|e| e.category() == EntityCategory::Structure)
             });
             let receivers: Vec<u64> = selected_ids
                 .iter()
                 .copied()
                 .filter(|&id| !(cell_shot && foot_shrouded(id)))
                 .filter(|&id| {
-                    !submerged.is_some_and(|target| {
+                    let target = submerged.or_else(|| {
+                        ra2_structure_target.filter(|_| {
+                            sim.entities()
+                                .get(id)
+                                .is_some_and(|e| e.category() == EntityCategory::Unit)
+                        })
+                    });
+                    !target.is_some_and(|target| {
                         super::hovered_entry_action(
                             sim,
                             &control,
@@ -1275,7 +1291,8 @@ fn queue_context_order(
             // unarmed receiver; the objects they leave take the force-move or
             // the forced click below.
             let mut consumed_entry_action = false;
-            if (context_actions_enabled || force_move || force_fire)
+            let ra2_guard_entry = modifier == OrderModifier::GuardArea && resources.rules.ra2();
+            if (context_actions_enabled || force_move || force_fire || ra2_guard_entry)
                 && let Some(target) = hover.as_ref()
                 && let Some(orders) = entry_orders(
                     sim,
