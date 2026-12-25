@@ -1512,7 +1512,7 @@ pub(super) fn load_tile_metadata(
         mark_invalid_subtile_metadata(&mut metadata, terrain_rules);
         return metadata;
     };
-    let Ok(tmp) = TmpFile::from_bytes(&bytes) else {
+    let Ok(tmp) = crate::map::retail_asset_fixes::parse_terrain_tmp(filename, &bytes) else {
         mark_invalid_subtile_metadata(&mut metadata, terrain_rules);
         return metadata;
     };

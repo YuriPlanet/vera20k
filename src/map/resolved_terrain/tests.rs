@@ -205,6 +205,7 @@ pub fn make_map(
 mod cliff_back_tests;
 mod grid_allocation_tests;
 mod overlay_land_tests;
+mod road_slope_tests;
 mod tile_anims_tests;
 mod tile_presentation_tests;
 mod tubes_tests;
