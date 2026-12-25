@@ -561,7 +561,7 @@ fn write_crash_dump(
 /// the faulting stack pointer, growing upward through caller frames) into the
 /// dump file. Linux/Android read through `/proc/self/mem`, where an unmapped
 /// guard page returns an error instead of faulting inside the handler. Other
-/// platforms leave the memory descriptor empty.
+/// platforms leave the template's MemoryListStream count at 0.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn capture_stack_memory(
     fd: libc::c_int,
@@ -615,7 +615,12 @@ fn capture_stack_memory(
         return true;
     }
     let descriptor = memory_descriptor(base, captured as u32, handles.memory_data_rva);
-    pwrite_all(fd, i64::from(handles.memory_descriptor_rva), &descriptor)
+    if !pwrite_all(fd, i64::from(handles.memory_descriptor_rva), &descriptor) {
+        return false;
+    }
+    // Publish the reserved descriptor only after its bytes are in the file.
+    let count = 1u32.to_le_bytes();
+    pwrite_all(fd, i64::from(handles.memory_descriptor_rva - 4), &count)
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "android")))]

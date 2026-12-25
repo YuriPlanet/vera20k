@@ -534,6 +534,8 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
     ("app/system_dialog.rs", "Atomic*", 2, PANIC_HOOK),
     ("app/system_dialog.rs", "Mutex", 1, PANIC_HOOK),
     ("app/system_dialog.rs", "OnceLock", 1, PANIC_HOOK),
+    // Process-unique class names keep the crash and hang helper windows distinct.
+    ("app/system_dialog/native_crash.rs", "Atomic*", 1, SERIAL),
     ("asset_tools/canvas.rs", "OnceLock", 1, BUILT_ONCE),
     ("audio/events.rs", "Once", 1, LOG_ONCE),
     ("audio/speaker_gate.rs", "Atomic*", 1, PROCESS_OUTPUT),

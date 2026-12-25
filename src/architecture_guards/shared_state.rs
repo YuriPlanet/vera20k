@@ -320,7 +320,7 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "util/observability.rs",
-        8,
+        9,
         "never looks a cell up: the watchdog thread reads heartbeat atomics and \
          writes stall diagnostics",
     ),

@@ -544,6 +544,8 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "net/udp.rs",
                 "net/web_socket.rs",
                 "util/crash/mod.rs",
+                "util/crash/breadcrumbs.rs",
+                "util/crash/unix.rs",
                 "util/diagnostics/events.rs",
                 "util/diagnostics/export.rs",
                 "util/logging.rs",
@@ -612,6 +614,8 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 // Old log archives are pruned by sorted name; crash reports and
                 // diagnostic exports also sort their own directory listings.
                 "util/crash/mod.rs",
+                "util/crash/analysis.rs",
+                "util/crash/history.rs",
                 "util/diagnostics/export.rs",
                 "util/logging.rs",
                 // Mod package staging: the game-root check asks whether any

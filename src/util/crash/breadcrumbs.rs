@@ -17,6 +17,7 @@ const MAX_LINE_BYTES: usize = 128;
 
 struct Slot {
     seq: AtomicU32,
+    record_seq: AtomicU32,
     at_ms: AtomicU32,
     label: [AtomicU8; MAX_LABEL_BYTES],
     len: AtomicU8,
@@ -27,6 +28,7 @@ impl Slot {
     const fn new() -> Self {
         Self {
             seq: AtomicU32::new(0),
+            record_seq: AtomicU32::new(0),
             at_ms: AtomicU32::new(0),
             label: [const { AtomicU8::new(0) }; MAX_LABEL_BYTES],
             len: AtomicU8::new(0),
@@ -41,6 +43,7 @@ static WRITE_LOCK: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Clone, Copy)]
 struct RawBreadcrumb {
+    seq: u32,
     at_ms: u32,
     len: u8,
     detail: u32,
@@ -50,6 +53,7 @@ struct RawBreadcrumb {
 impl RawBreadcrumb {
     const fn empty() -> Self {
         Self {
+            seq: 0,
             at_ms: 0,
             len: 0,
             detail: 0,
@@ -116,6 +120,12 @@ fn copy_label(parts: &[&str], out: &mut [u8; MAX_LABEL_BYTES]) -> usize {
 }
 
 fn record_parts(parts: &[&str], detail: u32) {
+    record_parts_at(parts, detail, None);
+}
+
+/// `at_ms` overrides the wall clock only in tests; production passes `None`
+/// so the timestamp is taken while holding the writer lock.
+fn record_parts_at(parts: &[&str], detail: u32, at_ms: Option<u32>) {
     let mut label = [0u8; MAX_LABEL_BYTES];
     let len = copy_label(parts, &mut label);
     if len == 0 {
@@ -143,7 +153,8 @@ fn record_parts(parts: &[&str], detail: u32) {
     // Seqlock: odd means this slot is being rewritten.
     slot.seq
         .store(previous.wrapping_add(1) | 1, Ordering::Relaxed);
-    let at_ms = now_ms() as u32;
+    let at_ms = at_ms.unwrap_or_else(|| now_ms() as u32);
+    slot.record_seq.store(seq, Ordering::Relaxed);
     slot.at_ms.store(at_ms, Ordering::Relaxed);
     for (index, value) in label.iter().enumerate() {
         slot.label[index].store(*value, Ordering::Relaxed);
@@ -170,6 +181,7 @@ fn read_slot(slot: &Slot) -> Option<RawBreadcrumb> {
     if before == 0 || before & 1 != 0 {
         return None;
     }
+    let record_seq = slot.record_seq.load(Ordering::Relaxed);
     let at_ms = slot.at_ms.load(Ordering::Relaxed);
     let len = slot.len.load(Ordering::Relaxed);
     let detail = slot.detail.load(Ordering::Relaxed);
@@ -183,6 +195,7 @@ fn read_slot(slot: &Slot) -> Option<RawBreadcrumb> {
         return None;
     }
     Some(RawBreadcrumb {
+        seq: record_seq,
         at_ms,
         len,
         detail,
@@ -199,11 +212,13 @@ fn collect_raw() -> ([RawBreadcrumb; MAX_BREADCRUMBS], usize) {
             count += 1;
         }
     }
-    // Insertion sort by at_ms; at most 32 entries.
+    // Insertion sort by record sequence; at most 32 entries. Timestamps can
+    // repeat within one millisecond or jump backwards, while sequence numbers
+    // keep the true write order across those cases.
     for index in 1..count {
         let current = raw[index];
         let mut hole = index;
-        while hole > 0 && raw[hole - 1].at_ms > current.at_ms {
+        while hole > 0 && (current.seq.wrapping_sub(raw[hole - 1].seq) as i32) < 0 {
             raw[hole] = raw[hole - 1];
             hole -= 1;
         }
@@ -318,6 +333,23 @@ mod tests {
         let lines = format_lines();
         assert!(lines.contains("breadcrumb={\"age_ms\":"));
         assert!(lines.contains("\"label\":\"screen/main_menu\",\"detail\":3}"));
+    }
+
+    #[test]
+    fn ordering_uses_sequence_number_for_equal_times_and_clock_rollback() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        record_parts_at(&["test/order-a"], 1, Some(1_000));
+        record_parts_at(&["test/order-b"], 2, Some(1_000));
+        record_parts_at(&["test/order-c"], 3, Some(500));
+        let entries = snapshot();
+        let position = |label: &str| {
+            entries
+                .iter()
+                .position(|entry| entry.label == label)
+                .expect(label)
+        };
+        assert!(position("test/order-a") < position("test/order-b"));
+        assert!(position("test/order-b") < position("test/order-c"));
     }
 
     #[test]

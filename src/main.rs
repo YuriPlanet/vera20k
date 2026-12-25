@@ -130,6 +130,7 @@ fn run() -> Result<i32> {
     }
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     if args.iter().any(|arg| arg == "--crash-history") {
+        let _app_bundle = vera20k::app::app_bundle::enter_data_folder();
         return Ok(vera20k::util::crash::history::try_cli(&args).unwrap_or(2));
     }
     // `--export-diagnostics` reads what the game already wrote under logs/.

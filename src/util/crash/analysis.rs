@@ -292,19 +292,21 @@ fn summarize_dump_bytes_with_hint(
             None => {}
         }
     } else if let Some(fault) = report_fault {
-        let thread = fault
+        let tid_suffix = fault
             .thread_id
             .map(|thread_id| format!(" tid={thread_id}"))
             .unwrap_or_default();
         out.push_str(&format!(
-            "exception: code={} address=0x{:X}{thread} (from report.txt; dump has no exception stream)\n",
+            "exception: code={} address=0x{:X}{tid_suffix} (from report.txt; dump has no exception stream)\n",
             fault.code, fault.address
         ));
     } else {
         out.push_str("exception: none (live process dump or missing exception stream)\n");
     }
     out.push_str(&format!("modules: {}\n", dump.modules.len()));
-    if !dump.memory.is_empty() {
+    if let Some(error) = &dump.memory_error {
+        out.push_str(&format!("memory: unreadable ({error})\n"));
+    } else if !dump.memory.is_empty() {
         let total: u64 = dump.memory.iter().map(|range| u64::from(range.size)).sum();
         let first = dump.memory[0];
         out.push_str(&format!(
@@ -360,6 +362,7 @@ struct MinidumpSummary {
     modules: Vec<ModuleInfo>,
     exception: Option<ExceptionInfo>,
     memory: Vec<MemoryInfo>,
+    memory_error: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -463,9 +466,12 @@ fn parse_minidump(data: &[u8]) -> Result<MinidumpSummary, String> {
         Some(rva) => parse_exception(data, rva, processor_arch),
         None => None,
     };
-    let memory = match memory_rva {
-        Some(rva) => parse_memory_ranges(data, rva)?,
-        None => Vec::new(),
+    let (memory, memory_error) = match memory_rva {
+        Some(rva) => match parse_memory_ranges(data, rva) {
+            Ok(ranges) => (ranges, None),
+            Err(error) => (Vec::new(), Some(error)),
+        },
+        None => (Vec::new(), None),
     };
     Ok(MinidumpSummary {
         stream_count,
@@ -475,6 +481,7 @@ fn parse_minidump(data: &[u8]) -> Result<MinidumpSummary, String> {
         modules,
         exception,
         memory,
+        memory_error,
     })
 }
 
@@ -654,10 +661,10 @@ mod tests {
     }
 
     fn synthetic_minidump(address: u64, code: u32, tid: u32) -> Vec<u8> {
-        let mut data = vec![0u8; 32 + 2 * 12];
+        let mut data = vec![0u8; 32 + 3 * 12];
         put_u32(&mut data, 0, MDMP_SIGNATURE);
         put_u32(&mut data, 4, 0xa793);
-        put_u32(&mut data, 8, 2);
+        put_u32(&mut data, 8, 3);
         put_u32(&mut data, 12, 32);
         put_u32(&mut data, 20, 1234);
         put_u64(&mut data, 24, 0x1020);
@@ -705,11 +712,29 @@ mod tests {
     fn summarizes_an_x64_crash_dump_with_module_offset() {
         let data = synthetic_minidump(0x1_4000_1234, 0xc000_0005, 42);
         let summary = summarize_dump_bytes(&data).expect("summary");
-        assert!(summary.contains("streams=2 flags=0x1020 timestamp=1234"));
+        assert!(summary.contains("streams=3 flags=0x1020 timestamp=1234"));
         assert!(summary.contains("exception: code=0xC0000005 address=0x140001234 tid=42"));
         assert!(summary.contains("registers: rip=0x140001234 rsp=0x7FF1234 rbp=0x7FF5678"));
         assert!(summary.contains("modules: 1"));
         assert!(summary.contains("crash_location: vera20k.exe+0x1234"));
+    }
+
+    #[test]
+    fn malformed_memory_list_keeps_the_exception_and_module_summary() {
+        let mut data = synthetic_minidump(0x1_4000_1234, 0xc000_0005, 42);
+        let memory_list_rva = data.len() as u32;
+        push_u32(&mut data, 5000);
+        let entry = 32 + 2 * 12;
+        put_u32(&mut data, entry, STREAM_MEMORY_LIST);
+        put_u32(&mut data, entry + 4, 4);
+        put_u32(&mut data, entry + 8, memory_list_rva);
+
+        let summary = summarize_dump_bytes(&data).expect("summary");
+        assert!(summary.contains("exception: code=0xC0000005 address=0x140001234 tid=42"));
+        assert!(summary.contains("modules: 1"));
+        assert!(summary.contains("crash_location: vera20k.exe+0x1234"));
+        assert!(summary.contains("memory: unreadable (memory list has implausible count 5000)"));
+        assert!(!summary.contains("\n  unreadable:"));
     }
 
     #[test]

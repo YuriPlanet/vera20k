@@ -121,6 +121,23 @@ fn read_preview(path: &Path) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
+/// Prefer the crash dump; among hang dumps choose the highest numeric sequence
+/// instead of depending on `read_dir` order.
+fn dump_rank(name: &str) -> (u8, u64) {
+    if name == "minidump.dmp" {
+        return (2, 0);
+    }
+    if let Some(sequence) = name
+        .strip_prefix("hang-")
+        .and_then(|rest| rest.strip_suffix(".dmp"))
+        .filter(|rest| !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|rest| rest.parse::<u64>().ok())
+    {
+        return (1, sequence);
+    }
+    (0, 0)
+}
+
 fn parse_entry(dir: &Path) -> Option<HistoryEntry> {
     let run_id = dir.file_name()?.to_string_lossy().into_owned();
     let report = read_preview(&dir.join("report.txt"));
@@ -171,16 +188,15 @@ fn parse_entry(dir: &Path) -> Option<HistoryEntry> {
             }
             if name.ends_with(".dmp") {
                 let size = entry.metadata().map(|meta| meta.len()).unwrap_or(0);
-                let better = match &dump_file {
-                    None => true,
-                    Some(existing) => {
-                        name == "minidump.dmp"
-                            || (existing != "minidump.dmp" && name.starts_with("hang-"))
+                if size > 0 {
+                    let rank = dump_rank(&name);
+                    let better = dump_file
+                        .as_deref()
+                        .is_none_or(|existing| rank > dump_rank(existing));
+                    if better {
+                        dump_file = Some(name);
+                        dump_bytes = size;
                     }
-                };
-                if better && size > 0 {
-                    dump_file = Some(name);
-                    dump_bytes = size;
                 }
             }
         }
@@ -199,10 +215,10 @@ fn parse_entry(dir: &Path) -> Option<HistoryEntry> {
         }
     } else if event == "panic" || status == "panic" {
         "panic"
-    } else if status == "unclean" {
-        "unclean"
     } else if hang_count > 0 {
         "hang"
+    } else if status == "unclean" {
+        "unclean"
     } else {
         return None;
     };
@@ -456,6 +472,33 @@ mod tests {
         assert!(json.contains("\"shown\":3"), "{json}");
         assert!(json.contains("\"kind\":\"hang\""), "{json}");
         assert!(json.contains("\"event\":\"native-crash\""), "{json}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn unclean_hang_keeps_hang_kind_and_picks_the_latest_numbered_dump() {
+        let root = fixture_root("hang-dumps");
+        let run = root.join("ra2-20261225T050000Z-6");
+        write(
+            &run.join("report.txt"),
+            "started_at=2026-12-25T05:00:00Z\nstatus=unclean\nevent=running\n",
+        );
+        write(&run.join("hang-2.txt"), "status=hang\n");
+        write(&run.join("hang-10.txt"), "status=hang\n");
+        fs::write(run.join("hang-2.dmp"), vec![0u8; 222]).unwrap();
+        fs::write(run.join("hang-10.dmp"), vec![0u8; 333]).unwrap();
+
+        let entries = collect(&root).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].kind, "hang");
+        assert_eq!(entries[0].hang_count, 2);
+        assert_eq!(entries[0].dump_file.as_deref(), Some("hang-10.dmp"));
+        assert_eq!(entries[0].dump_bytes, 333);
+
+        fs::write(run.join("minidump.dmp"), vec![0u8; 444]).unwrap();
+        let entries = collect(&root).unwrap();
+        assert_eq!(entries[0].dump_file.as_deref(), Some("minidump.dmp"));
+        assert_eq!(entries[0].dump_bytes, 444);
         let _ = fs::remove_dir_all(&root);
     }
 

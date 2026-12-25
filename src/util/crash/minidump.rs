@@ -3,10 +3,12 @@
 //! Unix native signal handlers cannot allocate while handling a fatal signal.
 //! `build_template` does all allocation at install time: it lays out the
 //! header, stream directory, system info, one thread entry, the module list,
-//! an exception stream placeholder, a context slot and one empty stack-memory
-//! range. The signal handler then overwrites only the exception stream, the
-//! thread id, the register context and (where the platform can read it safely)
-//! the stack memory range with `pwrite` before renaming the file into place.
+//! an exception stream placeholder, a context slot and one reserved
+//! stack-memory range. The signal handler then overwrites only the exception
+//! stream, the thread id, the register context and (where the platform can
+//! read it safely) the stack memory range and its MemoryListStream count with
+//! `pwrite` before renaming the file into place. Without stack capture the
+//! MemoryListStream count stays 0.
 //!
 //! The format is the normal MDMP stream layout, so `--crash-summary` and
 //! external minidump readers can inspect Unix crash dumps the same way as the
@@ -77,8 +79,9 @@ pub struct DumpLayout {
     pub context_rva: u32,
     pub context_size: u32,
     pub architecture: Architecture,
-    /// The single memory descriptor in the MemoryListStream (start/size are
-    /// written by the signal handler once the stack snapshot is captured).
+    /// The single reserved memory descriptor in the MemoryListStream
+    /// (start/size are written by the signal handler once the stack snapshot
+    /// is captured, followed by count 1 at `memory_descriptor_rva - 4`).
     pub memory_descriptor_rva: u32,
     pub memory_data_rva: u32,
     pub memory_data_size: u32,
@@ -131,7 +134,7 @@ pub fn build_template(
 
     let memory_list_rva = align_to(&mut bytes, 4);
     bytes.resize(bytes.len() + MEMORY_LIST_SIZE, 0);
-    write_u32(&mut bytes, memory_list_rva as usize, 1);
+    // Count stays 0 until the handler publishes a captured stack range.
     let memory_descriptor_rva = memory_list_rva + 4;
     let memory_data_rva = align_to(&mut bytes, 16);
     write_u32(
@@ -387,6 +390,7 @@ mod tests {
             ..layout.memory_descriptor_rva as usize + MEMORY_DESCRIPTOR_SIZE]
             .copy_from_slice(&memory);
         bytes[layout.memory_data_rva as usize..layout.memory_data_rva as usize + 64].fill(0xaa);
+        write_u32(&mut bytes, layout.memory_descriptor_rva as usize - 4, 1);
 
         let summary = summarize_dump_bytes(&bytes).expect("summary");
         assert!(summary.contains("architecture: x86_64"));
@@ -432,5 +436,6 @@ mod tests {
         assert!(summary.contains("exception: code=0xC000001D address=0x100000088 tid=9"));
         assert!(summary.contains("registers: pc=0x100000088 sp=0x2000 lr=0x1000 fp=0x100"));
         assert!(summary.contains("crash_location: vera20k.exe+0x88"));
+        assert!(!summary.contains("memory:"));
     }
 }
