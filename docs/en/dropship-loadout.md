@@ -254,6 +254,9 @@ Name=Dropship landing
 1=8,2        ; unload; the dropship leaves the team, the units stay
 ```
 
+The dropship lands on the waypoint while that cell is free. When a building or a
+wall stands there, or no land unit could, it lands on free ground near it.
+
 The team type names the house whose loadout it carries: each house's own
 dropships carry that house's loadout. In skirmish use `<Player @ A>` and so
 on; in a campaign use the player's country.
