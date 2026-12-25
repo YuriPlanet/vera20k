@@ -22,7 +22,7 @@ use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_cursor::ShellCursorContext;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::input::controller::{
-    ControllerPage, Layout, MAPPING_ROWS, MAPPING_VISIBLE, Tab, action_label, keyboard_link,
+    ControllerPage, Layout, MAPPING_VISIBLE, Tab, action_label, keyboard_link,
 };
 use crate::app::input::menus_state::MatchMenusState;
 use crate::app::input::state::MatchInputState;
@@ -34,7 +34,7 @@ use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::i18n::tr;
 use crate::render::batch::SpriteInstance;
-use crate::render::bit_font::BitFont;
+use crate::render::bit_font::{BitFont, TextWeight};
 use crate::render::shell_paint::{self, ModalButton, ModalDepths};
 use crate::render::shell_text::{ShellTextDraw, TextRect, draw_in_rect_scaled};
 use crate::render::skirmish_shell_chrome::SkirmishShellChromeAtlas;
@@ -241,6 +241,7 @@ impl Paint<'_> {
                 Some((&caption, true)),
                 look,
                 l.scale,
+                TextWeight::Bold,
             );
             if stick == page.selected {
                 push_rect_outline(
@@ -269,6 +270,7 @@ impl Paint<'_> {
                 None,
                 look,
                 l.scale,
+                TextWeight::Regular,
             );
             let dark = OWNERDRAW_BEVEL_DARK_RGB_FROM_PACKED_00807A68;
             self.rect(

@@ -458,7 +458,7 @@ pub fn action_label(index: usize, strings: &Strings) -> String {
     }
     for (prefix, text) in [("Create", "VERA:PadCreate"), ("Select", "VERA:PadSelect")] {
         if let Some(number) = key.strip_prefix(prefix) {
-            return crate::i18n::tr_fill(text, &[("number", number)]);
+            return crate::i18n::tr_fill(text, &[("number", &number)]);
         }
     }
     crate::i18n::tr(&format!("VERA:Pad{key}"))
