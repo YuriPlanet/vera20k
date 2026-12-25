@@ -14,8 +14,8 @@ use grouped::{GroupKey, GroupShape};
 use harvest::{emit_harvest_overlay, harvest_arm_screen_position, harvest_overlay};
 use shadows::{
     GroundShadowDraw, LiftedShadowParts, TurretShadowKeys, aircraft_draw_shadow,
-    emit_aircraft_shadow_sprite, emit_lifted_unit_shadow, locomotor_shadow_uncached,
-    model_shadow_draw, prepare_ground_unit_shadow,
+    carried_shadow_offset_y, emit_aircraft_shadow_sprite, emit_lifted_unit_shadow,
+    locomotor_shadow_uncached, model_shadow_draw, prepare_ground_unit_shadow_with_offset,
 };
 #[cfg(all(test, tests_app_presentation_instances))]
 use shadows::{has_lifted_unit_shadow, lifted_unit_shadow_pose};
@@ -1092,13 +1092,7 @@ pub(crate) fn unit_visitor<'a>(
                 } else if matches!(body, BodyDraw::Pose(_)) {
                     body = BodyDraw::Composite;
                 }
-                // RESIDUAL: a carried cargo draws no shadow. Natively its
-                // DrawVoxelBody draws one 14 pixels above its body point
-                // (`0x0073C36C`), lower again over a bridge cell it is not on
-                // (`0x0073C3B9..0x0073C41B`). Trigger: any tote. Effect: no dark
-                // shape behind the carried vehicle, which mostly covers it.
-                let no_shadow =
-                    carried.is_some() || object_type.is_some_and(|object| object.no_shadow);
+                let no_shadow = object_type.is_some_and(|object| object.no_shadow);
                 let type_str = type_name.as_ref();
                 // The type whose `NoSpawnAlt=` picked this draw, for the
                 // `%sWO` picture and declared-model lookups below.
@@ -1201,6 +1195,12 @@ pub(crate) fn unit_visitor<'a>(
                 let [center_x, center_y] = match carried {
                     Some(carried) => carried_body_point(carried.point, entity),
                     None => [sx, sy],
+                };
+                let carried_shadow_y = if carried.is_some() {
+                    let shadow_xyz = light_at.map_or(geometry.xyz, |c| [c.x, c.y, c.z]);
+                    carried_shadow_offset_y(entity, terrain, shadow_xyz)
+                } else {
+                    0.0
                 };
 
                 let body_point = geometry.body_point([center_x, center_y]);
@@ -1513,6 +1513,7 @@ pub(crate) fn unit_visitor<'a>(
                 // including the retained stencil. Only a subsequent draw
                 // with the same identity can bypass the part lookups.
                 let to_learn = if groups.is_some()
+                    && carried.is_none()
                     && declared_model.is_none()
                     && same_rules
                     && model.fixed_gun
@@ -1570,7 +1571,7 @@ pub(crate) fn unit_visitor<'a>(
                         unit_depth.z_adjust,
                         body_facing,
                         shadow_slope,
-                        [center_x, center_y],
+                        [center_x, center_y + carried_shadow_y],
                     );
                     super::model_units::emit_model_unit(
                         scene,
@@ -1682,6 +1683,7 @@ pub(crate) fn unit_visitor<'a>(
                         images,
                         pictures,
                         no_shadow,
+                        carried_shadow_y,
                         &geometry,
                         unit_depth,
                         drawer,
@@ -1752,7 +1754,7 @@ pub(crate) fn unit_visitor<'a>(
                             high_terrain,
                         );
                         let voxel_adjust = unit_depth.z_adjust as f32;
-                        let ground_shadow = prepare_ground_unit_shadow(
+                        let ground_shadow = prepare_ground_unit_shadow_with_offset(
                             poses,
                             images.flushes(),
                             atlas,
@@ -1763,6 +1765,7 @@ pub(crate) fn unit_visitor<'a>(
                             no_shadow,
                             slope_state,
                             band,
+                            carried_shadow_y,
                             [(
                                 entry,
                                 texture_source,
@@ -1779,7 +1782,7 @@ pub(crate) fn unit_visitor<'a>(
                                 slope_state,
                                 render_pose.angles,
                             ),
-                            anchor: [center_x, center_y],
+                            anchor: [center_x, center_y + carried_shadow_y],
                             depth,
                             voxel_adjust,
                             draw_state,
@@ -2971,6 +2974,7 @@ fn emit_turret_unit_sprites(
     images: &mut VoxelImageCache,
     pictures: Option<(ShpSpriteEntry, Option<ShpSpriteEntry>)>,
     no_shadow: bool,
+    shadow_offset_y: f32,
     geometry: &VehicleGeometry,
     unit_depth: UnitDepth,
     drawer: VoxelDrawer,
@@ -3125,7 +3129,7 @@ fn emit_turret_unit_sprites(
     };
     let turret_layers = [resolve(first), resolve(second)];
     let turret_layers = || turret_layers.iter().flatten().copied();
-    let ground_shadow = prepare_ground_unit_shadow(
+    let ground_shadow = prepare_ground_unit_shadow_with_offset(
         poses,
         images.flushes(),
         atlas,
@@ -3136,6 +3140,7 @@ fn emit_turret_unit_sprites(
         no_shadow,
         slope_state,
         band,
+        shadow_offset_y,
         body_entry_opt
             .into_iter()
             .map(|(entry, source)| (entry, source, [0.0, 0.0]))
@@ -3158,7 +3163,7 @@ fn emit_turret_unit_sprites(
         drawer,
         posed: ground_pose.is_some(),
         shadow_uncached,
-        anchor: [center_x, center_y],
+        anchor: [center_x, center_y + shadow_offset_y],
         depth: entity_depth,
         voxel_adjust,
         draw_state,

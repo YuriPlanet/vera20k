@@ -25,6 +25,7 @@ pub(super) enum GroundUnitShadow {
 
 /// Prepare the body-masked ground-unit shadow for `entity` from its emitted
 /// `parts`, returning `None` when no ground shadow should draw.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn prepare_ground_unit_shadow(
     pose_cache: &mut VxlPoseFrameCache,
     flushes: u32,
@@ -38,6 +39,40 @@ pub(super) fn prepare_ground_unit_shadow(
     band: EntityDrawBand,
     parts: impl IntoIterator<Item = (UnitSpriteEntry, UnitTextureSource, [f32; 2]), IntoIter: Clone>,
 ) -> Option<(GroundUnitShadow, UnitSpriteKey)> {
+    prepare_ground_unit_shadow_with_offset(
+        pose_cache,
+        flushes,
+        atlas,
+        entity,
+        type_id,
+        body_facing,
+        shadow_slope,
+        no_shadow,
+        slope,
+        band,
+        0.0,
+        parts,
+    )
+}
+
+/// Like [`prepare_ground_unit_shadow`], with an additional Y offset from the
+/// unit's body point to its shadow anchor (used for carried cargo whose shadow
+/// sits above its lowered body point or drops over a bridge cell).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare_ground_unit_shadow_with_offset(
+    pose_cache: &mut VxlPoseFrameCache,
+    flushes: u32,
+    atlas: &crate::render::unit_atlas::UnitAtlas,
+    entity: &ObjectRecord,
+    type_id: &str,
+    body_facing: u8,
+    shadow_slope: u8,
+    no_shadow: bool,
+    slope: UnitRenderSlopeState,
+    band: EntityDrawBand,
+    shadow_offset_y: f32,
+    parts: impl IntoIterator<Item = (UnitSpriteEntry, UnitTextureSource, [f32; 2]), IntoIter: Clone>,
+) -> Option<(GroundUnitShadow, UnitSpriteKey)> {
     if !unit_shadow_admitted(entity, no_shadow, band) || has_lifted_unit_shadow(entity) {
         return None;
     }
@@ -45,6 +80,8 @@ pub(super) fn prepare_ground_unit_shadow(
     // retained hit never constructs a list or reads the body pixels.
     let parts = parts.into_iter();
     let can_retain = shadow_slope == 0
+        && shadow_offset_y == 0.0
+        && !entity.on_carryall
         && entity.locomotor == Some(LocomotorKind::Drive)
         && matches!(slope, UnitRenderSlopeState::Stable(0))
         && !parts
@@ -54,7 +91,7 @@ pub(super) fn prepare_ground_unit_shadow(
         entry,
         point: [
             128 + entry.offset_x as i32 + offset[0] as i32,
-            128 + entry.offset_y as i32 + offset[1] as i32,
+            128 + entry.offset_y as i32 + (offset[1] - shadow_offset_y).round() as i32,
         ],
         posed: !matches!(source, UnitTextureSource::Stable(_)),
     });
@@ -93,11 +130,60 @@ pub(super) fn unit_shadow_admitted(
 ) -> bool {
     entity.category() == EntityCategory::Unit
         && !entity.sinking
-        && (band == EntityDrawBand::Ground || has_lifted_unit_shadow(entity))
+        && (band == EntityDrawBand::Ground || has_lifted_unit_shadow(entity) || entity.on_carryall)
         // Foot4DB0D0 asks the locomotor's Is_To_Have_Shadow (0x004DB0FB):
         // Tunnel's (0x0072A060) refuses while it sinks, travels and rises.
         && entity.tunnel().is_none_or(|tunnel| tunnel.has_shadow())
         && techno_shadow_admitted(entity, no_shadow)
+}
+
+/// Native `UnitClass::DrawVoxelBody` shadow Y offset for a carried Unit
+/// relative to its lowered body point:
+/// - `0x0073C36C`: when `IsOnCarryall` (`+0x424`) is set, raises the shadow
+///   by [`super::CARRIED_DROP_PIXELS`] (14 px), back to the Carryall's body point.
+/// - `0x0073C3B9..0x0073C41B`: when the Unit is not on a bridge over a
+///   structural bridge cell, lowers the shadow by the bridge deck lift
+///   (`AdjustForZ(deck_z - floor)`).
+pub(super) fn carried_shadow_offset_y(
+    entity: &ObjectRecord,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    xyz: [i32; 3],
+) -> f32 {
+    if !entity.on_carryall {
+        return 0.0;
+    }
+    let mut offset_y = -super::CARRIED_DROP_PIXELS;
+    if !entity.on_bridge()
+        && let Some(terrain) = terrain
+    {
+        let coord = [(xyz[0] / 256) as i16, (xyz[1] / 256) as i16];
+        let cell = foot_depth::depth_cell(terrain, None, None, coord);
+        if cell.flags & 0x100 != 0
+            && let Ok(floor) = crate::util::lepton::ground_height_leptons(
+                cell.level as u8,
+                cell.ramp,
+                xyz[0],
+                xyz[1],
+            )
+        {
+            let deck_lift = cell.deck_z(floor).wrapping_sub(floor);
+            if xyz[2].wrapping_sub(floor) >= deck_lift {
+                let delta = if cell.flags & 0x800 != 0 {
+                    [0, -1]
+                } else {
+                    [-1, 0]
+                };
+                let neighbor = [
+                    cell.coord[0].wrapping_add(delta[0]),
+                    cell.coord[1].wrapping_add(delta[1]),
+                ];
+                if foot_depth::depth_cell(terrain, None, None, neighbor).flags & 0x100 != 0 {
+                    offset_y += crate::util::native_x87::adjust_for_z_standard(deck_lift) as f32;
+                }
+            }
+        }
+    }
+    offset_y
 }
 
 /// Whether a Unit draws its shadow through [`emit_lifted_unit_shadow`], the
@@ -116,6 +202,7 @@ pub(super) fn unit_shadow_admitted(
 /// offset 0) and keeps the flat-ground path.
 pub(super) fn has_lifted_unit_shadow(entity: &ObjectRecord) -> bool {
     entity.category() == EntityCategory::Unit
+        && !entity.on_carryall
         && (entity.is_falling_down()
             || matches!(
                 entity.locomotor,
