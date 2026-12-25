@@ -1283,22 +1283,27 @@ impl SimTeamReinforcements for Simulation {
                     entry.member_type.category,
                     self.interner().resolve(entry.member_type.id),
                 )?;
-                let object = carrier
+                let substitute = carrier
                     .filter(|_| dropship)
                     .and_then(|id| rules.object(id))
-                    .unwrap_or(object);
-                Some((object, if dropship { 1 } else { entry.count }, owner))
+                    .filter(|replacement| replacement.id != object.id);
+                Some((
+                    substitute.unwrap_or(object),
+                    if dropship { 1 } else { entry.count },
+                    owner,
+                    substitute.is_some(),
+                ))
             })
             .chain(
                 dropship_cargo
                     .iter()
-                    .filter_map(|cargo| Some((cargo.object(rules)?, 1, cargo_owner))),
+                    .filter_map(|cargo| Some((cargo.object(rules)?, 1, cargo_owner, false))),
             )
             .collect();
         let load_cargo = metadata.full() || dropship;
         let mut members = Vec::new();
         let mut transports = Vec::new();
-        for (object, count, member_owner) in plan {
+        for (object, count, member_owner, substitute) in plan {
             let full_storage = if metadata.full() {
                 object.storage.max(0)
             } else {
@@ -1338,7 +1343,9 @@ impl SimTeamReinforcements for Simulation {
                 }
                 self.set_reinforcement_veteran_level(member, metadata.veteran_level());
                 let bracket = self.open_object_placement_scope();
-                self.team_add_member(team, member, false, rules);
+                // A configured replacement carrier flies the same team script
+                // even though its type differs from the task force entry.
+                self.team_add_member(team, member, substitute, rules);
                 self.apply_call_follow_ups(rules, effects);
 
                 self.close_object_placement_scope(bracket);

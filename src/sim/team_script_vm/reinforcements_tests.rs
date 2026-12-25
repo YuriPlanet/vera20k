@@ -2158,10 +2158,22 @@ fn fly_loadout(
         let cell = terrain.cell_mut_for_test(x, y).unwrap();
         cell.speed_costs = Default::default();
         cell.base_speed_costs = Default::default();
+        cell.zone_type = crate::map::resolved_terrain::zone_class::IMPASSABLE;
     }
     let path = crate::sim::pathfinding::PathGrid::from_resolved_terrain(&terrain);
-    sim.install_fixture_path_grid(Some(&path));
     sim.install_resolved_terrain_for_new_map(terrain);
+    sim.rebuild_zone_grid(&path);
+    if !ground(60, 50) {
+        assert_eq!(
+            sim.zone_grid().unwrap().get_zone_id_native(
+                sim.resolved_terrain().unwrap(),
+                (60, 50),
+                crate::rules::locomotor_type::MovementZone::Normal,
+                false,
+            ),
+            Some(1)
+        );
+    }
     let policy = RulePolicy::stock_multiplayer();
     let teams = TeamAiIniRegistry::from_sources(&IniFile::empty(), &ini, policy);
     sim.install_team_ai_registry(&teams, &rules);
@@ -2210,6 +2222,9 @@ fn fly_loadout(
             let (cell, empty) = unloaded.expect("it comes, and unloads before it leaves");
             return (cell, empty, frame);
         };
+        if frame == 0 && ship == "CARRY" {
+            assert!(sim.team_script_vm().team_of(aircraft.stable_id()).is_some());
+        }
         if unloaded.is_none() && aircraft.passenger_role().passenger_count() == 0 {
             unloaded = Some(((aircraft.position.rx(), aircraft.position.ry()), frame));
         }
@@ -2261,7 +2276,8 @@ fn a_carrier_of_another_type_brings_the_loadout() {
     let keys = "DropshipCarriers=CARRY\n[AircraftTypes]\n0=CARRY\n[CARRY]\nStrength=200\nSpeed=14\nPassengers=5\n\
                 SizeLimit=20\nLandable=yes\nMovementZone=Fly\n\
                 Locomotor={4A582746-9839-11D1-B709-00A024DDAFD1}\n";
-    let (_, empty, gone) = fly_loadout(keys, "CARRY", None, |_, _| true, &[(1, 58, 48)]);
+    let ((x, y), empty, gone) = fly_loadout(keys, "CARRY", None, |_, _| true, &[(1, 58, 48)]);
+    assert!((4..14).contains(&x.abs_diff(60).max(y.abs_diff(50))), "({x}, {y})");
     assert!(empty < EMPTY_BY && gone < GONE_BY, "{empty} {gone}");
 }
 

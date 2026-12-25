@@ -1,12 +1,8 @@
 //! VERA: where a dropship with a loadout sets down.
 //!
-//! The Move step sends its team to a start or a waypoint. Once something
-//! stands there, or nothing can, the aircraft looks for a cell beside it
-//! (`Find_Attack_Cell @ 0x00418E20` in Mission_Move, and the ground layer's
-//! refusal at `0x004CD3B6`) and `Coordinate_Move` sends it back
-//! (`0x006EBE92`), over and over: the dropship circles with its units aboard
-//! and lands only by luck. No retail map has such a team, so VERA picks a
-//! place with room instead, and another when that one is taken.
+//! When the destination is blocked the aircraft seeks a nearby cell, but
+//! its team keeps sending it back. Give the team a landing site with room
+//! for the loadout and keep it until something occupies it.
 
 use super::passes::TeamRosterVm;
 use super::reinforcements::is_loadout_dropship;
@@ -130,9 +126,8 @@ fn landing_dropship_team(sim: &Simulation, team_id: u64, rules: &RuleSet) -> Opt
         .then(|| default_dropship::is_team_type(sim.interner().resolve(team_type)))
 }
 
-/// Whether `ship` can still set down on `cell`, by the test its own landing
-/// makes (`FootClass::IsLandZoneClear @ 0x004DDC60`) without the one for
-/// other aircraft on their way there. A ship already down keeps its cell.
+/// Check the landing site without considering other aircraft in flight.
+/// A ship already on the ground keeps its cell.
 fn held_open(sim: &Simulation, cell: (i16, i16), ship: u64) -> bool {
     if !ground_free(sim, cell, |occupant| occupant == ship) {
         return false;
@@ -251,7 +246,10 @@ fn free_ground(
         .and_then(|(zones, terrain)| {
             let cell = (start.0 as u16, start.1 as u16);
             zones.get_zone_id_native(terrain, cell, MovementZone::Normal, false)
-        });
+        })
+        // A blocked waypoint has no reachable ground component. Requiring
+        // its label would reject every walkable cell around it.
+        .filter(|&id| id > 1);
     let mut args = NearbyArgs::plain(
         PassabilityArgs {
             speed_type: SpeedType::Track,
