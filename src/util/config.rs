@@ -79,23 +79,24 @@ pub struct GameConfig {
     pub replay: ReplayConfig,
 }
 
-/// How finished diagnostic replay segments under `replays/` are retained.
+/// How the files of finished matches under `replays/` are retained.
 ///
-/// The engine always writes each segment as plain JSON first. This setting
-/// only controls what happens to *older* segments afterwards: gzip them and
-/// delete the oldest. It is app-owned bookkeeping, never simulation input.
+/// A match leaves one `.vrep` file or, where it cannot be played back, a
+/// diagnostic segment of plain JSON. This setting only controls what happens
+/// to *older* files afterwards: delete the oldest of each kind, and gzip the
+/// segments before that. It is app-owned bookkeeping, never simulation input.
 ///
 /// `[VERA] CompressReplays=` is explicit so a player can keep every finished
-/// match plainly readable. When compression is off no primary segment in the
-/// `replays/` root is archived or deleted, so the newest one is always
-/// identifiable by its file name and modification time. The separate `replays/recent/` history
-/// index (used by the in-game replay list) is unaffected and stays compressed.
+/// match. When it is off nothing the game wrote to `replays/` is archived or
+/// deleted, so the newest file is always identifiable by its name and
+/// modification time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReplayConfig {
     /// Gzip older segments and prune beyond `keep_segments`, or keep every
     /// segment as plain JSON. Defaults to `true` for compatibility.
     pub compress: bool,
-    /// Total segments kept when `compress` is on (gzip included).
+    /// `.vrep` files, and apart from them segments (gzip included), kept when
+    /// `compress` is on.
     pub keep_segments: usize,
     /// Newest segments left as plain JSON when `compress` is on.
     pub keep_plain_segments: usize,

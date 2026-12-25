@@ -1451,7 +1451,7 @@ fn apply_skirmish_cheat(
     use crate::i18n::{tr, tr_fill};
     use crate::sim::skirmish_cheats::CheatEffect;
     sim_tick::prepare_replay_recording(
-        &match_state.sim_runtime,
+        &mut match_state.sim_runtime,
         &match_state.session,
         &match_state.startup,
         &mut match_state.match_diagnostics,

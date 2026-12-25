@@ -101,6 +101,11 @@
 //! `sim_bench_bots`. `--record-skirmish-replay` records a match with bots
 //! too, but prints none of these lines.
 //!
+//! With an offline recording, `--save-checkpoint <new.json>` also writes a
+//! standalone start at the last committed frame. Use `--load-checkpoint <file>`
+//! with the same map and a new recording path to play another `--ticks` frames.
+//! For bot seats, `--settings-dir <profile>` supplies the local Bots folder.
+//!
 //! `--teams 1,1,2,2` assigns the computers to two teams in seat order (0
 //! means unteamed). Team, difficulty and country choices are part of the
 //! replay roster. The benchmark-only AI overrides below cannot be recorded.
@@ -316,6 +321,10 @@ struct Args {
     battle_units: usize,
     battle_audit: bool,
     skirmish_replay: Option<PathBuf>,
+    save_checkpoint: Option<PathBuf>,
+    load_checkpoint: Option<PathBuf>,
+    verify_replay_seeks: Option<PathBuf>,
+    settings_dir: Option<PathBuf>,
     verify_recording: bool,
     /// `--ai-report-dir`: write AI analysis records and digest for a skirmish.
     ai_report_dir: Option<PathBuf>,
@@ -383,6 +392,10 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         battle_units: BATTLE_UNITS,
         battle_audit: false,
         skirmish_replay: None,
+        save_checkpoint: None,
+        load_checkpoint: None,
+        verify_replay_seeks: None,
+        settings_dir: None,
         verify_recording: false,
         ai_report_dir: None,
         ai_sample_every: None,
@@ -549,6 +562,10 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
                     .map_err(|error| format!("--vera-ai-ini {path}: {error}"))?;
                 args.vera_tuning = Some(text);
             }
+            "--save-checkpoint" => args.save_checkpoint = Some(PathBuf::from(value()?)),
+            "--settings-dir" => args.settings_dir = Some(PathBuf::from(value()?)),
+            "--load-checkpoint" => args.load_checkpoint = Some(PathBuf::from(value()?)),
+            "--verify-replay-seeks" => args.verify_replay_seeks = Some(PathBuf::from(value()?)),
             "--record-skirmish-replay" => args.skirmish_replay = Some(PathBuf::from(value()?)),
             "--verify-recording" => args.verify_recording = true,
             "--ai-report-dir" => args.ai_report_dir = Some(PathBuf::from(value()?)),
@@ -651,6 +668,26 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
     }
     if args.isolation_report.is_some() && !args.bots.is_empty() {
         return Err("--state-isolation-report seats no --bot".into());
+    }
+    if args.verify_replay_seeks.is_some()
+        && (args.skirmish_replay.is_some()
+            || args.isolation_report.is_some()
+            || seats_ai
+            || args.lan
+            || args.battle_audit)
+    {
+        return Err("verify seeks uses the source replay's recorded settings".into());
+    }
+    if (args.save_checkpoint.is_some() || args.load_checkpoint.is_some())
+        && (args.skirmish_replay.is_none()
+            || args.lan
+            || args.watchers != 0
+            || (args.load_checkpoint.is_some() && seats_ai))
+    {
+        return Err(
+            "checkpoints require an offline --record-skirmish-replay and retain the recorded bots"
+                .into(),
+        );
     }
     if args.verify_recording && args.skirmish_replay.is_none() {
         return Err("--verify-recording needs --record-skirmish-replay".into());
@@ -1659,6 +1696,151 @@ fn report(out: &mut impl Write, measured: &Measured, warmup: u64) -> std::io::Re
     Ok(())
 }
 
+/// Exercise the same player as the client. After a linear verification,
+/// resume every cached interval, checking its entire suffix up to the
+/// following interval. Include the repeated-tick final scoring transaction.
+fn verify_replay_seeks(args: &Args, input: &std::path::Path) -> anyhow::Result<()> {
+    use vera20k_core::sim::replay::{ReplayLog, ReplayPlayback, prepare_authored_replay_world};
+    use vera20k_core::sim::world::FrameEffects;
+    let log = std::sync::Arc::new(ReplayLog::load(input)?);
+    let start = log.standalone_startup()?;
+    let previous = vera20k_core::bot_files::bots_dir();
+    vera20k_core::bot_files::set_bots_dir(args.settings_dir.as_ref().map(|p| p.join("Bots")));
+    let map_path = log.embedded_map().unwrap_or(&args.map).to_owned();
+    let loaded = headless_scenario::load_replay_start(&args.ra2_dir, &map_path, start);
+    vera20k_core::bot_files::set_bots_dir(previous);
+    let scene = loaded?;
+    let mut runtime = scene.runtime;
+    prepare_authored_replay_world(&mut runtime.simulation);
+    let mut player = ReplayPlayback::prepare(
+        &mut runtime,
+        log,
+        &scene.source,
+        scene.map.ini.content_hash(),
+    )?;
+    let origin = runtime.simulation.state_hash();
+    player.enable_seeking(&mut runtime)?;
+    let interval = player.cache_stats().unwrap().interval;
+    let len = player.duration_frames();
+    let seek = |player: &mut ReplayPlayback,
+                runtime: &mut SimRuntime,
+                target: usize|
+     -> anyhow::Result<()> {
+        let started = std::time::Instant::now();
+        let before = player.cache_stats().unwrap();
+        player.request_seek(target)?;
+        while player.seek_progress().is_some() {
+            if let Some(next) = player.pump_seek(runtime, 19)? {
+                *runtime = next;
+            }
+        }
+        let stats = player.cache_stats().unwrap();
+        println!(
+            "seek {target} {} {} {} {}",
+            started.elapsed().as_micros(),
+            stats.steps - before.steps,
+            stats.rejected - before.rejected,
+            stats.storage
+        );
+        anyhow::ensure!(player.position() == target, "seek missed target {target}");
+        Ok(())
+    };
+    let indexed = player.cache_stats().unwrap().indexed;
+    if indexed > 0 {
+        let minute = indexed.min(13);
+        let target = minute * interval;
+        seek(&mut player, &mut runtime, target)?;
+        let cold = player.cache_stats().unwrap();
+        anyhow::ensure!(
+            cold.steps == 0 && cold.disk_restores == 1 && cold.rejected == 0,
+            "cold seek at minute {minute} replayed intervening frames"
+        );
+        println!(
+            "cold {minute} {target} {} {}",
+            runtime.simulation.session().tick(),
+            runtime.simulation.state_hash()
+        );
+        if target + 1 < len {
+            player.advance(&mut runtime, &mut FrameEffects::empty())?;
+            seek(
+                &mut player,
+                &mut runtime,
+                (target + interval / 3).min(len - 1),
+            )?;
+        }
+        seek(&mut player, &mut runtime, 0)?;
+        anyhow::ensure!(
+            runtime.simulation.state_hash() == origin,
+            "cold seek lost opening"
+        );
+    }
+    let started = std::time::Instant::now();
+    let mut linear = Vec::new();
+    while player.can_advance() {
+        player.advance(&mut runtime, &mut FrameEffects::empty())?;
+        if player.position().is_multiple_of(interval) || player.is_finished() {
+            linear.push(runtime.simulation.state_hash());
+        }
+    }
+    let expected = player.verification(&runtime)?;
+    println!(
+        "linear {} records {} hashes {:?} {:?}",
+        len,
+        expected.checked_hashes,
+        started.elapsed(),
+        player.cache_stats()
+    );
+    if len > 3 {
+        // More than one step from a minute, so that one step cannot finish it.
+        let middle = len / 2;
+        let middle = middle - if middle % interval < 2 { 2 } else { 0 };
+        player.request_seek(middle)?;
+        anyhow::ensure!(
+            player.pump_seek(&runtime, 1)?.is_none(),
+            "the seek to cancel had already finished"
+        );
+        player.cancel_seek();
+        anyhow::ensure!(
+            player.position() == len
+                && runtime.simulation.state_hash() == expected.final_state_hash,
+            "cancelled seek changed the displayed game"
+        );
+    }
+    seek(&mut player, &mut runtime, 0)?;
+    anyhow::ensure!(
+        runtime.simulation.state_hash() == origin,
+        "seek lost the opening"
+    );
+    for (n, hash) in linear.into_iter().enumerate() {
+        let boundary = ((n + 1) * interval).min(len);
+        seek(&mut player, &mut runtime, boundary - 1)?;
+        player.advance(&mut runtime, &mut FrameEffects::empty())?;
+        anyhow::ensure!(
+            runtime.simulation.state_hash() == hash,
+            "diverged at record {boundary}"
+        );
+    }
+    let actual = player.verification(&runtime)?;
+    anyhow::ensure!(
+        expected.final_state_hash == actual.final_state_hash
+            && expected.terminal_score_snapshot == actual.terminal_score_snapshot,
+        "different endpoint"
+    );
+    let stats = player.cache_stats().unwrap();
+    println!(
+        "verified {} hashes through {} {:?} {:?}",
+        actual.checked_hashes,
+        actual.final_tick,
+        stats,
+        started.elapsed()
+    );
+    anyhow::ensure!(
+        stats.rejected == 0 && stats.skipped == 0,
+        "viewer cache needed fallback"
+    );
+    Ok(())
+}
+
 #[cfg(not(vera20k_pgo_train))]
 fn main() -> Result<(), String> {
     let mut args = std::env::args().skip(1).peekable();
@@ -1754,7 +1936,8 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
                  [--fix-original-bugs (skirmish)] [--bot N=FILE (skirmish, repeatable)] \
                  [--vera-ai-ini <path>] [--frame-hashes <path>] \
                  [--client-timing] [--threads N] [--battle-units 20000 (battle)] [--battle-audit] \
-                 [--record-skirmish-replay <new.json> (skirmish, --ticks) [--verify-recording]] \
+                 [--record-skirmish-replay <new.json> (skirmish, --ticks) [--verify-recording] [--save-checkpoint <new.json>] [--load-checkpoint <file.json>]] \
+                 [--verify-replay-seeks <replay>] \
                  [--ai-report-dir <dir> (skirmish) [--ai-sample-every N]] \
                  [--state-isolation-report <new.json> --prior-map <map> \
                  --isolation-mode lan|wol --isolation-humans 1|2]"
@@ -1769,10 +1952,14 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
         #[cfg(target_arch = "wasm32")]
         None => {}
     }
+    if let Some(input) = &args.verify_replay_seeks {
+        return verify_replay_seeks(&args, input).map_err(|e| format!("{e:#}"));
+    }
     if args.isolation_report.is_some() {
         return sim_bench_isolation::run(&args);
     }
     let computers = match args.scenario {
+        ScenarioKind::Skirmish if args.load_checkpoint.is_some() => 0,
         ScenarioKind::March => 0,
         ScenarioKind::Match | ScenarioKind::Skirmish | ScenarioKind::Battle => {
             seated_computers(&args)?
@@ -1782,20 +1969,48 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
         vera20k_core::rules::vera_ai::set_tuning_override(text);
     }
     if let Some(output) = &args.skirmish_replay {
-        // The verifier reconstructs the ordinary frame-zero world. Record before
-        // the benchmark changes the local House or any simulation settings.
-        let launch = skirmish_session(&args, computers)?;
-        let mut scene = load_skirmish(&args, launch.clone())?;
+        // Record before applying any benchmark-only settings.
         let frames = args
             .ticks
             .and_then(|n| u32::try_from(n.get()).ok())
             .ok_or("replay frame count is out of range")?;
-        let replay = vera20k_core::headless_scenario::record_authored_match(
-            &mut scene,
-            vera20k_core::sim::replay::ReplayLaunchInput::Slots(&launch),
-            frames,
-        )
-        .map_err(|error| error.to_string())?;
+        let (mut runtime, replay) = if let Some(path) = &args.load_checkpoint {
+            if let Some(profile) = &args.settings_dir {
+                vera20k_core::bot_files::set_bots_dir(Some(profile.join("Bots")));
+            }
+            let log =
+                vera20k_core::sim::replay::ReplayLog::load(path).map_err(|e| e.to_string())?;
+            let startup = log.standalone_startup().map_err(|e| e.to_string())?;
+            let scene = headless_scenario::load_replay_start(&args.ra2_dir, &args.map, startup)
+                .map_err(|e| e.to_string())?;
+            let checkpoint = vera20k_core::sim::replay::SkirmishCheckpoint::bind(
+                scene.runtime,
+                log,
+                &scene.source,
+                scene.map.ini.content_hash(),
+            )
+            .map_err(|e| e.to_string())?;
+            headless_scenario::record_checkpoint(&checkpoint, frames).map_err(|e| e.to_string())?
+        } else {
+            let launch = skirmish_session(&args, computers)?;
+            let mut scene = load_skirmish(&args, launch.clone())?;
+            let replay = headless_scenario::record_authored_match(
+                &mut scene,
+                vera20k_core::sim::replay::ReplayLaunchInput::Slots(&launch),
+                frames,
+            )
+            .map_err(|e| e.to_string())?;
+            (scene.runtime, replay)
+        };
+        if let Some(path) = &args.save_checkpoint {
+            let log = replay
+                .checkpoint(&mut runtime.simulation)
+                .map_err(|e| e.to_string())?;
+            let mut bytes = Vec::new();
+            log.write_json(&mut bytes).map_err(|e| e.to_string())?;
+            vera20k_core::util::file_system::write_new(path, &bytes)
+                .map_err(|error| format!("write checkpoint {}: {error}", path.display()))?;
+        }
         let mut bytes = Vec::new();
         replay
             .write_json(&mut bytes)
@@ -1803,7 +2018,7 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
         vera20k_core::util::file_system::write_new(output, &bytes)
             .map_err(|error| format!("write replay {}: {error}", output.display()))?;
         if args.verify_recording {
-            drop(scene);
+            drop(runtime);
             let recorded = vera20k_core::sim::replay::ReplayLog::load(output)
                 .map_err(|error| error.to_string())?;
             let checked =

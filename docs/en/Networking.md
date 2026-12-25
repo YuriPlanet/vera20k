@@ -764,13 +764,26 @@ match from the lobby has no player seat to recover.
 
 ### Diagnostic replays
 
-Authored matches record reconstructible JSON replays in `replays/`,
-offline skirmishes against computer players included.
-A replay is written when its match ends or the game closes, and also when an
-internal error (a panic) closes the game; the folder keeps the newest 20.
-`vera20k --replay <replay.json> --ra2-dir <retail-directory>` opens read-only
+A battle on an authored map, offline or over the network, leaves one `.vrep`
+file in `replays/` when it ends, when the player quits it or closes the game, and
+when another match or save is loaded in its place. The file holds the whole
+match and its map; there is no other file beside it. The folder keeps the newest
+20 that the game named (`replay_tick…`). Rename a file to keep it, or change the
+number with `[VERA] ReplayKeepSegments=` in `VERA.INI`; `CompressReplays=no`
+keeps every file. The game's Replays page lists the newest 20 of them; the launcher
+lists them all.
+An offline skirmish loaded from a save does the same, and its replay begins
+where the save was loaded. A replay that begins at a save opens only in a
+version of the game with the same save layout. A save from before this has no
+replay, nor has a loaded match with mod or map modules.
+What cannot be played back leaves a JSON log of its commands and hashes for a bug
+report: campaign missions, generated maps, a network match from the point where
+the player rejoined it, and a match that an internal error cut off. So does a
+match whose `.vrep` could not be written. The folder keeps as many of those, counted
+apart.
+`vera20k --replay <replay> --ra2-dir <retail-directory>` opens read-only
 playback with camera controls and Escape to close.
-`vera20k --replay-verify <replay.json> --ra2-dir <retail-directory>` reconstructs the
+`vera20k --replay-verify <replay> --ra2-dir <retail-directory>` reconstructs the
 accepted launch and replays the production frame transaction without connecting
 to the lobby. Startup version, rules, map bytes, seed and initial state must
 match. Playback checks the recorded state hashes.
@@ -782,10 +795,31 @@ its ordinary cadence, including pictures between logic ticks. Keep a Multiplayer
 Campaign map at its recorded logical path under `campaigns/<series>/`. When names
 collide, the loader chooses an installed copy by the recorded digest. For
 recordings with a bare map filename, the launcher can use an exact SHA-256
-match from the replay directory or its parent. Generated maps, solo campaigns and
-restored mid-match segments lack standalone diagnostic startup.
+match from the replay directory or its parent. Generated maps and solo campaigns
+lack standalone diagnostic startup.
 `--replay-verify` uses the recorded room rules when present. Older recordings
 use the installation’s rules and still check the recorded simulation hash.
+
+An offline skirmish records what its bots and computer players do next to the
+player's commands, so its replay runs neither: a bot may change, or be gone.
+It also keeps one restorable world a minute, so playback can jump.
+Team missions the original AI sends out are still simulated, not recorded, and
+so are the rules; a change there shows as a state hash mismatch. LAN and online
+matches, and recordings from before this, name their bots and run every
+computer player again.
+
+`vera20k --replay-convert <recording> <new.vrep> --ra2-dir <retail-directory>`
+turns such a recording into one file that no longer needs them. It plays the
+recording with its original bots, plays the result again without them, and
+checks every recorded state hash and the final score both times. If this version
+of the game does not reproduce the recording, it names the first tick that
+differs and writes nothing. It never changes the recording and never replaces an
+existing file. The new file can jump like that of an offline skirmish.
+Convert while the bots are still installed. The command looks for them in the
+`Bots` folder of your settings, or of the folder that `--settings-dir` names.
+Solo campaigns, matches with mod or map modules and recordings in an older
+replay format cannot be converted. `--replay` and `--replay-verify` open `.vrep`
+and JSON files, and the replay list shows those in `replays/`.
 
 Diagnostic JSON checks the log and startup versions before decoding the body.
 Save a new recording after upgrading from an incompatible version. The

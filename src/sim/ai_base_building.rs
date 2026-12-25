@@ -319,6 +319,15 @@ impl HouseAiProduction {
         self.mode
     }
 
+    pub(crate) fn select_recorded_buildings(&mut self, first: i32, rest: &[i32]) -> bool {
+        if rest.len() > AI_BUILDING_QUEUE_CAPACITY {
+            return false;
+        }
+        self.clear_building_choice();
+        self.building_choice = first;
+        rest.iter().all(|&ty| self.push_queued_building(ty))
+    }
+
     pub const fn building_choice(&self) -> i32 {
         self.building_choice
     }
@@ -2143,54 +2152,36 @@ fn exit_building_placement(
     let house = &sim.houses[&owner];
     let commander = house.plays_commander();
     let player_rules = house.commander_uses_player_rules(policy);
-    // VERA improvement (docs/en/vera-ai.md, `TechWalls=`): a wall built by a
-    // `TechWalls=` house locks strictly to its planned ring cell beside a live
-    // building of its own; otherwise it is abandoned instead of falling back to
-    // the base search and scattering stray walls.
-    let locked_wall_site = match crate::sim::ai_tech_sites::planned_tech_wall_site(
-        &sim.substrate,
-        &sim.houses,
-        rules,
-        owner,
-        ty,
-        node,
-    ) {
-        Some(Ok(cell)) if !player_rules || sim.player_build_area_admits(rules, owner, ty, cell) => {
-            Some(cell)
-        }
-        Some(_) => {
-            forget_failed_site(&mut sim.houses, rules, owner, node, (0, 0));
-            return BuildingExit::Failed;
-        }
-        None => None,
-    };
-    // VERA improvement (docs/en/vera-ai.md, `RefineryAtOre=`): a house VERA
-    // AI's commander plays puts a refinery by the ore no refinery of it
-    // serves yet ([`refinery_ore_site`]).
-    let vera_site = if locked_wall_site.is_some() {
-        None
-    } else {
-        let ore_site = refinery_ore_site(
-            sim.playfield_bounds(),
-            sim.object_placement_scope_depth(),
+    // A replay of recorded actions takes the site its commander chose.
+    let Some(site) = sim.computer_site(rules, owner, product, |sim| {
+        // VERA improvement (docs/en/vera-ai.md, `TechWalls=`): a wall built by a
+        // `TechWalls=` house locks strictly to its planned ring cell beside a live
+        // building of its own; otherwise it is abandoned instead of falling back to
+        // the base search and scattering stray walls.
+        let locked_wall_site = match crate::sim::ai_tech_sites::planned_tech_wall_site(
             &sim.substrate,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.house_alliances,
             &sim.houses,
-            &sim.map,
             rules,
             owner,
             ty,
-            crate::sim::ai_ore_sites::SITE_MIN_VALUE,
-        );
-        // VERA improvement (docs/en/vera-ai.md, `TechSiting=`): a house VERA
-        // AI's commander plays puts a tech building where it is safest from what
-        // it knows (`sim::ai_tech_sites`).
-        ore_site.or_else(|| {
-            crate::sim::ai_tech_sites::tech_site(
+            node,
+        ) {
+            Some(Ok(cell)) if !player_rules || sim.player_build_area_admits(rules, owner, ty, cell) => {
+                Some(cell)
+            }
+            Some(_) => {
+                forget_failed_site(&mut sim.houses, rules, owner, node, (0, 0));
+                return None;
+            }
+            None => None,
+        };
+        // VERA improvement (docs/en/vera-ai.md, `RefineryAtOre=`): a house VERA
+        // AI's commander plays puts a refinery by the ore no refinery of it
+        // serves yet ([`refinery_ore_site`]).
+        let vera_site = if locked_wall_site.is_some() {
+            None
+        } else {
+            let ore_site = refinery_ore_site(
                 sim.playfield_bounds(),
                 sim.object_placement_scope_depth(),
                 &sim.substrate,
@@ -2204,61 +2195,120 @@ fn exit_building_placement(
                 rules,
                 owner,
                 ty,
+                crate::sim::ai_ore_sites::SITE_MIN_VALUE,
+            );
+            // VERA improvement (docs/en/vera-ai.md, `TechSiting=`): a house VERA
+            // AI's commander plays puts a tech building where it is safest from what
+            // it knows (`sim::ai_tech_sites`).
+            ore_site.or_else(|| {
+                crate::sim::ai_tech_sites::tech_site(
+                    sim.playfield_bounds(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.house_alliances,
+                    &sim.houses,
+                    &sim.map,
+                    rules,
+                    owner,
+                    ty,
+                )
+            })
+        };
+        if let Some(open) = vera_site
+            && let Some(index) = node
+            && let Some(house) = sim.houses.get_mut(&owner)
+        {
+            house.base_plan_mut().assign_site(
+                index,
+                pack_base_plan_cell(i32::from(open.0), i32::from(open.1)),
+            );
+        }
+        let site = locked_wall_site.or(vera_site).unwrap_or_else(|| {
+            building_site(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.base_reservations,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &mut sim.houses,
+                sim.map.zone_grid.as_ref(),
+                sim.map.path_grid.as_deref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
+                rules,
+                owner,
+                ty,
+                node,
             )
-        })
-    };
-    if let Some(open) = vera_site
-        && let Some(index) = node
-        && let Some(house) = sim.houses.get_mut(&owner)
-    {
-        house.base_plan_mut().assign_site(
-            index,
-            pack_base_plan_cell(i32::from(open.0), i32::from(open.1)),
-        );
-    }
-    let site = locked_wall_site.or(vera_site).unwrap_or_else(|| {
-        building_site(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            sim.object_placement_scope_depth(),
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &sim.substrate.base_reservations,
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.debug_tools,
-            &mut sim.houses,
-            sim.map.zone_grid.as_ref(),
-            sim.map.path_grid.as_deref(),
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            rules,
-            owner,
-            ty,
-            node,
-        )
-    });
-    // VERA improvement (docs/en/vera-ai.md): where the retail search finds no
-    // site (or places a door/dock touching a tech wall), a house VERA AI's
-    // commander plays takes an open one ([`open_site`]).
-    let building_site_invalid =
-        site == (0, 0) || player_rules && !sim.player_build_area_admits(rules, owner, ty, site);
-    let touches_tech_wall = vera_site.is_none()
-        && crate::sim::ai_tech_sites::door_touches_tech_wall(
-            &sim.houses,
-            &sim.map,
-            rules,
-            owner,
-            ty,
-            site,
-        );
-    let needs_open_site = locked_wall_site.is_none()
-        && vera_site.is_none()
-        && (building_site_invalid || touches_tech_wall);
-    let site = if commander && needs_open_site {
-        match open_site(
+        });
+        // VERA improvement (docs/en/vera-ai.md): where the retail search finds no
+        // site (or places a door/dock touching a tech wall), a house VERA AI's
+        // commander plays takes an open one ([`open_site`]).
+        let building_site_invalid =
+            site == (0, 0) || player_rules && !sim.player_build_area_admits(rules, owner, ty, site);
+        let touches_tech_wall = vera_site.is_none()
+            && crate::sim::ai_tech_sites::door_touches_tech_wall(
+                &sim.houses,
+                &sim.map,
+                rules,
+                owner,
+                ty,
+                site,
+            );
+        let needs_open_site = locked_wall_site.is_none()
+            && vera_site.is_none()
+            && (building_site_invalid || touches_tech_wall);
+        let site = if commander && needs_open_site {
+            match open_site(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.house_alliances,
+                &sim.houses,
+                &sim.map,
+                rules,
+                owner,
+                ty,
+            ) {
+                Some(open) => {
+                    if let Some(index) = node
+                        && let Some(house) = sim.houses.get_mut(&owner)
+                    {
+                        house.base_plan_mut().assign_site(
+                            index,
+                            pack_base_plan_cell(i32::from(open.0), i32::from(open.1)),
+                        );
+                    }
+                    open
+                }
+                None if player_rules && building_site_invalid => {
+                    forget_failed_site(&mut sim.houses, rules, owner, node, site);
+                    return None;
+                }
+                None => site,
+            }
+        } else {
+            site
+        };
+        // VERA improvement (docs/en/vera-ai.md, `SafeFactorySites=`): a naval
+        // yard or war factory that enemy ships it knows of would have under
+        // their guns goes up where none reaches, if such a site is open
+        // ([`safe_factory_site`]).
+        let site = match safe_factory_site(
             sim.playfield_bounds(),
             sim.object_placement_scope_depth(),
             &sim.substrate,
@@ -2272,59 +2322,24 @@ fn exit_building_placement(
             rules,
             owner,
             ty,
+            site,
         ) {
-            Some(open) => {
+            Some(safe) => {
                 if let Some(index) = node
                     && let Some(house) = sim.houses.get_mut(&owner)
                 {
                     house.base_plan_mut().assign_site(
                         index,
-                        pack_base_plan_cell(i32::from(open.0), i32::from(open.1)),
+                        pack_base_plan_cell(i32::from(safe.0), i32::from(safe.1)),
                     );
                 }
-                open
-            }
-            None if player_rules && building_site_invalid => {
-                forget_failed_site(&mut sim.houses, rules, owner, node, site);
-                return BuildingExit::Failed;
+                safe
             }
             None => site,
-        }
-    } else {
-        site
-    };
-    // VERA improvement (docs/en/vera-ai.md, `SafeFactorySites=`): a naval
-    // yard or war factory that enemy ships it knows of would have under
-    // their guns goes up where none reaches, if such a site is open
-    // ([`safe_factory_site`]).
-    let site = match safe_factory_site(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &sim.substrate,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.house_alliances,
-        &sim.houses,
-        &sim.map,
-        rules,
-        owner,
-        ty,
-        site,
-    ) {
-        Some(safe) => {
-            if let Some(index) = node
-                && let Some(house) = sim.houses.get_mut(&owner)
-            {
-                house.base_plan_mut().assign_site(
-                    index,
-                    pack_base_plan_cell(i32::from(safe.0), i32::from(safe.1)),
-                );
-            }
-            safe
-        }
-        None => site,
+        };
+        Some(site)
+    }) else {
+        return BuildingExit::Failed;
     };
     // VERA improvement (docs/en/vera-ai.md, `TechWalls=`): a tech wall that
     // would stand, or fill, at the door or dock of a building that came
@@ -3655,6 +3670,7 @@ impl Simulation {
         };
         let mut node = plan.nodes()[index];
         if node.filled {
+            self.computer_inputs.record_reopen(owner, wanted);
             node.filled = false;
             node.packed_cell = 0;
             plan.remove(index);

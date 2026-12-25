@@ -928,6 +928,14 @@ pub fn prepare_transfer_map_source(
     }
 }
 
+/// The bytes of the loaded map, as a recording stores them.
+pub fn map_bytes(source: &LoadedMapSource, assets: &AssetManager) -> Result<Vec<u8>> {
+    match prepare_transfer_map_source(source, assets)? {
+        TransferMapSource::Loose { path, .. } => Ok(crate::util::file_system::read(path)?),
+        TransferMapSource::Memory(bytes) => Ok(bytes),
+    }
+}
+
 pub fn transfer_file_source(path: &Path, resource: TransferResource) -> Result<LoadedMapSource> {
     let input = read_loose_map_input_bounded(path, Some(resource.limit()))?;
     decode_transfer(&input.bytes, resource)?;

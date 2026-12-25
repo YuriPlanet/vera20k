@@ -101,6 +101,8 @@ fn network_replays_skip_outgoing_country_prefix_rules() {
                 crate::sim::scenario_bootstrap::MatchLaunchDescriptor::from_resolved(launch)
                     .unwrap(),
             ),
+            local_map: "test.map".into(),
+            saved_loads: 0,
             game_mode: mode,
             native_id_prefix: 0,
             smudge_placement: Default::default(),

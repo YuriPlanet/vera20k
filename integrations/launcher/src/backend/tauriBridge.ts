@@ -814,8 +814,8 @@ export async function pickReplayFileDialog(): Promise<string | null> {
   const picked = await open({
     multiple: false,
     directory: false,
-    title: 'Open VERA20k Replay (.json / .json.gz)',
-    filters: [{ name: 'VERA20k Replays', extensions: ['json', 'gz'] }],
+    title: 'Open VERA20k Replay (.vrep / .json / .json.gz)',
+    filters: [{ name: 'VERA20k Replays', extensions: ['vrep', 'json', 'gz'] }],
   });
   return typeof picked === 'string' ? picked : null;
 }

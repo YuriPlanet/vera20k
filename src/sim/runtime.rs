@@ -80,11 +80,11 @@ const _: () = {
 };
 
 impl SimRuntime {
-    /// The host releases the presentation copy's resource reference before
-    /// returning the live runtime for a Rules write.
+    /// Rules writes require exclusive ownership. Release presentation
+    /// copies, bound checkpoints and other runs sharing these inputs first.
     pub fn resources_mut(&mut self) -> &mut SimResources {
         std::sync::Arc::get_mut(&mut self.resources)
-            .expect("resources are shared only with a presentation copy the host drops first")
+            .expect("a Rules write requires exclusive ownership of the match resources")
     }
 
     /// Test adapter for an existing simulation with empty resource inputs.

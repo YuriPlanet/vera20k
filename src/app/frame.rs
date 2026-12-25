@@ -1007,6 +1007,11 @@ impl App {
             );
             let still_in_game = *state.frontend.chrome.screen() == GameScreen::InGame;
             if still_in_game && simulation_allowed {
+                crate::app::match_runtime::restore::pump_replay_seek(
+                    &mut state.platform, &state.renderer, &state.diag, &state.frontend,
+                    &mut state.match_state, &state.process_assets, &state.shell_rules,
+                    &state.strings, &mut state.audio, &state.settings,
+                );
                 main_tick_admitted =
                     sim_tick_driver::advance_in_game_runtime(state, scenario_now_ms, false);
             }

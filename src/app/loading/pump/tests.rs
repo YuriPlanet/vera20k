@@ -66,6 +66,8 @@ fn replay_install_uses_recorded_rules_and_keeps_skirmish_map_construction() {
         }
         let startup = LoadingStartup::Replay {
             launch: Box::new(launch),
+            local_map: "test.map".into(),
+            saved_loads: 0,
             seed: crate::app::match_bootstrap::MatchSeed {
                 value: 73,
                 source: crate::app::match_bootstrap::MatchSeedSource::SavedScenario,

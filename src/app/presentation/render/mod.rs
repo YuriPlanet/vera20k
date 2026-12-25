@@ -44,6 +44,8 @@ mod building_shadow_gpu_tests;
 mod building_slot_native_gpu_tests;
 #[cfg(all(test, tests_app_presentation_render))]
 mod building_viewport_bounds_tests;
+#[path = "../replay_hud.rs"]
+mod replay_hud;
 mod draw_passes;
 #[cfg(all(test, tests_app_presentation_render))]
 mod magnetic_wave_gpu_tests;
@@ -1665,6 +1667,37 @@ fn upload_to_gpu(
         .match_presentation
         .huds_mut()
         .return_message_hud(message_hud);
+    if *state.frontend.screen == GameScreen::InGame
+        && let Some(time) = state.match_state.match_diagnostics.replay_time()
+        && let Some(bar) = crate::app::match_diagnostics::ReplayBar::new(
+            crate::app::input::camera::tactical_viewport_px(
+                state.platform, state.renderer, state.frontend.screen,
+                state.match_state.match_presentation.sidebar_layout_spec(), state.settings,
+            ),
+            state.renderer.bit_font.cell_height() as i32,
+        )
+    {
+        let mut names = Vec::new();
+        if let Some(runtime) = state.match_state.sim_runtime.presentation() {
+            let sources = crate::app::match_protocol::house_ui::HouseUiSources::new(
+                state.match_state.match_presentation.house_color_map(),
+                state.match_state.sim_runtime.rules(),
+                state.strings.table(),
+                "Computer",
+            );
+            let sim = &runtime.simulation;
+            for (owner, name) in state.match_state.match_diagnostics.controller_names() {
+                if let Some(id) = sim.interner().get(owner) {
+                    names.push((name.as_str(), sources.text_rgb(sim, id)));
+                }
+            }
+        }
+        replay_hud::draw(
+            bar, time, &state.renderer.bit_font,
+            [state.match_state.input.camera_x(), state.match_state.input.camera_y()],
+            &names, &mut message_fill, &mut message_text,
+        );
+    }
     let verdict =
         crate::app::presentation::outcome_banner::visible_verdict(state.match_state.as_view());
     let mut banner_huds = state

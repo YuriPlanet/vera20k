@@ -142,6 +142,7 @@ impl Simulation {
                 fire_answers: self.fire_answers.clone(),
                 commander_profiles: self.commander_profiles.clone(),
                 commander_driver: self.commander_driver.clone(),
+                computer_inputs: Default::default(),
                 team_driver: self.team_driver,
                 ext_driver: self.ext_driver.clone(),
                 expiry_listeners: super::expiry_listeners::ExpiryListeners::detached(),

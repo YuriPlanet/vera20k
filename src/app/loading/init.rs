@@ -3753,6 +3753,19 @@ fn load_map_first_step(
                                                         } else {
                                                             None
                                                         };
+                                                        // A replay that continues a saved game plays and draws with the rules
+                                                        // that its loads left.
+                                                        let rules = if startup.saved_loads() == 0 {
+                                                            rules
+                                                        } else {
+                                                            crate::sim::snapshot::player_restore::rules_after_loads(
+                                                                services.native_rules_owner,
+                                                                &rules,
+                                                                startup.saved_loads(),
+                                                                services.asset_manager,
+                                                                &map_data.header.theater,
+                                                            )?
+                                                        };
                                                         // Playable maps prepare their initial atlases before the post-map
                                                         // steps and can grow them as new objects appear.
                                                         let prepared_manifest = crate::app::loading::init_helpers::prepare_presentation_manifest(

@@ -81,12 +81,34 @@ impl CommanderDriverSlot {
     }
 }
 
+/// Small part of a commander's analysis that affects future orders. A
+/// viewer may jump here before the first commander think in this process.
+pub type ReplayTrips = std::collections::BTreeMap<InternedId, MinerTrips>;
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct MinerTrips {
+    pub trips: std::collections::BTreeMap<u64, (u16, u16)>,
+    pub harvesters: std::collections::BTreeMap<u64, TrackedMiner>,
+    pub losses: Vec<((u16, u16), u32)>,
+}
+
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct TrackedMiner {
+    pub cell: (u16, u16),
+    pub idle_since: Option<u32>,
+    pub sent: Option<u32>,
+}
+
 /// Opaque owner slot for the commanders' cached `ProfilesCache`, kept between
 /// thinks. Never serialized or hashed; a cloned world starts empty so the
 /// presentation copy keeps no cache.
 #[derive(Default)]
 pub struct CommanderProfilesSlot {
     inner: Option<Box<dyn Any + Send + Sync>>,
+    // A viewer rewind must preserve decisions affected by earlier trips.
+    // Ordinary world clones intentionally keep no profiles.
+    replay_copy: Option<fn(&Self) -> ReplayTrips>,
+    resume: ReplayTrips,
 }
 
 impl Clone for CommanderProfilesSlot {
@@ -96,6 +118,26 @@ impl Clone for CommanderProfilesSlot {
 }
 
 impl CommanderProfilesSlot {
+    pub fn set_replay_copy(&mut self, copy: fn(&Self) -> ReplayTrips) {
+        self.replay_copy = Some(copy);
+    }
+
+    pub(crate) fn copy_for_replay(&self) -> ReplayTrips {
+        self.replay_copy
+            .map_or_else(|| self.resume.clone(), |copy| copy(self))
+    }
+
+    pub(crate) fn restore_replay_trips(&mut self, trips: ReplayTrips) {
+        *self = Self {
+            resume: trips,
+            ..Self::default()
+        };
+    }
+
+    pub fn take_replay_trips(&mut self) -> ReplayTrips {
+        std::mem::take(&mut self.resume)
+    }
+
     /// Borrow the stored cache as `T`, initializing with `init` if empty or of
     /// a different type.
     pub fn get_or_insert_with<T: 'static + Send + Sync>(
@@ -105,6 +147,7 @@ impl CommanderProfilesSlot {
         let needs_init = !self.inner.as_deref().is_some_and(|boxed| boxed.is::<T>());
         if needs_init {
             self.inner = Some(Box::new(init()));
+            self.replay_copy = None;
         }
         self.inner
             .as_deref_mut()
@@ -478,6 +521,7 @@ impl Simulation {
     /// a Construction Yard can place a Naval Yard.
     pub fn allow_naval_production(&mut self, owner: InternedId) {
         if let Some(house) = self.houses.get_mut(&owner) {
+            self.computer_inputs.record_naval(owner);
             house.ai_production_mut().allow_naval();
         }
     }
@@ -492,7 +536,20 @@ impl Simulation {
         wanted: impl Fn(i32) -> bool,
     ) {
         if let Some(house) = self.houses.get_mut(&owner) {
-            house.base_plan_mut().forgive_failed_sites(tries, wanted);
+            if self.computer_inputs.capturing() {
+                let mut types = Vec::new();
+                house.base_plan_mut().forgive_failed_sites(tries, |ty| {
+                    if wanted(ty) {
+                        types.push(ty);
+                        true
+                    } else {
+                        false
+                    }
+                });
+                self.computer_inputs.record_retry(owner, tries, types);
+            } else {
+                house.base_plan_mut().forgive_failed_sites(tries, wanted);
+            }
         }
     }
 
@@ -523,6 +580,7 @@ impl Simulation {
         let Some(house) = self.houses.get_mut(&owner) else {
             return;
         };
+        self.computer_inputs.record_priority(owner, wanted);
         match at {
             Some(at) => house.base_plan_mut().move_ahead(at, open),
             None => house.base_plan_mut().insert(

@@ -213,6 +213,12 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "never looks a cell up: the filter reads each building's type in the rules",
     ),
     (
+        "sim/replay/archive.rs",
+        2,
+        "never looks a cell up: the thread compresses a match's packed minutes, \
+         which hold no reference to the world",
+    ),
+    (
         "sim/snapshot.rs",
         1,
         "never looks a cell up: the layout trace decodes made-up values on a \

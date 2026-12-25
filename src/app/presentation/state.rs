@@ -487,6 +487,27 @@ impl MatchPresentationState {
         }
     }
 
+    /// Draw `sim`, another frame of the same match, as an ordinary load of it
+    /// would. Frames change the overlay list and the lighting step by step, so a
+    /// jump leaves them at the frame it came from.
+    pub fn draw_replaced_world(&mut self, sim: &crate::sim::world::Simulation) {
+        if let Some(overlays) = sim.overlay_grid() {
+            let entries = overlays.occupied_entries();
+            self.map_view_mut()
+                .overlays_mut()
+                .replace_from_source(entries);
+        }
+        self.clear_waterlines();
+        if let Some(shroud) = self.atlases.shroud_buffer_mut() {
+            shroud.mark_stale();
+        }
+        let detail_level = self.in_game_options().detail_level;
+        if let Some(terrain) = sim.resolved_terrain() {
+            let lighting = self.effects_mut().lighting_mut();
+            lighting.follow_replaced_world(terrain, sim, detail_level);
+        }
+    }
+
     /// Install incoming world GPU atlases atomically, resetting growth/check
     /// and the cached surface palette.
     pub fn install_world_atlases(&mut self, install: WorldAtlasInstall) {
@@ -1262,5 +1283,116 @@ impl TouchHudRects {
     ))]
     pub(crate) fn clear(&mut self) {
         *self = Self::default();
+    }
+}
+
+#[cfg(all(test, tests_app_presentation))]
+mod replaced_world_tests {
+    use super::*;
+    use crate::map::lighting::{CellLightGrid, LightingConfig};
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::overlay_types::OverlayTypeRegistry;
+    use crate::sim::world::Simulation;
+
+    /// A world with a crate overlay on each of `cells`.
+    fn world(cells: &[(u16, u16)]) -> Simulation {
+        let registry = OverlayTypeRegistry::from_ini(
+            &IniFile::from_str("[OverlayTypes]\n0=CRATE\n[CRATE]\nCrate=yes\n"),
+            None,
+        );
+        let id = registry.id_for_name("CRATE").unwrap();
+        let mut sim = Simulation::with_seed(0);
+        sim.install_resolved_terrain_for_new_map(crate::map::resolved_terrain::test_grid(
+            20,
+            20,
+            crate::map::resolved_terrain::test_flat_cell,
+        ));
+        let mut grid = crate::sim::overlay_grid::OverlayGrid::new(20, 20);
+        for &(x, y) in cells {
+            grid.place_overlay(x, y, id, u8::MAX);
+        }
+        *sim.overlay_grid_mut_for_test() = Some(grid);
+        sim
+    }
+
+    fn presentation(sim: &Simulation) -> MatchPresentationState {
+        let mut presentation = MatchPresentationState::new(MatchPresentationInit {
+            high_terrain_lift: crate::render::locomotor_visual::HighTerrainLift::Native,
+            sidebar_layout_spec: Default::default(),
+            tooltips: Default::default(),
+            in_game_options: Default::default(),
+            target_lines: Default::default(),
+            digital_display_enabled: false,
+            show_placement_preview: false,
+            #[cfg(feature = "phobos")]
+            show_flash_on_selecting: false,
+            show_power_plant_enhancer_range: false,
+            show_weeds_counter: false,
+            type_select_use_ifv_mode: false,
+            superweapon_sidebar_required_significance: 0,
+            software_cursor: None,
+            ra2_shell_cursor: None,
+        });
+        let terrain = sim.resolved_terrain().unwrap();
+        presentation.effects_mut().lighting_mut().install(
+            CellLightGrid::new(),
+            LightingConfig::default(),
+            2,
+            Some((terrain, sim)),
+            None,
+        );
+        let overlays = sim.overlay_grid().unwrap().occupied_entries();
+        presentation
+            .map_view_mut()
+            .overlays_mut()
+            .replace_from_source(overlays);
+        presentation
+    }
+
+    /// The overlay cells and the light of a cell `presentation` draws.
+    fn drawn(presentation: &MatchPresentationState) -> (Vec<(u16, u16)>, String) {
+        let overlays = presentation.map_view().overlays().as_slice();
+        let grid = presentation.effects().lighting().grid();
+        let light = grid.cell_light_at((10, 10)).unwrap();
+        let light = format!("{light:?} {:?}", grid.palette_rgb(light.profile_id));
+        (overlays.iter().map(|e| (e.rx, e.ry)).collect(), light)
+    }
+
+    /// A replay jump goes either way past a wall, a crate or a radiation field.
+    #[test]
+    fn a_jump_draws_the_overlays_and_the_light_of_its_own_frame() {
+        let early = world(&[(1, 1), (2, 2)]);
+        let mut late = world(&[(2, 2), (3, 3)]);
+        let rules = crate::rules::ruleset::RuleSet::from_ini(&IniFile::from_str(
+            "[Radiation]\nRadDurationMultiple=1\nRadApplicationDelay=16\nRadLevelMax=500\n\
+             RadLevelDelay=90\nRadLevelFactor=.2\nRadSiteWarhead=RadSite\n",
+        ))
+        .unwrap();
+        let mut sources = std::mem::take(late.lighting_sources_mut_for_test());
+        late.radiation_mut_for_test().apply_detonation(
+            crate::sim::radiation::RadDetonation {
+                rx: 10,
+                ry: 10,
+                rad_level: 500,
+                spread: 2,
+                rad_type: None,
+                firing_house: None,
+                invoker: None,
+            },
+            0,
+            "TEMPERATE",
+            &rules,
+            None,
+            &mut sources,
+        );
+        *late.lighting_sources_mut_for_test() = sources;
+
+        let (at_early, at_late) = (drawn(&presentation(&early)), drawn(&presentation(&late)));
+        assert_ne!(at_early.1, at_late.1, "the field lights its cell");
+        let mut jumping = presentation(&early);
+        jumping.draw_replaced_world(&late);
+        assert_eq!(drawn(&jumping), at_late);
+        jumping.draw_replaced_world(&early);
+        assert_eq!(drawn(&jumping), at_early);
     }
 }
