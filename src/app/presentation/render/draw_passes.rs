@@ -1837,7 +1837,7 @@ pub(super) fn dispatch_draw_passes<S>(
         .retail_screenshot_frame_cache
         .stage_in_place_composition(
             renderer.game_frame_texture(),
-            renderer.gpu.config().format,
+            renderer.gpu.surface_format(),
             target_width,
             target_height,
             renderer.gpu.config().width,

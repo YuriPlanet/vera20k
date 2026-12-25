@@ -4380,7 +4380,7 @@ impl App {
                 window_text,
                 state.renderer.gpu.device(),
                 &mut encoder,
-                state.renderer.gpu.config().format,
+                state.renderer.gpu.surface_format(),
                 state.renderer.gpu.config().width,
                 state.renderer.gpu.config().height,
                 state.renderer.upscale_pass.as_ref(),
