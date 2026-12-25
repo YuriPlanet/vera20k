@@ -354,11 +354,15 @@ fn best_list(dir: &Path, tiles: &[Tile]) -> Option<(PlanList, image::RgbaImage)>
         }
     }
     let (_, list, path) = best?;
-    let sheet = path.with_extension("png");
+    let sheet = super::hd_loader::resolve(&path.with_extension("png"))?;
     let bytes = crate::util::content_crypt::read_bounded(&sheet, MAX_SHEET_BYTES).ok()?;
-    let sheet = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
-        .ok()?
-        .into_rgba8();
+    let header = crate::assets::picture_file::PictureHeader::read(&bytes).ok()?;
+    let (w, h) = (header.width, header.height);
+    if header.frames != 1 || u64::from(w) * u64::from(h) > MAX_SHEET_BYTES / 4 {
+        return None;
+    }
+    let pixels = super::hd_loader::decode_picture(&bytes, [w, h])?;
+    let sheet = image::RgbaImage::from_raw(w, h, pixels)?;
     Some((list, sheet))
 }
 
@@ -379,6 +383,10 @@ struct Request {
     dir: std::path::PathBuf,
     page: [u32; 2],
     tiles: Vec<Tile>,
+}
+
+fn material_mip_bias(layers: u32) -> u32 {
+    u32::from(layers > 8)
 }
 
 /// Read the pack's ground for `request`'s page and put it on the GPU.
@@ -457,45 +465,38 @@ fn load(request: &Request) -> Option<Ready> {
     );
     write(&ids, 0, 0, id_size, &laid.ids);
 
-    // Each material decodes and averages down on a thread of its own.
-    let side = [MATERIAL_SIDE; 2];
+    // At most eight full-resolution layers or 32 half-resolution ones
+    // occupy about 171 MiB with mips. Keep the same world-space period.
+    let skip = material_mip_bias(layers);
+    let side = MATERIAL_SIDE >> skip;
     let materials = texture(
         "HD ground materials",
-        side,
+        [side; 2],
         layers.max(1),
-        MATERIAL_LEVELS,
+        MATERIAL_LEVELS - skip,
         unorm,
     );
-    let missing = std::thread::scope(|scope| {
-        let readers: Vec<_> = laid
-            .materials
-            .iter()
-            .enumerate()
-            .map(|(layer, name)| {
-                let (materials, write) = (&materials, &write);
-                scope.spawn(move || {
-                    let path = dir.join(format!("{name}.png"));
-                    let base = super::hd_loader::read_picture(&path, side)?;
-                    let chain = with_levels(base, MATERIAL_SIDE, MATERIAL_LEVELS);
-                    for (level, texels) in chain.iter().enumerate() {
-                        let size = [MATERIAL_SIDE >> level; 2];
-                        write(materials, level as u32, layer as u32, size, texels);
-                    }
-                    Some(())
-                })
-            })
-            .collect();
-        let read = readers
-            .into_iter()
-            .map(|reader| matches!(reader.join(), Ok(Some(()))));
-        let missing = read.zip(&laid.materials).find(|(read, _)| !read);
-        missing.map(|(_, name)| name.clone())
-    });
-    if let Some(name) = missing {
-        log::warn!(
-            "HD art ground: {name} is not a {MATERIAL_SIDE}x{MATERIAL_SIDE} picture of the pack"
-        );
-        return None;
+    let read_layer = |layer: usize, name: &str| {
+        let path = dir.join(format!("{name}.png"));
+        let base = super::hd_loader::read_picture(&path, [MATERIAL_SIDE; 2])?;
+        let chain = with_levels(base, MATERIAL_SIDE, MATERIAL_LEVELS);
+        for (level, texels) in chain.iter().skip(skip as usize).enumerate() {
+            write(&materials, level as u32, layer as u32, [side >> level; 2], texels);
+        }
+        Some(())
+    };
+    // This loader already runs off the frame thread. Keep just one other
+    // decoder active so peak CPU memory is independent of the layer count.
+    for (pair, names) in laid.materials.chunks(2).enumerate() {
+        std::thread::scope(|scope| {
+            let read = &read_layer;
+            let other = names.get(1).map(|name| scope.spawn(move || read(2 * pair + 1, name)));
+            let first = read_layer(2 * pair, &names[0]);
+            if let Some(reader) = other {
+                reader.join().ok()??;
+            }
+            first
+        })?;
     }
     let waves_size = [WAVES_SIDE; 2];
     let waves = texture("HD ground waves", waves_size, 1, WAVES_LEVELS, unorm);
@@ -507,7 +508,7 @@ fn load(request: &Request) -> Option<Ready> {
         write(&waves, level as u32, 0, [WAVES_SIDE >> level; 2], texels);
     }
 
-    let params = Params::new(
+    let mut params = Params::new(
         laid.per_id,
         [
             list.water[0].unwrap_or([0.205, 0.255, 0.375]),
@@ -515,6 +516,7 @@ fn load(request: &Request) -> Option<Ready> {
             list.water[2].unwrap_or([0.56, 0.66, 0.52]),
         ],
     );
+    params.info[2] = side as f32 / PERIOD;
     let uniform = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("HD ground params"),
         size: std::mem::size_of::<Params>() as u64,
@@ -645,7 +647,7 @@ impl HdGround {
     }
 
     /// The ground of the pack folder `dir`, loaded here and now and on.
-    #[cfg(test)]
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub fn loaded(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -812,6 +814,17 @@ mod tests {
         00000000000000aa\t0\t0\t4\t2\tgrass,sand\n\
         00000000000000bb\t4\t0\t4\t2\tsand,water\n\
         broken line\n00000000000000cc\t0\t0\t4\t2\t../secret\n";
+
+    #[test]
+    fn material_arrays_stay_within_the_texture_budget() {
+        for layers in 1..=MAX_MATERIALS as u32 {
+            let skip = material_mip_bias(layers);
+            let bytes: u64 = (skip..MATERIAL_LEVELS)
+                .map(|level| u64::from(MATERIAL_SIDE >> level).pow(2) * 4 * u64::from(layers))
+                .sum();
+            assert!(bytes <= 171 << 20);
+        }
+    }
 
     /// The ground's shader is the tile shader with the materials called in.
     #[test]

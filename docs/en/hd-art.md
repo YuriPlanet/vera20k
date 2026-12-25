@@ -42,7 +42,7 @@ animated WebP, the same size and frames), the rule every picture follows
 (`picture_file::find_picture`); the PNG wins where both are.
 `python3 -m tools.webp_twins <pack> <new pack>` converts a pack: each frame
 takes the lowest lossy quality whose SSIMULACRA2 score against the PNG is at
-least 90 at 1:1, else lossless; house-colour masks are lossless.
+least 90 at 1:1, else lossless; house-colour masks and ground plan sheets are lossless.
 
 Pick it in the Mods menu, or import its ZIP with Add Mod. A gameplay mod can
 ship its own `hd_art/pack` the same way, for its own art. The selected mod's
@@ -262,13 +262,17 @@ tiles' outline, map light and fog are the ordinary ground draw's. Water moves,
   `!deep`, `!middle` and `!shallow`, a tab and `r,g,b` (0 to 1) set the
   water's colours. Of several lists, the one that knows the most tiles of the
   map is used.
-- `plans_<name>.png`: RGBA. R, G and B weigh the three materials, A is the
+- `plans_<name>.png` or lossless `plans_<name>.webp`: RGBA. R, G and B weigh the three materials, A is the
   shade over 2 (128 leaves the light alone). Weights that sum to less than 1
   leave the rest to the tile's own picture: kerbs, road paint, rocks. Three
   names are water. `sea`: the open sea covers that much of the ground.
   `shallows`: the tile's own picture of shallow water stays, and waves of
   that strength pass over it, with a thin wash near 0.3. `water`: the weight
   is a depth, 0 the beach and 1 the open sea, in the list's three colours.
+The renderer loads up to two materials at a time. For more than eight
+materials it starts at 1024×1024 to keep the texture array under 171 MiB.
+The world scale stays the same.
+
 - `<material>.png`: 2048x2048, seamless, 512x512 world pixels as the camera
   sees them; alpha is the height, for the edges between materials.
 - `waves.png`: 1024x1024, seamless. R and G are the slopes of the sea along x

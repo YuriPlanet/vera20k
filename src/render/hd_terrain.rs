@@ -406,7 +406,7 @@ impl RgbaTwin {
         let objects = object_names(&objects_dir);
         // The page's levels and the 2x one before them; zoomed out, only a
         // page with `objects` pictures draws its twin (`draws`).
-        let deepest = if objects.is_empty() { 2 } else { MAX_LEVELS };
+        let deepest = if own_cover && !objects.is_empty() { MAX_LEVELS } else { 2 };
         (rgba.len() == (size[0] * size[1] * 4) as usize).then_some(Self {
             dir,
             objects: (objects_dir, objects),

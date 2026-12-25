@@ -158,7 +158,7 @@ fn ground_over(tile: vec4f, plan_px: vec2f, slot_min: vec2f, slot_size: vec2f, w
     let second = smoothstep(0.35, 0.65, slow * 3.0 + 0.5);
 
     // The fourth material has what the other three leave.
-    let fourth = ids.w < GROUND_GRAIN;
+    let fourth = ids.w < GROUND_GRAIN || (ids.w >= GROUND_SHALLOWS && ids.w <= GROUND_WATER);
     let weights = vec4f(plan.rgb, select(0.0, clamp(1.0 - plan.r - plan.g - plan.b, 0.0, 1.0), fourth));
     var colours = array<vec4f, 4>(vec4f(0.0), vec4f(0.0), vec4f(0.0), vec4f(0.0));
     var rises = vec4f(-1.0);

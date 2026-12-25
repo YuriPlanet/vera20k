@@ -97,12 +97,13 @@ impl TileAtlas {
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
         on: bool,
-        far: bool,
     ) {
         let Some(twin) = self.hd.as_mut() else {
             return;
         };
-        let on = twin.draws(on, far);
+        // Below 1x, keep the native tile mips. They exclude slope filler
+        // even when a partial pack provides custom outlines for objects.
+        // Ground materials have their own zoom and independent binding.
         let depth = &self.depth_texture_view;
         twin.bind(device, queue, &mut self.zdepth_bind_group, on, |hd| {
             batch.create_zdepth_hd_bind_group(device, hd, depth)
@@ -1196,6 +1197,7 @@ mod tests {
     /// and the part a plan leaves out, keep the tile's own pixels, and the
     /// cutout stays the tile's.
     #[test]
+    #[cfg(not(target_arch = "wasm32"))]
     #[ignore = "requires a GPU adapter"]
     fn gpu_hd_ground_draws_materials_where_the_plan_says() {
         let (device, queue) = test_gpu();
@@ -1217,8 +1219,8 @@ mod tests {
             [0, 1].map(|axis| (uv[axis] * page[axis] as f32).round() as u32)
         };
 
-        let dir = std::env::temp_dir().join(format!("vera-hd-ground-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let temp = crate::assets::asset_manager::test_support::TestDirectory::new("hd-ground");
+        let dir = temp.path();
         let picture = |name: &str, side: u32, colour: [u8; 4]| {
             image::RgbaImage::from_pixel(side, side, image::Rgba(colour))
                 .save(dir.join(name))
@@ -1239,8 +1241,7 @@ mod tests {
         .unwrap();
         let known = [(origin(1), [60, 30], 0xaa), (origin(2), [60, 30], 0xbb)];
         atlas.ground =
-            crate::render::hd_ground::HdGround::loaded(&device, &queue, &batch, &dir, page, &known);
-        std::fs::remove_dir_all(&dir).unwrap();
+            crate::render::hd_ground::HdGround::loaded(&device, &queue, &batch, dir, page, &known);
         assert!(
             atlas
                 .ground

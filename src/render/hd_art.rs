@@ -195,7 +195,7 @@ pub fn bind_hd_twins(
         sprites.bind_hd_art(device, queue, batch, on);
     }
     if let Some(tiles) = tiles {
-        tiles.bind_hd_twin(device, queue, batch, on, far);
+        tiles.bind_hd_twin(device, queue, batch, on);
         tiles.update_ground(device, queue, batch, far);
     }
     if let Some(overlays) = overlays {
