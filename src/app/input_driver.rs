@@ -587,7 +587,7 @@ pub(crate) fn chat_send_line(state: &mut AppState, text: &str) {
     apply_chat_effects(state, effects);
 }
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "horizon"))]
 pub(crate) fn chat_backspace(state: &mut AppState) {
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.chrome.shell_route(),

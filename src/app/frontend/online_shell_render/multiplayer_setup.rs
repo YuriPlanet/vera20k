@@ -726,8 +726,10 @@ pub fn render_multiplayer_setup(
             // but the reference leaves a one-device-pixel-wide frame
             // adjustment beyond the 1.2x layout.
             edit_frame_right_px: (scale.factor() - 1.2).max(0.0).round() as i32,
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(any(target_os = "android", target_os = "horizon")))]
             ime_target: Some(crate::app::types::ImeTarget::SetupChat),
+            #[cfg(any(target_os = "android", target_os = "horizon"))]
+            ime_target: Some(crate::app::types::ImeTarget::Gui),
             rgb: label_rgb,
             ..GuiStyle::default()
         };
