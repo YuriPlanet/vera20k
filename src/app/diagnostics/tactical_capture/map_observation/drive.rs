@@ -950,6 +950,14 @@ impl TacticalCaptureSession {
                             expected.is_some() && routed == expected && !mouse.is_captured()
                         } else if scheduled.gesture.is_minimap() {
                             state.match_state.input.minimap_press_active() && !mouse.is_captured()
+                        } else if right
+                            && chrome.is_some_and(|nodes| routed == Some(nodes.minimap))
+                        {
+                            // Classic navigation centers on press. Right-click
+                            // orders retain that press for the release.
+                            !mouse.is_captured()
+                                && state.match_state.input.minimap_press_active()
+                                    == state.settings.right_click_orders()
                         } else if factory_click {
                             // A drawer obscuring the factory must fail even
                             // if it also handles and releases this button.

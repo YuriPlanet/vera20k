@@ -183,7 +183,7 @@ impl Source<'_> {
             Stop => mobile && dispatch::stop_qualifies(sim, control, rules, id),
             Guard => mobile && sim.area_guard_key_command(id, rules).is_some(),
             Scatter => mobile && object.speed > 0 && sim.scatter_key_command(id, rules).is_some(),
-            Advance => mobile && object.can_attack_move(),
+            Advance => mobile && sim.techno_can_attack_move(id, rules),
             Zone => {
                 !specialist
                     && !transport

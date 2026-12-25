@@ -1665,7 +1665,9 @@ fn right_drag_pan_request(
 fn keyboard_scroll_distance(input: &MatchInputState, world: CameraWorld<'_>) -> f32 {
     if crate::app::input::dispatch::is_shift_held(input) {
         (KEY_SCROLL_DISTANCE * KEY_SCROLL_SHIFT_MULTIPLIER).trunc()
-    } else if crate::app::input::dispatch::is_ctrl_held(input) {
+    } else if input.hotkey_modifiers().control_key() || input.touch_force_fire() {
+        // The unit panel's Force Fire is a pending order. It must not
+        // turn an arrow-key pan into a Ctrl jump while choosing a target.
         let cells = world
             .sim_runtime
             .runtime()
@@ -3986,6 +3988,25 @@ pub fn update_building_placement_preview(
 #[cfg(all(test, tests_app_input_a_c))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aiming_a_panel_order_keeps_normal_arrow_key_distance() {
+        use crate::app::input::state::UnitTarget;
+        let mut input = MatchInputState::new(Default::default());
+        let world = CameraWorld {
+            sim_runtime: &crate::app::match_runtime::sim_host::SimHost::without_drivers_for_test(),
+            sidebar_layout_spec: &Default::default(),
+            terrain_rect: None,
+            scroll_rate: DEFAULT_SCROLL_RATE,
+            is_replay: false,
+            panel_dragged: false,
+        };
+        for target in [UnitTarget::ForceFire, UnitTarget::Advance] {
+            input.arm_unit_target(target);
+            assert_eq!(keyboard_scroll_distance(&input, world), KEY_SCROLL_DISTANCE);
+            assert!(input.cancel_unit_target());
+        }
+    }
 
     #[test]
     fn tactical_tooltip_gate_reads_focus_rate_independently_of_pending_scroll() {

@@ -2350,6 +2350,8 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
     if (!pressed || presentation.unit_panel.control_grabbed())
         && panel_button.is_some_and(|index| presentation.unit_panel_button(point, index, pressed))
     {
+        // Use the same private fallback cell as keyboard order dispatch.
+        let _input = state.process_assets.shared_cell_dummy.detach();
         handle_panel_action(state);
         state.platform.window.request_redraw();
         return;

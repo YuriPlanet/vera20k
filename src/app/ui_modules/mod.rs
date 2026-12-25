@@ -781,6 +781,27 @@ fn battlefield_cell(
     })
 }
 
+/// Client nodes still get first refusal over the unit drawer, but the
+/// terrain behind it cannot receive a map hover or a captured map click.
+/// The viewport's camera cell is independent of pointer occlusion.
+fn pointer_cell(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    input: &MatchInputState,
+    sim_runtime: &SimHost,
+    presentation: &MatchPresentationState,
+    settings: &RetailOptionsProfile,
+) -> Option<(u16, u16)> {
+    let (x, y) = input.cursor_position();
+    if presentation.unit_panel.over_controls(x, y) {
+        return None;
+    }
+    battlefield_cell(
+        platform, renderer, screen, input, sim_runtime, presentation, settings, x, y,
+    )
+}
+
 /// The battlefield's frame-pixel rect.
 fn viewport(
     platform: &PlatformState,
@@ -1399,7 +1420,7 @@ pub fn pointer_moved(
         return;
     };
     let (x, y) = (input.cursor_x(), input.cursor_y());
-    let cell = battlefield_cell(
+    let cell = pointer_cell(
         platform,
         renderer,
         screen,
@@ -1407,8 +1428,6 @@ pub fn pointer_moved(
         sim_runtime,
         match_presentation,
         settings,
-        x,
-        y,
     );
     let gui = match_presentation.dialog_ui().gui();
     ui.tree.pointer_move(gui, x as i32, y as i32, cell);
@@ -1457,7 +1476,7 @@ pub fn pointer_button(
         return false;
     }
     let (x, y) = (input.cursor_x(), input.cursor_y());
-    let cell = battlefield_cell(
+    let cell = pointer_cell(
         platform,
         renderer,
         screen,
@@ -1465,8 +1484,6 @@ pub fn pointer_button(
         sim_runtime,
         match_presentation,
         settings,
-        x,
-        y,
     );
     let Some(ui) = ui_modules.as_mut() else {
         return false;

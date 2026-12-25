@@ -312,15 +312,11 @@ impl UnitPanel {
         true
     }
 
-    pub(crate) fn timer_height(&self, [x, y, _, _]: [i32; 4], w: i32, h: i32) -> i32 {
-        let Some(Layout { area, .. }) = self.layout else {
-            return h;
-        };
-        if x + w > area.x as i32 && x < (area.x + area.w) as i32 && y < (area.y + area.h) as i32 {
-            h.min((area.y as i32 - y - 3).max(1))
-        } else {
-            h
-        }
+    pub(super) fn bounds(&self) -> Option<crate::ui::shell::geom::RectPx> {
+        let Rect { x, y, w, h } = self.layout?.area;
+        Some(crate::ui::shell::geom::RectPx::new(
+            x as i32, y as i32, w as i32, h as i32,
+        ))
     }
 
     pub(super) fn layers(&self) -> [(&'static str, &[SpriteInstance]); 4] {

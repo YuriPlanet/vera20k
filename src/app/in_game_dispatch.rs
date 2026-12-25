@@ -1553,6 +1553,11 @@ pub(crate) fn minimap_mouse(
             );
         }
         (MouseButton::Left | MouseButton::Right, true) => {
+            if button == MouseButton::Right {
+                // Classic minimap navigation has no order release. Keep
+                // centering the view and cancel the pending panel target.
+                match_state.input.cancel_unit_target();
+            }
             match_state.centre_view_from_minimap_cursor(
                 platform,
                 renderer,

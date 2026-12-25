@@ -28,7 +28,10 @@ fn fixture() -> Fixture {
          [Cannon]\nDamage=20\nRange=4\nROF=8\n\
          [LANDING]\nName=Landing craft\nStrength=160\nSpeed=6\nPassengers=5\nSizeLimit=2\n\
          [GUARD]\nName=Outpost guard\nSpeed=4\nStrength=90\nDeployer=yes\nDeployFire=yes\n\
-         [BuildingTypes]\n0=FORT\n[FORT]\nStrength=400\nCanBeOccupied=yes\nMaxNumberOccupants=5\n",
+         [BuildingTypes]\n0=FORT\n[FORT]\nStrength=400\nCanBeOccupied=yes\nMaxNumberOccupants=5\n\
+         [AircraftTypes]\n0=JET\n1=PATROL\n\
+         [JET]\nStrength=100\nSpeed=8\nPrimary=Cannon\n\
+         [PATROL]\nStrength=100\nSpeed=8\nPrimary=Cannon\nExtendedAircraftMissions=yes\n",
     ))
     .unwrap();
     let mut sim = rival_arena(&rules, 1);
@@ -223,6 +226,37 @@ fn roster_uses_selection_order_shared_commands_and_native_cameo_dimensions() {
         f.click(Hit::Order(Command::Stop)),
         Some(Action::Issue(Command::Stop))
     );
+}
+
+#[test]
+fn aircraft_share_attack_move_only_when_the_command_accepts_them() {
+    let mut f = fixture();
+    let mut runtime = f.host.take_runtime().unwrap();
+    // The campaign arena rejects a local aircraft on shrouded ground.
+    runtime
+        .simulation
+        .session_mut_for_test()
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+    let [jet, patrol] = [("JET", 22), ("PATROL", 24)].map(|(ty, x)| {
+        runtime
+            .simulation
+            .spawn_object(ty, "Americans", x, 16, 0, &runtime.resources.rules)
+            .unwrap()
+    });
+    f.host.install(Some(runtime));
+    for (plane, available) in [(jet, false), (patrol, true)] {
+        f.show(&[plane, f.tanks[0]]);
+        assert_eq!(f.view.unit_panel.selection.groups.len(), 2);
+        assert_eq!(
+            f.view
+                .unit_panel
+                .selection
+                .orders
+                .keys
+                .contains(&Command::Advance),
+            available
+        );
+    }
 }
 
 #[test]

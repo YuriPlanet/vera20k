@@ -3590,6 +3590,13 @@ mod tests {
                 .unwrap(),
             Status::Ok
         );
+        // A unit control obscures the cell here. Even with capture enabled,
+        // the module must leave that press to the control.
+        tree.pointer_move(&gui, 200, 200, None);
+        assert_eq!(tree.cursor.cell, None);
+        let _ = tree.take_events();
+        assert!(!tree.pointer_down(&mut gui, 200, 200, 0, None));
+        assert!(tree.take_events().iter().all(|events| events.is_empty()));
         assert!(tree.pointer_down(&mut gui, 200, 200, 0, Some((11, 12))));
         let captured = tree.take_events();
         assert_eq!(
