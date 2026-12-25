@@ -1841,6 +1841,7 @@ fn apply_sidebar_action_inner(
         }
         SidebarAction::ToggleRepairMode | SidebarAction::ToggleSellMode => {
             use crate::ui::sidebar::gadget_flash::SelectionMode;
+            match_state.input.cancel_unit_target();
             let mode = if matches!(action, SidebarAction::ToggleRepairMode) {
                 SelectionMode::Repair
             } else {

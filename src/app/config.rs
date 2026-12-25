@@ -67,6 +67,19 @@ impl Config {
                 .is_some_and(|config| config.graphics.translucent_fog)
     }
 
+    /// The local skirmish radar overlay is a presentation setting.
+    pub fn radar_coverage_enabled(&self) -> bool {
+        self.game_config
+            .as_ref()
+            .is_some_and(|config| config.graphics.radar_coverage == Some(true))
+    }
+
+    pub fn unit_command_panel_enabled(&self) -> bool {
+        self.game_config
+            .as_ref()
+            .is_some_and(|config| config.graphics.unit_command_panel == Some(true))
+    }
+
     /// Where buildings on high terrain draw and are picked (`[VERA]
     /// HighTerrainBuildingLift`); as gamemd draws them without a config.
     /// Client presentation preference; the simulation never reads it.

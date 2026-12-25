@@ -1,18 +1,26 @@
-# Trade Center
+# VERA20k Extended
 
-The optional mod in [data/Mods/BullionVault](../../data/Mods/BullionVault) adds a bank to skirmish games. The two small INI roots include the player's own Yuri's Revenge rules and art first, then register the bank and its lift. The archive contains only the mod's additions.
+The optional mod in [data/Mods/BullionVault](../../data/Mods/BullionVault) brings the Trade Center, the Unit Command Panel and Firefinder together. The two INI roots load the player's Yuri's Revenge rules and art first. The archive contains only the mod's additions.
 
 ## Build a player ZIP
 
 Run these commands from the repository root with Python 3.12 or later.
 
 ```sh
-python3 tools/bullion_vault/package.py BullionVault.zip
-python3 tools/bullion_vault/package.py --check BullionVault.zip
+python3 tools/bullion_vault/package.py VERA20kExtended.zip
+python3 tools/bullion_vault/package.py --check VERA20kExtended.zip
 python3 -m unittest tools.bullion_vault.test_package
 ```
 
-Install the ZIP with **Options → Mods → Add Mod**, or copy the runtime folder into **Mods**. Packaging generates `mod-files.txt` so players can verify the installed copy with **Check Files**. Desktop packages carry the ZIP in **BundledMods**. On first launch the game installs it through the regular mod importer and leaves the player's current selection alone. Later launches respect edits, renames, and deletions.
+Install the ZIP with **Options → Mods → Add Mod**, or copy the runtime folder into **Mods** as `VERA20kExtended`. Packaging generates `mod-files.txt` for **Check Files**. Desktop packages carry the ZIP in **BundledMods**. On first launch the game installs it alongside any older `BullionVault` folder and leaves the player's current selection alone. Later launches respect edits, renames and deletions.
+
+## Unit commands and vehicles
+
+Select a unit to open the drawer. With mixed forces, click a portrait to isolate a type. Drag up to float the panel and pull it back to dock. Treasury can stay open while giving orders.
+
+Build a Battle Lab and produce Firefinder at an Allied War Factory for $900. The vehicle, turret and production portrait match the [standalone Firefinder](../../data/Mods/Firefinder). Keep the seven runtime files in sync when updating the vehicle.
+
+The `[HUD]` section in `mod.ini` enables the panel for this mod. Explicit player settings under `[VERA]` in `VERA.INI` take precedence. The mod leaves that file untouched.
 
 ## Rebuild the modules
 

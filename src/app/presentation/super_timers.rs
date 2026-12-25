@@ -877,6 +877,11 @@ pub(crate) fn update_super_timers(
     let fallback_dock_inset = 0;
     let ([view_w, view_h], top_inset) =
         timer_view_box(field, [frame_w, frame_h], touch_rects, fallback_dock_inset);
+    // Keep the existing clock dock above the selected units' controls.
+    let view_h = match_state
+        .match_presentation
+        .unit_panel
+        .timer_height(field, view_w, view_h);
     let font = &renderer.bit_font;
     let timer_lines: Vec<_> = lines.iter().map(|(line, _, _)| *line).collect();
     // The grouped lines are few; they replace the compact dock's paging.

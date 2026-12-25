@@ -374,9 +374,9 @@ impl App {
                 crate::util::platform_dir::packaged_resource_dir(exe.parent()?, "BundledMods")
             }) && let Err(error) = crate::util::mod_package::install_bundled_mod(
                 &config.paths.mods_dir(),
-                &dir.join("BullionVault.zip"),
+                &dir.join("VERA20kExtended.zip"),
             ) {
-                log::warn!("Could not install the optional Trade Center mod: {error}");
+                log::warn!("Could not install the optional VERA20k Extended mod: {error}");
             }
             let maps_dir = config.paths.downloaded_maps_dir();
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
@@ -527,6 +527,9 @@ impl App {
             kratos_setting,
             phobos_setting,
         );
+        if let Some(config) = &mut game_config {
+            mods.apply_hud_defaults(&mut config.graphics);
+        }
         // VERARULES.INI is no longer read: a file that still holds settings
         // is named once the main menu is up, in the language just chosen.
         if capture_dimensions.is_none()

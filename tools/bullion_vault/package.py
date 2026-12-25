@@ -1,4 +1,4 @@
-"""Build or check the desktop Trade Center mod using only its own files."""
+"""Build or check the portable VERA20k Extended mod."""
 
 import argparse
 from hashlib import sha256
@@ -13,6 +13,7 @@ mod.ini strings.ini tc-art.ini tc-rules.ini vault-art.ini vault-rules.ini
 rules.wasm ui.wasm
 VTRDC.png VTRDC.mask.png VTRDCMK.png VTRDCMK.mask.png VTLIFT.png VTLIFT.mask.png
 TCICON.png
+vehicle.ini graphics.ini DXSGNL.png dxsgnl.vxl dxsgnl.hva dxsgnltur.vxl dxsgnltur.hva
 """.split()) | frozenset(
     f"Q{index}.png" for index in range(122)
 ) | frozenset(
@@ -27,7 +28,7 @@ def contents(source=SOURCE):
     for name in sorted(FILES):
         path = source / name
         if path.is_symlink() or not path.is_file():
-            raise ValueError(f"Missing or linked Trade Center file: {name}")
+            raise ValueError(f"Missing or linked VERA20k Extended file: {name}")
         files[name] = path.read_bytes()
     # Match the game's Make File List action for this flat, fixed set of
     # files. It skips the display metadata, strings and the list itself.
@@ -56,10 +57,10 @@ def check(archive, source=SOURCE):
     files = contents(source)
     with zipfile.ZipFile(archive) as package:
         if sorted(package.namelist()) != sorted(files):
-            raise ValueError("Unexpected contents in the Trade Center archive")
+            raise ValueError("Unexpected contents in the VERA20k Extended archive")
         for name, expected in files.items():
             if package.read(name) != expected:
-                raise ValueError(f"Trade Center content mismatch: {name}")
+                raise ValueError(f"VERA20k Extended content mismatch: {name}")
 
 
 if __name__ == "__main__":

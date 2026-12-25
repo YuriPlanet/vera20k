@@ -24,10 +24,21 @@ and never change your original game installation.
 
 ---
 
-## Try the Trade Center mod
+<a id="try-the-trade-center-mod"></a>
+## Try VERA20k Extended
 
-Desktop releases include **Trade Center** as an optional mod. Open **Options → Mods**,
-choose **Trade Center**, then **Use This Mod**. Start a skirmish as an Allied country.
+Open **Options → Mods**, choose **VERA20k Extended** and press **Use This Mod**.
+Start a local skirmish as an Allied country. Select a unit to open its command
+panel. Select several types to see the commands they share. Click a portrait to
+select just that type.
+
+Build an Allied War Factory and a Battle Lab to produce **Firefinder** for $900.
+This unarmed scout uses the same command panel as other vehicles.
+
+With **Fog of War** on, a powered Allied Spy Satellite Uplink reveals a
+different strip of terrain each game minute. Each spot stays visible for
+six seconds. Losing power interrupts the pass.
+
 Build a power plant, an Ore Refinery and an Airforce Command HQ. The Trade Center
 then appears on the buildings tab. It costs $1,500, uses 25 power and has 750 HP
 with steel armour. Only Allied countries can build one.
@@ -44,10 +55,11 @@ game minute on face value. The price of a fixed bond generally rises when
 market rates fall. Holding it to maturity returns its face value.
 
 Choose **No mod** to return to the original game. The game installs the release copy
-in `Mods/BullionVault` once, leaving any existing folder alone.
+in `Mods/VERA20kExtended` once. It leaves existing copies of Extended and the
+older `Mods/BullionVault` installation alone.
 
 To restore a deleted copy, choose **Open Mods Folder**, then quit the game. Show hidden
-files in that folder, remove only `.BullionVault.installed`, and start the game again.
+files in that folder, remove only `.VERA20kExtended.installed`, and start the game again.
 You can also import the release ZIP directly with **Add Mod**.
 See [the mod source and build instructions](https://github.com/YuriPlanet/vera20k/tree/main/tools/bullion_vault).
 
@@ -576,6 +588,15 @@ Needs=0.4.8
   required version in the Mods menu (disabling **Use This Mod**), and if already configured in
   `VERA.INI`, explains why and starts unmodded. Leave it out unless your mod depends on a
   newer engine feature.
+
+Mods can turn on the Unit Command Panel in `mod.ini`. It follows the selected
+mod even if you rename its folder. It defaults to off. An explicit
+`UnitCommandPanel` setting in `[VERA]` in `VERA.INI` takes precedence.
+
+```ini
+[HUD]
+UnitCommandPanel=yes
+```
 
 To use custom INI/catalog filenames, archive prefixes, or startup extension requirements, add
 loading sections (these fictional names show the format; your mod must supply the named files):

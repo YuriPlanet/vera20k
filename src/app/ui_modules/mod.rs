@@ -377,6 +377,21 @@ struct CallOutput {
 }
 
 impl UiModules {
+    /// Visible drawers in frame pixels. Decorative overlays do not claim a dock.
+    pub(crate) fn panel_rects<'a>(
+        &'a self,
+        gui: &'a Gui,
+    ) -> impl Iterator<Item = crate::ui::sidebar::Rect> + 'a {
+        self.tree
+            .panel_rects(gui)
+            .map(|r| crate::ui::sidebar::Rect {
+                x: r.x as f32,
+                y: r.y as f32,
+                w: r.w as f32,
+                h: r.h as f32,
+            })
+    }
+
     /// Forget the pictures, drawn on a device that is gone: the nodes name
     /// them again on the next paint (`App::recover_graphics`).
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
