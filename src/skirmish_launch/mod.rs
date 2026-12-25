@@ -1200,6 +1200,9 @@ pub struct SkirmishLaunchSession {
     /// empty, so a launch without bots serializes, and so hashes, as before;
     /// with them every network peer's launch carries each seat's digest.
     bot_seats: Vec<BotSeat>,
+    /// Local replay reconstruction only. Never deserialized from a room or
+    /// included in an ordinary launch. The blueprint still names each seat.
+    replay_bot_inputs: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1527,6 +1530,7 @@ impl SkirmishLaunchSession {
             legacy_commander_slots: Vec::new(),
             previous_vera_slots: Vec::new(),
             bot_seats: Vec::new(),
+            replay_bot_inputs: false,
         }
     }
 
@@ -1603,7 +1607,9 @@ impl SkirmishLaunchSession {
             legacy_commander_slots,
             previous_vera_slots,
             bot_seats,
+            replay_bot_inputs,
         } = source;
+        self.replay_bot_inputs = *replay_bot_inputs;
         self.mod_ai_slots = mod_ai_slots.clone();
         self.original_ai_slots = original_ai_slots.clone();
         self.legacy_commander_slots = legacy_commander_slots.clone();
@@ -1617,6 +1623,14 @@ impl SkirmishLaunchSession {
     /// The bot seats, as [`Self::set_bot_seats`] admitted them.
     pub fn bot_seats(&self) -> &[BotSeat] {
         &self.bot_seats
+    }
+
+    pub fn retain_replay_bot_inputs(&mut self) {
+        self.replay_bot_inputs = true;
+    }
+
+    pub fn uses_replay_bot_inputs(&self) -> bool {
+        self.replay_bot_inputs
     }
 
     /// The bot seats with the name the launch gives each one's house

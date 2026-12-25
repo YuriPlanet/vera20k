@@ -684,7 +684,6 @@ impl Resting<'_> {
                 id,
                 entity,
                 object,
-                self.rules,
             )
             .and_then(super::techno_ai::behind_indicator_cell)
             .is_some_and(|(x, y)| self.hidden_occupation.count(x, y) != 0)

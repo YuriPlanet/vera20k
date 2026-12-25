@@ -1110,6 +1110,13 @@ impl RulesPassProcessor {
                 }
             }
         }
+        // The airfield fits only one weapon. Register the alternatives
+        // without equipping them as additional combat slots.
+        if family == RulesTypeFamily::Aircraft {
+            for key in ["Flight.AA", "Flight.Bomb"] {
+                self.resolve_scalar_from(raw, key, RulesTypeFamily::Weapon, 0x80);
+            }
+        }
         if slots.clear_all_weapons {
             // 0x00712A8F..0x00712AAD clears slots 0 and 1 after either branch.
             slots.primary_index = None;

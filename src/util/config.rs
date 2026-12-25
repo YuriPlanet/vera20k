@@ -79,23 +79,24 @@ pub struct GameConfig {
     pub replay: ReplayConfig,
 }
 
-/// How finished diagnostic replay segments under `replays/` are retained.
+/// How the files of finished matches under `replays/` are retained.
 ///
-/// The engine always writes each segment as plain JSON first. This setting
-/// only controls what happens to *older* segments afterwards: gzip them and
-/// delete the oldest. It is app-owned bookkeeping, never simulation input.
+/// A match leaves one `.vrep` file or, where it cannot be played back, a
+/// diagnostic segment of plain JSON. This setting only controls what happens
+/// to *older* files afterwards: delete the oldest of each kind, and gzip the
+/// segments before that. It is app-owned bookkeeping, never simulation input.
 ///
 /// `[VERA] CompressReplays=` is explicit so a player can keep every finished
-/// match plainly readable. When compression is off no primary segment in the
-/// `replays/` root is archived or deleted, so the newest one is always
-/// identifiable by its file name and modification time. The separate `replays/recent/` history
-/// index (used by the in-game replay list) is unaffected and stays compressed.
+/// match. When it is off nothing the game wrote to `replays/` is archived or
+/// deleted, so the newest file is always identifiable by its name and
+/// modification time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReplayConfig {
     /// Gzip older segments and prune beyond `keep_segments`, or keep every
     /// segment as plain JSON. Defaults to `true` for compatibility.
     pub compress: bool,
-    /// Total segments kept when `compress` is on (gzip included).
+    /// `.vrep` files, and apart from them segments (gzip included), kept when
+    /// `compress` is on.
     pub keep_segments: usize,
     /// Newest segments left as plain JSON when `compress` is on.
     pub keep_plain_segments: usize,
@@ -431,6 +432,10 @@ pub struct GraphicsConfig {
     /// Opt in to translucent rendering outside matches that already use
     /// mist. Fog of War enables mist in skirmish, LAN and online play.
     pub translucent_fog: bool,
+    /// Local skirmish radar. An unset preference follows the active mod.
+    pub radar_coverage: Option<bool>,
+    /// Selection drawer. An unset preference follows the active mod.
+    pub unit_command_panel: Option<bool>,
     /// VERA presentation option: draw buildings on terrain level 15 and up at
     /// their tile row (`locomotor_visual::building_terrain_correction`). Off
     /// by default: the original game draws them 1-2 px lower.
@@ -442,6 +447,8 @@ impl Default for GraphicsConfig {
         Self {
             extra_animations: true,
             translucent_fog: false,
+            radar_coverage: None,
+            unit_command_panel: None,
             high_terrain_building_lift: false,
         }
     }
@@ -945,6 +952,22 @@ mod tests {
             GameConfig::load_in(&fixture.0.join("launch"), &fixture.0.join("app")).unwrap();
         assert_eq!(config.paths.ra2_dir, fixture.0.join("app"));
         assert_eq!(config.paths.settings_dir(), fixture.0.join("launch"));
+    }
+
+    #[test]
+    fn hud_preferences_distinguish_a_missing_value_from_a_player_opt_out() {
+        let f = ConfigFixture::new();
+        let defaults = f.load().unwrap().graphics;
+        assert_eq!(defaults.unit_command_panel, None);
+        assert_eq!(defaults.radar_coverage, None);
+        let profile = f.0.join("launch/VERA.INI");
+        std::fs::write(&profile, "[VERA]\nUnitCommandPanel=no\nRadarCoverage=yes\n").unwrap();
+        let config = f.load().unwrap();
+        assert_eq!(config.graphics.unit_command_panel, Some(false));
+        assert_eq!(config.graphics.radar_coverage, Some(true));
+        assert!(!config.graphics.translucent_fog);
+        std::fs::write(&profile, "[VERA]\nUnitCommandPanel=\n").unwrap();
+        assert_eq!(f.load().unwrap().graphics.unit_command_panel, None);
     }
 
     #[test]

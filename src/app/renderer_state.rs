@@ -46,6 +46,8 @@ pub struct RendererState {
     /// new or growing, for a player's log of a GPU that cannot keep up.
     pub pass_log: FramePassLog,
     pub combat_light_renderer: crate::render::combat_light::CombatLightRenderer,
+    /// VERA's radar coverage sheet and contacts.
+    pub radar_coverage: crate::render::radar_coverage::RadarCoverageRenderer,
     /// Process GPU resources for the native final client-pixel shake copy.
     pub screen_presentation: crate::render::screen_presentation::ScreenPresentationPass,
     /// Reusable GPU instance buffers — avoids per-frame GPU buffer allocation.
@@ -472,8 +474,11 @@ impl RendererState {
             shell_surface_presenter,
         } = parts;
         let window_size = (gpu.config().width, gpu.config().height);
+        let radar_coverage =
+            crate::render::radar_coverage::RadarCoverageRenderer::new(gpu.surface_format());
         Self {
             gpu,
+            radar_coverage,
             batch_renderer,
             performance_overlay,
             loadout_overlay_reach: OverlayReach::default(),

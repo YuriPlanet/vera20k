@@ -146,6 +146,18 @@ Set `GroupCreditsDigits=yes` under `[VERA]` in `VERA.INI` to group the sidebar m
 
 Four `[VERA]` keys in `VERA.INI` need a mod's or map's own data and have no menu control: `CustomEndGameBanner`, `CustomEndGameScore` and `CustomEndGameMovie` (default `no`, see [End-game screens](ini-end-game-screens.md)) and `CommanderFeedback` (default `yes`, see [Commander personalities](ini-commander-personalities.md)).
 
+**VERA20k Extended** enables the Unit Command Panel. Select a unit to see its portrait, health and orders. With a mixed selection, the drawer shows each type with its count and the orders they share. Click a portrait to isolate that type. Drag the title bar up to float the drawer or down to dock it. Drag its left edge to resize it. The arrow in the title bar also switches between docked and floating views. The close button clears the selection.
+
+In Extended local skirmishes, select a radar building or Skywarden to see its coverage in green. Hills block the signal and other friendly stations show a dimmer field. A powered radar building has a 30-cell radius. Select a site during placement to preview its range. An amber edge marks a station without a working link.
+
+Select Skywarden and drag **Hold** to aim. **Spin** keeps the array turning, **Forward** follows the hull and **Auto** chooses a direction and an arc. Click **Arc** to cycle through Auto, 120° (30 cells), 90° (36 cells) and 60° (45 cells). Expand the panel to see range and returns. **Pin map** keeps combined coverage visible after deselection. EMP, transport and loss of the radar link interrupt scanning.
+
+Diamonds mark unidentified contacts. A unit you have seen keeps its class symbol while radar tracks it. Contacts give approximate positions. Ordering an attack on a contact targets the reported ground cell. The faint moving waves show coverage. Contacts refresh when the radar scans them.
+
+With **Fog of War** on, a powered **Spy Satellite Uplink** reveals a different strip every game minute. A faint blue tint on the minimap shows the area in view. Fog returns about six seconds after the satellite passes each point.
+
+The unit panel and local radar coverage default to off in the original game. To override a mod's defaults, set `UnitCommandPanel` or `RadarCoverage` to `yes` or `no` under `[VERA]` in `VERA.INI`. Remove the key to follow the selected mod again.
+
 The following campaign options in `[VERA]` in `VERA.INI` all default to `no`:
 
 - `CampaignWideLayout=yes` places the objectives beside the mission artwork with a glass progress bar on 16:9 displays. Original Shape, incompatible artwork or text that does not fit keeps the classic layout.

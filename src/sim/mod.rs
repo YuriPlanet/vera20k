@@ -266,6 +266,7 @@ pub use vera20k_sim_world::sim::ai_team_oracle_fixture;
 pub mod ai_unit_choice;
 pub use vera20k_sim_base::sim::commander_state;
 pub mod commander_bridge;
+pub mod computer_inputs;
 pub mod drivers;
 pub(crate) mod naval_base_placement;
 pub mod runtime;

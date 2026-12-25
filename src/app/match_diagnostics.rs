@@ -24,16 +24,25 @@
 use std::path::{Path, PathBuf};
 
 use crate::sim::replay::ReplayLog;
+#[path = "match_diagnostics/replay_controls.rs"]
+mod replay_controls;
+pub use replay_controls::{ReplayBar, ReplayButton, ReplayTime};
 
 /// App-owned diagnostic recording state for the running match.
 pub struct MatchDiagnosticsState {
     /// The active diagnostic segment; `None` between segments. Opened lazily
     /// by the frame loop, closed by the lifecycle flush points above.
     replay_log: Option<ReplayLog>,
+    /// What the segment's `.vrep` file holds besides the log.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    match_file: Option<MatchFile>,
+    /// How the loaded match began, until its first frame opens a segment.
+    saved_start: Option<Vec<u8>>,
     command_executions: Option<CommandExecutionLog>,
     /// Diagnostic probe the draw fills through `&AppState`, hence a `RefCell`.
     actor_presentation: std::cell::RefCell<Option<ActorPresentationProbe>>,
     replay_playback: Option<ReplayPlaybackState>,
+    controls: replay_controls::Controls,
     replay_capture_output: Option<PathBuf>,
     replay_artifact_sha256: Option<String>,
     /// The startup refusal the active segment already logged.
@@ -50,13 +59,24 @@ pub struct MatchDiagnosticsState {
     pending_toggle_reveal: bool,
 }
 
+/// The map as the match loaded it, and the minutes a viewer can jump to.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+struct MatchFile {
+    map: Vec<u8>,
+    minutes: Option<crate::sim::replay::LiveMinutes>,
+}
+
 impl Default for MatchDiagnosticsState {
     fn default() -> Self {
         Self {
             replay_log: None,
+            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+            match_file: None,
+            saved_start: None,
             command_executions: None,
             actor_presentation: Default::default(),
             replay_playback: None,
+            controls: Default::default(),
             replay_capture_output: None,
             replay_artifact_sha256: None,
             replay_startup_refusal: None,
@@ -391,6 +411,7 @@ impl MatchDiagnosticsState {
 
     pub fn end_playback(&mut self) {
         self.replay_playback = None;
+        self.controls = Default::default();
         self.replay_capture_output = None;
         self.replay_artifact_sha256 = None;
         self.end_presentation_observation();
@@ -409,6 +430,12 @@ impl MatchDiagnosticsState {
         {
             self.start_actor_probe(actor, Some(crate::util::time::Instant::now()));
         }
+        self.controls = Default::default();
+        self.controls.controllers = replay
+            .startup
+            .as_deref()
+            .map(|startup| startup.controller_names())
+            .unwrap_or_default();
         self.replay_playback = Some(ReplayPlaybackState::Loading(replay));
         self.replay_capture_output = capture_output;
         self.replay_artifact_sha256 = Some(replay_sha256);
@@ -430,6 +457,11 @@ impl MatchDiagnosticsState {
         match crate::sim::replay::ReplayPlayback::prepare(runtime, replay, source, map_hash) {
             Ok(mut playback) => {
                 let effects = playback.take_initial_effects();
+                if self.replay_capture_output.is_none()
+                    && let Err(error) = playback.enable_seeking(runtime)
+                {
+                    log::warn!("Replay seeking unavailable: {error:#}");
+                }
                 self.replay_playback = Some(ReplayPlaybackState::Playing(playback));
                 Ok(effects)
             }
@@ -441,7 +473,9 @@ impl MatchDiagnosticsState {
     }
 
     pub fn playback_can_advance(&self) -> bool {
-        matches!(&self.replay_playback, Some(ReplayPlaybackState::Playing(playback)) if playback.can_advance())
+        matches!(&self.replay_playback, Some(ReplayPlaybackState::Playing(playback))
+            if playback.can_advance() && !self.controls.paused
+                && self.controls.drag.is_none() && playback.seek_progress().is_none())
     }
 
     /// The replay plays on: installed, not failed and not at its end.
@@ -461,6 +495,10 @@ impl MatchDiagnosticsState {
             }
             ReplayPlaybackState::Playing(playback) => match playback.failure() {
                 Some(error) => crate::i18n::tr_fill("VERA:ReplayFailed", &[("error", &error)]),
+                None if self.controls.error.is_some() => crate::i18n::tr_fill(
+                    "VERA:ReplayFailed",
+                    &[("error", &self.controls.error.as_deref().unwrap_or_default())],
+                ),
                 None if playback.is_finished() => crate::i18n::tr("VERA:ReplayEnded"),
                 None => crate::i18n::tr("VERA:ReplayPlaying"),
             },
@@ -724,6 +762,112 @@ impl MatchDiagnosticsState {
         }
     }
 
+    /// Go on recording a match that was loaded from a save. Call it before
+    /// the loaded world's first frame or service input.
+    pub fn resume_from_save(&mut self, start: Option<&[u8]>) {
+        self.saved_start = start.map(<[u8]>::to_vec);
+    }
+
+    /// Open the loaded match's segment with the world as it is now.
+    pub fn resume_replay(
+        &mut self,
+        runtime: &mut crate::sim::runtime::SimRuntime,
+        every_frame_network: bool,
+    ) {
+        let Some(saved) = self.saved_start.take() else {
+            return;
+        };
+        if !self.replay_startup_needed() || self.get_or_begin_replay(runtime).is_none() {
+            return;
+        }
+        match crate::sim::replay::ReplayStartup::resume(
+            &saved,
+            &mut runtime.simulation,
+            every_frame_network,
+        ) {
+            Ok(startup) => {
+                if let Some(log) = self.replay_log.as_mut() {
+                    log.header.version = crate::sim::replay::REPLAY_VERSION;
+                    log.startup = Some(Box::new(startup));
+                }
+            }
+            Err(error) => log::warn!("The loaded match has no replay: {error:#}"),
+        }
+    }
+
+    /// Whether the next frame opens the segment of a loaded match.
+    pub fn resumes_replay(&self) -> bool {
+        self.saved_start.is_some()
+    }
+
+    /// The match's start for a save, so that its replay goes on after a load.
+    pub fn replay_start_for_save(&self) -> Option<Vec<u8>> {
+        self.saved_start.clone().or_else(|| {
+            self.replay_log
+                .as_ref()
+                .and_then(|log| log.startup.as_ref())
+                .and_then(|startup| startup.for_save())
+        })
+    }
+
+    /// Keep what the match's own file needs besides the log: the map's bytes
+    /// as they were loaded and, for a match that can jump, its minutes.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub fn begin_match_file(
+        &mut self,
+        source: Option<&crate::map::source::LoadedMapSource>,
+        assets: Option<&crate::assets::asset_manager::AssetManager>,
+    ) {
+        use crate::sim::replay::LiveMinutes;
+        let Some(log) = self
+            .replay_log
+            .as_ref()
+            .filter(|log| self.match_file.is_none() && log.ticks.is_empty())
+        else {
+            return;
+        };
+        let battle = log
+            .startup
+            .as_deref()
+            .is_some_and(|startup| startup.session().is_battle());
+        let (true, Some(source), Some(assets)) = (battle, source, assets) else {
+            return;
+        };
+        let map = crate::map::source::map_bytes(source, assets)
+            .and_then(|map| log.check_packs(&map).map(|()| map));
+        match map {
+            Ok(map) => {
+                let minutes = log.carries_actions().then(LiveMinutes::start);
+                self.match_file = Some(MatchFile {
+                    map,
+                    minutes: minutes.and_then(|started| {
+                        started
+                            .inspect_err(|error| log::warn!("Replay minutes: {error:#}"))
+                            .ok()
+                    }),
+                });
+            }
+            Err(error) => log::warn!("This match has no replay file: {error:#}"),
+        }
+    }
+
+    /// Call with the world about to run its next frame.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub fn before_recorded_frame(
+        &mut self,
+        sim: &mut crate::sim::world::Simulation,
+        checksums: &crate::sim::command_queue::FrameChecksumState,
+    ) {
+        if let (Some(log), Some(minutes)) = (
+            self.replay_log.as_ref(),
+            self.match_file
+                .as_mut()
+                .and_then(|file| file.minutes.as_mut()),
+        ) {
+            minutes.before_frame(log, sim, checksums);
+        }
+    }
+
     /// A segment reports each refusal once. A network match retries startup on
     /// every frame pass while it waits at frame zero, and gets the same answer.
     fn new_replay_startup_refusal(&mut self, error: &anyhow::Error) -> Option<String> {
@@ -776,9 +920,73 @@ impl MatchDiagnosticsState {
             }));
         }
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        self.flush_to_with_writer(session_tick, replays_dir, unix_secs, |log, file| {
-            log.write_json(file)
-        })
+        {
+            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+            if self.match_file.is_some() {
+                match self.write_match_file(session_tick, replays_dir, unix_secs) {
+                    // A match that an error cut off has no end to play back
+                    // to, and a disk may be full. The plain log keeps the
+                    // match's commands and hashes then.
+                    Err(error) => log::error!("The match's replay file: {error:#}"),
+                    written => return written,
+                }
+            }
+            let logged =
+                self.flush_to_with_writer(session_tick, replays_dir, unix_secs, |log, file| {
+                    log.write_json(file)
+                });
+            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+            if logged.is_ok() {
+                self.match_file = None;
+            }
+            logged
+        }
+    }
+
+    /// The finished match as one `.vrep` file. Nothing else is written.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    fn write_match_file(
+        &mut self,
+        session_tick: u64,
+        replays_dir: &Path,
+        unix_secs: u64,
+    ) -> anyhow::Result<Option<ReplayLogFlush>> {
+        let Some(log) = self.replay_log.take() else {
+            return Ok(None);
+        };
+        if log.ticks.is_empty() {
+            self.match_file = None;
+            return Ok(None);
+        }
+        let Some(mut file) = self.match_file.take() else {
+            self.replay_log = Some(log);
+            return Ok(None);
+        };
+        let written = (|| {
+            crate::util::file_system::create_dir_all(replays_dir)?;
+            let stem = format!("replay_tick{session_tick}_{unix_secs}");
+            let path = std::iter::once(format!("{stem}.vrep"))
+                .chain((1u32..).map(|n| format!("{stem}_{n}.vrep")))
+                .map(|name| replays_dir.join(name))
+                .find(|path| !path.exists())
+                .expect("an unused name");
+            log.write_match(&file.map, file.minutes.take(), &path)?;
+            anyhow::Ok(path)
+        })();
+        match written {
+            Ok(path) => {
+                prune_old_segments(&path, self.replay_retention);
+                Ok(Some(ReplayLogFlush {
+                    path,
+                    tick_count: log.ticks.len(),
+                }))
+            }
+            Err(error) => {
+                self.replay_log = Some(log);
+                self.match_file = Some(file);
+                Err(error)
+            }
+        }
     }
 
     fn flush_to_with_writer(
@@ -836,15 +1044,21 @@ impl MatchDiagnosticsState {
         if result.is_err() {
             self.replay_log = None;
         }
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        {
+            self.match_file = None;
+        }
+        self.saved_start = None;
         result
     }
 }
 
-use crate::app::recent_replays::segment_age;
+use crate::app::recent_replays::{is_packed, segment_age};
 
-/// Reserve one plain JSON slot for the file just written. A restored match
-/// can finish on a lower tick in the same second, or after a clock change.
-/// History still needs that exact path, regardless of filename sort order.
+/// Keep the newest match files and the newest diagnostic logs, counted apart,
+/// and gzip all but the newest plain logs. The file just written always stays:
+/// a restored match can finish on a lower tick in the same second, or after a
+/// clock change, so its name need not sort last.
 fn prune_old_segments(current: &Path, policy: crate::util::config::ReplayConfig) {
     if !policy.compress {
         return;
@@ -853,12 +1067,15 @@ fn prune_old_segments(current: &Path, policy: crate::util::config::ReplayConfig)
         return;
     };
     let policy = policy.normalized();
-    let keep = policy.keep_segments - 1;
-    let keep_plain = policy.keep_plain_segments - 1;
+    // The file just written fills one place of its own kind.
+    let (new_match, new_segment) = if is_packed(current) { (1, 0) } else { (0, 1) };
+    let keep_matches = policy.keep_segments - new_match;
+    let keep = policy.keep_segments - new_segment;
+    let keep_plain = policy.keep_plain_segments - new_segment;
     let Ok(entries) = crate::util::file_system::read_dir(replays_dir) else {
         return;
     };
-    let mut segments: Vec<_> = entries
+    let (mut matches, mut segments): (Vec<_>, Vec<_>) = entries
         .filter_map(|entry| {
             let entry = entry.ok()?;
             let path = entry.path();
@@ -868,8 +1085,10 @@ fn prune_old_segments(current: &Path, policy: crate::util::config::ReplayConfig)
             let age = segment_age(path.file_name()?.to_str()?)?;
             Some((age, path))
         })
-        .collect();
+        .partition(|(_, path)| is_packed(path));
+    matches.sort_unstable();
     segments.sort_unstable();
+    let old_matches = matches.len().saturating_sub(keep_matches);
     let total = segments.len();
     let delete_from = total.saturating_sub(keep);
     let archive_until = total.saturating_sub(keep_plain);
@@ -888,7 +1107,10 @@ fn prune_old_segments(current: &Path, policy: crate::util::config::ReplayConfig)
             );
         }
     }
-    for (_, path) in &segments[..delete_from] {
+    for (_, path) in matches[..old_matches]
+        .iter()
+        .chain(&segments[..delete_from])
+    {
         if let Err(error) = crate::util::file_system::remove_file(path) {
             log::warn!(
                 "Could not delete old diagnostic log {}: {error}",
@@ -1195,6 +1417,58 @@ mod tests {
     }
 
     #[test]
+    fn a_match_without_a_replay_file_leaves_its_log() {
+        let root = test_path("broke-off");
+        let mut diagnostics = diagnostics_with_segment();
+        diagnostics.match_file = Some(super::MatchFile {
+            map: Vec::new(),
+            minutes: None,
+        });
+        let flush = diagnostics.flush_to(41, &root, 1_234).unwrap().unwrap();
+        assert_eq!(flush.path, root.join("replay_tick41_1234.json"));
+        assert_eq!(ReplayLog::load(&flush.path).unwrap().header.seed, 0x1234);
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+        assert!(diagnostics.replay_log.is_none() && diagnostics.match_file.is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn match_files_and_diagnostic_segments_are_pruned_apart() {
+        let root = test_path("prune-apart");
+        std::fs::create_dir_all(&root).unwrap();
+        let kept = "a friend's match.vrep";
+        std::fs::write(root.join(kept), b"kept").unwrap();
+        for seconds in 1..=22 {
+            std::fs::write(root.join(format!("replay_tick9_{seconds}.vrep")), b"").unwrap();
+        }
+        for seconds in 30..=55 {
+            std::fs::write(root.join(format!("replay_tick9_{seconds}.json")), b"{}").unwrap();
+        }
+        // The match just written has the oldest name: it still stays.
+        let current = root.join("replay_tick9_1.vrep");
+        let off = crate::util::config::ReplayConfig {
+            compress: false,
+            keep_segments: 1,
+            keep_plain_segments: 1,
+        };
+        super::prune_old_segments(&current, off);
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1 + 22 + 26);
+        super::prune_old_segments(&current, Default::default());
+        let exists = |name: &str| root.join(name).is_file();
+        assert!(exists("replay_tick9_1.vrep"));
+        assert!(exists(kept));
+        assert!(!exists("replay_tick9_3.vrep") && exists("replay_tick9_4.vrep"));
+        assert!(
+            exists("replay_tick9_22.vrep"),
+            "match files stay as written"
+        );
+        assert!(!exists("replay_tick9_35.json.gz") && exists("replay_tick9_36.json.gz"));
+        assert!(exists("replay_tick9_55.json"));
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1 + 20 + 20);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn partial_write_failure_restores_the_segment_and_reuses_the_reserved_name() {
         use std::io::Write;
         struct PartialWriter<'a> {
@@ -1270,7 +1544,7 @@ mod tests {
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     #[test]
-    fn retention_keeps_the_flushed_path_readable_for_history() {
+    fn retention_keeps_the_flushed_path_readable() {
         for (label, keep, seconds) in [("same-second", 1, 1234), ("clock-back", 2, 1200)] {
             let root = test_path(label);
             let old = diagnostics_with_segment()
@@ -1290,9 +1564,7 @@ mod tests {
                 crate::util::gzip::archive_path(&old.path).is_file(),
                 keep == 2
             );
-            let history =
-                crate::app::recent_replays::archive(&current.path, "match.map", None).unwrap();
-            assert_eq!(ReplayLog::load(&history).unwrap().header.seed, 0x1234);
+            assert_eq!(ReplayLog::load(&current.path).unwrap().header.seed, 0x1234);
             std::fs::remove_dir_all(root).unwrap();
         }
     }
@@ -1307,7 +1579,12 @@ mod tests {
                 .unwrap()
                 .unwrap();
             let preserved = if keep == 1 {
-                crate::app::recent_replays::archive(&first.path, "match.map", None).unwrap()
+                // An older version of the game kept a history copy.
+                let history = crate::app::recent_replays::archive_directory(&first.path).unwrap();
+                std::fs::create_dir_all(&history).unwrap();
+                let copy = history.join("match.json");
+                std::fs::copy(&first.path, &copy).unwrap();
+                copy
             } else {
                 crate::util::gzip::archive_path(&first.path)
             };
@@ -1325,10 +1602,8 @@ mod tests {
             };
             let last = last.flush_to(41, &root, 1234).unwrap().unwrap();
             assert_eq!(last.path, root.join("replay_tick41_1234_1.json"));
-            let archived =
-                crate::app::recent_replays::archive(&last.path, "restored.map", None).unwrap();
             assert_eq!(ReplayLog::load(&preserved).unwrap().header.seed, 0x1234);
-            assert_eq!(ReplayLog::load(&archived).unwrap().header.seed, 0xBEEF);
+            assert_eq!(ReplayLog::load(&last.path).unwrap().header.seed, 0xBEEF);
             std::fs::remove_dir_all(root).unwrap();
         }
     }

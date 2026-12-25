@@ -4843,6 +4843,7 @@ dependencies = [
  "vera20k-sim-world",
  "vera20k-skirmish-launch",
  "vera20k-util",
+ "zstd",
 ]
 
 [[package]]

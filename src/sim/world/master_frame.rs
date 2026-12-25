@@ -777,6 +777,7 @@ impl Simulation {
                     self.advance_live_object_pass(rules, overlay_registry, effects)?;
                 frame.ownership_changed |= object_pass.ownership_changed();
                 inputs.tube_turns = object_pass.tube_turns;
+                self.service_fuel(rules, effects);
                 frame.spawned_entities |= std::mem::take(&mut self.mission_spawned_entities);
                 frame.destroyed_structure |= object_pass.destroyed_structure;
                 frame.bridge_state_changed |= object_pass.bridge_state_changed;
@@ -1914,7 +1915,7 @@ impl Simulation {
         let tail = self.commit_frame_tail(inputs, frame.execute_tick);
         let mut frame = self.complete_or_suspend_frame(frame, tail, inputs, None);
         // This is the terminal match frame even when its native commit ran.
-        frame.tick.state_hash = Some(self.state_hash());
+        frame.tick.state_hash = Some(self.recording_hash());
         self.unit_voice_visit_interest.clear();
         collect_frame_output(
             &mut self.lifecycle_outputs,
@@ -1997,6 +1998,7 @@ fn collect_frame_output(
     let MasterFrameOutput {
         tick,
         admitted_commands,
+        actions,
         network_failure,
         network_waiting,
         outcome_waiting,
@@ -2059,6 +2061,7 @@ fn collect_frame_output(
         trigger_movie_waiting,
         network_failure,
         admitted_commands,
+        actions,
         tick,
         trigger_effects,
         lifecycle_outputs,
@@ -2159,6 +2162,7 @@ impl Simulation {
             return MasterFrameOutput {
                 tick,
                 admitted_commands: Vec::new(),
+                actions: Default::default(),
                 network_failure,
                 network_waiting,
                 outcome_waiting,
@@ -2290,7 +2294,8 @@ impl Simulation {
             || self
                 .state_hash_interval
                 .is_some_and(|frames| self.session.tick().is_multiple_of(frames.get())))
-        .then(|| self.state_hash());
+        .then(|| self.recording_hash());
+        let actions = self.take_frame_actions();
         profile_phase!(HASH);
         if let Some(clock) = frame_clock {
             let particles = clock.particles();
@@ -2306,6 +2311,7 @@ impl Simulation {
             outcome_waiting: false,
             trigger_movie_waiting: false,
             admitted_commands: commands,
+            actions,
             tick: TickResult {
                 tick: self.session.tick(),
                 frame_committed,

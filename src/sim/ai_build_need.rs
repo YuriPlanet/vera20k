@@ -804,6 +804,33 @@ fn restart_production(
         }
         Rebuild::Refinery(building) | Rebuild::WarFactory(building) => building,
     };
+    let planned = sim.computer_rebuild(rules, owner, |sim| {
+        plan_rebuild(
+            sim,
+            rules,
+            owner,
+            building,
+            matches!(rebuild, Rebuild::WarFactory(_)),
+            slot_zero,
+            registry,
+        )
+    });
+    if planned && let Some(house) = sim.houses.get_mut(&owner) {
+        house.ai_production_mut().set_mode(1);
+    }
+    planned
+}
+
+/// The node and the building choice of [`restart_production`].
+fn plan_rebuild(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    building: &ObjectType,
+    war_factory: bool,
+    slot_zero: Option<BasePlanNode>,
+    registry: Option<&OverlayTypeRegistry>,
+) -> bool {
     let index = match find_node(
         &sim.substrate,
         &sim.interner,
@@ -837,9 +864,8 @@ fn restart_production(
         .first()
         .and_then(|id| rules.object_in_category(ObjectCategory::Building, id))
         .map(|refinery| refinery.base_plan_type_index);
-    let drop_later_same_type = rules.ra2()
-        || (matches!(rebuild, Rebuild::WarFactory(_))
-            && refinery_first == Some(node.type_or_control));
+    let drop_later_same_type =
+        rules.ra2() || (war_factory && refinery_first == Some(node.type_or_control));
     let Some(house) = sim.houses.get_mut(&owner) else {
         return true;
     };

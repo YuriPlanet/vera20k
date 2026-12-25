@@ -30,7 +30,7 @@ PACKAGE_FILES = {
 SIGNED_FILES = {"vera20k.exe", "uninstaller.exe"}
 LANGUAGES = "languages"
 PACKAGE_RESOURCES = {
-    "BundledMods": {"BullionVault.zip"},
+    "BundledMods": {"VERA20kExtended.zip"},
     "Maps": {"Arctic_Circle_16_Ice_Passages.map"},
     "Terrain": {"vera_ice.mix", "vera_ice_tiles.ini"},
 }

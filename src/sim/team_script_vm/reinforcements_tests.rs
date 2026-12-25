@@ -2121,3 +2121,185 @@ fn the_engines_dropships_land_a_loadout_one_after_the_other() {
     assert_eq!(landed(&sim), 2);
     assert!(!sim.houses().get(&house).unwrap().is_defeated());
 }
+
+/// One player's loadout of five GIs brought by dropship `ship` to the start
+/// at (60, 50), `keys` added to the map's `[General]`. `ground` closes cells to land units,
+/// a `YARD` of 4x4 cells goes up at each (frame, x, y) of `buildings`, and
+/// `call` is the map's own team to send. Answers where it unloaded, and the
+/// battle frames when it was empty and when it had left.
+fn fly_loadout(
+    keys: &str,
+    ship: &str,
+    call: Option<&str>,
+    ground: impl Fn(u16, u16) -> bool,
+    buildings: &[(u64, u16, u16)],
+) -> ((u16, u16), u64, u64) {
+    use crate::sim::command::{Command, CommandEnvelope};
+
+    let map = IniFile::from_str(&format!(
+        "[Countries]\n0=Americans\n[InfantryTypes]\n0=E1\n[BuildingTypes]\n0=YARD\n\
+         [E1]\nStrength=125\nSpeed=4\nTechLevel=1\nOwner=Americans\n\
+         [YARD]\nStrength=1000\nArmor=wood\nOwner=Americans\nTechLevel=1\n\
+         [Basic]\nStartingDropships=1\nAllowableUnits=E1\n[Waypoints]\n0=50060\n\
+         [Road]\nFoot=100%\nTrack=100%\nWheel=100%\nFloat=0%\nBuildable=yes\n\
+         [General]\nDropshipCountdown=1\nDropshipStartCountdown=0\n{keys}"
+    ));
+    let ini = crate::map::default_dropship::added_to(&map, []).expect("the dropship");
+    let art = IniFile::from_str("[YARD]\nFoundation=4x4\n");
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    let input = serde_json::json!({"entries": [["E1", 1]], "origin": [60, 50]});
+    let mut sim = reinforcement_world(&rules, &TerrainRules::from_ini(&ini), &input);
+    let mut terrain = sim.resolved_terrain().unwrap().clone();
+    let closed: Vec<_> = (0..128_u16)
+        .flat_map(|y| (0..128_u16).map(move |x| (x, y)))
+        .filter(|&(x, y)| !ground(x, y))
+        .collect();
+    for (x, y) in closed {
+        let cell = terrain.cell_mut_for_test(x, y).unwrap();
+        cell.speed_costs = Default::default();
+        cell.base_speed_costs = Default::default();
+        cell.zone_type = crate::map::resolved_terrain::zone_class::IMPASSABLE;
+    }
+    let path = crate::sim::pathfinding::PathGrid::from_resolved_terrain(&terrain);
+    sim.install_resolved_terrain_for_new_map(terrain);
+    sim.rebuild_zone_grid(&path);
+    if !ground(60, 50) {
+        assert_eq!(
+            sim.zone_grid().unwrap().get_zone_id_native(
+                sim.resolved_terrain().unwrap(),
+                (60, 50),
+                crate::rules::locomotor_type::MovementZone::Normal,
+                false,
+            ),
+            Some(1)
+        );
+    }
+    let policy = RulePolicy::stock_multiplayer();
+    let teams = TeamAiIniRegistry::from_sources(&IniFile::empty(), &ini, policy);
+    sim.install_team_ai_registry(&teams, &rules);
+    let house = sim.interner().get("Americans").unwrap();
+    let session = sim.session_mut_for_test();
+    let waypoint = |index, rx, ry| (index, Waypoint { index, rx, ry });
+    let waypoints = [waypoint(0, 60, 50), waypoint(9, 40, 40)];
+    session.install_waypoints(&HashMap::from(waypoints));
+    session.start_slot_houses_mut_for_test().insert(0, house);
+    session.game_options_mut_for_test().short_game = false;
+    sim.read_map_dropship_loadouts(&crate::map::basic::parse_basic_section(&ini), &rules);
+    assert_eq!(sim.uses_default_dropship(&rules), call.is_none());
+    // An enemy with nothing has lost, and the match ends at once.
+    let enemy = sim.interner().get("ENEMY").unwrap();
+    sim.houses_mut_for_test()
+        .get_mut(&enemy)
+        .unwrap()
+        .tracking_mut_for_test()
+        .set_buildings_for_test(1);
+    let draft = Command::DropshipDraft {
+        picks: vec![0; 5],
+        base: Vec::new(),
+    };
+    let draft = CommandEnvelope::new(house, 1, draft);
+    sim.advance_tick(&[draft], Some(&rules), None, None, 67);
+    while sim.dropship_phase_active() {
+        sim.advance_tick(&[], Some(&rules), None, None, 67);
+    }
+    if let Some(team) = call {
+        let team = sim.interner().get(team).unwrap();
+        let mut effects = FrameEffects::default();
+        assert!(sim.spawn_team_reinforcements(team, -1, &rules, None, &mut effects).0);
+    }
+    let mut unloaded = None;
+    for frame in 0..2000 {
+        for &(_, x, y) in buildings.iter().filter(|building| building.0 == frame) {
+            sim.spawn_object_at_height("YARD", "Americans", x, y, 0, 4, &rules)
+                .expect("the yard stands");
+        }
+        sim.advance_tick(&[], Some(&rules), None, None, 67);
+        let aircraft = sim
+            .entities()
+            .values()
+            .find(|entity| sim.interner().resolve(entity.type_ref()) == ship);
+        let Some(aircraft) = aircraft else {
+            let (cell, empty) = unloaded.expect("it comes, and unloads before it leaves");
+            return (cell, empty, frame);
+        };
+        if frame == 0 && ship == "CARRY" {
+            assert!(sim.team_script_vm().team_of(aircraft.stable_id()).is_some());
+        }
+        if unloaded.is_none() && aircraft.passenger_role().passenger_count() == 0 {
+            unloaded = Some(((aircraft.position.rx(), aircraft.position.ry()), frame));
+        }
+    }
+    panic!("the dropship is still here, unloaded {unloaded:?}: {buildings:?}");
+}
+
+/// The frame a [`fly_loadout`] on open ground is empty by, and gone by, with
+/// time to go around once.
+const EMPTY_BY: u64 = 480;
+const GONE_BY: u64 = 800;
+
+/// The engine's own dropship once the player's MCV has deployed on the start,
+/// before it arrives and as it comes in: it lands beside the yard without
+/// circling, unloads and flies home. It never aims at the start itself.
+#[test]
+fn a_yard_on_the_start_neither_holds_up_nor_keeps_the_dropship() {
+    let open = |_, _| true;
+    let from_start = |(x, y): (u16, u16)| x.abs_diff(60).max(y.abs_diff(50));
+    let mut cases = vec![vec![]];
+    for frame in [1, 60, 100, 120] {
+        // The yard an MCV on the start makes, then another base building
+        // where the dropship is heading.
+        cases.push(vec![(frame, 58, 48)]);
+        cases.push(vec![(frame, 58, 48), (frame + 5, 58, 41)]);
+    }
+    for buildings in cases {
+        let (cell, empty, gone) = fly_loadout("", "VERADROP", None, open, &buildings);
+        assert!((4..14).contains(&from_start(cell)), "{buildings:?}: {cell:?}");
+        assert!(empty < EMPTY_BY && gone < GONE_BY, "{buildings:?}: {empty} {gone}");
+    }
+}
+
+/// On an island the yard nearly fills, no 3x3 cells are free: the dropship
+/// takes a single cell beside the yard and stays with it.
+#[test]
+fn a_dropship_without_room_takes_one_free_cell_and_keeps_it() {
+    let island = |x, y| (56..=63).contains(&x) && (46..=52).contains(&y);
+    let yards = [(1, 58, 48)];
+    let ((x, y), empty, gone) = fly_loadout("", "VERADROP", None, island, &yards);
+    assert!(island(x, y), "({x}, {y})");
+    assert!(empty < EMPTY_BY && gone < GONE_BY, "{empty} {gone}");
+}
+
+/// `DropshipCarriers` sends another aircraft than the team's own type, which
+/// flies the team's script like it.
+#[test]
+fn a_carrier_of_another_type_brings_the_loadout() {
+    let keys = "DropshipCarriers=CARRY\n[AircraftTypes]\n0=CARRY\n[CARRY]\nStrength=200\nSpeed=14\nPassengers=5\n\
+                SizeLimit=20\nLandable=yes\nMovementZone=Fly\n\
+                Locomotor={4A582746-9839-11D1-B709-00A024DDAFD1}\n";
+    let ((x, y), empty, gone) = fly_loadout(keys, "CARRY", None, |_, _| true, &[(1, 58, 48)]);
+    assert!((4..14).contains(&x.abs_diff(60).max(y.abs_diff(50))), "({x}, {y})");
+    assert!(empty < EMPTY_BY && gone < GONE_BY, "{empty} {gone}");
+}
+
+/// A map's own dropship lands on its waypoint while it can, beside a building
+/// too, and near it once the cell is taken or no land unit could stand there.
+#[test]
+fn a_maps_own_dropship_keeps_its_waypoint_while_it_is_free() {
+    let keys = "[AircraftTypes]\n0=TDROP\n[TDROP]\nStrength=200\nSpeed=14\nPassengers=5\n\
+                IsDropship=yes\nSizeLimit=20\nLandable=yes\nMovementZone=Fly\n\
+                Locomotor={4A582746-9839-11D1-B709-00A024DDAFD1}\n\
+                [TaskForces]\n0=TF\n[TF]\n0=1,TDROP\n[ScriptTypes]\n0=TS\n[TS]\n0=3,0\n1=8,0\n\
+                [TeamTypes]\n0=TT\n[TT]\nHouse=Americans\nTaskForce=TF\nScript=TS\nWaypoint=J\n\
+                Max=5\nPriority=5\nTransportsReturnOnUnload=yes\n";
+    let fly = |ground: &dyn Fn(u16, u16) -> bool, buildings: &[(u64, u16, u16)]| {
+        let (cell, empty, gone) = fly_loadout(keys, "TDROP", Some("TT"), ground, buildings);
+        assert!(empty < EMPTY_BY && gone < GONE_BY, "{buildings:?}: {empty} {gone}");
+        cell
+    };
+    let open = |_, _| true;
+    assert_eq!(fly(&open, &[]), (60, 50));
+    assert_eq!(fly(&open, &[(1, 61, 48)]), (60, 50), "beside a building");
+    assert_ne!(fly(&open, &[(1, 58, 48)]), (60, 50), "under a building");
+    let rock = |x, y| (x, y) != (60, 50);
+    assert_ne!(fly(&rock, &[]), (60, 50), "on a rock");
+}

@@ -187,9 +187,9 @@ fn spy_sat_passes_share_one_orbit_and_drop_with_the_last_working_uplink() {
     }
     let refresh = |sim: &mut Simulation| {
         sim.prepare_match_fog_view("Americans", &rules);
-        sim.fog.is_cell_visible(owner, 12, 12)
+        sim.fog.satellite_pass(owner)
     };
-    assert!(!refresh(&mut sim));
+    assert_eq!(refresh(&mut sim), None);
     insert_structure(&mut sim, 1, owner, "GASPYSAT", 4);
     reconcile_active_vision_structures(
         sim.playfield_bounds(),
@@ -214,29 +214,33 @@ fn spy_sat_passes_share_one_orbit_and_drop_with_the_last_working_uplink() {
     assert!(!sim.houses[&owner].spy_sat_active());
     assert!(!sim.fog.whole_map_revealed_for_owner(owner));
     let hash = sim.state_hash();
-    assert!(refresh(&mut sim));
+    let scan = refresh(&mut sim).expect("a powered uplink");
+    assert!(sim.fog.is_cell_visible(owner, 12, 12));
     assert!(!sim.fog.is_cell_visible(other, 12, 12));
     assert!(!sim.fog.is_cell_revealed(owner, 11, 12));
     assert_eq!(sim.state_hash(), hash);
     let copy = sim.fog.presentation_copy(Some(owner), Default::default());
-    assert!(copy.is_cell_visible(owner, 12, 12));
+    assert_eq!(copy.satellite_pass(owner), Some(scan));
     let switched = sim.fog.presentation_copy(Some(other), copy);
+    assert_eq!(switched.satellite_pass(other), None);
     assert!(!switched.is_cell_visible(other, 12, 12));
-    assert!(refresh(&mut sim));
+    assert_eq!(refresh(&mut sim), Some(scan));
     sim.session.set_total_sim_ms_for_test(17_000);
-    assert!(!refresh(&mut sim));
+    refresh(&mut sim);
+    assert!(!sim.fog.is_cell_visible(owner, 12, 12));
     assert!(sim.fog.is_cell_revealed(owner, 12, 12));
     sim.session.set_total_sim_ms_for_test(13_000);
     insert_structure(&mut sim, 2, owner, "GASPYSAT", 6);
-    assert!(refresh(&mut sim));
+    assert_eq!(refresh(&mut sim), Some(scan));
     sim.power_states
         .house_mut(owner)
         .set_total_drain_for_test(100);
-    assert!(!refresh(&mut sim));
+    assert_eq!(refresh(&mut sim), None);
+    assert!(!sim.fog.is_cell_visible(owner, 12, 12));
     sim.power_states
         .house_mut(owner)
         .set_total_output_for_test(100);
-    assert!(refresh(&mut sim));
+    assert_eq!(refresh(&mut sim), Some(scan));
     vision::apply_gap_generators(
         &mut sim.fog,
         &sim.house_alliances,
@@ -251,7 +255,7 @@ fn spy_sat_passes_share_one_orbit_and_drop_with_the_last_working_uplink() {
             .unwrap()
             .lifecycle_mut_for_test()
             .set_in_limbo_for_test(true);
-        assert_eq!(sim.spy_sat_pass(owner, &rules).is_some(), id == 1);
+        assert_eq!(refresh(&mut sim), (id == 1).then_some(scan));
     }
 }
 

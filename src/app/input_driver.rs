@@ -1451,7 +1451,7 @@ fn apply_skirmish_cheat(
     use crate::i18n::{tr, tr_fill};
     use crate::sim::skirmish_cheats::CheatEffect;
     sim_tick::prepare_replay_recording(
-        &match_state.sim_runtime,
+        &mut match_state.sim_runtime,
         &match_state.session,
         &match_state.startup,
         &mut match_state.match_diagnostics,
@@ -1713,6 +1713,49 @@ pub(crate) fn in_game_key_edge(
             &state.match_state.match_presentation,
         )
     {
+        return;
+    }
+    if is_escape
+        && edge.state.is_pressed()
+        && !edge.repeat
+        && !locked
+        && !paused_at_event
+        && !state.match_state.menus.is_open()
+        && state.match_state.input.cancel_unit_target()
+    {
+        state.platform.window.request_redraw();
+        return;
+    }
+    if is_escape
+        && edge.state.is_pressed()
+        && !edge.repeat
+        && !locked
+        && !paused_at_event
+        && !state.match_state.menus.is_open()
+        && state.match_state.match_presentation.unit_panel().escape_closes()
+    {
+        state.match_state.input.reset_order_latches();
+        state.match_state.input.guard_zone_mut().disarm();
+        state.match_state.input.ferry_mut().disarm();
+        state.match_state.match_presentation.cancel_unit_panel_gesture();
+        let source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
+        );
+        apply_panel_selection(
+            state.match_state.selection_ctx(
+                &state.platform,
+                &state.renderer,
+                &state.diag,
+                &state.frontend,
+                source,
+                &state.shell_rules,
+                &state.settings,
+            ),
+            state.process_assets.audio_catalog(),
+            &mut state.audio.sfx_player,
+            Vec::new(),
+        );
         return;
     }
     let binding_key = hotkeys::binding_logical_key(edge.logical, edge.unmodified, edge.location);
@@ -2004,6 +2047,120 @@ pub(crate) fn handle_mouse_input(
     );
 }
 
+enum PanelDispatch {
+    Select(Vec<u64>),
+    Hotkey(hotkeys::HotkeyCommand),
+    Flight { jets: Vec<u64>, order: u8 },
+}
+
+/// Resolve a release against its original selection. Targeting belongs to
+/// match input. The mouse driver forwards selection and hotkey requests.
+fn take_panel_dispatch(world: &mut MatchState) -> Option<PanelDispatch> {
+    use crate::app::input::state::UnitTarget;
+    use crate::app::presentation::unit_panel::{Action, Command};
+
+    let action = world.match_presentation.take_unit_panel_action()?;
+    let current = crate::app::input::dispatch::selected_in_order(
+        &world.input,
+        &world.sim_runtime,
+        world.sim_runtime.rules(),
+    );
+    if !world.match_presentation.unit_panel().selection_matches(&current) {
+        return None;
+    }
+    let input = &mut world.input;
+    let attack = input.attack_move_chord();
+    let fire = input.force_fire_armed();
+    input.reset_order_latches();
+    if !matches!(action, Action::Issue(Command::Zone)) {
+        input.guard_zone_mut().disarm();
+    }
+    if !matches!(action, Action::Issue(Command::Ferry)) {
+        input.ferry_mut().disarm();
+    }
+    match action {
+        Action::Issue(Command::Advance) => {
+            if !attack {
+                input.arm_unit_target(UnitTarget::Advance);
+            }
+            None
+        }
+        Action::Issue(Command::ForceFire) => {
+            if !fire {
+                input.arm_unit_target(UnitTarget::ForceFire);
+            }
+            None
+        }
+        Action::Issue(Command::Load(load)) => Some(PanelDispatch::Flight {
+            jets: current,
+            order: load as u8,
+        }),
+        Action::Issue(Command::Return) => Some(PanelDispatch::Flight {
+            jets: current,
+            order: 3,
+        }),
+        Action::Issue(order) => order.hotkey().map(PanelDispatch::Hotkey),
+        Action::Isolate(_) | Action::Dismiss => {
+            // Dismiss clears the selection so clicking the same unit can
+            // immediately reopen it at the player's last position.
+            world.match_presentation.cancel_unit_panel_gesture();
+            let ids = if let Action::Isolate(ids) = action {
+                ids
+            } else {
+                Vec::new()
+            };
+            Some(PanelDispatch::Select(ids))
+        }
+    }
+}
+
+pub(crate) fn issue_flight_orders(world: &mut MatchState) {
+    use crate::app::input::commands::{preferred_command_owner, try_schedule_command};
+    let orders = world.input.flight_orders_mut();
+    if !orders.pending() {
+        return;
+    }
+    let Some(owner) = preferred_command_owner(&world.sim_runtime) else {
+        return;
+    };
+    let frame = crate::app::ui_modules::message_frame(
+        &world.sim_runtime,
+        world.live_network.as_ref(),
+    );
+    orders.issue(&owner, frame, |data| {
+        let submit = || {
+            try_schedule_command(
+                &mut world.sim_runtime,
+                &world.match_diagnostics,
+                world.live_network.as_ref(),
+                &owner,
+                crate::sim::command::Command::ModuleMessage { source: 0, data },
+            )
+            .is_some()
+        };
+        match world.ui_modules.as_mut() {
+            Some(ui) => ui.try_mod_message(frame, submit),
+            None => submit(),
+        }
+    });
+}
+
+fn apply_panel_selection(
+    mut ctx: crate::app::input::dispatch::SelectionCtx<'_>,
+    catalog: Option<&crate::app::process_assets::ProcessAudioCatalog>,
+    sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
+    ids: Vec<u64>,
+) {
+    let mut sounds = UiSounds::default();
+    crate::app::input::dispatch::queue_selection_snapshot_command(
+        &mut ctx,
+        &mut sounds,
+        ids,
+        false,
+    );
+    play_ui_sounds(ctx.bus.rules(), catalog, sfx_player, sounds);
+}
+
 fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state: ElementState) {
     use crate::app::input::chrome_input::ChromeRoute;
     let pressed = btn_state.is_pressed();
@@ -2193,6 +2350,79 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         state.match_state.cheat_panel_mut().cancel_gesture();
         return;
     }
+    // Release a held unit key or grip before picking the overlay under
+    // the new pointer position. New clicks still go to higher overlays first.
+    let panel_button = match button {
+        MouseButton::Left => Some(0),
+        MouseButton::Right => Some(1),
+        MouseButton::Middle => Some(2),
+        _ => None,
+    };
+    let point = (
+        state.match_state.input.cursor_x(),
+        state.match_state.input.cursor_y(),
+    );
+    let presentation = &mut state.match_state.match_presentation;
+    if (!pressed || presentation.unit_panel().control_grabbed())
+        && panel_button.is_some_and(|index| presentation.unit_panel_button(point, index, pressed))
+    {
+        // Use the same private fallback cell as keyboard order dispatch.
+        let _input = state.process_assets.shared_cell_dummy.detach();
+        let source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
+        );
+        match take_panel_dispatch(&mut state.match_state) {
+            Some(PanelDispatch::Select(ids)) => apply_panel_selection(
+                state.match_state.selection_ctx(
+                    &state.platform,
+                    &state.renderer,
+                    &state.diag,
+                    &state.frontend,
+                    source,
+                    &state.shell_rules,
+                    &state.settings,
+                ),
+                state.process_assets.audio_catalog(),
+                &mut state.audio.sfx_player,
+                ids,
+            ),
+            Some(PanelDispatch::Flight { jets, order }) => {
+                let world = &mut state.match_state;
+                if let Some(owner) =
+                    crate::app::input::commands::preferred_command_owner(&world.sim_runtime)
+                {
+                    world.input.flight_orders_mut().enqueue(&owner, &jets, order);
+                    issue_flight_orders(world);
+                }
+            }
+            Some(PanelDispatch::Hotkey(hotkey)) => {
+                crate::app::in_game_dispatch::hotkeys::dispatch_retail_hotkey(
+                    &mut state.platform,
+                    &state.config,
+                    &mut state.renderer,
+                    &state.diag,
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &mut state.maps,
+                    &mut state.match_state,
+                    source,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &mut state.strings,
+                    &mut state.audio,
+                    &state.persistence,
+                    &mut state.settings,
+                    hotkey,
+                );
+            }
+            None => {}
+        }
+        state.platform.window.request_redraw();
+        return;
+    }
     // Offline floating Cheat Panel sits above the battlefield and sidebar:
     // clicks inside it (or on its collapsed chip) never leak into gameplay.
     let menu_open = state.match_state.menus.is_open();
@@ -2228,6 +2458,16 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
             pressed,
         )
     }) {
+        return;
+    }
+    if pressed
+        && let Some(index) = panel_button
+        && state
+            .match_state
+            .match_presentation
+            .unit_panel_button(point, index, true)
+    {
+        state.platform.window.request_redraw();
         return;
     }
     // The stock tactical handler has no middle-button case. VERA's optional
@@ -2629,6 +2869,32 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
             return;
         }
         Some(ModalPage::ShellError | ModalPage::ShellMessageBox) | None => {}
+    }
+    // An active grip owns the whole drag, including the strip, sidebar
+    // and points outside the original panel. Never begin a map band here.
+    if state
+        .match_state
+        .match_presentation
+        .unit_panel()
+        .control_grabbed()
+    {
+        let cursor = (
+            state.match_state.input.cursor_x(),
+            state.match_state.input.cursor_y(),
+        );
+        if state.match_state.paused() || state.match_state.is_input_locked() {
+            state
+                .match_state
+                .match_presentation
+                .cancel_unit_panel_gesture();
+        } else {
+            state
+                .match_state
+                .match_presentation
+                .unit_panel_motion(cursor);
+        }
+        state.platform.window.request_redraw();
+        return;
     }
     // Floating offline Cheat Panel tracks hover & free dragging before sidebar
     // chrome hover so dragging over the sidebar never flickers sidebar buttons

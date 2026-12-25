@@ -1,8 +1,82 @@
 //! Successful saved-world adoption and its route-specific presentation state.
 
-use crate::app::AppState;
+use crate::app::audio_runtime::AppAudioRuntime;
+use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::state::FrontendState;
+use crate::app::match_runtime::state::MatchState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::process_assets::ProcessAssets;
+use crate::app::renderer_state::RendererState;
+use crate::app::{AppState, PlatformState};
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
+
+/// A seek restores the verified simulation and keeps the camera, zoom,
+/// immutable assets and the match's original replay controller.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the client owners a restored world resets"
+)]
+pub(crate) fn pump_replay_seek(
+    platform: &mut PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    game: &mut MatchState,
+    process_assets: &ProcessAssets,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &crate::app::strings::Strings,
+    audio: &mut AppAudioRuntime,
+    settings: &RetailOptionsProfile,
+) {
+    let Some(current) = game.sim_runtime.home_runtime() else { return };
+    let Some(runtime) = game.match_diagnostics.pump_replay_seek(current) else { return };
+    if let Some(sfx) = audio.sfx_player.as_mut() {
+        sfx.stop_all();
+    }
+    game.match_audio.reset_for_new_match();
+    crate::app::input::dispatch::selection_navigation::reset_for_world_replacement(&mut game.input);
+    game.input.reset_targeting_for_new_world();
+    game.sim_runtime.install_viewer_frame(runtime);
+    // A paused viewer draws before the next frame prepares the fog again.
+    let owner = game.local_player_owner().map(|owner| owner.to_string());
+    if let Some(owner) = owner
+        && let Some(runtime) = game.sim_runtime.write_sim(SimWrite::Presentation)
+        && runtime.simulation.session().uses_match_fog()
+    {
+        runtime
+            .simulation
+            .prepare_match_fog_view(&owner, &runtime.resources.rules);
+    }
+    let presentation = &mut game.match_presentation;
+    presentation.retire_frame();
+    presentation.reset_for_world_load(None);
+    presentation.reset_beacons();
+    if let Some(runtime) = game.sim_runtime.runtime() {
+        presentation.draw_replaced_world(&runtime.simulation);
+    }
+    if !platform.capture.world_only_preview() {
+        let minimap = crate::app::loading::transitions::build_minimap(renderer, game);
+        game.match_presentation.radar_mut().set_minimap(minimap);
+    }
+    let presentation = &mut game.match_presentation;
+    let effects = presentation.effects_mut();
+    effects.screen_shake_mut().reset_for_scenario();
+    effects.reset_outcome_banner_presentation();
+    effects.reset_pause_and_narrative();
+    presentation.sidebar_mut().reset_projection();
+    let width = crate::app::input::camera::tactical_viewport_size(
+        platform, renderer, frontend.chrome.screen(), presentation.sidebar_layout_spec(), settings,
+    ).0 as i32;
+    game.messages.reset_for_restore(width);
+    platform.frame_pacer.reset_for_new_world();
+    let rules_source = frontend.chrome.rules_source();
+    let frontend_view = frontend.presentation_view(game.session_mode());
+    crate::app::presentation::sidebar_render::refresh_sidebar_projection(
+        platform, renderer, diag, frontend_view, &mut game.presentation_mut(), rules_source,
+        shell_rules, process_assets, strings, audio, settings,
+    );
+}
 
 /// Apply the validated world/resources and the already-prepared asset bundle.
 /// Recoverable preparation has finished before any outgoing state is cleared.
@@ -512,6 +586,31 @@ pub(crate) fn commit_prepared_load(
             .cursor_visibility_mut()
             .reconcile_for_loaded_scenario(locked);
     }
+    let game = &mut state.match_state;
+    if from_menu {
+        let runtime = game
+            .sim_runtime
+            .write_sim(SimWrite::Lifecycle)
+            .expect("saved world committed");
+        crate::app::persistence::commands::resume_menu_saved_game_rng(
+            &mut runtime.simulation,
+            &mut crate::app::match_bootstrap::OrdinaryMatchSeedClock,
+        );
+    }
+    // The loaded match records from here on, as a new one does from its start.
+    // Nothing after this may change the world outside a recorded input.
+    game.match_diagnostics
+        .resume_from_save(committed.map.replay_start());
+    super::sim_tick::prepare_replay_recording(
+        &mut game.sim_runtime,
+        &game.session,
+        &game.startup,
+        &mut game.match_diagnostics,
+        game.map_meta.source(),
+        game.map_meta.hash(),
+        false,
+        &state.process_assets,
+    );
     crate::app::loading::transitions::open_dropship_screen(
         &state.platform,
         &state.frontend.replays,

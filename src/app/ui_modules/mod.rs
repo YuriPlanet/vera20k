@@ -377,6 +377,26 @@ struct CallOutput {
 }
 
 impl UiModules {
+    /// Native panel actions and mod UI actions share the same message limits.
+    pub fn try_mod_message(&mut self, frame: u32, send: impl FnOnce() -> bool) -> bool {
+        self.local.try_message_slot(Source::Mod, frame, send)
+    }
+
+    /// Visible drawers in frame pixels. Decorative overlays do not claim a dock.
+    pub(crate) fn panel_rects<'a>(
+        &'a self,
+        gui: &'a Gui,
+    ) -> impl Iterator<Item = crate::ui::sidebar::Rect> + 'a {
+        self.tree
+            .panel_rects(gui)
+            .map(|r| crate::ui::sidebar::Rect {
+                x: r.x as f32,
+                y: r.y as f32,
+                w: r.w as f32,
+                h: r.h as f32,
+            })
+    }
+
     /// Forget the pictures, drawn on a device that is gone: the nodes name
     /// them again on the next paint (`App::recover_graphics`).
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -766,6 +786,27 @@ fn battlefield_cell(
     })
 }
 
+/// Client nodes still get first refusal over the unit drawer, but the
+/// terrain behind it cannot receive a map hover or a captured map click.
+/// The viewport's camera cell is independent of pointer occlusion.
+fn pointer_cell(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    input: &MatchInputState,
+    sim_runtime: &SimHost,
+    presentation: &MatchPresentationState,
+    settings: &RetailOptionsProfile,
+) -> Option<(u16, u16)> {
+    let (x, y) = input.cursor_position();
+    if presentation.unit_panel().over_controls(x, y) {
+        return None;
+    }
+    battlefield_cell(
+        platform, renderer, screen, input, sim_runtime, presentation, settings, x, y,
+    )
+}
+
 /// The battlefield's frame-pixel rect.
 fn viewport(
     platform: &PlatformState,
@@ -781,6 +822,33 @@ fn viewport(
         presentation.sidebar_layout_spec(),
         settings,
     )
+}
+
+/// A direct network game sends several local ticks together. Reserve
+/// mod message capacity on their common transfer frame. Solo and relay
+/// games already dispatch every frame.
+pub fn message_frame(
+    runtime: &SimHost,
+    live: Option<&crate::net::live_commands::LiveCommandSession>,
+) -> u32 {
+    let Some(game) = runtime.runtime() else {
+        return 0;
+    };
+    let clock = game.simulation.session();
+    let frame = clock.binary_frame();
+    let rate = live
+        .filter(|session| !session.dispatches_every_frame())
+        .and_then(|_| clock.network_command_timing())
+        .map(|timing| timing.frame_send_rate());
+    transfer_frame(frame, rate)
+}
+
+fn transfer_frame(frame: u32, rate: Option<std::num::NonZeroU8>) -> u32 {
+    let Some(rate) = rate else {
+        return frame;
+    };
+    let cadence = u32::from(rate.get());
+    frame.div_ceil(cadence).saturating_mul(cadence)
 }
 
 /// What the camera and settings references read this frame.
@@ -807,6 +875,7 @@ fn local_inputs(ctx: &UiModuleCtx<'_>) -> LocalInputs {
     };
     let (submits, submitted) = input.building_placement_submits();
     LocalInputs {
+        message_frame: message_frame(ctx.match_state.sim_runtime, ctx.match_state.live_network),
         camera_cell: battlefield_cell(
             ctx.platform,
             ctx.renderer,
@@ -1384,7 +1453,7 @@ pub fn pointer_moved(
         return;
     };
     let (x, y) = (input.cursor_x(), input.cursor_y());
-    let cell = battlefield_cell(
+    let cell = pointer_cell(
         platform,
         renderer,
         screen,
@@ -1392,8 +1461,6 @@ pub fn pointer_moved(
         sim_runtime,
         match_presentation,
         settings,
-        x,
-        y,
     );
     let gui = match_presentation.dialog_ui().gui();
     ui.tree.pointer_move(gui, x as i32, y as i32, cell);
@@ -1442,7 +1509,7 @@ pub fn pointer_button(
         return false;
     }
     let (x, y) = (input.cursor_x(), input.cursor_y());
-    let cell = battlefield_cell(
+    let cell = pointer_cell(
         platform,
         renderer,
         screen,
@@ -1450,8 +1517,6 @@ pub fn pointer_button(
         sim_runtime,
         match_presentation,
         settings,
-        x,
-        y,
     );
     let Some(ui) = ui_modules.as_mut() else {
         return false;
@@ -1777,6 +1842,7 @@ mod tests {
         let mut effects = LocalEffects::default();
         let mut log = Vec::new();
         let inputs = LocalInputs {
+            message_frame: 0,
             camera_cell: None,
             placement: None,
             placement_submits: (0, None),
@@ -1850,6 +1916,7 @@ mod tests {
         let mut effects = LocalEffects::default();
         let mut log = Vec::new();
         let inputs = LocalInputs {
+            message_frame: 0,
             camera_cell: None,
             placement: None,
             placement_submits: (0, None),

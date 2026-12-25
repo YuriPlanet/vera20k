@@ -941,6 +941,17 @@ impl TriggerRuntime {
 
     /// The live Tags and triggers, their orders, attachments and cursors.
     pub(crate) fn hash_live(&self, hasher: &mut impl Hasher) {
+        self.hash_live_world(hasher);
+        // Stock play has no module triggers and folds nothing new.
+        if !self.module.is_empty() {
+            b"module-triggers-v1".hash(hasher);
+            self.module.hash(hasher);
+        }
+    }
+
+    /// Bot-only subscriptions cannot decide or write directly. Their
+    /// resulting host operations, if any, are recorded on the bot input lane.
+    pub(crate) fn hash_live_world(&self, hasher: &mut impl Hasher) {
         self.tags.hash(hasher);
         self.triggers.hash(hasher);
         hash_indices(&self.tag_order, hasher);
@@ -959,11 +970,6 @@ impl TriggerRuntime {
         self.map_cursor.hash(hasher);
         self.definitions_prepared.hash(hasher);
         self.classified.hash(hasher);
-        // Stock play has no module triggers and folds nothing new.
-        if !self.module.is_empty() {
-            b"module-triggers-v1".hash(hasher);
-            self.module.hash(hasher);
-        }
     }
 
     /// The module trigger registry (`module_triggers`).

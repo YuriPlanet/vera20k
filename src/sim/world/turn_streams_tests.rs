@@ -850,12 +850,83 @@ fn a_building_behind_a_deploying_yard_sleeps_only_holding_its_indicator() {
     }
 }
 
-/// Issue #6431: retail turrets behind a taller building miss the `Behind=`
-/// indicator both because `artmd.ini` sets `CanBeHidden=False` on most
-/// defenses (`YAGGUN`, `NATBNK`, etc.) and because a `CanHideThings=False`
-/// building (`NATBNK`) leaves its cell at cover count 1 where retail assumes
-/// the building is hiding itself. Under `FixOriginalBugs=yes`, hidden turrets
-/// show the indicator while an exposed turret standing alone does not.
+/// #6431. The turret covers its own centre once. The yard adds the
+/// second contribution, then takes it away when it leaves.
+#[test]
+fn defense_turrets_behind_a_yard_take_the_marker_only_with_the_fix() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::retail_ini_fixture::{retail_assets, retail_battle_rules_with_map_patch};
+
+    let Some((_, assets)) = retail_assets() else {
+        return;
+    };
+    for fix in [false, true] {
+        let patch = IniFile::from_str(&format!("[General]\nFixOriginalBugs={}\n", u8::from(fix)));
+        let mut rules = retail_battle_rules_with_map_patch(&patch).unwrap().rules;
+        assert_eq!(rules.fixes_original_bugs(), fix);
+        let behind = rules.general.behind.clone().unwrap();
+        assert_eq!(
+            rules.bind_anim_class_assets(&[behind], &assets, "TEM", "TEMPERATE"),
+            0
+        );
+        assert!(!rules.object("GACNST").unwrap().can_be_hidden);
+        assert!(rules.object("GAPILL").unwrap().can_be_hidden);
+        for kind in ["YAGGUN", "NALASR", "NAFLAK", "NASAM", "GTGCAN"] {
+            let mut sim = standing_gis(&rules, 0, true);
+            // The Grand Cannon's 2x2 foundation puts its centre one cell
+            // farther along both axes than a 1x1 turret's.
+            let origin = if kind == "GTGCAN" { 9 } else { 10 };
+            let turret = sim
+                .spawn_object(kind, "Americans", origin, origin, 0, &rules)
+                .unwrap();
+            let check = |sim: &mut Simulation, count, marked| {
+                frame(sim, &rules);
+                assert_eq!(
+                    sim.substrate.hidden_occupation.count(10, 10),
+                    count,
+                    "{kind}"
+                );
+                assert_eq!(
+                    sim.substrate
+                        .entities
+                        .get(turret)
+                        .unwrap()
+                        .behind_anim()
+                        .is_some(),
+                    marked,
+                    "{kind}, fix={fix}, count={count}"
+                );
+            };
+            check(&mut sim, 1, false);
+            let yard = sim
+                .spawn_object("GACNST", "Americans", 11, 11, 0, &rules)
+                .unwrap();
+            check(&mut sim, 2, fix);
+            sim.uninit_with_rules(yard, &rules);
+            check(&mut sim, 1, false);
+        }
+    }
+}
+
+#[test]
+fn defense_turrets_behind_fix_respects_repurposed_buildings() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch;
+
+    let patch = IniFile::from_str(
+        "[General]\nFixOriginalBugs=yes\n[YAGGUN]\nTurret=no\n[NAFLAK]\nTurretAnim=SAM\n",
+    );
+    let Some(fixture) = retail_battle_rules_with_map_patch(&patch) else {
+        return;
+    };
+    assert!(fixture.rules.object("NASAM").unwrap().can_be_hidden);
+    for kind in ["YAGGUN", "NAFLAK"] {
+        assert!(!fixture.rules.object(kind).unwrap().can_be_hidden, "{kind}");
+    }
+}
+
+/// Exercise the stock turret rule without requiring installed game assets.
+/// A yard hides the cannon, but neither a bunker nor a gate opts in.
 #[test]
 fn hidden_turrets_show_behind_indicator_only_under_fix_original_bugs() {
     use crate::rules::ini_parser::IniFile;
@@ -908,6 +979,9 @@ Power=0
 
 [YAGGUN]
 Name=Gattling Cannon
+Image=YAGGUN
+Turret=yes
+TurretAnim=YAGGUN
 Strength=400
 Armor=steel
 BuildCat=Combat
@@ -988,10 +1062,13 @@ CanBeHidden=False
     .unwrap();
     let mut registry = crate::rules::art_data::ArtRegistry::from_ini(&art);
     registry.bind_anim_frame_count_for_test("BEHIND", 1);
-    retail_bound.install_art_data(registry);
+    retail_bound.install_art_data(registry.clone());
 
     let mut fixed_bound = retail_bound.clone();
     fixed_bound.general.fix_original_bugs = true;
+    fixed_bound.install_art_data(registry);
+    assert!(!retail_bound.object("YAGGUN").unwrap().can_be_hidden);
+    assert!(fixed_bound.object("YAGGUN").unwrap().can_be_hidden);
 
     let run = |rules: &RuleSet, sleep: bool| {
         let mut sim = standing_gis(rules, 0, true);
@@ -1059,8 +1136,7 @@ CanBeHidden=False
     assert!(!retail_bunker, "retail NATBNK stays unhidden");
     assert!(!retail_gate, "retail GAGATE stays unhidden");
 
-    // FixOriginalBugs=yes: hidden turrets show the indicator, open turret and gate
-    // do not, removing the yard clears the indicators, and idle-sleep matches awake.
+    // Compare the marker lifetime with and without the idle sleep optimization.
     let (
         asleep_frames,
         (fixed_gatling, fixed_open, fixed_bunker, fixed_gate),
@@ -1070,10 +1146,7 @@ CanBeHidden=False
     assert_eq!(asleep_frames, awake_frames, "idle sleep must match awake");
     assert!(fixed_gatling, "fixed hidden YAGGUN shows Behind indicator");
     assert!(!fixed_open, "fixed open YAGGUN must not hide itself");
-    assert!(
-        fixed_bunker,
-        "fixed hidden NATBNK (count 1 from yard) shows Behind indicator"
-    );
+    assert!(!fixed_bunker, "a covered bunker is not a stock turret");
     assert!(!fixed_gate, "fixed GAGATE stays excluded");
     assert!(
         !after_gatling && !after_bunker,

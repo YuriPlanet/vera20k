@@ -11,6 +11,66 @@ use std::path::{Path, PathBuf};
 use flate2::Compression;
 use flate2::write::GzEncoder;
 
+/// Small, in-memory cache entries. Only this process constructs them.
+/// Keep the original length so a decode cannot grow without a bound.
+pub struct CompressedBuffer {
+    gzip: Vec<u8>,
+    len: usize,
+}
+
+impl CompressedBuffer {
+    pub fn new(data: &[u8]) -> io::Result<Self> {
+        let mut writer = GzEncoder::new(Vec::new(), Compression::fast());
+        writer.write_all(data)?;
+        Ok(Self {
+            gzip: writer.finish()?,
+            len: data.len(),
+        })
+    }
+
+    pub fn storage(&self) -> usize {
+        self.gzip.capacity()
+    }
+
+    pub fn decode(&self) -> io::Result<Vec<u8>> {
+        use std::io::Read;
+        let mut result = Vec::with_capacity(self.len);
+        flate2::read::GzDecoder::new(self.gzip.as_slice())
+            .take((self.len as u64).saturating_add(1))
+            .read_to_end(&mut result)?;
+        if result.len() != self.len {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "cache length differs",
+            ));
+        }
+        Ok(result)
+    }
+}
+
+/// `data` as one gzip member.
+pub fn pack(data: &[u8]) -> io::Result<Vec<u8>> {
+    let mut writer = GzEncoder::new(Vec::new(), Compression::default());
+    writer.write_all(data)?;
+    writer.finish()
+}
+
+/// The bytes [`pack`] was given. Refuses more than `limit` of them.
+pub fn unpack(packed: &[u8], limit: usize) -> io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut data = Vec::new();
+    flate2::read::GzDecoder::new(packed)
+        .take(limit as u64 + 1)
+        .read_to_end(&mut data)?;
+    if data.len() > limit {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the packed data is too large",
+        ));
+    }
+    Ok(data)
+}
+
 /// The gzip sibling of `path`: `ra2-...log` -> `ra2-...log.gz`.
 pub fn archive_path(path: &Path) -> PathBuf {
     let extension = path
@@ -62,6 +122,14 @@ pub fn gzip_copy(source: &Path, archive: &Path) -> io::Result<()> {
 #[cfg(all(test, tests_util))]
 mod tests {
     use super::{archive_path, gzip_file};
+
+    #[test]
+    fn packed_bytes_come_back_within_their_limit() {
+        let packed = super::pack(b"four").unwrap();
+        assert_eq!(super::unpack(&packed, 4).unwrap(), b"four");
+        assert!(super::unpack(&packed, 3).is_err());
+        assert!(super::unpack(&packed[..packed.len() - 9], 4).is_err());
+    }
 
     #[test]
     fn gzip_round_trips_the_source_bytes_and_removes_the_original() {

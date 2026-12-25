@@ -2600,6 +2600,17 @@ impl ObjectType {
         self.undeploys_into.is_some() && self.foundation.dimensions() == (1, 1)
     }
 
+    /// Mobile search arrays steer their own unarmed turret. Only vehicles
+    /// that opt into a directional sector use the separate selection group.
+    pub fn is_directional_radar(&self) -> bool {
+        self.category == ObjectCategory::Vehicle
+            && self.radar
+            && self.radar_arc < 360
+            && self.has_turret
+            && !self.turret_spins
+            && self.weapon_list.iter().all(Option::is_none)
+    }
+
     /// BuildingType::ReadINI at 0x0046108A negates a negative `Power=`
     /// into the signed drain dword. INT_MIN stays negative on x86.
     pub fn power_drain(&self) -> i32 {

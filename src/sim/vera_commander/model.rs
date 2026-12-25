@@ -116,6 +116,8 @@ pub(crate) struct Profile {
     pub passengers: i32,
     pub size_limit: i32,
     pub size: i32,
+    /// Ares `NoManualEnter=yes`: units cannot be ordered to board this carrier.
+    pub no_manual_enter: bool,
     /// A carrier its passengers fire out of (`OpenTopped=`: a Battle
     /// Fortress), and one whose weapon its gunner picks (`Gunner=`: an IFV).
     pub open_topped: bool,
@@ -518,6 +520,7 @@ impl Profile {
             passengers: object.passengers.max(0),
             size_limit: object.size_limit.round() as i32,
             size: (object.size.round() as i32).max(1),
+            no_manual_enter: rules.ares() && object.techno_combat().movement().no_manual_enter(),
             open_topped: object.open_topped && object.passengers > 0,
             gunner: object.gunner && object.passengers > 0,
             occupy_fire: object.category == ObjectCategory::Building
@@ -835,6 +838,7 @@ impl Profile {
         profile.siege_range = profile.ground_range.max(profile.deployed_range);
         profile.refresh_cached_rates();
         let armed = profile.hits_ground() || profile.hits_air();
+        let takes_manual_passengers = object.passengers > 0 && !profile.no_manual_enter;
         profile.kind = match object.category {
             ObjectCategory::Building if object.wall => Kind::Other,
             ObjectCategory::Building if object.is_base_defense && armed => Kind::Defense,
@@ -851,12 +855,12 @@ impl Profile {
             }
             _ if object.engineer => Kind::Engineer,
             _ if object.spawned || object.missile_spawn => Kind::Other,
-            _ if !armed && object.passengers > 0 => Kind::Transport,
+            _ if !armed && takes_manual_passengers => Kind::Transport,
             // A carrier that fires only where it is told to, neither on its
             // way (`PreventAttackMove=`) nor at what comes near
             // (`CanPassiveAquire=no`): a Nighthawk does nothing in the fights
             // the army moves through, and carries.
-            _ if object.passengers > 0
+            _ if takes_manual_passengers
                 && !object.can_attack_move()
                 && !object.can_passive_acquire =>
             {
@@ -870,6 +874,29 @@ impl Profile {
             ObjectCategory::Vehicle => Kind::Vehicle,
         };
         profile
+    }
+
+    /// An unarmed carrier with a fixed fighting crew belongs to the army
+    /// only while that crew is aboard. Empty hulls keep their production role.
+    pub(super) fn field_kind(&self, profiles: &Profiles, id: InternedId, cargo: &[InternedId]) -> Kind {
+        if self.kind != Kind::Other || !self.no_manual_enter || cargo.is_empty() {
+            return self.kind;
+        }
+        let armed = |part| profiles.part(part).is_some_and(|p| p.hits_ground() || p.hits_air());
+        let fights = if self.gunner {
+            armed(Part::Gunner(id, cargo[0]))
+        } else {
+            self.open_topped && cargo.iter().any(|&rider| armed(Part::Rider(id, rider)))
+        };
+        if !fights {
+            self.kind
+        } else if self.flies {
+            Kind::Air
+        } else if self.naval {
+            Kind::Naval
+        } else {
+            Kind::Vehicle
+        }
     }
 
     /// In RA2 Mode, an occupiable building fires its own Primary weapon once
@@ -1099,7 +1126,10 @@ impl Profiles {
         for &(type_id, object) in &objects {
             let profile = Profile::of(object, rules);
             let idx = profiles.len() as u32;
-            let is_lift = profile.kind == Kind::Transport && profile.flies && profile.passengers > 0;
+            let is_lift = profile.kind == Kind::Transport
+                && profile.flies
+                && profile.passengers > 0
+                && !profile.no_manual_enter;
             profiles.push(profile);
             set_slot(&mut by_type, type_id, idx);
             if is_lift {
@@ -1167,7 +1197,10 @@ impl Profiles {
         let repair_kit = gunners
             .iter()
             .copied()
-            .find(|&(_, idx)| profiles[idx as usize].repairs())
+            .find(|&(_, idx)| {
+                let kit = &profiles[idx as usize];
+                kit.repairs() && !kit.no_manual_enter
+            })
             .map(|((carrier, gunner), idx)| (carrier, gunner, idx));
 
         let mut occupant_map = BTreeMap::new();
@@ -2379,6 +2412,10 @@ pub(crate) fn toward(from: (u16, u16), to: (u16, u16), steps: i32) -> (u16, u16)
         (i32::from(from.1) + dy * steps / distance).clamp(0, i32::from(u16::MAX)) as u16,
     )
 }
+
+#[cfg(all(test, tests_sim_commander))]
+#[path = "transport_profile_tests.rs"]
+mod transport_profile_tests;
 
 #[cfg(all(test, tests_sim_commander))]
 mod tests {

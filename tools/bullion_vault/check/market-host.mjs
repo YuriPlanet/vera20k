@@ -16,7 +16,7 @@ export function market(seed = 46, credits = 10000n) {
       [site + 1n, B],
     ]),
     lifts = [];
-  const env = { health: 750, construction: false, refuse: false, blockLift: false, airfields: [] };
+  const env = { types: new Map(), health: 750, construction: false, refuse: false, blockLift: false, airfields: [] };
   let decisionKey;
   const money = new Map([
       [A, credits],
@@ -64,7 +64,7 @@ export function market(seed = 46, credits = 10000n) {
       const s = Buffer.from(sim.memory.buffer, p, n).toString();
       const id =
         k === 0
-          ? { VTRDC: 19, GAAIRC: 20, AMRADR: 21 }[s]
+          ? { VTRDC: 19, GAAIRC: 20, AMRADR: 21, ORCA: 23, BEAG: 24 }[s]
           : k === 4 && s === 'VTLIFT'
             ? 41
             : k === 15
@@ -88,7 +88,7 @@ export function market(seed = 46, credits = 10000n) {
       if (h !== site && h !== site + 1n) return 1;
       return put(
         p,
-        { 0: (1n << 48n) | 19n, 1: owners.get(h), 3: env.health, 4: 750, 12: 5, 184: +env.construction, 239: 1 }[k]
+        { 0: typeRef(env.types.get(h) ?? 19), 1: owners.get(h), 3: env.health, 4: 750, 12: 5, 184: +env.construction, 239: 1 }[k]
       );
     },
     find(q, n, ptr, cap, out) {

@@ -311,6 +311,14 @@ impl PreparedExtModules {
         &mut self,
         launch: &crate::skirmish_launch::SkirmishLaunchSession,
     ) -> Result<(), String> {
+        if launch.uses_replay_bot_inputs() {
+            if !self.modules.is_empty() || launch.bot_houses().is_empty() {
+                return Err(
+                    "bot input replay requires bot seats and no map or mod controller".into(),
+                );
+            }
+            return Ok(());
+        }
         for (seat, _) in launch.bot_houses() {
             let bytes = crate::bot_files::read_verified(seat)?;
             self.add_bot(seat.raw_slot_index, &seat.file, &bytes)?;

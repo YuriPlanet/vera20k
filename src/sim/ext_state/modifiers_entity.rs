@@ -46,7 +46,12 @@ impl GameEntity {
     /// The speed stage of GetCurrentSpeed: Phobos' AttachEffect product and
     /// the module modifiers.
     pub fn effect_speed_multiplier(&self) -> f64 {
-        self.with_module_modifiers(Stat::Speed, self.phobos_speed_multiplier())
+        let speed = self.with_module_modifiers(Stat::Speed, self.phobos_speed_multiplier());
+        if self.fuel_starved() {
+            speed * 0.25
+        } else {
+            speed
+        }
     }
 
     /// The module `SpeedMultiplier` alone, 1.0 without one: the factor Fly,

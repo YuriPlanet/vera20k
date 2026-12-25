@@ -442,7 +442,20 @@ pub(super) fn visit(
             }
         }
         seen.ammo = live_ammo(&world.substrate.entities, id);
-        strike_visit(&facts, code, &seen)
+        if facts.state == 4
+            && code == fire_error::FireError::Ok
+            && facts.strafe
+            && obj.flight_weapons.is_some()
+            && world
+                .flight_panel(id, rules)
+                .is_some_and(|p| p.loaded == crate::sim::world::FlightLoad::Bomb)
+        {
+            // Complete the release and spend its round without the extra
+            // four drops of a strafing run.
+            Visit::to(10, 1)
+        } else {
+            strike_visit(&facts, code, &seen)
+        }
     };
     let (entity, mission) = world.substrate.entities.get_mut_with_mission(id).unwrap();
     mission.set_handler_state(u32::from(visit.state));
@@ -688,8 +701,12 @@ fn shoot(
         match act {
             FireAtAct::LevelCourse => {
                 if let Some((bullet, _)) = fired {
-                    let course = level_course(&world.substrate.entities, obj, id, binary_frame);
-                    set_course(&mut world.projectiles, bullet, course);
+                    if let Some(bomb) = world.flight_bomb_run(id, rules) {
+                        world.projectiles.redirect(bullet, bomb.release_velocity());
+                    } else {
+                        let course = level_course(&world.substrate.entities, obj, id, binary_frame);
+                        set_course(&mut world.projectiles, bullet, course);
+                    }
                 }
             }
             FireAtAct::TargetCourse => {

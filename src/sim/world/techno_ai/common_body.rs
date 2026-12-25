@@ -2237,75 +2237,11 @@ pub(super) fn techno_after_acquisition(
     true
 }
 
-fn can_be_hidden_for_indicator(
-    entity: &GameEntity,
-    object: &crate::rules::object_type::ObjectType,
-    rules: &RuleSet,
-) -> bool {
-    object.can_be_hidden
-        || (rules.shows_hidden_turret_markers()
-            && entity.category() == EntityCategory::Structure
-            && !object.wall
-            && !object.gate
-            && (object.is_base_defense
-                || (object.build_cat == Some(crate::rules::object_type::BuildCategory::Combat)
-                    && object.super_weapon.is_none()
-                    && object.super_weapon2.is_none()
-                    && !object.cloning)))
-}
-
-fn cell_hides_for_indicator(
-    hidden_occupation: &HiddenOccupationGrid,
-    occupancy: &OccupancyGrid,
-    entities: &EntityStore,
-    session: &ScenarioSession,
-    rules: &RuleSet,
-    rx: u16,
-    ry: u16,
-) -> bool {
-    if !rules.shows_hidden_turret_markers() {
-        return hidden_occupation.cell_hides_objects(occupancy, rx, ry);
-    }
-    match hidden_occupation.count(rx, ry) {
-        0 => false,
-        1 => {
-            let map_size = Some((session.map_width(), session.map_height()));
-            let self_contributed = occupancy
-                .get(rx, ry)
-                .into_iter()
-                .flat_map(|cell| {
-                    cell.iter_layer(crate::sim::movement::locomotor::MovementLayer::Ground)
-                })
-                .filter(|occupant| occupant.is_building)
-                .any(|occupant| {
-                    entities.get(occupant.entity_id).is_some_and(|building| {
-                        building
-                            .seldom
-                            .type_facts
-                            .building_hidden_occupancy()
-                            .is_some_and(|profile| {
-                                HiddenOccupationGrid::building_contributes_to_cell(
-                                    (building.position.rx(), building.position.ry()),
-                                    building.seldom.type_facts.foundation(),
-                                    profile,
-                                    map_size,
-                                    (rx, ry),
-                                )
-                            })
-                    })
-                });
-            !self_contributed
-        }
-        _ => true,
-    }
-}
-
 /// The GetCoords of `entity` (`id`, of type `object`) whose Cell
 /// [`behind_indicator_step`] asks about ([`behind_indicator_cell`]), or
 /// `None` when the step asks none: for a type without `CanBeHidden=`, an
 /// Aircraft, or while no Cell hides anything. A steady object's mark asks
 /// it too (`world::steady_ai`).
-#[allow(clippy::too_many_arguments)]
 pub(in crate::sim::world) fn behind_indicator_coord(
     hidden_occupation: &HiddenOccupationGrid,
     entities: &EntityStore,
@@ -2314,11 +2250,10 @@ pub(in crate::sim::world) fn behind_indicator_coord(
     id: u64,
     entity: &GameEntity,
     object: &crate::rules::object_type::ObjectType,
-    rules: &RuleSet,
 ) -> Option<crate::sim::anim_class::AnimWorldCoord> {
     // With no hidden-occupation entry no Cell hides anything; skip the
     // per-object coordinate and Cell lookups (VERA-only, result unchanged).
-    if !can_be_hidden_for_indicator(entity, object, rules)
+    if !object.can_be_hidden
         || entity.category() == EntityCategory::Aircraft
         || hidden_occupation.entry_count() == 0
     {
@@ -2345,11 +2280,9 @@ fn hiding_coord(
     entities: &EntityStore,
     terrain_objects: &TerrainObjectStore,
     terrain: Option<&ResolvedTerrainGrid>,
-    session: &ScenarioSession,
     id: u64,
     entity: &GameEntity,
     object: &crate::rules::object_type::ObjectType,
-    rules: &RuleSet,
 ) -> Option<crate::sim::anim_class::AnimWorldCoord> {
     behind_indicator_coord(
         hidden_occupation,
@@ -2359,20 +2292,10 @@ fn hiding_coord(
         id,
         entity,
         object,
-        rules,
     )
     .filter(|&coord| {
-        behind_indicator_cell(coord).is_some_and(|(rx, ry)| {
-            cell_hides_for_indicator(
-                hidden_occupation,
-                occupancy,
-                entities,
-                session,
-                rules,
-                rx,
-                ry,
-            )
-        })
+        behind_indicator_cell(coord)
+            .is_some_and(|(rx, ry)| hidden_occupation.cell_hides_objects(occupancy, rx, ry))
     })
 }
 
@@ -2424,7 +2347,6 @@ pub(in crate::sim::world) fn behind_indicator_may_act(
         id,
         entity,
         object,
-        rules,
     )
     .and_then(behind_indicator_cell) else {
         return entity.behind_anim().is_some();
@@ -2435,15 +2357,7 @@ pub(in crate::sim::world) fn behind_indicator_may_act(
     {
         return true;
     }
-    if cell_hides_for_indicator(
-        hidden_occupation,
-        occupancy,
-        entities,
-        session,
-        rules,
-        rx,
-        ry,
-    ) {
+    if hidden_occupation.cell_hides_objects(occupancy, rx, ry) {
         behind_indicator_type(interner, session, fog, alliances, entity, rules).is_some()
     } else {
         entity.behind_anim().is_some()
@@ -2523,11 +2437,9 @@ pub(super) fn behind_indicator_step(
         &substrate.entities,
         &*terrain_objects,
         resolved_terrain.as_ref(),
-        session,
         id,
         entity,
         object,
-        rules,
     );
     let Some(coord) = coord else {
         // A quiet unit holds no Behind anim (`world::quiet_units`).

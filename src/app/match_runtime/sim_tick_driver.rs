@@ -12,9 +12,8 @@ use super::sim_tick::{
     build_campaign_score_screen_model_from_sources, debug_speed_allowed, decide_runtime_pass,
     frame_ticks_inline, house_laser_rgb, house_rgb, local_end_game_entry, local_pacing_inputs,
     pending_network_wait, pending_trigger_movie, play_hash_interval, play_outcome_eva,
-    recent_replay_map, record_replay_frame, resolve_campaign_score_label, score_title_key,
-    seal_replay_log, start_verdict_theme, stop_failed_frame, validate_exact_step_receipt,
-    write_replay_log,
+    record_replay_frame, resolve_campaign_score_label, score_title_key, seal_replay_log,
+    start_verdict_theme, stop_failed_frame, validate_exact_step_receipt, write_replay_log,
 };
 #[cfg(test)]
 use super::sim_tick::{
@@ -55,11 +54,12 @@ use crate::ui::game_screen::GameScreen;
 /// every recorded tick. Call this at every segment-closing lifecycle point —
 /// match teardown, new match install, in-scenario load before commit, and app
 /// exit — so every timeline leaves a rich command+hash trace for desync
-/// diagnosis. This JSON artifact is separate from the fixed native recording
+/// diagnosis. This artifact is separate from the fixed native recording
 /// stream in `sim::replay`. No-op when nothing was recorded. A successful
 /// write consumes the log so repeated teardown hooks do not duplicate it; any
 /// failure restores it for a later retry. Writes
-/// `replays/replay_tick{tick}_{unix_secs}.json`, taking an incrementing
+/// `replays/replay_tick{tick}_{unix_secs}.vrep`, or `.json` for a match that
+/// cannot be played back, taking an incrementing
 /// `_n` suffix instead of replacing a segment already published under the
 /// same `(tick, unix second)`.
 pub(crate) fn flush_replay_log(state: &mut AppState) -> Option<std::path::PathBuf> {
@@ -87,26 +87,9 @@ pub(crate) fn flush_replay_log(state: &mut AppState) -> Option<std::path::PathBu
         }
     };
     let active = &mut state.match_state;
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    let replay_map = active
-        .match_diagnostics
-        .replay_log()
-        .and_then(|log| log.standalone_startup().ok())
-        .and_then(recent_replay_map)
-        .map(str::to_owned);
-    let path = write_replay_log(&mut active.match_diagnostics, session_tick)?;
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    if let Some(map_name) = replay_map {
-        return Some(
-            crate::app::recent_replays::archive(&path, &map_name, active.map_meta.source())
-                .unwrap_or_else(|error| {
-                    log::warn!("Could not archive recent replay: {error:#}");
-                    path
-                }),
-        );
-    }
-    let _ = path;
-    None
+    // Only a replay the player can watch is offered to the caller.
+    write_replay_log(&mut active.match_diagnostics, session_tick)
+        .filter(|path| crate::app::recent_replays::is_packed(path))
 }
 
 /// A panicked frame may have written only a prefix. Keep the recorded
@@ -1060,6 +1043,7 @@ fn advance_in_game_runtime_mode(
         return false;
     }
     if !replaying && !state.match_state.is_watching() {
+        crate::app::input_driver::issue_flight_orders(&mut state.match_state);
         let mut sounds = UiSounds::default();
         let rules_source = crate::app::shell_rules::RulesSource::of(
             state.frontend.chrome.shell_route(),
@@ -2543,7 +2527,7 @@ fn advance_one_simulation_frame(
     }
 
     sim_tick::prepare_replay_recording(
-        &state.match_state.sim_runtime,
+        &mut state.match_state.sim_runtime,
         &state.match_state.session,
         &state.match_state.startup,
         &mut state.match_state.match_diagnostics,
@@ -2687,6 +2671,13 @@ fn advance_one_simulation_frame(
         return threaded_finished.unwrap_or(false);
     };
     let sim = &mut rt.simulation;
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    if !resuming && !replaying {
+        state
+            .match_state
+            .match_diagnostics
+            .before_recorded_frame(sim, frame_checksums);
+    }
     sim.publish_local_tactical_view(Some(local_tactical_view));
     let native_frame = sim.session().binary_frame();
     if !resuming {
@@ -2807,7 +2798,7 @@ fn advance_one_simulation_frame(
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
-        state.match_state.answer_kept_questions(
+        let selected = state.match_state.answer_kept_questions(
             &state.platform,
             &state.config,
             &state.renderer,
@@ -2836,6 +2827,13 @@ fn advance_one_simulation_frame(
             .match_state
             .match_presentation
             .prepare_lend(&mut state.match_state.sim_runtime);
+        if state.config.unit_command_panel_enabled() {
+            state.match_state.match_presentation.capture_unit_selection(
+                &state.match_state.sim_runtime,
+                &state.strings,
+                &selected,
+            );
+        }
         drop(asking);
         state
             .match_state
@@ -4330,6 +4328,23 @@ fn finish_simulation_frame(
     frame_committed
 }
 
+// Local viewer. Replay Bot diagnostics already have a file sink. Keep
+// scenario messages, load warnings, and ExtModuleStopped on the HUD.
+fn replay_bot_trace(text: &str, playback: bool) -> bool {
+    if !playback {
+        return false;
+    }
+    let Some((file, rest)) = text.split_once(" (seat ") else {
+        return false;
+    };
+    let Some((seat, _)) = rest.split_once("): ") else {
+        return false;
+    };
+    file.rsplit_once('.')
+        .is_some_and(|(name, ext)| !name.is_empty() && ext.eq_ignore_ascii_case("wasm"))
+        && seat.parse::<u16>().is_ok_and(|n| n > 0)
+}
+
 pub(crate) fn apply_trigger_effects(
     state: &mut AppState,
     effects: &[TriggerEffect],
@@ -4606,6 +4621,12 @@ pub(crate) fn apply_trigger_effects(
                 );
             }
             TriggerEffect::ExtModuleNotice { text } => {
+                if replay_bot_trace(
+                    text,
+                    state.match_state.match_diagnostics.is_replay_playback(),
+                ) {
+                    continue;
+                }
                 let name = crate::i18n::tr("VERA:ModuleSender");
                 let mut sounds = UiSounds::default();
                 let rules_source = crate::app::shell_rules::RulesSource::of(

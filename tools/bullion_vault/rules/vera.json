@@ -284,6 +284,102 @@
       "scope": "object",
       "visibility": "private",
       "initial": 0
+    },
+    {
+      "name": "FuelUsed",
+      "scope": "object",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "FuelPosition",
+      "scope": "object",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "FuelPumping",
+      "scope": "object",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "FuelSlow",
+      "scope": "object",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "OilStock",
+      "scope": "object",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "FuelClient",
+      "scope": "object",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "FuelDrive",
+      "scope": "object",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "FuelReview",
+      "scope": "object",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "FlightNext",
+      "scope": "object",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "FlightRecall",
+      "scope": "object",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "FlightTurn",
+      "scope": "object",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "FlightOrbit",
+      "scope": "object",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "FlightClimb",
+      "scope": "object",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "FlightDive",
+      "scope": "object",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "FlightBank",
+      "scope": "object",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "FlightAxis",
+      "scope": "object",
+      "visibility": "private",
+      "initial": 0
     }
   ],
   "notify": [

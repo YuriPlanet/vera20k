@@ -2,7 +2,6 @@
 
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -370,7 +369,8 @@ fn prepare_save<'a>(
             .as_ref()
             .map(crate::audio::sfx::SfxPlayer::saved_static_sounds)
             .unwrap_or_default(),
-    );
+    )
+    .with_replay_start(match_state.match_diagnostics.replay_start_for_save());
     let resources = crate::sim::snapshot::scenario_resources::SavedScenarioResourcesRef::capture(
         &runtime.resources,
         processed,
@@ -781,23 +781,12 @@ fn restore_save_file(
     state.process_assets.return_from_loading(assets);
     let prepared = prepared?;
     crate::app::match_runtime::restore::commit_prepared_load(state, path, prepared, from_menu);
-    if from_menu {
-        let runtime = state
-            .match_state
-            .sim_runtime
-            .write_sim(SimWrite::Lifecycle)
-            .expect("saved world committed");
-        resume_menu_saved_game_rng(
-            &mut runtime.simulation,
-            &mut crate::app::match_bootstrap::OrdinaryMatchSeedClock,
-        );
-    }
     Ok(())
 }
 
 /// Main52E619 initializes the stock Scenario/Main streams after loading
 /// from the menu. The custom snapshot path retains its saved continuation.
-pub(super) fn resume_menu_saved_game_rng(
+pub(crate) fn resume_menu_saved_game_rng(
     simulation: &mut crate::sim::world::Simulation,
     clock: &mut impl crate::app::match_bootstrap::MatchSeedClock,
 ) {

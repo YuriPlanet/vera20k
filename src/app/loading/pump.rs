@@ -202,11 +202,7 @@ impl ReplayLaunch {
     ) -> anyhow::Result<Self> {
         let (replay, digest) = crate::sim::replay::ReplayLog::load_bound(path)?;
         let startup = replay.standalone_startup()?;
-        let map = crate::app::frontend::launch::map_beside_replay(
-            path,
-            startup.map_name(),
-            startup.map_sha256(),
-        )?;
+        let map = crate::app::frontend::launch::replay_map_file(path, &replay)?;
         let loading = LoadingRequest::replay(startup, map.as_deref())?;
         Ok(Self {
             from,
@@ -265,11 +261,13 @@ impl LoadingRequest {
             }
         } else {
             LoadingStartup::Replay {
-                launch: Box::new(startup.launch_descriptor(map_file)?),
+                launch: Box::new(startup.launch_descriptor()?),
+                local_map: map_file.to_owned(),
                 game_mode,
                 native_id_prefix,
                 smudge_placement: startup.smudge_placement(),
                 seed,
+                saved_loads: startup.saved_loads(),
             }
         };
         Ok(Self {
@@ -461,14 +459,24 @@ impl LoadingRequest {
         if self.startup().session_mode()
             == crate::app::match_runtime::session::SessionMode::Skirmish
             && let Some(session) = self.skirmish_launch_session()
-            && let Some(additions) = crate::app::mod_additions::MapAdditions::client_mode(
-                asset_manager,
-                self.selected_map_file(),
-                &session.mode,
-            )
-            .map_err(anyhow::Error::msg)?
         {
-            loaded = loaded.with_mod_additions(&additions)?;
+            // A replay's recorded name leaves out the folder of a map that
+            // was opened by its full path; its file still has it.
+            let additions = |map: &str| {
+                crate::app::mod_additions::MapAdditions::client_mode(
+                    asset_manager,
+                    map,
+                    &session.mode,
+                )
+                .map_err(anyhow::Error::msg)
+            };
+            let additions = match additions(self.selected_map_file())? {
+                None => additions(self.startup().physical_map_file())?,
+                found => found,
+            };
+            if let Some(additions) = additions {
+                loaded = loaded.with_mod_additions(&additions)?;
+            }
         }
         match map_additions {
             Some(additions) => loaded.with_mod_additions(additions),

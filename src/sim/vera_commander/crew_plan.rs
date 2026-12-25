@@ -85,7 +85,7 @@ pub(crate) fn board(
     let (Some(walking), Some(carrying)) = (profiles.get(unit), profiles.get(carrier)) else {
         return false;
     };
-    if walking.size > carrying.size_limit.max(1) {
+    if carrying.no_manual_enter || walking.size > carrying.size_limit.max(1) {
         return false;
     }
     if carrying.gunner {

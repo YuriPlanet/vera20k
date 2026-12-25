@@ -221,6 +221,9 @@ pub(super) fn ferry(
         let Some(profile) = profiles.get(transport.type_id) else {
             continue;
         };
+        if profile.no_manual_enter {
+            continue;
+        }
         if distance_sq(transport.cell, view.base_center) > home_radius * home_radius {
             orders.move_to(state, &[transport], state.rally);
             continue;
@@ -865,7 +868,11 @@ pub(super) fn lift_seats_needed(
         .own
         .iter()
         .filter(|unit| unit.kind == Kind::Transport && !unit.in_team)
-        .filter(|unit| profiles.get(unit.type_id).is_some_and(|p| p.flies))
+        .filter(|unit| {
+            profiles
+                .get(unit.type_id)
+                .is_some_and(|p| p.flies && !p.no_manual_enter)
+        })
         .filter(|lift| {
             !state.drops.iter().any(|drop| {
                 drop.lift == lift.id && matches!(drop.leg, Leg::Crossing | Leg::Landing)
@@ -882,6 +889,9 @@ pub(super) fn lift_seats_needed(
     let Some(lift_profile) = lift_profile else {
         return 0;
     };
+    if lift_profile.no_manual_enter {
+        return 0;
+    }
     let seats_per_lift = i64::from(lift_profile.passengers.max(0));
     if seats_per_lift <= 0 {
         return 0;
@@ -1586,7 +1596,7 @@ pub(super) fn air_drops(
             factory
                 .object()
                 .and_then(|object| profiles.get(object.type_id))
-                .is_some_and(|p| p.kind == Kind::Transport && p.flies)
+                .is_some_and(|p| p.kind == Kind::Transport && p.flies && !p.no_manual_enter)
         })
         .count();
     let total_lifts = lifts.len() + lifts_building;
@@ -1720,7 +1730,12 @@ pub(super) fn air_drops(
     let idle_at_home: Vec<&Own> = idle
         .iter()
         .copied()
-        .filter(|lift| at_home(lift.cell))
+        .filter(|lift| {
+            at_home(lift.cell)
+                && profiles
+                    .get(lift.type_id)
+                    .is_some_and(|p| !p.no_manual_enter)
+        })
         .collect();
 
     let staged_count = state

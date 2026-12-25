@@ -24,7 +24,7 @@ import {
   onScenarioStart,
   random,
 } from '@vera20k/sdk';
-import { TRRate, TRDemand, TRClock, TRListed, TRStarted, TRCounter, TRActive, TCLiftUntil } from './generated/vars';
+import { TRRate, TRDemand, TRClock, TRListed, TRStarted, TRCounter, TRActive, TCLiftUntil, FlightNext, FlightRecall } from './generated/vars';
 import { TRResult } from './generated/notify';
 import {
   TICKS,
@@ -329,12 +329,29 @@ onFrame(new Every(1), (): void => {
   refresh(frame());
 });
 onMessage((me: House, data: Uint8Array): void => {
+  // One order for a flight, followed by its aircraft creation numbers.
+  // The panel sends AA, ground, bomb or recall through the mod command stream.
+  if (data.length >= 6 && data.length % 4 == 2 && data[0] == 70) {
+    const order = data[1];
+    if (order > 3 || me == NO_HANDLE || House.isDefeated(me) || lastStatus() != Status.Ok) return;
+    const harrier = Rules.technoType('ORCA'), eagle = Rules.technoType('BEAG');
+    for (let i = 2; i < data.length; i += 4) {
+      const jet = <i64>load<u32>(data.dataStart + i);
+      if (jet == NO_HANDLE || Techno.owner(jet) != me || lastStatus() != Status.Ok) continue;
+      const kind = Techno.typeRef(jet);
+      if (kind == NO_HANDLE || (kind != harrier && kind != eagle)) continue;
+      if (Techno.health(jet) <= 0 || get(jet, Prop.OnMap) != 1 || lastStatus() != Status.Ok) continue;
+      if (order == 3) FlightRecall.set(jet, 1);
+      else FlightNext.set(jet, order);
+    }
+    return;
+  }
   if (data.length != 17 || me == NO_HANDLE) return;
   const op = <i32>data[0],
     fingerprint = load<i32>(data.dataStart + 9),
     quoted = load<i32>(data.dataStart + 13);
   const site = load<i64>(data.dataStart + 1);
-  if (!validCenter(me, site)) {
+  if ((op != LEND && op != BORROW && op != SELL && op != REPAY) || !validCenter(me, site)) {
     tell(me, REJECT);
     return;
   }
@@ -382,7 +399,7 @@ onMessage((me: House, data: Uint8Array): void => {
     tell(me, op, fingerprint, cost);
     return;
   }
-  if (held < 0 || (op != SELL && op != REPAY)) {
+  if (held < 0) {
     tell(me, STALE);
     return;
   }

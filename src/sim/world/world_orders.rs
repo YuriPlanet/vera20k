@@ -260,6 +260,11 @@ pub enum InfantryHealAction {
 /// ([`Simulation::entry_click_action`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryClickAction {
+    /// Available ground stops beside the refinery, nearest first.
+    FuelDock {
+        preferred: (u16, u16),
+        alternate: Option<(u16, u16)>,
+    },
     /// Action 3.
     Enter,
     /// Action 0xB, at a `Grinding=` building (`+0x16AD`).
@@ -1450,11 +1455,10 @@ fn unit_building_click_action_with(
 /// `MovementZone=Fly` vehicle the building admits (SHAD; HIND is not
 /// buildable, and ZEP's `BalloonHover=` fails CAN_LOAD) still answers
 /// NoEnter for base action Select. For any other base action that NoEnter
-/// is dropped and the base action stands. The arm also runs for base
-/// actions Attack (Ctrl) and GuardArea (Ctrl+Alt), which never reach this
-/// layer (`context_order::entry`): in game.exe Ctrl or Ctrl+Alt with a Unit
-/// over a friendly depot, refinery or naval yard that admits it sends it
-/// in, where VERA fires or guards.
+/// is dropped and the base action stands. Base actions Attack (Ctrl) and
+/// GuardArea (Ctrl+Alt) reach this building arm in RA2 mode (skipping the
+/// passenger row below) so a Unit over a friendly depot, refinery or naval
+/// yard that admits it enters instead of firing or guarding.
 ///
 /// RESIDUAL: the depot row first scans the Aircraft type's `Dock=` list
 /// (`+0x3E8`) for the building's type; one listed asks for a free radio
@@ -1527,6 +1531,12 @@ impl Simulation {
         suppress_mobile_entry: bool,
         rules: &RuleSet,
     ) -> Option<EntryClickAction> {
+        if base == EntryBaseAction::Select
+            && !force_fire
+            && let Some(action) = self.fuel_dock_action(control, actor_id, target_id, rules)
+        {
+            return Some(action);
+        }
         entry_click_action_with_modifiers(
             &self.substrate.occupancy,
             &self.substrate.entities,
@@ -1609,14 +1619,16 @@ pub fn entry_click_action_with_modifiers(
     let select = base == EntryBaseAction::Select;
     match actor.category() {
         EntityCategory::Unit => {
-            if base == EntryBaseAction::Attack {
+            if base == EntryBaseAction::Attack && !rules.ra2() {
                 return None;
             }
             // RA2's arm (game.exe `0x00703E7B..0x00703EC5`) has no base-action
-            // test: it asks CAN_LOAD over the base action, so an armed tank
-            // over an ally's Service Depot answers Enter. It never answers
-            // NoEnter; YR's Fly NoEnter (`0x0074018D..0x0074019C`) stays on
-            // the Select base it had, and any other base action stands.
+            // test: it asks CAN_LOAD over every base action that reaches it
+            // (including Attack/Ctrl and GuardArea/Ctrl+Alt), so a Unit over a
+            // friendly depot, refinery or naval yard that admits it answers
+            // Enter. It never answers NoEnter; YR's Fly NoEnter
+            // (`0x0074018D..0x0074019C`) stays on the Select base it had, and
+            // any other base action stands.
             let building = if select || rules.ra2() {
                 unit_building_click_action_with(
                     occupancy,
@@ -1639,6 +1651,11 @@ pub fn entry_click_action_with_modifiers(
                 // A Grinding target answers Grind (`UnitClass::What_Action_OnObject`
                 // hook 0x740134); the passenger row below would otherwise turn a
                 // grinder with free passenger capacity into Enter.
+                return building;
+            }
+            if base == EntryBaseAction::Attack {
+                // In RA2 mode only the building arm runs for Attack / GuardArea;
+                // the passenger row below still skips Attack / GuardArea.
                 return building;
             }
             passenger_click_action(
@@ -1813,7 +1830,11 @@ pub fn entry_click_action_with_modifiers(
                     EntryClickAction::NoEnter
                 }
             };
-            if rules.ares() {
+            if rules.ares()
+                || interner
+                    .object_type(actor.type_ref(), rules)
+                    .is_some_and(|ty| ty.flight_weapons.is_some())
+            {
                 docks.then(can_dock_now)
             } else {
                 target_obj.unit_repair.then(can_dock_now)

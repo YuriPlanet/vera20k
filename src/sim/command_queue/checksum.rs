@@ -184,6 +184,26 @@ pub struct FrameChecksumState {
 }
 
 impl FrameChecksumState {
+    /// A replay owns the timing gate and the full ring, even before a
+    /// wrap. Restoring a viewer never touches a live peer's checksum state.
+    pub fn replay_ring(&self) -> (&[u32], Option<(i32, i32)>) {
+        (
+            &self.history.values,
+            self.compare_gate
+                .map(|gate| (gate.base_frame, gate.remaining_frames)),
+        )
+    }
+
+    pub fn from_replay_ring(values: &[u32], gate: Option<(i32, i32)>) -> Option<Self> {
+        Some(Self {
+            history: MultiplayerChecksumHistory {
+                values: values.try_into().ok()?,
+            },
+            compare_gate: gate
+                .map(|(start, remaining)| FrameInfoCompareGate::new(start, remaining)),
+        })
+    }
+
     pub const fn new() -> Self {
         Self {
             history: MultiplayerChecksumHistory::new(),

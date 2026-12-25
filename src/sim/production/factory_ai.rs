@@ -500,21 +500,23 @@ fn start_factory(
             } else if let Some(kind) =
                 UnitChoiceKind::of(object.category, object.naval, rules.npatch())
             {
-                crate::sim::ai_unit_choice::advance_refused_choice(
-                    &sim.substrate.entities,
-                    &sim.interner,
-                    &sim.type_tech_levels,
-                    &sim.production,
-                    &sim.session,
-                    &sim.debug_tools,
-                    &mut sim.scenario_rng,
-                    &mut sim.houses,
-                    &sim.trigger_runtime,
-                    &sim.ext_modules,
-                    rules,
-                    owner,
-                    kind,
-                );
+                sim.computer_production(rules, owner, Some(kind), |sim| {
+                    crate::sim::ai_unit_choice::advance_refused_choice(
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.type_tech_levels,
+                        &sim.production,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &mut sim.scenario_rng,
+                        &mut sim.houses,
+                        &sim.trigger_runtime,
+                        &sim.ext_modules,
+                        rules,
+                        owner,
+                        kind,
+                    );
+                });
             } else {
                 let node = ai_base_building::find_node(
                     &sim.substrate,

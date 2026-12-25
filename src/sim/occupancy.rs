@@ -699,42 +699,6 @@ impl HiddenOccupationGrid {
         }
     }
 
-    /// Whether a ground building placed at `origin` with `foundation` and
-    /// `profile` contributed positively to `cell` in this grid.
-    pub fn building_contributes_to_cell(
-        origin: (u16, u16),
-        foundation: &crate::rules::foundation::Foundation,
-        profile: crate::rules::object_type::BuildingHiddenOccupancyProfile,
-        map_size: Option<(u16, u16)>,
-        cell: (u16, u16),
-    ) -> bool {
-        if !profile.can_hide_things
-            || hidden_map_cell(i32::from(cell.0), i32::from(cell.1), map_size) != Some(cell)
-        {
-            return false;
-        }
-        let depth = profile.occupy_height.saturating_sub(1).max(1);
-        let in_diagonal = foundation.cell_offsets().any(|(dx, dy)| {
-            let kx = i32::from(origin.0) + i32::from(dx) - i32::from(cell.0);
-            let ky = i32::from(origin.1) + i32::from(dy) - i32::from(cell.1);
-            kx == ky && (0..depth).contains(&kx)
-        });
-        let mut delta = u32::from(in_diagonal);
-        for slot in 0..crate::rules::object_type::HIDDEN_OCCUPY_SLOT_COUNT {
-            if let Some(offset) = profile.add_occupy[slot]
-                && hidden_offset_cell(origin, offset, map_size) == Some(cell)
-            {
-                delta = delta.saturating_add(1);
-            }
-            if let Some(offset) = profile.remove_occupy[slot]
-                && hidden_offset_cell(origin, offset, map_size) == Some(cell)
-            {
-                delta = delta.saturating_sub(1);
-            }
-        }
-        delta > 0
-    }
-
     /// Apply the building's contribution. Return every cell we visited,
     /// including any explicit additions or removals, so the caller can
     /// invalidate the sleep decisions that read those cells.
@@ -2069,57 +2033,6 @@ mod tests {
             grid.get(2000, 5).unwrap().as_slice()[0].slot,
             store.slot_of(999)
         );
-    }
-
-    #[test]
-    fn building_contributes_to_cell_tracks_can_hide_things_and_remove_occupy() {
-        use crate::rules::foundation::Foundation;
-        use crate::rules::object_type::BuildingHiddenOccupancyProfile;
-
-        let foundation = Foundation::Stock(0); // 1x1
-        let mut profile = BuildingHiddenOccupancyProfile {
-            can_hide_things: true,
-            occupy_height: 2,
-            ..Default::default()
-        };
-        assert!(HiddenOccupationGrid::building_contributes_to_cell(
-            (10, 10),
-            &foundation,
-            profile,
-            Some((32, 32)),
-            (10, 10),
-        ));
-        assert!(!HiddenOccupationGrid::building_contributes_to_cell(
-            (10, 10),
-            &foundation,
-            profile,
-            Some((32, 32)),
-            (12, 12),
-        ));
-
-        // RemoveOccupy cancels the building's own cell contribution.
-        profile.remove_occupy[0] = Some((0, 0));
-        assert!(!HiddenOccupationGrid::building_contributes_to_cell(
-            (10, 10),
-            &foundation,
-            profile,
-            Some((32, 32)),
-            (10, 10),
-        ));
-
-        // CanHideThings=False contributes to no cell.
-        let non_hiding = BuildingHiddenOccupancyProfile {
-            can_hide_things: false,
-            occupy_height: 2,
-            ..Default::default()
-        };
-        assert!(!HiddenOccupationGrid::building_contributes_to_cell(
-            (10, 10),
-            &foundation,
-            non_hiding,
-            Some((32, 32)),
-            (10, 10),
-        ));
     }
 }
 

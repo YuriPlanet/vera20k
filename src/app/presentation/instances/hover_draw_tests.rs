@@ -330,3 +330,25 @@ fn retail_hover_types_are_the_four_amphibious_hovers() {
     assert_eq!(hovers, ["LCRF", "ROBO", "SAPC", "YHVR"]);
     assert!(battle.rules.object("ROBO").unwrap().has_turret);
 }
+
+/// A Drive hull crossing a ramp still has its three-frame blend state, but its
+/// body keeps drawing the settled atlas shape: in play the live pose page made
+/// the hull jump at the transition.
+#[test]
+fn a_ramp_transition_keeps_the_settled_atlas_body() {
+    let terrain = ramp_terrain();
+    let mut tank = hover_on_ramp(&terrain, "MTNK", 0);
+    tank.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
+    let record = on(&terrain, &tank);
+    let slope = UnitRenderSlopeState::Transition {
+        from_slope: 0,
+        to_slope: RAMP,
+        phase_num: 1,
+        phase_den: 3,
+    };
+    assert!(ground_pose_with_angles(&record, slope, 0, [0.; 2]).is_none());
+    assert_eq!(stable_slope_for_key(slope), RAMP);
+    // The rocking tilt arm is a different reason to rasterize a live pose;
+    // the fix must not disable it.
+    assert!(ground_pose_with_angles(&record, slope, 0, [0.25, 0.]).is_some());
+}

@@ -263,6 +263,23 @@ pub struct DomainClaims {
 }
 
 impl DomainClaims {
+    /// Bot seats are fixed at launch, but their owners can relinquish
+    /// domains. Reapply just the allowed bits to the original seat so that
+    /// ownership and the sight marker still have to match exactly.
+    pub(crate) fn matches_checkpoint_roster(&self, launch: &Self) -> bool {
+        self.houses.len() == launch.houses.len()
+            && launch.houses.iter().all(|(index, &start)| {
+                let Some(&saved) = self.houses.get(index) else {
+                    return false;
+                };
+                let mut expected = start;
+                if let Some(seat) = start.bot_seat.checked_sub(1) {
+                    expected.set(ModuleSource::Bot(seat), saved.by_bot & DOMAIN_ALL as u8);
+                }
+                saved == expected
+            })
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.houses.is_empty()
     }
@@ -564,10 +581,11 @@ pub fn seat_bot_houses(
     }
     for (seat, name) in seats {
         let number = u16::from(*seat) + 1;
-        let loaded = ext_modules
-            .status()
-            .iter()
-            .any(|(source, _)| *source == ModuleSource::Bot(*seat));
+        let loaded = ext_modules.recorded_bots().seats().contains(seat)
+            || ext_modules
+                .status()
+                .iter()
+                .any(|(source, _)| *source == ModuleSource::Bot(*seat));
         let index = interner
             .get(name)
             .filter(|id| houses_owner.get(id).is_some_and(|house| !house.is_human()))

@@ -386,6 +386,9 @@ pub fn initialize_skirmish_launch_houses(
         .into_iter()
         .map(|(seat, house)| (seat.raw_slot_index, house))
         .collect();
+    if session.uses_replay_bot_inputs() {
+        sim.ext_modules.recorded_bots_mut().reserve(&bot_houses);
+    }
     let notices = seat_bot_houses(
         &sim.interner,
         &mut sim.houses,

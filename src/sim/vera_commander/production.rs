@@ -495,6 +495,9 @@ fn crewed_worth(
     crew: &[(InternedId, i32)],
     profiles: &Profiles,
 ) -> Option<(i128, InternedId)> {
+    if profile.no_manual_enter {
+        return None;
+    }
     let mut best: Option<(i128, InternedId)> = None;
     for &(member, member_cost) in crew {
         let Some(walking) = profiles.get(member) else {
@@ -873,14 +876,14 @@ pub(crate) fn plan_with_roster(
                 }
                 continue;
             }
-            if profile.kind == Kind::Transport && profile.flies {
+            if profile.kind == Kind::Transport && profile.flies && !profile.no_manual_enter {
                 // A flying transport only for a drop that would pay.
                 if situation.lift_wanted && lift.is_none() && can_build_obj(object) {
                     lift = Some(index as i32);
                 }
                 continue;
             }
-            if profile.kind == Kind::Transport {
+            if profile.kind == Kind::Transport && !profile.no_manual_enter {
                 if situation.transports_wanted > 0
                     && transport.is_none()
                     && matches!(
@@ -950,6 +953,7 @@ pub(crate) fn plan_with_roster(
             // With `CrewPlan=`, only the infantry that would board it, and
             // a `Gunner=` one empty where more than half must stay so.
             let crewed = (profile.gunner || profile.open_topped)
+                && !profile.no_manual_enter
                 && !situation.gunner_seats.contains(&type_id)
                 && !situation.rider_seats.contains(&type_id)
                 && !(profile.gunner && situation.gunners_full);

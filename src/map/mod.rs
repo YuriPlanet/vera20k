@@ -49,6 +49,7 @@ pub mod playfield;
 pub mod preview;
 pub mod ranking;
 pub mod resolved_terrain;
+mod retail_asset_fixes;
 pub mod rmg;
 pub mod tags;
 pub mod terrain;

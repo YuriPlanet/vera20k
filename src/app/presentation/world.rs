@@ -334,7 +334,7 @@ impl<'a> PresentationMatch<'a> {
             rules,
             settings,
         );
-        let target = if over_minimap_image {
+        let pick = if over_minimap_image {
             sidebar::minimap_input_target(
                 platform,
                 renderer,
@@ -352,7 +352,8 @@ impl<'a> PresentationMatch<'a> {
             over_radar_gadget,
             minimap_shown,
             over_minimap_image,
-            target,
+            target: pick.map(|(target, _)| target),
+            contact: pick.and_then(|(_, contact)| contact),
         }
     }
 
@@ -382,6 +383,10 @@ impl<'a> PresentationMatch<'a> {
                     )
                 });
         let radar_snapshot = self.radar_cursor_snapshot(platform, renderer, screen, rules, settings);
+        let over_panel = self
+            .match_presentation
+            .unit_panel()
+            .over_controls(self.input.cursor_x(), self.input.cursor_y());
         let over_sidebar_view = crate::app::input::cursor::current_sidebar_view_hit(
             platform,
             renderer,
@@ -419,7 +424,7 @@ impl<'a> PresentationMatch<'a> {
             over_radar_top_button,
             radar_snapshot,
             over_sidebar_view,
-            over_left_sw_bar,
+            over_left_sw_bar: over_left_sw_bar || over_panel,
             over_super_timer_toggle,
             pointer_over_chrome: self.pointer_over_chrome(),
             pointer_over_panel: self.flags.pointer_over_panel,
