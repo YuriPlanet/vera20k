@@ -990,6 +990,11 @@ at.options.high_terrain_lift,
         self.on_bridge
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_on_bridge_for_test(&mut self, on_bridge: bool) {
+        self.on_bridge = on_bridge;
+    }
+
     pub(crate) fn ion_blast_lift_pixels(&self) -> i8 {
         self.ion_blast_lift
     }

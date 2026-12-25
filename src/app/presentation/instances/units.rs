@@ -1092,13 +1092,7 @@ pub(crate) fn unit_visitor<'a>(
                 } else if matches!(body, BodyDraw::Pose(_)) {
                     body = BodyDraw::Composite;
                 }
-                // RESIDUAL: a carried cargo draws no shadow. Natively its
-                // DrawVoxelBody draws one 14 pixels above its body point
-                // (`0x0073C36C`), lower again over a bridge cell it is not on
-                // (`0x0073C3B9..0x0073C41B`). Trigger: any tote. Effect: no dark
-                // shape behind the carried vehicle, which mostly covers it.
-                let no_shadow =
-                    carried.is_some() || object_type.is_some_and(|object| object.no_shadow);
+                let no_shadow = object_type.is_some_and(|object| object.no_shadow);
                 let type_str = type_name.as_ref();
                 // The type whose `NoSpawnAlt=` picked this draw, for the
                 // `%sWO` picture and declared-model lookups below.
@@ -1471,7 +1465,15 @@ pub(crate) fn unit_visitor<'a>(
                 }
                 let body_pieces_start = pieces.len();
 
-                let lifted = if declared_model.is_none() {
+                let mut lifted = if entity.on_carryall {
+                    carried.and_then(|_| {
+                        if !shadows::unit_shadow_admitted(entity, no_shadow, band) {
+                            return None;
+                        }
+                        let xyz = light_at.map_or(geometry.xyz, |c| [c.x, c.y, c.z]);
+                        shadows::carried_shadow_pose(entity, terrain?, xyz, [center_x, center_y])
+                    })
+                } else if declared_model.is_none() {
                     let flat_level = depth_pages
                         .as_ref()
                         .and_then(|pages| pages.flat_level(unit_depth.terrain_bits));
@@ -1513,6 +1515,7 @@ pub(crate) fn unit_visitor<'a>(
                 // including the retained stencil. Only a subsequent draw
                 // with the same identity can bypass the part lookups.
                 let to_learn = if groups.is_some()
+                    && carried.is_none()
                     && declared_model.is_none()
                     && same_rules
                     && model.fixed_gun
@@ -1566,6 +1569,7 @@ pub(crate) fn unit_visitor<'a>(
                         no_shadow,
                         band,
                         aircraft_shadow.as_ref(),
+                        lifted.take(),
                         &geometry,
                         unit_depth.z_adjust,
                         body_facing,
