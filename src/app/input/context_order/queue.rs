@@ -994,7 +994,7 @@ fn queue_context_order(
             // Foot's shroud wrapper takes a Foot's forced shot at a shrouded
             // Cell back.
             // At depth a transport can still answer Enter or NoEnter. In RA2
-            // mode a Unit's building-entry arm (game.exe `0x00703E7B`) also
+            // mode a Unit's building-entry arm also
             // runs over Ctrl's Attack base action. Let the entry rules handle
             // those receivers below before force-fire attacks the target.
             let submerged = hover.as_ref().filter(|target| {

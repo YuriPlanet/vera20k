@@ -230,7 +230,11 @@ fn entry_action_with(
         && sim
             .entities()
             .get(actor_id)
-            .is_some_and(|actor| actor.category() == EntityCategory::Unit);
+            .is_some_and(|actor| actor.category() == EntityCategory::Unit)
+        && sim
+            .entities()
+            .get(target_id)
+            .is_some_and(|target| target.category() == EntityCategory::Structure);
     if modifier == OrderModifier::GuardArea && !ra2_unit_guard_area {
         return None;
     }

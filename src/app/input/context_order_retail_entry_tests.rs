@@ -1039,11 +1039,8 @@ fn force_fire_preserves_unarmed_entry_and_tote_while_deployed_alt_preserves_serv
     );
 }
 
-/// Issue #6647: in RA2 mode (`rules.ra2()`), game.exe's Unit building-entry arm
-/// (`0x00703E7B..0x00703EC5`) runs for every base action including Ctrl
-/// (ForceFire) and Ctrl+Alt (GuardArea), answering Enter over an admitting
-/// friendly Service Depot while still skipping the passenger row and leaving YR
-/// mode unaffected.
+/// In RA2 an admitting friendly depot takes priority over Ctrl and
+/// Ctrl+Alt. Neither modifier should make the unit board a transport.
 #[test]
 fn ra2_mode_unit_building_entry_runs_under_ctrl_and_ctrl_alt() {
     use crate::app::input::cursor::capability_cursor_for_hover;
@@ -1296,5 +1293,22 @@ Foundation=2x2
                 );
             }
         }
+
+        // A warping unit can lose the guard action. Falling through the key
+        // checks still must not turn Ctrl+Alt into a boarding order.
+        use crate::sim::movement::teleport_movement::{TeleportPhase, TeleportState};
+        sim.entity_mut_for_test(tank)
+            .unwrap()
+            .install_teleport_state_for_test(Some(TeleportState::for_test(
+                TeleportPhase::ChronoDelay,
+                8,
+                8,
+                1,
+            )));
+        assert_eq!(
+            entry_action(&sim, rules, tank, fv, OrderModifier::GuardArea, false, None),
+            None,
+            "{mode}: a tank arriving by teleport skips the transport row"
+        );
     }
 }
