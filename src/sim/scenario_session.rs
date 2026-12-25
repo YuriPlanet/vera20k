@@ -1210,6 +1210,10 @@ impl ScenarioSession {
             && !self.rule_policy.uses_campaign_discovery()
     }
 
+    pub fn uses_spy_sat_passes(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        rules.general.spy_sat_passes && self.uses_match_fog()
+    }
+
     pub const fn fog_regrow_timer(&self) -> CdTimer {
         self.fog_regrow_timer
     }

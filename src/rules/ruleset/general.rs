@@ -667,6 +667,9 @@ pub struct GeneralRules {
     /// When true, terrain 4+ levels above the viewer at the midpoint blocks sight.
     /// Default true (the standard RA2/YR setting).
     pub reveal_by_height: bool,
+    /// In matches with Fog of War, use periodic reconnaissance in place of
+    /// a permanent map reveal from SpySat buildings.
+    pub spy_sat_passes: bool,
     /// `[AudioVisual] AllyReveal=` (`Rules+0x17E7`, ReadBool at `0x0066B318`
     /// over the constructor's 1, `0x0066773F`): an allied house's reveals map
     /// the player's cells too (the house gate of `MapClass::RevealArea @
@@ -2813,6 +2816,7 @@ impl Default for GeneralRules {
             leptons_per_sight_increase: 0,
             gap_radius: 10,
             reveal_by_height: true,
+            spy_sat_passes: false,
             ally_reveal: true,
             allies_allowed: false,
             ally_change_allowed: true,
@@ -4399,6 +4403,7 @@ impl GeneralRules {
             leptons_per_sight_increase: general.read_int("LeptonsPerSightIncrease", 0),
             gap_radius: general.read_int("GapRadius", 10),
             reveal_by_height: general.read_bool("RevealByHeight", true),
+            spy_sat_passes: general.read_bool("SpySatPasses", false),
             ally_reveal,
             allies_allowed,
             ally_change_allowed,
