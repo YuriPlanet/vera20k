@@ -43,7 +43,7 @@ pub struct CameraWorld<'a> {
     pub terrain_rect: Option<(f32, f32, f32, f32)>,
     pub scroll_rate: u32,
     pub is_replay: bool,
-    pub cheat_panel_dragging: bool,
+    pub panel_dragged: bool,
 }
 
 /// Arrow-key scroll distance in world pixels per scroll step.
@@ -646,6 +646,33 @@ fn whole_window_pixels(carry: &mut (f32, f32), movement: (f32, f32)) -> (f32, f3
     whole
 }
 
+/// Integrate a physical window velocity on the scroll clock, keeping fractional
+/// tactical pixels for the next pass. Return the step in world pixels.
+#[cfg(any(target_os = "horizon", all(test, tests_app_input_a_c)))]
+fn stick_scroll_step(
+    velocity: (f32, f32),
+    steps: ScrollSteps,
+    render_scale: f32,
+    zoom: f32,
+    carry: &mut (f32, f32),
+) -> (f32, f32) {
+    if velocity == (0.0, 0.0) {
+        *carry = (0.0, 0.0);
+        return (0.0, 0.0);
+    }
+    if !render_scale.is_finite() || render_scale <= 0.0 || !zoom.is_finite() || zoom <= 0.0 {
+        *carry = (0.0, 0.0);
+        return (0.0, 0.0);
+    }
+    let seconds_per_step = SCROLL_STEP_US as f32 / 1_000_000.0;
+    let time_per_scale = steps.owed() * seconds_per_step / render_scale;
+    let step = whole_window_pixels(
+        carry,
+        (velocity.0 * time_per_scale, velocity.1 * time_per_scale),
+    );
+    (step.0 / zoom, step.1 / zoom)
+}
+
 // ---------------------------------------------------------------------------
 // Edge auto-scroll — gamemd's CoastLevel ramp.
 // ---------------------------------------------------------------------------
@@ -720,6 +747,8 @@ pub struct EdgeScrollState {
     /// next pass ([`whole_window_pixels`]).
     mouse_carry: (f32, f32),
     key_carry: (f32, f32),
+    #[cfg(target_os = "horizon")]
+    stick_carry: (f32, f32),
     /// Radar-timer stamp of the last pass the mouse or the arrow keys
     /// scrolled in.
     last_scrolled: Option<u32>,
@@ -736,6 +765,8 @@ impl Default for EdgeScrollState {
             mouse_step: None,
             mouse_carry: (0.0, 0.0),
             key_carry: (0.0, 0.0),
+            #[cfg(target_os = "horizon")]
+            stick_carry: (0.0, 0.0),
             last_scrolled: None,
         }
     }
@@ -1634,7 +1665,9 @@ fn right_drag_pan_request(
 fn keyboard_scroll_distance(input: &MatchInputState, world: CameraWorld<'_>) -> f32 {
     if crate::app::input::dispatch::is_shift_held(input) {
         (KEY_SCROLL_DISTANCE * KEY_SCROLL_SHIFT_MULTIPLIER).trunc()
-    } else if crate::app::input::dispatch::is_ctrl_held(input) {
+    } else if input.hotkey_modifiers().control_key() || input.touch_force_fire() {
+        // The unit panel's Force Fire is a pending order. It must not
+        // turn an arrow-key pan into a Ctrl jump while choosing a target.
         let cells = world
             .sim_runtime
             .runtime()
@@ -1828,6 +1861,40 @@ pub fn sample_mouse_scroll(
     Some((whole.0 / zoom, whole.1 / zoom))
 }
 
+/// Sample Horizon's right-stick camera pan over the same radar-timer `steps`
+/// used by mouse scrolling, returning world-pixel movement.
+#[cfg(target_os = "horizon")]
+pub fn sample_horizon_stick_scroll(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    input: &mut MatchInputState,
+    world: CameraWorld<'_>,
+    steps: ScrollSteps,
+    blocked: bool,
+) -> (f32, f32) {
+    let velocity = platform.window.horizon_camera_pan().velocity;
+    if blocked || scroll_input_locked(world) {
+        input.edge_scroll_mut().stick_carry = (0.0, 0.0);
+        return (0.0, 0.0);
+    }
+    let render_scale = renderer
+        .tactical_zoom(screen)
+        .map_or(1.0, crate::ui::main_menu_dialogs::options::ZoomGeometry::scale);
+    let zoom = input.zoom_level();
+    let movement = stick_scroll_step(
+        velocity,
+        steps,
+        render_scale,
+        zoom,
+        &mut input.edge_scroll_mut().stick_carry,
+    );
+    if movement != (0.0, 0.0) {
+        input.edge_scroll_mut().note_scrolled();
+    }
+    movement
+}
+
 /// The mouse's scroll step for radar-timer unit `unit`, in world pixels. A
 /// unit is sampled once and its later passes share that step; `fresh` samples
 /// it again, for a whole step taken at once.
@@ -1929,13 +1996,14 @@ fn mouse_scroll_step(
 
     // Edge scrolling pauses while hovering a planning mode node, while any
     // tactical mouse button holds capture (band-box or right-drag pan), while
-    // dragging the minimap or cheat panel, or while touch owns the pointer.
+    // dragging the minimap or a panel (the cheat panel, a client module's
+    // node), or while touch owns the pointer.
     // When the OS pointer leaves the client window unconfined, feed a centered
     // point so active edge scrolling stops and any existing coast decays cleanly.
     if !input.tactical_mouse().is_captured()
         && !input.minimap_press_active()
         && !touch_owns_pointer(input)
-        && !world.cheat_panel_dragging
+        && !world.panel_dragged
     {
         let rules = crate::app::shell_rules::active_rules(
             rules_source,
@@ -3687,14 +3755,14 @@ fn effective_edge_scroll_cursor(
 fn edge_scroll_cursor_direction(
     pointer_in_window: bool,
     touch_owned: bool,
-    cheat_panel_dragging: bool,
+    panel_dragged: bool,
     planning_hovered: bool,
     cursor: (f32, f32),
     sw: i32,
     sh: i32,
     edge_scroll: &EdgeScrollState,
 ) -> Option<ScrollDir> {
-    if !pointer_in_window || touch_owned || cheat_panel_dragging || planning_hovered {
+    if !pointer_in_window || touch_owned || panel_dragged || planning_hovered {
         return None;
     }
     edge_scroll_intent(cursor, sw, sh).or_else(|| edge_scroll.coasting_direction())
@@ -3731,7 +3799,7 @@ pub fn edge_scroll_cursor_state(
     let direction = edge_scroll_cursor_direction(
         pointer_in_window,
         touch_owns_pointer(input),
-        world.cheat_panel_dragging,
+        world.panel_dragged,
         planning_hovered,
         (input.cursor_x(), input.cursor_y()),
         sw as i32,
@@ -3820,7 +3888,8 @@ pub fn update_building_placement_preview(
         }
         return;
     };
-    if input.building_placement_issuer().is_none() {
+    let cheat_owner = input.cheat_building_owner();
+    if cheat_owner.is_none() && input.building_placement_issuer().is_none() {
         // Product-only pointer expiry retains the current type/foundation;
         // it is neither an abandon nor a permission to emit another PLACE.
         // RESIDUAL: `0x004A91B0` reads only the foundation (+0x117C), not the
@@ -3834,9 +3903,7 @@ pub fn update_building_placement_preview(
     if world.sim_runtime.is_lent() {
         return;
     }
-    let owner = world.sim_runtime.local_player_owner();
-    let (Some(owner), Some(sim), Some(rules)) = (
-        owner,
+    let (Some(sim), Some(rules)) = (
         world.sim_runtime.runtime().map(|rt| &rt.simulation),
         crate::app::shell_rules::active_rules(
             rules_source,
@@ -3844,6 +3911,29 @@ pub fn update_building_placement_preview(
             world.sim_runtime.rules(),
         ),
     ) else {
+        input.clear_building_placement_preview();
+        return;
+    };
+    if let Some(owner) = cheat_owner {
+        // Remember only the cheat preview's origin while off the battlefield.
+        // Its unrestricted visibility must never enter ordinary construction's latch.
+        let previous = input.building_placement_preview().map(|p| (p.rx, p.ry));
+        let preview = (|| {
+            let owner = sim.interner().try_resolve(owner)?;
+            let object = rules.object_in_category(crate::rules::object_type::ObjectCategory::Building, type_id)?;
+            let (rx, ry) = centre
+                .cell(previous.is_some(), over_viewport, || cursor_cell(input))
+                .map(|cell| crate::sim::skirmish_cheats::cheat_building_origin(object, cell))
+                .or(previous)?;
+            let overlays = crate::app::shell_rules::active_overlays(shell_rules, world.sim_runtime.rules());
+            crate::sim::production::placement_preview_for_cheat_with_overlays(
+                sim, rules, owner, type_id, rx, ry, overlays,
+            )
+        })();
+        input.set_building_placement_preview(preview);
+        return;
+    }
+    let Some(owner) = world.sim_runtime.local_player_owner() else {
         input.clear_building_placement_preview();
         return;
     };
@@ -3898,6 +3988,25 @@ pub fn update_building_placement_preview(
 #[cfg(all(test, tests_app_input_a_c))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aiming_a_panel_order_keeps_normal_arrow_key_distance() {
+        use crate::app::input::state::UnitTarget;
+        let mut input = MatchInputState::new(Default::default());
+        let world = CameraWorld {
+            sim_runtime: &crate::app::match_runtime::sim_host::SimHost::without_drivers_for_test(),
+            sidebar_layout_spec: &Default::default(),
+            terrain_rect: None,
+            scroll_rate: DEFAULT_SCROLL_RATE,
+            is_replay: false,
+            panel_dragged: false,
+        };
+        for target in [UnitTarget::ForceFire, UnitTarget::Advance] {
+            input.arm_unit_target(target);
+            assert_eq!(keyboard_scroll_distance(&input, world), KEY_SCROLL_DISTANCE);
+            assert!(input.cancel_unit_target());
+        }
+    }
 
     #[test]
     fn tactical_tooltip_gate_reads_focus_rate_independently_of_pending_scroll() {
@@ -4234,7 +4343,7 @@ mod tests {
             terrain_rect: None,
             scroll_rate: DEFAULT_SCROLL_RATE,
             is_replay: false,
-            cheat_panel_dragging: false,
+            panel_dragged: false,
         };
         queue_keyboard_scroll(&mut input, world, false, frame);
         assert!(input.pending_camera_scroll().is_idle());
@@ -4818,7 +4927,7 @@ fn watcher_catch_up_slice_preserves_arrow_scroll_and_wheel_zoom() {
         terrain_rect: None,
         scroll_rate: 3,
         is_replay: false,
-        cheat_panel_dragging: false,
+        panel_dragged: false,
     };
     queue_keyboard_scroll(&mut input, world, false, steps);
     let moved = input

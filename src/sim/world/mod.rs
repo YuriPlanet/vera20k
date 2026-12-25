@@ -27,6 +27,8 @@
 pub use vera20k_sim_world::sim::world::world_state::ChangedLooks;
 pub use vera20k_sim_world::sim::world::world_state::CommandQueueRoute;
 pub(crate) mod authored_load_host;
+mod fuel;
+pub use fuel::{FlightLoad, FlightPanel, FuelFlow, FuelGauge, FuelReadings};
 mod replay_hooks;
 pub mod bounce_terrain;
 pub mod bridge_orchestrator;
@@ -43,6 +45,7 @@ mod crash;
 mod death_frames;
 mod disk_laser;
 pub use disk_laser::DiskLaserObservation;
+pub(crate) use disk_laser::{DiskLasers, construct_disk_laser, fire_disk_laser};
 #[cfg(all(test, tests_sim_world_c_o))]
 mod disk_laser_tests;
 #[cfg(any(test, feature = "test-support"))] // shared by test groups
@@ -102,6 +105,7 @@ pub use network_commands::{
     NetworkCommandQueues, NetworkInterruption, NetworkQueueContext, NetworkQueueError,
     NetworkQueuePass, NetworkQueues,
 };
+pub(crate) use type_tech_levels::set_object_type_tech_level;
 pub use type_tech_levels::TypeTechLevels;
 // The sound target the audio reads, kept in `vera20k-sim-world` so the audio
 // does not depend on this crate.
@@ -315,7 +319,7 @@ pub use object_entry::{EntryReadContext, FootEntryReceiver, entry_reads};
 pub use substrate::DeferredDeleteQueue;
 pub use substrate::{DeferredDeleteTicket, ObjectKind, ObjectSubstrate};
 pub use substrate::{EnterOrderCounter, StableIdCursor};
-pub(crate) use vera20k_sim_order::sim::logic_vector::LogicVector;
+pub use vera20k_sim_order::sim::logic_vector::LogicVector;
 pub use world_map::WorldMap;
 pub(crate) use world_spawn::MoverFacts;
 pub use world_spawn::TypeFacts;
@@ -408,6 +412,7 @@ pub struct TickResult {
 pub(crate) struct MasterFrameOutput {
     tick: TickResult,
     admitted_commands: Vec<CommandEnvelope>,
+    actions: crate::sim::computer_inputs::FrameActions,
     network_failure: Option<crate::sim::command_queue::ChecksumMismatch>,
     network_waiting: bool,
     outcome_waiting: bool,
@@ -522,6 +527,7 @@ pub struct SimFrameOutput {
     /// acknowledge the client modal, then resume the remaining frame tail once.
     pub network_failure: Option<crate::sim::command_queue::ChecksumMismatch>,
     admitted_commands: Vec<CommandEnvelope>,
+    actions: crate::sim::computer_inputs::FrameActions,
     pub tick: TickResult,
     pub trigger_effects: Vec<TriggerEffect>,
     pub lifecycle_outputs: Vec<LifecycleOutput>,
@@ -561,6 +567,11 @@ pub struct FrameSyncChecksum {
 impl SimFrameOutput {
     pub fn take_admitted_commands(&mut self) -> Vec<CommandEnvelope> {
         std::mem::take(&mut self.admitted_commands)
+    }
+
+    /// Empty unless the world captures its controllers' actions.
+    pub fn take_actions(&mut self) -> crate::sim::computer_inputs::FrameActions {
+        std::mem::take(&mut self.actions)
     }
 }
 
@@ -781,7 +792,7 @@ pub(crate) use sim_navigation_rebuild::rebuild_dynamic_navigation;
 pub(crate) use sim_navigation_rebuild::rebuild_dynamic_navigation_full;
 #[cfg(any(test, feature = "test-support"))]
 pub use sim_navigation_rebuild::rebuild_zone_grid;
-pub(crate) use sim_object_admission::emit_debris_voxel;
+pub(crate) use sim_object_admission::{announce_incoming, emit_debris_voxel};
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use sim_state_access::assess_power_for_test;
 pub use sim_state_access::bind_shared_cell_dummy;
@@ -1255,6 +1266,9 @@ pub struct Simulation {
     /// serialized or hashed.
     #[serde(skip)]
     commander_driver: crate::sim::commander_bridge::CommanderDriverSlot,
+    /// Offline replay input source. Never installed in a match or a save.
+    #[serde(skip)]
+    pub(crate) computer_inputs: crate::sim::computer_inputs::ComputerInputs,
     /// Attached team scripts, never serialized or hashed.
     #[serde(skip)]
     team_driver: Option<&'static crate::sim::drivers::TeamDriver>,
@@ -1306,7 +1320,7 @@ pub struct Simulation {
     pub(crate) kamikaze: crate::sim::kamikaze::KamikazeTracker,
     /// DiskLaser Save4A7C10 retains delayed shots; emitted LaserDraws remain
     /// copied presentation facts. This owner has no Logic/Display membership.
-    disk_lasers: disk_laser::DiskLasers,
+    pub(crate) disk_lasers: disk_laser::DiskLasers,
     /// The map's isometric playfield diamond ([Map] Size width + the raw
     /// LocalSize rect), set at map init. Threaded into the cell-rect occupancy
     /// validator's final playfield-corner test (the engine diamond, not a
@@ -2104,6 +2118,9 @@ impl Simulation {
         rules: &crate::rules::ruleset::RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
+        if self.computer_inputs.playing() {
+            return self.play_commander_inputs(rules, effects);
+        }
         match self.commander_driver.tick_fn() {
             Some(tick) => tick(self, rules, effects),
             None => {

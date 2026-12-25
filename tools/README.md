@@ -9,6 +9,7 @@ oracle families index their own fixtures and producers.
 | --- | --- |
 | Build the optional browser client and minimal preview page | [Wasm guide](../docs/en/wasm.md), `python3 tools/wasm/build.py` |
 | Observe match data or explicitly enable offline trainer/event tools | [Telemetry dashboard and debug build](telemetry-dashboard/README.md) |
+| Run headless AI-vs-AI matches and compare two AI contestants across seeds and seats | [Headless AI records and comparison runs](../docs/en/telemetry-dashboard.md#headless-ai-records-and-comparison-runs), `sim-bench --ai-batch experiment.json --out comparison` |
 | Give a new worktree its ignored `ini/` and `VERA.INI`, or a clone its `VERA.INI`; report what the game, retail tests and oracles still need | `python -m tools.prepare_checkout` |
 | Run all Python tool and source-skill tests | `python -m tools.run_tests` (below) |
 | Plan the fast PR CI gate's Rust, Python and diff-scoped test groups | `.github/workflows/pr-fast.yml`, `python -m tools.pr_fast_plan` |
@@ -254,6 +255,8 @@ A new `#[cfg(test)] mod tests` works without a group: it compiles in every test
 build. `python -m tools.group_tests tag` writes each test module's group, `check`
 lists the modules that are out of step, and a focused run prints the first of
 them once Cargo finishes (it checks while Cargo builds; the check only advises).
+`check` also keeps the low crates low: `LOW_CRATES` in `tools/group_tests.py`
+lists the crates each of them may be built on.
 To add or split a group, edit the table and the features in the crate's
 Cargo.toml, then run `tag` and build the new groups once.
 
@@ -534,7 +537,8 @@ The budgets never clear a profile.
 
 Mach-O inspection reads every N_OSO/N_AST reference directly from every symbol
 table/universal slice, including missing inputs that dsymutil's debug-map output
-omits. ELF embedded DWARF uses GNU `readelf`. PE32/PE32+ images are checked
+omits. An ELF file whose section table lists no debug section depends on nothing;
+any other uses GNU `readelf`. PE32/PE32+ images are checked
 directly. The only supported PE debug directory is the x64 MinGW linker’s
 standalone 53-byte `.buildid` with a single identifier, empty filename and
 embedded DWARF. A named PDB, legacy DBG, other debug directories,

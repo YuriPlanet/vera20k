@@ -215,7 +215,24 @@ pub fn place_scenario_start_crates(
     overlay_registry: &OverlayTypeRegistry,
     player_count: i32,
 ) -> Result<CratePlacement, RuntimeOverlayError> {
+    place_scenario_start_crates_for(
+        crate::sim::scenario_post_map::ScenarioPurpose::Play,
+        sim,
+        rules,
+        overlay_registry,
+        player_count,
+    )
+}
+
+pub(crate) fn place_scenario_start_crates_for(
+    purpose: crate::sim::scenario_post_map::ScenarioPurpose,
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    overlay_registry: &OverlayTypeRegistry,
+    player_count: i32,
+) -> Result<CratePlacement, RuntimeOverlayError> {
     place_scenario_start_crates_with_failure(
+        purpose,
         sim.playfield_bounds(),
         sim.playfield_size_height(),
         &mut sim.substrate,
@@ -245,6 +262,7 @@ pub fn place_scenario_start_crates(
 }
 
 fn place_scenario_start_crates_with_failure(
+    purpose: crate::sim::scenario_post_map::ScenarioPurpose,
     playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     substrate: &mut ObjectSubstrate,
@@ -325,28 +343,29 @@ fn place_scenario_start_crates_with_failure(
         }
     }
     if visible != 0 {
-        // Post_Map_Init publishes navigation before crate placement. Native
-        // Mark mutates live CellClass land/zone/bridge state synchronously;
-        // refresh Rust's derived bridge and path projections once after the
-        // ordered crate batch, without introducing another RNG boundary.
+        // Crates change the live cells in placement order. Both loads need
+        // the resulting bridges, but only a playable match needs routes.
+        // Refresh once after the batch without spending another random draw.
         refresh_bridge_runtime_after_crate_mark(
             playfield_bounds,
             playfield_size_height,
             map.resolved_terrain.as_ref(),
             &mut map.bridge_state,
         );
-        let _ = rebuild_dynamic_navigation(
-            playfield_bounds,
-            &substrate.entities,
-            &*interner,
-            &mut map.zone_grid,
-            &mut map.path_grid,
-            &mut map.structure_navigation_cells,
-            map.resolved_terrain.as_ref(),
-            map.bridge_state.as_ref(),
-            map.overlay_grid.as_ref(),
-            rules,
-        );
+        if purpose == crate::sim::scenario_post_map::ScenarioPurpose::Play {
+            let _ = rebuild_dynamic_navigation(
+                playfield_bounds,
+                &substrate.entities,
+                &*interner,
+                &mut map.zone_grid,
+                &mut map.path_grid,
+                &mut map.structure_navigation_cells,
+                map.resolved_terrain.as_ref(),
+                map.bridge_state.as_ref(),
+                map.overlay_grid.as_ref(),
+                rules,
+            );
+        }
     }
     log::info!(
         "Scenario-start crates: requested {requested}, accepted {accepted}, visible {visible}"
@@ -1231,6 +1250,7 @@ pub(crate) mod tests {
         failure: ForcedPostPrecheckFailure,
     ) -> CratePlacement {
         super::place_scenario_start_crates_with_failure(
+            crate::sim::scenario_post_map::ScenarioPurpose::Play,
             sim.playfield_bounds(),
             sim.playfield_size_height(),
             &mut sim.substrate,
@@ -1548,6 +1568,43 @@ pub(crate) mod tests {
         registry: &OverlayTypeRegistry,
     ) -> Vec<(u16, u16)> {
         cells_with_overlay(overlays, registry, "WOOD")
+    }
+
+    #[cfg(tests_sim_c_g)]
+    #[test]
+    fn map_picture_places_identical_crates_without_movement_grids() {
+        use crate::sim::scenario_post_map::ScenarioPurpose;
+
+        let rules = crate_ruleset("CrateMinimum=1\nCrateMaximum=12\nCrateOnlyOnLand=no\n");
+        let registry = rules.overlay_registry();
+        let size = i32::from(MAP);
+        let bounds = PlayfieldBounds::from_raw_local_size(size, size, [0, 0, 20, 20]);
+        for seed in [0, 37, 2026] {
+            let mut play = sim_with_grid(seed);
+            play.set_playfield_bounds_for_test(Some(bounds));
+            play.set_playfield_size_height_for_test(Some(size));
+            let mut still = play.clone();
+            assert!(play.rebuild_dynamic_navigation(&rules));
+            let expected = place_scenario_start_crates(&mut play, &rules, registry, 12);
+            let actual = super::place_scenario_start_crates_for(
+                ScenarioPurpose::MapPicture,
+                &mut still,
+                &rules,
+                registry,
+                12,
+            )
+            .unwrap();
+
+            assert!(expected.visible > 0);
+            assert_eq!(actual, expected);
+            assert_eq!(
+                crate_cells(still.map.overlay_grid.as_ref(), registry),
+                crate_cells(play.map.overlay_grid.as_ref(), registry)
+            );
+            assert_eq!(still.scenario_rng.state(), play.scenario_rng.state());
+            assert!(still.map.path_grid.is_none());
+            assert!(still.map.zone_grid.is_none());
+        }
     }
 
     #[cfg(tests_sim_c_g)]

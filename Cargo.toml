@@ -10,6 +10,7 @@ publish = false
 
 # Separate crates so an edit recompiles only its own crate's incremental graph
 # and the crates above it: `vera20k-util` (src/util/Cargo.toml),
+# `vera20k-values` (src/values/Cargo.toml, the neutral Layer-0 vocabulary),
 # `vera20k-assets` (src/assets/Cargo.toml), `vera20k-rules`
 # (src/rules/Cargo.toml), `vera20k-map` (src/map/Cargo.toml), `vera20k-core`
 # (src/Cargo.toml: sim, net and the headless scenario), `vera20k-i18n`
@@ -24,6 +25,7 @@ members = [
     "src",
     "src/architecture_guards",
     "src/util",
+    "src/values",
     "src/assets",
     "src/rules",
     "src/map",
@@ -33,6 +35,7 @@ members = [
     "src/sim/tracks",
     "src/sim/execution",
     "src/sim/base",
+    "src/sim/command_crate",
     "src/sim/pathfinding",
     "src/sim/bridge_state",
     "src/sim/radiation_crate",
@@ -84,6 +87,7 @@ default-members = [
     "src",
     "src/architecture_guards",
     "src/util",
+    "src/values",
     "src/assets",
     "src/rules",
     "src/map",
@@ -93,6 +97,7 @@ default-members = [
     "src/sim/tracks",
     "src/sim/execution",
     "src/sim/base",
+    "src/sim/command_crate",
     "src/sim/pathfinding",
     "src/sim/bridge_state",
     "src/sim/radiation_crate",

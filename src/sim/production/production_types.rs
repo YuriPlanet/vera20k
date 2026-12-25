@@ -5,11 +5,13 @@
 //!
 //! Compiled in `vera20k-sim-base`, below the simulation, so the client's
 //! interface reads these records without depending on the simulation crate;
-//! `vera20k-sim` re-exports them as `sim::production::*`.
+//! `vera20k-sim` re-exports them as `sim::production::*`. The shared
+//! vocabulary (`ObjectCategory`, `ProductionCategory`, `BuildTypeId`) is owned
+//! by the neutral `vera20k-values` crate and re-exported here at its old path.
 
 use serde::{Deserialize, Serialize};
 
-use crate::rules::object_type::{FactoryType, ObjectCategory, ObjectType};
+use crate::rules::object_type::{FactoryType, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::{InternKey, InternedId};
 
@@ -374,25 +376,6 @@ impl BuildingPlacementError {
     }
 }
 
-/// Sidebar queue/category for build options.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
-)]
-pub enum ProductionCategory {
-    /// Default variant so the `Factory`/`FactoryRegistry` value-types can derive
-    /// `Default`. Serde/hash-neutral: adds a `::default()` ctor, changes no value.
-    #[default]
-    Building,
-    Defense,
-    Infantry,
-    Vehicle,
-    Aircraft,
-    /// HouseClass Primary_ForShips (+0x53B8), independent of the land-vehicle
-    /// Primary_ForVehicles (+0x53B4) slot. Appended to preserve existing serde
-    /// variant indices for saved production categories.
-    Ship,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum BuildQueueState {
     Queued,
@@ -401,49 +384,9 @@ pub enum BuildQueueState {
     Done,
 }
 
-impl ProductionCategory {
-    /// The type family retained by this Factory slot. Naval and BuildCat
-    /// still select independent slots within that family (House4FA350).
-    pub fn object_category(self) -> ObjectCategory {
-        match self {
-            Self::Building | Self::Defense => ObjectCategory::Building,
-            Self::Infantry => ObjectCategory::Infantry,
-            Self::Vehicle | Self::Ship => ObjectCategory::Vehicle,
-            Self::Aircraft => ObjectCategory::Aircraft,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Building => "Building",
-            Self::Defense => "Defense",
-            Self::Infantry => "Infantry",
-            Self::Vehicle => "Vehicle",
-            Self::Aircraft => "Aircraft",
-            Self::Ship => "Ship",
-        }
-    }
-}
-
-/// The same section name can be registered independently in several
-/// object arrays. Retain the array across the whole sidebar transaction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct BuildTypeId {
-    pub id: InternedId,
-    pub category: ObjectCategory,
-}
-
-impl BuildTypeId {
-    pub const fn new(id: InternedId, category: ObjectCategory) -> Self {
-        Self { id, category }
-    }
-}
-
-impl ProductionCategory {
-    pub fn build_type(self, id: InternedId) -> BuildTypeId {
-        BuildTypeId::new(id, self.object_category())
-    }
-}
+pub use vera20k_values::values::production_types::{
+    BuildTypeId, ObjectCategory, ProductionCategory,
+};
 
 /// One build option exposed to UI.
 #[derive(Debug, Clone, PartialEq)]

@@ -453,7 +453,10 @@ use crate::app::presentation::health_templates::{self, HealthBand, HealthClass, 
 /// a load native shows the bar of the object hovered at save time until the
 /// next hover update; VERA keeps hover out of the save and starts with none.
 pub fn health_hover_target(hover: Option<HoverObject>) -> Option<u64> {
-    let hover = hover?.techno()?;
+    // Nor does a radar contact show a bar of the enemy it stands for.
+    let HoverObject::Techno(hover) = hover? else {
+        return None;
+    };
     match hover.kind {
         HoverTargetKind::FriendlyStructure
         | HoverTargetKind::EnemyStructure
@@ -736,6 +739,12 @@ fn admitted_techno_observer(
     entity: &ObjectRecord,
     local_owner_id: Option<crate::sim::intern::InternedId>,
 ) -> Option<crate::render::draw_state::ObserverDrawContext> {
+    if local_owner_id.is_some()
+        && sim.session().uses_match_fog()
+        && entity.seen.translucent_fog_concealed
+    {
+        return None;
+    }
     sim.display_layers().layer_of(entity.stable_id())?;
     // `observer_draw_context` for the frame's local player.
     let observer = entity.seen.observer;

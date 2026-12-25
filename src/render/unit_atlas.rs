@@ -71,6 +71,11 @@ pub enum PoseTilt {
         roll: f32,
         aircraft_pitch: f32,
     },
+    /// An Extended flight keeps its interpolated yaw through voxel rasterization.
+    Flight {
+        facing: u16,
+        angles: [f32; 3],
+    },
     /// `JumpjetLocomotionClass`'s `TiltCrashJumpjet=` arm (`0x0054DCC0`), with
     /// the same roll and pitch.
     Jumpjet([f32; 2]),
@@ -1805,6 +1810,7 @@ impl UnitModel {
                 roll,
                 aircraft_pitch,
             },
+            PoseTilt::Flight { facing, angles } => vxl_raster::flight_body_tilt(facing, angles),
             PoseTilt::Jumpjet(angles) => vxl_raster::BodyTilt::Jumpjet {
                 angles,
                 half_sizes: crate::rules::voxel_asset_catalog::voxel_tilt_half_sizes(body.vxl())

@@ -75,9 +75,7 @@
 //! Residuals:
 //! - `EjectBunker` answers `Unsupported`: it is a record no player input
 //!   sends.
-//! - `IgnoreOrders` is not kept yet, so no unit ignores a module order and
-//!   no refusal is `IgnoresOrders`; no receiver refuses for credits, so
-//!   none is `CannotAfford`.
+//! - No receiver refuses for credits, so no refusal is `CannotAfford`.
 //! - `Enter` does not ask the entry click's What_Action rows
 //!   (`Simulation::entry_click_action` reads the local player's control
 //!   view): a target the click would answer NoEnter or Tote for still gets
@@ -636,6 +634,7 @@ pub fn take_due_orders(
         slot.orders = waiting;
         due.extend(ready);
     }
+    due.extend(ext_modules.recorded_bots_mut().take_due(now));
     due.into_iter()
         .filter_map(|order| {
             let owner = *houses.order().get(order.house)?;

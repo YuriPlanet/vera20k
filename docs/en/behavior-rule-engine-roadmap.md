@@ -21,7 +21,7 @@ In current `main`, the related code sits in two places: Phobos `AttachEffect` li
 
 ### 1.2 Crate Layer Placement
 
-Module placement follows [architecture_guards.rs](../../src/architecture_guards/mod.rs) (`rules/` must not depend on `sim/` or `map/`; `map/` must not depend on `sim/`, `render/`, or `app/`; `sim/` must not depend on `render/`, `ui/`, `audio/`, or `net/`):
+Module placement follows [architecture_guards.rs](../../src/architecture_guards/mod.rs) (`rules/` and `map/` may use the neutral Layer-0 `vera20k-values` vocabulary but must not depend on `sim/`; `rules/` must not depend on `map/`; `map/` must not depend on `render/` or `app/`; `sim/` must not depend on `render/`, `ui/`, `audio/`, or `net/`):
 
 | Crate Layer | Module Path | Responsibility |
 |---|---|---|

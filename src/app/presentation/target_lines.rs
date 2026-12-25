@@ -52,6 +52,12 @@ impl SelectedActionLine {
             self.start.x += dx;
             self.start.y += dy;
             if let Some(target) = self.target {
+                // Radar places an enemy out of sight no better than its contact.
+                if let Some(contact) = motion.painted_anchors().radar_contacts.get(&target) {
+                    let [x, y] = contact.world;
+                    self.end = ScreenPoint { x, y };
+                    return self;
+                }
                 let [dx, dy] = motion.offset(target);
                 self.end.x += dx;
                 self.end.y += dy;

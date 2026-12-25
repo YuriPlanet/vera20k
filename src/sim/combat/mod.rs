@@ -40,7 +40,7 @@ pub use vera20k_sim_combat_core::sim::combat::cell_spread;
 pub mod combat_aoe;
 pub mod damage_text;
 pub(crate) mod combat_targeting;
-pub mod combat_weapon;
+pub use vera20k_sim_combat_core::sim::combat::combat_weapon;
 pub(crate) mod crit;
 #[cfg(all(test, tests_sim_combat_a_c))]
 mod crit_tests;
@@ -58,6 +58,7 @@ mod fire_plan;
 pub mod gattling;
 pub(crate) mod greatest_threat;
 pub mod in_range;
+pub mod module_projectile;
 pub(crate) use vera20k_sim_world::sim::combat::inviso_scatter;
 pub mod laser;
 pub use vera20k_sim_combat_core::sim::combat::line_of_fire;
@@ -79,7 +80,7 @@ mod techno_death;
 use vera20k_sim_world::sim::combat::threat_mask;
 pub use threat_mask::quarry_mask;
 use vera20k_sim_combat_core::sim::combat::threat_posed;
-pub(crate) mod threat_range;
+pub(crate) use vera20k_sim_combat_core::sim::combat::threat_range;
 mod unit_damage_response;
 pub use vera20k_sim_combat_core::sim::combat::veterancy;
 pub mod world_fire;
@@ -161,6 +162,8 @@ mod ts_web_tests;
 mod unit_damage_response_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod walk_attack_tests;
+#[cfg(all(test, tests_sim_combat_d_z))]
+mod weapon_selection_world_tests;
 
 pub use attack_target::object_distance_to;
 pub use attack_target::{TarCom, TargetKind};
@@ -211,11 +214,12 @@ use projectile_delivery::{
     ProjectileDelivery, bullet_type, classify_projectile_delivery, projectile_arm_delay,
 };
 #[cfg(test)]
+use receiver_call::apply_building_receive_prelude;
+#[cfg(test)]
 use receiver_call::resolve_receive_damage;
-use receiver_call::resolve_receive_damage_with_input;
 use receiver_call::{
-    BuildingReceivePrelude, ResolvedReceiveDamage, apply_building_receive_prelude,
-    area_near_center_ic_isolation_armed, postmortem_duration_for_event, receiver_anger_delta,
+    BuildingReceivePrelude, ResolvedReceiveDamage, area_near_center_ic_isolation_armed,
+    postmortem_duration_for_event, receiver_anger_delta,
 };
 use shrapnel::emit_projectile_shrapnel;
 use techno_death::ConcreteDeathSmudgePlan;

@@ -31,8 +31,10 @@ struct Instance {
     @location(2) uv_origin: vec2f,
     @location(3) uv_size: vec2f,
     @location(4) depth: f32,
-    @location(5) tint: vec3f,
-    @location(6) alpha: f32,
+    // tint in rgb, alpha in a (one attribute, `SpriteInstance::tint` + `alpha`).
+    @location(5) tint_alpha: vec4f,
+    // `SpriteInstance::affine`: the quad's 2x2 shape about its top left.
+    @location(6) affine: vec4f,
     @location(7) remap_row: u32,
     @location(8) fx_flags: u32,
     @location(9) fx_params: vec4f,
@@ -88,7 +90,7 @@ fn vertex_impl(
     // Corners snap to whole world pixels, then scale by the zoom, so each
     // world pixel is one zoom-sized block (docs/en/zoom-one-pass.md); at zoom 1
     // this is the plain rounding to target pixels.
-    let world_rel: vec2f = instance.position + local * instance.size - camera.camera_pos;
+    let world_rel: vec2f = instance.position + sprite_affine(local * instance.size, instance.affine) - camera.camera_pos;
     var pixel_pos: vec2f = select(
         world_block_corner(world_rel),
         world_rel * camera.zoom + camera.subpixel_offset,
@@ -115,8 +117,8 @@ fn vertex_impl(
     output.uv = uv;
     output.source_rect = vec4f(instance.uv_origin, instance.uv_size);
     output.frame_width = instance.size.x;
-    output.tint = instance.tint;
-    output.alpha = instance.alpha;
+    output.tint = instance.tint_alpha.rgb;
+    output.alpha = instance.tint_alpha.a;
     output.fx_flags = instance.fx_flags;
     output.fx_params = instance.fx_params;
     output.palette_light = instance.palette_light;
@@ -235,7 +237,7 @@ fn fs_surface_store(input: VertexOutput) -> @location(0) vec4f {
 }
 
 fn shade_lit(input: VertexOutput, neutral_a: bool) -> vec4f {
-    let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
+    let index: u32 = lit_index(input.uv);
     let light = opaque_palette(input.palette_light, input.alpha, input.fx_flags);
     let split_emissive =
         (light.y >> 31u) != 0u && (is_smooth_light(light) || !palette_has_colour_word(light));
@@ -250,7 +252,7 @@ fn shade_lit(input: VertexOutput, neutral_a: bool) -> vec4f {
         discard;
     }
     let out_alpha = src.color.a * input.alpha;
-    let final_light = opaque_palette(input.palette_light, out_alpha, input.fx_flags);
+    let final_light = opaque_palette(input.palette_light, select(out_alpha, input.alpha, source_cover()), input.fx_flags);
     var lit: vec3f;
     if neutral_a {
         if camera.zoom < LIGHT_ZOOM_EXACT_MIN {
@@ -292,7 +294,7 @@ fn shade_lit(input: VertexOutput, neutral_a: bool) -> vec4f {
 }
 
 fn shade(input: VertexOutput, a: u32) -> vec4f {
-    let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
+    let index: u32 = lit_index(input.uv);
     return shade_color(
         input,
         sampled_source_color_rect(input.uv, input.source_rect, index, input.source_palette),

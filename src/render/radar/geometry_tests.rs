@@ -92,3 +92,27 @@ fn the_integer_projection_answers_as_the_x87_model() {
         }
     }
 }
+
+#[test]
+fn coverage_uses_the_map_inside_both_letterbox_orientations() {
+    use super::super::viewport::NativeRadarScreenGeometry;
+    for (w, h) in [(300, 180), (180, 300)] {
+        let surface = NativeRadarSurfaceGeometry::from_raw_rect(0, 0, w, h).unwrap();
+        for scale in [1.0, 1.5, 2.0] {
+            let rect = [33., 10., 140. * scale, 108. * scale];
+            let screen = NativeRadarScreenGeometry::new(surface, rect);
+            let (origin, step) = surface.projection_over(screen.content_rect());
+            let (ox, oy) = surface.aperture_offset();
+            let [x, y] = [75.5, 14.5];
+            let plotted = [origin[0] + (x - y) * step[0], origin[1] + (x + y) * step[1]];
+            // Centre of the two-column, one-row terrain patch for the cell.
+            let expected = [
+                rect[0] + scale * (ox as f32 + 62. * surface.zoom()),
+                rect[1] + scale * (oy as f32 + 89.5 * surface.zoom()),
+            ];
+            for axis in 0..2 {
+                assert!((plotted[axis] - expected[axis]).abs() < 0.001);
+            }
+        }
+    }
+}

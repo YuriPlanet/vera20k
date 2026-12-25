@@ -134,6 +134,11 @@ impl ShellArt {
         self.main_menu_chrome.as_ref()
     }
 
+    /// Install the main menu's chrome atlas built later during startup.
+    pub fn install_main_menu_chrome(&mut self, chrome: Option<MainMenuShellChromeAtlas>) {
+        self.main_menu_chrome = chrome;
+    }
+
     pub fn skirmish_chrome(&self) -> Option<&SkirmishShellChromeAtlas> {
         self.skirmish_chrome.as_ref()
     }

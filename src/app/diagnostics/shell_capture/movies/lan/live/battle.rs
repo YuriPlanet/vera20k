@@ -1236,7 +1236,7 @@ impl BattleOpening {
             );
             self.rally_executions[index] =
                 Some(json!({"native_frame":frame,"event_frame":record.frame,
-                "source":record.entity_id,"owner":sim.interner().resolve(source.owner()),
+                "source":record.entity_id,"owner":sim.house_display_name(source.owner()),
                 "archive":source.archive_target(),"planning_paths":0}));
         }
         if let Some(attack) = self.pending_attack {
@@ -2749,15 +2749,15 @@ impl BattleOpening {
                     "stopped":observation.stopped,"full":observation.full,
                     "episode_end":observation.previous})).collect::<Vec<_>>()},
             "infantry":sim.entities().iter_with_core().filter(|&(_, entity, _)| sim.interner().resolve(entity.type_ref()) == "E1")
-                .map(|(id, entity, core)| json!({"id":id,"owner":sim.interner().resolve(entity.owner()),
+                .map(|(id, entity, core)| json!({"id":id,"owner":sim.house_display_name(entity.owner()),
                     "alive":core.is_alive(),"in_limbo":core.status().in_limbo(),"position":entity.position,
                     "health":core.health().current()})).collect::<Vec<_>>(),
             "buildings":sim.entities().iter_with_core().filter(|&(_, entity, core)|
                 core.is_alive() && !core.status().in_limbo() && entity.category() == crate::map::entities::EntityCategory::Structure
-            ).map(|(id, entity, _)| json!({"id":id,"owner":sim.interner().resolve(entity.owner()),
+            ).map(|(id, entity, _)| json!({"id":id,"owner":sim.house_display_name(entity.owner()),
                 "type":sim.interner().resolve(entity.type_ref()),"position":entity.position})).collect::<Vec<_>>(),
             "houses":sim.houses().order().iter().filter_map(|owner| sim.houses().get(owner).map(|house|
-                json!({"owner":sim.interner().resolve(*owner),"credits":house.economy().credits(),"spent":house.economy().spent_credits(),
+                json!({"owner":sim.house_display_name(*owner),"credits":house.economy().credits(),"spent":house.economy().spent_credits(),
                     "power":sim.power_states().get(owner).map(|power| (power.total_output(),power.total_drain()))})
             )).collect::<Vec<_>>() });
         if self.sale_enabled {
@@ -2823,7 +2823,7 @@ fn repair_snapshot(sim_runtime: &SimHost, id: u64, frame: u32) -> Result<RepairS
     Ok(RepairSnapshot {
         native_frame: frame,
         id,
-        owner: sim.interner().resolve(building.owner()).into(),
+        owner: sim.house_display_name(building.owner()).into(),
         health: core.health().current(),
         estimated_health: sim.entities().estimated_health(id).map_or(0, |h| h.get()),
         repairing: building.building.repairing.is_on(),
@@ -2853,7 +2853,7 @@ fn sale_snapshot(
     let sim = simulation(match_state.sim_runtime)?;
     let rules = rules.context("retail sale rules")?;
     let owner = battle_owners(match_state.session, sim)?[index];
-    let name = sim.interner().resolve(owner);
+    let name = sim.house_display_name(owner);
     let house = sim.houses().get(&owner).context("sale House")?;
     if let Some(entity) = sim.entities().get(producer) {
         ensure!(
@@ -2968,7 +2968,7 @@ fn sale_crew_snapshot(sim_runtime: &SimHost, id: u64, frame: u32) -> Result<Valu
     let (entity, hot) = sim.entities().get_with_hot(id).context("sale crew")?;
     let mission = hot.mission();
     Ok(
-        json!({"native_frame":frame,"id":id,"owner":sim.interner().resolve(entity.owner()),
+        json!({"native_frame":frame,"id":id,"owner":sim.house_display_name(entity.owner()),
         "type":sim.interner().resolve(entity.type_ref()),"health":hot.health().current(),
         "estimated_health":sim.entities().estimated_health(id).map_or(0,|h|h.get()),"nominal":entity.is_nominal_survivor(),
         "in_limbo":hot.status().in_limbo(),"alive":hot.is_alive(),"position":entity.position,
@@ -3052,7 +3052,7 @@ fn combat_snapshot(sim_runtime: &SimHost, ids: [u64; 2], frame: u32) -> Result<V
         let (entity, hot) = sim.entities().get_with_hot(id).context("paid encounter GI")?;
         let rearm = hot.rearm_timer();
         let mission = hot.mission();
-        entities.push(json!({"id":id,"owner":sim.interner().resolve(entity.owner()),
+        entities.push(json!({"id":id,"owner":sim.house_display_name(entity.owner()),
             "alive":hot.is_alive(),"position":entity.position,"health":hot.health().current(),
             "deployed":entity.is_deployed(),"deploying":entity.infantry_deploy_doing(),
             "mission":mission.current().raw(),"queued_mission":mission.queued().raw(),

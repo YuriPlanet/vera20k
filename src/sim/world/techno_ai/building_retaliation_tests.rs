@@ -423,10 +423,20 @@ fn production_fixture(
 /// One `AP` hit of 10 on `building` from `source`, through the production
 /// receiver; returns the number of newly submitted inline warnings.
 fn hit(sim: &mut Simulation, rules: &RuleSet, building: u64, source: u64) -> usize {
+    hit_for_damage(sim, rules, building, source, 10)
+}
+
+fn hit_for_damage(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    building: u64,
+    source: u64,
+    damage: i32,
+) -> usize {
     let sound_prefix = sim.sound_events.len();
     let house = sim.substrate.entities.get(source).unwrap().owner();
     let warhead = sim.interner.intern("AP");
-    let event = EntityDamageEvent::area(building, 10, 0, source, Some(house), warhead);
+    let event = EntityDamageEvent::area(building, damage, 0, source, Some(house), warhead);
     let mut pings = Vec::new();
     commit_entities(
         sim,
@@ -443,6 +453,97 @@ fn hit(sim: &mut Simulation, rules: &RuleSet, building: u64, source: u64) -> usi
         .skip(sound_prefix)
         .filter(|event| matches!(event, SimSoundEvent::UnderAttack { .. }))
         .count()
+}
+
+fn set_building_mission(sim: &mut Simulation, building: u64, current: MissionType) {
+    let (_, mission_slot) = sim
+        .substrate
+        .entities
+        .get_mut_with_mission(building)
+        .unwrap();
+    mission_slot.apply_test_fixture(MissionTestFixture {
+        current: MissionId::from_known(current),
+        suspended: MissionId::NONE,
+        queued: MissionId::NONE,
+        movement_bypass_latch: 0,
+        handler_state: 0,
+        mission_start_frame: FRAME,
+        ai_counter: 0,
+        dispatch_timer: MissionDispatchTimer::from_raw(FRAME as i32, 0),
+    });
+}
+
+fn assert_lethal_building_block_ran(sim: &Simulation, building: u64, source: u64) {
+    let building_entity = sim.substrate.entities.get(building).unwrap();
+    assert_eq!(
+        sim.substrate.entities.health(building).unwrap().current(),
+        0,
+        "the hit is lethal"
+    );
+    assert_eq!(
+        building_entity
+            .building
+            .pending_c4_detonation
+            .pending()
+            .map(|pending| pending.timer().duration()),
+        Some(0),
+        "the killing blow arms the zero destruction fuse"
+    );
+    let building_owner = building_entity.owner();
+    let source_owner = sim.substrate.entities.get(source).unwrap().owner();
+    let owner_index = sim.houses.index_of(building_owner).unwrap() as i32;
+    let source_index = sim.houses.index_of(source_owner).unwrap() as i32;
+    assert_ne!(owner_index, source_index);
+    assert_eq!(
+        building_entity.building_loss_index(),
+        source_index,
+        "source-house index written after the lethal hit"
+    );
+    assert_eq!(
+        sim.houses[&building_owner].stats().buildings_lost(),
+        1,
+        "the lethal hit still records the building loss"
+    );
+    assert_eq!(
+        sim.houses[&source_owner].stats().buildings_killed(),
+        1,
+        "RecordKill credits the attacker"
+    );
+    assert!(
+        sim.substrate.entities.is_object_alive(building),
+        "zero-fuse building stays alive until Update retires it"
+    );
+}
+
+#[test]
+fn killing_blow_on_explodes_building_runs_the_building_hit_block() {
+    let rules = production_rules_with("", "Explodes=yes\n", "");
+    let (mut sim, building, source) = production_fixture(&rules, "DEF", true, OUT_OF_RANGE);
+    let owner = sim.substrate.entities.get(building).unwrap().owner();
+    let owner_index = sim.houses.index_of(owner).unwrap() as i32;
+    sim.substrate
+        .entities
+        .get_mut(building)
+        .unwrap()
+        .initialize_building_loss_index(owner_index);
+    assert_eq!(hit_for_damage(&mut sim, &rules, building, source, 1000), 1);
+    assert_lethal_building_block_ran(&sim, building, source);
+}
+
+#[test]
+fn killing_blow_on_selling_building_runs_the_building_hit_block() {
+    let rules = production_rules("");
+    let (mut sim, building, source) = production_fixture(&rules, "DEF", true, OUT_OF_RANGE);
+    let owner = sim.substrate.entities.get(building).unwrap().owner();
+    let owner_index = sim.houses.index_of(owner).unwrap() as i32;
+    sim.substrate
+        .entities
+        .get_mut(building)
+        .unwrap()
+        .initialize_building_loss_index(owner_index);
+    set_building_mission(&mut sim, building, MissionType::Selling);
+    assert_eq!(hit_for_damage(&mut sim, &rules, building, source, 1000), 1);
+    assert_lethal_building_block_ran(&sim, building, source);
 }
 
 /// A 2x2 building that undeploys and gathers (the deployed Slave Miner)

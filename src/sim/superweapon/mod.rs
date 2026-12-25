@@ -471,6 +471,20 @@ impl SuperWeapons {
             .flat_map(|supers| supers.iter_mut())
     }
 
+    /// Every running charge counts `frames` later (the dropship loadout
+    /// phase). A stopped one keeps its remainder.
+    pub(crate) fn delay_charges(&mut self, frames: i32) {
+        for instance in self
+            .by_house
+            .values_mut()
+            .flat_map(|supers| supers.values_mut())
+        {
+            let mut timer = instance.charge_timer();
+            timer.delay(frames);
+            instance.store_charge_timer(timer);
+        }
+    }
+
     pub(crate) fn iter(
         &self,
     ) -> std::collections::btree_map::Iter<'_, InternedId, HouseSuperWeapons> {
@@ -1442,6 +1456,25 @@ impl SuperWeaponInstance {
         }
     }
 
+    fn draining_paid_battery(&self, sw: &SuperWeaponType) -> bool {
+        self.charge_drain_state == 2
+            && sw.kind == crate::rules::superweapon_type::SuperWeaponKind::Battery
+            && sw.use_charge_drain
+            && sw.money_amount != 0
+    }
+
+    // Stopping reverses the power effect without a second transaction.
+    fn can_stop_paid_battery(&self, rules: &RuleSet, sw: &SuperWeaponType) -> bool {
+        self.draining_paid_battery(sw)
+            && !sw.pre_click
+            && !sw.post_click
+            && self.is_active
+            && !self.is_suspended
+            && rules
+                .super_weapon_metadata(&sw.id)
+                .is_some_and(|metadata| !metadata.charge().unstoppable())
+    }
+
     /// SuperClass::CanFire6CC360, used by Select6AAEEA before selecting a
     /// target. This is distinct from ClickFire: no granted/timer test, and
     /// charge-drain types read their signed state rather than IsReady.
@@ -2024,8 +2057,9 @@ pub fn superweapon_views_for_owner(
         // belong to the extension that reads them: Ares, or Phobos's own
         // copies when Ares is absent. Without either a cameo is never
         // darkened or refused for them.
-        let can_afford =
-            !extension || money::can_afford(&sim.houses, *owner, financial_type(rules, sw_type));
+        let can_afford = !extension
+            || (ares && inst.can_stop_paid_battery(rules, sw_type))
+            || money::can_afford(&sim.houses, *owner, financial_type(rules, sw_type));
         let constraints_blocked = extension
             && rules
                 .super_weapon_metadata(type_id_str)
@@ -3409,6 +3443,23 @@ pub(crate) fn step_owned_supers_walk(
             SuperHold::Unchanged => continue,
             SuperHold::Deactivate => {
                 instance.deactivate();
+                if rules.fixes_original_bugs()
+                    && sw.kind == crate::rules::superweapon_type::SuperWeaponKind::ChronoSphere
+                    && sw.pre_click
+                {
+                    instance.one_time = false;
+                    // The cursor has moved to the destination. Paid selections
+                    // already release their animation and notify it below.
+                    if walk.paid_before.is_none_or(|ticket| ticket.source != type_id) {
+                        Simulation::release_super_anim(substrate, super_weapons, walk.owner, type_id);
+                        for sw_type in paired_post_click_destinations(interner, rules, type_id, sw) {
+                            sounds.emit(SimSoundEvent::SuperWeaponStatusChanged {
+                                owner: walk.owner,
+                                sw_type,
+                            });
+                        }
+                    }
+                }
                 true
             }
             SuperHold::Suspend(on) => {

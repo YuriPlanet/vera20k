@@ -110,9 +110,15 @@ pub fn advance_sidebar_credits(
         // The observer's counter shows the time the match has run
         // (`0x004A2614..0x004A2678`): Scenario +0x61C plus the running span
         // since +0x614, over 60, set at once and silent.
-        let seconds = match_state
-            .scenario_elapsed_clock
-            .elapsed_seconds(crate::app::match_runtime::frame_pacer::wall_clock_ms());
+        // Playback can skip ahead, pause or go backwards independently of wall time.
+        let seconds = match_state.match_diagnostics.replay_time().map_or_else(
+            || {
+                match_state
+                    .scenario_elapsed_clock
+                    .elapsed_seconds(crate::app::match_runtime::frame_pacer::wall_clock_ms())
+            },
+            |time| i32::try_from(time.position / time.rate.max(1)).unwrap_or(i32::MAX),
+        );
         match_state
             .match_presentation
             .sidebar_mut()
@@ -969,7 +975,7 @@ fn build_view(
             .presentation()
             .map(|rt| &rt.simulation)
     {
-        let entries = crate::app::presentation::observer_strip::observer_entries(
+        let mut entries = crate::app::presentation::observer_strip::observer_entries(
             match_state.match_presentation,
             crate::app::shell_rules::active_rules(
                 rules_source,
@@ -980,6 +986,14 @@ fn build_view(
             sim,
             houses,
         );
+        for (entry, house) in entries.iter_mut().zip(houses) {
+            if let Some(label) = match_state
+                .match_diagnostics
+                .controller_label(sim.interner().resolve(house.house))
+            {
+                entry.name = label.to_owned();
+            }
+        }
         let top = match_state
             .match_presentation
             .sidebar()
@@ -1145,7 +1159,7 @@ pub fn refresh_sidebar_cameo_draw_state(match_state: &mut PresentationMatchMut<'
 /// SpyEffect veterancy (`sim::spy_infiltration`).
 ///
 /// [`SidebarCameoAtlas::cameo`]: crate::render::sidebar_cameo_atlas::SidebarCameoAtlas::cameo
-fn shows_alt_cameo(
+pub(super) fn shows_alt_cameo(
     house: &crate::sim::house_state::HouseState,
     obj: &crate::rules::object_type::ObjectType,
     rules: &crate::rules::ruleset::RuleSet,
@@ -1340,7 +1354,10 @@ pub(crate) fn minimap_input_target(
     presentation: &MatchPresentationState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
-) -> Option<crate::render::radar::NativeRadarInputTarget> {
+) -> Option<(
+    crate::render::radar::NativeRadarInputTarget,
+    Option<crate::app::types::RadarContact>,
+)> {
     let rect = active_minimap_screen_rect(
         platform,
         renderer,
@@ -1352,12 +1369,31 @@ pub(crate) fn minimap_input_target(
     );
     // Input may run before any render: the frame of the current world.
     let frame = presentation.frame(sim_runtime)?;
-    presentation.radar().minimap()?.native_input_target_in_rect(
+    let minimap = presentation.radar().minimap()?;
+    let bounds = [rect.x, rect.y, rect.w, rect.h];
+    let centre = sidebar_cursor_centre(platform, renderer, screen, input, presentation, settings);
+    let target = minimap.native_input_target_in_rect(
         sidebar_cursor(platform, renderer, screen, input, presentation, settings),
-        sidebar_cursor_centre(platform, renderer, screen, input, presentation, settings),
-        [rect.x, rect.y, rect.w, rect.h],
+        centre,
+        bounds,
         frame.as_ref(),
-    )
+    )?;
+    // Use the same fractional projection as the painted contacts. A radar
+    // pixel can span several cells, especially on large maps.
+    let anchors = presentation.effects().unit_motion().painted_anchors();
+    let contact = if !anchors.radar_contacts.is_empty()
+        && target.tracker_hit.is_none()
+        && let Some(content) = minimap.content_screen_rect_in_rect(rect.x, rect.y, rect.w, rect.h)
+        && let Some(([left, top], [across, down])) = minimap.map_projection_over(content)
+    {
+        anchors.nearest_contact([centre.0, centre.1], 2.5, |contact| {
+            let [x, y] = contact.map;
+            [left + (x - y) * across, top + (x + y) * down]
+        })
+    } else {
+        None
+    };
+    Some((target, contact))
 }
 
 pub fn minimap_object_click_position(

@@ -226,6 +226,21 @@ class TestPrFastPlan(unittest.TestCase):
         self.assertEqual(plan.run_for('vera20k-sim').features,
                          'dev-overlays,test-support,test-focus,tests-rules-o-z')
 
+    def test_wide_loadout_changes_keep_their_simulation_and_screen_tests(self):
+        files = ['src/app/dropship_screen.rs', 'src/app/dropship_overlay.rs',
+                 'src/sim/dropship_loadout.rs', 'src/sim/dropship_loadout_tests.rs']
+        narrow = pr_fast_plan.plan_for_files(self.root, files)
+        self.assertEqual(narrow.run_for('vera20k-sim').filters, ('sim::',))
+        self.assertEqual(narrow.client_diff_filters, ('app::',))
+        wide = pr_fast_plan.plan_for_files(self.root, files + [
+            'src/assets/shp.rs', 'src/rules/object_type.rs', 'src/ui/menu.rs',
+            'src/app/frontend/menu.rs', 'tools/save_compatibility/fixtures/example.sav',
+        ])
+        self.assertEqual(wide.run_for('vera20k-sim').filters, ('sim::dropship_loadout::',))
+        self.assertEqual(wide.client_diff_filters, ('app::dropship_overlay::', 'app::dropship_screen::'))
+        self.assertEqual(wide.client_groups, ('app',))
+        self.assertEqual(wide.save_guard_filters, (pr_fast_plan.RELEASE_SAVE_TESTS_FILTER,))
+
     def test_more_than_two_groups_caps_diff_tests_to_keep_ci_fast(self):
         plan = pr_fast_plan.plan_for_files(
             self.root,
@@ -464,6 +479,17 @@ class TestPrFastPlan(unittest.TestCase):
             {'vera20k-app-presentation': ('app-presentation-chrome',)},
         )
         self.assertEqual(plan.client_groups, ('app', 'app-input-d-z'))
+
+    def test_controller_registration_keeps_the_changed_menu_tests(self):
+        files = ['src/app/leaf/lib.rs', 'src/app/menus_layer/lib.rs',
+                 'src/app/input/controller_capture.rs', 'src/app/input/keyboard.rs']
+        plan = pr_fast_plan.plan_for_files(REPO_ROOT, files)
+        self.assertEqual(plan.run_for('vera20k-app-menus').groups, ('app-menus',))
+        self.assertIn('app::', plan.run_for('vera20k-app-menus').filters)
+        self.assertEqual(plan.client_groups, ('app',))
+        wide = pr_fast_plan.plan_for_files(REPO_ROOT, files + ['Cargo.lock'])
+        self.assertTrue(wide.run_rust)
+        self.assertEqual(wide.crate_runs, ())
 
     def test_real_repo_menus_edit_runs_menus_and_root_app_group(self):
         plan = pr_fast_plan.plan_for_files(

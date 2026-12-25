@@ -536,3 +536,62 @@ fn unmasked_turret_and_barrel_shadows_emit_independently_before_body_sprites() {
         "only the body shadow belongs after the sprites"
     );
 }
+
+#[test]
+fn carried_cargo_shadow_admits_drive_and_hover_units_in_air() {
+    let mut unit = GameEntity::test_default(1, "MTNK", "Americans", 10, 10);
+    unit.set_category_for_test(EntityCategory::Unit);
+    unit.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
+    let mut record = ObjectRecord::of_test(&unit);
+    assert!(!unit_shadow_admitted(&record, false, EntityDrawBand::Air));
+    record.on_carryall = true;
+    assert!(has_lifted_unit_shadow(&record));
+    assert!(unit_shadow_admitted(&record, false, EntityDrawBand::Air));
+    assert!(!unit_shadow_admitted(&record, true, EntityDrawBand::Air));
+    record.locomotor = Some(LocomotorKind::Hover);
+    assert!(has_lifted_unit_shadow(&record));
+    assert!(unit_shadow_admitted(&record, false, EntityDrawBand::Air));
+}
+
+#[test]
+fn carried_cargo_shadow_projects_height_and_raises_only_the_anchor_over_a_span() {
+    use crate::map::bridge_facts::{BRIDGE_FLAG_DIRECTION_ZERO, BRIDGE_FLAG_STRUCTURAL};
+    let mut unit = GameEntity::test_default(1, "MTNK", "Americans", 10, 10);
+    unit.set_category_for_test(EntityCategory::Unit);
+    let mut record = ObjectRecord::of_test(&unit);
+    record.on_carryall = true;
+    let grid = crate::map::resolved_terrain::test_grid(16, 16, |rx, ry| {
+        let mut cell = crate::map::resolved_terrain::test_flat_cell(rx, ry);
+        cell.bridge_facts.raw_flags = match (rx, ry) {
+            (9, 10) | (10, 10) | (12, 12) => BRIDGE_FLAG_STRUCTURAL,
+            (6, 9) | (6, 10) => BRIDGE_FLAG_STRUCTURAL | BRIDGE_FLAG_DIRECTION_ZERO,
+            _ => 0,
+        };
+        cell
+    });
+    // The hanging body includes the 14-pixel drop. Keep subpixel motion.
+    let project = |cargo: &ObjectRecord, x, y, z| {
+        carried_shadow_pose(
+            cargo,
+            &grid,
+            [x * 256 + 128, y * 256 + 128, z],
+            [40.5, 114.25],
+        )
+        .unwrap()
+    };
+    assert_eq!(project(&record, 8, 8, 0).anchor, [40.5, 100.25]);
+    assert_eq!(project(&record, 8, 8, 416).anchor, [40.5, 160.25]);
+    assert_eq!(project(&record, 10, 10, 415).anchor[1], 160.25);
+    let span = project(&record, 10, 10, 416);
+    assert_eq!(span.anchor, [40.5, 100.25]);
+    assert_eq!(span.height, 416);
+    assert_eq!(span.mask_offset, [0, 61]);
+    assert_eq!(project(&record, 6, 10, 416).anchor, span.anchor);
+    assert_eq!(project(&record, 12, 12, 416).anchor[1], 160.25);
+    assert_eq!(project(&record, 10, 10, 832).anchor[1], 160.25);
+    record.set_on_bridge_for_test(true);
+    let deck = project(&record, 10, 10, 416);
+    assert_eq!(deck.height, 0);
+    assert_eq!(deck.mask_offset, [0, 0]);
+    assert_eq!(deck.anchor, span.anchor);
+}

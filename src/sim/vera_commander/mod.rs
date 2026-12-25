@@ -32,6 +32,7 @@ mod capture_fate;
 mod crew_plan;
 mod groups;
 mod harvester_route;
+mod mirage;
 pub(crate) mod model;
 pub(crate) mod paradrop;
 mod power_margin;
@@ -130,6 +131,20 @@ impl Clone for ProfilesCache {
     }
 }
 
+/// The route planner remembers idle times, lost miners and destinations.
+/// Tables, path memos and spatial indexes can be rebuilt from the world.
+fn copy_replay_routes(
+    source: &crate::sim::commander_bridge::CommanderProfilesSlot,
+) -> crate::sim::commander_bridge::ReplayTrips {
+    let mut result = BTreeMap::new();
+    if let Some(previous) = source.downcast_ref::<ProfilesCache>() {
+        for (&house, scratch) in &previous.houses {
+            result.insert(house, scratch.routes.replay_trips());
+        }
+    }
+    result
+}
+
 /// A profile table and what it was built from.
 struct KeptProfiles {
     table: model::Profiles,
@@ -217,7 +232,7 @@ pub fn run_vera_commanders(
     rules: &RuleSet,
     effects: &mut FrameEffects<'_>,
 ) -> bool {
-    let frame = sim.session().binary_frame();
+    let frame = sim.session().battle_frame();
     let due: Vec<_> = sim
         .houses()
         .order()
@@ -246,7 +261,7 @@ pub fn run_vera_commanders(
         })
         .collect();
     if due.is_empty() {
-        return false;
+        return mirage::respond(sim, rules, effects);
     }
     // Alliance-level team coordination runs before individual thinks so all
     // commanders due this frame read a consistent directive and every house's
@@ -259,6 +274,10 @@ pub fn run_vera_commanders(
         sim.commander_profiles_mut()
             .get_or_insert_with(ProfilesCache::default),
     );
+    for (house, trips) in sim.commander_profiles_mut().take_replay_trips() {
+        cache.houses.entry(house).or_default().routes.resume(trips);
+    }
+    sim.commander_profiles_mut().set_replay_copy(copy_replay_routes);
     let profiles = cache.take(sim.interner(), rules);
     // Phase 1 (serial): apply naval reopen mutations in house order so every
     // house observes the same immutable world state during analysis.
@@ -343,7 +362,7 @@ pub fn run_vera_commanders(
             .table
             .with_settings(tuning.focus_fire, own_fire, enemy_fire);
         // One draw of the match's RNG for the think's choices.
-        let dice = Dice::new(sim.draw_commander_dice_seed());
+        let dice = Dice::new(sim.commander_turn_seed(owner));
         let scratch = std::mem::take(cache.houses.entry(owner).or_default());
         let team_brief = team_briefs.get(&owner).copied();
         let own_count = cache.world_index.owner_entity_count(owner);
@@ -408,7 +427,11 @@ pub fn run_vera_commanders(
             job.state.site_retry_frame = frame.saturating_add(SITE_RETRY_FRAMES);
         }
         if let Some(saved) = sim.vera_commander_mut(job.owner) {
+            use crate::sim::commander_state::Approach;
+            let was = saved.army.strategy.approach == Approach::LastStand;
+            let active = job.state.army.strategy.approach == Approach::LastStand;
             *saved = job.state;
+            sim.record_commander_stance(job.owner, was, active);
         }
         report(sim, job.owner, frame, job.log);
         if job.production && forgive {
@@ -426,7 +449,7 @@ pub fn run_vera_commanders(
     cache.keep(profiles);
     *sim.commander_profiles_mut()
         .get_or_insert_with(ProfilesCache::default) = cache;
-    spawned
+    spawned | mirage::respond(sim, rules, effects)
 }
 
 /// `owner`'s fire and its enemies' (`HouseFire=`, [`model::Profiles::own_fire`]),
@@ -778,7 +801,7 @@ fn think_with(
         None,
     );
     *memo = scratch.memo;
-    report(sim, owner, sim.session().binary_frame(), log);
+    report(sim, owner, sim.session().battle_frame(), log);
     groups
 }
 
@@ -819,7 +842,7 @@ fn think_and_route(
         None,
     );
     *routes = scratch.routes;
-    report(sim, owner, sim.session().binary_frame(), log);
+    report(sim, owner, sim.session().battle_frame(), log);
     groups
 }
 
@@ -1686,15 +1709,31 @@ fn think_with_cache(
     let power_plant = |low: bool| power.filter(|need| need.low == low).and_then(|_| wanted_power());
     // While the enemy aircraft it remembers near its base outweigh its
     // anti-aircraft defenses, one more goes ahead of the rest
-    // (`AirDefense=`).
+    // (`AirDefense=`). With `TowerCaps=`, the fliers that threaten its
+    // buildings weigh, and only while its towers' cap and power have room
+    // for one (`sim::ai_tower_caps`).
     let air_defense = || {
         if !tuning.air_defense || tuning.turtle {
             return None;
         }
-        let raid = army::air_raid(&view, &state.memory, profiles, tuning);
-        (raid.value > anti_air_defenses(&view, profiles))
-            .then(|| anti_air_defense_with_roster(sim, rules, &view, profiles, Some(&roster)))
-            .flatten()
+        if !tuning.tower_caps {
+            let raid = army::air_raid(&view, &state.memory, profiles, tuning);
+            return (raid.value > anti_air_defenses(&view, profiles))
+                .then(|| anti_air_defense_with_roster(sim, rules, &view, profiles, &roster, None))
+                .flatten();
+        }
+        let towers = crate::sim::ai_tower_caps::Towers::of(
+            sim.entities(),
+            sim.interner(),
+            rules,
+            owner,
+            Some(&state.memory),
+            crate::sim::ai_tower_caps::recent_raid(state.army.raid, state.army.raid_frame, frame),
+        );
+        if towers.air.value <= anti_air_defenses(&view, profiles) || !towers.anti_air_room() {
+            return None;
+        }
+        anti_air_defense_with_roster(sim, rules, &view, profiles, &roster, Some(&towers))
     };
     // `RebuildBarracks=`: a barracks it lost comes back ahead of the rest.
     let lost_barracks = || {
@@ -1981,7 +2020,7 @@ fn rebuilds_barracks(
 
 fn report(sim: &Simulation, owner: InternedId, frame: u32, log: Vec<String>) {
     if log::log_enabled!(target: "vera_ai", log::Level::Info) {
-        let name = sim.interner().resolve(owner);
+        let name = sim.house_display_name(owner);
         for line in log {
             log::info!(target: "vera_ai", "{name} f={frame}: {line}");
         }
@@ -2154,7 +2193,7 @@ fn anti_air_defense(
     profiles: &model::Profiles,
 ) -> Option<i32> {
     let roster = crate::sim::commander_bridge::PlayerBuildRoster::of(sim, rules, view.owner);
-    anti_air_defense_with_roster(sim, rules, view, profiles, Some(&roster))
+    anti_air_defense_with_roster(sim, rules, view, profiles, &roster, None)
 }
 
 fn anti_air_defense_with_roster(
@@ -2162,7 +2201,8 @@ fn anti_air_defense_with_roster(
     rules: &RuleSet,
     view: &view::View,
     profiles: &model::Profiles,
-    roster: Option<&crate::sim::commander_bridge::PlayerBuildRoster<'_>>,
+    roster: &crate::sim::commander_bridge::PlayerBuildRoster<'_>,
+    towers: Option<&crate::sim::ai_tower_caps::Towers>,
 ) -> Option<i32> {
     let house = sim.houses().get(&view.owner)?;
     let nodes = house.base_plan().nodes();
@@ -2177,7 +2217,10 @@ fn anti_air_defense_with_roster(
                 .iter()
                 .any(|node| node.type_or_control == index && node.retry_count >= FAILED_SITES)
         })
-        .filter(|building| roster.is_some_and(|r| r.can_build(sim, rules, building)))
+        // The cheapest defense may draw more power than the next one,
+        // or already be at the cap for powered towers.
+        .filter(|building| towers.is_none_or(|caps| caps.allows(rules, building)))
+        .filter(|building| roster.can_build(sim, rules, building))
         .min_by_key(|building| (building.cost, building.base_plan_type_index))
         .map(|building| building.base_plan_type_index)
 }

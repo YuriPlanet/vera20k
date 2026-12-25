@@ -1084,9 +1084,20 @@ def _fts_query_escape(raw: str) -> str:
     return " ".join(out)
 
 
+# Keep the general path rules aligned with the repository review guard.
+_GUARDED_PATH = re.compile(
+    r'(?i)(^|/)(AGENTS(\.override)?|CLAUDE(\.local)?)\.md$|^\.(agents|claude|codex|github|cargo|vscode)/'
+    r'|(^|/)build\.rs$|(^|/)Cargo\.(toml|lock)$|^rust-toolchain|^\.git(attributes|modules|ignore)$'
+    r'|^tools/(cargo_run|prepare_checkout|run_tests|skill_sync)\.py$|\.(sh|ps1|bat|cmd)$'
+    r'|(^|/)gradlew$|\.gradle(\.kts)?$|(^|/)gradle(-wrapper)?\.(properties|jar)$')
+
 def _is_protected_path(rel_path: str) -> bool:
     norm = rel_path.replace("\\", "/")
-    return norm in PROTECTED_EXACT or norm.startswith(PROTECTED_PREFIXES)
+    return (
+        norm in PROTECTED_EXACT
+        or norm.startswith(PROTECTED_PREFIXES)
+        or bool(_GUARDED_PATH.search(norm))
+    )
 
 
 def _git_merge_base(root: Path, base: str, head: str) -> str:
@@ -1532,7 +1543,7 @@ def assess_changes(
         if not has_layer_violation:
             clean_checks.append("0 `LAYER_RULES` violations")
         if not protected:
-            clean_checks.append("0 protected/ABI/save-fixture paths")
+            clean_checks.append("No matching protected paths detected")
         if not sim_scale_count:
             clean_checks.append("0 `sim-scale deviation` touches")
         if not competing_count:
@@ -1590,7 +1601,7 @@ def format_assessment_markdown(a: Assessment, *, packet: bool = False) -> str:
             f"**{a.files_touched} file(s)** (`{a.prod_files}` prod, `{a.test_files}` test · "
             f"`{a.prod_sloc_delta:+d}` prod SLOC) · **crate(s):** {crates} · "
             f"**{len(a.pub_changed) + len(a.pub_removed)} `pub` break(s)** · **0 canon-drift alerts**\n"
-            f"*(Suitable for fast skim / lightweight review)*\n"
+            f"*Advisory only. Review the full diff and required checks.*\n"
         )
 
     lines = [

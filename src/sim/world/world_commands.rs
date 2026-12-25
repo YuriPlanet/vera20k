@@ -228,6 +228,41 @@ impl MegaMissionExecution {
 }
 
 impl Simulation {
+    fn boarding_in_transport_cell(&self, id: u64, rules: &RuleSet) -> bool {
+        use crate::map::entities::EntityCategory;
+        use crate::sim::mission::MissionType;
+
+        let entities = &self.substrate.entities;
+        let Some((actor, hot)) = entities.get_with_hot(id) else {
+            return false;
+        };
+        if !matches!(
+            actor.category(),
+            EntityCategory::Infantry | EntityCategory::Unit
+        ) || hot.mission().effective().known() != Some(MissionType::Enter)
+        {
+            return false;
+        }
+        let Some((carrier, state)) = actor
+            .seldom
+            .radio_contacts
+            .slot(0)
+            .and_then(|contact| entities.get_with_hot(contact))
+        else {
+            return false;
+        };
+        carrier.category() == EntityCategory::Unit
+            && state.status().is_active()
+            && !state.status().in_limbo()
+            && state.status().on_bridge() == hot.status().on_bridge()
+            && carrier.position.rx() == actor.position.rx()
+            && carrier.position.ry() == actor.position.ry()
+            && self
+                .interner
+                .object_type(carrier.type_ref(), rules)
+                .is_some_and(|kind| kind.passengers > 0)
+    }
+
     /// VERA `PerFactoryQueues=yes` plays for the houses people control: a
     /// computer house's order (a Wasm module's, a bot seat's) keeps stock
     /// production.
@@ -487,20 +522,23 @@ impl Simulation {
                 return Err(CommandRefusal::Other);
             };
             if planned {
-                if has_grants {
+                let actor = u64::try_from(typed.source_id).map_err(|_| CommandRefusal::Other)?;
+                // A jet can be recalled between publication and execution. Its
+                // detached route must not override the new airfield destination.
+                let flight =
+                    !self.ext_modules.is_empty() && self.flight_panel(actor, rules).is_some();
+                if has_grants || flight {
                     // The generated record retires its own in-flight latch
                     // even when its source exited before this execution.
                     // The live-source gate below still refuses its effects.
                     let issuing_house =
                         command_sender_owner(&self.session, &self.houses, record.house_id());
                     if issuing_house != self.interner.key_id(command_owner)
-                        || !u64::try_from(typed.source_id).is_ok_and(|actor| {
-                            planning_acknowledge_generated(&mut self.planning, actor, record)
-                        })
+                        || !planning_acknowledge_generated(&mut self.planning, actor, record)
                     {
                         return Err(CommandRefusal::Other);
                     }
-                } else if let Ok(actor) = u64::try_from(typed.source_id) {
+                } else {
                     planning_acknowledge(&mut self.planning, actor);
                 }
             }
@@ -554,6 +592,37 @@ impl Simulation {
         {
             return Err(CommandRefusal::Other);
         }
+        // VERA extension, a Wasm module's `IgnoreOrders` modifier
+        // (`ext_state::modifiers`): the actors that hold it drop out of the
+        // order, a player's or a module's. The legs of a path it already
+        // follows are no new order.
+        let obeying;
+        let admission = if planned {
+            crate::sim::ext_modules::CommandAdmission::Allowed
+        } else {
+            crate::sim::ext_modules::obeying_actors(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.interner,
+                &self.session,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                &self.substrate.entities,
+                self.ext_modules.modifiers(),
+                rules,
+                cmd,
+            )
+        };
+        let cmd = match admission {
+            crate::sim::ext_modules::CommandAdmission::Allowed => cmd,
+            crate::sim::ext_modules::CommandAdmission::Refused => {
+                return Err(CommandRefusal::IgnoresOrders);
+            }
+            crate::sim::ext_modules::CommandAdmission::Narrowed(command) => {
+                obeying = command;
+                &obeying
+            }
+        };
         // VERA extension, Wasm module `CommandAllowed` (RFC 0001 appendix
         // 4.5, `sim::ext_modules::decide`): EventClass::Execute @ 0x004C6CB0
         // has no such check. A module may refuse the command for a bound
@@ -589,14 +658,6 @@ impl Simulation {
             }
         };
         let ordinary_actor = match cmd {
-            Command::Stop { entity_id }
-            | Command::Scatter { entity_id }
-            | Command::DeployMcv { entity_id }
-            | Command::UndeployBuilding { entity_id }
-            | Command::ToggleRepair { entity_id }
-            | Command::SellBuilding { entity_id }
-            | Command::SetBuildingOnLine { entity_id, .. }
-            | Command::ArchiveObject { entity_id, .. } => Some(*entity_id),
             // The bunker-eject record is a deploy order on the bunker's
             // occupant, so detach that unit from planning mode.
             Command::EjectBunker { bunker_id } => self
@@ -604,7 +665,7 @@ impl Simulation {
                 .entities
                 .get(*bunker_id)
                 .and_then(|bunker| bunker.bunker.occupant()),
-            _ => cmd.megamission_actor(),
+            _ => cmd.ordered_object(),
         };
         if !planned && let Some(actor) = ordinary_actor {
             planning_detach_actor(
@@ -936,6 +997,14 @@ impl Simulation {
                 ) {
                     return Ok(());
                 }
+                // BREAK here would strand the passenger under the transport.
+                // Let Per_Cell_Process finish boarding once they share a cell.
+                if rules.general.fix_original_bugs
+                    && self.boarding_in_transport_cell(*entity_id, rules)
+                {
+                    return Ok(());
+                }
+                self.fuel_player_order(*entity_id, super::fuel::DispatchOrder::Hold, rules);
                 // Event6 IDLE4C74CB..4C76BB retains the committed/queued
                 // mission and its dispatch timer. Only the ore-miner exception
                 // below writes Guard. Ordinary Move/Attack handlers see the
@@ -1151,8 +1220,8 @@ impl Simulation {
             Command::DeployMcv { entity_id } => {
                 // Phobos `DeployCommandClass_Execute` (hook 0x730B09): a
                 // BuildingType with DeployFire enters the Unload mission.
-                // Factory, GapGenerator, passengers and every other Unload
-                // arm keep their priority inside Mission_Unload.
+                // Factory, GapGenerator, a loaded absorber and every other
+                // Unload arm keep their priority inside Mission_Unload.
                 let building_deploy = rules.phobos()
                     && self
                         .substrate
@@ -1838,6 +1907,32 @@ impl Simulation {
                     return Err(CommandRefusal::Other);
                 };
                 self.receive_ext_module_message(owner, *source, data)
+            }
+            // The picks of a player still choosing in the loadout phase: the
+            // draft so far (0x39), and the ones they continue with (0x38).
+            Command::DropshipLoadout { picks, base } | Command::DropshipDraft { picks, base } => {
+                let Some(owner) = self.interner.key_id(command_owner) else {
+                    return Err(CommandRefusal::Other);
+                };
+                if !self.dropship_phase_active()
+                    || !self.dropship_players().contains(&owner)
+                    || self.session.dropship_loadouts().has_committed(owner)
+                    || picks.len().max(base.len()) > 15
+                {
+                    return Err(CommandRefusal::Other);
+                }
+                let continues = matches!(cmd, Command::DropshipLoadout { .. });
+                self.change_dropship_slots(owner, base, picks, rules);
+                if let Some(sender) = executing_sender(&self.session, &self.houses, sender, owner) {
+                    self.session
+                        .dropship_loadouts_mut()
+                        .hear(sender, continues);
+                }
+                if continues {
+                    let slots = self.dropship_picks(owner).slot_picks();
+                    self.commit_dropship_slots(owner, &slots, rules);
+                }
+                Ok(())
             }
             Command::Destruct => {
                 let Some(owner) = self.interner.key_id(command_owner) else {
@@ -2998,6 +3093,40 @@ impl Simulation {
         {
             return MegaMissionExecution::RepeatedEnter;
         }
+        // In RA2 an Enter order can break the factory contact before
+        // the door opens. Keep the normal exit track until the unit is out.
+        if mission == MissionType::Enter
+            && rules.general.fix_original_bugs
+            && rules.ra2()
+            && let Some(combat::TargetKind::Entity(id)) = destination
+            && self
+                .substrate
+                .entities
+                .get(id)
+                .and_then(|b| super::entity_object_type(&self.interner, b, rules))
+                .is_some_and(|ty| ty.unit_repair)
+            && crate::sim::production::production_spawn::unit_in_contact_war_factory(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.interner,
+                entity_id,
+                rules,
+            )
+        {
+            return MegaMissionExecution::TokenRefused;
+        }
+        // A tanker guarding without a fixed post resumes automatic dispatch.
+        // The normal Guard mission releases its previous destination.
+        let mission = if mission == MissionType::AreaGuard
+            && target.is_none()
+            && destination.is_none()
+            && self.fuel_player_order(entity_id, super::fuel::DispatchOrder::Auto, rules)
+        {
+            MissionType::Guard
+        } else {
+            self.fuel_player_order(entity_id, super::fuel::DispatchOrder::Manual, rules);
+            mission
+        };
         // Assign_Target_Command reads the event tokens only for mission 29.
         // The destination/radio owners handle any existing dock contact.
         queue_megamission(

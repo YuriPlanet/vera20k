@@ -13,13 +13,13 @@ use std::hash::{Hash, Hasher};
 
 use crate::util::state_hasher::StateHasher;
 
-use super::super::RuleSet;
+use super::super::general::{
+    DROPSHIP_COUNTDOWN_DEFAULT, DROPSHIP_START_COUNTDOWN_DEFAULT, DropshipDeliveryMode,
+};
+use super::super::{RadiationRules, RuleSet};
 
 /// One later part of the rules digest.
-#[allow(
-    dead_code,
-    reason = "the table starts empty, and only the key probe test reads `keys`"
-)]
+#[allow(dead_code, reason = "only the key probe test reads `keys`")]
 pub(in crate::rules) struct DigestPart {
     /// Folded before the part's first value: unique, ending in its version
     /// (`-v1`).
@@ -39,7 +39,83 @@ pub(in crate::rules) struct DigestPart {
 
 /// The later parts, oldest first. Append only: every entry folds into the
 /// digest peers and saves compare.
-pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[];
+pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
+    DigestPart {
+        tag: "phobos-radiation-building-damage-max-count-v1",
+        under: 0xE6BC_4DF9,
+        keys: &["RadBuildingDamageMaxCount"],
+        fold: fold_radiation_building_damage_max_count,
+    },
+    DigestPart {
+        tag: "vera-dropship-loadout-v1",
+        under: 0x9105_1694,
+        keys: &[
+            "DropshipLoadout.StartingDropships",
+            "DropshipLoadout.Money",
+            "DropshipLoadout.CostMultiplier",
+            "DropshipLoadout.OpenAtStart",
+            "DropshipLoadout.AddUnusedMoneyToPlayer",
+            "DropshipCount",
+            "DropshipMoney",
+            "DropshipCostMultiplier",
+            "DropshipOpenAtStart",
+            "DropshipAddUnusedMoney",
+            "DropshipAllowableUnits",
+            "DropshipAllowableUnitMaximums",
+            "Dropship1FixedUnits",
+            "Dropship2FixedUnits",
+            "Dropship3FixedUnits",
+            "Dropship1InitialUnits",
+            "Dropship2InitialUnits",
+            "Dropship3InitialUnits",
+            "DropshipCarriers",
+            "DropshipCarrierSizeLimit",
+            "DropshipWait",
+            "DropshipCountdown",
+            "DropshipStartCountdown",
+            "DropshipDelivery",
+        ],
+        fold: fold_dropship_loadout,
+    },
+];
+
+/// How many hits one radiation site may land on a building in one pass: the
+/// `[Radiation]` limit and each type's own.
+fn fold_radiation_building_damage_max_count(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    let global = rules.radiation.building_damage_max_count;
+    let types: Vec<(&str, i32)> = rules
+        .radiation
+        .radiation_types
+        .building_damage_max_counts()
+        .collect();
+    let unset = global == RadiationRules::default().building_damage_max_count && types.is_empty();
+    if rules.phobos() && !unset {
+        global.hash(hasher);
+        types.hash(hasher);
+    }
+}
+
+/// The dropship loadout's settings, units and carriers, and `[General]`'s
+/// waits and delivery.
+fn fold_dropship_loadout(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    rules.dropship_loadout.hash_into(rules.phobos(), hasher);
+    let general = &rules.general;
+    let phase = (
+        general.dropship_wait_all,
+        general.dropship_countdown,
+        general.dropship_start_countdown,
+        general.dropship_delivery,
+    );
+    let unset = (
+        false,
+        DROPSHIP_COUNTDOWN_DEFAULT,
+        DROPSHIP_START_COUNTDOWN_DEFAULT,
+        DropshipDeliveryMode::Default,
+    );
+    if phase != unset {
+        phase.hash(hasher);
+    }
+}
 
 /// The hasher a [`DigestPart`] folds into. The part's tag goes in before its
 /// first value, so a part that folds nothing leaves the digest as it was.

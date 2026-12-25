@@ -126,6 +126,12 @@ pub fn frame_pass(
         let Some(owner) = sim.interner().get(&owner_name) else {
             return;
         };
+        // The offline trainer already heals this house for free. Do not
+        // queue a paid wrench behind it or mute the next real repair.
+        if sim.trainer_auto_repair_owner() == Some(owner) {
+            input.auto_repair_mut().sent.clear();
+            return;
+        }
         let until = command_executed_by_parts(sim_runtime, live_network, now);
         let wanting = crate::sim::production::buildings_wanting_repair(
             sim.entities(),

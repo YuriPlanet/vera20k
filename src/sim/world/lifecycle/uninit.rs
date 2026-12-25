@@ -516,6 +516,10 @@ impl Simulation {
             infantry,
         );
         self.run_common_destructor_shared_teardown(stable_id, &mut context, kind);
+        if kind == Some(ObjectKind::Entity) {
+            let frame = self.session.binary_frame() as i32;
+            self.substrate.release_spawned_child(stable_id, frame);
+        }
         let removed = remove_finalized_object(
             &mut self.substrate,
             &mut self.production,

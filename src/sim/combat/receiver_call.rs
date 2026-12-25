@@ -506,12 +506,12 @@ pub(super) fn resolve_receive_damage_with_input(
     // does. CanTargetHouse10051B70
     // replaces the stock ally gate after Poison and before Psychedelic, including
     // ignoreDefenses calls. Reuse the EMP/AttachEffect policy's retained owner.
-    // Phobos hooks Ares' `CanTargetHouse` call (`AresBase+0x4AAAA`) out for
-    // `Psychedelic=yes` warheads, leaving stock `AffectsAllies=` and the
-    // `AllowBerzerkOnAllies` gate to decide.
-    let ares_house_damage_allowed = if rules.ares()
-        && !(rules.phobos() && warhead.is_some_and(|warhead| warhead.psychedelic))
-    {
+    // Phobos' Ares 3.0 patch (`AresBase+0x4AAAA`: `xor eax,eax` + 4 NOPs)
+    // only removes Ares' Psychedelic SourceHouse ally test after the
+    // `CanTargetHouse` call at `AresBase+0x4AA85`. `CanTargetHouse` still
+    // runs, so Ares' `AffectsOwner`/`AffectsAllies`/`AffectsEnemies` gate
+    // decides before Phobos' `0x701D2E` AllowBerzerkOnAllies hook.
+    let ares_house_damage_allowed = if rules.ares() {
         warhead.and_then(|warhead| {
             let settings = warhead.ares_rules()?;
             let owner = if rules.phobos() {

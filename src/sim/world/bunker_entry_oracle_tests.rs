@@ -971,3 +971,149 @@ fn bunker_entry_histories_match_the_original_contact_and_arrival_owners() {
         }
     }
 }
+
+#[test]
+fn fix_original_bugs_tank_exit_restores_normal_range_after_interrupted_entry() {
+    let Some(mut rules) = retail_bunker_rules() else {
+        return;
+    };
+    for fix in [false, true] {
+        rules.general.fix_original_bugs = fix;
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x43C7E9);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+        let bunker = sim
+            .spawn_object("NATBNK", "Americans", 10, 10, 0, &rules)
+            .unwrap();
+        let tank = sim
+            .spawn_object("LTNK", "Americans", 4, 10, 0, &rules)
+            .unwrap();
+        assert!(sim.apply_command(
+            "Americans",
+            &Command::clicked_mission(
+                tank,
+                MissionType::Enter,
+                crate::sim::combat::TargetKind::Entity(bunker)
+            ),
+            Some(&rules)
+        ));
+        assert!((0..300).any(|_| {
+            advance(&mut sim, &rules);
+            let building = sim.substrate.entities.get(bunker).unwrap();
+            building.building.bunker_runtime.unwrap().state() == BunkerState::TrackStep
+        }));
+        assert!(sim.apply_command(
+            "Americans",
+            &Command::Move {
+                entity_id: tank,
+                target_rx: 6,
+                target_ry: 16,
+            },
+            Some(&rules)
+        ));
+        for _ in 0..150 {
+            advance(&mut sim, &rules);
+        }
+        let unit = sim.substrate.entities.get(tank).unwrap();
+        assert_eq!(unit.bunker.link(), BunkerLink::None);
+        let p = &unit.position;
+        assert_eq!((p.rx(), p.ry()), (6, 16));
+        let expected = if fix { 128 } else { 0 };
+        assert_eq!(
+            (p.sub_x().to_num::<i32>(), p.sub_y().to_num::<i32>()),
+            (expected, expected)
+        );
+
+        // Four cells along each axis puts the target outside the five-cell
+        // ATGUN range from the centre but inside it from the corner.
+        let enemy = sim
+            .spawn_object("MTNK", "Russians", 2, 12, 0, &rules)
+            .unwrap();
+        crate::sim::arena_fixture::discover(&mut sim, enemy);
+        assert!(sim.apply_command(
+            "Americans",
+            &Command::Attack {
+                attacker_id: tank,
+                target_id: enemy
+            },
+            Some(&rules)
+        ));
+        assert!((0..90).any(|_| {
+            advance(&mut sim, &rules);
+            let rearm = sim.substrate.entities.rearm_timer(tank).unwrap();
+            rearm.timer().start_frame() > 0
+        }));
+        let p = &sim.substrate.entities.get(tank).unwrap().position;
+        assert_eq!((p.rx(), p.ry()) == (6, 16), !fix);
+    }
+}
+
+#[test]
+fn fix_original_bugs_tank_exit_first_drive_head_after_interrupted_entry() {
+    use crate::sim::movement::{ProcessMovementArgs, track_process::TrackFamily};
+    use crate::sim::world::FrameEffects;
+    use crate::util::fixed_math::SimFixed;
+
+    let Some(mut rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art()
+    else {
+        return;
+    };
+    for (fix, bunker) in [(false, true), (true, true), (true, false)] {
+        rules.general.fix_original_bugs = fix;
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 1);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+        if bunker {
+            sim.spawn_object("NATBNK", "Americans", 10, 10, 0, &rules)
+                .unwrap();
+        }
+        // Supply the corner left by the forced step into a 2x2 bunker.
+        let tank = sim.with_object_placement_scope(|sim| {
+            sim.spawn_object("LTNK", "Americans", 11, 11, 64, &rules)
+                .unwrap()
+        });
+        let position = &mut sim.substrate.entities.get_mut(tank).unwrap().position;
+        position.set_sub_x_for_test(SimFixed::ZERO);
+        position.set_sub_y_for_test(SimFixed::ZERO);
+        let mut effects = FrameEffects::default();
+        assert!(sim.set_unit_destination(
+            tank,
+            NavTargetRef::cell(15, 11),
+            &rules,
+            true,
+            &mut effects
+        ));
+        let frame = sim.session.binary_frame();
+        let (actor, facing) = sim
+            .substrate
+            .entities
+            .get_mut_with_body_facing(tank)
+            .unwrap();
+        facing.snap(0x4000, frame);
+        actor
+            .navigation
+            .path_replay_mut()
+            .set_directions_for_test(vec![2]); // east
+        sim.run_track_process_movement(
+            tank,
+            TrackFamily::Drive,
+            ProcessMovementArgs::OUTER,
+            &rules,
+            &mut effects,
+        )
+        .unwrap();
+        let unit = sim.substrate.entities.get(tank).unwrap();
+        let head = unit
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .track_head(TrackFamily::Drive)
+            .unwrap();
+        let offset = if fix && bunker { 128 } else { 0 };
+        assert_eq!(
+            (head.x, head.y),
+            (12 * 256 + offset, 11 * 256 + offset),
+            "fix={fix} bunker={bunker}"
+        );
+    }
+}

@@ -59,7 +59,7 @@ Die beibehaltene Regelregistrierung ist Eigentümer des bestellten Katalogs. Der
 
 `RadHasOwner` und `RadHasInvoker` weisen den Schaden einer Site zu. `RadSiteExt::CreateInstance` kopiert das Haus und den Abfeuerer des Sprenggeschosses nur dann auf den Standort, wenn der gebundene Typ danach fragt, eine Zusammenführung behält die Kopien des vorhandenen Standorts bei und jeder Fußschadensaufruf übergibt sie an `ReceiveDamage` – das Haus als Quellhaus (native Allianz- und Kreditregeln) und den Abfeuerer als Quellobjekt. Ein Typ ohne Flaggen behält keines von beiden, sodass seine Strahlung weiterhin jedes Haus neutral trifft.
 
-Gebäude nehmen Strahlung bei aktiviertem Phobos-Schalter über `BuildingClass_AI_Radiation @ 0x0043FB23` auf, den Zweig, der dem Betriebsrandmuster bei `0x0043FB20` folgt. Es läuft für jedes lebende Gebäude in jedem Frame über die Fundamentzellen des Gebäudes, gruppiert die Standorte jeder Zelle nach gebundenem Typ, klemmt die summierte Ebene jedes Typs auf seinen `RadLevelMax` und wendet seinen `RadLevelFactor` durch seinen eigenen Sprengkopf auf das Gebäude an. Das gemeinsame Tor ist `RadApplicationDelay.Building`; die Standardeinstellung `0` bedeutet „Überspringen“, sodass die Retail-regeln Gebäude auch bei aktiviertem Schalter immun lassen und ein Mod sich dafür entscheidet, indem er eine Verzögerung einstellt. Immungebäude, Warp-out und temporäre Zustände überspringen den Zweig und die Sprengkopfversionen des Typs entscheiden immer noch über den Schaden. Der Hook von Phobos testet einen `RadBuildingDamageMaxCount`-Zähler pro Site, der nie erhöht wird, sodass dieser Schlüssel dort und hier keine beobachtbare Auswirkung hat.
+Gebäude nehmen Strahlung bei aktiviertem Phobos-Schalter über `BuildingClass_AI_Radiation @ 0x0043FB23` auf, den Zweig, der dem Betriebsrandmuster bei `0x0043FB20` folgt. Es läuft für jedes lebende Gebäude in jedem Frame über die Fundamentzellen des Gebäudes, gruppiert die Standorte jeder Zelle nach gebundenem Typ, klemmt die summierte Ebene jedes Typs auf seinen `RadLevelMax` und wendet seinen `RadLevelFactor` durch seinen eigenen Sprengkopf auf das Gebäude an. Das gemeinsame Tor ist `RadApplicationDelay.Building`; die Standardeinstellung `0` bedeutet „Überspringen“, sodass die Retail-regeln Gebäude auch bei aktiviertem Schalter immun lassen und ein Mod sich dafür entscheidet, indem er eine Verzögerung einstellt. Immungebäude, Warp-out und temporäre Zustände überspringen den Zweig und die Sprengkopfversionen des Typs entscheiden immer noch über den Schaden. `RadBuildingDamageMaxCount` begrenzt, wie viele angenommene Treffer ein Standort dem Gebäude in einem Gebäude-KI-Durchlauf zufügen darf; alle Fundamentzellen teilen sich diesen Zähler, der Standardwert `-1` ist unbegrenzt und der Zähler beginnt in jedem Durchlauf neu. Der aktuelle Phobos-Hook prüft diesen Zähler, erhöht ihn aber nie; VERA setzt das dokumentierte Limit um.
 
 `RadSiteWarhead.Detonate` verwandelt den Fußschaden eines Standorts in eine Sprengkopfdetonation am Ziel statt in einen direkten `ReceiveDamage` Aufruf, sodass die `CellSpread`, Verse und Effekte des Sprengkopfs um das Opfer herum wirksam werden. `RadSiteWarhead.Detonate.Full` wählt die Form `WarheadTypeExt::DetonateAt` aus,
 die `BulletExt::Detonate` erreicht und die normale Detonationsanimation und den
@@ -69,18 +69,15 @@ Blitz ausführt; ihre Animation nutzt dieselbe Phobos-Auswahl von
 `PlayAnimUnderground`- und `AnimZAdjust`-Tail wie ein abgefeuertes
 Nicht-`Inviso`-Geschoss, mit den Opferkoordinaten als Einschlag und dem
 wirkenden Haus als Aufrufer. Ohne sie führt die Site den Bare-Area-Aufruf durch,
-den `DamageAreaWithTarget` durchführt. Ein nicht gelisteter `RadSiteWarhead`
+den `DamageAreaWithTarget` durchführt; das beabsichtigte Ziel bleibt auch bei
+`CellSpread=0` erhalten, indem es als direkter Empfänger ergänzt wird, wenn der
+gewöhnliche Scan es auslässt, und die zielbezogenen `DetonateOnOneUnit`-Effekte
+(Crit und AttachEffect) laufen weiterhin. Ein nicht gelisteter `RadSiteWarhead`
 löst den Konstruktor-Standardsprengkopf auf, nicht den echten
 `[Radiation]`-Sprengkopf.
 
-## Residuals
+Fehlerhafte Daten können die Lebensdauer eines Standorts auf null setzen; auch ein gültiger kurzlebiger Standort, dessen Lebensdauer kürzer als ein `RadLevelDelay` ist, kann null Pegelschritte haben. VERA verhindert, dass externe Daten das Spiel anhalten: Ein Standort mit Null-Lebensdauer veröffentlicht kein Licht und läuft im nächsten Tick ab, und ein Abkling-Schritt mit null Pegelschritten leert die Zelle ohne Division. Im nativen Code teilt das Lichtausblenden bei Null-Lebensdauer durch null mit einer vorzeichenbehafteten IDIV, während der Pegelschritt-Abkling von Phobos `LevelSteps` in Gleitkomma teilt.
 
-Der `RadBuildingDamageMaxCount`-Hook prüft einen Zähler, den Phobos nie erhöht;
-der Schlüssel hat daher bei ein- oder ausgeschaltetem Schalter keine beobachtbare
-Wirkung. Ein fehlerhafter Typ kann die Lebensdauer eines Standorts oder die Anzahl der Pegelschritte auf null setzen; VERA liefert dann eine schwarze Tönung oder einen Zerfall von null statt des nativen Divisionsfehlers, weil externe Daten das Spiel nicht anhalten dürfen.
-
-Bei `RadSiteWarhead.Detonate=yes` mit `.Full=no` und einem `RadSiteWarhead` mit `CellSpread=0` bleibt das beabsichtigte Ziel erhalten: Der Bare-Area-Aufruf sammelt ein exakt am Punkt stehendes Objekt nicht immer ein, daher fügt VERA dieses Ziel als direkten Empfänger hinzu, wenn der gewöhnliche Scan es ausgelassen hat. Die zusätzlichen zielbezogenen `DetonateOnOneUnit`-Effekte von Phobos (Crit und AttachEffect) bleiben außerhalb dieses Pfads; der Schaden der Site selbst wird angewendet.
-
-Phobos durchläuft beim Aufbau der Typgruppen `CellExt::RadLevels` (eine `unordered_map`); VERA durchläuft die stabilen Standort-IDs. Bei einer Zelle mit Standorten verschiedener Typen kann sich die Reihenfolge der Gruppen daher unterscheiden, während die Ebenenbegrenzung und der Schaden pro Standort unverändert bleiben.
+Phobos' `CellExt::RadLevels` ist ein `std::vector<RadLevel>`, an den jeder Standort beim Aktivieren angehängt wird; daher entstehen die Typgruppen einer Zelle in Reihenfolge der Standorterstellung. VERA speichert die Standorte jeder Zelle in einer sortierten Abbildung nach stabiler Standort-ID, die in Erstellungsreihenfolge vergeben wird, sodass die Gruppen in derselben Reihenfolge wirken; Ebenenbegrenzung und Schaden pro Standort bleiben unverändert.
 
 Diese Funktion lädt keine Phobos-DLLs und stellt keine vollständige Mod-Kompatibilität her.

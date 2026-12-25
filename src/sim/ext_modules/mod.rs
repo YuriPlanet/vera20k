@@ -74,9 +74,9 @@ use vera20k_wasm_ext::{
     NAME_ACTION_KIND, NAME_ANIM, NAME_COUNTRY, NAME_MODULE_EVENT, NAME_NOTIFY,
     NAME_PARTICLE_SYSTEM, NAME_PROJECTILE, NAME_PROPERTY, NAME_STRING, NAME_SUPER_WEAPON,
     NAME_TEAM_TYPE, NAME_TECHNO_TYPE, NAME_VARIABLE, NAME_VOXEL_ANIM, NAME_WARHEAD, NAME_WEAPON,
-    Order, Query, SCOPE_CELLS, SCOPE_HOUSES, SCOPE_MODIFIERS, SCOPE_OBJECTS, SCOPE_SUPER_WEAPONS,
-    SCOPE_TYPES, SimHost, SimModule, Status, TABLE_ACTION, TABLE_NAME_KIND, TABLE_PROPERTY,
-    TABLE_SCOPE, property_name,
+    Order, Query, SCOPE_CELLS, SCOPE_HOUSES, SCOPE_MODIFIERS, SCOPE_OBJECTS, SCOPE_PROJECTILES,
+    SCOPE_SUPER_WEAPONS, SCOPE_TYPES, SimHost, SimModule, Status, TABLE_ACTION, TABLE_NAME_KIND,
+    TABLE_PROPERTY, TABLE_SCOPE, property_name,
 };
 
 // Re-export pure state types and submodules from `vera20k-sim::sim::ext_state`.
@@ -93,7 +93,9 @@ pub use crate::sim::ext_state::{
     vars,
 };
 
+use crate::sim::ext_state::recorded::BotOperation;
 pub mod actions;
+mod bots;
 mod cells;
 pub mod chains;
 pub mod claims;
@@ -109,12 +111,14 @@ pub mod orders;
 pub mod projectiles;
 mod props;
 mod random;
+mod recorded;
 mod rules;
 mod supers;
 mod triggers;
 mod writes;
 
 pub use actions::{ActionContext, run_action};
+pub use bots::{BOT_NONE, BOT_PLAYING, BOT_STOPPED, BOT_WAITING};
 pub use orders::{CheckedOrder, check_client_order};
 pub use props::{View, type_property};
 use rules::check_notify_collision;
@@ -170,8 +174,9 @@ pub const ACTION_ADD_MONEY: i32 = actions::ADD_MONEY;
 pub(crate) struct Slot {
     pub(crate) source: ModuleSource,
     /// A bot's file name, for what the players are told (RFC 0001 6j);
-    /// `None` for the mod's and the map's.
-    pub(crate) name: Option<String>,
+    /// `None` for the mod's and the map's. Shared, so a call lends it to
+    /// [`bots::CallingBot`] without a copy.
+    pub(crate) name: Option<std::sync::Arc<str>>,
     /// A bot's code, as the SHA-256 of its bytes: a cache of
     /// `module.bytes()` made when the slot is (not saved), which the state
     /// hash reads so games that run different bot code never start together
@@ -295,6 +300,10 @@ pub(crate) struct ExtRuntime {
     pub(crate) notify_count: [(u32, u32); 2],
     /// What each bot did for its own house ([`BotHelp`]), in slot order.
     pub(crate) bot_help: Vec<(ModuleSource, BotHelp)>,
+    /// The bots whose calls run, outermost first, each slot out of
+    /// [`Self::slots`] meanwhile ([`SimExtRuntime::with_ext_module`]), for
+    /// the `Bot*` house properties ([`bots`]).
+    pub(crate) calling: Vec<bots::CallingBot>,
 }
 
 impl ExtRuntimeBackend for ExtRuntime {
@@ -322,7 +331,7 @@ impl ExtRuntimeBackend for ExtRuntime {
             .iter()
             .map(|slot| SavedSlot {
                 source: slot.source,
-                name: slot.name.clone(),
+                name: slot.name.as_deref().map(str::to_owned),
                 bytes: slot.module.bytes().to_vec(),
                 state: slot.module.state(),
                 rng: slot.rng.clone(),
@@ -348,12 +357,37 @@ impl ExtRuntimeBackend for ExtRuntime {
             .collect()
     }
 
+    fn hash_bot_orders(&self, hasher: &mut dyn Hasher) {
+        let mut h = DynHasher(hasher);
+        let len: usize = self.slots.iter().map(|s| s.orders.len()).sum();
+        len.hash(&mut h);
+        for slot in &self.slots {
+            for order in &slot.orders {
+                order.hash(&mut h);
+            }
+        }
+    }
+
+    fn waiting_orders(&self) -> Vec<orders::PendingOrder> {
+        self.slots
+            .iter()
+            .flat_map(|slot| slot.orders.iter().cloned())
+            .collect()
+    }
+
     fn hash_slots(&self, hasher: &mut dyn Hasher) {
         let mut h = DynHasher(hasher);
         for slot in &self.slots {
             slot.source.hash(&mut h);
             if let Some(digest) = slot.code_digest {
                 digest.hash(&mut h);
+                // Its file name too, which `BotFile` reads (RFC 0001 6j):
+                // launches that name a seat's file differently differ at
+                // the start check, as different code does.
+                slot.name.hash(&mut h);
+                // BotFrameOps is visible to other simulation modules and
+                // survives a save, including after the bot has stopped.
+                slot.last_frame_ops.hash(&mut h);
             }
             slot.started.hash(&mut h);
             slot.disabled.is_some().hash(&mut h);
@@ -609,6 +643,96 @@ pub struct Host<'a, 'f> {
 }
 
 impl Host<'_, '_> {
+    fn write_property_checked(
+        &mut self,
+        reference: i64,
+        prop: i32,
+        value: i64,
+    ) -> Result<Status, Invalid> {
+        let name = property_name(prop).unwrap_or_default();
+        // A bot writes its own house's `ControlDomains`, `InstantProduction`
+        // and `IgnorePrerequisites`, its objects' `Mission` and its triggers'
+        // `Enabled` (RFC 0001 6j).
+        if self.source.is_bot() {
+            let own = match (decode_ref(reference)?, name) {
+                (
+                    Some(Ref::House(_)),
+                    "ControlDomains" | "InstantProduction" | "IgnorePrerequisites",
+                ) => self.is_seat_house(reference),
+                (Some(Ref::Object(id)), "Mission") => self.owns_object(id),
+                (Some(Ref::Object(_)), "Enabled") => !self.others_trigger(reference),
+                _ => false,
+            };
+            if !own {
+                return Ok(Status::Refused);
+            }
+        }
+        if let Some((_, status)) = self.trigger_property(reference, prop, Some(value)) {
+            return Ok(status);
+        }
+        if let Some(Ref::House(index)) = decode_ref(reference)? {
+            match name {
+                "ControlDomains" => return self.write_control_domains(index, value),
+                "IgnorePrerequisites" | "InstantProduction" => {
+                    let written = self.write_house_controls(index, name, value);
+                    if value != 0 && matches!(written, Ok(Status::Ok)) {
+                        self.count_bot_help(|help| match name {
+                            "IgnorePrerequisites" => help.ignore_prerequisites += 1,
+                            _ => help.instant_production += 1,
+                        });
+                    }
+                    return written;
+                }
+                _ => {}
+            }
+        }
+        if let Some(Ref::SuperWeapon { house, index }) = decode_ref(reference)? {
+            return self.write_super_weapon(house, index, name, value);
+        }
+        if let Some(Ref::Object(id)) = decode_ref(reference)?
+            && self.sim.entities().get(id).is_none()
+            && self.sim.projectiles().get(id).is_some()
+        {
+            if name == "Target" {
+                use crate::sim::combat::module_projectile::in_flight;
+                decode_ref(value)?;
+                return Ok(
+                    if !in_flight(self.sim.projectiles(), self.sim.logic(), id) {
+                        Status::Gone
+                    } else if self.sim.retarget_module_projectile(id, value) {
+                        Status::Ok
+                    } else {
+                        Status::Refused
+                    },
+                );
+            }
+            let now = self.sim.session().binary_frame();
+            let modules = self.sim.ext_modules_mut();
+            return Ok(projectiles::write_property(modules, id, now, name, value));
+        }
+        if let Some(Ref::Object(id)) = decode_ref(reference)?
+            && self.sim.entities().get(id).is_some()
+        {
+            match name {
+                "Health" => return Ok(self.write_health(id, value)),
+                "Owner" => return self.write_owner(id, value),
+                "Rank" => return self.write_rank(id, value),
+                "Mission" => return self.order_mission(id, value, None),
+                "Ammo" => return Ok(self.write_ammo(id, value)),
+                "Online" => return Ok(self.write_online(id, value)),
+                "DoorOpen" => return self.write_door(id, value),
+                "ImageOverride" => return self.write_image_override(id, value),
+                "TurretFacing" => return self.write_turret_facing(id, value),
+                _ => {}
+            }
+        }
+        let (_, status) = self.reader().read(reference, prop)?;
+        Ok(match status {
+            Status::Ok => Status::Refused,
+            other => other,
+        })
+    }
+
     /// The house the calling bot plays, by array index (RFC 0001 6j);
     /// `None` for the mod's and the map's modules.
     fn seat_house(&self) -> Option<usize> {
@@ -689,6 +813,7 @@ impl Host<'_, '_> {
             fog: self.sim.fog(),
             alliances: self.sim.house_alliances(),
             projectiles: self.sim.projectiles(),
+            logic: self.sim.logic(),
             active_wave_links: self.sim.active_wave_links(),
             teams: self.sim.team_script_vm(),
             houses: self.sim.houses(),
@@ -732,6 +857,7 @@ pub struct Reader<'a> {
     pub(crate) fog: &'a FogState,
     pub(crate) alliances: &'a HouseAlliances,
     pub(crate) projectiles: &'a ProjectileStore,
+    pub(crate) logic: &'a crate::sim::world::LogicVector,
     pub(crate) active_wave_links: &'a ActiveWaveLinks,
     pub(crate) teams: &'a dyn TeamRoster,
     pub(crate) houses: &'a Houses,
@@ -815,6 +941,7 @@ pub fn has_kind(rules: &RuleSet, table: i32, id: i32) -> bool {
                 | SCOPE_TYPES
                 | SCOPE_MODIFIERS
                 | SCOPE_SUPER_WEAPONS
+                | SCOPE_PROJECTILES
         ),
         _ => false,
     }
@@ -1057,74 +1184,18 @@ impl SimHost for Host<'_, '_> {
     }
 
     fn set(&mut self, reference: i64, prop: i32, value: i64) -> Result<Status, Invalid> {
-        let name = property_name(prop).unwrap_or_default();
-        // A bot writes its own house's `ControlDomains`, `InstantProduction`
-        // and `IgnorePrerequisites`, its objects' `Mission` and its triggers'
-        // `Enabled` (RFC 0001 6j).
-        if self.source.is_bot() {
-            let own = match (decode_ref(reference)?, name) {
-                (
-                    Some(Ref::House(_)),
-                    "ControlDomains" | "InstantProduction" | "IgnorePrerequisites",
-                ) => self.is_seat_house(reference),
-                (Some(Ref::Object(id)), "Mission") => self.owns_object(id),
-                (Some(Ref::Object(_)), "Enabled") => !self.others_trigger(reference),
-                _ => false,
-            };
-            if !own {
-                return Ok(Status::Refused);
-            }
+        let result = self.write_property_checked(reference, prop, value)?;
+        if result == Status::Ok && property_name(prop) != Some("Enabled") {
+            self.sim
+                .ext_modules_mut()
+                .recorded_bots_mut()
+                .capture(self.source, || BotOperation::Set {
+                    reference,
+                    prop,
+                    value,
+                });
         }
-        if let Some((_, status)) = self.trigger_property(reference, prop, Some(value)) {
-            return Ok(status);
-        }
-        if let Some(Ref::House(index)) = decode_ref(reference)? {
-            match name {
-                "ControlDomains" => return self.write_control_domains(index, value),
-                "IgnorePrerequisites" | "InstantProduction" => {
-                    let written = self.write_house_controls(index, name, value);
-                    if value != 0 && matches!(written, Ok(Status::Ok)) {
-                        self.count_bot_help(|help| match name {
-                            "IgnorePrerequisites" => help.ignore_prerequisites += 1,
-                            _ => help.instant_production += 1,
-                        });
-                    }
-                    return written;
-                }
-                _ => {}
-            }
-        }
-        if let Some(Ref::SuperWeapon { house, index }) = decode_ref(reference)? {
-            return self.write_super_weapon(house, index, name, value);
-        }
-        if let Some(Ref::Object(id)) = decode_ref(reference)?
-            && self.sim.entities().get(id).is_none()
-            && self.sim.projectiles().get(id).is_some()
-        {
-            let now = self.sim.session().binary_frame();
-            let modules = self.sim.ext_modules_mut();
-            return Ok(projectiles::write_property(modules, id, now, name, value));
-        }
-        if let Some(Ref::Object(id)) = decode_ref(reference)?
-            && self.sim.entities().get(id).is_some()
-        {
-            match name {
-                "Health" => return Ok(self.write_health(id, value)),
-                "Owner" => return self.write_owner(id, value),
-                "Rank" => return self.write_rank(id, value),
-                "Mission" => return self.order_mission(id, value, None),
-                "Ammo" => return Ok(self.write_ammo(id, value)),
-                "Online" => return Ok(self.write_online(id, value)),
-                "DoorOpen" => return self.write_door(id, value),
-                "ImageOverride" => return self.write_image_override(id, value),
-                _ => {}
-            }
-        }
-        let (_, status) = self.reader().read(reference, prop)?;
-        Ok(match status {
-            Status::Ok => Status::Refused,
-            other => other,
-        })
+        Ok(result)
     }
 
     fn modify(
@@ -1189,6 +1260,11 @@ impl SimHost for Host<'_, '_> {
         // A mask (`ImmunityFlags`) takes only an override of its bits.
         if !stat.admits(op, value) {
             return Ok((0, Status::Refused));
+        }
+        if matches!(stat, Stat::PrimaryWeapon | Stat::SecondaryWeapon)
+            && self.rules.weapon_at(value as u32).is_none()
+        {
+            return Ok((0, Status::NotFound));
         }
         let frame = self.sim.session().binary_frame();
         let modifier = Modifier {
@@ -1277,6 +1353,17 @@ impl SimHost for Host<'_, '_> {
             source: self.source,
         };
         let done = run_action(self.sim, kind, target, params, context);
+        if matches!(done, Ok((_, Status::Ok))) {
+            self.sim
+                .ext_modules_mut()
+                .recorded_bots_mut()
+                .capture(self.source, || BotOperation::Action {
+                    kind,
+                    target,
+                    params: *params,
+                    text: text.to_owned(),
+                });
+        }
         if kind == ACTION_ADD_MONEY && matches!(done, Ok((_, Status::Ok))) {
             self.count_bot_help(|help| {
                 help.add_money += 1;
@@ -1284,6 +1371,26 @@ impl SimHost for Host<'_, '_> {
             });
         }
         done
+    }
+
+    fn create_projectile(
+        &mut self,
+        origin: i64,
+        params: &ActionParams,
+        spec: &vera20k_wasm_ext::decide::ProjectileSpec,
+    ) -> Result<(i64, Status), Invalid> {
+        if self.source.is_bot() {
+            return Ok((0, Status::Refused));
+        }
+        let context = ActionContext {
+            rules: self.rules,
+            overlay_registry: self.overlay_registry,
+            frame_effects: &mut *self.frame_effects,
+            text: "",
+            trigger_house: None,
+            source: self.source,
+        };
+        actions::create_projectile(self.sim, origin, params, spec, context)
     }
 
     fn trigger_create(
@@ -1357,7 +1464,20 @@ impl SimHost for Host<'_, '_> {
     }
 
     fn order(&mut self, house: i64, order: &Order) -> Result<Status, Invalid> {
-        self.queue_order(house, order)
+        let status = self.queue_order(house, order)?;
+        if status == Status::Ok {
+            self.sim
+                .ext_modules_mut()
+                .recorded_bots_mut()
+                .capture(self.source, || BotOperation::Order {
+                    house,
+                    kind: order.kind,
+                    target: order.target,
+                    value: order.value,
+                    units: order.units.clone(),
+                });
+        }
+        Ok(status)
     }
 
     /// `send_notify` (RFC 0001 section 10): `to` is a house reference or 0
@@ -1545,6 +1665,13 @@ const READABLE: &[&str] = &[
     "AutomationAllowed",
     // The house a bot plays (RFC 0001 6j, `Host::get`).
     "SeatHouse",
+    // The bot playing a house (RFC 0001 6j, 0.6.10; bots.rs). A house's
+    // `Difficulty` shares the global entry above.
+    "BotStatus",
+    "BotSeat",
+    "BotFile",
+    "BotDigest",
+    "BotFrameOps",
     // Cells (cells.rs): Zone.<MovementZone>, Obstructed, Passable.<SpeedType>.
     "Zone.Normal",
     "Zone.Crusher",
@@ -1589,6 +1716,7 @@ impl Reader<'_> {
             SCOPE_TYPES => self.find_types(query, cap),
             SCOPE_MODIFIERS => self.find_modifiers(query, cap),
             SCOPE_SUPER_WEAPONS => self.find_super_weapons(query, cap),
+            SCOPE_PROJECTILES => self.find_projectiles(query, cap),
             _ => Ok((FindPage::default(), Status::Unsupported)),
         }
     }
@@ -1758,6 +1886,16 @@ impl Reader<'_> {
                 Some(object) => entity.immunity_flags(object, self.rules),
                 None => return (0, Status::Unsupported),
             },
+            // The weapon the object's own slot holds now, -1 for none.
+            "PrimaryWeapon" | "SecondaryWeapon" => match object() {
+                Some(object) => {
+                    let slot = i32::from(name == "SecondaryWeapon");
+                    crate::sim::combat::combat_weapon::own_weapon(entity, object, slot, self.rules)
+                        .and_then(|record| self.rules.weapon_index(record.weapon_id?))
+                        .map_or(-1, i64::from)
+                }
+                None => return (0, Status::NotFound),
+            },
             _ => match Stat::wired_property(name) {
                 Some(stat) => entity.effective_stat(stat),
                 None => return self.more_object_property(entity, status, name),
@@ -1774,6 +1912,9 @@ impl Reader<'_> {
         let Some(house) = self.houses.get(&id) else {
             return (0, Status::Gone);
         };
+        if let Some(answer) = self.bot_property(index, name) {
+            return answer;
+        }
         let power = self.power_states.get(&id);
         let (output, drain) = power.map_or((0, 0), |p| p.effective_totals());
         let value = match name {
@@ -1785,6 +1926,18 @@ impl Reader<'_> {
             "IsDefeated" => i64::from(house.is_defeated()),
             "IsHuman" => i64::from(house.is_human()),
             "TechLevel" => i64::from(house.tech_level()),
+            // `Difficulty` (appendix 8.3): 0 easy, 1 normal, 2 hard. A
+            // computer's native row is hardest first; a house a player
+            // controls holds the campaign menu row itself (Easy is row 0),
+            // as the global `Difficulty` reads it (`trigger_difficulty`).
+            "Difficulty" => {
+                let row = house.difficulty().table_index() as i64;
+                if house.is_controlled_by_human(self.session.rule_policy()) {
+                    row
+                } else {
+                    2 - row
+                }
+            }
             "ControlDomains" => self.ext_modules.claims().mask(index),
             "IgnorePrerequisites" => i64::from(u32::try_from(index).is_ok_and(|i| {
                 self.ext_modules
@@ -2021,6 +2174,32 @@ impl Host<'_, '_> {
         Ok(self.sim.set_module_door(id, open, self.rules))
     }
 
+    /// `TurretFacing` (appendix 7.1, 0.6.14): starts the turret's turn to
+    /// `value`, 0..=255, at its own rate and within `TurretTurnLimit`. A
+    /// building's turret is its body facing. The next aim or idle return
+    /// takes over once the turn is done. `Unsupported` without a turret.
+    fn write_turret_facing(&mut self, id: u64, value: i64) -> Result<Status, Invalid> {
+        let Ok(facing) = u8::try_from(value) else {
+            return Err(Invalid(format!("TurretFacing {value}")));
+        };
+        let frame = self.sim.session().binary_frame();
+        let (_, status) = {
+            let reader = self.reader();
+            let Some((entity, _)) = reader.entities.get_with_status(id) else {
+                return Ok(Status::Gone);
+            };
+            reader.more_object_property(
+                entity,
+                reader.entities.status(id).unwrap_or_default(),
+                "TurretFacing",
+            )
+        };
+        if status == Status::Ok {
+            self.sim.turn_module_turret(id, facing, frame);
+        }
+        Ok(status)
+    }
+
     /// `ImageOverride` (appendix 7.1): 0 draws the object as itself; a
     /// TechnoType of its own category draws it as that type. A building,
     /// another category or a non-TechnoType answers `Refused`.
@@ -2103,19 +2282,27 @@ impl Reader<'_> {
 /// within `radius` leptons of the cell's center, or in the rectangle of
 /// cells from it.
 fn in_area(entity: &GameEntity, area: Area, cx: u16, cy: u16) -> bool {
+    let position = &entity.position;
+    point_in_area(
+        crate::sim::movement::ground_pose::position_world_xy(position),
+        (i32::from(position.rx()), i32::from(position.ry())),
+        area,
+        cx,
+        cy,
+    )
+}
+
+/// [`in_area`] for a point at `x`, `y` leptons in cell `rx`, `ry`.
+fn point_in_area([x, y]: [i32; 2], (rx, ry): (i32, i32), area: Area, cx: u16, cy: u16) -> bool {
     match area {
         Area::Map => true,
         Area::Circle { radius, .. } => {
-            let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
             let dx = i64::from(x) - (i64::from(cx) * 256 + 128);
             let dy = i64::from(y) - (i64::from(cy) * 256 + 128);
             dx * dx + dy * dy <= i64::from(radius) * i64::from(radius)
         }
         Area::Rect { width, height, .. } => {
-            let (rx, ry) = (
-                i64::from(entity.position.rx()),
-                i64::from(entity.position.ry()),
-            );
+            let (rx, ry) = (i64::from(rx), i64::from(ry));
             let (cx, cy) = (i64::from(cx), i64::from(cy));
             (cx..cx + i64::from(width)).contains(&rx) && (cy..cy + i64::from(height)).contains(&ry)
         }
@@ -2467,6 +2654,9 @@ impl SimExtRuntime for Simulation {
                 Err(fault) => disable_ext_module(self, index, Export::Frame, fault),
             }
         }
+        if self.ext_modules().recorded_bots().playing() {
+            recorded::deliver(self, rules, overlay_registry, frame_effects);
+        }
         clear_stopped_bot_house_queues(self, rules, frame_effects);
         // This frame's share of every module's memory digests, a stopped
         // module's frozen memory included (RFC 15.1, item 7).
@@ -2516,6 +2706,11 @@ impl SimExtRuntime for Simulation {
         f: impl FnOnce(&mut SimModule, &mut Host<'_, '_>) -> R,
     ) -> R {
         let mut slot = ext_slots_mut(self.ext_modules_mut()).remove(index);
+        let calling = bots::CallingBot::of(&slot);
+        let pushed = calling.is_some();
+        ext_runtime_mut(self.ext_modules_mut())
+            .calling
+            .extend(calling);
         let rules_ini = self.ext_modules_mut().lend_rules_ini();
         let source = slot.source;
         let mut host = Host {
@@ -2534,6 +2729,9 @@ impl SimExtRuntime for Simulation {
         // removes a slot for good, so `index` is where this one was.
         let at = index.min(ext_slots(self.ext_modules()).len());
         ext_slots_mut(self.ext_modules_mut()).insert(at, slot);
+        if pushed {
+            ext_runtime_mut(self.ext_modules_mut()).calling.pop();
+        }
         self.ext_modules_mut().return_rules_ini(rules_ini);
         result
     }
@@ -2566,7 +2764,7 @@ fn insert_ext_slot(
         position,
         Slot {
             source,
-            name,
+            name: name.map(std::sync::Arc::from),
             code_digest: bot_code_digest(source, &module),
             module,
             rng,
@@ -2605,7 +2803,7 @@ pub fn restore_ext_modules(
             .map_err(|e| format!("{:?} module: {e}", saved.source))?;
         ext_slots_mut(ext_modules).push(Slot {
             source: saved.source,
-            name: saved.name,
+            name: saved.name.map(std::sync::Arc::from),
             code_digest: bot_code_digest(saved.source, &module),
             module,
             rng: saved.rng,
@@ -2678,13 +2876,16 @@ fn clear_stopped_bot_house_queues(
     frame_effects: &mut FrameEffects<'_>,
 ) {
     let claims = sim.ext_modules().claims();
-    let houses: Vec<_> = ext_slots(sim.ext_modules())
+    let stopped = ext_slots(sim.ext_modules())
         .iter()
         .filter(|slot| slot.disabled.is_some())
         .filter_map(|slot| match slot.source {
-            ModuleSource::Bot(seat) => claims.bot_house(seat),
+            ModuleSource::Bot(seat) => Some(seat),
             _ => None,
-        })
+        });
+    let houses: Vec<_> = stopped
+        .chain(sim.ext_modules().recorded_bots().stopped().iter().copied())
+        .filter_map(|seat| claims.bot_house(seat))
         .filter(|&index| claims.mask(index) & vera20k_wasm_ext::DOMAIN_PRODUCTION == 0)
         .filter_map(|index| sim.houses().order().get(index).copied())
         .collect();
@@ -2718,5 +2919,10 @@ pub fn disable_ext_module(sim: &mut Simulation, index: usize, export: Export, fa
     // bots ends even when one stops; the house stays the bot seat's, so no
     // other module claims it, and the phase's end clears the house queues
     // the bot left (`clear_stopped_bot_house_queues`, RFC 0001 6j).
+    sim.ext_modules_mut()
+        .recorded_bots_mut()
+        .capture(source, || BotOperation::Stop {
+            reason: reason.chars().take(256).collect(),
+        });
     sim.retire_ext_module_source(source, reason);
 }

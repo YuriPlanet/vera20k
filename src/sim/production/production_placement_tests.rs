@@ -22,6 +22,55 @@ use crate::sim::world::Simulation;
 use super::tests::{
     build_catalog_rules, placement_radius_rules, spawn_structure, stamp_type_foundation,
 };
+
+mod refund_log_capture {
+    use std::sync::{Mutex, OnceLock};
+
+    static MESSAGES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    struct Logger;
+
+    impl log::Log for Logger {
+        fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+            metadata.level() <= log::Level::Warn
+        }
+
+        fn log(&self, record: &log::Record<'_>) {
+            if self.enabled(record.metadata()) {
+                MESSAGES
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(record.args().to_string());
+            }
+        }
+
+        fn flush(&self) {}
+    }
+
+    static LOGGER: Logger = Logger;
+
+    pub(super) fn install() {
+        static ONCE: OnceLock<()> = OnceLock::new();
+        ONCE.get_or_init(|| {
+            let _ = log::set_logger(&LOGGER);
+            log::set_max_level(log::LevelFilter::Warn);
+        });
+    }
+
+    pub(super) fn mark() -> usize {
+        MESSAGES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
+    }
+
+    pub(super) fn messages_since(mark: usize) -> Vec<String> {
+        let messages = MESSAGES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        messages[mark.min(messages.len())..].to_vec()
+    }
+}
 use crate::rules::art_data::ArtRegistry;
 use crate::sim::game_entity::GameEntityFixtures;
 use crate::sim::mission::MissionType;
@@ -790,6 +839,49 @@ fn free_unit_search_asks_wheel_ground_whatever_the_free_units_speed_type() {
             "frame {frame}"
         );
     }
+}
+
+#[test]
+fn refinery_refund_warning_names_a_repeated_house_by_its_stored_name() {
+    use crate::sim::house_state::HouseState;
+    use crate::util::native_x87::NativeF32Bits;
+
+    refund_log_capture::install();
+    let mut sim = placement_sim();
+    let rules = stock_refinery_completion_rules();
+    sim.session.set_binary_frame_for_test(0);
+    let country = sim.interner.intern("Americans");
+    let duplicate = sim.interner.intern("\0HOUSE:7:RefundOwner");
+    let mut house = HouseState::new(duplicate, 0, Some(country), true, 5000, 10);
+    house.initialize_scenario_name("RefundOwner");
+    sim.houses_mut_for_test().register(house);
+    let owner = sim.interner.resolve(duplicate).to_owned();
+    let marker = refund_log_capture::mark();
+    let mut grid = PathGrid::new(64, 64);
+    spawn_structure(&mut sim, &rules, 1, &owner, "GACNST", 14, 20);
+    let refinery_id = ready_and_place(&mut sim, &rules, &owner, "GAREFN", 20, 20);
+    block_building_foundation(&mut grid, &rules, "GAREFN", 20, 20);
+    // Every Wheel candidate is impassable for the Track free unit, so the
+    // primary cell and both fallback searches refuse it and it is refunded.
+    install_refinery_test_terrain_on(&mut sim, |cell| {
+        cell.speed_costs.track = Some(NativeF32Bits::POSITIVE_ZERO);
+        cell.base_speed_costs.track = Some(NativeF32Bits::POSITIVE_ZERO);
+    });
+    set_ticks_until_completion(&mut sim, refinery_id, 1);
+    let completion = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+    assert!(!completion.spawned_entities);
+    assert!(unit_ids(&sim, &owner, "CMIN").is_empty());
+    let warning = refund_log_capture::messages_since(marker)
+        .into_iter()
+        .find(|line| {
+            // Other tests of this process log the same refusal.
+            line.contains("could not place free unit") && line.contains("RefundOwner")
+        })
+        .expect("refused free unit must log its refund");
+    assert!(warning.contains("refunded"), "{warning}");
+    assert!(warning.contains("to RefundOwner"), "{warning}");
+    assert!(!warning.contains("HOUSE:") && !warning.contains('\0'), "{warning}");
+    assert_eq!(sim.house_display_name(duplicate), "RefundOwner");
 }
 
 #[test]

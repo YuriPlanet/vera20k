@@ -3944,3 +3944,36 @@ fn set_building_online_detaches_actor_from_planning_mode() {
         "SetBuildingOnLine must detach the building from planning mode"
     );
 }
+
+#[test]
+fn unarmed_airfield_connect_respects_fix_original_bugs() {
+    for fix in [false, true] {
+        let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=100\nSpeed=4\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+             [BuildingTypes]\n0=GAAIRC\n[GAAIRC]\nStrength=1000\nUnitReload=yes\nNumberOfDocks=4\n",
+        )).unwrap();
+        rules.general.fix_original_bugs = fix;
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 1);
+        let owner = sim.interner.get("Americans").unwrap();
+        let tank = sim
+            .spawn_object("MTNK", "Americans", 5, 5, 0, &rules)
+            .unwrap();
+        let field = sim
+            .spawn_object("GAAIRC", "Americans", 8, 8, 0, &rules)
+            .unwrap();
+        append(&mut sim, &rules, owner, tank, (12, 15));
+        let record = sim
+            .encode_plan_connect_record(owner, field, (12, 15))
+            .unwrap();
+        let command = sim
+            .decode_native_command_record(&record, sim.session.tick())
+            .unwrap();
+        sim.apply_command("Americans", &command.payload, Some(&rules));
+        assert_eq!(
+            sim.planning.paths.contains_key(&field),
+            !fix,
+            "airfield path with fix={fix}"
+        );
+        assert_eq!(sim.planning.paths[&tank].nodes.len(), 1);
+    }
+}

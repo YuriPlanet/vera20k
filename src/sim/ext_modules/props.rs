@@ -558,6 +558,11 @@ impl Reader<'_> {
         reference: Ref,
         name: &str,
     ) -> Result<Option<Result<String, Status>>, Invalid> {
+        if let Ref::House(index) = reference
+            && let Some(text) = self.bot_text(index, name)
+        {
+            return Ok(Some(text));
+        }
         Ok(Some(match (reference, name) {
             (Ref::Type { kind, id }, "Name") => match type_name(self.rules, kind, id)? {
                 Some(text) => Ok(text.to_owned()),
@@ -586,13 +591,12 @@ impl Reader<'_> {
                     self.interner,
                     self.session,
                     self.houses,
-                    self.fog,
+                    self.fog.simulation_sight(viewer),
                     self.alliances,
                     self.resolved_terrain,
                     self.rules,
                     entity,
                     status,
-                    viewer,
                 )),
                 Status::Ok,
             ),

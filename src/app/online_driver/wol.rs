@@ -173,7 +173,10 @@ pub(crate) fn route(state: &mut AppState, call: WolCall<'_>) -> WolReply {
         WolCall::QuickMatchStartAborted => shell_wol::quick_match::start_aborted(owners, rt, fx),
         WolCall::Commit(slide) => commit_slide(owners, rt, fx, slide),
     }
-    if !effects.in_match_rows.is_empty() || effects.in_match_connection_lost {
+    if !effects.in_match_rows.is_empty()
+        || !effects.in_match_pages.is_empty()
+        || effects.in_match_connection_lost
+    {
         let rules_source = state.frontend.chrome.rules_source();
         let mut ctx = state.match_state.message_ctx(
             &mut state.platform,
@@ -186,6 +189,9 @@ pub(crate) fn route(state: &mut AppState, call: WolCall<'_>) -> WolReply {
         );
         for row in &effects.in_match_rows {
             crate::app::input::messages::post_wol_row(&mut ctx, &mut effects.sounds, row);
+        }
+        for (pager, text) in &effects.in_match_pages {
+            crate::app::input::messages::post_wol_page(&mut ctx, &mut effects.sounds, pager, text);
         }
         if effects.in_match_connection_lost {
             crate::app::input::messages::post_wol_connection_lost(

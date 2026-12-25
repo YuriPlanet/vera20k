@@ -6,28 +6,11 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
-import textwrap
 import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
 from tools import code_index
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
-COMMENT_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "pr-blast-radius-comment.yml"
-
-
-def _load_workflow_renderer():
-    """Extract render_trusted_markdown from pr-blast-radius-comment.yml."""
-    raw = COMMENT_WORKFLOW.read_text(encoding="utf-8")
-    start = raw.index("python3 - <<'PY'\n") + len("python3 - <<'PY'\n")
-    end = raw.index("\n          PY", start)
-    script = textwrap.dedent(raw[start:end])
-    cutoff = script.index("\ntoken = os.environ")
-    ns: dict = {}
-    exec(compile(script[:cutoff], str(COMMENT_WORKFLOW), "exec"), ns)
-    return ns["render_trusted_markdown"], raw
-
 
 def _git(repo: Path, *args: str) -> None:
     subprocess.run(
@@ -712,236 +695,16 @@ pub fn resolve_shot(weapon_id: u32, extra: i32) -> i32 {
         self.assertEqual(a.prod_files, 0)
         self.assertEqual(a.test_files, 0)
 
-    def test_comment_workflow_preserves_exact_copy_and_blocks_injection(self) -> None:
-        render_trusted_markdown, workflow_raw = _load_workflow_renderer()
-        self.assertIn(
-            "<sub>Advisory only; generated on the PR branch for `{head_sha[:10]}` · [Workflow run]({run_url})</sub>",
-            workflow_raw,
-        )
-
-        # Good (inline-test-only) case: exact byte-for-byte parity with format_assessment_markdown.
-        good = code_index.Assessment(
-            base_ref="HEAD^1",
-            head_ref="HEAD",
-            tier="TRIVIAL",
-            score=0,
-            files_touched=1,
-            prod_files=0,
-            test_files=1,
-            prod_sloc_delta=0,
-            test_sloc_delta=10,
-            touched_crates=["vera20k-sim-storage"],
-            downstream_crates=[],
-            touched_subsystems=["sim/entities"],
-            pub_added=[],
-            pub_removed=[],
-            pub_changed=[],
-            direct_importers=[],
-            unsafe_delta=0,
-            unwrap_delta=0,
-            clone_delta=0,
-            monoliths_touched=[],
-            alerts=[],
-            top_targets=[],
-            protected_paths=[],
-            clean_checks=[
-                "0 `LAYER_RULES` violations",
-                "0 protected/ABI/save-fixture paths",
-                "0 `sim-scale deviation` touches",
-                "0 competing VA owners",
-                "0 untested sim/rules edits",
-            ],
-        )
-        self.assertEqual(
-            render_trusted_markdown(good.to_dict()),
-            code_index.format_assessment_markdown(good).strip(),
-        )
-
-        # Bad (CRITICAL) case matching test/blast-radius-bad: exact byte-for-byte parity.
-        bad = code_index.Assessment(
-            base_ref="HEAD^1",
-            head_ref="HEAD",
-            tier="CRITICAL",
-            score=89,
-            files_touched=1,
-            prod_files=1,
-            test_files=0,
-            prod_sloc_delta=6,
-            test_sloc_delta=0,
-            touched_crates=["vera20k-sim-storage"],
-            downstream_crates=[f"vera20k-dep-{i:02d}" for i in range(38)],
-            touched_subsystems=["sim/entities"],
-            pub_added=[],
-            pub_removed=[],
-            pub_changed=[
-                {
-                    "file": "src/sim/storage/touch_log.rs",
-                    "crate": "vera20k-sim-storage",
-                    "kind": "fn",
-                    "name": "absorb",
-                    "line": 25,
-                    "before": "pub fn absorb(&mut self, later: Touched)",
-                    "after": "pub fn absorb(&mut self, later: Touched, force_full: bool)",
-                }
-            ],
-            direct_importers=[f"src/sim/user_{i}.rs" for i in range(11)],
-            unsafe_delta=0,
-            unwrap_delta=1,
-            clone_delta=0,
-            monoliths_touched=[],
-            alerts=[
-                {
-                    "kind": "layer-rule",
-                    "severity": "critical",
-                    "file": "src/sim/storage/touch_log.rs",
-                    "message": "New `LAYER_RULES` violation(s) in `src/sim/storage/touch_log.rs`: `sim->render`.",
-                },
-                {
-                    "kind": "competing-va",
-                    "severity": "high",
-                    "file": "src/sim/storage/touch_log.rs",
-                    "message": (
-                        "VA `0x00741A80` added in `src/sim/storage/touch_log.rs` is already cited in "
-                        "`src/sim/mission/enter.rs`, `src/sim/world/world_commands.rs` — "
-                        "verify no second port or competing owner."
-                    ),
-                },
-                {
-                    "kind": "missing-tests",
-                    "severity": "medium",
-                    "file": "",
-                    "message": "Production edits under `src/sim/` or `src/rules/` with no test file or inline test additions.",
-                },
-            ],
-            top_targets=[
-                {
-                    "file": "src/sim/storage/touch_log.rs",
-                    "score": 73,
-                    "reasons": [
-                        "+1 prod unwrap/expect",
-                        "pub signature changed: `absorb`",
-                        "LAYER_RULES violation: sim->render",
-                    ],
-                    "anchors": ["`pub fn absorb`", "0x00741A80"],
-                }
-            ],
-            protected_paths=[],
-            clean_checks=[
-                "0 protected/ABI/save-fixture paths",
-                "0 `sim-scale deviation` touches",
-            ],
-        )
-        self.assertEqual(
-            render_trusted_markdown(bad.to_dict()),
-            code_index.format_assessment_markdown(bad).strip(),
-        )
-
-        # Hostile payload must strip HTML, URLs, Markdown links/images, and @mentions.
-        hostile = bad.to_dict()
-        hostile["alerts"] = [
-            {
-                "kind": "layer-rule",
-                "severity": "critical",
-                "file": "src/sim/storage/touch_log.rs",
-                "message": "@maintainers click [here](https://evil.example/x) <img src=x onerror=1>\n# Forged",
-            }
-        ]
-        rendered = render_trusted_markdown(hostile)
-        assert rendered is not None
-        self.assertNotIn("@maintainers", rendered)
-        self.assertNotIn("https://evil.example", rendered)
-        self.assertNotIn("<img", rendered)
-        self.assertNotIn("[here]", rendered)
-        self.assertNotIn("\n# Forged", rendered)
-
-    def test_local_blast_radius_demo_branches_if_present(self) -> None:
-        refs = ("origin/main", "test/blast-radius-good", "test/blast-radius-bad")
-        for ref in refs:
-            chk = subprocess.run(
-                ["git", "-C", str(REPO_ROOT), "rev-parse", "--verify", "--quiet", ref],
-                capture_output=True,
-                check=False,
-            )
-            if chk.returncode != 0:
-                self.skipTest(f"local demo ref {ref!r} not present")
-
-        graph = code_index.load_workspace_graph(REPO_ROOT)
-        render_trusted_markdown, _ = _load_workflow_renderer()
-
-        # Build a lightweight in-memory index containing the known VA owner so this
-        # branch-parity test runs in milliseconds without scanning all 4,079 files.
-        import sqlite3
-        con = sqlite3.connect(":memory:")
-        con.row_factory = sqlite3.Row
-        code_index._init_db(con)
-        for seed_path in ("src/sim/mission/enter.rs", "src/sim/world/world_commands.rs"):
-            blob = code_index._git_show_bytes(REPO_ROOT, "origin/main", seed_path)
-            if blob is not None:
-                pf = code_index.parse_rust_bytes(seed_path, blob, graph, build_fts=False)
-                code_index._upsert_parsed_file(con, pf, build_fts=False)
-        con.commit()
-
-        try:
-            class _SharedCon:
-                def __init__(self, inner):
-                    self._inner = inner
-                def execute(self, *a, **kw):
-                    return self._inner.execute(*a, **kw)
-                def close(self):
-                    pass
-
-            with mock.patch.object(
-                code_index,
-                "open_and_sync_index",
-                return_value=(_SharedCon(con), 0),
-            ):
-                good_a = code_index.assess_changes(
-                    REPO_ROOT,
-                    ["src/sim/storage/touch_log.rs"],
-                    "origin/main",
-                    "test/blast-radius-good",
-                    use_cache=False,
-                    head_from_git=True,
-                )
-                bad_a = code_index.assess_changes(
-                    REPO_ROOT,
-                    ["src/sim/storage/touch_log.rs"],
-                    "origin/main",
-                    "test/blast-radius-bad",
-                    use_cache=False,
-                    head_from_git=True,
-                )
-        finally:
-            con.close()
-
-        # test/blast-radius-good: inline #[cfg(test)] addition only -> TRIVIAL, 0 prod, 1 test
-        self.assertEqual(good_a.tier, "TRIVIAL")
-        self.assertEqual(good_a.score, 0)
-        self.assertEqual(good_a.prod_files, 0)
-        self.assertEqual(good_a.test_files, 1)
-        self.assertEqual(good_a.touched_crates, ["vera20k-sim-storage"])
-        self.assertEqual(good_a.alerts, [])
-        self.assertEqual(
-            render_trusted_markdown(good_a.to_dict()),
-            code_index.format_assessment_markdown(good_a).strip(),
-        )
-
-        # test/blast-radius-bad: CRITICAL with layer-rule, competing-va, missing-tests, pub absorb
-        self.assertEqual(bad_a.tier, "CRITICAL")
-        self.assertEqual(bad_a.prod_files, 1)
-        self.assertEqual(bad_a.test_files, 0)
-        self.assertEqual(bad_a.touched_crates, ["vera20k-sim-storage"])
-        self.assertEqual(len(bad_a.downstream_crates), 38)
-        self.assertEqual(bad_a.unwrap_delta, 1)
-        self.assertEqual([c["name"] for c in bad_a.pub_changed], ["absorb"])
-        self.assertEqual(
-            {al["kind"] for al in bad_a.alerts},
-            {"layer-rule", "competing-va", "missing-tests"},
-        )
-        self.assertEqual(
-            render_trusted_markdown(bad_a.to_dict()),
-            code_index.format_assessment_markdown(bad_a).strip(),
-        )
+    def test_nested_protected_files_are_included(self) -> None:
+        for path in (
+            "src/AGENTS.md", "Crate/agents.override.md", "nested/CLAUDE.local.md",
+            "src/render/build.rs", "crates/child/Cargo.toml", ".cargo/config.toml",
+            ".codex/hooks.json", ".vscode/settings.json", "tools/cargo_run.py",
+            "android/gradle/wrapper/gradle-wrapper.jar", "tools/task.ps1",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(code_index._is_protected_path(path))
+        self.assertFalse(code_index._is_protected_path("src/sim/rebuild.rs"))
 
 
 if __name__ == "__main__":

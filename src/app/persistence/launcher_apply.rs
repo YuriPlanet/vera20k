@@ -81,6 +81,9 @@ pub(crate) fn dispatch_launcher_preview_event(
         E::LeftSupportPowerScaleSelected(scale) => {
             settings.choose_left_support_power_scale(scale);
         }
+        E::ChatBoxTopLeftSelected(choice) => {
+            settings.choose_chat_box_top_left(choice);
+        }
         // Applied at once, like Full Screen: the window moves to the picked
         // screen (or back to the system's choice) before the page is accepted.
         E::DisplaySelected(display) => {
@@ -158,6 +161,9 @@ pub(crate) fn dispatch_launcher_preview_event(
         E::WheelZoomStepChanged(step) => settings.choose_wheel_zoom_step(step),
         E::WheelZoomSmoothnessChanged(smoothness) => {
             settings.choose_wheel_zoom_smoothness(smoothness)
+        }
+        E::EvaNotificationCompensationChanged(level) => {
+            settings.choose_eva_notification_compensation(level)
         }
         #[cfg(target_os = "android")]
         E::PlacementOffsetChanged(offset) => settings.choose_placement_offset(offset),

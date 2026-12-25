@@ -385,9 +385,29 @@ pub fn native_lighting_cells(
     terrain: &crate::map::resolved_terrain::ResolvedTerrainGrid,
     size_width: i32,
 ) -> impl Iterator<Item = (u16, u16)> {
-    terrain
-        .native_cell_iterator(size_width)
-        .map(|cell| (cell.rx, cell.ry))
+    terrain.native_cell_positions(size_width)
+}
+
+/// Before point lights are applied, only elevation varies across the map.
+/// A picture shares those exact samples and stores later lighting writes
+/// (lamps, radiation and scenario overrides) in the ordinary cell map.
+#[derive(Debug, Clone)]
+struct PictureLights {
+    width: usize,
+    levels: Vec<u16>,
+    samples: Vec<Option<CellLight>>,
+}
+
+impl PictureLights {
+    fn get(&self, (x, y): (u16, u16)) -> Option<&CellLight> {
+        if usize::from(x) >= self.width {
+            return None;
+        }
+        let level = *self
+            .levels
+            .get(usize::from(y) * self.width + usize::from(x))?;
+        self.samples.get(usize::from(level))?.as_ref()
+    }
 }
 
 /// Map-level cell lighting container with compatibility tint accessors.
@@ -397,6 +417,7 @@ pub struct CellLightGrid {
     /// takes the lookup hasher. The walks over it treat each cell on its own
     /// or sort first, so its order reaches no result.
     cells: LookupMap<(u16, u16), CellLight>,
+    picture: Option<Box<PictureLights>>,
     profiles: LightProfileCache,
     detail_level: u32,
     /// ColorScheme Converts survive545000's separate Cell-Convert cache
@@ -424,6 +445,7 @@ impl CellLightGrid {
         Self {
             cells: LookupMap::default(),
             profiles: LightProfileCache::new(),
+            picture: None,
             detail_level: 2,
             scheme_profile: LightProfile::neutral_scheme(),
             restore_history: None,
@@ -436,6 +458,7 @@ impl CellLightGrid {
         Self {
             cells: LookupMap::with_capacity_and_hasher(capacity, Default::default()),
             profiles: LightProfileCache::new(),
+            picture: None,
             detail_level: 2,
             scheme_profile: LightProfile::neutral_scheme(),
             restore_history: None,
@@ -447,11 +470,64 @@ impl CellLightGrid {
         Self {
             cells: LookupMap::default(),
             profiles: LightProfileCache::new(),
+            picture: None,
             detail_level: detail_level.min(2),
             scheme_profile: LightProfile::neutral_scheme(),
             restore_history: None,
             normal_retinted: false,
         }
+    }
+
+    /// The same first-encounter order as the mutable grid, including the
+    /// order in which palette profiles receive their ids.
+    pub fn for_picture(
+        terrain: &crate::map::resolved_terrain::ResolvedTerrainGrid,
+        profile: CellRelightProfile,
+        detail_level: u32,
+    ) -> Self {
+        if !terrain.is_picture() {
+            return build_cell_light_grid_from_heights_and_units_with_detail(
+                terrain.heights(),
+                profile,
+                detail_level,
+            );
+        }
+        let mut grid = Self::with_detail_level(detail_level);
+        let width = usize::from(terrain.width());
+        let mut picture = PictureLights {
+            width,
+            levels: vec![u16::MAX; width * usize::from(terrain.height())],
+            samples: vec![None; 256],
+        };
+        for (cell @ (x, y), z) in terrain.heights() {
+            let index = usize::from(y) * width + usize::from(x);
+            if cell != (0, 0)
+                && usize::from(x) < width
+                && let Some(level) = picture.levels.get_mut(index)
+                && let Some(sample) = picture.samples.get_mut(usize::from(z))
+            {
+                *level = u16::from(z);
+                sample.get_or_insert_with(|| {
+                    sample_cell_light(cell, z, profile, &[])
+                        .finalize(&mut grid.profiles, grid.detail_level)
+                });
+            } else {
+                // Keep the neutral origin and any cell outside the dense
+                // rectangle as individual samples in encounter order.
+                let sample = sample_cell_light(cell, z, profile, &[]);
+                let light = sample.finalize(&mut grid.profiles, grid.detail_level);
+                grid.insert_light(cell, light);
+            }
+        }
+        grid.picture = Some(Box::new(picture));
+        grid
+    }
+
+    fn light_mut(&mut self, cell: (u16, u16)) -> Option<&mut CellLight> {
+        if let Some(base) = self.picture.as_ref().and_then(|p| p.get(cell)) {
+            return Some(self.cells.entry(cell).or_insert_with(|| base.clone()));
+        }
+        self.cells.get_mut(&cell)
     }
 
     pub fn saved_local_lighting(&self) -> SavedCellLighting {
@@ -495,7 +571,7 @@ impl CellLightGrid {
     /// cell apart from a full relight, and only after loading a save.
     pub fn apply_saved_local_lighting(&mut self, saved: &SavedCellLighting) {
         for &(cell, scale16, additive, top) in &saved.cells {
-            if let Some(light) = self.cells.get_mut(&cell) {
+            if let Some(light) = self.light_mut(cell) {
                 light.scale16 = scale16;
                 light.additive_intensity = additive;
                 light.raw_additive_intensity = additive;
@@ -603,6 +679,11 @@ impl CellLightGrid {
             self.profiles.profiles[0].alternate_rgb_key = rgb;
             self.profiles.profiles[0].use_alternate = true;
         }
+        if let Some(base) = self.picture.as_mut() {
+            for light in base.samples.iter_mut().flatten() {
+                light.profile_id = LightProfileId(0);
+            }
+        }
         for light in self.cells.values_mut() {
             light.profile_id = LightProfileId(0);
         }
@@ -623,7 +704,7 @@ impl CellLightGrid {
         I: IntoIterator<Item = ((u16, u16), u8)>,
     {
         for (cell, height) in heights {
-            if let Some(light) = self.cells.get_mut(&cell) {
+            if let Some(light) = self.light_mut(cell) {
                 light.refresh_retained_scalars(profile, height);
             }
         }
@@ -649,11 +730,23 @@ impl CellLightGrid {
     }
 
     pub fn cells(&self) -> impl Iterator<Item = ((u16, u16), &CellLight)> {
-        self.cells.iter().map(|(cell, light)| (*cell, light))
+        let base = self.picture.iter().flat_map(move |p| {
+            p.levels.iter().enumerate().filter_map(move |(i, &level)| {
+                let light = p.samples.get(usize::from(level))?.as_ref()?;
+                let cell = ((i % p.width) as u16, (i / p.width) as u16);
+                (!self.cells.contains_key(&cell)).then_some((cell, light))
+            })
+        });
+        self.cells
+            .iter()
+            .map(|(cell, light)| (*cell, light))
+            .chain(base)
     }
 
     pub fn cell_light_at(&self, cell: (u16, u16)) -> Option<&CellLight> {
-        self.cells.get(&cell)
+        self.cells
+            .get(&cell)
+            .or_else(|| self.picture.as_ref()?.get(cell))
     }
 
     pub fn tint_at(&self, cell: (u16, u16)) -> Option<[f32; 3]> {
@@ -741,7 +834,7 @@ impl CellLightGrid {
     }
 
     fn tint_for_top_scalar_or_default(&self, cell: (u16, u16)) -> [f32; 3] {
-        let Some(light) = self.cells.get(&cell) else {
+        let Some(light) = self.cell_light_at(cell) else {
             return DEFAULT_TINT;
         };
         self.tint_for_light_scalar(light, light.top_scalar)
@@ -752,7 +845,7 @@ impl CellLightGrid {
         cell: (u16, u16),
         extra_light: i32,
     ) -> [f32; 3] {
-        let Some(light) = self.cells.get(&cell) else {
+        let Some(light) = self.cell_light_at(cell) else {
             return self.tint_for_profile_scalar(
                 self.profiles.default_profile_id(),
                 extra_light_scalar(LIGHT_UNIT, extra_light),
@@ -1560,6 +1653,40 @@ fn signed_div_1000(value: i64) -> i32 {
 #[cfg(all(test, tests_map))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_picture_lighting_matches_levels_and_overrides() {
+        use crate::map::resolved_terrain::{test_flat_cell, test_grid};
+        let mut terrain = test_grid(32, 16, |x, y| {
+            let mut c = test_flat_cell(x, y);
+            c.level = (x + y * 32) as u8;
+            c
+        });
+        let profile = normal_profile_units(&LightingConfig::default());
+        for detail in 0..=2 {
+            let mut normal = build_cell_light_grid_from_heights_and_units_with_detail(
+                terrain.heights(),
+                profile.into(),
+                detail,
+            );
+            terrain.freeze_map_picture();
+            let mut picture = CellLightGrid::for_picture(&terrain, profile.into(), detail);
+            assert_eq!(picture.cells.len(), 1, "only the origin is exceptional");
+            assert_eq!(picture.cell_light_at((32, 0)), None);
+            for grid in [&mut normal, &mut picture] {
+                grid.refresh_retained_scalars([((0, 0), 7)], profile);
+                grid.set_compat_tint((11, 11), [0.75, 0.25, 0.125]);
+            }
+            assert_eq!(normal.cells().count(), picture.cells().count());
+            for (coord, sample) in normal.cells() {
+                assert_eq!(Some(sample), picture.cell_light_at(coord));
+                assert_eq!(
+                    normal.terrain_tile_tint_at(coord),
+                    picture.terrain_tile_tint_at(coord)
+                );
+            }
+        }
+    }
 
     #[test]
     fn native_cell_light_finalization_matches_original_caller_fields() {

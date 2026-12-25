@@ -14,8 +14,18 @@ pub fn target_cell_coord(
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> DriveCoord {
     if let Some(cells) = cells {
-        return crate::sim::sim_geo::native_cell_ref(cells, cells.lookup((rx as i16, ry as i16)))
-            .get_coords();
+        let id = cells.lookup((rx as i16, ry as i16));
+        if let crate::map::cell_index::NativeCellIdentity::Real(_) = id {
+            let (x, y) = cells.coord(id);
+            let (level, slope) = cells.ground_fields(id);
+            return crate::sim::sim_geo::cell_coords_or_flat(
+                i32::from(x),
+                i32::from(y),
+                level,
+                slope,
+            );
+        }
+        return crate::sim::sim_geo::native_cell_ref(cells, id).get_coords();
     }
     // Map-less fixtures take the centre at Z 0. Every gameplay world (app,
     // headless, replay, sim-bench) comes from a map load.

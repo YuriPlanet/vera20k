@@ -99,6 +99,7 @@ impl App {
         let step = App::initialize(
             WindowHost::Headless { size },
             Some(size),
+            true,
             startup_options,
             false,
             None,
@@ -110,7 +111,11 @@ impl App {
             None,
         )?;
         match step.finish_synchronously()? {
-            InitializationStep::Ready(state, _events) => {
+            InitializationStep::Ready(state, _events, deferred) => {
+                let mut state = state;
+                if let Some(deferred) = deferred {
+                    deferred.finish(&mut state);
+                }
                 app.canonical_dummy_guard = Some(
                     state
                         .process_assets

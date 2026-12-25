@@ -355,7 +355,7 @@ fn sell_off_and_hunt(
 ) {
     log::debug!(
         "{} sells off and hunts ({why})",
-        sim.interner.resolve(owner)
+        sim.house_display_name(owner)
     );
     // VERA: a Wasm module's claims take the sale (`Production`) and the
     // hunt (`Forces`) from the native AI (RFC 0001 6i).
@@ -434,7 +434,10 @@ fn phobos_last_legs_actions(
                 vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
             )
         {
-            log::debug!("{} sells off on its last legs", sim.interner.resolve(owner));
+            log::debug!(
+                "{} sells off on its last legs",
+                sim.house_display_name(owner)
+            );
             fire_sale(sim, rules, owner, registry, frame_effects);
         }
     }
@@ -559,8 +562,8 @@ fn pick_enemy(
         if let Some(enemy) = houses.get(&owner).and_then(|house| house.enemy_house()) {
             log::info!(
                 "Enemy seed: {} takes {} as its enemy",
-                interner.resolve(owner),
-                interner.resolve(enemy)
+                houses.display_name(owner, interner),
+                houses.display_name(enemy, interner)
             );
         }
     }

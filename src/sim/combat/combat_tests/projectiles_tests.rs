@@ -535,7 +535,13 @@ fn phobos_inviso_flak_scatter_uses_phobos_bounds_and_draws() {
     let mut rng = SimRng::new(97_531);
     let mut expected_rng = rng.clone();
     let placement = super::projectile_delivery::inviso_fire_placement(
-        &mut rng, &rules, true, weapon, projectile, origin, target,
+        &mut rng,
+        &rules,
+        true,
+        weapon.range_leptons,
+        projectile,
+        origin,
+        target,
     );
     let expected = crate::sim::projectile::launch::bullet_fire_flak_placement_phobos(
         origin,

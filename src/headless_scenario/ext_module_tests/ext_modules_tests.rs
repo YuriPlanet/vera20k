@@ -1133,7 +1133,7 @@ pub(super) fn install(scene: &mut HeadlessScenario, source: ModuleSource, module
 }
 
 /// Module `slot`'s memory at `at`, little endian.
-fn memory_at<const N: usize>(scene: &HeadlessScenario, slot: usize, at: usize) -> [u8; N] {
+pub(super) fn memory_at<const N: usize>(scene: &HeadlessScenario, slot: usize, at: usize) -> [u8; N] {
     let memory = scene.sim().ext_modules().slot_memory_for_test(slot);
     memory[at..at + N].try_into().expect("in memory")
 }

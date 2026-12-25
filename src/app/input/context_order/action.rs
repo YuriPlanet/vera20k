@@ -50,6 +50,18 @@ pub enum OrderModifier {
     Shift,
 }
 
+impl OrderModifier {
+    /// A plain contact order fires at the estimated ground cell. Existing
+    /// movement commands and explicit modifier keys keep their meaning.
+    pub fn at_contact(self, mode: crate::app::types::OrderMode) -> Self {
+        if self == Self::Normal && mode == crate::app::types::OrderMode::Move {
+            Self::ForceFire
+        } else {
+            self
+        }
+    }
+}
+
 /// Resolve the retail modifier verb from the three held-key states.
 ///
 /// Ordering mirrors the binary: the Ctrl+Shift chord is tested against the raw
@@ -215,6 +227,14 @@ fn object_target_is_legal(
     actor_id: u64,
     target_id: u64,
 ) -> bool {
+    // VERA: a Wasm module's `Targetable` 0 (`ext_state::modifiers`).
+    if sim
+        .entities()
+        .get(target_id)
+        .is_some_and(|target| !target.module_targetable())
+    {
+        return false;
+    }
     let legal_target = match sim.terrain_objects().get(target_id) {
         Some(terrain) => rules
             .terrain_object_type_case_insensitive(sim.interner().resolve(terrain.type_ref()))

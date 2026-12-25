@@ -1076,6 +1076,11 @@ pub(super) fn techno_common_steps(
     if rules.ares() {
         // Ares TechnoClass_Update_Veterancy1004F2E0 (hook6FA054..6FA14B).
         sim.update_ares_veterancy(id, false, true, rules, effects);
+        // Its promotion can convert the type, whose old AttachEffects can
+        // fire an expire weapon that kills the object.
+        if !ai_alive(&sim.substrate, id) {
+            return false;
+        }
     } else if !quiet
         && let Some(promotion) = veterancy_promotion_step(
             &mut sim.interner,
@@ -2588,17 +2593,17 @@ pub fn object_seen_by(
     interner: &StringInterner,
     session: &ScenarioSession,
     houses: &Houses,
-    fog: &FogState,
+    sight: crate::sim::vision::ObjectSight<'_>,
     alliances: &HouseAlliances,
     terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     entity: &crate::sim::game_entity::GameEntity,
     status: crate::sim::entity_store::HotStatus,
-    viewer: crate::sim::intern::InternedId,
 ) -> bool {
     if !status.is_object_alive() || status.in_limbo() {
         return false;
     }
+    let viewer = sight.viewer();
     let owner = entity.owner();
     if owner != viewer && !alliances.is_allied(interner, viewer, owner) {
         let fog_of_war = session.game_options().fog_of_war;
@@ -2606,21 +2611,28 @@ pub fn object_seen_by(
         // changes to the live building behind it.
         if fog_of_war
             && entity.category() == EntityCategory::Structure
-            && fog.is_object_fogged(viewer, entity.stable_id())
+            && sight.is_object_fogged(entity.stable_id())
         {
             return false;
         }
-        if !fog.shows_objects_to(
-            viewer,
-            entity.position.rx(),
-            entity.position.ry(),
-            houses.requires_local_sight(viewer, fog_of_war),
-            terrain,
-        ) {
+        let current = sight.match_requires_sight(owner);
+        let shown = if let Some(current) = current
+            && entity.category() == EntityCategory::Structure
+        {
+            sight.shows_building(entity, current, terrain)
+        } else {
+            sight.shows_objects_at(
+                entity.position.rx(),
+                entity.position.ry(),
+                current.unwrap_or_else(|| houses.requires_local_sight(viewer, fog_of_war)),
+                terrain,
+            )
+        };
+        if !shown {
             return false;
         }
     }
-    object_visible_on_known_cell(interner, session, fog, alliances, entity, rules, viewer)
+    object_visible_on_known_cell(interner, session, sight.fog(), alliances, entity, rules, viewer)
 }
 
 /// The viewer can see the object itself once its cell is in sight. A computer

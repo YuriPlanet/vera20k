@@ -271,7 +271,7 @@ fn gate_cell(
     input: &SparkleInput<'_>,
     cells: &NativeCellQuery<'_>,
 ) -> Option<(u8, &'static SparkleParams)> {
-    let cell = input.resolved_terrain.cell(rx, ry)?;
+    let cell = input.resolved_terrain.draw_attributes(rx, ry)?;
     let has_ore = ore_value_nonzero(rx, ry, input);
     // L17: `CMP dword ptr [ESI + 0xEC], 0x2` @ 0x006D7A6C, the cell's
     // LandType against Water.

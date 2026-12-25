@@ -14,8 +14,8 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 
 use crate::app::PlatformState;
-use crate::app::diagnostics::state::{DebugOverlay, DebugOverlays};
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::diagnostics::state::{DebugOverlay, DebugOverlays};
 use crate::app::diagnostics::tactical_capture::evidence::{
     ArtifactEvidence, BitmapFontEvidence, BitmapFontSourceEvidence, FinalFingerprint,
     GraphicsEvidence, SidebarRenderEvidence, SidebarSourceEvidence, build_evidence,
@@ -707,7 +707,8 @@ impl TacticalCaptureSession {
             .iter_sorted()
             .filter(|&(id, entity)| {
                 sim.entities().is_active(id)
-                    && sim.interner().resolve(entity.owner()) == owner
+                    && (sim.interner().resolve(entity.owner()) == owner
+                        || sim.house_display_name(entity.owner()) == owner)
                     && sim
                         .interner()
                         .object_type(entity.type_ref(), rules)
@@ -915,7 +916,8 @@ impl TacticalCaptureSession {
         ensure!(
             match_state
                 .match_presentation
-                .atlases().software_cursor()
+                .atlases()
+                .software_cursor()
                 .and_then(|cursor| cursor.get(CursorId::Default))
                 .is_some(),
             "Rust L0 lacks the Default software cursor sequence"
@@ -990,7 +992,7 @@ impl TacticalCaptureSession {
                 let status = hot.status();
                 TacticalEntityObservation {
                     stable_id: id,
-                    owner: sim.interner().resolve(entity.owner()).to_owned(),
+                    owner: sim.house_display_name(entity.owner()).to_owned(),
                     type_id: sim.interner().resolve(entity.type_ref()).to_owned(),
                     cell: (entity.position.rx(), entity.position.ry()),
                     facing: sim
@@ -1072,7 +1074,8 @@ impl TacticalCaptureSession {
         let radar_authority_active = crate::sim::radar::has_radar_for_owner(sim, rules, &owner);
         let radar_online = match_state
             .match_presentation
-            .radar().radar_anim()
+            .radar()
+            .radar_anim()
             .is_some_and(|radar| radar.is_minimap_visible());
         let match_ended = sim
             .houses()
@@ -1170,7 +1173,10 @@ impl TacticalCaptureSession {
                     shell_rules,
                     match_view.sim_runtime.rules(),
                 ),
-                crate::app::shell_rules::active_overlays(shell_rules, match_view.sim_runtime.rules()),
+                crate::app::shell_rules::active_overlays(
+                    shell_rules,
+                    match_view.sim_runtime.rules(),
+                ),
                 settings,
                 output,
             )?
@@ -1196,7 +1202,10 @@ impl TacticalCaptureSession {
                     shell_rules,
                     match_view.sim_runtime.rules(),
                 ),
-                crate::app::shell_rules::active_overlays(shell_rules, match_view.sim_runtime.rules()),
+                crate::app::shell_rules::active_overlays(
+                    shell_rules,
+                    match_view.sim_runtime.rules(),
+                ),
                 settings,
             )?);
             self.readback_started = true;
@@ -1224,7 +1233,11 @@ impl TacticalCaptureSession {
         // The profile seals the original sidebar geometry, which a layout
         // file in the game folder or a mod MIX would move.
         ensure!(
-            match_state.match_presentation.sidebar().match_layouts().is_original(),
+            match_state
+                .match_presentation
+                .sidebar()
+                .match_layouts()
+                .is_original(),
             "tactical capture requires the original interface: remove {} from the game files",
             crate::ui::match_layout::FILE_NAME
         );
@@ -1249,11 +1262,13 @@ impl TacticalCaptureSession {
         );
         let radar_phase_online = match_state
             .match_presentation
-            .radar().radar_anim()
+            .radar()
+            .radar_anim()
             .is_some_and(|radar| radar.is_minimap_visible());
         let radar_source = match_state
             .match_presentation
-            .radar().radar_animation_source()
+            .radar()
+            .radar_animation_source()
             .context("radar animation lacks construction provenance")?;
         let source_evidence = SidebarSourceEvidence::from_identity(radar_source);
         let aperture = crate::app::presentation::sidebar_render::active_minimap_screen_rect(
@@ -1267,7 +1282,8 @@ impl TacticalCaptureSession {
         );
         let insets = match_state
             .match_presentation
-            .radar().radar_content_insets()
+            .radar()
+            .radar_content_insets()
             .context("radar content insets are absent")?;
         let drawn_sidebar = output.drawn_sidebar_view(match_state.match_presentation);
         let render_evidence = SidebarRenderEvidence::from_render_output(
@@ -1300,14 +1316,9 @@ impl TacticalCaptureSession {
             )
             .and_then(crate::app::input::cursor::cursor_id_for_feedback)
             .unwrap_or(CursorId::Default);
-        let cursor_ready = match_state.software_cursor_active(
-            platform,
-            renderer,
-            shell_art,
-            frontend,
-            rules,
-            settings,
-        ) && cursor_id == CursorId::Default
+        let cursor_ready = match_state
+            .software_cursor_active(platform, renderer, shell_art, frontend, rules, settings)
+            && cursor_id == CursorId::Default
             && match_state.input.cursor_x() == profile.capture.post_load_cursor.x as f32
             && match_state.input.cursor_y() == profile.capture.post_load_cursor.y as f32;
         let power = sim.power_states().get(&owner_id);
@@ -1444,8 +1455,10 @@ impl TacticalCaptureSession {
             if !status.is_active()
                 || status.is_dying()
                 || entity.building_up(hot.mission())
-                || sim.interner().resolve(entity.owner())
+                || (sim.interner().resolve(entity.owner())
                     != self.request.profile()?.launch.player_name
+                    && sim.house_display_name(entity.owner())
+                        != self.request.profile()?.launch.player_name)
                 || !sim
                     .interner()
                     .resolve(entity.type_ref())
@@ -1864,15 +1877,43 @@ fn validate_loaded_resources(
         .simulation;
     ensure!(
         rules.is_some()
-            && match_state.match_presentation.atlases().tile_atlas().is_some()
-            && match_state.match_presentation.map_view().terrain_grid().is_some()
+            && match_state
+                .match_presentation
+                .atlases()
+                .tile_atlas()
+                .is_some()
+            && match_state
+                .match_presentation
+                .map_view()
+                .terrain_grid()
+                .is_some()
             && match_state.terrain_template().is_some()
-            && match_state.match_presentation.atlases().palette_set().is_some()
-            && match_state.match_presentation.atlases().sprite_atlas().is_some()
-            && match_state.match_presentation.atlases().overlay_atlas().is_some()
+            && match_state
+                .match_presentation
+                .atlases()
+                .palette_set()
+                .is_some()
+            && match_state
+                .match_presentation
+                .atlases()
+                .sprite_atlas()
+                .is_some()
+            && match_state
+                .match_presentation
+                .atlases()
+                .overlay_atlas()
+                .is_some()
             && match_state.match_presentation.radar().minimap().is_some()
-            && match_state.match_presentation.atlases().sidebar_chrome().is_some()
-            && match_state.match_presentation.atlases().software_cursor().is_some()
+            && match_state
+                .match_presentation
+                .atlases()
+                .sidebar_chrome()
+                .is_some()
+            && match_state
+                .match_presentation
+                .atlases()
+                .software_cursor()
+                .is_some()
             && sim.path_grid().is_some()
             && process_assets.is_available(),
         "Rust L0 is missing one or more production render/simulation resources"

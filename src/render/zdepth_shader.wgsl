@@ -39,14 +39,20 @@ struct Camera {
 // error short of 1.0 stay on the pixel-exact path (matches hd_art::ZOOM_SLACK).
 const ZOOM_EXACT_MIN: f32 = 1.0 - 1e-4;
 
+// The deepest level an HD twin can have (`hd_terrain::MAX_LEVELS`); the
+// sampler stops at the last one it has.
+const TWIN_LAST_LEVEL: f32 = 4.0;
+
 struct Instance {
     @location(0) position: vec2f,
     @location(1) size: vec2f,
     @location(2) uv_origin: vec2f,
     @location(3) uv_size: vec2f,
     @location(4) depth: f32,
-    @location(5) tint: vec3f,
-    @location(6) alpha: f32,
+    // tint in rgb, alpha in a (one attribute, `SpriteInstance::tint` + `alpha`).
+    @location(5) tint_alpha: vec4f,
+    // `SpriteInstance::affine`: the quad's 2x2 shape about its top left.
+    @location(6) affine: vec4f,
     @location(11) z_adjust: f32,
     @location(14) palette_light: vec4u,
 };
@@ -84,7 +90,7 @@ fn vs_main(
     let origin_rel: vec2f = floor(instance.position - camera.camera_pos + vec2f(0.5, 0.5));
     let corner_rel: vec2f = floor(instance.position + instance.size - camera.camera_pos
         + vec2f(0.5, 0.5));
-    let pixel_pos: vec2f = world_block_corner(instance.position + local * instance.size
+    let pixel_pos: vec2f = world_block_corner(instance.position + sprite_affine(local * instance.size, instance.affine)
         - camera.camera_pos);
 
     let clip_x: f32 = (pixel_pos.x / camera.screen_size.x) * 2.0 - 1.0;
@@ -94,7 +100,7 @@ fn vs_main(
     // Set position.z to 0.5 (midpoint) — frag_depth overrides the actual depth.
     output.position = vec4f(clip_x, clip_y, 0.5, 1.0);
     output.uv = instance.uv_origin + quad_uv[idx] * instance.uv_size;
-    output.tint = instance.tint;
+    output.tint = instance.tint_alpha.rgb;
     output.canvas_top = instance.position.y;
     output.z_adjust = instance.z_adjust;
     output.uv_origin = instance.uv_origin;
@@ -180,11 +186,14 @@ fn fs_main(input: VertexOutput) -> FragOutput {
             discard;
         }
         // The colour, at the level whose texels match the target's pixels
-        // (log2 of the twin texels a target pixel spans, clamped to its last
-        // level, one texel per tile pixel), kept off the neighbouring slots.
+        // (log2 of the twin texels a target pixel spans), kept off the
+        // neighbouring slots. An unscaled tile spans two texels but for a
+        // rounding error, which must not count as the next level: that one
+        // keeps further off the tile's own corners.
         let dims = vec2f(page_size);
         let span = max(length(uv_dx * dims), length(uv_dy * dims));
-        let lod = clamp(log2(max(span, 1e-6)), 0.0, log2(twin_scale.x));
+        let level = clamp(log2(max(span, 1e-6)), 0.0, TWIN_LAST_LEVEL);
+        let lod = select(level, floor(level), level > 1.0 && fract(level) < 1e-3);
         let uv = clamp_tile_uv(
             input.uv,
             tile_origin_px * twin_scale,
@@ -248,6 +257,7 @@ fn fs_main(input: VertexOutput) -> FragOutput {
     if (color.a < 0.01) {
         discard;
     }
+    // GROUND_OVER
 
     // R8 depth atlas: byte 0..255 stored as 0..1, at the same level-0 texel.
     let z_byte: f32 = round(textureLoad(t_zdepth, depth_texel, 0).r * 255.0);

@@ -10,7 +10,9 @@ use crate::render::picture_atlas::PictureSources;
 /// start"). Elsewhere every file is one group.
 #[cfg(target_os = "android")]
 const PICTURE_DECODE_CHUNK_BYTES: u64 = 192 << 20;
-#[cfg(not(target_os = "android"))]
+#[cfg(target_os = "horizon")]
+const PICTURE_DECODE_CHUNK_BYTES: u64 = 128 << 20;
+#[cfg(not(any(target_os = "android", target_os = "horizon")))]
 const PICTURE_DECODE_CHUNK_BYTES: u64 = u64::MAX;
 
 /// Split files whose decoded frames take `bytes` each into consecutive groups
@@ -69,6 +71,7 @@ pub fn prepare_sprite_atlas(
     cell_palette: Option<&Palette>,
     existing: Option<&SpriteAtlas>,
     interner: Option<&crate::sim::intern::StringInterner>,
+    static_animations: Option<&HashSet<String>>,
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     anim_demand: &crate::render::sprite_atlas_demand::AnimDemand,
 ) -> PreparedSpriteAtlas {
@@ -410,7 +413,10 @@ pub fn prepare_sprite_atlas(
         .unwrap_or_default();
     // VERA-only, experimental (docs/en/picture-model-art.md): the body, Buildup
     // and bib pictures the bounds below fold, decoded side by side.
-    if !browser_pictures && let Some(routes) = picture_routes.as_ref() {
+    // Horizon also needs a bounded first pass. Avoid retaining the entire
+    // set of decoded building pictures before chunked atlas construction.
+    let bounded_bounds = browser_pictures || cfg!(target_os = "horizon");
+    if !bounded_bounds && let Some(routes) = picture_routes.as_ref() {
         let sources: Vec<PictureSource> = new_objects
             .iter()
             .filter(|(type_id, _)| !building_type_bounds.contains_key(type_id))
@@ -452,9 +458,9 @@ pub fn prepare_sprite_atlas(
                 .get(&body.section)
                 .and_then(|entry| entry.bib_shape.as_deref())
                 .and_then(|bib| routes.bibs.get(&bib.to_ascii_uppercase()));
-            // The browser keeps only this building's bounds inputs. Its atlas
+            // Keep only this building's bounds inputs. The atlas
             // decodes the compressed files later in bounded batches.
-            if browser_pictures {
+            if bounded_bounds {
                 pictures = PictureSources::default();
             }
             let bounds = pictures.building_bounds(
@@ -716,8 +722,15 @@ pub fn prepare_sprite_atlas(
                         .and_then(|registry| registry.anim_runtime_config(name));
                     let shadow = config.is_some_and(|config| config.shadow);
                     // Keep body timing separate from shadow-frame residency.
+                    // A frozen scene never spawns combat effects. Preserve
+                    // frame counts, palette selection and every explicit key
+                    // (buildings, remaps, terrain), skipping only speculative
+                    // residency of animations absent from this scene.
+                    let resident = *kind != ShpImageKind::Animation
+                        || required_cell_drawer
+                        || static_animations.is_none_or(|live| live.contains(&name_upper));
                     let count = register_effect_anim_frames(
-                        &mut needed,
+                        resident.then_some(&mut needed),
                         &mut active_anim_frame_counts,
                         name,
                         raw_count,
@@ -1292,7 +1305,11 @@ pub fn prepare_sprite_atlas(
         drop(pictures);
         crate::util::android_memory::release_free_memory();
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "horizon")]
+    {
+        drop(pictures);
+    }
+    #[cfg(not(any(target_os = "android", target_os = "horizon")))]
     if prepared_pictures.frames.is_empty() {
         drop(pictures);
     } else {

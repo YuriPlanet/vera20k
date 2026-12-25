@@ -939,7 +939,11 @@ holds or cancels an order. Turning batch queueing off stops repeats.
 Drag one finger across the battlefield to box-select, double-tap one of your
 units to select the visible units of its type, or hold a unit to inspect it.
 Drag two fingers to move the map and pinch to zoom by default. The stick in the lower left also moves the camera
-without changing the selection. Open **Teams**: hold a team number to assign
+without changing the selection. With **Camera Stick** off, dragging one finger
+moves the map instead, and holding empty ground starts the selection box.
+Tap with two fingers to right-click: this clears the selection, or gives the order
+with **Right-Click Orders** on. It does not cancel a building or a superweapon
+you are aiming. Open **Teams**: hold a team number to assign
 the current selection, then tap to recall it.
 
 **Orders** offers attack move, force fire and the other keyboard orders;
@@ -1045,7 +1049,8 @@ refresh live (with Back/Escape closing an open Launcher Options dropdown
 first).
 
 **Camera Stick** (`TouchCameraStick=yes`) shows the touch HUD joystick.
-Turn it off for more space. **Pinch Zoom** (`PinchZoom=yes`) works with
+Turn it off for more space: one finger then drags the map, and holding empty
+ground starts the selection box. It needs Touch Controls. **Pinch Zoom** (`PinchZoom=yes`) works with
 either sidebar, independently of Mouse Wheel Zoom. Turning it off keeps
 two-finger panning. Both settings are under Controls and Extensions.
 With [Classic touch gestures](#classic-touch-gestures), two fingers control

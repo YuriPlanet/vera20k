@@ -262,6 +262,68 @@ impl MatchStartBlueprint {
         map_file: &str,
         vera_commander_slots: &[u8],
     ) -> Result<MatchLaunchDescriptor> {
+        self.launch_for_playback(map_file, vera_commander_slots, false)
+    }
+
+    pub(super) fn recorded_seats(&self) -> &[BotSeat] {
+        self.slot_facts().map_or(&[], |s| s.bot_seats.as_slice())
+    }
+
+    /// House names use the opponent's ordinal. Controller bindings use
+    /// raw lobby slots, which can include observers and empty slots.
+    pub(super) fn controller_names(&self, commanders: &[u8]) -> Vec<(String, String)> {
+        let Some(facts) = self.slot_facts() else {
+            return Vec::new();
+        };
+        facts
+            .opponents
+            .iter()
+            .enumerate()
+            .map(|(i, ai)| {
+                let slot = ai.raw_slot_index;
+                let label = if let Some(bot) = facts
+                    .bot_seats
+                    .iter()
+                    .find(|bot| bot.raw_slot_index == slot)
+                {
+                    let stem = bot
+                        .file
+                        .rsplit_once('.')
+                        .map_or(bot.file.as_str(), |(stem, _)| stem);
+                    let stem = stem
+                        .rsplit_once('-')
+                        .filter(|(name, suffix)| {
+                            !name.is_empty() && suffix.len() >= 8 && bot.sha256.starts_with(suffix)
+                        })
+                        .map_or(stem, |(name, _)| name);
+                    let short: String = stem
+                        .chars()
+                        .filter(|&c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ' '))
+                        .take(18)
+                        .collect();
+                    if short.trim().is_empty() {
+                        "Bot".into()
+                    } else {
+                        short
+                    }
+                } else if commanders.contains(&slot) {
+                    "VERA AI".into()
+                } else if facts.original_ai_slots.contains(&slot) {
+                    "Original AI".into()
+                } else {
+                    "Computer".into()
+                };
+                (crate::skirmish_launch::computer_house_name(i), label)
+            })
+            .collect()
+    }
+
+    pub(super) fn launch_for_playback(
+        &self,
+        map_file: &str,
+        vera_commander_slots: &[u8],
+        recorded: bool,
+    ) -> Result<MatchLaunchDescriptor> {
         self.validate()?;
         let facts = self
             .slot_facts()
@@ -305,6 +367,13 @@ impl MatchStartBlueprint {
             .set_bot_seats(facts.bot_seats.clone())
             .map_err(anyhow::Error::msg)
             .context("invalid replay bot seats")?;
+        if recorded {
+            anyhow::ensure!(
+                !session.bot_seats().is_empty(),
+                "no bot seats in input replay"
+            );
+            session.retain_replay_bot_inputs();
+        }
         let mut launch = MatchLaunchDescriptor::from_resolved(session)
             .map_err(anyhow::Error::msg)
             .context("invalid replay launch")?

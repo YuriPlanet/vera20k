@@ -168,8 +168,7 @@ fn strike_facts<'r>(
     let state = crate::sim::aircraft::attack_state(entity, entities.mission_at(slot))
         .filter(|state| (4..=9).contains(state))?;
     let obj = interner.object_type(entity.type_ref(), rules)?;
-    let weapon0 = combat_weapon::primary_for_tier(obj, entity.veterancy.rank())
-        .and_then(|name| rules.weapon(name));
+    let weapon0 = combat_weapon::own_primary(entity, obj, rules);
     let facts = StrikeFacts {
         state,
         target: crate::sim::combat::target_present(
@@ -178,7 +177,7 @@ fn strike_facts<'r>(
             terrain_objects,
         ),
         ammo: live_ammo(entities, id),
-        strafe: combat_weapon::aircraft_strafes(rules, obj, entity.veterancy.rank()),
+        strafe: combat_weapon::aircraft_strafes(rules, obj, entity),
         fighter: obj.fighter,
         curley_shuffle: rules.curley_shuffle_for(obj),
         weapon0_rof: weapon0.map_or(0, |weapon| weapon.rof),
@@ -443,7 +442,20 @@ pub(super) fn visit(
             }
         }
         seen.ammo = live_ammo(&world.substrate.entities, id);
-        strike_visit(&facts, code, &seen)
+        if facts.state == 4
+            && code == fire_error::FireError::Ok
+            && facts.strafe
+            && obj.flight_weapons.is_some()
+            && world
+                .flight_panel(id, rules)
+                .is_some_and(|p| p.loaded == crate::sim::world::FlightLoad::Bomb)
+        {
+            // Complete the release and spend its round without the extra
+            // four drops of a strafing run.
+            Visit::to(10, 1)
+        } else {
+            strike_visit(&facts, code, &seen)
+        }
     };
     let (entity, mission) = world.substrate.entities.get_mut_with_mission(id).unwrap();
     mission.set_handler_state(u32::from(visit.state));
@@ -478,7 +490,7 @@ fn kicks_out_passengers(
     let Some((index, entity)) = weapon_index.zip(aircraft) else {
         return true;
     };
-    let Some(weapon) = combat_weapon::weapon_for_index(obj, entity.veterancy.rank(), index)
+    let Some(weapon) = combat_weapon::own_weapon(entity, obj, index, rules)
         .and_then(|record| record.weapon(rules))
     else {
         return true;
@@ -551,8 +563,7 @@ fn strike_target_coords(
 /// scales to 0.
 fn weapon0_speed(rules: &RuleSet, obj: &ObjectType, aircraft: Option<&GameEntity>) -> i32 {
     aircraft
-        .and_then(|entity| combat_weapon::primary_for_tier(obj, entity.veterancy.rank()))
-        .and_then(|name| rules.weapon(name))
+        .and_then(|entity| combat_weapon::own_primary(entity, obj, rules))
         .map_or(0, |weapon| weapon.speed)
 }
 
@@ -690,8 +701,12 @@ fn shoot(
         match act {
             FireAtAct::LevelCourse => {
                 if let Some((bullet, _)) = fired {
-                    let course = level_course(&world.substrate.entities, obj, id, binary_frame);
-                    set_course(&mut world.projectiles, bullet, course);
+                    if let Some(bomb) = world.flight_bomb_run(id, rules) {
+                        world.projectiles.redirect(bullet, bomb.release_velocity());
+                    } else {
+                        let course = level_course(&world.substrate.entities, obj, id, binary_frame);
+                        set_course(&mut world.projectiles, bullet, course);
+                    }
                 }
             }
             FireAtAct::TargetCourse => {

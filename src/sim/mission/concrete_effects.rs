@@ -395,6 +395,69 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             &sim.trigger_runtime,
             prepared.receiver,
         );
+        // Wasm module `TargetChanged`, decision form (`ext_state::control`).
+        let requested = match requested {
+            Some(native) => {
+                let answer = crate::sim::ext_modules::target_changed_ask(
+                    &sim.trigger_runtime,
+                    &sim.substrate.entities,
+                    prepared.receiver,
+                    native,
+                )
+                .and_then(|ask| sim.decide(self.rules, ask).answer);
+                match crate::sim::ext_modules::target_changed_answer(
+                    &sim.substrate.entities,
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    native,
+                    answer,
+                ) {
+                    None => Some(native),
+                    Some(None) => None,
+                    Some(Some(target)) => {
+                        use crate::sim::combat::fire_error::FireError;
+                        let code = sim.selected_weapon_fire_error(
+                            self.rules,
+                            prepared.receiver,
+                            target,
+                            false,
+                        );
+                        // The infiltration arm below sends the receiver to
+                        // the building: [`Self::preflight`] asked this for
+                        // the native target only.
+                        let unreachable = infiltrator_target_building(
+                            &sim.substrate.entities,
+                            &sim.interner,
+                            &sim.house_alliances,
+                            prepared.receiver,
+                            Some(target),
+                            self.rules,
+                        )
+                        .is_some_and(|building| {
+                            !self.destination_available(
+                                &sim.substrate.entities,
+                                &sim.substrate.voxel_anims,
+                                &sim.interner,
+                                &sim.terrain_objects,
+                                &sim.session,
+                                &sim.houses,
+                                sim.map.resolved_terrain.as_ref(),
+                                sim.map.overlay_grid.as_ref(),
+                                prepared.receiver,
+                                Some(NavTargetRef::object(building)),
+                            )
+                        });
+                        let refused = matches!(code, FireError::Illegal | FireError::Cant);
+                        Some(if refused || unreachable {
+                            native
+                        } else {
+                            target
+                        })
+                    }
+                }
+            }
+            None => None,
+        };
         let requested = requested.filter(|_| {
             building_admits_target(
                 &sim.substrate.occupancy,

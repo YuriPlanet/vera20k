@@ -311,6 +311,44 @@ impl SpawnManagerState {
             .chain(self.slots.iter().filter_map(SpawnSlot::spawn))
     }
 
+    /// Empty slot `index` and start regenerating its child.
+    fn regenerate_slot(&mut self, index: usize, frame: i32) {
+        let slot = &mut self.slots[index];
+        slot.spawn = None;
+        slot.state = SpawnSlotState::Regenerating;
+        slot.timer = CdTimer::started(frame, self.regen_rate as i32);
+    }
+
+    /// Regenerate the slot `child` still fills, if any.
+    pub fn release_child(&mut self, child: u64, frame: i32) {
+        if let Some(index) = self.slots.iter().position(|slot| slot.spawn == Some(child)) {
+            self.regenerate_slot(index, frame);
+        }
+    }
+
+    /// Empty slot `index`, which regenerates its child, and answer the slot
+    /// as it was.
+    pub fn vacate_slot(&mut self, index: usize, frame: i32) -> SpawnSlot {
+        let slot = self.slots[index];
+        self.regenerate_slot(index, frame);
+        self.slots[index].is_missile_spawn = false;
+        slot
+    }
+
+    /// `count` more slots, each to get its first child `regen_rate` frames
+    /// after `frame`.
+    pub fn add_regenerating_slots(&mut self, count: usize, frame: i32, regen_rate: u32) {
+        self.slots.extend((0..count).map(|_| SpawnSlot {
+            timer: CdTimer::started(frame, regen_rate as i32),
+            ..SpawnSlot::regenerating(frame, false)
+        }));
+    }
+
+    /// Take the last slot off the pool.
+    pub fn pop_slot(&mut self) -> Option<SpawnSlot> {
+        self.slots.pop()
+    }
+
     /// The ManagerMode (`+0x70`).
     pub fn mode(&self) -> SpawnManagerMode {
         self.mode
@@ -882,12 +920,7 @@ pub fn pointer_expired_arms(host: &mut impl SpawnQuery, expired: u64) -> Option<
         if host.child_health(expired) > 0 && !host.child_tracked(expired) && !missile {
             return None;
         }
-        let manager = host.manager();
-        let regen = manager.regen_rate as i32;
-        let slot = &mut manager.slots[index];
-        slot.spawn = None;
-        slot.state = SpawnSlotState::Regenerating;
-        slot.timer = CdTimer::started(frame, regen);
+        host.manager().regenerate_slot(index, frame);
         return None;
     }
     host.is_owner(expired)

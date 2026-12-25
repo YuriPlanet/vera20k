@@ -70,7 +70,7 @@ const INFANTRY_AIR_SHADOW_FRAME: u16 = 1;
 pub const HARVEST_OVERLAY_IMAGE: &str = "OREGATH";
 
 fn register_effect_anim_frames(
-    needed: &mut HashSet<ShpSpriteKey>,
+    needed: Option<&mut HashSet<ShpSpriteKey>>,
     frame_counts: &mut HashMap<String, u16>,
     anim_type: &str,
     raw_count: u16,
@@ -81,14 +81,16 @@ fn register_effect_anim_frames(
     let count = available_effect_anim_frame_count(raw_count, scheduler_owned, shadow);
     // DrawIt selects the shadow from the physical second half of the SHP.
     // Residency includes that companion without extending animation timing.
-    for frame in 0..raw_count {
-        needed.insert(ShpSpriteKey {
-            palette_context,
-            type_id: anim_type.into(),
-            facing: 0,
-            frame,
-            house_color: HouseColorIndex(0),
-        });
+    if let Some(needed) = needed {
+        for frame in 0..raw_count {
+            needed.insert(ShpSpriteKey {
+                palette_context,
+                type_id: anim_type.into(),
+                facing: 0,
+                frame,
+                house_color: HouseColorIndex(0),
+            });
+        }
     }
     if palette_context != ShpPaletteContext::Particle {
         frame_counts.insert(anim_type.to_ascii_uppercase(), count);
@@ -96,7 +98,8 @@ fn register_effect_anim_frames(
     count
 }
 
-fn effect_anim_shp_candidates(
+/// Animation files in load order for the sprite atlas and placement previews.
+pub fn effect_anim_shp_candidates(
     anim_type: &str,
     art: Option<&ArtRegistry>,
     theater_ext: &str,
@@ -240,15 +243,8 @@ fn scan_building_anim_frame_count(
     theater_ext: &str,
     theater_name: &str,
 ) -> Option<(u16, u16, String)> {
-    let anim_image: String = art_reg.resolve_anim_image_id(anim_type);
-    let candidates: Vec<String> = art_data::effect_shp_candidates(
-        crate::rules::art_data::EffectImageKind::Animation,
-        Some(art_reg),
-        anim_type,
-        &anim_image,
-        theater_ext,
-        theater_name,
-    );
+    let candidates =
+        effect_anim_shp_candidates(anim_type, Some(art_reg), theater_ext, theater_name);
     let (file, data) = find_shp(asset_manager, &candidates)?;
     let raw_count = ShpFile::frame_count_from_bytes(&data).ok()?;
     let count = building_anim_frame_count(raw_count, loop_end);
@@ -1210,7 +1206,7 @@ impl SpriteAtlas {
         let (count, mut on_pages) = (frames.len(), 0);
         // A phone's staging copies of the page uploads, retired a page's
         // worth at a time (`retire_page_upload`).
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "horizon"))]
         let mut staged = 0u64;
         for (id, mut frame) in frames {
             // As the budget draws a frame again (`redraw_page_sprites`): a
@@ -1226,7 +1222,7 @@ impl SpriteAtlas {
                     .add_frame(&gpu, &mut atlas, &id, frame.canvas, &frame.sprite);
             drop(frame);
             if let Some((place, uploaded)) = placed {
-                #[cfg(target_os = "android")]
+                #[cfg(any(target_os = "android", target_os = "horizon"))]
                 if uploaded > 0 {
                     staged += uploaded;
                     if staged >= 32 << 20 {
@@ -1234,7 +1230,7 @@ impl SpriteAtlas {
                         staged = 0;
                     }
                 }
-                #[cfg(not(target_os = "android"))]
+                #[cfg(not(any(target_os = "android", target_os = "horizon")))]
                 let _ = uploaded;
                 if Some(place.page) != self.picture_budget.blank() {
                     on_pages += 1;
@@ -1242,7 +1238,7 @@ impl SpriteAtlas {
                 atlas.frames.insert(id, Some(place));
             }
         }
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "horizon"))]
         if staged > 0 {
             crate::render::picture_zoom::retire_page_upload(device, queue);
         }
@@ -1370,7 +1366,7 @@ impl SpriteAtlas {
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
         on: bool,
-        vxl: impl Fn(&str) -> Option<SharedBytes>,
+        files: impl Fn(&str) -> Option<(SharedBytes, Option<SharedBytes>)>,
         ramps: impl FnOnce() -> Option<Vec<u8>>,
     ) {
         if on && self.hd_voxels.is_none() {
@@ -1386,7 +1382,7 @@ impl SpriteAtlas {
             &mut self.pages,
             &mut self.picture_pages,
             on,
-            vxl,
+            files,
         );
         if added && let Some(ramps) = ramps() {
             batch.write_picture_ramps(queue, &ramps);
@@ -1896,9 +1892,8 @@ fn object_pairs<'a>(
 }
 
 /// The (type, house colour) pairs `objects` draw: each non-voxel object in
-/// its owner's colour, and each active Infantry disguise in its disguise
-/// house's colour. Objects of one type and owner give one pair between them,
-/// at the first.
+/// its owner's colour, plus the alternate appearance of an infantry
+/// disguise or a garrisoned map building. Keep the first of each pair.
 fn entity_pairs<'a>(
     objects: impl Iterator<Item = &'a crate::sim::game_entity_state::GameEntity> + 'a,
     house_colors: &'a HouseColorMap,
@@ -1912,17 +1907,24 @@ fn entity_pairs<'a>(
             // @ 0x00705D70 (branch 0x00705DAB) select its type and house. Keep both
             // images resident across the viewer-dependent cycle, even when
             // no real infantryman supplies that type/colour to the atlas.
-            let disguise = if entity.category() == EntityCategory::Infantry {
+            let alternate = if entity.category() == EntityCategory::Infantry {
                 entity.active_disguise().and_then(|disguise| {
                     Some((
                         disguise.type_id()?,
                         disguise.house().unwrap_or(entity.owner()),
                     ))
                 })
+            } else if entity.category() == EntityCategory::Structure
+                && entity.initial_owner() != entity.owner()
+                && !entity.passenger_role().occupants().is_empty()
+            {
+                // A loaded match may start with the house already occupied.
+                // Its civilian exterior must be available when sight recedes.
+                Some((entity.type_ref(), entity.initial_owner()))
             } else {
                 None
             };
-            [Some((entity.type_ref(), entity.owner())), disguise]
+            [Some((entity.type_ref(), entity.owner())), alternate]
                 .into_iter()
                 .flatten()
         })
@@ -1957,6 +1959,15 @@ pub struct EntityAtlasCoverage<'r> {
     /// renders now ([`crate::render::sprite_atlas_demand`]).
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     pub anim_demand: crate::render::sprite_atlas_demand::AnimDemand,
+}
+
+/// Collect the world animations that can appear without advancing the
+/// scenario. Keep every frame of a live type, including shadow companions.
+/// Cell animations and remapped variants have their own coverage below.
+pub fn static_animation_types(sim: &impl AtlasWorld) -> HashSet<String> {
+    sim.anims()
+        .map(|anim| sim.interner().resolve(anim.type_id()).to_ascii_uppercase())
+        .collect()
 }
 
 impl<'r> EntityAtlasCoverage<'r> {
@@ -3537,6 +3548,7 @@ pub fn build_sprite_atlas(
         cell_palette,
         existing.as_ref(),
         interner,
+        None,
         // A build with no match leaves nothing to growth.
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         &crate::render::sprite_atlas_demand::AnimDemand::default(),

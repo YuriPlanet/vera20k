@@ -25,6 +25,7 @@ use crate::sim::bomb::BombList;
 use crate::sim::combat::world_receiver::{radiation_reaches_building, radiation_reaches_foot};
 use crate::sim::entity_store::{EntitySlot, EntityStore};
 use crate::sim::ext_modules::ExtModules;
+use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionId;
 use crate::sim::mission::authority::rate_epilogue;
@@ -42,7 +43,6 @@ use crate::sim::world::idle_sleep::{IdleSleep, infantry_disturbed, power_note};
 use crate::sim::world::planning::PlanningState;
 #[cfg(debug_assertions)]
 use crate::sim::world::quiet_units::check_quiet;
-use crate::sim::game_entity::GameEntity;
 use crate::sim::world::steady_ai::{
     LOCAL_TICK_CHARGE, LOCAL_TICK_FIRING_COUNTER, LOCAL_TICK_FLASHING, LOCAL_TICK_ROCKING,
     LOCAL_TICK_VOXEL_RECOIL, passive_block_due, planned_local_ticks, steady_visit,
@@ -1440,6 +1440,7 @@ mod tests {
         crate::sim::bomb::bomb_attach(
             &mut sim.substrate,
             &sim.interner,
+            &sim.houses,
             &sim.house_alliances,
             &mut sim.sound_events,
             sim.map.resolved_terrain.as_ref(),
@@ -1531,6 +1532,7 @@ mod tests {
             crate::sim::bomb::bomb_attach(
                 &mut sim.substrate,
                 &sim.interner,
+                &sim.houses,
                 &sim.house_alliances,
                 &mut sim.sound_events,
                 sim.map.resolved_terrain.as_ref(),

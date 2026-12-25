@@ -419,7 +419,6 @@ pub(super) fn fly_crash_fall(
             &map.resolved_terrain,
             id,
             rules,
-            None,
         );
     }
     let Some((entity, status)) = substrate.entities.get_with_status(id) else {

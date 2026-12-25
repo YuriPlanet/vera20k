@@ -53,8 +53,10 @@ struct Instance {
     @location(3) uv_size: vec2f,
     // No `depth` (location 4): fs_main writes frag_depth itself, and WebGL2
     // has room for 15 inputs beside `vertex_index`.
-    @location(5) tint: vec3f,
-    @location(6) alpha: f32,
+    // tint in rgb, alpha in a (one attribute, `SpriteInstance::tint` + `alpha`).
+    @location(5) tint_alpha: vec4f,
+    // `SpriteInstance::affine`: the quad's 2x2 shape about its top left.
+    @location(6) affine: vec4f,
     @location(7) remap_row: u32,
     @location(8) fx_flags: u32,
     @location(9) fx_params: vec4f,
@@ -183,8 +185,7 @@ fn group_vertex(idx: u32, group: GroupInstance) -> VertexOutput {
     let geom = textureLoad(unit_shapes, vec2i(2 * layer + 1, row), 0);
     let rects = textureLoad(unit_shapes, vec2i(8, row), 0);
     var sprite: Instance;
-    sprite.alpha = 1.0;
-    sprite.tint = group.tint;
+    sprite.tint_alpha = vec4f(group.tint, 1.0);
     sprite.remap_row = group.remap_row;
     sprite.fx_params = group.fx_params;
     sprite.z_adjust = group.z_adjust;
@@ -232,7 +233,7 @@ fn voxel_vertex(idx: u32, instance: Instance) -> VertexOutput {
     // Snap the corners to whole world pixels, then scale by the zoom: each
     // world pixel is one zoom-sized block (docs/en/zoom-one-pass.md), the same
     // rounding as the other tactical blitters; at zoom 1 the plain rounding.
-    let pixel_pos: vec2f = world_block_corner(instance.position + local * instance.size
+    let pixel_pos: vec2f = world_block_corner(instance.position + sprite_affine(local * instance.size, instance.affine)
         - camera.camera_pos);
 
     // Convert pixel to clip space (matches batch_shader convention).
@@ -243,13 +244,13 @@ fn voxel_vertex(idx: u32, instance: Instance) -> VertexOutput {
     // frag_depth overrides this.
     out.clip_position = vec4f(clip_x, clip_y, 0.5, 1.0);
     out.atlas_uv = instance.uv_origin + quad_uv[idx] * instance.uv_size;
-    out.tint = instance.tint;
-    out.alpha = instance.alpha;
+    out.tint = instance.tint_alpha.rgb;
+    out.alpha = instance.tint_alpha.a;
     out.remap_row = instance.remap_row;
     out.fx_flags = instance.fx_flags;
     out.fx_params = instance.fx_params;
     out.sinking_row = instance.sinking_row;
-    out.world_pos = instance.position + local * instance.size;
+    out.world_pos = instance.position + sprite_affine(local * instance.size, instance.affine);
     out.rect_top_height = select(
         vec2f(instance.position.y, instance.size.y),
         instance.z_rect,

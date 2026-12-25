@@ -1,7 +1,10 @@
 //! Classic Android battle gestures. One contact stream has one owner until
 //! release. Never press the right button just to pan: a release can deselect,
 //! place an order, or abandon a product, depending on the active UI.
-use super::{DUPLICATE_CONTACT_PX, LONG_PRESS, Pinch, distance, drag_threshold};
+use super::{
+    DUPLICATE_CONTACT_PX, LONG_PRESS, Pinch, TAP_SLOP as SLOP, TWO_FINGER_TAP, distance,
+    drag_threshold,
+};
 use crate::app::input::state::MatchInputState;
 use crate::ui::sidebar::cameo_order::CameoId;
 use crate::util::time::{Duration, Instant};
@@ -15,9 +18,7 @@ type Point = PhysicalPosition<f64>;
 
 /// Distances on the glass in dp. Only camera speed is measured from the
 /// original anchor after recognition: resting the fingers keeps scrolling.
-const SLOP: f64 = 10.0;
 const SCROLL_LIMIT: f64 = 112.0;
-const TAP_TIME: Duration = Duration::from_millis(350);
 const PINCH_GRACE: Duration = Duration::from_millis(50);
 // Leave room for a fingertip at the glass edges and before the sidebar.
 // The command bar already puts the bottom of the field within easy reach.
@@ -501,7 +502,7 @@ impl ClassicTouch {
             if ctx.hit == Hit::Outside
                 || pair.moved
                 || !pair.can_tap
-                || now.saturating_duration_since(pair.joined) > TAP_TIME
+                || now.saturating_duration_since(pair.joined) > TWO_FINGER_TAP
             {
                 return Action::None;
             }

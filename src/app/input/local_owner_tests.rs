@@ -88,7 +88,7 @@ fn saved_current_house_drives_app_fog_and_command_owner_after_load() {
         "the outgoing identity must not survive saved current House replacement"
     );
     let sim = &mut runtime.simulation;
-    assert!(sim.prepare_fog_view_for(&owner));
+    sim.prepare_match_fog_view(&owner, &runtime.resources.rules);
     let viewer = sim.interner().get(&owner).unwrap();
     assert!(sim.fog().is_cell_revealed(viewer, 3, 4));
     assert!(!sim.fog().is_cell_revealed(outgoing, 3, 4));

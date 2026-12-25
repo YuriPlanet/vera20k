@@ -103,6 +103,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
 
     let mut missing_fields = Vec::new();
     let mut removed_fields = Vec::new();
+    let mut rewritten_fields = Vec::new();
     let mut snapshot;
     {
         let (mut decoded, remainder): (GameSnapshot, _) =
@@ -111,6 +112,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
                 previous,
                 &mut missing_fields,
                 &mut removed_fields,
+                &mut rewritten_fields,
             )?;
         if !remainder.is_empty() {
             return Err(MigrationError::TrailingBytes);
@@ -154,46 +156,89 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
         layout: target,
         ..preamble
     })?;
-    // Both edit lists are produced by the successful sequential decoder, in
-    // wire order. Copy every surviving byte once, supplying the bytes each new
-    // field read as and dropping the old manager caches, then append the
-    // stores block.
-    let added: usize = missing_fields.iter().map(|&(_, fill)| fill.len()).sum();
-    let removed: usize = removed_fields.iter().map(|&(_, width)| width).sum();
-    if missing_fields.iter().any(|&(offset, _)| {
-        removed_fields
-            .iter()
-            .any(|&(start, width)| offset > start && offset < start + width)
-    }) {
-        return Err(MigrationError::OverlappingEdits);
+    // Copy every surviving byte once, supplying the bytes each new field read
+    // as, widening fields the old writer stored narrower, and dropping the
+    // old manager caches, then append the stores block.
+    enum Edit<'a> {
+        Insert(usize, &'a [u8]),
+        Remove(usize, usize),
+        Replace(usize, usize, &'a [u8]),
     }
-    missing_fields.sort_by_key(|&(offset, _)| offset);
-    removed_fields.sort_by_key(|&(offset, _)| offset);
+    let mut edits = Vec::new();
+    for &(offset, fill) in &missing_fields {
+        edits.push(Edit::Insert(offset, fill));
+    }
+    for &(offset, width) in &removed_fields {
+        edits.push(Edit::Remove(offset, width));
+    }
+    for field in &rewritten_fields {
+        edits.push(Edit::Replace(field.offset, field.span, &field.replacement));
+    }
+    edits.sort_by_key(|edit| {
+        let (offset, order) = match edit {
+            Edit::Insert(offset, _) => (*offset, 0),
+            Edit::Remove(offset, _) | Edit::Replace(offset, _, _) => (*offset, 1),
+        };
+        (offset, order)
+    });
+    let added = edits
+        .iter()
+        .try_fold(0usize, |total, edit| match edit {
+            Edit::Insert(_, fill) => total.checked_add(fill.len()),
+            _ => Some(total),
+        })
+        .ok_or(MigrationError::OverlappingEdits)?;
+    let removed = removed_fields
+        .iter()
+        .try_fold(0usize, |total, &(_, width)| total.checked_add(width))
+        .ok_or(MigrationError::OverlappingEdits)?;
+    let replaced_old = rewritten_fields
+        .iter()
+        .try_fold(0usize, |total, field| total.checked_add(field.span))
+        .ok_or(MigrationError::OverlappingEdits)?;
+    let replaced_new = rewritten_fields
+        .iter()
+        .try_fold(0usize, |total, field| {
+            total.checked_add(field.replacement.len())
+        })
+        .ok_or(MigrationError::OverlappingEdits)?;
     let capacity = bytes
         .len()
         .checked_sub(removed)
+        .and_then(|length| length.checked_sub(replaced_old))
         .and_then(|length| length.checked_add(added))
+        .and_then(|length| length.checked_add(replaced_new))
         .and_then(|length| length.checked_add(manager_block.len()))
         .ok_or(MigrationError::OverlappingEdits)?;
     let mut converted = Vec::with_capacity(capacity);
     let mut cursor = 0;
-    let mut missing = missing_fields.iter().peekable();
-    let mut removed = removed_fields.iter().peekable();
-    loop {
-        let next_missing = missing.peek().map_or(usize::MAX, |&&(offset, _)| offset);
-        let next_removed = removed.peek().map_or(usize::MAX, |&&(offset, _)| offset);
-        if next_missing == usize::MAX && next_removed == usize::MAX {
-            break;
-        }
-        if next_missing <= next_removed {
-            let &(offset, fill) = missing.next().expect("peeked missing field");
-            converted.extend_from_slice(&bytes[cursor..offset]);
-            converted.extend_from_slice(fill);
-            cursor = offset;
-        } else {
-            let &(offset, width) = removed.next().expect("peeked removed field");
-            converted.extend_from_slice(&bytes[cursor..offset]);
-            cursor = offset + width;
+    for edit in edits {
+        match edit {
+            Edit::Insert(offset, fill) => {
+                if offset < cursor || offset > bytes.len() {
+                    return Err(MigrationError::OverlappingEdits);
+                }
+                converted.extend_from_slice(&bytes[cursor..offset]);
+                converted.extend_from_slice(fill);
+                cursor = offset;
+            }
+            Edit::Remove(offset, width) => {
+                let end = offset
+                    .checked_add(width)
+                    .filter(|&end| offset >= cursor && end <= bytes.len())
+                    .ok_or(MigrationError::OverlappingEdits)?;
+                converted.extend_from_slice(&bytes[cursor..offset]);
+                cursor = end;
+            }
+            Edit::Replace(offset, width, replacement) => {
+                let end = offset
+                    .checked_add(width)
+                    .filter(|&end| offset >= cursor && end <= bytes.len())
+                    .ok_or(MigrationError::OverlappingEdits)?;
+                converted.extend_from_slice(&bytes[cursor..offset]);
+                converted.extend_from_slice(replacement);
+                cursor = end;
+            }
         }
     }
     converted.extend_from_slice(&bytes[cursor..]);
@@ -223,11 +268,13 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
             .ok_or(MigrationError::UnsupportedSource(preamble.layout))?;
         let mut missing_fields = Vec::new();
         let mut removed_fields = Vec::new();
+        let mut rewritten_fields = Vec::new();
         let (_, tail) = save_codec::deserialize_previous_with_removals::<GameSnapshot>(
             &bytes,
             previous,
             &mut missing_fields,
             &mut removed_fields,
+            &mut rewritten_fields,
         )?;
         let body_len = bytes.len() - tail.len();
         bytes.split_off(body_len)

@@ -18,6 +18,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::movement::jumpjet_movement::jumpjet_move_to;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::{FacingClass, ground_pose};
+use crate::sim::spawn_manager::convert_spawn_manager;
 use crate::sim::temporal::temporal_clear_linked_list;
 use crate::sim::world::WorldMap;
 use crate::sim::world::begin_house_removed_from_game;
@@ -222,6 +223,9 @@ impl Simulation {
         // differ in them (retail sets none); the surface keys fire on each
         // shoreline crossing. Effect: the object keeps the old type's values;
         // converting a transport is the visible case, keeping its old capacity.
+        // Of what Phobos also updates, the mind-control, temporal and airstrike
+        // managers, the parasite, the locomotor target, the bomb sight and the
+        // move sound stay the old type's too.
         self.substrate.change_miner_type(id, destination);
         health.apply_in_store(&mut self.substrate.entities, id);
         let shield_idle_anim = crate::sim::shield::convert_shield_for_type_change(
@@ -418,6 +422,20 @@ impl Simulation {
                 },
                 rules,
             );
+        }
+        // Phobos `FootExt::UpdateTypeData` runs once Ares' conversion is
+        // done; Ares alone leaves the slaves, the spawn pool and the Phobos
+        // AttachEffects the old type gave. The effects come last here: an
+        // expire weapon they fire can destroy the object. One that an earlier
+        // conversion's weapon killed stays stored until the frame's deletes
+        // and takes nothing from its new type.
+        if rules.phobos()
+            && !std::ptr::eq(source, destination)
+            && self.substrate.entities.is_object_alive(id)
+        {
+            self.convert_slave_manager(id, destination, rules, effects);
+            convert_spawn_manager(self, id, destination, rules, effects);
+            self.convert_phobos_attach_effects(id, source, destination, rules, effects);
         }
         true
     }

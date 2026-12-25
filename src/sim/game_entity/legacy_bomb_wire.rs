@@ -147,6 +147,7 @@ mod tests {
             always_absent_fields: &[],
             absent_fills: &[],
             removed_fields: &[("GameEntity", &["bomb", "miner", "slave_manager"])],
+            widened_fields: &[],
             absent_variants: &[],
         };
         let house = crate::sim::intern::test_intern("Americans");

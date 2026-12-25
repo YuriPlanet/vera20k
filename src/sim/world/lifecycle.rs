@@ -113,19 +113,12 @@ pub(crate) enum PointerExpiryControl {
     Uninit,
 }
 
-/// Borrowed map authority carried through one synchronous receiver lifecycle
-/// tree, including nested survivor Reveal as well as UnInit. Ordinary entry
-/// points use the Simulation-owned terrain; combat uses this context while
-/// that same terrain is staged outside `Simulation`.
-/// Native clear/repair routines always query the global MapClass: Unit clear
-/// `0x00744210` (RemoveContent `0x0047EA90`, vt+0xF4), Aircraft clear
-/// `0x005F6120` (vtable `0x007E22A4`), Building reservation clear `0x004561F0`,
-/// and Bullet expiry `0x004684E0`. Source: active gamemd.exe bodies and vtables.
-/// An absent resident field during receiver execution is not an empty map.
-/// It holds the frame's effects handle by value, lent for this tree with
+/// What one synchronous receiver lifecycle tree carries, including nested
+/// survivor Reveal as well as UnInit: the match's rules, a reveal's requested
+/// facing, the game-active flag UnInit gives a building's Limbo, and the
+/// frame's effects handle, held by value and lent for this tree with
 /// [`FrameEffects::reborrow`]; a nested call takes [`Self::reborrow`].
 pub struct UninitContext<'a> {
-    terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
     rules: &'a RuleSet,
     requested_facing: Option<u8>,
     limbo_game_active: bool,
@@ -133,11 +126,10 @@ pub struct UninitContext<'a> {
 }
 
 impl<'a> UninitContext<'a> {
-    /// A caller's rules, with no terrain override. Receivers read the
-    /// match's OverlayTypeClass table from these rules ([`Self::registry`]).
+    /// A caller's rules. Receivers read the match's OverlayTypeClass table
+    /// from them ([`Self::registry`]).
     pub const fn new(rules: &'a RuleSet) -> Self {
         Self {
-            terrain: None,
             rules,
             requested_facing: None,
             limbo_game_active: true,
@@ -153,7 +145,6 @@ impl<'a> UninitContext<'a> {
         'a: 'b,
     {
         UninitContext {
-            terrain: self.terrain,
             rules: self.rules,
             requested_facing: self.requested_facing,
             limbo_game_active: self.limbo_game_active,
@@ -168,7 +159,6 @@ impl<'a> UninitContext<'a> {
     /// The same context for one nested call.
     pub fn reborrow(&mut self) -> UninitContext<'_> {
         UninitContext {
-            terrain: self.terrain,
             rules: self.rules,
             requested_facing: self.requested_facing,
             limbo_game_active: self.limbo_game_active,
@@ -197,12 +187,6 @@ impl<'a> UninitContext<'a> {
     /// Scatter entry test). gamemd reads the one global OverlayTypes vector.
     pub(crate) fn registry(&self) -> Option<&'a crate::rules::overlay_types::OverlayTypeRegistry> {
         Some(self.rules.overlay_registry())
-    }
-
-    pub(crate) const fn terrain(
-        &self,
-    ) -> Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid> {
-        self.terrain
     }
 
     pub const fn rules(&self) -> &'a RuleSet {

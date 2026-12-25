@@ -426,7 +426,11 @@ fn native_world(input: &serde_json::Value, rules: &RuleSet) -> NativeWorld {
             };
             let owner = format!("house{}", techno["house"].as_u64().unwrap_or(0));
             let id = spawn(&mut sim, rules, kind, &owner, 10 + 4 * n as u16, 10);
-            let (entity, status) = sim.substrate.entities.get_mut_with_status_for_test(id).unwrap();
+            let (entity, status) = sim
+                .substrate
+                .entities
+                .get_mut_with_status_for_test(id)
+                .unwrap();
             if let Some(location) = techno["location"].as_array() {
                 let axis = |i: usize| location[i].as_i64().unwrap() as i32;
                 entity.position.set_rx_for_test((axis(0) / 256) as u16);
@@ -514,6 +518,7 @@ fn check_world_case(case: &NativeBombCase, name: &str, section: &str, delay: i32
             bomb_attach_for_test(
                 &mut sim.substrate,
                 &sim.interner,
+                &sim.houses,
                 &sim.house_alliances,
                 &mut sim.sound_events,
                 sim.map.resolved_terrain.as_ref(),
@@ -626,11 +631,7 @@ fn check_world_case(case: &NativeBombCase, name: &str, section: &str, delay: i32
         }
         "defuse" => {
             let carrier = ids[1];
-            bomb_defuse_for_test(
-                &mut sim.sound_events,
-                &mut sim.bombs,
-                carrier,
-            );
+            bomb_defuse_for_test(&mut sim.sound_events, &mut sim.bombs, carrier);
             assert!(bomb(&sim, carrier).is_none(), "{name}");
             assert!(!sim.bombs.carriers.contains(&carrier), "{name}");
         }
@@ -866,6 +867,7 @@ fn retail_fire_once_defuse_releases_target_and_carrier() {
     bomb_attach_for_test(
         &mut sim.substrate,
         &sim.interner,
+        &sim.houses,
         &sim.house_alliances,
         &mut sim.sound_events,
         sim.map.resolved_terrain.as_ref(),
@@ -889,7 +891,10 @@ fn retail_fire_once_defuse_releases_target_and_carrier() {
     ));
     run_until(&mut sim, rules, &grid, 100, |sim| bomb(sim, tank).is_none())
         .expect("the stock kit defuses the friendly tank");
-    assert_eq!(sim.substrate.entities.health(tank).unwrap().current(), health);
+    assert_eq!(
+        sim.substrate.entities.health(tank).unwrap().current(),
+        health
+    );
     assert!(!bomb_carriers(&sim.bombs).contains(&tank));
     assert!(sim.substrate.entities.attack_target_of(engineer).is_none());
 }
@@ -929,6 +934,7 @@ fn a_bomb_survives_a_snapshot() {
     bomb_attach_for_test(
         &mut sim.substrate,
         &sim.interner,
+        &sim.houses,
         &sim.house_alliances,
         &mut sim.sound_events,
         sim.map.resolved_terrain.as_ref(),
@@ -1184,6 +1190,7 @@ fn ares_death_bombs_wait_for_their_carrier_and_resist_engineers() {
     bomb_attach(
         &mut sim.substrate,
         &sim.interner,
+        &sim.houses,
         &sim.house_alliances,
         &mut sim.sound_events,
         sim.map.resolved_terrain.as_ref(),
@@ -1197,6 +1204,7 @@ fn ares_death_bombs_wait_for_their_carrier_and_resist_engineers() {
     bomb_attach(
         &mut sim.substrate,
         &sim.interner,
+        &sim.houses,
         &sim.house_alliances,
         &mut sim.sound_events,
         sim.map.resolved_terrain.as_ref(),
@@ -1253,7 +1261,11 @@ fn ares_death_bombs_wait_for_their_carrier_and_resist_engineers() {
         !bomb_carriers(&sim.bombs).contains(&enemy),
         "gone off with it"
     );
-    assert_eq!(sim.substrate.entities.health(engineer).unwrap().current(), 0, "the blast");
+    assert_eq!(
+        sim.substrate.entities.health(engineer).unwrap().current(),
+        0,
+        "the blast"
+    );
 }
 
 /// A sold building's bomb goes off (IvanBomb.DetonateOnSell, on by default;
@@ -1270,6 +1282,7 @@ fn ares_a_sold_buildings_bomb_goes_off() {
     bomb_attach_for_test(
         &mut sim.substrate,
         &sim.interner,
+        &sim.houses,
         &sim.house_alliances,
         &mut sim.sound_events,
         sim.map.resolved_terrain.as_ref(),
@@ -1283,7 +1296,10 @@ fn ares_a_sold_buildings_bomb_goes_off() {
         &mut sim, &rules, sold
     ));
     assert!(bomb_carriers(&sim.bombs).is_empty());
-    assert!(sim.substrate.entities.health(tank).unwrap().current() < 1000, "the blast");
+    assert!(
+        sim.substrate.entities.health(tank).unwrap().current() < 1000,
+        "the blast"
+    );
 }
 
 /// Ares BombClass_GetCurrentFrame (100568C0) over a 13-frame image: six

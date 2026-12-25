@@ -966,6 +966,50 @@ impl LeftSupportPowerScale {
     }
 }
 
+/// `[VERA] ChatBoxTopLeft=`: what the original top-left message area shows
+/// while the experimental chat box is on. Client presentation only.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ChatBoxTopLeft {
+    /// Only system messages; chat goes to the chat box (default).
+    #[default]
+    SystemOnly,
+    /// Every message, as without the chat box.
+    Classic,
+    /// Nothing; the chat box carries every message.
+    Hidden,
+}
+
+impl ChatBoxTopLeft {
+    pub const CHOICES: [Self; 3] = [Self::SystemOnly, Self::Classic, Self::Hidden];
+
+    pub fn from_ini_value(value: &str) -> Self {
+        let value = value.trim();
+        if value.eq_ignore_ascii_case("classic") {
+            Self::Classic
+        } else if value.eq_ignore_ascii_case("hidden") {
+            Self::Hidden
+        } else {
+            Self::SystemOnly
+        }
+    }
+
+    pub const fn ini_value(self) -> &'static str {
+        match self {
+            Self::SystemOnly => "system",
+            Self::Classic => "classic",
+            Self::Hidden => "hidden",
+        }
+    }
+
+    pub fn label(self) -> String {
+        crate::i18n::tr(match self {
+            Self::SystemOnly => "VERA:ChatBoxTopLeftSystem",
+            Self::Classic => "VERA:ChatBoxTopLeftClassic",
+            Self::Hidden => "VERA:ChatBoxTopLeftHidden",
+        })
+    }
+}
+
 /// The page's lists. Each list's rows, face and picks come from
 /// `OptionsDialogState::shell_list`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1007,6 +1051,9 @@ pub enum LauncherComboId {
     LeftSupportPowerLayout,
     /// Experimental: cameo icon scale for the Left Support Powers sidebar (`75%` / `100%`).
     LeftSupportPowerScale,
+    /// Experimental: what the top-left message area shows while the chat box
+    /// is on (`[VERA] ChatBoxTopLeft=`).
+    ChatBoxTopLeft,
     /// Player-installed co-pilot client module (`[VERA] Copilot=`, `Copilots/`).
     Copilot,
 }
@@ -1074,6 +1121,20 @@ pub fn clamp_wheel_zoom_smoothness(value: i32) -> u8 {
     ) as u8
 }
 
+/// EVA Notification Compensation throttle level (`[VERA]
+/// EvaNotificationCompensation=`, 0 = Off, 1 = Low, 2 = Medium, 3 = High).
+pub const EVA_NOTIFICATION_COMPENSATION_MIN: u8 = 0;
+pub const EVA_NOTIFICATION_COMPENSATION_MAX: u8 = 3;
+pub const EVA_NOTIFICATION_COMPENSATION_DEFAULT: u8 = 0;
+
+/// Clamp a `[VERA] EvaNotificationCompensation=` integer into the supported range.
+pub fn clamp_eva_notification_compensation(value: i32) -> u8 {
+    value.clamp(
+        i32::from(EVA_NOTIFICATION_COMPENSATION_MIN),
+        i32::from(EVA_NOTIFICATION_COMPENSATION_MAX),
+    ) as u8
+}
+
 /// The sliders, in [`LauncherOptionsValues::positions`] order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LauncherTrackbarId {
@@ -1095,6 +1156,8 @@ pub enum LauncherTrackbarId {
     PlacementOffsetX,
     #[cfg(target_os = "android")]
     PlacementOffsetY,
+    /// EVA Notification Compensation accessibility throttle (`0..=3`, `0` = Off).
+    EvaNotificationCompensation,
     /// The in-game menu's Game Speed, the slider of gamemd's Game Controls
     /// (`0xBBB` control `0x529`). The profile pack leaves it out: the menu
     /// sets it up with [`OptionsDialogState::set_in_game_controls`] and
@@ -1121,6 +1184,12 @@ impl LauncherTrackbarId {
                 "TXT_FAST",
                 "TXT_FASTER",
                 "TXT_FASTEST",
+            ],
+            Self::EvaNotificationCompensation => &[
+                "VERA:EvaNotificationCompensationOff",
+                "VERA:EvaNotificationCompensationLow",
+                "VERA:EvaNotificationCompensationMedium",
+                "VERA:EvaNotificationCompensationHigh",
             ],
             _ => &[],
         }
@@ -1255,12 +1324,14 @@ pub enum LauncherCheckboxId {
     ShowStringKeys,
     /// VERA's `[EndGameScreens]` stages, each read when a match ends: the
     /// score page's picture, its music, and waiting for a beaten commander's
-    /// losing clip.
+    /// losing clip. They need a mod's or map's data, so only VERA.INI sets
+    /// them ([`Self::ini_only`]).
     CustomEndGameBanner,
     CustomEndGameScore,
     CustomEndGameMovie,
     /// A mod's or map's computer commanders play their clips in the radar in
-    /// skirmish (`docs/en/ini-commander-personalities.md`).
+    /// skirmish (`docs/en/ini-commander-personalities.md`). Set in VERA.INI
+    /// ([`Self::ini_only`]).
     CommanderFeedback,
     DetailedEvaText,
     /// Quick status rows (repair/reload countdowns today, more later).
@@ -1303,6 +1374,12 @@ pub enum LauncherCheckboxId {
     /// Experimental: draw the local player's build area perimeter while
     /// placing a building (`[VERA] BuildPerimeter=`), default on.
     BuildPerimeter,
+    /// Experimental: a tabbed chat box at the bottom left during matches
+    /// (`[VERA] ChatBox=`), under `ExperimentalMaster`, default off.
+    ChatBox,
+    /// Experimental: draw a translucent preview of the selected building while
+    /// placing (`[VERA] PlacementPreview=`), default off.
+    PlacementPreview,
     /// `[VERA] SkirmishCheats=`: allow offline cheat codes and the in-game
     /// Cheat Panel in offline Skirmish and Campaign. Default off; never
     /// admitted in online matches or replays.
@@ -1329,6 +1406,20 @@ impl LauncherCheckboxId {
                 | Self::LeftSupportPowerBar
                 | Self::LeftSupportPowerNumbers
                 | Self::BuildPerimeter
+                | Self::ChatBox
+                | Self::PlacementPreview
+        )
+    }
+
+    /// Whether only VERA.INI (or a Play Profile file) sets it: these do
+    /// nothing without a mod's or map's own data, so no menu shows them.
+    pub const fn ini_only(self) -> bool {
+        matches!(
+            self,
+            Self::CustomEndGameBanner
+                | Self::CustomEndGameScore
+                | Self::CustomEndGameMovie
+                | Self::CommanderFeedback
         )
     }
 
@@ -1365,7 +1456,8 @@ impl Setting {
     /// Whether this build exposes it in Options and desktop settings: the browser
     /// build has no VSync, High Refresh Rate or HD Map Previews, only Windows has
     /// a Graphics API to pick, and co-pilot/automation controls stay hidden from
-    /// the UI while Wasm and VERA.INI support remain active in the backend.
+    /// the UI while Wasm and VERA.INI support remain active in the backend. The
+    /// [`LauncherCheckboxId::ini_only`] boxes are hidden the same way.
     pub const fn available(self) -> bool {
         match self {
             Self::Checkbox(
@@ -1376,6 +1468,7 @@ impl Setting {
             Self::Checkbox(LauncherCheckboxId::HdMapPreviews) => HAS_HD_MAP_PREVIEWS,
             Self::List(LauncherComboId::Copilot)
             | Self::Checkbox(LauncherCheckboxId::AutomationAllowed) => false,
+            Self::Checkbox(id) => !id.ini_only(),
             _ => true,
         }
     }
@@ -1516,6 +1609,11 @@ pub const ROWS: &[Row] = {
         ),
         row!(Interface, Checkbox(DetailedEvaText), "DetailedEvaText"),
         row!(Interface, Checkbox(ConvenienceHelp), "ConvenienceHelp"),
+        row!(
+            Interface,
+            Slider(EvaNotificationCompensation),
+            "EvaNotificationCompensation"
+        ),
         row!(Audio, List(AudioOutput), "AudioOutput"),
         row!(
             Audio,
@@ -1587,6 +1685,7 @@ pub const ROWS: &[Row] = {
             "ExperimentalMaster"
         ),
         row!(Experimental, Checkbox(BuildPerimeter), "BuildPerimeter"),
+        row!(Experimental, Checkbox(PlacementPreview), "PlacementPreview"),
         row!(Experimental, Checkbox(SidebarSixTabs), "SidebarSixTabs"),
         row!(Experimental, Checkbox(PerFactoryQueues), "PerFactoryQueues"),
         #[cfg(target_os = "android")]
@@ -1615,6 +1714,8 @@ pub const ROWS: &[Row] = {
             Checkbox(LeftSupportPowerNumbers),
             "LeftSupportPowerNumbers"
         ),
+        row!(Experimental, Checkbox(ChatBox), "ChatBox"),
+        row!(Experimental, List(ChatBoxTopLeft), "ChatBoxTopLeft"),
         // The caption is the in-game menu's own; the help retail's for the Game
         // Options speed slider.
         row!(
@@ -1731,6 +1832,7 @@ pub enum LauncherOptionsEvent {
     FontSelected(ClientFont),
     LeftSupportPowerLayoutSelected(LeftSupportPowerLayout),
     LeftSupportPowerScaleSelected(LeftSupportPowerScale),
+    ChatBoxTopLeftSelected(ChatBoxTopLeft),
     DisplaySelected(DisplayTarget),
     /// The Output Device list's pick: a device id, empty for the system
     /// default. Both outputs move to it at once.
@@ -1751,6 +1853,8 @@ pub enum LauncherOptionsEvent {
     WheelZoomStepChanged(u8),
     /// Wheel zoom spring smoothness (`0..=10`).
     WheelZoomSmoothnessChanged(u8),
+    /// EVA Notification Compensation throttle level (`0..=3`).
+    EvaNotificationCompensationChanged(u8),
     #[cfg(target_os = "android")]
     PlacementOffsetChanged([i32; 2]),
     ScorePreview(f32),
@@ -1816,6 +1920,7 @@ pub struct LauncherOptionsValues {
     pub font: ClientFont,
     pub left_support_power_layout: LeftSupportPowerLayout,
     pub left_support_power_scale: LeftSupportPowerScale,
+    pub chat_box_top_left: ChatBoxTopLeft,
     /// Whether the running mod brings an HD art pack: without one the list
     /// offers only Off and its help names what it needs.
     pub hd_look_available: bool,
@@ -1880,6 +1985,7 @@ impl Default for LauncherOptionsValues {
             font: ClientFont::default(),
             left_support_power_layout: LeftSupportPowerLayout::default(),
             left_support_power_scale: LeftSupportPowerScale::default(),
+            chat_box_top_left: ChatBoxTopLeft::default(),
             hd_look_available: false,
         }
     }
@@ -2059,6 +2165,7 @@ impl OptionsDialogState {
             Slider::HouseColorStrength,
             Slider::WheelZoomStep,
             Slider::WheelZoomSmoothness,
+            Slider::EvaNotificationCompensation,
         ] {
             values[id] = values[id].min(id.maximum());
         }
@@ -2085,7 +2192,7 @@ impl OptionsDialogState {
             pending_events: Vec::new(),
             pending_result: None,
             category: Category::ALL[0],
-            menu_plan: crate::util::play_profiles::MenuPlan::full(),
+            menu_plan: crate::util::play_profiles::MenuPlan::standard(),
             profile_choices: Vec::new(),
             has_installed_mods: true,
             pending_update_check: false,
@@ -2384,6 +2491,9 @@ impl OptionsDialogState {
                             position + WHEEL_ZOOM_SMOOTHNESS_MIN,
                         )
                     }
+                    LauncherTrackbarId::EvaNotificationCompensation => {
+                        LauncherOptionsEvent::EvaNotificationCompensationChanged(position)
+                    }
                     _ => return,
                 }
             }
@@ -2406,6 +2516,8 @@ impl OptionsDialogState {
         match id {
             #[cfg(target_os = "android")]
             LauncherCheckboxId::ClassicTouch => !self.values[LauncherCheckboxId::TouchControls],
+            #[cfg(target_os = "android")]
+            LauncherCheckboxId::TouchCameraStick => self.values[LauncherCheckboxId::TouchControls],
             LauncherCheckboxId::LeftSupportPowerNumbers => {
                 self.values[LauncherCheckboxId::ExperimentalMaster]
                     && self.values[LauncherCheckboxId::LeftSupportPowerBar]
@@ -2422,6 +2534,10 @@ impl OptionsDialogState {
             LauncherComboId::LeftSupportPowerLayout | LauncherComboId::LeftSupportPowerScale => {
                 self.values[LauncherCheckboxId::ExperimentalMaster]
                     && self.values[LauncherCheckboxId::LeftSupportPowerBar]
+            }
+            LauncherComboId::ChatBoxTopLeft => {
+                self.values[LauncherCheckboxId::ExperimentalMaster]
+                    && self.values[LauncherCheckboxId::ChatBox]
             }
             _ => true,
         }
@@ -2472,6 +2588,7 @@ impl OptionsDialogState {
             E::FontSelected(font) => v.font = *font,
             E::LeftSupportPowerLayoutSelected(layout) => v.left_support_power_layout = *layout,
             E::LeftSupportPowerScaleSelected(scale) => v.left_support_power_scale = *scale,
+            E::ChatBoxTopLeftSelected(choice) => v.chat_box_top_left = *choice,
             E::DisplaySelected(display) if *display == self.display => return,
             E::DisplaySelected(display) => self.display = display.clone(),
             E::AudioOutputSelected(id) if *id == self.audio_output => return,
@@ -2828,6 +2945,20 @@ mod tests {
         assert!(state.shell_checkbox_checked(C::LeftSupportPowerNumbers));
         assert!(!state.checkbox_enabled(C::LeftSupportPowerNumbers));
         assert!(!state.combo_enabled(LauncherComboId::LeftSupportPowerLayout));
+        // The chat box follows the master switch; its top-left list needs both
+        // the master switch and the chat box, and keeps its pick.
+        assert!(!state.shell_checkbox_checked(C::ChatBox), "default off");
+        assert!(!state.checkbox_enabled(C::ChatBox));
+        assert!(!state.combo_enabled(LauncherComboId::ChatBoxTopLeft));
+        state.set_checkbox(C::ExperimentalMaster, true);
+        assert!(state.checkbox_enabled(C::ChatBox));
+        assert!(!state.combo_enabled(LauncherComboId::ChatBoxTopLeft));
+        state.set_checkbox(C::ChatBox, true);
+        assert!(state.combo_enabled(LauncherComboId::ChatBoxTopLeft));
+        state.set_checkbox(C::ExperimentalMaster, false);
+        assert!(state.shell_checkbox_checked(C::ChatBox), "the tick stays");
+        assert!(!state.checkbox_enabled(C::ChatBox));
+        assert!(!state.combo_enabled(LauncherComboId::ChatBoxTopLeft));
     }
 
     /// Every control is on exactly one page of the column or the in-game
@@ -2845,12 +2976,19 @@ mod tests {
         let count = |kind: fn(&Setting) -> bool| placed.iter().filter(|s| kind(s)).count();
         let boxes = LauncherCheckboxId::COUNT
             // AutomationAllowed stays in LauncherCheckboxId for VERA.INI persistence
-            // while remaining hidden from the Options UI.
+            // while remaining hidden from the Options UI, as do the three end-game
+            // switches and Commander Clips.
             - 1
+            - 4
             - 2 * usize::from(!HAS_VSYNC)
             - usize::from(!HAS_HD_MAP_PREVIEWS);
         assert_eq!(count(|s| matches!(s, Setting::Checkbox(_))), boxes);
         assert!(!placed.contains(&Setting::Checkbox(LauncherCheckboxId::AutomationAllowed)));
+        assert!(
+            !placed
+                .iter()
+                .any(|s| matches!(s, Setting::Checkbox(id) if id.ini_only()))
+        );
         assert!(!placed.contains(&Setting::List(LauncherComboId::Copilot)));
         assert!(
             !Category::Extensions
@@ -2866,10 +3004,10 @@ mod tests {
         );
         assert_eq!(
             count(|s| matches!(s, Setting::List(_))),
-            // Thirteen common lists, including Font, HD Art, and Left Support Power
-            // bar layout & scale, plus the platform-dependent Graphics API and
-            // Output Device lists.
-            13 + usize::from(HAS_GRAPHICS_API) + usize::from(HAS_AUDIO_OUTPUT)
+            // Fourteen common lists, including Font, HD Art, Left Support Power
+            // bar layout & scale and the chat box's top-left messages, plus the
+            // platform-dependent Graphics API and Output Device lists.
+            14 + usize::from(HAS_GRAPHICS_API) + usize::from(HAS_AUDIO_OUTPUT)
         );
         for (index, setting) in placed.iter().enumerate() {
             assert!(!placed[index + 1..].contains(setting), "{setting:?}");
@@ -2881,5 +3019,21 @@ mod tests {
                 "{setting:?}"
             );
         }
+    }
+
+    #[test]
+    fn eva_notification_compensation_slider_emits_its_level() {
+        let mut dialog = state(true);
+        for level in 1..=3 {
+            dialog.set_trackbar_position(LauncherTrackbarId::EvaNotificationCompensation, level);
+        }
+        assert_eq!(
+            dialog.drain_output().events,
+            vec![
+                LauncherOptionsEvent::EvaNotificationCompensationChanged(1),
+                LauncherOptionsEvent::EvaNotificationCompensationChanged(2),
+                LauncherOptionsEvent::EvaNotificationCompensationChanged(3),
+            ]
+        );
     }
 }

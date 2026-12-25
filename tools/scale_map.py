@@ -69,6 +69,12 @@ IFV firing an `Airburst=yes` projectile, each beside a high-strength Neutral
 target. The parent projectile uses the Dreadnought missile voxel (`DMISL`) and
 the child is a Kirov bomb (`ZBOMB`) with an elite Kirov (`KTSTLEXP`) explosion;
 see `tests/maps/phobos-airburst-splits.md`.
+
+`--dropship` (with exactly two starts) writes the Tiberian Sun dropship
+loadout scene: `[Basic] StartingDropships=2` with a short unit list, its
+maximums and a separate budget, one `IsDropship=yes` aircraft, its team and two
+timed reinforcement triggers. Its committed entry is `tests/maps/dropship.map`;
+see `tests/maps/dropship.md` and `docs/en/dropship-loadout.md`.
 """
 
 import argparse
@@ -254,6 +260,7 @@ def build_map(
     ore_spawners: bool = False,
     power_plant_enhancers: bool = False,
     airburst_splits: bool = False,
+    dropship: bool = False,
 ) -> str:
     if cell_array_width is None:
         cell_array_width = 512 if size <= 256 else 1024
@@ -294,6 +301,13 @@ def build_map(
     if airburst_splits and (battle is not None or airstrike or radiation or sw_sidebar
                             or ore_spawners or power_plant_enhancers):
         raise ValueError('an airburst-splits map cannot also be another scene')
+    if airburst_splits and dropship:
+        raise ValueError('an airburst-splits map and a dropship map cannot both be specified')
+    if dropship and starts != 2:
+        raise ValueError('a dropship map needs exactly two starts')
+    if dropship and (battle is not None or airstrike or radiation or sw_sidebar
+                     or ore_spawners or power_plant_enhancers or airburst_splits):
+        raise ValueError('a dropship map cannot also be another scene')
     cells = bytearray()
     for y in range(1, 2 * size):
         for x in range(1, 2 * size):
@@ -770,6 +784,116 @@ PowerPlantEnhancer.Amount=100
 PowerPlantEnhancer.Factor=2.0
 PowerPlantEnhancer.MaxCount=2
 '''
+    dropship_text, basic_extra = '', ''
+    if dropship:
+        sx, sy = start_cells[0]
+        # Each start gets its own team, landing six cells right of that start:
+        # a skirmish or online match seats either player at either start.
+        # Action 7 creates the team at its TeamType waypoint, so both come in
+        # from the neutral top edge (waypoint 10), never over a base. Waypoints
+        # 0-7 are start positions, so the scene's own cells are 8 and up.
+        landings = [(x + 6, y) for x, y in start_cells]
+        entry = ((size + 4) // 2, (size + 4) // 2)
+        if not all(in_diamond(size, *cell) for cell in [*landings, entry]):
+            raise ValueError('dropship scene needs six clear cells right of each start')
+        name = 'VERA Dropship Loadout Test'
+        home_cell = 'HomeCell=0\n'
+        battle_waypoints = {8: landings[0], 9: landings[1], 10: entry}
+        basic_extra = ('StartingDropships=2\n'
+                       'AllowableUnits=E1,E2,GGI,MTNK,HTNK,FV\n'
+                       'AllowableUnitMaximums=3,3,2\n'
+                       'DropshipLoadout.Money=6000\n')
+        dropship_text = f'''
+[Header]
+Width={2 * size}
+Height={2 * size}
+StartX={sx}
+StartY={sy}
+NumberStartingPoints=2
+
+[Units]
+0=<human player>,AMCV,256,{sx - 6},{sy},64,Guard,None,0,-1,0,-1,1,0
+
+[AircraftTypes]
+90=VDROP
+
+[VDROP]
+Name=Dropship
+Image=SHAD
+Strength=600
+Armor=heavy
+Speed=14
+Passengers=5
+SizeLimit=20
+IsDropship=yes
+Landable=yes
+MovementZone=Fly
+Locomotor={{4A582746-9839-11D1-B709-00A024DDAFD1}}
+PipScale=Passengers
+TechLevel=-1
+Cost=0
+
+[TaskForces]
+0=TFDS
+
+[TFDS]
+Name=Dropship
+0=1,VDROP
+
+[ScriptTypes]
+0=SCDS
+1=SCDB
+
+[SCDS]
+Name=Dropship landing A
+0=3,8
+1=8,8
+
+[SCDB]
+Name=Dropship landing B
+0=3,9
+1=8,9
+
+[TeamTypes]
+0=TTDS
+1=TTDB
+
+[TTDS]
+Name=Dropship A
+House=<Player @ A>
+TaskForce=TFDS
+Script=SCDS
+Waypoint=K
+Max=5
+Priority=5
+TransportsReturnOnUnload=yes
+
+[TTDB]
+Name=Dropship B
+House=<Player @ B>
+TaskForce=TFDS
+Script=SCDB
+Waypoint=K
+Max=5
+Priority=5
+TransportsReturnOnUnload=yes
+
+[Triggers]
+RDS1=X,<none>,Dropship 1,0,1,1,1,0
+RDS2=X,<none>,Dropship 2,0,1,1,1,0
+
+[Events]
+RDS1=1,13,0,3
+RDS2=1,13,0,40
+
+[Actions]
+RDS1=2,7,1,TTDS,0,0,0,0,A,7,1,TTDB,0,0,0,0,A
+RDS2=2,7,1,TTDS,0,0,0,0,A,7,1,TTDB,0,0,0,0,A
+
+[Tags]
+GDS1=0,Dropship 1,RDS1
+GDS2=0,Dropship 2,RDS2
+'''
     airburst_text = ''
     if airburst_splits:
         sx, sy = start_cells[0]
@@ -973,7 +1097,8 @@ WeaponShakeYhi=6
 IsLocalShake=yes
 '''
     if (cell_array_width > 512 and not airstrike and not radiation and not sw_sidebar
-            and not ore_spawners and not power_plant_enhancers and not airburst_splits):
+            and not ore_spawners and not power_plant_enhancers and not airburst_splits
+            and not dropship):
         name = f'Large Size {size}x{size} - {len(start_cells)} Starts'
     waypoints = '\n'.join(
         f'{index}={ry * 1000 + rx}'
@@ -985,7 +1110,7 @@ IsLocalShake=yes
     margin = 4
     return f'''[Basic]
 Name={name}
-{home_cell}{max_players}{fog_off}NewINIFormat=4
+{home_cell}{basic_extra}{max_players}{fog_off}NewINIFormat=4
 MultiplayerOnly=1
 Official=no
 
@@ -1013,7 +1138,7 @@ Level=0.032
 
 [IsoMapPack5]
 {pack_lzo(bytes(cells))}
-{battle_text}{airstrike_text}{radiation_text}{ore_spawners_text}{sidebar_text}{enhancer_text}{airburst_text}'''
+{battle_text}{airstrike_text}{radiation_text}{ore_spawners_text}{sidebar_text}{enhancer_text}{airburst_text}{dropship_text}'''
 
 
 def main() -> None:
@@ -1037,6 +1162,8 @@ def main() -> None:
                         help='with exactly two starts: the Phobos power-plant-enhancer scene')
     parser.add_argument('--airburst-splits', action='store_true',
                         help='with exactly two starts: the Phobos airburst and splits scene')
+    parser.add_argument('--dropship', action='store_true',
+                        help='with exactly two starts: the dropship loadout scene')
     parser.add_argument('--cell-array-width', type=int, choices=(512, 1024), default=None,
                         help='overlay encoding width (default: select from map Size)')
     parser.add_argument('--ore-fields', type=int, default=1,
@@ -1079,6 +1206,12 @@ def main() -> None:
             args.battle is not None or args.airstrike or args.radiation or args.sw_sidebar
             or args.ore_spawners or args.power_plant_enhancers):
         parser.error('--airburst-splits cannot be combined with another scene')
+    if args.airburst_splits and args.dropship:
+        parser.error('--airburst-splits and --dropship cannot both be specified')
+    if args.dropship and (args.starts != 2 or args.battle is not None or args.airstrike
+                          or args.radiation or args.sw_sidebar or args.ore_spawners
+                          or args.power_plant_enhancers or args.airburst_splits):
+        parser.error('--dropship needs exactly two starts and no other scene')
     args.output.parent.mkdir(parents=True, exist_ok=True)
     # Explicit LF: the map is committed and regenerated byte-identically, so
     # the writer must not follow the host platform's newline translation.
@@ -1096,6 +1229,7 @@ def main() -> None:
             ore_spawners=args.ore_spawners,
             power_plant_enhancers=args.power_plant_enhancers,
             airburst_splits=args.airburst_splits,
+            dropship=args.dropship,
         ),
         encoding='ascii',
         newline='\n',

@@ -37,14 +37,18 @@ struct Camera {
 // (column), the columns a left-edge body's z-shape pointer trails by.
 @group(2) @binding(1) var t_zshape_skips: texture_2d<u32>;
 
+const Z_GRADIENT_YARD_PAD_SHIFT: u32 = 16u;
+
 struct Instance {
     @location(0) position: vec2f,
     @location(1) size: vec2f,
     @location(2) uv_origin: vec2f,
     @location(3) uv_size: vec2f,
     @location(4) depth: f32,
-    @location(5) tint: vec3f,
-    @location(6) alpha: f32,
+    // tint in rgb, alpha in a (one attribute, `SpriteInstance::tint` + `alpha`).
+    @location(5) tint_alpha: vec4f,
+    // `SpriteInstance::affine`: the quad's 2x2 shape about its top left.
+    @location(6) affine: vec4f,
     @location(7) remap_row: u32,
     @location(8) fx_flags: u32,
     @location(9) fx_params: vec4f,
@@ -91,7 +95,7 @@ fn shp_vertex(idx: u32, instance: Instance) -> VertexOutput {
     // Snap the corners to whole world pixels, then scale by the zoom: each
     // world pixel is one zoom-sized block (docs/en/zoom-one-pass.md), the same
     // rounding as the other tactical blitters; at zoom 1 the plain rounding.
-    let pixel_pos: vec2f = world_block_corner(instance.position + local * instance.size
+    let pixel_pos: vec2f = world_block_corner(instance.position + sprite_affine(local * instance.size, instance.affine)
         - camera.camera_pos);
 
     let clip_x: f32 = (pixel_pos.x / camera.screen_size.x) * 2.0 - 1.0;
@@ -107,12 +111,12 @@ fn shp_vertex(idx: u32, instance: Instance) -> VertexOutput {
         let inset = max(instance.zshape_origin - round(instance.position), vec2f(0.0));
         output.uv += inset * instance.uv_size / max(instance.size, vec2f(1.0));
     }
-    output.tint = instance.tint;
-    output.alpha = instance.alpha;
+    output.tint = instance.tint_alpha.rgb;
+    output.alpha = instance.tint_alpha.a;
     output.fx_flags = instance.fx_flags;
     output.fx_params = instance.fx_params;
     output.source_rect = vec4f(instance.uv_origin, instance.uv_size);
-    output.world_pos = instance.position + local * instance.size;
+    output.world_pos = instance.position + sprite_affine(local * instance.size, instance.affine);
     output.rect = vec4f(instance.position, instance.size);
     output.z_adjust = instance.z_adjust;
     output.z_gradient = instance.z_gradient;
@@ -225,6 +229,16 @@ fn native_candidate(input: VertexOutput) -> i32 {
                 let texel: vec2i = vec2i(index % dims.x, index / dims.x);
                 shape_delta = i32(textureLoad(t_zshape, texel, 0).r * 255.0 + 0.5) - 128;
             }
+            // Only the read-only pad overlay has columns. Its two front edges
+            // span ten half-tiles including the neighbouring cliffs' overhang.
+            let columns = input.z_gradient >> Z_GRADIENT_YARD_PAD_SHIFT;
+            if (columns != 0u) {
+                let x = canvas.x - dims.x / 2 + 150;
+                if (shape_delta >= 0 || x < 0 || x >= 300 || (columns & (1u << u32(x / 30))) == 0u) {
+                    discard;
+                }
+                shape_delta = 0;
+            }
         }
     }
     // Bit_Blit seeds a raw frame from its rect clipped to the view, the RLE
@@ -275,6 +289,16 @@ fn zsprite_split_emissive(input: VertexOutput) -> bool {
     return (light.y >> 31u) != 0u && (is_smooth_light(light) || !palette_has_colour_word(light));
 }
 
+// A body that stores its Z has no soft edge: a faint pixel's Z would keep out
+// the piece that joins on to it there (a bridge's next span).
+fn whole_cover(src: FilteredSource) -> FilteredSource {
+    var whole = src;
+    if source_cover() {
+        whole.color.a = select(0.0, 1.0, src.color.a >= 0.5);
+    }
+    return whole;
+}
+
 // What an admitted source pixel stores. Both discards stay at the depth they
 // have here: one more call level around them makes optimizing FXC stop with an
 // internal error (terrain_depth.wgsl).
@@ -283,7 +307,8 @@ fn zsprite_store(input: VertexOutput, src: FilteredSource, index: u32, z: i32) -
     let frag_depth: f32 = stored_native_depth(z);
 
     let out_alpha = src.color.a * input.alpha;
-    let light = opaque_palette(input.palette_light, out_alpha, input.fx_flags);
+    // A soft edge is lit as the body it is the edge of.
+    let light = opaque_palette(input.palette_light, select(out_alpha, input.alpha, source_cover()), input.fx_flags);
     var output: FragOutput;
     output.color = apply_fx(
         vec4f(
@@ -318,7 +343,7 @@ fn zsprite_store(input: VertexOutput, src: FilteredSource, index: u32, z: i32) -
 // reach one through the signed manual compare (`shp_needs_manual_depth`).
 @fragment
 fn fs_main(input: VertexOutput) -> FragOutput {
-    let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
+    let index: u32 = lit_index(input.uv);
     let src = sampled_source_lit_rect(
         input.uv,
         input.source_rect,
@@ -338,14 +363,14 @@ fn fs_main(input: VertexOutput) -> FragOutput {
 
 @fragment
 fn fs_write(input: VertexOutput) -> FragOutput {
-    let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
-    let src = sampled_source_lit_rect(
+    let index: u32 = lit_index(input.uv);
+    let src = whole_cover(sampled_source_lit_rect(
         input.uv,
         input.source_rect,
         index,
         input.source_palette,
         zsprite_split_emissive(input),
-    );
+    ));
     if (src.color.a < 0.01) {
         discard;
     }
@@ -367,14 +392,14 @@ struct CountedFragOutput {
 
 @fragment
 fn fs_counted(input: VertexOutput) -> CountedFragOutput {
-    let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
-    let src = sampled_source_lit_rect(
+    let index: u32 = lit_index(input.uv);
+    let src = whole_cover(sampled_source_lit_rect(
         input.uv,
         input.source_rect,
         index,
         input.source_palette,
         zsprite_split_emissive(input),
-    );
+    ));
     if (src.color.a < 0.01) {
         discard;
     }
@@ -391,14 +416,14 @@ fn fs_counted(input: VertexOutput) -> CountedFragOutput {
 
 @fragment
 fn fs_counted_write(input: VertexOutput) -> CountedFragOutput {
-    let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
-    let src = sampled_source_lit_rect(
+    let index: u32 = lit_index(input.uv);
+    let src = whole_cover(sampled_source_lit_rect(
         input.uv,
         input.source_rect,
         index,
         input.source_palette,
         zsprite_split_emissive(input),
-    );
+    ));
     if (src.color.a < 0.01) {
         discard;
     }

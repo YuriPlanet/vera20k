@@ -208,9 +208,7 @@ pub(crate) fn unit_fire_update_tail(
         let obj = interner.object_type(entity.type_ref(), rules)?;
         Some((
             obj.is_gattling,
-            crate::sim::combat::combat_weapon::weapon_for_index(obj, entity.veterancy.rank(), 0)
-                .and_then(|record| record.weapon_id)
-                .is_some(),
+            crate::sim::combat::combat_weapon::own_primary_named(entity, obj, rules),
         ))
     }) else {
         return;
@@ -317,14 +315,13 @@ pub(crate) fn gattling_increase(
     let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
         return;
     };
-    let veterancy = entity.veterancy.rank();
     let elite = is_elite(entity);
     let world = crate::sim::world::Simulation::movement_sound_world(entity);
     let mut state = *entity.gattling();
     // None for no record or one with no weapon named; Some(None) for a
     // name the rules do not hold.
     let weapon = |index: i32| {
-        crate::sim::combat::combat_weapon::weapon_for_index(obj, veterancy, index)
+        crate::sim::combat::combat_weapon::own_weapon(entity, obj, index, rules)
             .filter(|record| record.weapon_id.is_some())
             .map(|record| record.weapon(rules))
     };
@@ -360,14 +357,15 @@ pub(crate) fn gattling_increase(
         },
         || main_rng.next_u32(),
     );
+    let report = effects.report.and_then(|report| {
+        weapon(report.weapon_index)
+            .flatten()?
+            .report_item(report.item as usize)
+    });
     if let Some(entity) = entities.get_mut(id) {
         entity.set_gattling(state);
     }
-    if let Some(report) = effects.report
-        && let Some(sound) = weapon(report.weapon_index)
-            .flatten()
-            .and_then(|weapon| weapon.report_item(report.item as usize))
-    {
+    if let Some(sound) = report {
         sounds.emit(crate::sim::world::SimSoundEvent::GattlingLoop {
             owner,
             sound_id: rules.sound_name(sound),

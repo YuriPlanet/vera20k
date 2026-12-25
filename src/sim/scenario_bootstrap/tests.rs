@@ -409,7 +409,7 @@ fn network_hash_perspective_with_survivor(
     local_player: usize,
     third_human: bool,
 ) -> (crate::sim::runtime::SimRuntime, [u64; 2]) {
-    network_vision_perspective(local_player, 2 + usize::from(third_human), None, "")
+    network_vision_perspective(local_player, 2 + usize::from(third_human), None, "", false)
 }
 
 fn network_vision_perspective(
@@ -417,6 +417,7 @@ fn network_vision_perspective(
     human_count: usize,
     observer: Option<usize>,
     extra_rules: &str,
+    fog_of_war: bool,
 ) -> (crate::sim::runtime::SimRuntime, [u64; 2]) {
     use crate::sim::runtime::{SimResources, SimRuntime};
     use crate::sim::scenario_session::ScenarioGameMode;
@@ -452,6 +453,9 @@ fn network_vision_perspective(
     session.options.short_game = false;
     session.options.bases = false;
     session.options.unit_count = 0;
+    session.options.fog_of_war = fog_of_war;
+    session.options.shroud = true;
+    session.options.apply_fog_start();
 
     let launch = MatchLaunchDescriptor::from_resolved(session).unwrap();
     let mut sim = Simulation::with_seed(73);
@@ -460,9 +464,11 @@ fn network_vision_perspective(
     initialize_skirmish_launch_houses(&mut sim, &HouseRoster::default(), &rules, &launch);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     sim.fog = crate::sim::vision::FogState::new(32, 32);
+    // Keep both Sight=4 tanks inside the playable diamond, with room for
+    // their fifth cell of local sight and unseen terrain between them.
     let actors = [
-        sim.spawn_object("MTNK", "Host", 8, 8, 0, &rules).unwrap(),
-        sim.spawn_object("MTNK", "Guest", 24, 24, 0, &rules)
+        sim.spawn_object("MTNK", "Host", 10, 18, 0, &rules).unwrap(),
+        sim.spawn_object("MTNK", "Guest", 22, 14, 0, &rules)
             .unwrap(),
     ];
     for (index, human) in launch.session().humans.iter().enumerate().skip(2) {
@@ -478,6 +484,7 @@ fn network_vision_perspective(
             .unwrap();
         }
     }
+    apply_launch_shroud_option(&mut sim, crate::sim::world::UninitContext::new(&rules));
     sim.finalize_scenario_post_map(crate::sim::scenario_post_map::ScenarioPostMapInput {
         map_width: 32,
         map_height: 32,
@@ -491,6 +498,7 @@ fn network_vision_perspective(
         stage_home_global: None,
     })
     .unwrap();
+    sim.initialize_fog_of_war(crate::sim::world::UninitContext::new(&rules));
     sim.hash_state_every(std::num::NonZeroU64::MIN);
     (
         SimRuntime {
@@ -503,10 +511,28 @@ fn network_vision_perspective(
 
 #[test]
 fn network_local_perspectives_share_startup_fog_and_ordinary_frame_hashes() {
+    check_network_fog_perspectives(false);
+}
+
+#[test]
+fn network_mist_explores_both_maps_and_preserves_lockstep_with_different_sight() {
+    check_network_fog_perspectives(true);
+}
+
+fn check_network_fog_perspectives(fog_of_war: bool) {
     use crate::sim::command::{Command, CommandEnvelope};
     use crate::sim::world::{FrameEffects, TickLane};
-    let (mut left, actors) = network_hash_perspective(0);
-    let (mut right, other_actors) = network_hash_perspective(1);
+    let (mut left, actors) = network_vision_perspective(0, 2, None, "", fog_of_war);
+    let (mut right, other_actors) = network_vision_perspective(1, 2, None, "", fog_of_war);
+    for rt in [&left, &right] {
+        let sim = &rt.simulation;
+        for name in ["Host", "Guest"] {
+            let owner = sim.interner.get(name).unwrap();
+            assert_eq!(sim.fog.is_cell_revealed(owner, 16, 16), fog_of_war);
+            assert!(!sim.fog.is_cell_visible(owner, 16, 16));
+            assert!(!sim.houses[&owner].map_is_clear());
+        }
+    }
     assert_eq!(actors, other_actors);
     assert_ne!(
         left.simulation.session.current_house(),
@@ -548,29 +574,34 @@ fn network_local_perspectives_share_startup_fog_and_ordinary_frame_hashes() {
                 owner,
                 &Command::Move {
                     entity_id: actors[0],
-                    target_rx: 12,
-                    target_ry: 8,
+                    target_rx: 14,
+                    target_ry: 18,
                 },
             )
             .unwrap();
             assert!(left.simulation.admit_native_command_record(record.clone()));
             assert!(right.simulation.admit_native_command_record(record));
         }
-        assert!(prepare_fog_view_for(
-            &left.simulation.interner,
-            &mut left.simulation.fog,
-            "Host"
-        ));
-        assert!(prepare_fog_view_for(
-            &right.simulation.interner,
-            &mut right.simulation.fog,
-            "Guest"
-        ));
-        assert!(prepare_fog_view_for(
-            &right.simulation.interner,
-            &mut right.simulation.fog,
-            "Guest"
-        ));
+        // The two clients refresh different local views. An extra redraw
+        // on the guest must not change the shared maps or simulation.
+        left.simulation
+            .prepare_match_fog_view("Host", &left.resources.rules);
+        right
+            .simulation
+            .prepare_match_fog_view("Guest", &right.resources.rules);
+        right
+            .simulation
+            .prepare_match_fog_view("Guest", &right.resources.rules);
+        if frame == 1 && fog_of_war {
+            let host = left.simulation.interner.get("Host").unwrap();
+            let guest = left.simulation.interner.get("Guest").unwrap();
+            assert!(left.simulation.fog.is_cell_visible(host, 15, 18));
+            assert!(!left.simulation.fog.is_cell_visible(host, 16, 18));
+            assert!(!right.simulation.fog.is_cell_visible(host, 15, 18));
+            assert!(right.simulation.fog.is_cell_visible(guest, 17, 14));
+            assert!(!right.simulation.fog.is_cell_visible(guest, 16, 14));
+            assert!(!left.simulation.fog.is_cell_visible(guest, 17, 14));
+        }
         let a = left
             .advance_frame(&[], 33, TickLane::Ordinary, &mut FrameEffects::empty())
             .unwrap();
@@ -594,14 +625,19 @@ fn network_local_perspectives_share_startup_fog_and_ordinary_frame_hashes() {
         start,
         "real admitted Move must execute"
     );
+    if fog_of_war {
+        let host = left.simulation.interner.get("Host").unwrap();
+        assert!(left.simulation.fog.unit_fog_light(host, 16, 18) >= 128);
+        assert_eq!(right.simulation.fog.unit_fog_light(host, 16, 18), 0);
+    }
 }
 
 #[test]
 fn network_zero_sight_discovery_uses_each_human_admission_and_retains_shared_hash() {
     use crate::sim::world::UninitContext;
     let extra = "[InfantryTypes]\n0=E1\n[E1]\nStrength=100\nSight=0\nOwner=Americans\nSpeed=4\nMovementZone=Normal\nSpeedType=Foot\nLocomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n";
-    let (mut left, _) = network_vision_perspective(0, 2, None, extra);
-    let (mut right, _) = network_vision_perspective(1, 2, None, extra);
+    let (mut left, _) = network_vision_perspective(0, 2, None, extra, false);
+    let (mut right, _) = network_vision_perspective(1, 2, None, extra, false);
     let host = left.simulation.interner.get("Host").unwrap();
     let guest = left.simulation.interner.get("Guest").unwrap();
     let mut ids = Vec::new();
@@ -877,7 +913,6 @@ use crate::map::resolved_terrain::ResolvedTerrainCell;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::world::encode_destruct_record;
 use crate::sim::world::encode_megamission_record;
-use crate::sim::world::prepare_fog_view_for;
 use crate::sim::world::rng_state;
 use crate::sim::world::techno_discovered_by_viewer;
 
@@ -2222,4 +2257,103 @@ fn lan_ai_only_observer_stays_network_timing_host_after_frame_one() {
         .unwrap()
         .mark_left_game();
     assert_eq!(sim.network_timing_host_house(), None);
+}
+
+#[test]
+fn repeated_skirmish_and_coop_house_names_survive_save_round_trip() {
+    use crate::sim::snapshot::GameSnapshot;
+    use crate::sim::scenario_session::ScenarioGameMode;
+    use crate::skirmish_launch::{
+        AiDifficulty, LaunchCountry, LaunchTeam,
+    };
+
+    let rules = RuleSet::from_ini(&launch_fixture_ini("")).unwrap();
+    for coop in [false, true] {
+        let label = if coop { "co-op" } else { "skirmish" };
+        let mut session = one_player_battle_launch("repeated-houses.map")
+            .session()
+            .clone();
+        if coop {
+            session.mode = crate::skirmish_launch::SkirmishLaunchMode::stock(3).unwrap();
+            let mut partner = session.humans[0].clone();
+            partner.name = "Partner".to_string();
+            partner.raw_slot_index = Some(1);
+            partner.slot.color_index = 1;
+            session.humans.push(partner);
+        }
+        let first_ai = if coop { 2 } else { 1 };
+        session.opponents = [LaunchCountry::Russia, LaunchCountry::Yuri]
+            .into_iter()
+            .enumerate()
+            .map(|(index, country)| crate::skirmish_launch::SkirmishAiSlot {
+                raw_slot_index: first_ai + index as u8,
+                country,
+                country_random: false,
+                color_index: first_ai + index as u8,
+                color_random: false,
+                start_position: LaunchStartPosition::Auto,
+                team: LaunchTeam::None,
+                difficulty: AiDifficulty::Normal,
+            })
+            .collect();
+        session.ai_player_count = 2;
+        let launch = MatchLaunchDescriptor::from_resolved(session).unwrap();
+
+        let mut sim = Simulation::with_seed(83);
+        sim.session.set_game_mode(ScenarioGameMode::Skirmish);
+        initialize_skirmish_launch_houses(&mut sim, &HouseRoster::default(), &rules, &launch);
+        let before = sim.houses.order().to_vec();
+        let before_rows: Vec<_> = before
+            .iter()
+            .map(|id| {
+                (
+                    sim.interner.resolve(*id).to_owned(),
+                    sim.house_display_name(*id).to_owned(),
+                    sim.houses[id].native_scenario_name().map(str::to_owned),
+                )
+            })
+            .collect();
+        let computers: Vec<_> = before_rows
+            .iter()
+            .filter(|(_, _, scenario)| scenario.as_deref() == Some("Computer"))
+            .map(|(key, _, _)| key.clone())
+            .collect();
+        assert_eq!(computers.len(), 2, "{label}: two AI Houses share Computer");
+        let humans = before_rows
+            .iter()
+            .filter(|(_, _, scenario)| scenario.as_deref() == Some("<human player>"))
+            .count();
+        assert_eq!(humans, if coop { 2 } else { 1 }, "{label}: human Houses");
+        let current = sim.session.current_house().expect("launch current house");
+        // Stock in-scenario load restarts Scenario RNG from Seed(0).
+        *sim.scenario_rng_mut_for_test() = crate::sim::rng::SimRng::new(0);
+        let expected_hash = sim.state_hash();
+        let bytes = GameSnapshot::save_validated(&sim, 0, 0, label, 0);
+        let mut restored =
+            GameSnapshot::load_validated(&bytes, 0, 0, sim.session().map_name())
+                .unwrap()
+                .sim;
+        restored.restore_after_snapshot_load().unwrap();
+
+        assert_eq!(restored.state_hash(), expected_hash, "{label}: state hash");
+        assert_eq!(restored.houses.order(), before.as_slice(), "{label}: roster");
+        let after_rows: Vec<_> = restored
+            .houses
+            .order()
+            .iter()
+            .map(|id| {
+                (
+                    restored.interner.resolve(*id).to_owned(),
+                    restored.house_display_name(*id).to_owned(),
+                    restored.houses[id].native_scenario_name().map(str::to_owned),
+                )
+            })
+            .collect();
+        assert_eq!(after_rows, before_rows, "{label}: names and identities");
+        assert_eq!(
+            restored.session.current_house().map(|id| restored.interner.resolve(id)),
+            Some(sim.interner.resolve(current)),
+            "{label}: current house"
+        );
+    }
 }

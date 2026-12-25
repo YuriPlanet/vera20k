@@ -274,7 +274,7 @@ impl BridgeLayer {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ResolvedTerrainCell {
     pub rx: u16,
     pub ry: u16,
@@ -593,6 +593,48 @@ pub struct DynamicTerrainCellState {
     pub radar_left: [u8; 3],
     pub radar_right: [u8; 3],
     pub has_damaged_data: bool,
+}
+
+/// The cell state of a running match that a world rebuilt from its saved
+/// state and the map does not have again. Loading a save resets the land and
+/// zone of every cell ([`ResolvedTerrainGrid::restore_user_loaded_land`]), so
+/// a loaded match runs on other values than one that began on the map.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct ReplayCells {
+    cells: Vec<ReplayCell>,
+    zone_types_cleared_by_user_load: bool,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ReplayCell {
+    tileset_index: Option<u16>,
+    filled_clear: bool,
+    land_type: u8,
+    zone_type: u8,
+    ground_walk_blocked: bool,
+    speed_costs: SpeedCostProfile,
+}
+
+impl ReplayCell {
+    fn capture(cell: &ResolvedTerrainCell) -> Self {
+        Self {
+            tileset_index: cell.tileset_index,
+            filled_clear: cell.filled_clear,
+            land_type: cell.land_type,
+            zone_type: cell.zone_type,
+            ground_walk_blocked: cell.ground_walk_blocked,
+            speed_costs: cell.speed_costs,
+        }
+    }
+
+    fn apply(&self, cell: &mut ResolvedTerrainCell) {
+        cell.tileset_index = self.tileset_index;
+        cell.filled_clear = self.filled_clear;
+        cell.land_type = self.land_type;
+        cell.zone_type = self.zone_type;
+        cell.ground_walk_blocked = self.ground_walk_blocked;
+        cell.speed_costs = self.speed_costs;
+    }
 }
 
 impl DynamicTerrainCellState {
@@ -955,12 +997,14 @@ pub struct ResolvedTerrainGrid {
     /// Selected TMP subimage-pointer validity, aligned with `cells`. Black
     /// header RGB remains valid and therefore cannot be used as the sentinel.
     radar_color_valid: crate::util::synced::Synced<Vec<bool>>,
+    /// Keep the uncommon damaged sibling off the dense grid. Most cells
+    /// have no damaged artwork, including all slots outside the diamond.
     /// Parsed first sibling TMP radar metadata for pristine cells whose
     /// subimage advertises damaged data. `None` means native VariantCount is
     /// below two (or the sibling could not be loaded), so bit 0x2000 wraps to
     /// the pristine chain head instead of inventing a damaged color.
     damaged_radar_metadata: crate::util::synced::Synced<
-        Vec<Option<Result<RadarColorMetadata, BridgeRecalcCatalogError>>>,
+        Vec<Option<Box<Result<RadarColorMetadata, BridgeRecalcCatalogError>>>>,
     >,
     tube_facts: Vec<TubeFact>,
     /// Exact signed `CellClass+0x116` authority aligned with `cells`.
@@ -1288,11 +1332,72 @@ struct SyncedTerrain {
     native_allocated: Option<crate::util::synced::Synced<Vec<bool>>>,
     radar_color_valid: crate::util::synced::Synced<Vec<bool>>,
     damaged_radar_metadata: crate::util::synced::Synced<
-        Vec<Option<Result<RadarColorMetadata, BridgeRecalcCatalogError>>>,
+        Vec<Option<Box<Result<RadarColorMetadata, BridgeRecalcCatalogError>>>>,
     >,
 }
 
 impl ResolvedTerrainGrid {
+    /// Freeze once, after the last scenario writer. The allocation mask,
+    /// hot column, fixed-slot identities and variant catalog remain live.
+    pub fn freeze_map_picture(&mut self) {
+        if self.cells.is_picture() {
+            self.cells.finish_picture();
+        } else if self.cells.len() == usize::from(self.width) * usize::from(self.height)
+            && let Some(cells) = self.cells.picture(self.width)
+        {
+            self.cells = cells;
+        }
+        self.track_recalc_clean = Default::default();
+        self.destroyable_cliff_catalog = None;
+        self.deformation_catalog = None;
+        self.ice_catalog = None;
+    }
+
+    /// The placement pass needs the pre-placement terrain while it writes
+    /// into the live one. Avoid another full grid during picture startup.
+    pub fn picture_placement_snapshot(&mut self) -> Self {
+        let Some(cells) = self.cells.picture(self.width) else {
+            return self.clone();
+        };
+        let live = std::mem::take(&mut self.cells);
+        let mut copy = self.clone();
+        self.cells = live;
+        copy.cells = cells;
+        copy
+    }
+
+    /// Whether this grid stores row-major slots in a shared attribute table.
+    pub fn is_picture(&self) -> bool {
+        self.cells.is_picture()
+    }
+
+    /// The same order and allocation as iter(), without materializing any
+    /// positioned terrain records for lighting or shroud.
+    pub fn surface_cells(&self) -> impl Iterator<Item = ((u16, u16), HotTerrainCell)> {
+        (0..self.cells.len())
+            .filter(|&i| self.is_allocated(i))
+            .map(|i| (self.cells.coord(i), self.hot_cell(i)))
+    }
+
+    /// The attributes do not carry the position for picture tiles.
+    pub(crate) fn tile_attributes(
+        &self,
+    ) -> impl Iterator<Item = ((u16, u16), &ResolvedTerrainCell)> {
+        (0..self.cells.len())
+            .filter(|&i| self.is_allocated(i))
+            .map(|i| {
+                (
+                    self.cells.coord(i),
+                    self.cells.attributes(i).expect("real slot"),
+                )
+            })
+    }
+
+    pub fn heights(&self) -> impl Iterator<Item = ((u16, u16), u8)> {
+        self.surface_cells()
+            .map(|(coord, cell)| (coord, cell.level))
+    }
+
     fn take_synced(&mut self) -> SyncedTerrain {
         SyncedTerrain {
             cells: std::mem::take(&mut self.cells),
@@ -1480,6 +1585,10 @@ impl ResolvedTerrainGrid {
     }
 
     #[inline]
+    pub fn slot_count(&self) -> usize {
+        self.cells.len()
+    }
+
     pub fn width(&self) -> u16 {
         self.width
     }
@@ -1529,12 +1638,12 @@ impl ResolvedTerrainGrid {
 
     pub fn current_tile_radar_metadata(&self, rx: u16, ry: u16) -> Option<RadarColorMetadata> {
         let index = self.index(rx, ry)?;
-        let cell = self.cells.get(index)?;
+        let cell = self.cells.attributes(index)?;
         if cell.bridge_facts.raw_flags & super::bridge_pavement::DAMAGED_PAVEMENT != 0
             && let Some(metadata) = self
                 .damaged_radar_metadata
                 .get(index)
-                .and_then(Option::as_ref)
+                .and_then(Option::as_deref)
         {
             // A non-null invalid native RGB pointer has no available color.
             // Preserve that boundary instead of displaying pristine or gray.
@@ -1555,7 +1664,7 @@ impl ResolvedTerrainGrid {
         metadata: RadarColorMetadata,
     ) {
         let index = self.index(rx, ry).expect("test damaged-radar cell exists");
-        self.damaged_radar_metadata[index] = Some(Ok(metadata));
+        self.damaged_radar_metadata[index] = Some(Box::new(Ok(metadata)));
     }
 
     #[inline]
@@ -1669,6 +1778,20 @@ impl ResolvedTerrainGrid {
         self.index(rx, ry).and_then(|i| self.cells.get(i))
     }
 
+    /// A single exact record, including fixed-slot aliases, without borrowing
+    /// the entire simulation array for a draw-depth query.
+    #[inline]
+    pub fn draw_cell_at(&self, index: usize) -> &ResolvedTerrainCell {
+        &self.cells[index]
+    }
+
+    /// A picture shares every field except the position. Callers supply the
+    /// position separately, including when choosing a coordinate-based tile.
+    #[inline]
+    pub fn draw_attributes(&self, rx: u16, ry: u16) -> Option<&ResolvedTerrainCell> {
+        self.cells.attributes(self.index(rx, ry)?)
+    }
+
     /// Dense 8-byte hot terrain projection for real storage `index`.
     #[inline]
     pub fn hot_cell(&self, index: usize) -> HotTerrainCell {
@@ -1768,6 +1891,28 @@ impl ResolvedTerrainGrid {
         }
     }
 
+    /// What a replay keeps of the cells beside the saved world.
+    pub fn replay_cells(&self) -> ReplayCells {
+        ReplayCells {
+            cells: self.cells().iter().map(ReplayCell::capture).collect(),
+            zone_types_cleared_by_user_load: self.zone_types_cleared_by_user_load,
+        }
+    }
+
+    /// Give a world rebuilt on the same map the cells of the recorded one.
+    /// False when they are another map's.
+    pub fn resume_replay_cells(&mut self, saved: &ReplayCells) -> bool {
+        if self.cells.len() != saved.cells.len() {
+            return false;
+        }
+        for (cell, saved) in self.cells.iter_mut().zip(&saved.cells) {
+            saved.apply(cell);
+        }
+        self.cells.refresh_hot();
+        self.zone_types_cleared_by_user_load = saved.zone_types_cleared_by_user_load;
+        true
+    }
+
     /// Immutable cells in the grid's established storage order.
     /// Synced in chunks into the presentation copy (see `terrain_cells`).
     #[inline]
@@ -1821,9 +1966,7 @@ impl ResolvedTerrainGrid {
     /// zero. They only widen while the grid lives.
     pub fn level_span(&self) -> LevelSpan {
         debug_assert!(
-            self.cells
-                .iter()
-                .all(|cell| self.level_span.contains(cell.level)),
+            (0..self.cells.len()).all(|i| self.level_span.contains(self.hot_cell(i).level)),
             "a cell level was written past set_cell_level"
         );
         self.level_span

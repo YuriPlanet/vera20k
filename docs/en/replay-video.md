@@ -15,7 +15,7 @@ and shipping game binaries carry none of it:
 ```sh
 cargo build --features video --bin vera20k
 vera20k --replay-video \
-  --replay replays/replay_tick20000_1795269539.json \
+  --replay replays/replay_tick20000_1795269539.vrep \
   --ra2-dir /path/to/ra2 \
   --out /path/to/match.mp4
 ```
@@ -30,7 +30,7 @@ must match the startup's SHA-256; otherwise the retail maps folder is used.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--replay <file.json>` | required | The replay to render. |
+| `--replay <file>` | required | The replay to render, `.json` or `.vrep`. |
 | `--ra2-dir <dir>` | required | Retail install with the rules and art the replay was recorded against. `RA2_DIR` is not read by this mode. |
 | `--out <new.mp4>` | required | Absolute path to a new MP4. An existing file is never overwritten. Must be outside a source checkout. |
 | `--width <px> --height <px>` | `1920 x 1080` | Hidden window and video size. Both must be even and at most 8192. |

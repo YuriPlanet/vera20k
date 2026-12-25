@@ -111,6 +111,11 @@ pub struct CaptureRun {
     /// A capture's battle zoom and sidebar size in place of the Options
     /// choices; read only while `client_size` is set.
     presentation: CapturePresentation,
+    /// A frozen map helper. Other captures can draw as a map picture
+    /// while still needing an interactive world and the full art library.
+    world_only_preview: bool,
+    /// Only the dedicated picture helper ever installs a non-ticking world.
+    scenario_purpose: crate::sim::runtime::ScenarioPurpose,
 }
 
 impl CaptureRun {
@@ -138,8 +143,24 @@ impl CaptureRun {
     }
 
     /// A map picture (`app::map_picture`) is about to load its battle.
-    pub fn start_map_picture(&mut self) {
+    pub fn start_map_picture(
+        &mut self,
+        world_only_preview: bool,
+        purpose: crate::sim::runtime::ScenarioPurpose,
+    ) {
+        self.scenario_purpose = purpose;
         self.presentation.map_picture = true;
+        self.world_only_preview = world_only_preview;
+    }
+
+    /// Only a still picture whose world will never advance can omit match UI
+    /// and effects that would be created during play.
+    pub fn world_only_preview(&self) -> bool {
+        self.world_only_preview
+    }
+
+    pub fn scenario_purpose(&self) -> crate::sim::runtime::ScenarioPurpose {
+        self.scenario_purpose
     }
 }
 
@@ -265,6 +286,8 @@ impl PlatformState {
             capture: CaptureRun {
                 client_size: capture_client_size,
                 presentation: CapturePresentation::default(),
+                world_only_preview: false,
+                scenario_purpose: crate::sim::runtime::ScenarioPurpose::Play,
             },
             launch_window: LaunchWindow {
                 recenter_windowed: false,

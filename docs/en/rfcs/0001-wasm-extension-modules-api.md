@@ -474,8 +474,8 @@ All are v1 (phase 2).
 | --- | --- | --- |
 | `client_init` | `()` | SDK-generated from top-level code. Once before the first other call. |
 | `client_on_start` | `()` | Once after the match UI is built and the INI layout loaded. For a rejoining player, once after catch-up. |
-| `client_on_render` | `(dt: f32, alpha: f32)` | Once per render frame. `dt` and `alpha` serve presentation only. |
-| `client_on_events` | `(ptr, count: i32)` | Once per render frame before `client_on_render`. Uses `ClientEventRecord` (4.6). |
+| `client_on_render` | `(dt: f32, alpha: f32)` | Normally once per render frame. When simulation ticks take longer than their interval, the call runs between ticks. `dt` is elapsed time in seconds, capped at 1.0. It is zero on the first call and after catch-up. `dt` and `alpha` serve presentation only. |
+| `client_on_events` | `(ptr, count: i32)` | Before `client_on_render`, when there are events. Uses `ClientEventRecord` (4.6). |
 
 ## 3. SDK mappings
 
@@ -629,20 +629,20 @@ Available only with `rules.ares_form()`. Otherwise `trigger_create` returns 0 an
 
 Modifier events bind by target. For an object, bind that object. For a house, the event is global and sets `house`.
 
-These events fire at safe points. **Object + weapon** also permits binding to weapon, warhead or projectile types ([RFC 6a](0001-wasm-extension-modules.md#6a-triggers-events-filter-clauses-and-actions)). The tier is for the delivered form. Of the decision forms only `TakeDamage` is `v1`. Those of `Fire` and `FatalDamage` are `preview`, that of `TargetChanged` is `later`. 1037 and 1038 are reserved (`OnBehavior`, `OnBehaviorExpire`). Events 1044 and later share one numbering with 4.5.
+These events fire at safe points. **Object + weapon** also permits binding to weapon, warhead or projectile types ([RFC 6a](0001-wasm-extension-modules.md#6a-triggers-events-filter-clauses-and-actions)). The tier is for the delivered form. Of the decision forms only `TakeDamage` is `v1`. Those of `Fire`, `FatalDamage` and `TargetChanged` are `preview`. 1037 and 1038 are reserved (`OnBehavior`, `OnBehaviorExpire`). Events 1044 and later share one numbering with 4.5.
 
 | # | Event | Fields | When raised | Binding | Decision point → result (— means no decision) | Tier |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1000 | `TakeDamage` | `other` source (may be 0), `value` positive settled damage, after armor multipliers, immunities, falloff, the subject armor's Verses, the cap, the building minimum and Ares culling. Delivered records clamp it to health before the hit, decisions see it unclamped. `id` warhead, `x`, `y`, `z` subject position in leptons | After damage commits | Object | Before damage commits, only when this value is above 0 → final damage before the health clamp (clamped to 0..2^31−1). Zero damage and healing are not asked. | v1 |
-| 1001 | `HitByWarhead` | `id` warhead, `value` final damage, `other` source, `x`, `y`, `z` subject position in leptons | After damage is accepted, excluding immune hits | Object | — | later |
+| 1001 | `HitByWarhead` | 0.6.14: `id` warhead, `value` final damage (negative for healing), `other` source, `x`, `y`, `z` subject position in leptons | After damage is accepted, excluding immune hits. A `Webby=` hit that webs infantry and an area warhead with `Damage=0`, which looks for no objects, raise none | Object + weapon | — | preview |
 | 1002 | `AttackedBy` | `other` attacker, `value` weapon slot (−1 for none), `projectile` (may be 0) | On target after firing step | Object | — | v1 |
 | 1003 | `FatalDamage` | `other` attacker (may be 0), `value` damage, `id` warhead, `x`, `y`, `z` subject position in leptons | After lethal damage commits, before death processing, which rechecks. A death without a damage commit (crush, chrono erasure, crash, passengers and slaves dying inside, drops) raises it before the kill is recorded, `value` the health left and `id` −1. A sale is no death | Object | At the entry of the damage path's death arm, before any of its effects → death plan (bits in the table below). Deaths outside the damage path are not asked | v1 |
 | 1004 | `Killed` | `other` killer (may be 0), `id` lethal warhead (−1 for none), `x`, `y`, `z` death position in leptons | After recording kill | Object | — | v1 |
 | 1005 | `Fire` | `other` target (may be 0), `cell` target cell (always set), `value` weapon slot, `id` weapon, `projectile` (may be 0) | After shot completes | Object + weapon | Before firing, once the launch has a solution and the bullet payload is built → number of entries in the shot plan (0..16). Result area contains a `ProjectileSpec` array; the first link receives the native shot as one entry ([RFC 9](0001-wasm-extension-modules.md#9-example-projectile-trajectories)). | v1 |
 | 1006 | `SpawnFire` | `other` spawned aircraft, `value` weapon slot, `projectile`. Target in `cell` or the spawned aircraft's `Target` property | After spawned aircraft fires | Object | — | later |
-| 1007 | `HitTarget` | `other` target, `value` damage, `id` weapon, `projectile` | On shooter after damage commits | Object + weapon | — | later |
-| 1008 | `TargetChanged` | `other` new target object (0 when cleared or a cell), `cell` its cell (0 when cleared) | After the target setter changed the target, or a direct target write by the engine (not the initial target of a new object) | Object | Before setting the target during the object's turn. Parallel speculative targeting raises no event → chosen target reference (0 for none). An unattackable target falls back to the native result. Use `find` for candidates. | v1 |
-| 1009 | `ProjectileIncoming` | `projectile`, `other` firer (may be 0) | After projectile admission | Object | — | later |
+| 1007 | `HitTarget` | 0.6.14: `other` target, `value` damage, `id` weapon, `projectile` | On shooter after damage commits. Damage without a projectile (Railgun lines, beams, waves, radiation) raises none | Object + weapon | — | preview |
+| 1008 | `TargetChanged` | `other` new target object (0 when cleared or a cell), `cell` its cell (0 when cleared) | After the target setter changed the target, or a direct target write by the engine (not the initial target of a new object) | Object | 0.6.14: in the target setter, before a target other than the one held is stored; clearing is not asked. Neither are the direct target writes by the engine and parallel speculative targeting; a scan asks again each time it proposes a target the object does not hold. `value`: the native target's reference → chosen target reference, an object or a cell (0 for none). A dead object, a cell off the map or a target the object can never attack (range aside) keeps the native result. Use `find` for candidates. | v1 |
+| 1009 | `ProjectileIncoming` | 0.6.14: `projectile`, `other` firer (may be 0) | On the target object after projectile admission, for shots, shot plans, shrapnel, airburst and `CreateProjectile` | Object | — | preview |
 | 1010 | `Detonated` | On the source (`subject` and `other`, may be 0). `projectile` (already gone at delivery), `cell`, `id` warhead, `x`, `y`, `z` detonation position in leptons | After a fired projectile's whole detonation (cluster included). Death weapons, animation weapons and other detonations without a projectile raise none | Object + weapon | — | v1 |
 | 1011 | `Birth` | `other` producer or origin (may be 0), `value` production time (−1 for none) | After object placement (production, reinforcements, spawning, a deploy or undeploy, survivors, crew and pilots; `other` the building or vehicle they came from) | Object | — | v1 |
 | 1012 | `TransportEntered` | On passenger (`subject`). `other` transport or building, `value` occupied space, `value2` 1 garrison / 0 transport passenger | After entry completes | Object | — | v1 |
@@ -730,13 +730,16 @@ Delivered in render-frame batches to `client_on_events` (`ClientEventRecord`). A
 | 0 | `Click` | `ref` node, `value` zero-based `List` row or `CameoGrid` item index, −1 for other nodes | Click on node. The click does not reach the map. | Node `Clickable` is 1 |
 | 1 | `Hover` | `ref` node, `value` 1 enter / 0 leave | Cursor enters or leaves node | Node `Hoverable` is 1 |
 | 2 | `Hotkey` | `id` hotkey ID | Registered hotkey pressed | Registered with local action `RegisterHotkey` (5.4). A game hotkey bound to the same key takes precedence and executes alone. |
-| 3 | `Dismiss` | `ref` node | Mouse pressed outside node or Esc pressed | Node visible and `Dismissable` is 1 |
+| 3 | `Dismiss` | `ref` node | Esc pressed or mouse pressed outside the node | Visible node with `Dismissable` 1, or 2 for Esc alone |
 | 4 | `MapClick` | `ref` cell, `value` 0 left / 1 right | Map click, excluding clicks that generated `Click` or `Dismiss` | Always. When cursor `CaptureMapClick` is 1 the click does not reach the game. |
 | 5 | `SelectionChanged` | — | Local selection changes. Read with `client_find` and a `Selected=1` clause. | Always |
 | 6 | `Notify` | `source`, `id` notification ID, `data`, `data_len` | Notification addressed to this machine arrives ([RFC 10](0001-wasm-extension-modules.md#10-client-modules)) | Always |
 | 7 | `SimEvent` | `data`, `data_len`: one `EventRecord` in the delivery area | `Commanded`, `OrderRefused`, `TakeDamage`, `Killed`, `Birth` and `AttackedBy` whose subject is the player's own object, and house events addressed to the player's house, plus locally queued `OrderRefused` when a `client_send_order` command fails to enter the command stream (0.6.4). `Commanded.id` carries `CommandIssuer` (1 `ClientModule` when matched locally to this client's `client_send_order`). `other` the local player cannot see is 0. Not delivered while catching up frames ([RFC 10](0001-wasm-extension-modules.md#10-client-modules)) | Always |
 | 8 | `PlacementEnded` | `id` the building's TechnoType ID, `value` 1 when a cell was clicked for it (the command went to the simulation), 0 when cancelled | The local building placement ended, however it was armed (0.3.0); a retry arms it again and ends it again | Always |
 | 9 | `ArtEnded` | `ref` node | An `Image` or `Button` playing its picture file's animation once (`ArtLoop` 0) showed its last frame for its time (0.4.0). Once per play: writing `ArtFrame` or `Art`, or `ArtLoop` after it ended, plays it again from that frame or the first | Always |
+| 10 | `DragStarted` | `ref` node, `id` press X, `value` press Y | The pointer moved at least four screen pixels on either axis after a left press | The node holds the pointer |
+| 11 | `DragMoved` | `ref` node, `id` X, `value` Y | New screen position. Consecutive moves can be coalesced | After `DragStarted` |
+| 12 | `DragEnded` | `ref` node, `value` 1 for release or 0 for cancellation | The pointer is released or lost | After `DragStarted` |
 
 ### 4.7 Scenario-start delivery records
 
@@ -764,7 +767,7 @@ enum ActionTarget { Subject = 0, Other = 1, TagHolder = 2, Projectile = 3, House
 
 ### 5.2 Stock actions 0..145
 
-Parameters are fields of `ActionParams`. Where stock actions take a waypoint, the API accepts a cell or waypoint reference in `cell`.
+Parameters are fields of `ActionParams`. Where stock actions take a waypoint, the API accepts a waypoint reference, a cell reference or an object (its cell), as the target or, for a `House` target, in `cell`. A plain cell works from 0.6.13; before that it answered `Unsupported`. A cell off the map is `NotFound`.
 
 See [section 9](#9-version-1-inventory) for version 1 tiers.
 
@@ -812,7 +815,7 @@ See [section 9](#9-version-1-inventory) for version 1 tiers.
 | 39 | — | — | — | Unavailable |
 | 40 | `SetVisibleMapArea` | Cell (top left) | `value` width, `value2` height | |
 | 41 | `PlayAnimAt` | Cell | `id` animation | Ares `MakeInfantry=` ownership rules |
-| 42 | `DetonateWeaponAt` | Cell | `id` weapon | Same as `DetonateWeapon` with no source |
+| 42 | `DetonateWeaponAt` | Cell | `id` weapon | The original trigger action: area damage, explosion and flash only, with no radiation or shrapnel and no source. `DetonateWeapon` detonates the weapon fully |
 | 43 | `PlayVoxelAnimAt` | Cell | `id` voxel animation | |
 | 44 | `IonStormStart` | — | `value` duration | `Refused` if a storm is in progress |
 | 45 | `IonStormStop` | — | — | `Refused` if no storm is in progress |
@@ -933,7 +936,7 @@ Numbers are the identity and are appended only. 1041 is reserved (`ApplyEffect`)
 | # | Name | Target | Parameters | Effect and nonzero result | RNG | Tier |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1000 | `FireWeapon` | Object (shooter) | `id` weapon, or −1 to use slot `value` (default 0, primary). Aim at `cell`, then `other`, then the current target in that order. No target gives `Gone` | Fires, or returns `Refused` if unable to fire now | native | v1 |
-| 1001 | `LaunchSuperWeapon` | `House` | `id` superweapon type, `cell` (required, omission is an invalid argument) | Launches this house's superweapon | native | v1 |
+| 1001 | `LaunchSuperWeapon` | `House` | `id` superweapon type, `cell` (required, omission is an invalid argument) | Launches this house's superweapon. On a running `Type=Battery` with `Money.Amount` it stops the effect and succeeds, or with `SW.Unstoppable=yes` returns `Refused` | native | v1 |
 | 1002 | `SpawnAnim` | Cell | `id` animation | Creates an animation | native | v1 |
 | 1003 | `AttachAnim` | Object | `id` animation, `value2` frames (0 one pass; positive keeps it looping that many frames; negative until `DetachAnim`) | Attaches the animation to the object (as team script action 51). A kept animation loops as a Phobos AttachEffect's does, follows the object, is taken off while the object is in a transport or fully cloaked and put back after, and goes when the object leaves the game. At 65,536 held animations in the match, further holds return `Refused` | native | preview |
 | 1004 | `Remove` | Object | — | Removes without death, survivors or kill credit | none | v1 |
@@ -957,16 +960,16 @@ Numbers are the identity and are appended only. 1041 is reserved (`ApplyEffect`)
 | 1022 | `Modify` | Object or `House` | `id` property, `arg` operation (`ModifierOp`), `arg2` group, `value` operand, `value2` frames, `other` optional source | Adds and returns a modifier, as in `modify` | none | v1 |
 | 1023 | `RemoveModifiers` | Object or `House` | `arg2` group, restricted to property `id` unless −1 | Removes this module origin's modifiers in the group | none | v1 |
 | 1024 | `SetVar` | Object, `House` or — | `id` variable, `value` new value | Writes as in `var_set`. Object scope uses the target object. House scope uses the `House` target (0 resolves as for `ActionParams.house`). Global scope ignores the target | none | v1 |
-| 1025 | `DetonateWeapon` | Cell | `id` weapon, `other` optional source | Detonates the weapon at cell center without spawning a projectile | native | v1 |
+| 1025 | `DetonateWeapon` | Cell | `id` weapon, `other` optional source | Explodes a round of the weapon at cell center without a flight. From 0.6.12 this is a full detonation: area damage, radiation (`RadLevel`) and the projectile's `ShrapnelWeapon`, under the conditions of a fired round. An object target is the warhead's target: a warhead with its own effect, such as `MindControl` or `Temporal`, acts on it instead of dealing area damage and does nothing at a plain cell. `Parasite` never infects here; `Airburst` and `Cluster` do not multiply the round. For area damage alone use `DetonateWarhead` | native | v1 |
 | 1026 | `DetonateWarhead` | Cell | `id` warhead, `value` damage, `other` optional source | Applies warhead area damage | native | v1 |
-| 1027 | `CreateProjectile` | Object or cell (origin) | `extra` one `ProjectileSpec`, `other` source for kill and experience credit (may be 0) | Creates and returns a projectile at the position given by `origin`, or 0 on failure. Code only | native | later |
-| 1028 | `DetonateProjectile` | `Projectile` | — | Detonates immediately | native | later |
-| 1029 | `RemoveProjectile` | `Projectile` | — | Removes without detonating | none | later |
+| 1027 | `CreateProjectile` | Object or cell (origin) | 0.6.14: `extra` one `ProjectileSpec`, `other` source for kill and experience credit (may be 0), `value` launch speed in leptons per frame (0 for the weapon's) | Creates and returns a projectile at the position given by `origin`, or 0 on failure. Without a weapon (−1) it needs a `value`, does no damage and still raises `Detonated`. Code only | native | preview |
+| 1028 | `DetonateProjectile` | `Projectile` | — | 0.6.14: detonates immediately where it is | native | preview |
+| 1029 | `RemoveProjectile` | `Projectile` | — | 0.6.14: removes without detonating | none | preview |
 | 1030 | `EndFor` | `House` | `arg` result (`Outcome`) | Makes this house win or lose | none | v1 |
 | 1031 | `SetScore` | `House` | `value` score | Sets the score | none | v1 |
 | 1032 | `AddScore` | `House` | `value` score | Adds to the score | none | v1 |
 | 1033 | `Log` | — | `text` | Writes one line to the in-game log | none | v1 |
-| 1034 | `Convert` | Object | `id` type, `value2` frames (0 for permanent, positive to revert on expiry) | Changes type using Ares conversion rules. Mutually exclusive with teleportation and forced motion | native | v1 |
+| 1034 | `Convert` | Object | `id` type, `value2` frames (0 for permanent, positive to revert on expiry) | Changes type using Ares conversion rules. With Phobos on, the slaves, the spawn pool and the type's own Phobos AttachEffects follow the new type as well (0.6.11). Mutually exclusive with teleportation and forced motion | native | v1 |
 | 1035 | `Push` | Object | `cell` directional target, `value` distance in leptons (negative pushes away; at most 2,048; 0 ends the push), `value2` frames (1..255; 0 or less for one per 64 leptons) | Pushes a vehicle or infantryman on a Drive, Ship, Walk, Mech or Hover locomotor along the ground in addition to its movement: each frame, at its locomotor's processing with no step in flight, a share of the distance moves it as a `MoveFrame` step does; a refused step ends the push. A new push replaces the old one; teleporting, converting or leaving ends it. Saved and hashed while it runs. `Refused` for other objects and while warping. Not launched into the air | native | preview |
 | 1036 | `Module` | Any | `id` dispatch key, `text` argument text (optional) | Queues a module action for the module phase. The record's `target` is the trigger's target selection and `args` the string ID of the argument text. INI spelling is `Action=Wasm:name` or `Action=Wasm:name(target,text)` in named sections, action 1036 in maps (no arguments) | none | v1 |
 | 1037 | `CreateTeamUnlimited` | `House` | `id` TeamType | Starts and returns a team without checking Max, like script action 18 | native | later |
@@ -1119,6 +1122,9 @@ Properties are grouped by reference kind. A property's ID is its position in the
 | 239 | 0.4.3: 7.1 objects | 239 `OnMap` |
 | 240 | 0.5.0: 7.8 global references (RFC 6j) | 240 `SeatHouse` |
 | 241..242 | 0.6.0: 7.1 objects, 7.6 cells | 241 `OnBridge`, 242 `BridgeDeck` |
+| 243..247 | 0.6.10: 7.5 houses (RFC 6j) | 243 `BotStatus`, 244 `BotSeat`, 245 `BotFile`, 246 `BotDigest`, 247 `BotFrameOps` |
+| 248..249 | 0.6.14: 7.2 modifiable properties | 248 `TurretIdleFacing`, 249 `TurretTurnLimit` |
+| 250..251 | 7.10 client nodes | 250 `Draggable`, 251 `ArtFit` |
 
 `TargetArmor` (7.2, preview) has no ID: it is not implemented in 0.1.0.
 
@@ -1160,7 +1166,7 @@ Properties of a `Techno`. Only the final row supports modifiers.
 | `Cloaked` | bool | R | own | v1 | Fully cloaked (cloaking and uncloaking read 0) |
 | `Moving` | bool | R | own | v1 |  |
 | `Facing` | int 0..255 | R | own | v1 | Body facing, in the same units as map unit facing and the `ForceFacing` script action |
-| `TurretFacing` | int 0..255 | R | own | v1 | Turret facing in `Facing` units. `Unsupported` without a turret |
+| `TurretFacing` | int 0..255 | W | own | v1 | Turret facing in `Facing` units. `Unsupported` without a turret. A write (0.6.14, preview) starts the turn there at the turret's own rate, within `TurretTurnLimit`; the object's next aim or idle return takes over. A bot's write is `Refused` |
 | `Armor` | id (`Armor`) | R | own | v1 |  |
 | `Online` | bool | W | own | v1 | Buildings, equivalent to stock actions 61 and 62 |
 | `Destination` | ref | R | own | v1 | Move destination (cell or object), or 0 |
@@ -1203,15 +1209,17 @@ Base values come from the type or a default. Modifiers determine the effective v
 | `DamageReceivedExtra` | int | 0 | Add, multiply, override | Flat incoming damage adjustment | — | later |
 | `ReflectDamagePercent` | fixed | 0 | Add | Reflected damage | `ReflectDamage`, `ReflectDamage.*` | later |
 | `RevengeWeapon` | id (weapon) | −1 | Override | Revenge weapon | `RevengeWeapon`, `RevengeWeapon.*` | later |
-| `PrimaryWeapon`, `SecondaryWeapon` | id (weapon) | Type's weapon | Override | Replacement weapon | — | later |
+| `PrimaryWeapon`, `SecondaryWeapon` | id (weapon) | Type's weapon | Override; an ID the rules lack returns `NotFound` | 0.6.14: replaces the weapon of the object's own slot at every rank, for weapon choice, range, firing and burst; the slot keeps its type's muzzle position. Reads give the weapon in use, −1 for none. Garrison, gunner (`WeaponCount=`) and charge slots other than 0 and 1 stay. A weapon that needs a manager the object lacks (mind control, chrono erasure, parasite, spawner, airstrike) does nothing with it | — | preview |
 | `Unkillable` | bool | 0 | Override | Prevents death | `Unkillable` | later (0.1.0: available in Phobos builds only) |
 | `Cloakable` | bool | Type's `Cloakable` | Override | Cloaking | `Cloakable` | v1 |
 | `ForceDecloak` | bool | 0 | Override | Cloaking | `ForceDecloak` | v1 |
 | `DisableWeapons` | bool | 0 | Override | Disables firing | `DisableWeapons` | v1 |
-| `DisableTargeting` | bool | 0 | Override | Stops target acquisition | — | later |
-| `Selectable` | bool | 1 | Override | 0 prevents selection | — | later |
-| `IgnoreOrders` | bool | 0 | Override | Ignores player orders | — | later |
-| `Targetable` | bool | 1 | Override | 0 prevents targeting | — | later |
+| `DisableTargeting` | bool | 0 | Override | 0.6.14: the object picks no target and does not return fire. The target it holds and orders to attack remain | — | preview |
+| `Selectable` | bool | 1 | Override | 0.6.14: 0 deselects the object and prevents selection | — | preview |
+| `IgnoreOrders` | bool | 0 | Override | 0.6.14: ignores player and module orders. Its part of an order is refused with `IgnoresOrders`; the other units of the order obey. The later legs of a planned path already running are not refused | — | preview |
+| `Targetable` | bool | 1 | Override | 0.6.14: 0 keeps it from being picked, ordered or fired at. Shots in flight and area damage still hit | — | preview |
+| `TurretIdleFacing` | int 0..255 | −1 (none) | Override | 0.6.14: where a unit's turret rests, in `Facing` units clockwise from the hull. Without a modifier it reads −1 and the turret rests natively (toward the destination, else the hull's heading) | — | preview |
+| `TurretTurnLimit` | int 0..128 | 128 | Override | 0.6.14: the widest angle between a unit's turret and hull, in `Facing` units, to either side; 128 is free, 0 fixes the turret forward. A standing unit turns its hull to bring its target within the limit; a turning hull carries the turret along. A unit in a tank bunker, a deployed one and a type whose hull is fixed keep their hull still. Buildings have no hull and ignore it | — | preview |
 | `PenetratesForceShield` | bool | 0 | Override | Penetrates force shields | `PenetratesForceShield` | later |
 | `ImmunityFlags` | mask | Type's immunities (`ImmuneToPsionics=`, `ImmuneToRadiation=`, `ImmuneToPoison=`, `ImmuneToPsionicWeapons=`, `Warpable=no`; with Ares the rank abilities, `ImmuneToEMP=` and its default, and `ImmuneToBerserk=`; without Ares berserk follows `ImmuneToPsionics=`) | Override only, bits 0..6; other operations or bits return `Refused` | Immunity bits: 0 mind control, 1 radiation, 2 poison, 3 psychic, 4 chrono, 5 EMP, 6 berserk. The override replaces, bit by bit, the immunity each check computes, so it can also remove one: 0 capture by mind control, the Psychic Dominator, Ares permanent mind control and abduction ownership; 1, 2 and 3 the receive-damage gates of radiation, poison and psychic warheads, and 1 also radiation-field damage; 4 the Chrono Legionnaire's warp and the Chronosphere's `Warpable=` test; 5 Ares EMP; 6 the Psychedelic (berserk) gate and the fire check for gas | — (a zero multiplier with `ArmorMultiplier.AllowWarheads` covers some cases) | preview |
 | `TintColor` | int (`0xRRGGBB`) | 0 | Override only; other operations or bits return `Refused` | Tint, the same for every viewer; client access `seen`. Its RGB565 word is ORed into the Phobos shield and AttachEffect tints | `Tint.Color` | preview |
@@ -1257,7 +1265,7 @@ The handle returned by `modify` expires on removal or expiry. All properties are
 
 ### 7.4 Projectiles
 
-All are `preview`. A projectile reference is an object handle (kind 0) sharing the creation serial with units; `find` lists no projectiles.
+All are `preview`. A projectile reference is an object handle (kind 0) sharing the creation serial with units. `find` lists them through the scope `Projectiles` (0.6.14, [8.2](#82-search-scopes-find)).
 
 | Property | Value | Access | Client |
 | --- | --- | --- | --- |
@@ -1266,7 +1274,7 @@ All are `preview`. A projectile reference is an object handle (kind 0) sharing t
 | `X`, `Y`, `Z` | lepton | R | seen |
 | `VX`, `VY`, `VZ` | fixed velocity with 16 fractional bits, in leptons per frame | R | own |
 | `Source` | ref | R | own |
-| `Target` | ref | R | own |
+| `Target` | ref. A write (0.6.14) takes an object or a cell; 0 is `Refused` | W | own |
 | `Data0`, `Data1` | int, 16 bytes of module data. `Data0` contains bytes 0..7 and `Data1` bytes 8..15, little-endian. Saved and included in the hash | W | sim |
 
 ### 7.5 Houses
@@ -1294,6 +1302,12 @@ All are `preview`. A projectile reference is an object handle (kind 0) sharing t
 | `Factory.<Kind>.Queued` | int | R | own | v1 | Number of queued entries |
 | `Relation` | enum `Relation` | R (viewpoint) | all | v1 | List allies and enemies with a `Relation` clause in `find` |
 | `PowerOutage` | bool | R | own | later | Modifiable (7.2) |
+| `Difficulty` | enum `Difficulty` | R | all | preview | 0.6.10: the difficulty the house plays with (0 easy, 1 normal, 2 hard): a computer seat's level, one step harder under `CompEasyBonus=` with more than one human in the match (never for a bot seat); a campaign player's house reads the chosen difficulty, as the global property does. It shares the global property's ID (7.8) |
+| `BotStatus` | int | R | sim | preview | 0.6.10 ([RFC 6j](0001-wasm-extension-modules.md#6j-bot-seats), "Reading the seats"): 0 no bot plays the house, 1 its bot is seated and has not had its first frame, 2 it plays, 3 it stopped. Native AI normally takes over. Saves from before RFC 0.5.3 may retain the stopped bot’s claims |
+| `BotSeat` | int | R | sim | preview | 0.6.10: the seat's `raw_slot_index` (players see it as seat + 1), also after its bot stopped; −1 for a house no bot plays |
+| `BotFile` | string | R | sim | preview | 0.6.10: the bot's file name, as the launch names it. `NotFound` for a house no bot plays; `Unsupported` in a save made before slots kept file names |
+| `BotDigest` | string | R | sim | preview | 0.6.10: the SHA-256 of the bot's bytes, 64 lowercase hex digits. `NotFound` for a house no bot plays |
+| `BotFrameOps` | int | R | sim | preview | 0.6.10: operations the bot's last completed `on_frame` used, from the load-time meter every runtime counts alike; 0 before its first and for a house no bot plays |
 
 ### 7.6 Cells
 
@@ -1455,8 +1469,11 @@ Client-only references, writable with `client_set` and `client_set_bytes`. They 
 | `Gap` | int | `Row`, `Column` | Gap between parts in pixels |
 | `Visible` | bool | All | |
 | `Enabled` | bool | `Button`, `List` | When 0, drawn disabled and produces no `Click` |
-| `Dismissable` | bool | All | If 1 and visible, a mouse press outside the node or Esc emits `Dismiss` and consumes the press before it reaches the map |
+| `Dismissable` | int | All | 0 disables dismissal. While visible, 1 consumes outside presses and Esc and emits `Dismiss`. With 2 only Esc dismisses the node |
 | `Clickable` | bool | All | 1 emits `Click`. INI `Button` defaults to 1, other kinds to 0 |
+| `Draggable` | bool | Module-placed nodes | Hold the pointer from left press to release. If the drag threshold is not reached, a clickable node emits `Click` on release. The module positions the node itself |
+| `ArtFit` | int | Module-placed `Image`, `Button` | 0 draws at native size, 1 stretches to the node, 2 crops at the right and bottom edges |
+| `Tint` | int | Module-placed `Text`, `Button`, `Bar`, `List` | RGB colour packed as `0xRRGGBB` or −1 for the side's colour |
 | `Hoverable` | bool | All | 1 emits `Hover` |
 | `Items` | string | `List`, `CameoGrid` | One entry per line separated by `\n`. `List` takes CSF entry names or literals. `CameoGrid` takes type names for module-created grids only. Native grid items are read-only |
 | `ItemProgress` | bytes | `CameoGrid` | `later`. One `i32` per entry in `Items` order: 0..100, −1 for none |
@@ -1535,7 +1552,7 @@ Client-only references, writable with `client_set` and `client_set_bytes`. They 
 
 | # | Scope | Result | Order | Client |
 | --- | --- | --- | --- | --- |
-| 0 | `Objects` | Unit and building handles (projectiles are not listed in 0.1.0) | Creation sequence | seen |
+| 0 | `Objects` | Unit and building handles (projectiles have scope 9) | Creation sequence | seen |
 | 1 | `Houses` | House handles | House array order | all |
 | 2 | `Cells` | Cell references | Cell index (y first, then x) | Cells visible to the local player |
 | 3 | `Types` | A wildcard `type` returns every type reference of that name kind. A specific type returns only that type. Zero is an invalid argument. Use a `Buildable=1` clause to list buildable types or a `Category` clause to select infantry, vehicles, aircraft or buildings | Type ID | all |
@@ -1544,6 +1561,7 @@ Client-only references, writable with `client_set` and `client_set_bytes`. They 
 | 6 | `Tags` | Tag handles | Creation sequence | sim |
 | 7 | `Modifiers` | Modifier handles | Insertion order | sim |
 | 8 | `SuperWeapons` | Superweapon handles | Creation sequence | own |
+| 9 | `Projectiles` | 0.6.14: projectile handles; `type` is a projectile type, `owner` the source's house | Creation sequence | sim |
 
 ### 8.3 Enums
 
@@ -1565,7 +1583,7 @@ Where numbers are omitted, the interface definition assigns values in declaratio
 | 11 | `Layer` | `Underground`, `Surface`, `Ground`, `Air`, `Top` (water surface is a terrain type) |
 | 12 | `LandType` | `Clear`, `Road`, `Water`, `Rock`, `Wall`, `Tiberium`, `Beach`, `Rough`, `Ice`, `Railroad`, `Tunnel`, `Weeds` |
 | 13 | `SpeedType` | Values of the INI key `SpeedType`. Each has a corresponding `Passable.<SpeedType>` cell property |
-| 14 | `Difficulty` | `Easy`, `Normal`, `Hard` (global `Difficulty` property). Trigger difficulty uses the `TriggerDef.difficulty` mask |
+| 14 | `Difficulty` | `Easy`, `Normal`, `Hard` (global and house `Difficulty` properties). Trigger difficulty uses the `TriggerDef.difficulty` mask |
 | 15 | `TagRepeat` | 0 `OneTimeOr`, 1 `OneTimeAnd`, 2 `Repeating` (stock tag repeat types) |
 | 16 | `Rank` | 0 `Rookie`, 1 `Veteran`, 2 `Elite` |
 | 17 | `Outcome` | 0 `Win`, 1 `Lose` |

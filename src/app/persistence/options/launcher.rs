@@ -35,6 +35,7 @@ pub fn launcher_values_from_profile(
         font: profile.font(),
         left_support_power_layout: profile.left_support_power_layout(),
         left_support_power_scale: profile.left_support_power_scale(),
+        chat_box_top_left: profile.chat_box_top_left(),
         // Without an HD art pack the list shows Off whatever was saved.
         hd_look: crate::ui::main_menu_dialogs::options::HdLook::from_on(
             profile.hd_art_on() && crate::render::hd_art::pack_available(),
@@ -61,6 +62,7 @@ pub fn launcher_values_from_profile(
     values[S::WheelZoomSmoothness] = profile
         .wheel_zoom_smoothness()
         .saturating_sub(crate::ui::main_menu_dialogs::options::WHEEL_ZOOM_SMOOTHNESS_MIN);
+    values[S::EvaNotificationCompensation] = profile.eva_notification_compensation();
     values[S::Score] = admitted_volume_position(profile.score_volume());
     values[S::Sound] = admitted_volume_position(profile.sound_volume());
     values[S::Voice] = admitted_volume_position(profile.voice_volume());
@@ -200,6 +202,39 @@ mod tests {
             let mut profile = RetailOptionsProfile::default();
             profile.tick_box(C::BuildPerimeter, on);
             assert_eq!(launcher_values_from_profile(&profile)[C::BuildPerimeter], on);
+        }
+    }
+
+    /// The chat box tick and its top-left list start on the retained
+    /// profile's values.
+    #[test]
+    fn chat_box_settings_reach_the_dialog_from_the_profile() {
+        use crate::ui::main_menu_dialogs::options::ChatBoxTopLeft;
+        for (on, choice) in [
+            (false, ChatBoxTopLeft::SystemOnly),
+            (true, ChatBoxTopLeft::Classic),
+            (true, ChatBoxTopLeft::Hidden),
+        ] {
+            let mut profile = RetailOptionsProfile::default();
+            profile.tick_box(C::ChatBox, on);
+            profile.choose_chat_box_top_left(choice);
+            let values = launcher_values_from_profile(&profile);
+            assert_eq!(values[C::ChatBox], on);
+            assert_eq!(values.chat_box_top_left, choice);
+        }
+    }
+
+    /// The Placement Preview box starts on the retained profile's tick, so the
+    /// page matches the preview behavior the battle uses.
+    #[test]
+    fn placement_preview_tick_reaches_the_dialog_from_the_profile() {
+        for on in [false, true] {
+            let mut profile = RetailOptionsProfile::default();
+            profile.tick_box(C::PlacementPreview, on);
+            assert_eq!(
+                launcher_values_from_profile(&profile)[C::PlacementPreview],
+                on
+            );
         }
     }
 
