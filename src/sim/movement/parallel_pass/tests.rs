@@ -1742,11 +1742,24 @@ fn idle_fly_powered_spin_stop_plans_and_matches_serial() {
 }
 
 fn airborne_cruise_fly_fixture() -> (Simulation, RuleSet, u64) {
-    let rules = RuleSet::from_ini(&clear_ground_ini(
+    airborne_fly_fixture(false, true, false)
+}
+
+fn airborne_fly_fixture(
+    landable: bool,
+    cruise: bool,
+    moving_now: bool,
+) -> (Simulation, RuleSet, u64) {
+    let landable_line = if landable {
+        "Landable=yes"
+    } else {
+        "Landable=no"
+    };
+    let ini = format!(
         "[AircraftTypes]\n0=FLYTEST\n\
-         [FLYTEST]\nStrength=100\nSpeed=10\nSight=5\nLandable=no\nFlightLevel=500\n",
-    ))
-    .unwrap();
+         [FLYTEST]\nStrength=100\nSpeed=10\nSight=5\n{landable_line}\nFlightLevel=500\n"
+    );
+    let rules = RuleSet::from_ini(&clear_ground_ini(&ini)).unwrap();
     let mut sim = rival_arena(&rules, 0xB3);
     let id = sim
         .spawn_object("FLYTEST", "Americans", 10, 10, 0, &rules)
@@ -1774,7 +1787,19 @@ fn airborne_cruise_fly_fixture() -> (Simulation, RuleSet, u64) {
             .fly_runtime_mut()
             .unwrap();
         state.force_non_landable_flight(500);
+        if !cruise {
+            state.prepare_process(crate::sim::mission::MissionId::from_known(
+                crate::sim::mission::MissionType::Enter,
+            ));
+        }
+        if moving_now {
+            state.set_current_speed_for_test(crate::util::fixed_math::SimFixed::from_num(1));
+        }
         state.set_destination_for_test(destination, false);
+    }
+    if moving_now {
+        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        *entity = entity.clone().with_air_tracker_cell_for_test((10, 10));
     }
     sim.substrate
         .entities
@@ -1855,6 +1880,74 @@ fn stationary_airborne_fly_cruise_facing_is_pure_and_matches_serial() {
     assert!(
         actual_hot.body_facing().destination() != before.0.destination(),
         "the cruise frame turns the body toward the far destination"
+    );
+}
+
+#[test]
+fn stationary_landable_fly_turn_without_cruise_is_pure_and_matches_serial() {
+    let (mut sim, rules, id) = airborne_fly_fixture(true, false, true);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let mut rests = 0;
+    let (admitted, deferred) = commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests);
+    assert_eq!(admitted, vec![true]);
+    assert!(
+        deferred.is_empty(),
+        "a stationary landable Fly with residual speed keeps its turn off the serial loop"
+    );
+
+    let (mut serial, serial_rules, serial_id) = airborne_fly_fixture(true, false, true);
+    serial
+        .process_active_locomotor(
+            serial_id,
+            &serial_rules,
+            &mut crate::sim::world::ObjectAiCtx {
+                effects: crate::sim::world::FrameEffects::default(),
+                overlay_registry: Some(serial_rules.overlay_registry()),
+            },
+        )
+        .unwrap();
+    let (actual, actual_hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+    let (expected, expected_hot) = serial.substrate.entities.get_with_hot(serial_id).unwrap();
+    assert_eq!(actual_hot.body_facing(), expected_hot.body_facing());
+    assert_eq!(actual.barrel_facing, expected.barrel_facing);
+    assert_eq!(
+        actual.locomotor.as_ref().unwrap().fly_runtime(),
+        expected.locomotor.as_ref().unwrap().fly_runtime()
+    );
+}
+
+#[test]
+fn stationary_fly_with_residual_speed_and_stale_tracker_stays_deferred() {
+    let (mut sim, rules, id) = airborne_fly_fixture(true, false, false);
+    {
+        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        *entity = entity.clone().with_air_tracker_cell_for_test((11, 10));
+        entity
+            .locomotor
+            .as_mut()
+            .unwrap()
+            .fly_runtime_mut()
+            .unwrap()
+            .set_current_speed_for_test(crate::util::fixed_math::SimFixed::from_num(1));
+    }
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![false]);
+    assert_eq!(
+        deferred,
+        vec![0],
+        "a residual-speed Fly whose cell no longer matches the tracker needs its ordered tracker update"
     );
 }
 

@@ -452,10 +452,11 @@ fn fly_spin_step(entities: &mut EntityStore, binary_frame: u32, id: u64) {
     body_facing.snap(current.wrapping_add(turn), frame);
 }
 
-/// A stationary airborne Fly's cruise frame: no flight step, a destination
-/// far enough that `Horizontal_Step` only turns both facings, and a
-/// non-Landable aircraft whose `complete_fly_phase` forces fields that are
-/// already set. Every other frame stays on the serial wrapper.
+/// A stationary airborne Fly's turn frame: no flight step, a destination far
+/// enough that `Horizontal_Step` only turns both facings, no active phase
+/// callback, and a flight level already at the type's FlightLevel. The
+/// optional spin stop and playfield registration are committed too. Every
+/// other frame stays on the serial wrapper.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FlyCruiseStepPlan {
     pub(crate) facing: u16,
@@ -484,15 +485,13 @@ pub(crate) fn plan_fly_cruise_step(
         || entities.core_at(slot).health().current() <= 0
         || state.has_phase_callback()
         || state.moving()
-        || state.is_moving_now()
         || entity.flight_attitude().blocks_landing()
     {
         return None;
     }
     let object = entry.interner.object_type(entity.type_ref(), rules)?;
     let extended = object.extended_aircraft_missions(rules.general.extended_aircraft_missions);
-    if object.landable
-        || object.fly_by
+    if object.fly_by
         || object.is_dropship
         || object.hunter_seeker
         || object.extended_aircraft_rear_approach(extended)
@@ -536,10 +535,7 @@ pub(crate) fn plan_fly_cruise_step(
         return None;
     }
     let flight_level = fly_type_flight_level(entities, entry.interner, id, rules);
-    if state.restore_flight_level_changes(flight_level)
-        || state.flight_level() != flight_level
-        || !state.cruise_mode()
-    {
+    if state.restore_flight_level_changes(flight_level) || state.flight_level() != flight_level {
         return None;
     }
     let cell = coord_cell(owner);
