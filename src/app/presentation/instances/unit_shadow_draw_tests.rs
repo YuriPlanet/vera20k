@@ -538,121 +538,60 @@ fn unmasked_turret_and_barrel_shadows_emit_independently_before_body_sprites() {
 }
 
 #[test]
-fn carried_cargo_shadow_admits_in_air_and_applies_carryall_and_bridge_offsets() {
-    use crate::app::presentation::instances::CARRIED_DROP_PIXELS;
-    use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
-    use crate::render::unit_atlas::UnitAtlas;
-
+fn carried_cargo_shadow_admits_drive_and_hover_units_in_air() {
     let mut unit = GameEntity::test_default(1, "MTNK", "Americans", 10, 10);
     unit.set_category_for_test(EntityCategory::Unit);
     unit.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
     let mut record = ObjectRecord::of_test(&unit);
-
-    // Uncarried Drive unit in Air band is not admitted; once on_carryall is set,
-    // DrawVoxelBody admits its shadow unless NoShadow=yes or cloaked.
     assert!(!unit_shadow_admitted(&record, false, EntityDrawBand::Air));
     record.on_carryall = true;
+    assert!(has_lifted_unit_shadow(&record));
     assert!(unit_shadow_admitted(&record, false, EntityDrawBand::Air));
     assert!(!unit_shadow_admitted(&record, true, EntityDrawBand::Air));
+    record.locomotor = Some(LocomotorKind::Hover);
+    assert!(has_lifted_unit_shadow(&record));
+    assert!(unit_shadow_admitted(&record, false, EntityDrawBand::Air));
+}
 
-    // A carried Hover unit routes through the carried ground-shadow offset path
-    // rather than the lifted-unit path so its 14 px offset and body mask align.
-    let mut hover = GameEntity::test_default(2, "SAPC", "Americans", 10, 10);
-    hover.set_category_for_test(EntityCategory::Unit);
-    hover.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Hover));
-    let mut hover_record = ObjectRecord::of_test(&hover);
-    assert!(has_lifted_unit_shadow(&hover_record));
-    hover_record.on_carryall = true;
-    assert!(!has_lifted_unit_shadow(&hover_record));
-
-    // Build a 16x16 flat terrain grid:
-    // - (10, 10) + west neighbor (9, 10) form a structural bridge span.
-    // - (12, 12) is an isolated bridge cell without a west/north neighbor.
+#[test]
+fn carried_cargo_shadow_projects_height_and_raises_only_the_anchor_over_a_span() {
+    use crate::map::bridge_facts::{BRIDGE_FLAG_DIRECTION_ZERO, BRIDGE_FLAG_STRUCTURAL};
+    let mut unit = GameEntity::test_default(1, "MTNK", "Americans", 10, 10);
+    unit.set_category_for_test(EntityCategory::Unit);
+    let mut record = ObjectRecord::of_test(&unit);
+    record.on_carryall = true;
     let grid = crate::map::resolved_terrain::test_grid(16, 16, |rx, ry| {
         let mut cell = crate::map::resolved_terrain::test_flat_cell(rx, ry);
-        if matches!((rx, ry), (9, 10) | (10, 10) | (12, 12)) {
-            cell.bridge_facts.raw_flags = BRIDGE_FLAG_STRUCTURAL;
-        }
+        cell.bridge_facts.raw_flags = match (rx, ry) {
+            (9, 10) | (10, 10) | (12, 12) => BRIDGE_FLAG_STRUCTURAL,
+            (6, 9) | (6, 10) => BRIDGE_FLAG_STRUCTURAL | BRIDGE_FLAG_DIRECTION_ZERO,
+            _ => 0,
+        };
         cell
     });
-
-    let deck_lift = 4 * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
-    let expected_bridge_drop =
-        crate::util::native_x87::adjust_for_z_standard(deck_lift) as f32;
-
-    // Over normal ground (8, 8): shadow sits 14 px above the lowered body point (0x0073C36C).
-    let ground_xyz = [8 * 256 + 128, 8 * 256 + 128, deck_lift];
-    assert_eq!(
-        carried_shadow_offset_y(&record, Some(&grid), ground_xyz),
-        -CARRIED_DROP_PIXELS
-    );
-
-    // Over a structural bridge span (10, 10) at deck height or above when not on_bridge:
-    // lowered by AdjustForZ(deck_lift) (0x0073C3B9..0x0073C41B).
-    let bridge_high_xyz = [10 * 256 + 128, 10 * 256 + 128, deck_lift];
-    assert_eq!(
-        carried_shadow_offset_y(&record, Some(&grid), bridge_high_xyz),
-        -CARRIED_DROP_PIXELS + expected_bridge_drop
-    );
-
-    // Below bridge deck height (z = 0 < deck_lift): no bridge drop.
-    let bridge_low_xyz = [10 * 256 + 128, 10 * 256 + 128, 0];
-    assert_eq!(
-        carried_shadow_offset_y(&record, Some(&grid), bridge_low_xyz),
-        -CARRIED_DROP_PIXELS
-    );
-
-    // Isolated bridge cell (12, 12) without structural neighbor: no bridge drop.
-    let isolated_bridge_xyz = [12 * 256 + 128, 12 * 256 + 128, deck_lift];
-    assert_eq!(
-        carried_shadow_offset_y(&record, Some(&grid), isolated_bridge_xyz),
-        -CARRIED_DROP_PIXELS
-    );
-
-    // When on_bridge is set, the bridge drop does not apply.
-    let mut on_bridge_record = record.clone();
-    on_bridge_record.set_on_bridge_for_test(true);
-    assert_eq!(
-        carried_shadow_offset_y(&on_bridge_record, Some(&grid), bridge_high_xyz),
-        -CARRIED_DROP_PIXELS
-    );
-
-    // Carried Drive unit with non-zero shadow_offset_y uses PoseMasked (not Retained).
-    let body_key = UnitSpriteKey {
-        type_id: "MTNK".into(),
-        turret_index: 0,
-        facing: 0,
-        layer: VxlLayer::Body,
-        frame: 0,
-        slope_type: 0,
-        barrel_pitch: 0,
+    // The hanging body includes the 14-pixel drop. Keep subpixel motion.
+    let project = |cargo: &ObjectRecord, x, y, z| {
+        carried_shadow_pose(
+            cargo,
+            &grid,
+            [x * 256 + 128, y * 256 + 128, z],
+            [40.5, 114.25],
+        )
+        .unwrap()
     };
-    let shadow_key = UnitSpriteKey {
-        layer: VxlLayer::Shadow,
-        ..body_key.clone()
-    };
-    let atlas = UnitAtlas::from_test_pixel_sprites(vec![
-        (body_key.clone(), vec![33; 16], 4, 4),
-        (shadow_key, vec![1; 36], 6, 6),
-    ]);
-    let body_entry = atlas.get(&body_key).unwrap();
-    let mut pose_cache = VxlPoseFrameCache::from_test_textures(Vec::new());
-    let prepared = prepare_ground_unit_shadow_with_offset(
-        &mut pose_cache,
-        0,
-        &atlas,
-        &record,
-        "MTNK",
-        0,
-        0,
-        false,
-        UnitRenderSlopeState::Stable(0),
-        EntityDrawBand::Air,
-        -CARRIED_DROP_PIXELS,
-        [(body_entry, UnitTextureSource::Stable(body_entry.page), [0.0, 0.0])],
-    );
-    assert!(
-        matches!(prepared, Some((GroundUnitShadow::PoseMasked(_), _))),
-        "carried cargo shadow must use PoseMasked rather than Retained"
-    );
+    assert_eq!(project(&record, 8, 8, 0).anchor, [40.5, 100.25]);
+    assert_eq!(project(&record, 8, 8, 416).anchor, [40.5, 160.25]);
+    assert_eq!(project(&record, 10, 10, 415).anchor[1], 160.25);
+    let span = project(&record, 10, 10, 416);
+    assert_eq!(span.anchor, [40.5, 100.25]);
+    assert_eq!(span.height, 416);
+    assert_eq!(span.mask_offset, [0, 61]);
+    assert_eq!(project(&record, 6, 10, 416).anchor, span.anchor);
+    assert_eq!(project(&record, 12, 12, 416).anchor[1], 160.25);
+    assert_eq!(project(&record, 10, 10, 832).anchor[1], 160.25);
+    record.set_on_bridge_for_test(true);
+    let deck = project(&record, 10, 10, 416);
+    assert_eq!(deck.height, 0);
+    assert_eq!(deck.mask_offset, [0, 0]);
+    assert_eq!(deck.anchor, span.anchor);
 }

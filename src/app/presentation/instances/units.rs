@@ -14,8 +14,8 @@ use grouped::{GroupKey, GroupShape};
 use harvest::{emit_harvest_overlay, harvest_arm_screen_position, harvest_overlay};
 use shadows::{
     GroundShadowDraw, LiftedShadowParts, TurretShadowKeys, aircraft_draw_shadow,
-    carried_shadow_offset_y, emit_aircraft_shadow_sprite, emit_lifted_unit_shadow,
-    locomotor_shadow_uncached, model_shadow_draw, prepare_ground_unit_shadow_with_offset,
+    emit_aircraft_shadow_sprite, emit_lifted_unit_shadow, locomotor_shadow_uncached,
+    model_shadow_draw, prepare_ground_unit_shadow,
 };
 #[cfg(all(test, tests_app_presentation_instances))]
 use shadows::{has_lifted_unit_shadow, lifted_unit_shadow_pose};
@@ -1196,12 +1196,6 @@ pub(crate) fn unit_visitor<'a>(
                     Some(carried) => carried_body_point(carried.point, entity),
                     None => [sx, sy],
                 };
-                let carried_shadow_y = if carried.is_some() {
-                    let shadow_xyz = light_at.map_or(geometry.xyz, |c| [c.x, c.y, c.z]);
-                    carried_shadow_offset_y(entity, terrain, shadow_xyz)
-                } else {
-                    0.0
-                };
 
                 let body_point = geometry.body_point([center_x, center_y]);
 
@@ -1471,7 +1465,15 @@ pub(crate) fn unit_visitor<'a>(
                 }
                 let body_pieces_start = pieces.len();
 
-                let lifted = if declared_model.is_none() {
+                let mut lifted = if entity.on_carryall {
+                    carried.and_then(|_| {
+                        if !shadows::unit_shadow_admitted(entity, no_shadow, band) {
+                            return None;
+                        }
+                        let xyz = light_at.map_or(geometry.xyz, |c| [c.x, c.y, c.z]);
+                        shadows::carried_shadow_pose(entity, terrain?, xyz, [center_x, center_y])
+                    })
+                } else if declared_model.is_none() {
                     let flat_level = depth_pages
                         .as_ref()
                         .and_then(|pages| pages.flat_level(unit_depth.terrain_bits));
@@ -1567,11 +1569,12 @@ pub(crate) fn unit_visitor<'a>(
                         no_shadow,
                         band,
                         aircraft_shadow.as_ref(),
+                        lifted.take(),
                         &geometry,
                         unit_depth.z_adjust,
                         body_facing,
                         shadow_slope,
-                        [center_x, center_y + carried_shadow_y],
+                        [center_x, center_y],
                     );
                     super::model_units::emit_model_unit(
                         scene,
@@ -1683,7 +1686,6 @@ pub(crate) fn unit_visitor<'a>(
                         images,
                         pictures,
                         no_shadow,
-                        carried_shadow_y,
                         &geometry,
                         unit_depth,
                         drawer,
@@ -1754,7 +1756,7 @@ pub(crate) fn unit_visitor<'a>(
                             high_terrain,
                         );
                         let voxel_adjust = unit_depth.z_adjust as f32;
-                        let ground_shadow = prepare_ground_unit_shadow_with_offset(
+                        let ground_shadow = prepare_ground_unit_shadow(
                             poses,
                             images.flushes(),
                             atlas,
@@ -1765,7 +1767,6 @@ pub(crate) fn unit_visitor<'a>(
                             no_shadow,
                             slope_state,
                             band,
-                            carried_shadow_y,
                             [(
                                 entry,
                                 texture_source,
@@ -1782,7 +1783,7 @@ pub(crate) fn unit_visitor<'a>(
                                 slope_state,
                                 render_pose.angles,
                             ),
-                            anchor: [center_x, center_y + carried_shadow_y],
+                            anchor: [center_x, center_y],
                             depth,
                             voxel_adjust,
                             draw_state,
@@ -2974,7 +2975,6 @@ fn emit_turret_unit_sprites(
     images: &mut VoxelImageCache,
     pictures: Option<(ShpSpriteEntry, Option<ShpSpriteEntry>)>,
     no_shadow: bool,
-    shadow_offset_y: f32,
     geometry: &VehicleGeometry,
     unit_depth: UnitDepth,
     drawer: VoxelDrawer,
@@ -3129,7 +3129,7 @@ fn emit_turret_unit_sprites(
     };
     let turret_layers = [resolve(first), resolve(second)];
     let turret_layers = || turret_layers.iter().flatten().copied();
-    let ground_shadow = prepare_ground_unit_shadow_with_offset(
+    let ground_shadow = prepare_ground_unit_shadow(
         poses,
         images.flushes(),
         atlas,
@@ -3140,7 +3140,6 @@ fn emit_turret_unit_sprites(
         no_shadow,
         slope_state,
         band,
-        shadow_offset_y,
         body_entry_opt
             .into_iter()
             .map(|(entry, source)| (entry, source, [0.0, 0.0]))
@@ -3163,7 +3162,7 @@ fn emit_turret_unit_sprites(
         drawer,
         posed: ground_pose.is_some(),
         shadow_uncached,
-        anchor: [center_x, center_y + shadow_offset_y],
+        anchor: [center_x, center_y],
         depth: entity_depth,
         voxel_adjust,
         draw_state,
