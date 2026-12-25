@@ -151,6 +151,7 @@ mod expiry_listeners;
 mod fly_landing;
 mod fly_orders;
 mod fly_process;
+pub(crate) use fly_process::{FlyCruiseStepPlan, plan_fly_cruise_step};
 mod follow_ups;
 mod frame_error;
 #[cfg(all(test, tests_sim_world_c_o))]

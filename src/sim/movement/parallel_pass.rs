@@ -406,6 +406,11 @@ enum PureMove {
         queue_move: bool,
         enter_playfield: bool,
     },
+    /// Stationary airborne Fly cruise frame: both facings aim at a far
+    /// destination, spin stops and the playfield latch promotes when needed.
+    FlyCruiseStep {
+        step: Box<crate::sim::world::FlyCruiseStepPlan>,
+    },
     /// Rocket Process frame whose only writes are its runtime, one location
     /// update and/or one body facing update; any host callback stayed deferred.
     RocketStep {
@@ -762,6 +767,7 @@ impl MovementScratch {
                                 | PureMove::TeleportWait
                                 | PureMove::TeleportExpire
                                 | PureMove::JumpjetStep { .. }
+                                | PureMove::FlyCruiseStep { .. }
                         ) && (!follow_ups_clear || !deferred.is_empty())
                         {
                             candidate.outcome = Motion::Skipped;
@@ -1142,19 +1148,28 @@ fn special_process_plan(
                 }
             })
         }
-        LocomotorKind::Fly => fly_process_rests(view, slot, id, entity, status, loco).map(|ops| {
-            if ops.is_noop() {
-                PureMove::ProcessRest
-            } else {
-                PureMove::FlyRest {
-                    clear_spin: ops.clear_spin,
-                    commence: ops.commence,
-                    drop_cruise: ops.drop_cruise,
-                    queue_move: ops.queue_move,
-                    enter_playfield: ops.enter_playfield,
-                }
+        LocomotorKind::Fly => {
+            if let Some(step) =
+                crate::sim::world::plan_fly_cruise_step(view, id, slot, entity, status, loco)
+            {
+                return Some(PureMove::FlyCruiseStep {
+                    step: Box::new(step),
+                });
             }
-        }),
+            fly_process_rests(view, slot, id, entity, status, loco).map(|ops| {
+                if ops.is_noop() {
+                    PureMove::ProcessRest
+                } else {
+                    PureMove::FlyRest {
+                        clear_spin: ops.clear_spin,
+                        commence: ops.commence,
+                        drop_cruise: ops.drop_cruise,
+                        queue_move: ops.queue_move,
+                        enter_playfield: ops.enter_playfield,
+                    }
+                }
+            })
+        }
         LocomotorKind::Hover => {
             if let Some(step) = super::hover::plan_hover_idle_step(view.entry, id) {
                 return Some(PureMove::HoverIdle {
@@ -3625,6 +3640,39 @@ fn apply_pure_one(
                 );
             }
             if *enter_playfield {
+                let Some(status) = entities.status_mut(id) else {
+                    return false;
+                };
+                status.in_playfield_mut().enter();
+            }
+        }
+        PureMove::FlyCruiseStep { step } => {
+            let mut applied = false;
+            let Some(()) = entities.edit_movement(slot, id, true, |entity, mut hot| {
+                if let Some(state) = entity
+                    .locomotor
+                    .as_mut()
+                    .and_then(|locomotor| locomotor.fly_runtime_mut())
+                {
+                    if step.clear_spin {
+                        state.spin_step(true);
+                    }
+                    applied = true;
+                }
+                if !applied {
+                    return;
+                }
+                hot.body_facing_mut().set(step.facing, binary_frame);
+                if let Some(facing) = entity.barrel_facing.as_mut() {
+                    facing.set(step.facing, binary_frame);
+                }
+            }) else {
+                return false;
+            };
+            if !applied {
+                return false;
+            }
+            if step.enter_playfield {
                 let Some(status) = entities.status_mut(id) else {
                     return false;
                 };

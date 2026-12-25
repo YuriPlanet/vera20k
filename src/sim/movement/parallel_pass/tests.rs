@@ -1741,6 +1741,123 @@ fn idle_fly_powered_spin_stop_plans_and_matches_serial() {
     );
 }
 
+fn airborne_cruise_fly_fixture() -> (Simulation, RuleSet, u64) {
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[AircraftTypes]\n0=FLYTEST\n\
+         [FLYTEST]\nStrength=100\nSpeed=10\nSight=5\nLandable=no\nFlightLevel=500\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 0xB3);
+    let id = sim
+        .spawn_object("FLYTEST", "Americans", 10, 10, 0, &rules)
+        .expect("airborne fly");
+    let start = DriveCoord {
+        x: 10 * 256 + 128,
+        y: 10 * 256 + 128,
+        z: 500,
+    };
+    let destination = DriveCoord {
+        x: 16 * 256 + 128,
+        y: 10 * 256 + 128,
+        z: 500,
+    };
+    {
+        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        entity.position.put_location(start);
+        entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Fly));
+        entity.barrel_facing = Some(FacingClass::new(0, 5));
+        entity.navigation.set_nav_com_for_test(None);
+        let state = entity
+            .locomotor
+            .as_mut()
+            .unwrap()
+            .fly_runtime_mut()
+            .unwrap();
+        state.force_non_landable_flight(500);
+        state.set_destination_for_test(destination, false);
+    }
+    sim.substrate
+        .entities
+        .status_mut(id)
+        .unwrap()
+        .set_in_playfield_for_test(true);
+    (sim, rules, id)
+}
+
+#[test]
+fn stationary_airborne_fly_cruise_facing_is_pure_and_matches_serial() {
+    let (mut sim, rules, id) = airborne_cruise_fly_fixture();
+    let before = {
+        let (entity, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+        (
+            hot.body_facing(),
+            entity.barrel_facing.unwrap(),
+            entity
+                .locomotor
+                .as_ref()
+                .unwrap()
+                .fly_runtime()
+                .unwrap()
+                .clone(),
+        )
+    };
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let plans = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    let during = {
+        let (entity, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+        (
+            hot.body_facing(),
+            entity.barrel_facing.unwrap(),
+            entity
+                .locomotor
+                .as_ref()
+                .unwrap()
+                .fly_runtime()
+                .unwrap()
+                .clone(),
+        )
+    };
+    assert_eq!(
+        during, before,
+        "planning an airborne Fly cruise frame must not mutate its pose or runtime"
+    );
+    let mut rests = 0;
+    let (admitted, deferred) = commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests);
+    assert_eq!(admitted, vec![true]);
+    assert!(
+        deferred.is_empty(),
+        "stationary airborne cruise facing must stay off the serial deferred loop"
+    );
+
+    let (mut serial, serial_rules, serial_id) = airborne_cruise_fly_fixture();
+    serial
+        .process_active_locomotor(
+            serial_id,
+            &serial_rules,
+            &mut crate::sim::world::ObjectAiCtx {
+                effects: crate::sim::world::FrameEffects::default(),
+                overlay_registry: Some(serial_rules.overlay_registry()),
+            },
+        )
+        .unwrap();
+    let (actual, actual_hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+    let (expected, expected_hot) = serial.substrate.entities.get_with_hot(serial_id).unwrap();
+    assert_eq!(actual_hot.body_facing(), expected_hot.body_facing());
+    assert_eq!(actual.barrel_facing, expected.barrel_facing);
+    assert_eq!(
+        actual.locomotor.as_ref().unwrap().fly_runtime(),
+        expected.locomotor.as_ref().unwrap().fly_runtime()
+    );
+    assert!(
+        actual_hot.body_facing().destination() != before.0.destination(),
+        "the cruise frame turns the body toward the far destination"
+    );
+}
+
 #[test]
 fn idle_fly_guard_with_nav_com_plans_queued_move_and_matches_serial() {
     use crate::sim::mission::MissionId;

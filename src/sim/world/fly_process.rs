@@ -452,6 +452,150 @@ fn fly_spin_step(entities: &mut EntityStore, binary_frame: u32, id: u64) {
     body_facing.snap(current.wrapping_add(turn), frame);
 }
 
+/// A stationary airborne Fly's cruise frame: no flight step, a destination
+/// far enough that `Horizontal_Step` only turns both facings, and a
+/// non-Landable aircraft whose `complete_fly_phase` forces fields that are
+/// already set. Every other frame stays on the serial wrapper.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FlyCruiseStepPlan {
+    pub(crate) facing: u16,
+    pub(crate) clear_spin: bool,
+    pub(crate) enter_playfield: bool,
+}
+
+pub(crate) fn plan_fly_cruise_step(
+    view: &crate::sim::movement::parallel_pass::ParallelMoveView<'_>,
+    id: u64,
+    slot: crate::sim::entity_store::EntitySlot,
+    entity: &crate::sim::game_entity::GameEntity,
+    status: &crate::sim::entity_store::HotStatus,
+    loco: &crate::sim::movement::locomotor::LocomotorState,
+) -> Option<FlyCruiseStepPlan> {
+    if !loco.is_powered() {
+        return None;
+    }
+    let state = loco.fly_runtime()?;
+    let entry = view.entry;
+    let rules = entry.rules;
+    let entities = entry.entities;
+    if entity.category() != EntityCategory::Aircraft
+        || entity.barrel_facing.is_none()
+        || !status.is_object_alive()
+        || entities.core_at(slot).health().current() <= 0
+        || state.has_phase_callback()
+        || state.moving()
+        || state.is_moving_now()
+        || entity.flight_attitude().blocks_landing()
+    {
+        return None;
+    }
+    let object = entry.interner.object_type(entity.type_ref(), rules)?;
+    let extended = object.extended_aircraft_missions(rules.general.extended_aircraft_missions);
+    if object.landable
+        || object.fly_by
+        || object.is_dropship
+        || object.hunter_seeker
+        || object.extended_aircraft_rear_approach(extended)
+        || object.extended_aircraft_early_descend(extended)
+    {
+        return None;
+    }
+    let mission = entities.mission_at(slot);
+    let effective = mission.effective();
+    if effective == MissionId::from_known(MissionType::Enter) {
+        return None;
+    }
+    let destination = state.destination();
+    if destination == NULL_COORD {
+        return None;
+    }
+    if air_movement::current_fly_height(entity, status.on_bridge(), entry.terrain) <= 0 {
+        return None;
+    }
+    if fly_building_at(entry.occupancy, entry.terrain, destination).is_some() {
+        return None;
+    }
+    let owner = ground_pose::object_location(entity, status.on_bridge(), entry.terrain);
+    let distance = crate::sim::cell_kernel::native_xy_distance(
+        owner.x.wrapping_sub(destination.x),
+        owner.y.wrapping_sub(destination.y),
+    );
+    let queued = mission.queued();
+    let action_latch = entity
+        .mission_leaf
+        .as_aircraft()
+        .map(|leaf| leaf.action_latch())
+        .unwrap_or(0);
+    // Beyond SlowdownDistance's three-quarter arrival gate and the strafing
+    // hold band: both facings aim at the destination and slow_for_arrival
+    // leaves the target speed alone.
+    if distance <= ARRIVAL_THREE_QUARTERS
+        || entities.attack_target_of(id).is_some()
+        || action_latch != 0
+    {
+        return None;
+    }
+    let flight_level = fly_type_flight_level(entities, entry.interner, id, rules);
+    if state.restore_flight_level_changes(flight_level)
+        || state.flight_level() != flight_level
+        || !state.cruise_mode()
+    {
+        return None;
+    }
+    let cell = coord_cell(owner);
+    if cell != entity.air_tracker_cell() && state.is_moving_now() {
+        return None;
+    }
+    // A ready latch alone is harmless (landed aircraft carry one at spawn);
+    // only a queued mission or firing latch would make the serial frame commit
+    // a mission instead of just turning.
+    if mission_ready_to_commence(
+        entry.occupancy,
+        entities,
+        view.miners,
+        entry.interner,
+        entry.houses,
+        entry.terrain,
+        entry.session.binary_frame(),
+        id,
+        rules,
+    ) && (queued != MissionId::NONE || action_latch != 0)
+    {
+        return None;
+    }
+    if effective == MissionId::from_known(MissionType::Guard)
+        && entities.is_alive(id)
+        && entity.navigation.nav_com().is_some()
+        && queued == MissionId::NONE
+        && !state.airport_bound()
+    {
+        return None;
+    }
+    if entities.is_selected(id) {
+        return None;
+    }
+    let mut enter_playfield = false;
+    if let Some(bounds) = entry.playfield_bounds {
+        if crate::sim::cell_rect::cell_is_in_playfield_leptons(
+            (owner.x, owner.y, owner.z),
+            Some(bounds),
+            entry.terrain,
+        ) {
+            enter_playfield = !status.in_playfield();
+        } else if effective == MissionId::from_known(MissionType::Retreat) {
+            return None;
+        }
+    }
+    Some(FlyCruiseStepPlan {
+        facing: crate::util::direction_tables::facing16_between(
+            [owner.x, owner.y],
+            [destination.x, destination.y],
+        ),
+        clear_spin: state.spin().is_some(),
+        enter_playfield,
+    })
+}
+
 /// `0x004CD600`, the flight itself:
 /// - the AircraftTracker follows a cell change while the current speed is
 ///   not zero (`0x004CD60E..0x004CD65F`: vt+0x1B8 against `+0x560`,
