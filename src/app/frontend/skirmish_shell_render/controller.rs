@@ -393,6 +393,7 @@ pub(super) fn render(
         shell_layout,
         keyboard_dialog,
         sim_runtime,
+        input,
         match_presentation,
         menus,
         rules,

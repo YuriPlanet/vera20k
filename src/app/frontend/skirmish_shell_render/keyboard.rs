@@ -80,32 +80,31 @@ pub fn render_keyboard_shell(
         )
         .expect("active A3 frame")
     });
+    let exit_wave = (!active).then_some(exit_wave).flatten();
+    let leaving = exit_wave.is_some();
     #[cfg(target_os = "horizon")]
-    if let Some(page) = main_menu.controller_dialog() {
-        let leaving = (!active).then_some(exit_wave).flatten().is_some();
-        if !leaving {
-            platform.window.request_redraw();
-            return super::controller::render(
-                platform,
-                renderer,
-                shell_art,
-                chrome.screen(),
-                main_menu.keyboard_dialog(),
-                shell_layout,
-                sim_runtime,
-                input,
-                match_presentation,
-                menus,
-                rules,
-                settings,
-                cursor_ctx,
-                encoder,
-                destination,
-                shell,
-                page,
-                strings,
-            );
-        }
+    if !leaving && let Some(page) = main_menu.controller_dialog() {
+        platform.window.request_redraw();
+        return super::controller::render(
+            platform,
+            renderer,
+            shell_art,
+            chrome.screen(),
+            main_menu.keyboard_dialog(),
+            shell_layout,
+            sim_runtime,
+            input,
+            match_presentation,
+            menus,
+            rules,
+            settings,
+            cursor_ctx,
+            encoder,
+            destination,
+            shell,
+            page,
+            strings,
+        );
     }
     let (width, height) = shell.map_or(
         (
@@ -117,8 +116,6 @@ pub fn render_keyboard_shell(
     // The front-end page slides like its family: the teardown slide keeps
     // every child blank, and the entry slide suppresses the heading, status
     // line and Back (`0x00606800`) while the left-side controls paint.
-    let exit_wave = (!active).then_some(exit_wave).flatten();
-    let leaving = exit_wave.is_some();
     let wave = exit_wave.or_else(|| {
         (!active)
             .then(|| chrome.first_paint_slide().cloned())
