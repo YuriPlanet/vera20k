@@ -263,6 +263,7 @@ impl MatchState {
     /// or a client module's node that holds the pointer.
     pub(crate) fn panel_dragged(&self) -> bool {
         self.cheat_panel.is_dragging()
+            || self.match_presentation.unit_panel().control_grabbed()
             || crate::app::ui_modules::holds_pointer(&self.ui_modules)
     }
 
@@ -632,6 +633,7 @@ impl MatchState {
         was_locked: bool,
     ) {
         if locked {
+            self.match_presentation.cancel_unit_panel_gesture();
             self.cheat_panel.cancel_gesture();
         }
         let frontend_view = frontend.presentation_view(self.session_mode());
@@ -1189,7 +1191,8 @@ impl MatchState {
 
     /// Ask, with the world home, every kept question a draw answers beside a
     /// lent tick (`sim_host::home_answer`): cursor targets/feedback, ferry and
-    /// guard-zone clicks, planning hover, and tactical tooltip.
+    /// guard-zone clicks, planning hover, and tactical tooltip. Reuse the
+    /// cursor's selection order for the unit panel in this same frame.
     #[allow(clippy::too_many_arguments, reason = "entry helper forwards caller arguments")]
     pub(crate) fn answer_kept_questions(
         &self,
@@ -1201,7 +1204,7 @@ impl MatchState {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         strings: &crate::app::strings::Strings,
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
-    ) {
+    ) -> Vec<u64> {
         let targets = self.cursor_targets(config, rules);
         self.current_cursor_feedback_kind(
             platform,
@@ -1235,6 +1238,7 @@ impl MatchState {
             strings,
             settings,
         );
+        targets.selected
     }
 
     /// Whether the current cursor sits over the minimap or any live sidebar view.

@@ -377,6 +377,21 @@ struct CallOutput {
 }
 
 impl UiModules {
+    /// Visible drawers in frame pixels. Decorative overlays do not claim a dock.
+    pub(crate) fn panel_rects<'a>(
+        &'a self,
+        gui: &'a Gui,
+    ) -> impl Iterator<Item = crate::ui::sidebar::Rect> + 'a {
+        self.tree
+            .panel_rects(gui)
+            .map(|r| crate::ui::sidebar::Rect {
+                x: r.x as f32,
+                y: r.y as f32,
+                w: r.w as f32,
+                h: r.h as f32,
+            })
+    }
+
     /// Forget the pictures, drawn on a device that is gone: the nodes name
     /// them again on the next paint (`App::recover_graphics`).
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -764,6 +779,27 @@ fn battlefield_cell(
     inside.then(|| {
         crate::app::input::camera::screen_point_to_world_cell(input, sim_runtime, x, y)
     })
+}
+
+/// Client nodes still get first refusal over the unit drawer, but the
+/// terrain behind it cannot receive a map hover or a captured map click.
+/// The viewport's camera cell is independent of pointer occlusion.
+fn pointer_cell(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    input: &MatchInputState,
+    sim_runtime: &SimHost,
+    presentation: &MatchPresentationState,
+    settings: &RetailOptionsProfile,
+) -> Option<(u16, u16)> {
+    let (x, y) = input.cursor_position();
+    if presentation.unit_panel().over_controls(x, y) {
+        return None;
+    }
+    battlefield_cell(
+        platform, renderer, screen, input, sim_runtime, presentation, settings, x, y,
+    )
 }
 
 /// The battlefield's frame-pixel rect.
@@ -1384,7 +1420,7 @@ pub fn pointer_moved(
         return;
     };
     let (x, y) = (input.cursor_x(), input.cursor_y());
-    let cell = battlefield_cell(
+    let cell = pointer_cell(
         platform,
         renderer,
         screen,
@@ -1392,8 +1428,6 @@ pub fn pointer_moved(
         sim_runtime,
         match_presentation,
         settings,
-        x,
-        y,
     );
     let gui = match_presentation.dialog_ui().gui();
     ui.tree.pointer_move(gui, x as i32, y as i32, cell);
@@ -1442,7 +1476,7 @@ pub fn pointer_button(
         return false;
     }
     let (x, y) = (input.cursor_x(), input.cursor_y());
-    let cell = battlefield_cell(
+    let cell = pointer_cell(
         platform,
         renderer,
         screen,
@@ -1450,8 +1484,6 @@ pub fn pointer_button(
         sim_runtime,
         match_presentation,
         settings,
-        x,
-        y,
     );
     let Some(ui) = ui_modules.as_mut() else {
         return false;

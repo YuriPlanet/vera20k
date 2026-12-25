@@ -146,6 +146,10 @@ Set `GroupCreditsDigits=yes` under `[VERA]` in `VERA.INI` to group the sidebar m
 
 Four `[VERA]` keys in `VERA.INI` need a mod's or map's own data and have no menu control: `CustomEndGameBanner`, `CustomEndGameScore` and `CustomEndGameMovie` (default `no`, see [End-game screens](ini-end-game-screens.md)) and `CommanderFeedback` (default `yes`, see [Commander personalities](ini-commander-personalities.md)).
 
+**VERA20k Extended** enables the Unit Command Panel. Select a unit to see its portrait, health and orders. With a mixed selection, the drawer shows each type with its count and the orders they share. Click a portrait to isolate that type. Drag the title bar up to float the drawer or down to dock it. Drag its left edge to resize it. The arrow in the title bar also switches between docked and floating views. The close button clears the selection.
+
+The panel is off by default in the original game. Set `UnitCommandPanel=no` under `[VERA]` in `VERA.INI` to hide it in Extended, or `UnitCommandPanel=yes` to show it across mods. Remove the key to follow the selected mod again.
+
 The following campaign options in `[VERA]` in `VERA.INI` all default to `no`:
 
 - `CampaignWideLayout=yes` places the objectives beside the mission artwork with a glass progress bar on 16:9 displays. Original Shape, incompatible artwork or text that does not fit keeps the classic layout.

@@ -1996,18 +1996,25 @@ impl UiTree {
         }
     }
 
+    fn open_panels<'a>(&'a self, gui: &'a Gui) -> impl Iterator<Item = (&'a u64, &'a Record)> {
+        self.table.records.iter().filter(|(_, record)| {
+            record.dismissable != Dismissal::Never
+                && gui.tree().kind(record.node).is_ok()
+                && gui.shown(record.node)
+        })
+    }
+
+    pub(super) fn panel_rects<'a>(&'a self, gui: &'a Gui) -> impl Iterator<Item = Rect> + 'a {
+        self.open_panels(gui)
+            .filter_map(|(_, record)| gui.tree().screen_rect(record.node).ok())
+            .filter(|rect| rect.w > 0 && rect.h > 0)
+    }
+
     /// Esc: `Dismiss` for each shown `Dismissable` node (1 or 2); true when
     /// there was one.
     pub(crate) fn key_escape(&mut self, gui: &Gui) -> bool {
         let dismissed: Vec<(u64, Owner)> = self
-            .table
-            .records
-            .iter()
-            .filter(|(_, record)| {
-                record.dismissable != Dismissal::Never
-                    && gui.tree().kind(record.node).is_ok()
-                    && gui.shown(record.node)
-            })
+            .open_panels(gui)
             .map(|(serial, record)| (*serial, record.owner))
             .collect();
         for &(serial, owner) in &dismissed {
@@ -3168,6 +3175,10 @@ mod tests {
         tree.layout(&mut gui, SCREEN, &Fixed);
         let dismissable = prop("Dismissable");
         assert_eq!(
+            tree.panel_rects(&gui).collect::<Vec<_>>(),
+            [Rect::new(0, 0, 20, 20)]
+        );
+        assert_eq!(
             tree.get(&gui, Source::Mod, panel, dismissable).unwrap(),
             (2, Status::Ok)
         );
@@ -3188,6 +3199,16 @@ mod tests {
             events(&mut tree, Source::Mod),
             [(client_event::DISMISS, panel, -1)]
         );
+        tree.set(
+            &mut gui,
+            Source::Mod,
+            MapUi::Overlay,
+            panel,
+            prop("Visible"),
+            0,
+        )
+        .unwrap();
+        assert!(tree.panel_rects(&gui).next().is_none());
     }
 
     #[test]
@@ -3569,6 +3590,13 @@ mod tests {
                 .unwrap(),
             Status::Ok
         );
+        // A unit control obscures the cell here. Even with capture enabled,
+        // the module must leave that press to the control.
+        tree.pointer_move(&gui, 200, 200, None);
+        assert_eq!(tree.cursor.cell, None);
+        let _ = tree.take_events();
+        assert!(!tree.pointer_down(&mut gui, 200, 200, 0, None));
+        assert!(tree.take_events().iter().all(|events| events.is_empty()));
         assert!(tree.pointer_down(&mut gui, 200, 200, 0, Some((11, 12))));
         let captured = tree.take_events();
         assert_eq!(

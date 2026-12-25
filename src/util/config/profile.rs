@@ -100,14 +100,18 @@ impl<'a> StartupIni<'a> {
     }
 
     pub(super) fn flag(&self, section: &str, key: &str, default: bool) -> Result<bool> {
+        Ok(self.optional_flag(section, key)?.unwrap_or(default))
+    }
+
+    fn optional_flag(&self, section: &str, key: &str) -> Result<Option<bool>> {
         match self
             .get(section, key)?
             .map(str::to_ascii_lowercase)
             .as_deref()
         {
-            None | Some("") => Ok(default),
-            Some("yes" | "true" | "on" | "1") => Ok(true),
-            Some("no" | "false" | "off" | "0") => Ok(false),
+            None | Some("") => Ok(None),
+            Some("yes" | "true" | "on" | "1") => Ok(Some(true)),
+            Some("no" | "false" | "off" | "0") => Ok(Some(false)),
             _ => bail!("expected yes or no for [{section}] {key}"),
         }
     }
@@ -167,6 +171,8 @@ impl<'a> StartupIni<'a> {
             graphics: GraphicsConfig {
                 extra_animations: self.flag("VERA", "ExtraAnimations", true)?,
                 translucent_fog: self.flag("VERA", "TranslucentFog", false)?,
+                radar_coverage: self.optional_flag("VERA", "RadarCoverage")?,
+                unit_command_panel: self.optional_flag("VERA", "UnitCommandPanel")?,
                 high_terrain_building_lift: self.flag("VERA", "HighTerrainBuildingLift", false)?,
             },
             gameplay: GameplayConfig {

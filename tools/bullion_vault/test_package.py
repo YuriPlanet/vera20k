@@ -12,12 +12,12 @@ import zipfile
 from tools.bullion_vault import package
 
 
-class TradeCenterRelease(unittest.TestCase):
+class ExtendedRelease(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
-        self.zip = self.root / "BundledMods" / "BullionVault.zip"
+        self.zip = self.root / "BundledMods" / "VERA20kExtended.zip"
 
     def test_clean_package_and_installed_archive(self):
         source = self.root / "input"
@@ -57,6 +57,52 @@ class TradeCenterRelease(unittest.TestCase):
                 digest, size, name = entry.split()
                 self.assertEqual(int(size), z.getinfo(name).file_size)
                 self.assertEqual(digest, sha256(z.read(name)).hexdigest())
+
+    def test_extended_combines_the_bank_and_the_complete_firefinder(self):
+        package.build(self.zip)
+        with zipfile.ZipFile(self.zip) as z:
+            def read_ini(name):
+                ini = configparser.ConfigParser(delimiters=("=",), interpolation=None)
+                ini.read_string(z.read(name).decode("utf-8"))
+                return ini
+
+            mod = read_ini("mod.ini")
+            self.assertEqual(mod["Mod"]["Name"], "VERA20k Extended")
+            self.assertTrue(mod["HUD"].getboolean("UnitCommandPanel"))
+            self.assertTrue(mod["HUD"].getboolean("RadarCoverage"))
+            rules = read_ini(mod["Files"]["Rules"])
+            self.assertTrue(rules["General"].getboolean("SpySatPasses"))
+            for key, base, bank, radar in (
+                ("Rules", "rulesmd.ini", "vault-rules.ini", "vehicle.ini"),
+                ("Art", "artmd.ini", "vault-art.ini", "graphics.ini"),
+            ):
+                root = read_ini(mod["Files"][key])
+                self.assertEqual(dict(root["$Include"]), {"1": base, "2": bank, "3": radar})
+                self.assertNotIn(base, z.namelist())
+                self.assertIn("VTRDC", read_ini(bank))
+                self.assertIn("DXSGNL", read_ini(radar))
+            strings = read_ini("strings.ini")["Strings"]
+            for unit, art, name in (
+                ("VTRDC", "vault-art.ini", "Trade Center"),
+                ("DXSGNL", "graphics.ini", "Firefinder"),
+            ):
+                self.assertEqual(strings["NAME:" + unit], name)
+                self.assertTrue(strings["STT:" + unit])
+                self.assertIn(read_ini(art)[unit]["CameoPicture"], z.namelist())
+            original = package.SOURCE.parent / "Firefinder"
+            for name in (
+                "DXSGNL.png", "dxsgnl.vxl", "dxsgnl.hva", "dxsgnltur.vxl",
+                "dxsgnltur.hva", "vehicle.ini", "graphics.ini",
+            ):
+                self.assertEqual(z.read(name), (original / name).read_bytes(), name)
+
+    def test_missing_turret_blocks_packaging(self):
+        source = self.root / "partial"
+        shutil.copytree(package.SOURCE, source)
+        (source / "dxsgnltur.hva").unlink()
+        with self.assertRaisesRegex(ValueError, "dxsgnltur.hva"):
+            package.build(self.zip, source)
+        self.assertFalse(self.zip.exists())
 
     def test_allied_construction_yard_and_radar_tier(self):
         rules = configparser.ConfigParser()

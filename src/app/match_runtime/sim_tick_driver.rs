@@ -2807,7 +2807,7 @@ fn advance_one_simulation_frame(
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
-        state.match_state.answer_kept_questions(
+        let selected = state.match_state.answer_kept_questions(
             &state.platform,
             &state.config,
             &state.renderer,
@@ -2836,6 +2836,13 @@ fn advance_one_simulation_frame(
             .match_state
             .match_presentation
             .prepare_lend(&mut state.match_state.sim_runtime);
+        if state.config.unit_command_panel_enabled() {
+            state.match_state.match_presentation.capture_unit_selection(
+                &state.match_state.sim_runtime,
+                &state.strings,
+                &selected,
+            );
+        }
         drop(asking);
         state
             .match_state

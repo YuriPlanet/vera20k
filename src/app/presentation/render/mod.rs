@@ -756,6 +756,18 @@ pub fn render_game<S>(
         );
         (ui, sidebar, after_ui)
     };
+    // Place the drawer only once both the factory queue and client panels
+    // have their frame-pixel bounds. Their paint order stays unchanged.
+    crate::app::ui_modules::paint::build(
+        state.renderer,
+        state.frontend.screen,
+        &mut state.match_state,
+        rules_source,
+        state.shell_rules,
+        state.process_assets,
+        state.strings,
+    );
+    crate::app::presentation::unit_panel::present(state, &cursor_targets.selected);
     let after_sidebar = render_started.map(|_| Instant::now());
 
     // Phase 6: Upload all instances to GPU buffer pool.
@@ -1705,6 +1717,19 @@ fn upload_to_gpu(
             rules,
             &mut tooltip_hud,
         );
+    if state
+        .match_state
+        .match_presentation
+        .unit_panel()
+        .over_controls(
+            state.match_state.input.cursor_x(),
+            state.match_state.input.cursor_y(),
+        )
+    {
+        tooltip_fill.clear();
+        tooltip_border.clear();
+        tooltip_text.clear();
+    }
     if let Some([w, h]) = tooltip_sticky {
         state
             .match_state
@@ -1876,18 +1901,6 @@ fn upload_to_gpu(
     } else {
         (&sidebar.left_sw_bar, &sidebar.per_factory)
     };
-    // The client modules' panels and the map's overlay (`ui.wasm`, map
-    // `[VeraUI]`): laid out and painted at the frame's pixels, as the
-    // sidebar's text is.
-    crate::app::ui_modules::paint::build(
-        state.renderer,
-        state.frontend.screen,
-        &mut state.match_state,
-        rules_source,
-        state.shell_rules,
-        state.process_assets,
-        state.strings,
-    );
     let [
         message_fill,
         tooltip_fill,
@@ -2171,6 +2184,9 @@ fn upload_to_gpu(
     pool.upload_following("per_factory_card_fill", &bar.card_fill, ui_camera);
     pool.upload_following("per_factory_card_cameo", &bar.card_cameo, ui_camera);
     pool.upload_following("per_factory_card_text", &bar.card_text, ui_camera);
+    for (key, layer) in state.match_state.match_presentation.unit_panel().layers() {
+        pool.upload_following(key, if map_picture { &[] } else { layer }, ui_camera);
+    }
     pool.upload("message_text", &message_text);
     pool.upload("message_fill", &message_fill);
     pool.upload("outcome_shape", &outcome_shape);

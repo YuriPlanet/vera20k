@@ -1145,7 +1145,7 @@ pub fn refresh_sidebar_cameo_draw_state(match_state: &mut PresentationMatchMut<'
 /// SpyEffect veterancy (`sim::spy_infiltration`).
 ///
 /// [`SidebarCameoAtlas::cameo`]: crate::render::sidebar_cameo_atlas::SidebarCameoAtlas::cameo
-fn shows_alt_cameo(
+pub(super) fn shows_alt_cameo(
     house: &crate::sim::house_state::HouseState,
     obj: &crate::rules::object_type::ObjectType,
     rules: &crate::rules::ruleset::RuleSet,
