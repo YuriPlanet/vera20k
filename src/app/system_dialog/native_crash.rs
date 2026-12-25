@@ -7,12 +7,16 @@
 
 use super::{
     NativeCrashText, native_crash_text, native_export_folder, native_export_summary,
-    split_path_lines,
+    native_hang_text, split_path_lines,
 };
-use crate::util::crash::CrashDialogInfo;
-use crate::util::diagnostics::{ExportReport, export_runtime_diagnostics};
+use crate::util::crash::{CrashDialogInfo, HangDialogInfo};
+use crate::util::diagnostics::{ExportReport, export_runtime_diagnostics_for_dialog};
 use std::ffi::c_void;
+use std::path::PathBuf;
 use std::ptr;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static DIALOG_CLASS_SEQ: AtomicUsize = AtomicUsize::new(0);
 
 type Handle = *mut c_void;
 type GpGraphics = *mut c_void;
@@ -509,7 +513,7 @@ impl Drop for Fonts {
 
 struct DialogState {
     dpi: u32,
-    info: CrashDialogInfo,
+    crash_dir: PathBuf,
     text: NativeCrashText,
     export_done_heading: String,
     export_done_subtitle: String,
@@ -562,7 +566,7 @@ impl DialogState {
         match &self.view {
             View::Exported(report) => report.exported_to.display().to_string(),
             View::Crashed | View::Exporting | View::ExportFailed(_) => {
-                self.info.crash_dir.display().to_string()
+                self.crash_dir.display().to_string()
             }
         }
     }
@@ -691,7 +695,7 @@ impl DialogState {
             Action::Close => unsafe {
                 PostMessageW(hwnd, WM_CLOSE, 0, 0);
             },
-            Action::OpenCrashDir => open_folder(&self.info.crash_dir.display().to_string()),
+            Action::OpenCrashDir => open_folder(&self.crash_dir.display().to_string()),
             Action::OpenExportDir => {
                 if let View::Exported(report) = &self.view {
                     open_folder(&native_export_folder(report).display().to_string());
@@ -725,7 +729,7 @@ impl DialogState {
         // cannot outlive the dialog and leave a staging directory behind.
         let window = hwnd as isize;
         std::thread::spawn(move || {
-            let outcome = export_runtime_diagnostics();
+            let outcome = export_runtime_diagnostics_for_dialog();
             let pointer = Box::into_raw(Box::new(outcome));
             let posted =
                 unsafe { PostMessageW(window as Handle, WM_APP_EXPORT_DONE, 0, pointer as isize) };
@@ -1827,7 +1831,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
             } else if copy_pressed && over_copy {
                 state.copy_path(hwnd);
             }
-            if !state.info.crash_dir.as_os_str().is_empty() {
+            if !state.crash_dir.as_os_str().is_empty() {
                 unsafe {
                     InvalidateRect(hwnd, ptr::null(), 0);
                 }
@@ -1952,6 +1956,17 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
 /// without showing anything when the window or its fonts could not be created,
 /// so the caller can fall back to the message box.
 pub(super) fn show(info: &CrashDialogInfo) -> bool {
+    show_prepared(info.crash_dir.clone(), native_crash_text(info))
+}
+
+/// Show the same window for a hang dump written while the game is still
+/// running. The helper calls the callback on its own loop; the app spawns a
+/// thread so multiple hangs or a later crash never queue behind this window.
+pub(super) fn show_hang(info: &HangDialogInfo) -> bool {
+    show_prepared(info.crash_dir.clone(), native_hang_text(info))
+}
+
+fn show_prepared(crash_dir: PathBuf, text: NativeCrashText) -> bool {
     // The helper is a plain Win32 process without a DPI-aware manifest. Opt in
     // before creating any window so the system does not bitmap-stretch the
     // dialog on high-DPI displays.
@@ -1970,15 +1985,18 @@ pub(super) fn show(info: &CrashDialogInfo) -> bool {
     if unsafe { GdiplusStartup(&mut token, &startup, ptr::null_mut()) } != 0 {
         return false;
     }
-    let shown = unsafe { show_inner(info) };
+    let shown = unsafe { show_inner(crash_dir, text) };
     unsafe {
         GdiplusShutdown(token);
     }
     shown
 }
 
-unsafe fn show_inner(info: &CrashDialogInfo) -> bool {
-    let class_name = wide("Vera20kCrashDialog");
+unsafe fn show_inner(crash_dir: PathBuf, text: NativeCrashText) -> bool {
+    let class_name = wide(&format!(
+        "Vera20kCrashDialog{}",
+        DIALOG_CLASS_SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
     let instance = unsafe { GetModuleHandleW(ptr::null()) };
     let cursor = unsafe { LoadCursorW(ptr::null_mut(), IDC_ARROW) };
     let class = WndClassExW {
@@ -2073,8 +2091,8 @@ unsafe fn show_inner(info: &CrashDialogInfo) -> bool {
     }
     let state = Box::new(DialogState {
         dpi,
-        info: info.clone(),
-        text: native_crash_text(info),
+        crash_dir,
+        text,
         export_done_heading: crate::i18n::tr("VERA:CrashDialogExportDoneHeading"),
         export_done_subtitle: crate::i18n::tr("VERA:CrashDialogExportDoneSubtitle"),
         export_package_label: crate::i18n::tr("VERA:CrashDialogExportPackage"),

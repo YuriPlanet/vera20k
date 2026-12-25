@@ -42,6 +42,34 @@ pub struct ExportReport {
     pub size_bytes: u64,
 }
 
+/// Optional contents for a diagnostics package. Replay files are opt-in for
+/// command-line exports; binary dumps can be omitted for a text-only package.
+#[derive(Clone, Copy, Debug)]
+pub struct ExportOptions {
+    pub include_replay: bool,
+    pub include_dumps: bool,
+}
+
+impl Default for ExportOptions {
+    fn default() -> Self {
+        Self {
+            include_replay: false,
+            include_dumps: true,
+        }
+    }
+}
+
+impl ExportOptions {
+    /// A crash or hang dialog export is an explicit local action; include a
+    /// referenced replay when one exists so the package can reproduce it.
+    pub fn dialog() -> Self {
+        Self {
+            include_replay: true,
+            include_dumps: true,
+        }
+    }
+}
+
 /// Entry point used by `main` before the worker pool or logger starts.
 /// Returns `None` when `--export-diagnostics` was not requested.
 pub fn try_export_cli(args: &[OsString]) -> Option<i32> {
@@ -52,18 +80,20 @@ pub fn try_export_cli(args: &[OsString]) -> Option<i32> {
         Ok(parsed) => parsed,
         Err(error) => {
             eprintln!("error: {error}");
-            eprintln!("usage: vera20k --export-diagnostics [ARCHIVE] [--quiet] [--include-replay]");
+            eprintln!(
+                "usage: vera20k --export-diagnostics [ARCHIVE] [--quiet] [--include-replay] [--no-dumps]"
+            );
             return Some(2);
         }
     };
     let log_dir = std::env::current_dir()
         .unwrap_or_else(|_| PathBuf::from("."))
         .join("logs");
-    match export_diagnostics(
-        &log_dir,
-        parsed.destination.as_deref(),
-        parsed.include_replay,
-    ) {
+    let options = ExportOptions {
+        include_replay: parsed.include_replay,
+        include_dumps: !parsed.no_dumps,
+    };
+    match export_diagnostics(&log_dir, parsed.destination.as_deref(), options) {
         Ok(report) => {
             let json = export_report_json(&report);
             println!("{json}");
@@ -89,6 +119,7 @@ struct ExportArgs {
     destination: Option<PathBuf>,
     quiet: bool,
     include_replay: bool,
+    no_dumps: bool,
 }
 
 fn parse_export_args(args: &[OsString]) -> Result<ExportArgs, String> {
@@ -96,6 +127,7 @@ fn parse_export_args(args: &[OsString]) -> Result<ExportArgs, String> {
         destination: None,
         quiet: false,
         include_replay: false,
+        no_dumps: false,
     };
     let mut saw_export = false;
     for raw in args {
@@ -108,6 +140,8 @@ fn parse_export_args(args: &[OsString]) -> Result<ExportArgs, String> {
             parsed.quiet = true;
         } else if raw == "--include-replay" {
             parsed.include_replay = true;
+        } else if raw == "--no-dumps" {
+            parsed.no_dumps = true;
         } else {
             let lossy = raw.to_string_lossy();
             if lossy.starts_with('-') {
@@ -141,7 +175,7 @@ fn export_report_json(report: &ExportReport) -> String {
 pub fn export_diagnostics(
     log_dir: &Path,
     destination: Option<&Path>,
-    include_replay: bool,
+    options: ExportOptions,
 ) -> Result<ExportReport, String> {
     if !log_dir.is_dir() {
         return Err(format!(
@@ -168,7 +202,7 @@ pub fn export_diagnostics(
                 parent.display()
             )
         })?;
-    let files = export_diagnostics_directory(log_dir, staging.path(), include_replay)?;
+    let files = export_diagnostics_directory(log_dir, staging.path(), options)?;
     let size_bytes = match write_zip_archive(staging.path(), &destination, &files) {
         Ok(size_bytes) => size_bytes,
         Err(error) => {
@@ -186,7 +220,7 @@ pub fn export_diagnostics(
 fn export_diagnostics_directory(
     log_dir: &Path,
     destination: &Path,
-    include_replay: bool,
+    options: ExportOptions,
 ) -> Result<Vec<String>, String> {
     std::fs::create_dir_all(destination)
         .map_err(|error| format!("could not create {}: {error}", destination.display()))?;
@@ -206,14 +240,15 @@ fn export_diagnostics_directory(
 
     collect_logs(log_dir, crate::util::logging::log_file(), &mut writer)?;
     collect_sessions(log_dir, &mut writer)?;
-    collect_crashes(log_dir, &mut writer, include_replay)?;
-    if include_replay {
+    collect_crashes(log_dir, &mut writer, options)?;
+    if options.include_replay {
         collect_replays(log_dir, &mut writer)?;
     }
     writer.write_text("environment.txt", &environment_summary())?;
     writer.write_text("settings-summary.txt", &settings_summary(log_dir))?;
     let readme = package_readme(
-        include_replay,
+        options.include_replay,
+        options.include_dumps,
         &writer.omitted,
         writer.omitted_count,
         MAX_PACKAGE_BYTES / (1024 * 1024),
@@ -248,12 +283,20 @@ fn write_zip_archive(root: &Path, archive: &Path, files: &[String]) -> Result<u6
 }
 
 pub fn export_runtime_diagnostics() -> Result<ExportReport, String> {
+    export_runtime_diagnostics_with(ExportOptions::default())
+}
+
+pub fn export_runtime_diagnostics_for_dialog() -> Result<ExportReport, String> {
+    export_runtime_diagnostics_with(ExportOptions::dialog())
+}
+
+fn export_runtime_diagnostics_with(options: ExportOptions) -> Result<ExportReport, String> {
     let log_dir = crate::util::logging::log_file()
         .and_then(Path::parent)
         .map(Path::to_path_buf)
         .or_else(|| std::env::current_dir().ok().map(|dir| dir.join("logs")))
         .ok_or_else(|| "could not determine the logs directory".to_owned())?;
-    export_diagnostics(&log_dir, None, false)
+    export_diagnostics(&log_dir, None, options)
 }
 
 fn default_archive_name() -> String {
@@ -540,7 +583,7 @@ fn current_main_run_id(log_dir: &Path) -> Option<String> {
 fn collect_crashes(
     log_dir: &Path,
     writer: &mut PackageWriter,
-    include_replay: bool,
+    options: ExportOptions,
 ) -> Result<(), String> {
     let crashes = log_dir.join("crashes");
     let Ok(entries) = std::fs::read_dir(&crashes) else {
@@ -586,10 +629,12 @@ fn collect_crashes(
     for (run, run_name) in &runs {
         collect_crash_tree(run, &format!("crashes/{run_name}"), writer, false)?;
     }
-    for (run, run_name) in &runs {
-        collect_crash_tree(run, &format!("crashes/{run_name}"), writer, true)?;
+    if options.include_dumps {
+        for (run, run_name) in &runs {
+            collect_crash_tree(run, &format!("crashes/{run_name}"), writer, true)?;
+        }
     }
-    if include_replay {
+    if options.include_replay {
         for (run, _) in &runs {
             copy_replay_reference(run, writer)?;
         }
@@ -804,6 +849,7 @@ pub(crate) fn summarize_settings(ini: &str) -> String {
 
 fn package_readme(
     include_replay: bool,
+    include_dumps: bool,
     omitted: &[(String, u64)],
     omitted_count: usize,
     cap_mib: u64,
@@ -812,6 +858,11 @@ fn package_readme(
         "Replay files were included unless the package size cap left no room."
     } else {
         "Replay data is not included; a crash report records only its path."
+    };
+    let dump_note = if include_dumps {
+        "Minidumps (minidump.dmp and hang-*.dmp) are binary and are copied as-is; review the package before sharing it."
+    } else {
+        "Minidumps (minidump.dmp and hang-*.dmp) were omitted by request (--no-dumps); text reports and logs are still included."
     };
     let mut readme = format!(
         "VERA20k diagnostics package\n\
@@ -827,7 +878,7 @@ fn package_readme(
          Privacy: home-directory prefixes are replaced with ~; Authorization/Bearer values,\n\
          launch tickets, relay grants and token/password fields are replaced with <redacted>.\n\
          VERA.INI is not copied whole: only selected graphics/audio/network fields are kept.\n\
-         Minidumps (minidump.dmp and hang-*.dmp) are binary and are copied as-is; review the package before sharing it.\n\
+         {dump_note}\n\
          Nothing is uploaded automatically.\n"
     );
     if omitted_count > 0 {
@@ -1315,12 +1366,13 @@ mod tests {
     }
 
     #[test]
-    fn cli_parser_accepts_archive_quiet_and_replay() {
+    fn cli_parser_accepts_archive_quiet_replay_and_no_dumps() {
         let args: Vec<OsString> = [
             "--export-diagnostics",
             "out-archive",
             "--quiet",
             "--include-replay",
+            "--no-dumps",
         ]
         .into_iter()
         .map(OsString::from)
@@ -1329,6 +1381,7 @@ mod tests {
         assert_eq!(parsed.destination, Some(PathBuf::from("out-archive")));
         assert!(parsed.quiet);
         assert!(parsed.include_replay);
+        assert!(parsed.no_dumps);
         let bad: Vec<OsString> = ["--export-diagnostics", "--bogus"]
             .into_iter()
             .map(OsString::from)
@@ -1481,7 +1534,7 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         assert!(!writer.files.contains_key("second.dmp"));
         assert!(!root.join("second.dmp").exists());
         assert_eq!(writer.omitted, vec![("second.dmp".to_owned(), 6)]);
-        let readme = package_readme(false, &writer.omitted, writer.omitted_count, 1);
+        let readme = package_readme(false, true, &writer.omitted, writer.omitted_count, 1);
         writer.write_text("README.txt", &readme).unwrap();
         let text = std::fs::read_to_string(root.join("README.txt")).unwrap();
         assert!(text.contains("Omitted to keep the package under 1 MiB"));
@@ -1524,7 +1577,7 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
             omitted: Vec::new(),
             omitted_count: 0,
         };
-        collect_crashes(&log_dir, &mut writer, false).unwrap();
+        collect_crashes(&log_dir, &mut writer, ExportOptions::default()).unwrap();
         assert!(
             writer
                 .files
@@ -1567,7 +1620,7 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
             omitted: Vec::new(),
             omitted_count: 0,
         };
-        collect_crashes(&log_dir, &mut writer, false).unwrap();
+        collect_crashes(&log_dir, &mut writer, ExportOptions::default()).unwrap();
         assert!(writer.files.contains_key("crashes/run-a/report.txt"));
         assert!(writer.files.contains_key("crashes/run-b/report.txt"));
         assert!(
@@ -1594,7 +1647,7 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
             omitted: Vec::new(),
             omitted_count: 0,
         };
-        collect_crashes(&log_dir, &mut writer, false).unwrap();
+        collect_crashes(&log_dir, &mut writer, ExportOptions::default()).unwrap();
         assert!(writer.files.contains_key("crashes/run-hang/report.txt"));
         assert!(writer.files.contains_key("crashes/run-hang/hang-1.txt"));
         assert!(
@@ -1622,7 +1675,7 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
             omitted: Vec::new(),
             omitted_count: 0,
         };
-        collect_crashes(&log_dir, &mut writer, false).unwrap();
+        collect_crashes(&log_dir, &mut writer, ExportOptions::default()).unwrap();
         assert!(writer.files.contains_key("crashes/run-hang/report.txt"));
         assert!(writer.files.contains_key("crashes/run-hang/minidump.dmp"));
         assert!(
@@ -1630,6 +1683,42 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
             "a real crash dump must be kept before optional hang dumps"
         );
         assert!(writer.omitted_count > 0);
+    }
+
+    #[test]
+    fn export_can_omit_binary_dumps() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let log_dir = temp.path().join("logs");
+        let crash_dir = log_dir.join("crashes/run-text-only");
+        std::fs::create_dir_all(&crash_dir).unwrap();
+        std::fs::write(crash_dir.join("report.txt"), "status=crash\n").unwrap();
+        std::fs::write(crash_dir.join("minidump.dmp"), [7u8; 32]).unwrap();
+        std::fs::write(crash_dir.join("hang-1.txt"), "status=hang\n").unwrap();
+        std::fs::write(crash_dir.join("hang-1.dmp"), [7u8; 32]).unwrap();
+        let out = temp.path().join("text-only");
+        let report = export_diagnostics(
+            &log_dir,
+            Some(&out),
+            ExportOptions {
+                include_replay: false,
+                include_dumps: false,
+            },
+        )
+        .expect("export");
+        assert!(
+            report
+                .files
+                .contains(&"crashes/run-text-only/report.txt".to_owned())
+        );
+        assert!(
+            report
+                .files
+                .contains(&"crashes/run-text-only/hang-1.txt".to_owned())
+        );
+        assert!(!report.files.iter().any(|file| file.ends_with(".dmp")));
+        let readme = archive_text(&report.exported_to, "README.txt");
+        assert!(readme.contains("--no-dumps"));
+        assert!(readme.contains("omitted by request"));
     }
 
     #[test]
@@ -1761,7 +1850,8 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         .unwrap();
 
         let out = temp.path().join("export");
-        let report = export_diagnostics(&log_dir, Some(&out), false).expect("export");
+        let report =
+            export_diagnostics(&log_dir, Some(&out), ExportOptions::default()).expect("export");
         assert_eq!(
             report.exported_to,
             std::path::absolute(temp.path().join("export.zip")).unwrap()
@@ -1837,7 +1927,8 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         .unwrap();
 
         let out1 = temp.path().join("out1");
-        let report1 = export_diagnostics(&log_dir, Some(&out1), false).expect("export");
+        let report1 =
+            export_diagnostics(&log_dir, Some(&out1), ExportOptions::default()).expect("export");
         assert!(
             report1
                 .files
@@ -1853,7 +1944,15 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         assert!(!archived.contains("Alice"));
 
         let out2 = temp.path().join("out2");
-        let report2 = export_diagnostics(&log_dir, Some(&out2), true).expect("export");
+        let report2 = export_diagnostics(
+            &log_dir,
+            Some(&out2),
+            ExportOptions {
+                include_replay: true,
+                ..ExportOptions::default()
+            },
+        )
+        .expect("export");
         assert!(report2.files.contains(&"replays/match.rep".to_owned()));
         assert_eq!(
             archive_bytes(&report2.exported_to, "replays/match.rep"),
@@ -1874,7 +1973,8 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         .unwrap();
 
         let out = temp.path().join("out");
-        let report = export_diagnostics(&log_dir, Some(&out), false).expect("export");
+        let report =
+            export_diagnostics(&log_dir, Some(&out), ExportOptions::default()).expect("export");
         assert!(
             report
                 .files
@@ -1893,7 +1993,8 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
     #[test]
     fn missing_log_directory_is_an_error() {
         let temp = tempfile::tempdir().expect("temp dir");
-        let error = export_diagnostics(&temp.path().join("nope"), None, false).unwrap_err();
+        let error = export_diagnostics(&temp.path().join("nope"), None, ExportOptions::default())
+            .unwrap_err();
         assert!(error.contains("log directory does not exist"));
     }
 
@@ -1903,7 +2004,7 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         let log_dir = temp.path().join("logs");
         std::fs::create_dir_all(&log_dir).unwrap();
         std::fs::write(log_dir.join("ra2.log"), "line\n").unwrap();
-        let report = export_diagnostics(&log_dir, None, false).expect("export");
+        let report = export_diagnostics(&log_dir, None, ExportOptions::default()).expect("export");
         assert_eq!(report.exported_to.parent(), Some(log_dir.as_path()));
         let name = report.exported_to.file_name().unwrap().to_str().unwrap();
         assert!(name.starts_with("diagnostics-"));

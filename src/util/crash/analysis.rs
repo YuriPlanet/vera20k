@@ -1,0 +1,631 @@
+//! `--crash-summary`: local, read-only summary of a crash directory or a
+//! Windows minidump. Parses the dump header, exception record, x64 context and
+//! module list without external debugger helpers or dependencies.
+
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+const MDMP_SIGNATURE: u32 = 0x504d_444d;
+const STREAM_MODULE_LIST: u32 = 4;
+const STREAM_EXCEPTION: u32 = 6;
+const CONTEXT_AMD64: u32 = 0x0010_0000;
+const MAX_MODULES: usize = 4096;
+const MAX_MODULE_NAME_BYTES: usize = 4096;
+const MAX_REPORT_BYTES: u64 = 256 * 1024;
+const MODULE_ENTRY_BYTES: usize = 108;
+
+/// Entry point for `vera20k --crash-summary <crash-dir | dump-file>`.
+pub fn try_cli(args: &[OsString]) -> Option<i32> {
+    if !args.iter().any(|arg| arg == "--crash-summary") {
+        return None;
+    }
+    match parse_cli(args).and_then(|path| summarize_path(&path)) {
+        Ok(text) => {
+            print!("{text}");
+            Some(0)
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            eprintln!("usage: vera20k --crash-summary <crash-dir | dump-file>");
+            Some(2)
+        }
+    }
+}
+
+fn parse_cli(args: &[OsString]) -> Result<PathBuf, String> {
+    let mut target = None;
+    let mut saw = false;
+    for raw in args {
+        if raw == "--crash-summary" {
+            if saw {
+                return Err("--crash-summary was given more than once".to_owned());
+            }
+            saw = true;
+            continue;
+        }
+        let Some(text) = raw.to_str() else {
+            if target.is_some() {
+                return Err("only one crash path may be given".to_owned());
+            }
+            target = Some(PathBuf::from(raw));
+            continue;
+        };
+        if text.starts_with('-') {
+            return Err(format!("unexpected option for --crash-summary: {text}"));
+        }
+        if target.is_some() {
+            return Err("only one crash path may be given".to_owned());
+        }
+        target = Some(PathBuf::from(raw));
+    }
+    if !saw {
+        return Err("--crash-summary was not given".to_owned());
+    }
+    target.ok_or_else(|| "--crash-summary needs a crash directory or dump file".to_owned())
+}
+
+/// Summarize a crash directory or a single `.dmp` file.
+pub fn summarize_path(path: &Path) -> Result<String, String> {
+    if path.is_dir() {
+        summarize_directory(path)
+    } else if path.is_file() {
+        let mut out = format!("crash path: {}\n", path.display());
+        out.push_str(&summarize_dump_file(path)?);
+        Ok(out)
+    } else {
+        Err(format!("crash path does not exist: {}", path.display()))
+    }
+}
+
+fn summarize_directory(dir: &Path) -> Result<String, String> {
+    let entries = std::fs::read_dir(dir)
+        .map_err(|error| format!("could not read crash directory {}: {error}", dir.display()))?;
+    let mut files: Vec<(String, PathBuf, u64)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        files.push((name, path, meta.len()));
+    }
+    files.sort_by(|left, right| left.0.cmp(&right.0));
+
+    let mut out = format!("crash directory: {}\n", dir.display());
+    if files.is_empty() {
+        out.push_str("files: none\n");
+        return Ok(out);
+    }
+    out.push_str("files:\n");
+    for (name, _, size) in &files {
+        out.push_str(&format!("  {name} ({size} bytes)\n"));
+    }
+
+    let mut report_fault = None;
+    for (name, path, _) in &files {
+        if name == "report.txt" || (name.starts_with("hang-") && name.ends_with(".txt")) {
+            out.push_str(&format!("\n{name}:\n"));
+            let text = read_text_preview(path);
+            if name == "report.txt" {
+                report_fault = parse_report_fault(&text);
+            }
+            let mut printed = 0usize;
+            for line in text.lines() {
+                let key = line.split_once('=').map(|(key, _)| key).unwrap_or("");
+                if matches!(
+                    key,
+                    "status"
+                        | "event"
+                        | "time"
+                        | "run_id"
+                        | "log_name"
+                        | "kind"
+                        | "stalled_s"
+                        | "stall"
+                        | "dump_status"
+                        | "dump_file"
+                ) || line.starts_with("event=native-crash")
+                    || line.starts_with("code=")
+                    || line.starts_with("addr=")
+                    || line.starts_with("tid=")
+                {
+                    out.push_str(&format!("  {line}\n"));
+                    printed += 1;
+                }
+            }
+            if printed == 0 {
+                out.push_str("  (no recognized status lines)\n");
+            }
+        }
+    }
+
+    let mut dumps: Vec<(String, PathBuf)> = files
+        .into_iter()
+        .filter(|(name, _, _)| name.ends_with(".dmp"))
+        .map(|(name, path, _)| (name, path))
+        .collect();
+    dumps.sort_by_key(|(name, _)| {
+        let rank = if name == "minidump.dmp" {
+            0
+        } else if name.starts_with("hang-") {
+            1
+        } else {
+            2
+        };
+        (rank, name.clone())
+    });
+    if dumps.is_empty() {
+        out.push_str("\ndmps: none\n");
+    }
+    for (name, path) in dumps {
+        out.push_str(&format!("\ndmp: {name}\n"));
+        let result = std::fs::read(&path)
+            .map_err(|error| format!("could not read {}: {error}", path.display()))
+            .and_then(|data| {
+                let hint = if name == "minidump.dmp" {
+                    report_fault.as_ref()
+                } else {
+                    None
+                };
+                summarize_dump_bytes_with_hint(&data, hint)
+            });
+        match result {
+            Ok(summary) => {
+                for line in summary.lines() {
+                    out.push_str(&format!("  {line}\n"));
+                }
+            }
+            Err(error) => out.push_str(&format!("  unreadable: {error}\n")),
+        }
+    }
+    Ok(out)
+}
+
+/// The exception details `report.txt` records for a crash whose helper-written
+/// minidump has no exception stream.
+#[derive(Debug)]
+struct ReportFault {
+    code: String,
+    address: u64,
+    thread_id: Option<u32>,
+}
+
+fn parse_report_fault(text: &str) -> Option<ReportFault> {
+    let line = text
+        .lines()
+        .find(|line| line.trim_start().starts_with("event=native-crash"))?;
+    let mut code = None;
+    let mut address = None;
+    let mut thread_id = None;
+    for token in line.split_whitespace() {
+        if let Some(value) = token.strip_prefix("code=") {
+            if !value.is_empty() {
+                code = Some(value.to_owned());
+            }
+        } else if let Some(value) = token.strip_prefix("addr=") {
+            address = parse_hex_u64(value);
+        } else if let Some(value) = token.strip_prefix("tid=") {
+            thread_id = value.parse::<u32>().ok();
+        }
+    }
+    Some(ReportFault {
+        code: code?,
+        address: address?,
+        thread_id,
+    })
+}
+
+fn parse_hex_u64(value: &str) -> Option<u64> {
+    let digits = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+        .unwrap_or(value);
+    u64::from_str_radix(digits, 16).ok()
+}
+
+fn read_text_preview(path: &Path) -> String {
+    let Ok(file) = File::open(path) else {
+        return String::new();
+    };
+    let mut text = String::new();
+    let mut reader = file.take(MAX_REPORT_BYTES);
+    let mut bytes = Vec::new();
+    if reader.read_to_end(&mut bytes).is_ok() {
+        text = String::from_utf8_lossy(&bytes).into_owned();
+    }
+    text
+}
+
+fn summarize_dump_file(path: &Path) -> Result<String, String> {
+    let data = std::fs::read(path)
+        .map_err(|error| format!("could not read {}: {error}", path.display()))?;
+    summarize_dump_bytes(&data)
+}
+
+fn summarize_dump_bytes_with_hint(
+    data: &[u8],
+    report_fault: Option<&ReportFault>,
+) -> Result<String, String> {
+    let dump = parse_minidump(data)?;
+    let mut out = String::new();
+    out.push_str(&format!(
+        "minidump: streams={} flags=0x{:X} timestamp={}\n",
+        dump.stream_count, dump.flags, dump.timestamp
+    ));
+    if let Some(exception) = &dump.exception {
+        out.push_str(&format!(
+            "exception: code=0x{:08X} address=0x{:X} tid={}\n",
+            exception.code, exception.address, exception.thread_id
+        ));
+        if let Some(registers) = &exception.registers {
+            out.push_str(&format!(
+                "registers: rip=0x{:X} rsp=0x{:X} rbp=0x{:X}\n",
+                registers.rip, registers.rsp, registers.rbp
+            ));
+        }
+    } else if let Some(fault) = report_fault {
+        let thread = fault
+            .thread_id
+            .map(|thread_id| format!(" tid={thread_id}"))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "exception: code={} address=0x{:X}{thread} (from report.txt; dump has no exception stream)\n",
+            fault.code, fault.address
+        ));
+    } else {
+        out.push_str("exception: none (live process dump or missing exception stream)\n");
+    }
+    out.push_str(&format!("modules: {}\n", dump.modules.len()));
+    let fault_address = dump
+        .exception
+        .as_ref()
+        .map(|exception| exception.address)
+        .or_else(|| report_fault.map(|fault| fault.address));
+    if let Some(address) = fault_address {
+        match dump.modules.iter().find(|module| module.contains(address)) {
+            Some(module) => out.push_str(&format!(
+                "crash_location: {}+0x{:X} (base=0x{:X}, size=0x{:X})\n",
+                module.name,
+                address - module.base,
+                module.base,
+                module.size
+            )),
+            None => out.push_str(&format!(
+                "crash_location: unknown (address 0x{address:X} is outside the module list)\n"
+            )),
+        }
+    }
+    Ok(out)
+}
+
+/// Pure summary over dump bytes so malformed files return an error instead of
+/// panicking.
+pub fn summarize_dump_bytes(data: &[u8]) -> Result<String, String> {
+    summarize_dump_bytes_with_hint(data, None)
+}
+
+#[derive(Debug)]
+struct MinidumpSummary {
+    stream_count: u32,
+    flags: u64,
+    timestamp: u32,
+    modules: Vec<ModuleInfo>,
+    exception: Option<ExceptionInfo>,
+}
+
+#[derive(Debug)]
+struct ModuleInfo {
+    base: u64,
+    size: u64,
+    name: String,
+}
+
+impl ModuleInfo {
+    fn contains(&self, address: u64) -> bool {
+        address >= self.base && address - self.base < self.size
+    }
+}
+
+#[derive(Debug)]
+struct ExceptionInfo {
+    code: u32,
+    address: u64,
+    thread_id: u32,
+    registers: Option<X64Registers>,
+}
+
+#[derive(Debug)]
+struct X64Registers {
+    rip: u64,
+    rsp: u64,
+    rbp: u64,
+}
+
+fn parse_minidump(data: &[u8]) -> Result<MinidumpSummary, String> {
+    if data.len() < 32 {
+        return Err("minidump is too small for a header".to_owned());
+    }
+    let signature = read_u32(data, 0).ok_or_else(|| "missing minidump signature".to_owned())?;
+    if signature != MDMP_SIGNATURE {
+        return Err("not a Windows minidump (missing MDMP signature)".to_owned());
+    }
+    let stream_count = read_u32(data, 8).ok_or_else(|| "missing stream count".to_owned())?;
+    let directory_rva = read_u32(data, 12).ok_or_else(|| "missing directory offset".to_owned())?;
+    let timestamp = read_u32(data, 20).ok_or_else(|| "missing timestamp".to_owned())?;
+    let flags = read_u64(data, 24).ok_or_else(|| "missing flags".to_owned())?;
+    let directory_len = usize::try_from(stream_count)
+        .ok()
+        .and_then(|count| count.checked_mul(12))
+        .ok_or_else(|| "stream directory size overflows".to_owned())?;
+    let directory_start = usize::try_from(directory_rva)
+        .map_err(|_| "stream directory offset overflows".to_owned())?;
+    let directory = slice_at(data, directory_start, directory_len)
+        .ok_or_else(|| "stream directory is truncated".to_owned())?;
+
+    let mut modules_rva = None;
+    let mut exception_rva = None;
+    for index in 0..usize::try_from(stream_count).unwrap_or(0) {
+        let entry = slice_at(directory, index * 12, 12)
+            .ok_or_else(|| "stream directory entry is truncated".to_owned())?;
+        let stream_type = read_u32(entry, 0).unwrap_or(0);
+        let rva = read_u32(entry, 8).unwrap_or(0);
+        if stream_type == STREAM_MODULE_LIST && modules_rva.is_none() {
+            modules_rva = Some(rva);
+        } else if stream_type == STREAM_EXCEPTION && exception_rva.is_none() {
+            exception_rva = Some(rva);
+        }
+    }
+
+    let modules = match modules_rva {
+        Some(rva) => parse_modules(data, rva)?,
+        None => Vec::new(),
+    };
+    let exception = match exception_rva {
+        Some(rva) => parse_exception(data, rva),
+        None => None,
+    };
+    Ok(MinidumpSummary {
+        stream_count,
+        flags,
+        timestamp,
+        modules,
+        exception,
+    })
+}
+
+fn parse_modules(data: &[u8], list_rva: u32) -> Result<Vec<ModuleInfo>, String> {
+    let start = usize::try_from(list_rva).map_err(|_| "module list offset overflows".to_owned())?;
+    let count =
+        read_u32(data, start).ok_or_else(|| "module list header is truncated".to_owned())? as usize;
+    if count > MAX_MODULES {
+        return Err(format!("module list has implausible count {count}"));
+    }
+    let entries_len = count
+        .checked_mul(MODULE_ENTRY_BYTES)
+        .ok_or_else(|| "module list size overflows".to_owned())?;
+    let entries_start = start
+        .checked_add(4)
+        .ok_or_else(|| "module list offset overflows".to_owned())?;
+    let entries = slice_at(data, entries_start, entries_len)
+        .ok_or_else(|| "module list is truncated".to_owned())?;
+    let mut modules = Vec::with_capacity(count.min(1024));
+    for index in 0..count {
+        let entry = &entries[index * MODULE_ENTRY_BYTES..(index + 1) * MODULE_ENTRY_BYTES];
+        let base = read_u64(entry, 0).unwrap_or(0);
+        let size = u64::from(read_u32(entry, 8).unwrap_or(0));
+        let name_rva = read_u32(entry, 20).unwrap_or(0);
+        let name =
+            read_module_name(data, name_rva).unwrap_or_else(|| "<invalid module name>".to_owned());
+        modules.push(ModuleInfo { base, size, name });
+    }
+    Ok(modules)
+}
+
+fn read_module_name(data: &[u8], string_rva: u32) -> Option<String> {
+    let start = usize::try_from(string_rva).ok()?;
+    let byte_len = usize::try_from(read_u32(data, start)?).ok()?;
+    if byte_len == 0 || byte_len > MAX_MODULE_NAME_BYTES || byte_len % 2 != 0 {
+        return None;
+    }
+    let bytes = slice_at(data, start.checked_add(4)?, byte_len)?;
+    let units: Vec<u16> = bytes
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .collect();
+    let full = String::from_utf16_lossy(&units);
+    let name = full.rsplit(['\\', '/']).next().unwrap_or(&full);
+    Some(name.to_owned())
+}
+
+fn parse_exception(data: &[u8], stream_rva: u32) -> Option<ExceptionInfo> {
+    let start = usize::try_from(stream_rva).ok()?;
+    let stream = slice_at(data, start, 168)?;
+    let thread_id = read_u32(stream, 0)?;
+    let code = read_u32(stream, 8)?;
+    let address = read_u64(stream, 24)?;
+    let context_size = usize::try_from(read_u32(stream, 160)?).ok()?;
+    let context_rva = usize::try_from(read_u32(stream, 164)?).ok()?;
+    let context = slice_at(data, context_rva, context_size)?;
+    let registers = if context_size >= 0x100 && read_u32(context, 0x30) == Some(CONTEXT_AMD64) {
+        Some(X64Registers {
+            rsp: read_u64(context, 0x98)?,
+            rbp: read_u64(context, 0xa0)?,
+            rip: read_u64(context, 0xf8)?,
+        })
+    } else {
+        None
+    };
+    Some(ExceptionInfo {
+        code,
+        address,
+        thread_id,
+        registers,
+    })
+}
+
+fn slice_at(data: &[u8], offset: usize, len: usize) -> Option<&[u8]> {
+    let end = offset.checked_add(len)?;
+    data.get(offset..end)
+}
+
+fn read_u32(data: &[u8], offset: usize) -> Option<u32> {
+    let bytes = slice_at(data, offset, 4)?;
+    Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+}
+
+fn read_u64(data: &[u8], offset: usize) -> Option<u64> {
+    let bytes = slice_at(data, offset, 8)?;
+    Some(u64::from_le_bytes([
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+    ]))
+}
+
+#[cfg(all(test, tests_util))]
+mod tests {
+    use super::*;
+
+    fn push_u32(data: &mut Vec<u8>, value: u32) {
+        data.extend_from_slice(&value.to_le_bytes());
+    }
+
+    fn push_u64(data: &mut Vec<u8>, value: u64) {
+        data.extend_from_slice(&value.to_le_bytes());
+    }
+
+    fn put_u32(data: &mut [u8], offset: usize, value: u32) {
+        data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn put_u64(data: &mut [u8], offset: usize, value: u64) {
+        data[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn synthetic_minidump(address: u64, code: u32, tid: u32) -> Vec<u8> {
+        let mut data = vec![0u8; 32 + 2 * 12];
+        put_u32(&mut data, 0, MDMP_SIGNATURE);
+        put_u32(&mut data, 4, 0xa793);
+        put_u32(&mut data, 8, 2);
+        put_u32(&mut data, 12, 32);
+        put_u32(&mut data, 20, 1234);
+        put_u64(&mut data, 24, 0x1020);
+
+        let module_list_rva = data.len() as u32;
+        push_u32(&mut data, 1);
+        let module_entry = data.len();
+        data.extend_from_slice(&[0u8; MODULE_ENTRY_BYTES]);
+        let module_name_rva = data.len() as u32;
+        let name: Vec<u16> = "C:\\game\\vera20k.exe".encode_utf16().collect();
+        push_u32(&mut data, (name.len() * 2) as u32);
+        for unit in name {
+            data.extend_from_slice(&unit.to_le_bytes());
+        }
+        put_u64(&mut data, module_entry, 0x1_4000_0000);
+        put_u32(&mut data, module_entry + 8, 0x10000);
+        put_u32(&mut data, module_entry + 20, module_name_rva);
+        let module_list_size = data.len() - module_list_rva as usize;
+
+        let exception_rva = data.len() as u32;
+        data.extend_from_slice(&[0u8; 168]);
+        let context_rva = data.len() as u32;
+        data.extend_from_slice(&[0u8; 0x100]);
+        put_u32(&mut data, exception_rva as usize, tid);
+        put_u32(&mut data, exception_rva as usize + 8, code);
+        put_u64(&mut data, exception_rva as usize + 24, address);
+        put_u32(&mut data, exception_rva as usize + 160, 0x100);
+        put_u32(&mut data, exception_rva as usize + 164, context_rva);
+        put_u32(&mut data, context_rva as usize + 0x30, CONTEXT_AMD64);
+        put_u64(&mut data, context_rva as usize + 0x98, 0x7ff_1234);
+        put_u64(&mut data, context_rva as usize + 0xa0, 0x7ff_5678);
+        put_u64(&mut data, context_rva as usize + 0xf8, address);
+
+        let directory = 32;
+        put_u32(&mut data, directory, STREAM_MODULE_LIST);
+        put_u32(&mut data, directory + 4, module_list_size as u32);
+        put_u32(&mut data, directory + 8, module_list_rva);
+        put_u32(&mut data, directory + 12, STREAM_EXCEPTION);
+        put_u32(&mut data, directory + 16, 168);
+        put_u32(&mut data, directory + 20, exception_rva);
+        data
+    }
+
+    #[test]
+    fn summarizes_an_x64_crash_dump_with_module_offset() {
+        let data = synthetic_minidump(0x1_4000_1234, 0xc000_0005, 42);
+        let summary = summarize_dump_bytes(&data).expect("summary");
+        assert!(summary.contains("streams=2 flags=0x1020 timestamp=1234"));
+        assert!(summary.contains("exception: code=0xC0000005 address=0x140001234 tid=42"));
+        assert!(summary.contains("registers: rip=0x140001234 rsp=0x7FF1234 rbp=0x7FF5678"));
+        assert!(summary.contains("modules: 1"));
+        assert!(summary.contains("crash_location: vera20k.exe+0x1234"));
+    }
+
+    #[test]
+    fn rejects_non_minidump_and_truncated_dumps_without_panicking() {
+        assert!(
+            summarize_dump_bytes(b"MDMP")
+                .unwrap_err()
+                .contains("too small")
+        );
+        assert!(
+            summarize_dump_bytes(b"not a dump at all and long enough to read the header")
+                .unwrap_err()
+                .contains("MDMP")
+        );
+        let mut data = synthetic_minidump(0x1_4000_1234, 0xc000_0005, 42);
+        data.truncate(40);
+        assert!(summarize_dump_bytes(&data).is_err());
+    }
+
+    #[test]
+    fn summarizes_a_crash_directory_and_hang_report() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        std::fs::write(
+            temp.path().join("report.txt"),
+            "status=crash\nevent=native-crash code=0xc0000005 addr=0x140001234 tid=42\ndump_status=ok\nheartbeat=large-json\n",
+        )
+        .unwrap();
+        std::fs::write(
+            temp.path().join("hang-1.txt"),
+            "status=hang\nevent=main-loop-stall\nkind=main-loop/other\nstalled_s=10.897\ndump_status=ok (helper)\n",
+        )
+        .unwrap();
+        let mut helper_dump = synthetic_minidump(0x1_4000_1234, 0xc000_0005, 42);
+        // Helper-written crash dumps have no exception stream; report.txt
+        // supplies the exception and the module list supplies the offset.
+        put_u32(&mut helper_dump, 8, 1);
+        std::fs::write(temp.path().join("minidump.dmp"), helper_dump).unwrap();
+        let summary = summarize_path(temp.path()).expect("directory summary");
+        assert!(summary.contains("report.txt"));
+        assert!(summary.contains("status=crash"));
+        assert!(summary.contains("kind=main-loop/other"));
+        assert!(summary.contains("stalled_s=10.897"));
+        assert!(summary.contains("minidump.dmp"));
+        assert!(summary.contains("from report.txt; dump has no exception stream"));
+        assert!(summary.contains("address=0x140001234 tid=42"));
+        assert!(summary.contains("crash_location: vera20k.exe+0x1234"));
+        assert!(!summary.contains("heartbeat=large-json"));
+    }
+
+    #[test]
+    fn cli_parser_accepts_one_dump_or_directory_and_rejects_extra_args() {
+        let args = [
+            OsString::from("--crash-summary"),
+            OsString::from("logs/crashes/run"),
+        ];
+        assert_eq!(parse_cli(&args).unwrap(), PathBuf::from("logs/crashes/run"));
+        let missing = [OsString::from("--crash-summary")];
+        assert!(parse_cli(&missing).is_err());
+        let extra = [
+            OsString::from("--crash-summary"),
+            OsString::from("a"),
+            OsString::from("b"),
+        ];
+        assert!(parse_cli(&extra).is_err());
+        assert!(try_cli(&[OsString::from("vera20k.exe")]).is_none());
+    }
+}

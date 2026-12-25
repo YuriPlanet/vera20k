@@ -62,9 +62,13 @@ MSVC UCRT 的顶层异常过滤函数 `_seh_filter_exe` 接住：只有内部 SE
 辅助进程写完卡死转储后继续等待后续真正的崩溃请求；辅助进程不可用或返回失败时
 尝试进程内转储。辅助进程超时则本次不回退（避免与辅助进程写同一文件竞争），并
 停用后续卡死请求的辅助进程通道，后续卡死改用进程内转储。转储失败、超时或跳过
-大小限制都会写回 `hang-<n>.txt` 的 `dump_status=`。卡死捕获不会结束游戏或弹窗；
-Linux、macOS 与 Android 只写 `hang-<n>.txt`，不生成转储。模态对话框、最小化等待
-和正常退出阶段不会触发卡死捕获。
+大小限制都会写回 `hang-<n>.txt` 的 `dump_status=`。卡死捕获不会结束游戏；
+Windows 交互式启动时，辅助进程写完 `hang-<n>.txt` 与 `hang-<n>.dmp` 后会打开与
+崩溃弹窗同风格的原生窗口，标题为“VERA20k 没有响应”，显示卡死类型、无响应时长、
+卡死报告与转储信息，按钮为继续等待、打开崩溃目录和导出诊断包。窗口在辅助进程的
+独立线程中显示，辅助进程仍会继续响应后续的转储与崩溃请求。非交互式启动以及没有
+辅助进程的平台不弹窗；Linux、macOS 与 Android 只写 `hang-<n>.txt`，不生成转储。
+模态对话框、最小化等待和正常退出阶段不会触发卡死捕获。
 
 Linux、macOS 与 Android 上，`SIGSEGV`、`SIGBUS`、`SIGILL`、`SIGFPE` 与 `SIGABRT`
 由信号处理器写入 `logs/crashes/<run>/signal.txt`（包含信号编号、`si_code`、
@@ -152,7 +156,7 @@ VERA AI 的决策细节（`vera_ai`）已降为 debug，默认级别不可见；
 在 VERA20k 目录运行游戏可执行文件：
 
 ```text
-vera20k --export-diagnostics [压缩包] [--quiet] [--include-replay]
+vera20k --export-diagnostics [压缩包] [--quiet] [--include-replay] [--no-dumps]
 ```
 
 不指定压缩包时输出到 `logs/diagnostics-<UTC>.zip`。指定的路径没有 `.zip` 后缀时会
@@ -180,9 +184,30 @@ minidump）、环境信息、`VERA.INI` 中选定的图形/音频/
 网络字段，以及说明各文件用途的 `README.txt`。包内正文总量上限为 256 MiB；超出
 上限的文件会被省略并列出在 `README.txt` 中（优先保留文本证据，minidump 排在
 后面）。只有指定 `--include-replay` 才复制 replay 文件，并且同样受该上限约束；
-否则只保留记录路径。家目录前缀替换为 `~`；`Authorization`/`Bearer` 值、launch
+否则只保留记录路径。`--no-dumps` 会省略二进制 minidump 与卡死转储，但仍保留文本
+报告、崩溃目录文件清单，并在 `README.txt` 中注明转储按请求省略。原生崩溃或卡死
+窗口中点击“导出诊断包”使用弹窗预设：在同样上限内同时包含 replay 文件与二进制
+转储。家目录前缀替换为 `~`；`Authorization`/`Bearer` 值、launch
 ticket、relay grant 以及 token/password 字段替换为 `<redacted>`。二进制 minidump
 按原样复制，分享前请自行检查。诊断包不会自动上传。
+
+## 本地崩溃摘要
+
+```text
+vera20k --crash-summary <崩溃目录 | dmp 文件>
+```
+
+`--crash-summary` 只读地把本地摘要输出到 stdout；路径不存在、参数错误或转储格式
+损坏时在 stderr 说明并以非零状态退出。传入崩溃目录时，它列出目录文件、`report.txt`
+与 `hang-<n>.txt` 的关键状态行（`status`、`event`、`kind`、`stalled_s`、
+`dump_status` 及崩溃 `code`/`addr`/`tid`），并摘要目录中的每个 `.dmp`。传入
+Windows minidump 时，它不依赖调试器，直接读取 MDMP 头、异常流、x64 的
+`rip`/`rsp`/`rbp` 上下文与模块列表，输出异常码、地址、线程号，以及
+`module.dll+0xOFFSET` 形式的 `crash_location`。辅助进程写的崩溃转储可能没有异常
+流，此时目录模式会从 `report.txt` 的 `event=native-crash` 行读取 `code`/`addr`/`tid`
+并注明来源，仍会用转储的模块列表解析地址。卡死转储没有异常流，会标注为活动进程
+转储。损坏或截断的转储会被当作错误拒绝而不会 panic；不会上传或修改任何文件。
+把输出的地址或模块偏移交给下方对应平台的本地符号化命令即可解析源码行。
 
 ## 发布符号
 

@@ -171,6 +171,24 @@ pub fn report_native_crash(info: &crate::util::crash::CrashDialogInfo) {
     }
 }
 
+#[cfg(target_os = "windows")]
+pub fn report_native_hang(info: &crate::util::crash::HangDialogInfo) {
+    let thread_info = info.clone();
+    let spawned = std::thread::Builder::new()
+        .name("hang-dialog".to_owned())
+        .spawn(move || {
+            crate::i18n::init(None, None);
+            let _ = native_crash::show_hang(&thread_info);
+        });
+    if spawned.is_err() {
+        // The helper process cannot recover from a failed thread spawn; show
+        // the window inline rather than dropping the only player-visible
+        // notice, even though it delays the next dump request.
+        crate::i18n::init(None, None);
+        let _ = native_crash::show_hang(info);
+    }
+}
+
 fn native_crash_message(info: &crate::util::crash::CrashDialogInfo) -> (String, String) {
     let details = format!(
         "code=0x{:08X} addr=0x{:X} tid={}",
@@ -241,6 +259,57 @@ fn native_crash_text(info: &crate::util::crash::CrashDialogInfo) -> NativeCrashT
         export_action: crate::i18n::tr("VERA:DiagnosticsExportAction"),
         close: crate::i18n::tr("VERA:DiagnosticsExportClose"),
     }
+}
+
+#[cfg(target_os = "windows")]
+fn native_hang_text(info: &crate::util::crash::HangDialogInfo) -> NativeCrashText {
+    let (dump_name, dump_size) = match info.dump_status {
+        1 | 2 => (
+            format!("hang-{}.dmp", info.sequence),
+            Some(format_byte_size(info.dump_size)),
+        ),
+        3 => (crate::i18n::tr("VERA:CrashDialogDumpTooLarge"), None),
+        _ => (crate::i18n::tr("VERA:CrashDialogDumpMissing"), None),
+    };
+    let (crash_dir_parent, crash_dir_leaf) = split_path_lines(&info.crash_dir);
+    NativeCrashText {
+        heading: crate::i18n::tr("VERA:HangDialogHeading"),
+        subtitle: crate::i18n::tr("VERA:HangDialogSubtitle"),
+        error_type_label: crate::i18n::tr("VERA:HangDialogKind"),
+        address_label: crate::i18n::tr("VERA:HangDialogDuration"),
+        thread_label: crate::i18n::tr("VERA:HangDialogSequence"),
+        dump_label: crate::i18n::tr("VERA:HangDialogDumpFile"),
+        dir_label: crate::i18n::tr("VERA:CrashDialogCrashDir"),
+        error_type: native_hang_kind(&info.kind),
+        address: format!("{:.1} s", info.stalled_s),
+        thread_id: format!("hang-{}.txt", info.sequence),
+        dump_name,
+        dump_size,
+        crash_dir_parent,
+        crash_dir_leaf,
+        copy: crate::i18n::tr("VERA:CrashDialogCopy"),
+        copied: crate::i18n::tr("VERA:CrashDialogCopied"),
+        open_crash_dir: crate::i18n::tr("VERA:CrashDialogOpenCrashDir"),
+        privacy: crate::i18n::tr("VERA:CrashDialogPrivacy"),
+        export_action: crate::i18n::tr("VERA:DiagnosticsExportAction"),
+        close: crate::i18n::tr("VERA:HangDialogWait"),
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn native_hang_kind(kind: &str) -> String {
+    let key = if kind.starts_with("gpu-handoff") {
+        "VERA:HangDialogKindGpuHandoff"
+    } else if kind.starts_with("gpu-acquire") {
+        "VERA:HangDialogKindGpuAcquire"
+    } else if kind.starts_with("sim-tick") {
+        "VERA:HangDialogKindSimTick"
+    } else if kind.starts_with("main-loop") {
+        "VERA:HangDialogKindMainLoop"
+    } else {
+        "VERA:HangDialogKindOther"
+    };
+    crate::i18n::tr(key)
 }
 
 #[cfg(target_os = "windows")]

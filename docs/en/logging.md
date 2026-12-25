@@ -86,9 +86,16 @@ a failure the game tries an in-process dump; when the helper times out, the
 current request is not raced in-process and later hang requests use the
 in-process fallback instead of reusing the helper's hang channel. Dump
 failures, timeouts and size-limit skips are recorded in `dump_status=` in
-`hang-<n>.txt`. Hang capture neither ends the game nor shows a dialog. Linux,
-macOS and Android write only `hang-<n>.txt` and no dump. Modal dialogs, sleeping
-and normal shutdown do not trigger hang capture.
+`hang-<n>.txt`. On an interactive Windows launch, after the helper finishes
+`hang-<n>.txt` and `hang-<n>.dmp` it opens the same native dialog style as the
+crash window, headed "VERA20k is not responding", showing the stall kind,
+duration, hang report and dump details, with buttons to keep waiting, open the
+crash folder, or export diagnostics. The window runs on its own thread in the
+helper so the helper keeps serving later dump and crash requests. Hang capture
+never ends the game. Non-interactive launches and platforms without the
+helper show no window: Linux, macOS and Android write only `hang-<n>.txt` and
+no dump. Modal dialogs, sleeping and normal shutdown do not trigger hang
+capture.
 
 On Linux, macOS and Android, `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE` and
 `SIGABRT` are recorded by a signal handler in
@@ -197,7 +204,7 @@ GPU driver version.
 Run the game executable from the VERA20k folder:
 
 ```text
-vera20k --export-diagnostics [ARCHIVE] [--quiet] [--include-replay]
+vera20k --export-diagnostics [ARCHIVE] [--quiet] [--include-replay] [--no-dumps]
 ```
 
 Without `ARCHIVE`, the package is written to `logs/diagnostics-<UTC>.zip`. A
@@ -229,11 +236,38 @@ selected graphics/audio/network fields from `VERA.INI`, and a `README.txt`
 describing each item. The payload is capped at 256 MiB; files that would
 exceed the cap are omitted and listed in `README.txt` (text evidence is kept
 ahead of minidumps). Replay files are copied only with `--include-replay`
-and within the same cap; otherwise only a recorded path is kept. Home-directory
-prefixes are rewritten as `~`; `Authorization`/`Bearer` values, launch tickets,
-relay grants and token/password fields become `<redacted>`. Binary minidumps
+and within the same cap; otherwise only a recorded path is kept. `--no-dumps`
+omits binary minidumps and hang dumps while keeping text reports, the crash
+directory file list and a README note that each omitted dump was skipped by
+request. Clicking **Export diagnostics** in the native crash or hang window
+uses the dialog preset: replay files and binary dumps are both included
+within the same cap. Home-directory prefixes are rewritten as `~`;
+`Authorization`/`Bearer` values, launch tickets, relay grants and
+token/password fields become `<redacted>`. Binary minidumps
 are copied as-is, so review the package before sharing it. Nothing is uploaded
 automatically.
+
+## Summarizing a local crash
+
+```text
+vera20k --crash-summary <crash-dir | dump-file>
+```
+
+`--crash-summary` prints a local, read-only report to stdout and exits non-zero
+with a message on stderr for a missing path, bad option or malformed dump. For
+a crash directory it lists the files, the key `report.txt` / `hang-<n>.txt`
+status lines (`status`, `event`, `kind`, `stalled_s`, `dump_status`, crash
+`code`/`addr`/`tid`) and a summary of every `.dmp` in it. For a Windows
+minidump it reads the MDMP header, exception stream, x64 `rip`/`rsp`/`rbp`
+context and module list without a debugger, then reports the exception code,
+address, thread id and `crash_location` as `module.dll+0xOFFSET`. Helper-written
+crash dumps may have no exception stream; in directory mode the summary then
+takes `code`/`addr`/`tid` from `report.txt`'s `event=native-crash` line, notes
+that source, and still resolves the address against the dump's modules. A hang
+dump has no exception stream and is labeled as a live-process dump. Malformed or
+truncated dumps are rejected instead of panicking; nothing is uploaded or
+modified. Pass the reported address or module offset to the local symbolizer
+listed below for source lines.
 
 ## Release symbols
 

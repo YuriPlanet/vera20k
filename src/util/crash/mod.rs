@@ -10,6 +10,8 @@
 
 mod tail;
 
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub mod analysis;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
@@ -1177,6 +1179,18 @@ pub struct CrashDialogInfo {
     pub dump_size: u64,
 }
 
+/// What the helper gives the hang window after writing `hang-<seq>.dmp` for a
+/// still-running game. The watchdog already wrote `hang-<seq>.txt`.
+#[derive(Clone, Debug)]
+pub struct HangDialogInfo {
+    pub crash_dir: PathBuf,
+    pub sequence: u32,
+    pub kind: String,
+    pub stalled_s: f64,
+    pub dump_status: i32,
+    pub dump_size: u64,
+}
+
 /// Install the platform native crash handler for the current run.
 /// `show_dialog` is true only for an interactive player launch; the Windows
 /// helper uses it to decide whether to show the crash dialog after writing the
@@ -1199,17 +1213,27 @@ pub fn install_native_handlers(show_dialog: bool) {
 /// Run the Windows pre-started crash helper when the process was launched
 /// with `--crash-helper <pid> <crash-dir>`. Returns the helper exit code, or
 /// `None` for an ordinary launch. Other platforms never have a helper.
-/// After a crash dump was written, `show_dialog` is called when the crashing
-/// launch was interactive; it must not run in the game's exception handler.
-pub fn run_crash_helper_from_args(show_dialog: impl FnMut(&CrashDialogInfo)) -> Option<i32> {
+/// After a crash dump was written, `show_crash_dialog` is called when the
+/// crashing launch was interactive; after a hang dump was written,
+/// `show_hang_dialog` is called for an interactive launch. Both callbacks run
+/// inside the helper loop and must return promptly (the app spawns windows on
+/// their own threads); they never run in the game's exception handler.
+pub fn run_crash_helper_from_args(
+    show_crash_dialog: impl FnMut(&CrashDialogInfo),
+    show_hang_dialog: impl FnMut(&HangDialogInfo),
+) -> Option<i32> {
     #[cfg(windows)]
     {
-        let mut show_dialog = show_dialog;
+        let mut show_crash_dialog = show_crash_dialog;
+        let mut show_hang_dialog = show_hang_dialog;
         let request = windows::helper_request_from_args()?;
         return Some(match request {
-            Ok((parent_pid, crash_dir)) => {
-                windows::run_helper(parent_pid, &crash_dir, &mut show_dialog)
-            }
+            Ok((parent_pid, crash_dir)) => windows::run_helper(
+                parent_pid,
+                &crash_dir,
+                &mut show_crash_dialog,
+                &mut show_hang_dialog,
+            ),
             // The flag alone selects helper mode; bad arguments must not start
             // a second game window or take the instance lock.
             Err(()) => 2,
@@ -1217,7 +1241,7 @@ pub fn run_crash_helper_from_args(show_dialog: impl FnMut(&CrashDialogInfo)) -> 
     }
     #[cfg(not(windows))]
     {
-        let _ = show_dialog;
+        let _ = (show_crash_dialog, show_hang_dialog);
         None
     }
 }

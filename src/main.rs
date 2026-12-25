@@ -47,9 +47,10 @@ fn run() -> Result<i32> {
     #[cfg(target_os = "windows")]
     let crash_helper = vera20k::util::crash::run_crash_helper_from_args(
         vera20k::app::system_dialog::report_native_crash,
+        vera20k::app::system_dialog::report_native_hang,
     );
     #[cfg(not(target_os = "windows"))]
-    let crash_helper = vera20k::util::crash::run_crash_helper_from_args(|_| {});
+    let crash_helper = vera20k::util::crash::run_crash_helper_from_args(|_| {}, |_| {});
     if let Some(code) = crash_helper {
         return Ok(code);
     }
@@ -105,6 +106,10 @@ fn run() -> Result<i32> {
         return Ok(0);
     }
     vera20k::util::diagnostics::configure_from_env_or_cli(diagnostic_requested);
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    if args.iter().any(|arg| arg == "--crash-summary") {
+        return Ok(vera20k::util::crash::analysis::try_cli(&args).unwrap_or(2));
+    }
     // `--export-diagnostics` reads what the game already wrote under logs/.
     // Run it before the worker pool, logger and banner so stdout is one JSON line.
     if args.iter().any(|arg| arg == "--export-diagnostics") {

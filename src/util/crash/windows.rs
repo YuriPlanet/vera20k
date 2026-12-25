@@ -1113,6 +1113,7 @@ pub fn run_helper(
     parent_pid: u32,
     crash_dir: &Path,
     show_dialog: &mut dyn FnMut(&super::CrashDialogInfo),
+    show_hang_dialog: &mut dyn FnMut(&super::HangDialogInfo),
 ) -> i32 {
     let temp_path = wide_path(&crash_dir.join("minidump-helper.tmp"));
     let final_path = wide_path(&crash_dir.join("minidump.dmp"));
@@ -1222,6 +1223,7 @@ pub fn run_helper(
             let hang_final = wide_path(&crash_dir.join(format!("hang-{seq}.dmp")));
             let (status, flags, error, size) =
                 write_helper_minidump(&hang_temp, &hang_final, process, parent_pid);
+            let dialog_requested = read_shared_u32(shared, OFF_DIALOG) != 0;
             unsafe {
                 write_shared_i32(shared, OFF_HANG_STATUS, status);
                 write_shared_u32(shared, OFF_HANG_FLAGS, flags);
@@ -1229,6 +1231,18 @@ pub fn run_helper(
                 write_shared_u64(shared, OFF_HANG_SIZE, size);
                 std::sync::atomic::fence(Ordering::SeqCst);
                 let _ = SetEvent(hang_done_event);
+            }
+            if dialog_requested {
+                let (kind, stalled_s) =
+                    read_hang_metadata(&crash_dir.join(format!("hang-{seq}.txt")));
+                show_hang_dialog(&super::HangDialogInfo {
+                    crash_dir: crash_dir.to_path_buf(),
+                    sequence: seq,
+                    kind,
+                    stalled_s,
+                    dump_status: status,
+                    dump_size: size,
+                });
             }
         } else {
             break;
@@ -1249,6 +1263,36 @@ pub fn run_helper(
         show_dialog(&info);
     }
     0
+}
+
+/// Read the stall kind and duration already written by the watchdog into
+/// `hang-<seq>.txt`. Missing or malformed metadata must not block the window.
+fn read_hang_metadata(path: &Path) -> (String, f64) {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return ("unknown".to_owned(), 0.0);
+    };
+    let mut kind = None;
+    let mut stalled_s = None;
+    for line in text.lines() {
+        let line = line.trim_end_matches('\r');
+        if let Some(value) = line.strip_prefix("kind=") {
+            let value = value.trim();
+            if !value.is_empty() {
+                kind = Some(value.to_owned());
+            }
+        } else if let Some(value) = line.strip_prefix("stalled_s=") {
+            if let Ok(seconds) = value.trim().parse::<f64>()
+                && seconds.is_finite()
+                && seconds >= 0.0
+            {
+                stalled_s = Some(seconds);
+            }
+        }
+    }
+    (
+        kind.unwrap_or_else(|| "unknown".to_owned()),
+        stalled_s.unwrap_or(0.0),
+    )
 }
 
 /// Parse `--crash-helper <pid> <crash-dir>` from the helper invocation. A
@@ -1655,10 +1699,27 @@ mod tests {
                 let _ = std::fs::write(marker, text);
             }
         };
+        let hang_marker =
+            std::env::var_os("VERA20K_TEST_CRASH_HELPER_HANG_DIALOG").map(std::path::PathBuf::from);
+        let mut show_hang_dialog = |info: &crate::util::crash::HangDialogInfo| {
+            if let Some(marker) = &hang_marker {
+                let text = format!(
+                    "{}|{}|{}|{:.1}|{}|{}",
+                    info.crash_dir.display(),
+                    info.sequence,
+                    info.kind,
+                    info.stalled_s,
+                    info.dump_status,
+                    info.dump_size
+                );
+                let _ = std::fs::write(marker, text);
+            }
+        };
         let code = run_helper(
             pid.parse().expect("parent pid"),
             Path::new(dir),
             &mut show_dialog,
+            &mut show_hang_dialog,
         );
         std::process::exit(code);
     }
@@ -1703,6 +1764,12 @@ mod tests {
         );
 
         let marker = dir.join("dialog.txt");
+        let hang_marker = dir.join("hang-dialog.txt");
+        std::fs::write(
+            dir.join("hang-7.txt"),
+            "status=hang\nkind=main-loop/other\nstalled_s=10.9\n",
+        )
+        .unwrap();
         let exe = std::env::current_exe().unwrap();
         let mut child = std::process::Command::new(exe)
             .args([
@@ -1715,6 +1782,7 @@ mod tests {
                 format!("{}|{}", pid, dir.display()),
             )
             .env("VERA20K_TEST_CRASH_HELPER_DIALOG", &marker)
+            .env("VERA20K_TEST_CRASH_HELPER_HANG_DIALOG", &hang_marker)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -1730,6 +1798,7 @@ mod tests {
             write_shared_u32(shared, OFF_HANG_FLAGS, 0);
             write_shared_u32(shared, OFF_HANG_ERROR, 0);
             write_shared_u64(shared, OFF_HANG_SIZE, 0);
+            write_shared_u32(shared, OFF_DIALOG, 1);
             std::sync::atomic::fence(Ordering::SeqCst);
             let _ = SetEvent(hang_event);
         }
@@ -1744,9 +1813,21 @@ mod tests {
         assert!(hang_dump.is_file());
         assert_eq!(std::fs::metadata(&hang_dump).unwrap().len(), hang_size);
         assert!(!dir.join("hang-7-helper.tmp").exists());
+        let hang_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !hang_marker.is_file() && std::time::Instant::now() < hang_deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let hang_dialog = std::fs::read_to_string(&hang_marker).unwrap_or_default();
+        assert_eq!(
+            hang_dialog,
+            format!(
+                "{}|7|main-loop/other|10.9|{hang_status}|{hang_size}",
+                dir.display()
+            ),
+            "the helper hang callback did not receive the hang dump details"
+        );
 
         unsafe {
-            write_shared_u32(shared, OFF_DIALOG, 1);
             write_shared_u32(shared, OFF_CODE, 0xC000_0005);
             write_shared_u32(shared, OFF_TID, current_tid() as u32);
             write_shared_u64(shared, OFF_ADDR, 0x1234);
@@ -1837,7 +1918,7 @@ mod tests {
         let (sender, receiver) = std::sync::mpsc::channel();
         let crash_dir = dir.clone();
         let handle = std::thread::spawn(move || {
-            let _ = sender.send(run_helper(pid, &crash_dir, &mut |_| {}));
+            let _ = sender.send(run_helper(pid, &crash_dir, &mut |_| {}, &mut |_| {}));
         });
         let code = receiver
             .recv_timeout(std::time::Duration::from_secs(3))
