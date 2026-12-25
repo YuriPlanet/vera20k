@@ -884,15 +884,15 @@ fn dispatch_foot_attack(
 }
 
 fn deployed_infantry_guard_shim_type<'a>(
-    sim: &Simulation,
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &crate::sim::intern::StringInterner,
     id: u64,
     rules: &'a RuleSet,
 ) -> Option<&'a crate::rules::object_type::ObjectType> {
-    sim.substrate
-        .entities
+    entities
         .get(id)
         .and_then(|actor| {
-            sim.interner.object_type_in_category(
+            interner.object_type_in_category(
                 actor.type_ref(),
                 crate::rules::object_type::ObjectCategory::Infantry,
                 rules,
@@ -1063,7 +1063,8 @@ fn dispatch_infantry_guard_family(
         && input.infantry_deployed_do_type
         && let Some(mission @ (MissionType::Guard | MissionType::Sticky | MissionType::AreaGuard)) =
             input.mission
-        && let Some(object) = deployed_infantry_guard_shim_type(sim, id, rules)
+        && let Some(object) =
+            deployed_infantry_guard_shim_type(&sim.substrate.entities, &sim.interner, id, rules)
     {
         *infantry_guard_handled = true;
         return dispatch_deployed_infantry_guard_shim(
