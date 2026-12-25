@@ -105,7 +105,7 @@ impl Fixture {
     }
 
     fn at(&self, hit: Hit) -> (f32, f32) {
-        let panel = &self.view.unit_panel;
+        let panel = self.view.unit_panel();
         let slot = panel
             .slots
             .iter()
@@ -124,7 +124,7 @@ impl Fixture {
         let p = self.at(hit);
         assert!(self.view.unit_panel_button(p, 0, true));
         assert!(self.view.unit_panel_button(p, 0, false));
-        self.view.unit_panel.take_action()
+        self.view.take_unit_panel_action()
     }
 }
 
@@ -135,10 +135,10 @@ fn panel_and_pressed_order_survive_every_draw_beside_a_threaded_tick() {
     f.show(&ids);
     let button = f.at(Hit::Order(Command::Stop));
     assert_eq!(
-        f.view.unit_panel.selection.groups[0].portrait.name,
+        f.view.unit_panel().selection.groups[0].portrait.name,
         "Desert tank"
     );
-    let count = f.view.unit_panel.fills.len();
+    let count = f.view.unit_panel().fills.len();
     assert!(count > 0);
     for _ in 0..6 {
         // A handoff already has a published world copy, even before lend.
@@ -149,23 +149,23 @@ fn panel_and_pressed_order_survive_every_draw_beside_a_threaded_tick() {
         assert!(f.host.is_lent());
         for _ in 0..4 {
             f.show(&[]);
-            assert!(f.view.unit_panel.visible());
-            assert!(f.view.unit_panel.selection_matches(&ids));
-            assert_eq!(f.view.unit_panel.fills.len(), count);
+            assert!(f.view.unit_panel().visible());
+            assert!(f.view.unit_panel().selection_matches(&ids));
+            assert_eq!(f.view.unit_panel().fills.len(), count);
             assert_eq!(f.at(Hit::Order(Command::Stop)), button);
         }
         assert!(f.host.take_job_result().is_some());
         assert!(f.view.unit_panel_button(button, 0, false));
         assert_eq!(
-            f.view.unit_panel.take_action(),
+            f.view.take_unit_panel_action(),
             Some(Action::Issue(Command::Stop))
         );
     }
     f.show(&[]);
-    assert!(!f.view.unit_panel.visible());
+    assert!(!f.view.unit_panel().visible());
     assert!(
         f.view
-            .unit_panel
+            .unit_panel()
             .layers()
             .iter()
             .all(|(_, layer)| layer.is_empty())
@@ -180,21 +180,21 @@ fn first_draw_can_be_lent_and_a_new_selection_replaces_the_kept_picture() {
         .capture_unit_selection(&f.host, &f.strings, &[f.soldier]);
     assert!(f.host.lend_prepared(Box::new(|_| Box::new(())), prep));
     f.show(&[]);
-    assert!(f.view.unit_panel.selection_matches(&[f.soldier]));
-    assert!(f.view.unit_panel.visible());
+    assert!(f.view.unit_panel().selection_matches(&[f.soldier]));
+    assert!(f.view.unit_panel().visible());
     assert!(f.host.take_job_result().is_some());
     f.show(&[f.ferry]);
-    let selection = &f.view.unit_panel.selection;
+    let selection = &f.view.unit_panel().selection;
     assert_eq!(selection.groups[0].room, 5);
     assert!(selection.orders.keys.contains(&Command::Ferry));
     assert!(!selection.orders.keys.contains(&Command::Unload));
     assert!(!selection.orders.keys.contains(&Command::Advance));
     f.show(&[f.enemy]);
-    assert!(!f.view.unit_panel.visible());
+    assert!(!f.view.unit_panel().visible());
     f.show(&[f.tanks[0]]);
     f.view.reset_for_world_load(None);
-    assert!(!f.view.unit_panel.visible());
-    assert!(f.view.unit_panel.selection.ids.is_empty());
+    assert!(!f.view.unit_panel().visible());
+    assert!(f.view.unit_panel().selection.ids.is_empty());
 }
 
 #[test]
@@ -202,7 +202,7 @@ fn roster_uses_selection_order_shared_commands_and_native_cameo_dimensions() {
     let mut f = fixture();
     let [a, b] = f.tanks;
     f.show(&[f.soldier, b, f.ferry, a]);
-    let view = &mut f.view.unit_panel.selection;
+    let view = &mut f.view.unit_panel_mut().selection;
     assert_eq!(view.groups.len(), 3);
     assert_eq!(view.groups[1].ids, [b, a]);
     assert_eq!((view.groups[1].health, view.groups[1].strength), (600, 600));
@@ -218,7 +218,7 @@ fn roster_uses_selection_order_shared_commands_and_native_cameo_dimensions() {
         crop_origin: [0., 0.],
     });
     f.paint();
-    let picture = &f.view.unit_panel.cameos[0];
+    let picture = &f.view.unit_panel().cameos[0];
     assert_eq!(picture.uv_origin, [0.25, 0.5]);
     assert_eq!(picture.size, [60., 48.]);
     assert_eq!(f.click(Hit::Group(1)), Some(Action::Isolate(vec![b, a])));
@@ -246,10 +246,10 @@ fn aircraft_share_attack_move_only_when_the_command_accepts_them() {
     f.host.install(Some(runtime));
     for (plane, available) in [(jet, false), (patrol, true)] {
         f.show(&[plane, f.tanks[0]]);
-        assert_eq!(f.view.unit_panel.selection.groups.len(), 2);
+        assert_eq!(f.view.unit_panel().selection.groups.len(), 2);
         assert_eq!(
             f.view
-                .unit_panel
+                .unit_panel()
                 .selection
                 .orders
                 .keys
@@ -273,7 +273,7 @@ fn a_garrison_lists_the_same_soldiers_that_occupy_its_fire_ports() {
         .set_occupants_for_test(vec![f.soldier], 0);
     f.host.install(Some(runtime));
     f.show(&[fort]);
-    let group = &f.view.unit_panel.selection.groups[0];
+    let group = &f.view.unit_panel().selection.groups[0];
     assert_eq!((group.cargo, group.room), (1, 5));
     assert_eq!(group.passengers.len(), 1);
     assert_eq!(group.passengers[0].1.name, "Outpost guard");
@@ -302,7 +302,7 @@ fn matching_transports_sum_capacity_and_group_their_passengers_once() {
     }
     f.host.install(Some(runtime));
     f.show(&[f.ferry, other]);
-    let selection = &f.view.unit_panel.selection;
+    let selection = &f.view.unit_panel().selection;
     assert_eq!(selection.groups.len(), 1);
     let group = &selection.groups[0];
     assert_eq!((group.cargo, group.room), (2, 10));
@@ -315,7 +315,7 @@ fn matching_transports_sum_capacity_and_group_their_passengers_once() {
 fn a_manifest_can_reach_the_last_type_and_resets_after_unloading() {
     let mut f = fixture();
     f.show(&[f.ferry]);
-    let panel = &mut f.view.unit_panel;
+    let panel = f.view.unit_panel_mut();
     panel.placement.toggle(panel.layout.unwrap());
     let group = &mut panel.selection.groups[0];
     group.cargo = 6;
@@ -336,20 +336,20 @@ fn a_manifest_can_reach_the_last_type_and_resets_after_unloading() {
     }
     f.paint();
     let last = |panel: &UnitPanel| panel.cameos.iter().any(|c| c.uv_origin == [5. / 8., 0.]);
-    assert!(!last(&f.view.unit_panel));
+    assert!(!last(f.view.unit_panel()));
     assert_eq!(f.click(Hit::Page(1)), None);
     f.paint();
-    assert!(last(&f.view.unit_panel));
-    assert_eq!(f.view.unit_panel.selection.ids, [f.ferry]);
-    let group = &mut f.view.unit_panel.selection.groups[0];
+    assert!(last(f.view.unit_panel()));
+    assert_eq!(f.view.unit_panel().selection.ids, [f.ferry]);
+    let group = &mut f.view.unit_panel_mut().selection.groups[0];
     group.cargo = 0;
     group.passengers.clear();
     f.paint();
-    assert_eq!(f.view.unit_panel.page, 0);
-    assert!(!last(&f.view.unit_panel));
+    assert_eq!(f.view.unit_panel().page, 0);
+    assert!(!last(f.view.unit_panel()));
     assert!(
         !f.view
-            .unit_panel
+            .unit_panel()
             .slots
             .iter()
             .any(|(_, hit)| matches!(hit, Hit::Page(_)))
@@ -376,12 +376,12 @@ fn an_outside_release_or_unit_change_never_retargets_an_order() {
     let p = f.at(Hit::Order(Command::Stop));
     assert!(f.view.unit_panel_button(p, 0, true));
     assert!(f.view.unit_panel_button((120., 180.), 0, false));
-    assert_eq!(f.view.unit_panel.take_action(), None);
+    assert_eq!(f.view.take_unit_panel_action(), None);
     assert!(f.view.unit_panel_button(p, 0, true));
     f.show(&[f.tanks[1]]);
     assert!(f.view.unit_panel_button(p, 0, false));
-    assert!(!f.view.unit_panel.button_captured(false));
-    assert_eq!(f.view.unit_panel.take_action(), None);
+    assert!(!f.view.unit_panel().button_captured(false));
+    assert_eq!(f.view.take_unit_panel_action(), None);
 }
 
 #[test]
@@ -390,7 +390,7 @@ fn six_orders_share_three_full_columns_below_the_title_buttons() {
     let mut f = fixture();
     f.show(&[f.tanks[0]]);
     let commands = [Stop, Guard, Scatter, Advance, Zone, ForceFire];
-    f.view.unit_panel.selection.orders.keys = commands.to_vec();
+    f.view.unit_panel_mut().selection.orders.keys = commands.to_vec();
     for (w, h, scale) in [
         (640, 480, 100),
         (1024, 768, 100),
@@ -398,9 +398,9 @@ fn six_orders_share_three_full_columns_below_the_title_buttons() {
         (1920, 1080, 200),
     ] {
         let frame = SidebarFrame::new(w, h, scale);
-        f.view.unit_panel.placement.commands_end = Some(340. * frame.scale());
+        f.view.unit_panel_mut().placement.commands_end = Some(340. * frame.scale());
         f.view.draw_unit_panel(frame, &f.input, &f.font, None);
-        let panel = &f.view.unit_panel;
+        let panel = f.view.unit_panel();
         let l = panel.layout.unwrap();
         let keys = commands.map(|command| {
             panel
@@ -441,9 +441,9 @@ fn no_icon_or_order_can_cover_the_native_strip_or_a_neighbouring_key() {
             (1920, 1080, 150),
         ] {
             let frame = SidebarFrame::new(w, h, scale);
-            f.view.unit_panel.placement.commands_end = Some(340. * frame.scale());
+            f.view.unit_panel_mut().placement.commands_end = Some(340. * frame.scale());
             f.view.draw_unit_panel(frame, &f.input, &f.font, None);
-            let panel = &f.view.unit_panel;
+            let panel = f.view.unit_panel();
             let l = panel.layout.unwrap();
             if l.docked {
                 let cap = l.cap().unwrap();

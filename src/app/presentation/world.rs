@@ -384,7 +384,7 @@ impl<'a> PresentationMatch<'a> {
         let radar_snapshot = self.radar_cursor_snapshot(platform, renderer, screen, rules, settings);
         let over_panel = self
             .match_presentation
-            .unit_panel
+            .unit_panel()
             .over_controls(self.input.cursor_x(), self.input.cursor_y());
         let over_sidebar_view = crate::app::input::cursor::current_sidebar_view_hit(
             platform,

@@ -263,7 +263,7 @@ impl MatchState {
     /// or a client module's node that holds the pointer.
     pub(crate) fn panel_dragged(&self) -> bool {
         self.cheat_panel.is_dragging()
-            || self.match_presentation.unit_panel.control_grabbed()
+            || self.match_presentation.unit_panel().control_grabbed()
             || crate::app::ui_modules::holds_pointer(&self.ui_modules)
     }
 
@@ -633,7 +633,7 @@ impl MatchState {
         was_locked: bool,
     ) {
         if locked {
-            self.match_presentation.unit_panel.cancel_control_gesture();
+            self.match_presentation.cancel_unit_panel_gesture();
             self.cheat_panel.cancel_gesture();
         }
         let frontend_view = frontend.presentation_view(self.session_mode());

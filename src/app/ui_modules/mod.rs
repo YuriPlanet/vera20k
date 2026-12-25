@@ -794,7 +794,7 @@ fn pointer_cell(
     settings: &RetailOptionsProfile,
 ) -> Option<(u16, u16)> {
     let (x, y) = input.cursor_position();
-    if presentation.unit_panel.over_controls(x, y) {
+    if presentation.unit_panel().over_controls(x, y) {
         return None;
     }
     battlefield_cell(

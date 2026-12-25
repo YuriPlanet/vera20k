@@ -2237,7 +2237,7 @@ pub(super) fn build_sidebar_instances(
         );
         match_state
             .match_presentation
-            .unit_panel
+            .unit_panel_mut()
             .reserve_strip(frame, command_bar.as_ref());
         let render_size = renderer.render_size(screen);
         crate::app::presentation::per_factory_bar::build_instances(

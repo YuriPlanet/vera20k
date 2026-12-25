@@ -2015,134 +2015,62 @@ pub(crate) fn handle_mouse_input(
     );
 }
 
-// Closing a unit drawer clears the selection so clicking that same
-// vehicle immediately reopens it, with the last layout and orders intact.
-fn apply_panel_selection(state: &mut AppState, ids: Vec<u64>) {
-    state.match_state.input.reset_order_latches();
-    state.match_state.input.guard_zone_mut().disarm();
-    state.match_state.input.ferry_mut().disarm();
-    state
-        .match_state
-        .match_presentation
-        .unit_panel
-        .cancel_control_gesture();
-    let source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.chrome.shell_route(),
-        state.frontend.chrome.screen(),
-    );
-    let mut sounds = UiSounds::default();
-    let mut ctx = state.match_state.selection_ctx(
-        &state.platform,
-        &state.renderer,
-        &state.diag,
-        &state.frontend,
-        source,
-        &state.shell_rules,
-        &state.settings,
-    );
-    crate::app::input::dispatch::queue_selection_snapshot_command(
-        &mut ctx,
-        &mut sounds,
-        ids,
-        false,
-    );
-    play_ui_sounds(
-        crate::app::shell_rules::active_rules(
-            source,
-            &state.shell_rules,
-            state.match_state.sim_runtime.rules(),
-        ),
-        state.process_assets.audio_catalog(),
-        &mut state.audio.sfx_player,
-        sounds,
-    );
-    state.platform.window.request_redraw();
+enum PanelDispatch {
+    Select(Vec<u64>),
+    Hotkey(hotkeys::HotkeyCommand),
 }
 
-/// Unit keys use the same command bus, voice cues and planning rules as
-/// the keyboard. A mouse release can never issue to a changed selection.
-fn handle_panel_action(state: &mut AppState) {
+/// Resolve a release against its original selection. Targeting belongs to
+/// match input. The mouse driver forwards selection and hotkey requests.
+fn take_panel_dispatch(world: &mut MatchState) -> Option<PanelDispatch> {
     use crate::app::input::state::UnitTarget;
     use crate::app::presentation::unit_panel::{Action, Command};
-    let Some(action) = state
-        .match_state
-        .match_presentation
-        .unit_panel
-        .take_action()
-    else {
-        return;
-    };
-    let world = &state.match_state;
+
+    let action = world.match_presentation.take_unit_panel_action()?;
     let current = crate::app::input::dispatch::selected_in_order(
         &world.input,
         &world.sim_runtime,
         world.sim_runtime.rules(),
     );
-    if !world
-        .match_presentation
-        .unit_panel
-        .selection_matches(&current)
-    {
-        return;
+    if !world.match_presentation.unit_panel().selection_matches(&current) {
+        return None;
     }
-    let order = match action {
-        Action::Dismiss => return apply_panel_selection(state, Vec::new()),
-        Action::Isolate(ids) => return apply_panel_selection(state, ids),
-        Action::Issue(order) => order,
-    };
-    let input = &mut state.match_state.input;
+    let input = &mut world.input;
     let attack = input.attack_move_chord();
     let fire = input.force_fire_armed();
     input.reset_order_latches();
-    if order != Command::Zone {
+    if !matches!(action, Action::Issue(Command::Zone)) {
         input.guard_zone_mut().disarm();
     }
-    if order != Command::Ferry {
+    if !matches!(action, Action::Issue(Command::Ferry)) {
         input.ferry_mut().disarm();
     }
-    match order {
-        Command::Advance => {
+    match action {
+        Action::Issue(Command::Advance) => {
             if !attack {
                 input.arm_unit_target(UnitTarget::Advance);
             }
-            return;
+            None
         }
-        Command::ForceFire => {
+        Action::Issue(Command::ForceFire) => {
             if !fire {
                 input.arm_unit_target(UnitTarget::ForceFire);
             }
-            return;
+            None
         }
-        _ => {}
+        Action::Issue(order) => order.hotkey().map(PanelDispatch::Hotkey),
+        Action::Isolate(_) | Action::Dismiss => {
+            // Dismiss clears the selection so clicking the same unit can
+            // immediately reopen it at the player's last position.
+            world.match_presentation.cancel_unit_panel_gesture();
+            let ids = if let Action::Isolate(ids) = action {
+                ids
+            } else {
+                Vec::new()
+            };
+            Some(PanelDispatch::Select(ids))
+        }
     }
-    let Some(hotkey) = order.hotkey() else {
-        return;
-    };
-    let source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.chrome.shell_route(),
-        state.frontend.chrome.screen(),
-    );
-    crate::app::in_game_dispatch::hotkeys::dispatch_retail_hotkey(
-        &mut state.platform,
-        &state.config,
-        &mut state.renderer,
-        &state.diag,
-        &mut state.shell_art,
-        &mut state.frontend,
-        &mut state.dialogs,
-        &state.shell_layout,
-        &mut state.maps,
-        &mut state.match_state,
-        source,
-        &state.shell_rules,
-        &state.process_assets,
-        &mut state.strings,
-        &mut state.audio,
-        &state.persistence,
-        &mut state.settings,
-        hotkey,
-    );
-    state.platform.window.request_redraw();
 }
 
 fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state: ElementState) {
@@ -2347,12 +2275,68 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         state.match_state.input.cursor_y(),
     );
     let presentation = &mut state.match_state.match_presentation;
-    if (!pressed || presentation.unit_panel.control_grabbed())
+    if (!pressed || presentation.unit_panel().control_grabbed())
         && panel_button.is_some_and(|index| presentation.unit_panel_button(point, index, pressed))
     {
         // Use the same private fallback cell as keyboard order dispatch.
         let _input = state.process_assets.shared_cell_dummy.detach();
-        handle_panel_action(state);
+        let source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
+        );
+        match take_panel_dispatch(&mut state.match_state) {
+            Some(PanelDispatch::Select(ids)) => {
+                let mut sounds = UiSounds::default();
+                let mut ctx = state.match_state.selection_ctx(
+                    &state.platform,
+                    &state.renderer,
+                    &state.diag,
+                    &state.frontend,
+                    source,
+                    &state.shell_rules,
+                    &state.settings,
+                );
+                crate::app::input::dispatch::queue_selection_snapshot_command(
+                    &mut ctx,
+                    &mut sounds,
+                    ids,
+                    false,
+                );
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        source,
+                        &state.shell_rules,
+                        state.match_state.sim_runtime.rules(),
+                    ),
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
+            }
+            Some(PanelDispatch::Hotkey(hotkey)) => {
+                crate::app::in_game_dispatch::hotkeys::dispatch_retail_hotkey(
+                    &mut state.platform,
+                    &state.config,
+                    &mut state.renderer,
+                    &state.diag,
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &mut state.maps,
+                    &mut state.match_state,
+                    source,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &mut state.strings,
+                    &mut state.audio,
+                    &state.persistence,
+                    &mut state.settings,
+                    hotkey,
+                );
+            }
+            None => {}
+        }
         state.platform.window.request_redraw();
         return;
     }
@@ -2808,7 +2792,7 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
     if state
         .match_state
         .match_presentation
-        .unit_panel
+        .unit_panel()
         .control_grabbed()
     {
         let cursor = (
@@ -2819,8 +2803,7 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
             state
                 .match_state
                 .match_presentation
-                .unit_panel
-                .cancel_control_gesture();
+                .cancel_unit_panel_gesture();
         } else {
             state
                 .match_state

@@ -1720,7 +1720,7 @@ fn upload_to_gpu(
     if state
         .match_state
         .match_presentation
-        .unit_panel
+        .unit_panel()
         .over_controls(
             state.match_state.input.cursor_x(),
             state.match_state.input.cursor_y(),
@@ -2184,7 +2184,7 @@ fn upload_to_gpu(
     pool.upload_following("per_factory_card_fill", &bar.card_fill, ui_camera);
     pool.upload_following("per_factory_card_cameo", &bar.card_cameo, ui_camera);
     pool.upload_following("per_factory_card_text", &bar.card_text, ui_camera);
-    for (key, layer) in state.match_state.match_presentation.unit_panel.layers() {
+    for (key, layer) in state.match_state.match_presentation.unit_panel().layers() {
         pool.upload_following(key, if map_picture { &[] } else { layer }, ui_camera);
     }
     pool.upload("message_text", &message_text);

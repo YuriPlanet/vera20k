@@ -81,7 +81,7 @@ pub struct MatchPresentationState {
     /// Client-local placed and received multiplayer beacons, kept outside the
     /// simulation hash and saved games.
     beacons: crate::app::match_runtime::beacons::BeaconManager,
-    pub unit_panel: super::unit_panel::UnitPanel,
+    unit_panel: super::unit_panel::UnitPanel,
     /// Shared dialog/chrome controller (`in_game_chrome`, `ui_modules`, and
     /// scenario modal dialogs that share it).
     dialog_ui: crate::ui::shell::controller::DialogController,
@@ -252,6 +252,22 @@ impl MatchPresentationState {
 
     pub fn reset_beacons(&mut self) {
         self.beacons = Default::default();
+    }
+
+    pub fn unit_panel(&self) -> &super::unit_panel::UnitPanel {
+        &self.unit_panel
+    }
+
+    pub(super) fn unit_panel_mut(&mut self) -> &mut super::unit_panel::UnitPanel {
+        &mut self.unit_panel
+    }
+
+    pub fn cancel_unit_panel_gesture(&mut self) {
+        self.unit_panel.cancel_control_gesture();
+    }
+
+    pub fn take_unit_panel_action(&mut self) -> Option<super::unit_panel::Action> {
+        self.unit_panel.take_action()
     }
 
     pub fn unit_panel_button(&mut self, at: (f32, f32), button: usize, pressed: bool) -> bool {

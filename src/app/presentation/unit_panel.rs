@@ -91,7 +91,7 @@ impl UnitPanel {
         self.layout.is_some()
     }
 
-    pub fn take_action(&mut self) -> Option<Action> {
+    pub(super) fn take_action(&mut self) -> Option<Action> {
         self.pending.take()
     }
 
@@ -212,7 +212,7 @@ impl UnitPanel {
         self.slots.clear();
     }
 
-    pub fn cancel_control_gesture(&mut self) {
+    pub(super) fn cancel_control_gesture(&mut self) {
         self.captured.fill(false);
         self.pressed = None;
         self.pending = None;
@@ -387,14 +387,14 @@ impl super::state::MatchPresentationState {
         // A paused world or a fast display can draw a single tick repeatedly.
         // An input-side selection change must still take effect immediately.
         let generation = (host.scenario_generation(), host.world_generation());
-        if self.unit_panel.captured_world == Some(generation)
-            && self.unit_panel.selection_matches(selected)
-        {
+        let panel = self.unit_panel();
+        if panel.captured_world == Some(generation) && panel.selection_matches(selected) {
             return;
         }
         let selection = Selection::read(self, host, strings, selected).unwrap_or_default();
-        self.unit_panel.change_selection(selection);
-        self.unit_panel.captured_world = Some(generation);
+        let panel = self.unit_panel_mut();
+        panel.change_selection(selection);
+        panel.captured_world = Some(generation);
     }
 }
 
@@ -408,9 +408,8 @@ pub(super) fn present(state: &mut GameRenderCtx<'_>, selected: &[u64]) {
         selected,
     );
     let world = &mut state.match_state;
-    if world.match_presentation.unit_panel.selection.ids.is_empty()
-        && !world.match_presentation.unit_panel.visible()
-    {
+    let panel = world.match_presentation.unit_panel();
+    if panel.selection.ids.is_empty() && !panel.visible() {
         return;
     }
     let frame = super::sidebar_surface::sidebar_frame(

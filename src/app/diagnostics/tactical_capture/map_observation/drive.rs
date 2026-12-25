@@ -955,7 +955,7 @@ impl TacticalCaptureSession {
                             // if it also handles and releases this button.
                             let view = state.match_state.match_presentation;
                             view.factory_button_captured(right)
-                                && !view.unit_panel.button_captured(right)
+                                && !view.unit_panel().button_captured(right)
                                 && !mouse.is_captured()
                         } else if matches!(
                             scheduled.gesture,
@@ -963,7 +963,7 @@ impl TacticalCaptureSession {
                         ) && state
                             .match_state
                             .match_presentation
-                            .unit_panel
+                            .unit_panel()
                             .over_controls(from[0] as f32, from[1] as f32)
                         {
                             // A panel press must belong exclusively to the unit
@@ -971,7 +971,7 @@ impl TacticalCaptureSession {
                             state
                                 .match_state
                                 .match_presentation
-                                .unit_panel
+                                .unit_panel()
                                 .button_captured(right)
                                 && !mouse.is_captured()
                         } else {
@@ -1011,7 +1011,7 @@ impl TacticalCaptureSession {
                         .owners()
                         .match_state
                         .match_presentation
-                        .unit_panel
+                        .unit_panel()
                         .control_grabbed();
                     let press = shown(host);
                     move_cursor(host, to)?;
@@ -1025,7 +1025,7 @@ impl TacticalCaptureSession {
                         host.owners()
                             .match_state
                             .match_presentation
-                            .unit_panel
+                            .unit_panel()
                             .control_dragging(),
                         "the held unit panel grip did not move"
                     );
@@ -1140,12 +1140,12 @@ impl TacticalCaptureSession {
                         && !state
                             .match_state
                             .match_presentation
-                            .unit_panel
+                            .unit_panel()
                             .button_captured(right)
                         && !state
                             .match_state
                             .match_presentation
-                            .unit_panel
+                            .unit_panel()
                             .control_grabbed()
                         && [
                             state.match_state.input.cursor_x(),
