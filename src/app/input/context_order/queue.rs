@@ -214,6 +214,8 @@ pub(super) fn berserk_selection_click(
 pub enum ContextOrderTarget {
     ScreenPoint(f32, f32),
     Radar(crate::render::radar::NativeRadarInputTarget),
+    /// A minimap blip supplies a location only.
+    ContactCell((u16, u16)),
 }
 
 /// What a click that reached the context order leaves to the selection.
@@ -298,12 +300,13 @@ fn queue_context_order(
             crate::app::input::camera::screen_point_to_world_cell(input, bus.sim_runtime, x, y)
         }
         ContextOrderTarget::Radar(target) => target.cell,
+        ContextOrderTarget::ContactCell(cell) => cell,
     };
     let world_point = match target {
         ContextOrderTarget::ScreenPoint(x, y) => {
             Some(crate::app::input::camera::screen_point_to_world(input, x, y))
         }
-        ContextOrderTarget::Radar(_) => None,
+        ContextOrderTarget::Radar(_) | ContextOrderTarget::ContactCell(_) => None,
     };
     // Retail modifier map: Ctrl = force fire, Alt = force move,
     // Ctrl+Shift = attack move, Ctrl+Alt = guard area. Shift alone only makes a
@@ -384,6 +387,20 @@ fn queue_context_order(
             ContextOrderTarget::Radar(target) => target
                 .tracker_hit
                 .and_then(|id| crate::app::input::entity_pick::hover_object_by_id(sim, id, &owner)),
+            ContextOrderTarget::ContactCell(_) => None,
+        };
+        // Resolve a blip as ground before any object action or order can
+        // inspect the unseen enemy. Both views use the same displayed point.
+        let (hover_object, (target_rx, target_ry)) = match (target, hover_object) {
+            (_, Some(HoverObject::Contact(contact))) => {
+                modifier = modifier.at_contact(order_mode);
+                (None, contact.cell)
+            }
+            (ContextOrderTarget::ContactCell(cell), _) => {
+                modifier = modifier.at_contact(order_mode);
+                (None, cell)
+            }
+            _ => (hover_object, (target_rx, target_ry)),
         };
         let hover = hover_object.and_then(HoverObject::techno);
         let current_objects = projected_order_selection(

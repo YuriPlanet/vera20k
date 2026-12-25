@@ -44,6 +44,7 @@ fn obstruction_step(dx: i32, dy: i32, ares: bool) -> (i32, i32) {
 #[derive(Clone, Debug, Default)]
 pub(super) struct UnitFog {
     pub(super) viewer: Option<InternedId>,
+    satellite: Option<SatellitePass>,
     strength: Vec<u8>,
     /// Allied and civilian owners visible on explored terrain.
     map_owners: Vec<InternedId>,
@@ -55,6 +56,7 @@ pub(super) struct UnitFog {
 impl UnitFog {
     pub(super) fn copy_view(&mut self, source: &Self, viewer: Option<InternedId>) {
         self.viewer = source.viewer.filter(|&id| Some(id) == viewer);
+        self.satellite = source.satellite.filter(|_| self.viewer.is_some());
         if self.viewer.is_some() {
             self.strength.clone_from(&source.strength);
             self.map_owners.clone_from(&source.map_owners);
@@ -200,6 +202,13 @@ impl super::ObjectSight<'_> {
 }
 
 impl FogState {
+    /// The same footprint that supplied this viewer's current sight.
+    pub fn satellite_pass(&self, viewer: InternedId) -> Option<SatellitePass> {
+        self.unit_fog
+            .satellite
+            .filter(|_| self.unit_fog.viewer == Some(viewer))
+    }
+
     pub fn prepare_unit_fog(
         &mut self,
         viewer: InternedId,
@@ -225,6 +234,7 @@ impl FogState {
         fog.map_owners.clear();
         fog.map_owners.extend(map_owners);
         fog.require_sight = require_sight;
+        fog.satellite = satellite;
         fog.strength.resize(len, 0);
         fog.strength.fill(0);
         if let Some(pass) = satellite {

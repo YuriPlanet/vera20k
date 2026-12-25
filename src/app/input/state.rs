@@ -1013,6 +1013,12 @@ impl MatchInputState {
         })
     }
 
+    /// What the pointer was over when [`Self::answer_cursor_targets`] was last
+    /// asked, for a picture that is drawn before it is asked again.
+    pub fn last_hover(&self) -> Option<crate::app::input::entity_pick::HoverObject> {
+        self.cursor_targets_seen.borrow().hover
+    }
+
     pub fn answer_cursor_targets(
         &self,
         sim_runtime: &crate::app::match_runtime::sim_host::SimHost,

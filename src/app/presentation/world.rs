@@ -334,7 +334,7 @@ impl<'a> PresentationMatch<'a> {
             rules,
             settings,
         );
-        let target = if over_minimap_image {
+        let pick = if over_minimap_image {
             sidebar::minimap_input_target(
                 platform,
                 renderer,
@@ -352,7 +352,8 @@ impl<'a> PresentationMatch<'a> {
             over_radar_gadget,
             minimap_shown,
             over_minimap_image,
-            target,
+            target: pick.map(|(target, _)| target),
+            contact: pick.and_then(|(_, contact)| contact),
         }
     }
 

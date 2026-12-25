@@ -1726,6 +1726,38 @@ pub(crate) fn in_game_key_edge(
         state.platform.window.request_redraw();
         return;
     }
+    if is_escape
+        && edge.state.is_pressed()
+        && !edge.repeat
+        && !locked
+        && !paused_at_event
+        && !state.match_state.menus.is_open()
+        && state.match_state.match_presentation.unit_panel().escape_closes()
+    {
+        state.match_state.input.reset_order_latches();
+        state.match_state.input.guard_zone_mut().disarm();
+        state.match_state.input.ferry_mut().disarm();
+        state.match_state.match_presentation.cancel_unit_panel_gesture();
+        let source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
+        );
+        apply_panel_selection(
+            state.match_state.selection_ctx(
+                &state.platform,
+                &state.renderer,
+                &state.diag,
+                &state.frontend,
+                source,
+                &state.shell_rules,
+                &state.settings,
+            ),
+            state.process_assets.audio_catalog(),
+            &mut state.audio.sfx_player,
+            Vec::new(),
+        );
+        return;
+    }
     let binding_key = hotkeys::binding_logical_key(edge.logical, edge.unmodified, edge.location);
     let mut resolution = state.match_state.input.hotkey_bindings().resolve_event(
         binding_key,
@@ -2113,6 +2145,22 @@ pub(crate) fn issue_flight_orders(world: &mut MatchState) {
     });
 }
 
+fn apply_panel_selection(
+    mut ctx: crate::app::input::dispatch::SelectionCtx<'_>,
+    catalog: Option<&crate::app::process_assets::ProcessAudioCatalog>,
+    sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
+    ids: Vec<u64>,
+) {
+    let mut sounds = UiSounds::default();
+    crate::app::input::dispatch::queue_selection_snapshot_command(
+        &mut ctx,
+        &mut sounds,
+        ids,
+        false,
+    );
+    play_ui_sounds(ctx.bus.rules(), catalog, sfx_player, sounds);
+}
+
 fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state: ElementState) {
     use crate::app::input::chrome_input::ChromeRoute;
     let pressed = btn_state.is_pressed();
@@ -2325,9 +2373,8 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
             state.frontend.chrome.screen(),
         );
         match take_panel_dispatch(&mut state.match_state) {
-            Some(PanelDispatch::Select(ids)) => {
-                let mut sounds = UiSounds::default();
-                let mut ctx = state.match_state.selection_ctx(
+            Some(PanelDispatch::Select(ids)) => apply_panel_selection(
+                state.match_state.selection_ctx(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
@@ -2335,24 +2382,11 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                     source,
                     &state.shell_rules,
                     &state.settings,
-                );
-                crate::app::input::dispatch::queue_selection_snapshot_command(
-                    &mut ctx,
-                    &mut sounds,
-                    ids,
-                    false,
-                );
-                play_ui_sounds(
-                    crate::app::shell_rules::active_rules(
-                        source,
-                        &state.shell_rules,
-                        state.match_state.sim_runtime.rules(),
-                    ),
-                    state.process_assets.audio_catalog(),
-                    &mut state.audio.sfx_player,
-                    sounds,
-                );
-            }
+                ),
+                state.process_assets.audio_catalog(),
+                &mut state.audio.sfx_player,
+                ids,
+            ),
             Some(PanelDispatch::Flight { jets, order }) => {
                 let world = &mut state.match_state;
                 if let Some(owner) =

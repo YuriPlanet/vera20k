@@ -46,8 +46,7 @@ src/i18n/vera20k.en.builtin-subtitles-md.txt -text
 data/Mods/BullionVault/*.ini text eol=lf
 data/Mods/BullionVault/*.png binary
 data/Mods/BullionVault/*.wasm binary
-data/Mods/BullionVault/*.hva binary
-data/Mods/BullionVault/*.vxl binary
+data/Mods/BullionVault/*.glb binary
 data/Mods/Firefinder/*.ini text eol=lf
 data/Mods/Firefinder/*.hva binary
 data/Mods/Firefinder/*.vxl binary

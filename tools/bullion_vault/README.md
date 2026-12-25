@@ -1,6 +1,6 @@
 # VERA20k Extended
 
-The optional mod in [data/Mods/BullionVault](../../data/Mods/BullionVault) combines jet loadouts, field refueling, the Treasury, the Unit Command Panel and Firefinder. The two INI roots load the player's Yuri's Revenge rules and art first. The archive contains only the mod's additions.
+The optional mod in [data/Mods/BullionVault](../../data/Mods/BullionVault) combines jet loadouts, field refueling, the Treasury, the Unit Command Panel and Skywarden. The two INI roots load the player's Yuri's Revenge rules and art first. The archive contains only the mod's additions.
 
 ## Build a player ZIP
 
@@ -14,13 +14,17 @@ python3 -m unittest tools.bullion_vault.test_package
 
 Install the ZIP with **Options → Mods → Add Mod**, or copy the runtime folder into **Mods** as `VERA20kExtended`. Packaging generates `mod-files.txt` for **Check Files**. Desktop packages carry the ZIP in **BundledMods**. On first launch the game installs it alongside any older `BullionVault` folder and leaves the player's current selection alone. Later launches respect edits, renames and deletions.
 
-## Unit commands and vehicles
+## Unit commands and radar
 
 Select a unit to open the drawer. With mixed forces, click a portrait to isolate a type. Drag up to float the panel and pull it back to dock. Treasury can stay open while giving orders.
 
-Build a Battle Lab and produce Firefinder at an Allied War Factory for $900. The vehicle, turret and production portrait match the [standalone Firefinder](../../data/Mods/Firefinder). Keep the seven runtime files in sync when updating the vehicle.
+Build a Battle Lab and train Skywarden at an Allied War Factory for $900. Keep your radar powered. In a local skirmish, select the vehicle to adjust the scan mode, arc and elevation. Extended draws the antenna at its full scan bearing. **Smooth unit movement** interpolates the antenna and the green field between ticks.
 
-The `[HUD]` section in `mod.ini` enables the panel for this mod. Explicit player settings under `[VERA]` in `VERA.INI` take precedence. The mod leaves that file untouched.
+Keep `Skywarden.glb`, `Skywarden.mask.png` and `graphics.ini` together. The GLB contains the body, rotating mount and tilt poses. The mask supplies team colours. The [standalone Skywarden](../../data/Mods/Firefinder) uses its own voxel art and animation. Both versions share `vehicle.ini` and `DXSGNL.png`.
+
+The `[HUD]` section in `mod.ini` enables the panel and local radar for this mod. Explicit player settings under `[VERA]` in `VERA.INI` take precedence. The mod makes no changes to that file.
+
+`tc-rules.ini` enables `[General] SpySatPasses=yes`. With Fog of War on, powered Spy Satellite Uplinks share one pass per game minute. A pass crosses one of five strips in 20 seconds and reveals each point for six seconds. The direction reverses each minute. With fog off, SpySat keeps its usual whole-map reveal.
 
 ## Airfield operations
 

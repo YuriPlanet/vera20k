@@ -1,8 +1,14 @@
-//! Local unit selection drawer, order controls and pointer capture.
+//! The match's selection drawer. Placement and pointer capture live here, not
+//! in the simulation. A specialist instrument can replace the order grid.
 mod docking;
 mod instrument;
 mod selection;
 
+use super::radar_coverage::{
+    RadarCoverage,
+    controls::Key,
+    steering::{Mode, Order, direction},
+};
 use super::render::GameRenderCtx;
 use crate::app::input::state::MatchInputState;
 use crate::render::batch::SpriteInstance;
@@ -27,8 +33,9 @@ pub struct UnitPanel {
     layout: Option<Layout>,
     placement: docking::Placement,
     captured: [bool; 3],
-    pressed: Option<Hit>,
+    pressed: Option<Press>,
     pending: Option<Action>,
+    radio: bool,
     page: usize,
     order_page: usize,
     slots: Vec<(Rect, Hit)>,
@@ -36,6 +43,29 @@ pub struct UnitPanel {
     cameos: Vec<SpriteInstance>,
     over: Vec<SpriteInstance>,
     labels: Vec<SpriteInstance>,
+}
+
+#[derive(Clone, Copy)]
+struct Press {
+    hit: Hit,
+    at: (f32, f32),
+    aim: Option<u16>,
+}
+
+impl Press {
+    /// The drag starts at the pointer, even if Hold was pressed off-centre.
+    /// Keep a small dead zone so a slightly unsteady click still just locks.
+    fn aim_at(&mut self, cursor: (f32, f32), scale: f32) -> Option<u16> {
+        let dx = cursor.0 - self.at.0;
+        let dy = cursor.1 - self.at.1;
+        if dx.hypot(dy) < 6. * scale {
+            return None;
+        }
+        // A cell projects to 30 pixels across and 15 down. Undo that
+        // foreshortening before converting the drag to a map bearing.
+        let bearing = direction([dx + 2. * dy, 2. * dy - dx]);
+        (self.aim.replace(bearing) != Some(bearing)).then_some(bearing)
+    }
 }
 
 impl UnitPanel {
@@ -66,6 +96,10 @@ impl UnitPanel {
         self.placement.reserved.extend(panels);
     }
 
+    fn holding(&self) -> bool {
+        self.pressed.is_some_and(|press| press.hit == HOLD)
+    }
+
     /// A grab is tied to one frame's pixel coordinates. If the sidebar
     /// moves, release the grab but still swallow the original button-up.
     fn place(&mut self, frame: SidebarFrame) -> Option<Layout> {
@@ -87,6 +121,10 @@ impl UnitPanel {
         self.layout
     }
 
+    pub fn escape_closes(&self) -> bool {
+        self.radio && self.visible()
+    }
+
     pub fn visible(&self) -> bool {
         self.layout.is_some()
     }
@@ -102,7 +140,7 @@ impl UnitPanel {
     fn hit(&self, cursor: (f32, f32)) -> Option<Hit> {
         let layout = self.layout?;
         let [x, y] = layout.local(cursor);
-        let chrome = layout.hit(cursor)?;
+        let chrome = layout.hit(cursor, self.radio)?;
         Some(if chrome == Hit::Case || chrome == Hit::Grip {
             let hit = self
                 .slots
@@ -119,7 +157,7 @@ impl UnitPanel {
         self.order_page = 0;
         self.slots.clear();
         if !self.placement.held() {
-            // Swallow the original release without ordering a new unit.
+            // Swallow the original release without aiming at or ordering a new unit.
             self.pressed = None;
         }
     }
@@ -139,12 +177,26 @@ enum Hit {
     Resize(i8, i8),
     Toggle,
     Close,
+    Radar(Key),
     Order(Command),
     Group(usize),
     LowFuel,
     Page(usize),
     More(usize),
 }
+
+const HOLD: Hit = Hit::Radar(Key::Order(Order::Mode(Mode::Hold)));
+const KEYS: [Hit; 9] = [
+    Hit::Radar(Key::Order(Order::Mode(Mode::Auto))),
+    Hit::Radar(Key::Order(Order::Mode(Mode::Spin))),
+    Hit::Radar(Key::Order(Order::Mode(Mode::Forward))),
+    HOLD,
+    Hit::Radar(Key::Order(Order::Scan)),
+    Hit::Radar(Key::Width),
+    Hit::Radar(Key::Raise),
+    Hit::Radar(Key::Level),
+    Hit::Radar(Key::Lower),
+];
 
 #[derive(Clone, Copy)]
 struct Layout {
@@ -163,7 +215,7 @@ impl Layout {
         ]
     }
 
-    fn hit(self, at: (f32, f32)) -> Option<Hit> {
+    fn hit(self, at: (f32, f32), radio: bool) -> Option<Hit> {
         if !self.area.contains(at.0, at.1) {
             return None;
         }
@@ -180,6 +232,16 @@ impl Layout {
         }
         if self.close_rect().contains(x, y) {
             return Some(Hit::Close);
+        }
+        if radio {
+            if self.pin_rect().contains(x, y) {
+                return Some(Hit::Radar(Key::Pin));
+            }
+            for (i, action) in KEYS.into_iter().enumerate() {
+                if self.action_rect(i).contains(x, y) {
+                    return Some(action);
+                }
+            }
         }
         if y <= self.grip_y() + 20. {
             return Some(Hit::Grip);
@@ -198,13 +260,13 @@ impl UnitPanel {
         self.captured[usize::from(right)]
     }
 
-    /// A drag from the grip or resize border owns motion outside the panel too.
+    /// A drag from the grip or Hold owns motion outside the panel too.
     pub fn control_grabbed(&self) -> bool {
-        self.placement.held()
+        self.placement.held() || self.holding()
     }
 
     pub fn control_dragging(&self) -> bool {
-        self.placement.dragging()
+        self.placement.dragging() || self.pressed.is_some_and(|p| p.aim.is_some())
     }
 
     fn refresh_control_placement(&mut self) {
@@ -224,7 +286,7 @@ impl UnitPanel {
         }
     }
 
-    pub(super) fn control_motion(&mut self, cursor: (f32, f32)) -> bool {
+    pub(super) fn control_motion(&mut self, cursor: (f32, f32), radar: &mut RadarCoverage) -> bool {
         let Some(layout) = self.layout else {
             return false;
         };
@@ -233,7 +295,13 @@ impl UnitPanel {
             self.refresh_control_placement();
             return true;
         }
-        false
+        let Some(press) = self.pressed.as_mut().filter(|p| p.hit == HOLD) else {
+            return false;
+        };
+        if let Some(bearing) = press.aim_at(cursor, layout.scale) {
+            radar.operate(Key::Order(Order::Point(bearing)));
+        }
+        true
     }
 
     pub(super) fn control_button(
@@ -241,6 +309,7 @@ impl UnitPanel {
         cursor: (f32, f32),
         button: usize,
         pressed: bool,
+        radar: &mut RadarCoverage,
     ) -> bool {
         let grabbed = self.control_grabbed();
         if button >= self.captured.len() {
@@ -248,8 +317,11 @@ impl UnitPanel {
         };
         if !pressed {
             let owned = std::mem::take(&mut self.captured[button]);
+            if button == 0 && owned && self.holding() {
+                self.control_motion(cursor, radar);
+            }
             let down = if button == 0 {
-                self.pressed.take()
+                self.pressed.take().map(|p| p.hit)
             } else {
                 None
             };
@@ -317,9 +389,15 @@ impl UnitPanel {
         };
         self.captured[button] = true;
         if button == 0 {
-            self.pressed = Some(hit);
-            if matches!(hit, Hit::Grip | Hit::Resize(..)) {
-                self.placement.begin(layout, cursor, hit);
+            self.pressed = Some(Press {
+                hit,
+                at: cursor,
+                aim: None,
+            });
+            match hit {
+                Hit::Grip | Hit::Resize(..) => self.placement.begin(layout, cursor, hit),
+                Hit::Radar(key) => radar.operate(key),
+                _ => {}
             }
         }
         true
@@ -341,23 +419,42 @@ impl UnitPanel {
         ]
     }
 
-    pub(super) fn draw(&mut self, frame: SidebarFrame, input: &MatchInputState, font: &BitFont) {
+    pub(super) fn draw(
+        &mut self,
+        frame: SidebarFrame,
+        input: &MatchInputState,
+        font: &BitFont,
+        coverage: &RadarCoverage,
+    ) {
         self.fills.clear();
         self.labels.clear();
         self.over.clear();
         self.cameos.clear();
         if self.selection.groups.is_empty() || input.building_placement_issuer().is_some() {
+            self.radio = false;
             self.layout = None;
             self.placement.cancel();
             self.pressed = None;
             return;
         }
+        let selection = &self.selection;
+        let radio = selection.groups.len() == 1
+            && coverage.controls.current.is_some()
+            && selection.ids.len() == coverage.controls.selection.len()
+            && selection
+                .ids
+                .iter()
+                .all(|id| coverage.controls.selection.binary_search(id).is_ok());
+        if self.radio != radio {
+            self.reset_keys();
+            self.radio = radio;
+        }
         let Some(layout) = self.place(frame) else {
             return;
         };
         let cursor = (input.cursor_x(), input.cursor_y());
-        let hover = if self.placement.held() {
-            self.pressed
+        let hover = if self.placement.held() || self.holding() {
+            self.pressed.map(|p| p.hit)
         } else {
             self.hit(cursor)
         };
@@ -371,12 +468,14 @@ impl UnitPanel {
             font,
             layout,
             hover,
-            pressed: self.pressed,
+            pressed: self.pressed.map(|p| p.hit),
             camera: [input.camera_x().round(), input.camera_y().round()],
         };
+        let readout = radio.then(|| coverage.readout(layout.expanded)).flatten();
         face.paint(
             &self.selection,
             input,
+            readout,
             self.placement.dragging(),
             &mut self.page,
             &mut self.order_page,

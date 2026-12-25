@@ -81,6 +81,8 @@ pub struct MatchPresentationState {
     /// Client-local placed and received multiplayer beacons, kept outside the
     /// simulation hash and saved games.
     beacons: crate::app::match_runtime::beacons::BeaconManager,
+    /// VERA’s local radar fields, controls and estimated contacts.
+    radar_coverage: super::radar_coverage::RadarCoverage,
     unit_panel: super::unit_panel::UnitPanel,
     /// Shared dialog/chrome controller (`in_game_chrome`, `ui_modules`, and
     /// scenario modal dialogs that share it).
@@ -135,6 +137,7 @@ impl MatchPresentationState {
             tooltips: init.tooltips,
             tactical_tip_cache: Default::default(),
             beacons: Default::default(),
+            radar_coverage: Default::default(),
             unit_panel: Default::default(),
             dialog_ui: Default::default(),
             sinking_waterlines: Default::default(),
@@ -254,6 +257,14 @@ impl MatchPresentationState {
         self.beacons = Default::default();
     }
 
+    pub fn radar_coverage(&self) -> &super::radar_coverage::RadarCoverage {
+        &self.radar_coverage
+    }
+
+    pub fn radar_coverage_mut(&mut self) -> &mut super::radar_coverage::RadarCoverage {
+        &mut self.radar_coverage
+    }
+
     pub fn unit_panel(&self) -> &super::unit_panel::UnitPanel {
         &self.unit_panel
     }
@@ -271,11 +282,12 @@ impl MatchPresentationState {
     }
 
     pub fn unit_panel_button(&mut self, at: (f32, f32), button: usize, pressed: bool) -> bool {
-        self.unit_panel.control_button(at, button, pressed)
+        self.unit_panel
+            .control_button(at, button, pressed, &mut self.radar_coverage)
     }
 
     pub fn unit_panel_motion(&mut self, at: (f32, f32)) {
-        self.unit_panel.control_motion(at);
+        self.unit_panel.control_motion(at, &mut self.radar_coverage);
     }
 
     pub(super) fn draw_unit_panel(
@@ -292,7 +304,8 @@ impl MatchPresentationState {
                 .into_iter()
                 .chain(modules.into_iter().flat_map(|ui| ui.panel_rects(gui))),
         );
-        self.unit_panel.draw(frame, input, font);
+        self.unit_panel
+            .draw(frame, input, font, &self.radar_coverage);
     }
 
     pub fn dialog_ui(&self) -> &crate::ui::shell::controller::DialogController {
@@ -472,6 +485,7 @@ impl MatchPresentationState {
     ) {
         self.effects.reset_for_load();
         // Fresh starts and saved games can both reuse house and object IDs.
+        self.radar_coverage.reset();
         self.unit_panel = Default::default();
         self.flying_credits.clear_on_load();
         self.kratos_damage_text.clear_on_load();

@@ -515,7 +515,9 @@ fn find_cursor_feedback_kind(
     };
     // Over a shrouded or fogged Cell no object is offered, and the Cell's
     // What_Action answers, drawn through the shrouded switch over shroud.
-    if !query.cell_visible(cell) {
+    // VERA's radar contacts are offered there too.
+    let contact = matches!(targets.hover, Some(HoverObject::Contact(_)));
+    if !contact && !query.cell_visible(cell) {
         let shrouded = query.cell_shrouded(cell);
         let (kind, overrides) = query.selection_action(cell, None);
         return kind.map(|kind| {
@@ -530,6 +532,9 @@ fn find_cursor_feedback_kind(
     let owner = preferred_local_owner_name(sim_runtime)?;
     let hover_object = targets.hover;
     if selected.is_empty() {
+        if contact {
+            return None;
+        }
         let fog = (!sandbox_full_visibility).then(|| sim.fog());
         let player = sim.interner().get(&owner);
         let hover = hover_object.and_then(HoverObject::techno).filter(|hover| {
@@ -687,6 +692,13 @@ impl<'a> ActionQuery<'a> {
         Option<CursorFeedbackKind>,
         super::ares_cursor::CursorOverrides,
     ) {
+        if let Some(HoverObject::Contact(contact)) = hover_object {
+            let ground = Self {
+                modifier: self.modifier.at_contact(self.order_mode),
+                ..*self
+            };
+            return ground.selection_action(contact.cell, None);
+        }
         // Ares writes its cursor overrides while the best object answers
         // ([`super::ares_cursor`]): the Techno entry's (hooks 0x6FFEC0,
         // 0x700600, 0x7000CD, 0x7400F0) before, the Attack ones (0x70055D,
