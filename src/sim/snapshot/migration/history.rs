@@ -1225,11 +1225,30 @@ const HISTORY: &[Writer] = &[
             Variant("Stat", "TurretTurnLimit"),
         ],
     },
+    // The dropship loadout: its settings, each player's picks and what still
+    // has to arrive. Older games had none.
+    Writer {
+        layout: 0x9105_1694,
+        after: &[0xE780_DEA0],
+        adds: &[
+            Fields("ScenarioSession", &["dropship_loadouts"]),
+            Fields(
+                "BasicSection",
+                &[
+                    "starting_dropships",
+                    "allowable_units",
+                    "allowable_unit_maximums",
+                ],
+            ),
+            Variant("Command", "DropshipLoadout"),
+            Variant("Command", "DropshipDraft"),
+        ],
+    },
     // How the match began, for the replay of a loaded match. A match from an
     // older save records none.
     Writer {
-        layout: 0xC2CB_A698,
-        after: &[0xE780_DEA0],
+        layout: 0x9937_4990,
+        after: &[0x9105_1694],
         adds: &[Fields("SavedMapMetadata", &["replay_start"])],
     },
 ];

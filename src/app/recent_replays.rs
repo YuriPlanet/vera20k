@@ -170,6 +170,17 @@ fn archives(history: &Path) -> BTreeMap<SortKey, PathBuf> {
         .collect()
 }
 
+/// The history directory an older version of the game kept for a diagnostic
+/// segment. It still owns the segment's name.
+pub fn archive_directory(diagnostic: &Path) -> Option<PathBuf> {
+    Some(
+        diagnostic
+            .parent()?
+            .join(HISTORY)
+            .join(diagnostic.file_stem()?),
+    )
+}
+
 #[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;

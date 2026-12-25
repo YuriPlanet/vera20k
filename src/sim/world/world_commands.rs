@@ -1001,6 +1001,7 @@ impl Simulation {
                 {
                     return Ok(());
                 }
+                self.fuel_player_order(*entity_id, super::fuel::DispatchOrder::Hold, rules);
                 // Event6 IDLE4C74CB..4C76BB retains the committed/queued
                 // mission and its dispatch timer. Only the ore-miner exception
                 // below writes Guard. Ordinary Move/Attack handlers see the
@@ -1903,6 +1904,32 @@ impl Simulation {
                     return Err(CommandRefusal::Other);
                 };
                 self.receive_ext_module_message(owner, *source, data)
+            }
+            // The picks of a player still choosing in the loadout phase: the
+            // draft so far (0x39), and the ones they continue with (0x38).
+            Command::DropshipLoadout { picks, base } | Command::DropshipDraft { picks, base } => {
+                let Some(owner) = self.interner.key_id(command_owner) else {
+                    return Err(CommandRefusal::Other);
+                };
+                if !self.dropship_phase_active()
+                    || !self.dropship_players().contains(&owner)
+                    || self.session.dropship_loadouts().has_committed(owner)
+                    || picks.len().max(base.len()) > 15
+                {
+                    return Err(CommandRefusal::Other);
+                }
+                let continues = matches!(cmd, Command::DropshipLoadout { .. });
+                self.change_dropship_slots(owner, base, picks, rules);
+                if let Some(sender) = executing_sender(&self.session, &self.houses, sender, owner) {
+                    self.session
+                        .dropship_loadouts_mut()
+                        .hear(sender, continues);
+                }
+                if continues {
+                    let slots = self.dropship_picks(owner).slot_picks();
+                    self.commit_dropship_slots(owner, &slots, rules);
+                }
+                Ok(())
             }
             Command::Destruct => {
                 let Some(owner) = self.interner.key_id(command_owner) else {
@@ -3085,6 +3112,18 @@ impl Simulation {
         {
             return MegaMissionExecution::TokenRefused;
         }
+        // A tanker guarding without a fixed post resumes automatic dispatch.
+        // The normal Guard mission releases its previous destination.
+        let mission = if mission == MissionType::AreaGuard
+            && target.is_none()
+            && destination.is_none()
+            && self.fuel_player_order(entity_id, super::fuel::DispatchOrder::Auto, rules)
+        {
+            MissionType::Guard
+        } else {
+            self.fuel_player_order(entity_id, super::fuel::DispatchOrder::Manual, rules);
+            mission
+        };
         // Assign_Target_Command reads the event tokens only for mission 29.
         // The destination/radio owners handle any existing dock contact.
         queue_megamission(

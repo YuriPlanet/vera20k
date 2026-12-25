@@ -5,6 +5,32 @@ use crate::assets::asset_manager::MediaArchiveMode;
 use crate::util::save_codec;
 
 #[test]
+fn occupied_house_keeps_its_civilian_colours_on_a_fresh_atlas() {
+    use crate::sim::game_entity_state::GameEntity;
+    use crate::sim::intern::{test_intern, test_interner};
+
+    let mut world = crate::sim::entity_store::EntityStore::new();
+    let mut house = GameEntity::test_default(1, "HOUSE", "Neutral", 5, 5);
+    house.set_category_for_test(EntityCategory::Structure);
+    house.set_is_voxel_for_test(false);
+    house
+        .passenger_role_mut()
+        .set_occupants_for_test(vec![2], 0);
+    world.insert(house);
+    world.change_owner(1, test_intern("Russians"));
+    let colors = HouseColorMap::from([
+        ("Neutral".into(), HouseColorIndex(1)),
+        ("Russians".into(), HouseColorIndex(2)),
+    ]);
+    let interner = test_interner();
+    let pairs = object_pairs(&world, &colors, &[], Some(&interner)).collect::<Vec<_>>();
+    assert_eq!(
+        pairs,
+        [("HOUSE", HouseColorIndex(2)), ("HOUSE", HouseColorIndex(1))]
+    );
+}
+
+#[test]
 fn static_preview_keeps_animation_timing_and_live_shadow_frames() {
     let mut needed = HashSet::new();
     let mut counts = HashMap::new();
@@ -662,6 +688,50 @@ fn building_anim_shadow_frames_follow_each_attached_palette_context() {
         );
         assert_eq!(needed.len(), if cell_drawer == "yes" { 8 } else { 4 });
     }
+}
+
+/// An animation can hold on the frame its empty loop names. That frame is past
+/// the `LoopEnd` frames that time the animation, and the slot still draws it.
+#[test]
+fn a_building_anim_that_holds_on_its_loop_end_has_that_frame() {
+    let directory = StoredFrameTestDirectory::new();
+    std::fs::write(
+        directory.0.join("HOLDTEST.SHP"),
+        raw_shp(&[([2, 2], 1); 24]),
+    )
+    .expect("write 24 physical animation frames");
+    let assets = AssetManager::from_loose_root_for_test(&directory.0);
+    let art = ArtRegistry::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        "[HOLDTEST]\nShadow=no\nLoopStart=21\nLoopEnd=21\nLoopCount=-1\n\
+         ShouldUseCellDrawer=no\n",
+    ));
+    let mut needed = HashSet::new();
+    let mut counts = HashMap::new();
+    let mut files = HashMap::new();
+    register_building_anim(
+        &mut needed,
+        &mut counts,
+        &mut files,
+        &assets,
+        &art,
+        None,
+        "HOLDTEST",
+        21,
+        HouseColorIndex(1),
+        &HouseColorMap::new(),
+        "tem",
+        "TEMPERATE",
+        false,
+        None,
+    );
+    assert_eq!(counts["HOLDTEST"], (21, 24));
+    assert!(needed.contains(&ShpSpriteKey {
+        palette_context: ShpPaletteContext::GlobalAnim,
+        type_id: "HOLDTEST".into(),
+        facing: 0,
+        frame: 21,
+        house_color: HouseColorIndex(0),
+    }));
 }
 
 #[test]

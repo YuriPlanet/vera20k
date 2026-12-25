@@ -60,9 +60,15 @@ where
             ensure!(output.extension() == Some(OsStr::new("vrep")), usage);
             ensure!(!output.exists(), "{} already exists", output.display());
         }
-        // These modes precede desktop initialization. Only an explicitly
-        // selected profile can supply bot code, never the replay directory.
-        if let Some(profile) = crate::util::config::requested_settings_dir() {
+        // These modes precede desktop initialization. The player's profile
+        // supplies the bots a recording names, as in the game itself: the one
+        // `--settings-dir` selects, else the usual one. Never the replay's
+        // own directory.
+        let profile = match crate::util::config::requested_settings_dir() {
+            Some(profile) => Some(profile.to_owned()),
+            None => crate::util::config::default_settings_dir().ok(),
+        };
+        if let Some(profile) = profile {
             crate::bot_files::set_bots_dir(Some(profile.join("Bots")));
         }
         let replay = crate::sim::replay::ReplayLog::load(&path)?;

@@ -9,8 +9,21 @@ use crate::app::presentation::text_hud::{self, TextHud};
 use crate::render::batch::SpriteInstance;
 use crate::ui::game_screen::GameScreen;
 
+/// The experimental chat box to draw with the message lines: the box, the
+/// battlefield it sits in, and the time now.
+pub(crate) struct ChatBoxScene<'a> {
+    pub chat_box: &'a crate::ui::chat_box::ChatBox,
+    pub tactical: crate::ui::chat_box::BoxRect,
+    pub now_ms: u64,
+    /// The open edit line is the box's input, not a native line.
+    pub owns_edit: bool,
+}
+
 /// The message lines as they stand after this frame's
-/// [`crate::app::input::messages::advance_messages`], drawn through `hud`.
+/// [`crate::app::input::messages::advance_messages`], drawn through `hud`,
+/// with the chat box when it is on. With the box on, the line being typed
+/// shows in the box's input bar, not in the top-left list.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_message_instances(
     ime: &crate::app::types::ImeState,
     bit_font: &crate::render::bit_font::BitFont,
@@ -18,18 +31,71 @@ pub(crate) fn build_message_instances(
     list: &crate::ui::messages::MessageList,
     show_messages: bool,
     camera_offset: [f32; 2],
+    chat_box: Option<ChatBoxScene<'_>>,
     hud: &mut TextHud,
-) -> (Vec<SpriteInstance>, Vec<SpriteInstance>) {
+) -> (
+    Vec<SpriteInstance>,
+    Vec<SpriteInstance>,
+    Option<crate::app::presentation::chat_box_render::ChatBoxDrawn>,
+) {
     if *screen != GameScreen::InGame || !show_messages {
-        return (Vec::new(), Vec::new());
+        return (Vec::new(), Vec::new(), None);
     }
-    let rows = message_rows(
+    let composition = ime
+        .composition(crate::app::types::ImeTarget::InGameChat)
+        .map(|(units, _)| units);
+    let Some(scene) = chat_box else {
+        let rows = message_rows(bit_font, list, composition);
+        let (boxes, glyphs) = draw_message_rows(bit_font, &rows, camera_offset, hud);
+        return (boxes, glyphs, None);
+    };
+    if !scene.owns_edit {
+        // A native line (skirmish, a beacon's label) stays where it was.
+        let rows = message_rows(bit_font, list, composition);
+        hud.begin();
+        push_message_rows(bit_font, &rows, camera_offset, hud);
+        let drawn = crate::app::presentation::chat_box_render::draw_chat_box(
+            bit_font,
+            scene.chat_box,
+            scene.tactical,
+            None,
+            scene.now_ms,
+            camera_offset,
+            hud,
+        );
+        hud.finish(bit_font);
+        return (
+            hud.boxes().copied().collect(),
+            hud.glyphs().copied().collect(),
+            Some(drawn),
+        );
+    }
+    let edit = list.edit_line().filter(|edit| !edit.hidden);
+    let mut rows = message_rows(bit_font, list, None);
+    if edit.is_some() {
+        rows.remove(0);
+    }
+    let composition = composition.map(String::from_utf16_lossy);
+    let typed = edit.map(|edit| (edit.text.clone(), composition));
+    hud.begin();
+    push_message_rows(bit_font, &rows, camera_offset, hud);
+    let drawn = crate::app::presentation::chat_box_render::draw_chat_box(
         bit_font,
-        list,
-        ime.composition(crate::app::types::ImeTarget::InGameChat)
-            .map(|(units, _)| units),
+        scene.chat_box,
+        scene.tactical,
+        typed
+            .as_ref()
+            .map(|(text, composition)| (text.as_str(), composition.as_deref())),
+        scene.now_ms,
+        camera_offset,
+        hud,
     );
-    draw_message_rows(bit_font, &rows, camera_offset, hud)
+    hud.finish(bit_font);
+    (
+        hud.boxes().copied().collect(),
+        hud.glyphs().copied().collect(),
+        Some(drawn),
+    )
 }
 
 /// The rows as a box node and a label node of `hud` each: the box one pixel
@@ -42,6 +108,20 @@ pub(crate) fn draw_message_rows(
     hud: &mut TextHud,
 ) -> (Vec<SpriteInstance>, Vec<SpriteInstance>) {
     hud.begin();
+    push_message_rows(font, rows, camera_offset, hud);
+    hud.finish(font);
+    (
+        hud.boxes().copied().collect(),
+        hud.glyphs().copied().collect(),
+    )
+}
+
+fn push_message_rows(
+    font: &crate::render::bit_font::BitFont,
+    rows: &[MessageRow],
+    camera_offset: [f32; 2],
+    hud: &mut TextHud,
+) {
     for row in rows {
         // Message rows are screen-space, but `draw_pooled_ui` binds the
         // live world camera and the shader subtracts it. Add that camera
@@ -67,11 +147,6 @@ pub(crate) fn draw_message_rows(
             Some((0.00022, row.reveal)),
         );
     }
-    hud.finish(font);
-    (
-        hud.boxes().copied().collect(),
-        hud.glyphs().copied().collect(),
-    )
 }
 
 #[cfg(all(test, tests_app_presentation))]

@@ -88,6 +88,13 @@ enum Input {
         active: bool,
     },
     Orders(Vec<Vec<CommandEnvelope>>),
+    /// A bankrupt house planned its economy again; `planned` is false when it
+    /// gave up instead.
+    Rebuild {
+        owner: InternedId,
+        planned: bool,
+        selection: Selection,
+    },
 }
 
 /// What one frame's bots and computer players did.
@@ -112,6 +119,7 @@ impl Input {
             Self::Think { .. } => "turn",
             Self::LastStand { .. } => "last stand",
             Self::Orders(_) => "orders",
+            Self::Rebuild { .. } => "economy rebuild",
         }
     }
 }
@@ -883,6 +891,56 @@ impl Simulation {
         }
     }
 
+    /// The plan of a house that starts its economy over. It weighs what the
+    /// commander remembers, which a playback does not have.
+    pub(crate) fn computer_rebuild(
+        &mut self,
+        rules: &RuleSet,
+        owner: InternedId,
+        decide: impl FnOnce(&mut Self) -> bool,
+    ) -> bool {
+        if !self.computer_inputs.covers_production(
+            &self.session,
+            &self.houses,
+            &self.ext_modules,
+            owner,
+        ) {
+            return decide(self);
+        }
+        if self.computer_inputs.capturing() {
+            let before = Before::read(&self.houses, &self.scenario_rng, owner);
+            let planned = decide(self);
+            match before.finish(&self.houses, &self.scenario_rng, owner) {
+                Ok(selection) => self.computer_inputs.push(Input::Rebuild {
+                    owner,
+                    planned,
+                    selection,
+                }),
+                Err(error) => self.computer_inputs.reject(error.to_string()),
+            }
+            return planned;
+        }
+        match self.computer_inputs.pending.pop_front() {
+            Some(Input::Rebuild {
+                owner: id,
+                planned,
+                selection,
+            }) if id == owner => {
+                if let Err(error) =
+                    selection.apply(&mut self.houses, &mut self.scenario_rng, rules, owner)
+                {
+                    self.computer_inputs.reject(error.to_string());
+                }
+                planned
+            }
+            _ => {
+                self.computer_inputs
+                    .reject("missing computer economy rebuild");
+                true
+            }
+        }
+    }
+
     pub(crate) fn computer_site(
         &mut self,
         rules: &RuleSet,
@@ -993,6 +1051,42 @@ mod tests {
                 viewer.houses[&owner].base_plan(),
                 live.houses[&owner].base_plan()
             );
+        }
+    }
+
+    #[test]
+    fn a_recorded_rebuild_never_reruns_the_planner() {
+        for planned in [true, false] {
+            let (mut live, rules, owner) = scene();
+            let mut viewer = live.clone();
+            live.begin_action_capture().unwrap();
+            viewer.play_computer_inputs().unwrap();
+            let decided = live.computer_rebuild(&rules, owner, |sim| {
+                sim.scenario_rng.next_u32();
+                sim.houses.get_mut(&owner).unwrap().base_plan_mut().insert(
+                    0,
+                    BasePlanNode {
+                        type_or_control: -1,
+                        packed_cell: pack_base_plan_cell(9, 13),
+                        ..Default::default()
+                    },
+                );
+                planned
+            });
+            assert_eq!(decided, planned);
+            let recorded = live.take_frame_actions().computers;
+            viewer.queue_computer_inputs(&recorded).unwrap();
+            let played = viewer.computer_rebuild(&rules, owner, |_| panic!("re-ran the plan"));
+            viewer.check_computer_inputs().unwrap();
+            assert_eq!(played, planned);
+            assert!(viewer.scenario_rng.same_state_as(&live.scenario_rng));
+            assert_eq!(
+                viewer.houses[&owner].base_plan(),
+                live.houses[&owner].base_plan()
+            );
+            // A recording without the decision is refused.
+            viewer.computer_rebuild(&rules, owner, |_| panic!("re-ran the plan"));
+            assert!(viewer.check_computer_inputs().is_err());
         }
     }
 

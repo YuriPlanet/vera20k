@@ -230,7 +230,7 @@ pub fn load_replay_start(
             logical_map: Some(startup.map_name()),
         }
     } else {
-        descriptor = startup.launch_descriptor(map)?;
+        descriptor = startup.launch_descriptor()?;
         HeadlessLaunch::Slots(&descriptor)
     };
     let mut assets = AssetManager::new(retail_dir, MediaArchiveMode::STOCK_DIGITAL)?;
@@ -426,7 +426,72 @@ pub fn check_campaign_stage(
     })
 }
 
+/// The selected mod's map can be a solo campaign or a resolved slot launch.
+pub enum SelectedScenario<'a> {
+    Mission { difficulty: i32 },
+    Battle(&'a MatchLaunchDescriptor),
+}
+
+impl<'a> SelectedScenario<'a> {
+    fn resolve(self) -> Result<(HeadlessLaunch<'a>, ScenarioGameMode), String> {
+        Ok(match self {
+            SelectedScenario::Mission { difficulty } => {
+                if !(0..=2).contains(&difficulty) {
+                    return Err(format!("invalid human campaign difficulty {difficulty}"));
+                }
+                (
+                    HeadlessLaunch::Mission { difficulty },
+                    ScenarioGameMode::Campaign,
+                )
+            }
+            SelectedScenario::Battle(descriptor) => (
+                HeadlessLaunch::Slots(descriptor),
+                ScenarioGameMode::Skirmish,
+            ),
+        })
+    }
+}
+
+#[cfg(all(test, tests_scenario))]
+mod selected_scenario_tests {
+    use super::*;
+
+    #[test]
+    fn standalone_missions_preserve_the_human_row_and_reject_invalid_rows() {
+        for difficulty in 0..=2 {
+            let mission = SelectedScenario::Mission { difficulty };
+            assert!(
+                matches!(mission.resolve(), Ok((HeadlessLaunch::Mission { difficulty: row }, ScenarioGameMode::Campaign)) if row == difficulty)
+            );
+        }
+        for difficulty in [-1, 3] {
+            assert!(SelectedScenario::Mission { difficulty }.resolve().is_err());
+        }
+    }
+}
+
+/// Use an already opened game provider. In particular, never reopen a mod's
+/// campaign with the stock file names or a different extension policy.
+pub fn load_selected(
+    plugins: &dyn ScenarioPlugins,
+    retail_dir: &Path,
+    map: &str,
+    seed: u32,
+    assets: &mut AssetManager,
+    scenario: SelectedScenario<'_>,
+) -> Result<HeadlessScenario, String> {
+    let (launch, mode) = scenario.resolve()?;
+    load_with_assets(
+        plugins, retail_dir, map, seed, launch, assets, mode, None, None,
+    )
+    .map_err(|error| error.to_string())
+}
+
+#[derive(Clone, Copy)]
 enum HeadlessLaunch<'a> {
+    Mission {
+        difficulty: i32,
+    },
     Slots(&'a MatchLaunchDescriptor),
     Campaign {
         launch: crate::sim::scenario_bootstrap::AuthoredCampaignLaunch<'a>,
@@ -875,7 +940,14 @@ fn load_with_inputs(
     smudge_placement: crate::sim::smudge_grid::MapSmudgePlacement,
 ) -> Result<HeadlessScenario, HeadlessLoadError> {
     let (slot_launch, campaign, manifest, campaign_speed, logical_map) = match launch {
-        HeadlessLaunch::Slots(launch) => (Some(launch), None, None, None, None),
+        HeadlessLaunch::Mission { .. } => (None, None, None, None, None),
+        HeadlessLaunch::Slots(launch) => (
+            Some(launch),
+            None,
+            None,
+            None,
+            launch.session().selected_map_file.as_deref(),
+        ),
         HeadlessLaunch::Campaign {
             launch,
             manifest,
@@ -893,6 +965,18 @@ fn load_with_inputs(
                 None => HeadlessLoadError::Runtime(format!("load map {map_file_name}: {error}")),
             })?;
     let source = loaded_map.source;
+    // A loose mission may be given as a relative or absolute path. Its
+    // optional INI is a game filename in the selected provider either way.
+    let logical_map = match (launch, &source) {
+        (
+            HeadlessLaunch::Mission { .. },
+            crate::map::source::LoadedMapSource::Loose { path, .. },
+        ) => path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(map_file_name),
+        _ => logical_map.unwrap_or(map_file_name),
+    };
     if let Some(stage) = manifest {
         let (_, digest) = source.physical_identity().ok_or_else(|| {
             stage.map_error(
@@ -953,15 +1037,26 @@ fn load_with_inputs(
         &assets,
         slot_launch.map(|launch| launch.session().mode.override_file.as_str()),
     )?;
-    let rules_prefix = match campaign {
-        Some(_) => crate::rules::process_owner::NativeScenarioRulesPrefix::Campaign(None),
-        None => crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(
+    // Solo missions run the optional scenario INI through the campaign
+    // prepass. Lockstep starts use only their agreed inputs, never a local
+    // file that happens to share the map's name.
+    let named_ini = if matches!(launch, HeadlessLaunch::Mission { .. }) {
+        let name = Path::new(logical_map).with_extension("INI");
+        let name = name.to_string_lossy();
+        assets
+            .resolve_ref(&name)
+            .map(|_| crate::rules::retail_sources::select_ini(assets, &name))
+            .transpose()?
+            .map(|selected| selected.ini)
+    } else {
+        None
+    };
+    let rules_prefix = match slot_launch {
+        None => crate::rules::process_owner::NativeScenarioRulesPrefix::Campaign(named_ini.as_ref()),
+        Some(_) => crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(
             mode_override.as_ref(),
         ),
     };
-    // This headless entry has no MainMenuTypedCodes owner or THETEAM input.
-    // It shares the process Rules owner; this no-mod entry skips LANGRULE
-    // and cannot admit Full_Init's mode-5 TMCJ4F route.
     // Wasm extension modules (RFC 0001): the mod's rules.wasm, then the
     // map's. Their `on_rules` runs at their layers of this rules load.
     let mut ext_modules = plugins.prepare_modules(
@@ -973,10 +1068,16 @@ fn load_with_inputs(
         slot_launch.map_or(0, |launch| launch.session().mod_ai_slots.len()),
         native_rules_owner.personal_rules().automation_allowed(),
     )?;
+    // VERA: a dropship loadout brings the engine's own dropship along.
+    let with_dropship = crate::map::default_dropship::added_to(
+        &map.ini,
+        std::iter::once(native_rules_owner.selected_rules_root()).chain(rules_prefix.named_rules()),
+    );
+    let map_ini = with_dropship.as_ref().unwrap_or(&map.ini);
     let (scenario_rules, _) = native_rules_owner
         .load_scenario_with_ext_rules(
             rules_prefix,
-            &map.ini,
+            map_ini,
             None::<(
                 &crate::rules::ini_parser::IniFile,
                 fn(crate::rules::ruleset::RuleSet),
@@ -990,7 +1091,9 @@ fn load_with_inputs(
     // Rules were read (`ares_switch::ares_way`).
     let _ares_way = crate::rules::ares_switch::read_ares_way(rules.reads_ares_way());
     let mode_class = slot_launch.map(|launch| launch.session().mode.class);
-    let rule_policy = if let Some(start) = campaign {
+    let rule_policy = if matches!(launch, HeadlessLaunch::Mission { .. }) {
+        crate::rules::rule_policy::RulePolicy::stock_campaign()
+    } else if let Some(start) = campaign {
         start.rule_policy()
     } else {
         // Slot launches keep their native constructor even with scripted rules.
@@ -1001,7 +1104,7 @@ fn load_with_inputs(
             .unwrap_or_else(|| game_mode.stock_rule_policy_for_bootstrap(construction, mode_class))
     };
     let team_ai_registry =
-        crate::rules::team_ai_ini::TeamAiIniRegistry::load_retail(&assets, &map.ini, rule_policy)?;
+        crate::rules::team_ai_ini::TeamAiIniRegistry::load_retail(&assets, map_ini, rule_policy)?;
     let theater = theater::load_scenario_theater(assets, &map.header.theater, &map.ini, false)
         .map_err(|error| format!("{error:#}"))?
         .ok_or_else(|| format!("load theater {}", map.header.theater))?;
@@ -1023,18 +1126,27 @@ fn load_with_inputs(
             plan.bind_native_rules_receipt(native_rules_receipt, launch, &rules)
                 .map_err(|error| format!("admit rebuilt launch Countries: {error}"))?,
         ),
-        (HeadlessLaunch::Campaign { launch, .. }, None) => FreshScenarioPrefix::Campaign {
-            native_rules_receipt,
-            rules: &rules,
-            map_data: &map,
-            house_roster: &house_roster,
-            difficulty: launch.start.difficulty(),
-            mission_counter: launch.start.mission_counter(),
-            game_options: campaign_options.as_ref(),
-            campaign_index: 0,
-            restart_carry_over: crate::sim::campaign_carry_over::CampaignCarryOver::CLEARED,
-            network: Some(launch),
-        },
+        (HeadlessLaunch::Campaign { .. } | HeadlessLaunch::Mission { .. }, None) => {
+            FreshScenarioPrefix::Campaign {
+                native_rules_receipt,
+                rules: &rules,
+                map_data: &map,
+                house_roster: &house_roster,
+                difficulty: match launch {
+                    HeadlessLaunch::Mission { difficulty } => difficulty,
+                    HeadlessLaunch::Campaign { launch, .. } => launch.start.difficulty(),
+                    HeadlessLaunch::Slots(..) => unreachable!(),
+                },
+                mission_counter: campaign.map_or(1, AuthoredCampaignStart::mission_counter),
+                game_options: campaign_options.as_ref(),
+                campaign_index: 0,
+                restart_carry_over: crate::sim::campaign_carry_over::CampaignCarryOver::CLEARED,
+                network: match launch {
+                    HeadlessLaunch::Campaign { launch, .. } => Some(launch),
+                    _ => None,
+                },
+            }
+        }
         _ => unreachable!("each launch uses its own prepared construction"),
     };
     let lighting_profiles = crate::map::lighting::parse_lighting_profiles(&map.ini);
@@ -1047,7 +1159,7 @@ fn load_with_inputs(
         .ok_or_else(|| "fresh cell-array extent overflow".to_string())?;
     let descriptor = ScenarioDescriptor {
         seed,
-        map_name: logical_map.unwrap_or(map_file_name).to_string(),
+        map_name: logical_map.to_string(),
         theater: map.header.theater.clone(),
         rule_policy,
         free_radar: map.basic.free_radar.unwrap_or(false),
@@ -1205,7 +1317,7 @@ fn load_with_inputs(
         rules.resolved_overlay_shp_ids(&assets, theater.extension, &map.header.theater);
     sim.construct_native_map_tubes(&map.ini)
         .map_err(|error| format!("construct native [Tubes]: {error}"))?;
-    let bridge_mode = if campaign.is_some() {
+    let bridge_mode = if slot_launch.is_none() {
         crate::map::basic::BridgeDestroyabilityMode::CampaignOrEditor
     } else {
         crate::map::basic::BridgeDestroyabilityMode::SkirmishOrMultiplayer {

@@ -585,6 +585,18 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
                 insert(name);
             }
         }
+        // An effect can be the only producer of an animation. Bind its
+        // own type even when its frames come from another image.
+        for effect in rules.attach_effect_types().types() {
+            for name in effect
+                .animation
+                .iter()
+                .chain(&effect.cumulative_animations)
+                .chain(&effect.armor_multiplier_hit_anim)
+            {
+                insert(name);
+            }
+        }
         // Phobos `TerrainTypeExt::DestroyAnim=` constructs one of these on
         // the lethal path, even when no other producer names the anim.
         for terrain in rules.terrain_object_types.values() {

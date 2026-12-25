@@ -29,7 +29,10 @@ const MAX_JOURNAL: usize = 256 << 20;
 const MAX_POINT: usize = Simulation::MAX_CHECKPOINT_BYTES + (8 << 20);
 const MAX_MINUTES: usize = 1440;
 const COMPRESSION: i32 = 10;
-const WINDOW_LOG: u32 = 24;
+/// Covers the largest minute together with its dictionary, the first minute.
+/// zstd takes less for smaller blocks. A smaller window would leave most of
+/// the dictionary out of reach and store a large map's worlds almost whole.
+const WINDOW_LOG: u32 = 27;
 
 impl ReplayLog {
     /// The startup of a recording that can be packed.
@@ -86,8 +89,15 @@ impl Part {
             !raw.is_empty() && raw.len() <= cap,
             "invalid replay block size"
         );
-        let mut writer = zstd::bulk::Compressor::with_dictionary(COMPRESSION, dictionary)?;
+        let mut writer = zstd::bulk::Compressor::new(COMPRESSION)?;
         writer.window_log(WINDOW_LOG)?;
+        // The ordinary match tables forget all but the last few million
+        // positions. The long-distance one covers a whole large world.
+        writer.long_distance_matching(true)?;
+        writer
+            .context_mut()
+            .ref_prefix(dictionary)
+            .map_err(|code| anyhow::anyhow!("zstd error {code:#x}"))?;
         let data = writer.compress(raw)?;
         ensure!(
             out.len().saturating_add(data.len()) <= MAX_FILE,
@@ -136,6 +146,8 @@ impl Part {
 #[derive(Debug, Serialize, Deserialize)]
 struct Directory {
     map_name: String,
+    /// The recording's replay format, as in the journal's header.
+    version: u32,
     mode: ScenarioGameMode,
     layout: u32,
     records: usize,
@@ -157,11 +169,21 @@ fn check_name(name: &str) -> Result<()> {
     ensure!(
         crate::map::source::is_logical_name(name)
             && name.len() <= 240
-            && !name.contains(['/', '\\', '<', '>', '"', '|', '?', '*'])
-            && crate::map::source::is_loose_map_name(Path::new(name)),
-        "a recording must have a bare map name"
+            && !name.contains(['<', '>', '"', '|', '?', '*'])
+            && (crate::map::source::is_loose_map_name(Path::new(scratch_name(name)))
+                || scratch_name(name).eq_ignore_ascii_case(SPAWN_MAP)),
+        "a recording must name a map file"
     );
     Ok(())
+}
+
+/// The map a client program puts beside `spawn.ini` for a `-SPAWN` launch.
+const SPAWN_MAP: &str = "spawnmap.ini";
+
+/// The file name the map gets while its recording is open. The recorded name
+/// can have folders, in either spelling, which the scratch folder does not.
+fn scratch_name(name: &str) -> &str {
+    name.rsplit(['/', '\\']).next().unwrap_or(name)
 }
 
 impl Directory {
@@ -239,6 +261,7 @@ pub(super) fn open(path: &Path) -> Result<(ReplayLog, String)> {
             && replay.minute_records() == Some(directory.interval)
             && startup.map_name() == directory.map_name
             && replay.header.map_name == directory.map_name
+            && replay.header.version == directory.version
             && startup.recorded_game_mode() == directory.mode,
         "recording index and journal disagree"
     );
@@ -248,7 +271,7 @@ pub(super) fn open(path: &Path) -> Result<(ReplayLog, String)> {
         "wrong map in recording"
     );
     let scratch = tempfile::Builder::new().prefix("vera-replay-").tempdir()?;
-    let map_path = scratch.path().join(&directory.map_name);
+    let map_path = scratch.path().join(scratch_name(&directory.map_name));
     file_system::write_new(&map_path, &map)?;
     let map_file = map_path
         .to_str()
@@ -514,6 +537,7 @@ impl ReplayLog {
         }
         let header = serde_json::to_vec(&Directory {
             map_name: startup.map_name().to_owned(),
+            version: self.header.version,
             mode: startup.recorded_game_mode(),
             layout: crate::sim::snapshot::snapshot_layout(),
             records,
@@ -593,6 +617,7 @@ mod tests {
         let mut body = Vec::new();
         let mut index = Directory {
             map_name: "islands.map".to_owned(),
+            version: 9,
             mode: ScenarioGameMode::Skirmish,
             layout: crate::sim::snapshot::snapshot_layout(),
             records: 901,
@@ -634,11 +659,22 @@ mod tests {
     }
 
     #[test]
-    fn map_names_are_single_portable_scenario_files() {
-        assert!(check_name("05 群岛.map").is_ok());
+    fn map_names_stay_inside_the_scratch_folder() {
+        for (name, file) in [
+            ("05 群岛.map", "05 群岛.map"),
+            ("spawnmap.ini", "spawnmap.ini"),
+            (r"Maps\Standard\delta.map", "delta.map"),
+            ("maps/custom/delta.yrm", "delta.yrm"),
+        ] {
+            assert!(check_name(name).is_ok(), "{name}");
+            assert_eq!(scratch_name(name), file);
+        }
         for name in [
             "../leak.map",
-            r"x\bad.map",
+            r"x\..\bad.map",
+            r"\\host\share\bad.map",
+            "/etc/bad.map",
+            "rulesmd.ini",
             "xx:yy.map",
             ".",
             ".map",
@@ -647,6 +683,29 @@ mod tests {
         ] {
             assert!(check_name(name).is_err(), "{name}");
         }
+    }
+
+    #[test]
+    fn a_large_minute_still_finds_the_first_one() {
+        // Two worlds of 20 MB that differ in one byte, with nothing in
+        // either that repeats.
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut first = Vec::with_capacity(20 << 20);
+        while first.len() < 20 << 20 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            first.extend_from_slice(&state.to_le_bytes());
+        }
+        let mut second = first.clone();
+        second[7] ^= 1;
+        let mut out = Vec::new();
+        let mut part = Part::append(&mut out, &second, &first, MAX_POINT).unwrap();
+        assert!(out.len() < 1 << 20, "{} bytes", out.len());
+        part.locate(&mut 0, MAX_POINT, out.len() as u64).unwrap();
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(&out).unwrap();
+        assert!(part.read(&mut file, &first).unwrap() == second);
     }
 
     #[test]

@@ -13,6 +13,9 @@
 //!
 //! The player's own `[VERA] PlacementPreview=` option draws the same image in
 //! every game; `render::build_instances` decides when and how it is drawn.
+//! Only under that option (`vera_fallbacks`), art whose usual preview frame
+//! does not show the finished building takes another file or frame
+//! ([`building_preview_shp`]).
 //!
 //! Residual: gamemd draws the wall auto-fill markers (`0x6D5730`/`0x6D59D0`/
 //! `0x6D5C50`) after the `0x6D528A` hook, so a native preview sits under
@@ -56,7 +59,7 @@ struct PreviewKey {
     remap: Option<HouseColorIndex>,
     theater_name: String,
     theater_ext: String,
-    wall_overlay_fallback: bool,
+    vera_fallbacks: bool,
 }
 
 struct CachedPreview {
@@ -108,7 +111,7 @@ impl PlacementPreviewArt {
         point: (f32, f32),
         alpha: f32,
         tint: [f32; 3],
-        wall_overlay_fallback: bool,
+        vera_fallbacks: bool,
     ) -> Option<SpriteInstance> {
         let key = PreviewKey {
             type_id: type_id.to_owned(),
@@ -118,7 +121,7 @@ impl PlacementPreviewArt {
             remap: remap_house,
             theater_name: theater_name.to_owned(),
             theater_ext: theater_ext.to_owned(),
-            wall_overlay_fallback,
+            vera_fallbacks,
         };
         if !self.cache.contains_key(&key) {
             let loaded = self.load_preview(
@@ -132,7 +135,7 @@ impl PlacementPreviewArt {
                 theater_name,
                 theater_ext,
                 remap_house,
-                wall_overlay_fallback,
+                vera_fallbacks,
             );
             self.cache.insert(key.clone(), loaded);
         }
@@ -156,7 +159,7 @@ impl PlacementPreviewArt {
         theater_name: &str,
         theater_ext: &str,
         remap_house: Option<HouseColorIndex>,
-        wall_overlay_fallback: bool,
+        vera_fallbacks: bool,
     ) -> Option<CachedPreview> {
         if !self.unit_palette_loaded {
             self.unit_palette =
@@ -225,7 +228,7 @@ impl PlacementPreviewArt {
                 object,
                 theater_name,
                 theater_ext,
-                wall_overlay_fallback,
+                vera_fallbacks,
             )
         })?;
         let strip = CenteredShapeStrip::from_shp_frames_on_device(
@@ -285,15 +288,14 @@ pub(crate) fn custom_preview_shp(
 ) -> Option<PreviewShp> {
     let name = theater_name_with_suffix(object.placement_preview_shape()?, theater_ext);
     let explicit_frame = object.placement_preview_shape_frame();
-    first_preview_shp(
-        assets,
-        &[with_extension(&name, "shp")],
-        |_| 0,
-        explicit_frame,
-    )
+    let (_, shp) = first_shp(assets, &[with_extension(&name, "shp")])?;
+    Some(preview_frame(shp, 0, explicit_frame))
 }
 
 /// The building's own preview art: its buildup, else its body.
+/// `vera_fallbacks` (the player's own preview option) skips a `Buildup=` that
+/// names the body SHP, whose middle frame is not a finished building (a gate's
+/// is open), and uses the installed animation for an upgrade.
 pub(crate) fn building_preview_shp(
     assets: &AssetManager,
     rules: &RuleSet,
@@ -301,7 +303,7 @@ pub(crate) fn building_preview_shp(
     object: &ObjectType,
     theater_name: &str,
     theater_ext: &str,
-    wall_overlay_fallback: bool,
+    vera_fallbacks: bool,
 ) -> Option<PreviewShp> {
     let explicit_frame = object.placement_preview_shape_frame();
     let buildup = crate::render::sprite_atlas::buildup_shp_candidates(
@@ -310,23 +312,56 @@ pub(crate) fn building_preview_shp(
         type_id,
         theater_name,
     );
-    // `LoadBuildup`'s last frame is `Frames / 2 - 1`; the SHP's second half is
-    // its shadow. One-frame/empty art clamps to frame 0.
-    let last_buildup_frame = |frames: usize| (frames / 2).saturating_sub(1);
-    first_preview_shp(assets, &buildup, last_buildup_frame, explicit_frame).or_else(|| {
-        let body = body_shp_candidates(
-            rules,
-            type_id,
-            object,
-            theater_name,
+    let body = body_shp_candidates(
+        rules,
+        type_id,
+        object,
+        theater_name,
+        theater_ext,
+        vera_fallbacks,
+    );
+    let shared_body = if let Some((name, shp)) = first_shp(assets, &buildup) {
+        // A shared fallback name only matters if no earlier body loads.
+        // The matching candidate is already decoded.
+        let same_file = vera_fallbacks
+            && body
+                .iter()
+                .position(|candidate| candidate.eq_ignore_ascii_case(name))
+                .is_some_and(|index| first_shp(assets, &body[..index]).is_none());
+        if !same_file {
+            // The second half holds shadows. Use the last construction frame.
+            let frame = (shp.frames.len() / 2).saturating_sub(1);
+            return Some(preview_frame(shp, frame, explicit_frame));
+        }
+        Some(shp)
+    } else {
+        None
+    };
+
+    // Installed upgrades use the animation's theater lookup, which can
+    // differ from the building body's. Keep the body as a fallback.
+    let mut frame = 0;
+    if vera_fallbacks
+        && object.building_upgrade().host().is_some()
+        && let Some(config) = rules.art().anim_runtime_config(&object.image)
+    {
+        frame = usize::try_from(crate::sim::anim_class::building_anim_preview_frame(config))
+            .unwrap_or(0);
+        let animation = crate::render::sprite_atlas::effect_anim_shp_candidates(
+            &object.image,
+            Some(rules.art()),
             theater_ext,
-            wall_overlay_fallback,
+            theater_name,
         );
-        first_preview_shp(assets, &body, |_| 0, explicit_frame)
-    })
+        if let Some((_, shp)) = first_shp(assets, &animation) {
+            return Some(preview_frame(shp, frame, explicit_frame));
+        }
+    }
+    let shp = shared_body.or_else(|| first_shp(assets, &body).map(|(_, shp)| shp))?;
+    Some(preview_frame(shp, frame, explicit_frame))
 }
 
-/// The body SHP names a preview tries in order. `wall_overlay_fallback` adds
+/// The body SHP names a preview tries in order. `vera_fallbacks` adds
 /// the art of the overlay a wall turns into (`ToOverlay=`), for a wall that has
 /// no art under its own name.
 fn body_shp_candidates(
@@ -335,7 +370,7 @@ fn body_shp_candidates(
     object: &ObjectType,
     theater_name: &str,
     theater_ext: &str,
-    wall_overlay_fallback: bool,
+    vera_fallbacks: bool,
 ) -> Vec<String> {
     let art = rules.art();
     let image_id = art.resolve_effective_image_id(type_id, &object.image);
@@ -346,7 +381,7 @@ fn body_shp_candidates(
         theater_ext,
         theater_name,
     );
-    if wall_overlay_fallback
+    if vera_fallbacks
         && object.wall
         && let Some(overlay) = object.to_overlay.as_deref()
     {
@@ -361,19 +396,17 @@ fn body_shp_candidates(
 
 /// The first of `names` that loads is the preview, even where its frame is
 /// empty or it has none: then nothing is drawn.
-fn first_preview_shp(
-    assets: &AssetManager,
-    names: &[String],
-    default_frame_for: impl Fn(usize) -> usize,
-    explicit_frame: Option<i32>,
-) -> Option<PreviewShp> {
-    let shp = names
-        .iter()
-        .find_map(|name| ShpFile::from_bytes(assets.get_ref(name)?).ok())?;
-    let count = shp.frames.len();
-    let frames = select_preview_frame(count, default_frame_for(count), explicit_frame)
+fn first_shp<'a>(assets: &AssetManager, names: &'a [String]) -> Option<(&'a str, ShpFile)> {
+    names.iter().find_map(|name| {
+        let shp = ShpFile::from_bytes(assets.get_ref(name)?).ok()?;
+        Some((name.as_str(), shp))
+    })
+}
+
+fn preview_frame(shp: ShpFile, default_frame: usize, explicit_frame: Option<i32>) -> PreviewShp {
+    let frames = select_preview_frame(shp.frames.len(), default_frame, explicit_frame)
         .map_or(0..0, |frame| frame..frame + 1);
-    Some(PreviewShp { shp, frames })
+    PreviewShp { shp, frames }
 }
 
 #[cfg(all(test, tests_app_presentation))]

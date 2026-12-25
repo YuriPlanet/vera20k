@@ -13,8 +13,209 @@ use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
 
 use super::{
     AiIonCannonValues, AnimRef, DetailRules, DifficultyRules, GeneralBuildingTypes, ParadropList,
-    PrismSupportRules, SpotlightRules, native_minutes_to_frames,
+    PrismSupportRules, SideIdx, SpotlightRules, native_minutes_to_frames,
 };
+
+/// `[General] DropshipCountdown=` when absent.
+pub const DROPSHIP_COUNTDOWN_DEFAULT: i32 = 60;
+/// `[General] DropshipStartCountdown=` when absent.
+pub const DROPSHIP_START_COUNTDOWN_DEFAULT: i32 = 5;
+
+/// VERA: `[General] DropshipDelivery=`, how a dropship loadout reaches the
+/// battle ([docs/en/dropship-loadout.md]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum DropshipDeliveryMode {
+    /// Tiberian Sun's way: each reinforcement team of one lone dropship
+    /// takes the next dropship's loadout.
+    #[default]
+    Default,
+    /// Only the map's trigger action 901 brings a dropship's loadout.
+    Trigger,
+    /// Cargo planes drop every loadout at the player's start.
+    Paradrop,
+    /// Every loadout warps in around the player's start.
+    Chrono,
+}
+
+impl DropshipDeliveryMode {
+    fn from_ini_value(text: &str) -> Self {
+        let named = |names: &[&str]| names.iter().any(|name| text.eq_ignore_ascii_case(name));
+        if named(&["Trigger", "Triggers"]) {
+            Self::Trigger
+        } else if named(&["Paradrop"]) {
+            Self::Paradrop
+        } else if named(&["Chrono", "Chronosphere"]) {
+            Self::Chrono
+        } else {
+            Self::Default
+        }
+    }
+}
+
+/// VERA: the selectable looks for `[General] DropshipStyle=Remastered`
+/// ([docs/en/dropship-loadout.md]). Each look pairs a colour palette with
+/// its own original backdrop scene; it changes only presentation, never the
+/// layout, units or gameplay rules. `Auto` in the INI picks the default
+/// look for the player's side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DropshipRemasteredTheme {
+    /// Neutral original Remastered hangar, navy and gold.
+    #[default]
+    Hangar,
+    /// Allied: blue and gold Flightline hangar.
+    Flightline,
+    /// Allied: dusk Coastal Airbase.
+    CoastalAirbase,
+    /// Soviet: olive field base with brass trim (Signal Corps).
+    SignalCorps,
+    /// Soviet: steel depot with red alert lighting (Red Alert).
+    RedAlert,
+    /// Soviet: snowbound Winter Depot.
+    WinterDepot,
+    /// Yuri: violet and gold Dominion chamber.
+    Dominion,
+    /// Yuri: violet energy bay with psychic-green accents (Psi Grid).
+    PsiGrid,
+    /// Yuri: violet Cliffside Dock.
+    CliffsideDock,
+    /// Amphibious Transport harbour concept scene.
+    TransportHarbor,
+}
+
+impl DropshipRemasteredTheme {
+    /// Every look in documentation order.
+    pub const ALL: [Self; 10] = [
+        Self::Hangar,
+        Self::Flightline,
+        Self::CoastalAirbase,
+        Self::SignalCorps,
+        Self::RedAlert,
+        Self::WinterDepot,
+        Self::Dominion,
+        Self::PsiGrid,
+        Self::CliffsideDock,
+        Self::TransportHarbor,
+    ];
+
+    /// INI comparison form: lower case with spaces and punctuation dropped,
+    /// so `Red Alert`, `red-alert` and `redalert` all name the same look.
+    fn normalized(value: &str) -> String {
+        value
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .map(|c| c.to_ascii_lowercase())
+            .collect()
+    }
+
+    /// `Auto` (the default), `Default`, `Side`, `SideDefault` or an empty
+    /// value: the screen starts in the look for the player's side.
+    pub fn is_auto(value: &str) -> bool {
+        matches!(
+            Self::normalized(value).as_str(),
+            "" | "auto" | "default" | "side" | "sidedefault"
+        )
+    }
+
+    /// Values `DropshipStyle=` took when it named the screen type, before
+    /// `DropshipType=`. Only used so old rules keep their screen type.
+    pub fn is_screen_type_name(value: &str) -> bool {
+        matches!(
+            Self::normalized(value).as_str(),
+            "legacy" | "classic" | "sidebar" | "modern" | "remastered"
+        )
+    }
+
+    /// The look an explicit INI value names, or `None` for `Auto` and for an
+    /// unknown value.
+    fn known(value: &str) -> Option<Self> {
+        Some(match Self::normalized(value).as_str() {
+            "flightline" | "allied" | "allies" | "alliedflightline" => Self::Flightline,
+            "coastal" | "coastalairbase" | "airbase" | "alliedcoastalairbase" => {
+                Self::CoastalAirbase
+            }
+            "signalcorps" | "signal" | "olive" | "sovietolive" | "sovietsignalcorps" => {
+                Self::SignalCorps
+            }
+            "redalert" | "red" | "soviet" | "soviets" | "ussr" | "sovietredalert" => Self::RedAlert,
+            "winterdepot" | "winter" | "depot" | "snow" | "sovietwinterdepot" => Self::WinterDepot,
+            "hangar" => Self::Hangar,
+            "dominion" | "yuri" | "imperial" | "yuridominion" => Self::Dominion,
+            "psigrid" | "psi" | "psychic" | "grid" | "yuripsigrid" => Self::PsiGrid,
+            "cliffside" | "cliffsidedock" | "dock" | "cliff" | "yuricliffsidedock" => {
+                Self::CliffsideDock
+            }
+            "transportharbor"
+            | "harbor"
+            | "harbour"
+            | "amphibious"
+            | "amphibiousharbor"
+            | "amphibioustransport"
+            | "amphibioustransportharbor" => Self::TransportHarbor,
+            _ => return None,
+        })
+    }
+
+    /// Parse `[General] DropshipStyle=` (or its older spelling
+    /// `DropshipRemasteredTheme=`) as the Modern look. Case, spaces, hyphens
+    /// and underscores are ignored. Unknown values fall back to `Hangar`, the
+    /// neutral original look.
+    pub fn from_ini_value(value: &str) -> Self {
+        Self::known(value).unwrap_or(Self::Hangar)
+    }
+
+    /// The music theme a loadout screen opens with when no music theme is
+    /// set: the active edition's `LOADING` track (`THEME.INI` in RA2 Mode,
+    /// `THEMEMD.INI` in Yuri's Revenge).
+    pub const LOADING_MUSIC_THEME: &'static str = "LOADING";
+
+    /// The music theme a loadout screen opens with. An explicit `DropshipTheme`
+    /// value wins. An absent, empty or `Auto` value leaves the edition's
+    /// loading music on. `DropshipTheme` is music only: it never chooses the
+    /// Modern look, which lives on `DropshipStyle`.
+    pub fn screen_music(configured: Option<&str>) -> &str {
+        match configured {
+            Some(value) if !value.is_empty() && !Self::is_auto(value) => value,
+            _ => Self::LOADING_MUSIC_THEME,
+        }
+    }
+
+    /// Display name (also the documentation spelling).
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Hangar => "Hangar",
+            Self::Flightline => "Flightline",
+            Self::CoastalAirbase => "Coastal Airbase",
+            Self::SignalCorps => "Signal Corps",
+            Self::RedAlert => "Red Alert",
+            Self::WinterDepot => "Winter Depot",
+            Self::Dominion => "Dominion",
+            Self::PsiGrid => "Psi Grid",
+            Self::CliffsideDock => "Cliffside Dock",
+            Self::TransportHarbor => "Transport Harbor",
+        }
+    }
+
+    /// The side whose look this is; `None` for the neutral `Hangar` look and
+    /// the `TransportHarbor` concept scene.
+    pub const fn side(self) -> Option<&'static str> {
+        match self {
+            Self::Flightline | Self::CoastalAirbase => Some("Allied"),
+            Self::SignalCorps | Self::RedAlert | Self::WinterDepot => Some("Soviet"),
+            Self::Dominion | Self::PsiGrid | Self::CliffsideDock => Some("Yuri"),
+            Self::Hangar | Self::TransportHarbor => None,
+        }
+    }
+
+    /// The look `Auto` opens for a `[Sides]` index: 0 Allied, 1 Soviet,
+    /// 2 Yuri. Other or missing sides use `Flightline`.
+    pub const fn for_side(side: Option<SideIdx>) -> Self {
+        match side {
+            Some(SideIdx(1)) => Self::RedAlert,
+            Some(SideIdx(2)) => Self::Dominion,
+            _ => Self::Flightline,
+        }
+    }
+}
 
 /// Global gameplay constants from `[General]` that affect vision, gap generators, etc.
 #[derive(Debug, Clone)]
@@ -466,6 +667,9 @@ pub struct GeneralRules {
     /// When true, terrain 4+ levels above the viewer at the midpoint blocks sight.
     /// Default true (the standard RA2/YR setting).
     pub reveal_by_height: bool,
+    /// In matches with Fog of War, use periodic reconnaissance in place of
+    /// a permanent map reveal from SpySat buildings.
+    pub spy_sat_passes: bool,
     /// `[AudioVisual] AllyReveal=` (`Rules+0x17E7`, ReadBool at `0x0066B318`
     /// over the constructor's 1, `0x0066773F`): an allied house's reveals map
     /// the player's cells too (the house gate of `MapClass::RevealArea @
@@ -634,6 +838,35 @@ pub struct GeneralRules {
     /// Historical VERA team and commander seats respect `[General] VeraAI=`.
     /// New skirmish opponents select their controller directly.
     pub vera_ai: bool,
+    /// VERA: `[General] DropshipWait=All` (default `Countdown`): a player who
+    /// chooses alone has no `DropshipCountdown`. With several players it
+    /// changes nothing. Rules, mode INI and map set it
+    /// ([docs/en/dropship-loadout.md]).
+    pub dropship_wait_all: bool,
+    /// VERA: `[General] DropshipDelivery=`. Rules, mode INI and map set it.
+    pub dropship_delivery: DropshipDeliveryMode,
+    /// VERA: `[General] DropshipCountdown=` seconds (default 60, clamped to
+    /// 5..=300): how long the players choose.
+    /// Its end accepts the picks made so far.
+    pub dropship_countdown: i32,
+    /// VERA: `[General] DropshipStartCountdown=` seconds (default 5, clamped
+    /// to 0..=10): the countdown between everyone being ready and the battle.
+    pub dropship_start_countdown: i32,
+    /// VERA: `[General] DropshipType=Sidebar` (default `Modern`): the
+    /// loadout screen is drawn from the local side's sidebar art instead of
+    /// the Legacy TS hangar art. Rules, mode INI and map set it
+    /// ([docs/en/dropship-loadout.md]).
+    pub dropship_sidebar: bool,
+    /// VERA: `[General] DropshipType=Modern` (the default): the full-window
+    /// dark-glass layout, with one framed bay per dropship and a unit catalog.
+    /// Mutually exclusive with `dropship_sidebar`.
+    pub dropship_remastered: bool,
+    /// VERA: `[General] DropshipStyle=` (default `Auto`): the Modern look.
+    /// `DropshipRemasteredTheme=` is the older spelling, still accepted when
+    /// `DropshipStyle` is absent. `None` is `Auto`, which resolves to the look
+    /// for the player's side when the screen opens; `Some` names an explicit
+    /// look or the neutral `Hangar` fallback. Affects presentation only.
+    pub dropship_remastered_theme: Option<DropshipRemasteredTheme>,
     /// `[General] HoverHeight=`, Rules+0x5CC: the Hover altitude controller's
     /// cruise height in leptons (0x00513D20). Constructor 120 (0x00665E2B).
     pub hover_height: i32,
@@ -2583,6 +2816,7 @@ impl Default for GeneralRules {
             leptons_per_sight_increase: 0,
             gap_radius: 10,
             reveal_by_height: true,
+            spy_sat_passes: false,
             ally_reveal: true,
             allies_allowed: false,
             ally_change_allowed: true,
@@ -2618,6 +2852,13 @@ impl Default for GeneralRules {
             ai_nearest_enemy: false,
             ai_mass_team_phase: false,
             vera_ai: true,
+            dropship_wait_all: false,
+            dropship_delivery: DropshipDeliveryMode::Default,
+            dropship_countdown: DROPSHIP_COUNTDOWN_DEFAULT,
+            dropship_sidebar: false,
+            dropship_remastered: true,
+            dropship_remastered_theme: None,
+            dropship_start_countdown: DROPSHIP_START_COUNTDOWN_DEFAULT,
             // Rules constructor 0x00665E2B..0x00665E81.
             hover_height: 120,
             hover_bob: NativeF64Bits::from_bits(0x403e_0000_0000_0000),
@@ -3437,6 +3678,69 @@ impl GeneralRules {
         let vera_ai = ini
             .section("General")
             .is_none_or(|s| s.read_bool("VeraAI", true));
+        // VERA keys of the dropship loadout phase.
+        let general_section = ini.section("General");
+        let dropship_wait_all = general_section.is_some_and(|s| {
+            s.read_string("DropshipWait", "Countdown", 32)
+                .eq_ignore_ascii_case("All")
+        });
+        let dropship_delivery = general_section.map_or(Default::default(), |s| {
+            let text = s.read_string("DropshipDelivery", "Default", 32);
+            DropshipDeliveryMode::from_ini_value(text.trim())
+        });
+        let dropship_type_key = general_section.and_then(|s| {
+            s.is_present("DropshipType")
+                .then(|| s.read_string("DropshipType", "Modern", 32))
+        });
+        let dropship_style_key = general_section.and_then(|s| {
+            s.is_present("DropshipStyle")
+                .then(|| s.read_string("DropshipStyle", "Auto", 32))
+        });
+        // `DropshipStyle=` named the screen type before `DropshipType=`.
+        // An old type value still does so when `DropshipType` is absent;
+        // every other `DropshipStyle` value is the Modern look.
+        let old_style_is_type = dropship_type_key.is_none()
+            && dropship_style_key
+                .as_deref()
+                .is_some_and(DropshipRemasteredTheme::is_screen_type_name);
+        let dropship_type = dropship_type_key
+            .as_deref()
+            .or_else(|| {
+                old_style_is_type
+                    .then_some(dropship_style_key.as_deref())
+                    .flatten()
+            })
+            .unwrap_or("Modern");
+        let dropship_sidebar = dropship_type.eq_ignore_ascii_case("Sidebar");
+        let dropship_legacy = dropship_type.eq_ignore_ascii_case("Legacy")
+            || dropship_type.eq_ignore_ascii_case("Classic");
+        let dropship_remastered = !dropship_sidebar && !dropship_legacy;
+        // VERA: `[General] DropshipStyle=` names the Modern look;
+        // `DropshipRemasteredTheme=` is the older spelling, still read when
+        // `DropshipStyle` is absent or held the old screen type.
+        let legacy_style_key = general_section.and_then(|section| {
+            section
+                .is_present("DropshipRemasteredTheme")
+                .then(|| section.read_string("DropshipRemasteredTheme", "Auto", 32))
+        });
+        let look_text = if old_style_is_type {
+            legacy_style_key
+        } else {
+            dropship_style_key.or(legacy_style_key)
+        };
+        let dropship_remastered_theme = look_text
+            .as_deref()
+            .filter(|text| !DropshipRemasteredTheme::is_auto(text))
+            .map(DropshipRemasteredTheme::from_ini_value);
+        let dropship_countdown = general_section.map_or(DROPSHIP_COUNTDOWN_DEFAULT, |s| {
+            s.read_int("DropshipCountdown", DROPSHIP_COUNTDOWN_DEFAULT)
+                .clamp(5, 300)
+        });
+        let dropship_start_countdown =
+            general_section.map_or(DROPSHIP_START_COUNTDOWN_DEFAULT, |s| {
+                s.read_int("DropshipStartCountdown", DROPSHIP_START_COUNTDOWN_DEFAULT)
+                    .clamp(0, 10)
+            });
         // VERA key; absent keeps the per-key NPatch detection.
         let npatch_enabled = ini
             .section("General")
@@ -3717,6 +4021,13 @@ impl GeneralRules {
                 ai_nearest_enemy,
                 ai_mass_team_phase,
                 vera_ai,
+                dropship_wait_all,
+                dropship_delivery,
+                dropship_countdown,
+                dropship_start_countdown,
+                dropship_sidebar,
+                dropship_remastered,
+                dropship_remastered_theme,
                 condition_yellow: condition_yellow_native,
                 condition_yellow_terrain: condition_yellow_terrain_native,
                 tibtree_is_passable: tibtree_is_passable_native,
@@ -4092,6 +4403,7 @@ impl GeneralRules {
             leptons_per_sight_increase: general.read_int("LeptonsPerSightIncrease", 0),
             gap_radius: general.read_int("GapRadius", 10),
             reveal_by_height: general.read_bool("RevealByHeight", true),
+            spy_sat_passes: general.read_bool("SpySatPasses", false),
             ally_reveal,
             allies_allowed,
             ally_change_allowed,
@@ -4137,6 +4449,13 @@ impl GeneralRules {
             ai_nearest_enemy,
             ai_mass_team_phase,
             vera_ai,
+            dropship_wait_all,
+            dropship_delivery,
+            dropship_countdown,
+            dropship_start_countdown,
+            dropship_sidebar,
+            dropship_remastered,
+            dropship_remastered_theme,
             npatch_enabled,
             ares_enabled,
             kratos_enabled,

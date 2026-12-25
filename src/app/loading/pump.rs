@@ -261,7 +261,8 @@ impl LoadingRequest {
             }
         } else {
             LoadingStartup::Replay {
-                launch: Box::new(startup.launch_descriptor(map_file)?),
+                launch: Box::new(startup.launch_descriptor()?),
+                local_map: map_file.to_owned(),
                 game_mode,
                 native_id_prefix,
                 smudge_placement: startup.smudge_placement(),
@@ -458,14 +459,24 @@ impl LoadingRequest {
         if self.startup().session_mode()
             == crate::app::match_runtime::session::SessionMode::Skirmish
             && let Some(session) = self.skirmish_launch_session()
-            && let Some(additions) = crate::app::mod_additions::MapAdditions::client_mode(
-                asset_manager,
-                self.selected_map_file(),
-                &session.mode,
-            )
-            .map_err(anyhow::Error::msg)?
         {
-            loaded = loaded.with_mod_additions(&additions)?;
+            // A replay's recorded name leaves out the folder of a map that
+            // was opened by its full path; its file still has it.
+            let additions = |map: &str| {
+                crate::app::mod_additions::MapAdditions::client_mode(
+                    asset_manager,
+                    map,
+                    &session.mode,
+                )
+                .map_err(anyhow::Error::msg)
+            };
+            let additions = match additions(self.selected_map_file())? {
+                None => additions(self.startup().physical_map_file())?,
+                found => found,
+            };
+            if let Some(additions) = additions {
+                loaded = loaded.with_mod_additions(&additions)?;
+            }
         }
         match map_additions {
             Some(additions) => loaded.with_mod_additions(additions),
@@ -1347,6 +1358,20 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     // atlases and their HD twins so GPU memory actually frees before the new
     // match allocates its own.
     state.renderer.terrain_picture.clear();
+    #[cfg(target_os = "horizon")]
+    {
+        state
+            .match_state
+            .match_presentation
+            .drop_outgoing_match_gpu();
+        state.renderer.unit_frame.reset_world_art();
+        state.shell_art.release_chrome();
+        let submission = state.renderer.gpu.queue().submit(std::iter::empty());
+        let _ = state.renderer.gpu.device().poll(wgpu::PollType::Wait {
+            submission_index: submission,
+            timeout: Some(std::time::Duration::from_secs(10)),
+        });
+    }
     state.loading.begin(
         &mut state.match_state.startup,
         &mut state.process_assets,

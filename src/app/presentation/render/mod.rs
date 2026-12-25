@@ -335,7 +335,6 @@ pub fn render_game<S>(
     );
 
     let local_owner = preferred_local_owner_name(state.match_state.sim_runtime);
-    let translucent_fog = state.config.translucent_fog_enabled();
     let sandbox = state.match_state.sandbox_full_visibility();
     // Effective viewport in world pixels — zoom shrinks what's visible.
     let z = state.match_state.input.zoom_level();
@@ -600,7 +599,9 @@ pub fn render_game<S>(
             state.renderer.batch_renderer.camera_uniform().zoom,
             cells.as_ref(),
             fog_options,
+            times.radar_ms,
         );
+        shroud_buf.animate_mist(state.renderer.gpu.queue(), view.session().uses_match_fog());
     }
 
     // One A plane feeds the world palette blitters, surface lines and A-gated
@@ -757,6 +758,18 @@ pub fn render_game<S>(
         );
         (ui, sidebar, after_ui)
     };
+    // Place the drawer only once both the factory queue and client panels
+    // have their frame-pixel bounds. Their paint order stays unchanged.
+    crate::app::ui_modules::paint::build(
+        state.renderer,
+        state.frontend.screen,
+        &mut state.match_state,
+        rules_source,
+        state.shell_rules,
+        state.process_assets,
+        state.strings,
+    );
+    crate::app::presentation::unit_panel::present(state, &cursor_targets.selected);
     let after_sidebar = render_started.map(|_| Instant::now());
 
     // Phase 6: Upload all instances to GPU buffer pool.
@@ -929,6 +942,8 @@ pub fn render_game<S>(
     let viewer = local_owner
         .as_deref()
         .and_then(|name| sim?.interner().get(name));
+    let translucent_fog =
+        sim.is_some_and(|sim| state.config.translucent_fog_enabled(sim.session()));
     // Use the same authoritative cell visibility as object admission. The
     // shaded screen A plane can include edge blends and height projection;
     // its brightness is not a separate visibility decision.
@@ -1599,7 +1614,36 @@ fn upload_to_gpu(
         .match_presentation
         .huds_mut()
         .take_message_hud();
-    let (mut message_fill, mut message_text) =
+    // The experimental chat box sits at the battlefield's bottom left. It
+    // takes typing in a network match, and online it can add buddies.
+    if state.match_state.messages.chat_box_on() {
+        let can_type = state.match_state.session_mode().is_network();
+        let online_buddies = state.frontend.online_buddies;
+        state
+            .match_state
+            .messages
+            .chat_box_mut()
+            .set_modes(can_type, online_buddies);
+    }
+    let chat_box_scene = state.match_state.messages.chat_box_on().then(|| {
+        let (x, y, w, h) = crate::app::input::camera::tactical_viewport_px(
+            state.platform,
+            state.renderer,
+            state.frontend.screen,
+            state.match_state.match_presentation.sidebar_layout_spec(),
+            state.settings,
+        );
+        crate::app::presentation::messages_render::ChatBoxScene {
+            chat_box: state.match_state.messages.chat_box(),
+            tactical: crate::ui::chat_box::BoxRect::new(x as i32, y as i32, w as i32, h as i32),
+            owns_edit: state.match_state.messages.box_owns_edit(),
+            now_ms: state
+                .match_state
+                .match_diagnostics
+                .presentation_now_ms(state.diag, state.match_state.sim_runtime),
+        }
+    });
+    let (mut message_fill, mut message_text, chat_box_drawn) =
         crate::app::presentation::messages_render::build_message_instances(
             &state.platform.ime,
             &state.renderer.bit_font,
@@ -1607,8 +1651,17 @@ fn upload_to_gpu(
             state.match_state.messages.list(),
             show_messages,
             [state.match_state.input.camera_x(), state.match_state.input.camera_y()],
+            chat_box_scene,
             &mut message_hud,
         );
+    match chat_box_drawn {
+        Some(drawn) => {
+            let chat_box = state.match_state.messages.chat_box_mut();
+            chat_box.set_rows(drawn.counted.key, &drawn.counted.rows);
+            chat_box.set_drawn(drawn.layout, drawn.names);
+        }
+        None => state.match_state.messages.chat_box_mut().clear_drawn(),
+    }
     state
         .match_state
         .match_presentation
@@ -1697,6 +1750,19 @@ fn upload_to_gpu(
             rules,
             &mut tooltip_hud,
         );
+    if state
+        .match_state
+        .match_presentation
+        .unit_panel()
+        .over_controls(
+            state.match_state.input.cursor_x(),
+            state.match_state.input.cursor_y(),
+        )
+    {
+        tooltip_fill.clear();
+        tooltip_border.clear();
+        tooltip_text.clear();
+    }
     if let Some([w, h]) = tooltip_sticky {
         state
             .match_state
@@ -1868,18 +1934,6 @@ fn upload_to_gpu(
     } else {
         (&sidebar.left_sw_bar, &sidebar.per_factory)
     };
-    // The client modules' panels and the map's overlay (`ui.wasm`, map
-    // `[VeraUI]`): laid out and painted at the frame's pixels, as the
-    // sidebar's text is.
-    crate::app::ui_modules::paint::build(
-        state.renderer,
-        state.frontend.screen,
-        &mut state.match_state,
-        rules_source,
-        state.shell_rules,
-        state.process_assets,
-        state.strings,
-    );
     let [
         message_fill,
         tooltip_fill,
@@ -2163,6 +2217,9 @@ fn upload_to_gpu(
     pool.upload_following("per_factory_card_fill", &bar.card_fill, ui_camera);
     pool.upload_following("per_factory_card_cameo", &bar.card_cameo, ui_camera);
     pool.upload_following("per_factory_card_text", &bar.card_text, ui_camera);
+    for (key, layer) in state.match_state.match_presentation.unit_panel().layers() {
+        pool.upload_following(key, if map_picture { &[] } else { layer }, ui_camera);
+    }
     pool.upload("message_text", &message_text);
     pool.upload("message_fill", &message_fill);
     pool.upload("outcome_shape", &outcome_shape);

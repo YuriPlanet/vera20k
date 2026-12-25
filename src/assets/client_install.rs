@@ -119,6 +119,10 @@ pub struct ClientInstall {
     /// with no usable missions keeps its own empty list.
     pub campaigns: Option<Vec<ClientCampaign>>,
     pub theme: ClientTheme,
+    /// Default-enabled Skirmish `GameOptions.ini` map-code files
+    /// (`Checked=True` checkboxes with `CustomIniPath=`, plus
+    /// `DataWriteMode=MapCode` dropdowns at `DefaultIndex`), in declaration order.
+    pub default_option_code: Vec<PathBuf>,
 }
 
 /// Optional launcher artwork for equivalent VERA screens.
@@ -166,6 +170,7 @@ impl ClientInstall {
                 Some(Vec::new())
             }),
             theme: read_theme(&root, theme_dir),
+            default_option_code: read_default_option_code(&root, theme_dir),
         };
         match client.read_multiplayer(&root, &definitions) {
             Ok(false) if client.campaigns.is_none() => return Ok((None, resource_dlls)),
@@ -338,6 +343,80 @@ fn read_theme(root: &Path, directory: Option<&str>) -> ClientTheme {
         startup_splash: resource("splashScreen.png"),
         skirmish_background: resource(background),
     }
+}
+
+/// Collect the map-code INI files enabled by default in `GameOptions.ini` for
+/// Skirmish matches (such as a default-checked `chkStolenTech` -> `Stolen Tech.ini`).
+/// Missing, unreadable or escaping paths are skipped rather than blocking load.
+fn read_default_option_code(root: &Path, directory: Option<&str>) -> Vec<PathBuf> {
+    let Some(path) = theme_file(root, directory, "GameOptions.ini")
+        .ok()
+        .flatten()
+    else {
+        return Vec::new();
+    };
+    let Ok(ini) = ClientIni::read(&path) else {
+        return Vec::new();
+    };
+    let lobby = ["SkirmishLobby", "GameLobby", "MultiplayerGameLobby"]
+        .into_iter()
+        .find(|section| {
+            ini.value(section, "CheckBoxes").is_some() || ini.value(section, "DropDowns").is_some()
+        });
+    let Some(lobby) = lobby else {
+        return Vec::new();
+    };
+    let mut seen = BTreeSet::new();
+    let mut paths = Vec::new();
+    let mut push_code = |raw: &str| {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if let Ok(Some(resolved)) = resolve_file(root, trimmed)
+            && seen.insert(resolved.clone())
+        {
+            paths.push(resolved);
+        }
+    };
+    if let Some(checkboxes) = ini.value(lobby, "CheckBoxes") {
+        for name in checkboxes
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if ini.value(name, "Checked").is_some_and(|value| {
+                ["true", "yes", "1", "on"].iter().any(|v| value.eq_ignore_ascii_case(v))
+            })
+                && let Some(custom) = ini.value(name, "CustomIniPath")
+            {
+                push_code(custom);
+            }
+        }
+    }
+    if let Some(dropdowns) = ini.value(lobby, "DropDowns") {
+        for name in dropdowns
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if ini
+                .value(name, "DataWriteMode")
+                .is_some_and(|mode| mode.eq_ignore_ascii_case("MapCode"))
+            {
+                let Ok(index) = ini.value(name, "DefaultIndex").unwrap_or("0").parse::<usize>() else {
+                    continue;
+                };
+                if let Some(item) = ini
+                    .value(name, "Items")
+                    .and_then(|items| items.split(',').nth(index))
+                {
+                    push_code(item);
+                }
+            }
+        }
+    }
+    paths
 }
 
 // Missing explicitly named code omits the mode. A missing implicit default
@@ -889,6 +968,52 @@ mod tests {
             std::fs::write(&definitions, "[Settings]\nMPMapsPath=escape.ini\n").unwrap();
             assert_no_catalog();
         }
+    }
+
+    #[test]
+    fn skirmish_game_options_collect_checked_and_default_map_code_inis() {
+        let dir = TestDirectory::new("client-game-options");
+        for name in ["Resources", "INI/Game Options"] {
+            std::fs::create_dir_all(dir.path().join(name)).unwrap();
+        }
+        std::fs::write(
+            dir.path().join("Resources/ClientDefinitions.ini"),
+            "[Settings]\nMPMapsPath=INI\\MPMaps.ini\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("INI/MPMaps.ini"), "[GameModes]\n").unwrap();
+        std::fs::write(
+            dir.path().join("Resources/GameOptions.ini"),
+            "[SkirmishLobby]\n\
+             CheckBoxes=chkStolenTech,chkDisabled,chkEscape,chkInvalid,chkStolenTech\n\
+             DropDowns=cmbOre,cmbIgnored,cmbInvalid\n\
+             [chkStolenTech]\nChecked=True\nCustomIniPath=INI\\Game Options\\Stolen Tech.ini\n\
+             [chkDisabled]\nChecked=False\nCustomIniPath=INI\\Game Options\\Disabled.ini\n\
+             [chkInvalid]\nChecked=invalid\nCustomIniPath=INI\\Game Options\\Disabled.ini\n\
+             [cmbInvalid]\nDataWriteMode=MapCode\nDefaultIndex=-1\nItems=INI\\Game Options\\Ore0.ini\n\
+             [chkEscape]\nChecked=True\nCustomIniPath=..\\outside.ini\n\
+             [cmbOre]\nDataWriteMode=MapCode\nDefaultIndex=1\n\
+             Items=INI\\Game Options\\Ore0.ini,INI\\Game Options\\Ore1.ini\n\
+             [cmbIgnored]\nDataWriteMode=String\nDefaultIndex=0\nItems=10000\n",
+        )
+        .unwrap();
+        for name in [
+            "INI/Game Options/Stolen Tech.ini",
+            "INI/Game Options/Disabled.ini",
+            "INI/Game Options/Ore0.ini",
+            "INI/Game Options/Ore1.ini",
+        ] {
+            std::fs::write(dir.path().join(name), "[General]\n").unwrap();
+        }
+
+        let install = ClientInstall::read(dir.path()).unwrap().unwrap();
+        assert_eq!(
+            install.default_option_code,
+            vec![
+                canonical(&dir.path().join("INI/Game Options/Stolen Tech.ini")).unwrap(),
+                canonical(&dir.path().join("INI/Game Options/Ore1.ini")).unwrap(),
+            ]
+        );
     }
 }
 

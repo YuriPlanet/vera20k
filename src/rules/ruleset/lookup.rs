@@ -1154,6 +1154,15 @@ impl RuleSet {
         self.fixes_original_bugs()
     }
 
+    /// With [`Self::fixes_original_bugs`], an unsuccessful pass lets the
+    /// plane look for open ground nearby. The original keeps trying the same
+    /// target even when soldiers or vehicles fill every landing cell within
+    /// `ParadropRadius=`.
+    #[inline]
+    pub fn paradrops_beside_crowd(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
     /// Whether a computer house on Original AI also takes VERA AI's two
     /// no-ore fixes (`sim::miner::no_ore_rescan::takes_no_ore_fixes`):
     /// under [`Self::fixes_original_bugs`] alone. Natively a new harvester's
@@ -2012,6 +2021,13 @@ impl RuleSet {
         crate::util::native_string::with_ascii_uppercase(id, |key| {
             self.phobos_super_weapon_metadata.get(key)
         })
+    }
+
+    /// The dropship loadout settings under VERA's and Phobos's names
+    /// ([`crate::rules::phobos_dropship_loadout`]); the Phobos names count only
+    /// while Phobos plays.
+    pub fn dropship_loadout(&self) -> &crate::rules::phobos_dropship_loadout::DropshipLoadoutRules {
+        &self.dropship_loadout
     }
 
     /// The `[GlobalControls]` parallel AI queue switches (Phobos extension).

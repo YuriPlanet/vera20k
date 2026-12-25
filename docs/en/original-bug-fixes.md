@@ -16,6 +16,96 @@ and corrects the rules data below in the same place. A map or mode that sets
 fixes follow the box alone. A data fix applies only where the rules still hold the retail value,
 so a mod that changed one of these keys keeps its own value.
 
+## The fixes at a glance
+
+This overview groups related fixes together. The tables below explain each bug, what changes
+when the option is on and where the fix came from.
+
+### Combat
+
+- Dreadnought missiles no longer hang at the map edge
+- Missiles no longer chase departing aircraft
+- Carrier planes no longer chase across the map
+- Paratroopers try nearby clear ground when the drop zone is crowded
+- No 150x Prism Tower damage on some maps
+- Cancelling a burst no longer skips the reload
+- Unfinished Prism Towers give no support
+- Garrison kills credit the right soldier
+- Troops clearing a garrison get credit for the defenders they kill
+- Chrono Legionnaires gain experience only once
+- Dominator, gas and fire kills are credited
+- Crashing aircraft neither fire nor draw fire
+- Stray anti-air shots spare the airfield
+- Ships recover when their Giant Squid dies
+- Radiation kills a soldier only once
+- Beams use the weapon that fired
+- Dogs and Terror Drones can't fire at water
+- Subs and Dolphins can't fire at shore trees
+- Units stop firing at destroyed walls
+- Captured buildings are spared fire and C4
+- Night Hawks from off the map can be shot
+- Harriers and Black Eagles don't double-shoot
+- Twin-barrelled vehicles alternate barrels
+- Elite flak units are no longer weaker
+- Elite Giant Squids no longer chase aircraft
+
+### Units
+
+- Magnetron beams end out of range
+- Stop makes a Magnetron drop its target
+- Lifted vehicles keep their speed, silently
+- Magnetrons can't lift tanks out of bunkers
+- Harvesters find the nearest refinery on huge maps
+- Hover harvesters no longer park at the factory
+- MCVs lose no health when deploying
+- Aircraft shot down off the map are removed
+- Stop no longer strands boarding passengers
+- Stopped aircraft keep their landing pad
+- Stop no longer calms berserk units
+- Guard no longer affects enemy harvesters
+- Terror Drones stay with their host when it moves
+- Terror Drones crash when their aircraft host is shot down
+- Warps leave no invisible blocked cells
+- Amphibious units warped onto water float
+- Falling or warping vehicles can't deploy
+- Undeployed soldiers react at once
+- Transports no longer unload at refineries
+- Hovercraft no longer slide through walls
+- Trees no longer block other players' infantry
+- Passengers escape a Night Hawk lost on the ground
+
+### Buildings
+
+- A sold Construction Yard gives no extra MCV
+- Frozen Construction Yards stop building
+- A lost MCV no longer prevents defeat
+- No warp from a lost or unpowered Chronosphere
+- Shipyard rally points stay on water
+- Unfinished War Factories hold their vehicles
+- Captured War Factories release their vehicle
+- RA2: tanks don't get stuck in War Factories
+- A blocked garrison stays inside alive
+- Engineer capture ends mind control
+- Airfields reload properly on attack loops
+- Newly built Psychic Sensors detect units
+- Secret Labs grant every available technology before repeating one
+- Sold buildings release their crew only once
+- Tanks leave Tank Bunkers properly
+- Service Depots repair only what is on the pad
+- Buildings under fog draw and update correctly
+- Tank Bunker pads draw completely
+- Tank Bunker walls no longer cover the next building
+- Construction Yards keep their corners next to cliffs
+
+### Computer players
+
+- Computers keep building harvesters
+- Computers first fight their nearest enemy
+- Friendly fire no longer counts as a base attack
+- Soviet computers build Nuclear Reactors
+- Damaged tanks no longer drive to Shipyards
+- Units don't switch between equal attackers
+
 ## Engine fixes
 
 Each fix was already ported for Ares, NPatch or Phobos games, with the following exceptions.
@@ -24,6 +114,7 @@ Dreadnought missile that flies past its target, off-centre tanks leaving a Tank 
 or an RA2 War Factory, the Tank Bunker wall drawn over the building beside it,
 the passenger stopped under a transport, the refinery accepting
 a transport, the warp after losing the last Chronosphere, the carrier recall,
+the paratroopers dropped beside a crowd,
 the aircraft double shot, the hover wall slide, the hover harvester parked at
 its War Factory, the Jumpjet that flies into
 the map, the captured War Factory and the building frozen in fog. For the two-barrelled
@@ -46,6 +137,7 @@ rules set `AlternateSingleBurstUnitSides=yes` plays that key as before and loads
 | A Dreadnought missile flies past its target and hangs at the map edge | `RocketLocomotionClass::Process @ 0x006622C0` steers the pitch alone in a dive. A missile that misses can level out above the target height and fly away. The impact test (`0x006620F0`) misses it, and an out-of-bounds step leaves it alive in place. | A diving Dreadnought missile detonates when its flight levels out moving away from its destination. | None of the Ares, NPatch or Phobos rules in VERA fixes it independently. |
 | A V3 or Dreadnought missile flies far away as its target takes off | `SpawnManagerClass::AI` passes the target object to the missile at launch (`0x006B75AC..0x006B75B6`). A Night Hawk can supply its distant waypoint. A departing jet can leave the missile without a destination, so it flies toward a retreat cell. | Each missile aims at the cell occupied at launch by an aircraft or a jumpjet with a destination. Buildings keep their footprint. | [Phobos](phobos-spawner-controls.md) uses the cell for all non-building targets by default (`MissileSpawnAttackCell=yes`, hook `0x006B75AC`). |
 | Carrier aircraft pursue a target across the map | `SpawnManagerClass::AI` checks the launcher's range on starting a sortie (`0x006B7B43`), then keeps assigning the target to the wing (`0x006B76E3..0x006B7732`) even after it leaves range. | When a mobile target moves out of the parent weapon's range, the manager drops the target and recalls the aircraft. | VERA's own recall. |
+| Paratroopers fly home when the drop zone is crowded | A soldier or vehicle in the landing cell blocks the drop. The plane tries only cells it crosses within `ParadropRadius=` of the target (four cells by default). After five unsuccessful passes, it flies away with the passengers still aboard. | After a pass with no drops, the plane searches up to 31 cells from its last aim point. It prefers connected ground and looks for a clear three-by-three area before trying a single cell. It still gives up after five consecutive passes without a drop. | VERA's own fix. |
 | Prism Towers hit about 150 times too hard on some maps | `RulesClass::ReadGeneral` passes the modifier it has already multiplied by 100 to `ReadDouble` as the default (`0x0067114F`) and multiplies the result by 100 again (`0x0067116E`). A map or mode whose `[General]` lacks `PrismSupportModifier=` turns retail's 150 into 15000, so each supporting tower adds about 150 times the damage. Retail YR maps with such a `[General]`: Tour of Egypt, DryHeat, DryHeatmw, MountMoras, NearOreF and 13 campaign missions. | A `[General]` without the key keeps the value, as NPatch's fix (#2928). | NPatch plays its own fix. A game whose Rules are read the Ares way keeps Ares's fix (`1005D040`, hook `0x671152`), which divides by 100 before the read. |
 | A harvester drives to a far refinery; a team recruits a far member | `ObjectClass::DistanceSquaredXY_To_Object @ 0x005F6500` and its coordinate twin `0x005F6560` square and add in 32 bits. Past about 181 cells on one axis or 128 on a diagonal the sum wraps negative, and the far object reads as the nearest (the dock scan `0x004DEE80`, team recruiting and a team's closest member). | The squares are taken in 64 bits and clamped to `0x7FFFFFFF`, as Ares does. | Ares plays the same fix (`1005C1A0`, hook `0x5F6515`; `1005C240`, hook `0x5F6560`). |
 | Cancelling a burst skips the reload | `TechnoClass::Assign_Target` with no target (`0x006FCF5B`) resets the burst index, so stopping a Burst weapon mid-burst lets the next attack fire a fresh burst after only the short gap between shots. Stop does it, and so does Guard (G), whose Area Guard order clears the target first: a unit with a Burst weapon, such as an elite Grizzly, Rhino or Destroyer (`105mmE`, `120mmE`, `155mmE`, `Burst=2`), an Apocalypse (`120mmx`, `Burst=2`) or an IFV (`HoverMissile` `Burst=2`, elite 4), given G and Attack again between its shots fires every 3 to 5 frames (`TechnoClass::GetROF @ 0x006FCFA0`'s mid-burst `RandomRanged(3, 5)`) instead of waiting out `ROF=`. | A mid-burst index survives the cancellation, so the interrupted burst finishes and the full `ROF=` still separates bursts, as NPatch's fix (#2945). This also holds where the engine clears the target itself, as `DistributedFire=yes` does after each shot outside an Attack order (`0x006FF872..0x006FF8EB`), so an elite Aegis Cruiser (`MedusaE`, `Burst=2`) on Guard or moving keeps its bursts too. | NPatch plays the same fix. A game whose Rules are read the Ares way keeps every index (`1005D320`, hook `0x6FCF53`). |
@@ -112,6 +204,7 @@ rules set `AlternateSingleBurstUnitSides=yes` plays that key as before and loads
 | Buildings under Fog of War can lose part of their image or stay frozen after a Spy Satellite reveals the map | Fog stores a picture of each building. It can cut off the base of a tall building. A satellite reveals the map without thawing the picture, so an Engineer cannot enter the building until a unit approaches it. | A whole-map reveal thaws the buildings it exposes. When fog returns, it freezes the last known picture once the entire foundation is covered, even if only part was seen. The picture uses the visible building's depth mask position to keep the roof and base in view. | VERA fixes for #5909 and #5883. Only games with Fog of War freeze buildings. |
 | An empty Tank Bunker pad loses the corner covered by a tied neighbour's shadow (#6392) | Ground buildings with equal `GetYSort` values stay in submission order. A shadow drawn first writes `z=-4`, so a neighbour's bib drawn later at `z=-3` fails the depth test and a piece of its pad disappears. | Ground objects with equal `GetYSort` values lie on the same screen row. They are ordered by render Y, which draws the right one first, so the shadow of the building to its left darkens the pad instead of cutting it off. A building's own animations still draw after it. | VERA's fix for #6392. |
 | The front wall of an occupied Tank Bunker draws over the building beside it, such as a Psychic Tower's base (#6771) | The raised wall is an animation with `SpecialAnimYSort=750`, so it sorts 750 ahead of the bunker, while a 1x1 building next to the bunker sorts only 256 ahead. The neighbour draws first and the wall covers part of its base. An empty bunker has no wall. | While a vehicle is inside, the bunker, the vehicle and the walls all sort where the bunker stands and keep their own order among themselves: back wall, vehicle, front wall. A building in front of the bunker draws after all of them, and so does a vehicle standing at its left or right corner. Until the vehicle is installed, while the walls fall after it leaves, and for other buildings' animations, the original order stays. | VERA's fix for #6771. |
+| A cliff covers a corner of a Construction Yard's pad (#6795) | Negative values in the building depth mask put the outer pad behind a neighbouring cliff. | With the fix enabled, an opaque 4×4 Construction Yard uses the base depth for recessed pixels where an adjacent cliff overlaps the pad, both in view and under fog. This extra draw leaves the depth buffer unchanged for units and animations. Art with a nonzero `NormalZAdjust=` or `ZShapePointMove=` keeps its own settings. | VERA's fix for #6795. |
 
 No fix applies twice: a game with Ares, NPatch's fixes or Phobos already on plays that fix once,
 in the form the table names.

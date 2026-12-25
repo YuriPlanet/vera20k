@@ -121,10 +121,17 @@ impl Simulation {
     /// reach it, with the hash that playback has there.
     pub fn recording_boundary(&mut self) -> Result<ReplayBoundary> {
         let hash = self.action_world_hash();
-        let (payload, restored) =
-            self.as_playback(|world| (world.replay_payload(), world.state_hash()))?;
+        // A second hash of the whole world, between two frames of the match.
+        // Release builds leave it out: every restore checks the hash again,
+        // so a difference costs a slower jump and never shows a wrong world.
+        let (payload, restored) = self.as_playback(|world| {
+            (
+                world.replay_payload(),
+                cfg!(debug_assertions).then(|| world.state_hash()),
+            )
+        })?;
         ensure!(
-            restored == hash,
+            restored.is_none_or(|restored| restored == hash),
             "the recorded world differs from the match"
         );
         let (world, extras) = payload?;
@@ -253,6 +260,9 @@ impl SimRuntime {
         sim.main_rng = main;
         sim.session.publish_started();
         if let Some(extra) = &viewer {
+            // Whom the viewer shows is not part of the recording: a jump
+            // changes the time, not the view.
+            sim.session = sim.session.with_replay_view(Some(&fresh.session));
             ensure!(
                 sim.session.is_battle()
                     && sim.session.execution_topology() == fresh.session.execution_topology()
@@ -363,7 +373,7 @@ impl SimRuntime {
     }
 }
 
-#[cfg(all(test, tests_sim_snapshot))]
+#[cfg(test)] // shared by test groups
 mod tests {
     use super::*;
     use crate::sim::house_state::HouseState;
@@ -430,5 +440,31 @@ mod tests {
             .use_recorded_commander(false);
         assert_ne!(altered.state_hash(), hash);
         assert_eq!(viewer.simulation.state_hash(), hash);
+    }
+
+    #[test]
+    fn a_jump_keeps_the_view_the_viewer_chose() {
+        use crate::map::resolved_terrain::{test_flat_cell, test_grid};
+
+        let mut sim = Simulation::with_seed(197);
+        let owner = sim.intern("Commander");
+        sim.houses
+            .register(HouseState::new(owner, 0, Some(owner), false, 1000, 10));
+        sim.session
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+        sim.session.publish_started();
+        sim.play_computer_inputs().unwrap();
+        sim.install_resolved_terrain_for_new_map(test_grid(20, 20, test_flat_cell));
+        *sim.overlay_grid_mut_for_test() = Some(crate::sim::overlay_grid::OverlayGrid::new(20, 20));
+        sim.rebuild_zone_grid(&crate::sim::pathfinding::PathGrid::new(20, 20));
+        sim.prepare_authored_replay_world();
+        // The recording was made by a player, before any viewer opened it.
+        let point = sim.replay_point().unwrap();
+        for observer in [true, false] {
+            let mut viewer = SimRuntime::from_simulation(sim.clone());
+            viewer.simulation.set_replay_observer(observer);
+            let restored = viewer.restore_replay_point(&point).unwrap();
+            assert_eq!(restored.simulation.session().replay_observer(), observer);
+        }
     }
 }

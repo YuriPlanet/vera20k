@@ -570,6 +570,9 @@ pub(crate) struct Contact {
 /// A Structure's `sim::building_art` answers for its own type.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct StructureArt {
+    /// While an enemy garrison is out of sight only the civilian exterior
+    /// belongs to the map. The live object remains concealed.
+    pub(crate) civilian_exterior: Option<InternedId>,
     pub(crate) invisible_in_game: bool,
     /// `building_image` without and with a Buildup.
     pub(crate) image: [crate::sim::building_art::BuildingImage; 2],
@@ -605,6 +608,11 @@ impl StructureArt {
             .gate
             .then(|| art.map_or(9, |entry| entry.building_gate_stages));
         Some(Self {
+            civilian_exterior: at.player_viewer_id.and_then(|viewer| {
+                crate::app::match_runtime::tactical_queries::civilian_exterior_owner(
+                    at.sim, viewer, entity, object,
+                )
+            }),
             invisible_in_game: object.invisible_in_game,
             image: [
                 building_art::building_image(entity, false),
@@ -858,9 +866,14 @@ at.options.high_terrain_lift,
         );
         let place = Place::of(entity, hot, &pose, at);
         let object = at.object_type(entity);
-        let seen = Seen::of(entity, at, object);
+        let mut seen = Seen::of(entity, at, object);
         let details =
             ObjectDetails::capture(entity, hot, at, seen, object, place.psychically_detected);
+        // Occupants can arrive before the building changes hands. Conceal the
+        // live art on both sides of that handoff, even while the house is empty.
+        seen.translucent_fog_concealed |= details
+            .structure
+            .is_some_and(|art| art.civilian_exterior.is_some());
         let hud = crate::app::presentation::ui_overlays::HudFacts::capture(
             entity,
             status,
@@ -1014,6 +1027,10 @@ at.options.high_terrain_lift,
         &self.details
     }
 
+    fn civilian_exterior_owner(&self) -> Option<InternedId> {
+        self.details.structure.as_ref()?.civilian_exterior
+    }
+
     pub(crate) fn structure_art(&self) -> Option<StructureArt> {
         self.details.structure
     }
@@ -1145,7 +1162,7 @@ impl crate::render::snapshot::SnapshotObject for ObjectRecord {
         self.category
     }
     fn owner(&self) -> InternedId {
-        self.owner
+        self.civilian_exterior_owner().unwrap_or(self.owner)
     }
     fn type_ref(&self) -> InternedId {
         self.type_ref
@@ -1211,6 +1228,12 @@ impl crate::render::snapshot::SnapshotObject for ObjectRecord {
     }
     fn radar_disguise_house(&self, allied: bool) -> Option<InternedId> {
         self.details.radar_house[usize::from(allied)]
+    }
+    fn radar_input_cell(&self) -> Option<(i16, i16)> {
+        if self.civilian_exterior_owner().is_some() {
+            return None;
+        }
+        self.radar.navigation_cell_words
     }
     fn radar(&self) -> &crate::render::radar::RadarFacts {
         &self.radar

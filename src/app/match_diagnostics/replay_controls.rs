@@ -9,7 +9,50 @@ pub(super) struct Controls {
     pub(super) controllers: Vec<(String, String)>,
     pub(super) paused: bool,
     pub(super) drag: Option<usize>,
+    /// The bar took the left button's press, so its release belongs here too.
+    pub(super) held: bool,
     pub(super) error: Option<String>,
+}
+
+/// What the bar does with one pointer event.
+#[derive(Debug, PartialEq, Eq)]
+enum BarInput {
+    /// Not the bar's: the battlefield gets it.
+    Pass,
+    Take,
+    Press,
+    Seek,
+}
+
+impl Controls {
+    /// `press` is the left button's edge, or `None` for a move.
+    fn route(&mut self, inside: bool, index: usize, press: Option<bool>) -> BarInput {
+        match press {
+            // A press on the battlefield can end over the bar; its release
+            // must still reach the battlefield.
+            Some(false) => match (std::mem::take(&mut self.held), self.drag.take()) {
+                (_, Some(_)) => BarInput::Seek,
+                (true, None) => BarInput::Take,
+                (false, None) => BarInput::Pass,
+            },
+            _ if self.drag.is_some() => {
+                self.drag = Some(index);
+                BarInput::Take
+            }
+            _ if !inside => {
+                // A press here means that the bar's release got lost.
+                if press.is_some() {
+                    self.held = false;
+                }
+                BarInput::Pass
+            }
+            Some(true) => {
+                self.held = true;
+                BarInput::Press
+            }
+            None => BarInput::Take,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -200,32 +243,28 @@ impl MatchDiagnosticsState {
         };
         let (x, y) = (pos.0 as i32, pos.1 as i32);
         let index = bar.pointer_index(x, time);
-        if self.controls.drag.is_some() {
-            if press == Some(false) {
-                return self.replay_button(ReplayButton::Seek(index));
-            }
-            self.controls.drag = Some(index);
-            return true;
-        }
-        if !bar.contains(x, y) {
-            return false;
-        }
-        if press == Some(true) {
-            if y >= bar.top + bar.height - 19 && time.can_seek {
-                self.controls.drag = Some(index);
-            } else {
-                for (left, width, button) in bar.buttons() {
-                    if (left..left + width).contains(&x) {
-                        return self.replay_button(button);
-                    }
+        match self.controls.route(bar.contains(x, y), index, press) {
+            BarInput::Pass => false,
+            BarInput::Take => true,
+            BarInput::Seek => self.replay_button(ReplayButton::Seek(index)),
+            BarInput::Press => {
+                if y >= bar.top + bar.height - 19 && time.can_seek {
+                    self.controls.drag = Some(index);
+                } else if let Some((_, _, button)) = bar
+                    .buttons()
+                    .into_iter()
+                    .find(|&(left, width, _)| (left..left + width).contains(&x))
+                {
+                    return self.replay_button(button);
                 }
+                true
             }
         }
-        true
     }
 
     pub fn cancel_replay_drag(&mut self) {
         self.controls.drag = None;
+        self.controls.held = false;
     }
 
     pub fn pump_replay_seek(&mut self, now: &SimRuntime) -> Option<SimRuntime> {
@@ -278,4 +317,31 @@ fn timeline_minute_ticks_are_inverse_even_for_fractional_pixels() {
         bar.pointer_index(bar.x_at(time.total, time.total), time),
         time.total
     );
+}
+
+#[cfg(all(test, tests_app_match))]
+#[test]
+fn the_bar_takes_only_the_releases_of_its_own_presses() {
+    let mut controls = Controls::default();
+    // A band box begun on the battlefield ends over the bar.
+    assert_eq!(controls.route(false, 0, Some(true)), BarInput::Pass);
+    assert_eq!(controls.route(true, 0, Some(false)), BarInput::Pass);
+    // A button of the bar, released beside it.
+    assert_eq!(controls.route(true, 0, Some(true)), BarInput::Press);
+    assert_eq!(controls.route(false, 0, Some(false)), BarInput::Take);
+    assert_eq!(controls.route(true, 0, Some(false)), BarInput::Pass);
+    // A drag follows the pointer anywhere and seeks once.
+    assert_eq!(controls.route(true, 3, Some(true)), BarInput::Press);
+    controls.drag = Some(3);
+    assert_eq!(controls.route(false, 7, None), BarInput::Take);
+    assert_eq!(controls.drag, Some(7));
+    assert_eq!(controls.route(false, 7, Some(false)), BarInput::Seek);
+    // A key ended the drag: the button is still the bar's.
+    assert_eq!(controls.route(true, 3, Some(true)), BarInput::Press);
+    controls.drag = None;
+    assert_eq!(controls.route(true, 3, Some(false)), BarInput::Take);
+    // A lost release does not take the battlefield's next one.
+    assert_eq!(controls.route(true, 0, Some(true)), BarInput::Press);
+    assert_eq!(controls.route(false, 0, Some(true)), BarInput::Pass);
+    assert_eq!(controls.route(false, 0, Some(false)), BarInput::Pass);
 }

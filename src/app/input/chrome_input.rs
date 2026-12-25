@@ -391,6 +391,8 @@ fn build(gui: &mut Gui) -> Result<ChromeNodes, Refused> {
     // The full-frame tactical catcher is the fallback: create it after every
     // chrome node so a floating layout's minimap or bar wins an overlap.
     let tactical = catcher(gui, root)?;
+    // A module's window finds the room it may move in by this name.
+    gui.set(tactical, Prop::Name, Value::Text("Battlefield".to_owned()))?;
     Ok(ChromeNodes {
         layer,
         serial: BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,
@@ -1294,6 +1296,7 @@ pub fn refresh_pointer(
 /// modal takes the pointer. No delayed release may fire the pre-lock button;
 /// toggle/mode state stays with its sidebar owner.
 pub fn cancel(presentation: &mut MatchPresentationState) {
+    presentation.cancel_unit_panel_gesture();
     let (dialog_ui, sidebar) = presentation.chrome_and_dialog_ui_mut();
     sidebar.in_game_chrome_mut().hover_point = None;
     if let Some(layer) = sidebar

@@ -559,7 +559,8 @@ pub(crate) fn build_bridge_shadow_instances(
     let (sw, sh) = (width as f32 / zoom, height as f32 / zoom);
     let window = bridge_shadow_window(terrain, atlas.shadow_extent(), cam_x, cam_y, sw, sh);
     // The shadow sweep needs the same visibility check as the body sweep.
-    let concealment = (config.translucent_fog_enabled() && !match_state.sandbox_full_visibility())
+    let concealment = (config.translucent_fog_enabled(sim.session())
+        && !match_state.sandbox_full_visibility())
         .then(|| {
             let viewer =
                 crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
@@ -583,6 +584,7 @@ pub(crate) fn build_bridge_shadow_instances(
         };
         !super::overlays::translucent_fog_conceals_overlay(
             registry.and_then(|registry| registry.flags(overlay)),
+            live_cell.and_then(|cell| cell.wall_owner),
             (entry.rx, entry.ry),
             viewer,
             Some(sim.fog()),

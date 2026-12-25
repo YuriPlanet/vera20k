@@ -361,10 +361,12 @@ impl ReplayStartup {
         self.session().game_options().game_speed
     }
 
+    /// The launch under the map's recorded name. The caller chooses the file
+    /// that supplies the map's bytes, whatever its own name is.
     pub fn launch_descriptor(
         &self,
-        map_file: &str,
     ) -> Result<crate::sim::scenario_bootstrap::MatchLaunchDescriptor> {
+        let map_file = self.map_name();
         let launch = if self.recorded_bots() {
             self.blueprint
                 .launch_for_playback(map_file, &self.vera_commander_slots, true)?

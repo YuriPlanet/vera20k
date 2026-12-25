@@ -98,7 +98,8 @@ fn register_effect_anim_frames(
     count
 }
 
-fn effect_anim_shp_candidates(
+/// Animation files in load order for the sprite atlas and placement previews.
+pub fn effect_anim_shp_candidates(
     anim_type: &str,
     art: Option<&ArtRegistry>,
     theater_ext: &str,
@@ -242,15 +243,8 @@ fn scan_building_anim_frame_count(
     theater_ext: &str,
     theater_name: &str,
 ) -> Option<(u16, u16, String)> {
-    let anim_image: String = art_reg.resolve_anim_image_id(anim_type);
-    let candidates: Vec<String> = art_data::effect_shp_candidates(
-        crate::rules::art_data::EffectImageKind::Animation,
-        Some(art_reg),
-        anim_type,
-        &anim_image,
-        theater_ext,
-        theater_name,
-    );
+    let candidates =
+        effect_anim_shp_candidates(anim_type, Some(art_reg), theater_ext, theater_name);
     let (file, data) = find_shp(asset_manager, &candidates)?;
     let raw_count = ShpFile::frame_count_from_bytes(&data).ok()?;
     let count = building_anim_frame_count(raw_count, loop_end);
@@ -1898,9 +1892,8 @@ fn object_pairs<'a>(
 }
 
 /// The (type, house colour) pairs `objects` draw: each non-voxel object in
-/// its owner's colour, and each active Infantry disguise in its disguise
-/// house's colour. Objects of one type and owner give one pair between them,
-/// at the first.
+/// its owner's colour, plus the alternate appearance of an infantry
+/// disguise or a garrisoned map building. Keep the first of each pair.
 fn entity_pairs<'a>(
     objects: impl Iterator<Item = &'a crate::sim::game_entity_state::GameEntity> + 'a,
     house_colors: &'a HouseColorMap,
@@ -1914,17 +1907,24 @@ fn entity_pairs<'a>(
             // @ 0x00705D70 (branch 0x00705DAB) select its type and house. Keep both
             // images resident across the viewer-dependent cycle, even when
             // no real infantryman supplies that type/colour to the atlas.
-            let disguise = if entity.category() == EntityCategory::Infantry {
+            let alternate = if entity.category() == EntityCategory::Infantry {
                 entity.active_disguise().and_then(|disguise| {
                     Some((
                         disguise.type_id()?,
                         disguise.house().unwrap_or(entity.owner()),
                     ))
                 })
+            } else if entity.category() == EntityCategory::Structure
+                && entity.initial_owner() != entity.owner()
+                && !entity.passenger_role().occupants().is_empty()
+            {
+                // A loaded match may start with the house already occupied.
+                // Its civilian exterior must be available when sight recedes.
+                Some((entity.type_ref(), entity.initial_owner()))
             } else {
                 None
             };
-            [Some((entity.type_ref(), entity.owner())), disguise]
+            [Some((entity.type_ref(), entity.owner())), alternate]
                 .into_iter()
                 .flatten()
         })

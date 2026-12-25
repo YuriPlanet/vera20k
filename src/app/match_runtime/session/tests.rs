@@ -19,6 +19,32 @@ pub(super) fn network_fixture() -> crate::skirmish_launch::SkirmishLaunchSession
 }
 
 #[test]
+fn network_fog_starts_explored_for_host_and_guest_only_when_enabled() {
+    use super::NetworkReturnContext::{LanLobby, Wol};
+
+    for context in [LanLobby, Wol] {
+        for local in [0, 1] {
+            for (fog, shroud) in [(true, true), (true, false), (false, true), (false, false)] {
+                let mut session = MatchSession::default();
+                session.enter_network(context);
+                let mut launch = network_fixture();
+                launch.local_player_index = local;
+                launch.options.fog_of_war = fog;
+                launch.options.shroud = shroud;
+                let mut expected = launch.clone();
+                expected.options.shroud = shroud && !fog;
+                session
+                    .accept_network_setup(launch, local == 0, None, false)
+                    .unwrap();
+                session.prepare_network_timing(2, || 0).unwrap();
+                let startup = session.freeze_network_start(73, None).unwrap();
+                assert_eq!(startup.launch_session(), Some(&expected));
+            }
+        }
+    }
+}
+
+#[test]
 fn network_freeze_keeps_guest_identity_seed_and_return_context_through_loading() {
     use super::NetworkReturnContext;
     for (mode, context) in [

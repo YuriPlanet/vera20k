@@ -17,8 +17,8 @@ text the game prints in the chat lobby, one line per `\n`. Without it the game p
 `features` lists what the lobby offers beyond protocol 4, and a game offers only what it
 lists: `visit_lobby` ([Visiting the lobby](#visiting-the-lobby)), `official_rulesets`
 ([Official online rulesets](#official-online-rulesets)), `relay_probes`
-([Relay probes](#relay-probes)), and `campaign_rooms`
-(HostOptions `campaign` below).
+([Relay probes](#relay-probes)), `campaign_rooms`
+(HostOptions `campaign` below), and `chat_box` ([Chat box](#chat-box)).
 A game says what it is and what it can do in [sign-in headers](#sign-in-headers).
 Each entry receives a fresh random player
 UUID and bearer token. `expires_at` is a Unix timestamp in seconds by the lobby's clock,
@@ -929,6 +929,14 @@ The close event belongs to the room. A visitor the lobby no longer lists gets
 one past its lobby phase refuses it (409 `room_busy`). A lobby from before it lists no
 `visit_lobby` in the sign-in's `features` and refuses the command as unknown. `locate`
 names the visitor's room, not the lobby.
+
+## Chat box
+
+A lobby that lists `chat_box` in the sign-in's `features` turns the game's
+[in-match chat box](in-match-chat-box.md) on in its matches, whatever the player's
+own setting. Elsewhere (LAN, skirmish, a lobby without it) the box stays the player's
+experimental option, off by default. The lobby sends nothing else for it: the box is
+drawn and typed into by the game alone, and its chat and PMs travel as before.
 
 ## Auto-ready
 

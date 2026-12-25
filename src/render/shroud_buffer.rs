@@ -1,11 +1,13 @@
 //! Shared tactical ABuffer — native per-pixel palette-row input.
 //!
 //! The original engine writes SHROUD.SHP/FOG.SHP into a 16-bit circular buffer;
-//! each tile/sprite blitter uses A to select a palette row. Ours is one R8 GPU
-//! texture the GPU composes in place (`shroud_compose.wgsl`):
+//! each tile/sprite blitter uses A to select a palette row. The GPU composes
+//! one texture in place (`shroud_compose.wgsl`). Its first channel stores A.
+//! Smooth fog adds a second byte for mist over explored ground.
 //!
 //! 1. Clear to the neutral 0x7F, then copy/blend the selected frames' raw
 //!    bytes from R8Uint atlases, in native cell order;
+//!    translucent fog can instead reconstruct a continuous field here.
 //! 2. Rescale it under the AlphaShapeClass glows through a scratch copy;
 //! 3. Every world blitter, surface line and A-gated surface store reads this
 //!    same texture. Play never reads it back to the CPU.
@@ -31,12 +33,14 @@ use std::ops::Range;
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
+mod smooth;
+
 /// Tactical clear value written by6D3F9F. A selects a palette row; it is not
 /// itself a universal RGB brightness multiplier.
 const NEUTRAL: u8 = 0x7F;
 
 /// The default retains native A. The optional translucent style uses 500;
-/// simulation visibility, shroud knowledge and stored A bytes stay unchanged.
+/// simulation visibility and shroud knowledge stay unchanged.
 /// The lift also halves the AlphaShapeClass glows, which share the plane with
 /// the shroud.
 const FOG_STRENGTH_MILLI: u32 = 1000;
@@ -64,14 +68,14 @@ pub struct FogDrawOptions {
 /// which frames it selects, [`NO_FRAME`] for none. The first is copied, the
 /// second (FOG.SHP only) blended.
 ///
-/// The A plane is a pure function of these, the lattice size and camera, the
-/// frame set the options select and the frames' bytes. So a fog generation
-/// whose list equals the drawn one, with all else unchanged, needs no redraw;
-/// most ticks change no cell in view.
+/// Once fades settle, equal cells, frame sets, glows and camera give the same
+/// plane. Most ticks can keep it even as fog changes outside the view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct CellBlits {
     origin: [i32; 2],
     frames: [u16; 2],
+    /// Extra light over explored ground, applied to the fog channel only.
+    unit_light: u8,
 }
 
 /// What a composed A plane showed, for [`ShroudBuffer::shows_kept`].
@@ -99,14 +103,14 @@ fn blits_over(
     canvas: [i32; 2],
     blits: &[CellBlits],
     origin: [i32; 2],
-) -> impl Iterator<Item = ([i32; 2], [u16; 2])> + '_ {
+) -> impl Iterator<Item = ([i32; 2], [u16; 2], u8)> + '_ {
     blits
         .iter()
         .map(move |blit| {
             let world = [blit.origin[0] + origin[0], blit.origin[1] + origin[1]];
-            (world, blit.frames)
+            (world, blit.frames, blit.unit_light)
         })
-        .filter(move |([x, y], _)| {
+        .filter(move |([x, y], _, _)| {
             *x < area[2] && x + canvas[0] > area[0] && *y < area[3] && y + canvas[1] > area[1]
         })
 }
@@ -377,7 +381,8 @@ struct ComposeParams {
     target_size: [f32; 2],
     extent: [f32; 2],
     scale: f32,
-    pad: [f32; 3],
+    dim_range: f32,
+    pad: [f32; 2],
 }
 
 /// Instance indices of one cell run: its copies, then its blends.
@@ -430,6 +435,7 @@ struct Compositor {
     cell_layout: wgpu::BindGroupLayout,
     copy: wgpu::RenderPipeline,
     blend: wgpu::RenderPipeline,
+    smooth: wgpu::RenderPipeline,
     glow_layout: wgpu::BindGroupLayout,
     image_layout: wgpu::BindGroupLayout,
     glow: wgpu::RenderPipeline,
@@ -501,7 +507,7 @@ pub fn compose_shader_source() -> &'static str {
 }
 
 impl Compositor {
-    fn new(device: &wgpu::Device) -> Self {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Tactical A composition"),
             source: wgpu::ShaderSource::Wgsl(compose_shader_source().into()),
@@ -553,9 +559,9 @@ impl Compositor {
                     module: &shader,
                     entry_point: Some(fragment),
                     targets: &[Some(wgpu::ColorTargetState {
-                        format: PLANE_FORMAT,
+                        format,
                         blend,
-                        write_mask: wgpu::ColorWrites::RED,
+                        write_mask: wgpu::ColorWrites::RED | wgpu::ColorWrites::GREEN,
                     })],
                     compilation_options: Default::default(),
                 }),
@@ -599,6 +605,16 @@ impl Compositor {
                 alpha: subtract,
             }),
         );
+        let smooth = pipeline(
+            "Translucent fog",
+            &[Some(&cell_layout)],
+            "vs_fog",
+            &wgpu::vertex_attr_array![0 => Sint32x2, 1 => Unorm8x4, 2 => Unorm8x4,
+                3 => Unorm8x4, 4 => Unorm8x4, 5 => Uint8x4],
+            std::mem::size_of::<smooth::Patch>() as u64,
+            "fs_fog",
+            None,
+        );
         let glow = pipeline(
             "AlphaShape glow (421350)",
             &[Some(&glow_layout), Some(&image_layout)],
@@ -612,6 +628,7 @@ impl Compositor {
             cell_layout,
             copy,
             blend,
+            smooth,
             glow_layout,
             image_layout,
             glow,
@@ -646,9 +663,12 @@ impl Compositor {
         frames: &mut FrameAtlas,
         blits: &[CellBlits],
         clear: bool,
+        fog: Option<&smooth::SmoothFog>,
     ) {
+        let patches = fog.map(|fog| fog.patches.as_slice());
         self.cells.clear();
         self.runs.clear();
+        let blits = if patches.is_some() { &[] } else { blits };
         let any_blend = blits.iter().any(|blit| frames.has(blit.frames[1]));
         let mut start = 0;
         while start < blits.len() {
@@ -693,7 +713,8 @@ impl Compositor {
                 target_size: layout.size.map(|v| v as f32),
                 extent: frames.canvas.map(|v| v as f32),
                 scale: layout.scale,
-                pad: [0.0; 3],
+                dim_range: fog.map_or(1.0, smooth::SmoothFog::dim_range),
+                pad: [0.0; 2],
             }),
         );
         let binding = frames.binding.get_or_insert_with(|| {
@@ -716,7 +737,10 @@ impl Compositor {
             device,
             queue,
             "Shroud cell blits",
-            bytemuck::cast_slice(&self.cells),
+            match patches {
+                Some(patches) => bytemuck::cast_slice(patches),
+                None => bytemuck::cast_slice(&self.cells),
+            },
         );
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Tactical A cells"),
@@ -744,6 +768,14 @@ impl Compositor {
             multiview_mask: None,
         });
         pass.set_bind_group(0, &*binding, &[]);
+        if let Some(patches) = patches {
+            if !patches.is_empty() {
+                pass.set_pipeline(&self.smooth);
+                pass.set_vertex_buffer(0, instances.slice(..));
+                pass.draw(0..4, 0..patches.len() as u32);
+            }
+            return;
+        }
         for run in &self.runs {
             for (pipeline, range) in [(&self.copy, &run.copies), (&self.blend, &run.blends)] {
                 if range.is_empty() {
@@ -837,6 +869,7 @@ impl Compositor {
                     current[1].max(extent[1]) as u32,
                 ],
                 wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                plane.format(),
             ));
         }
         let scratch = self.scratch.as_ref().expect("allocated above");
@@ -847,7 +880,8 @@ impl Compositor {
                 target_size: [scratch.width() as f32, scratch.height() as f32],
                 extent: [0.0; 2],
                 scale: layout.scale,
-                pad: [0.0; 3],
+                dim_range: 1.0,
+                pad: [0.0; 2],
             }),
         );
         if self
@@ -1030,12 +1064,16 @@ fn glow_rect(
 }
 
 const PLANE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+// Smooth fog shares the original light byte with a second channel for
+// explored fog. All other views keep the single-channel allocation.
+const FOG_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg8Unorm;
 
 fn create_plane_texture(
     device: &wgpu::Device,
     label: &'static str,
     [width, height]: [u32; 2],
     usage: wgpu::TextureUsages,
+    format: wgpu::TextureFormat,
 ) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         texture_binding_view_dimension: None,
@@ -1048,7 +1086,7 @@ fn create_plane_texture(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: PLANE_FORMAT,
+        format,
         usage,
         view_formats: &[],
     })
@@ -1056,7 +1094,11 @@ fn create_plane_texture(
 
 /// The live plane: sampled by every A reader, composed in place, glows copied
 /// back into it, and read back by diagnostics.
-fn create_a_plane(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
+fn create_a_plane(
+    device: &wgpu::Device,
+    size: [u32; 2],
+    format: wgpu::TextureFormat,
+) -> wgpu::Texture {
     create_plane_texture(
         device,
         "Shroud ABuffer Texture",
@@ -1065,7 +1107,23 @@ fn create_a_plane(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
             | wgpu::TextureUsages::RENDER_ATTACHMENT
             | wgpu::TextureUsages::COPY_DST
             | wgpu::TextureUsages::COPY_SRC,
+        format,
     )
+}
+
+/// A texture can be sampled before the first draw using its new format
+/// is submitted. Both layouts start at neutral light with no mist.
+fn initialize_a_plane(queue: &wgpu::Queue, texture: &wgpu::Texture) {
+    let size = [texture.width(), texture.height()];
+    let count = size[0] as usize * size[1] as usize;
+    let write = |stride, bytes: &[u8]| {
+        crate::render::atlas_growth::write_texels(queue, texture, [0, 0], size, stride, bytes);
+    };
+    if texture.format() == FOG_FORMAT {
+        write(2, bytemuck::cast_slice(&vec![[NEUTRAL, 0]; count]));
+    } else {
+        write(1, &vec![NEUTRAL; count]);
+    }
 }
 
 /// The authoritative A plane on the GPU and its source origin. Derived
@@ -1075,16 +1133,19 @@ pub struct ShroudBuffer {
     /// GPU extent and texels per world pixel. Cell queries always use the
     /// entire visible world, even when the texture is screen-sized.
     layout: PlaneLayout,
-    /// GPU R8 plane. Native clear is 0x7F; stock unrevealed SHROUD stores
+    /// The red channel holds A. Native clear is 0x7F; stock unrevealed SHROUD stores
     /// 0x02. These are palette-row inputs.
     texture: wgpu::Texture,
     view: wgpu::TextureView,
-    /// World-pixel origin of the GPU A lattice, updated with each rebuild.
+    /// The camera and mist occupy independent blocks in the same uniform.
     source_uniform: wgpu::Buffer,
     /// SHROUD.SHP bytes, recreated only with the source frame set.
     frames: FrameAtlas,
     /// FOG.SHP is a second source for the same A plane, not an RGB overlay.
     fog_frames: FrameAtlas,
+    smooth: Option<smooth::SmoothFog>,
+    presentation_ms: u64,
+    mist_step: u64,
     compositor: Option<Compositor>,
     /// Region left visible by the opaque map border, in world pixels.
     world_clip: Option<[i32; 4]>,
@@ -1094,7 +1155,7 @@ pub struct ShroudBuffer {
     last_cam_y: f32,
     /// Cached fog generation for change detection.
     last_fog_gen: u64,
-    /// Advances whenever what the plane shows may change.
+    /// Advances when the plane or its shading changes.
     generation: u64,
     /// The same fog generation can be sampled for a different local viewer.
     last_owner: Option<InternedId>,
@@ -1124,7 +1185,7 @@ pub struct ShroudBuffer {
     /// A resize, new frames or a load leaves the plane unproven by
     /// `drawn_blits`; the next rebuild redraws whatever it collects.
     redraw_required: bool,
-    /// Counts the compositions `drawn_blits` alone does not describe.
+    /// Counts changes to retained shading that `drawn_blits` alone cannot describe.
     epoch: u64,
 }
 
@@ -1254,16 +1315,8 @@ impl ShroudBuffer {
         let [screen_w, screen_h] = screen_size;
         let [map_width, map_height] = map_size;
         let size = screen_size.map(|v| v.max(1));
-        let texture = create_a_plane(device, size);
-        // Readers may sample before the first rebuild composes the plane.
-        crate::render::atlas_growth::write_texels(
-            queue,
-            &texture,
-            [0, 0],
-            size,
-            1,
-            &vec![NEUTRAL; size[0] as usize * size[1] as usize],
-        );
+        let texture = create_a_plane(device, size, PLANE_FORMAT);
+        initialize_a_plane(queue, &texture);
         let view = texture.create_view(&Default::default());
         let source_uniform = source_uniform(device, [0.0; 2], 1.0, FOG_STRENGTH_MILLI);
         Self {
@@ -1273,6 +1326,9 @@ impl ShroudBuffer {
             source_uniform,
             frames: FrameAtlas::new(device, queue, frame_pixels, canvas_size),
             fog_frames: FrameAtlas::new(device, queue, Vec::new(), [0, 0]),
+            smooth: None,
+            presentation_ms: 0,
+            mist_step: 0,
             compositor: None,
             world_clip: None,
             last_cam_x: f32::NAN,
@@ -1297,12 +1353,13 @@ impl ShroudBuffer {
         }
     }
 
-    /// Apply the local graphics preference through this A source's uniform.
-    /// Every reader's WGSL lifts the stored bytes with the same strength.
+    /// Every reader lifts the stored bytes with the same strength. The
+    /// translucent style also enables smooth discovery under FogOfWar.
     pub fn set_translucent_fog(&mut self, queue: &wgpu::Queue, enabled: bool) {
         let strength = if enabled { 500 } else { FOG_STRENGTH_MILLI };
         if self.fog_strength_milli != strength {
             self.fog_strength_milli = strength;
+            self.mark_stale();
             self.generation += 1;
             self.write_source_uniform(queue);
         }
@@ -1317,8 +1374,20 @@ impl ShroudBuffer {
         pixels: Vec<Vec<u8>>,
         canvas: [u32; 2],
     ) {
+        self.smooth = smooth::SmoothFog::new(&pixels, canvas);
         self.fog_frames = FrameAtlas::new(device, queue, pixels, canvas);
+        if !self.fog_frames.cells_disjoint || self.fog_frames.count < 16 {
+            self.smooth = None;
+        }
         self.mark_stale();
+    }
+
+    fn smooth_enabled(&self, options: FogDrawOptions) -> bool {
+        options.fog_of_war && self.fog_strength_milli != FOG_STRENGTH_MILLI && self.smooth.is_some()
+    }
+
+    pub fn is_fading(&self) -> bool {
+        self.smooth.as_ref().is_some_and(|fog| fog.moving)
     }
 
     /// The map can expand or contract even while the camera stands still.
@@ -1326,7 +1395,7 @@ impl ShroudBuffer {
     pub fn set_world_clip(&mut self, area: Option<[i32; 4]>) {
         if self.world_clip != area {
             self.world_clip = area;
-            self.mark_stale();
+            self.invalidate_plane();
         }
     }
 
@@ -1337,7 +1406,7 @@ impl ShroudBuffer {
         self.next_alpha_shapes.extend(shapes);
         if self.next_alpha_shapes != self.alpha_shapes {
             std::mem::swap(&mut self.next_alpha_shapes, &mut self.alpha_shapes);
-            self.mark_stale();
+            self.invalidate_plane();
         }
     }
 
@@ -1345,6 +1414,13 @@ impl ShroudBuffer {
     /// generation (F10): the view-cache generation restarts from zero after a
     /// load, so an equal counter value no longer proves an unchanged view.
     pub fn mark_stale(&mut self) {
+        if let Some(fog) = &mut self.smooth {
+            fog.reset();
+        }
+        self.invalidate_plane();
+    }
+
+    fn invalidate_plane(&mut self) {
         self.last_fog_gen = u64::MAX;
         self.redraw_required = true;
     }
@@ -1369,21 +1445,37 @@ impl ShroudBuffer {
         zoom: f32,
         native_cells: Option<&NativeCellQuery<'_>>,
         fog_options: FogDrawOptions,
+        presentation_ms: u64,
     ) -> bool {
         // Keep native samples at ordinary distances. At overview distances
         // draw the same cell list directly onto the camera's pixel grid.
         // Clipping the world to the texture limit would reveal its far edge.
         let screen = [screen_w, screen_h];
         let layout = PlaneLayout::for_view(screen, zoom, device.limits().max_texture_dimension_2d);
-        if layout.size != self.layout.size {
-            self.texture = create_a_plane(device, layout.size);
+        let format = if self.smooth_enabled(fog_options) {
+            FOG_FORMAT
+        } else {
+            PLANE_FORMAT
+        };
+        let format_changed = self.texture.format() != format;
+        if format_changed {
+            self.compositor = None;
+            self.frames.binding = None;
+            self.fog_frames.binding = None;
+            self.invalidate_plane();
+        }
+        if layout.size != self.layout.size || format_changed {
+            self.texture = create_a_plane(device, layout.size, format);
+            if format_changed {
+                initialize_a_plane(queue, &self.texture);
+            }
             self.view = self.texture.create_view(&Default::default());
         }
         if layout != self.layout || screen != [self.last_screen_w, self.last_screen_h] {
             self.layout = layout;
             self.last_screen_w = screen_w;
             self.last_screen_h = screen_h;
-            self.mark_stale();
+            self.invalidate_plane();
         }
 
         // At screen resolution use the rounded camera uploaded to world
@@ -1395,12 +1487,23 @@ impl ShroudBuffer {
                 v.round()
             }
         });
-        let same_view = self.last_owner == Some(owner)
-            && self.last_fog_options == fog_options
+        if self.last_owner != Some(owner)
+            || self.last_fog_options != fog_options
+            || presentation_ms < self.presentation_ms
+        {
+            self.mark_stale();
+        }
+        // Count time since the last draw, including draws that reused a
+        // settled plane. Idle time must not consume the next transition.
+        let elapsed = presentation_ms.saturating_sub(self.presentation_ms);
+        self.presentation_ms = presentation_ms;
+        let advancing = self.is_fading() && elapsed != 0;
+        let same_view = !self.redraw_required
             && cam_x_r == self.last_cam_x
             && cam_y_r == self.last_cam_y
             && (zoom - self.last_zoom).abs() < 1e-6;
-        if same_view && fog.view_generation() == self.last_fog_gen {
+        let reuse_blits = same_view && fog.view_generation() == self.last_fog_gen;
+        if reuse_blits && !advancing {
             return false;
         }
         self.last_fog_gen = fog.view_generation();
@@ -1410,13 +1513,28 @@ impl ShroudBuffer {
         self.last_cam_y = cam_y_r;
         self.last_zoom = zoom;
 
-        let mut blits = std::mem::take(&mut self.next_blits);
-        self.collect_blits(fog, owner, native_cells, fog_options, &mut blits);
-        if same_view && !self.redraw_required && blits == self.drawn_blits {
-            self.next_blits = blits;
-            return false;
+        if !reuse_blits {
+            let mut blits = std::mem::take(&mut self.next_blits);
+            self.collect_blits(fog, owner, native_cells, fog_options, &mut blits);
+            if same_view && !advancing && blits == self.drawn_blits {
+                self.next_blits = blits;
+                return false;
+            }
+            self.next_blits = std::mem::replace(&mut self.drawn_blits, blits);
         }
-        self.next_blits = std::mem::replace(&mut self.drawn_blits, blits);
+        let camera = self.world_origin();
+        let mut changed = self.redraw_required;
+        if self.smooth_enabled(fog_options)
+            && let Some(smooth) = self.smooth.as_mut()
+        {
+            // Invalidate retained terrain through the final moving frame.
+            changed |= smooth.moving;
+            smooth.update(&self.drawn_blits, camera, elapsed);
+            changed |= smooth.moving;
+        }
+        self.epoch += u64::from(changed);
+        self.redraw_required = false;
+
         // Debug: compose on an own submission and save the plane as a
         // grayscale PNG when RA2_DUMP_SHROUD names a path. Diagnostic only —
         // no gamemd counterpart.
@@ -1445,17 +1563,40 @@ impl ShroudBuffer {
         true
     }
 
+    /// Call after composing the current view. Only the fine folds drift.
+    /// Refresh retained terrain without rebuilding sight or restarting a fade.
+    pub fn animate_mist(&mut self, queue: &wgpu::Queue, enabled: bool) {
+        let step = if enabled
+            && self.smooth_enabled(self.last_fog_options)
+            && self.smooth.as_ref().is_some_and(|fog| fog.has_dense_mist)
+        {
+            self.presentation_ms / MIST_STEP_MS
+        } else {
+            0
+        };
+        if step != self.mist_step {
+            self.mist_step = step;
+            self.generation += 1;
+            self.epoch += 1;
+            queue.write_buffer(
+                &self.source_uniform,
+                std::mem::offset_of!(SourceUniform, mist_drift) as u64,
+                bytemuck::bytes_of(&mist_drift(step)),
+            );
+        }
+    }
+
     fn write_source_uniform(&self, queue: &wgpu::Queue) {
         let origin =
             [self.last_cam_x, self.last_cam_y].map(|v| if v.is_finite() { v } else { 0.0 });
         queue.write_buffer(
             &self.source_uniform,
             0,
-            bytemuck::bytes_of(&SourceUniform::new(
+            bytemuck::bytes_of(&PlaneUniform {
                 origin,
-                self.layout.scale,
-                self.fog_strength_milli,
-            )),
+                scale: self.layout.scale,
+                fog_strength_milli: self.fog_strength_milli,
+            }),
         );
     }
 
@@ -1495,8 +1636,12 @@ impl ShroudBuffer {
         else {
             return;
         };
-        let right = left.saturating_add(width);
-        let bottom = top.saturating_add(height);
+        let smooth = self.smooth_enabled(fog_options);
+        let [mx, my] = if smooth { smooth::MARGIN } else { [0, 0] };
+        let right = left.saturating_add(width).saturating_add(mx);
+        let bottom = top.saturating_add(height).saturating_add(my);
+        let left = left.saturating_sub(mx);
+        let top = top.saturating_sub(my);
         // A frame index past the set selects nothing, as a missing frame does.
         let frame = |index: usize| u16::try_from(index).unwrap_or(NO_FRAME);
         let canvas = [
@@ -1546,6 +1691,7 @@ impl ShroudBuffer {
                     blits.push(CellBlits {
                         origin: [vx, vy],
                         frames: [FULL_SHROUD_FRAME, edge],
+                        unit_light: 0,
                     });
                     continue;
                 }
@@ -1574,6 +1720,15 @@ impl ShroudBuffer {
                     blits.push(CellBlits {
                         origin: [vx, vy],
                         frames,
+                        // No lift on an edge of unexplored ground or a gap.
+                        unit_light: if smooth
+                            && frames[0] == 0
+                            && !fog_options.current_house_defeated
+                        {
+                            fog.unit_fog_light(owner, rx, ry)
+                        } else {
+                            0
+                        },
                     });
                 }
             }
@@ -1591,13 +1746,32 @@ impl ShroudBuffer {
         fog_options: FogDrawOptions,
     ) {
         self.generation += 1;
-        self.compose_cells(device, queue, encoder, fog_options, true);
+        let fog = self
+            .smooth
+            .as_ref()
+            .filter(|_| self.smooth_enabled(fog_options));
+        let frames = if fog_options.fog_of_war {
+            &mut self.fog_frames
+        } else {
+            &mut self.frames
+        };
+        let compositor = self
+            .compositor
+            .get_or_insert_with(|| Compositor::new(device, self.texture.format()));
+        compositor.encode_cells(
+            device,
+            queue,
+            encoder,
+            &self.view,
+            self.layout,
+            frames,
+            &self.drawn_blits,
+            true,
+            fog,
+        );
         // `AlphaShapeClass::DrawAll_NoMask @ 0x00421350` follows the cell
         // loop (`0x006D754C`), over the same pass rectangle.
         let camera = [self.last_cam_x as i32, self.last_cam_y as i32];
-        let compositor = self
-            .compositor
-            .get_or_insert_with(|| Compositor::new(device));
         compositor.encode_glows(
             device,
             queue,
@@ -1610,44 +1784,12 @@ impl ShroudBuffer {
         );
     }
 
-    /// The cell half of [`Self::compose`]. Without `clear` it draws over the
-    /// plane's current bytes, as the native leaf comparisons need.
-    fn compose_cells(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        fog_options: FogDrawOptions,
-        clear: bool,
-    ) {
-        self.epoch += u64::from(self.redraw_required);
-        self.redraw_required = false;
-        let frames = if fog_options.fog_of_war {
-            &mut self.fog_frames
-        } else {
-            &mut self.frames
-        };
-        self.compositor
-            .get_or_insert_with(|| Compositor::new(device))
-            .encode_cells(
-                device,
-                queue,
-                encoder,
-                &self.view,
-                self.layout,
-                frames,
-                &self.drawn_blits,
-                clear,
-            );
-    }
-
-    /// Read-only GPU source. The view stays stable until a resize; the uniform
-    /// holds the world origin and sampling scale from the last rebuild.
-    /// A number that changes whenever what the plane shows may change.
+    /// Key for the terrain cache, including the current mist shading.
     pub fn generation(&self) -> u64 {
         self.generation
     }
 
+    /// The light and mist mask plus the current projection and drift.
     pub fn gpu_source(&self) -> (&wgpu::TextureView, &wgpu::Buffer) {
         (&self.view, &self.source_uniform)
     }
@@ -1667,9 +1809,7 @@ impl ShroudBuffer {
     }
 
     /// Whether every pixel in the world rect `area` (left, top, right,
-    /// bottom) reads the A it read when `kept` was recorded. A pixel's A is a
-    /// pure function of the blits over it, the frames they select and what
-    /// `epoch` counts.
+    /// bottom) still has the light and mist it had when `kept` was recorded.
     pub fn shows_kept(&self, kept: &KeptPlane, area: [i32; 4]) -> bool {
         let frames = if self.last_fog_options.fog_of_war {
             &self.fog_frames
@@ -1677,6 +1817,17 @@ impl ShroudBuffer {
             &self.frames
         };
         let canvas = frames.canvas.map(|side| side as i32);
+        let area = if self.smooth_enabled(self.last_fog_options) {
+            let [mx, my] = smooth::MARGIN;
+            [
+                area[0].saturating_sub(mx),
+                area[1].saturating_sub(my),
+                area[2].saturating_add(mx),
+                area[3].saturating_add(my),
+            ]
+        } else {
+            area
+        };
         // A change of camera can move the sampling grid within a cell.
         self.layout.scale == 1.0
             && !self.redraw_required
@@ -1764,13 +1915,14 @@ impl ShroudBuffer {
             zoom,
             native_cells,
             fog_options,
+            0,
         );
         let _ = queue.submit([encoder.finish()]);
         rebuilt
     }
 
-    /// The plane's raw bytes over a rectangle, after every submitted
-    /// composition: a synchronous readback for diagnostics and tests.
+    /// Read only the raw light bytes, including when the GPU also stores
+    /// a mist mask. Synchronous, for diagnostics and tests.
     pub fn read_plane(
         &self,
         device: &wgpu::Device,
@@ -1778,16 +1930,24 @@ impl ShroudBuffer {
         origin: [u32; 2],
         size: [u32; 2],
     ) -> Result<Vec<u8>, crate::render::frame_readback::FrameReadbackError> {
+        use crate::render::frame_readback::PendingTextureReadback;
         let mut encoder = device.create_command_encoder(&Default::default());
-        let pending = crate::render::frame_readback::PendingTextureReadback::encode_r8(
-            device,
-            &mut encoder,
-            &self.texture,
-            origin,
-            size,
-        )?;
+        let interleaved = self.texture.format() == FOG_FORMAT;
+        let encode = if interleaved {
+            PendingTextureReadback::encode_rg8
+        } else {
+            PendingTextureReadback::encode_r8
+        };
+        let pending = encode(device, &mut encoder, &self.texture, origin, size)?;
         let submission = queue.submit([encoder.finish()]);
-        pending.finish(device, submission, std::time::Duration::from_secs(30))
+        let mut bytes = pending.finish(device, submission, std::time::Duration::from_secs(30))?;
+        if interleaved {
+            for i in 0..bytes.len() / 2 {
+                bytes[i] = bytes[2 * i];
+            }
+            bytes.truncate(bytes.len() / 2);
+        }
+        Ok(bytes)
     }
 
     /// The A a world pixel holds as the world blitters read it, after every
@@ -1840,6 +2000,41 @@ mod tests {
     use crate::sim::vision::apply_gap_generators;
 
     #[test]
+    fn mist_drift_is_continuous_across_both_periods_and_long_sessions() {
+        let cycle = 76 * 49 * 1000 / MIST_STEP_MS;
+        assert_eq!(mist_drift(0), [0.0; 4]);
+        assert_eq!(mist_drift(cycle), mist_drift(0));
+        assert_eq!(mist_drift(u64::MAX), mist_drift(u64::MAX % cycle));
+        let mut previous = mist_drift(0);
+        for step in 1..=cycle {
+            let next = mist_drift(step);
+            for (a, b) in previous.into_iter().zip(next) {
+                assert!((b - a).abs() < 0.004, "jump at step {step}");
+            }
+            previous = next;
+        }
+    }
+
+    #[test]
+    fn tactical_source_has_independently_writable_plane_and_mist_blocks() {
+        let module =
+            naga::front::wgsl::parse_str(crate::render::tactical_shader::A_SOURCE).unwrap();
+        let (_, source) = module
+            .types
+            .iter()
+            .find(|(_, ty)| ty.name.as_deref() == Some("TacticalASource"))
+            .unwrap();
+        let naga::TypeInner::Struct { members, span } = &source.inner else {
+            panic!("expected a uniform struct");
+        };
+        assert_eq!(*span as usize, std::mem::size_of::<SourceUniform>());
+        assert_eq!(span % 16, 0);
+        let offset = std::mem::offset_of!(SourceUniform, mist_drift);
+        assert_eq!(members[3].offset as usize, offset);
+        assert_eq!(std::mem::size_of::<PlaneUniform>(), offset);
+    }
+
+    #[test]
     fn shroud_composition_uniform_matches_rust_and_webgl() {
         let module = naga::front::wgsl::parse_str(compose_shader_source()).expect("shroud shader");
         let (_, params) = module
@@ -1855,6 +2050,10 @@ mod tests {
         assert_eq!(
             members[2].offset as usize,
             std::mem::offset_of!(ComposeParams, scale)
+        );
+        assert_eq!(
+            members[3].offset as usize,
+            std::mem::offset_of!(ComposeParams, dim_range)
         );
     }
 
@@ -1875,6 +2074,7 @@ mod tests {
         let blit = |x, y, frame| CellBlits {
             origin: [x, y],
             frames: [frame, NO_FRAME],
+            unit_light: 0,
         };
         // Cells 60x30; the area ends at world (130, 110).
         let area = [0, 0, 130, 110];
@@ -2106,22 +2306,36 @@ pub fn extract_shp_brightness(shp: &crate::assets::shp_file::ShpFile) -> (Vec<Ve
     (all_frames, canvas_w, canvas_h)
 }
 
+// At most 0.16 world pixels of horizontal fold travel between updates.
+const MIST_STEP_MS: u64 = 125;
+
+// Two smooth, closed paths in the isometric noise lattice. Reduce time
+// before conversion so long sessions retain the same subpixel precision.
+fn mist_drift(step: u64) -> [f32; 4] {
+    let phase = |seconds: u64| {
+        let steps = seconds * (1000 / MIST_STEP_MS);
+        (std::f32::consts::TAU * (step % steps) as f32 / steps as f32).sin_cos()
+    };
+    let (x, y) = phase(76);
+    let (u, v) = phase(49);
+    [0.37 * x, 0.32 * (y - 1.0), 0.13 * (v - 1.0), -0.16 * u]
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct SourceUniform {
+struct PlaneUniform {
     origin: [f32; 2],
     scale: f32,
     fog_strength_milli: u32,
 }
-impl SourceUniform {
-    fn new(origin: [f32; 2], scale: f32, fog_strength_milli: u32) -> Self {
-        Self {
-            origin,
-            scale,
-            fog_strength_milli,
-        }
-    }
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct SourceUniform {
+    plane: PlaneUniform,
+    mist_drift: [f32; 4],
 }
+
 fn source_uniform(
     device: &wgpu::Device,
     origin: [f32; 2],
@@ -2130,7 +2344,14 @@ fn source_uniform(
 ) -> wgpu::Buffer {
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("Tactical A source origin"),
-        contents: bytemuck::bytes_of(&SourceUniform::new(origin, scale, fog_strength_milli)),
+        contents: bytemuck::bytes_of(&SourceUniform {
+            plane: PlaneUniform {
+                origin,
+                scale,
+                fog_strength_milli,
+            },
+            mist_drift: [0.0; 4],
+        }),
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
     })
 }
@@ -2147,12 +2368,33 @@ pub fn neutral_gpu_source(
         "Neutral tactical A",
         [1, 1],
         wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        PLANE_FORMAT,
     );
     crate::render::atlas_growth::write_texels(queue, &texture, [0, 0], [1, 1], 1, &[NEUTRAL]);
     (
         texture.create_view(&Default::default()),
         source_uniform(device, [0.0; 2], 0.0, 1000),
     )
+}
+
+/// Solid light and dim diamonds with the same non-overlapping canvas as the game.
+#[cfg(all(test, tests_render_s_z))]
+pub(super) fn test_fog_diamonds() -> Vec<Vec<u8>> {
+    (0..16)
+        .map(|frame| {
+            (0..1800)
+                .map(|i: i32| {
+                    if (2 * (i % 60) - 59).abs() + 2 * (2 * (i / 60) - 29).abs() > 59 {
+                        TRANSPARENT
+                    } else if frame == 0 {
+                        NEUTRAL
+                    } else {
+                        66
+                    }
+                })
+                .collect()
+        })
+        .collect()
 }
 
 #[cfg(all(test, tests_render_s_z))]

@@ -386,6 +386,9 @@ impl MatchSession {
             launch.opponents.clear();
             launch.ai_player_count = 0;
             launch.use_live_house_rows();
+        } else {
+            // Every peer freezes the host's choice before loading or recording.
+            launch.options.apply_fog_start();
         }
         let startup = crate::app::match_bootstrap::PreparedNetworkStartup::new(
             launch,
@@ -510,16 +513,23 @@ impl MatchSession {
     }
 
     /// One in-battle chat packet to `recipients`.
-    pub fn request_chat(&mut self, recipients: Vec<usize>, text: String) {
+    pub fn request_chat(
+        &mut self,
+        recipients: Vec<usize>,
+        text: String,
+        scope: crate::net::lan_messages::ingame::ChatScope,
+    ) {
         if let Some(network) = self.network.as_mut()
             && matches!(
                 network.phase,
                 NetworkPhase::Frozen { .. } | NetworkPhase::CooperativeRound { .. }
             )
         {
-            network
-                .send_requests
-                .push(NetworkSendRequest::Chat { recipients, text });
+            network.send_requests.push(NetworkSendRequest::Chat {
+                recipients,
+                text,
+                scope,
+            });
         }
     }
 

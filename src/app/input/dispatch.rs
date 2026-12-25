@@ -69,8 +69,8 @@ use unit_orders::{
     queue_stop_orders,
 };
 pub use unit_orders::{
-    queue_deploy_undeploy_for_selected, queue_guard_for_selected, queue_scatter_for_selected,
-    queue_stop_for_selected,
+    Deployment, panel_deployment, queue_deploy_undeploy_for_selected, queue_guard_for_selected,
+    queue_scatter_for_selected, queue_stop_for_selected, stop_qualifies,
 };
 
 #[path = "selection_navigation.rs"]

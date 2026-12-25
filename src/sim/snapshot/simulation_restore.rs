@@ -195,6 +195,7 @@ impl Simulation {
         // no module code runs.
         self.restore_ext_modules_after_load()
             .map_err(SnapshotRestoreError::ExtModule)?;
+        self.restore_fuel_speed();
         for (_, entity) in self.substrate.entities.iter_sorted() {
             if !entity.seldom.type_facts.foundation().valid() {
                 return Err(SnapshotRestoreError::InvalidFoundation {

@@ -24,6 +24,55 @@ and never change your original game installation.
 
 ---
 
+<a id="try-the-trade-center-mod"></a>
+## Try VERA20k Extended
+
+Open **Options → Mods**, choose **VERA20k Extended** and press **Use This Mod**.
+Start a local skirmish with any faction. Select a unit to open its command
+panel. Select several types to see the commands they share. Click a portrait to
+select just that type.
+
+After building a War Factory, put down a powered **Oil Refinery** ($1,500)
+and train a **Fuel Truck** ($600). Leave room by the two front edges. The
+truck starts empty and parks beside the refinery to load. Each captured
+Oil Derrick boosts production by 50%, up to two. The refinery works without one.
+
+Leave trucks on **Auto** to visit vehicles at 90% fuel or less, or select
+**Hold** to supply passing vehicles from one spot. Click the amber low-fuel
+warning to select vehicles at 20% or less. Parked vehicles burn 30% of their
+cruising rate. An empty tank cuts speed to a quarter until a refill.
+
+Build an Allied War Factory and a Battle Lab to produce **Firefinder** for $900.
+This unarmed scout uses the same command panel as other vehicles.
+
+With **Fog of War** on, a powered Allied Spy Satellite Uplink reveals a
+different strip of terrain each game minute. Each spot stays visible for
+six seconds. Losing power interrupts the pass.
+
+Build a power plant, an Ore Refinery and an Airforce Command HQ. The **Treasury**
+then appears on the buildings tab. It costs $1,500, uses 25 power and has 750 HP
+with steel armour. Only Allied countries can build one.
+
+Select your Treasury to open the bond market. Drag the drawer up to
+open a floating window, or drag its title bar back to the command bar to dock it.
+Use **Market** to lend or borrow and **Holdings** to sell a bond or repay a loan.
+You can hold six contracts. They stay with you if the bank is sold or captured.
+
+The fixed rate applies for the entire term. **None** in the floating column
+means fixed only. A number, including **+0.0%**, adds the current market rate
+to the fixed rate. That part can change during the term. Both rates are per
+game minute on face value. The price of a fixed bond generally rises when
+market rates fall. Holding it to maturity returns its face value.
+
+Choose **No mod** to return to the original game. The game installs the release copy
+in `Mods/VERA20kExtended` once. It leaves existing copies of Extended and the
+older `Mods/BullionVault` installation alone.
+
+To restore a deleted copy, choose **Open Mods Folder**, then quit the game. Show hidden
+files in that folder, remove only `.VERA20kExtended.installed`, and start the game again.
+You can also import the release ZIP directly with **Add Mod**.
+See [the mod source and build instructions](https://github.com/YuriPlanet/vera20k/tree/main/tools/bullion_vault).
+
 ## Quick start: make your first mod
 
 The fastest way to start is **New Mod** inside the game. It copies the original game's core
@@ -195,7 +244,7 @@ folder — so any mod made to drop into a YR install works from its own folder h
 | `mod.ini` | Optional display metadata, custom INI/archive filenames, and `[Extensions]` requirements. See [`mod.ini`](#modini). |
 | `strings.ini`, `strings.<language>.ini` | Overrides individual game texts without replacing `ra2md.csf`. Client-only. See [Changing the game's text](#changing-the-games-text). |
 | `veraui.ini` | Custom match HUD layout and `[VeraStatus]` unit overlays. Client-only. See [interface layout](interface-layout.md). |
-| `veraprofile.json` | Optional recommended [Play Profile](play-profiles.md#mod-shipped-play-profiles) (Skirmish menu visibility, rules, HUD, and visual defaults) automatically activated when the mod launches and reverted when returning to vanilla. Client-only. |
+| `veraprofile.json` | Legacy [Play Profile](play-profiles.md). The game ignores this file when loading a mod. |
 | Modern media (`.png`/`.webp`, `.glb`, `.opus`, `.webm`) | Replaces classic sprites, models, audio, and fullscreen/radar movies. See [Art, 3D models, audio, movies, and UI](#art-3d-models-audio-movies-and-ui). |
 | `hd_art/pack/` | Client-only 2x/4x HD battlefield and sidebar art pack. See [HD art](hd-art.md). |
 | `widescreen/` | Widescreen menu, loading, and score screen PNGs. See [widescreen pictures](widescreen.md). |
@@ -313,11 +362,10 @@ Key things VERA20k adds for rules and AI modders:
 - **Computer opponents** use your mod’s AI scripts at Easy, Medium and Brutal.
   Selecting [VERA AI](vera-ai.md#which-rules-apply) explicitly starts the adaptive
   commander. The legacy `[General] VeraAI=` setting only affects historical controllers.
-- **INI directives (`[#include]` and `$Inherits`):** When Ares is active at startup (via
-  `ares.mix`, `mod.ini` `[Extensions] Ares=yes`, or Ares set to **On**), you can modularize
-  large INIs with `[#include]` and `$Inherits` section inheritance, and debug expansions with
-  `asset ini-expand`. (In non-Ares games, those directives are ignored; Phobos `[$Include]`
-  is not enabled yet.) See [INI directives](ini-directives.md).
+- **INI directives** let a mod extend the player's own files. Every build supports
+  `[$Include]` and `$Inherits=`. VERA20k Extended lists `rulesmd.ini` first and its own
+  `vault-rules.ini` second so the bank can use the existing rules. When Ares is active,
+  `[#include]` works in documents without `[$Include]`. See [INI directives](ini-directives.md).
 - **Large-map & AI rules keys:**
   - `[General] AINearestEnemy=yes` — makes free-for-all AI pick the nearest enemy instead of
     ganging up on the human player ([ai-nearest-enemy.md](ai-nearest-enemy.md)).
@@ -550,6 +598,15 @@ Needs=0.4.8
   required version in the Mods menu (disabling **Use This Mod**), and if already configured in
   `VERA.INI`, explains why and starts unmodded. Leave it out unless your mod depends on a
   newer engine feature.
+
+Mods can turn on the Unit Command Panel in `mod.ini`. It follows the selected
+mod even if you rename its folder. It defaults to off. An explicit
+`UnitCommandPanel` setting in `[VERA]` in `VERA.INI` takes precedence.
+
+```ini
+[HUD]
+UnitCommandPanel=yes
+```
 
 To use custom INI/catalog filenames, archive prefixes, or startup extension requirements, add
 loading sections (these fictional names show the format; your mod must supply the named files):

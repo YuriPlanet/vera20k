@@ -50,6 +50,8 @@ use vera20k_rules::test_fixture;
 #[path = ".."]
 pub mod sim {
     pub mod ai_buildable;
+    #[path = "base/ai_observation.rs"]
+    pub mod ai_observation;
     pub mod base_plan;
     pub mod cell_map;
     #[path = "base/commander_state.rs"]

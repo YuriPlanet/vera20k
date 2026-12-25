@@ -375,7 +375,13 @@ fn property_names_are_unique_ignoring_case() {
 /// them: properties are only ever appended.
 #[test]
 fn bot_seat_properties_keep_their_appendix_ids() {
-    let names = ["BotStatus", "BotSeat", "BotFile", "BotDigest", "BotFrameOps"];
+    let names = [
+        "BotStatus",
+        "BotSeat",
+        "BotFile",
+        "BotDigest",
+        "BotFrameOps",
+    ];
     for (id, name) in (243..).zip(names) {
         assert_eq!(crate::property_id(name), Some(id), "{name}");
     }
@@ -386,7 +392,13 @@ fn turret_properties_keep_their_appendix_ids() {
     for (id, name) in (248..).zip(["TurretIdleFacing", "TurretTurnLimit"]) {
         assert_eq!(crate::property_id(name), Some(id), "{name}");
     }
-    assert_eq!(crate::PROPERTIES.len(), 250);
+}
+
+#[test]
+fn client_drag_properties_follow_the_turret_properties() {
+    assert_eq!(crate::property_id("Draggable"), Some(250));
+    assert_eq!(crate::property_id("ArtFit"), Some(251));
+    assert_eq!(crate::PROPERTIES.len(), 252);
 }
 
 #[test]

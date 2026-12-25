@@ -2099,6 +2099,7 @@ fn structure_ai_tail(
         &sim.power_states,
         &mut sim.alpha_shapes,
         &sim.trigger_runtime,
+        &sim.debug_tools,
         rules,
         id,
         ctx.overlay_registry,

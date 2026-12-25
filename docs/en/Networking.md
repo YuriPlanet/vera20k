@@ -768,7 +768,10 @@ A battle on an authored map, offline or over the network, leaves one `.vrep`
 file in `replays/` when it ends, when the player quits it or closes the game, and
 when another match or save is loaded in its place. The file holds the whole
 match and its map; there is no other file beside it. The folder keeps the newest
-20 that the game named (`replay_tick…`). Rename a file to keep it.
+20 that the game named (`replay_tick…`). Rename a file to keep it, or change the
+number with `[VERA] ReplayKeepSegments=` in `VERA.INI`; `CompressReplays=no`
+keeps every file. The game's Replays page lists the newest 20 of them; the launcher
+lists them all.
 An offline skirmish loaded from a save does the same, and its replay begins
 where the save was loaded. A replay that begins at a save opens only in a
 version of the game with the same save layout. A save from before this has no
@@ -776,7 +779,8 @@ replay, nor has a loaded match with mod or map modules.
 What cannot be played back leaves a JSON log of its commands and hashes for a bug
 report: campaign missions, generated maps, a network match from the point where
 the player rejoined it, and a match that an internal error cut off. So does a
-match whose `.vrep` could not be written. The folder keeps the newest 20 of those.
+match whose `.vrep` could not be written. The folder keeps as many of those, counted
+apart.
 `vera20k --replay <replay> --ra2-dir <retail-directory>` opens read-only
 playback with camera controls and Escape to close.
 `vera20k --replay-verify <replay> --ra2-dir <retail-directory>` reconstructs the
@@ -811,7 +815,8 @@ checks every recorded state hash and the final score both times. If this version
 of the game does not reproduce the recording, it names the first tick that
 differs and writes nothing. It never changes the recording and never replaces an
 existing file. The new file can jump like that of an offline skirmish.
-Convert while the bots are still installed.
+Convert while the bots are still installed. The command looks for them in the
+`Bots` folder of your settings, or of the folder that `--settings-dir` names.
 Solo campaigns, matches with mod or map modules and recordings in an older
 replay format cannot be converted. `--replay` and `--replay-verify` open `.vrep`
 and JSON files, and the replay list shows those in `replays/`.
@@ -1609,8 +1614,17 @@ command stream above is an intentional adaptation.
   `sim::command`: 0x30 paid superweapon, 0x31 bunker eject (still decoded so older
   recordings play; no input sends it), 0x32 producer cycle, and 0x33 explicit
   target-House economic order. Record 0x34 carries a client module message with
-  a source byte, a length byte and a 96-byte data field. The 0x33 body is a native House slot byte, an
-  inner economic opcode byte, and 21 bytes of inner payload with zero padding.
+  a source byte, a length byte and a 96-byte data field. Record 0x35 carries a
+  per-building superweapon launch. Record 0x36 is Move Together and 0x37 the
+  planning batch. Record 0x38 carries one player's dropship loadout in a
+  32-byte body: the picks, then the picks they were changed from, each a count
+  and up to fifteen candidate indices. A list is positional:
+  entry `k` is slot `k` (dropship `k / 5`), 255 an empty slot, 254 the map's
+  fixed unit kept in that slot, 200 + n the House's initial unit n, counted
+  from 0 across its dropships in order, and any value below 200 a candidate
+  index. Record 0x39 has the same body and carries a player's picks while they
+  still choose. The 0x33 body is a native House slot byte, an inner economic
+  opcode byte, and 21 bytes of inner payload with zero padding.
   The event header still authenticates the issuing source. The simulation
   requires FullControl over the target. Ordinary production, placement and
   superweapon records continue to use the source's primary House. The build
@@ -1671,6 +1685,61 @@ command stream above is an intentional adaptation.
   observations, and at most 4 games and 8 observations from one IPv4 address.
   While a list (or an address's share) is full, a new sender is ignored until a
   listed one stops sending and expires; listed rows keep refreshing.
+
+### Dropship loadout phase
+
+A match with a dropship loadout opens with a loadout phase, online, on LAN and
+offline alike. Frames, the sync checksum and the network exchange run as
+always, but the frame runs only its command steps and Queue_AI: no trigger
+poll, no Logic, no House update. The phase reads `[General] DropshipWait`,
+`DropshipCountdown` and `DropshipStartCountdown` from the agreed rules. Its
+clock adds each frame's length, in whole milliseconds, at the match's agreed
+rate, so every peer reads the same time from the same frames. A match that runs
+below that rate, as when a relay slows for a late computer, makes the countdown
+longer in real time, never shorter.
+
+While a player chooses, their client sends a 0x39 draft record on the next
+frame after each change. A 0x38 record accepts the picks and spends the money.
+The players are ready when every human House still in the match, and not lost
+to a broken connection, has sent its 0x38 record, or when the countdown has
+run: the match then accepts the last draft of each of the others on that
+frame, so no client has to send anything in time. The last draft of a House
+whose player left or lost the connection is accepted on the next phase frame.
+`DropshipWait=All` lifts the time limit only while one player chooses alone.
+The phase closes `DropshipStartCountdown` seconds later, and every peer enters
+the battle on the same frame. On closing, the trigger timers, the
+Houses' start timers, the crate timers, superweapon charges and buildings' cash
+timers are delayed by the phase's length, and the elapsed-time trigger event and VERA AI count from the battle's first
+frame, so the battle times them as if the phase had not been. VERA AI and
+modules start with the battle. Residual: ore and ice growth, fog regrowth and
+client-module timers count the phase. The phase itself refuses no other
+command: the loadout screen keeps the player from giving any, and one that a
+changed client sends runs alike for every peer.
+
+Both records carry two pick lists of 16 bytes: the player's picks, and the
+picks they were changed from. Players who share a House send records for the
+same loadout, so a record applies only what differs between its two lists to
+the House's picks at that frame: a teammate's changes that the sender had not
+seen yet stay, a unit whose slot a teammate took goes to a free one, and new
+purchases are paid for after the units already there. The first 0x38 locks the
+loadout, whoever sent it. The match counts the records it has heard from each
+sender, so a client knows when its own have arrived and shows the House's
+picks again. A House that another player still controls stays, still choosing,
+when one of its players leaves or is lost.
+
+The phase and the drafts are in the saved game and the sync hash; a replay
+plays them from its records. A record outside the phase, a draft from a player
+who has continued, and any record of an observer House are refused. Observer
+Houses and live watchers never choose a loadout, are not counted as loadout
+players and do not hold the phase open; they, and a replay, show every
+player's picks in an overlay over the match.
+
+### Dropship loadout compatibility
+
+The build check refuses a mixed room before play, so an older peer never
+receives these records and never meets the phase. Rolling back the feature
+removes the loadout screen and the phase again; a map's dropship team then
+arrives as an ordinary one, empty.
 
 ## Reproducible validation tools
 

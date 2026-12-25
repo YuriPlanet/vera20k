@@ -27,6 +27,8 @@
 pub use vera20k_sim_world::sim::world::world_state::ChangedLooks;
 pub use vera20k_sim_world::sim::world::world_state::CommandQueueRoute;
 pub(crate) mod authored_load_host;
+mod fuel;
+pub use fuel::{FuelFlow, FuelGauge, FuelReadings};
 mod replay_hooks;
 pub mod bounce_terrain;
 pub mod bridge_orchestrator;
@@ -43,6 +45,7 @@ mod crash;
 mod death_frames;
 mod disk_laser;
 pub use disk_laser::DiskLaserObservation;
+pub(crate) use disk_laser::{DiskLasers, construct_disk_laser, fire_disk_laser};
 #[cfg(all(test, tests_sim_world_c_o))]
 mod disk_laser_tests;
 #[cfg(any(test, feature = "test-support"))] // shared by test groups
@@ -102,6 +105,7 @@ pub use network_commands::{
     NetworkCommandQueues, NetworkInterruption, NetworkQueueContext, NetworkQueueError,
     NetworkQueuePass, NetworkQueues,
 };
+pub(crate) use type_tech_levels::set_object_type_tech_level;
 pub use type_tech_levels::TypeTechLevels;
 // The sound target the audio reads, kept in `vera20k-sim-world` so the audio
 // does not depend on this crate.
@@ -1316,7 +1320,7 @@ pub struct Simulation {
     pub(crate) kamikaze: crate::sim::kamikaze::KamikazeTracker,
     /// DiskLaser Save4A7C10 retains delayed shots; emitted LaserDraws remain
     /// copied presentation facts. This owner has no Logic/Display membership.
-    disk_lasers: disk_laser::DiskLasers,
+    pub(crate) disk_lasers: disk_laser::DiskLasers,
     /// The map's isometric playfield diamond ([Map] Size width + the raw
     /// LocalSize rect), set at map init. Threaded into the cell-rect occupancy
     /// validator's final playfield-corner test (the engine diamond, not a

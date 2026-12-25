@@ -38,6 +38,16 @@ pub(crate) fn pump_replay_seek(
     crate::app::input::dispatch::selection_navigation::reset_for_world_replacement(&mut game.input);
     game.input.reset_targeting_for_new_world();
     game.sim_runtime.install_viewer_frame(runtime);
+    // A paused viewer draws before the next frame prepares the fog again.
+    let owner = game.local_player_owner().map(|owner| owner.to_string());
+    if let Some(owner) = owner
+        && let Some(runtime) = game.sim_runtime.write_sim(SimWrite::Presentation)
+        && runtime.simulation.session().uses_match_fog()
+    {
+        runtime
+            .simulation
+            .prepare_match_fog_view(&owner, &runtime.resources.rules);
+    }
     let presentation = &mut game.match_presentation;
     presentation.retire_frame();
     presentation.reset_for_world_load(None);
@@ -80,6 +90,8 @@ pub(crate) fn commit_prepared_load(
     // Complete the outgoing frame with its live transport and before the
     // radar FIFO publishes a service input between frames.
     crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
+    // The outgoing match's loadout screen shows picks of its own.
+    state.match_state.dropship_screen = None;
     let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.chrome.shell_route(),
@@ -442,13 +454,14 @@ pub(crate) fn commit_prepared_load(
         .model
         .restore_credits_counter(owner.as_deref(), committed.credits_counter);
     if let Some(owner) = owner {
-        state
+        let runtime = state
             .match_state
             .sim_runtime
             .write_sim(SimWrite::Lifecycle)
-            .expect("prepared saved game installs a runtime")
+            .expect("prepared saved game installs a runtime");
+        runtime
             .simulation
-            .prepare_fog_view_for(&owner);
+            .prepare_match_fog_view(&owner, &runtime.resources.rules);
     }
     if let Some(shroud) = state.match_state.match_presentation.atlases_mut().shroud_buffer_mut() {
         shroud.mark_stale();
@@ -597,6 +610,15 @@ pub(crate) fn commit_prepared_load(
         game.map_meta.hash(),
         false,
         &state.process_assets,
+    );
+    crate::app::loading::transitions::open_dropship_screen(
+        &state.platform,
+        &state.frontend.replays,
+        &state.renderer,
+        &state.process_assets,
+        &mut state.audio,
+        &mut state.match_state,
+        true,
     );
     log::info!("Load: restored simulation from {}", path.display());
 }

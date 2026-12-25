@@ -83,6 +83,9 @@ pub enum WolSlide {
 pub struct WolEffects {
     pub sounds: UiSounds,
     pub in_match_rows: Vec<String>,
+    /// Pages received in a match, `(pager, text)`: VERA's chat box takes
+    /// them as PMs; without it each is a Grey row `(pager) text`.
+    pub in_match_pages: Vec<(String, String)>,
     pub in_match_connection_lost: bool,
     pub return_from_wol: bool,
     slide: Option<WolSlide>,
@@ -413,6 +416,9 @@ pub struct WolVisit {
     /// VERA: the lobby takes the host's Auto-ready in a room's options, as
     /// its sign-in answered (docs/en/lobby-protocol.md "Auto-ready").
     lobby_auto_ready_option: bool,
+    /// VERA: the lobby turns the in-match chat box on in its matches, as
+    /// its sign-in answered (docs/en/lobby-protocol.md "Chat box").
+    lobby_chat_box: bool,
     /// VERA: the lobby carries the host's call for Accept, as its sign-in
     /// answered (docs/en/lobby-protocol.md "Start prompt").
     lobby_start_prompt: bool,
@@ -461,6 +467,18 @@ pub fn wide_pages(wol: Option<&WolVisit>) -> bool {
 }
 
 impl WolVisit {
+    /// In a match with a WOLAPI object: VERA's chat box can add a player to
+    /// the service's buddy list.
+    pub fn buddies_in_match(&self) -> bool {
+        self.api && self.in_game
+    }
+
+    /// In a match of a lobby that offers `chat_box`: the in-match chat box
+    /// is on whatever the player's own setting.
+    pub fn chat_box_in_match(&self) -> bool {
+        self.lobby_chat_box && self.in_game
+    }
+
     fn open(saved_shuffle: bool) -> Self {
         Self {
             saved_shuffle,
@@ -491,6 +509,7 @@ impl WolVisit {
             lobby_campaign_rooms: false,
             lobby_official_rulesets: false,
             lobby_auto_ready_option: false,
+            lobby_chat_box: false,
             lobby_start_prompt: false,
             connected: false,
             disconnected: false,

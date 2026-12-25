@@ -521,6 +521,40 @@ fn the_rebuild_sells_from_the_last_node_until_it_can_pay() {
     assert!(!hunting(&sim, owner));
 }
 
+/// A replay takes the new plan from the recording and does the rest itself.
+#[test]
+fn a_replay_rebuilds_from_the_recorded_plan() {
+    let (mut live, rules, owner) = fixture(1000);
+    plan(
+        &mut live,
+        &rules,
+        owner,
+        &[
+            ("YARD", (10, 10)),
+            ("PLAIN", (14, 10)),
+            ("PLAIN", (18, 10)),
+            ("PLAIN", (22, 10)),
+        ],
+    );
+    let mut viewer = live.clone();
+    live.begin_action_capture().unwrap();
+    viewer.play_computer_inputs().unwrap();
+    manage_build_queue(&mut live, &rules, owner, None, &mut FrameEffects::default());
+    let recorded = live.take_frame_actions().computers;
+    assert_eq!(recorded.len(), 1);
+    viewer.queue_computer_inputs(&recorded).unwrap();
+    manage_build_queue(&mut viewer, &rules, owner, None, &mut FrameEffects::default());
+    viewer.check_computer_inputs().unwrap();
+    let (seen, played) = (&live.houses[&owner], &viewer.houses[&owner]);
+    assert_eq!(played.ai_production().mode(), 1);
+    assert_eq!(
+        played.ai_production().building_choice(),
+        seen.ai_production().building_choice()
+    );
+    assert_eq!(played.base_plan(), seen.base_plan());
+    assert_eq!(viewer.state_hash(), live.state_hash());
+}
+
 /// With a refinery and a war factory standing, the house rebuilds its
 /// harvester: the Unit choice in production mode 2.
 #[test]

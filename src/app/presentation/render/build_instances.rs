@@ -1142,6 +1142,7 @@ pub(super) fn build_world_instances(
         renderer,
         screen,
         match_state.as_view(),
+        cached_frame.as_deref(),
         settings,
         config.high_terrain_building_lift(),
     );
@@ -1501,7 +1502,6 @@ pub(super) fn update_minimap(
     local_owner: Option<&str>,
 ) {
     let full_visibility = match_state.sandbox_full_visibility();
-    let translucent_fog = config.translucent_fog_enabled();
     let beacon_draws = crate::app::match_runtime::beacons::draws(
         match_state.match_presentation.beacons(),
         match_state.sim_runtime,
@@ -1546,7 +1546,7 @@ pub(super) fn update_minimap(
                 view.resolved_terrain(),
                 beacon_art.map(|art| (art, beacon_draws.as_slice())),
                 colors.relation_color_generation(),
-                translucent_fog && effective_fog_of_war,
+                effective_fog_of_war && config.translucent_fog_enabled(view.session()),
             ))
         });
         match transaction {
@@ -2053,7 +2053,7 @@ fn placement_grid_alpha(
 /// `build_area_lines::active_building_target`), so only a placement with a
 /// live issuer may draw a ghost.
 fn active_placement_ghost_type(input: &crate::app::input::state::MatchInputState) -> Option<&str> {
-    input.building_placement_issuer()?;
+    input.cheat_building_owner().or_else(|| input.building_placement_issuer())?;
     input.armed_building_type()
 }
 
@@ -2147,11 +2147,12 @@ fn build_placement_ghost(
     let Some(assets) = process_assets.manager() else {
         return Vec::new();
     };
-    let local_owner = crate::app::input::commands::preferred_local_owner_name(sim_runtime);
-    // The placement ghost is a building of the local player's, so it follows
-    // the relation colours like the finished building will.
-    let remap_house = local_owner
-        .as_deref()
+    // The trainer can place for another house. Match the finished building's colours.
+    let owner = match input.cheat_building_owner() {
+        Some(id) => sim_runtime.runtime().and_then(|rt| rt.simulation.interner().try_resolve(id)),
+        None => sim_runtime.local_player_owner(),
+    };
+    let remap_house = owner
         .and_then(|owner| {
             match_presentation
                 .effective_house_color_map()
@@ -2234,6 +2235,10 @@ pub(super) fn build_sidebar_instances(
             rules,
             settings,
         );
+        match_state
+            .match_presentation
+            .unit_panel_mut()
+            .reserve_strip(frame, command_bar.as_ref());
         let render_size = renderer.render_size(screen);
         crate::app::presentation::per_factory_bar::build_instances(
             renderer,
@@ -3101,6 +3106,12 @@ mod tests {
         assert!(input.begin_building_placement("GAPOWR", 8, owner));
         assert_eq!(active_placement_ghost_type(&input), Some("GAPOWR"));
         assert!(input.cancel_building_placement());
+        assert_eq!(active_placement_ghost_type(&input), None);
+
+        input.arm_cheat_building_placement("GAPOWR".into(), owner);
+        assert_eq!(active_placement_ghost_type(&input), Some("GAPOWR"));
+        assert_eq!(input.building_placement_issuer(), None);
+        input.clear_targeting_mode();
         assert_eq!(active_placement_ghost_type(&input), None);
     }
 

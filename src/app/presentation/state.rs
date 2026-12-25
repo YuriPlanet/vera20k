@@ -81,6 +81,7 @@ pub struct MatchPresentationState {
     /// Client-local placed and received multiplayer beacons, kept outside the
     /// simulation hash and saved games.
     beacons: crate::app::match_runtime::beacons::BeaconManager,
+    unit_panel: super::unit_panel::UnitPanel,
     /// Shared dialog/chrome controller (`in_game_chrome`, `ui_modules`, and
     /// scenario modal dialogs that share it).
     dialog_ui: crate::ui::shell::controller::DialogController,
@@ -134,6 +135,7 @@ impl MatchPresentationState {
             tooltips: init.tooltips,
             tactical_tip_cache: Default::default(),
             beacons: Default::default(),
+            unit_panel: Default::default(),
             dialog_ui: Default::default(),
             sinking_waterlines: Default::default(),
             surface_palette: Default::default(),
@@ -152,6 +154,16 @@ impl MatchPresentationState {
 
     pub fn atlases_mut(&mut self) -> &mut MatchAtlases {
         &mut self.atlases
+    }
+
+    /// Install the shell cursors built after the first frame.
+    pub fn install_shell_cursors(
+        &mut self,
+        software_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
+        ra2_shell_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
+    ) {
+        self.atlases
+            .install_shell_cursors(software_cursor, ra2_shell_cursor);
     }
 
     pub fn map_view(&self) -> &MapTerrainPresentation {
@@ -240,6 +252,47 @@ impl MatchPresentationState {
 
     pub fn reset_beacons(&mut self) {
         self.beacons = Default::default();
+    }
+
+    pub fn unit_panel(&self) -> &super::unit_panel::UnitPanel {
+        &self.unit_panel
+    }
+
+    pub(super) fn unit_panel_mut(&mut self) -> &mut super::unit_panel::UnitPanel {
+        &mut self.unit_panel
+    }
+
+    pub fn cancel_unit_panel_gesture(&mut self) {
+        self.unit_panel.cancel_control_gesture();
+    }
+
+    pub fn take_unit_panel_action(&mut self) -> Option<super::unit_panel::Action> {
+        self.unit_panel.take_action()
+    }
+
+    pub fn unit_panel_button(&mut self, at: (f32, f32), button: usize, pressed: bool) -> bool {
+        self.unit_panel.control_button(at, button, pressed)
+    }
+
+    pub fn unit_panel_motion(&mut self, at: (f32, f32)) {
+        self.unit_panel.control_motion(at);
+    }
+
+    pub(super) fn draw_unit_panel(
+        &mut self,
+        frame: crate::ui::sidebar::SidebarFrame,
+        input: &crate::app::input::state::MatchInputState,
+        font: &crate::render::bit_font::BitFont,
+        modules: Option<&crate::app::ui_modules::UiModules>,
+    ) {
+        let factory = self.sidebar().per_factory_bar().occupied_area();
+        let gui = self.dialog_ui.gui();
+        self.unit_panel.reserve_panels(
+            factory
+                .into_iter()
+                .chain(modules.into_iter().flat_map(|ui| ui.panel_rects(gui))),
+        );
+        self.unit_panel.draw(frame, input, font);
     }
 
     pub fn dialog_ui(&self) -> &crate::ui::shell::controller::DialogController {
@@ -418,6 +471,8 @@ impl MatchPresentationState {
         detail_rules: Option<&crate::rules::ruleset::sections::DetailRules>,
     ) {
         self.effects.reset_for_load();
+        // Fresh starts and saved games can both reuse house and object IDs.
+        self.unit_panel = Default::default();
         self.flying_credits.clear_on_load();
         self.kratos_damage_text.clear_on_load();
         if let Some(detail) = detail_rules {
@@ -463,6 +518,17 @@ impl MatchPresentationState {
     /// Free outgoing map/entity GPU atlases before loading a new match.
     pub fn drop_outgoing_map_atlases(&mut self) {
         self.atlases.drop_world_map_atlases();
+    }
+
+    /// Free every outgoing match GPU allocation (world atlases, sidebar chrome,
+    /// minimap, shroud, placement preview) before building a new match on
+    /// Horizon's unified memory.
+    #[cfg(target_os = "horizon")]
+    pub fn drop_outgoing_match_gpu(&mut self) {
+        self.atlases.drop_world_map_atlases();
+        self.atlases.drop_secondary_match_gpu();
+        self.radar.drop_device_art();
+        self.placement_preview_art.reset();
     }
 
     /// Drop every GPU resource held outside `RendererState` on device loss.

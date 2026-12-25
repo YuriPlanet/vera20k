@@ -340,8 +340,9 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
     }
     // The match's own verdict presentation (`[EndGameScreens]`): the country's
     // banner picture on the battlefield and its banner music start together,
-    // and both answer to the in-game switch. This reads the banner half only;
-    // the score page reads its own `Score*` half (`build_score_screen_model`).
+    // and both answer to `[VERA] CustomEndGameBanner=`. This reads the banner
+    // half only; the score page reads its own `Score*` half
+    // (`build_score_screen_model`).
 
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
@@ -645,10 +646,10 @@ fn build_score_screen_model(
     // the half is the same one the native theme selection reads, so an observer
     // — which has no result of its own — keeps the retail page.
     //
-    // This is the *score page's* switch (`[VERA] CustomEndGameScore=`,
-    // Options' Custom End Game Score Screen): its background and its theme
-    // move together. The battlefield verdict — a picture over the tactical
-    // view a beat earlier — answers to its own switch and its own keys
+    // This is the *score page's* switch (`[VERA] CustomEndGameScore=`): its
+    // background and its theme move together. The battlefield verdict — a
+    // picture over the tactical view a beat earlier — answers to its own switch
+    // and its own keys
     // (`VictoryArt=`/`VictoryMusic=`), resolved in
     // `drive_local_player_outcome_exit`, so a player can keep one and drop the
     // other.
@@ -1201,20 +1202,28 @@ fn advance_in_game_runtime_mode(
             .tactical_composite_mut()
             .note_main_tick();
     }
+    let (paused, menu_open) = state.match_state.frame_pause_inputs();
     let mut decision = decide_runtime_pass(RuntimePassInputs {
         exact_step: matches!(mode, RuntimeAdvanceMode::ExactOneStep),
         window_active: state.platform.focus.window_active(),
         focus_frozen: crate::app::state::focus_freeze_active(&state.platform, &state.match_state),
         startup_admitted,
         frame_stepping,
-        paused: state.match_state.paused(),
+        paused,
         scenario_paused: scenario_paused && !replaying,
-        menu_open: state.match_state.menus.is_open(),
+        menu_open,
         session_mode: state.match_state.session_mode(),
         pacer_timing_admits,
         network_wait: state.match_state.network_wait.waiting(),
         network_dialog_open: state.match_state.network_wait.dialog_open(),
     });
+    // The loadout screen issues gameplay records. Keep command admission and
+    // dispatch active while players choose, also with the menu over it, unlike
+    // the ordinary network menu.
+    if state.match_state.session_mode().is_network() && state.match_state.dropship_screen.is_some()
+    {
+        decision.tick_lane = TickLane::Ordinary;
+    }
     if resume_wait {
         // Native Wait_For_Players is inside the already admitted MainTick.
         // Pacing and pause cannot re-admit that frame. Before0xEA opens,
@@ -2171,7 +2180,8 @@ pub(crate) fn finish_watcher_catch_up_burst(
     if let Some(owner) = preferred_local_owner_name(&match_state.sim_runtime)
         && let Some((rt, _)) = match_state.sim_runtime.tick_parts()
     {
-        rt.simulation.prepare_fog_view_for(&owner);
+        rt.simulation
+            .prepare_match_fog_view(&owner, &rt.resources.rules);
     }
     let asked = match_state
         .match_presentation
@@ -2787,7 +2797,7 @@ fn advance_one_simulation_frame(
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
-        state.match_state.answer_kept_questions(
+        let selected = state.match_state.answer_kept_questions(
             &state.platform,
             &state.config,
             &state.renderer,
@@ -2816,6 +2826,13 @@ fn advance_one_simulation_frame(
             .match_state
             .match_presentation
             .prepare_lend(&mut state.match_state.sim_runtime);
+        if state.config.unit_command_panel_enabled() {
+            state.match_state.match_presentation.capture_unit_selection(
+                &state.match_state.sim_runtime,
+                &state.strings,
+                &selected,
+            );
+        }
         drop(asking);
         state
             .match_state
@@ -3509,14 +3526,12 @@ fn finish_simulation_frame(
             }
             census_tick = tick_result.frame_committed.then_some(tick_result.tick);
             drained_lifecycle_outputs = frame_lifecycle_outputs;
-            // Mark the local owner's fog view prepared; render dirty-gates on its
-            // generation.
-            // F10: sim owns the write; the app only names the owner.
+            // Catch-up refreshes the same view at the end of its burst.
             if !defer_visual_tail && let Some(owner) = &local_owner_for_fog {
                 if sim.session().tick() == 1 {
                     log::info!("Fog view prepared for local owner: '{}'", owner);
                 }
-                sim.prepare_fog_view_for(owner);
+                sim.prepare_match_fog_view(owner, &resources.rules);
             }
             // The radar event array is the local client's (RadarClass). A
             // match without a minimap renderer has no such client, so nothing
@@ -4229,6 +4244,15 @@ fn finish_simulation_frame(
             }
         }
         if !frame_overlay_updates.is_empty() {
+            if let Some(minimap) = state
+                .match_state
+                .match_presentation
+                .radar_mut()
+                .minimap_mut()
+                && let Some(rules) = state.match_state.sim_runtime.rules()
+            {
+                minimap.queue_fog_overlays(&frame_overlay_updates, rules);
+            }
             upsert_occupied_overlay_render_entries(
                 &mut state.match_state.match_presentation,
                 frame_overlay_updates,

@@ -1711,6 +1711,10 @@ pub(super) fn dispatch_draw_passes<S>(
             ("per_factory_card_fill", solid),
             ("per_factory_card_cameo", cameos),
             ("per_factory_card_text", font),
+            ("unit_panel", solid),
+            ("unit_cameos", cameos),
+            ("unit_badges", solid),
+            ("unit_labels", font),
         ] {
             draw_pooled_ui_passthrough(&mut pass, batch, pool, texture, lane);
         }

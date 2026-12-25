@@ -770,6 +770,9 @@ fn engine_per_client_reads_have_pinned_callers() {
             &[
                 // Offline trainer refuses a local observer, as skirmish_cheats does.
                 ("sim/cheats.rs", 1),
+                // An observer's House never chooses a dropship loadout; each
+                // peer holds the same observer list from the room.
+                ("sim/dropship_loadout.rs", 1),
                 // A client module's message from an observer is dropped;
                 // each peer holds the same observer list from the room.
                 ("sim/ext_modules/messages.rs", 1),
@@ -1803,9 +1806,9 @@ const MAX_PASS_OWNERS: usize = 24;
 /// data what it wants done to what it does not own, and that owner applies it
 /// afterwards), callback given its owners or pin narrowed reduces this count.
 /// Review growth separately from the per-function ownership checks.
-const KNOT_COUNT: usize = 455;
+const KNOT_COUNT: usize = 475;
 /// Reference count for the less frequent operations in COLD_WORLD_ORCHESTRATORS.
-const COLD_KNOT_COUNT: usize = 132;
+const COLD_KNOT_COUNT: usize = 141;
 
 /// A function in the production sim sources that takes the world: `&self` or
 /// `&mut self` of `Simulation`, a `Simulation` parameter, or a method of a
@@ -2521,6 +2524,10 @@ fn object_pass_functions_take_the_owners_they_use() {
         (
             "sim/ext_state/mod.rs:Simulation::raise_module_event",
             MODULE_HOST,
+        ),
+        (
+            "sim/world/team_entries.rs:Simulation::dropship_transport",
+            TEAM_SCRIPTS,
         ),
         (
             "sim/world/team_entries.rs:Simulation::team_reinforcements",

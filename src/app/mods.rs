@@ -204,6 +204,19 @@ impl Mods {
         self.active.as_ref()
     }
 
+    /// Only a successfully selected mod can supply defaults. Keep explicit
+    /// per-player choices, including a deliberate opt-out, for this launch.
+    pub fn apply_hud_defaults(&self, graphics: &mut crate::util::config::GraphicsConfig) {
+        if let Some(active) = self.active() {
+            graphics
+                .unit_command_panel
+                .get_or_insert(active.definition.unit_command_panel);
+            graphics
+                .radar_coverage
+                .get_or_insert(active.definition.radar_coverage);
+        }
+    }
+
     pub fn page(&self) -> Option<&[Listed]> {
         self.page.as_deref()
     }
@@ -1057,6 +1070,48 @@ mod tests {
     }
 
     #[test]
+    fn only_the_active_mod_supplies_missing_hud_settings() {
+        use crate::app::config::Config;
+        use crate::util::config::GameConfig;
+        let (root, paths) = settings("hud-defaults");
+        let manifest = paths.mods_dir().join("Winter War").join("mod.ini");
+        std::fs::write(
+            &manifest,
+            "[HUD]\nUnitCommandPanel=yes\nRadarCoverage=yes\n",
+        )
+        .unwrap();
+        let start = |switch: ModSwitch, settings: &str| {
+            std::fs::write(
+                root.join("VERA.INI"),
+                format!("[Paths]\nGameDir=game\nMod=winter war\n[VERA]\n{settings}"),
+            )
+            .unwrap();
+            let mut config = GameConfig::load_from(&root, &root.join("vera20k")).unwrap();
+            let mods = begin(&config.paths, Some(&switch), true);
+            mods.apply_hud_defaults(&mut config.graphics);
+            let view = Config::new(Some(config));
+            (
+                view.unit_command_panel_enabled(),
+                view.radar_coverage_enabled(),
+            )
+        };
+        let selected = || ModSwitch::Use("Winter War".into());
+        assert_eq!(start(selected(), ""), (true, true));
+        assert_eq!(start(ModSwitch::NoMod, ""), (false, false));
+        assert_eq!(start(ModSwitch::Use("missing".into()), ""), (false, false));
+        assert_eq!(start(selected(), "UnitCommandPanel=no\n"), (false, true));
+        assert_eq!(start(selected(), "RadarCoverage=off\n"), (true, false));
+        assert_eq!(
+            start(ModSwitch::NoMod, "UnitCommandPanel=yes\n"),
+            (true, false)
+        );
+        assert!(!Config::new(None).unit_command_panel_enabled());
+        std::fs::write(&manifest, "[Mod]\nName=Another mod\n").unwrap();
+        assert_eq!(start(selected(), ""), (false, false));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn mods_menu_preserves_profile_and_forgets_the_mod_on_request() {
         let (root, paths) = settings("persist-choice");
         let mut mods = Mods::default();
@@ -1175,7 +1230,7 @@ mod tests {
         };
         std::fs::write(
             &manifest,
-            "[Files]\nRules=storm.ini\n[Archives]\nExpansionPrefix=storm\n[Extensions]\nAres=yes\n",
+            "[Files]\nRules=storm.ini\n[Archives]\nExpansionPrefix=storm\n[Extensions]\nAres=yes\n[HUD]\nUnitCommandPanel=yes\nRadarCoverage=yes\n",
         )
         .unwrap();
         let mut selected = begin(&paths, None, false);
@@ -1187,6 +1242,10 @@ mod tests {
             crate::util::phobos_launch::PhobosSetting::Auto,
         );
         assert!(selected.active.is_none());
+        let mut graphics = crate::util::config::GraphicsConfig::default();
+        selected.apply_hud_defaults(&mut graphics);
+        assert_eq!(graphics.unit_command_panel, None);
+        assert_eq!(graphics.radar_coverage, None);
         assert!(
             selected
                 .notice
