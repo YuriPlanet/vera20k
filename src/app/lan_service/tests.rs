@@ -376,3 +376,23 @@ fn horizon_subnet_broadcast_derives_directed_broadcast_from_c_buffers() {
         None
     );
 }
+
+#[test]
+fn horizon_invalid_profile_falls_back_to_limited_broadcast() {
+    for (ip, mask) in [
+        ("0.0.0.0", "255.255.255.0"),
+        ("10.1.2.3", "255.0.255.0"),
+        ("10.1.2.3", "255.255.255.254"),
+        ("10.1.2.3", "255.255.255.255"),
+        ("10.1.2.0", "255.255.255.0"),
+        ("10.1.2.255", "255.255.255.0"),
+        ("127.0.0.1", "255.0.0.0"),
+        ("224.1.2.3", "255.255.0.0"),
+    ] {
+        assert_eq!(subnet_broadcast_from_c_quads(ip.as_bytes(), mask.as_bytes()), None);
+    }
+    assert_eq!(
+        subnet_broadcast_from_c_quads(b"10.1.2.1\0\xff", b"255.255.255.252\0"),
+        Some(Ipv4Addr::new(10, 1, 2, 3))
+    );
+}
