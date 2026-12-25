@@ -1302,6 +1302,23 @@ fn fixed_units_stay_and_initial_units_are_free_until_sold() {
 }
 
 #[test]
+fn excess_initial_units_do_not_displace_the_next_ships_cargo() {
+    let preset = ["E1"; 54].join(",");
+    let (mut sim, rules, house) = world(
+        &format!(
+            "StartingDropships=2\n[General]\nDropship1InitialUnits={preset}\nDropship2InitialUnits=MTNK\n"
+        ),
+        0,
+    );
+    let draft = sim.dropship_draft(house);
+    let picks = decode_slot_picks(&[200, 201, 202, 203, 204, 205], &[]);
+    assert_eq!(&draft.slot_picks()[..6], picks.as_slice());
+    assert_eq!(sim.commit_dropship_slots(house, &picks, &rules), 6);
+    assert_eq!(sim.session.dropship_loadouts().loadout(house, 1), &[mtnk()]);
+    assert_eq!(credit_income::available_money(&sim.houses, house), 0);
+}
+
+#[test]
 fn a_record_cannot_pass_a_maximum_and_no_budget_overflows() {
     let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
         "{RULES}[Basic]\nStartingDropships=1\n[General]\nDropshipMoney=2147483647\n\
@@ -1427,6 +1444,25 @@ fn a_save_in_the_middle_of_a_loadout_keeps_it_and_the_hash_sees_it() {
 impl Simulation {
     fn session_dropship_take_next(&mut self, house: InternedId) -> DropshipDelivery {
         self.session.dropship_loadouts_mut().take_next(house)
+    }
+}
+
+#[test]
+fn free_loadouts_keep_zero_prices_through_purchases_refunds_and_saves() {
+    for key in ["DropshipLoadout.CostMultiplier", "[General]\nDropshipCostMultiplier"] {
+        for value in ["0", "-1"] {
+            let (sim, rules, house) = world(&format!("StartingDropships=1\n{key}={value}\n"), 0);
+            let keys = sim.session.dropship_loadouts();
+            assert_eq!(keys.price(house, &e1(), &rules), 0);
+            let saved: DropshipLoadouts =
+                save_codec::deserialize(&save_codec::serialize(keys).unwrap()).unwrap();
+            assert_eq!(saved.price(house, &e1(), &rules), 0);
+            let mut draft = saved.draft(&sim.houses, house);
+            assert!(draft.add(&saved, &rules, &e1()));
+            assert_eq!(draft.money(), 0);
+            assert!(draft.remove(&saved, &rules, 0));
+            assert_eq!(draft.money(), 0);
+        }
     }
 }
 

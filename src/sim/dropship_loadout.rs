@@ -286,6 +286,10 @@ impl LoadoutSettings {
                 .map(|budget| budget.min(MAX_BUDGET)),
             cost_multiplier_bits: if multiplier == 1.0 {
                 0
+            } else if multiplier == 0.0 {
+                // All-zero bits mean the default price in saves. Signed
+                // zero keeps a free loadout distinct at the same field width.
+                (-0.0_f64).to_bits()
             } else {
                 multiplier.to_bits()
             },
@@ -624,9 +628,9 @@ impl DropshipLoadouts {
                     initial = initial.saturating_add(1);
                     (ty, SlotOrigin::Initial(initial - 1))
                 });
-                let units: Vec<_> = fixed.chain(initials).collect();
-                for (offset, (ty, origin)) in units.into_iter().take(SLOTS_PER_DROPSHIP).enumerate()
-                {
+                // Only units that fit get an index in the shared record.
+                let units = fixed.chain(initials).take(SLOTS_PER_DROPSHIP);
+                for (offset, (ty, origin)) in units.enumerate() {
                     let slot = ship * SLOTS_PER_DROPSHIP + offset;
                     if origin != SlotOrigin::Fixed
                         && let Some(count) = draft.count_mut(self, ty)
