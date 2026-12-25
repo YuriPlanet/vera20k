@@ -69,6 +69,7 @@ fn house_has_spy_sat_provider(
     houses: &Houses,
     owner: InternedId,
     rules: &RuleSet,
+    uplink_power: Option<&PowerStates>,
 ) -> bool {
     let selling =
         crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Selling);
@@ -97,11 +98,62 @@ fn house_has_spy_sat_provider(
         {
             continue;
         }
+        // Each orbit can use any finished, operational uplink. Check again
+        // while in flight so a power cut or sale drops sight immediately.
+        if let Some(power) = uplink_power {
+            if !status.is_warped_out()
+                && !status.is_dying()
+                && status.is_object_alive()
+                && super::gap_generator::building_operational_state(
+                    entities,
+                    interner,
+                    power,
+                    session.binary_frame(),
+                    stable_id,
+                    rules,
+                ) == Some(true)
+            {
+                return true;
+            }
+            continue;
+        }
         // The first coarse candidate decides the house. Warp-out is a
         // blocking result, not a reason to continue to a later uplink.
         return !status.is_warped_out();
     }
     false
+}
+
+impl Simulation {
+    pub(super) fn spy_sat_pass(
+        &self,
+        viewer: InternedId,
+        rules: &RuleSet,
+    ) -> Option<vision::SatellitePass> {
+        if !self.session.uses_spy_sat_passes(rules) {
+            return None;
+        }
+        let pass =
+            vision::SatellitePass::at(self.playfield_bounds()?, self.session.total_sim_ms())?;
+        if self.houses.get(&viewer)?.is_defeated()
+            || self
+                .power_states
+                .get(&viewer)
+                .is_some_and(|p| !p.has_full_power())
+        {
+            return None;
+        }
+        house_has_spy_sat_provider(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.houses,
+            viewer,
+            rules,
+            Some(&self.power_states),
+        )
+        .then_some(pass)
+    }
 }
 
 /// HouseClass::Update_SpySat508F60, reached inside its own House's
@@ -130,6 +182,14 @@ pub(super) fn assess_house_spy_sat(
     rules: &RuleSet,
 ) {
     power_states.house_mut(owner).skip_radar_recheck();
+    // The persistent latch grants whole-map sight, including on gap removal.
+    // A passing satellite grants only transient sight in the viewer's fog.
+    if session.uses_spy_sat_passes(rules) {
+        if let Some(house) = houses.get_mut(&owner) {
+            house.record_spy_sat(false);
+        }
+        return;
+    }
     let active = house_has_spy_sat_provider(
         &substrate.entities,
         interner,
@@ -137,6 +197,7 @@ pub(super) fn assess_house_spy_sat(
         &*houses,
         owner,
         rules,
+        None,
     );
     if houses[&owner].spy_sat_active() != active {
         house_maps(
