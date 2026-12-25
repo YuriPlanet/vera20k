@@ -181,7 +181,7 @@ pub enum UnitTarget {
 pub struct FlightOrders {
     owner: String,
     pending: std::collections::VecDeque<(u32, u8)>,
-    last_issue: Option<u64>,
+    last_issue: Option<u32>,
 }
 
 impl FlightOrders {
@@ -206,7 +206,7 @@ impl FlightOrders {
         !self.pending.is_empty()
     }
 
-    pub fn issue(&mut self, owner: &str, tick: u64, submit: impl FnOnce(Vec<u8>) -> bool) {
+    pub fn issue(&mut self, owner: &str, frame: u32, submit: impl FnOnce(Vec<u8>) -> bool) {
         if self.owner != owner {
             self.pending.clear();
             return;
@@ -214,9 +214,9 @@ impl FlightOrders {
         let Some(&(_, order)) = self.pending.front() else {
             return;
         };
-        // One per tick leaves room for another mod action and stays under
+        // One per transfer leaves room for another mod action and stays under
         // the rolling limit of 16 messages per 15 simulation frames.
-        if self.last_issue == Some(tick) {
+        if self.last_issue == Some(frame) {
             return;
         }
         let mut data = vec![b'F', order];
@@ -230,7 +230,7 @@ impl FlightOrders {
         }
         if submit(data) {
             self.pending.drain(..count);
-            self.last_issue = Some(tick);
+            self.last_issue = Some(frame);
         }
     }
 }

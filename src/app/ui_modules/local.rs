@@ -154,6 +154,8 @@ pub(crate) struct LocalEffects {
 
 /// Local facts the camera and settings references read.
 pub(crate) struct LocalInputs {
+    /// Shared with native panel commands on this transfer.
+    pub message_frame: u32,
     /// The cell at the camera's centre.
     pub camera_cell: Option<(u16, u16)>,
     /// The TechnoType ID of the building whose native placement is armed.
@@ -812,13 +814,13 @@ impl LocalState {
         effects: &mut LocalEffects,
         view: &ClientView<'_>,
         source: Source,
+        message_frame: u32,
         data: &[u8],
     ) -> Result<Status, Invalid> {
         if self.playback {
             return Ok(Status::Refused);
         }
-        let now = view.runtime.simulation.session().binary_frame();
-        Ok(self.message(effects, view.viewer, now, source, data))
+        Ok(self.message(effects, view.viewer, message_frame, source, data))
     }
 
     /// [`Self::send_message`] at frame `now`.
@@ -1575,7 +1577,7 @@ mod tests {
                     }
                 }
                 for _ in 0..2 {
-                    orders.issue("Pilot", u64::from(tick), |data| {
+                    orders.issue("Pilot", tick, |data| {
                         local.try_message_slot(Source::Mod, tick, || {
                             assert!(tick >= 15);
                             assert!(data.len() <= MAX_MESSAGE_BYTES);
@@ -1591,6 +1593,43 @@ mod tests {
             }
             assert_eq!(received, jets);
             assert!(!orders.pending());
+        }
+    }
+
+    #[test]
+    fn flight_orders_wait_for_separate_lan_transfers() {
+        use crate::app::input::state::FlightOrders;
+        use std::num::NonZeroU8;
+
+        for cadence in [5u8, 10] {
+            let mut orders = FlightOrders::default();
+            let mut local = LocalState::new();
+            let mut effects = LocalEffects::default();
+            let mut transfers = Vec::new();
+            orders.enqueue("Pilot", &(1..=47).collect::<Vec<_>>(), 1);
+            for tick in 1..=32 {
+                let frame = super::super::transfer_frame(tick, NonZeroU8::new(cadence));
+                if tick == 1 {
+                    assert_eq!(
+                        local.message(&mut effects, player(7), frame, Source::Mod, &[1]),
+                        Status::Ok
+                    );
+                }
+                orders.issue("Pilot", frame, |data| {
+                    local.try_message_slot(Source::Mod, frame, || {
+                        transfers.push((frame, (data.len() - 2) / 4));
+                        true
+                    })
+                });
+                if tick == 2 {
+                    assert_eq!(
+                        local.message(&mut effects, player(7), frame, Source::Mod, &[1]),
+                        Status::Refused
+                    );
+                }
+            }
+            let n = u32::from(cadence);
+            assert_eq!(transfers, [(n, 23), (2 * n, 23), (3 * n, 1)]);
         }
     }
 

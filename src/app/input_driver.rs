@@ -2091,12 +2091,11 @@ pub(crate) fn issue_flight_orders(world: &mut MatchState) {
     let Some(owner) = preferred_command_owner(&world.sim_runtime) else {
         return;
     };
-    let Some(runtime) = world.sim_runtime.runtime() else {
-        return;
-    };
-    let clock = runtime.simulation.session();
-    let frame = clock.binary_frame();
-    orders.issue(&owner, clock.tick(), |data| {
+    let frame = crate::app::ui_modules::message_frame(
+        &world.sim_runtime,
+        world.live_network.as_ref(),
+    );
+    orders.issue(&owner, frame, |data| {
         let submit = || {
             try_schedule_command(
                 &mut world.sim_runtime,
