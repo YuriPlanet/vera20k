@@ -1296,6 +1296,7 @@ Foundation=2x2
 
         // A warping unit can lose the guard action. Falling through the key
         // checks still must not turn Ctrl+Alt into a boarding order.
+        use crate::sim::game_entity::GameEntityFixtures;
         use crate::sim::movement::teleport_movement::{TeleportPhase, TeleportState};
         sim.entity_mut_for_test(tank)
             .unwrap()
