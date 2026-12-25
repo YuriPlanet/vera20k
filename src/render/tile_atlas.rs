@@ -397,10 +397,9 @@ fn create_r8_texture(
     width: u32,
     height: u32,
 ) -> wgpu::TextureView {
-    use wgpu::util::DeviceExt;
-    let texture = device.create_texture_with_data(
-        queue,
-        &wgpu::TextureDescriptor {
+    #[cfg(target_os = "horizon")]
+    {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
             texture_binding_view_dimension: None,
             label: Some("Tile Depth Atlas R8"),
             size: wgpu::Extent3d {
@@ -412,13 +411,47 @@ fn create_r8_texture(
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::R8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
-        },
-        wgpu::util::TextureDataOrder::LayerMajor,
-        data,
-    );
-    texture.create_view(&Default::default())
+        });
+        crate::render::batch::write_texture_level_chunked_horizon(
+            device,
+            queue,
+            &texture,
+            0,
+            width,
+            height,
+            1,
+            data,
+            "Tile Depth Atlas R8",
+        );
+        texture.create_view(&Default::default())
+    }
+    #[cfg(not(target_os = "horizon"))]
+    {
+        use wgpu::util::DeviceExt;
+        let texture = device.create_texture_with_data(
+            queue,
+            &wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
+                label: Some("Tile Depth Atlas R8"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::R8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            data,
+        );
+        texture.create_view(&Default::default())
+    }
 }
 
 /// Copy tile depth bytes (R8) into the depth atlas buffer at position (px, py).

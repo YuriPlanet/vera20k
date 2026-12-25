@@ -732,7 +732,7 @@ fn restore_save_file(
             .native_rules()
             .ok_or(PreparedLoadError::MissingRules)?;
         let load_clock = crate::app::match_runtime::frame_pacer::wall_clock_ms;
-        PreparedSavedGame::from_repository(
+        let prepared = PreparedSavedGame::from_repository(
             SavedGamePreparationView {
                 repository: &state.persistence.repository,
                 current_simulation: state
@@ -755,7 +755,26 @@ fn restore_save_file(
                 .match_presentation
                 .in_game_options()
                 .detail_level,
-        )
+        )?;
+        #[cfg(target_os = "horizon")]
+        let prepared = {
+            // Sprites and sidebar art can reject a save. Keep the current
+            // match intact until those checks pass, then free its textures
+            // before uploading the incoming map's terrain.
+            crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
+            state.match_state.match_presentation.drop_outgoing_match_gpu();
+            state.renderer.unit_frame.reset_world_art();
+            state.renderer.terrain_picture.clear();
+            state.shell_art.release_chrome();
+            let gpu = &state.renderer.gpu;
+            let submission = gpu.queue().submit(std::iter::empty());
+            let _ = gpu.device().poll(wgpu::PollType::Wait {
+                submission_index: submission,
+                timeout: Some(std::time::Duration::from_secs(10)),
+            });
+            prepared.with_terrain_atlas(&assets, gpu, &state.renderer.batch_renderer)?
+        };
+        Ok::<_, PreparedLoadError>(prepared)
     })();
     // Every recoverable outcome returns this exact process manager. Its save
     // preparation guard has already restored outgoing lookup order on error.
