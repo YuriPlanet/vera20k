@@ -118,6 +118,8 @@ pub(crate) use vera20k_sim_world::sim::world::ares_prism_forwarding_state::AresP
 #[cfg(test)]
 pub(crate) use vera20k_sim_world::sim::world::sinking_state::SinkingState;
 mod atlas_world;
+mod cloak_generator;
+pub(crate) use cloak_generator::cloak_field_disable;
 pub mod edge_cell;
 mod gap_generator;
 pub(crate) use gap_generator::{GapGeneratorRuntime, create_building_gap_on_grand_opening};

@@ -1225,6 +1225,13 @@ const HISTORY: &[Writer] = &[
             Variant("Stat", "TurretTurnLimit"),
         ],
     },
+    // A cloak generator's field. Older saves hold none: every building's
+    // field rests empty.
+    Writer {
+        layout: 0xEA5B_103E,
+        after: &[0xE780_DEA0],
+        adds: &[Fields("GapGeneratorRuntime", &["cloak_field"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

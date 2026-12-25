@@ -112,6 +112,14 @@ impl Simulation {
         // carried bomb silently: sold, crushed, erased.
         Self::bomb_defuse(&mut self.bombs, &mut self.sound_events, stable_id);
         self.notify_pointer_expired(stable_id, context.reborrow());
+        // The sale's end after its UnInit (`0x0044A292..0x0044A2D8`) and the
+        // destructor (`0x0043BDFF..0x0043BE42`, which VERA brings forward to
+        // UnInit) drop a cloak generator's field at once.
+        if kind == ObjectKind::Entity
+            && self.collapse_cloak_field(stable_id, context.rules(), context.registry())
+        {
+            self.apply_call_follow_ups(context.rules(), context.effects());
+        }
         self.finish_uninit_kind(stable_id, kind, context);
         queue_uninit_delete(
             &mut self.substrate.phobos_limbo_control,

@@ -213,8 +213,8 @@ fn chrono_warp_surfaces_a_fully_cloaked_sub() {
 fn sensor_deposit_alone_never_force_cloaks_an_eligible_unit() {
     // The DRIFT this slice corrects. `TechnoClass+0x420 @ 0x006F4EB0` gates its
     // cloak arm on `CellClass::IsVisibleToHouse` — the `CloakedByHouses` bit
-    // whose only writers are `BuildingClass::UpdateGapGenerator_Tick @
-    // 0x004551B9 / 0x004553B3`, reached only for a `CloakGenerator=yes`
+    // whose only writers are in `BuildingClass::UpdateCloak @ 0x00454DB0`
+    // (`0x004551B9`, `0x004553B3`), reached only for a `CloakGenerator=yes`
     // building. VERA substituted `fog.is_cell_visible(owner, ...)`, which is
     // true for a unit standing on its own revealed cell, so every sensor
     // deposit that touched the cell force-cloaked it and played CloakSound.
