@@ -243,7 +243,7 @@ fn in_drop_window(
     let cross = (dx * vy - dy * vx).abs();
     // Fly through and make another pass if the target is behind us or
     // too far off the wing. Never turn a falling bomb toward its target.
-    if velocity.z >= 0 || ahead <= 0 || cross > tolerance {
+    if velocity.z > 0 || ahead <= 0 || cross > tolerance {
         return false;
     }
     // The strike fires one movement frame after the approach authorizes it.
@@ -262,20 +262,30 @@ fn in_drop_window(
     false
 }
 
+enum BombRun {
+    Overhead,
+    Approach {
+        velocity: ProjectileVelocity,
+        diving: bool,
+    },
+}
+
 impl Simulation {
     /// Use the ground track and dive speed on separation. The nose can
     /// point ahead of the track while the jet is banking.
-    pub(crate) fn flight_bomb_velocity(
-        &self,
-        id: u64,
-        rules: &RuleSet,
-    ) -> Option<ProjectileVelocity> {
+    fn flight_bomb_run(&self, id: u64, rules: &RuleSet) -> Option<BombRun> {
         let (plane, core) = self.substrate.entities.get_with_core(id)?;
         let ty = self.interner.object_type(plane.type_ref(), rules)?;
         if ty.flight_weapons.is_none() || self.flight_panel(id, rules)?.loaded != FlightLoad::Bomb {
             return None;
         }
-        let fly = plane.locomotor.as_ref()?.fly_runtime()?;
+        let vars = self.ext_modules.vars();
+        let (Some(controls), Some(fly)) = (
+            Controls::bind(vars),
+            plane.locomotor.as_ref().and_then(|l| l.fly_runtime()),
+        ) else {
+            return Some(BombRun::Overhead);
+        };
         let speed = plane
             .module_scaled_speed(air_movement::current_fly_speed(
                 ra2_speed_to_leptons_per_frame(ty.speed),
@@ -285,14 +295,34 @@ impl Simulation {
         let heading = core.body_facing().current(self.session.binary_frame());
         let here = position_world_xy(&plane.position);
         let [x, y] = facing_step_world_xy(here, heading, speed);
-        let vars = self.ext_modules.vars();
-        let climb = Controls::bind(vars)?.read(vars, Holder::Object(id)).climb;
-        Some(ProjectileVelocity::new(x - here[0], y - here[1], climb))
+        let motion = controls.read(vars, Holder::Object(id));
+        Some(BombRun::Approach {
+            velocity: ProjectileVelocity::new(x - here[0], y - here[1], motion.climb),
+            diving: motion.diving,
+        })
+    }
+
+    pub(crate) fn flight_bomb_velocity(
+        &self,
+        id: u64,
+        rules: &RuleSet,
+    ) -> Option<ProjectileVelocity> {
+        Some(match self.flight_bomb_run(id, rules)? {
+            BombRun::Overhead => ProjectileVelocity::new(0, 0, -1),
+            BombRun::Approach { velocity, .. } => velocity,
+        })
     }
 
     /// Project an unguided drop onto the target's surface, including bridges.
     pub(crate) fn flight_bomb_ready(&self, id: u64, rules: &RuleSet) -> Option<bool> {
-        let velocity = self.flight_bomb_velocity(id, rules)?.integer_projection();
+        let BombRun::Approach { velocity, diving } = self.flight_bomb_run(id, rules)? else {
+            return None;
+        };
+        // A low pass can reach the dive floor and level out before release.
+        // Only allow it once the pilot has actually begun the bombing run.
+        if !diving {
+            return Some(false);
+        }
         let (plane, status) = self.substrate.entities.get_with_status(id)?;
         let terrain = self.map.resolved_terrain.as_ref();
         let here = ground_pose::object_get_coords(plane, status.on_bridge(), terrain);
@@ -314,7 +344,7 @@ impl Simulation {
         Some(in_drop_window(
             here,
             target,
-            velocity,
+            velocity.integer_projection(),
             f64::from_bits(gravity.bits()),
         ))
     }

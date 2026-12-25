@@ -188,6 +188,16 @@ pub(crate) fn aircraft_approach(
             combat_weapon::own_primary(entity, object, rules).expect("strafe classifier's weapon");
         let in_position = if let Some(ready) = bomb_ready {
             ready
+        } else if object
+            .flight_weapons
+            .as_ref()
+            .is_some_and(|weapons| weapon.id.eq_ignore_ascii_case(&weapons[1]))
+        {
+            // Loadout-only modules retain the overhead approach.
+            let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
+            bomb_aim(target, entities, terrain_objects, terrain).is_some_and(|[tx, ty]| {
+                crate::sim::cell_kernel::native_xy_distance(tx - x, ty - y) < 160
+            })
         } else {
             crate::sim::combat::object_distance_to(
                 entity.stable_id(),
