@@ -574,6 +574,39 @@ mod tests {
     }
 
     #[test]
+    fn recall_supersedes_a_jet_waypoint_already_in_the_command_queue() {
+        use crate::sim::components::NavTargetRef;
+        let (mut sim, rules, pad, jet) = flight_fixture();
+        sim.substrate
+            .entities
+            .get_mut(jet)
+            .unwrap()
+            .position
+            .set_exact_z_leptons_for_test(Some(1500));
+        sim.substrate.set_aircraft_dock(jet, Some(pad));
+        // A leg published at frame 29 becomes due at 30. The fuel check
+        // runs before that frame's command dispatch.
+        sim.session.set_binary_frame_for_test(29);
+        plot(&mut sim, &rules, jet, &[leg(jet, 30, 14)]);
+        start_route(&mut sim, &rules);
+        assert!(sim.take_frame_commands_for_test().is_empty());
+        let keys = FlightKeys::bind(sim.ext_modules.vars()).unwrap();
+        sim.set_module_var(keys.recall, Holder::Object(jet), 1);
+        sim.session.set_binary_frame_for_test(30);
+        sim.service_flight(jet, &rules, &mut FrameEffects::default());
+        let commands = sim.take_frame_commands_for_test();
+        assert_eq!(commands.len(), 1);
+        assert!(!sim.apply_command("Americans", &commands[0].payload, Some(&rules)));
+        let (plane, _, mission) = sim
+            .substrate
+            .entities
+            .get_with_core_and_mission(jet)
+            .unwrap();
+        assert_eq!(mission.effective().known(), Some(MissionType::Enter));
+        assert_eq!(plane.navigation.nav_com(), Some(NavTargetRef::object(pad)));
+    }
+
+    #[test]
     fn jet_waypoint_loop_yields_to_recall_and_low_fuel() {
         for manual in [false, true] {
             let (mut sim, rules, _, jet) = flight_fixture();
