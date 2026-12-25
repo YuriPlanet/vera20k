@@ -655,7 +655,51 @@ struct FragOutput {
     @builtin(frag_depth) depth: f32,
 };
 
+// Whether `in` is a ground shadow whose 1x steps are drawn smooth: VERA's HD art
+// draws (`BatchRenderer::set_hd_edges`; docs/en/hd-art.md).
+fn smooth_shadow(in: VertexOutput) -> bool {
+    return (in.fx_flags & 64u) != 0u && camera.pad1 > 0.1 && camera.pad1 < 0.5;
+}
+
+// How far a smooth shadow's B-spline is stretched, in texels: enough to close
+// the one-texel teeth a slanted voxel edge leaves in its stencil.
+const SHADOW_SPREAD: f32 = 1.25;
+
+// The cubic B-spline of that width, `d` texels from its middle.
+fn shadow_weight(d: f32) -> f32 {
+    let x = abs(d) / SHADOW_SPREAD;
+    let near = 2.0 / 3.0 - x * x * (1.0 - 0.5 * x);
+    let far = max(2.0 - x, 0.0);
+    return select(far * far * far / 6.0, near, x < 1.0) / SHADOW_SPREAD;
+}
+
+// How much of its target pixel a smooth shadow covers: the 1x stencil spread
+// by the B-spline and cut a little under half, so that a line one pixel wide
+// holds together. A straight edge crosses there at 2/3 over the width a texel.
+fn shadow_cover(in: VertexOutput) -> f32 {
+    let dims = vec2f(textureDimensions(atlas));
+    let low = vec2i(round(in.source_rect.xy * dims));
+    let high = low + max(vec2i(round(in.source_rect.zw * dims)), vec2i(1)) - 1;
+    let at = in.atlas_uv * dims - 0.5;
+    let first = vec2i(floor(at - 2.0 * SHADOW_SPREAD)) + 1;
+    var spread = 0.0;
+    for (var y = first.y; y < first.y + 5; y++) {
+        let wy = shadow_weight(at.y - f32(y));
+        for (var x = first.x; x < first.x + 5; x++) {
+            let texel = vec2i(x, y);
+            if all(texel >= low) && all(texel <= high) && textureLoad(atlas, texel, 0).r != 0u {
+                spread += wy * shadow_weight(at.x - f32(x));
+            }
+        }
+    }
+    return clamp((spread - 0.42) * 1.5 * SHADOW_SPREAD * camera.zoom + 0.5, 0.0, 1.0);
+}
+
+// The palette index `in` draws, 0 for none; any for a shadow, which draws none.
 fn voxel_byte(in: VertexOutput) -> u32 {
+    if smooth_shadow(in) {
+        return select(0u, 1u, shadow_cover(in) >= 0.03);
+    }
     return voxel_byte_at(in.atlas_uv);
 }
 
@@ -710,7 +754,9 @@ fn voxel_pixel(in: VertexOutput, byte: u32, z: i32, span_xy: vec2f) -> FragOutpu
     // 1 - 0.5^2.2 = 0.782 rather than 0.5 (the bridge shadow's 128/255 is a
     // recorded lighter drift; this path takes the closer value).
     if ((in.fx_flags & 64u) != 0u) {
-        out.color = vec4f(0.0, 0.0, 0.0, 0.782 * in.alpha);
+        var cover = 1.0;
+        if smooth_shadow(in) { cover = shadow_cover(in); }
+        out.color = vec4f(0.0, 0.0, 0.0, 0.782 * in.alpha * cover);
         return out;
     }
 

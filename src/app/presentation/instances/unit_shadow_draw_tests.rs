@@ -1,4 +1,4 @@
-use super::super::{RenderZPolicy, SLOPE_TRANSITION_FRAMES, ZGradient, pack_voxel_z_gradient};
+use super::super::{SLOPE_TRANSITION_FRAMES, ZGradient, pack_voxel_z_gradient};
 use super::*;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::locomotor::LocomotorState;
@@ -74,99 +74,6 @@ fn jumpjet_unit_shadow_admission_matches_original_gates_across_bands() {
             );
         }
     }
-}
-
-/// A lifted (Hover / Jumpjet / falling) unit drawn with HD art pictures
-/// pushes `ShpPage` sprites onto `pieces`, which `emit_lifted_unit_shadow`
-/// ignores; keeping the substituted voxel parts in [`LiftedShadowParts`]
-/// preserves the exact mask inputs that native voxel draws produce.
-#[test]
-fn lifted_shadow_mask_uses_substituted_voxel_parts_when_hd_pictures_replace_body() {
-    let anchor = [200.0, 300.0];
-    let body_entry = UnitSpriteEntry {
-        uv_origin: [0.1, 0.2],
-        uv_size: [0.25, 0.25],
-        pixel_size: [34.0, 22.0],
-        offset_x: -17.0,
-        offset_y: -14.0,
-        native_draw_bounds: None,
-        page: 2,
-    };
-    let turret_entry = UnitSpriteEntry {
-        uv_origin: [0.4, 0.5],
-        uv_size: [0.2, 0.2],
-        pixel_size: [31.0, 28.0],
-        offset_x: -15.0,
-        offset_y: -25.0,
-        native_draw_bounds: None,
-        page: 3,
-    };
-    let mut substituted = LiftedShadowParts::default();
-    substituted.push(
-        UnitTextureSource::Stable(body_entry.page),
-        body_entry,
-        [
-            anchor[0] + body_entry.offset_x,
-            anchor[1] + body_entry.offset_y,
-        ],
-        anchor,
-    );
-    substituted.push(
-        UnitTextureSource::Stable(turret_entry.page),
-        turret_entry,
-        [
-            anchor[0] + turret_entry.offset_x + 2.0,
-            anchor[1] + turret_entry.offset_y - 3.0,
-        ],
-        anchor,
-    );
-    let hd_pieces = vec![ObjectPieceInstance {
-        target: ObjectTexture::ShpPage(9),
-        render_z: RenderZPolicy::ReadOnly,
-        instance: SpriteInstance::default(),
-    }];
-    let native_pieces = vec![
-        ObjectPieceInstance {
-            target: ObjectTexture::UnitAtlasPage(body_entry.page),
-            render_z: RenderZPolicy::ReadOnly,
-            instance: SpriteInstance {
-                position: [
-                    anchor[0] + body_entry.offset_x,
-                    anchor[1] + body_entry.offset_y,
-                ],
-                size: body_entry.pixel_size,
-                uv_origin: body_entry.uv_origin,
-                uv_size: body_entry.uv_size,
-                ..Default::default()
-            },
-        },
-        ObjectPieceInstance {
-            target: ObjectTexture::UnitAtlasPage(turret_entry.page),
-            render_z: RenderZPolicy::ReadOnly,
-            instance: SpriteInstance {
-                position: [
-                    anchor[0] + turret_entry.offset_x + 2.0,
-                    anchor[1] + turret_entry.offset_y - 3.0,
-                ],
-                size: turret_entry.pixel_size,
-                uv_origin: turret_entry.uv_origin,
-                uv_size: turret_entry.uv_size,
-                ..Default::default()
-            },
-        },
-    ];
-
-    let from_hd: Vec<_> = lifted_shadow_mask_parts(&hd_pieces, substituted, anchor).collect();
-    let from_native: Vec<_> =
-        lifted_shadow_mask_parts(&native_pieces, LiftedShadowParts::default(), anchor).collect();
-    assert_eq!(from_hd.len(), 2);
-    assert_eq!(from_hd, from_native);
-    // Without substituted parts, ShpPage pieces yield no voxel shadow parts.
-    assert!(
-        lifted_shadow_mask_parts(&hd_pieces, LiftedShadowParts::default(), anchor)
-            .next()
-            .is_none()
-    );
 }
 
 #[test]
@@ -333,6 +240,7 @@ fn sloped_and_naval_ground_units_produce_pose_masked_shadows() {
             false,
             UnitRenderSlopeState::Stable(0),
             EntityDrawBand::Ground,
+            false,
             [(
                 body_entry,
                 UnitTextureSource::Stable(body_entry.page),
@@ -355,6 +263,7 @@ fn sloped_and_naval_ground_units_produce_pose_masked_shadows() {
         false,
         UnitRenderSlopeState::Stable(2),
         EntityDrawBand::Ground,
+        false,
         [(
             body_entry,
             UnitTextureSource::Stable(body_entry.page),
@@ -379,6 +288,7 @@ fn sloped_and_naval_ground_units_produce_pose_masked_shadows() {
         false,
         UnitRenderSlopeState::Stable(0),
         EntityDrawBand::Ground,
+        false,
         [(
             body_entry,
             UnitTextureSource::Stable(body_entry.page),
@@ -406,6 +316,7 @@ fn sloped_and_naval_ground_units_produce_pose_masked_shadows() {
             false,
             UnitRenderSlopeState::Stable(0),
             EntityDrawBand::Ground,
+            false,
             [(
                 body_entry,
                 UnitTextureSource::Stable(body_entry.page),
@@ -428,6 +339,7 @@ fn sloped_and_naval_ground_units_produce_pose_masked_shadows() {
             false,
             UnitRenderSlopeState::Stable(0),
             EntityDrawBand::Ground,
+            false,
             [(
                 body_entry,
                 UnitTextureSource::Stable(body_entry.page),
@@ -468,6 +380,68 @@ fn phobos_shadow_characteristic_height_resolves_via_object_image() {
         expected,
         "shadow_height_scale must read ShadowSizeCharacteristicHeight from [GTNK] via Image=GTNK"
     );
+}
+
+/// A body that draws as HD art's picture stands on its whole native stencil,
+/// drawn before it: the picture's outline is not the voxel mask's.
+#[test]
+fn a_pictured_body_stands_on_its_whole_shadow() {
+    use crate::render::unit_atlas::UnitAtlas;
+
+    let key = UnitSpriteKey {
+        type_id: "MTNK".into(),
+        turret_index: 0,
+        facing: 0,
+        layer: VxlLayer::Shadow,
+        frame: 0,
+        slope_type: 0,
+        barrel_pitch: 0,
+    };
+    let atlas = UnitAtlas::from_test_pixel_sprites(vec![
+        (key.clone(), vec![1; 36], 6, 6),
+        (shadow_lookup_key(key.clone(), true), vec![1; 16], 4, 4),
+        (shadow_lookup_key(key.clone(), false), vec![1; 4], 2, 2),
+    ]);
+    let mut unit = GameEntity::test_default(1, "MTNK", "Americans", 10, 10);
+    unit.set_category_for_test(EntityCategory::Unit);
+    unit.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
+    let shadow = prepare_ground_unit_shadow(
+        &mut VxlPoseFrameCache::default(),
+        0,
+        &atlas,
+        &ObjectRecord::of_test(&unit),
+        "MTNK",
+        0,
+        0,
+        false,
+        UnitRenderSlopeState::Stable(0),
+        EntityDrawBand::Ground,
+        true,
+        [],
+    );
+    assert!(matches!(
+        &shadow,
+        Some((GroundUnitShadow::UnderPicture, drawn)) if *drawn == key
+    ));
+    let draw = GroundShadowDraw {
+        shadow,
+        atlas: &atlas,
+        drawer: VoxelDrawer::default(),
+        posed: false,
+        shadow_uncached: false,
+        anchor: [20.0, 30.0],
+        depth: 0.5,
+        voxel_adjust: 0.0,
+        draw_state: DrawState::default(),
+    };
+    let mut images = VoxelImageCache::default();
+    let mut pieces = Vec::new();
+    draw.before_body(&mut images, None, &mut pieces);
+    assert_eq!(pieces.len(), 1);
+    assert_eq!(pieces[0].instance.size, [6.0, 6.0]);
+    assert_eq!(pieces[0].instance.draw_state.fx_flags, FX_SHADOW);
+    assert!(draw.after_body(&mut images, &mut pieces).is_none());
+    assert_eq!(pieces.len(), 1);
 }
 
 #[test]

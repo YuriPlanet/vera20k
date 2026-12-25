@@ -644,6 +644,17 @@ pub struct ShpSpriteKey {
     pub house_color: HouseColorIndex,
 }
 
+impl ShpSpriteKey {
+    /// Whether this is a frame of an animation or a particle, which draws its
+    /// frames one after the other.
+    pub(super) fn is_animation(&self) -> bool {
+        matches!(
+            self.palette_context.image_kind(),
+            ShpImageKind::Animation | ShpImageKind::Particle
+        )
+    }
+}
+
 /// UV and offset data for one sprite within the SHP atlas.
 #[derive(Debug, Clone, Copy)]
 pub struct ShpSpriteEntry {
@@ -1340,6 +1351,7 @@ impl SpriteAtlas {
         };
         hd.set_active(true);
         let (entries, sources) = (&self.entries, &self.frame_sources);
+        let palettes = &self.palettes.colors;
         hd.load(
             device,
             queue,
@@ -1348,9 +1360,14 @@ impl SpriteAtlas {
             &palette_rows,
             |key| {
                 let entry = *entries.get(key)?;
-                let (shp, frame) = sources.get(key)?;
-                let indices = ShpFile::decode_frame(shp, *frame).ok()?;
-                Some((entry, indices))
+                let indexed = || {
+                    let (shp, frame) = sources.get(key)?;
+                    let palette = palettes.get(entry.source_palette.checked_sub(1)? as usize)?;
+                    let indices = ShpFile::decode_frame(shp, *frame).ok()?;
+                    Some((indices, palette.as_slice()))
+                };
+                let (indices, palette) = indexed().unwrap_or_default();
+                Some((entry, indices, palette))
             },
         );
     }
@@ -1387,6 +1404,11 @@ impl SpriteAtlas {
         if added && let Some(ramps) = ramps() {
             batch.write_picture_ramps(queue, &ramps);
         }
+    }
+
+    /// Whether page `page` is an SHP HD page (`render::hd_art::ShpHd`).
+    pub fn is_hd_page(&self, page: usize) -> bool {
+        matches!(&self.hd, Some(Some(hd)) if hd.is_page(page))
     }
 
     /// HD art's pictures of voxel units, when the pack has any.

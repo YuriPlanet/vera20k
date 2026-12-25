@@ -23,12 +23,8 @@ fn vs_main(@builtin(vertex_index) vertex: u32, @location(0) rect: vec4f) -> @bui
 @fragment
 fn fs_main(@builtin(position) position: vec4f) -> @location(0) vec4f {
     let p = vec2i(position.xy);
-    let shadows = u32(round(textureLoad(shadow_counts, p, 0).r * 255.0));
+    let count = textureLoad(shadow_counts, p, 0).r;
     // Preserve untouched attachment bytes, including colors outside RGB565.
-    if shadows == 0u { discard; }
-    var word = textureLoad(old_words, p, 0).r;
-    // Every native RGB565 word reaches zero after six original half operations,
-    // and every smooth RGB888 word reaches zero after eight.
-    for (var i = 0u; i < min(shadows, 8u); i += 1u) { word = half_word(word); }
-    return vec4f(word_linear(word), 1.0);
+    if count == 0.0 { discard; }
+    return vec4f(shadowed_linear(textureLoad(old_words, p, 0).r, count), 1.0);
 }

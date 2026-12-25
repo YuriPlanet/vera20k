@@ -67,6 +67,9 @@ pub const FX_DISGUISE: u32 = 1 << 5;
 /// sprite shader ignores the palette and darkens whatever is beneath, the way
 /// the native shadow blitter (`Blitter_selector(0x2001)`) does.
 pub const FX_SHADOW: u32 = 1 << 6;
+/// VERA-only (docs/en/hd-art.md): the instance draws only the soft edge of an
+/// HD body that stores its Z and is cut hard itself (zsprite_shader.wgsl).
+pub const FX_EDGE: u32 = 1 << 8;
 /// Voxel body waterline clip. `sinking_row` carries Techno+3CA's retained
 /// world row; ordinary alpha remains in its own lane.
 pub const FX_SINKING_CLIP: u32 = 1 << 7;

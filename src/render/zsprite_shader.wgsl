@@ -284,19 +284,39 @@ struct FragOutput {
 
 // Palette and stored-depth mechanisms are supplied by tactical_shader::source.
 
+// The instance draws only the soft edge of an HD body (draw_state.rs FX_EDGE).
+const FX_EDGE: u32 = 256u;
+
+// The effects that take a body off the opaque palette path.
+fn colour_flags(input: VertexOutput) -> u32 {
+    return input.fx_flags & ~FX_EDGE;
+}
+
 fn zsprite_split_emissive(input: VertexOutput) -> bool {
-    let light = opaque_palette(input.palette_light, input.alpha, input.fx_flags);
+    let light = opaque_palette(input.palette_light, input.alpha, colour_flags(input));
     return (light.y >> 31u) != 0u && (is_smooth_light(light) || !palette_has_colour_word(light));
 }
 
 // A body that stores its Z has no soft edge: a faint pixel's Z would keep out
-// the piece that joins on to it there (a bridge's next span).
-fn whole_cover(src: FilteredSource) -> FilteredSource {
+// what is drawn there next, the piece that joins on to it (a bridge's next
+// span) or its own shadow.
+fn whole_cover(src: FilteredSource, source_palette: u32) -> FilteredSource {
     var whole = src;
-    if source_cover() {
+    if soft_cover(source_palette) {
         whole.color.a = select(0.0, 1.0, src.color.a >= 0.5);
     }
     return whole;
+}
+
+// Such a body's edge (`FX_EDGE`), drawn after its shadow without storing Z: the
+// pixels it covers less than half of, which `whole_cover` left out, whole where
+// it covers just under that much. Anything else draws as it is.
+fn edge_cover(src: FilteredSource, flags: u32) -> FilteredSource {
+    var edge = src;
+    if (flags & FX_EDGE) != 0u {
+        edge.color.a = select(0.0, 2.0 * src.color.a, src.color.a < 0.5);
+    }
+    return edge;
 }
 
 // What an admitted source pixel stores. Both discards stay at the depth they
@@ -308,7 +328,8 @@ fn zsprite_store(input: VertexOutput, src: FilteredSource, index: u32, z: i32) -
 
     let out_alpha = src.color.a * input.alpha;
     // A soft edge is lit as the body it is the edge of.
-    let light = opaque_palette(input.palette_light, select(out_alpha, input.alpha, source_cover()), input.fx_flags);
+    let light = opaque_palette(input.palette_light,
+        select(out_alpha, input.alpha, soft_cover(input.source_palette)), colour_flags(input));
     var output: FragOutput;
     output.color = apply_fx(
         vec4f(
@@ -344,13 +365,13 @@ fn zsprite_store(input: VertexOutput, src: FilteredSource, index: u32, z: i32) -
 @fragment
 fn fs_main(input: VertexOutput) -> FragOutput {
     let index: u32 = lit_index(input.uv);
-    let src = sampled_source_lit_rect(
+    let src = edge_cover(sampled_source_lit_rect(
         input.uv,
         input.source_rect,
         index,
         input.source_palette,
         zsprite_split_emissive(input),
-    );
+    ), input.fx_flags);
     if (src.color.a < 0.01) {
         discard;
     }
@@ -370,7 +391,7 @@ fn fs_write(input: VertexOutput) -> FragOutput {
         index,
         input.source_palette,
         zsprite_split_emissive(input),
-    ));
+    ), input.source_palette);
     if (src.color.a < 0.01) {
         discard;
     }
@@ -382,8 +403,9 @@ fn fs_write(input: VertexOutput) -> FragOutput {
 }
 
 // An opaque body inside a depth-tested edit interval (terrain_depth.wgsl): the
-// same store, which also restarts the pixel's shadow count. VERA scheduling
-// only (terrain_draw.rs `draw_interval_tail`).
+// same store, which also restarts the pixel's shadow count (`shadows.a`, by
+// blending); a soft edge that covers less than half of it leaves the count.
+// VERA scheduling only (terrain_draw.rs `draw_interval_tail`).
 struct CountedFragOutput {
     @location(0) color: vec4f,
     @location(1) shadows: vec4f,
@@ -393,13 +415,13 @@ struct CountedFragOutput {
 @fragment
 fn fs_counted(input: VertexOutput) -> CountedFragOutput {
     let index: u32 = lit_index(input.uv);
-    let src = whole_cover(sampled_source_lit_rect(
+    let src = edge_cover(sampled_source_lit_rect(
         input.uv,
         input.source_rect,
         index,
         input.source_palette,
         zsprite_split_emissive(input),
-    ));
+    ), input.fx_flags);
     if (src.color.a < 0.01) {
         discard;
     }
@@ -410,6 +432,7 @@ fn fs_counted(input: VertexOutput) -> CountedFragOutput {
     let pixel = zsprite_store(input, src, index, max(z, 0));
     var output: CountedFragOutput;
     output.color = pixel.color;
+    output.shadows = vec4f(0.0, 0.0, 0.0, step(0.5, pixel.color.a));
     output.depth = pixel.depth;
     return output;
 }
@@ -423,7 +446,7 @@ fn fs_counted_write(input: VertexOutput) -> CountedFragOutput {
         index,
         input.source_palette,
         zsprite_split_emissive(input),
-    ));
+    ), input.source_palette);
     if (src.color.a < 0.01) {
         discard;
     }
@@ -434,6 +457,7 @@ fn fs_counted_write(input: VertexOutput) -> CountedFragOutput {
     let pixel = zsprite_store(input, src, index, z);
     var output: CountedFragOutput;
     output.color = pixel.color;
+    output.shadows = vec4f(0.0, 0.0, 0.0, step(0.5, pixel.color.a));
     output.depth = pixel.depth;
     return output;
 }

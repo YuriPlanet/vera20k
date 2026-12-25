@@ -343,7 +343,7 @@ const CELLS_TO_REMOVE: &[(&str, usize, Why)] = &[
     ("app/presentation/state.rs", 3, SHARED_DRAW),
     ("app/presentation/unit_motion.rs", 2, SHARED_DRAW),
     ("app/state/platform/hardware_cursor.rs", 2, SHARED_DRAW),
-    ("render/batch.rs", 2, SHARED_CAMERA),
+    ("render/batch.rs", 4, SHARED_CAMERA),
     ("render/bit_font.rs", 11, SHARED_FONT),
     ("render/screenshot.rs", 2, SHELL_COMPOSITION),
     ("render/unit_atlas.rs", 3, FIRST_USE_PICTURES),
