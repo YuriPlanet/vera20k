@@ -1,9 +1,10 @@
 """The opt-in package cannot leak networking into a later single-player build."""
 from pathlib import Path
+import re
 import tempfile
 import unittest
 
-from tools.wasm.build import package_fonts, package_host, validate_proxy_url
+from tools.wasm.build import package_dropship_scenes, package_fonts, package_host, validate_proxy_url
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -71,6 +72,15 @@ class WasmBuildTests(unittest.TestCase):
             package_fonts(fonts)
             for name in ('NotoSans-VF.ttf', 'Unifont-CJK-15.bin', 'OFL-Unifont.txt'):
                 self.assertTrue((fonts / name).is_file(), name)
+
+    def test_package_carries_every_dropship_scene_the_engine_names(self):
+        source = (ROOT / 'src/app/dropship_screen.rs').read_text(encoding='utf-8')
+        named = {path.rsplit('/', 1)[-1] for path in re.findall(r'\$scene!\("([^"]+)"\)', source)}
+        self.assertEqual(len(named), 10)
+        with tempfile.TemporaryDirectory() as directory:
+            scenes = Path(directory) / 'dropship'
+            package_dropship_scenes(scenes)
+            self.assertEqual({path.name for path in scenes.iterdir()}, named)
 
 
 if __name__ == '__main__':

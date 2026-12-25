@@ -24,6 +24,13 @@ pub(in crate::app::diagnostics::tactical_capture::session) struct MapObservation
     pub(super) audio_tail_started: Option<Instant>,
     pub(super) audio_tail_draws: u32,
     pub(super) audio: Option<Value>,
+    pub(super) dropship_loadout: Option<MapDropshipCapture>,
+}
+
+pub(super) struct MapDropshipCapture {
+    pub(super) open: Vec<u8>,
+    pub(super) picked: Vec<u8>,
+    pub(super) receipt: Value,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]

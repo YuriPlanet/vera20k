@@ -1225,6 +1225,25 @@ const HISTORY: &[Writer] = &[
             Variant("Stat", "TurretTurnLimit"),
         ],
     },
+    // The dropship loadout: its settings, each player's picks and what still
+    // has to arrive. Older games had none.
+    Writer {
+        layout: 0x9105_1694,
+        after: &[0xE780_DEA0],
+        adds: &[
+            Fields("ScenarioSession", &["dropship_loadouts"]),
+            Fields(
+                "BasicSection",
+                &[
+                    "starting_dropships",
+                    "allowable_units",
+                    "allowable_unit_maximums",
+                ],
+            ),
+            Variant("Command", "DropshipLoadout"),
+            Variant("Command", "DropshipDraft"),
+        ],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

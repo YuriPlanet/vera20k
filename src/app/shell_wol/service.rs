@@ -268,6 +268,7 @@ impl WolVisit {
                 self.lobby_campaign_rooms = accepted.campaign_rooms;
                 self.lobby_official_rulesets = accepted.official_rulesets;
                 self.lobby_auto_ready_option = accepted.auto_ready_option;
+                self.lobby_chat_box = accepted.chat_box;
                 self.lobby_start_prompt = accepted.start_prompt;
                 self.authenticated = true;
                 // The connect clears [0xB77DC0] (0x007867E6) and the login
@@ -814,6 +815,12 @@ pub fn service_event(
             return;
         }
         WolServiceEvent::Buddies(result) => {
+            if let Ok(names) = &result {
+                for name in owners.wol_buddies.take_added(names) {
+                    let row = crate::i18n::tr("VERA:ChatBoxFriendAdded").replace("{name}", &name);
+                    effects.in_match_rows.push(row);
+                }
+            }
             super::buddies::buddy_list_received(
                 owners.wol.as_mut(),
                 owners.wol_buddies,
@@ -1644,12 +1651,18 @@ mod tests {
                 campaign_rooms: true,
                 official_rulesets: false,
                 auto_ready_option: false,
+                chat_box: true,
                 start_prompt: false,
             }))),
             WolStep::Accepted
         );
         assert!(visit.authenticated);
         assert!(visit.lobby_campaign_rooms);
+        assert!(visit.lobby_chat_box);
+        assert!(!visit.chat_box_in_match(), "only in one of the lobby's matches");
+        visit.in_game = true;
+        assert!(visit.chat_box_in_match());
+        visit.in_game = false;
         assert_eq!(visit.motd(), Some("Welcome"));
         // Nothing waits any more.
         assert_eq!(

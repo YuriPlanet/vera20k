@@ -20,6 +20,15 @@ from tools import group_tests
 # fall back to clippy + architecture guards + frozen save checks.
 MAX_DIFF_GROUPS = 2
 
+# The loadout spans the simulation, commands, saves and UI. When that
+# exceeds the group cap, still exercise its changed modules by name.
+DROPSHIP_TEST_MODULES = {
+    'src/sim/dropship_loadout.rs': 'sim::dropship_loadout::',
+    'src/sim/dropship_loadout_tests.rs': 'sim::dropship_loadout::',
+    'src/app/dropship_screen.rs': 'app::dropship_screen::',
+    'src/app/dropship_overlay.rs': 'app::dropship_overlay::',
+}
+
 # The client crate: its guard groups always compile in the guard test run.
 CLIENT = 'vera20k'
 
@@ -422,9 +431,12 @@ def plan_for_files(
 
     path_owners = _path_attr_owners(root, crates)
     found: dict[str, set[str]] = {package: set() for package in crates}
+    loadout: dict[str, dict[str, set[str]]] = {}
     for rel in paths:
         for package, group in _crate_and_groups(rel, crates, path_owners):
             found[package].add(group)
+            if rel in DROPSHIP_TEST_MODULES:
+                loadout.setdefault(package, {}).setdefault(group, set()).add(DROPSHIP_TEST_MODULES[rel])
     for package, group, leaders in _followers(root, crates):
         if any(_leader_matched(found, leader) for leader in leaders):
             found[package].add(group)
@@ -435,6 +447,16 @@ def plan_for_files(
     if SAVE_GUARD_GROUP in found.get(SAVE_GUARD_PACKAGE, set()):
         save_guard_filters = (RELEASE_SAVE_TESTS_FILTER,)
         found[SAVE_GUARD_PACKAGE].discard(SAVE_GUARD_GROUP)
+
+    # Leave ordinary group selection and the frozen save check intact.
+    focused: dict[str, tuple[str, ...]] = {}
+    for package, modules in loadout.items():
+        groups = found[package]
+        count = len(groups) if package == CLIENT else len(crates[package].required_groups(groups))
+        if count > MAX_DIFF_GROUPS:
+            found[package] = set(modules)
+            focused[package] = tuple(sorted(set().union(*modules.values())))
+            notes.append(f'PR touches {count} {package} groups; running focused dropship tests')
 
     group_features = _group_features(root, crates)
     crate_runs: list[CrateRun] = []
@@ -461,7 +483,7 @@ def plan_for_files(
             package,
             ordered,
             ','.join(features),
-            _filters_for_groups(crates[package], ordered),
+            focused.get(package) or _filters_for_groups(crates[package], ordered),
         ))
 
     client_found = found.get(CLIENT, set())
@@ -474,7 +496,7 @@ def plan_for_files(
             group_tests.FOCUS_FEATURE,
             *(group_tests.feature(g) for g in client_groups),
         ])
-        client_filters.extend(_filters_for_groups(crates[CLIENT], client_groups))
+        client_filters.extend(focused.get(CLIENT) or _filters_for_groups(crates[CLIENT], client_groups))
     elif len(client_found) > MAX_DIFF_GROUPS:
         notes.append(
             f'PR touches {len(client_found)} {CLIENT} client test groups (> {MAX_DIFF_GROUPS}); '

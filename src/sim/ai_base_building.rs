@@ -3750,7 +3750,8 @@ pub(crate) fn find_node_with(
                         house,
                         rules,
                         owner,
-                        session.binary_frame(),
+                        // The commander's own clock.
+                        session.battle_frame(),
                     )
                 }) {
                     index += 1;

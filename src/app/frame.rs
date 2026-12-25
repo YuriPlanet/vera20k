@@ -641,6 +641,50 @@ impl App {
         // A tick the simulation thread ran since the last pass ends here,
         // before anything in this pass reads or routes its result.
         sim_tick_driver::finish_threaded_frame(state);
+        let choosing = state
+            .match_state
+            .sim_runtime
+            .runtime()
+            .is_some_and(|runtime| runtime.simulation.dropship_phase_active());
+        state.match_state.scenario_elapsed_clock.count_from_battle(
+            choosing,
+            crate::app::match_runtime::frame_pacer::wall_clock_ms(),
+        );
+        if crate::app::dropship_driver::service(&mut state.match_state) {
+            if state.match_state.menus.in_game_menu()
+                == crate::ui::pause_menu::InGameMenuState::DropshipLoadout
+            {
+                let source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
+                );
+                Self::enter_in_game_menu_state(
+                    &mut state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &mut state.match_state,
+                    source,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &state.strings,
+                    &mut state.audio,
+                    &state.persistence,
+                    &mut state.settings,
+                    crate::ui::pause_menu::InGameMenuState::Closed,
+                );
+            } else {
+                // The battle began under the in-game menu, which stays open.
+                Self::start_battle_theme(
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio,
+                );
+            }
+        }
         // The world is home until this pass lends the next tick: the client
         // modules get the frame a picture drawn beside the last one left owed,
         // unless the match is already ending.
@@ -678,6 +722,13 @@ impl App {
             .runtime()
             .is_some_and(|rt| rt.simulation.pending_network_wait());
         let in_game = *state.frontend.chrome.screen() == GameScreen::InGame;
+        // An online lobby that offers `chat_box` turns the chat box on in its matches.
+        let lobby_chat_box = state
+            .frontend
+            .wol
+            .as_ref()
+            .is_some_and(crate::app::shell_wol::WolVisit::chat_box_in_match);
+        state.match_state.messages.set_lobby_chat_box(lobby_chat_box);
         // Wait_For_Players still enters GScreen Input at 0x006485B7 and
         // 0x00649827; repeated services read the same binary-frame parity.
         let input_is_active = in_game
@@ -1870,6 +1921,10 @@ impl App {
             saved_games,
         );
         match page {
+            ScreenPage::InGameShell(InGameMenuState::DropshipLoadout) => {
+                // Drawn by the dedicated frame branch below.
+                Ok(())
+            }
             ScreenPage::InGameShell(InGameMenuState::Menu | InGameMenuState::GameControls) => {
                 let buttons = crate::app::input::pause_menu::button_states(
                     &match_state.sim_runtime,
@@ -2035,6 +2090,16 @@ impl App {
             platform.owns_pointer(),
             startup.take_status_drawn(),
             || {
+                if match_state.menus.in_game_menu()
+                    == crate::ui::pause_menu::InGameMenuState::DropshipLoadout
+                    && match_state
+                        .match_presentation
+                        .shell_cursor()
+                        .and_then(|cursor| cursor.get(crate::app::types::CursorId::Default))
+                        .is_none()
+                {
+                    return true;
+                }
                 let confined = platform.pointer.confined();
                 if confined || battlefield_drawn {
                     // A confined debug pause still needs the system arrow even
@@ -3604,6 +3669,21 @@ impl App {
                     }
                 }
             }
+            _ if screen_page
+                == ScreenPage::InGameShell(
+                    crate::ui::pause_menu::InGameMenuState::DropshipLoadout,
+                ) =>
+            {
+                crate::app::dropship_driver::render(
+                    &state.platform,
+                    &state.renderer,
+                    state.frontend.chrome.screen(),
+                    &state.strings,
+                    &mut state.match_state,
+                    &mut encoder,
+                    &output.texture,
+                );
+            }
             _ if matches!(screen_page, ScreenPage::InGameShell(_)) => {
                 // 621FCE -> 72F540 clears and paints a complete active-game shell.
                 // No battlefield commands share this encoder/camera upload.
@@ -3780,6 +3860,17 @@ impl App {
                         renderer.game_frame_texture(),
                         &output.texture,
                     );
+                    draw_loadout_overlay(
+                        &state.platform,
+                        &mut state.renderer,
+                        state.frontend.chrome.screen(),
+                        &state.match_state,
+                        &state.strings,
+                        &state.settings,
+                        hide_ui,
+                        &mut encoder,
+                        &output.texture,
+                    );
                     if !hide_ui {
                         let cheat_overlay = (!state.match_state.menus.is_open()
                             && state.match_state.cheat_panel().admitted()
@@ -3849,6 +3940,17 @@ impl App {
                         state
                             .renderer
                             .copy_game_frame_to(&mut encoder, &output.texture);
+                        draw_loadout_overlay(
+                            &state.platform,
+                            &mut state.renderer,
+                            state.frontend.chrome.screen(),
+                            &state.match_state,
+                            &state.strings,
+                            &state.settings,
+                            hide_ui,
+                            &mut encoder,
+                            &output.texture,
+                        );
                         if !hide_ui
                             && !state.match_state.menus.is_open()
                             && state.match_state.cheat_panel().admitted()
@@ -4799,6 +4901,36 @@ fn performance_match_sample(
         profile: host.runtime()?.simulation.frame_profile().totals_ns(),
         loop_counts,
     })
+}
+
+/// What the players pick while they choose their dropship loadouts, for an
+/// observer, a live watcher or a replay: over the finished battlefield, under
+/// the match's window text and software cursor.
+#[allow(clippy::too_many_arguments)]
+fn draw_loadout_overlay(
+    platform: &crate::app::PlatformState,
+    renderer: &mut crate::app::renderer_state::RendererState,
+    screen: &GameScreen,
+    match_state: &crate::app::match_runtime::state::MatchState,
+    strings: &crate::app::strings::Strings,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    hidden: bool,
+    encoder: &mut wgpu::CommandEncoder,
+    destination: &wgpu::Texture,
+) {
+    let placement = battlefield_panel_placement(platform, renderer, screen, match_state, settings)
+        .filter(|_| !hidden && !match_state.menus.is_open());
+    let reach = placement.and_then(|placement| {
+        crate::app::dropship_overlay::draw(
+            renderer,
+            crate::app::dropship_driver::choosing(match_state, strings)?,
+            match_state.match_diagnostics.is_replay_playback(),
+            placement,
+            encoder,
+            destination,
+        )
+    });
+    renderer.loadout_overlay_reach.set(reach.unwrap_or(0));
 }
 
 #[cfg_attr(target_os = "android", allow(unused_variables))]

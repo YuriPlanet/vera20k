@@ -15,11 +15,29 @@ use crate::render::voxel_image_cache::VoxelImageCache;
 use crate::render::zshape_skips::ZShapeSkips;
 use crate::ui::game_screen::GameScreen;
 
+/// How far down the battlefield an overlay reached on its last frame, in
+/// frame pixels, so the message list starts below it.
+#[derive(Default)]
+pub struct OverlayReach(i32);
+
+impl OverlayReach {
+    pub fn set(&mut self, rows: i32) {
+        self.0 = rows;
+    }
+
+    pub fn rows(&self) -> i32 {
+        self.0
+    }
+}
+
 pub struct RendererState {
     pub gpu: GpuContext,
     pub batch_renderer: BatchRenderer,
     pub performance_overlay:
         crate::app::diagnostics::performance_overlay::PerformanceOverlay,
+    /// How far down the battlefield, in frame pixels, the watchers' loadout
+    /// overlay reached on its last frame; 0 while it is hidden.
+    pub loadout_overlay_reach: OverlayReach,
     pub terrain_draw_renderer: crate::render::terrain_draw::TerrainDrawRenderer,
     /// GPU sub-cell lepton lightmap shared by world shaders when smooth
     /// lighting is enabled at runtime.
@@ -458,6 +476,7 @@ impl RendererState {
             gpu,
             batch_renderer,
             performance_overlay,
+            loadout_overlay_reach: OverlayReach::default(),
             combat_light_renderer,
             screen_presentation: crate::render::screen_presentation::ScreenPresentationPass::new(),
             terrain_draw_renderer,

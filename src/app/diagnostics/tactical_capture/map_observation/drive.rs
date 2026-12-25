@@ -2,6 +2,7 @@
 //! the per-step loop and issuing scheduled commands and gestures.
 
 use super::*;
+use crate::app::diagnostics::tactical_capture::host::DropshipPointerStep;
 
 impl TacticalCaptureSession {
     fn set_map_audio_context(
@@ -103,7 +104,7 @@ impl TacticalCaptureSession {
     ) -> Result<()> {
         if self.map_state()?.initial.is_none() {
             self.failure_stage = "rust-l0".to_owned();
-            let mut state = host.owners_mut();
+            let state = host.owners_mut();
             let profile = &self
                 .request
                 .map_profile()
@@ -253,6 +254,8 @@ impl TacticalCaptureSession {
             let camera_cell = profile.camera_cell;
             let cursor_position = profile.cursor_position;
             let presentation = profile.presentation;
+            let dropship_loadout = profile.dropship_loadout.clone();
+            let capture_size = (profile.width, profile.height);
             let audio_config = profile.observe_audio.as_ref().map(MapAudioProfile::config);
             let allow_load_segments = profile.allow_load_segments == Some(true);
             let keyboard_bindings: Vec<_> = if profile.observes_local_input() {
@@ -298,6 +301,34 @@ impl TacticalCaptureSession {
             self.map_state_mut()?.sample_count += keyboard_bindings.len();
             self.map_state_mut()?.keyboard_bindings = keyboard_bindings;
             self.map_state_mut()?.allow_load_segments = allow_load_segments;
+            let dropship_capture = if let Some(loadout) = &dropship_loadout {
+                let pointer: Vec<DropshipPointerStep> = loadout
+                    .pointer
+                    .iter()
+                    .map(|step| DropshipPointerStep {
+                        at: step.at,
+                        button: step.button.clone(),
+                    })
+                    .collect();
+                Some(host.capture_dropship_loadout(
+                    &loadout.picks,
+                    &pointer,
+                    capture_size.0,
+                    capture_size.1,
+                )?)
+            } else {
+                None
+            };
+            if let Some(capture) = dropship_capture {
+                self.map_state_mut()?.dropship_loadout = Some(MapDropshipCapture {
+                    open: capture.open,
+                    picked: capture.picked,
+                    receipt: capture.receipt,
+                });
+            }
+            let mut state = host.owners_mut();
+            self.map_state_mut()?.initial =
+                Some(self.map_fingerprint(&state.match_state.sim_runtime)?);
             if let Some(config) = audio_config {
                 state
                     .audio

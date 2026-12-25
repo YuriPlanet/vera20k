@@ -378,6 +378,23 @@ pub(crate) fn retire_horizon_upload(device: &wgpu::Device, queue: &wgpu::Queue, 
     }
 }
 
+/// Each write covers complete rows. Reject truncated levels before queuing
+/// any part of one, including when the last band is shorter than the rest.
+#[cfg(any(target_os = "horizon", all(test, tests_render_a_r)))]
+fn horizon_upload_bands(
+    row_bytes: u32,
+    height: u32,
+    available: usize,
+) -> Option<impl Iterator<Item = std::ops::Range<u32>>> {
+    const MAX_BYTES: u32 = 2 * 1024 * 1024;
+    let rows = MAX_BYTES.checked_div(row_bytes)?;
+    let needed = (height as usize).checked_mul(row_bytes as usize)?;
+    if rows == 0 || height == 0 || needed > available {
+        return None;
+    }
+    Some((0..height).step_by(rows as usize).map(move |y| y..y.saturating_add(rows).min(height)))
+}
+
 #[cfg(target_os = "horizon")]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn write_texture_level_chunked_horizon(
@@ -391,21 +408,20 @@ pub(crate) fn write_texture_level_chunked_horizon(
     data: &[u8],
     label: &str,
 ) {
-    const MAX_CHUNK_BYTES: u32 = 2 * 1024 * 1024;
     const RETIRE_THRESHOLD_BYTES: usize = 256 * 1024;
-    let bytes_per_row = width * bytes_per_pixel;
-    if bytes_per_row == 0 || height == 0 || data.is_empty() {
+    let Some(bytes_per_row) = width.checked_mul(bytes_per_pixel) else {
         return;
-    }
-    let rows_per_write = (MAX_CHUNK_BYTES / bytes_per_row).max(1);
+    };
+    let Some(bands) = horizon_upload_bands(bytes_per_row, height, data.len()) else {
+        log::warn!("Invalid Horizon texture level for {label}");
+        return;
+    };
     let retire_each = data.len() >= RETIRE_THRESHOLD_BYTES;
-    for y in (0..height).step_by(rows_per_write as usize) {
-        let rows = rows_per_write.min(height - y);
-        let start = (y as usize) * (bytes_per_row as usize);
-        let end = (((y + rows) as usize) * (bytes_per_row as usize)).min(data.len());
-        if start >= end {
-            break;
-        }
+    for band in bands {
+        let y = band.start;
+        let rows = band.end - y;
+        let start = y as usize * bytes_per_row as usize;
+        let end = band.end as usize * bytes_per_row as usize;
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture,
@@ -4588,6 +4604,22 @@ fn camera_group(
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn horizon_uploads_cover_whole_rows_and_reject_short_levels() {
+        let bands = |row, height, len| {
+            horizon_upload_bands(row, height, len).map(|ranges| ranges.collect::<Vec<_>>())
+        };
+        assert_eq!(bands(1, 1, 1), Some(vec![0..1]));
+        assert_eq!(bands(4096, 512, 2 << 20), Some(vec![0..512]));
+        assert_eq!(
+            bands(16_384, 257, 16_384 * 257),
+            Some(vec![0..128, 128..256, 256..257])
+        );
+        assert_eq!(bands(16_384, 257, 16_384 * 257 - 1), None);
+        assert_eq!(bands(0, 1, 0), None);
+        assert_eq!(bands(4, 0, 0), None);
+    }
 
     #[test]
     fn a_stream_only_following_its_camera_shows_the_same_picture() {

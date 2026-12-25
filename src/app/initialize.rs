@@ -1315,6 +1315,7 @@ impl App {
                                 },
                             ),
                         menus: Default::default(),
+                        dropship_screen: None,
                         match_audio: Default::default(),
                         match_diagnostics,
                         network_quality: Default::default(),

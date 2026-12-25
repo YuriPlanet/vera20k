@@ -1596,6 +1596,33 @@ impl LiveLanCapture {
             *host.owners().frontend.chrome.screen() == GameScreen::InGame,
             "live LAN match left gameplay before completion"
         );
+        // A dropship map's loadout phase holds the world behind the loadout
+        // screen: the scripted battle waits for its countdown to end it.
+        if host.dropship_screen_open()
+            || host
+                .owners()
+                .match_state
+                .sim_runtime
+                .runtime()
+                .is_some_and(|runtime| runtime.simulation.dropship_phase_active())
+        {
+            // The phase's frames still count: keep their checksums before
+            // the history ring (256 frames) overwrites them.
+            let owners = host.owners();
+            let sim_runtime = owners.match_state.sim_runtime;
+            let committed = sim_runtime
+                .runtime()
+                .map_or(0, |runtime| runtime.simulation.session().binary_frame());
+            let required_frames = self.required_frames();
+            while (self.checksums.len() as u32) < committed.min(required_frames) {
+                self.checksums.push(
+                    sim_runtime
+                        .checksum_history()
+                        .get(self.checksums.len() as u32),
+                );
+            }
+            return Ok(());
+        }
         // Observe the frame this render admitted before another pass can
         // admit the next one. A lent runtime publishes no entities.
         if (self.battle.is_some() || self.shared_campaign())

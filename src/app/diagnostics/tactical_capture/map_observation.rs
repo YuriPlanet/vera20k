@@ -2,7 +2,9 @@
 //! The launch is the production session DTO; this diagnostic owns no gameplay.
 
 use super::super::integrity::{SealedJsonFile, parse_strict_json, read_stable_regular_bytes};
-use super::super::manifest::{PublishFault, encode_manifest, publish_transaction};
+use super::super::manifest::{
+    PublishFault, encode_manifest, publish_transaction, publish_transaction_with_artifacts,
+};
 use super::*;
 use crate::app::diagnostics::state::{MAP_PRESENTATION_CLOCK_POLICY, MAP_PRESENTATION_INTERVAL_MS};
 use crate::app::presentation::render::GameRenderTimes;
@@ -74,7 +76,9 @@ use input::{MapSidebarToggleReceipt, command_bar_index};
 pub(super) use observation::MapObservation;
 #[cfg(test)]
 use observation::sound_state_sample_count;
-use observation::{MapClock, MapLoadSegment, capture_tooltip, pcm_report, sound_state};
+use observation::{
+    MapClock, MapDropshipCapture, MapLoadSegment, capture_tooltip, pcm_report, sound_state,
+};
 pub(crate) use profile::MapCaptureProfile;
 use profile::{MapAudioProfile, MapGesture, MapKeyEdge};
 use profile::{MapScheduledGesture, MapSidebarTarget, literal_key};

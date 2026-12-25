@@ -102,6 +102,17 @@ def package_fonts(destination):
             shutil.copyfile(source, destination / source.name)
 
 
+def package_dropship_scenes(destination):
+    """Copy the dropship loadout's backdrop scenes to `pkg/dropship/`. The browser engine embeds
+    none: it fetches the one it shows when a loadout screen opens (src/app/dropship_screen.rs
+    `web_backdrop`)."""
+    shutil.rmtree(destination, ignore_errors=True)
+    destination.mkdir()
+    app = ROOT / 'src/app'
+    for source in (app / 'dropship_remastered_hangar.webp', *sorted((app / 'dropship_backdrops').glob('*.webp'))):
+        shutil.copyfile(source, destination / source.name)
+
+
 def snapshot_layout(target):
     """The saved-game layout id the browser build compiles in instead of tracing the saved types
     at run time (src/sim/snapshot.rs), from this source built for the host."""
@@ -153,6 +164,7 @@ def main():
         package_host(stage, destination, args.network, args.lan, build_label(args.profile, args.network, args.lan, args.threads))
         shutil.copytree(stage / 'pkg', destination / 'pkg', dirs_exist_ok=True)
         package_fonts(destination / 'pkg' / 'fonts')
+        package_dropship_scenes(destination / 'pkg' / 'dropship')
     serve = 'python3 tools/wasm/serve.py' if args.threads else 'python3 -m http.server 8000 --bind 127.0.0.1 --directory target/wasm-dist'
     print(f'Browser build: {destination}\nServe with: {serve}')
 
