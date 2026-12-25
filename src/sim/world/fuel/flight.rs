@@ -7,6 +7,7 @@ pub(crate) use handling::{FlightStep, flight_controls, has_flight_controls};
 use super::{CELL, FULL, FuelFlow, INTERVAL, distance2, scaled_range};
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::combat::ScanMission;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_state::{Modifier, ModifierOp, ModuleSource, Stat, VarStore, vars::Holder};
 use crate::sim::game_entity::GameEntity;
@@ -334,6 +335,38 @@ impl Simulation {
             // including a patrol loop. No stale leg should launch after service.
             if returning {
                 self.planning_detach_actor(id);
+            } else if !locked
+                && mission.queued().known().is_none()
+                && mission.suspended().known().is_none()
+                && matches!(
+                    mission.current().known(),
+                    Some(MissionType::Move | MissionType::Guard | MissionType::AreaGuard)
+                )
+                && plane.ammo().is_some_and(|ammo| ammo.current() > 0)
+                && self.substrate.entities.attack_target_of(id).is_none()
+                && panel(vars, keys, plane, ty, rules).is_some_and(|p| p.loaded == FlightLoad::Air)
+                && air_movement::is_high_flying(
+                    plane,
+                    core.status(),
+                    self.map.resolved_terrain.as_ref(),
+                    Some((rules, &self.interner)),
+                )
+            {
+                // Check once per flight service interval. A shot of opportunity
+                // never replaces the current destination or starts a chase.
+                let registry = Some(rules.overlay_registry());
+                if let Some(target) =
+                    self.direct_greatest_threat(rules, registry, id, ScanMission::AirGuard)
+                    && self.fire_weapon_now(id, target, 0, rules, registry, effects)
+                    && let Some(ammo) = self
+                        .substrate
+                        .entities
+                        .get_mut(id)
+                        .and_then(GameEntity::ammo_mut)
+                {
+                    // Aircraft settle their ammunition after mission promotion.
+                    ammo.begin_release();
+                }
             }
             let signal = if entering {
                 FuelFlow::Returning
@@ -399,7 +432,12 @@ mod tests {
             "Locomotor={4A582746-9839-11D1-B709-00A024DDAFD1}\n",
             "[Ground]\nDamage=20\nProjectile=GroundShot\nRange=6\n[GroundShot]\nROT=60\n",
             "[AAHeatSeeker]\nAA=yes\nAG=no\nROT=80\n",
-            "[Clear]\nTrack=100%\n[Warheads]\n0=C4\n1=BlimpHE\n",
+            "[VehicleTypes]\n0=ZEP\n[ZEP]\nStrength=1000\nConsideredAircraft=yes\n",
+            "SpeedType=Hover\nMovementZone=Fly\nJumpJet=yes\nBalloonHover=yes\n",
+            "JumpjetHeight=900\nJumpjetClimb=20\nJumpjetNoWobbles=yes\n",
+            "Locomotor={92612C46-F71F-11d1-AC9F-006008055BB5}\n",
+            "[Clear]\nTrack=100%\n[Warheads]\n0=C4\n1=BlimpHE\n2=SAMWH\n",
+            "[SAMWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
             "[BlimpHE]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
             "[C4]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
         ));
@@ -523,23 +561,137 @@ mod tests {
         );
     }
 
-    fn arm_bomb(sim: &mut Simulation, rules: &RuleSet, jet: u64) {
+    fn arm_jet(sim: &mut Simulation, rules: &RuleSet, jet: u64, load: FlightLoad) {
         let keys = FlightKeys::bind(sim.ext_modules.vars()).unwrap();
-        sim.set_module_var(keys.next, Holder::Object(jet), FlightLoad::Bomb as i64);
+        sim.set_module_var(keys.next, Holder::Object(jet), load as i64);
         sim.fit_flight_load(
             jet,
             rules.object("ORCA").unwrap(),
-            FlightLoad::Bomb,
+            load,
             rules,
             &mut FrameEffects::default(),
         );
+    }
+
+    fn air_contact(sim: &mut Simulation, rules: &RuleSet, house: &str, x: u16, y: u16) -> u64 {
+        let id = sim
+            .spawn_object_at_height("ZEP", house, x, y, 0, 6, rules)
+            .unwrap();
+        let contact = sim.substrate.entities.get(id).unwrap();
+        assert!(contact.air_spatial_bucket().is_some());
+        crate::sim::arena_fixture::discover(sim, id);
+        let owner = sim.interner.intern("Americans");
+        sim.fog.mark_visible_for_owner(owner, x, y);
+        id
+    }
+
+    #[test]
+    fn aa_missile_fires_in_flight_and_keeps_the_route_or_station() {
+        use crate::sim::combat::TargetKind;
+        use crate::sim::projectile::ProjectileTarget;
+        for holding in [false, true] {
+            let (mut sim, rules, _, jet) = flight_fixture();
+            arm_jet(&mut sim, &rules, jet, FlightLoad::Air);
+            let station = TargetKind::Cell(49, 37);
+            plot(&mut sim, &rules, jet, &[leg(jet, 30, 16), leg(jet, 49, 37)]);
+            start_route(&mut sim, &rules);
+            let ready = (0..800).any(|_| {
+                fly_frame(&mut sim, &rules);
+                let plane = sim.substrate.entities.get(jet).unwrap();
+                if holding {
+                    plane.archive_target() == Some(station)
+                } else {
+                    plane.position.rx() >= 24
+                }
+            });
+            assert!(ready);
+            let plane = sim.substrate.entities.get(jet).unwrap();
+            assert_eq!(plane.ammo().unwrap().current(), 1);
+            let (x, y) = (plane.position.rx(), plane.position.ry());
+            let friendly = air_contact(&mut sim, &rules, "Americans", x + 1, y + 1);
+            air_contact(&mut sim, &rules, "Russians", x - 16, y);
+            for _ in 0..=INTERVAL {
+                fly_frame(&mut sim, &rules);
+            }
+            let plane = sim.substrate.entities.get(jet).unwrap();
+            assert_eq!(plane.ammo().unwrap().current(), 1);
+            let foe = air_contact(&mut sim, &rules, "Russians", x + 5, y);
+            let launched = (0..=INTERVAL * 2).any(|_| {
+                fly_frame(&mut sim, &rules);
+                sim.projectiles.iter().any(|(_, missile)| {
+                    missile.source_id() == jet && missile.target() == ProjectileTarget::Entity(foe)
+                })
+            });
+            assert!(launched, "holding={holding}, contact={foe}");
+            let plane = sim.substrate.entities.get(jet).unwrap();
+            assert_eq!(plane.ammo().unwrap().current(), 0);
+            assert_eq!(sim.substrate.entities.attack_target_of(jet), None);
+            let health = |sim: &Simulation, id| {
+                sim.substrate
+                    .entities
+                    .get_with_core(id)
+                    .unwrap()
+                    .1
+                    .health()
+                    .current()
+            };
+            assert!(
+                (0..90).any(|_| {
+                    fly_frame(&mut sim, &rules);
+                    health(&sim, foe) < 1000
+                }),
+                "the homing missile must reach the enemy, holding={holding}"
+            );
+            assert_eq!(health(&sim, friendly), 1000);
+            assert!((0..800).any(|_| {
+                fly_frame(&mut sim, &rules);
+                sim.substrate.entities.get(jet).unwrap().archive_target() == Some(station)
+            }));
+        }
+    }
+
+    #[test]
+    fn aa_missile_stays_on_the_pad_and_respects_recall_and_current_load() {
+        for (load, recall, low) in [
+            (FlightLoad::Air, true, false),
+            (FlightLoad::Air, false, true),
+            (FlightLoad::Ground, false, false),
+            (FlightLoad::Bomb, false, false),
+        ] {
+            let (mut sim, rules, _, jet) = flight_fixture();
+            arm_jet(&mut sim, &rules, jet, load);
+            let keys = FlightKeys::bind(sim.ext_modules.vars()).unwrap();
+            let holder = Holder::Object(jet);
+            sim.set_module_var(keys.next, holder, FlightLoad::Air as i64);
+            air_contact(&mut sim, &rules, "Russians", 18, 12);
+            sim.service_flight(jet, &rules, &mut FrameEffects::default());
+            assert!(sim.projectiles.iter().next().is_none());
+            sim.substrate
+                .entities
+                .get_mut(jet)
+                .unwrap()
+                .position
+                .set_exact_z_leptons_for_test(Some(1500));
+            if low {
+                sim.set_module_var(keys.used, holder, 900_000);
+            }
+            if recall {
+                sim.set_module_var(keys.recall, holder, 1);
+            }
+            sim.session.set_binary_frame_for_test(INTERVAL);
+            sim.service_flight(jet, &rules, &mut FrameEffects::default());
+            assert!(sim.projectiles.iter().next().is_none());
+            let ammo = sim.substrate.entities.get(jet).unwrap().ammo().unwrap();
+            assert_eq!(ammo.current(), 1);
+            assert!(!ammo.release_pending());
+        }
     }
 
     #[test]
     fn bomb_runs_support_loadout_only_modules_and_low_flight_levels() {
         for (level, controls) in [(1500, false), (320, true), (500, true)] {
             let (mut sim, rules, _, jet) = flight_fixture_with(level, controls);
-            arm_bomb(&mut sim, &rules, jet);
+            arm_jet(&mut sim, &rules, jet, FlightLoad::Bomb);
             let strike = Command::ForceAttackCell {
                 attacker_id: jet,
                 target_rx: 39,
@@ -579,7 +731,7 @@ mod tests {
         let owner = sim.interner.intern("Americans");
         let keys = FlightKeys::bind(sim.ext_modules.vars()).unwrap();
         let holder = Holder::Object(jet);
-        arm_bomb(&mut sim, &rules, jet);
+        arm_jet(&mut sim, &rules, jet, FlightLoad::Bomb);
         let strike = Command::ForceAttackCell {
             attacker_id: jet,
             target_rx: 39,
