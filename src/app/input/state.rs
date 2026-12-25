@@ -175,6 +175,66 @@ pub enum UnitTarget {
     Advance,
 }
 
+/// A panel click can name more aircraft than fit in one mod message.
+/// Keep the original recipients until the command stream accepts the click.
+#[derive(Default)]
+pub struct FlightOrders {
+    owner: String,
+    pending: std::collections::VecDeque<(u32, u8)>,
+    last_issue: Option<u32>,
+}
+
+impl FlightOrders {
+    pub fn enqueue(&mut self, owner: &str, jets: &[u64], order: u8) {
+        if self.owner != owner {
+            self.pending.clear();
+            self.owner = owner.to_owned();
+        }
+        // A later choice replaces pending choices for the same aircraft.
+        // Recall and loadout are independent.
+        let selected: HashSet<_> = jets.iter().copied().collect();
+        self.pending.retain(|&(id, prior)| {
+            (prior == 3) != (order == 3) || !selected.contains(&u64::from(id))
+        });
+        self.pending.extend(
+            jets.iter()
+                .filter_map(|&id| u32::try_from(id).ok().map(|id| (id, order))),
+        );
+    }
+
+    pub fn pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    pub fn issue(&mut self, owner: &str, frame: u32, submit: impl FnOnce(Vec<u8>) -> bool) {
+        if self.owner != owner {
+            self.pending.clear();
+            return;
+        }
+        let Some(&(_, order)) = self.pending.front() else {
+            return;
+        };
+        // One per transfer leaves room for another mod action and stays under
+        // the rolling limit of 16 messages per 15 simulation frames.
+        if self.last_issue == Some(frame) {
+            return;
+        }
+        let mut data = vec![b'F', order];
+        let mut count = 0;
+        for &(id, next) in self.pending.iter().take(23) {
+            if next != order {
+                break;
+            }
+            data.extend(id.to_le_bytes());
+            count += 1;
+        }
+        if submit(data) {
+            self.pending.drain(..count);
+            self.last_issue = Some(frame);
+        }
+    }
+}
+
 pub struct MatchInputState {
     /// Presentation display depth; ScenarioSession owns the gameplay lock.
     cursor_visibility: crate::app::input::cursor::CursorVisibility,
@@ -303,6 +363,7 @@ pub struct MatchInputState {
     last_selection_click: Option<(vera20k_gui::UiMs, i32, i32)>,
     /// Types the local player builds endlessly (Ctrl + left click on a cameo).
     build_repeat: crate::app::input::build_repeat::BuildRepeat,
+    flight_orders: FlightOrders,
     /// The object the camera is following, i.e. `DisplayClass +0x11A0` behind
     /// its valid byte `+0x119C`. `None` is the cleared pair.
     follow_target: Option<u64>,
@@ -611,6 +672,10 @@ impl MatchInputState {
 
     pub fn build_repeat_mut(&mut self) -> &mut crate::app::input::build_repeat::BuildRepeat {
         &mut self.build_repeat
+    }
+
+    pub fn flight_orders_mut(&mut self) -> &mut FlightOrders {
+        &mut self.flight_orders
     }
 
     pub fn armed_super_weapon_building(&self) -> &ArmedSuperWeaponBuilding {
@@ -1407,6 +1472,7 @@ impl MatchInputState {
             last_control_group_press: None,
             last_selection_click: None,
             build_repeat: Default::default(),
+            flight_orders: Default::default(),
             follow_target: None,
             targeting_mode: None,
             armed_super_weapon_building: ArmedSuperWeaponBuilding::default(),
@@ -1729,6 +1795,7 @@ impl MatchInputState {
         self.ferry = Default::default();
         self.guard_zone = Default::default();
         self.build_repeat = Default::default();
+        self.flight_orders = Default::default();
         self.skirmish_spawn = None;
         self.armed_super_weapon_building.clear();
         self.last_control_group_press = None;

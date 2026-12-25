@@ -206,6 +206,10 @@ enum PoseTiltKey {
         roll: u32,
         aircraft_pitch: u32,
     },
+    Flight {
+        facing: u16,
+        angles: [u32; 3],
+    },
     Jumpjet([u32; 2]),
     Rocket(u32),
     Ground {
@@ -298,6 +302,10 @@ impl From<PoseTilt> for PoseTiltKey {
                 pitch: pitch.to_bits(),
                 roll: roll.to_bits(),
                 aircraft_pitch: aircraft_pitch.to_bits(),
+            },
+            PoseTilt::Flight { facing, angles } => Self::Flight {
+                facing,
+                angles: angles.map(f32::to_bits),
             },
             PoseTilt::Jumpjet(angles) => Self::Jumpjet(angles.map(f32::to_bits)),
             PoseTilt::Rocket(pitch) => Self::Rocket(pitch.to_bits()),

@@ -54,6 +54,16 @@ impl Simulation {
             id,
             rules,
         );
+        if facts.height > 0 && self.flight_panel(id, rules).is_some() {
+            let mut host = WorldGuard {
+                sim: self,
+                id,
+                rules,
+                ctx: ctx.reborrow(),
+            };
+            host.hold_flight(false);
+            return 1;
+        }
         guard_mission::guard_visit(
             &facts,
             &mut WorldGuard {
@@ -82,6 +92,16 @@ impl Simulation {
             id,
             rules,
         );
+        if facts.height > 0 && self.flight_panel(id, rules).is_some() {
+            let mut host = WorldGuard {
+                sim: self,
+                id,
+                rules,
+                ctx: ctx.reborrow(),
+            };
+            host.hold_flight(facts.ammo > 0);
+            return 1;
+        }
         guard_mission::area_guard_visit(
             &facts,
             &mut WorldGuard {
@@ -416,6 +436,48 @@ impl WorldGuard<'_> {
             .entities
             .get(self.id)
             .expect("aircraft dispatch")
+    }
+
+    fn hold_flight(&mut self, scan: bool) {
+        // The command already set its destination. A final orbit update
+        // before the new mission commences would replace the approach.
+        self.set_transition_ready();
+        if let Some(next) = self
+            .sim
+            .substrate
+            .entities
+            .mission(self.id)
+            .and_then(|mission| mission.queued().known())
+        {
+            if next == MissionType::Enter {
+                self.clear_archive();
+            }
+            return;
+        }
+        let station = self
+            .archive_target()
+            .filter(|at| matches!(at, TargetKind::Cell(..)))
+            .unwrap_or_else(|| {
+                let e = self.entity();
+                let here = TargetKind::Cell(e.position.rx(), e.position.ry());
+                if let Some(plane) = self.sim.substrate.entities.get_mut(self.id) {
+                    plane.set_archive_target(Some(here));
+                }
+                here
+            });
+        if scan && self.area_target_around(station) {
+            self.queue(MissionType::Attack);
+            return;
+        }
+        // The flight controller steers once per movement tick. Modules
+        // with just the loadout variables retain the original hold.
+        if !crate::sim::world::fuel::has_flight_controls(self.sim.ext_modules.vars()) {
+            self.hover_archive(station);
+        }
+        // A holding turn must never lock out a new player order.
+        if let Some(plane) = self.sim.substrate.entities.get_mut(self.id) {
+            plane.mission_leaf.set_aircraft_action_latch(false);
+        }
     }
 
     /// The mission `+0xAC` that `MissionClass::Get_MissionControl @ 0x005B3A00`

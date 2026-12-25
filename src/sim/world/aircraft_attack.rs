@@ -135,6 +135,22 @@ pub(crate) fn aircraft_reengage_state(
     )
 }
 
+/// Use the same point for alignment, descent and release, including on
+/// buildings whose foundation extends well past the centre of the target.
+pub(super) fn bomb_aim(
+    target: TargetKind,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+) -> Option<[i32; 2]> {
+    let (rx, ry, sx, sy) =
+        crate::sim::combat::resolve_target_coords(&target, entities, terrain_objects, terrain)?;
+    Some([
+        i32::from(rx) * 256 + sx.to_num::<i32>(),
+        i32::from(ry) * 256 + sy.to_num::<i32>(),
+    ])
+}
+
 ///4180A1..4182A2 after the shared entry prefix, up to the strafe
 /// re-target, which is left for the world caller
 /// ([`CallFollowUp::AircraftDestination`]): the visit's state, or the
@@ -169,16 +185,29 @@ pub(crate) fn aircraft_approach(
     if combat_weapon::aircraft_strafes(rules, object, entity) {
         let weapon =
             combat_weapon::own_primary(entity, object, rules).expect("strafe classifier's weapon");
-        let distance = crate::sim::combat::object_distance_to(
-            entity.stable_id(),
-            &target,
-            entities,
-            terrain_objects,
-            projectiles,
-            terrain,
-        )
-        .expect("live aircraft Target");
-        if distance < weapon.range_leptons {
+        let in_position = if object
+            .flight_weapons
+            .as_ref()
+            .is_some_and(|weapons| weapon.id.eq_ignore_ascii_case(&weapons[1]))
+        {
+            // The edge of a large building is in weapon range long before
+            // the aircraft crosses its centre. Aim for the actual drop point.
+            let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
+            bomb_aim(target, entities, terrain_objects, terrain).is_some_and(|[tx, ty]| {
+                crate::sim::cell_kernel::native_xy_distance(tx - x, ty - y) < 160
+            })
+        } else {
+            crate::sim::combat::object_distance_to(
+                entity.stable_id(),
+                &target,
+                entities,
+                terrain_objects,
+                projectiles,
+                terrain,
+            )
+            .is_some_and(|distance| distance < weapon.range_leptons)
+        };
+        if in_position {
             return ControlFlow::Break(4);
         }
         call_follow_ups.push(CallFollowUp::AircraftDestination {
@@ -354,6 +383,9 @@ impl attack_mission::ExitHost for WorldExit<'_> {
     }
 
     fn assign_edge_destination(&mut self) {
+        if self.sim.flight_panel(self.id, self.rules).is_some() {
+            return;
+        }
         let edge = Edge::own_edge(aircraft_house_waypoint_edge(
             &self.sim.substrate.entities,
             &self.sim.houses,

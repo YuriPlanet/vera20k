@@ -377,6 +377,11 @@ struct CallOutput {
 }
 
 impl UiModules {
+    /// Native panel actions and mod UI actions share the same message limits.
+    pub fn try_mod_message(&mut self, frame: u32, send: impl FnOnce() -> bool) -> bool {
+        self.local.try_message_slot(Source::Mod, frame, send)
+    }
+
     /// Visible drawers in frame pixels. Decorative overlays do not claim a dock.
     pub(crate) fn panel_rects<'a>(
         &'a self,
@@ -819,6 +824,33 @@ fn viewport(
     )
 }
 
+/// A direct network game sends several local ticks together. Reserve
+/// mod message capacity on their common transfer frame. Solo and relay
+/// games already dispatch every frame.
+pub fn message_frame(
+    runtime: &SimHost,
+    live: Option<&crate::net::live_commands::LiveCommandSession>,
+) -> u32 {
+    let Some(game) = runtime.runtime() else {
+        return 0;
+    };
+    let clock = game.simulation.session();
+    let frame = clock.binary_frame();
+    let rate = live
+        .filter(|session| !session.dispatches_every_frame())
+        .and_then(|_| clock.network_command_timing())
+        .map(|timing| timing.frame_send_rate());
+    transfer_frame(frame, rate)
+}
+
+fn transfer_frame(frame: u32, rate: Option<std::num::NonZeroU8>) -> u32 {
+    let Some(rate) = rate else {
+        return frame;
+    };
+    let cadence = u32::from(rate.get());
+    frame.div_ceil(cadence).saturating_mul(cadence)
+}
+
 /// What the camera and settings references read this frame.
 fn local_inputs(ctx: &UiModuleCtx<'_>) -> LocalInputs {
     let (left, top, width, height) = viewport(
@@ -843,6 +875,7 @@ fn local_inputs(ctx: &UiModuleCtx<'_>) -> LocalInputs {
     };
     let (submits, submitted) = input.building_placement_submits();
     LocalInputs {
+        message_frame: message_frame(ctx.match_state.sim_runtime, ctx.match_state.live_network),
         camera_cell: battlefield_cell(
             ctx.platform,
             ctx.renderer,
@@ -1809,6 +1842,7 @@ mod tests {
         let mut effects = LocalEffects::default();
         let mut log = Vec::new();
         let inputs = LocalInputs {
+            message_frame: 0,
             camera_cell: None,
             placement: None,
             placement_submits: (0, None),
@@ -1882,6 +1916,7 @@ mod tests {
         let mut effects = LocalEffects::default();
         let mut log = Vec::new();
         let inputs = LocalInputs {
+            message_frame: 0,
             camera_cell: None,
             placement: None,
             placement_submits: (0, None),

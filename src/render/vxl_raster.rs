@@ -188,6 +188,14 @@ fn voxel_normal_fly_rotation(step: u8, pitch: f32, roll: f32, aircraft_pitch: f3
     .expect("finite normal Fly matrix")
 }
 
+/// The banked model uses continuous yaw. East is the unrotated body,
+/// and increasing facing turns clockwise. Keep the ordinary pitch/roll order.
+pub fn flight_body_tilt(facing: u16, [pitch, roll, attitude]: [f32; 3]) -> BodyTilt {
+    let yaw = (16384.0 - f32::from(facing)) * (std::f32::consts::TAU / 65536.0);
+    let body = Mat4::from_rotation_z(yaw) * normal_fly_locomotor_matrix(8, pitch, roll, attitude);
+    BodyTilt::Matrix(voxel_camera_view() * body)
+}
+
 /// `RocketLocomotionClass::Draw_Matrix @ 0x00663470`: the facing matrix of
 /// `LocomotionClass::Draw_Matrix @ 0x0055A730`, then, while CurrentPitch
 /// (`+0x54`) is not zero, `Matrix_rotate_y_axis @ 0x005AF080` by its

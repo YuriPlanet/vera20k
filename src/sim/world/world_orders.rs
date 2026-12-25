@@ -1824,7 +1824,11 @@ pub fn entry_click_action_with_modifiers(
                     EntryClickAction::NoEnter
                 }
             };
-            if rules.ares() {
+            if rules.ares()
+                || interner
+                    .object_type(actor.type_ref(), rules)
+                    .is_some_and(|ty| ty.flight_weapons.is_some())
+            {
                 docks.then(can_dock_now)
             } else {
                 target_obj.unit_repair.then(can_dock_now)

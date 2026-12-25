@@ -154,6 +154,8 @@ pub(crate) struct LocalEffects {
 
 /// Local facts the camera and settings references read.
 pub(crate) struct LocalInputs {
+    /// Shared with native panel commands on this transfer.
+    pub message_frame: u32,
     /// The cell at the camera's centre.
     pub camera_cell: Option<(u16, u16)>,
     /// The TechnoType ID of the building whose native placement is armed.
@@ -812,13 +814,13 @@ impl LocalState {
         effects: &mut LocalEffects,
         view: &ClientView<'_>,
         source: Source,
+        message_frame: u32,
         data: &[u8],
     ) -> Result<Status, Invalid> {
         if self.playback {
             return Ok(Status::Refused);
         }
-        let now = view.runtime.simulation.session().binary_frame();
-        Ok(self.message(effects, view.viewer, now, source, data))
+        Ok(self.message(effects, view.viewer, message_frame, source, data))
     }
 
     /// [`Self::send_message`] at frame `now`.
@@ -837,13 +839,9 @@ impl LocalState {
         {
             return Status::Refused;
         }
-        let window = &mut self.messages[source as usize];
-        prune_window(&mut window.sent, now);
-        let this_frame = window.sent.iter().filter(|frame| **frame == now).count();
-        if this_frame >= MESSAGES_PER_FRAME || window.sent.len() >= MESSAGES_PER_WINDOW {
+        if !self.try_message_slot(source, now, || true) {
             return Status::Refused;
         }
-        window.sent.push_back(now);
         effects.commands.push(QueuedClientCommand {
             command: Command::ModuleMessage {
                 source: source as u8,
@@ -852,6 +850,22 @@ impl LocalState {
             order: None,
         });
         Status::Ok
+    }
+
+    pub(super) fn try_message_slot(
+        &mut self,
+        source: Source,
+        now: u32,
+        send: impl FnOnce() -> bool,
+    ) -> bool {
+        let window = &mut self.messages[source as usize];
+        prune_window(&mut window.sent, now);
+        let sent = window.sent.iter().filter(|frame| **frame == now).count();
+        if sent >= MESSAGES_PER_FRAME || window.sent.len() >= MESSAGES_PER_WINDOW || !send() {
+            return false;
+        }
+        window.sent.push_back(now);
+        true
     }
 
     /// The frame's `Hotkey`, `SelectionChanged`, `Notify` and `SimEvent`
@@ -1540,6 +1554,104 @@ mod tests {
         assert_eq!(local.input_orders, 3);
         local.end_input();
         assert_eq!(local.input_orders, 0);
+    }
+
+    #[test]
+    fn flight_orders_share_the_mod_budget_and_retry_whole_groups() {
+        use crate::app::input::state::FlightOrders;
+        for count in [1u64, 23, 46, 47, 540] {
+            let mut local = LocalState::new();
+            let mut effects = LocalEffects::default();
+            let mut orders = FlightOrders::default();
+            let jets: Vec<_> = (1..=count).collect();
+            orders.enqueue("Pilot", &jets, 2);
+            let mut received = Vec::new();
+            for tick in 0..80u32 {
+                if tick < 8 {
+                    // A burst of Treasury orders fills the same mod window.
+                    for _ in 0..2 {
+                        assert_eq!(
+                            local.message(&mut effects, player(7), tick, Source::Mod, &[1]),
+                            Status::Ok
+                        );
+                    }
+                }
+                for _ in 0..2 {
+                    orders.issue("Pilot", tick, |data| {
+                        local.try_message_slot(Source::Mod, tick, || {
+                            assert!(tick >= 15);
+                            assert!(data.len() <= MAX_MESSAGE_BYTES);
+                            assert_eq!(&data[..2], &[b'F', 2]);
+                            for id in data[2..].chunks_exact(4) {
+                                let serial = u32::from_le_bytes(id.try_into().unwrap());
+                                received.push(u64::from(serial));
+                            }
+                            true
+                        })
+                    });
+                }
+            }
+            assert_eq!(received, jets);
+            assert!(!orders.pending());
+        }
+    }
+
+    #[test]
+    fn flight_orders_wait_for_separate_lan_transfers() {
+        use crate::app::input::state::FlightOrders;
+        use std::num::NonZeroU8;
+
+        for cadence in [5u8, 10] {
+            let mut orders = FlightOrders::default();
+            let mut local = LocalState::new();
+            let mut effects = LocalEffects::default();
+            let mut transfers = Vec::new();
+            orders.enqueue("Pilot", &(1..=47).collect::<Vec<_>>(), 1);
+            for tick in 1..=32 {
+                let frame = super::super::transfer_frame(tick, NonZeroU8::new(cadence));
+                if tick == 1 {
+                    assert_eq!(
+                        local.message(&mut effects, player(7), frame, Source::Mod, &[1]),
+                        Status::Ok
+                    );
+                }
+                orders.issue("Pilot", frame, |data| {
+                    local.try_message_slot(Source::Mod, frame, || {
+                        transfers.push((frame, (data.len() - 2) / 4));
+                        true
+                    })
+                });
+                if tick == 2 {
+                    assert_eq!(
+                        local.message(&mut effects, player(7), frame, Source::Mod, &[1]),
+                        Status::Refused
+                    );
+                }
+            }
+            let n = u32::from(cadence);
+            assert_eq!(transfers, [(n, 23), (2 * n, 23), (3 * n, 1)]);
+        }
+    }
+
+    #[test]
+    fn pending_flight_orders_keep_recall_separate_and_do_not_change_owners() {
+        use crate::app::input::state::FlightOrders;
+        let mut orders = FlightOrders::default();
+        orders.enqueue("Pilot", &[11], 0);
+        orders.issue("Pilot", 1, |_| false);
+        orders.enqueue("Pilot", &[11], 3);
+        orders.enqueue("Pilot", &[11], 2);
+        let mut submitted = Vec::new();
+        for tick in [1, 1, 2] {
+            orders.issue("Pilot", tick, |data| {
+                submitted.push((tick, data[1]));
+                true
+            });
+        }
+        assert_eq!(submitted, [(1, 3), (2, 2)]);
+        orders.enqueue("Pilot", &[11], 3);
+        orders.issue("Someone else", 3, |_| panic!("owner changed"));
+        assert!(!orders.pending());
     }
 
     #[test]

@@ -2018,6 +2018,7 @@ pub(crate) fn handle_mouse_input(
 enum PanelDispatch {
     Select(Vec<u64>),
     Hotkey(hotkeys::HotkeyCommand),
+    Flight { jets: Vec<u64>, order: u8 },
 }
 
 /// Resolve a release against its original selection. Targeting belongs to
@@ -2058,6 +2059,14 @@ fn take_panel_dispatch(world: &mut MatchState) -> Option<PanelDispatch> {
             }
             None
         }
+        Action::Issue(Command::Load(load)) => Some(PanelDispatch::Flight {
+            jets: current,
+            order: load as u8,
+        }),
+        Action::Issue(Command::Return) => Some(PanelDispatch::Flight {
+            jets: current,
+            order: 3,
+        }),
         Action::Issue(order) => order.hotkey().map(PanelDispatch::Hotkey),
         Action::Isolate(_) | Action::Dismiss => {
             // Dismiss clears the selection so clicking the same unit can
@@ -2071,6 +2080,37 @@ fn take_panel_dispatch(world: &mut MatchState) -> Option<PanelDispatch> {
             Some(PanelDispatch::Select(ids))
         }
     }
+}
+
+pub(crate) fn issue_flight_orders(world: &mut MatchState) {
+    use crate::app::input::commands::{preferred_command_owner, try_schedule_command};
+    let orders = world.input.flight_orders_mut();
+    if !orders.pending() {
+        return;
+    }
+    let Some(owner) = preferred_command_owner(&world.sim_runtime) else {
+        return;
+    };
+    let frame = crate::app::ui_modules::message_frame(
+        &world.sim_runtime,
+        world.live_network.as_ref(),
+    );
+    orders.issue(&owner, frame, |data| {
+        let submit = || {
+            try_schedule_command(
+                &mut world.sim_runtime,
+                &world.match_diagnostics,
+                world.live_network.as_ref(),
+                &owner,
+                crate::sim::command::Command::ModuleMessage { source: 0, data },
+            )
+            .is_some()
+        };
+        match world.ui_modules.as_mut() {
+            Some(ui) => ui.try_mod_message(frame, submit),
+            None => submit(),
+        }
+    });
 }
 
 fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state: ElementState) {
@@ -2312,6 +2352,15 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                     &mut state.audio.sfx_player,
                     sounds,
                 );
+            }
+            Some(PanelDispatch::Flight { jets, order }) => {
+                let world = &mut state.match_state;
+                if let Some(owner) =
+                    crate::app::input::commands::preferred_command_owner(&world.sim_runtime)
+                {
+                    world.input.flight_orders_mut().enqueue(&owner, &jets, order);
+                    issue_flight_orders(world);
+                }
             }
             Some(PanelDispatch::Hotkey(hotkey)) => {
                 crate::app::in_game_dispatch::hotkeys::dispatch_retail_hotkey(

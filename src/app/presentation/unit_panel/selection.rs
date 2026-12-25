@@ -12,10 +12,12 @@ use crate::rules::{object_type::ObjectType, ruleset::RuleSet};
 use crate::sim::combat::veterancy::VeterancyRank;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::MissionType;
-use crate::sim::world::{ControlProjection, FuelGauge, Simulation};
+use crate::sim::world::{ControlProjection, FlightLoad, FlightPanel, FuelGauge, Simulation};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
+    Load(FlightLoad),
+    Return,
     AutoSupply,
     HoldSupply,
     Stop,
@@ -42,7 +44,7 @@ impl Command {
             Self::Zone => HotkeyCommand::GuardZone,
             Self::Ferry => HotkeyCommand::Ferry,
             Self::Deploy | Self::Pack | Self::Fire | Self::Unload => HotkeyCommand::DeployObject,
-            Self::Advance | Self::ForceFire => return None,
+            Self::Load(_) | Self::Return | Self::Advance | Self::ForceFire => return None,
         })
     }
 
@@ -55,6 +57,10 @@ impl Command {
 
     pub(super) fn label(self) -> &'static str {
         match self {
+            Self::Load(FlightLoad::Air) => "AA missile",
+            Self::Load(FlightLoad::Ground) => "Air to ground",
+            Self::Load(FlightLoad::Bomb) => "Bomb",
+            Self::Return => "Return",
             Self::AutoSupply => "Auto",
             Self::HoldSupply => "Hold",
             Self::Stop => "Stop",
@@ -73,6 +79,10 @@ impl Command {
 
     pub(super) fn tip(self) -> &'static str {
         match self {
+            Self::Load(FlightLoad::Air) => "Air targets",
+            Self::Load(FlightLoad::Ground) => "Ground missile",
+            Self::Load(FlightLoad::Bomb) => "Drop overhead",
+            Self::Return => "Rearm at base",
             Self::AutoSupply => "Run convoys",
             Self::HoldSupply => "Supply here",
             Self::Stop => "Halt orders",
@@ -186,7 +196,7 @@ impl Source<'_> {
                 dispatch::Deployment::Deploy => Deploy,
             });
         orders.include(first, |key| match key {
-            AutoSupply | HoldSupply => false,
+            Load(_) | Return | AutoSupply | HoldSupply => false,
             Stop => mobile && dispatch::stop_qualifies(sim, control, rules, id),
             Guard => mobile && sim.area_guard_key_command(id, rules).is_some(),
             Scatter => mobile && object.speed > 0 && sim.scatter_key_command(id, rules).is_some(),
@@ -226,6 +236,9 @@ pub(super) struct Group {
     pub ids: Vec<u64>,
     pub health: i64,
     pub gauge: Option<FuelGauge>,
+    pub flight: Option<FlightPanel>,
+    pub mixed_load: bool,
+    pub mixed_next: bool,
     pub max_loads: u16,
     pub trucks_held: usize,
     pub refinery: bool,
@@ -268,6 +281,9 @@ impl Group {
             ids: Vec::new(),
             health: 0,
             gauge: None,
+            flight: None,
+            mixed_load: false,
+            mixed_next: false,
             max_loads: object.fuel_cargo,
             trucks_held: 0,
             refinery: object.fuel_production > 0,
@@ -432,6 +448,19 @@ impl Selection {
                 group.mixed |=
                     group.mission != current || group.deployed != record.is_fully_deployed();
             }
+            if object.flight_weapons.is_some() {
+                let flight = (entity.owner() == owner && !entity.module_ignores_orders())
+                    .then(|| sim.flight_panel(id, rules))
+                    .flatten();
+                if group.ids.is_empty() {
+                    group.flight = flight;
+                } else if let (Some(first), Some(other)) = (group.flight, flight) {
+                    group.mixed_load |= first.loaded != other.loaded;
+                    group.mixed_next |= first.next != other.next;
+                } else {
+                    group.flight = None;
+                }
+            }
             group.ids.push(id);
             if let Some(gauge) = fuel.as_ref().and_then(|readings| readings.read(id, object)) {
                 if gauge.level <= 200 && !group.refinery {
@@ -492,6 +521,21 @@ impl Selection {
                 rules.general.condition_red,
                 rules.general.condition_yellow,
             );
+        }
+        if let [group] = view.groups.as_slice()
+            && group.flight.is_some()
+        {
+            use Command::*;
+            view.orders.keys.retain(|k| matches!(k, Stop | ForceFire));
+            view.orders.keys.splice(
+                ..0,
+                [
+                    Load(FlightLoad::Air),
+                    Load(FlightLoad::Ground),
+                    Load(FlightLoad::Bomb),
+                ],
+            );
+            view.orders.keys.push(Return);
         }
         // Keep mixed-force orders intact. For a tanker selection, name the
         // existing guard and stop bindings by the dispatch modes they set.
