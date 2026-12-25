@@ -330,6 +330,11 @@ impl Simulation {
             let returning = (recall && !locked)
                 || matches!(flow, FuelFlow::Returning | FuelFlow::Holding)
                 || needs_return(spent, range, distance);
+            // A recall or reserve diversion supersedes the remaining route,
+            // including a patrol loop. No stale leg should launch after service.
+            if returning {
+                self.planning_detach_actor(id);
+            }
             let signal = if entering {
                 FuelFlow::Returning
             } else if !returning {
@@ -360,7 +365,9 @@ impl Simulation {
 #[cfg(all(test, tests_sim_world_c_o))]
 mod tests {
     use super::*;
-    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::command::{Command, CommandRecord};
+    use crate::sim::world::PlanningPressRefusal;
     use vera20k_wasm_ext_abi::{VarDecl, Visibility};
 
     #[test]
@@ -382,11 +389,14 @@ mod tests {
             "[AircraftTypes]\n0=ORCA\n[BuildingTypes]\n0=GAAIRC\n",
             "[GAAIRC]\nStrength=600\nHelipad=yes\nUnitReload=yes\nNumberOfDocks=4\n",
             "[ORCA]\nStrength=150\nSpeed=14\nAmmo=1\nAirportBound=yes\n",
+            "SpeedType=Winged\nROT=3\nFlightLevel=1500\n",
             "Landable=yes\nFighter=yes\nDock=GAAIRC\nPrimary=Ground\n",
             "Locomotor={4A582746-9839-11D1-B709-00A024DDAFD1}\n",
             "[Ground]\nDamage=20\nProjectile=GroundShot\nRange=6\n[GroundShot]\nROT=60\n",
             "[AAHeatSeeker]\nAA=yes\nAG=no\nROT=80\n",
-            "[Warheads]\n0=C4\n[C4]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+            "[Clear]\nTrack=100%\n[Warheads]\n0=C4\n1=BlimpHE\n",
+            "[BlimpHE]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+            "[C4]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
         ));
         // As with the mod's include list, apply aircraft additions as an
         // overlay. Duplicate sections in a single INI keep the first entry.
@@ -396,7 +406,7 @@ mod tests {
         let rules = RuleSet::from_ini(&ini).unwrap();
         let ty = rules.object("ORCA").unwrap();
         assert!(ty.flight_weapons.is_some() && ty.fuel_range > 0 && ty.airport_bound);
-        let mut sim = rival_arena(&rules, 99);
+        let mut sim = rival_arena_with_size(&rules, 99, 64);
         let pad = sim
             .spawn_object("GAAIRC", "Americans", 10, 10, 0, &rules)
             .unwrap();
@@ -407,7 +417,23 @@ mod tests {
             .spawn_object("ORCA", "Russians", 21, 14, 0, &rules)
             .unwrap();
         assert!(sim.flight_panel(jet, &rules).is_none());
-        let vars = ["FuelUsed", "FuelPumping", "FlightNext", "FlightRecall"].map(|name| VarDecl {
+        assert_eq!(
+            sim.planning_selection_refusal(&[jet], Some(&rules)),
+            Some(PlanningPressRefusal::NoAircraft)
+        );
+        let vars = [
+            "FuelUsed",
+            "FuelPumping",
+            "FlightNext",
+            "FlightRecall",
+            "FlightBank",
+            "FlightAxis",
+            "FlightTurn",
+            "FlightOrbit",
+            "FlightClimb",
+            "FlightDive",
+        ]
+        .map(|name| VarDecl {
             name: name.into(),
             scope: VarScope::Object,
             visibility: Visibility::Private,
@@ -416,7 +442,181 @@ mod tests {
         sim.ext_modules_mut()
             .declare_vars(std::iter::once((ModuleSource::Mod, vars.as_slice())));
         assert!(sim.flight_panel(ai, &rules).is_none());
+        assert_eq!(
+            sim.planning_selection_refusal(&[jet, ai], Some(&rules)),
+            Some(PlanningPressRefusal::NoAircraft)
+        );
         (sim, rules, pad, jet)
+    }
+
+    fn apply_plan(sim: &mut Simulation, rules: &RuleSet, record: CommandRecord) {
+        assert!(sim.apply_command(
+            "Americans",
+            &Command::PlanningRecord { record },
+            Some(rules)
+        ));
+    }
+
+    fn plot(sim: &mut Simulation, rules: &RuleSet, jet: u64, orders: &[Command]) {
+        let owner = sim.interner.intern("Americans");
+        sim.session.set_current_house_for_test(Some(owner));
+        sim.session.set_game_mode(
+            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
+        );
+        sim.session.game_options_mut_for_test().short_game = false;
+        // The runtime crate runs without a Wasm guest. An idle recorded seat
+        // keeps the module phase active so these frames fly and burn fuel.
+        sim.ext_modules_mut()
+            .recorded_bots_mut()
+            .reserve_for_test(&[(0, "Russians".into())]);
+        assert_eq!(sim.planning_selection_refusal(&[jet], Some(rules)), None);
+        assert_eq!(
+            sim.planning_press_refusal(&[jet], [16, 16], Some(rules)),
+            None
+        );
+        for order in orders {
+            let record = sim
+                .encode_planning_order_record(owner, order, None)
+                .unwrap();
+            apply_plan(sim, rules, record);
+        }
+        assert_eq!(sim.planning_paths(owner)[0].cells.len(), orders.len());
+    }
+
+    fn leg(jet: u64, x: u16, y: u16) -> Command {
+        Command::Move {
+            entity_id: jet,
+            target_rx: x,
+            target_ry: y,
+        }
+    }
+
+    fn start_route(sim: &mut Simulation, rules: &RuleSet) {
+        let owner = sim.interner.intern("Americans");
+        let commit = sim.encode_plan_commit_record(owner).unwrap();
+        apply_plan(sim, rules, commit);
+        sim.publish_planning_commands_for_test();
+    }
+
+    fn fly_frame(sim: &mut Simulation, rules: &RuleSet) {
+        let grid = sim.map.path_grid.clone();
+        let due = sim.take_due_commands();
+        sim.advance_tick(
+            &due,
+            Some(rules),
+            grid.as_deref(),
+            Some(rules.overlay_registry()),
+            67,
+        );
+    }
+
+    #[test]
+    fn jet_waypoints_continue_after_the_bomb_and_hold_at_the_last_cell() {
+        use crate::sim::combat::TargetKind;
+        let (mut sim, rules, _, jet) = flight_fixture();
+        let owner = sim.interner.intern("Americans");
+        let keys = FlightKeys::bind(sim.ext_modules.vars()).unwrap();
+        let holder = Holder::Object(jet);
+        sim.set_module_var(keys.next, holder, FlightLoad::Bomb as i64);
+        sim.fit_flight_load(
+            jet,
+            rules.object("ORCA").unwrap(),
+            FlightLoad::Bomb,
+            &rules,
+            &mut FrameEffects::default(),
+        );
+        let strike = Command::ForceAttackCell {
+            attacker_id: jet,
+            target_rx: 39,
+            target_ry: 21,
+        };
+        plot(
+            &mut sim,
+            &rules,
+            jet,
+            &[leg(jet, 26, 16), strike, leg(jet, 49, 37)],
+        );
+        start_route(&mut sim, &rules);
+        let mut inbound = false;
+        let mut dropped = false;
+        for _ in 0..1000 {
+            fly_frame(&mut sim, &rules);
+            let plane = sim.substrate.entities.get(jet).unwrap();
+            let pos = (plane.position.rx(), plane.position.ry());
+            inbound |= pos.0.abs_diff(26) <= 3 && pos.1.abs_diff(16) <= 3;
+            dropped |= inbound
+                && plane.ammo().unwrap().current() == 0
+                && pos.0.abs_diff(39) <= 2
+                && pos.1.abs_diff(21) <= 2;
+            if dropped && plane.archive_target() == Some(TargetKind::Cell(49, 37)) {
+                assert!(sim.planning_paths(owner).is_empty());
+                assert!(sim.ext_modules.vars().read(keys.used, Some(holder)).0 > 0);
+                assert_eq!(
+                    sim.substrate
+                        .entities
+                        .mission(jet)
+                        .unwrap()
+                        .effective()
+                        .known(),
+                    Some(MissionType::Guard)
+                );
+                return;
+            }
+        }
+        let plane = sim.substrate.entities.get(jet).unwrap();
+        panic!(
+            "inbound={inbound} dropped={dropped} pos={:?} nav={:?} mission={:?} path={:?}",
+            plane.position,
+            plane.navigation.nav_com(),
+            sim.substrate.entities.mission(jet).unwrap().effective(),
+            sim.planning_paths(owner)
+        );
+    }
+
+    #[test]
+    fn jet_waypoint_loop_yields_to_recall_and_low_fuel() {
+        for manual in [false, true] {
+            let (mut sim, rules, _, jet) = flight_fixture();
+            let owner = sim.interner.intern("Americans");
+            let cells = [(30, 14), (35, 32), (13, 30)];
+            plot(&mut sim, &rules, jet, &cells.map(|(x, y)| leg(jet, x, y)));
+            let connect = sim
+                .encode_plan_connect_record(owner, jet, cells[0])
+                .unwrap();
+            apply_plan(&mut sim, &rules, connect);
+            start_route(&mut sim, &rules);
+            assert_eq!(sim.planning_paths(owner)[0].loop_start, Some(0));
+            for (x, y) in cells.into_iter().chain([cells[0]]) {
+                let reached = (0..450).any(|_| {
+                    fly_frame(&mut sim, &rules);
+                    let pos = &sim.substrate.entities.get(jet).unwrap().position;
+                    pos.rx().abs_diff(x) <= 3 && pos.ry().abs_diff(y) <= 3
+                });
+                assert!(
+                    reached,
+                    "missed ({x}, {y}) path={:?} pos={:?}",
+                    sim.planning_paths(owner),
+                    sim.substrate.entities.get(jet).unwrap().position
+                );
+            }
+            let keys = FlightKeys::bind(sim.ext_modules.vars()).unwrap();
+            let holder = Holder::Object(jet);
+            assert!((1..850_000).contains(&sim.ext_modules.vars().read(keys.used, Some(holder)).0));
+            let (key, value) = if manual {
+                (keys.recall, 1)
+            } else {
+                (keys.used, 900_000)
+            };
+            sim.set_module_var(key, holder, value);
+            for _ in 0..=INTERVAL {
+                fly_frame(&mut sim, &rules);
+            }
+            assert!(sim.planning_paths(owner).is_empty());
+            assert!(matches!(
+                FuelFlow::from_var(sim.ext_modules.vars().read(keys.flow, Some(holder)).0),
+                FuelFlow::Returning | FuelFlow::Holding
+            ));
+        }
     }
 
     #[test]
