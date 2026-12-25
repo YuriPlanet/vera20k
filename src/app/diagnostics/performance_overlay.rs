@@ -396,7 +396,10 @@ impl PerformanceOverlay {
         frame
             .pool
             .upload(gpu, POOL_KEY, frame.view.painted().instances());
-        let view = destination.create_view(&wgpu::TextureViewDescriptor::default());
+        let view = destination.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(gpu.surface_format()),
+            ..Default::default()
+        });
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Window FPS"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {

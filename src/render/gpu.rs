@@ -660,12 +660,37 @@ impl GpuContext {
                 downlevel.flags
             );
         }
-        let surface_format: wgpu::TextureFormat = surface_caps
+        let swapchain_format: wgpu::TextureFormat = surface_caps
             .formats
             .iter()
             .find(|f| f.has_srgb_suffix())
             .copied()
             .unwrap_or(surface_caps.formats[0]);
+        let (surface_format, view_formats) =
+            if cfg!(target_os = "horizon") && !swapchain_format.has_srgb_suffix() {
+                let srgb_view = match swapchain_format {
+                    wgpu::TextureFormat::Bgra8Unorm => wgpu::TextureFormat::Bgra8UnormSrgb,
+                    wgpu::TextureFormat::Rgba8Unorm => wgpu::TextureFormat::Rgba8UnormSrgb,
+                    format => bail!(
+                        "Horizon client rendering requires an sRGB view of an 8-bit \
+                         color surface, adapter selected {format:?} from {:?}",
+                        surface_caps.formats
+                    ),
+                };
+                if !downlevel
+                    .flags
+                    .contains(wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS)
+                {
+                    bail!(
+                        "Horizon client rendering requires sRGB surface views, adapter \
+                         {swapchain_format:?} has downlevel flags {:?}",
+                        downlevel.flags
+                    );
+                }
+                (srgb_view, vec![srgb_view])
+            } else {
+                (swapchain_format, Vec::new())
+            };
         // Desktop OpenGL has no reinterpreting views, so `web_present` can
         // only copy the sRGB frame to an sRGB window surface.
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -681,14 +706,14 @@ impl GpuContext {
         let (present_mode, desired_maximum_frame_latency) = present_settings(true);
         let config: wgpu::SurfaceConfiguration = wgpu::SurfaceConfiguration {
             usage: required_surface_usages,
-            format: surface_format,
+            format: swapchain_format,
             width: window_size.width.max(1), // wgpu panics on 0-sized surfaces
             height: window_size.height.max(1),
             // `App::sync_present_mode` applies the Options page's VSync box
             // once the profile is loaded.
             present_mode,
             alpha_mode: surface_caps.alpha_modes[0],
-            view_formats: vec![],
+            view_formats,
             desired_maximum_frame_latency,
             // wgpu 30 selects an HDR colour space per surface format; Auto keeps
             // the pre-30 sRGB behaviour for every desktop and WebGL2 backend.

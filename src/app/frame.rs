@@ -2713,7 +2713,10 @@ impl App {
             return Ok(FrameRenderOutcome::Unavailable);
         };
         let screen_wait = Instant::now().saturating_duration_since(acquire_started);
-        let view: wgpu::TextureView = output.texture.create_view(&Default::default());
+        let view: wgpu::TextureView = output.texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(state.renderer.gpu.surface_format()),
+            ..Default::default()
+        });
         let mut encoder: wgpu::CommandEncoder =
             state
                 .renderer

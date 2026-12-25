@@ -10,7 +10,9 @@ use crate::render::picture_atlas::PictureSources;
 /// start"). Elsewhere every file is one group.
 #[cfg(target_os = "android")]
 const PICTURE_DECODE_CHUNK_BYTES: u64 = 192 << 20;
-#[cfg(not(target_os = "android"))]
+#[cfg(target_os = "horizon")]
+const PICTURE_DECODE_CHUNK_BYTES: u64 = 128 << 20;
+#[cfg(not(any(target_os = "android", target_os = "horizon")))]
 const PICTURE_DECODE_CHUNK_BYTES: u64 = u64::MAX;
 
 /// Split files whose decoded frames take `bytes` each into consecutive groups
@@ -1300,7 +1302,11 @@ pub fn prepare_sprite_atlas(
         drop(pictures);
         crate::util::android_memory::release_free_memory();
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "horizon")]
+    {
+        drop(pictures);
+    }
+    #[cfg(not(any(target_os = "android", target_os = "horizon")))]
     if prepared_pictures.frames.is_empty() {
         drop(pictures);
     } else {
