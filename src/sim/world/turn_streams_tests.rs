@@ -850,6 +850,81 @@ fn a_building_behind_a_deploying_yard_sleeps_only_holding_its_indicator() {
     }
 }
 
+/// #6431. The turret covers its own centre once. The yard adds the
+/// second contribution, then takes it away when it leaves.
+#[test]
+fn defense_turrets_behind_a_yard_take_the_marker_only_with_the_fix() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::retail_ini_fixture::{retail_assets, retail_battle_rules_with_map_patch};
+
+    let Some((_, assets)) = retail_assets() else {
+        return;
+    };
+    for fix in [false, true] {
+        let patch = IniFile::from_str(&format!("[General]\nFixOriginalBugs={}\n", u8::from(fix)));
+        let mut rules = retail_battle_rules_with_map_patch(&patch).unwrap().rules;
+        assert_eq!(rules.fixes_original_bugs(), fix);
+        let behind = rules.general.behind.clone().unwrap();
+        assert_eq!(
+            rules.bind_anim_class_assets(&[behind], &assets, "TEM", "TEMPERATE"),
+            0
+        );
+        assert!(!rules.object("GACNST").unwrap().can_be_hidden);
+        assert!(rules.object("GAPILL").unwrap().can_be_hidden);
+        for kind in ["YAGGUN", "NALASR", "NAFLAK", "NASAM", "GTGCAN"] {
+            let mut sim = standing_gis(&rules, 0, true);
+            // The Grand Cannon's 2x2 foundation puts its centre one cell
+            // farther along both axes than a 1x1 turret's.
+            let origin = if kind == "GTGCAN" { 9 } else { 10 };
+            let turret = sim
+                .spawn_object(kind, "Americans", origin, origin, 0, &rules)
+                .unwrap();
+            let check = |sim: &mut Simulation, count, marked| {
+                frame(sim, &rules);
+                assert_eq!(
+                    sim.substrate.hidden_occupation.count(10, 10),
+                    count,
+                    "{kind}"
+                );
+                assert_eq!(
+                    sim.substrate
+                        .entities
+                        .get(turret)
+                        .unwrap()
+                        .behind_anim()
+                        .is_some(),
+                    marked,
+                    "{kind}, fix={fix}, count={count}"
+                );
+            };
+            check(&mut sim, 1, false);
+            let yard = sim
+                .spawn_object("GACNST", "Americans", 11, 11, 0, &rules)
+                .unwrap();
+            check(&mut sim, 2, fix);
+            sim.uninit_with_rules(yard, &rules);
+            check(&mut sim, 1, false);
+        }
+    }
+}
+
+#[test]
+fn defense_turrets_behind_fix_respects_repurposed_buildings() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch;
+
+    let patch = IniFile::from_str(
+        "[General]\nFixOriginalBugs=yes\n[YAGGUN]\nTurret=no\n[NAFLAK]\nTurretAnim=SAM\n",
+    );
+    let Some(fixture) = retail_battle_rules_with_map_patch(&patch) else {
+        return;
+    };
+    assert!(fixture.rules.object("NASAM").unwrap().can_be_hidden);
+    for kind in ["YAGGUN", "NAFLAK"] {
+        assert!(!fixture.rules.object(kind).unwrap().can_be_hidden, "{kind}");
+    }
+}
+
 /// A pending voice is one peer's: the sound player names the units whose
 /// line waits on their next visit, and only on the peer that hears them.
 /// A peer whose player hears every American unit's voice plays every frame

@@ -96,6 +96,7 @@ when the option is on and where the fix came from.
 - Tank Bunker pads draw completely
 - Tank Bunker walls no longer cover the next building
 - Construction Yards keep their corners next to cliffs
+- See Hidden Objects marks defense turrets behind buildings
 
 ### Computer players
 
@@ -205,6 +206,7 @@ rules set `AlternateSingleBurstUnitSides=yes` plays that key as before and loads
 | An empty Tank Bunker pad loses the corner covered by a tied neighbour's shadow (#6392) | Ground buildings with equal `GetYSort` values stay in submission order. A shadow drawn first writes `z=-4`, so a neighbour's bib drawn later at `z=-3` fails the depth test and a piece of its pad disappears. | Ground objects with equal `GetYSort` values lie on the same screen row. They are ordered by render Y, which draws the right one first, so the shadow of the building to its left darkens the pad instead of cutting it off. A building's own animations still draw after it. | VERA's fix for #6392. |
 | The front wall of an occupied Tank Bunker draws over the building beside it, such as a Psychic Tower's base (#6771) | The raised wall is an animation with `SpecialAnimYSort=750`, so it sorts 750 ahead of the bunker, while a 1x1 building next to the bunker sorts only 256 ahead. The neighbour draws first and the wall covers part of its base. An empty bunker has no wall. | While a vehicle is inside, the bunker, the vehicle and the walls all sort where the bunker stands and keep their own order among themselves: back wall, vehicle, front wall. A building in front of the bunker draws after all of them, and so does a vehicle standing at its left or right corner. Until the vehicle is installed, while the walls fall after it leaves, and for other buildings' animations, the original order stays. | VERA's fix for #6771. |
 | A cliff covers a corner of a Construction Yard's pad (#6795) | Negative values in the building depth mask put the outer pad behind a neighbouring cliff. | With the fix enabled, an opaque 4×4 Construction Yard uses the base depth for recessed pixels where an adjacent cliff overlaps the pad, both in view and under fog. This extra draw leaves the depth buffer unchanged for units and animations. Art with a nonzero `NormalZAdjust=` or `ZShapePointMove=` keeps its own settings. | VERA's fix for #6795. |
+| Defense turrets lack the marker behind buildings (#6431) | The Gattling Cannon, Sentry Gun, Flak Cannon, Patriot Missile System and Grand Cannon set `CanBeHidden=False` in ART. This skips the check for cover. | With See Hidden Objects on, these defenses get a marker when another building covers their centre cell. They keep the original setting if a mod changes their image, foundation or turret. | VERA's fix for #6431. |
 
 No fix applies twice: a game with Ares, NPatch's fixes or Phobos already on plays that fix once,
 in the form the table names.
