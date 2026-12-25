@@ -283,10 +283,13 @@ fn same_name(a: &str, b: &str) -> bool {
 
 /// The player that `rest` starts with, by the longest name followed by a
 /// space or the end, ignoring case, and the text after it.
-fn match_player<'a, 'p>(rest: &'a str, players: &[&'p str]) -> Option<(&'p str, &'a str)> {
+fn match_player<'a, 'p>(
+    rest: &'a str,
+    players: impl IntoIterator<Item = &'p str>,
+) -> Option<(&'p str, &'a str)> {
     let rest = rest.trim_start();
     let mut best: Option<(&'p str, &'a str)> = None;
-    for &name in players {
+    for name in players {
         if name.is_empty() || rest.len() < name.len() || !rest.is_char_boundary(name.len()) {
             continue;
         }
@@ -1230,18 +1233,20 @@ impl ChatBox {
     // of another player's name. Submission still checks they are present.
     fn whisper<'a, 'p>(&'p self, rest: &'a str, players: &[&'p str]) -> Option<(&'p str, &'a str)> {
         if let Some(name) = self.clicked_player.as_deref() {
-            return match_player(rest, &[name]);
+            return match_player(rest, [name]);
         }
-        match_player(rest, players)
+        match_player(
+            rest,
+            players.iter().copied().chain([self.own_name.as_str()]),
+        )
     }
 
     fn destination_on(&self, tab: ChatTab, players: &[&str]) -> ChatDestination {
         match command(&self.draft) {
             Some(Command::Whisper(rest)) => {
-                if match_player(rest, &[self.own_name.as_str()]).is_some() {
-                    return self.tab_destination(tab);
-                }
-                if let Some((name, _)) = self.whisper(rest, players) {
+                if let Some((name, _)) = self.whisper(rest, players)
+                    && !same_name(name, &self.own_name)
+                {
                     return ChatDestination::Player(name.to_string());
                 }
             }
@@ -1318,13 +1323,13 @@ impl ChatBox {
                 if rest.trim().is_empty() {
                     return Err(ChatBoxError::MissingPlayer);
                 }
-                if match_player(rest, &[self.own_name.as_str()]).is_some() {
-                    return Err(ChatBoxError::Yourself);
-                }
                 let (name, text) = self.whisper(rest, players).ok_or_else(|| {
                     let word = rest.split_whitespace().next().unwrap_or_default();
                     ChatBoxError::UnknownPlayer(word.to_string())
                 })?;
+                if same_name(name, &self.own_name) {
+                    return Err(ChatBoxError::Yourself);
+                }
                 (ChatDestination::Player(name.to_string()), text)
             }
             Some(Command::Reply(text)) => {
@@ -1675,6 +1680,25 @@ mod tests {
             chat.submit(&PLAYERS, 4).unwrap().to,
             ChatDestination::Player("Bob".into())
         );
+    }
+
+    #[test]
+    fn a_name_shared_with_the_sender_is_resolved_before_refusing_self_chat() {
+        let mut chat = ChatBox::new();
+        chat.set_own_name("Ann");
+        chat.click_name("Ann Lee");
+        chat.type_line("hello");
+        let to = ChatDestination::Player("Ann Lee".into());
+        assert_eq!(chat.destination(&["Ann Lee"]), to);
+        assert_eq!(chat.submit(&["Ann Lee"], 1).unwrap().to, to);
+        chat.set_draft("/w Ann Lee hello");
+        assert_eq!(chat.submit(&["Ann Lee"], 2).unwrap().to, to);
+        chat.set_own_name("Ann Lee");
+        chat.click_name("Ann");
+        chat.type_line("Lee is coming");
+        let sent = chat.submit(&["Ann"], 3).unwrap();
+        assert_eq!(sent.to, ChatDestination::Player("Ann".into()));
+        assert_eq!(sent.text, "Lee is coming");
     }
 
     #[test]
