@@ -168,6 +168,21 @@ impl MatchAtlases {
         self.bridge_atlas = None;
     }
 
+    #[cfg(target_os = "horizon")]
+    pub(crate) fn drop_secondary_match_gpu(&mut self) {
+        self.atlas_check = Default::default();
+        self.building_zshape = None;
+        self.palette_set = None;
+        self.sidebar_cameo_atlas = None;
+        self.sidebar_chrome = None;
+        self.outcome_banner_side_art = None;
+        self.end_game_banner = None;
+        self.selection_overlay = None;
+        self.beacon_art = None;
+        self.shroud_buffer = None;
+        self.sw_sidebar_art = None;
+    }
+
     pub fn atlas_growth_published(&self) -> u64 {
         self.atlas_growth.published()
     }
@@ -347,7 +362,7 @@ impl MatchAtlases {
         self.bridge_atlas.as_ref()
     }
 
-    pub(crate) fn sidebar_cameo_atlas(&self) -> Option<&SidebarCameoAtlas> {
+    pub fn sidebar_cameo_atlas(&self) -> Option<&SidebarCameoAtlas> {
         self.sidebar_cameo_atlas.as_ref()
     }
 

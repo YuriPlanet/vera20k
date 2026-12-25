@@ -16,6 +16,8 @@ pub(crate) fn commit_prepared_load(
     // Complete the outgoing frame with its live transport and before the
     // radar FIFO publishes a service input between frames.
     crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
+    // The outgoing match's loadout screen shows picks of its own.
+    state.match_state.dropship_screen = None;
     let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.chrome.shell_route(),
@@ -510,5 +512,14 @@ pub(crate) fn commit_prepared_load(
             .cursor_visibility_mut()
             .reconcile_for_loaded_scenario(locked);
     }
+    crate::app::loading::transitions::open_dropship_screen(
+        &state.platform,
+        &state.frontend.replays,
+        &state.renderer,
+        &state.process_assets,
+        &mut state.audio,
+        &mut state.match_state,
+        true,
+    );
     log::info!("Load: restored simulation from {}", path.display());
 }

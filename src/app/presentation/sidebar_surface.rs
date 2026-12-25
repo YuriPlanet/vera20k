@@ -286,7 +286,10 @@ pub fn message_lane_view(
     );
     let (_, tactical_y, _, tactical_h) =
         tactical_viewport_px_for_spec(platform, renderer, screen, spec, settings);
-    let top = renderer.performance_overlay.message_top();
+    let top = renderer
+        .performance_overlay
+        .message_top()
+        .max(renderer.loadout_overlay_reach.rows());
     #[cfg(target_os = "android")]
     let (x, mut y) = {
         let window = platform.window.inner_size();

@@ -454,6 +454,17 @@ impl MatchPresentationState {
         self.atlases.drop_world_map_atlases();
     }
 
+    /// Free every outgoing match GPU allocation (world atlases, sidebar chrome,
+    /// minimap, shroud, placement preview) before building a new match on
+    /// Horizon's unified memory.
+    #[cfg(target_os = "horizon")]
+    pub fn drop_outgoing_match_gpu(&mut self) {
+        self.atlases.drop_world_map_atlases();
+        self.atlases.drop_secondary_match_gpu();
+        self.radar.drop_device_art();
+        self.placement_preview_art.reset();
+    }
+
     /// Drop every GPU resource held outside `RendererState` on device loss.
     pub fn drop_device_art(&mut self) {
         self.atlases.drop_device_art();

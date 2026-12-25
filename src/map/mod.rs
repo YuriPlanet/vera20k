@@ -26,6 +26,7 @@ pub mod cell_index;
 mod cell_text;
 pub mod construction_trace;
 pub mod corner_heights;
+pub mod default_dropship;
 pub mod scenario_menu;
 pub mod scenario_sources;
 pub mod skirmish_scenarios;

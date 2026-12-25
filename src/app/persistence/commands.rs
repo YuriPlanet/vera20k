@@ -507,7 +507,10 @@ pub(crate) fn poll_autosave(
         .sim_runtime
         .runtime()
         .map(|runtime| runtime.simulation.session().binary_frame());
-    let in_match = *screen == crate::ui::game_screen::GameScreen::InGame && frame.is_some();
+    // While the player chooses a dropship loadout, the match has yet to begin.
+    let in_match = *screen == crate::ui::game_screen::GameScreen::InGame
+        && frame.is_some()
+        && !match_state.choosing_dropship_loadout();
     let single_player = match_state.session_mode().is_single_player();
     let now = crate::util::time::Instant::now();
     if !in_match {
@@ -586,6 +589,7 @@ pub(crate) fn pump_saved_game_load(state: &mut AppState) -> Option<bool> {
     let from_menu = *state.frontend.chrome.screen() == crate::ui::game_screen::GameScreen::MainMenu;
     let from_browser = state.match_state.menus.saved_game_browser().is_some();
     let result = restore_save_file(state, path);
+    let loaded = result.is_ok();
     if from_menu {
         crate::app::shell_load_saved_game::finish_load_saved_game_from_menu(
             state.frontend.chrome.screen(),
@@ -625,6 +629,33 @@ pub(crate) fn pump_saved_game_load(state: &mut AppState) -> Option<bool> {
         log_prepared_load_error(path, &error);
         #[cfg(not(feature = "dev-overlays"))]
         log::warn!("Load: {}: {error}", path.display());
+    }
+    if loaded
+        && let Some(page) =
+            crate::app::loading::transitions::dropship_screen_page(&state.match_state)
+    {
+        let source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
+        );
+        crate::app::App::enter_in_game_menu_state(
+            &mut state.platform,
+            &state.config,
+            &state.renderer,
+            &mut state.shell_art,
+            &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &mut state.match_state,
+            source,
+            &state.shell_rules,
+            &state.process_assets,
+            &state.strings,
+            &mut state.audio,
+            &state.persistence,
+            &mut state.settings,
+            page,
+        );
     }
     state.platform.window.request_redraw();
     Some(false)
@@ -701,7 +732,7 @@ fn restore_save_file(
             .native_rules()
             .ok_or(PreparedLoadError::MissingRules)?;
         let load_clock = crate::app::match_runtime::frame_pacer::wall_clock_ms;
-        PreparedSavedGame::from_repository(
+        let prepared = PreparedSavedGame::from_repository(
             SavedGamePreparationView {
                 repository: &state.persistence.repository,
                 current_simulation: state
@@ -724,7 +755,26 @@ fn restore_save_file(
                 .match_presentation
                 .in_game_options()
                 .detail_level,
-        )
+        )?;
+        #[cfg(target_os = "horizon")]
+        let prepared = {
+            // Sprites and sidebar art can reject a save. Keep the current
+            // match intact until those checks pass, then free its textures
+            // before uploading the incoming map's terrain.
+            crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
+            state.match_state.match_presentation.drop_outgoing_match_gpu();
+            state.renderer.unit_frame.reset_world_art();
+            state.renderer.terrain_picture.clear();
+            state.shell_art.release_chrome();
+            let gpu = &state.renderer.gpu;
+            let submission = gpu.queue().submit(std::iter::empty());
+            let _ = gpu.device().poll(wgpu::PollType::Wait {
+                submission_index: submission,
+                timeout: Some(std::time::Duration::from_secs(10)),
+            });
+            prepared.with_terrain_atlas(&assets, gpu, &state.renderer.batch_renderer)?
+        };
+        Ok::<_, PreparedLoadError>(prepared)
     })();
     // Every recoverable outcome returns this exact process manager. Its save
     // preparation guard has already restored outgoing lookup order on error.

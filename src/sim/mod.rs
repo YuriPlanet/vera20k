@@ -216,6 +216,8 @@ pub use vera20k_sim_radiation::sim::radiation;
 
 // --- Phobos DigitalDisplay: read-only numeric projections ---
 pub mod digital_display;
+// Tiberian Sun dropship loadout: scenario keys, House loadouts, delivery.
+pub mod dropship_loadout;
 // --- Phobos Shields: per-object shield points, absorption and recovery ---
 pub mod shield;
 

@@ -289,6 +289,35 @@ pub fn render_and_present(
     Ok(true)
 }
 
+// The compressed file limit alone does not bound the decoded image. This
+// optional sprite is displayed at up to 176 pixels high.
+#[cfg(any(target_os = "horizon", all(test, tests_app_leaf)))]
+fn decode_progress_indicator(bytes: &[u8], device_limit: u32) -> Option<image::RgbaImage> {
+    let mut reader = image::ImageReader::with_format(
+        std::io::Cursor::new(bytes),
+        image::ImageFormat::Png,
+    );
+    let mut limits = image::Limits::default();
+    let side = device_limit.min(1024);
+    limits.max_image_width = Some(side);
+    limits.max_image_height = Some(side);
+    limits.max_alloc = Some(8 * 1024 * 1024);
+    reader.limits(limits);
+    reader.decode().ok().map(|image| image.into_rgba8())
+}
+
+#[cfg(any(target_os = "horizon", all(test, tests_app_leaf)))]
+fn progress_bar_width(width: f32) -> f32 {
+    let available = (width - 140.0).max(200.0).min(width);
+    (width * 0.64).max(420.0).min(available).round()
+}
+
+#[cfg(any(target_os = "horizon", all(test, tests_app_leaf)))]
+fn progress_icon_size(bar_width: f32, scale: f32, aspect: f32) -> [f32; 2] {
+    let height = (88.0 * scale).min(bar_width / aspect);
+    [(height * aspect).round().max(1.0), height.round().max(1.0)]
+}
+
 /// Horizon-only cold-startup progress bar shown while MIX archives, rules, and
 /// shell chrome load from the SD card. Strictly gated to `target_os = "horizon"`
 /// so desktop, Android, and WASM builds are unaffected.
@@ -340,9 +369,7 @@ impl HorizonStartupProgress {
     ) -> Option<(BatchTexture, f32)> {
         let path = crate::util::case_insensitive_path::find(game_dir, Self::OPTIONAL_INDICATOR_FILE)?;
         let bytes = crate::util::content_crypt::read_bounded(&path, Self::MAX_INDICATOR_BYTES).ok()?;
-        let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
-            .ok()?
-            .to_rgba8();
+        let image = decode_progress_indicator(&bytes, gpu.device().limits().max_texture_dimension_2d)?;
         let (width, height) = image.dimensions();
         if width == 0 || height == 0 {
             return None;
@@ -436,7 +463,7 @@ impl HorizonStartupProgress {
         let p = self.displayed_progress.clamp(0.0, 1.0);
         let elapsed = self.started.elapsed().as_secs_f32();
 
-        let bar_w = (w * 0.64).clamp(420.0, (w - 140.0).max(200.0)).round();
+        let bar_w = progress_bar_width(w);
         let bar_h = (18.0 * ui_scale).round();
         let bar_x = ((w - bar_w) * 0.5).round();
         let bar_y = (h * 0.57).round();
@@ -563,8 +590,7 @@ impl HorizonStartupProgress {
             instances: rects,
         });
         if let Some((indicator_tex, aspect)) = self.indicator.as_ref() {
-            let icon_h = (88.0 * ui_scale).round();
-            let icon_w = (icon_h * aspect).round();
+            let [icon_w, icon_h] = progress_icon_size(bar_w, ui_scale, *aspect);
             let bob_y = (elapsed * 3.2).sin() * 4.5 * ui_scale;
             let head_x = track_x + track_w * p;
             let icon_x = (head_x - icon_w * 0.62)
@@ -917,6 +943,43 @@ fn blit_rgba_clipped(
 #[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_indicator_rejects_large_or_damaged_png_before_upload() {
+        use image::ImageEncoder;
+        let png = |width: u32, height: u32| {
+            let mut bytes = Vec::new();
+            image::codecs::png::PngEncoder::new(&mut bytes)
+                .write_image(
+                    &vec![255; (width * height) as usize],
+                    width,
+                    height,
+                    image::ExtendedColorType::L8,
+                )
+                .unwrap();
+            bytes
+        };
+        let ok = png(32, 8);
+        assert_eq!(decode_progress_indicator(&ok, 64).unwrap().dimensions(), (32, 8));
+        assert!(decode_progress_indicator(&ok, 16).is_none());
+        assert!(decode_progress_indicator(&png(1025, 1), 4096).is_none());
+        assert!(decode_progress_indicator(&png(1, 1025), 4096).is_none());
+        assert!(decode_progress_indicator(&ok[..12], 4096).is_none());
+    }
+
+    #[test]
+    fn startup_progress_fits_narrow_surfaces_and_wide_icons() {
+        assert_eq!(progress_bar_width(1280.0), 819.0);
+        assert_eq!(progress_icon_size(819.0, 1.0, 2.0), [176.0, 88.0]);
+        for width in [160.0, 320.0, 480.0, 640.0, 1280.0] {
+            let bar = progress_bar_width(width);
+            assert!(bar > 0.0 && bar <= width);
+            for aspect in [1.0 / 1024.0, 1.0, 32.0, 1024.0] {
+                let [w, h] = progress_icon_size(bar, 2.0, aspect);
+                assert!(w >= 1.0 && w <= bar && h >= 1.0 && h <= 176.0);
+            }
+        }
+    }
 
     /// VERA20K's notice fills the bottom left down to the brand's row in place
     /// of gamemd's trademark lines; "Loading..." stays top left.

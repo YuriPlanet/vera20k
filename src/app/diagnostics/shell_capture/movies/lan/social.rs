@@ -351,6 +351,7 @@ impl LanCapture {
                     requests.contains(&NetworkSendRequest::Chat {
                         recipients: vec![1],
                         text: "all ".into(),
+                        scope: crate::net::lan_messages::ingame::ChatScope::All,
                     }),
                     "no chat packet to the peer: {requests:?}"
                 );
@@ -366,6 +367,7 @@ impl LanCapture {
                     requests.contains(&NetworkSendRequest::Chat {
                         recipients: vec![1],
                         text: "/pause ".into(),
+                        scope: crate::net::lan_messages::ingame::ChatScope::All,
                     }),
                     "/pause did not go out as chat: {requests:?}"
                 );

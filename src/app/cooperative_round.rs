@@ -763,7 +763,11 @@ fn send_chat(session: &mut MatchSession, text: &[u16]) -> CooperativeRoundStep {
         .copied()
         .filter(|index| *index != local)
         .collect();
-    session.request_chat(recipients, text.to_owned());
+    session.request_chat(
+        recipients,
+        text.to_owned(),
+        crate::net::lan_messages::ingame::ChatScope::All,
+    );
     CooperativeRoundStep::Chat {
         source: local,
         text: text.to_owned(),
