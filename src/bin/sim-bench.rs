@@ -1620,7 +1620,7 @@ fn main() -> Result<(), String> {
 }
 
 pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
-    // `RUST_LOG=vera_ai=info` prints VERA AI's decisions, among others.
+    // `RUST_LOG=vera_ai=debug` prints VERA AI's decisions, among others.
     if std::env::var_os("RUST_LOG").is_some() {
         let _ = vera20k_core::util::logging::init_stderr_logger("warn");
     }

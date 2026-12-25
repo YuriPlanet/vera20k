@@ -144,12 +144,36 @@ pub fn request_system_events_for_current_run(trigger: &str) {
     });
 }
 
-/// Replace or append the report's system-event line without rewriting the
-/// rest of the crash report.
+/// Patch a completed run's report, or append to the live run's report. The
+/// live run may crash while this background query finishes; rewriting its
+/// report could truncate crash lines appended by the native handler.
 fn update_report(crash_dir: &Path, status: &str, summary: &str) {
+    let is_current_run = crate::util::crash::crash_directory().as_deref() == Some(crash_dir);
     crate::util::crash::with_report_lock(crash_dir, || {
-        update_report_locked(crash_dir, status, summary);
+        if is_current_run {
+            append_report_lines(crash_dir, status, summary);
+        } else {
+            update_report_locked(crash_dir, status, summary);
+        }
     });
+}
+
+fn append_report_lines(crash_dir: &Path, status: &str, summary: &str) {
+    let status = collapse_whitespace(status);
+    let summary = collapse_whitespace(summary);
+    let mut text = String::with_capacity(status.len() + summary.len() + 32);
+    text.push_str(&status);
+    text.push('\n');
+    text.push_str("system_summary=");
+    text.push_str(&summary);
+    text.push('\n');
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(crash_dir.join("report.txt"))
+    {
+        let _ = std::io::Write::write_all(&mut file, text.as_bytes());
+    }
 }
 
 fn update_report_locked(crash_dir: &Path, status: &str, summary: &str) {
@@ -1277,6 +1301,34 @@ mod tests {
         assert!(!text.contains("pending"));
         assert!(text.contains("system_summary=no matching events"));
         assert!(text.contains("note=x"));
+    }
+
+    #[test]
+    fn live_run_system_events_append_without_clobbering_crash_lines() {
+        use std::io::Write;
+
+        let crash_text = "status=crash\nevent=native-crash code=0xc0000005 addr=0x1 tid=1\n\
+                          dump_status=ok (helper, flags=0, size=64)\n";
+        let status = "system_events=written source=test events=0 see system.txt";
+        let summary = "no matching events";
+        let dir = tempfile::tempdir().expect("temp dir");
+        let report_path = dir.path().join("report.txt");
+        std::fs::write(&report_path, "run_id=run-1\nstatus=running\n").unwrap();
+
+        append_report_lines(dir.path(), status, summary);
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&report_path)
+            .unwrap()
+            .write_all(crash_text.as_bytes())
+            .unwrap();
+        append_report_lines(dir.path(), status, summary);
+        let report = std::fs::read_to_string(&report_path).unwrap();
+        assert!(report.contains("status=running\n"));
+        assert!(report.contains("status=crash\nevent=native-crash code=0xc0000005"));
+        assert!(report.contains("dump_status=ok (helper, flags=0, size=64)\n"));
+        assert!(report.contains(status));
+        assert!(report.contains(&format!("system_summary={summary}")));
     }
 
     #[test]

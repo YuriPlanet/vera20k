@@ -1471,6 +1471,17 @@ pub fn helper_request_from_args() -> Option<Result<(u32, std::path::PathBuf), ()
 mod tests {
     use super::*;
 
+    /// `MiniDumpWriteDump` suspends the other threads of the dumped process.
+    /// The tests that dump this test process (in-process or through the
+    /// helper) must not overlap or two calls can deadlock each other.
+    static MINIDUMP_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn serialize_minidump_test() -> std::sync::MutexGuard<'static, ()> {
+        MINIDUMP_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     #[test]
     fn shared_memory_offsets_match_the_raw_accessors() {
         assert_eq!(std::mem::offset_of!(CrashShared, state), OFF_STATE);
@@ -1769,6 +1780,7 @@ mod tests {
 
     #[test]
     fn in_process_minidump_writes_a_bounded_file() {
+        let _serial = serialize_minidump_test();
         let dir = std::env::temp_dir().join(format!(
             "vera20k-minidump-{}-{}",
             std::process::id(),
@@ -1800,6 +1812,7 @@ mod tests {
 
     #[test]
     fn hang_timeout_disables_helper_and_next_request_uses_in_process() {
+        let _serial = serialize_minidump_test();
         let dir = std::env::temp_dir().join(format!(
             "vera20k-hang-timeout-{}-{}",
             std::process::id(),
@@ -1922,6 +1935,7 @@ mod tests {
 
     #[test]
     fn helper_process_writes_a_minidump_through_the_shared_protocol() {
+        let _serial = serialize_minidump_test();
         let dir = std::env::temp_dir().join(format!(
             "vera20k-helper-{}-{}",
             std::process::id(),

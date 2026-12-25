@@ -89,6 +89,44 @@ pub(crate) fn is_auxiliary_crash_run(run_id: &str) -> bool {
     run_id.starts_with("capture-") || run_id.starts_with("map-picture-")
 }
 
+/// Whether a crash directory holds positive evidence of a crash, hang, panic,
+/// or unclean exit. Clean sessions leave their directory behind too, so export
+/// and history must not mistake them for crash records.
+pub(crate) fn has_crash_evidence(crash_dir: &Path) -> bool {
+    let report = fs::read_to_string(crash_dir.join("report.txt")).unwrap_or_default();
+    for line in report.lines() {
+        let line = line.trim();
+        if matches!(line, "status=crash" | "status=panic" | "status=unclean") {
+            return true;
+        }
+        if let Some(rest) = line.strip_prefix("event=") {
+            let event = rest.split_whitespace().next().unwrap_or_default();
+            if matches!(
+                event,
+                "native-crash"
+                    | "native-signal"
+                    | "native-fastfail"
+                    | "native-abrupt-exit"
+                    | "panic"
+            ) {
+                return true;
+            }
+        }
+    }
+    let Ok(entries) = fs::read_dir(crash_dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let Ok(name) = entry.file_name().into_string() else {
+            return false;
+        };
+        name == "signal.txt"
+            || name.ends_with(".dmp")
+            || (name.ends_with(".txt")
+                && (name.starts_with("hang-") || name.starts_with("panic-")))
+    })
+}
+
 /// GPU fields recorded in `meta.json` and `session.json` once graphics starts.
 #[derive(Clone, Debug, Default)]
 pub struct GpuInfo {

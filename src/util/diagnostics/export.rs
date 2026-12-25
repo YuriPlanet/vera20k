@@ -603,6 +603,9 @@ fn collect_crashes(
         else {
             continue;
         };
+        if !crate::util::crash::has_crash_evidence(&path) {
+            continue;
+        }
         if crate::util::crash::is_auxiliary_crash_run(&name) {
             auxiliary_runs.push((path, name));
         } else {
@@ -1549,7 +1552,13 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         let make_run = |name: &str| {
             let dir = crashes.join(name);
             std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(dir.join("report.txt"), format!("run_id={name}\n")).unwrap();
+            std::fs::write(
+                dir.join("report.txt"),
+                format!(
+                    "run_id={name}\nstatus=crash\nevent=native-crash code=0xc0000005 addr=0x1 tid=1\n"
+                ),
+            )
+            .unwrap();
         };
         let current = "ra2-20261224T100000Z-10";
         make_run(current);
@@ -1584,6 +1593,112 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
                 .contains_key(&format!("crashes/{current}/report.txt")),
             "the current main run survives newer helper and main directories"
         );
+        let main_runs = writer
+            .files
+            .keys()
+            .filter(|path| path.starts_with("crashes/ra2-") && path.ends_with("/report.txt"))
+            .count();
+        assert_eq!(main_runs, CRASH_RUN_LIMIT);
+        let auxiliary_runs = writer
+            .files
+            .keys()
+            .filter(|path| {
+                (path.starts_with("crashes/map-picture-") || path.starts_with("crashes/capture-"))
+                    && path.ends_with("/report.txt")
+            })
+            .count();
+        assert_eq!(auxiliary_runs, AUX_CRASH_RUN_LIMIT);
+    }
+
+    #[test]
+    fn clean_runs_and_current_session_do_not_evict_crash_directories() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let log_dir = temp.path().join("logs");
+        let crashes = log_dir.join("crashes");
+        let make_dir = |name: &str| {
+            let dir = crashes.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            dir
+        };
+        let crash_runs = ["ra2-20261224T100000Z-1", "ra2-20261224T100001Z-2"];
+        for name in crash_runs {
+            let dir = make_dir(name);
+            std::fs::write(
+                dir.join("report.txt"),
+                "status=crash\nevent=native-crash code=0xc0000005 addr=0x1 tid=1\n",
+            )
+            .unwrap();
+        }
+        let recovered_hang = "ra2-20261224T100002Z-3";
+        let hang_dir = make_dir(recovered_hang);
+        std::fs::write(
+            hang_dir.join("report.txt"),
+            "status=clean\nevent=clean-exit\n",
+        )
+        .unwrap();
+        std::fs::write(hang_dir.join("hang-1.txt"), "status=hang\n").unwrap();
+        let auxiliary_crashes = [
+            "capture-20261224T100000Z-4",
+            "map-picture-20261224T100000Z-5",
+        ];
+        for name in auxiliary_crashes {
+            let dir = make_dir(name);
+            std::fs::write(dir.join("report.txt"), "status=crash\n").unwrap();
+            std::fs::write(dir.join("minidump.dmp"), [1u8; 8]).unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let current = "ra2-20261224T120000Z-10";
+        let clean_main: Vec<String> = (0..4)
+            .map(|index| format!("ra2-20261224T11000{index}Z-{index}"))
+            .chain(std::iter::once(current.to_owned()))
+            .collect();
+        for name in &clean_main {
+            let dir = make_dir(name);
+            std::fs::write(dir.join("report.txt"), "status=clean\nevent=clean-exit\n").unwrap();
+        }
+        let clean_aux: Vec<String> = (0..4)
+            .map(|index| format!("map-picture-20261224T11000{index}Z-{index}"))
+            .collect();
+        for name in &clean_aux {
+            let dir = make_dir(name);
+            std::fs::write(dir.join("report.txt"), "status=clean\nevent=clean-exit\n").unwrap();
+        }
+        std::fs::write(
+            log_dir.join("session.json"),
+            format!(r#"{{"run_id":"{current}","clean":true}}"#),
+        )
+        .unwrap();
+        let mut writer = PackageWriter {
+            root: temp.path().join("pkg"),
+            home: None,
+            files: BTreeMap::new(),
+            bytes: 0,
+            limit: 1_000_000,
+            omitted: Vec::new(),
+            omitted_count: 0,
+        };
+        collect_crashes(&log_dir, &mut writer, ExportOptions::default()).unwrap();
+        for name in crash_runs
+            .into_iter()
+            .chain(std::iter::once(recovered_hang))
+            .chain(auxiliary_crashes)
+        {
+            assert!(
+                writer
+                    .files
+                    .contains_key(&format!("crashes/{name}/report.txt")),
+                "evidence directory {name} must survive newer clean runs"
+            );
+        }
+        for name in clean_main.iter().chain(clean_aux.iter()) {
+            assert!(
+                !writer
+                    .files
+                    .keys()
+                    .any(|path| path.starts_with(&format!("crashes/{name}/"))),
+                "clean directory {name} must not occupy a crash budget"
+            );
+        }
         let main_runs = writer
             .files
             .keys()

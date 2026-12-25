@@ -58,11 +58,13 @@ pub fn init_logging_with_args(args: &[OsString]) -> Option<PathBuf> {
     });
     let take_instance_lock = name == "ra2" && !is_capture;
     let interactive = is_interactive_invocation(args);
+    let mut panic_hook_installed = false;
     let mut on_session_ready = |path: &Path| {
         crate::util::logging::install_panic_hook(
             Some(path),
             Some(crate::app::system_dialog::report_panic),
         );
+        panic_hook_installed = true;
         crate::util::crash::install_native_handlers(interactive);
         crate::util::observability::start_watchdog();
         crate::util::crash::breadcrumb("startup/capture_ready", 0);
@@ -89,6 +91,12 @@ pub fn init_logging_with_args(args: &[OsString]) -> Option<PathBuf> {
         Err(err) => {
             eprintln!("Failed to initialize file logger: {err}");
             let _ = crate::util::logging::init_stderr_logger("info");
+            if !panic_hook_installed {
+                crate::util::logging::install_panic_hook(
+                    None,
+                    Some(crate::app::system_dialog::report_panic),
+                );
+            }
             None
         }
     };

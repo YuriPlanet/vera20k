@@ -202,9 +202,7 @@ fn parse_entry(dir: &Path) -> Option<HistoryEntry> {
         }
     }
 
-    let kind = if status == "clean" || event == "clean-exit" {
-        return None;
-    } else if matches!(
+    let kind = if matches!(
         event.as_str(),
         "native-crash" | "native-signal" | "native-fastfail" | "native-abrupt-exit"
     ) {
@@ -472,6 +470,30 @@ mod tests {
         assert!(json.contains("\"shown\":3"), "{json}");
         assert!(json.contains("\"kind\":\"hang\""), "{json}");
         assert!(json.contains("\"event\":\"native-crash\""), "{json}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn recovered_hang_after_clean_exit_stays_in_history() {
+        let root = fixture_root("recovered-hang");
+        let run = root.join("ra2-20261225T060000Z-7");
+        write(
+            &run.join("report.txt"),
+            "started_at=2026-12-25T06:00:00Z\nstatus=clean\nevent=clean-exit\n",
+        );
+        write(&run.join("hang-1.txt"), "status=hang\n");
+        fs::write(run.join("hang-1.dmp"), vec![0u8; 128]).unwrap();
+        write(
+            &root.join("ra2-20261225T070000Z-8/report.txt"),
+            "started_at=2026-12-25T07:00:00Z\nstatus=clean\nevent=clean-exit\n",
+        );
+
+        let entries = collect(&root).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].run_id, "ra2-20261225T060000Z-7");
+        assert_eq!(entries[0].kind, "hang");
+        assert_eq!(entries[0].hang_count, 1);
+        assert_eq!(entries[0].dump_file.as_deref(), Some("hang-1.dmp"));
         let _ = fs::remove_dir_all(&root);
     }
 
