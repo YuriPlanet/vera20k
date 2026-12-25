@@ -202,6 +202,8 @@ pub struct ExternalLaunch {
     result_at: Option<Instant>,
     /// Frames, duration and opponent departure for the launch report.
     progress: ExternalLaunchProgress,
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    rejoin: Option<crate::util::match_rejoin::LiveMatch>,
 }
 
 impl ExternalLaunch {
@@ -216,6 +218,29 @@ impl ExternalLaunch {
     pub fn begin(&mut self, progress: ExternalLaunchProgress) {
         self.external = true;
         self.progress = progress;
+    }
+
+    /// Only the player process with the agreed timing can make a launch
+    /// recoverable. A watcher or a game started outside the launcher cannot.
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    pub fn confirm_rejoin(&mut self, match_id: &str, pings: &[i32]) {
+        use crate::util::match_rejoin::{DIRECTORY_ENV, LiveMatch};
+        if self.progress.watch || self.progress.match_id.as_deref() != Some(match_id) {
+            return;
+        }
+        if let Some(dir) = std::env::var_os(DIRECTORY_ENV) {
+            self.rejoin = LiveMatch::confirm(dir.into(), match_id, pings).ok();
+            if self.rejoin.is_none() {
+                log::warn!("Could not enable match recovery after a launcher restart");
+            }
+        }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    pub fn keep_rejoin(&mut self, connected: impl FnOnce() -> bool) {
+        if let Some(rejoin) = &mut self.rejoin {
+            rejoin.heartbeat(connected);
+        }
     }
 
     /// The launch fails with `text`, unless it already failed: the first
@@ -264,6 +289,12 @@ impl ExternalLaunch {
         let Some((result, winners)) = decide() else {
             return;
         };
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        if result != ExternalMatchResult::Disconnected
+            && let Some(rejoin) = self.rejoin.take()
+        {
+            rejoin.finish();
+        }
         self.result = Some(result);
         self.winners = winners;
         self.result_at = Some(Instant::now());

@@ -31,7 +31,9 @@ pub(crate) struct Own {
     pub cell: (u16, u16),
     pub hp: i32,
     pub mission: Option<MissionType>,
-    /// A member of a team (a map's own AI team): not the commander's.
+    /// A member of a team (a map's own AI team), or with `KeepCaptureFate=`
+    /// a captured unit on its way into its own Grinder or Bio Reactor: not
+    /// the commander's.
     pub in_team: bool,
     pub category: EntityCategory,
     pub ammo_full: bool,
@@ -505,6 +507,26 @@ impl View {
             let cell = (entity.position.rx(), entity.position.ry());
             let simple_deployer =
                 multi_tactics && crate::sim::commander_bridge::deploys_in_place(sim, entity, rules);
+            let cargo: Vec<_> = if profile.open_topped || profile.gunner {
+                // The hold lists the last aboard first.
+                entity
+                    .passenger_role()
+                    .cargo()
+                    .map(|cargo| {
+                        cargo
+                            .passengers()
+                            .iter()
+                            .rev()
+                            .filter_map(|&id| entities.get(id))
+                            .map(|passenger| passenger.type_ref())
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            } else if garrisons && profile.occupy_fire {
+                occupants(entities, entity).collect()
+            } else {
+                Vec::new()
+            };
             own.push(Own {
                 id: entity.stable_id(),
                 type_id: entity.type_ref(),
@@ -513,7 +535,7 @@ impl View {
                 } else if multi_tactics && profile.spy {
                     Kind::Other
                 } else {
-                    profile.kind
+                    profile.field_kind(profiles, entity.type_ref(), &cargo)
                 },
                 cell,
                 hp: hot.health().current(),
@@ -531,26 +553,7 @@ impl View {
                     }),
                 on_bridge: status.on_bridge(),
                 passengers: entity.passenger_role().passenger_count(),
-                cargo: if profile.open_topped || profile.gunner {
-                    // The hold lists the last aboard first.
-                    entity
-                        .passenger_role()
-                        .cargo()
-                        .map(|cargo| {
-                            cargo
-                                .passengers()
-                                .iter()
-                                .rev()
-                                .filter_map(|&id| entities.get(id))
-                                .map(|passenger| passenger.type_ref())
-                                .collect()
-                        })
-                        .unwrap_or_default()
-                } else if garrisons && profile.occupy_fire {
-                    occupants(entities, entity).collect()
-                } else {
-                    Vec::new()
-                },
+                cargo,
                 docked: !profile.flies
                     && (entity.seldom.tether.partner().is_some()
                         || entity
@@ -676,7 +679,7 @@ impl View {
         }
         let map_size = (sim.fog().width(), sim.fog().height());
         Some(Self {
-            frame: sim.session().binary_frame(),
+            frame: sim.session().battle_frame(),
             owner,
             enemies: relations.enemies,
             own,

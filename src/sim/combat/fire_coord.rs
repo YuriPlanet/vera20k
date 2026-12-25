@@ -398,15 +398,11 @@ pub fn turret_pivot_coordinate(
 ///
 /// RESIDUALS on the `BarrelAnimIsVoxel` arm, which no retail type arms, so
 /// each reaches modded types only:
-/// - Nothing initializes the type's `+0x1728` chain scale or its
-///   `VoxelBarrelOffsetTo*` triples: the constructor `0x0045DD90` skips
-///   `+0x1718..+0x175F`, `FindOrAllocate @ 0x004653C0` does not zero the
-///   heap block, and no instruction stores the scale. Native fires with
-///   that block's stale content as the scale and as any pivot no rules
-///   layer sets (`Read3Int`'s self-default); VERA uses 0.0 and `(0,0,0)`,
-///   a never-used page's content. The difference moves the projectile's
-///   start coordinate (simulation state), its muzzle animation and report
-///   sound.
+/// - The original reads an uninitialized scale and any unset pivots from
+///   the heap. VERA uses zero for the scale and for missing pivots. This
+///   can move the projectile's start coordinate, muzzle flash and sound.
+///   The projection uses the three configured `VoxelBarrelOffsetTo*`
+///   pivots from `BarrelVoxelOffsets`.
 /// - `VoxelBarrelOffsetToBarrelEnd=` (`+0x1754`, read at `0x00464712`) and
 ///   the weapon `Burst` that signs it (`0x00453C02..0x00453C67`) feed only
 ///   the point VERA's zero scale multiplies away (see the projection fn),

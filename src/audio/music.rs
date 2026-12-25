@@ -227,16 +227,27 @@ fn open_music_sink(
     device: Option<rodio::cpal::Device>,
     _allow_other_device_fallback: bool,
 ) -> Result<(MusicOutput, crate::audio::output_health::OutputHealth), rodio::DeviceSinkError> {
+    let choice = health.choice();
+    let opened_on = health.opened_on().cloned();
     // With no usable device, rodio's own opener tries every other.
-    let mut sink = device
+    let (mut sink, health) = device
         .ok_or(rodio::DeviceSinkError::NoDevice)
-        .and_then(DeviceSinkBuilder::from_device)
-        .and_then(|builder| {
-            builder
-                .with_error_callback(health.callback("Music"))
-                .open_sink_or_fallback()
+        .and_then(|device| {
+            crate::audio::tap_output::open_sink_on_device(
+                device,
+                choice.clone(),
+                opened_on,
+                "Music",
+            )
         })
-        .or_else(|_| DeviceSinkBuilder::open_default_sink())?;
+        .or_else(|_| {
+            DeviceSinkBuilder::open_default_sink().map(|sink| {
+                (
+                    sink,
+                    crate::audio::output_health::OutputHealth::for_opened(choice, None),
+                )
+            })
+        })?;
     // Rodio's drop message can panic when stderr is a closed pipe.
     sink.log_on_drop(false);
     Ok((MusicOutput::Device(sink), health))
@@ -247,22 +258,86 @@ impl MusicPlayer {
     /// another device or the player picked one, open the device the output
     /// should be on and carry the song over.
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-    fn reopen_lost_output(&mut self, now_ms: u64) {
+    fn reopen_lost_output(&mut self, now_ms: u64) -> bool {
+        #[cfg(any(test, feature = "test-support", feature = "video"))]
+        if matches!(self._device, MusicOutput::Offline(_)) {
+            return false;
+        }
+        let choice = self.health.choice();
+        let newer = self._device.newer_generation();
+        self.reopen_lost_output_with(
+            now_ms,
+            newer,
+            || crate::audio::output_health::target_id(choice.as_ref()),
+            |choice, allow_other| {
+                let (health, target) =
+                    crate::audio::output_health::OutputHealth::for_choice(choice);
+                open_music_sink(health, target, allow_other)
+            },
+        )
+    }
+
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    fn reopen_lost_output_with<E>(
+        &mut self,
+        now_ms: u64,
+        newer_generation: Option<u64>,
+        target_id: impl FnOnce() -> Option<rodio::cpal::DeviceId>,
+        open: impl FnOnce(
+            Option<rodio::cpal::DeviceId>,
+            bool,
+        )
+            -> Result<(MusicOutput, crate::audio::output_health::OutputHealth), E>,
+    ) -> bool {
         if !self
             .health
-            .reopen_due(now_ms, self._device.newer_generation())
+            .reopen_due_with(now_ms, newer_generation, target_id)
         {
-            return;
+            return false;
         }
         let allow_other = self.health.is_lost();
-        let (health, target) =
-            crate::audio::output_health::OutputHealth::for_choice(self.health.choice());
-        let Ok((device, health)) = open_music_sink(health, target, allow_other) else {
-            return;
+        let choice = self.health.choice();
+        let Ok((device, mut health)) = open(choice, allow_other) else {
+            return false;
         };
+        health.carry_schedule_from(&self.health, now_ms);
         log::info!("Music output reopened");
         self.move_to(device);
         self.health = health;
+        true
+    }
+
+    /// Follow a newer live shared output generation installed later in the same
+    /// service pass (or a retired shared output) so music does not spend a
+    /// frame on a dead mixer. Returns `true` when music reopened.
+    pub fn follow_shared_output(&mut self, now_ms: u64) -> bool {
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        {
+            if self._device.newer_generation().is_some() {
+                return self.reopen_lost_output(now_ms);
+            }
+        }
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let _ = now_ms;
+        false
+    }
+
+    #[cfg(all(test, tests_audio))]
+    fn follow_shared_output_with<E>(
+        &mut self,
+        now_ms: u64,
+        newer_generation: Option<u64>,
+        target_id: impl FnOnce() -> Option<rodio::cpal::DeviceId>,
+        open: impl FnOnce(
+            Option<rodio::cpal::DeviceId>,
+            bool,
+        )
+            -> Result<(MusicOutput, crate::audio::output_health::OutputHealth), E>,
+    ) -> bool {
+        if newer_generation.is_some() {
+            return self.reopen_lost_output_with(now_ms, newer_generation, target_id, open);
+        }
+        false
     }
 
     /// The Options pick (`[VERA] AudioOutput=`, blank for the system
@@ -290,14 +365,7 @@ impl MusicPlayer {
             return;
         }
         match self.carried.take().and_then(|rest| rest.try_recv().ok()) {
-            Some(rest) => {
-                self.start(rest);
-                if self.held
-                    && let Some(player) = self.current_player.as_ref()
-                {
-                    player.pause();
-                }
-            }
+            Some(rest) => self.start(rest),
             None => {
                 self.current_player = Some(Player::connect_new(self._device.mixer()));
                 self.cut_track();
@@ -427,19 +495,26 @@ impl MusicPlayer {
     }
 
     /// Play `track` from where it stands on a fresh player of this output.
+    /// When `self.held` is set (moving a held song across devices), pause the
+    /// player before appending the source and connecting it to the mixer so no
+    /// audio leaks during the swap.
     fn start(&mut self, track: PreparedTrack) {
         let Some(sample_rate) = NonZero::new(track.sample_rate) else {
             return;
         };
         self.track_cut = false;
         let (handback, carried) = std::sync::mpsc::sync_channel(1);
-        let player = Player::connect_new(self._device.mixer());
+        let (player, output) = Player::new();
+        if self.held {
+            player.pause();
+        }
         player.set_volume(self.effective_volume());
         player.append(MusicStream {
             track,
             sample_rate,
             handback,
         });
+        self._device.mixer().add(output);
         self.current_player = Some(player);
         self.carried = Some(carried);
     }
@@ -506,7 +581,7 @@ impl MusicPlayer {
 
     pub fn tick_stream_volume(&mut self, now_ms: u64) {
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        self.reopen_lost_output(now_ms);
+        let _ = self.reopen_lost_output(now_ms);
         if self.own.tick(now_ms) {
             self.apply_effective_volume();
         }
@@ -688,5 +763,140 @@ mod tests {
         );
         output.next();
         assert!(player.empty());
+    }
+
+    /// Moving a held song across outputs pauses the replacement player before
+    /// attaching the stream to the mixer, so zero samples leak while held and
+    /// playback resumes from the held spot when the hold releases.
+    #[test]
+    fn moving_a_held_song_keeps_it_paused_without_leaking_samples() {
+        let (mut player, mut old_output) = MusicPlayer::offline_for_test();
+        player.set_volume(1.0);
+        let song: Vec<f32> = (1..=4_000).map(|i| i as f32 / 8_192.0).collect();
+        assert!(player.submit(PreparedTrack::decoded("Song".into(), song.clone(), 22_050)));
+        let heard = old_output
+            .by_ref()
+            .take(500)
+            .filter(|sample| *sample != 0.0)
+            .count();
+        assert!(heard > 0);
+
+        player.set_movie_hold(true);
+        assert_eq!(player.state(), MusicOutputState::Held);
+        drop(old_output);
+
+        let (mixer, mut new_output) = rodio::mixer::mixer(STEREO, NonZero::new(22_050).unwrap());
+        player.move_to(MusicOutput::Offline(mixer));
+        assert_eq!(player.state(), MusicOutputState::Held);
+        assert!(
+            player
+                .current_player
+                .as_ref()
+                .expect("held player preserved")
+                .is_paused()
+        );
+        assert!(
+            new_output.by_ref().take(1_000).all(|sample| sample == 0.0),
+            "held song must emit only silence while paused after move_to"
+        );
+
+        player.set_movie_hold(false);
+        assert_eq!(player.state(), MusicOutputState::Playing);
+        let resumed = new_output
+            .by_ref()
+            .take(1_000)
+            .find(|sample| *sample != 0.0)
+            .expect("song resumes once hold releases");
+        let at = song.iter().position(|sample| *sample == resumed);
+        assert!(
+            at.is_some_and(|at| (heard..heard + 64).contains(&at)),
+            "resumed at {at:?}, heard {heard}"
+        );
+    }
+
+    /// When SFX voluntarily retires the shared tap later in the same tick
+    /// (publishing a retirement generation token while marking the old tap
+    /// lost), `MusicPlayer` follows immediately even during active `RETRY_MS`
+    /// backoff, carries the song over, and backs off cleanly if reopening fails.
+    #[test]
+    fn follow_shared_output_recovers_same_tick_on_sibling_retirement_and_backs_off_on_failure() {
+        let host = rodio::cpal::default_host().id();
+        let speakers = rodio::cpal::DeviceId(host, "speakers".into());
+        let usb_dac = rodio::cpal::DeviceId(host, "usb-dac".into());
+
+        let (mut player, mut old_output) = MusicPlayer::offline_for_test();
+        player.set_volume(1.0);
+        let song: Vec<f32> = (1..=4_000).map(|i| i as f32 / 8_192.0).collect();
+        assert!(player.submit(PreparedTrack::decoded("Song".into(), song.clone(), 22_050)));
+        assert!(old_output.by_ref().take(500).any(|sample| sample != 0.0));
+
+        // Music reopened onto `speakers` at t = 1_000 (so RETRY_MS backoff runs until 3_000).
+        let prior =
+            crate::audio::output_health::OutputHealth::for_opened(None, Some(speakers.clone()));
+        player.health = crate::audio::output_health::OutputHealth::for_opened(None, Some(speakers));
+        player.health.carry_schedule_from(&prior, 1_000);
+
+        // At t = 1_200 (inside RETRY_MS backoff), SFX retires the shared tap
+        // onto `usb_dac`, marking the old shared stream lost and publishing
+        // retirement token 2.
+        player.health.mark_lost();
+        drop(old_output);
+        let (new_mixer, mut new_output) =
+            rodio::mixer::mixer(STEREO, NonZero::new(22_050).unwrap());
+        let mut opens = 0usize;
+        let moved = player.follow_shared_output_with(
+            1_200,
+            Some(2),
+            || Some(usb_dac.clone()),
+            |choice, allow_other| {
+                opens += 1;
+                assert!(allow_other);
+                Ok::<_, ()>((
+                    MusicOutput::Offline(new_mixer),
+                    crate::audio::output_health::OutputHealth::for_opened(
+                        choice,
+                        Some(usb_dac.clone()),
+                    ),
+                ))
+            },
+        );
+        assert!(
+            moved,
+            "Music must follow a sibling tap retirement on the same tick"
+        );
+        assert_eq!(opens, 1);
+        assert_eq!(player.state(), MusicOutputState::Playing);
+        assert!(new_output.by_ref().take(1_000).any(|sample| sample != 0.0));
+
+        // If a later retirement token fails to open, Music tries once and then
+        // backs off instead of thrashing on the next tick.
+        player.health.mark_lost();
+        let mut failed_opens = 0usize;
+        let retry1 = player.follow_shared_output_with(
+            1_300,
+            Some(3),
+            || Some(usb_dac.clone()),
+            |_, _| {
+                failed_opens += 1;
+                Err::<(MusicOutput, crate::audio::output_health::OutputHealth), _>("busy")
+            },
+        );
+        assert!(!retry1);
+        assert_eq!(failed_opens, 1);
+
+        let retry2 = player.follow_shared_output_with(
+            1_316,
+            Some(3),
+            || Some(usb_dac.clone()),
+            |_, _| {
+                failed_opens += 1;
+                Err::<(MusicOutput, crate::audio::output_health::OutputHealth), _>("busy")
+            },
+        );
+        assert!(!retry2);
+        assert_eq!(
+            failed_opens, 1,
+            "failed follow must respect RETRY_MS backoff"
+        );
     }
 }

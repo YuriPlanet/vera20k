@@ -352,7 +352,7 @@ fn terrain_bullet_expiry_matches_original_live_observer() {
         super::projectile_delivery::admit_fired_bullet(
             &mut scene.world,
             &scene.rules,
-            weapon,
+            weapon.range_leptons,
             child,
             bullet,
             false,

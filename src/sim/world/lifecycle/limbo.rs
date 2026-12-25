@@ -915,7 +915,6 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             stable_id,
             context.rules(),
-            context.terrain(),
         );
         // BuildingClass owns this pass before the common TechnoClass Limbo can
         // clear committed type/cell facts or broadcast another expiry callback.
@@ -945,14 +944,15 @@ impl Simulation {
         // Dead and InLimbo are independent native state. TechnoClass::Limbo
         // still reaches ObjectClass::Conceal for a stored dead object; the
         // latter's InLimbo branch alone decides whether Conceal is a no-op.
-        clear_building_base_reservation_and_repair(
-            &mut self.substrate,
-            &mut self.lifecycle_test_events,
-            &mut self.houses,
-            &self.map.resolved_terrain,
-            stable_id,
-            context.reborrow(),
-        );
+        if self.object_placement_scope_depth() == 0 {
+            clear_building_base_reservation_and_repair(
+                &mut self.substrate,
+                &mut self.lifecycle_test_events,
+                &mut self.houses,
+                &self.map.resolved_terrain,
+                stable_id,
+            );
+        }
         // 445AC6 tests GameActive before wall cleanup. The departing building
         // is still on the ground list here, with its current health.
         if game_active

@@ -302,19 +302,28 @@ pub(crate) fn install_world_presentation(
             live,
             map.lighting_events.as_deref(),
         );
-    let minimap = build_minimap(renderer, match_state);
-    match_state.match_presentation.radar_mut().set_minimap(minimap);
+    let world_only = platform.capture.world_only_preview();
+    if !world_only {
+        let minimap = build_minimap(renderer, match_state);
+        match_state.match_presentation.radar_mut().set_minimap(minimap);
+    }
+    // This atlas also supplies unit rank marks and water and ore sparkles,
+    // which can appear in a picture with nothing selected.
     let selection_overlay = Some(build_selection_overlay(
         renderer,
         match_state,
         process_assets,
     ));
-    let beacon_art = build_beacon_art(
-        renderer,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
-        process_assets,
-    );
+    let beacon_art = if world_only {
+        None
+    } else {
+        build_beacon_art(
+            renderer,
+            match_state,
+            crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+            process_assets,
+        )
+    };
     let shroud_buffer =
         build_shroud_buffer(config, renderer, frontend, match_state, process_assets);
     match_state
@@ -358,7 +367,13 @@ pub(crate) fn build_minimap(
                 renderer.gpu.queue(),
                 &renderer.batch_renderer,
                 grid,
-                runtime,
+                runtime.map(|runtime| {
+                    crate::render::radar::current_cell::CurrentRadarCellAuthority::new(
+                        runtime.simulation.resolved_terrain(),
+                        runtime.simulation.overlay_grid(),
+                        Some(&runtime.resources.rules),
+                    )
+                }),
                 &overlay_data,
                 map_view.overlay_radar_colors(),
                 map_view.theater_name(),
@@ -542,7 +557,10 @@ pub(crate) fn build_shroud_buffer(
     process_assets: &crate::app::process_assets::ProcessAssets,
 ) -> Option<crate::render::shroud_buffer::ShroudBuffer> {
     process_assets.manager().and_then(|assets| {
-        let grid = match_state.sim_runtime.runtime()?.simulation.path_grid()?;
+        // The shroud also shades the outer edge of a fully revealed map.
+        // Read its actual cell dimensions even when no path grid exists.
+        let sim = &match_state.sim_runtime.runtime()?.simulation;
+        let grid = sim.resolved_terrain()?;
         let shp =
             crate::assets::shp_file::ShpFile::from_bytes(assets.get_ref("shroud.shp")?).ok()?;
         let (frame_pixels, cw, ch) = crate::render::shroud_buffer::extract_shp_brightness(&shp);
@@ -558,7 +576,10 @@ pub(crate) fn build_shroud_buffer(
             [cw, ch],
             crate::render::shroud_buffer::SHROUD_EDGE_LUT,
         );
-        buffer.set_translucent_fog(renderer.gpu.queue(), config.translucent_fog_enabled());
+        buffer.set_translucent_fog(
+            renderer.gpu.queue(),
+            config.translucent_fog_enabled(sim.session()),
+        );
         // Cell47EFE0/47F250 use FOG.SHP's raw A bytes when Scenario0x1000
         // is set. It belongs to this same tactical source, not a sprite atlas.
         let fog = crate::assets::shp_file::ShpFile::from_bytes(assets.get_ref("fog.shp")?).ok()?;
@@ -616,6 +637,112 @@ pub(crate) fn finish_fresh_scenario_read(state: &mut AppState, mut result: init:
         );
     } else {
         apply_map_load_result(state, result);
+    }
+}
+
+/// The local House whose dropship loadout screen opens before the first frame,
+/// if any. Live watchers and observer (spectator) Houses never choose a loadout.
+/// A saved game made while choosing opens it again, locked when the House has
+/// already accepted.
+fn dropship_opening_house(
+    sim: &crate::sim::world::Simulation,
+    restored: bool,
+) -> Option<crate::sim::intern::InternedId> {
+    if restored && !sim.dropship_phase_pending_or_active() {
+        return None;
+    }
+    let session = sim.session();
+    if session.is_watching() || session.replay_observer() {
+        return None;
+    }
+    let house = if session.execution_topology().is_lockstep() {
+        sim.control_projection().local_command_house()?
+    } else {
+        session.current_house()?
+    };
+    let loadouts = session.dropship_loadouts();
+    (loadouts.opens_at_start(house)
+        && !session.is_observer_house(house)
+        && (restored || !loadouts.has_committed(house)))
+    .then_some(house)
+}
+
+/// Opens the local player's loadout screen when the match asks for one, with
+/// its music and, in a new match, `DropshipStartEVA`. [`dropship_screen_page`]
+/// puts it in front.
+pub(crate) fn open_dropship_screen(
+    platform: &crate::app::PlatformState,
+    replays: &crate::app::recent_replays::ReplayPage,
+    renderer: &crate::app::renderer_state::RendererState,
+    process_assets: &crate::app::process_assets::ProcessAssets,
+    audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    restored: bool,
+) {
+    // A map picture (`app::map_picture`) draws the battlefield alone, and nobody
+    // is there to choose.
+    if platform.capture.map_picture() {
+        return;
+    }
+    // Also a replay opened with `--replay` or rendered to video, which the
+    // Replays page did not start.
+    let replaying = match_state.match_diagnostics.is_replay_playback() || replays.playing();
+    // Observers, watchers and replays see every player's picks over the match
+    // (`app::dropship_overlay`).
+    let Some(runtime) = match_state.sim_runtime.runtime() else {
+        return;
+    };
+    let opening = (!replaying)
+        .then(|| dropship_opening_house(&runtime.simulation, restored))
+        .flatten();
+    let Some(house) = opening else { return };
+    // `DropshipType=Sidebar` draws the side's sidebar art.
+    let sidebar = crate::app::presentation::sidebar_render::current_sidebar_chrome(
+        match_state.presentation_view(),
+        Some(&runtime.resources.rules),
+    )
+    .map(|atlas| (atlas, match_state.match_presentation.sidebar_layout_spec()));
+    let screen = crate::app::dropship_screen::DropshipScreen::new(
+        runtime,
+        house,
+        renderer,
+        process_assets.manager(),
+        sidebar,
+    );
+    // `DropshipTheme` music when set, else the edition's `LOADING` track; the
+    // look is `DropshipStyle`.
+    let theme = screen.opening_music_theme().to_owned();
+    let eva = screen
+        .opening_eva()
+        .filter(|_| !restored)
+        .map(str::to_owned);
+    match_state.dropship_screen = Some(screen);
+    let Some(assets) = process_assets.manager() else {
+        return;
+    };
+    let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+    audio.play_theme(&theme, assets, wall_ms);
+    if let (Some(eva), Some(sfx), Some(catalog)) = (
+        eva,
+        audio.sfx_player.as_mut(),
+        process_assets.audio_catalog(),
+    ) {
+        let _ = sfx.play_eva(&eva, None, catalog.eva(), assets, catalog.index());
+    }
+}
+
+/// The menu state that follows the loadout screen after a match starts or a
+/// saved game loads: the screen in front while there is one, and not left in
+/// front without one. `None` when the menus stand as they should.
+pub(crate) fn dropship_screen_page(
+    match_state: &crate::app::match_runtime::state::MatchState,
+) -> Option<crate::ui::pause_menu::InGameMenuState> {
+    use crate::ui::pause_menu::InGameMenuState;
+    let shown = match_state.menus.in_game_menu() == InGameMenuState::DropshipLoadout;
+    if match_state.dropship_screen.is_some() {
+        Some(InGameMenuState::DropshipLoadout)
+    } else {
+        shown.then_some(InGameMenuState::Closed)
     }
 }
 
@@ -734,26 +861,29 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             .session
             .retake_mode_from_world(outgoing.simulation.session().game_mode());
     }
+    let runtime = incoming.map(|(mut simulation, rules)| {
+        simulation.install_fresh_process_main(state.random.main());
+        simulation.publish_scenario_started();
+        if state.platform.capture.scenario_purpose() == crate::sim::runtime::ScenarioPurpose::Play {
+            simulation.batch_path_searches();
+            simulation.batch_target_scans();
+            simulation.sleep_idle_objects_in_match();
+        }
+        simulation.present_effect_anims();
+        simulation.separate_turn_streams(true);
+        crate::sim::runtime::SimRuntime {
+            simulation,
+            resources: crate::sim::runtime::SimResources {
+                terrain_template: result.scenario.resolved_terrain,
+                rules,
+            }
+            .into(),
+        }
+    });
     state
         .match_state
         .sim_runtime
-        .install(incoming.map(|(mut simulation, rules)| {
-            simulation.install_fresh_process_main(state.random.main());
-            simulation.publish_scenario_started();
-            simulation.batch_path_searches();
-            simulation.batch_target_scans();
-            simulation.present_effect_anims();
-            simulation.separate_turn_streams(true);
-            simulation.sleep_idle_objects_in_match();
-            crate::sim::runtime::SimRuntime {
-                simulation,
-                resources: crate::sim::runtime::SimResources {
-                    terrain_template: result.scenario.resolved_terrain,
-                    rules,
-                }
-                .into(),
-            }
-        }));
+        .install_for(runtime, state.platform.capture.scenario_purpose());
     if let Some(runtime) = state.match_state.sim_runtime.runtime() {
         state
             .match_state
@@ -851,6 +981,11 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         runtime
             .simulation
             .set_input_delay_ticks(state.match_state.control.configured_input_delay_ticks());
+        if let Some(owner) = owner.as_deref() {
+            runtime
+                .simulation
+                .prepare_match_fog_view(owner, &runtime.resources.rules);
+        }
     }
 
     // Map load hands over a world anchor point; the transition applies the
@@ -1038,7 +1173,12 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         sfx_player: &mut state.audio.sfx_player,
         settings: &state.settings,
     };
-    crate::app::ui_modules::install(&mut ui_ctx, &mod_key, result.scenario.ui_modules);
+    crate::app::ui_modules::install(
+        &mut ui_ctx,
+        &mod_key,
+        result.scenario.ui_modules,
+        startup.allows_player_copilot(),
+    );
 
     // `Start_Scenario @ 0x00683AB0` after `Read_Scenario`: `[Basic] Theme`
     // resolves through `From_Name` (`0x004758F0`); -1 -> `Stop(fade=1)` of the
@@ -1234,6 +1374,41 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                 rules,
                 (state.config.game_config()).map(|config| config.paths.settings_dir()),
             );
+            // Start_Scenario -> Dropship_Screen (0x004B6C30), before the first
+            // simulation frame. The picks enter the synchronized command path.
+            open_dropship_screen(
+                &state.platform,
+                &state.frontend.replays,
+                &state.renderer,
+                &state.process_assets,
+                &mut state.audio,
+                &mut state.match_state,
+                false,
+            );
+            if let Some(page) = dropship_screen_page(&state.match_state) {
+                let source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
+                );
+                crate::app::App::enter_in_game_menu_state(
+                    &mut state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &mut state.match_state,
+                    source,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &state.strings,
+                    &mut state.audio,
+                    &state.persistence,
+                    &mut state.settings,
+                    page,
+                );
+            }
             if !initial_replay_effects.is_empty() {
                 crate::app::match_runtime::sim_tick_driver::apply_trigger_effects(
                     state,
@@ -1356,6 +1531,52 @@ mod game_speed_tests {
         ));
 
         assert_eq!(sim.projected_in_game_options_speed(), Some(4));
+    }
+
+    /// The dropship screen opens only for a local playing House. An observer
+    /// (spectator) House or a live watcher view never gets a loadout screen.
+    #[test]
+    fn observer_house_or_live_watcher_does_not_open_the_dropship_screen() {
+        use crate::map::basic::parse_basic_section;
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[InfantryTypes]\n0=E1\n[E1]\nCost=200\nTechLevel=1\n",
+        ))
+        .unwrap();
+        let basic = parse_basic_section(&IniFile::from_str("[Basic]\nStartingDropships=1\n"));
+
+        let mut sim = Simulation::with_seed(7);
+        let owner = sim.intern("Player");
+        sim.houses_mut_for_test()
+            .register(HouseState::new(owner, 0, None, true, 1000, 10));
+        sim.read_map_dropship_loadouts(&basic, &rules);
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(owner));
+        assert_eq!(super::dropship_opening_house(&sim, false), Some(owner));
+
+        // A save made while choosing opens it again.
+        assert_eq!(super::dropship_opening_house(&sim, true), Some(owner));
+        sim.session_mut_for_test().set_tick_for_test(90);
+        assert_eq!(super::dropship_opening_house(&sim, true), None, "a battle");
+        sim.session_mut_for_test().set_tick_for_test(0);
+        // A seated observer House has no loadout screen.
+        sim.session_mut_for_test()
+            .install_observer_houses_for_test(vec![owner]);
+        assert_eq!(super::dropship_opening_house(&sim, false), None);
+
+        // A live watcher never gets a loadout screen either, even with a
+        // normal playing House as its current view.
+        let mut sim = Simulation::with_seed(7);
+        let owner = sim.intern("Player");
+        sim.houses_mut_for_test()
+            .register(HouseState::new(owner, 0, None, true, 1000, 10));
+        sim.read_map_dropship_loadouts(&basic, &rules);
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(owner));
+        sim.install_watcher();
+        assert_eq!(super::dropship_opening_house(&sim, false), None);
     }
 
     /// Production boundary for every watched match (lobby and external launch
@@ -1487,6 +1708,7 @@ mod game_speed_tests {
             control: MatchControlState::new(0),
             scenario_outcome: None,
             scenario_exit: None,
+            dropship_screen: None,
             scenario_elapsed_clock: Default::default(),
             ui_modules: None,
             cheat_panel: Default::default(),

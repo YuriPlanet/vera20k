@@ -44,6 +44,7 @@ use crate::sim::timer::CdTimer;
 use crate::util::native_x87::{MaskedX87Chop53, MaskedX87Ordering, NativeF64Bits};
 
 pub mod actions;
+mod dropship_landing;
 mod follow_friendlies;
 #[cfg(all(test, tests_sim_teams))]
 mod follow_friendlies_tests;
@@ -956,16 +957,6 @@ impl TeamScriptVm {
         self.definitions
             .task_force(id)
             .map_or(&[], |task_force| &task_force.entries)
-    }
-
-    /// Entry `index` of TaskForce `id`, for a walk whose body takes the
-    /// simulation.
-    pub(crate) fn task_force_entry(
-        &self,
-        id: InternedId,
-        index: usize,
-    ) -> Option<TeamTaskForceEntry> {
-        self.task_force_entries_of(id).get(index).copied()
     }
 
     /// The TaskForce of TeamType `team_type_id`, if it resolved.

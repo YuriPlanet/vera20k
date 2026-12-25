@@ -63,6 +63,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Turret and barrel recoil suppression](phobos-turret-recoil.md) (`TurretRecoil.Suppress` on a weapon)
 - [Weapon combat keys](phobos-weapon-keys.md) (`ROF.RandomDelay`, `DiskLaser.Radius`, `Bolt.Disable1..3`, `Bolt.Arcs` and `AmbientDamage.Warhead`/`AmbientDamage.IgnoreTarget`)
 - [Warhead flash rules and combat lights](phobos-warhead-combat-light.md) (`[AudioVisual] CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored` and per-warhead `CombatLightDetailLevel`, `CombatLightDetailLevel.CheckColored`, `CombatLightChance` and `CLIsBlack`)
+- [Dropship loadout](phobos-dropship-loadout.md) (`[Basic] DropshipLoadout.*`, action 901)
 
 ## Supported extensions
 
@@ -250,6 +251,7 @@ The features ported here originate with:
 - Sidebar GDI/NOD positions - **Belonit**.
 - Infantry auto deploy - **TaranDahl**.
 - Fly wobble switch (`FlyNoWobbles`) - **Noble_Fish**.
+- Dropship loadout (unmerged PR 2270) - **FS-21**.
 - Centred pause-menu background - **Starkku**.
 - Unhardcoded timer blinking colour scheme - **Starkku**.
 - Semantic locomotor aliases (`Locomotor=Drive` and the like) - **Belonit**.

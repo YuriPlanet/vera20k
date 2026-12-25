@@ -18,7 +18,10 @@ use crate::app::shell_wol::live_service::requests::{
 use crate::app::shell_wol::live_service::responses::{
     decode, decode_relay_grant, decode_watch_grant, relay_uuid,
 };
-use crate::app::shell_wol::live_service::{LiveService, lobby_names, wire};
+use crate::app::shell_wol::live_service::{
+    LiveService, WATCH_CHAT_MAX_CHARS, WATCH_CHAT_MAX_NAME_CHARS, lobby_names,
+    sanitize_watch_chat_text, wire,
+};
 use crate::app::shell_wol::{WolServiceEvent, lobby, quick_match};
 use crate::app::state::PlatformWindow;
 use crate::i18n::tr;
@@ -318,7 +321,7 @@ pub(super) fn decide(
 ) -> Result<Vec<Effect>> {
     let mut effects = Vec::new();
     // A launcher's watcher hears only its renewals, host removals, and live spectator chat (docs/en/spawn.md "Watching").
-    if service.spawned_watch().is_some()
+    if (service.spawned_watch().is_some() || service.was_spawned_watch())
         && !matches!(kind, "watch_renewed" | "watch_kicked" | "watcher_chat")
     {
         return Ok(effects);
@@ -395,11 +398,10 @@ pub(super) fn decide(
             if service.match_id() != Some(joined.match_id.as_str()) {
                 return Ok(effects);
             }
-            let text = crate::i18n::tr_fill("VERA:WatcherJoinedLine", &[("name", &joined.name)]);
-            effects.push(Effect::Events(Step::WatcherLine {
-                from: None,
-                text: Some(text),
-            }));
+            let name = sanitize_watch_chat_text(&joined.name, WATCH_CHAT_MAX_NAME_CHARS);
+            let text = (!name.is_empty())
+                .then(|| crate::i18n::tr_fill("VERA:WatcherJoinedLine", &[("name", &name)]));
+            effects.push(Effect::Events(Step::WatcherLine { from: None, text }));
         }
         "watcher_left" => {
             #[derive(Deserialize)]
@@ -413,8 +415,9 @@ pub(super) fn decide(
             if service.match_id() != Some(left.match_id.as_str()) {
                 return Ok(effects);
             }
-            let text = (!left.kicked)
-                .then(|| crate::i18n::tr_fill("VERA:WatcherLeftLine", &[("name", &left.name)]));
+            let name = sanitize_watch_chat_text(&left.name, WATCH_CHAT_MAX_NAME_CHARS);
+            let text = (!left.kicked && !name.is_empty())
+                .then(|| crate::i18n::tr_fill("VERA:WatcherLeftLine", &[("name", &name)]));
             effects.push(Effect::Events(Step::WatcherLine { from: None, text }));
         }
         "watcher_chat" => {
@@ -436,10 +439,12 @@ pub(super) fn decide(
             if active_match != Some(chat.match_id.as_str()) {
                 return Ok(effects);
             }
-            effects.push(Effect::Events(Step::WatcherLine {
-                from: Some(chat.from),
-                text: Some(chat.text),
-            }));
+            if let Some((from, text)) = sanitize_incoming_watcher_chat(&chat.from, &chat.text) {
+                effects.push(Effect::Events(Step::WatcherLine {
+                    from: Some(from),
+                    text: Some(text),
+                }));
+            }
         }
         "watch_kicked" => {
             #[derive(Deserialize)]
@@ -463,12 +468,13 @@ pub(super) fn decide(
             } else {
                 "VERA:WatchKickedRefused"
             };
-            let line = if kicked.by.is_empty() {
+            let host = sanitize_watch_chat_text(&kicked.by, WATCH_CHAT_MAX_NAME_CHARS);
+            let line = if host.is_empty() {
                 tr(key)
             } else if kicked.banned {
-                crate::i18n::tr_fill("VERA:WatchBannedNotice", &[("host", &kicked.by)])
+                crate::i18n::tr_fill("VERA:WatchBannedNotice", &[("host", &host)])
             } else {
-                crate::i18n::tr_fill("VERA:WatchKickedNotice", &[("host", &kicked.by)])
+                crate::i18n::tr_fill("VERA:WatchKickedNotice", &[("host", &host)])
             };
             service.clear_watching();
             if lobby::awaits_watch(frontend.wol.as_ref(), &kicked.match_id) {
@@ -1068,6 +1074,29 @@ fn chat_message(
     }
 }
 
+fn sanitize_incoming_watcher_chat(from: &str, text: &str) -> Option<(String, String)> {
+    let from = sanitize_watch_chat_text(from, WATCH_CHAT_MAX_NAME_CHARS);
+    let text = sanitize_watch_chat_text(text, WATCH_CHAT_MAX_CHARS);
+    (!from.is_empty() && !text.is_empty()).then_some((from, text))
+}
+
+fn post_watcher_line_to_ctx(
+    ctx: &mut crate::app::input::messages::MessageCtx<'_>,
+    sounds: &mut crate::app::ui_sound::UiSounds,
+    from: Option<&str>,
+    text: &str,
+) {
+    if let Some(sender) = from {
+        if ctx.messages.chat().watchers_muted() {
+            return;
+        }
+        let rgb = crate::app::input::messages::observer_chat_rgb(ctx.rules);
+        crate::app::input::messages::post_chat_line(ctx, sounds, sender, text, rgb);
+    } else {
+        crate::app::input::messages::post_relay_notice(ctx, sounds, text);
+    }
+}
+
 fn post_in_game_watcher_message(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
@@ -1099,12 +1128,7 @@ fn post_in_game_watcher_message(
             shell_rules,
             settings,
         );
-        if let Some(sender) = from {
-            let rgb = crate::app::input::messages::observer_chat_rgb(ctx.rules);
-            crate::app::input::messages::post_chat_line(&mut ctx, &mut sounds, sender, text, rgb);
-        } else {
-            crate::app::input::messages::post_relay_notice(&mut ctx, &mut sounds, text);
-        }
+        post_watcher_line_to_ctx(&mut ctx, &mut sounds, from, text);
     }
     crate::app::ui_sound::play_ui_sounds(
         crate::app::shell_rules::active_rules(
@@ -1116,4 +1140,84 @@ fn post_in_game_watcher_message(
         &mut audio.sfx_player,
         sounds,
     );
+}
+
+#[cfg(all(test, tests_app))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn incoming_watcher_chat_sanitizes_control_bidi_and_caps_fields() {
+        let (from, text) = sanitize_incoming_watcher_chat(
+            " \u{202E}Spec\x07Name_12345678901234567890 ",
+            "hello\r\n\u{202E}world\u{2066}!\x00",
+        )
+        .expect("non-empty sanitized watcher chat");
+        assert_eq!(from, "SpecName_123456789012345");
+        assert_eq!(from.len(), WATCH_CHAT_MAX_NAME_CHARS);
+        assert_eq!(text, "helloworld!");
+
+        let long_text = "z".repeat(WATCH_CHAT_MAX_CHARS + 40);
+        let (_, capped) = sanitize_incoming_watcher_chat("Watcher", &long_text).unwrap();
+        assert_eq!(capped.len(), WATCH_CHAT_MAX_CHARS);
+
+        // Empty sender or empty body after sanitization is dropped cleanly.
+        assert_eq!(sanitize_incoming_watcher_chat("\u{202E}\x07 ", "hi"), None);
+        assert_eq!(
+            sanitize_incoming_watcher_chat("Watcher", "\x00\n\u{200F} "),
+            None
+        );
+    }
+
+    #[test]
+    fn watcher_message_mute_blocks_watcher_chat_but_allows_system_notices() {
+        let glyphs: Vec<(u16, u32)> = (0x20u16..=0x7Eu16).map(|cp| (cp, 5)).collect();
+        let font = crate::render::bit_font::tests::make_test_font(&glyphs, 5);
+        let sim_runtime = crate::app::match_runtime::sim_host::SimHost::without_drivers_for_test();
+        let rules = crate::rules::ruleset::RuleSet::from_ini(
+            &crate::rules::ini_parser::IniFile::from_str("[AudioVisual]\nMessageDelay=1\n"),
+        )
+        .unwrap();
+        let house_colors = crate::map::houses::HouseColorMap::default();
+        let mut messages = crate::app::input::messages::MatchMessagesState::default();
+        let mut ctx = crate::app::input::messages::MessageCtx {
+            messages: &mut messages,
+            bit_font: &font,
+            sim_runtime: &sim_runtime,
+            rules: Some(&rules),
+            house_colors: &house_colors,
+            now_ms: 0,
+            replay_playback: false,
+            lane: crate::app::presentation::sidebar_surface::MessageLaneView {
+                x: 0,
+                y: 0,
+                width: 800,
+                typing: false,
+            },
+            detailed_eva_text: false,
+            campaign_faction_colors: false,
+        };
+        ctx.sync_view();
+
+        // Unmuted: watcher chat posts line and plays sound.
+        let mut sounds = crate::app::ui_sound::UiSounds::default();
+        post_watcher_line_to_ctx(&mut ctx, &mut sounds, Some("Spec"), "hello");
+        assert_eq!(ctx.messages.messages().len(), 1);
+        assert!(ctx.messages.messages()[0].text.contains("Spec"));
+        assert!(ctx.messages.messages()[0].text.contains("hello"));
+        assert!(!sounds.as_slice().is_empty());
+
+        // Muted: watcher chat (`from: Some`) is suppressed with no sound.
+        ctx.messages.chat_mut().set_watchers_muted(true);
+        let mut muted_sounds = crate::app::ui_sound::UiSounds::default();
+        post_watcher_line_to_ctx(&mut ctx, &mut muted_sounds, Some("Spec"), "muted line");
+        assert_eq!(ctx.messages.messages().len(), 1);
+        assert!(muted_sounds.as_slice().is_empty());
+
+        // Muted: system notices (`from: None`) still display normally.
+        let mut notice_sounds = crate::app::ui_sound::UiSounds::default();
+        post_watcher_line_to_ctx(&mut ctx, &mut notice_sounds, None, "Please wait.");
+        assert_eq!(ctx.messages.messages().len(), 2);
+        assert_eq!(ctx.messages.messages()[1].text, "Please wait.");
+    }
 }

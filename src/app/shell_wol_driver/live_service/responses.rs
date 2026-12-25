@@ -144,12 +144,13 @@ pub(super) fn route(state: &mut AppState, service: &mut LiveService, step: Step)
                     &state.shell_rules,
                     &state.settings,
                 );
-                crate::app::input::messages::post_chat_line(
+                crate::app::input::messages::post_chat_line_kind(
                     &mut ctx,
                     &mut sounds,
                     &in_match.name,
                     &in_match.text,
                     rgb,
+                    crate::app::input::chat::translated_kind(in_match.scope),
                 );
             }
             play_ui_sounds(
@@ -267,6 +268,7 @@ fn sign_in(
             campaign_rooms,
             official_rulesets,
             auto_ready_option,
+            chat_box,
             start_prompt,
         } if attempt == service.auth_attempt()
             && frontend
@@ -300,6 +302,7 @@ fn sign_in(
                 campaign_rooms,
                 official_rulesets,
                 auto_ready_option,
+                chat_box,
                 start_prompt,
             })))]
         }
@@ -596,6 +599,22 @@ fn room(
                 service.logout_failed(id, Instant::now());
                 Vec::new()
             }
+            // VERA: asked from the match's chat box. A guest cannot be added.
+            "add_buddy" if frontend.wol_buddies.adding() => {
+                let refused = frontend.wol_buddies.take_refused();
+                // The match it was asked in is over: say it as any refusal.
+                if *frontend.chrome.screen() != crate::ui::game_screen::GameScreen::InGame {
+                    return vec![Effect::Notice(tr("VERA:OnlineRequestRefused"))];
+                }
+                let line = |name: String| {
+                    let text = tr("VERA:ChatBoxFriendRefused").replace("{name}", &name);
+                    Effect::Events(super::events::Step::WatcherLine {
+                        from: None,
+                        text: Some(text),
+                    })
+                };
+                refused.map(line).into_iter().collect()
+            }
             "options"
                 if service
                     .start_preparation()
@@ -699,9 +718,15 @@ fn room(
                 service.set_relay_renewal_due(None);
                 Vec::new()
             }
-            "renew_watch" | "unwatch" | "kick_watcher" | "unban_watcher" | "watch_chat" => {
-                Vec::new()
-            }
+            "renew_watch" | "unwatch" | "kick_watcher" | "unban_watcher" => Vec::new(),
+            "watch_chat" => watch_chat_failure_notice(failure)
+                .map(|key| {
+                    vec![Effect::Events(super::events::Step::WatcherLine {
+                        from: None,
+                        text: Some(tr(key)),
+                    })]
+                })
+                .unwrap_or_default(),
             "relay_ready" | "latency_ready" => {
                 if service.report_failed(id, failure, Instant::now()) {
                     Vec::new()
@@ -834,5 +859,62 @@ impl Chat {
     pub(super) fn hosted_pairing(&self, local: &str) -> Option<quick_match::MatchStart> {
         let pairing = self.quick_match.clone().filter(|_| self.ansi)?;
         quick_match::hosted_pairing(local, &self.text, self.private, pairing)
+    }
+}
+
+/// Maps non-transient `watch_chat` send failures (429/403/400/409) to a
+/// localized in-game notice key; transient failures stay quiet.
+fn watch_chat_failure_notice(failure: http::CommandFailure) -> Option<&'static str> {
+    match failure {
+        http::CommandFailure::Retryable => None,
+        http::CommandFailure::RateLimited => Some("VERA:LobbyPleaseWait"),
+        http::CommandFailure::Rejected(code) => Some(match code {
+            crate::app::services_protocol::WATCH_KICKED => "VERA:WatchKickedRefused",
+            crate::app::services_protocol::WATCH_BANNED => "VERA:WatchBannedRefused",
+            crate::app::services_protocol::WATCH_UNKNOWN_MATCH => "VERA:WatchUnknownMatch",
+            _ => "VERA:OnlineRequestRefused",
+        }),
+        http::CommandFailure::AlreadyFinished
+        | http::CommandFailure::InvalidOptions
+        | http::CommandFailure::StaleRevision => Some("VERA:OnlineRequestRefused"),
+    }
+}
+
+#[cfg(all(test, tests_app))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn watch_chat_failure_notice_surfaces_non_transient_errors_only() {
+        assert_eq!(
+            watch_chat_failure_notice(http::CommandFailure::Retryable),
+            None
+        );
+        assert_eq!(
+            watch_chat_failure_notice(http::CommandFailure::RateLimited),
+            Some("VERA:LobbyPleaseWait")
+        );
+        assert_eq!(
+            watch_chat_failure_notice(http::CommandFailure::Rejected(
+                crate::app::services_protocol::WATCH_KICKED
+            )),
+            Some("VERA:WatchKickedRefused")
+        );
+        assert_eq!(
+            watch_chat_failure_notice(http::CommandFailure::Rejected(
+                crate::app::services_protocol::WATCH_BANNED
+            )),
+            Some("VERA:WatchBannedRefused")
+        );
+        assert_eq!(
+            watch_chat_failure_notice(http::CommandFailure::Rejected(
+                crate::app::services_protocol::WATCH_UNKNOWN_MATCH
+            )),
+            Some("VERA:WatchUnknownMatch")
+        );
+        assert_eq!(
+            watch_chat_failure_notice(http::CommandFailure::Rejected(0x8000_4005)),
+            Some("VERA:OnlineRequestRefused")
+        );
     }
 }

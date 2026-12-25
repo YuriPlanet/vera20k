@@ -343,15 +343,19 @@ mod tests {
         for (sed, sha256) in [
             (
                 SMALL_SED,
-                "66e4edc6ebaa5b37da13e661d2b917164625fac79863ddefaa5eb0f836732e0f",
+                "0066181512d1026974f4341beeb009a564097ef43f086c050fa8758a527e618b",
             ),
             (
                 "[RandomMap]\nWidth=1\nHeight=1\nNumPlayers=4\nSeed=777\nMapType=3\nTheater=1\nVeraFair=yes\n",
-                "c23bc8dd3380390ff9d63da7128011bcbba4ba926c41f36b9a4c83d91932e5c4",
+                "7c80e6340fc06c4e7b41bcc842052d2d2a2043d2e353aaea198031ba6913728f",
             ),
             (
                 "[RandomMap]\nWidth=0\nHeight=0\nNumPlayers=3\nSeed=31\nMapType=0\nTheater=0\nWaterAmount=60\n",
-                "92c4bb01c582da5b0debee84e4bb351cbfd9b7d4f620d98ee14ea70a15f74b7c",
+                "96ec6b682d358acbca37aac15f511be7efdbd55f04b965a4bd71b95867259cab",
+            ),
+            (
+                "[RandomMap]\nWidth=0\nHeight=0\nNumPlayers=4\nSeed=7\nMapType=2\nTheater=0\nWaterAmount=50\n",
+                "a10ea7a50b230cdcc37a8e4e5715970a8d502ada912342621eb674c47a34e47e",
             ),
         ] {
             let first = generate_in(&mut process, sed);
@@ -460,7 +464,7 @@ mod tests {
         // value.
         let base = "Width=2\nHeight=2\nNumPlayers=4\nMapType=3\nTheater=0\nWaterAmount=10\n\
                     UrbanPresence=60";
-        for seed in seeds.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        for seed in seeds.split(',').filter_map(|value| value.trim().parse::<u16>().ok()) {
             let sed = format!("[RandomMap]\nSeed={seed}\nVeraUrban=yes\n{extra}\n{base}\n");
             let ini = crate::rules::ini_parser::IniFile::from_str(&sed);
             let mut options = RmgOptions::default();
@@ -491,10 +495,11 @@ mod tests {
     ) {
         use crate::map::entities::EntityCategory;
         use crate::map::rmg::phases::shore::TileBlocks;
-        let scale: i64 = std::env::var("VERA_TOWN_SCALE")
+        let scale = std::env::var("VERA_TOWN_SCALE")
             .ok()
-            .and_then(|value| value.parse().ok())
-            .unwrap_or(4);
+            .and_then(|value| value.parse::<i64>().ok())
+            .unwrap_or(4)
+            .clamp(1, 16);
         let ids = &prepared.resolved_inputs.ids;
         if std::env::var_os("VERA_TOWN_BLOCKS").is_some() {
             for entry in &prepared.settings.vera_urban.structures {

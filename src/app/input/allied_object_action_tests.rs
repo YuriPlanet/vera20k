@@ -11,6 +11,7 @@ use crate::app::types::CursorId;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::game_entity::GameEntityFixtures;
 use crate::sim::house_state::HouseState;
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::Simulation;
 
 fn object_pair(rules: &RuleSet, actor_kind: &str, relation: &str) -> (Simulation, u64, u64) {

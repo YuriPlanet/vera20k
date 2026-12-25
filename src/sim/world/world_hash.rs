@@ -155,6 +155,14 @@ impl Simulation {
         fold_parts(&self.state_hash_parts())
     }
 
+    /// The state a replay without the controllers can check: everything but
+    /// the bots' memory and the computer players' private history. Never used
+    /// for network checksums, saves or recordings that run the controllers.
+    pub fn action_world_hash(&self) -> u64 {
+        let bots = self.ext_modules.recorded_bots();
+        fold_parts(&self.hash_parts_for(bots.playing() || bots.capturing(), true))
+    }
+
     /// Every part of the state hash with its digest, in fold order.
     ///
     /// The parts folded whole, each House, each viewer's fog grids, the
@@ -163,6 +171,13 @@ impl Simulation {
     /// call on the worker pool. This thread then folds the Houses, the
     /// entities, the fog and the shared dummy cell from them.
     fn state_hash_parts(&self) -> [(&'static str, u64); PART_COUNT] {
+        self.hash_parts_for(
+            self.ext_modules.recorded_bots().playing(),
+            self.computer_inputs.playing(),
+        )
+    }
+
+    fn hash_parts_for(&self, recorded: bool, computers: bool) -> [(&'static str, u64); PART_COUNT] {
         let terrain = self.map.resolved_terrain.as_ref();
         let frame = self.session.binary_frame();
         let parts: [(&'static str, Source<'_>); PART_COUNT] = [
@@ -214,7 +229,16 @@ impl Simulation {
                 "trigger_definitions",
                 Source::Job(Box::new(|| self.trigger_runtime.definition_digest())),
             ),
-            ("trigger_live", job(|h| self.trigger_runtime.hash_live(h))),
+            (
+                "trigger_live",
+                job(|h| {
+                    if recorded {
+                        self.trigger_runtime.hash_live_world(h);
+                    } else {
+                        self.trigger_runtime.hash_live(h);
+                    }
+                }),
+            ),
             (
                 "team_script_vm",
                 job(|h| self.team_script_vm.hash_state(frame as i32, h)),
@@ -399,7 +423,9 @@ impl Simulation {
                 "ext_modules",
                 job(|h| {
                     // Wasm extension modules; absent from stock play.
-                    if !self.ext_modules.is_empty() {
+                    if recorded {
+                        self.ext_modules.hash_recorded_bots(h);
+                    } else if !self.ext_modules.is_empty() {
                         self.ext_modules.hash_state(h);
                     }
                 }),
@@ -479,7 +505,9 @@ impl Simulation {
             });
             match leaf {
                 Leaf::Part(_, fold) => fold(),
-                Leaf::House(house) => digest(|h| hash_houses(&self.session, [*house], h)),
+                Leaf::House(house) => {
+                    digest(|h| hash_houses(&self.session, [*house], computers, h))
+                }
                 Leaf::FogPlane(plane) => plane.cells_digest(),
                 Leaf::FogSight => digest(|h| self.fog.hash_sight(h)),
                 Leaf::FogMemory => digest(|h| self.fog.hash_memory(h)),
@@ -1080,6 +1108,7 @@ pub(crate) fn owned_object_counts(
 fn hash_houses<'a>(
     session: &ScenarioSession,
     houses: impl IntoIterator<Item = (&'a InternedId, &'a HouseState)>,
+    computers: bool,
     hasher: &mut impl Hasher,
 ) {
     for (owner, house) in houses {
@@ -1138,7 +1167,13 @@ fn hash_houses<'a>(
         }
         // Include the controller from launch, so a pre-commander or pre-virtual-purifier
         // replay with Brutal VERA seats is caught by the startup hash check.
-        if let Some(commander) = house.vera_commander() {
+        if computers && house.plays_commander() {
+            b"house-recorded-commander-v1".hash(hasher);
+            house
+                .commander_uses_player_rules(session.rule_policy())
+                .hash(hasher);
+            house.commander_last_stand().hash(hasher);
+        } else if let Some(commander) = house.vera_commander() {
             b"house-vera-commander-v1".hash(hasher);
             if house.commander_uses_player_rules(session.rule_policy()) {
                 b"vera-commander-player-rules-v2".hash(hasher);

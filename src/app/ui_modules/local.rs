@@ -48,8 +48,8 @@ use crate::sim::ext_modules::{
 const RATE_WINDOW: u32 = 15;
 /// House-wide orders per window.
 const HOUSE_ORDERS_PER_WINDOW: usize = 4;
-/// Message size (RFC 15.4).
-pub(crate) const MAX_MESSAGE_BYTES: usize = 96;
+/// Message size (RFC 15.4), shared with the Wasm ABI and command records.
+pub(crate) const MAX_MESSAGE_BYTES: usize = vera20k_wasm_ext::MAX_MESSAGE_BYTES;
 /// Messages per source per frame.
 const MESSAGES_PER_FRAME: usize = 2;
 /// Messages per source per window.
@@ -154,6 +154,8 @@ pub(crate) struct LocalEffects {
 
 /// Local facts the camera and settings references read.
 pub(crate) struct LocalInputs {
+    /// Shared with native panel commands on this transfer.
+    pub message_frame: u32,
     /// The cell at the camera's centre.
     pub camera_cell: Option<(u16, u16)>,
     /// The TechnoType ID of the building whose native placement is armed.
@@ -192,10 +194,10 @@ pub(crate) struct LocalState {
     /// Which client sources have a loaded, live slot draining `pending`.
     /// Unloaded or retired sources drop pushed events without buffering.
     active: [bool; Source::COUNT],
-    /// The last frame each unit got a client order in.
-    unit_orders: HashMap<u64, u32>,
-    /// The frames of the house-wide client orders of the current window.
-    house_orders: VecDeque<u32>,
+    /// The last frame each unit got a client order in, per source.
+    unit_orders: [HashMap<u64, u32>; Source::COUNT],
+    /// The frames of the house-wide client orders of the current window, per source.
+    house_orders: [VecDeque<u32>; Source::COUNT],
     messages: [MessageWindow; Source::COUNT],
     /// A replay plays: its command stream is the recording's, so orders and
     /// messages are `Refused` ([`Self::set_playback`]).
@@ -226,8 +228,8 @@ impl LocalState {
             selection: Vec::new(),
             pending: std::array::from_fn(|_| VecDeque::new()),
             active: [true; Source::COUNT],
-            unit_orders: HashMap::new(),
-            house_orders: VecDeque::new(),
+            unit_orders: std::array::from_fn(|_| HashMap::new()),
+            house_orders: std::array::from_fn(|_| VecDeque::new()),
             messages: std::array::from_fn(|_| MessageWindow::default()),
             playback: false,
             input_orders: 0,
@@ -250,10 +252,14 @@ impl LocalState {
     }
 
     /// Stops queuing events for a retired or unloaded source and drops its
-    /// unread backlog.
+    /// unread backlog, registered hotkeys, and rate-limit state.
     pub(crate) fn deactivate(&mut self, source: Source) {
         self.active[source as usize] = false;
         self.pending[source as usize].clear();
+        self.hotkeys[source as usize].clear();
+        self.unit_orders[source as usize].clear();
+        self.house_orders[source as usize].clear();
+        self.messages[source as usize].sent.clear();
     }
 
     /// Drops tracked in-flight client orders (catch-up or frame rewind).
@@ -740,7 +746,7 @@ impl LocalState {
             return Ok(Status::Gone);
         }
         let now = sim.session().binary_frame();
-        if !input && !self.order_allowed(now, checked.house_wide(), checked.units()) {
+        if !input && !self.order_allowed(source, now, checked.house_wide(), checked.units()) {
             return Ok(Status::Refused);
         }
         let Some(commands) = checked.commands(sim, rules) else {
@@ -749,7 +755,7 @@ impl LocalState {
         if input {
             self.input_orders -= 1;
         } else {
-            self.record_order(now, checked.house_wide(), checked.units());
+            self.record_order(source, now, checked.house_wide(), checked.units());
         }
         let tracked = commands.into_iter().map(|command| {
             let order = command_request(
@@ -774,28 +780,28 @@ impl LocalState {
         Ok(Status::Ok)
     }
 
-    /// Whether an order at frame `now` stays within RFC 15.4's client order
-    /// limits; forgets what fell out of the window.
-    fn order_allowed(&mut self, now: u32, house_wide: bool, units: &[u64]) -> bool {
+    /// Whether an order from `source` at frame `now` stays within RFC 15.4's
+    /// client order limits; forgets what fell out of the window.
+    fn order_allowed(&mut self, source: Source, now: u32, house_wide: bool, units: &[u64]) -> bool {
+        let unit_orders = &mut self.unit_orders[source as usize];
+        let house_orders = &mut self.house_orders[source as usize];
         // A frame counter that went back (a loaded game) starts over.
-        self.unit_orders
-            .retain(|_, frame| *frame <= now && now - *frame < RATE_WINDOW);
-        prune_window(&mut self.house_orders, now);
+        unit_orders.retain(|_, frame| *frame <= now && now - *frame < RATE_WINDOW);
+        prune_window(house_orders, now);
         if house_wide {
-            self.house_orders.len() < HOUSE_ORDERS_PER_WINDOW
+            house_orders.len() < HOUSE_ORDERS_PER_WINDOW
         } else {
-            units
-                .iter()
-                .all(|unit| !self.unit_orders.contains_key(unit))
+            units.iter().all(|unit| !unit_orders.contains_key(unit))
         }
     }
 
-    fn record_order(&mut self, now: u32, house_wide: bool, units: &[u64]) {
+    fn record_order(&mut self, source: Source, now: u32, house_wide: bool, units: &[u64]) {
         if house_wide {
-            self.house_orders.push_back(now);
+            self.house_orders[source as usize].push_back(now);
         }
+        let unit_orders = &mut self.unit_orders[source as usize];
         for &unit in units {
-            self.unit_orders.insert(unit, now);
+            unit_orders.insert(unit, now);
         }
     }
 
@@ -808,13 +814,13 @@ impl LocalState {
         effects: &mut LocalEffects,
         view: &ClientView<'_>,
         source: Source,
+        message_frame: u32,
         data: &[u8],
     ) -> Result<Status, Invalid> {
         if self.playback {
             return Ok(Status::Refused);
         }
-        let now = view.runtime.simulation.session().binary_frame();
-        Ok(self.message(effects, view.viewer, now, source, data))
+        Ok(self.message(effects, view.viewer, message_frame, source, data))
     }
 
     /// [`Self::send_message`] at frame `now`.
@@ -833,13 +839,9 @@ impl LocalState {
         {
             return Status::Refused;
         }
-        let window = &mut self.messages[source as usize];
-        prune_window(&mut window.sent, now);
-        let this_frame = window.sent.iter().filter(|frame| **frame == now).count();
-        if this_frame >= MESSAGES_PER_FRAME || window.sent.len() >= MESSAGES_PER_WINDOW {
+        if !self.try_message_slot(source, now, || true) {
             return Status::Refused;
         }
-        window.sent.push_back(now);
         effects.commands.push(QueuedClientCommand {
             command: Command::ModuleMessage {
                 source: source as u8,
@@ -848,6 +850,22 @@ impl LocalState {
             order: None,
         });
         Status::Ok
+    }
+
+    pub(super) fn try_message_slot(
+        &mut self,
+        source: Source,
+        now: u32,
+        send: impl FnOnce() -> bool,
+    ) -> bool {
+        let window = &mut self.messages[source as usize];
+        prune_window(&mut window.sent, now);
+        let sent = window.sent.iter().filter(|frame| **frame == now).count();
+        if sent >= MESSAGES_PER_FRAME || window.sent.len() >= MESSAGES_PER_WINDOW || !send() {
+            return false;
+        }
+        window.sent.push_back(now);
+        true
     }
 
     /// The frame's `Hotkey`, `SelectionChanged`, `Notify` and `SimEvent`
@@ -1539,6 +1557,104 @@ mod tests {
     }
 
     #[test]
+    fn flight_orders_share_the_mod_budget_and_retry_whole_groups() {
+        use crate::app::input::state::FlightOrders;
+        for count in [1u64, 23, 46, 47, 540] {
+            let mut local = LocalState::new();
+            let mut effects = LocalEffects::default();
+            let mut orders = FlightOrders::default();
+            let jets: Vec<_> = (1..=count).collect();
+            orders.enqueue("Pilot", &jets, 2);
+            let mut received = Vec::new();
+            for tick in 0..80u32 {
+                if tick < 8 {
+                    // A burst of Treasury orders fills the same mod window.
+                    for _ in 0..2 {
+                        assert_eq!(
+                            local.message(&mut effects, player(7), tick, Source::Mod, &[1]),
+                            Status::Ok
+                        );
+                    }
+                }
+                for _ in 0..2 {
+                    orders.issue("Pilot", tick, |data| {
+                        local.try_message_slot(Source::Mod, tick, || {
+                            assert!(tick >= 15);
+                            assert!(data.len() <= MAX_MESSAGE_BYTES);
+                            assert_eq!(&data[..2], &[b'F', 2]);
+                            for id in data[2..].chunks_exact(4) {
+                                let serial = u32::from_le_bytes(id.try_into().unwrap());
+                                received.push(u64::from(serial));
+                            }
+                            true
+                        })
+                    });
+                }
+            }
+            assert_eq!(received, jets);
+            assert!(!orders.pending());
+        }
+    }
+
+    #[test]
+    fn flight_orders_wait_for_separate_lan_transfers() {
+        use crate::app::input::state::FlightOrders;
+        use std::num::NonZeroU8;
+
+        for cadence in [5u8, 10] {
+            let mut orders = FlightOrders::default();
+            let mut local = LocalState::new();
+            let mut effects = LocalEffects::default();
+            let mut transfers = Vec::new();
+            orders.enqueue("Pilot", &(1..=47).collect::<Vec<_>>(), 1);
+            for tick in 1..=32 {
+                let frame = super::super::transfer_frame(tick, NonZeroU8::new(cadence));
+                if tick == 1 {
+                    assert_eq!(
+                        local.message(&mut effects, player(7), frame, Source::Mod, &[1]),
+                        Status::Ok
+                    );
+                }
+                orders.issue("Pilot", frame, |data| {
+                    local.try_message_slot(Source::Mod, frame, || {
+                        transfers.push((frame, (data.len() - 2) / 4));
+                        true
+                    })
+                });
+                if tick == 2 {
+                    assert_eq!(
+                        local.message(&mut effects, player(7), frame, Source::Mod, &[1]),
+                        Status::Refused
+                    );
+                }
+            }
+            let n = u32::from(cadence);
+            assert_eq!(transfers, [(n, 23), (2 * n, 23), (3 * n, 1)]);
+        }
+    }
+
+    #[test]
+    fn pending_flight_orders_keep_recall_separate_and_do_not_change_owners() {
+        use crate::app::input::state::FlightOrders;
+        let mut orders = FlightOrders::default();
+        orders.enqueue("Pilot", &[11], 0);
+        orders.issue("Pilot", 1, |_| false);
+        orders.enqueue("Pilot", &[11], 3);
+        orders.enqueue("Pilot", &[11], 2);
+        let mut submitted = Vec::new();
+        for tick in [1, 1, 2] {
+            orders.issue("Pilot", tick, |data| {
+                submitted.push((tick, data[1]));
+                true
+            });
+        }
+        assert_eq!(submitted, [(1, 3), (2, 2)]);
+        orders.enqueue("Pilot", &[11], 3);
+        orders.issue("Someone else", 3, |_| panic!("owner changed"));
+        assert!(!orders.pending());
+    }
+
+    #[test]
     fn messages_keep_size_and_rate_limits() {
         let mut local = LocalState::new();
         let mut effects = LocalEffects::default();
@@ -1579,26 +1695,55 @@ mod tests {
     #[test]
     fn orders_keep_unit_and_house_limits() {
         let mut local = LocalState::new();
-        let send = |local: &mut LocalState, now, house_wide, units: &[u64]| {
-            let allowed = local.order_allowed(now, house_wide, units);
+        let send = |local: &mut LocalState, source, now, house_wide, units: &[u64]| {
+            let allowed = local.order_allowed(source, now, house_wide, units);
             if allowed {
-                local.record_order(now, house_wide, units);
+                local.record_order(source, now, house_wide, units);
             }
             allowed
         };
-        assert!(send(&mut local, 100, false, &[1, 2]));
-        assert!(!send(&mut local, 100, false, &[2, 3]));
-        assert!(send(&mut local, 100, false, &[3]));
-        assert!(!send(&mut local, 114, false, &[1]));
-        assert!(send(&mut local, 115, false, &[1]));
+        assert!(send(&mut local, Source::Mod, 100, false, &[1, 2]));
+        assert!(!send(&mut local, Source::Mod, 100, false, &[2, 3]));
+        assert!(send(&mut local, Source::Mod, 100, false, &[3]));
+        assert!(!send(&mut local, Source::Mod, 114, false, &[1]));
+        assert!(send(&mut local, Source::Mod, 115, false, &[1]));
         for _ in 0..HOUSE_ORDERS_PER_WINDOW {
-            assert!(send(&mut local, 120, true, &[]));
+            assert!(send(&mut local, Source::Mod, 120, true, &[]));
         }
-        assert!(!send(&mut local, 134, true, &[]));
-        assert!(send(&mut local, 135, true, &[]));
+        assert!(!send(&mut local, Source::Mod, 134, true, &[]));
+        assert!(send(&mut local, Source::Mod, 135, true, &[]));
         // A loaded game's earlier frame starts the windows over.
-        assert!(send(&mut local, 5, false, &[1]));
-        assert!(send(&mut local, 5, true, &[]));
+        assert!(send(&mut local, Source::Mod, 5, false, &[1]));
+        assert!(send(&mut local, Source::Mod, 5, true, &[]));
+    }
+
+    #[test]
+    fn order_rate_limits_are_isolated_per_source() {
+        let mut local = LocalState::new();
+        let send = |local: &mut LocalState, source, now, house_wide, units: &[u64]| {
+            let allowed = local.order_allowed(source, now, house_wide, units);
+            if allowed {
+                local.record_order(source, now, house_wide, units);
+            }
+            allowed
+        };
+        // Player co-pilot exhausts its entire 4/15-frame house budget and unit 7's cooldown.
+        for _ in 0..HOUSE_ORDERS_PER_WINDOW {
+            assert!(send(&mut local, Source::Player, 200, true, &[]));
+        }
+        assert!(!send(&mut local, Source::Player, 200, true, &[]));
+        assert!(send(&mut local, Source::Player, 200, false, &[7]));
+        assert!(!send(&mut local, Source::Player, 200, false, &[7]));
+
+        // Mod and Map keep their own independent house-wide and per-unit budgets.
+        for source in [Source::Mod, Source::Map] {
+            for _ in 0..HOUSE_ORDERS_PER_WINDOW {
+                assert!(send(&mut local, source, 200, true, &[]));
+            }
+            assert!(!send(&mut local, source, 200, true, &[]));
+            assert!(send(&mut local, source, 200, false, &[7]));
+            assert!(!send(&mut local, source, 200, false, &[7]));
+        }
     }
 
     fn record(house: i64, other: i64) -> ClientSimEvent {
@@ -2065,6 +2210,33 @@ mod tests {
         assert!(local.pending[Source::Mod as usize].is_empty());
         local.observe_selection(&[1, 2]);
         assert!(local.pending[Source::Mod as usize].is_empty());
+    }
+
+    #[test]
+    fn deactivated_source_releases_hotkeys_so_key_down_no_longer_consumes_them() {
+        let mut local = LocalState::new();
+        assert_eq!(
+            local.register_hotkey(Source::Player, "cp_toggle", "Ctrl+Alt+K"),
+            Ok(Status::Ok)
+        );
+        assert_eq!(
+            local.register_hotkey(Source::Mod, "mod_action", "Ctrl+Alt+J"),
+            Ok(Status::Ok)
+        );
+        assert!(local.key_down("Ctrl+Alt+K"));
+        assert_eq!(local.pending[Source::Player as usize].len(), 1);
+
+        local.deactivate(Source::Player);
+        assert!(local.pending[Source::Player as usize].is_empty());
+        assert_eq!(local.hotkey_id(Source::Player, "cp_toggle"), (-1, Status::NotFound));
+        assert!(
+            !local.key_down("Ctrl+Alt+K"),
+            "deactivated source's hotkeys must not continue swallowing keys"
+        );
+        assert!(local.pending[Source::Player as usize].is_empty());
+        // Other active sources keep their hotkeys intact.
+        assert!(local.key_down("Ctrl+Alt+J"));
+        assert_eq!(local.pending[Source::Mod as usize].len(), 1);
     }
 
     #[test]

@@ -66,6 +66,8 @@ fn replay_install_uses_recorded_rules_and_keeps_skirmish_map_construction() {
         }
         let startup = LoadingStartup::Replay {
             launch: Box::new(launch),
+            local_map: "test.map".into(),
+            saved_loads: 0,
             seed: crate::app::match_bootstrap::MatchSeed {
                 value: 73,
                 source: crate::app::match_bootstrap::MatchSeedSource::SavedScenario,
@@ -73,7 +75,12 @@ fn replay_install_uses_recorded_rules_and_keeps_skirmish_map_construction() {
             },
             game_mode,
             native_id_prefix: 0,
+            smudge_placement: crate::sim::smudge_grid::MapSmudgePlacement::LegacyReplay,
         };
+        assert_eq!(
+            startup.smudge_placement(),
+            crate::sim::smudge_grid::MapSmudgePlacement::LegacyReplay
+        );
         let construction_rules = startup
             .match_spec_for_construction(BootstrapRuleProfile::Multiplayer)
             .rules();
@@ -143,9 +150,14 @@ fn authored_campaign_replay_uses_campaign_prefix_and_no_stock_seats() {
             seed_authority_certifying: false,
         },
         native_id_prefix: 15,
+        smudge_placement: crate::sim::smudge_grid::MapSmudgePlacement::LegacyReplay,
         game_mode: ScenarioGameMode::Wol,
         game_speed: 4,
     };
+    assert_eq!(
+        startup.smudge_placement(),
+        crate::sim::smudge_grid::MapSmudgePlacement::LegacyReplay
+    );
     let source = crate::map::source::LoadedMapSource::Loose {
         cache_lease: Default::default(),
         path: local_map.clone().into(),

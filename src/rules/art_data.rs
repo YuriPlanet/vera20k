@@ -307,6 +307,12 @@ pub struct ArtEntry {
     pub y_draw_offset: i32,
     /// Extra X pixel offset for sprite rendering.
     pub x_draw_offset: i32,
+    /// `UseTurretShadow=` (default false): draw the turret/shadow variant for
+    /// this type; presentation-only and inert when absent.
+    pub use_turret_shadow: bool,
+    /// `Weapon1TurretLocked=` (default false): presentation flag that locks the
+    /// primary turret while firing; gameplay rules are unchanged.
+    pub weapon1_turret_locked: bool,
     /// Building animation overlays (ActiveAnim, IdleAnim, etc.).
     pub building_anims: Vec<BuildingAnimConfig>,
     /// All21 native records exist even when their selected names are empty.
@@ -1291,7 +1297,7 @@ impl AnimLayer {
 }
 
 /// Configuration for a building animation overlay (ActiveAnim, IdleAnim, etc.).
-#[derive(Debug, Clone, Hash)]
+#[derive(Debug, Clone)]
 pub struct BuildingAnimConfig {
     /// BuildingType native slot at F4C + 44 * slot (ReadINI4617C4..464727).
     pub native_slot: u8,
@@ -1313,12 +1319,62 @@ pub struct BuildingAnimConfig {
     pub y: i32,
     pub y_sort: i32,
     pub z_adjust: i32,
+    /// `<Key>DamagedZAdjust=`: the damaged variant's presentation Z offset
+    /// (DeeZire writes `PreProductionAnimDamagedZAdjust=`).
+    pub damaged_z_adjust: Option<i32>,
+    /// `<Key>ZDamagedAdjust=`: the damaged-state Z adjustment spelling
+    /// (DeeZire writes `ProductionAnimZDamagedAdjust=`).
+    pub z_damaged_adjust: Option<i32>,
     pub loop_start: u16,
     pub loop_end: u16,
     pub loop_count: i32,
     pub rate: u16,
     pub start_frame: u16,
     pub ping_pong: bool,
+}
+
+// Saves and replays compare the simulation rules digest. Keep its original
+// slot field order. Even a missing presentation offset would add an Option
+// discriminant if this struct still derived Hash.
+impl std::hash::Hash for BuildingAnimConfig {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        let Self {
+            native_slot,
+            anim_type,
+            damaged_variant,
+            garrisoned_variant,
+            kind,
+            is_primary,
+            x,
+            y,
+            y_sort,
+            z_adjust,
+            damaged_z_adjust: _,
+            z_damaged_adjust: _,
+            loop_start,
+            loop_end,
+            loop_count,
+            rate,
+            start_frame,
+            ping_pong,
+        } = self;
+        native_slot.hash(state);
+        anim_type.hash(state);
+        damaged_variant.hash(state);
+        garrisoned_variant.hash(state);
+        kind.hash(state);
+        is_primary.hash(state);
+        x.hash(state);
+        y.hash(state);
+        y_sort.hash(state);
+        z_adjust.hash(state);
+        loop_start.hash(state);
+        loop_end.hash(state);
+        loop_count.hash(state);
+        rate.hash(state);
+        start_frame.hash(state);
+        ping_pong.hash(state);
+    }
 }
 
 /// BuildingType F8C..F8F, stride44. Constructor45E3BE..45E416 seeds
@@ -1794,7 +1850,12 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
         // AnimTypeClass's constructor zeroes this field before the INI read and
         // the read passes the current field back as its own default, so an
         // omitted key leaves it false.
-        use_normal_light: section.read_bool("UseNormalLight", false),
+        use_normal_light: section.read_bool(
+            "UseNormalLight",
+            // DeeZire art also writes the transposed spelling in animation
+            // sections; keep the exact stock key first and default false.
+            section.read_bool("UseNormaLight", false),
+        ),
         shadow: section.read_bool("Shadow", false),
         ping_pong: section.read_bool("PingPong", false),
         reverse: section.read_bool("Reverse", false),
@@ -2607,6 +2668,9 @@ impl ArtRegistry {
             let turret_offset: [i32; 3] = section.read_phobos_coord3("TurretOffset", [0; 3]);
             let y_draw_offset: i32 = section.read_int("YDrawOffset", 0);
             let x_draw_offset: i32 = section.read_int("XDrawOffset", 0);
+            let use_turret_shadow: bool = section.read_bool("UseTurretShadow", false);
+            let weapon1_turret_locked: bool =
+                section.read_bool("Weapon1TurretLocked", false);
             let building_anims: Vec<BuildingAnimConfig> = parse_building_anims(section, ini);
             let foundation = section
                 .is_present("Foundation")
@@ -2791,6 +2855,8 @@ impl ArtRegistry {
                     turret_offset,
                     y_draw_offset,
                     x_draw_offset,
+                    use_turret_shadow,
+                    weapon1_turret_locked,
                     building_anims,
                     building_anim_power: {
                         let mut records = [BuildingAnimPowerFlags::default(); 21];
@@ -4720,10 +4786,18 @@ fn parse_building_anims(section: &IniSection, ini: &IniFile) -> Vec<BuildingAnim
             let y_key = format!("{key}Y");
             let z_key = format!("{key}ZAdjust");
             let sort_key = format!("{key}YSort");
+            let damaged_z_key = format!("{key}DamagedZAdjust");
+            let z_damaged_key = format!("{key}ZDamagedAdjust");
             let x: i32 = section.read_int(&x_key, 0);
             let y: i32 = section.read_int(&y_key, 0);
             let y_sort: i32 = section.read_int(&sort_key, 0);
             let z_adjust: i32 = section.read_int(&z_key, 0);
+            let damaged_z_adjust = section
+                .is_present(&damaged_z_key)
+                .then(|| section.read_int(&damaged_z_key, 0));
+            let z_damaged_adjust = section
+                .is_present(&z_damaged_key)
+                .then(|| section.read_int(&z_damaged_key, 0));
 
             let base_variant = parse_building_anim_variant(anim_type.clone(), ini);
             let variant = |name: &str| {
@@ -4741,6 +4815,8 @@ fn parse_building_anims(section: &IniSection, ini: &IniFile) -> Vec<BuildingAnim
                 y,
                 y_sort,
                 z_adjust,
+                damaged_z_adjust,
+                z_damaged_adjust,
                 loop_start: base_variant.loop_start,
                 loop_end: base_variant.loop_end,
                 loop_count: base_variant.loop_count,
@@ -4787,6 +4863,8 @@ fn power_up_config(
         y,
         y_sort: record.y_sort(),
         z_adjust,
+        damaged_z_adjust: None,
+        z_damaged_adjust: None,
         loop_start: normal.loop_start,
         loop_end: normal.loop_end,
         loop_count: normal.loop_count,
@@ -4827,6 +4905,8 @@ pub fn building_turret_anim_config(
         y: object.turret_anim_y,
         y_sort: object.turret_anim_y_sort,
         z_adjust: object.turret_anim_z_adjust,
+        damaged_z_adjust: None,
+        z_damaged_adjust: None,
         loop_start: normal.loop_start,
         loop_end: normal.loop_end,
         loop_count: normal.loop_count,
@@ -5622,6 +5702,128 @@ mod tests {
         assert!(
             !ares_art.anim_presentation_only("ARES_ANIM"),
             "Ares reads Weapon= on its own path even with Phobos and Kratos off"
+        );
+    }
+}
+
+#[cfg(all(test, tests_rules_a_n))]
+mod deezire_compat_art_tests {
+    use super::*;
+    use crate::rules::ini_parser::IniFile;
+
+    #[test]
+    fn deezire_compat_building_anim_and_presentation_keys_parse() {
+        let ini = IniFile::from_str(
+            "[ARTBUILD]\n\
+             ActiveAnim=ACT1\nActiveAnimTwo=ACT2\nActiveAnimTwoX=-16\nActiveAnimTwoY=-12\n\
+             ActiveAnimTwoYSort=543\nActiveAnimTwoZAdjust=5\n\
+             SuperAnimFour=SUP4\nSuperAnimFourX=0\nSuperAnimFourY=-100\n\
+             SuperAnimFourYSort=724\n\
+             PreProductionAnim=NAREFNOR\nPreProductionAnimZAdjust=-50\n\
+             PreProductionAnimYSort=724\nPreProductionAnimDamaged=NAREFNOR\n\
+             PreProductionAnimDamagedZAdjust=-50\n\
+             ProductionAnim=PRODA\nProductionAnimZDamagedAdjust=-5\n\
+             UseTurretShadow=yes\nWeapon1TurretLocked=yes\n\
+             [STOCKART]\nActiveAnim=ACT1\n\
+             [ANIMLIGHT]\nUseNormalLight=yes\n\
+             [ANIMTYPO]\nUseNormaLight=yes\n\
+             [ANIMDEFAULT]\nStart=0\n",
+        );
+        let registry = ArtRegistry::from_ini(&ini);
+        let art = registry.get("ARTBUILD").expect("ARTBUILD reads");
+        assert!(art.use_turret_shadow);
+        assert!(art.weapon1_turret_locked);
+
+        let slot = |slot: u8| {
+            art.building_anims
+                .iter()
+                .find(|anim| anim.native_slot == slot)
+                .unwrap_or_else(|| panic!("slot {slot} reads"))
+        };
+        assert_eq!((slot(4).x, slot(4).y, slot(4).y_sort, slot(4).z_adjust), (-16, -12, 543, 5));
+        assert_eq!((slot(17).x, slot(17).y, slot(17).y_sort), (0, -100, 724));
+        assert_eq!(slot(7).z_adjust, -50);
+        assert_eq!(slot(7).y_sort, 724);
+        assert_eq!(slot(7).damaged_z_adjust, Some(-50));
+        assert_eq!(slot(8).z_damaged_adjust, Some(-5));
+
+        let stock = registry.get("STOCKART").expect("STOCKART reads");
+        assert!(!stock.use_turret_shadow);
+        assert!(!stock.weapon1_turret_locked);
+        assert_eq!(stock.building_anims[0].damaged_z_adjust, None);
+        assert_eq!(stock.building_anims[0].z_damaged_adjust, None);
+
+        let use_normal = |name: &str| {
+            registry
+                .anim_runtime_config(name)
+                .expect("anim runtime config reads")
+                .use_normal_light
+        };
+        assert!(use_normal("ANIMLIGHT"));
+        assert!(use_normal("ANIMTYPO"), "DeeZire UseNormaLight spelling");
+        assert!(!use_normal("ANIMDEFAULT"));
+    }
+
+    #[test]
+    fn deezire_compat_damaged_offsets_keep_the_simulation_rules_digest() {
+        use crate::rules::ruleset::RuleSet;
+
+        let digest = |art_keys: &str| {
+            let ini = IniFile::from_str("[BuildingTypes]\n0=DEPOT\n[DEPOT]\nStrength=400\n");
+            let art = IniFile::from_str(&format!(
+                "[DEPOT]\nActiveAnim=WORK\n{art_keys}\n[WORK]\nRate=10\n"
+            ));
+            let mut rules = RuleSet::from_ini(&ini).unwrap();
+            rules.install_art_fixture(ArtRegistry::from_ini(&art));
+            rules.simulation_config_hash()
+        };
+        let plain = digest("");
+        assert_eq!(plain, digest("ActiveAnimDamagedZAdjust=-12"));
+        assert_eq!(plain, digest("ActiveAnimZDamagedAdjust=-5"));
+        // Positive control: this occupied slot still contributes its normal offset.
+        assert_ne!(plain, digest("ActiveAnimZAdjust=-12"));
+    }
+
+    #[test]
+    fn deezire_compat_sequence_sounds_and_occupancy_limits_parse() {
+        use crate::rules::infantry_sequence::InfantrySequenceBank;
+        use crate::rules::sound_ini::SoundRegistry;
+
+        let sounds = SoundRegistry::from_ini(&IniFile::from_str(
+            "[SoundList]\n0=OreTruckHarvest\n1=RocketeerCrash\n",
+        ));
+        let art = IniFile::from_str(
+            "[UNIT]\nSequence=SlaveSequence\n\
+             [SlaveSequence]\nShovel=116,6,6\nShovelSounds= 2 OreTruckHarvest\n\
+             AirDeathFinish=87,15,0\nAirDeathFinishSounds= 1 RocketeerCrash\n\
+             [OCC]\nAddOccupy1=1,1\nAddOccupy8=8,8\nAddOccupy9=9,9\n\
+             RemoveOccupy8=2,2\nRemoveOccupy9=3,3\n",
+        );
+        let mut bank = InfantrySequenceBank::default();
+        bank.read_pass(&art, "UNIT", &sounds);
+        let bound = bank.bound_sounds(&sounds);
+        assert!(
+            bound
+                .iter()
+                .any(|sound| sound.action == 38 && sound.frame == 2 && sound.sound_id == "OreTruckHarvest"),
+            "ShovelSounds binds to the Shovel action: {bound:?}"
+        );
+        assert!(
+            bound
+                .iter()
+                .any(|sound| sound.action == 36 && sound.frame == 1 && sound.sound_id == "RocketeerCrash"),
+            "AirDeathFinishSounds binds to the AirDeathFinish action: {bound:?}"
+        );
+
+        let registry = ArtRegistry::from_ini(&art);
+        let occ = registry.get("OCC").expect("OCC reads");
+        assert_eq!(occ.add_occupy[0], Some((1, 1)));
+        assert_eq!(occ.add_occupy[7], Some((8, 8)));
+        assert_eq!(occ.remove_occupy[7], Some((2, 2)));
+        assert_eq!(
+            occ.add_occupy.len(),
+            crate::rules::object_type::HIDDEN_OCCUPY_SLOT_COUNT,
+            "AddOccupy9+ stays beyond the native 8-slot width"
         );
     }
 }

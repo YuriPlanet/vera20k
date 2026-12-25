@@ -23,6 +23,9 @@ use vera20k_gui::shell::combobox::ComboPopup;
 use vera20k_gui::shell::list::{ListMetrics, ListScrollPart, ShellListGeometry};
 use vera20k_gui::shell::trackbar::TrackbarRange;
 
+mod campaign;
+pub use campaign::CampaignLayout;
+
 pub const VISIBLE_SETUP_ROWS: usize = 8;
 /// The most rows and headers VERA's roster ([`SetupDialog::modern`]) shows
 /// at once ([`roster_page`]), and the controls it numbers by them.
@@ -1326,7 +1329,7 @@ impl SetupView {
             BACK | CHAT | CHAT_LOG | GAME_OPTIONS => true,
             LOBBY => self.lobby_enabled,
             START => self.dialog.host && self.start_rules_ready && self.players_ready,
-            CHOOSE_MAP => self.dialog.host && !self.campaign,
+            CHOOSE_MAP => self.dialog.host && (!self.campaign || self.dialog.wol()),
             PAGE => self.dialog.wol(),
             PREVIOUS_ROWS => self.first_row > 0,
             NEXT_ROWS => self.first_row + self.page_len < self.row_count,
@@ -1377,6 +1380,7 @@ pub enum SetupAction {
     ToggleReady,
     Back,
     ChooseMap,
+    UseMission(crate::ui::skirmish_shell::map_browser::MissionPick),
     Select {
         control: u16,
         value: i32,
@@ -1724,6 +1728,7 @@ const OPTION_LABELS: [(u16, &str); 3] = [
 
 #[derive(Debug, Clone)]
 pub struct MultiplayerSetupLayout {
+    pub campaign: Option<CampaignLayout>,
     pub page: MenuPageLayout,
     /// Whether VERA's send key sits beside the room's chat edit, narrowing
     /// that edit. Off keeps the native room layout.
@@ -1864,6 +1869,7 @@ impl MultiplayerSetupLayout {
         // C9's at 166.
         let icon_y = |row: usize| 36 + row as i32 * 26;
         let mut layout = Self {
+            campaign: None,
             page,
             touch_send: true,
             roster: false,
@@ -1957,6 +1963,9 @@ impl MultiplayerSetupLayout {
     /// team bar.
     pub fn wide_ground(&self) -> RectPx {
         let pad = (4.0 * self.page.scale.factor()).round() as i32;
+        if let Some(panels) = self.campaign {
+            return self.page.scale.scale_rect(panels.ground()).outset(pad);
+        }
         let (area, log, edit) = (self.roster_area, self.chat_log, self.chat);
         let labels = self.labels.iter().map(|(_, rect)| rect.y);
         let y = labels.chain([area.y]).min().unwrap_or(area.y);
@@ -2314,6 +2323,9 @@ impl MultiplayerSetupLayout {
 
     /// Where VERA's roster's entries fit ([`roster_page`]).
     pub fn roster_frame(&self) -> RosterFrame {
+        if let Some(panels) = self.campaign {
+            return panels.roster_frame();
+        }
         RosterFrame {
             bottom: self.roster_bottom,
             pairs: self.roster && self.roster_columns.pairs(),
@@ -2322,7 +2334,7 @@ impl MultiplayerSetupLayout {
     /// VERA's team bar for the room: with or without teams, and with or
     /// without the host's Room size ([`Self::arrange_team_bar`]).
     pub fn fit_team_bar(&mut self, dialog: SetupDialog, teams: bool, room_size: bool) {
-        if self.roster {
+        if self.roster && self.campaign.is_none() {
             self.arrange_team_bar(teams, dialog.host, room_size);
         }
     }
@@ -2335,6 +2347,10 @@ impl MultiplayerSetupLayout {
         places: &[RosterPlace],
         headers: &[Option<SetupHeader>; MODERN_SETUP_ROWS],
     ) {
+        if let Some(panels) = self.campaign {
+            panels.arrange_rows(self, places);
+            return;
+        }
         let scale = self.page.scale;
         let rect = |x, y, w, h| scale.scale_rect(RectPx::new(x, y, w, h));
         if places.iter().any(|place| place.span != RosterSpan::Full) {
@@ -2621,6 +2637,9 @@ impl MultiplayerSetupLayout {
     }
     /// Whether the chat drawer is open over the roster.
     pub fn chat_log_expanded(&self) -> bool {
+        if self.campaign.is_some() {
+            return false;
+        }
         let resting_height = self
             .page
             .scale
@@ -2918,7 +2937,9 @@ fn painted_rect(
     let icon = |row: usize| view.row_icons[row].as_ref();
     let rect = match id {
         ROSTER_PAGE_LINE => (view.pages.len() > 1).then_some(layout.roster_page_label),
-        TEAM_BAR_BOX => layout.team_bar.filter(|_| view.team_bar()),
+        TEAM_BAR_BOX => layout
+            .team_bar
+            .filter(|_| layout.campaign.is_none() && view.team_bar()),
         TEAMS_CAPTION => bar(TEAM_COUNT).map(|_| layout.teams_label),
         ROOM_SIZE_CAPTION => bar(ROOM_SIZE).map(|_| layout.room_size_label),
         COOPERATIVE_TEXT => view
@@ -2932,7 +2953,7 @@ fn painted_rect(
             .contains(&id) =>
         {
             let (_, x) = DIFFICULTY_WORDS[usize::from(id - DIFFICULTY_LABEL)];
-            (view.cooperative || view.campaign)
+            (view.cooperative || view.campaign && layout.campaign.is_none())
                 .then(|| layout.page.scale.scale_rect(RectPx::new(x, 190, 75, 20)))
         }
         id => {
@@ -3306,6 +3327,15 @@ fn props(
                 SetupColumn::Player => {
                     // Keep the name clear of the status, rank and ping icons.
                     props.push((Prop::TextInset, Value::Rect(layout.name_inset(view, row))));
+                }
+                SetupColumn::Country if layout.campaign.is_some() => {
+                    // A reused Side cell may still have the previous map's flag inset.
+                    let inset = if opens {
+                        RectPx::new(5, 0, COMBO_ARROW_RESERVE + 2, 0)
+                    } else {
+                        RectPx::default()
+                    };
+                    props.push((Prop::TextInset, Value::Rect(inset)));
                 }
                 SetupColumn::Country
                     if view

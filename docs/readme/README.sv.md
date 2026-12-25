@@ -49,6 +49,10 @@ Spelar du på en HarmonyOS-dator? Testa den inofficiella [HRA20K-porten](https:/
 
 ## Bidra
 
+VERA20K behöver alla sorters människor som vill hjälpa till, oavsett om du kodar, testar,
+översätter, skriver dokumentation, gör kartor eller hjälper till på andra sätt. Gå bara med i
+[VERA20K:s Discord](https://discord.gg/kmjRUn5m5F) så hjälps vi åt.
+
 **Uppskattade PR:er** — refaktorering, prestanda, vägval för enheter, UI/UX, slumpkartgenerator.
 
 Medverkande kan ta ansvar för delar av motorn, med stor frihet att göra ändringar som driver

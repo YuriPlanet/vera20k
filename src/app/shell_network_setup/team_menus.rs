@@ -154,17 +154,23 @@ fn seat_rows(session: &MatchSession) -> SeatRows {
     }
 }
 
-/// The host keeps two seats at least, in its Player lists and Close all.
-pub(super) const KEPT_SEATS: usize = 2;
+/// Both Close All and the player lists leave at least two player seats.
+/// The extra row for a watching host does not count toward that minimum.
+pub(super) fn removable_seats(session: &MatchSession, closed: usize) -> usize {
+    let limit = session
+        .network_setup_capacity()
+        .unwrap_or_default()
+        .clamp(0, i32::from(session.network_player_row_limit())) as usize;
+    limit.saturating_sub(closed + 2)
+}
 
 fn seat_counts(session: &MatchSession, ai_allowed: bool) -> SeatCounts {
     let rows = seat_rows(session);
-    let kept = usize::from(session.network_player_row_limit()) - rows.closed.len();
     SeatCounts {
         open: rows.open.len(),
         closed: rows.closed.len(),
         ai: rows.ai.len(),
-        closable: kept > KEPT_SEATS,
+        closable: removable_seats(session, rows.closed.len()) > 0,
         ai_allowed,
     }
 }
@@ -388,7 +394,6 @@ fn apply_seat_action(
     action: SeatAction,
 ) -> anyhow::Result<()> {
     let rows = seat_rows(session);
-    let mut kept = usize::from(session.network_player_row_limit()) - rows.closed.len();
     let changes: Vec<(u8, NetworkRowKind)> = match action {
         SeatAction::FillAi(difficulty) => rows
             .open
@@ -402,11 +407,7 @@ fn apply_seat_action(
         SeatAction::CloseAll => rows
             .open
             .into_iter()
-            .take_while(|_| {
-                let close = kept > KEPT_SEATS;
-                kept -= usize::from(close);
-                close
-            })
+            .take(removable_seats(session, rows.closed.len()))
             .map(|row| (row, NetworkRowKind::Closed))
             .collect(),
         SeatAction::OpenClosed => rows
@@ -435,6 +436,53 @@ fn apply_seat_action(
 #[cfg(all(test, tests_app_online))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn close_all_keeps_an_opponent_seat_after_the_watching_host_joins() {
+        use crate::app::match_runtime::session::NetworkReturnContext;
+        use crate::ui::multiplayer_setup::{SetupDialog, SetupFlavor};
+        let mut launch = crate::skirmish_launch::battle_session("LARGE.MAP", &[]);
+        launch.humans[0].set_observer(true);
+        let mode = launch.mode.clone();
+        let mut room = MatchSession::default();
+        room.enter_network(NetworkReturnContext::LanLobby);
+        room.accept_network_setup(launch, true, Some(0), true)
+            .unwrap();
+        room.select_network_map(mode.clone(), "LARGE.MAP".into(), 29)
+            .unwrap();
+        room.set_network_teams(None).unwrap();
+        room.set_network_spectators(true).unwrap();
+        let host = room.network_setup().unwrap().local_player().slot.clone();
+        room.move_network_host(host, false).unwrap();
+        room.select_network_map(mode, "NEXT.MAP".into(), 29)
+            .unwrap();
+        let mut protocol = Some(NetworkSetupProtocol::new(
+            SetupDialog {
+                host: true,
+                modern: true,
+                flavor: SetupFlavor::Lan,
+            },
+            false,
+        ));
+        apply_seat_action(
+            None,
+            &mut protocol,
+            &ShellLayout::default(),
+            &mut room,
+            SessionMode::Lan,
+            SeatAction::CloseAll,
+        )
+        .unwrap();
+        let counts = seat_counts(&room, true);
+        assert_eq!(
+            (counts.open, counts.closed, counts.closable),
+            (1, 27, false)
+        );
+        let opponent = room.network_ai_seat().unwrap();
+        assert_eq!(room.network_join_row(false), Some((opponent, false)));
+        assert!(room.network_free_row(true).is_some());
+        assert_eq!(room.network_people_capacity(), Some(3));
+    }
 
     /// A room with Teams Off, two people (rows 0 and 1) and two AIs (rows 2
     /// and 28): AIs in 2 teams puts the AIs on Teams A and B and each person

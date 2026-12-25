@@ -1375,13 +1375,19 @@ fn open_sfx_sink(
 ) -> Result<(SfxOutput, crate::audio::output_health::OutputHealth), rodio::DeviceSinkError> {
     use rodio::cpal::traits::DeviceTrait;
 
+    let choice = health.choice();
+    let opened_on = health.opened_on().cloned();
     let low_latency = device.clone().and_then(|device| {
         let config = device.default_output_config().ok()?;
         let frames = sfx_buffer_frames(config.sample_rate(), config.buffer_size());
+        let attempt_health = crate::audio::output_health::OutputHealth::for_opened(
+            choice.clone(),
+            opened_on.clone(),
+        );
         DeviceSinkBuilder::from_device(device)
             .ok()?
             .with_buffer_size(rodio::cpal::BufferSize::Fixed(frames))
-            .with_error_callback(health.callback("SFX"))
+            .with_error_callback(attempt_health.callback("SFX"))
             .open_stream()
             .inspect(|_| {
                 log::info!(
@@ -1389,21 +1395,31 @@ fn open_sfx_sink(
                     config.sample_rate()
                 );
             })
+            .map(|sink| (sink, attempt_health))
             .map_err(|e| log::warn!("SFX low-latency output unavailable ({e}); using default"))
             .ok()
     });
-    let mut sink = match low_latency {
-        Some(sink) => Ok(sink),
+    let (mut sink, health) = match low_latency {
+        Some(opened) => Ok(opened),
         // With no usable device, rodio's own opener tries every other.
         None => device
             .ok_or(rodio::DeviceSinkError::NoDevice)
-            .and_then(DeviceSinkBuilder::from_device)
-            .and_then(|builder| {
-                builder
-                    .with_error_callback(health.callback("SFX"))
-                    .open_sink_or_fallback()
+            .and_then(|device| {
+                crate::audio::tap_output::open_sink_on_device(
+                    device,
+                    choice.clone(),
+                    opened_on,
+                    "SFX",
+                )
             })
-            .or_else(|_| DeviceSinkBuilder::open_default_sink()),
+            .or_else(|_| {
+                DeviceSinkBuilder::open_default_sink().map(|sink| {
+                    (
+                        sink,
+                        crate::audio::output_health::OutputHealth::for_opened(choice, None),
+                    )
+                })
+            }),
     }?;
     // Rodio's drop message can panic when stderr is a closed pipe.
     sink.log_on_drop(false);
@@ -2519,11 +2535,14 @@ impl SfxPlayer {
         let allow_other = self.health.is_lost();
         let (health, target) =
             crate::audio::output_health::OutputHealth::for_choice(self.health.choice());
-        let Ok((device, health)) = open_sfx_sink(health, target, allow_other) else {
+        let Ok((device, mut health)) = open_sfx_sink(health, target, allow_other) else {
             return;
         };
+        health.carry_schedule_from(&self.health, now_ms);
         log::info!("SFX output reopened");
-        self.clear_sound_pool();
+        self.clear_live_and_pending();
+        self.arbiter.clear_events_preserving_loops();
+        self.reap_detached_coordinate_requests();
         // The old device's stream goes with it, held or not.
         self.drop_eva_stream();
         if let Some(output) = self.taunt_player.take() {
@@ -2999,9 +3018,7 @@ impl SfxPlayer {
         self.chrono_screen_active = false;
     }
 
-    ///406E80, shared by world teardown and ChronoScreen53B501. Preserve
-    ///Vox depths, owner voice latches and coordinate requests at this boundary.
-    pub fn clear_sound_pool(&mut self) {
+    fn clear_live_and_pending(&mut self) {
         for event in self.live.keys().copied().collect::<Vec<_>>() {
             let token = self.output_token(event);
             if let (Some(observer), Some(token)) = (&mut self.pcm_observer, token) {
@@ -3018,6 +3035,12 @@ impl SfxPlayer {
             }
         }
         self.pending.clear();
+    }
+
+    ///406E80, shared by world teardown and ChronoScreen53B501. Preserve
+    ///Vox depths, owner voice latches and coordinate requests at this boundary.
+    pub fn clear_sound_pool(&mut self) {
+        self.clear_live_and_pending();
         self.arbiter.clear_for_world_replacement();
     }
 
@@ -3026,22 +3049,7 @@ impl SfxPlayer {
     /// preserving loopable owner handles and active coordinate loop requests so
     /// surviving ambient and building loops resume cleanly at live speed.
     pub fn clear_transient_events_for_restore(&mut self) {
-        for event in self.live.keys().copied().collect::<Vec<_>>() {
-            let token = self.output_token(event);
-            if let (Some(observer), Some(token)) = (&mut self.pcm_observer, token) {
-                observer.action(token, "stopped", self.now_ms);
-            }
-        }
-        for (_, output) in std::mem::take(&mut self.live) {
-            output.stop();
-        }
-        for event in self.pending.keys().copied().collect::<Vec<_>>() {
-            let token = self.output_token(event);
-            if let (Some(observer), Some(token)) = (&mut self.pcm_observer, token) {
-                observer.action(token, "stopped", self.now_ms);
-            }
-        }
-        self.pending.clear();
+        self.clear_live_and_pending();
         self.arbiter.clear_events_preserving_loops();
         self.voice_queue = VoiceQueue::new();
         self.stop_eva(true);

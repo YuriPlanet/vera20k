@@ -1811,6 +1811,196 @@ fn ra2_farmhouse_claimed(ra2: bool) -> bool {
     false
 }
 
+/// Yuri's Revenge-style garrisons: civilian farmhouses (`TechLevel=-1`, they
+/// change hands with their occupants) and a Soviet Battle Bunker.
+const CLAIM_RULES: &str = "\
+[Countries]
+0=Americans
+1=Russians
+2=Neutral
+[Sides]
+GDI=Americans
+Nod=Russians
+Civilian=Neutral
+[Neutral]
+MultiplayPassive=true
+Side=Civilian
+[CombatDamage]
+OccupyDamageMultiplier=1.2
+OccupyROFMultiplier=1.2
+OccupyWeaponRange=5
+[BuildingTypes]
+0=NAPOWR
+1=GAPOWR
+2=CAFRMA
+3=NABNKR
+[InfantryTypes]
+0=E2
+[NAPOWR]
+Strength=750
+Cost=600
+Owner=Russians
+TechLevel=1
+Power=100
+[GAPOWR]
+Strength=750
+Cost=600
+Owner=Americans
+TechLevel=1
+Power=100
+[CAFRMA]
+Strength=400
+TechLevel=-1
+CanBeOccupied=yes
+CanOccupyFire=yes
+MaxNumberOccupants=10
+[NABNKR]
+Strength=600
+Cost=500
+Owner=Russians
+TechLevel=1
+CanBeOccupied=yes
+CanOccupyFire=yes
+MaxNumberOccupants=5
+[E2]
+Strength=125
+Cost=100
+Speed=4
+Sight=9
+Owner=Russians
+TechLevel=1
+Occupier=yes
+Primary=M1Carbine
+OccupyWeapon=UCM1Carbine
+[M1Carbine]
+Damage=10
+ROF=20
+Range=4
+Warhead=SA
+Projectile=BULLET
+[UCM1Carbine]
+Damage=20
+ROF=20
+Range=4
+Warhead=SA
+Projectile=BULLET
+[BULLET]
+AG=yes
+[Warheads]
+0=SA
+[SA]
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+";
+
+/// The VERA AI seat (`ClaimEachGarrison=yes`) claims both farmhouses by its
+/// base with one Conscript each, adds one more to each, and mans the Battle
+/// Bunker it gets later with the share of its infantry that is left; the
+/// stable profile crams that share into the farmhouse it took first and
+/// leaves the bunker empty. Synthetic rules: no retail data needed.
+#[test]
+fn vera_ai_claims_each_farmhouse_and_fills_its_battle_bunker() {
+    use crate::rules::vera_ai::AiProfile;
+    let (farms, bunker) = garrisons_manned(AiProfile::Adaptive);
+    assert!(
+        farms.iter().all(|&inside| (1..=2).contains(&inside)),
+        "VERA AI: each farmhouse holds one or two, got {farms:?}"
+    );
+    assert!(bunker >= 2, "VERA AI: the bunker is manned, got {bunker}");
+    let (farms, bunker) = garrisons_manned(AiProfile::Vera);
+    assert!(
+        farms.iter().any(|&inside| inside > 2),
+        "stable profile: a farmhouse is crammed, got {farms:?}"
+    );
+    assert_eq!(bunker, 0, "stable profile: the bunker stays empty");
+}
+
+/// The occupants of each farmhouse and of the Battle Bunker after a VERA
+/// house of `profile` with 21 Conscripts at home has played 900 frames, the
+/// bunker standing from frame 600 (before its army sets out).
+fn garrisons_manned(profile: crate::rules::vera_ai::AiProfile) -> (Vec<usize>, usize) {
+    use crate::sim::house_state::{HouseDifficulty, HouseState};
+    use crate::sim::scenario_session::ScenarioGameMode;
+    use crate::sim::world::{FrameEffects, TickLane};
+
+    let rules =
+        RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(CLAIM_RULES)).unwrap();
+    let rules = &rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 379, 56);
+    let ai = sim.intern("Russians");
+    let player = sim.intern("Americans");
+    let neutral = sim.intern("Neutral");
+    let mut civilians = HouseState::new(neutral, 2, Some(neutral), false, 0, 10);
+    crate::sim::commander_bridge::fixtures::resolve_multiplay_passive(
+        &mut civilians,
+        rules,
+        Some("Neutral"),
+    );
+    sim.register_house(civilians);
+    sim.session_mut_for_test()
+        .set_game_mode(ScenarioGameMode::Skirmish);
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(player));
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(56, 56);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let house = sim.houses_mut_for_test().get_mut(&ai).unwrap();
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(profile, rules, 0, 0);
+    crate::sim::commander_bridge::fixtures::set_base_center(house, (12, 16));
+    sim.spawn_object("NAPOWR", "Russians", 12, 16, 0, rules)
+        .unwrap();
+    sim.spawn_object("GAPOWR", "Americans", 48, 48, 0, rules)
+        .unwrap();
+    let farms = [
+        sim.spawn_object("CAFRMA", "Neutral", 17, 16, 0, rules)
+            .unwrap(),
+        sim.spawn_object("CAFRMA", "Neutral", 12, 21, 0, rules)
+            .unwrap(),
+    ];
+    for x in 5..12 {
+        for y in [10, 11, 12] {
+            sim.spawn_object("E2", "Russians", x, y, 0, rules).unwrap();
+        }
+    }
+    attach(&mut sim);
+    let mut bunker = None;
+    for frame in 0..900 {
+        if frame == 600 {
+            bunker = Some(
+                sim.spawn_object("NABNKR", "Russians", 7, 17, 0, rules)
+                    .unwrap(),
+            );
+        }
+        sim.advance_app_frame(
+            &[],
+            rules,
+            33,
+            TickLane::Ordinary,
+            &mut FrameEffects::default(),
+        )
+        .unwrap();
+    }
+    let inside = |id: u64| {
+        sim.entities()
+            .get(id)
+            .unwrap()
+            .passenger_role()
+            .occupants()
+            .ids()
+            .iter()
+            .filter(|&&soldier| {
+                sim.entities()
+                    .get(soldier)
+                    .is_some_and(|soldier| soldier.owner() == ai)
+            })
+            .count()
+    };
+    (
+        farms.iter().map(|&farm| inside(farm)).collect(),
+        inside(bunker.unwrap()),
+    )
+}
+
 #[test]
 fn smart_macro_wants_ore_purifier_without_starving_opening_infantry() {
     use crate::rules::vera_ai::AiProfile;
@@ -2872,140 +3062,6 @@ fn mcv_prerequisite_is_the_first_missing_entry() {
 }
 
 #[test]
-fn expand_bases_packs_up_single_inland_conyard_unless_raided_or_disabled() {
-    use crate::rules::vera_ai::AiProfile;
-    use crate::sim::arena_fixture::{clear_ground_ini, flood, rival_arena_with_size};
-    use crate::sim::command::Command;
-    use crate::sim::house_state::HouseDifficulty;
-
-    let rules = RuleSet::from_ini(&clear_ground_ini(
-        "[General]\nShipyard=NAYARD\nBaseUnit=SMCV\nAINavalYardAdjacency=10\n\
-         [AI]\nBuildConst=NACNST\nBuildRefinery=NAREFN\nBuildWeapons=NAWEAP\n\
-         [Countries]\n0=Americans\n1=Russians\n\
-         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
-         [Water]\nFloat=100%\n\
-         [BuildingTypes]\n0=NACNST\n1=NAYARD\n2=NAREFN\n3=NAWEAP\n\
-         [VehicleTypes]\n0=SMCV\n1=HARV\n2=HTNK\n\
-         [Warheads]\n0=AP\n\
-         [NACNST]\nStrength=1000\nCost=2500\nSight=8\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nUndeploysInto=SMCV\nTechLevel=1\n\
-         [NAYARD]\nStrength=1500\nCost=1000\nOwner=Americans,Russians\nPrerequisite=NACNST\nNaval=yes\nWaterBound=yes\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
-         [NAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nRefinery=yes\nAIBuildThis=yes\nTechLevel=1\n\
-         [NAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
-         [SMCV]\nStrength=1000\nCost=3000\nSpeed=4\nOwner=Americans,Russians\nDeploysInto=NACNST\nTechLevel=1\n\
-         [HARV]\nStrength=1000\nCost=1400\nSpeed=4\nHarvester=yes\nOwner=Americans,Russians\nTechLevel=1\n\
-         [HTNK]\nStrength=400\nCost=900\nSpeed=6\nSight=6\nOwner=Americans,Russians\nPrimary=Cannon\nTechLevel=1\n\
-         [Cannon]\nDamage=90\nROF=60\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
-         [SHELL]\nAG=yes\n\
-         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-    ))
-    .unwrap();
-    let mut sim = rival_arena_with_size(&rules, 2, 64);
-    flood(
-        &mut sim,
-        &rules,
-        64,
-        (0..64).flat_map(|y| (40..64).map(move |x| (x, y))),
-    );
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
-    let owner = sim.interner().get("Russians").unwrap();
-    {
-        let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
-        house.set_country_for_test(Some(owner));
-        house.set_difficulty_for_test(HouseDifficulty::Hard);
-        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
-        house.set_base_center_for_test(Some((18, 20)));
-        house.economy_mut().add_credits(500);
-    }
-    let yard = sim
-        .spawn_object("NACNST", "Russians", 18, 20, 0, &rules)
-        .unwrap();
-    sim.spawn_object("NAREFN", "Russians", 14, 24, 0, &rules)
-        .unwrap();
-    sim.spawn_object("NAWEAP", "Russians", 22, 24, 0, &rules)
-        .unwrap();
-    sim.spawn_object("HARV", "Russians", 14, 28, 0, &rules)
-        .unwrap();
-
-    let profiles = model::Profiles::new(sim.interner(), &rules);
-    let enabled = BrainTuning {
-        expand_bases: true,
-        ..BrainTuning::default()
-    };
-    let mut state = CommanderState::default();
-    state.army.land_reach = Some(false);
-    let groups = think(
-        &sim,
-        &rules,
-        &profiles,
-        &enabled,
-        owner,
-        &mut state,
-        Dice::new(1),
-        true,
-    );
-    let undeployed = groups.iter().flatten().any(|env| {
-        matches!(
-            env.payload,
-            Command::UndeployBuilding { entity_id } if entity_id == yard
-        )
-    });
-    assert!(
-        undeployed,
-        "established inland base with idle building queue should pack up ConYard to reach water: {:?}",
-        groups
-    );
-
-    // With ExpandBases=no, it never packs up the ConYard.
-    let disabled = BrainTuning {
-        expand_bases: false,
-        ..BrainTuning::default()
-    };
-    let mut off_state = CommanderState::default();
-    off_state.army.land_reach = Some(false);
-    let off_groups = think(
-        &sim,
-        &rules,
-        &profiles,
-        &disabled,
-        owner,
-        &mut off_state,
-        Dice::new(1),
-        true,
-    );
-    assert!(
-        !off_groups
-            .iter()
-            .flatten()
-            .any(|env| matches!(env.payload, Command::UndeployBuilding { .. })),
-        "ExpandBases=no must not pack up ConYard"
-    );
-
-    // When an enemy raids the base, ConYard stays deployed.
-    sim.spawn_object("HTNK", "Americans", 20, 22, 0, &rules)
-        .unwrap();
-    let mut raid_state = CommanderState::default();
-    raid_state.army.land_reach = Some(false);
-    let raid_groups = think(
-        &sim,
-        &rules,
-        &profiles,
-        &enabled,
-        owner,
-        &mut raid_state,
-        Dice::new(1),
-        true,
-    );
-    assert!(
-        !raid_groups
-            .iter()
-            .flatten()
-            .any(|env| matches!(env.payload, Command::UndeployBuilding { .. })),
-        "ConYard must not pack up while the base is under attack"
-    );
-}
-
-#[test]
 fn expand_bases_requests_ore_mcv_and_places_refinery_at_rich_yard() {
     use crate::rules::terrain_rules::LandType;
     use crate::rules::vera_ai::AiProfile;
@@ -3085,7 +3141,7 @@ fn expand_bases_requests_ore_mcv_and_places_refinery_at_rich_yard() {
             false,
             4_500,
             9_000,
-            false,
+            &BrainTuning::default(),
         ),
         "rich remote ore field with low home ore and healthy army/credits should request an expansion MCV"
     );
@@ -5994,4 +6050,270 @@ fn house_fire_weighs_the_enemy_by_its_difficulty_rof() {
         (ours_hard - normal * 125 / 100).abs() <= 1,
         "got {ours_hard} against {normal}"
     );
+}
+
+/// `ExpandEarly=` arena: the Russians' VERA AI base on a 64-cell map (a
+/// yard, two refineries, a war factory, four Rhinos worth 3600 and 1000
+/// credits) with ore by its yard and a rich field far from it, at frame
+/// 8000; and the SMCV's and the Rhino's vehicle indices.
+fn early_expansion_arena() -> (RuleSet, Simulation, InternedId, i32, i32) {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::house_state::HouseDifficulty;
+    let rules = RuleSet::from_ini(&clear_ground_ini(&format!(
+        "[General]\nBaseUnit=SMCV\n\
+         [AI]\nBuildConst=NACNST\nBuildRefinery=NAREFN\nBuildWeapons=NAWEAP\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [BuildingTypes]\n0=NACNST\n1=NAREFN\n2=NAWEAP\n\
+         [VehicleTypes]\n0=SMCV\n1=HTNK\n\
+         [Warheads]\n0=AP\n\
+         [NACNST]\nStrength=1000\nCost=2500\nOwner=Americans,Russians\nConstructionYard=yes\nProduceCashAmount=10\nProduceCashDelay=200\nFactory=BuildingType\nUndeploysInto=SMCV\nTechLevel=1\n\
+         [NAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nRefinery=yes\nAIBuildThis=yes\nTechLevel=1\n\
+         [NAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
+         [SMCV]\nStrength=1000\nCost=3000\nSpeed=4\nOwner=Americans,Russians\nPrerequisite=NAWEAP\nDeploysInto=NACNST\nTechLevel=1\n\
+         [HTNK]\nStrength=400\nCost=900\nSpeed=6\nSight=6\nOwner=Americans,Russians\nPrimary=Cannon\nTechLevel=1\n\
+         [Cannon]\nDamage=90\nROF=60\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
+         [SHELL]\nAG=yes\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n{}",
+        crate::sim::tiberium::test_support::tiberium_rules_text()
+    )))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 1, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    sim.session_mut_for_test().set_binary_frame_for_test(8_000);
+    let owner = sim.interner().get("Russians").unwrap();
+    {
+        let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+        house.set_country_for_test(Some(owner));
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        house.set_base_center_for_test(Some((10, 20)));
+        house.economy_mut_for_test().set_credits_for_test(1_000);
+    }
+    for (name, x, y) in [
+        ("NACNST", 10, 20),
+        ("NAWEAP", 14, 26),
+        ("NAREFN", 4, 14),
+        ("NAREFN", 4, 26),
+        ("HTNK", 16, 18),
+        ("HTNK", 17, 18),
+        ("HTNK", 16, 19),
+        ("HTNK", 17, 19),
+    ] {
+        sim.spawn_object(name, "Russians", x, y, 0, &rules).unwrap();
+    }
+    // Plenty of ore by its yard (81 cells: no reason for the old rule to
+    // expand) and a rich field 30 cells away.
+    for (fx, fy, r) in [(6u16, 8u16, 4u16), (40, 44, 3)] {
+        crate::sim::commander_bridge::fixtures::place_ore(
+            &mut sim,
+            (fy - r..=fy + r).flat_map(|y| (fx - r..=fx + r).map(move |x| (x, y))),
+        );
+    }
+    let vehicles = rules.type_array_ids(crate::rules::object_type::ObjectCategory::Vehicle);
+    let index = |name: &str| vehicles.iter().position(|id| id == name).unwrap() as i32;
+    let (mcv, rhino) = (index("SMCV"), index("HTNK"));
+    (rules, sim, owner, mcv, rhino)
+}
+
+/// One think of the `ExpandEarly=` arena's commander, after a raid on its
+/// base at `raid_frame` if any.
+fn early_expansion_think(
+    rules: &RuleSet,
+    sim: &Simulation,
+    owner: InternedId,
+    tuning: &BrainTuning,
+    raid_frame: Option<u32>,
+) -> CommanderState {
+    let profiles = model::Profiles::new(sim.interner(), rules);
+    let mut state = CommanderState::default();
+    state.army.land_reach = Some(true);
+    // The yard has been paying income. Later frames exercise a stalled economy.
+    state.army.strategy.last_receipt = 7_990;
+    if let Some(frame) = raid_frame {
+        state.army.raid = 3_000;
+        state.army.raid_frame = frame;
+    }
+    think(
+        sim,
+        rules,
+        &profiles,
+        tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    state
+}
+
+/// `ExpandEarly=`: at frame 8000, with its first refineries, a war factory,
+/// an army of 3600, ore left at home and 1000 credits, it wants an MCV for
+/// the far field and its war factory builds nothing else until it has one.
+/// Without the key (frame, money, army and home ore gates) it builds tanks
+/// and no MCV; after a raid on its base it builds tanks too.
+#[test]
+fn expand_early_saves_for_an_mcv_to_a_remote_field() {
+    let (rules, sim, owner, mcv, rhino) = early_expansion_arena();
+    let on = BrainTuning {
+        expand_bases: true,
+        expand_early: true,
+        ..BrainTuning::default()
+    };
+    let state = early_expansion_think(&rules, &sim, owner, &on, None);
+    assert_eq!(
+        state.plan.unit,
+        vec![mcv],
+        "it saves for the expansion MCV and builds no tank meanwhile"
+    );
+
+    let off = BrainTuning {
+        expand_early: false,
+        ..on.clone()
+    };
+    let state = early_expansion_think(&rules, &sim, owner, &off, None);
+    assert!(!state.plan.unit.contains(&mcv), "{:?}", state.plan.unit);
+    assert!(state.plan.unit.contains(&rhino), "{:?}", state.plan.unit);
+
+    // A raid on its base 600 frames ago: tanks first, no expansion.
+    let state = early_expansion_think(&rules, &sim, owner, &on, Some(7_400));
+    assert!(!state.plan.unit.contains(&mcv), "{:?}", state.plan.unit);
+    assert!(state.plan.unit.contains(&rhino), "{:?}", state.plan.unit);
+
+    // An MCV already in its war factory: no second one, tanks again.
+    let mut sim = sim;
+    let smcv = sim.interner().get("SMCV").unwrap();
+    sim.production_mut_for_test()
+        .factories_mut()
+        .test_enqueue_kernel(
+            owner,
+            crate::sim::production::ProductionCategory::Vehicle,
+            smcv,
+            1,
+            3000,
+        );
+    let state = early_expansion_think(&rules, &sim, owner, &on, None);
+    assert!(!state.plan.unit.contains(&mcv), "{:?}", state.plan.unit);
+    assert!(state.plan.unit.contains(&rhino), "{:?}", state.plan.unit);
+}
+
+#[test]
+fn early_expansion_keeps_affordable_units_when_income_stops() {
+    let (rules, mut sim, owner, mcv, rhino) = early_expansion_arena();
+    sim.session_mut_for_test().set_binary_frame_for_test(10_000);
+    let tuning = BrainTuning {
+        expand_early: true,
+        ..BrainTuning::default()
+    };
+    let state = early_expansion_think(&rules, &sim, owner, &tuning, None);
+    assert_eq!(state.plan.unit.first(), Some(&mcv));
+    assert!(state.plan.unit.contains(&rhino));
+}
+
+#[test]
+fn early_expansion_waits_after_a_smaller_follow_up_raid() {
+    let (rules, mut sim, owner, mcv, rhino) = early_expansion_arena();
+    let tuning = BrainTuning {
+        expand_early: true,
+        ..BrainTuning::default()
+    };
+    let raider = sim
+        .spawn_object("HTNK", "Americans", 13, 22, 0, &rules)
+        .unwrap();
+    let mut state = early_expansion_think(&rules, &sim, owner, &tuning, Some(6_000));
+    assert_eq!(
+        state.army.raid_frame, 6_000,
+        "keep the larger raid for the guard"
+    );
+    assert!(!state.plan.unit.contains(&mcv));
+    assert!(state.plan.unit.contains(&rhino));
+    sim.despawn_entity_for_test(raider);
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    for (frame, expands) in [(9_199, false), (9_200, true)] {
+        sim.session_mut_for_test().set_binary_frame_for_test(frame);
+        think(
+            &sim,
+            &rules,
+            &profiles,
+            &tuning,
+            owner,
+            &mut state,
+            Dice::new(1),
+            true,
+        );
+        assert_eq!(state.plan.unit.contains(&mcv), expands, "frame {frame}");
+    }
+}
+
+#[test]
+fn early_expansion_counts_an_mcv_waiting_behind_a_tank() {
+    use crate::sim::production::ProductionCategory;
+    let (rules, mut sim, owner, mcv, _) = early_expansion_arena();
+    let tuning = BrainTuning {
+        expand_early: true,
+        ..BrainTuning::default()
+    };
+    let tank = sim.interner().get("HTNK").unwrap();
+    let smcv = sim.interner().get("SMCV").unwrap();
+    let factories = sim.production_mut_for_test().factories_mut();
+    factories.test_enqueue_kernel(owner, ProductionCategory::Vehicle, tank, 1, 900);
+    factories.test_enqueue_kernel(owner, ProductionCategory::Vehicle, smcv, 2, 3000);
+    assert!(
+        factories
+            .holders_insertion_ordered()
+            .any(|(_, f)| f.queue().iter().any(|e| e.type_id == smcv))
+    );
+    let state = early_expansion_think(&rules, &sim, owner, &tuning, None);
+    assert!(!state.plan.unit.contains(&mcv));
+}
+
+#[test]
+fn early_expansion_stops_at_three_yards() {
+    let (rules, mut sim, owner, mcv, _) = early_expansion_arena();
+    let tuning = BrainTuning {
+        expand_early: true,
+        ..BrainTuning::default()
+    };
+    for (x, expands) in [(5, true), (18, false)] {
+        sim.spawn_object("NACNST", "Russians", x, 30, 0, &rules)
+            .unwrap();
+        let state = early_expansion_think(&rules, &sim, owner, &tuning, None);
+        assert_eq!(state.plan.unit.contains(&mcv), expands);
+    }
+}
+
+#[test]
+fn a_small_raid_delays_expansion_without_prolonging_defense() {
+    let (rules, mut sim, owner, mcv, _) = early_expansion_arena();
+    let tuning = BrainTuning {
+        next_gen: true,
+        expand_early: true,
+        ..BrainTuning::default()
+    };
+    sim.spawn_object("HTNK", "Americans", 13, 22, 0, &rules)
+        .unwrap();
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let mut state = CommanderState::default();
+    state.army.land_reach = Some(true);
+    state.army.strategy.approach = Approach::Defend;
+    state.army.strategy.since = 7_600;
+    state.army.strategy.last_alarm = 7_600;
+    for frame in [8_000, 8_180, 8_200] {
+        sim.session_mut_for_test().set_binary_frame_for_test(frame);
+        think(
+            &sim,
+            &rules,
+            &profiles,
+            &tuning,
+            owner,
+            &mut state,
+            Dice::new(1),
+            true,
+        );
+        assert!(!state.plan.unit.contains(&mcv));
+    }
+    assert_ne!(state.army.strategy.approach, Approach::Defend);
+    assert_eq!(state.army.strategy.last_alarm, 8_200);
 }

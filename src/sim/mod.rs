@@ -24,6 +24,7 @@
 pub(crate) mod abduction; // Ares Abductor= weapons (conductAbduction 10054A80)
 pub(crate) mod ai_base_building;
 pub(crate) mod ai_base_defense;
+pub mod ai_tower_caps; // VERA AI TowerCaps= base defenses held to the threat seen
 pub(crate) mod ai_base_site;
 pub(crate) mod ai_ore_sites; // VERA AI RefineryAtOre= refinery sites
 pub(crate) mod ai_tech_sites; // VERA AI TechSiting=/TechWalls= tech building sites
@@ -48,7 +49,7 @@ pub(crate) mod ares_veterancy; // Ares UpdateVeterancy 10046AF0 and academies
 pub use vera20k_sim_base::sim::health_ratio_fixture;
 pub use vera20k_sim_base::sim::warhead_anim;
 pub use vera20k_sim_base::sim::{
-    StageClass, ai_buildable, base_plan, dirty_cells, door, game_options, intern,
+    StageClass, ai_buildable, ai_observation, base_plan, dirty_cells, door, game_options, intern,
     ion_blast_ripple, live_read_check_enabled, parallel, rng, timer, type_handle_table,
 };
 pub(crate) use vera20k_sim_base::sim::{
@@ -74,8 +75,8 @@ pub mod campaign_carry_over; // the record 0x008A38E0 one campaign mission hands
 pub mod capture_manager;
 pub mod cheats;
 pub mod cloak_disguise;
-pub use vera20k_sim_world::sim::command;
-pub use vera20k_sim_world::sim::command_queue;
+pub use vera20k_sim_command::sim::command;
+pub use vera20k_sim_command::sim::command_queue;
 pub use vera20k_sim_world::sim::components;
 pub mod control_authority;
 pub(crate) mod conversion_health;
@@ -112,6 +113,7 @@ pub mod scenario_session; // app->sim launch descriptor (per-match seed pipeline
 pub mod score;
 pub(crate) mod secret_lab;
 pub mod sensor_lifecycle;
+pub(crate) mod side_records;
 pub mod spy_infiltration; // BuildingClass::Infiltrate (a spy's effects on the building it enters)
 #[cfg(feature = "telemetry")]
 pub mod telemetry;
@@ -140,7 +142,9 @@ pub mod radio; // RadioMessage / RadioResponse / RadioPayload
 //     special locomotors, drive tracks, turret rotation ---
 pub mod movement;
 pub use vera20k_sim_pathfinding::sim::pathfinding; // A* search, zone connectivity, terrain speed, path smoothing
-pub mod projectile; // serialized BulletClass-style flight state and detonation handoff
+pub use vera20k_sim_world::sim::projectile; // serialized BulletClass-style flight state and detonation handoff
+#[cfg(all(test, tests_sim_p_s))]
+mod projectile_world_tests;
 pub mod psychic_detection;
 pub mod wave; // serialized WaveClass-style display registrations and lifetime
 
@@ -152,9 +156,23 @@ pub mod aircraft;
 
 // --- Vision, fog of war, power ---
 pub mod house_eva; // HouseClass::Update EVA advice timers (funds nag, low power)
+#[path = "power_system_world.rs"]
 pub mod power_system;
+#[cfg(all(test, tests_sim_p_s))]
+mod power_system_world_tests;
 pub mod superweapon;
-pub mod vision;
+pub use vera20k_sim_world::sim::vision;
+#[cfg(all(test, tests_sim_t_z))]
+#[path = "vision/cell_reveal_world_tests.rs"]
+mod vision_cell_reveal_world_tests;
+#[cfg(any(test, feature = "test-support"))]
+pub mod vision_fixtures;
+#[cfg(all(test, tests_sim_t_z))]
+#[path = "vision/tracked_cells_tests.rs"]
+mod vision_tracked_cells_tests;
+#[cfg(all(test, tests_sim_t_z))]
+#[path = "vision/vision_world_tests.rs"]
+mod vision_world_tests;
 
 // --- Animation, building overlays, bridge state ---
 pub mod animation;
@@ -170,25 +188,36 @@ pub(crate) mod visceroid; // UnitClass::UpdateVisceroid
 
 // --- Persistent cell occupancy ---
 pub mod cell_kernel;
+#[path = "cell_rect_world.rs"]
 pub mod cell_rect;
+#[cfg(all(test, tests_sim_c_g))]
+mod cell_rect_world_tests;
+#[path = "find_nearby_cell_world.rs"]
 pub mod find_nearby_cell;
+#[cfg(all(test, tests_sim_c_g))]
+mod find_nearby_cell_world_tests;
+#[path = "occupancy_world.rs"]
 pub mod occupancy;
+#[cfg(all(test, tests_sim_h_o))]
+mod occupancy_world_tests;
 
 // --- Map/cell substrate (read-only services over the canonical cell store) ---
-pub mod map; // bridge topology service (first member of the map/cell-substrate workstream)
+pub use vera20k_sim_world::sim::map; // bridge topology service (first member of the map/cell-substrate workstream)
 
 // --- Mutable per-cell overlay state (ore density, wall damage, bridge frames) ---
 pub mod cell_neighbors;
 pub(crate) mod overlay_mark_host; // the live Simulation's host of OverlayClass::Mark
 
 // --- Mutable per-cell smudge state (craters, scorches, pre-placed map decals) ---
-pub mod smudge_grid;
+pub use vera20k_sim_world::sim::smudge_grid;
 
 // --- Per-cell radiation field (sites, spread/decay; damage applied by combat) ---
 pub use vera20k_sim_radiation::sim::radiation;
 
 // --- Phobos DigitalDisplay: read-only numeric projections ---
 pub mod digital_display;
+// Tiberian Sun dropship loadout: scenario keys, House loadouts, delivery.
+pub mod dropship_loadout;
 // --- Phobos Shields: per-object shield points, absorption and recovery ---
 pub mod shield;
 
@@ -237,6 +266,7 @@ pub use vera20k_sim_world::sim::ai_team_oracle_fixture;
 pub mod ai_unit_choice;
 pub use vera20k_sim_base::sim::commander_state;
 pub mod commander_bridge;
+pub mod computer_inputs;
 pub mod drivers;
 pub(crate) mod naval_base_placement;
 pub mod runtime;

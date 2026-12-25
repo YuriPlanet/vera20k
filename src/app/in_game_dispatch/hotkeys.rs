@@ -468,6 +468,15 @@ pub(crate) fn dispatch_retail_hotkey(
     command: HotkeyCommand,
 ) {
     let mut sounds = UiSounds::default();
+    if matches!(
+        command,
+        HotkeyCommand::Ferry
+            | HotkeyCommand::GuardZone
+            | HotkeyCommand::PlanningMode
+            | HotkeyCommand::PlaceBeacon
+    ) {
+        match_state.input.cancel_unit_target();
+    }
     match command {
         // Held camera commands are sampled by queue_keyboard_scroll.
         HotkeyCommand::CameraUp
@@ -1588,6 +1597,7 @@ pub(crate) fn dispatch_command_bar(
         // TabClass::Action6D0742 calls Enter_Beacon_Placement_Mode731A30
         // directly, without the key's GameMode gate.
         7 => {
+            match_state.input.cancel_unit_target();
             let mut sounds = UiSounds::default();
             let (mut ctx, gadgets, session, mode) = match_state.beacon_place_ctx(
                 platform,
@@ -1620,6 +1630,7 @@ pub(crate) fn dispatch_command_bar(
         }
         8 => HotkeyCommand::StopObject,
         9 => {
+            match_state.input.cancel_unit_target();
             let (input, mut bus, match_audio, _) = match_state.planning_ctx(
                 platform,
                 renderer,

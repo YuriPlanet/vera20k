@@ -750,6 +750,7 @@ pub fn per_factory_bar_action(
         clear,
         deselect,
         select,
+        ..Default::default()
     };
     let (mutation, jump) = match action {
         BarAction::BackToAll(factories) => (select(false, factories, Vec::new()), false),

@@ -59,7 +59,7 @@ fn house<'s>(sim: &'s Simulation, name: &str) -> &'s HouseState {
 /// and the [Easy] row's RepairDelay .02. Each team delay adds the house's
 /// 175-frame phase per array index (0x004F7102..0x004F712D).
 #[test]
-fn computer_seats_play_vera_ai_unless_seated_as_original() {
+fn legacy_vera_and_original_profiles_keep_their_team_and_repair_delays() {
     let Some(rules) = crate::rules::retail_ini_fixture::retail_rulesmd_rules() else {
         return;
     };
@@ -82,10 +82,9 @@ fn computer_seats_play_vera_ai_unless_seated_as_original() {
     assert_eq!(original.repair_delay(), f64::from(0.02f32));
 }
 
-/// `[General] VeraAI=no`, which the Original AI switch writes, keeps every
-/// computer house on Original AI; without the key it plays VERA AI.
+/// Older launches could assign the VERA team profile before reading mod rules.
 #[test]
-fn vera_ai_no_keeps_every_computer_on_original_ai() {
+fn historical_vera_seats_still_respect_the_recorded_rules() {
     for (general, profile) in [
         ("", AiProfile::Vera),
         ("[General]\nVeraAI=no\n", AiProfile::Original),
@@ -104,7 +103,7 @@ fn vera_ai_no_keeps_every_computer_on_original_ai() {
 }
 
 #[test]
-fn only_brutal_vera_computer_seats_play_the_commander() {
+fn legacy_vera_uses_the_commander_only_on_hard() {
     let rules = RuleSet::from_ini(&IniFile::from_str(
         "[Countries]\n0=Russians\n[Russians]\nSide=Nod\n",
     ))
@@ -311,25 +310,30 @@ fn bot_seats_take_the_players_cash_refunds_harvest_and_combat_row() {
         sha256: "0".repeat(64),
     };
     session.set_bot_seats(vec![bot(4), bot(5)]).unwrap();
-    let mut slots = super::normalized_launch_slots(&session);
-    let names = ["Human", "Brutal", "Medium", "Adaptive", "Bot", "BrutalBot"];
-    for (slot, name) in slots.iter_mut().zip(names) {
-        slot.owner_name = name.to_owned();
-    }
-    assert_eq!(
-        slots.iter().map(|slot| slot.bot_seat).collect::<Vec<_>>(),
-        [false, false, false, false, true, true]
-    );
-    // Original AI, so the step leaves it without the Brutal VERA commander.
-    slots[2].ai_profile = AiProfile::Original;
-    // A second human (here an observer) turns `CompEasyBonus=` on.
-    let mut observer = slots[0].clone();
-    observer.owner_name = "Observer".to_owned();
-    observer.observer = true;
-    slots.push(observer);
+    // In the older recording, the multiplayer bonus promoted this
+    // Medium bot to Hard and seated the historical VERA commander.
+    let mut recorded = session.clone();
+    recorded.legacy_commander_slots.push(4);
+    for (legacy, launch) in [(false, &session), (true, &recorded)] {
+        let mut slots = super::normalized_launch_slots(launch);
+        let names = ["Human", "Brutal", "Medium", "Adaptive", "Bot", "BrutalBot"];
+        for (slot, name) in slots.iter_mut().zip(names) {
+            slot.owner_name = name.to_owned();
+        }
+        assert_eq!(
+            slots.iter().map(|slot| slot.bot_seat).collect::<Vec<_>>(),
+            [false, false, false, false, true, true]
+        );
+        // The multiplayer difficulty bonus must not change the controller.
+        assert_eq!(slots[2].ai_profile, AiProfile::Original);
+        // A second human (here an observer) turns `CompEasyBonus=` on.
+        let mut observer = slots[0].clone();
+        observer.owner_name = "Observer".to_owned();
+        observer.observer = true;
+        slots.push(observer);
 
-    for legacy in [false, true] {
         let mut sim = launched_under(&rules, &slots, legacy);
+        assert_eq!(house(&sim, "Bot").plays_commander(), legacy);
         crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
         crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
@@ -1111,7 +1115,7 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
         625
     );
 
-    // [General] VeraAI=no keeps computers on Original AI (retail 4 virtual purifiers = 1000).
+    // A historical VERA seat under VeraAI=no gets the original four virtual purifiers.
     let no_vera_rules = RuleSet::from_ini(&IniFile::from_str(
         "[General]\nVeraAI=no\nAIVirtualPurifiers=4,2,0\nPurifierBonus=.25\n\
          [Countries]\n0=Russians\n[Russians]\nSide=Nod\n\
@@ -1147,8 +1151,8 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
 }
 
 #[test]
-fn westwood_brutal_plays_original_ai_beside_an_adaptive_vera_seat() {
-    for enabled in [true, false] {
+fn skirmish_opponents_use_the_selected_controller_even_with_legacy_rules() {
+    for enabled in ["yes", "no"] {
         let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
             "[Countries]\n0=Russians\n[Russians]\nSide=Nod\n[General]\nVeraAI={enabled}\n"
         )))
@@ -1157,27 +1161,34 @@ fn westwood_brutal_plays_original_ai_beside_an_adaptive_vera_seat() {
         let country = LaunchCountry::from_country_index(0);
         let mut session = battle_session(
             "test.map",
-            &[(country, AiDifficulty::Hard), (country, AiDifficulty::Vera)],
+            &[
+                (country, AiDifficulty::Hard),
+                (country, AiDifficulty::Vera),
+                (country, AiDifficulty::Normal),
+                (country, AiDifficulty::Easy),
+            ],
         );
         let sim = launched(&rules, &super::normalized_launch_slots(&session));
         let brutal = house(&sim, "Computer1");
         let adaptive = house(&sim, "Computer2");
         session.opponents[1].difficulty = AiDifficulty::Hard;
-        let both_brutal = launched(&rules, &super::normalized_launch_slots(&session));
-        assert_eq!(sim.state_hash() != both_brutal.state_hash(), enabled);
-        assert_eq!(brutal.difficulty(), HouseDifficulty::Hard);
-        assert_eq!(brutal.difficulty(), adaptive.difficulty());
-        assert_eq!(brutal.ai_profile(), AiProfile::Original);
-        assert!(!brutal.plays_commander());
-        assert_eq!(adaptive.plays_commander(), enabled);
-        if enabled {
-            assert_eq!(adaptive.ai_profile(), AiProfile::Adaptive);
-            let tuning = adaptive.ai_rules(&rules).vera_brain_tuning().unwrap();
-            assert!(tuning.next_gen);
-            assert_eq!(tuning.virtual_purifiers, 1);
-            assert_eq!(tuning.rally_distance, 10);
-        } else {
-            assert_eq!(adaptive.ai_profile(), AiProfile::Original);
+        let classic = launched(&rules, &super::normalized_launch_slots(&session));
+        assert_ne!(sim.state_hash(), classic.state_hash());
+        for (opponent, difficulty) in [
+            (brutal, HouseDifficulty::Hard),
+            (house(&sim, "Computer3"), HouseDifficulty::Normal),
+            (house(&sim, "Computer4"), HouseDifficulty::Easy),
+        ] {
+            assert_eq!(opponent.difficulty(), difficulty);
+            assert_eq!(opponent.ai_profile(), AiProfile::Original);
+            assert!(!opponent.plays_commander());
         }
+        assert_eq!(adaptive.difficulty(), HouseDifficulty::Hard);
+        assert_eq!(adaptive.ai_profile(), AiProfile::Adaptive);
+        assert!(adaptive.plays_commander());
+        let tuning = adaptive.ai_rules(&rules).vera_brain_tuning().unwrap();
+        assert!(tuning.next_gen);
+        assert_eq!(tuning.virtual_purifiers, 1);
+        assert_eq!(tuning.rally_distance, 10);
     }
 }

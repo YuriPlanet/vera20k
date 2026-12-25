@@ -50,6 +50,10 @@ On a HarmonyOS PC? Try the unofficial [HRA20K port](https://github.com/IChuJianI
 
 ## Contributing
 
+VERA20K needs all kinds of people to help out, whether you code, test, translate, write docs, make
+maps or help in other ways. Just join the [VERA20K Discord](https://discord.gg/kmjRUn5m5F) and we'll
+help each other out.
+
 **Valued PRs** — refactoring, performance, pathfinding, UI/UX, random map generator.
 
 Contributors can take responsibility for engine areas, with broad freedom to make changes that

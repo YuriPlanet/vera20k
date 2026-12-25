@@ -31,31 +31,62 @@ fn added_between(older: u32, newer: u32) -> Vec<String> {
 }
 
 /// Fails when the saved layout changes and the history does not. The message
-/// is the entry to add.
+/// is the entry to add. After a merge it follows every branch and adds nothing,
+/// since the branches' own entries list what they added.
 #[test]
 fn the_history_ends_at_the_layout_this_build_writes() {
     let saved = snapshot_layout();
+    let after: Vec<_> = ends().into_iter().map(spelled).collect();
+    let (comment, adds) = if after.len() > 1 {
+        ("What this merges.", "")
+    } else {
+        (
+            "What the new state is, and what an older save reads in its place.",
+            "Fields(\"Owner\", &[\"field\"])",
+        )
+    };
     assert!(
         saved == CURRENT,
         "the saved layout is now {saved:#010X}, and the history ends at {CURRENT:#010X}. \
          Add this entry at the end of HISTORY in src/sim/snapshot/migration/history.rs, \
-         with every saved field and enum variant the change added:\n\n    \
-         // What the new state is, and what an older save reads in its place.\n    \
+         with every saved field and enum variant that no entry lists yet:\n\n    \
+         // {comment}\n    \
          Writer {{\n        layout: {},\n        after: &[{}],\n        \
-         adds: &[Fields(\"Owner\", &[\"field\"])],\n    }},\n\n\
+         adds: &[{adds}],\n    }},\n\n\
          Then write the layout's frozen save as tools/save_compatibility/fixtures/README.md \
          says.\n",
         spelled(saved),
-        spelled(CURRENT),
+        after.join(", "),
     );
     assert!(previous_layout(saved).is_none());
 }
 
-/// The oldest layout whose id the history can be checked against. Its writer
-/// also widened `GeneralBuildingTypes::overlay_walls` from bytes to words. No
-/// list of added fields says that, so today's types cannot show what an older
-/// layout looked like.
-const OLDEST_PROVEN: u32 = 0x8552_7908;
+/// The last entry follows every other one, directly or through others. One that
+/// names a single branch of a merge has its own saves read as lacking what the
+/// other branch added, and that shows only once another entry follows it.
+#[test]
+fn the_last_entry_follows_every_branch() {
+    let forgotten: Vec<_> = ends()
+        .into_iter()
+        .filter(|&layout| layout != CURRENT)
+        .map(spelled)
+        .collect();
+    assert!(
+        forgotten.is_empty(),
+        "no later entry of HISTORY in src/sim/snapshot/migration/history.rs follows {}. The \
+         last entry must, directly or through others: if it is a merge, name every branch \
+         in its `after`. If the merge has no entry yet, \
+         `the_history_ends_at_the_layout_this_build_writes` prints it. If a branch ended \
+         unmerged, leave it out in `ends`, like the column writers' branch.",
+        forgotten.join(" or "),
+    );
+}
+
+/// The oldest layout whose id the history can be checked against. Its writer,
+/// Phobos' custom radiation, stored the radiation sites in a wire form of their
+/// own. No list of added fields says that, so today's types cannot show what an
+/// older layout looked like.
+const OLDEST_PROVEN: u32 = 0x914E_4CE9;
 
 /// A layout's id is a digest of its description. Today's description without
 /// what the history says a layout lacks must therefore have that layout's id:
@@ -63,42 +94,72 @@ const OLDEST_PROVEN: u32 = 0x8552_7908;
 /// gives another.
 #[test]
 fn each_layout_is_this_one_without_what_later_writers_added() {
-    crate::test_fixture::on_game_stack(|| {
-        let mut proven = 0;
-        let mut wrong = Vec::new();
-        for layout in layouts().skip_while(|&layout| layout != OLDEST_PROVEN) {
-            let Some(lacking) = lacking(layout) else {
-                continue;
-            };
-            let described = save_codec::layout::describe_previous::<GameSnapshot>(&lacking)
-                .expect("the saved types without the absent fields describe a layout");
-            let id = crate::sim::snapshot::layout_id(&described);
-            if id == layout {
-                proven += 1;
-            } else {
-                wrong.push(format!("{} comes out as {}", spelled(layout), spelled(id)));
-            }
+    let threads = std::thread::available_parallelism().map_or(1, |cores| cores.get().min(4));
+    let (sent, checked) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        for thread in 0..threads {
+            let sent = sent.clone();
+            scope.spawn(move || {
+                crate::test_fixture::on_game_stack(move || {
+                    for layout in provable().skip(thread).step_by(threads) {
+                        let lacking = lacking(layout).expect("a layout of the history");
+                        let described =
+                            save_codec::layout::describe_previous::<GameSnapshot>(&lacking)
+                                .expect("the saved types without the absent fields");
+                        let id = crate::sim::snapshot::layout_id(&described);
+                        sent.send((layout, id)).unwrap();
+                    }
+                });
+            });
         }
-        assert!(
-            wrong.is_empty(),
-            "the history does not describe these layouts: {}. Today's saved types without \
-             what the entries after a layout add must be that layout, so an entry's `adds` \
-             or `after` is wrong: most likely the last one's. If instead a saved type was \
-             renamed, regrouped or widened, older layouts cannot be checked this way: move \
-             OLDEST_PROVEN to that writer's layout.",
-            wrong.join(", ")
-        );
-        assert!(proven >= 16, "only {proven} layouts were checked");
     });
+    drop(sent);
+    let checked: std::collections::BTreeMap<u32, u32> = checked.into_iter().collect();
+    let wrong: Vec<String> = provable()
+        .filter(|layout| checked[layout] != *layout)
+        .map(|layout| {
+            format!(
+                "{} comes out as {}",
+                spelled(layout),
+                spelled(checked[&layout])
+            )
+        })
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "the history does not describe these layouts: {}. Today's saved types without \
+         what the entries after a layout add must be that layout, so an entry's `adds` \
+         or `after` is wrong: most likely the last one's. If instead a saved type was \
+         renamed or regrouped, older layouts cannot be checked this way: move \
+         OLDEST_PROVEN to that writer's layout.",
+        wrong.join(", ")
+    );
+    assert!(
+        checked.len() >= 60,
+        "only {} layouts were checked",
+        checked.len()
+    );
+}
+
+/// The layouts whose id the history must give. The column writers' branch kept
+/// its entities in another shape, which `early_columns` reads.
+fn provable() -> impl Iterator<Item = u32> {
+    use crate::sim::snapshot::early_columns::LAYOUTS;
+
+    layouts()
+        .skip_while(|&layout| layout != OLDEST_PROVEN)
+        .filter(|layout| *layout != CURRENT && !LAYOUTS.contains(layout))
 }
 
 /// A layout older than [`OLDEST_PROVEN`] cannot be checked against today's
 /// types. What each of them lacks that the oldest proven one holds was compared
-/// with the lists the history replaced, which were kept by hand, and this is
-/// its digest. An entry added at the end of the history leaves it as it is.
+/// with the lists the history replaced, which were kept by hand, and for every
+/// release among them, v0.3.8 to v0.4.7, with the types its source declares.
+/// This is its digest. An entry added at the end of the history leaves it as it
+/// is.
 #[test]
 fn what_the_layouts_before_the_proven_ones_lack_stays_as_audited() {
-    const AUDITED: u64 = 0xF070_7602_F267_F74D;
+    const AUDITED: u64 = 0xDD79_9217_2640_253E;
 
     type Named = std::collections::BTreeSet<(&'static str, &'static str)>;
     let named = |previous: &save_codec::PreviousLayout| -> Named {
@@ -179,6 +240,37 @@ fn a_merge_holds_what_both_of_its_branches_added() {
     assert_eq!(
         added_between(PHOBOS_JUMPJET_OVERRIDES, PHOBOS_MIND_CONTROL_THREAT_DELAY),
         ["MindControlLink.controlled_threat_frame"]
+    );
+}
+
+#[test]
+fn phobos_team_wait_and_anim_death_fields_belong_to_their_writers() {
+    assert_eq!(
+        added_between(0x84A0_D500, PHOBOS_TEAM_WAIT_AND_FORCE),
+        [
+            "HouseState.force_only_target_house_enemy",
+            "HouseState.force_only_target_house_enemy_mode",
+            "TeamScriptState.phobos_attack_item",
+            "TeamScriptState.phobos_last_kill_was_team_target",
+            "TeamScriptState.phobos_move_close_enough",
+            "TeamScriptState.phobos_move_mission_end_mode",
+            "TeamScriptState.phobos_wait_no_target_attempts",
+            "TeamScriptState.phobos_wait_no_target_counter",
+            "TeamScriptState.phobos_wait_no_target_timer",
+        ]
+    );
+    assert_eq!(
+        added_between(
+            PHOBOS_PRONE_SPEED_AND_LAND_ONLY,
+            PHOBOS_DESTROY_ANIM_AND_DEATH_FACTS
+        ),
+        [
+            "AnimObject.death_unit_facing",
+            "AnimObject.death_unit_has_turret",
+            "AnimObject.death_unit_turret_facing",
+            "AnimObject.from_death_unit",
+            "TechnoTypeReferences.destroy_anim_random",
+        ]
     );
 }
 

@@ -163,7 +163,7 @@ fn tracker_object_signed_cell(
     // (captured as `RadarFacts::navigation_cell_words`). A moving Foot's navigation
     // head can precede its physical Object+48 cell. Do not perform a Map
     // lookup here: the handler clamps these words first.
-    let cell = frame.object(stable_id)?.radar().navigation_cell_words?;
+    let cell = frame.object(stable_id)?.radar_input_cell()?;
     Some((stable_id, cell))
 }
 
@@ -379,6 +379,14 @@ impl MinimapRenderer {
                 })
             })
             .collect()
+    }
+
+    /// Where the map shows on a minimap picture drawn over `rect`
+    /// ([`NativeRadarSurfaceGeometry::projection_over`]).
+    pub fn map_projection_over(&self, rect: [f32; 4]) -> Option<([f32; 2], [f32; 2])> {
+        let surface = self.native_radar_surface?;
+        let (w, h) = surface.generated_size();
+        (w > 0 && h > 0 && rect[2] > 0.0 && rect[3] > 0.0).then(|| surface.projection_over(rect))
     }
 
     pub fn build_viewport_rect_in_rect(

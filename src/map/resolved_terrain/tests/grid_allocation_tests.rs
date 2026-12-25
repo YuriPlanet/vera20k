@@ -303,3 +303,56 @@ fn bridge_publication_dummy_masked_writers_and_resize_preserve_native_residue() 
     assert_eq!(dummy.overlay_identity_state(), (-1, 0));
     assert_eq!(dummy.snapshot().coord, (0, 0));
 }
+
+#[test]
+fn direct_picture_fill_matches_authored_cells_and_draws() {
+    let mut map = make_map(
+        vec![MapCell {
+            legacy_ice_byte: 2,
+            rx: 5,
+            ry: 1,
+            tile_index: 42,
+            sub_tile: 2,
+            z: 6,
+        }],
+        Vec::new(),
+        Vec::new(),
+    );
+    map.header.width = 5;
+    let build = |picture: bool| {
+        let mut cache = crate::map::tile_variant_selector::TileVariantSelectorCache::default();
+        let mut draws = Vec::new();
+        let mut main = || 0;
+        let mut selector = cache.begin_load(&mut main);
+        let grid = ResolvedTerrainGrid::build_pending_authored(
+            picture,
+            &map,
+            None,
+            None,
+            None,
+            None,
+            false,
+            0,
+            &mut |lo, hi| {
+                draws.push((lo, hi));
+                lo
+            },
+            &mut selector,
+            SharedCellDummy::fresh(),
+        )
+        .into_pending_grid();
+        (grid, draws)
+    };
+    let (live, expected) = build(false);
+    let (mut picture, actual) = build(true);
+    assert_eq!(actual, expected);
+    assert!(!live.is_picture());
+    assert!(picture.is_picture());
+    assert_eq!(live.level_span(), picture.level_span());
+    assert!(live.heights().eq(picture.heights()));
+    let flags = live.capture_real_cell_bridge_flags_0x1180();
+    assert_eq!(flags, picture.capture_real_cell_bridge_flags_0x1180());
+    picture.freeze_map_picture();
+    assert!(picture.is_picture());
+    assert!(live.iter().eq(picture.iter()));
+}

@@ -1,21 +1,14 @@
-//! VERA's Extras view of the Generate Map dialog;
-//! gamemd's `0x105` has no counterpart.
+//! VERA's choice and tool rows of the Generate Map dialog's tabs
+//! (`random_map_tabs`); gamemd's `0x105` has no counterpart.
 //!
-//! The Advanced toggle steps Basic, Advanced, Extras. The Extras view takes
-//! the Advanced sliders' seven rows: a row is a tool the app carries out
-//! ([`ExtrasAction`]) or one of the generator's opt-in choices
-//! ([`Extra`]), which a press steps to its next value. With more entries
-//! than six the last row turns the page.
+//! A row is a tool the app carries out ([`ExtrasAction`]) or one of the
+//! generator's opt-in choices ([`Extra`]), which a press steps to its next
+//! value. Each tab puts its rows among its sliders.
 
 use crate::map::rmg::extras::Extra;
 use crate::map::rmg::options::ShareVersion;
 
 use super::random_map_setup::RandomMapSetupModalState;
-
-/// Rows the view has, the Advanced sliders' own.
-pub const EXTRAS_ROWS: usize = 7;
-/// Entries on a page once the last row is the pager.
-const ENTRIES_PER_PAGE: usize = EXTRAS_ROWS - 1;
 
 /// A tool of the Extras view; pressing its row asks the app for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,8 +40,6 @@ pub enum ExtrasOutcome {
 pub enum ExtrasRow {
     Action(ExtrasAction),
     Choice(Extra),
-    /// Turns to the next page, the first after the last.
-    Pager,
 }
 
 /// What a row shows in its face.
@@ -58,39 +49,6 @@ pub enum ExtrasValue {
     Label(&'static str, &'static str),
     /// A plain number.
     Number(u8),
-    /// Page `.0` of `.1`, from one.
-    Page(usize, usize),
-}
-
-/// Every entry, in view order: the tools and the variants on the first
-/// page, then the choices about the match, then the ones about the look.
-const ENTRIES: [ExtrasRow; 17] = [
-    ExtrasRow::Action(ExtrasAction::CopyCode),
-    ExtrasRow::Action(ExtrasAction::PasteCode),
-    ExtrasRow::Action(ExtrasAction::PreviousMap),
-    ExtrasRow::Action(ExtrasAction::SavePreset),
-    ExtrasRow::Choice(Extra::OreVariant),
-    ExtrasRow::Choice(Extra::TownVariant),
-    ExtrasRow::Choice(Extra::TownStyle),
-    ExtrasRow::Choice(Extra::BaseRoom),
-    ExtrasRow::Choice(Extra::SeaAccess),
-    ExtrasRow::Choice(Extra::FairTech),
-    ExtrasRow::Choice(Extra::CentreGems),
-    ExtrasRow::Choice(Extra::Roads),
-    ExtrasRow::Choice(Extra::Mood),
-    ExtrasRow::Choice(Extra::Ruins),
-    ExtrasRow::Choice(Extra::Countryside),
-    ExtrasRow::Choice(Extra::Landmark),
-    ExtrasRow::Choice(Extra::Fences),
-];
-
-/// Pages the view has.
-pub fn extras_page_count() -> usize {
-    if ENTRIES.len() <= EXTRAS_ROWS {
-        1
-    } else {
-        ENTRIES.len().div_ceil(ENTRIES_PER_PAGE)
-    }
 }
 
 impl ExtrasRow {
@@ -103,8 +61,9 @@ impl ExtrasRow {
                 ("VERA:RandomMapExtraPrevious", "Previous Map")
             }
             Self::Action(ExtrasAction::SavePreset) => ("VERA:RandomMapExtraMyPreset", "My Preset"),
-            Self::Choice(Extra::OreVariant) => ("VERA:RandomMapExtraOre", "Ore Fields"),
-            Self::Choice(Extra::TownVariant) => ("VERA:RandomMapExtraTowns", "Towns"),
+            Self::Choice(Extra::OreVariant) => ("VERA:RandomMapExtraOreLayout", "Ore Layout"),
+            Self::Choice(Extra::TownVariant) => ("VERA:RandomMapExtraTownLayout", "Town Layout"),
+            Self::Choice(Extra::TownStyle) => ("VERA:RandomMapExtraTownStyle", "Town Style"),
             Self::Choice(Extra::Mood) => ("VERA:RandomMapExtraMood", "Mood"),
             Self::Choice(Extra::Ruins) => ("VERA:RandomMapExtraRuins", "War Damage"),
             Self::Choice(Extra::Countryside) => ("VERA:RandomMapExtraFarms", "Countryside"),
@@ -115,8 +74,6 @@ impl ExtrasRow {
             Self::Choice(Extra::Roads) => ("VERA:RandomMapExtraRoads", "Roads"),
             Self::Choice(Extra::BaseRoom) => ("VERA:RandomMapExtraRoom", "Base Room"),
             Self::Choice(Extra::SeaAccess) => ("VERA:RandomMapExtraSea", "Sea Access"),
-            Self::Choice(Extra::TownStyle) => ("VERA:RandomMapExtraTownStyle", "Town Style"),
-            Self::Pager => ("VERA:RandomMapExtraPage", "More"),
         }
     }
 
@@ -129,6 +86,7 @@ impl ExtrasRow {
             Self::Action(ExtrasAction::SavePreset) => "VERA:RandomMapExtraMyPresetHelp",
             Self::Choice(Extra::OreVariant) => "VERA:RandomMapExtraOreHelp",
             Self::Choice(Extra::TownVariant) => "VERA:RandomMapExtraTownsHelp",
+            Self::Choice(Extra::TownStyle) => "VERA:RandomMapExtraTownStyleHelp",
             Self::Choice(Extra::Mood) => "VERA:RandomMapExtraMoodHelp",
             Self::Choice(Extra::Ruins) => "VERA:RandomMapExtraRuinsHelp",
             Self::Choice(Extra::Countryside) => "VERA:RandomMapExtraFarmsHelp",
@@ -139,8 +97,6 @@ impl ExtrasRow {
             Self::Choice(Extra::Roads) => "VERA:RandomMapExtraRoadsHelp",
             Self::Choice(Extra::BaseRoom) => "VERA:RandomMapExtraRoomHelp",
             Self::Choice(Extra::SeaAccess) => "VERA:RandomMapExtraSeaHelp",
-            Self::Choice(Extra::TownStyle) => "VERA:RandomMapExtraTownStyleHelp",
-            Self::Pager => "VERA:RandomMapExtraPageHelp",
         }
     }
 }
@@ -180,33 +136,13 @@ fn choice_value(extra: Extra, value: u8) -> ExtrasValue {
 }
 
 impl RandomMapSetupModalState {
-    /// The rows of the Extras page on show, top down; none outside the view.
-    pub fn extras_rows(&self) -> Vec<ExtrasRow> {
-        let Some(page) = self.extras_page else {
-            return Vec::new();
-        };
-        if extras_page_count() == 1 {
-            return ENTRIES.to_vec();
-        }
-        let mut rows: Vec<ExtrasRow> = ENTRIES
-            .iter()
-            .copied()
-            .skip(page * ENTRIES_PER_PAGE)
-            .take(ENTRIES_PER_PAGE)
-            .collect();
-        // The pager keeps the last row on every page.
-        rows.resize(ENTRIES_PER_PAGE, ExtrasRow::Pager);
-        rows.push(ExtrasRow::Pager);
-        rows
-    }
-
-    /// What the row at `row` of the page on show is; a filler row (a short
-    /// last page) is none.
+    /// The choice or tool at row `row` of the tab on show; none at a
+    /// slider's row or past the tab's rows.
     pub fn extras_row(&self, row: usize) -> Option<ExtrasRow> {
-        let rows = self.extras_rows();
-        let entry = *rows.get(row)?;
-        let filler = entry == ExtrasRow::Pager && row + 1 != rows.len();
-        (!filler).then_some(entry)
+        match self.tab_row(row)? {
+            super::random_map_tabs::TabRow::Entry(entry) => Some(entry),
+            super::random_map_tabs::TabRow::Slider(_) => None,
+        }
     }
 
     /// What a row shows in its face.
@@ -225,16 +161,13 @@ impl RandomMapSetupModalState {
                 ExtrasValue::Label("VERA:RandomMapExtraSave", "Save")
             }
             ExtrasRow::Choice(extra) => choice_value(extra, self.options.extras.get(extra)),
-            ExtrasRow::Pager => {
-                ExtrasValue::Page(self.extras_page.unwrap_or(0) + 1, extras_page_count())
-            }
         }
     }
 
     /// A press released on row `row`: a choice steps to its next value, as
     /// an option edit, and asks for its map at once (each redraws or adds to
-    /// the map of the seed on show); the pager turns the page; a tool is
-    /// handed back for the app to carry out.
+    /// the map of the seed on show); a tool is handed back for the app to
+    /// carry out.
     pub fn release_extras_row(&mut self, row: usize) -> Option<ExtrasOutcome> {
         match self.extras_row(row)? {
             // The way back is the dialog's own: the earlier options return
@@ -247,12 +180,6 @@ impl RandomMapSetupModalState {
                 self.options.extras.cycle(extra);
                 self.note_option_edit();
                 Some(ExtrasOutcome::Regenerate)
-            }
-            ExtrasRow::Pager => {
-                self.extras_page = self
-                    .extras_page
-                    .map(|page| (page + 1) % extras_page_count());
-                None
             }
         }
     }

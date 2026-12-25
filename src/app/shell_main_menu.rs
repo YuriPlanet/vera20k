@@ -1234,7 +1234,7 @@ pub fn open_shell_notice(
         dialogs,
         process_assets,
         options_profile,
-        crate::ui::shell::modal::ShellBox::notice(text, ok),
+        crate::ui::shell::modal::ShellBox::readable_notice(text, ok),
         Purpose::Notice,
     );
 }

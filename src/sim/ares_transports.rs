@@ -86,6 +86,11 @@ impl Simulation {
         }
         let building = entity.category() == EntityCategory::Structure;
         let occupiable = building && object.can_be_occupied;
+        // Discovery can open a building while its footprint is still being
+        // placed. In that case placement will publish the full garrison once.
+        // Only a later opening has an existing contribution to replace.
+        let threat_published =
+            building && self.substrate.entities.cached_spatial_threat(id).is_some();
         let mut free_slots = if occupiable {
             (object.max_number_occupants as i32)
                 .wrapping_sub(entity.passenger_role().occupants().count())
@@ -141,16 +146,17 @@ impl Simulation {
                 );
                 if occupiable {
                     self.substrate.attach_garrison_occupant(id, payload);
-                    refresh_spatial_threat(
-                        &mut self.substrate,
-                        &self.interner,
-                        &self.house_alliances,
-                        &mut self.houses,
-                        self.map.resolved_terrain.as_ref(),
-                        id,
-                        rules,
-                        None,
-                    );
+                    if threat_published {
+                        refresh_spatial_threat(
+                            &mut self.substrate,
+                            &self.interner,
+                            &self.house_alliances,
+                            &mut self.houses,
+                            self.map.resolved_terrain.as_ref(),
+                            id,
+                            rules,
+                        );
+                    }
                 } else if building {
                     if infantry_absorb {
                         self.substrate.set_infantry_absorber_entry(payload, true);
@@ -215,7 +221,7 @@ impl Simulation {
                     );
                 }
             }
-            if building
+            if threat_published
                 && self
                     .substrate
                     .entities
@@ -230,7 +236,6 @@ impl Simulation {
                     self.map.resolved_terrain.as_ref(),
                     id,
                     rules,
-                    None,
                 );
             }
         }

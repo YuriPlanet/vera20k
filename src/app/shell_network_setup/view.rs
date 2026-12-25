@@ -388,6 +388,7 @@ pub fn room_listing(
             room_size_shown(ctx.protocol, session),
             ctx.multiplayer_setup
                 .is_some_and(|ui| ui.chat_log_expanded),
+            session.campaign_room().is_some(),
         );
         let scroll = roster_scroll(&items, frame);
         // Its scrollbar node keeps the place (none before the room's dialog
@@ -455,7 +456,7 @@ pub fn view(
     let coop = cooperative.then(|| ctx.multiplayer_shell_runtime.cooperative_setup_view());
     let seats = 0..visible_limit.min(crate::skirmish_launch::NETWORK_PLAYER_SLOT_COUNT) as u8;
     let removed = |row: &u8| session.network_vacancy(*row) == Some(NetworkVacancy::Closed);
-    let may_remove = seats.filter(|row| !removed(row)).count() > super::team_menus::KEPT_SEATS;
+    let may_remove = super::team_menus::removable_seats(session, seats.filter(removed).count()) > 0;
     // AI play in a VERA room while people watch too, unlike in gamemd's
     // (`0x5EC9F0`'s TXT_NO_AI_WITH_OBSERVER).
     let ai_allowed = !campaign && mode.class.policy().lists_in_skirmish;
@@ -469,12 +470,16 @@ pub fn view(
     let starting = super::start_phase(ctx.protocol).in_progress();
     let placed = local.raw_slot_index.is_some();
     let seated = placed && !local.is_observer();
-    let seat_free = !session.network_no_open_player_row();
+    let eligible = session.network_playable_spectator_rows();
+    let local_seat = seated
+        || local
+            .raw_slot_index
+            .is_some_and(|row| eligible.contains(&row));
     let watch_free = session.network_free_row(true).is_some();
     let queued = session
         .network_queue_place(launch.local_player_index)
         .is_some();
-    let queue = !seated && !seat_free && session.network_queue_open();
+    let queue = !local_seat && session.network_queue_open();
     let ai_seat = (host && ai_allowed)
         .then(|| session.network_ai_seat())
         .flatten();
@@ -486,13 +491,20 @@ pub fn view(
         dialog.rows_per_page()
     };
     let stock_mode_label = label(strings, &mode.ui_name_key);
-    let mut combos = super::campaign_room::setup_selectors(
-        &protocol.campaign_catalog,
-        session.campaign_room(),
-        host,
-        &stock_mode_label,
-        |key, fallback| strings.label(key, fallback),
-    );
+    let online = dialog.modern && dialog.wol();
+    let fixed_role = super::campaign_room::visible_stage(ctx.protocol, session)
+        .and_then(super::campaign_room::fixed_role);
+    let mut combos = if online {
+        Vec::new()
+    } else {
+        super::campaign_room::setup_selectors(
+            &protocol.campaign_catalog,
+            session.campaign_room(),
+            host,
+            &stock_mode_label,
+            |key, fallback| strings.label(key, fallback),
+        )
+    };
     let mut row_icons = std::array::from_fn(|_| None);
     let mut headers = std::array::from_fn(|_| None);
     for visible_row in 0..rows {
@@ -518,7 +530,7 @@ pub fn view(
                     if queue {
                         (crate::i18n::tr("VERA:JoinQueue"), !queued)
                     } else {
-                        (crate::i18n::tr("VERA:Join"), seated || seat_free)
+                        (crate::i18n::tr("VERA:Join"), local_seat)
                     }
                 };
                 let (caption, button) = match group {
@@ -754,7 +766,7 @@ pub fn view(
             if host && human.is_some() && !is_local {
                 // VERA's host seats a spectator, or moves a player to the
                 // spectators, as their own Side list would.
-                if observer && seat_free {
+                if observer && eligible.contains(&row) {
                     players.push(item(GIVE_SEAT, crate::i18n::tr("VERA:GiveSeat")));
                 }
                 if !observer && watch_free {
@@ -832,6 +844,47 @@ pub fn view(
             list_w: 0,
         });
         if campaign {
+            if online && let Some((index, human)) = human {
+                let is_host = host_name.map_or(row == 0, |name| human.name == name);
+                let ready = session.network_player_ready(index);
+                row_icons[visible_row] = Some(SetupRowIcon {
+                    country: None,
+                    host: is_host,
+                    accepted: ready,
+                    badge: None,
+                    busy: None,
+                    ai: false,
+                    ping_ms: None,
+                    locale: None,
+                    local: is_local,
+                });
+                if fixed_role.is_some() || observer {
+                    let status = if observer {
+                        "GUI:Observer"
+                    } else if is_host {
+                        "VERA:CampaignHost"
+                    } else if ready {
+                        "VERA:RoomReady"
+                    } else {
+                        "VERA:RoomNotReady"
+                    };
+                    combos.push(SetupCombo {
+                        id: SetupColumn::Country.control(visible_row),
+                        row,
+                        enabled: false,
+                        visible,
+                        selected: Some(0),
+                        choices: vec![SetupChoice {
+                            value: -1,
+                            text: label(strings, status),
+                            swatch: None,
+                            greyed: false,
+                        }],
+                        list_w: 0,
+                    });
+                    continue;
+                }
+            }
             if let Some((_, human)) = human.filter(|(_, human)| !human.is_observer()) {
                 let (choices, selected) =
                     super::campaign_room::role_choices(ctx.protocol, session, &human.name);
@@ -885,7 +938,7 @@ pub fn view(
         }
         // A spectator in a room with teams plays by joining a team.
         let sides = if switching && observer {
-            !grouped && !session.network_no_open_player_row()
+            !grouped && local_seat
         } else {
             !observer
         };
@@ -1161,6 +1214,20 @@ pub fn view(
             combo.list_w = roster_list_width(&combo.choices, |text| font.text_width(text));
         }
     }
+    let (mode_label, map_label) = if online && let Some(room) = session.campaign_room() {
+        super::campaign_room::online_labels(&protocol.campaign_catalog, room, strings)
+    } else {
+        let mode = if launch.selected_map_file.is_none() {
+            label(strings, "GUI:None")
+        } else {
+            stock_mode_label
+        };
+        let map = super::campaign_room::stage_label(ctx.protocol, session).unwrap_or_else(|| {
+            super::map_display_name(maps.catalog(), session)
+                .map_or_else(|| label(strings, "GUI:None"), str::to_owned)
+        });
+        (mode, map)
+    };
     Some(SetupView {
         campaign,
         first_row,
@@ -1247,15 +1314,8 @@ pub fn view(
         headers,
         lobby_enabled: dialog.wol() && crate::app::shell_wol::lobby_visits(ctx.wol),
         drag_rows,
-        mode_label: if launch.selected_map_file.is_none() {
-            label(strings, "GUI:None")
-        } else {
-            stock_mode_label
-        },
-        map_label: super::campaign_room::stage_label(ctx.protocol, session).unwrap_or_else(|| {
-            super::map_display_name(maps.catalog(), session)
-                .map_or_else(|| label(strings, "GUI:None"), str::to_owned)
-        }),
+        mode_label,
+        map_label,
         selected_map_index: map_index,
         cooperative,
         cooperative_description: coop.as_ref().and_then(|coop| coop.description).map(

@@ -3,6 +3,99 @@
 use super::*;
 
 #[test]
+fn overlay_walls_byte_lists_convert_before_the_writer_that_widened_them() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::native_processing::{ProcessedRulesLayers, RulesLayerStack};
+    use crate::rules::ruleset::RuleSet;
+    use crate::util::npatch_launch::NpatchSetting;
+
+    let processed = RulesLayerStack::new(IniFile::from_str(
+        "[General]\nNPatch=yes\nOverlayWalls=2,26,243,250,6\n",
+    ))
+    .with_npatch_setting(NpatchSetting::On)
+    .process()
+    .unwrap();
+    let walls = |processed: &ProcessedRulesLayers| {
+        RuleSet::from_processed_rules(processed)
+            .unwrap()
+            .general
+            .building_types
+            .overlay_walls
+    };
+    let expected = vec![2, 26, 243, 250, 6];
+    assert_eq!(walls(&processed), expected);
+    let current = save_codec::serialize(&processed).unwrap();
+    let wide = [
+        5u64.to_le_bytes().as_slice(),
+        &[2, 0, 26, 0, 243, 0, 250, 0, 6, 0],
+    ]
+    .concat();
+    assert!(current.windows(wide.len()).any(|window| window == wide));
+    let narrow = [5u64.to_le_bytes().as_slice(), &[2, 26, 243, 250, 6]].concat();
+
+    for layout in [PHOBOS_ORE_SPAWNERS, V0_5_0, PHOBOS_FACTORY_RESTRICTIONS] {
+        let previous = previous_layout(layout).unwrap();
+        let old = save_codec::serialize_previous(&processed, &previous).unwrap();
+        assert!(
+            old.windows(narrow.len()).any(|window| window == narrow),
+            "{layout:#010X} writes byte elements"
+        );
+        let (restored, rest): (ProcessedRulesLayers, _) =
+            save_codec::deserialize_previous(&old, previous, &mut Vec::new()).unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(walls(&restored), expected, "{layout:#010X}");
+    }
+
+    let previous = previous_layout(OVERLAY_IDS_ABOVE_A_BYTE).unwrap();
+    assert!(previous.widened_fields.is_empty());
+    let old = save_codec::serialize_previous(&processed, &previous).unwrap();
+    assert!(old.windows(wide.len()).any(|window| window == wide));
+    let (restored, rest): (ProcessedRulesLayers, _) =
+        save_codec::deserialize_previous(&old, previous, &mut Vec::new()).unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(walls(&restored), expected);
+}
+
+#[test]
+fn saved_selection_priority_round_trips_and_older_games_keep_their_order() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::native_processing::{ProcessedRulesLayers, RulesLayerKind, RulesLayerStack};
+    use crate::rules::ruleset::RuleSet;
+
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[VehicleTypes]\n0=First\n1=Last\n[First]\nPrimary=Gun\n[Last]\nPrimary=Cannon\n\
+         [Gun]\nDamage=10\n[Cannon]\nDamage=12\n",
+    ));
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[First]\nStrength=100\n[Gun]\nDamage=0\n"),
+    );
+    let processed = layers.process().unwrap();
+    let priorities = |processed: &ProcessedRulesLayers| {
+        let rules = RuleSet::from_processed_rules(processed).unwrap();
+        ["First", "Last"].map(|name| rules.object(name).unwrap().select_at_front)
+    };
+    let bytes = save_codec::serialize(&processed).unwrap();
+    assert_eq!(
+        priorities(&save_codec::deserialize(&bytes).unwrap()),
+        [true, false]
+    );
+
+    // The old writer stored the weapons alone and always used final damage.
+    let previous = previous_layout(0xE752_322A).unwrap();
+    let old = save_codec::serialize_previous(&processed, &previous).unwrap();
+    let (restored, rest): (ProcessedRulesLayers, _) =
+        save_codec::deserialize_previous(&old, previous, &mut Vec::new()).unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(priorities(&restored), [false, true]);
+    let resaved = save_codec::serialize(&restored).unwrap();
+    assert_eq!(
+        priorities(&save_codec::deserialize(&resaved).unwrap()),
+        [false, true]
+    );
+}
+
+#[test]
 fn anim_crater_detached_report_converts_zero_for_older_writers() {
     use crate::rules::native_processing::processed_type::AnimTypeReferences;
 

@@ -10,9 +10,8 @@
 //!
 //! An object counts when [`ui_overlays::module_status_anchor`] gives it an
 //! anchor: drawn, not in a transport and seen by the local player (the
-//! fog's current sight under `FogOfWar`, not disguised to it). Each
-//! command's offset from its anchor is divided by the zoom, as the health
-//! strip keeps its pixel size.
+//! fog's current sight under `FogOfWar`, not disguised to it). Status
+//! templates and decorations scale with their objects at every zoom.
 //!
 //! A decoration draws at its object's anchor moved by its `X`, `Y`: its
 //! `Art` from there, then its `Number` and `Label` on one line under the
@@ -117,37 +116,23 @@ pub(crate) fn build(ui: &UiModules, view: &FieldView<'_>, font: &BitFont) -> Fie
     if !ui.status.has_templates() {
         return out;
     }
-    let zoom = zoom_of(view);
     let objects = status_objects(view);
     let mut values: Vec<[Option<Amount>; SLOTS]> = Vec::new();
     let mut cmds: Vec<WorldCmd> = Vec::new();
-    ui.status
-        .paint(&objects, view.sim.ext_modules().vars(), &mut values, &mut cmds);
-    let mut at = 0;
+    ui.status.paint(
+        &objects,
+        view.sim.ext_modules().vars(),
+        &mut values,
+        &mut cmds,
+    );
+    // The template has placed each command relative to its world anchor.
     for cmd in &cmds {
-        // The commands come in the objects' order.
-        while objects
-            .get(at)
-            .is_some_and(|object| Some(object.id) != cmd.object)
-        {
-            at += 1;
-        }
-        let Some(object) = objects.get(at) else {
-            break;
-        };
-        let anchor = (object.anchor.0 as f32, object.anchor.1 as f32);
-        let place = |x: i32, y: i32| {
-            [
-                anchor.0 + (x as f32 - anchor.0) / zoom,
-                anchor.1 + (y as f32 - anchor.1) / zoom,
-            ]
-        };
         match cmd.op {
             WorldOp::Rect { rect, color } => {
                 let (tint, alpha) = tint(color);
                 out.fills.push(quad(
-                    place(rect.x, rect.y),
-                    [rect.w as f32 / zoom, rect.h as f32 / zoom],
+                    [rect.x as f32, rect.y as f32],
+                    [rect.w as f32, rect.h as f32],
                     ([0.0, 0.0], [1.0, 1.0]),
                     tint,
                     alpha,
@@ -170,8 +155,8 @@ pub(crate) fn build(ui: &UiModules, view: &FieldView<'_>, font: &BitFont) -> Fie
                 out.push_picture(
                     sheet,
                     quad(
-                        place(rect.x, rect.y),
-                        [size[0] / zoom, size[1] / zoom],
+                        [rect.x as f32, rect.y as f32],
+                        size,
                         (entry.uv_origin, entry.uv_size),
                         [1.0; 3],
                         1.0,
@@ -180,13 +165,13 @@ pub(crate) fn build(ui: &UiModules, view: &FieldView<'_>, font: &BitFont) -> Fie
                 );
             }
             WorldOp::Number { rect, value, color } => {
-                let [x, y] = place(rect.x, rect.y);
+                let [x, y] = [rect.x as f32, rect.y as f32];
                 let (tint, _) = tint(color);
                 out.text.extend(font.build_text(
                     &value.to_string(),
                     x,
                     y,
-                    1.0 / zoom,
+                    1.0,
                     0.0,
                     tint,
                     [0.0; 2],
@@ -201,12 +186,9 @@ pub(crate) fn build(ui: &UiModules, view: &FieldView<'_>, font: &BitFont) -> Fie
 fn status_objects<'f>(view: &FieldView<'f>) -> Vec<StatusObject<'f>> {
     let camera = view.viewport.camera;
     let size = view.viewport.size;
-    let zoom = view.viewport.zoom.max(f32::MIN_POSITIVE);
+    // StatusViewport already measures the visible area in world pixels.
     let (left, top) = (camera[0] - MARGIN, camera[1] - MARGIN);
-    let (right, bottom) = (
-        camera[0] + size[0] / zoom + MARGIN,
-        camera[1] + size[1] / zoom + MARGIN,
-    );
+    let (right, bottom) = (camera[0] + size[0] + MARGIN, camera[1] + size[1] + MARGIN);
     let sim = view.sim;
     view.frame
         .objects()
@@ -300,15 +282,6 @@ fn shield(
     }
 }
 
-/// Zoom as the view gives it, 1.0 where it gives none.
-fn zoom_of(view: &FieldView<'_>) -> f32 {
-    if view.viewport.zoom.is_finite() && view.viewport.zoom > 0.0 {
-        view.viewport.zoom
-    } else {
-        1.0
-    }
-}
-
 /// A seen object's anchor ([`ui_overlays::module_status_anchor`]).
 fn object_anchor(view: &FieldView<'_>, id: u64) -> Option<((f32, f32), (u16, u16))> {
     let entity = view.frame.object(id)?;
@@ -343,14 +316,13 @@ fn attached_instances(
     attached: &[(bool, super::tree::Attached)],
     out: &mut FieldInstances,
 ) {
-    let zoom = zoom_of(view);
     let camera = view.viewport.camera;
     let size = view.viewport.size;
     let shown = |(x, y): (f32, f32)| {
         x >= camera[0] - MARGIN
             && y >= camera[1] - MARGIN
-            && x <= camera[0] + size[0] / zoom + MARGIN
-            && y <= camera[1] + size[1] / zoom + MARGIN
+            && x <= camera[0] + size[0] + MARGIN
+            && y <= camera[1] + size[1] + MARGIN
     };
     let dot = |out: &mut FieldInstances, (x, y): (f32, f32), side: f32, tint: [f32; 3]| {
         if shown((x, y)) {
@@ -391,26 +363,28 @@ fn attached_instances(
             if item.place == 2 {
                 continue;
             }
-            dot(out, anchor, 3.0 / zoom, tint);
+            dot(out, anchor, 3.0, tint);
             let mut last = anchor;
             for &cell in &item.cells {
                 if samples_left == 0 {
                     break;
                 }
                 let next = ground_point(view, cell, (0, 0));
-                line(last, next, zoom, &mut samples_left, |point| dot(out, point, 1.0 / zoom, tint));
+                line(last, next, &mut samples_left, |point| {
+                    dot(out, point, 1.0, tint)
+                });
                 last = next;
             }
             if item.radius > 0 && samples_left != 0 {
-                circle(view, cell, item.radius, zoom, &mut samples_left, |point| {
-                    dot(out, point, 1.0 / zoom, tint)
+                circle(view, cell, item.radius, &mut samples_left, |point| {
+                    dot(out, point, 1.0, tint)
                 });
             }
         }
         if !shown(anchor) {
             continue;
         }
-        let at = [anchor.0 + item.x as f32 / zoom, anchor.1 + item.y as f32 / zoom];
+        let at = [anchor.0 + item.x as f32, anchor.1 + item.y as f32];
         let mut text_y = at[1];
         if !item.art.is_empty()
             && let Some((up, sheet)) = picture_of(ui, &item.art)
@@ -419,14 +393,14 @@ fn attached_instances(
                 sheet,
                 quad(
                     at,
-                    [up.pixel_size[0] / zoom, up.pixel_size[1] / zoom],
+                    up.pixel_size,
                     (up.uv_origin, up.uv_size),
                     [1.0; 3],
                     1.0,
                     0.0,
                 ),
             );
-            text_y += up.pixel_size[1] / zoom;
+            text_y += up.pixel_size[1];
         }
         let mut text = item.number.map(|number| number.to_string()).unwrap_or_default();
         if !item.label.is_empty() {
@@ -437,15 +411,20 @@ fn attached_instances(
         }
         if !text.is_empty() {
             out.text
-                .extend(font.build_text(&text, at[0], text_y, 1.0 / zoom, 0.0, tint, [0.0; 2]));
+                .extend(font.build_text(&text, at[0], text_y, 1.0, 0.0, tint, [0.0; 2]));
         }
     }
 }
 
-/// One point a screen pixel apart along `from..to` (world pixels).
-fn line(from: (f32, f32), to: (f32, f32), zoom: f32, samples_left: &mut usize, mut point: impl FnMut((f32, f32))) {
+/// One point per world pixel along the line.
+fn line(
+    from: (f32, f32),
+    to: (f32, f32),
+    samples_left: &mut usize,
+    mut point: impl FnMut((f32, f32)),
+) {
     let (dx, dy) = (to.0 - from.0, to.1 - from.1);
-    let steps = ((dx.abs().max(dy.abs()) * zoom).ceil() as usize).clamp(1, 4096);
+    let steps = (dx.abs().max(dy.abs()).ceil() as usize).clamp(1, 4096);
     let count = (steps + 1).min(*samples_left);
     *samples_left -= count;
     for step in 0..count {
@@ -459,12 +438,11 @@ fn circle(
     view: &FieldView<'_>,
     cell: (u16, u16),
     radius: i32,
-    zoom: f32,
     samples_left: &mut usize,
     mut point: impl FnMut((f32, f32)),
 ) {
-    // Its projected circumference in screen pixels bounds the points.
-    let around = (std::f32::consts::TAU * radius as f32 / 256.0 * 30.0 * zoom).ceil();
+    // Its projected circumference in world pixels bounds the points.
+    let around = (std::f32::consts::TAU * radius as f32 / 256.0 * 30.0).ceil();
     let count = (around as usize).clamp(16, 4096);
     let samples = count.min(*samples_left);
     *samples_left -= samples;

@@ -133,6 +133,48 @@ pub fn acquire(window_title: &str) -> SingleInstance {
     SingleInstance::AlreadyRunning
 }
 
+/// The dedicated launcher creates this marker exclusively in a fresh profile.
+/// Lock it before reading spawn.ini or writing any launch result. Never create
+/// a lock in, or silently adopt, an existing ordinary settings directory.
+#[cfg(any(windows, all(test, tests_util, not(target_arch = "wasm32"))))]
+pub fn lock_isolated_spawn(
+    requested: &std::path::Path,
+    working: &std::path::Path,
+) -> anyhow::Result<std::fs::File> {
+    use anyhow::Context;
+
+    anyhow::ensure!(
+        requested.canonicalize()? == working.canonicalize()?,
+        "isolated Spawn must run from its own settings directory"
+    );
+    let marker = super::file_system::regular_file(&requested.join(".vera20k-isolated-spawn"))
+        .context("missing dedicated Spawn profile marker")?;
+    marker
+        .try_lock()
+        .context("cannot lock isolated Spawn profile")?;
+    Ok(marker)
+}
+
+/// Validate the actual, fully loaded settings destination, not the
+/// preliminary INI discovery path. No migration may write to another root.
+#[cfg(any(windows, all(test, tests_util, not(target_arch = "wasm32"))))]
+pub fn validate_isolated_profile(
+    config: &super::config::GameConfig,
+    requested: &std::path::Path,
+) -> anyhow::Result<()> {
+    let directory = config.paths.settings_dir();
+    let profile = super::config::profile_path(directory);
+    let metadata = profile.symlink_metadata()?;
+    anyhow::ensure!(
+        metadata.is_file()
+            && !super::file_system::is_link(&metadata)
+            && directory.canonicalize()? == requested.canonicalize()?
+            && config.paths.migration_source().is_none(),
+        "isolated Spawn requires an existing independent VERA.INI, without profile redirects or migration"
+    );
+    Ok(())
+}
+
 /// Non-Windows hosts have no gate: the native mechanism is a Win32 named mutex
 /// and retail ships only for Windows. Development builds on other targets are
 /// deliberately ungated.
@@ -144,6 +186,65 @@ pub fn acquire(_window_title: &str) -> SingleInstance {
 #[cfg(all(test, tests_util))]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn isolated_spawn_only_locks_marked_profiles_and_releases_on_drop() {
+        let root = tempfile::tempdir().unwrap();
+        let player = root.path().join("player");
+        let observer = root.path().join("observer");
+        for dir in [&player, &observer] {
+            std::fs::create_dir(dir).unwrap();
+            assert!(lock_isolated_spawn(dir, dir).is_err());
+            assert_eq!(std::fs::read_dir(dir).unwrap().count(), 0);
+            std::fs::write(dir.join(".vera20k-isolated-spawn"), []).unwrap();
+        }
+        assert!(lock_isolated_spawn(&player, &observer).is_err());
+        let first = lock_isolated_spawn(&player, &player).unwrap();
+        let _second = lock_isolated_spawn(&observer, &observer).unwrap();
+        assert!(lock_isolated_spawn(&player.join("."), &player).is_err());
+        drop(first);
+        assert!(lock_isolated_spawn(&player, &player).is_ok());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn isolated_profile_rejects_resolved_redirect_and_retail_relocation() {
+        use super::super::config::{GameConfig, profile_path};
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let requested = root.join("requested");
+        let redirected = root.join("redirected");
+        let retail = root.join("retail");
+        let platform = root.join("platform");
+        for folder in [&requested, &redirected, &retail, &platform] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let game_ini = format!("[Paths]\nGameDir=\"{}\"\n", retail.display());
+        std::fs::write(profile_path(&requested), &game_ini).unwrap();
+        let cfg = GameConfig::for_installation(&requested, &platform).unwrap();
+        validate_isolated_profile(&cfg, &requested).unwrap();
+        std::fs::write(profile_path(&redirected), &game_ini).unwrap();
+        std::fs::write(
+            profile_path(&requested),
+            format!("{game_ini}SettingsDir=\"{}\"\n", redirected.display()),
+        )
+        .unwrap();
+        let cfg = GameConfig::for_installation(&requested, &platform).unwrap();
+        assert_eq!(
+            cfg.paths.settings_dir().canonicalize().unwrap(),
+            redirected.canonicalize().unwrap()
+        );
+        assert!(validate_isolated_profile(&cfg, &requested).is_err());
+        std::fs::write(profile_path(&retail), &game_ini).unwrap();
+        std::fs::write(profile_path(&platform), &game_ini).unwrap();
+        let cfg = GameConfig::for_installation(&retail, &platform).unwrap();
+        assert_eq!(
+            cfg.paths.settings_dir().canonicalize().unwrap(),
+            platform.canonicalize().unwrap()
+        );
+        assert!(validate_isolated_profile(&cfg, &retail).is_err());
+    }
 
     #[test]
     fn only_error_already_exists_reports_a_running_copy() {

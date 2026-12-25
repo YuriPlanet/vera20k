@@ -254,9 +254,7 @@ fn weapon(
 ) -> Option<(i32, i32)> {
     let plane = entities.get(id)?;
     let object = interner.object_type(plane.type_ref(), rules)?;
-    let primary =
-        crate::sim::combat::combat_weapon::primary_for_tier(object, plane.veterancy.rank())
-            .and_then(|name| rules.weapon(name))?;
+    let primary = crate::sim::combat::combat_weapon::own_primary(plane, object, rules)?;
     Some((primary.range_leptons, primary.damage))
 }
 

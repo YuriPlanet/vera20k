@@ -294,7 +294,7 @@ mod map_wall_owner_candidate_tests {
                             (
                                 id,
                                 sim.interner().resolve(entity.type_ref()),
-                                sim.interner().resolve(entity.owner()),
+                                sim.house_display_name(entity.owner()),
                                 (entity.position.rx(), entity.position.ry()),
                                 status.in_limbo(),
                             )
@@ -1011,6 +1011,7 @@ pub struct ScenarioLoadInputs {
 /// Presentation assets produced by loading a map (F11): atlases, chrome,
 /// fonts, and derived display tables. Built FROM the constructed scenario;
 /// nothing here feeds back into it.
+#[derive(Default)]
 pub struct PresentationLoadAssets {
     pub tile_atlas: Option<TileAtlas>,
     /// BUILDNGZ z-shape (`.SHA`, or `.SHP` in RA2 Mode) every building body
@@ -1164,6 +1165,12 @@ pub(super) fn prepare_scenario_rules(
         log::info!("Network match AI file: the original game's; it seats no computer");
     }
     let mut ext_modules = load_scenario_ext_modules(owner, assets, map_ini, mod_ai_seats)?;
+    // VERA: a dropship loadout brings the engine's own dropship along.
+    let with_dropship = crate::map::default_dropship::added_to(
+        map_ini,
+        std::iter::once(owner.selected_rules_root()).chain(prefix.named_rules()),
+    );
+    let map_ini = with_dropship.as_ref().unwrap_or(map_ini);
     let (native, team_ai_registry, rules_at_ai_read) = if let Some(tmcj4f) = tmcj4f {
         let after_map = |rules_at_read| {
             (
@@ -2092,7 +2099,7 @@ impl MapLoadInitial {
             &map_data,
             &house_roster,
             &rules,
-            &resolved_terrain,
+            Some(&resolved_terrain),
             &match_launch_descriptor,
             &scenario_prefix_projection,
         );
@@ -2722,6 +2729,8 @@ pub(crate) fn load_map_from_initial(
     );
     loop {
         if let Some(result) = job.step(FreshMapLoadServices {
+            world_only_preview: false,
+            purpose: crate::sim::runtime::ScenarioPurpose::Play,
             gpu,
             batch,
             asset_manager,
@@ -3226,7 +3235,8 @@ fn load_map_first_step(
                             let (mut resolved_terrain, mut authored_terrain_fill) = match materialization {
                         FreshMapMaterialization::Authored => {
                             let fill =
-                ResolvedTerrainGrid::build_pending_authored_with_variant_selector_and_shared_dummy(
+                ResolvedTerrainGrid::build_pending_authored(
+                    services.purpose == crate::sim::runtime::ScenarioPurpose::MapPicture,
                     &map_data,
                     theater_result.as_ref(),
                     Some(services.asset_manager),
@@ -3406,6 +3416,7 @@ fn load_map_first_step(
                                                 &map_data.header.theater,
                                             );
                                             let terrain = crate::sim::runtime::finalize_and_populate_staged_authored_scenario(
+                services.purpose,
                 &mut staged_simulation,
                 &mut map_data,
                 fill,
@@ -3421,13 +3432,18 @@ fn load_map_first_step(
                 &scenario_descriptor.theater,
                 bridge_destroyability_mode,
                 &scenario_descriptor,
+                startup.smudge_placement(),
                 |sim, ruleset| {
                     if let Some(launch) = match_launch_descriptor.as_ref() {
                         initialize_skirmish_launch_houses(sim, &house_roster, ruleset, launch);
                     }
                 },
             )?;
-                                            resolved_terrain = Some(terrain);
+                                            // A still scene never restores a snapshot. Keep its
+                                            // only persistent terrain grid on the simulation.
+                                            resolved_terrain = (services.purpose
+                                                == crate::sim::runtime::ScenarioPurpose::Play)
+                                                .then(|| terrain.clone());
                                         }
                                         FreshMapMaterialization::AcceptedGenerated => {
                                             let resolved_terrain = resolved_terrain.as_mut().expect(
@@ -3464,9 +3480,7 @@ fn load_map_first_step(
                                         .overlay_grid()
                                         .expect("populated scenario has live overlays")
                                         .occupied_entries();
-                                    let resolved_terrain = resolved_terrain.expect(
-                                "authored or generated materialization produced final terrain",
-                            );
+                                    let terrain_template = resolved_terrain;
 
                                     Ok(FreshMapLoadStep::Continue(FreshMapLoadContinuation::new(
                                         "terrain-presentation",
@@ -3479,7 +3493,9 @@ fn load_map_first_step(
                                     );
                                             let grid: TerrainGrid =
                                                 terrain::build_terrain_grid_from_resolved(
-                                                    &resolved_terrain,
+                                                    terrain_template.as_ref()
+                                                        .or_else(|| staged_simulation.resolved_terrain())
+                                                        .expect("materialized terrain"),
                                                     bridge_middle_tiles,
                                                 );
                                             services.progress.milestone(50)?;
@@ -3559,7 +3575,7 @@ fn load_map_first_step(
             &map_data,
             &house_roster,
             &rules,
-            &resolved_terrain,
+            terrain_template.as_ref(),
             launch,
             projection,
         );
@@ -3714,11 +3730,44 @@ fn load_map_first_step(
                                                             }
                                                         }
 
-                                                        // F09 seam: presentation derives from the one staged Simulation and never
-                                                        // feeds state back into it. The entity atlases are built once, after the
-                                                        // launch session has seeded its starting MCVs and units (and any debug
-                                                        // spawns): one pack then holds what the opening world draws, and later
-                                                        // arrivals grow it.
+                                                        // A preview selects animation frames from the finished scene. Start-up
+                                                        // crates, ore twinkles and their follow-ups can introduce new types.
+                                                        // The pre-crate overlay list is already captured for art selection.
+                                                        let picture_start = if services.purpose == crate::sim::runtime::ScenarioPurpose::MapPicture {
+                                                            let output = crate::sim::runtime::finalize_constructed_scenario_for(
+                                                                services.purpose,
+                                                                &mut staged_simulation,
+                                                                &map_data,
+                                                                &rules,
+                                                                &house_roster,
+                                                                rule_policy,
+                                                                match_launch_descriptor.as_ref(),
+                                                                startup.authored_campaign().map(|campaign| campaign.start.carry_over()),
+                                                            )?;
+                                                            staged_simulation.freeze_picture_terrain();
+                                                            map_data.cells = Vec::new();
+                                                            map_data.iso_map_pack_lookups = Vec::new();
+                                                            map_data.entities = Vec::new();
+                                                            map_data.overlays = Vec::new();
+                                                            Some(output)
+                                                        } else {
+                                                            None
+                                                        };
+                                                        // A replay that continues a saved game plays and draws with the rules
+                                                        // that its loads left.
+                                                        let rules = if startup.saved_loads() == 0 {
+                                                            rules
+                                                        } else {
+                                                            crate::sim::snapshot::player_restore::rules_after_loads(
+                                                                services.native_rules_owner,
+                                                                &rules,
+                                                                startup.saved_loads(),
+                                                                services.asset_manager,
+                                                                &map_data.header.theater,
+                                                            )?
+                                                        };
+                                                        // Playable maps prepare their initial atlases before the post-map
+                                                        // steps and can grow them as new objects appear.
                                                         let prepared_manifest = crate::app::loading::init_helpers::prepare_presentation_manifest(
         &staged_simulation,
         services.asset_manager,
@@ -3807,22 +3856,28 @@ fn load_map_first_step(
                                                                         if let Some(sim) =
                                                                             &mut simulation
                                                                         {
-                                                                            let output = crate::sim::runtime::finalize_constructed_scenario(
-            sim,
-            &map_data,
-            rules_for_post_map,
-            &house_roster,
-            rule_policy,
-            match_launch_descriptor.as_ref(),
-            startup.authored_campaign().map(|campaign| campaign.start.carry_over()),
-        )?;
+                                                                            let output = match picture_start {
+                                                                                Some(output) => output,
+                                                                                None => crate::sim::runtime::finalize_constructed_scenario_for(
+                                                                                    services.purpose,
+                                                                                    sim,
+                                                                                    &map_data,
+                                                                                    rules_for_post_map,
+                                                                                    &house_roster,
+                                                                                    rule_policy,
+                                                                                    match_launch_descriptor.as_ref(),
+                                                                                    startup.authored_campaign().map(|campaign| campaign.start.carry_over()),
+                                                                                )?,
+                                                                            };
                                                                             if let LoadingStartup::AuthoredCampaignReplay { native_id_prefix, .. } = &startup {
             anyhow::ensure!(
                 sim.native_identity_prefix_checkpoint() == Some(*native_id_prefix),
                 "replay campaign native-ID prefix differs from the reconstructed House roster"
             );
         }
-                                                                            if !output.navigation_published {
+                                                                            if services.purpose == crate::sim::runtime::ScenarioPurpose::Play
+                                                                                && !output.navigation_published
+                                                                            {
             log::error!("Initial navigation rebuild failed: resolved terrain is unavailable");
         }
                                                                             let connected_crates = connect_startup_crate_overlays(&mut overlays_connected, sim);
@@ -3836,6 +3891,10 @@ fn load_map_first_step(
                                                                         } else {
                                                                             (None, None)
                                                                         };
+
+                                                                    let resolved_terrain = terrain_template.as_ref()
+                                                                        .or_else(|| simulation.as_ref()?.resolved_terrain())
+                                                                        .expect("materialized terrain");
 
                                                                     // Campaigns open on the shared post-map owner's HomeCell (684C30,
                                                                     // through `RadarClass::SetTacticalPosition @ 0x00653F70`, a plain
@@ -3870,12 +3929,13 @@ fn load_map_first_step(
             (area_x + area_w / 2.0, area_y + area_h / 2.0)
         };
                                                                     let presentation = crate::app::loading::init_helpers::finish_presentation_assets(
+        services.world_only_preview,
         services.gpu,
         services.batch,
         services.asset_manager,
         simulation.as_ref().expect("freshly constructed simulation"),
         &rules,
-        &resolved_terrain,
+        resolved_terrain,
         &lighting_config,
         2,
         tile_atlas,
@@ -3929,7 +3989,7 @@ fn load_map_first_step(
             basic: map_data.basic,
             ranking: map_data.ranking,
             terrain_grid: Some(grid),
-            resolved_terrain: Some(resolved_terrain),
+            resolved_terrain: terrain_template,
             simulation,
             overlays: overlays_connected,
             terrain_objects: map_data.terrain_objects,

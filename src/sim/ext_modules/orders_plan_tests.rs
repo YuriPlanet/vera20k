@@ -576,3 +576,60 @@ fn commanded_issuer_distinguishes_player_and_house_order_senders() {
     );
     assert_eq!(field_i32(&outbox.sim_events[2].record, 88), -1);
 }
+
+/// Bots can act out of seat order in one frame, as their triggers fire in the
+/// order they were raised. Their orders still go out seat by seat.
+#[test]
+fn recorded_bots_play_back_in_any_seat_order() {
+    use crate::sim::ext_state::recorded::{BotOperation, RecordedBotInput};
+    let rules = rules();
+    let (mut sim, [tank, other, _]) = arena(&rules);
+    // Russians and Americans, each played by a bot.
+    let americans = sim.interner().get("Americans").unwrap();
+    let americans = sim.houses_mut_for_test().get_mut(&americans).unwrap();
+    americans.set_is_human_for_test(false);
+    americans.set_player_control_for_test(false);
+    let claims = sim.ext_modules_mut().claims_mut_for_test();
+    assert!(claims.seat_bot_for_test(0, 1) && claims.seat_bot_for_test(1, 2));
+    let input = |seat: u8, unit: u64| RecordedBotInput {
+        seat,
+        operation: BotOperation::Order {
+            house: crate::sim::ext_modules::house_ref(usize::from(seat) - 1),
+            // Stop.
+            kind: 2,
+            target: 0,
+            value: 0,
+            units: vec![unit as i64],
+        },
+    };
+    let stop = |seat| RecordedBotInput {
+        seat,
+        operation: BotOperation::Stop {
+            reason: "backlog".into(),
+        },
+    };
+    let roster = [
+        (1, "a".to_owned()),
+        (2, "b".to_owned()),
+        (3, "c".to_owned()),
+    ];
+    let bots = sim.ext_modules_mut().recorded_bots_mut();
+    bots.reserve_for_test(&roster);
+    bots.queue(&[stop(3), input(2, other), input(1, tank)])
+        .unwrap();
+    crate::sim::ext_modules::recorded::deliver(
+        &mut sim,
+        &rules,
+        None,
+        &mut FrameEffects::default(),
+    );
+    let bots = sim.ext_modules_mut().recorded_bots_mut();
+    bots.check().unwrap();
+    assert_eq!(bots.stopped(), [3]);
+    let units: Vec<_> = bots
+        .waiting_orders()
+        .iter()
+        .map(|o| o.units.clone())
+        .collect();
+    assert_eq!(units, [vec![tank], vec![other]]);
+}

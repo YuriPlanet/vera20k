@@ -69,8 +69,6 @@ pub const UPGRADE_CRATE_LIMIT_OFF: &str = "VERA:UpgradeCrateLimitOff";
 pub const EXTRA_UPGRADE_CRATES_LABEL: &str = "VERA:ExtraUpgradeCrates";
 pub const EXTRA_UPGRADE_CRATES_HELP: &str = "VERA:ExtraUpgradeCratesHelp";
 /// Extra pinnable gameplay switches from the Play Profile catalog.
-pub const ORIGINAL_AI_LABEL: &str = "VERA:OriginalAI";
-pub const ORIGINAL_AI_HELP: &str = "VERA:OriginalAIHelp";
 pub const BUILDING_PRODUCTION_QUEUE_LABEL: &str = "VERA:BuildingProductionQueue";
 pub const BUILDING_PRODUCTION_QUEUE_HELP: &str = "VERA:BuildingProductionQueueHelp";
 pub const AUTO_REPAIR_LABEL: &str = "VERA:AutoRepair";
@@ -192,7 +190,6 @@ pub struct MatchRules {
     pub unit_rebalance: bool,
     pub retail_pathfinding: bool,
     pub skirmish_cheats: bool,
-    pub original_ai: bool,
     pub building_production_queue: bool,
     pub auto_repair: bool,
     /// `SkirmishShellState::session`.
@@ -217,7 +214,6 @@ impl MatchRules {
             GameOptionsControl::FixOriginalBugs => Some(&mut self.fix_original_bugs),
             GameOptionsControl::UnitRebalance => Some(&mut self.unit_rebalance),
             GameOptionsControl::SkirmishCheats => Some(&mut self.skirmish_cheats),
-            GameOptionsControl::OriginalAi => Some(&mut self.original_ai),
             GameOptionsControl::BuildingProductionQueue => {
                 Some(&mut self.building_production_queue)
             }
@@ -286,7 +282,6 @@ pub enum GameOptionsControl {
     FixOriginalBugs,
     UnitRebalance,
     Pathfinding,
-    OriginalAi,
     BuildingProductionQueue,
     AutoRepair,
     /// Pager buttons shown when more than one page of controls is pinned.
@@ -297,7 +292,7 @@ pub enum GameOptionsControl {
 }
 
 /// Every control in paint order.
-const CONTROLS: [GameOptionsControl; 22] = [
+const CONTROLS: [GameOptionsControl; 21] = [
     GameOptionsControl::Slider(GameOptionsSlider::SuperweaponLimit),
     GameOptionsControl::Slider(GameOptionsSlider::TechLevel),
     GameOptionsControl::Slider(GameOptionsSlider::UpgradeCrateLimit),
@@ -313,7 +308,6 @@ const CONTROLS: [GameOptionsControl; 22] = [
     GameOptionsControl::FixOriginalBugs,
     GameOptionsControl::Pathfinding,
     GameOptionsControl::UnitRebalance,
-    GameOptionsControl::OriginalAi,
     GameOptionsControl::BuildingProductionQueue,
     GameOptionsControl::AutoRepair,
     GameOptionsControl::PrevPage,
@@ -357,7 +351,6 @@ impl GameOptionsControl {
             SkirmishControlKey::FixOriginalBugs => Self::FixOriginalBugs,
             SkirmishControlKey::UnitRebalance => Self::UnitRebalance,
             SkirmishControlKey::Pathfinding => Self::Pathfinding,
-            SkirmishControlKey::OriginalAi => Self::OriginalAi,
             SkirmishControlKey::BuildingProductionQueue => Self::BuildingProductionQueue,
             SkirmishControlKey::AutoRepair => Self::AutoRepair,
         }
@@ -381,7 +374,6 @@ impl GameOptionsControl {
             Self::ExtraUpgradeCrates => 15,
             Self::FixOriginalBugs => 16,
             Self::Pathfinding => 18,
-            Self::OriginalAi => 19,
             Self::BuildingProductionQueue => 20,
             Self::AutoRepair => 21,
             Self::UnitRebalance => 22,
@@ -421,7 +413,7 @@ impl GameOptionsControl {
     ];
 
     /// Every checkbox control Skirmish Game Options can display across pages.
-    pub const ALL_CHECKBOXES: [Self; 14] = [
+    pub const ALL_CHECKBOXES: [Self; 13] = [
         Self::Bases,
         Self::FogOfWar,
         Self::MultiEngineer,
@@ -433,7 +425,6 @@ impl GameOptionsControl {
         Self::FixOriginalBugs,
         Self::Pathfinding,
         Self::UnitRebalance,
-        Self::OriginalAi,
         Self::BuildingProductionQueue,
         Self::AutoRepair,
     ];
@@ -459,7 +450,6 @@ impl GameOptionsControl {
             Self::FixOriginalBugs => FIX_ORIGINAL_BUGS_LABEL,
             Self::UnitRebalance => UNIT_REBALANCE_LABEL,
             Self::Pathfinding => PATHFINDING_LABEL,
-            Self::OriginalAi => ORIGINAL_AI_LABEL,
             Self::BuildingProductionQueue => BUILDING_PRODUCTION_QUEUE_LABEL,
             Self::AutoRepair => AUTO_REPAIR_LABEL,
             Self::PrevPage => "VERA:Previous",
@@ -489,7 +479,6 @@ impl GameOptionsControl {
             Self::FixOriginalBugs => FIX_ORIGINAL_BUGS_HELP,
             Self::UnitRebalance => UNIT_REBALANCE_HELP,
             Self::Pathfinding => PATHFINDING_HELP,
-            Self::OriginalAi => ORIGINAL_AI_HELP,
             Self::BuildingProductionQueue => BUILDING_PRODUCTION_QUEUE_HELP,
             Self::AutoRepair => AUTO_REPAIR_HELP,
             Self::PrevPage | Self::NextPage => PAGE_NAV_HELP,
@@ -1822,7 +1811,7 @@ mod tests {
         open.mouse_up(sw_bar.x + sw_bar.w - 51, sw_row);
         assert_eq!(open.rules().superweapon_limit, SUPERWEAPON_LIMIT_MAX);
 
-        // Click Next to reach page 2 of 3 (OriginalAi, BuildingProductionQueue, AutoRepair).
+        // Click Next to reach page 2 of 3 (UnitRebalance, BuildingProductionQueue, AutoRepair).
         open.mouse_down(layout.next_page.x + 5, layout.next_page.y + 5);
         open.mouse_up(layout.next_page.x + 5, layout.next_page.y + 5);
         assert_eq!(open.1.game_options().unwrap().page(), 1);
@@ -1847,7 +1836,6 @@ mod tests {
         let placement = layout.placement_for(open.1.game_options().unwrap());
         for control in [
             GameOptionsControl::UnitRebalance,
-            GameOptionsControl::OriginalAi,
             GameOptionsControl::BuildingProductionQueue,
             GameOptionsControl::AutoRepair,
         ] {
@@ -1857,7 +1845,6 @@ mod tests {
             open.mouse_up(check.x + 2, check.y + 2);
         }
         assert!(open.rules().unit_rebalance);
-        assert!(open.rules().original_ai);
         assert!(open.rules().building_production_queue);
         assert!(open.rules().auto_repair);
 
@@ -1885,7 +1872,7 @@ mod tests {
             (superweapon_slider_id(1), true),
             (superweapon_label_id(2), false),
             (superweapon_slider_id(2), false),
-            (GameOptionsControl::OriginalAi.id(), false),
+            (GameOptionsControl::AutoRepair.id(), false),
         ] {
             let node = open.0.gui().find_id(root, id).unwrap();
             assert_eq!(

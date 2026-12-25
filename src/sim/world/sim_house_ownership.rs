@@ -120,6 +120,12 @@ pub(crate) fn remove_house_self_heal(
     stable_id: u64,
     rules: &RuleSet,
 ) {
+    if !entities
+        .get(stable_id)
+        .is_some_and(|entity| entity.building_art.actually_placed())
+    {
+        return;
+    }
     let Some((owner, infantry, units)) =
         structure_self_heal_gain(entities, interner, stable_id, rules)
     else {

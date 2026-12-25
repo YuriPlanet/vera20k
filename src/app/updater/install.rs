@@ -164,8 +164,7 @@ fn replace_app_bundle(bundle: &Path, image: &Path) -> Result<Command> {
         log::warn!("Updater: {error:#}");
     }
     copied?;
-    // The release seals the bundle with an ad hoc signature; an incomplete
-    // copy fails this check instead of becoming the installed game.
+    // Reject a damaged copy before replacing the installed game.
     run(Command::new("/usr/bin/codesign")
         .args(["--verify", "--strict"])
         .arg(&new_bundle))?;
@@ -176,9 +175,45 @@ fn replace_app_bundle(bundle: &Path, image: &Path) -> Result<Command> {
         let _ = std::fs::rename(&old_bundle, bundle);
         return Err(error).with_context(|| format!("cannot replace {}", bundle.display()));
     }
+    let mut helper = restart_mac_app(bundle, &staging);
+    if let Some(log) = crate::util::logging::log_file() {
+        // The new game rotates ra2.log. Keep the last handoff separately so
+        // a failed launch leaves evidence even when neither game is alive.
+        if let Err(error) = trace_restart(&mut helper, &log.with_file_name("update-restart.log")) {
+            log::warn!("Updater: restart trace unavailable: {error}");
+        }
+    }
+    Ok(helper)
+}
+
+fn restart_mac_app(bundle: &Path, staging: &Path) -> Command {
+    // LaunchServices can still target the exiting process with a reopen
+    // event after its pipe closes. Ask for one fresh instance instead.
     let mut open = Command::new("/usr/bin/open");
-    open.arg(bundle);
-    Ok(after_exit(&open, Some(&staging)))
+    open.arg("-n").arg(bundle);
+    after_exit(&open, Some(staging))
+}
+
+fn trace_restart(helper: &mut Command, path: &Path) -> std::io::Result<()> {
+    use std::io::Write;
+    // Do not truncate a file via a symlink or hard link.
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(path)?;
+    writeln!(
+        file,
+        "restart: bundle replaced, parent={}",
+        std::process::id()
+    )?;
+    helper.stderr(file.try_clone()?).stdout(file);
+    Ok(())
 }
 
 fn replace_app_image(image: &Path, download: &Path) -> Result<Command> {
@@ -218,10 +253,18 @@ fn after_exit(program: &Command, cleanup: Option<&Path>) -> Command {
     command
         .arg("-c")
         .arg(
-            "cleanup=$1; shift\n\
-             while read -r line; do :; done\n\
-             [ -z \"$cleanup\" ] || rm -rf -- \"$cleanup\"\n\
-             exec \"$@\" </dev/null",
+            r#"cleanup=$1; shift
+[ -z "$cleanup" ] || echo "restart: waiting, helper=$$"
+while read -r line; do :; done
+if [ -z "$cleanup" ]; then exec "$@" </dev/null; fi
+echo "restart: parent pipe closed"
+rm -rf -- "$cleanup"
+echo "restart: cleanup status=$?"
+echo "restart: invoking open"
+"$@" </dev/null
+status=$?
+echo "restart: open status=$status"
+exit "$status""#,
         )
         .arg("vera20k-restart")
         .arg(cleanup.map_or_else(Default::default, Path::as_os_str))
@@ -297,5 +340,41 @@ mod tests {
         helper.wait().unwrap();
         assert!(started.exists() && !staging.exists());
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mac_restart_requests_a_fresh_instance_of_the_replaced_bundle() {
+        use std::ffi::OsStr;
+        let bundle = Path::new("/Applications/VERA20K Update Test.app");
+        let staging = Path::new("/Applications/.VERA20K-update");
+        let helper = restart_mac_app(bundle, staging);
+        let args: Vec<_> = helper.get_args().collect();
+        assert!(args.ends_with(&[
+            staging.as_os_str(),
+            OsStr::new("/usr/bin/open"),
+            OsStr::new("-n"),
+            bundle.as_os_str(),
+        ]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mac_restart_records_the_launchers_error_after_cleanup() {
+        let folder = std::env::temp_dir().join(format!("vera20k-handoff-{}", std::process::id()));
+        let staging = folder.join("staging with spaces");
+        std::fs::create_dir_all(&staging).unwrap();
+        let trace = folder.join("update-restart.log");
+        let mut start = Command::new("/bin/sh");
+        start.args(["-c", "echo launch-failed >&2; exit 17"]);
+        let mut helper = after_exit(&start, Some(&staging));
+        trace_restart(&mut helper, &trace).unwrap();
+        let output = helper.spawn().unwrap().wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(17));
+        assert!(!staging.exists());
+        let text = std::fs::read_to_string(&trace).unwrap();
+        assert!(text.contains("restart: parent pipe closed\nrestart: cleanup status=0\n"));
+        assert!(text.ends_with("restart: invoking open\nlaunch-failed\nrestart: open status=17\n"));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

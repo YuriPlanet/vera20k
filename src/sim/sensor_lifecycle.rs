@@ -31,17 +31,7 @@ use crate::sim::world::building_operational_state_ignoring_construction;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::lifecycle::LifecycleOutput;
 use crate::sim::world::lifecycle::object_placement_scope_active;
-
-/// NPATCH (#2972): the circle a building's opening actually stamped, so the
-/// limbo removal debits exactly that owner, centre and radius pair. Native
-/// re-reads the live owner and `CloakRadiusInCells=` at removal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct BuildingSensorDeposit {
-    owner: InternedId,
-    center: (u16, u16),
-    sight: Option<u16>,
-    detect_radius: Option<u16>,
-}
+pub(crate) use vera20k_sim_world::sim::sensor_lifecycle_state::BuildingSensorDeposit;
 
 fn building_sensor_deposit(fog: &FogState, id: u64) -> Option<BuildingSensorDeposit> {
     fog.npatch_sensor_deposit(id)
@@ -460,12 +450,7 @@ pub(crate) fn add_building_sensor_circles_at_opening(
         }
         fog.set_npatch_sensor_deposit(
             stable_id,
-            BuildingSensorDeposit {
-                owner,
-                center,
-                sight,
-                detect_radius,
-            },
+            BuildingSensorDeposit::new(owner, center, sight, detect_radius),
         );
         return;
     }
@@ -570,7 +555,7 @@ pub(crate) fn remove_building_sensor_before_limbo(
         let Some(deposit) = building_sensor_deposit(fog, stable_id) else {
             return;
         };
-        if let Some(radius) = deposit.sight {
+        if let Some(radius) = deposit.sight() {
             apply_building_sensor_remove(
                 occupancy,
                 entities,
@@ -579,14 +564,14 @@ pub(crate) fn remove_building_sensor_before_limbo(
                 fog,
                 lifecycle_outputs,
                 houses,
-                deposit.owner,
-                deposit.center,
+                deposit.owner(),
+                deposit.center(),
                 radius,
                 registry,
             );
         }
-        if let Some(radius) = deposit.detect_radius {
-            fog.disguise_detect_remove_at(deposit.owner, deposit.center, radius);
+        if let Some(radius) = deposit.detect_radius() {
+            fog.disguise_detect_remove_at(deposit.owner(), deposit.center(), radius);
         }
         fog.clear_npatch_sensor_deposit(stable_id);
         return;

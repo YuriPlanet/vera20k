@@ -16,6 +16,7 @@
 use std::collections::HashMap;
 
 use crate::assets::tmp_file::TmpFile;
+use crate::map::retail_asset_fixes::parse_terrain_tmp;
 use crate::map::theater::TilesetLookup;
 
 use super::phases::cliff_variants::CLIFF_SET_TILES;
@@ -77,7 +78,7 @@ impl TheaterTileBlocks {
             let Some(bytes) = load(filename) else {
                 continue;
             };
-            let Ok(tmp) = TmpFile::from_bytes(bytes) else {
+            let Ok(tmp) = parse_terrain_tmp(filename, bytes) else {
                 continue;
             };
             blocks.insert(tile_id as i32, tile_block_from_tmp(&tmp));
@@ -102,7 +103,7 @@ impl TheaterTileBlocks {
             let Some(bytes) = load(filename) else {
                 continue;
             };
-            let Ok(tmp) = TmpFile::from_bytes(&bytes) else {
+            let Ok(tmp) = parse_terrain_tmp(filename, &bytes) else {
                 continue;
             };
             blocks.insert(tile_id as i32, tile_block_from_tmp(&tmp));

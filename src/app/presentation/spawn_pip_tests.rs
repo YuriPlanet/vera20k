@@ -4,6 +4,7 @@
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::Command;
 use crate::sim::spawn_manager::SpawnSlotState;
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::Simulation;
 use std::collections::BTreeSet;
 

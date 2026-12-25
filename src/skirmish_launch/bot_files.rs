@@ -124,10 +124,10 @@ pub fn list_wasm_files_in_dirs(dirs: &[PathBuf]) -> Vec<String> {
             if !seen.insert(file.to_ascii_lowercase()) {
                 continue;
             }
-            let Ok(meta) = fs::metadata(&path) else {
+            let Ok(meta) = fs::symlink_metadata(&path) else {
                 continue;
             };
-            if !meta.is_file() || meta.len() > MAX_BOT_BYTES as u64 {
+            if fs::is_link(&meta) || !meta.is_file() || meta.len() > MAX_BOT_BYTES as u64 {
                 continue;
             }
             files.push(file);
@@ -147,11 +147,13 @@ pub fn read_wasm_in_dir(dir: &Path, file: &str) -> Result<Vec<u8>, String> {
 }
 
 /// Reads the named `.wasm` module from the first folder in `dirs` where a
-/// case-insensitively matching entry exists, checking [`valid_bot_file_name`]
-/// and [`MAX_BOT_BYTES`]. An existing unreadable, non-file, or oversized entry
-/// in a higher-priority folder fails immediately rather than silently falling
-/// back to a lower-priority folder.
-pub fn read_wasm_in_dirs(dirs: &[PathBuf], file: &str) -> Result<Vec<u8>, String> {
+/// case-insensitively matching entry exists, checking [`valid_bot_file_name`],
+/// rejecting symbolic links, and enforcing [`MAX_BOT_BYTES`]. Returns
+/// `Ok(None)` when no folder in `dirs` contains a matching entry. An existing
+/// unreadable, symlink, non-file, or oversized entry in a higher-priority
+/// folder fails immediately rather than silently falling back to a
+/// lower-priority folder.
+pub fn try_read_wasm_in_dirs(dirs: &[PathBuf], file: &str) -> Result<Option<Vec<u8>>, String> {
     if !valid_bot_file_name(file) {
         return Err(format!("{file:?} is not a valid module file name"));
     }
@@ -162,18 +164,22 @@ pub fn read_wasm_in_dirs(dirs: &[PathBuf], file: &str) -> Result<Vec<u8>, String
         let Some(path) = resolve_entry_ci(dir, file)? else {
             continue;
         };
-        let meta = fs::metadata(&path)
+        let bytes = read_bounded(&path)
             .map_err(|error| format!("{file} in {}: {error}", dir.display()))?;
-        if !meta.is_file() {
-            return Err(format!("{file} in {}: not a file", dir.display()));
-        }
-        if meta.len() > MAX_BOT_BYTES as u64 {
-            return Err(format!(
-                "{file} in {}: larger than {MAX_BOT_BYTES} bytes",
-                dir.display()
-            ));
-        }
-        return fs::read(&path).map_err(|error| format!("{file} in {}: {error}", dir.display()));
+        return Ok(Some(bytes));
+    }
+    Ok(None)
+}
+
+/// Reads the named `.wasm` module from the first folder in `dirs` where a
+/// case-insensitively matching entry exists, checking [`valid_bot_file_name`],
+/// rejecting symbolic links, and enforcing [`MAX_BOT_BYTES`]. An existing
+/// unreadable, symlink, non-file, or oversized entry in a higher-priority
+/// folder fails immediately rather than silently falling back to a
+/// lower-priority folder.
+pub fn read_wasm_in_dirs(dirs: &[PathBuf], file: &str) -> Result<Vec<u8>, String> {
+    if let Some(bytes) = try_read_wasm_in_dirs(dirs, file)? {
+        return Ok(bytes);
     }
     let searched: Vec<String> = dirs.iter().map(|dir| dir.display().to_string()).collect();
     Err(format!("{file} in {}: not found", searched.join(", ")))
@@ -235,7 +241,7 @@ pub fn copilot_display_label<S: AsRef<str>>(file: &str, siblings: &[S]) -> Strin
 
 fn resolve_entry_ci(dir: &Path, file: &str) -> Result<Option<PathBuf>, String> {
     let direct = dir.join(file);
-    match fs::metadata(&direct) {
+    match fs::symlink_metadata(&direct) {
         Ok(_) => return Ok(Some(direct)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(format!("{file} in {}: {error}", dir.display())),
@@ -266,17 +272,43 @@ fn read_named(file: &str) -> Result<Vec<u8>, String> {
 }
 
 fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
-    let meta = fs::metadata(path).map_err(|error| match error.kind() {
+    let meta = fs::symlink_metadata(path).map_err(|error| match error.kind() {
         std::io::ErrorKind::NotFound => "not found".to_owned(),
         _ => error.to_string(),
     })?;
+    if fs::is_link(&meta) {
+        return Err("symbolic links are not allowed".to_owned());
+    }
     if !meta.is_file() {
         return Err("not a file".to_owned());
     }
     if meta.len() > MAX_BOT_BYTES as u64 {
         return Err(format!("larger than {MAX_BOT_BYTES} bytes"));
     }
-    fs::read(path).map_err(|error| error.to_string())
+    read_regular_bounded(path)
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn read_regular_bounded(path: &Path) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let file = fs::regular_file(path).map_err(|error| error.to_string())?;
+    let mut bytes = Vec::new();
+    file.take(MAX_BOT_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() > MAX_BOT_BYTES {
+        return Err(format!("larger than {MAX_BOT_BYTES} bytes"));
+    }
+    Ok(bytes)
+}
+
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+fn read_regular_bounded(path: &Path) -> Result<Vec<u8>, String> {
+    let bytes = fs::read(path).map_err(|error| error.to_string())?;
+    if bytes.len() > MAX_BOT_BYTES {
+        return Err(format!("larger than {MAX_BOT_BYTES} bytes"));
+    }
+    Ok(bytes)
 }
 
 #[cfg(all(test, tests_skirmish_launch))]
@@ -357,7 +389,48 @@ mod tests {
         // Existing non-file entry in higher-priority dir fails loudly instead of falling back.
         assert!(read_wasm_in_dirs(&dirs, "broken.wasm").is_err());
         assert!(read_wasm_in_dirs(&dirs, "missing.wasm").is_err());
+        assert_eq!(try_read_wasm_in_dirs(&dirs, "missing.wasm").unwrap(), None);
         assert!(read_wasm_in_dirs(&[], "helper.wasm").is_err());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn list_and_read_wasm_in_dirs_reject_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!(
+            "vera20k-copilot-symlink-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let user = root.join("user");
+        let bundled = root.join("bundled");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::create_dir_all(&bundled).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+
+        let target = outside.join("secret.wasm");
+        std::fs::write(&target, b"\0asm\x01\0\0\0").unwrap();
+        symlink(&target, user.join("linked.wasm")).unwrap();
+        symlink(outside.join("dangling.wasm"), user.join("broken_link.wasm")).unwrap();
+        std::fs::write(bundled.join("linked.wasm"), b"bundled-shadowed").unwrap();
+        std::fs::write(user.join("regular.wasm"), b"real").unwrap();
+
+        let dirs = [user.clone(), bundled.clone()];
+        // Symlinks are omitted from listing and still shadow lower-priority dirs.
+        assert_eq!(list_wasm_files_in_dirs(&dirs), vec!["regular.wasm".to_owned()]);
+        // Both live and broken symlinks fail loudly instead of following or falling back.
+        assert!(read_wasm_in_dirs(&dirs, "linked.wasm").is_err());
+        assert!(try_read_wasm_in_dirs(&dirs, "linked.wasm").is_err());
+        assert!(read_wasm_in_dirs(&dirs, "broken_link.wasm").is_err());
+        assert!(try_read_wasm_in_dirs(&dirs, "broken_link.wasm").is_err());
+        assert_eq!(
+            try_read_wasm_in_dirs(&dirs, "regular.wasm").unwrap(),
+            Some(b"real".to_vec())
+        );
 
         let _ = std::fs::remove_dir_all(&root);
     }

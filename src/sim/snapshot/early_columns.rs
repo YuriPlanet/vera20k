@@ -39,6 +39,7 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 layout,
                 &mut Vec::new(),
                 &mut Vec::new(),
+                &mut Vec::new(),
             )
         })?;
     if !rest.is_empty() {

@@ -476,6 +476,16 @@ impl AppAudioRuntime {
             sfx.set_paused(paused, wall_ms);
             sfx.service_device_outputs(wall_ms);
         }
+        // If SFX just installed a newer shared generation (or retired the
+        // previous shared stream), let Music follow on the same tick instead of
+        // waiting a frame on a dead mixer.
+        if self
+            .music_player
+            .as_mut()
+            .is_some_and(|music| music.follow_shared_output(wall_ms))
+        {
+            self.apply_score_output_gate();
+        }
         // Re-sync after `service_device_outputs` so dynamic transitions
         // between the tapped output and a fallback sink while unfocused
         // immediately update the SFX focus gate too.
@@ -613,6 +623,15 @@ impl AppAudioRuntime {
             ThemeRequest::Name(track) => self.theme.from_name(track),
             ThemeRequest::Index(index) => *index,
         };
+        self.queue_theme_index(index, wall_ms);
+    }
+
+    /// Queue the main menu's song (`ThemeRuntime::menu_theme`).
+    pub fn queue_menu_theme(&mut self, wall_ms: u64) {
+        self.queue_theme_index(self.theme.menu_theme(), wall_ms);
+    }
+
+    fn queue_theme_index(&mut self, index: i32, wall_ms: u64) {
         let gates = self.theme_gates();
         let physical = self.music_output_state();
         let action = self.theme.queue_song(index, gates, physical);

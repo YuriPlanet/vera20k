@@ -100,6 +100,7 @@ pub(crate) fn facing_rests(
     ra2: bool,
 ) -> bool {
     if latch.is_set()
+        || entity.module_turret().is_some()
         || body_facing.is_rotating(binary_frame)
         || entity
             .barrel_facing
@@ -118,6 +119,7 @@ pub(crate) fn facing_rests(
             turret_spins: false,
             hull_destination: None,
             turret_destination_is_idle_return: true,
+            held: None,
         },
         rot,
         binary_frame,
@@ -134,7 +136,46 @@ pub(crate) fn facing_rests(
 /// Apply the hull first, then aim. A spinning turret keeps the old
 /// latch. Otherwise sample rotation before any idle return so the
 /// turret can aim at a fresh target during that return.
+///
+/// Last, a Wasm module's `TurretTurnLimit` (`ext_state::modifiers`) carries a
+/// turret the turning hull left outside its limit along at the limit's edge.
 fn apply_steps(
+    hull: &mut crate::sim::movement::FacingClass,
+    mut barrel: Option<&mut crate::sim::movement::FacingClass>,
+    update: &crate::sim::combat::UnitFacingUpdate,
+    initial_latch: bool,
+    rot: i32,
+    binary_frame: u32,
+    ra2: bool,
+    fixed_vehicle: bool,
+) -> bool {
+    let latch = apply_native_steps(
+        hull,
+        barrel.as_deref_mut(),
+        update,
+        initial_latch,
+        rot,
+        binary_frame,
+        ra2,
+        fixed_vehicle,
+    );
+    if let Some(held) = update.held
+        && !update.turret_spins
+        && let Some(barrel) = barrel
+    {
+        // Where both stand when the next frame reads them, so that the turret
+        // does not trail a turning hull by a step.
+        let next = binary_frame.wrapping_add(1);
+        let current = barrel.current(next);
+        let bound = held.within(hull.current(next), current);
+        if bound != current {
+            barrel.hold(bound, binary_frame);
+        }
+    }
+    latch
+}
+
+fn apply_native_steps(
     hull: &mut crate::sim::movement::FacingClass,
     mut barrel: Option<&mut crate::sim::movement::FacingClass>,
     update: &crate::sim::combat::UnitFacingUpdate,

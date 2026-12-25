@@ -32,14 +32,15 @@ pub(crate) mod base_defense_response;
 pub use vera20k_sim_world::sim::combat::burst;
 
 pub(crate) use vera20k_sim_world::sim::combat::combat_state::health_in_threshold;
+pub(crate) use vera20k_sim_world::sim::combat::combat_state::vehicle_like;
 
 #[cfg(all(test, tests_sim_combat_a_c))]
 mod burst_tests;
-pub mod cell_spread;
+pub use vera20k_sim_combat_core::sim::combat::cell_spread;
 pub mod combat_aoe;
 pub mod damage_text;
 pub(crate) mod combat_targeting;
-pub mod combat_weapon;
+pub use vera20k_sim_combat_core::sim::combat::combat_weapon;
 pub(crate) mod crit;
 #[cfg(all(test, tests_sim_combat_a_c))]
 mod crit_tests;
@@ -51,15 +52,16 @@ pub(crate) mod detonation_anim;
 mod effects;
 pub mod electric_bolt;
 pub mod fire_coord;
-pub mod fire_error;
+pub use vera20k_sim_combat_core::sim::combat::fire_error;
 pub mod fire_error_world;
 mod fire_plan;
 pub mod gattling;
 pub(crate) mod greatest_threat;
 pub mod in_range;
+pub mod module_projectile;
 pub(crate) use vera20k_sim_world::sim::combat::inviso_scatter;
 pub mod laser;
-pub mod line_of_fire;
+pub use vera20k_sim_combat_core::sim::combat::line_of_fire;
 mod object_health;
 pub(crate) mod parallel_bullets;
 pub mod parallel_fire;
@@ -77,10 +79,10 @@ pub mod smudge_dispatch;
 mod techno_death;
 use vera20k_sim_world::sim::combat::threat_mask;
 pub use threat_mask::quarry_mask;
-mod threat_posed;
-pub(crate) mod threat_range;
+use vera20k_sim_combat_core::sim::combat::threat_posed;
+pub(crate) use vera20k_sim_combat_core::sim::combat::threat_range;
 mod unit_damage_response;
-pub mod veterancy;
+pub use vera20k_sim_combat_core::sim::combat::veterancy;
 pub mod world_fire;
 pub mod world_receiver;
 
@@ -160,6 +162,8 @@ mod ts_web_tests;
 mod unit_damage_response_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod walk_attack_tests;
+#[cfg(all(test, tests_sim_combat_d_z))]
+mod weapon_selection_world_tests;
 
 pub use attack_target::object_distance_to;
 pub use attack_target::{TarCom, TargetKind};
@@ -210,11 +214,12 @@ use projectile_delivery::{
     ProjectileDelivery, bullet_type, classify_projectile_delivery, projectile_arm_delay,
 };
 #[cfg(test)]
+use receiver_call::apply_building_receive_prelude;
+#[cfg(test)]
 use receiver_call::resolve_receive_damage;
-use receiver_call::resolve_receive_damage_with_input;
 use receiver_call::{
-    BuildingReceivePrelude, ResolvedReceiveDamage, apply_building_receive_prelude,
-    area_near_center_ic_isolation_armed, postmortem_duration_for_event, receiver_anger_delta,
+    BuildingReceivePrelude, ResolvedReceiveDamage, area_near_center_ic_isolation_armed,
+    postmortem_duration_for_event, receiver_anger_delta,
 };
 use shrapnel::emit_projectile_shrapnel;
 use techno_death::ConcreteDeathSmudgePlan;
@@ -302,26 +307,6 @@ pub(crate) use projectile_delivery::ares_shrapnel_flak_placement;
 pub(crate) use techno_death::building_death_announcement;
 
 pub use crate::sim::movement::turret::UnitFacingUpdate;
-
-/// TechnoClass vt+0x80, whether an object counts as a vehicle, by its class:
-/// a Unit that is not `NonVehicle=` (`0x00746400`, UnitType `+0xE1B`), a
-/// building that is a 1x1 `UndeploysInto=` (`0x00457620` → `0x00465D40`,
-/// [`ObjectType::is_1x1_with_undeploy`]), an aircraft its vt+0x50 calls low
-/// (`0x0041B910`), never an infantryman (`0x004263B0`). `low_flying` is that
-/// vt+0x50 in the caller's own map lookup, asked only for an aircraft.
-pub(crate) fn vehicle_like(
-    class: EntityCategory,
-    non_vehicle: bool,
-    is_1x1_with_undeploy: bool,
-    low_flying: impl FnOnce() -> bool,
-) -> bool {
-    match class {
-        EntityCategory::Unit => !non_vehicle,
-        EntityCategory::Structure => is_1x1_with_undeploy,
-        EntityCategory::Aircraft => low_flying(),
-        EntityCategory::Infantry => false,
-    }
-}
 
 /// Call-local arguments of Building Update's two native FireAt sites.
 /// This value is delivered immediately; no future-shot queue retains it.

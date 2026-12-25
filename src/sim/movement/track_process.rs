@@ -17,6 +17,12 @@ use crate::util::native_x87::{NativeF32Bits, NativeF64Bits, X87Chop53};
 
 const POINT_COST: i32 = 7;
 
+/// Budget for one straight cardinal cell at cruising speed. After the
+/// curve's full points, the last three leptons cost two more budget units
+/// once the terminal adjustment has returned the unused part of the step.
+pub const STRAIGHT_CELL_BUDGET: i32 =
+    drive_track::RAW_TRACKS[1].points_count as i32 * POINT_COST + 2;
+
 pub use vera20k_sim_world::sim::movement::track_state::{
     TrackFamily, TrackInvocation, TrackProgress, invocation_budget,
 };
@@ -31,7 +37,7 @@ fn family_turn(family: TrackFamily, index: i32) -> Option<&'static TurnTrack> {
 
 /// All occupation queries use the stored head, even when the effective
 /// destination has fallen back to the actor's current position.
-pub(super) fn track_handoff_coord(
+pub fn track_handoff_coord(
     family: TrackFamily,
     state: &TrackProgress,
     retained_head: DriveCoord,
@@ -71,7 +77,7 @@ fn selected_raw(progress: &TrackProgress, family: TrackFamily) -> Option<(u8, &'
 /// Compute the sub-step residual interpolation along the active track curve.
 /// With no paid point the start remains the live owner coordinate, including
 /// the previous residual step. Does not change facing, cursor, or retained budget.
-pub(crate) fn residual_step(
+pub fn residual_step(
     progress: &TrackProgress,
     family: TrackFamily,
     current: DriveCoord,
@@ -125,7 +131,7 @@ fn residual_delta(delta: [i32; 3], residual: i32) -> (NativeF32Bits, [i32; 3]) {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ResidualStep {
+pub struct ResidualStep {
     pub current: DriveCoord,
     pub full: DriveCoord,
     pub interpolated: DriveCoord,
@@ -152,7 +158,7 @@ impl ResidualStep {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PaidSample {
+pub struct PaidSample {
     pub raw_index: u8,
     pub cursor: i32,
     pub xy: [i32; 2],
@@ -190,7 +196,7 @@ impl PaidSample {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TrackPayment {
+pub enum TrackPayment {
     Exhausted,
     Sample(PaidSample),
 }
@@ -226,7 +232,7 @@ impl PaidTrackSelection {
 /// not necessarily the owner's current active slot. Native owner alive/limbo/
 /// falling gates can end this call without residual writeback.
 #[derive(Debug)]
-pub(crate) struct TrackProcess {
+pub struct TrackProcess {
     family: TrackFamily,
     budget: i32,
     phase: ProcessPhase,
@@ -390,6 +396,6 @@ impl TrackProcess {
     }
 }
 
-#[cfg(all(test, tests_sim_movement))]
+#[cfg(all(test, tests_sim_movement_core))]
 #[path = "track_process_tests.rs"]
 mod tests;

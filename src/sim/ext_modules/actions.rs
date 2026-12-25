@@ -33,8 +33,11 @@
 //! | 1022 | `Modify` | `SimHost::modify`, the modifier store's one entry |
 //! | 1023 | `RemoveModifiers` | `Simulation::remove_module_modifier_group` for the calling module's origin |
 //! | 1024 | `SetVar` | `write_module_var`, the writer `var_set` uses (`Simulation::set_module_var` for a declared variable, `Simulation::set_scenario_variable` for a Red Alert 2 one): global scope ignores the target, house scope takes the `House` target (0 the trigger house), object scope the target object |
-//! | 1025 | `DetonateWeapon` | `Simulation::detonate_weapon_at_cell`, stock action 42's owner (DoExplosionAt `0x006E2390`) at a cell, with the optional source for credit |
+//! | 1025 | `DetonateWeapon` | `Simulation::detonate_weapon_at_cell`: a bullet of the weapon exploding in place, with its radiation and shrapnel, and the optional source for credit. Stock action 42 (DoExplosionAt `0x006E2390`) stays area damage only |
 //! | 1026 | `DetonateWarhead` | `Simulation::detonate_warhead_at`, Apply_area_damage (`0x00489280`) at the cell center |
+//! | 1027 | `CreateProjectile` | `Simulation::admit_module_projectile`: the launch of a `Fire` plan's entry and every bullet's admission (BulletClass::Fire `0x00468670`), no part of FireAt. Code only: `extra` holds its `ProjectileSpec` ([`create_projectile`]) |
+//! | 1028 | `DetonateProjectile` | `module_projectile::detonation`: the detonation of a flight visit (`commit_projectile_detonations`) where the bullet is, then its UnInit |
+//! | 1029 | `RemoveProjectile` | `Simulation::retire_non_entity_object`: UnInit without a detonation |
 //! | 1030 | `EndFor` | `Simulation::flag_house_to_win` / `flag_house_to_lose` (`0x004FC9E0` / `0x004FCBD0`) |
 //! | 1031 | `SetScore` | `Simulation::set_house_score` (`+0x54E8`) |
 //! | 1032 | `AddScore` | `Simulation::add_house_score`, as the kill and capture awards add |
@@ -54,9 +57,6 @@
 //!   turns, searches an exit cell and ejects the cargo head one per 14..16
 //!   frames. No native operation takes a named passenger out; `SetMission`
 //!   with `Unload` orders the mission.
-//! - `CreateProjectile`, `DetonateProjectile`, `RemoveProjectile`: not
-//!   wired; projectile references are read (`ext_modules::projectiles`) and
-//!   a `Fire` decision's plan launches bullets, but no action does yet.
 //! - The team actions (`CreateTeamUnlimited`, `DisbandTeam`,
 //!   `AddTeamMember`, `RemoveTeamMember`): teams are numbered by the team
 //!   VM's own counter, not the shared creation counter, so a team has no
@@ -105,9 +105,10 @@
 //! | 131 | `House` target, `id` TechnoType inline name, `value` duration |
 //! | 92, 93 / 148 / 149 | Ares: `House` target / `value` / object target as the Spring actor |
 //!
-//! A waypoint comes from the target or, for a `House` target, `cell`, and
-//! must be a waypoint reference: the executor addresses waypoints, so a cell
-//! or object reference answers `Unsupported`.
+//! A waypoint comes from the target or, for a `House` target, `cell`. A cell
+//! reference, or an object's cell, works as well: the executor addresses
+//! waypoints, so the call carries the cell as a waypoint of its own
+//! (`StockActionCall::cell`). A cell off the map is `NotFound`.
 //!
 //! These stock actions call the executor's owners directly for an object
 //! target, since the executor walks the live trigger's tagged objects:
@@ -125,6 +126,7 @@
 //! - 15 (a trigger flag), 39, 49, 50 (unavailable);
 //! - Ares actions without Ares.
 
+use vera20k_wasm_ext::decide::ProjectileSpec;
 use vera20k_wasm_ext::{ActionParams, Invalid, SimHost, Status, VarScope, property_name};
 
 use super::modifiers::Stat;
@@ -136,11 +138,13 @@ use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
+use crate::sim::combat::module_projectile::{self, ProjectileAnchor};
 use crate::sim::combat::veterancy::award_experience;
 use crate::sim::components::DriveCoord;
 use crate::sim::ext_modules::write_module_var;
 use crate::sim::intern::InternedId;
 use crate::sim::rng::SimRng;
+use crate::sim::trigger_runtime::TriggerEffect;
 use crate::sim::trigger_runtime::stock_definition;
 use crate::sim::trigger_runtime::stock_team_type_name;
 use crate::sim::trigger_runtime::{StockActionCall, StockReference, StockReferenceKind};
@@ -173,6 +177,9 @@ pub const REMOVE_MODIFIERS: i32 = 1023;
 pub const SET_VAR: i32 = vera20k_wasm_ext::triggers::ACTION_SET_VAR;
 pub const DETONATE_WEAPON: i32 = 1025;
 pub const DETONATE_WARHEAD: i32 = 1026;
+pub const CREATE_PROJECTILE: i32 = vera20k_wasm_ext::triggers::ACTION_CREATE_PROJECTILE;
+pub const DETONATE_PROJECTILE: i32 = 1028;
+pub const REMOVE_PROJECTILE: i32 = 1029;
 pub const END_FOR: i32 = 1030;
 pub const SET_SCORE: i32 = 1031;
 pub const ADD_SCORE: i32 = 1032;
@@ -185,7 +192,7 @@ pub const SET_FACING: i32 = 1045;
 pub const DETACH_ANIM: i32 = 1046;
 pub const RAISE_EVENT: i32 = vera20k_wasm_ext::triggers::ACTION_RAISE_EVENT;
 
-const ATOMIC: [i32; 37] = [
+const ATOMIC: [i32; 40] = [
     FIRE_WEAPON,
     LAUNCH_SUPER_WEAPON,
     SPAWN_ANIM,
@@ -212,6 +219,9 @@ const ATOMIC: [i32; 37] = [
     SET_VAR,
     DETONATE_WEAPON,
     DETONATE_WARHEAD,
+    CREATE_PROJECTILE,
+    DETONATE_PROJECTILE,
+    REMOVE_PROJECTILE,
     END_FOR,
     SET_SCORE,
     ADD_SCORE,
@@ -261,6 +271,23 @@ pub fn run_action(
         run.stock(kind, target)
     };
     match result {
+        Ok(handle) => Ok((handle, Status::Ok)),
+        Err(Stop::Status(status)) => Ok((0, status)),
+        Err(Stop::Invalid(invalid)) => Err(invalid),
+    }
+}
+
+/// `CreateProjectile` from `origin` with `spec`: `other` is credited, and
+/// `value` is the launch speed in leptons per frame, 0 for the weapon's.
+pub(super) fn create_projectile(
+    sim: &mut Simulation,
+    origin: i64,
+    params: &ActionParams,
+    spec: &ProjectileSpec,
+    ctx: ActionContext<'_, '_>,
+) -> Result<(i64, Status), Invalid> {
+    let mut run = Run { sim, params, ctx };
+    match run.create_projectile(origin, spec) {
         Ok(handle) => Ok((handle, Status::Ok)),
         Err(Stop::Status(status)) => Ok((0, status)),
         Err(Stop::Invalid(invalid)) => Err(invalid),
@@ -524,7 +551,8 @@ impl Run<'_, '_, '_, '_> {
         }
     }
 
-    /// A cell: a cell reference, a waypoint's cell or an object's cell.
+    /// A cell: a cell reference, a waypoint's cell or the cell of an object,
+    /// a projectile in flight included.
     fn cell(&self, reference: i64) -> Act<(u16, u16)> {
         match decode(reference)? {
             Target::Cell(x, y) => Ok((x, y)),
@@ -534,24 +562,40 @@ impl Run<'_, '_, '_, '_> {
             },
             Target::Object(id) => match self.sim.entities().get(id) {
                 Some(entity) => Ok((entity.position.rx(), entity.position.ry())),
-                None => status(Status::Gone),
+                None => {
+                    let Some(projectile) = self.sim.projectiles().get(id) else {
+                        return status(Status::Gone);
+                    };
+                    let position = projectile.position();
+                    match (
+                        u16::try_from(position.x.div_euclid(256)),
+                        u16::try_from(position.y.div_euclid(256)),
+                    ) {
+                        (Ok(x), Ok(y)) => Ok((x, y)),
+                        _ => status(Status::NotFound),
+                    }
+                }
             },
             Target::None => invalid("an action needs a cell".into()),
             other => invalid(format!("{other:?} is not a cell")),
         }
     }
 
-    /// A stock waypoint operand: a waypoint reference that names a waypoint.
-    fn waypoint(&self, reference: i64) -> Act<i32> {
+    /// A stock waypoint operand of `call`: a waypoint reference that names a
+    /// waypoint, or a cell on the map or an object's cell, which `call`
+    /// carries.
+    fn waypoint(&self, reference: i64, call: &mut StockActionCall) -> Act<i32> {
         match decode(reference)? {
             Target::Waypoint(number) if self.sim.session().waypoint_cell(number).is_some() => {
                 Ok(number)
             }
             Target::Waypoint(_) => status(Status::NotFound),
-            // The executor addresses waypoints; a plain cell has none.
-            Target::Cell(..) | Target::Object(_) => status(Status::Unsupported),
-            Target::None => invalid("a stock action needs a waypoint".into()),
-            other => invalid(format!("{other:?} is not a waypoint")),
+            Target::Cell(..) | Target::Object(_) => {
+                call.cell = Some(self.map_cell(reference)?);
+                Ok(StockActionCall::CELL_WAYPOINT)
+            }
+            Target::None => invalid("a stock action needs a cell or waypoint".into()),
+            other => invalid(format!("{other:?} is not a cell or waypoint")),
         }
     }
 
@@ -692,6 +736,39 @@ impl Run<'_, '_, '_, '_> {
                 }
             }
             DETONATE_WARHEAD => self.detonate_warhead(target),
+            DETONATE_PROJECTILE | REMOVE_PROJECTILE => {
+                let id = match decode(target)? {
+                    Target::None => return status(Status::Gone),
+                    Target::Object(id) => id,
+                    other => return invalid(format!("{other:?} is not a projectile")),
+                };
+                let (rules, overlays) = (self.ctx.rules, self.ctx.overlay_registry);
+                let effects = &mut *self.ctx.frame_effects;
+                let (projectiles, logic) = (self.sim.projectiles(), self.sim.logic());
+                let Some(detonation) = module_projectile::detonation(projectiles, logic, id) else {
+                    return status(Status::Gone);
+                };
+                if kind == DETONATE_PROJECTILE
+                    && self.sim.commit_projectile_detonations(
+                        rules,
+                        overlays,
+                        &[detonation],
+                        effects,
+                    )
+                {
+                    self.sim
+                        .publish_trigger_effects([TriggerEffect::BridgeStateChanged]);
+                }
+                let context = UninitContext::new(rules).with_effects(effects);
+                let retired = self.sim.retire_non_entity_object(id, context);
+                match retired || kind == DETONATE_PROJECTILE {
+                    true => Ok(0),
+                    false => status(Status::Gone),
+                }
+            }
+            // Its `ProjectileSpec` comes from module memory, so a trigger
+            // cannot run it (`trigger_create` answers `Unsupported`).
+            CREATE_PROJECTILE => status(Status::Unsupported),
             END_FOR => {
                 let owner = self.house(target)?;
                 let rules = self.ctx.rules;
@@ -1318,10 +1395,19 @@ impl Run<'_, '_, '_, '_> {
         }
     }
 
-    /// DetonateWeapon: stock action 42's owner at a cell, crediting the
-    /// source.
+    /// DetonateWeapon: a full detonation of the weapon at a cell, crediting
+    /// the source. An object target on the map is the warhead's target too.
     fn detonate_weapon(&mut self, target: i64) -> Act<i64> {
         let cell = self.map_cell(target)?;
+        let object = match decode(target)? {
+            Target::Object(id) => self
+                .sim
+                .entities()
+                .get_with_status(id)
+                .filter(|(_, status)| status.is_object_alive() && !status.in_limbo())
+                .map(|_| id),
+            _ => None,
+        };
         let rules = self.ctx.rules;
         let Some(weapon) = u32::try_from(self.params.id)
             .ok()
@@ -1331,10 +1417,15 @@ impl Run<'_, '_, '_, '_> {
         };
         let source = self.source()?;
         // The damage lands before the module reads on.
-        if self
-            .sim
-            .detonate_weapon_at_cell(rules, weapon, cell, source, self.ctx.frame_effects)
-        {
+        if self.sim.detonate_weapon_at_cell(
+            rules,
+            self.ctx.overlay_registry,
+            weapon,
+            cell,
+            object,
+            source,
+            self.ctx.frame_effects,
+        ) {
             Ok(0)
         } else {
             status(Status::Refused)
@@ -1568,6 +1659,46 @@ impl Run<'_, '_, '_, '_> {
         Ok(placed as i64)
     }
 
+    /// CreateProjectile (0.6.14): a bullet of the spec at the anchor.
+    fn create_projectile(&mut self, origin: i64, spec: &ProjectileSpec) -> Act<i64> {
+        let rules = self.ctx.rules;
+        let anchor = match decode(origin)? {
+            Target::Object(_) => ProjectileAnchor::Object(self.object(origin)?),
+            _ => {
+                let (x, y) = self.map_cell(origin)?;
+                ProjectileAnchor::Cell(x as u16, y as u16)
+            }
+        };
+        let known = |id: i32, found: fn(&RuleSet, u32) -> bool| {
+            u32::try_from(id).is_ok_and(|id| found(rules, id))
+        };
+        if !known(spec.projectile_type, |rules, id| {
+            rules.projectile_at(id).is_some()
+        }) {
+            return invalid(format!("no projectile {}", spec.projectile_type));
+        }
+        if spec.weapon != -1 && !known(spec.weapon, |rules, id| rules.weapon_at(id).is_some()) {
+            return invalid(format!("no weapon {}", spec.weapon));
+        }
+        super::decode_ref(spec.target)?;
+        let speed = self.value_i32("CreateProjectile speed")?;
+        if speed < 0 {
+            return invalid(format!("CreateProjectile speed {speed}"));
+        }
+        let source = self.source()?;
+        match self.sim.admit_module_projectile(
+            rules,
+            anchor,
+            spec,
+            source,
+            speed,
+            self.ctx.frame_effects,
+        ) {
+            Some(id) => Ok(id as i64),
+            None => status(Status::Refused),
+        }
+    }
+
     /// DetonateWarhead: Apply_area_damage at the cell center.
     fn detonate_warhead(&mut self, target: i64) -> Act<i64> {
         let cell = self.cell(target)?;
@@ -1653,25 +1784,29 @@ impl Run<'_, '_, '_, '_> {
                     call.reference = Some(StockReference::Team(team));
                 }
                 if waypoint {
-                    call.waypoint = Some(self.waypoint(self.place(target))? as u32);
+                    call.waypoint = Some(self.waypoint(self.place(target), &mut call)? as u32);
                 }
                 call.value = Some(self.value_i32("value")?);
             }
-            Operands::Waypoint => call.waypoint = Some(self.waypoint(self.place(target))? as u32),
-            Operands::WaypointValue => call.value = Some(self.waypoint(self.place(target))?),
+            Operands::Waypoint => {
+                call.waypoint = Some(self.waypoint(self.place(target), &mut call)? as u32);
+            }
+            Operands::WaypointValue => {
+                call.value = Some(self.waypoint(self.place(target), &mut call)?);
+            }
             Operands::WaypointId { house } => {
-                call.waypoint = Some(self.waypoint(self.place(target))? as u32);
+                call.waypoint = Some(self.waypoint(self.place(target), &mut call)? as u32);
                 call.value = Some(params.id);
                 if house && params.house != 0 {
                     call.house = Some(self.house(params.house)?);
                 }
             }
             Operands::WaypointOperand => {
-                call.waypoint = Some(self.waypoint(self.place(target))? as u32);
+                call.waypoint = Some(self.waypoint(self.place(target), &mut call)? as u32);
                 call.value = Some(self.value_i32("value")?);
             }
             Operands::WaypointHouse { type_name } => {
-                call.waypoint = Some(self.waypoint(self.place(target))? as u32);
+                call.waypoint = Some(self.waypoint(self.place(target), &mut call)? as u32);
                 call.house = Some(self.house(params.house)?);
                 if type_name {
                     let name = techno_type(self.ctx.rules, params.id)?.id.clone();
@@ -1703,7 +1838,7 @@ impl Run<'_, '_, '_, '_> {
             Operands::HouseWaypoint => {
                 call.house = Some(self.house(target)?);
                 if matches!(kind, 128 | 135 | 137 | 140) {
-                    call.waypoint = Some(self.waypoint(params.cell)? as u32);
+                    call.waypoint = Some(self.waypoint(params.cell, &mut call)? as u32);
                 }
             }
             Operands::HouseType => {
@@ -1792,3 +1927,11 @@ impl Run<'_, '_, '_, '_> {
 #[cfg(all(test, tests_sim_ext))]
 #[path = "routine_tests.rs"]
 mod routine_tests;
+
+#[cfg(all(test, tests_sim_ext))]
+#[path = "stock_cell_tests.rs"]
+mod stock_cell_tests;
+
+#[cfg(all(test, tests_sim_ext))]
+#[path = "detonate_weapon_tests.rs"]
+mod detonate_weapon_tests;

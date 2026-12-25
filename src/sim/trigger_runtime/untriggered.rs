@@ -20,6 +20,9 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
+        // The executor addresses waypoints and resolves each one before the
+        // action returns, so a plain cell is a waypoint for that long.
+        let outer = self.session.set_action_cell(call.cell);
         let (action, context) = call.into_untriggered_action();
         let mut effects = Vec::new();
         let handled = self.apply_live_trigger_action(
@@ -30,6 +33,7 @@ impl Simulation {
             overlay_registry,
             frame_effects,
         );
+        self.session.set_action_cell(outer);
         self.publish_trigger_effects(effects);
         handled
     }
@@ -56,6 +60,9 @@ pub struct StockActionCall {
     pub value: Option<i32>,
     /// `TActionClass+0x44`.
     pub waypoint: Option<u32>,
+    /// The plain cell the action's waypoint operand names when that is
+    /// [`Self::CELL_WAYPOINT`].
+    pub cell: Option<(i16, i16)>,
     pub reference: Option<StockReference>,
     pub sound: Option<SoundReference>,
     /// The house Spring passes (the trigger's house).
@@ -65,6 +72,10 @@ pub struct StockActionCall {
 }
 
 impl StockActionCall {
+    /// The waypoint operand that stands for [`Self::cell`].
+    pub const CELL_WAYPOINT: i32 =
+        crate::sim::scenario_session::ScenarioSession::ACTION_CELL_WAYPOINT;
+
     /// The executor's action and context for this stock action with no live
     /// trigger. The caller (`ext_modules::actions`' stock arm) runs them
     /// through `Simulation::apply_live_trigger_action` and publishes the

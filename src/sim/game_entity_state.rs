@@ -712,6 +712,10 @@ sparse_components!(BuildingPart, AresPart,);
 /// `entity.seldom.field`.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Seldom {
+    /// Movement cache of the saved fuel state, rebuilt on load. Large
+    /// stranded formations do not need one scripted modifier per unit.
+    #[serde(skip)]
+    fuel_starved: bool,
     /// Bounded optional observations; absent from saves and normal builds.
     #[cfg(feature = "debug-tools")]
     #[serde(skip)]
@@ -2706,6 +2710,14 @@ impl GameEntity {
     #[inline]
     pub fn module_terms(&self) -> Option<&crate::sim::ext_state::modifiers_state::ModifierTerms> {
         self.module_modifiers.as_deref()
+    }
+
+    pub fn apply_fuel_speed_limit(&mut self, starved: bool) {
+        self.seldom.fuel_starved = starved;
+    }
+
+    pub fn fuel_starved(&self) -> bool {
+        self.seldom.fuel_starved
     }
 
     pub fn install_module_terms(

@@ -355,8 +355,11 @@ pub fn remove_mod(folder: &str) -> Result<u32, JsValue> {
 #[wasm_bindgen]
 pub fn set_content_decoder(decoder: Vec<u8>, session: Vec<u8>) -> Result<(), JsValue> {
     idle("Set the content decoder")?;
-    crate::app::content_decoder::install(crate::util::content_crypt::Handoff { decoder, session })
-        .map_err(|message| JsValue::from_str(&message))
+    crate::app::content_decoder::install_replacing(crate::util::content_crypt::Handoff {
+        decoder,
+        session,
+    })
+    .map_err(|message| JsValue::from_str(&message))
 }
 
 /// The mod the next `start_spawn`, `start_game` or `probe` plays: a folder

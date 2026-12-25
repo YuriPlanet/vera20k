@@ -102,6 +102,7 @@ const OTHER_SOURCES: &[&str] = &[
     "bin/lan-fault-proxy.rs",
     "bin/movement-trace.rs",
     "bin/parity-digest.rs",
+    "bin/scenario-check.rs",
     "bin/sim-bench.rs",
     "bin/sim_bench_audit.rs",
     "bin/sim_bench_bots.rs",
@@ -111,6 +112,7 @@ const OTHER_SOURCES: &[&str] = &[
     "bin/vera20k-play.rs",
     "i18n_build.rs",
     "ice_build.rs",
+    "pack_resource.rs",
     "play_cli/",
     "map_in_core/",
     "render_build.rs",
@@ -302,6 +304,7 @@ struct Why(&'static str, &'static str);
 /// Client files whose cells stay, with their reason.
 #[rustfmt::skip]
 const KEPT_CELLS: &[(&str, usize, Why)] = &[
+    ("app/dropship_screen.rs", 4, BROWSER_PAGE),
     ("app/graphics_recovery.rs", 4, BROWSER_GPU),
     ("app/initialize.rs", 5, BROWSER_GPU),
     ("app/loading/init.rs", 1, FN_CALLBACK),
@@ -527,6 +530,8 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
     ("app/presentation/upgrade_icons.rs", "LazyLock", 1, BUILT_ONCE),
     ("app/process_stats.rs", "OnceLock", 1, PROCESS_INPUT),
     ("app/spawn_launch.rs", "OnceLock", 5, PROCESS_INPUT),
+    ("app/startup_timing.rs", "Atomic*", 1, LOG_ONCE),
+    ("app/startup_timing.rs", "Mutex", 1, LOG_ONCE),
     ("app/system_dialog.rs", "Atomic*", 2, PANIC_HOOK),
     ("app/system_dialog.rs", "Mutex", 1, PANIC_HOOK),
     ("app/system_dialog.rs", "OnceLock", 1, PANIC_HOOK),
@@ -542,10 +547,15 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
     ("render/cursor_atlas.rs", "Atomic*", 1, SERIAL),
     ("render/gpu.rs", "Mutex", 1, PANIC_HOOK),
     ("render/gpu.rs", "OnceLock", 1, PANIC_HOOK),
+    ("render/hd_ground.rs", "OnceLock", 1, PROCESS_INPUT),
     ("render/hd_switch.rs", "OnceLock", 2, PROCESS_INPUT),
     ("render/overlay_assets.rs", "OnceLock", 2, PROCESS_INPUT),
     ("render/overlay_atlas.rs", "OnceLock", 1, PROCESS_INPUT),
     ("render/text_audit.rs", "LazyLock", 1, LOG_ONCE),
+    ("render/text_engine/fnt_fill.rs", "LazyLock", 1, BUILT_ONCE),
+    // Android chooses preview mode once in the separate service process.
+    ("render/text_engine/fonts.rs", "Atomic*", 1, PROCESS_INPUT),
+    ("render/text_engine/fonts.rs", "LazyLock", 1, BUILT_ONCE),
     ("render/text_engine/fonts.rs", "other", 1, BUILT_ONCE),
     ("render/text_engine/web_fonts.rs", "Atomic*", 1, NO_RECEIVER),
     ("render/text_engine/web_fonts.rs", "LazyLock", 1, BUILT_ONCE),

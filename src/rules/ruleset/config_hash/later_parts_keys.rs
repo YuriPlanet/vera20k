@@ -3,8 +3,8 @@
 //! for each reader and section (empty for an absent one), how many keys and
 //! their digest (`later_parts_tests::key_digest`). Frozen: a key a reader
 //! asks for since then is named by a digest part or as a key outside the
-//! digest. Replace it only when the probe itself changes, with the table the
-//! probe test prints.
+//! digest. Replace it only when the probe itself changes or a part comes to
+//! name a key asked for before, with the table the probe test prints.
 
 /// `(reader, section, keys, digest)`, sorted.
 pub(super) const ASKED_BEFORE_LATER_PARTS: &[(&str, &str, usize, u64)] = &[
@@ -90,7 +90,7 @@ pub(super) const ASKED_BEFORE_LATER_PARTS: &[(&str, &str, usize, u64)] = &[
     ("phobos", "ProbeParticle", 2, 0xB915C5B4FC1D3E3D),
     ("phobos", "ProbeParticleSystem", 2, 0x5ED4E08675B34DBF),
     ("phobos", "ProbeProjectile", 33, 0x296EF42296F23BB4),
-    ("phobos", "ProbeRadiation", 17, 0x652CF27E571DD062),
+    ("phobos", "ProbeRadiation", 16, 0xF65F5D2577BCC597),
     ("phobos", "ProbeShield", 57, 0xBA297EBB0FB04FEE),
     ("phobos", "ProbeSmudge", 31, 0xCFF5437D21A8C08E),
     ("phobos", "ProbeSuperWeapon", 9, 0xBF3D768C4BE9DF81),
@@ -100,7 +100,7 @@ pub(super) const ASKED_BEFORE_LATER_PARTS: &[(&str, &str, usize, u64)] = &[
     ("phobos", "ProbeVoxelAnim", 32, 0x9AECC7F8CCC76417),
     ("phobos", "ProbeWarhead", 136, 0xB7A28D2A7132A338),
     ("phobos", "ProbeWeapon", 55, 0x58F6CA32395F125B),
-    ("phobos", "Radiation", 8, 0x38584EE4AED8DF83),
+    ("phobos", "Radiation", 7, 0xFFAEE3E279F4E700),
     ("phobos", "RadiationTypes", 2, 0xA7416170FFDF9FF8),
     ("phobos", "ShieldTypes", 2, 0xA7416170FFDF9FF8),
     ("phobos", "Sidebar", 1, 0x9940F5136D14647E),

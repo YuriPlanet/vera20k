@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 /// slower, and only the wall clock bounds their loops.
 const STALL_LIMIT: Duration = Duration::from_secs(120);
 
-fn transport() -> LanUdpTransport {
+pub(super) fn transport() -> LanUdpTransport {
     LanUdpTransport::bind(
         UdpBindConfig {
             primary: SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),

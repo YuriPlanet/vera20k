@@ -743,7 +743,7 @@ fn sim_runtime_advance_frame_and_cheats_attach_under_client_canonical_guard() {
          [Clear]\nBuildable=yes\nFoot=100%\n",
     );
     let rules = RuleSet::from_ini(&ini).unwrap();
-    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xC4A7);
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0xC4A7, 40);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
     sim.set_debug_session_context(crate::sim::cheats::DebugSessionContext::Offline);
@@ -751,16 +751,20 @@ fn sim_runtime_advance_frame_and_cheats_attach_under_client_canonical_guard() {
     sim.resolve_type_handles(&rules);
     let americans = sim.interner().get("Americans").unwrap();
     sim.session.install_current_house(Some(americans));
-    let gi = sim.spawn_object("E1", "Americans", 5, 5, 0, &rules).unwrap();
-    let side = 32u16;
-    let allocated: Vec<_> = (0..side)
-        .flat_map(|y| (0..side).map(move |x| (x, y)))
-        .filter(|&(x, y)| x >= 4 || y >= 4)
+    // Match the arena's 20 by 20 map. Start the guard inside its
+    // diamond so he survives to execute the order to a missing cell.
+    let allocated: Vec<_> = crate::map::authored_overlay::NativeOverlayMapShape::new(20, 20)
+        .recalc_cells()
+        .into_iter()
+        .map(|(x, y)| (x as u16, y as u16))
         .collect();
     sim.resolved_terrain_mut_for_test()
         .as_mut()
         .unwrap()
         .test_set_native_allocated_cells(&allocated);
+    let gi = sim
+        .spawn_object("E1", "Americans", 12, 12, 0, &rules)
+        .unwrap();
     let move_cmd = cmd_envelope(
         &sim,
         "Americans",
@@ -801,6 +805,7 @@ fn sim_runtime_advance_frame_and_cheats_attach_under_client_canonical_guard() {
         )
         .expect("advance_frame must attach canonical writes");
     assert!(dummy.canonical_writes_guarded_on_this_thread());
+    assert!(runtime.simulation.entities().get(gi).is_some());
     assert_ne!(
         dummy.snapshot().coord,
         (99, 99),
@@ -825,7 +830,7 @@ fn sim_runtime_advance_frame_and_cheats_attach_under_client_canonical_guard() {
                     &crate::sim::skirmish_cheats::SkirmishCheat::SpawnAt {
                         type_id: "E1".to_string(),
                         count: 1,
-                        cell: (4, 4),
+                        cell: (11, 11),
                     },
                     &resources.rules,
                 )
@@ -851,7 +856,7 @@ fn sim_runtime_advance_frame_and_cheats_attach_under_client_canonical_guard() {
     assert!(
         runtime
             .simulation
-            .trainer_spawn_units("E1", 1, Some((4, 4)), None, &resources.rules)
+            .trainer_spawn_units("E1", 1, Some((11, 11)), None, &resources.rules)
             .is_ok()
     );
     assert!(dummy.canonical_writes_guarded_on_this_thread());

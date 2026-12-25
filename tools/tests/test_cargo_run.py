@@ -88,6 +88,22 @@ class CargoRunTests(unittest.TestCase):
         # Ordinary runner fixtures do not depend on the host disk reserve.
         os.environ['VERA20K_MIN_FREE_GIB'] = '0'
 
+    def test_help_reports_cache_policy_defaults(self):
+        from tools import _cargo_cache
+        policy = _cargo_cache.CachePolicy()
+        stdout = io.StringIO()
+        # Exercise wrapped help independently of the terminal running the test.
+        with patch.dict(os.environ, {'COLUMNS': '70'}):
+            with redirect_stdout(stdout), self.assertRaises(SystemExit) as raised:
+                cargo_run.main(['--help'])
+        self.assertEqual(raised.exception.code, 0)
+        help_text = ' '.join(stdout.getvalue().split())
+        for flag, size in [('--cache-gib', policy.cache_bytes),
+                           ('--incremental-gib', policy.incremental_bytes)]:
+            with self.subTest(flag=flag):
+                description = help_text.rpartition(flag + ' ')[2].partition(' --')[0]
+                self.assertIn(f'default/env: {size // _cargo_cache.GIB} GiB', description)
+
     def test_export_retirement_routes_only_explicit_plan_without_building(self):
         from tools import _cargo_labels
         with patch.object(cargo_run, 'git', return_value=str(self.root)), \

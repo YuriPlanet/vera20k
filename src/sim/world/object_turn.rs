@@ -2520,7 +2520,10 @@ impl Simulation {
                 }
             }
         }
-        self.fog.settle_plane_writes();
+        {
+            let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::VISION);
+            self.fog.settle_plane_writes();
+        }
         self.reveal_viewers.end();
         // A module that claimed a house during the pass seats it now, with
         // its sight (`ext_modules::claims`).
@@ -2843,7 +2846,11 @@ impl Simulation {
                 if was_structure && dying {
                     outcome.destroyed_structure = true;
                 }
-                if dying || (!tube_active_at_entry && foot && !status.is_object_alive()) {
+                if dying
+                    || (foot
+                        && !status.is_object_alive()
+                        && (!tube_active_at_entry || entity.category() == EntityCategory::Unit))
+                {
                     // Foot4DA53E..548 reloads Object+90 after TechnoAI and returns
                     // before locomotor Process when false. Health and the Rust dying
                     // state are independent: even Process's slope prelude must wait
@@ -3230,13 +3237,28 @@ impl Simulation {
             // Aircraft414DA8..414DB0 rereads Object+90 after the complete Foot
             // tail. A dead aircraft returns before descent, wake draws and the
             // remaining class suffix, regardless of which callback cleared Alive.
-            let category = sim.substrate.entities.category_of(stable_id);
-            if category == Some(EntityCategory::Aircraft)
-                && !sim.substrate.entities.is_object_alive(stable_id)
-            {
+            let current = sim.substrate.entities.get_with_status(stable_id);
+            let category = current.map(|(entity, _)| entity.category());
+            let mut alive = current.is_some_and(|(_, status)| status.is_object_alive());
+            if category == Some(EntityCategory::Aircraft) && !alive {
                 break 'post;
             }
-            if sim.tick_ship_sinking(stable_id, rules, overlay_registry, &mut object_ctx.effects) {
+            // Only a sinking hull can run callbacks between the two alive checks.
+            if current.is_some_and(|(entity, _)| entity.sinking().is_active()) {
+                if sim.tick_ship_sinking(
+                    stable_id,
+                    rules,
+                    overlay_registry,
+                    &mut object_ctx.effects,
+                ) {
+                    break 'post;
+                }
+                alive = sim.substrate.entities.is_object_alive(stable_id);
+            }
+            // Vehicles killed during movement, sinking, or parasite updates
+            // exit the turn before firing, visceroid, reload, door, repair-seek,
+            // and refinery-pad tail steps.
+            if category == Some(EntityCategory::Unit) && !alive {
                 break 'post;
             }
             // Aircraft414ED0..414F42 emits after sinking, before the off-map
@@ -3486,6 +3508,40 @@ impl Simulation {
                             entity_id: stable_id,
                             cause,
                         })?;
+                }
+                // Close an open transport door when the vehicle is not unloading
+                // and no radio-linked passenger is actively entering it.
+                if let Some(deploy_ticks) = sim
+                    .substrate
+                    .entities
+                    .get_with_core_and_mission(stable_id)
+                    .and_then(|(entity, _, mission)| {
+                        if entity.category() != EntityCategory::Unit
+                            || matches!(
+                                entity.door_phase(),
+                                crate::sim::door::DoorPhase::ClosedStable
+                                    | crate::sim::door::DoorPhase::Closing
+                            )
+                            || mission.effective().known()
+                                == Some(crate::sim::mission::MissionType::Unload)
+                        {
+                            return None;
+                        }
+                        let obj = sim.interner.object_type(entity.type_ref(), rules)?;
+                        (obj.passengers > 0).then_some(obj.deploy_time_ticks)
+                    })
+                    && crate::sim::radio::transmit_to_contact(
+                        sim,
+                        stable_id,
+                        crate::sim::radio::RadioMessage::IsUnitLinked,
+                        rules,
+                        &mut object_ctx.effects,
+                    ) != crate::sim::radio::RadioResponse::Roger
+                {
+                    let close_frame = sim.session.binary_frame();
+                    if let Some(entity) = sim.substrate.entities.get_mut(stable_id) {
+                        entity.close_door(deploy_ticks, close_frame);
+                    }
                 }
                 object_ai_post_movement_promote_one(
                     &mut sim.substrate,

@@ -284,6 +284,9 @@ pub fn run() {
             commands::lobby::lobby_resume_match,
             commands::lobby::lobby_launch_online_match,
             commands::lobby::lobby_resume_online_match,
+            commands::lobby::lobby_rejoin_offer,
+            commands::lobby::lobby_forget_rejoin,
+            commands::lobby::lobby_rejoin_saved,
         ])
         .build(tauri::generate_context!())
         .expect("error while building VERA20K Launcher")

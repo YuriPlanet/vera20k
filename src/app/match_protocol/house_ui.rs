@@ -51,7 +51,7 @@ impl<'a> HouseUiSources<'a> {
         let type_name = || {
             country
                 .and_then(&country_name)
-                .unwrap_or_else(|| sim.interner().resolve(owner).to_string())
+                .unwrap_or_else(|| sim.house_display_name(owner).to_string())
         };
         match sim.houses().get(&owner).map(|house| house.ui_name()) {
             Some(HouseUiName::Handle(handle)) => handle.clone(),

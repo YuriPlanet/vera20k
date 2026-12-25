@@ -4,7 +4,7 @@ use crate::rules::{
     ini_parser::IniFile,
     ruleset::{RuleSet, SideIdx},
 };
-use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::scenario_session_state::ScenarioGameMode;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Theme {

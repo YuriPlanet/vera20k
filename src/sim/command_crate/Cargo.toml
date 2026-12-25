@@ -1,0 +1,45 @@
+[package]
+name = "vera20k-sim-command"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Shared command records, command queues and network queue contract for VERA20k"
+publish = false
+# The manifest sits in `src/sim/command_crate/` and declares each module at its
+# original `src/sim/<name>.rs` path inside `pub mod sim`, so backtraces and
+# `sim::...` test paths stay unchanged.
+build = "../../test_groups_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+# Test groups: the module path prefixes each one owns; the longest prefix
+# decides. `python -m tools.group_tests check` holds the test modules to it.
+[package.metadata.test-groups]
+sim-command = ["sim"]
+
+[features]
+# Browser builds; forwarded by the crates above.
+wasm = ["vera20k-util/wasm"]
+test-support = ["vera20k-util/test-support"]
+# A focused test build (tools/README.md, "Test groups").
+test-focus = []
+tests-sim-command = []
+
+[dependencies]
+vera20k-util = { path = "../../util" }
+vera20k-values = { path = "../../values" }
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+vera20k-util = { path = "../../util", features = ["test-support"] }
+vera20k-map = { path = "../../map" }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+
+[lints]
+workspace = true

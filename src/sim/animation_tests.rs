@@ -523,6 +523,76 @@ fn mirage_voxel_unit_shp_layout_does_not_create_a_second_stand_walk_clock() {
 }
 
 #[test]
+fn tick_non_dying_animations_uses_bound_handle_lookup() {
+    let rules_ini = IniFile::from_str(
+        "[VehicleTypes]\n0=SHPUNIT\n[AircraftTypes]\n0=VOXAIR\n\
+         [SHPUNIT]\nImage=SHPUNIT\nStrength=100\nWalkRate=1\nIdleRate=1\n\
+         [VOXAIR]\nImage=VOXAIR\nStrength=100\n",
+    );
+    let art = IniFile::from_str(
+        "[SHPUNIT]\nFacings=8\nWalkFrames=4\nFiringFrames=4\nStandingFrames=1\n\
+         [VOXAIR]\nVoxel=yes\n",
+    );
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art).unwrap();
+    rules.install_art_data(ArtRegistry::from_ini(&art));
+
+    let mut sim = crate::sim::world::Simulation::new();
+    let unit_id = sim
+        .spawn_object_limbo_at_height("shpunit", "Americans", 3, 3, 0, 0, &rules)
+        .unwrap();
+    let air_id = sim
+        .spawn_object_limbo_at_height("VOXAIR", "Americans", 4, 4, 0, 0, &rules)
+        .unwrap();
+    sim.interner.bind_types(&rules);
+
+    sim.substrate
+        .entities
+        .set_animation_for_test(unit_id, Some(Animation::new(SequenceKind::Attack)));
+    sim.substrate
+        .entities
+        .set_animation_for_test(air_id, Some(Animation::new(SequenceKind::Attack)));
+
+    for frame in 1..=8 {
+        tick_non_dying_animations(
+            &mut sim.substrate.entities,
+            &rules,
+            sim.session.game_options(),
+            &sim.interner,
+            frame,
+        );
+    }
+
+    let unit_anim = sim
+        .substrate
+        .entities
+        .hot_of(unit_id)
+        .unwrap()
+        .animation()
+        .unwrap();
+    assert!(
+        unit_anim.frame_index() > 0 || unit_anim.sequence() != SequenceKind::Attack,
+        "bound handle lookup must advance SHP unit Attack animation"
+    );
+
+    let air_anim = sim
+        .substrate
+        .entities
+        .hot_of(air_id)
+        .unwrap()
+        .animation()
+        .unwrap();
+    assert_eq!(
+        (
+            air_anim.sequence(),
+            air_anim.frame_index(),
+            air_anim.elapsed_frames()
+        ),
+        (SequenceKind::Attack, 0, 0),
+        "voxel aircraft with no sequence set stays unadvanced"
+    );
+}
+
+#[test]
 fn simulation_config_hash_changes_with_resolved_sequence_layout() {
     let first = animation_catalog_rules(3);
     let second = animation_catalog_rules(11);

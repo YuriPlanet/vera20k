@@ -31,7 +31,40 @@ pub(crate) enum VehicleCaptureMode {
     Drive,
 }
 
+/// Stock infantry vehicle-theft cursor/click result for a `VehicleThief=yes`
+/// actor over a vehicle-like target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StockVehicleThiefAction {
+    /// Capture the non-own target vehicle.
+    Capture,
+    /// Select-only refusal for trains or truce-protected harvesters.
+    Select,
+}
+
 impl Simulation {
+    /// Stock `VehicleThief=yes` cursor/click check for a player-controlled
+    /// infantryman over a vehicle-like object. Trains and harvesters protected
+    /// by harvester truce answer `Select`; other non-own vehicles answer
+    /// `Capture`; own non-train vehicles fall through as `None`.
+    pub fn stock_vehicle_thief_action(
+        &self,
+        control: &crate::sim::world::ControlProjection<'_>,
+        actor_id: u64,
+        target_id: u64,
+        rules: &RuleSet,
+    ) -> Option<StockVehicleThiefAction> {
+        stock_vehicle_thief_action(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            self.map.resolved_terrain.as_ref(),
+            control,
+            actor_id,
+            target_id,
+            rules,
+        )
+    }
+
     /// Infantry WhatAction51E7A6's human-house prefix, then the installed
     /// Ares hook10049690: successful admission returns Capture9 at51E84B.
     /// Command producers and cursor feedback share this read-only action.
@@ -55,6 +88,68 @@ impl Simulation {
             rules,
         )
     }
+}
+
+/// Stock `VehicleThief=yes` cursor/click check for a player-controlled
+/// infantryman over a vehicle-like object.
+#[allow(clippy::too_many_arguments)]
+pub fn stock_vehicle_thief_action(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    terrain: Option<&ResolvedTerrainGrid>,
+    control: &crate::sim::world::ControlProjection<'_>,
+    actor_id: u64,
+    target_id: u64,
+    rules: &RuleSet,
+) -> Option<StockVehicleThiefAction> {
+    let actor = entities.get(actor_id)?;
+    if actor.category() != EntityCategory::Infantry || !control.can_order(actor.owner()) {
+        return None;
+    }
+    let actor_type = entity_object_type(interner, actor, rules)?;
+    if !actor_type.vehicle_thief {
+        return None;
+    }
+    let (target, target_status) = entities.get_with_status(target_id)?;
+    let target_type = entity_object_type(interner, target, rules)?;
+    let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
+    let low_flying = || match cells.as_ref() {
+        Some(cells) => crate::sim::movement::air_movement::is_low_flying_in_query(
+            target,
+            target_status,
+            cells,
+            Some((rules, interner)),
+        ),
+        None => crate::sim::movement::air_movement::is_low_flying(
+            target,
+            target_status,
+            None,
+            Some((rules, interner)),
+        ),
+    };
+    if !crate::sim::combat::vehicle_like(
+        target.category(),
+        target_type.non_vehicle,
+        target_type.is_1x1_with_undeploy(),
+        low_flying,
+    ) {
+        return None;
+    }
+    if target_type.is_train {
+        return Some(StockVehicleThiefAction::Select);
+    }
+    if target.owner() == actor.owner() {
+        return None;
+    }
+    if target.category() == EntityCategory::Unit
+        && session
+            .truce_harvester_types(rules, interner)
+            .contains(&target.type_ref())
+    {
+        return Some(StockVehicleThiefAction::Select);
+    }
+    Some(StockVehicleThiefAction::Capture)
 }
 
 /// Infantry WhatAction51E7A6's human-house prefix, then the installed

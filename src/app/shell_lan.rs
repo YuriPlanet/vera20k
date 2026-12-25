@@ -750,7 +750,12 @@ fn append_chat_to(
         )
     });
     let (rect, scale, text) = if let Some(dialog) = setup_dialog {
-        let layout = crate::app::input::multiplayer_setup::page_layout(&renderer.gpu, dialog, false);
+        let layout = crate::app::input::multiplayer_setup::page_layout(
+            &renderer.gpu,
+            dialog,
+            false,
+            session.campaign_room().is_some(),
+        );
         (layout.chat_log, layout.page.scale, layout.chat_text_scale())
     } else {
         let layout = layout(&renderer.gpu, shell_layout.wide());
@@ -1437,7 +1442,7 @@ pub fn select_players_row(lan: &mut Option<LanShellRuntime>, row: usize) -> bool
 /// The chat NewEdit while it takes keys, for the input method
 /// (`app::input::ime`). The name edit takes byte text only, so it keeps
 /// plain key text. Android routes every GUI edit through `ImeTarget::Gui`.
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "horizon")))]
 pub fn ime_chat_rect(
     gpu: &GpuContext,
     screen: &GameScreen,

@@ -53,7 +53,7 @@ lang: zh-CN
 | UnInit 只在 Limbo 失败时宣布到期；VERA 保留两次广播及其顺序 | `0x5F6612` | [ares-bugfixes.md](ares-bugfixes.md) |
 | 过期的 Flamer/Scorch 动画不会生成 SmallFire/LargeFire 动画（需要 `MapClass::GetRandomCoordsNear`）；原版两个键都没有设置 | `0x4250C9`, `0x42511B`, `0x42513F` | [ares-anim-particles.md](ares-anim-particles.md) |
 | 在原版数据上休眠：Doggie、`DeathAnims=` 的所有者、Mission_Guard 的超级武器门、ICBM 箱的 Ares 核弹类型、Phobos 之外的子弹伤害动画 MakeInfantryOwner | `0x51F628`, `0x518CB3`, `0x51ABD7`, `0x5200C1`, `0x51849A`, `0x449716`, `0x6CEEB0`, `0x469C4E` | [ares-building-house-hooks.md](ares-building-house-hooks.md) |
-| 超级武器资金：用 `Money.Amount` 激活充能消耗 | 无 | [ares-superweapon-money.md](ares-superweapon-money.md) |
+| 除 `Type=Battery` 外，充能消耗型超级武器用 `Money.Amount` 激活 | 无 | [ares-superweapon-money.md](ares-superweapon-money.md) |
 | 国家电厂：没有候选的阵营在原生下是致命错误（`0x1001DEF6`）；VERA 不做拼接 | 无 | [ares-country-powerplants.md](ares-country-powerplants.md) |
 | 与 Phobos 同用时：Phobos 的 `SuperWeaponSidebar.*Houses` 保留 0x80 缓冲区 | `0x4750EC`, `0x475107` | [ares-bugfixes.md](ares-bugfixes.md) |
 

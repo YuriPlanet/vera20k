@@ -5,8 +5,9 @@ use super::auth::{
 };
 use super::maps::{build_online_map_preview_url, find_installed_catalog_map_path};
 use super::rooms::{
-    create_room_payload, launch_room_json, map_digest_entry, probed_max_start_waypoints,
-    probed_room_agreement, resolve_probed_map_digest, room_probe_error, should_stop_watch_renewal,
+    create_room_payload, join_room_payload, launch_room_json, map_digest_entry,
+    normalize_room_password, probed_max_start_waypoints, probed_room_agreement,
+    resolve_probed_map_digest, room_probe_error, should_stop_watch_renewal, watch_match_payload,
     GAME_WITHOUT_ROOMS, MAP_WITHOUT_DIGEST,
 };
 use super::spawn_ini::{is_bare_logical_map_name, official_scenario_override};
@@ -68,6 +69,37 @@ fn quick_match_create_sets_game_quick_match_flag_so_in_game_wol_guests_admit_it(
     assert_eq!(qm["channel"]["game_flags"], 0x800);
     assert_eq!(qm["channel"]["ex_info"], ROOM_EX_INFO);
     assert!(qm.get("ranked").is_none());
+}
+
+#[test]
+fn room_password_normalization_matches_engine_across_create_join_and_watch() {
+    assert_eq!(normalize_room_password(""), "");
+    assert_eq!(normalize_room_password("secret"), "secret");
+    assert_eq!(normalize_room_password("my secret pass"), "my_secret_pass");
+    assert_eq!(normalize_room_password("my_secret_pass"), "my_secret_pass");
+    assert_eq!(normalize_room_password("   "), "___");
+
+    let created = create_room_payload("Locked Room", 4, "my pass", true, 0, false);
+    assert_eq!(created["key"], "my_pass");
+
+    let joined = join_room_payload("Locked Room", "my pass");
+    assert_eq!(joined["channel"], "Locked Room");
+    assert_eq!(joined["key"], "my_pass");
+
+    let watched = watch_match_payload("match-1", Some("my pass"));
+    assert_eq!(watched["match_id"], "match-1");
+    assert_eq!(watched["key"], "my_pass");
+
+    let watched_spaces = watch_match_payload("match-1", Some("  "));
+    assert_eq!(watched_spaces["key"], "__");
+
+    let watched_empty = watch_match_payload("match-1", Some(""));
+    assert_eq!(watched_empty["match_id"], "match-1");
+    assert!(watched_empty.get("key").is_none());
+
+    let watched_none = watch_match_payload("match-1", None);
+    assert_eq!(watched_none["match_id"], "match-1");
+    assert!(watched_none.get("key").is_none());
 }
 
 #[test]

@@ -33,6 +33,7 @@ use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, HudSpace, Material, NodeDraw, Picture};
 use crate::render::retained_hud::{Rest, RetainedHud, rounded};
 use crate::render::sidebar_chrome::SidebarChromeEntry;
+use crate::render::ui_pictures::ArtFit;
 use crate::ui::added_parts::{AddedKind, Holder, TextShows, TextValue};
 use crate::ui::match_layout::{MatchLayout, MoneyText};
 use crate::ui::sidebar::{SidebarPart, SidebarTheme};
@@ -185,6 +186,12 @@ pub(crate) struct Placed {
     /// A text over the battlefield stands on black (a node's `Backdrop`;
     /// a layout's own text always does).
     pub backdrop: bool,
+    /// How the picture sits on the part (a node's `ArtFit`; a layout's own
+    /// picture draws at its own size).
+    pub fit: ArtFit,
+    /// The colour the part draws in instead of the side's (a node's
+    /// `Tint`), its channels whole 255ths.
+    pub color: Option<[f32; 3]>,
 }
 
 /// A bar's size when the layout gives it none.
@@ -416,6 +423,8 @@ pub(crate) fn placed(
                 disabled: false,
                 node: false,
                 backdrop: true,
+                fit: ArtFit::Own,
+                color: None,
             }
         })
         .collect();
@@ -635,23 +644,32 @@ impl PartsHud {
         &self.texts
     }
 
-    /// Bring the tree to `parts`. A picture is not stretched: it draws at
-    /// its own size from the part's corner; a node's button draws its label
-    /// over it, one pixel down and right while held. A button without one is a fill
-    /// inside a one-pixel frame in `tint`, the fill black and the label in
-    /// `tint`, the two swapped while it is held down; under the pointer the
-    /// fill is `tint` at a quarter ([`HOVER_SHADE`]). A disabled part draws
-    /// in grey instead of `tint`.
-    fn update(&mut self, parts: &[Placed], tint: [f32; 3]) {
+    /// Bring the tree to `parts`, each in its own colour ([`Placed::color`])
+    /// or the side's, `side`. A picture draws at its own size from the
+    /// part's corner unless the part says otherwise ([`Placed::fit`]); a
+    /// node's button draws its label over it, one pixel down and right
+    /// while held. A button without one is a fill inside a one-pixel frame
+    /// in the colour, the fill black and the label in the colour, the two
+    /// swapped while it is held down; under the pointer the fill is the
+    /// colour at a quarter ([`HOVER_SHADE`]). A disabled part draws in grey
+    /// instead.
+    fn update(&mut self, parts: &[Placed], side: [f32; 3]) {
         self.nodes.begin();
-        let (side, grey, black) = (rounded(tint), rounded(DISABLED), rounded([0.0; 3]));
-        let shade = rounded(tint.map(|channel| channel * HOVER_SHADE));
+        let (grey, black) = (rounded(DISABLED), rounded([0.0; 3]));
         for part in parts {
             if part.group || part.hidden || part.holder != self.holder {
                 continue;
             }
-            let tint = if part.disabled { grey } else { side };
+            let color = part.color.unwrap_or(side);
+            let tint = if part.disabled { grey } else { rounded(color) };
             if let Some(picture) = part.picture {
+                let [_, _, width, height] = part.rect;
+                let Some((pixel_size, uv_size)) =
+                    part.fit
+                        .shown([width, height], picture.pixel_size, picture.uv_size)
+                else {
+                    continue;
+                };
                 let looks = part.node && part.button;
                 let shade = if !looks || part.own_look {
                     None
@@ -667,8 +685,8 @@ impl PartsHud {
                 let draw = NodeDraw {
                     picture: Some(Picture {
                         uv_origin: picture.uv_origin,
-                        uv_size: picture.uv_size,
-                        pixel_size: picture.pixel_size,
+                        uv_size,
+                        pixel_size,
                         sheet: part.sheet,
                     }),
                     tint: shade,
@@ -726,7 +744,7 @@ impl PartsHud {
             let (fill, ink) = if part.pressed {
                 (tint, black)
             } else if part.hovered && !part.disabled {
-                (shade, tint)
+                (rounded(color.map(|channel| channel * HOVER_SHADE)), tint)
             } else {
                 (black, tint)
             };
@@ -877,6 +895,8 @@ mod tests {
             disabled: false,
             node: false,
             backdrop: true,
+            fit: ArtFit::Own,
+            color: None,
         }
     }
 
@@ -916,12 +936,50 @@ mod tests {
             uv_size: [0.5; 2],
             pixel_size: [52.0, 32.0],
         });
-        hud.draw(&[text, button], tint, CAMERA, &font);
+        hud.draw(&[text, button.clone()], tint, CAMERA, &font);
         // A picture is not stretched to its part, and has no box or label.
         assert_eq!(hud.pictures()[0].size, [52.0, 32.0]);
         assert_eq!(hud.boxes().len(), 1);
         assert_eq!(hud.texts().len(), 4);
         assert_eq!(hud.texts()[0].tint, tint);
+
+        // Unless the part asks for it: the whole picture over the part, or
+        // as much of it as the part has room for; none over a part of no
+        // size.
+        for (fit, uv_size) in [
+            (ArtFit::Stretch, [0.5, 0.5]),
+            (ArtFit::Cut, [0.5 * 40.0 / 52.0, 0.5 * 21.0 / 32.0]),
+        ] {
+            button.fit = fit;
+            button.rect[2] = 40;
+            hud.draw(std::slice::from_ref(&button), tint, CAMERA, &font);
+            assert_eq!(hud.pictures()[0].size, [40.0, 21.0], "{fit:?}");
+            assert_eq!(hud.pictures()[0].uv_size, uv_size, "{fit:?}");
+            button.rect[2] = 0;
+            hud.draw(std::slice::from_ref(&button), tint, CAMERA, &font);
+            assert!(hud.pictures().is_empty(), "{fit:?}");
+        }
+        // A part larger than its picture shows the whole of it cut.
+        button.rect = [0, 0, 400, 300];
+        hud.draw(&[button], tint, CAMERA, &font);
+        assert_eq!(hud.pictures()[0].size, [52.0, 32.0]);
+        assert_eq!(hud.pictures()[0].uv_size, [0.5; 2]);
+    }
+
+    #[test]
+    fn a_part_draws_in_its_own_colour() {
+        let mut hud = PartsHud::new(Holder::Field);
+        let (side, own) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        let mut text = part([0, 0, 24, 4], false, false);
+        text.color = Some(own);
+        hud.draw(&[text.clone(), part([0, 9, 24, 4], false, false)], side, CAMERA, &font());
+        let tints: Vec<_> = hud.texts().iter().map(|glyph| glyph.tint).collect();
+        assert_eq!(tints[..4], [own; 4]);
+        assert_eq!(tints[4..], [side; 4]);
+        // Disabled, it is as grey as any other.
+        text.disabled = true;
+        hud.draw(&[text], side, CAMERA, &font());
+        assert_eq!(hud.texts()[0].tint, DISABLED);
     }
 
     /// A button under the pointer fills with a quarter of the side's

@@ -70,7 +70,7 @@ export interface SettingsModalContext {
   isTauri: boolean;
   openModal: (html: string) => HTMLElement;
   closeModal: () => void;
-  openMode?: (mode: 'campaign' | 'skirmish' | 'multiplayer', advanced?: boolean) => void;
+  openMode?: (mode: 'campaign' | 'skirmish' | 'multiplayer') => void;
   persistConfig: () => Promise<void>;
   clearHdPreviewFailed: () => void;
   renderAll: () => void;

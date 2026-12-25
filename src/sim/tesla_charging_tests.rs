@@ -8,6 +8,7 @@ use crate::sim::projectile::{
     ProjectileTarget,
 };
 use crate::sim::snapshot::{GameSnapshot, SnapshotRestoreError};
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::ObjectAiCtx;
 use crate::sim::world::building_operational_state;
 
