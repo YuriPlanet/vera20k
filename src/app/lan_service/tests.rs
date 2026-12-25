@@ -356,3 +356,23 @@ fn gameplay_binding_uses_source_order_and_constructed_house_ids() {
     assert_eq!(connections.peers().collect::<Vec<_>>(), vec![(1, host)]);
     assert_eq!(session.network_endpoint(0), Some(host));
 }
+
+#[test]
+fn horizon_subnet_broadcast_derives_directed_broadcast_from_c_buffers() {
+    assert_eq!(
+        subnet_broadcast_from_c_quads(b"192.168.1.42\0xxx", b"255.255.255.0\0"),
+        Some(Ipv4Addr::new(192, 168, 1, 255))
+    );
+    assert_eq!(
+        subnet_broadcast_from_c_quads(b"10.12.34.56\0", b"255.255.0.0\0"),
+        Some(Ipv4Addr::new(10, 12, 255, 255))
+    );
+    assert_eq!(
+        subnet_broadcast_from_c_quads(b"192.168.1.42\0", b"0.0.0.0\0"),
+        None
+    );
+    assert_eq!(
+        subnet_broadcast_from_c_quads(b"\0", b"255.255.255.0\0"),
+        None
+    );
+}

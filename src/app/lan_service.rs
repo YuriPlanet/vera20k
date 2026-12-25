@@ -226,11 +226,48 @@ impl LanService {
         // IPv4 adaptation: limited broadcast on the OS-selected interface.
         // Explicit interface/target selection remains a separate transport
         // option; never reinterpret retail IPX DestNet/NetCard as IPv4 values.
-        Self::open_on(
-            UdpBindConfig::default(),
-            &[SocketAddrV4::new(Ipv4Addr::BROADCAST, DEFAULT_LAN_PORT)],
-            build_version,
-        )
+        let mut targets = vec![SocketAddrV4::new(Ipv4Addr::BROADCAST, DEFAULT_LAN_PORT)];
+        for extra in Self::horizon_subnet_broadcasts() {
+            if !targets.contains(&extra) {
+                targets.push(extra);
+            }
+        }
+        Self::open_on(UdpBindConfig::default(), &targets, build_version)
+    }
+
+    #[cfg(target_os = "horizon")]
+    fn horizon_subnet_broadcasts() -> Vec<SocketAddrV4> {
+        unsafe extern "C" {
+            fn platform_network_profile(
+                ip: *mut u8,
+                mask: *mut u8,
+                gateway: *mut u8,
+                size: usize,
+            ) -> bool;
+        }
+        let mut ip = [0u8; 16];
+        let mut mask = [0u8; 16];
+        let mut gateway = [0u8; 16];
+        // SAFETY: All three buffers are 16 bytes long and writable for `size`.
+        let ok = unsafe {
+            platform_network_profile(
+                ip.as_mut_ptr(),
+                mask.as_mut_ptr(),
+                gateway.as_mut_ptr(),
+                ip.len(),
+            )
+        };
+        if !ok {
+            return Vec::new();
+        }
+        subnet_broadcast_from_c_quads(&ip, &mask)
+            .map(|addr| vec![SocketAddrV4::new(addr, DEFAULT_LAN_PORT)])
+            .unwrap_or_default()
+    }
+
+    #[cfg(not(target_os = "horizon"))]
+    fn horizon_subnet_broadcasts() -> Vec<SocketAddrV4> {
+        Vec::new()
     }
 
     /// The same physical service with explicit interfaces for two independent
@@ -2137,6 +2174,21 @@ pub(crate) fn loading_test_pair() -> (
         guest_session,
         guest_startup,
     )
+}
+
+#[cfg(any(target_os = "horizon", all(test, tests_app_services)))]
+fn subnet_broadcast_from_c_quads(ip: &[u8], mask: &[u8]) -> Option<Ipv4Addr> {
+    fn parse_quad(text: &[u8]) -> Option<Ipv4Addr> {
+        let text = core::str::from_utf8(text).ok()?;
+        let text = text.split('\0').next()?.trim();
+        text.parse().ok()
+    }
+    let address = u32::from(parse_quad(ip)?);
+    let netmask = u32::from(parse_quad(mask)?);
+    if netmask == 0 {
+        return None;
+    }
+    Some(Ipv4Addr::from(address | !netmask))
 }
 
 #[cfg(all(test, tests_app_services))]
