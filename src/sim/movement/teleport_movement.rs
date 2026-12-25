@@ -1446,10 +1446,11 @@ pub(crate) fn plan_active_chrono_warp_step(
     }
 }
 
-/// Pure Teleport Process classifier. An ordinary Relocate warp (reached or
-/// not) and an expired ChronoDelay with an empty attack target are planned;
-/// active Chronosphere warps and a pending destination setter keep their
-/// existing wrappers.
+/// Pure Teleport Process classifier for an ordinary warp: reached or pending
+/// Relocate, a live ChronoDelay wait, or an expired ChronoDelay with an empty
+/// attack target. Active Chronosphere warps go through
+/// [`plan_active_chrono_warp_step`]; a pending destination setter keeps its
+/// existing wrapper.
 pub(crate) fn plan_teleport_step(
     entry: crate::sim::world::EntryReadContext<'_>,
     id: u64,
