@@ -1047,6 +1047,17 @@ impl Simulation {
     /// Existing controllability lifecycle residuals remain documented at
     /// that owner. This is an input producer, never an event-execution gate.
     pub fn area_guard_key_command(&self, id: u64, rules: &RuleSet) -> Option<Command> {
+        // Fuel trucks guard their supply network, without a fixed post.
+        if self.fuel_dispatch_held(id, rules).is_some() {
+            let control = self.control_projection();
+            let order = Command::Guard {
+                entity_id: id,
+                target: None,
+            };
+            return (self.local_techno_controllable_with(&control, id, rules)
+                && self.can_issue_local_command_with(&control, &order, rules))
+            .then_some(order);
+        }
         area_guard_key_command(
             self.playfield_bounds(),
             self.playfield_size_height(),

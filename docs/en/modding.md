@@ -28,9 +28,19 @@ and never change your original game installation.
 ## Try VERA20k Extended
 
 Open **Options → Mods**, choose **VERA20k Extended** and press **Use This Mod**.
-Start a local skirmish as an Allied country. Select a unit to open its command
+Start a local skirmish with any faction. Select a unit to open its command
 panel. Select several types to see the commands they share. Click a portrait to
 select just that type.
+
+After building a War Factory, put down a powered **Oil Refinery** ($1,500)
+and train a **Fuel Truck** ($600). Leave room by the two front edges. The
+truck starts empty and parks beside the refinery to load. Each captured
+Oil Derrick boosts production by 50%, up to two. The refinery works without one.
+
+Leave trucks on **Auto** to visit vehicles at 90% fuel or less, or select
+**Hold** to supply passing vehicles from one spot. Click the amber low-fuel
+warning to select vehicles at 20% or less. Parked vehicles burn 30% of their
+cruising rate. An empty tank cuts speed to a quarter until a refill.
 
 Build an Allied War Factory and a Battle Lab to produce **Firefinder** for $900.
 This unarmed scout uses the same command panel as other vehicles.
@@ -39,11 +49,11 @@ With **Fog of War** on, a powered Allied Spy Satellite Uplink reveals a
 different strip of terrain each game minute. Each spot stays visible for
 six seconds. Losing power interrupts the pass.
 
-Build a power plant, an Ore Refinery and an Airforce Command HQ. The Trade Center
+Build a power plant, an Ore Refinery and an Airforce Command HQ. The **Treasury**
 then appears on the buildings tab. It costs $1,500, uses 25 power and has 750 HP
 with steel armour. Only Allied countries can build one.
 
-Select your finished Trade Center to open **Treasury**. Drag the drawer up to
+Select your Treasury to open the bond market. Drag the drawer up to
 open a floating window, or drag its title bar back to the command bar to dock it.
 Use **Market** to lend or borrow and **Holdings** to sell a bond or repay a loan.
 You can hold six contracts. They stay with you if the bank is sold or captured.
@@ -353,7 +363,7 @@ Key things VERA20k adds for rules and AI modders:
   Selecting [VERA AI](vera-ai.md#which-rules-apply) explicitly starts the adaptive
   commander. The legacy `[General] VeraAI=` setting only affects historical controllers.
 - **INI directives** let a mod extend the player's own files. Every build supports
-  `[$Include]` and `$Inherits=`. Trade Center lists `rulesmd.ini` first and its own
+  `[$Include]` and `$Inherits=`. VERA20k Extended lists `rulesmd.ini` first and its own
   `vault-rules.ini` second so the bank can use the existing rules. When Ares is active,
   `[#include]` works in documents without `[$Include]`. See [INI directives](ini-directives.md).
 - **Large-map & AI rules keys:**

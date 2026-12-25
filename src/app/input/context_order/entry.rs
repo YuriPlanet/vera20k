@@ -347,6 +347,7 @@ pub(super) fn entry_orders(
             return None;
         }
     }
+    let mut assigned_stops = Vec::new();
     let mut consumed = false;
     let mut orders = Vec::new();
     selected.retain(|&id| {
@@ -355,6 +356,25 @@ pub(super) fn entry_orders(
         };
         consumed = true;
         let mission = match action {
+            crate::sim::world::EntryClickAction::FuelDock {
+                preferred,
+                alternate,
+            } => {
+                // Don't send two selected trucks to the same patch of ground.
+                if sim.local_techno_controllable_with(&control, id, rules)
+                    && let Some((target_rx, target_ry)) = std::iter::once(preferred)
+                        .chain(alternate)
+                        .find(|cell| !assigned_stops.contains(cell))
+                {
+                    assigned_stops.push((target_rx, target_ry));
+                    orders.push(Command::Move {
+                        entity_id: id,
+                        target_rx,
+                        target_ry,
+                    });
+                }
+                return false;
+            }
             crate::sim::world::EntryClickAction::Enter => crate::sim::mission::MissionType::Enter,
             crate::sim::world::EntryClickAction::Grind => crate::sim::mission::MissionType::Eaten,
             crate::sim::world::EntryClickAction::NoEnter

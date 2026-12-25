@@ -1,6 +1,6 @@
 # VERA20k Extended
 
-The optional mod in [data/Mods/BullionVault](../../data/Mods/BullionVault) brings the Trade Center, the Unit Command Panel and Firefinder together. The two INI roots load the player's Yuri's Revenge rules and art first. The archive contains only the mod's additions.
+The optional mod in [data/Mods/BullionVault](../../data/Mods/BullionVault) combines the Treasury, field refueling, the Unit Command Panel and Firefinder. The two INI roots load the player's Yuri's Revenge rules and art first. The archive contains only the mod's additions.
 
 ## Build a player ZIP
 
@@ -22,6 +22,18 @@ Build a Battle Lab and produce Firefinder at an Allied War Factory for $900. The
 
 The `[HUD]` section in `mod.ini` enables the panel for this mod. Explicit player settings under `[VERA]` in `VERA.INI` take precedence. The mod leaves that file untouched.
 
+## Fuel and oil
+
+Ground vehicles with `Fuel.Range` consume fuel by distance while driving. When stationary, they burn 30% of their normal cruising rate. A parked vehicle starts a new refill at 90% fuel so the truck can move on between visits. Select a vehicle to read its remaining range. A group's gauge shows its shortest range. Select the amber low-fuel warning to isolate vehicles at or below 20%. At zero, the vehicle keeps its weapon and moves at a quarter of normal speed. The range grows on maps longer than 180 cells, reaching 1.8 times the usual range at 500. Miners, MCVs, ships, aircraft and infantry use their ordinary rules.
+
+A $600 Fuel Truck starts empty. Its own engine can always drive to a powered Oil Refinery. Only a truck parked at one of its two exterior pumps can load cargo. Each truck carries up to six full refills. Select one or two trucks and click your refinery to send them there yourself.
+
+**Auto** sends trucks to vehicles at or below 90% fuel and plans ahead on long marches. Stranded vehicles take priority. When fuel is scarce, a truck can leave with a partial load to answer a live call. For a long march, trucks use the lead time to load for the column. Trucks pull up beside one vehicle at a time. Passing vehicles keep their orders. **Hold** parks a truck and lets it supply adjacent vehicles. A manual move overrides dispatch until shortly after arrival. Use Auto to resume immediately.
+
+Every faction can build an Oil Refinery after a War Factory. Each powered refinery stores six loads and makes one every 240 simulation frames. An owned Oil Derrick adds 50% production, up to two. Select the refinery to see its stock. War Factories, Service Depots and captured Oil Derricks can still service ordinary vehicles locally. The Treasury handles bonds and loans.
+
+Map authors can set `Fuel.Initial` to the initial fill percentage. Use `Fuel.Cargo` in vehicle loads, `Fuel.Radius` for base service range or 1 for a truck, `Fuel.Production` in frames per load and `Fuel.Well` on oil producers. The mod declares the fuel variables in `rules/vera.json`. Load the matching engine and mod together.
+
 ## Rebuild the modules
 
 The release uses the checked-in WebAssembly modules. To reproduce them with Node and the [VERA20k TypeScript SDK](https://github.com/YuriPlanet/wasm-sdk/tree/83628381d659f7b490ebba450504f7770864b642/typescript), check out that revision and run `npm ci` in its `typescript` folder. Set `SDK` to the path of that folder.
@@ -36,7 +48,7 @@ Omit `--check` to regenerate both modules. Run `node check/trends.mjs` for the m
 
 ## Treasury
 
-Select a completed Trade Center to open Treasury. On a wide screen the tabs sit under the chart, leaving the full height of the drawer for six offers. On a narrow screen the chart moves to the floating window. If there is too little space beside the command buttons, the drawer sits above the bar.
+Select your Treasury to open the bond market. On a wide screen the tabs sit under the chart, leaving the full height of the drawer for six offers. On a narrow screen the chart moves to the floating window. If there is too little space beside the command buttons, the drawer sits above the bar.
 
 Drag the chart or the space beside the tabs upward to detach the drawer, or click the up arrow. Drag the title bar to move the window and pull it down to dock again. Drag the drawer's left edge to set its width. Each player keeps their own layout. Treasury starts closed in a new match.
 
@@ -50,7 +62,9 @@ Use matching modules from the same version. Keep the previous package for games 
 
 ## Artwork
 
-The VERA20K Trade Center contributors rendered the Bullion Vault, construction stages, damage and lift from an original Blender model. The 60×48 construction cameo uses a low-angle render of the same model, with scenery, highlights and lettering drawn on the pixel grid. The Treasury drawer and window use blue and red certificates with a gilt seal. The chart uses small stroke images for each direction and slope. The PNGs are runtime data in `data/Mods/BullionVault`. The project’s [contribution terms for code and data](../../CONTRIBUTING.md#license-terms-for-contributions) apply to these files under [GPLv3](../../LICENSE-GPL) with the [project’s additional terms](../../LEGAL.md#additional-terms). The player's installation supplies the surrounding buildings, terrain and fire effects.
+The Oil Refinery uses a 3×3 foundation with two exterior loading points. Its 18 construction frames raise the tanks and distillation towers inside a temporary lifting frame. Selling reverses the sequence. The damaged sprite has a ruptured tank and a broken secondary tower where the engine draws fire. Each frame has a matching shadow and house-color mask. The 60×48 sidebar portrait shows the same towers and copper return pipe.
+
+The VERA20k contributors rendered the Bullion Vault, construction stages, damage and lift from an original Blender model. The 60×48 construction cameo uses a low-angle render of the same model, with scenery, highlights and lettering drawn on the pixel grid. The Treasury drawer and window use blue and red certificates with a gilt seal. The chart uses small stroke images for each direction and slope. The PNGs are runtime data in `data/Mods/BullionVault`. The project’s [contribution terms for code and data](../../CONTRIBUTING.md#license-terms-for-contributions) apply to these files under [GPLv3](../../LICENSE-GPL) with the [project’s additional terms](../../LEGAL.md#additional-terms). The player's installation supplies the surrounding buildings, terrain and fire effects.
 
 Only Allied countries can build the bank. The Allied Construction Yard and radar prerequisites put it at tech level 3. The rules module checks for an Airforce Command HQ (GAAIRC or AMRADR) so captured Soviet or Yuri radar alone cannot unlock it. Capturing a completed bank still works.
 

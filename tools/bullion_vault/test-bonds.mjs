@@ -211,3 +211,13 @@ console.log('PASS insufficient credits, arrears, recovery, and cash overflow');
   assert.equal(m.notices.at(-1).readInt32LE(5), 5004);
 }
 console.log('PASS mid-second interest, affordability, stale payoff and settlement receipts');
+
+// Outdated clients must never spend credits through the retired order.
+{
+  const m = fresh();
+  const balance = m.money.get(A);
+  assert.equal(m.order(A, 12, 0n, 575, site), REJECT);
+  assert.equal(m.money.get(A), balance);
+  assert.equal(m.get('TRActive', A), 0n);
+}
+console.log('PASS retired order leaves credits and contracts unchanged');

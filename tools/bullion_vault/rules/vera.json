@@ -284,6 +284,54 @@
       "scope": "object",
       "visibility": "private",
       "initial": 0
+    },
+    {
+      "name": "FuelUsed",
+      "scope": "object",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "FuelPosition",
+      "scope": "object",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "FuelPumping",
+      "scope": "object",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "FuelSlow",
+      "scope": "object",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "OilStock",
+      "scope": "object",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "FuelClient",
+      "scope": "object",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "FuelDrive",
+      "scope": "object",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "FuelReview",
+      "scope": "object",
+      "visibility": "private",
+      "initial": 0
     }
   ],
   "notify": [

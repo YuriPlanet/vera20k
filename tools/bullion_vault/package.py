@@ -11,6 +11,8 @@ SOURCE = Path(__file__).resolve().parents[2] / "data" / "Mods" / "BullionVault"
 FILES = frozenset("""
 mod.ini strings.ini tc-art.ini tc-rules.ini vault-art.ini vault-rules.ini
 rules.wasm ui.wasm
+fuel.ini fuel-art.ini VFUEL.png vfuel.vxl vfuel.hva
+VFOIL.png VFOIL.mask.png VFOILMK.png VFOILMK.mask.png OILICON.png
 VTRDC.png VTRDC.mask.png VTRDCMK.png VTRDCMK.mask.png VTLIFT.png VTLIFT.mask.png
 TCICON.png
 vehicle.ini graphics.ini DXSGNL.png dxsgnl.vxl dxsgnl.hva dxsgnltur.vxl dxsgnltur.hva

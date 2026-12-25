@@ -334,7 +334,7 @@ onMessage((me: House, data: Uint8Array): void => {
     fingerprint = load<i32>(data.dataStart + 9),
     quoted = load<i32>(data.dataStart + 13);
   const site = load<i64>(data.dataStart + 1);
-  if (!validCenter(me, site)) {
+  if ((op != LEND && op != BORROW && op != SELL && op != REPAY) || !validCenter(me, site)) {
     tell(me, REJECT);
     return;
   }
@@ -382,7 +382,7 @@ onMessage((me: House, data: Uint8Array): void => {
     tell(me, op, fingerprint, cost);
     return;
   }
-  if (held < 0 || (op != SELL && op != REPAY)) {
+  if (held < 0) {
     tell(me, STALE);
     return;
   }

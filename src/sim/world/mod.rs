@@ -27,6 +27,8 @@
 pub use vera20k_sim_world::sim::world::world_state::ChangedLooks;
 pub use vera20k_sim_world::sim::world::world_state::CommandQueueRoute;
 pub(crate) mod authored_load_host;
+mod fuel;
+pub use fuel::{FuelFlow, FuelGauge, FuelReadings};
 mod replay_hooks;
 pub mod bounce_terrain;
 pub mod bridge_orchestrator;

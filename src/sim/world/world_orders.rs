@@ -260,6 +260,11 @@ pub enum InfantryHealAction {
 /// ([`Simulation::entry_click_action`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryClickAction {
+    /// Available ground stops beside the refinery, nearest first.
+    FuelDock {
+        preferred: (u16, u16),
+        alternate: Option<(u16, u16)>,
+    },
     /// Action 3.
     Enter,
     /// Action 0xB, at a `Grinding=` building (`+0x16AD`).
@@ -1527,6 +1532,12 @@ impl Simulation {
         suppress_mobile_entry: bool,
         rules: &RuleSet,
     ) -> Option<EntryClickAction> {
+        if base == EntryBaseAction::Select
+            && !force_fire
+            && let Some(action) = self.fuel_dock_action(control, actor_id, target_id, rules)
+        {
+            return Some(action);
+        }
         entry_click_action_with_modifiers(
             &self.substrate.occupancy,
             &self.substrate.entities,
