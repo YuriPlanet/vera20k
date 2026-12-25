@@ -34,6 +34,9 @@ pub enum ImeTarget {
     Gui,
 }
 
+#[cfg(target_os = "horizon")]
+type HorizonField = (u8, vera20k_gui::NodeId, bool);
+
 /// Process-local input-method state. Presentation-only: never serialized or
 /// read by the deterministic simulation.
 #[derive(Debug, Default)]
@@ -43,6 +46,12 @@ pub struct ImeState {
     target: Option<ImeTarget>,
     #[cfg(target_os = "horizon")]
     pointer_edit: Option<(ImeTarget, (i32, i32))>,
+    // A modal keyboard reply belongs to the edit that opened it. Different
+    // pages can have the same node id. Never store the password itself.
+    #[cfg(target_os = "horizon")]
+    horizon_edit: Option<HorizonField>,
+    #[cfg(target_os = "horizon")]
+    horizon_keyboard: Option<(ImeTarget, Option<HorizonField>)>,
     /// Horizon: the text the system keyboard was opened with, so its answer
     /// replaces what the edit holds instead of appending to it.
     #[cfg(target_os = "horizon")]
@@ -104,8 +113,23 @@ impl ImeState {
     }
 
     #[cfg(target_os = "horizon")]
-    pub fn take_horizon_seed(&mut self) -> String {
-        std::mem::take(&mut self.seed)
+    pub fn set_horizon_edit(&mut self, edit: Option<HorizonField>) {
+        self.horizon_edit = edit;
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn horizon_edit(&self) -> Option<HorizonField> {
+        self.horizon_edit
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn open_horizon_keyboard(&mut self, target: ImeTarget) {
+        self.horizon_keyboard = Some((target, self.horizon_edit));
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn take_horizon_keyboard(&mut self) -> Option<(ImeTarget, Option<HorizonField>)> {
+        self.horizon_keyboard.take()
     }
 
     #[cfg(target_os = "horizon")]

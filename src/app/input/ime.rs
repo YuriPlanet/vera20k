@@ -339,7 +339,8 @@ fn edit_target(state: &AppState) -> Option<(ImeTarget, RectPx)> {
     ) {
         return Some((ImeTarget::CheatPanel, rect));
     }
-    if let Some(rect) = crate::app::input::messages::ime_edit_rect(
+    if !(cfg!(target_os = "horizon") && state.match_state.menus.is_open())
+        && let Some(rect) = crate::app::input::messages::ime_edit_rect(
         &state.renderer,
         state.frontend.chrome.screen(),
         &state.match_state.messages,
@@ -370,6 +371,16 @@ fn horizon_window_cursor_px(
         let (x, y) = input.window_cursor_position(renderer.tactical_zoom(frontend.chrome.screen()));
         (x.floor() as i32, y.floor() as i32)
     }
+}
+
+#[cfg(target_os = "horizon")]
+fn horizon_edit((screen, gui): (GuiScreen, &vera20k_gui::Gui)) -> Option<(u8, vera20k_gui::NodeId, bool)> {
+    let node = gui.focus()?;
+    let secret = matches!(
+        gui.get(node, vera20k_gui::Prop::Password).ok().flatten(),
+        Some(vera20k_gui::Value::Bool(true))
+    );
+    Some((screen as u8, node, secret))
 }
 
 /// A complete click/tap on any editable text field opens the Switch system
@@ -404,16 +415,32 @@ pub(crate) fn pointer_button_opens_keyboard(state: &mut AppState, pressed: bool)
         ) && rect.contains(pos.0, pos.1)
         {
             Some((ImeTarget::CheatPanel, pos))
-        } else if let Some(rect) = crate::app::input::messages::ime_edit_rect(
-            &state.renderer,
-            state.frontend.chrome.screen(),
-            &state.match_state.messages,
-        ) && rect.contains(pos.0, pos.1)
+        } else if !state.match_state.menus.is_open()
+            && if state.match_state.messages.box_owns_edit() {
+                let input = &state.match_state.input;
+                state.match_state.messages.chat_box().hit(
+                    input.cursor_x() as i32,
+                    input.cursor_y() as i32,
+                ) == Some(crate::ui::chat_box::ChatBoxHit::Input)
+            } else {
+                crate::app::input::messages::ime_edit_rect(
+                    &state.renderer,
+                    state.frontend.chrome.screen(),
+                    &state.match_state.messages,
+                )
+                .is_some_and(|rect| rect.contains(pos.0, pos.1))
+            }
         {
             Some((ImeTarget::InGameChat, pos))
         } else {
             None
         };
+        let edit = if matches!(down, Some((ImeTarget::Gui, _))) {
+            gui_screen(state).and_then(horizon_edit)
+        } else {
+            None
+        };
+        state.platform.ime.set_horizon_edit(edit);
         state.platform.ime.set_horizon_pointer_edit(down);
         return false;
     }
@@ -423,7 +450,11 @@ pub(crate) fn pointer_button_opens_keyboard(state: &mut AppState, pressed: bool)
     if (pos.0 - dx).abs() > 24 || (pos.1 - dy).abs() > 24 {
         return false;
     }
-    if target(state).map(|(t, _)| t) == Some(down_target) {
+    if target(state).map(|(t, _)| t) == Some(down_target)
+        && (down_target != ImeTarget::Gui
+            || gui_screen(state).and_then(horizon_edit) == state.platform.ime.horizon_edit())
+    {
+        state.platform.ime.open_horizon_keyboard(down_target);
         log::info!("Switch keyboard requested for {down_target:?}");
         return true;
     }
@@ -1241,11 +1272,20 @@ pub(crate) fn event(state: &mut AppState, event: Ime) {
 
 /// WM_IME_CHAR's consumers: each screen's own text path.
 fn commit(state: &mut AppState, text: &str) {
-    match target(state).map(|(target, _)| target) {
+    let current = target(state).map(|(target, _)| target);
+    #[cfg(target_os = "horizon")]
+    if let Some((opened, field)) = state.platform.ime.take_horizon_keyboard()
+        && (current != Some(opened)
+            || (opened == ImeTarget::Gui
+                && gui_screen(state).and_then(horizon_edit) != field))
+    {
+        return;
+    }
+    match current {
         Some(ImeTarget::CheatPanel) => {
             #[cfg(target_os = "horizon")]
             {
-                let seed = state.platform.ime.take_horizon_seed();
+                let seed = state.platform.ime.horizon_seed();
                 if text == seed {
                     return;
                 }
@@ -1265,7 +1305,7 @@ fn commit(state: &mut AppState, text: &str) {
         Some(ImeTarget::InGameChat) => {
             #[cfg(target_os = "horizon")]
             {
-                let seed = state.platform.ime.take_horizon_seed();
+                let seed = state.platform.ime.horizon_seed();
                 if text == seed {
                     return;
                 }
@@ -1377,7 +1417,7 @@ fn commit(state: &mut AppState, text: &str) {
         Some(ImeTarget::Gui) => gui_key(state, None, Some(text)),
         #[cfg(target_os = "horizon")]
         Some(ImeTarget::Gui) => {
-            let seed = state.platform.ime.take_horizon_seed();
+            let seed = state.platform.ime.horizon_seed();
             let Some((screen, edit)) = gui_edit(state) else {
                 return;
             };
