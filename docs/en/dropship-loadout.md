@@ -168,8 +168,10 @@ start, with a team owned by `<Player @ A>`, `<Player @ B>` and so on.
 
 When no team on the map is one lone dropship, the engine sends its own: a
 dropship in the Nighthawk Transport's look flies in from the player's edge,
-lands at the player's start, unloads and leaves. The first comes as the battle
-starts, the next ones 600 frames apart (20 seconds at 30 frames a second). In
+lands beside the player's start, unloads and leaves. It picks free ground near
+the start, clear of a construction yard deployed there, and another place when
+someone builds on it. The first comes as the battle starts, the next ones 600
+frames apart (20 seconds at 30 frames a second). In
 a campaign it lands at waypoint 98, for the `[Basic] Player=` house; without
 that waypoint, cargo planes drop the loadout as `Paradrop` does. The screen
 offers no ships, `DropshipCarriers` still chooses the aircraft, and
@@ -251,6 +253,9 @@ Name=Dropship landing
 0=3,2        ; move to waypoint 2
 1=8,2        ; unload; the dropship leaves the team, the units stay
 ```
+
+The dropship lands on the waypoint while that cell is free. When a building or a
+wall stands there, or no land unit could, it lands on free ground near it.
 
 The team type names the house whose loadout it carries: each house's own
 dropships carry that house's loadout. In skirmish use `<Player @ A>` and so

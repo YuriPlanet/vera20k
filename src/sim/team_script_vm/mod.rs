@@ -44,6 +44,7 @@ use crate::sim::timer::CdTimer;
 use crate::util::native_x87::{MaskedX87Chop53, MaskedX87Ordering, NativeF64Bits};
 
 pub mod actions;
+mod dropship_landing;
 mod follow_friendlies;
 #[cfg(all(test, tests_sim_teams))]
 mod follow_friendlies_tests;
