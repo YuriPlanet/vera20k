@@ -2,11 +2,10 @@
 //! the player's prior reports, the vehicle's orders and allied assignments.
 
 use super::{
-    Emitter, Inputs, ObjectRecord,
+    Emitter, ObjectRecord,
     ground::{Cover, arc_reach},
     sweep,
 };
-use crate::sim::combat::TargetKind;
 use crate::sim::intern::InternedId;
 use crate::util::direction_tables::{facing16_from_delta, step32_from_facing16};
 use std::collections::BTreeMap;
@@ -164,14 +163,12 @@ fn difference(a: u16, b: u16) -> u16 {
     (a.wrapping_sub(b) as i16).unsigned_abs()
 }
 
-pub(super) fn course(inputs: &Inputs<'_>, unit: &ObjectRecord, center: [f32; 2]) -> Option<u16> {
+pub(super) fn course(unit: &ObjectRecord, center: [f32; 2]) -> Option<u16> {
     if !unit.has_destination {
         return None;
     }
-    let entity = inputs.sim.entities().get(unit.stable_id())?;
-    let target = TargetKind::from(entity.navigation.nav_com()?);
     // Do not read the hidden position of a followed object.
-    let TargetKind::Cell(rx, ry) = target else {
+    let Some((rx, ry)) = unit.radar_destination else {
         return Some(unit.primary_facing);
     };
     let dx = f32::from(rx) + 0.5 - center[0];

@@ -171,6 +171,9 @@ fn satellite_tints_only_the_minimap_with_no_leading_line() {
         }
         assert_eq!(draw(Some([0., -8., 4., 6., -9., 9.])), [0; 30]);
         assert_eq!(draw(None), [0; 30]);
+        draw(Some([0., -8., -2., 2., -9., 9.]));
+        // A new match with the HUD disabled never uploads an empty field.
+        renderer.clear();
         assert!(!renderer.has_minimap_sheet());
     }
 }

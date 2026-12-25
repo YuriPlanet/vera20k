@@ -545,22 +545,14 @@ impl RadarCoverage {
             has_arrays
                 && !record.crashing
                 && record.category() != EntityCategory::Structure
-                && inputs
-                    .sim
-                    .entities()
-                    .get_with_status(record.stable_id())
-                    .is_some_and(|(unit, status)| {
-                        crate::sim::movement::air_movement::is_high_flying_in_query(
-                            unit,
-                            status,
-                            &cells,
-                            Some((inputs.rules, interner)),
-                        )
-                    })
+                && record.high_flying
         };
         for record in inputs.frame.objects() {
             let concealed = record.seen.translucent_fog_concealed;
             if (concealed && self.radars.is_empty())
+                // A civilian exterior must not disclose its unseen occupants
+                // through the colour or identity of a radar return.
+                || record.structure_art().is_some_and(|art| art.civilian_exterior.is_some())
                 || friendly(record, inputs.viewer)
                 || !record.is_object_alive()
                 || record.in_limbo()
@@ -942,19 +934,13 @@ fn radars(inputs: &Inputs<'_>, view: &mut RadarCoverage) -> (BTreeMap<u64, Provi
         }
         // An operational second tower can keep the house radar online
         // while this individual provider is being jammed.
-        let jammed = inputs.rules.ares_form()
-            && inputs
-                .sim
-                .entities()
-                .get(record.stable_id())
-                .is_some_and(|entity| entity.seldom.ares.radar_jam.is_jammed());
         let ready = mobile
             || (record.building_online()
                 && !record.building_up()
                 && !record.building_down()
                 && !record.in_construction_bstate());
         let works = ready
-            && !jammed
+            && !record.radar_jammed
             && !record.is_under_emp()
             && !record.is_warped_out()
             && !record.warped
@@ -1080,7 +1066,7 @@ fn radars(inputs: &Inputs<'_>, view: &mut RadarCoverage) -> (BTreeMap<u64, Provi
                 now: view.now,
                 online,
                 hull: record.primary_facing,
-                route: steering::course(inputs, record, center),
+                route: steering::course(record, center),
                 base,
                 emitter: source.emitter,
                 neighbours: &assignments,
@@ -1117,11 +1103,11 @@ fn radars(inputs: &Inputs<'_>, view: &mut RadarCoverage) -> (BTreeMap<u64, Provi
         if tracker.owner != inputs.viewer {
             return false;
         }
-        let Some((unit, status)) = inputs.sim.entities().get_with_status(id) else {
+        let Some(unit) = inputs.frame.object(id) else {
             return false;
         };
-        if !status.is_object_alive()
-            || status.is_dying()
+        if !unit.is_object_alive()
+            || unit.dying
             || unit.owner() != tracker.owner
             || !inputs
                 .sim
@@ -1217,8 +1203,13 @@ pub(crate) fn present(state: &mut GameRenderCtx<'_>, clock_ms: u64, camera: Came
                 .map(|pass| pass.projected())
         });
     let active = state.match_state.match_presentation.radar_coverage_mut();
-    if !enabled && active.updates == 0 && active.satellite.is_none() && satellite.is_none() {
-        return;
+    if active.updates == 0 && active.satellite.is_none() {
+        // Loading a match resets the CPU picture, but the renderer and its
+        // texture revisions can outlive it, even with only a satellite pass.
+        state.renderer.radar_coverage.clear();
+        if !enabled && satellite.is_none() {
+            return;
+        }
     }
     let mut coverage = std::mem::take(active);
     let shown = enabled

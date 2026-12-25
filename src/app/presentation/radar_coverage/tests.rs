@@ -28,7 +28,10 @@ impl Match {
              [SNEAK]\nStrength=400\nSpeed=5\nRadarInvisible=yes\n\
              [GAAIRC]\nStrength=600\nFoundation=2x2\nRadar=yes\n",
         ));
-        let rules = RuleSet::from_ini(&ini).unwrap();
+        Self::with_rules(RuleSet::from_ini(&ini).unwrap())
+    }
+
+    fn with_rules(rules: RuleSet) -> Self {
         let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 1, SIZE);
         let viewer = sim.intern("Americans");
         let session = sim.session_mut_for_test();
@@ -149,6 +152,103 @@ impl Match {
     fn covers(&self, at: [f32; 2]) -> bool {
         self.coverage.all.is.sees(at)
     }
+}
+
+#[test]
+fn a_lent_world_keeps_the_committed_course_contacts_and_passenger_orders() {
+    use crate::sim::components::NavTargetRef;
+    use crate::sim::passenger::PassengerRole;
+    use steering::Order;
+
+    let (mut game, _) = Match::with_radar();
+    let truck = game.spawn("ARRAY", "Americans", [25, 32]);
+    let carrier = game.spawn("HTNK", "Americans", [25, 33]);
+    let enemy = game.spawn("HTNK", "Russians", [29, 32]);
+    game.show([29, 32], true);
+    game.sim
+        .entities_mut_for_test()
+        .get_mut_for_test(truck)
+        .unwrap()
+        .navigation
+        .set_nav_com_for_test(Some(NavTargetRef::cell(45, 32)));
+
+    // Use the same object-free simulation as a draw beside a lent tick.
+    let draw = |game: &mut Match, tick| {
+        game.sim
+            .session_mut_for_test()
+            .set_binary_frame_for_test(tick);
+        let frame = PresentationFrame::of_test(&game.sim, &game.rules);
+        let copy = game.sim.presentation_copy(Some(game.viewer), None);
+        let live = std::mem::replace(&mut game.sim, copy);
+        game.redraw(&frame, 20);
+        game.sim = live;
+    };
+    draw(&mut game, 1);
+    let east = crate::util::direction_tables::facing16_from_delta(1, 0);
+    assert_eq!(game.coverage.arrays[&truck].bearing, east);
+    assert!(game.coverage.sightings[&enemy].direct.is_some());
+
+    let tracker = game.coverage.arrays.get_mut(&truck).unwrap();
+    tracker.order(Order::Point(8192));
+    tracker.order(Order::Width(Some(60)));
+    for (tick, role, linked) in [
+        (2, PassengerRole::inside_for_test(carrier, false), false),
+        (3, PassengerRole::default(), true),
+    ] {
+        game.sim
+            .entities_mut_for_test()
+            .get_mut_for_test(truck)
+            .unwrap()
+            .set_passenger_role_for_test(role);
+        draw(&mut game, tick);
+        let tracker = &game.coverage.arrays[&truck];
+        assert_eq!(tracker.linked(), linked);
+        assert_eq!(tracker.width, Some(60));
+        assert_eq!(tracker.steering_order(), Order::Point(8192));
+    }
+}
+
+#[test]
+fn an_unseen_garrison_without_a_frozen_picture_cannot_reveal_its_owner() {
+    use crate::sim::house_state::HouseState;
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(
+            "[Clear]\nBuildable=yes\n[Sides]\nGDI=Americans\nNod=Russians\nCivilian=Neutral\n\
+             [Countries]\n0=Americans\n1=Russians\n2=Neutral\n[Neutral]\nSide=Civilian\nMultiplayPassive=yes\n\
+             [BuildingTypes]\n0=GAAIRC\n1=HOUSE\n[GAAIRC]\nStrength=600\nRadar=yes\n\
+             [HOUSE]\nStrength=600\nTechLevel=-1\nCanBeOccupied=yes\nMaxNumberOccupants=5\n",
+        ),
+        &IniFile::from_str("[GAAIRC]\nFoundation=2x2\n[HOUSE]\nFoundation=2x2\n"),
+    ).unwrap();
+    let mut game = Match::with_rules(rules);
+    game.sim
+        .session_mut_for_test()
+        .set_game_mode(ScenarioGameMode::Skirmish);
+    let neutral = game.sim.intern("Neutral");
+    let enemy = game.sim.intern("Russians");
+    let mut house = HouseState::new(neutral, 2, Some(neutral), false, 0, 10);
+    house.make_multiplay_passive();
+    game.sim.houses_mut_for_test().register(house);
+    game.spawn("GAAIRC", "Americans", [11, 31]);
+    game.power(true);
+    let id = game.spawn("HOUSE", "Neutral", [20, 32]);
+    game.sim.change_owner(id, enemy);
+    game.sim
+        .fog_mut_for_test()
+        .set_object_fogged_for_test(game.viewer, id, false);
+    game.sim.prepare_match_fog_view("Americans", &game.rules);
+    let frame = PresentationFrame::of_test(&game.sim, &game.rules);
+    let building = frame.object(id).unwrap();
+    assert_eq!(building.owner(), enemy);
+    assert_eq!(
+        building.structure_art().unwrap().civilian_exterior,
+        Some(neutral)
+    );
+    assert!(!game.sim.fog().is_object_fogged(game.viewer, id));
+    game.run(4.2);
+    assert!(game.covers([20.5, 32.5]));
+    assert!(!game.coverage.contacts.contains_key(&id));
+    assert!(!game.coverage.sightings.contains_key(&id));
 }
 
 #[test]
