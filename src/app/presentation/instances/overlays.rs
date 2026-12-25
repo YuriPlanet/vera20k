@@ -2297,6 +2297,7 @@ mod tests {
             sim.entities(),
             None,
             &rules,
+            None,
         );
         let hidden = |fog: &FogState, kind, owner| {
             let flags = rules.overlay_registry().flags_by_name(kind).unwrap();
