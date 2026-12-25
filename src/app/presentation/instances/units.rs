@@ -2503,9 +2503,14 @@ fn ground_pose_with_angles(
     } else {
         (angles, None)
     };
-    (tunnel_tilt.is_some()
-        || matches!(slope, UnitRenderSlopeState::Transition { .. })
-        || crate::map::voxel_pose::voxel_tilt_applies(angles))
+    // The native three-frame ramp blend (`Drive::Process 0x004B0500` starting
+    // a `CDTimerClass` of 3, read by `0x004AF9B0` for
+    // `Drive::Draw_Matrix 0x004AFF60`) still runs in `unit_render_slope_state`
+    // and picks the settled atlas body through `stable_slope_for_key`. Only VERA
+    // used this transition to swap the whole hull onto a live VXL pose page,
+    // and that swap made a Drive hull jump entering/leaving a ramp in play.
+    // Leave Tunnel's dig tilt and rocking's tilt on the live pose path.
+    (tunnel_tilt.is_some() || crate::map::voxel_pose::voxel_tilt_applies(angles))
     .then_some(crate::render::vxl_raster::GroundPose {
         angles,
         tunnel_tilt,
