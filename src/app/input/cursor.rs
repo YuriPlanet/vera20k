@@ -851,16 +851,7 @@ impl<'a> ActionQuery<'a> {
             }
         }
         if let Some((id, feedback)) = best_id.and_then(|id| {
-            unforced_cell_attack_feedback(
-                sim,
-                id,
-                cell,
-                modifier,
-                selected.len(),
-                self.rules,
-                self.overlays,
-            )
-            .map(|feedback| (id, feedback))
+            unforced_cell_attack_feedback(self, id, cell).map(|feedback| (id, feedback))
         }) {
             return Some(self.foot_cell_shroud_feedback(id, cell).unwrap_or(feedback));
         }
@@ -973,25 +964,33 @@ pub fn terrain_object_feedback(
 ///
 /// [`Simulation::cell_attack_rung_admits`]: crate::sim::world::Simulation::cell_attack_rung_admits
 fn unforced_cell_attack_feedback(
-    sim: &crate::sim::world::Simulation,
+    query: &ActionQuery<'_>,
     id: u64,
     cell: (u16, u16),
-    modifier: crate::app::input::context_order::OrderModifier,
-    selected_count: usize,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
-    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) -> Option<CursorFeedbackKind> {
     use crate::app::input::context_order::OrderModifier;
+    let fog_viewer = query
+        .viewer
+        .filter(|_| query.mouse_over && !query.full_visibility);
     if matches!(
-        modifier,
+        query.modifier,
         OrderModifier::ForceFire | OrderModifier::GuardArea
-    ) || !sim.cell_attack_rung_admits(id, cell, rules?, overlay_registry)
+    ) || !query
+        .sim
+        .cell_attack_rung_admits(fog_viewer, id, cell, query.rules?, query.overlays)
     {
         return None;
     }
     let target = combat::TargetKind::Cell(cell.0, cell.1);
     // The arrow here is a healing Unit's AttackSupport, which stops the rungs.
-    match force_fire_feedback(sim, id, &target, selected_count, rules, overlay_registry)? {
+    match force_fire_feedback(
+        query.sim,
+        id,
+        &target,
+        query.selected.len(),
+        query.rules,
+        query.overlays,
+    )? {
         Some(
             feedback @ (CursorFeedbackKind::EnemyUnit
             | CursorFeedbackKind::EnemyOutOfRange
@@ -3081,6 +3080,56 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         // terrain and navigation through the shared component-arena owner.
         crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
         (sim, rules, tank)
+    }
+
+    #[test]
+    fn fogged_building_attack_cursor_is_for_tactical_hover_only() {
+        let (mut sim, rules, tank) = stationary_attack_fixture();
+        let viewer = sim.entities().get(tank).unwrap().owner();
+        let enemy = sim.interner_mut_for_test().intern("Enemy");
+        sim.session_mut_for_test()
+            .game_options_mut_for_test()
+            .fog_of_war = true;
+        let cell = (4, 2);
+        sim.fog_mut_for_test().insert_frozen_building(
+            viewer,
+            42,
+            vec![cell],
+            crate::sim::vision::FrozenBuilding {
+                owner: enemy,
+                location: crate::sim::components::DriveCoord {
+                    x: 1152,
+                    y: 640,
+                    z: 0,
+                },
+                level: 0,
+                visible: true,
+                records: Vec::new(),
+            },
+        );
+        let mut query = super::ActionQuery {
+            sim: &sim,
+            rules: Some(&rules),
+            overlays: None,
+            viewer: Some(viewer),
+            selected: &[tank],
+            modifier: crate::app::input::context_order::OrderModifier::Normal,
+            force_move_key: false,
+            force_fire_key: false,
+            order_mode: crate::app::types::OrderMode::Move,
+            planning: false,
+            mouse_over: true,
+            full_visibility: false,
+        };
+        assert!(matches!(
+            super::unforced_cell_attack_feedback(&query, tank, cell),
+            Some(CursorFeedbackKind::EnemyUnit | CursorFeedbackKind::EnemyOutOfRange)
+        ));
+        query.mouse_over = false;
+        assert!(super::unforced_cell_attack_feedback(&query, tank, cell).is_none());
+        query.mouse_over = true;
+        query.full_visibility = true;
+        assert!(super::unforced_cell_attack_feedback(&query, tank, cell).is_none());
     }
 
     #[test]
