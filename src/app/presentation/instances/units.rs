@@ -1046,7 +1046,19 @@ pub(crate) fn unit_visitor<'a>(
                     },
                 );
                 let aircraft_shadow = aircraft_draw_shadow(entity, object_type, terrain, &geometry);
-                let render_pose = geometry.pose;
+                let mut render_pose = geometry.pose;
+                // The array and its field share one bearing, independent of the hull.
+                let array = object_type
+                    .filter(|object| object.radar_arc < 360)
+                    .and_then(|_| {
+                        scene
+                            .presentation
+                            .radar_coverage()
+                            .array_pose(entity.stable_id())
+                    });
+                if let Some((bearing, _)) = array {
+                    render_pose.turret = bearing;
+                }
                 // A carried cargo is drawn at its Carryall's point, not culled by
                 // its own.
                 let anchor = unit_draw_anchor(
@@ -1281,8 +1293,24 @@ pub(crate) fn unit_visitor<'a>(
                         },
                     }
                 });
-                let (anim_frame, turret_frame) =
+                let (anim_frame, mut turret_frame) =
                     animation_frames_with(entity, model.body_frames, || model.turret_frames);
+                // Only an articulated radar opts into indexed elevation poses.
+                // Other turret animations keep their own frame counter.
+                if let Some((_, angle)) = array
+                    && let Some(count) = model.turret_frames.filter(|&n| n > 1)
+                    && let Some(hva) = rules
+                        .and_then(|r| r.loaded_voxel_model(type_str))
+                        .and_then(|m| m.auxiliary())
+                        .and_then(|part| part.hva())
+                    && hva.frame_count == count
+                    && hva
+                        .section_names
+                        .iter()
+                        .any(|name| name.eq_ignore_ascii_case("ELEVATION"))
+                {
+                    turret_frame = super::super::radar_coverage::elevation_frame(angle, count);
+                }
 
                 // Chrono teleport doesn't tint the unit — the visual effect is the
                 // WarpOut animation overlay; the unit itself stays fully opaque.
@@ -1586,6 +1614,7 @@ pub(crate) fn unit_visitor<'a>(
                             slope_blend: slope_blend_for_render_state(slope_state),
                             body_facing,
                             turret_facing: (turret_facing >> 8) as u8,
+                            radar: array,
                             barrel_pitch: crate::render::vxl_raster::voxel_facing_step_u16(
                                 barrel_elevation,
                             ) as i8

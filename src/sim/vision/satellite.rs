@@ -78,6 +78,19 @@ impl SatellitePass {
         })
     }
 
+    /// Screen-space diamond coordinates shared by the two radar projections.
+    /// A cell centre is one projected row below its northern corner.
+    pub fn projected(self) -> [f32; 6] {
+        [
+            self.front as f32 / SUBCELL as f32,
+            self.tail as f32 / SUBCELL as f32,
+            self.top as f32 + 0.5,
+            self.bottom as f32 + 1.5,
+            self.left as f32 - 0.5,
+            self.right as f32 + 0.5,
+        ]
+    }
+
     pub(super) fn illuminate(self, [width, height]: [u16; 2], light: &mut [u8]) {
         let lo = self.front.min(self.tail);
         let hi = self.front.max(self.tail);

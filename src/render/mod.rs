@@ -81,6 +81,7 @@ pub mod picture_stream;
 pub mod picture_zoom;
 pub mod pixel_fx_sparkles;
 pub mod radar;
+pub mod radar_coverage;
 pub mod radial_indicator;
 pub mod radiation_beam;
 pub mod retained_hud;

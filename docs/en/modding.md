@@ -42,12 +42,17 @@ Leave trucks on **Auto** to visit vehicles at 90% fuel or less, or select
 warning to select vehicles at 20% or less. Parked vehicles burn 30% of their
 cruising rate. An empty tank cuts speed to a quarter until a refill.
 
-Build an Allied War Factory and a Battle Lab to produce **Firefinder** for $900.
-This unarmed scout uses the same command panel as other vehicles.
+Build an Allied War Factory and a Battle Lab to produce **Skywarden** for $900.
+Keep your radar powered. Select the vehicle to steer its beam, adjust the arc
+or change its scan mode. Each pass refreshes radar contacts every four seconds.
+Extended uses a GLB model with a smoothly turning antenna. The standalone
+Skywarden mod keeps its voxel model.
 
-With **Fog of War** on, a powered Allied Spy Satellite Uplink reveals a
-different strip of terrain each game minute. Each spot stays visible for
-six seconds. Losing power interrupts the pass.
+Turn on **Fog of War** before starting the match and build a **Spy Satellite
+Uplink**. The satellite scans a different strip every game minute. The fog
+lifts for six seconds at each point. A faint blue tint on the minimap shows
+the area in view. Keep the base powered to receive the scan. With fog off,
+the uplink reveals the whole map as usual.
 
 Build a power plant, an Ore Refinery and an Airforce Command HQ. The **Treasury**
 then appears on the buildings tab. It costs $1,500, uses 25 power and has 750 HP
@@ -599,14 +604,26 @@ Needs=0.4.8
   `VERA.INI`, explains why and starts unmodded. Leave it out unless your mod depends on a
   newer engine feature.
 
-Mods can turn on the Unit Command Panel in `mod.ini`. It follows the selected
-mod even if you rename its folder. It defaults to off. An explicit
-`UnitCommandPanel` setting in `[VERA]` in `VERA.INI` takes precedence.
+Mods can opt into the same unit controls and local skirmish radar as Extended.
+Both default to off. These presentation defaults follow the selected mod even
+if its folder is renamed. Explicit settings under `[VERA]` in `VERA.INI` take
+precedence. A radar vehicle also needs `Radar=yes` on its unit type.
 
 ```ini
 [HUD]
 UnitCommandPanel=yes
+RadarCoverage=yes
 ```
+
+An unarmed radar vehicle with `Turret=yes` and `TurretSpins=no` can set
+`Radar.Arc=120` to use Skywarden’s directional controls. Its 120°, 90° and 60° arcs reach 30, 36 and 45 cells
+respectively. Range changes gradually as the arc adjusts. Radar buildings keep
+their 30-cell radius.
+
+Extended also sets `SpySatPasses=yes` under `[General]` in its rules INI.
+This applies to buildings with `SpySat=yes` in matches with Fog of War.
+The scan follows the match clock even when the local radar display is off.
+The setting defaults to off and campaigns retain their usual visibility rules.
 
 To use custom INI/catalog filenames, archive prefixes, or startup extension requirements, add
 loading sections (these fictional names show the format; your mod must supply the named files):

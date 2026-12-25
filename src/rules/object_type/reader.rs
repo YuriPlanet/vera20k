@@ -1262,6 +1262,10 @@ impl ObjectType {
             fuel_initial: section.read_int("Fuel.Initial", 100).clamp(0, 100) as u8,
             fuel_production: section.read_int("Fuel.Production", 0).clamp(0, 65535) as u16,
             fuel_well: section.read_bool("Fuel.Well", false),
+            radar_arc: match section.read_int("Radar.Arc", 360) {
+                arc @ 1..=359 => arc as u16,
+                _ => 360,
+            },
             radar_invisible: section.read_bool("RadarInvisible", false),
             radar_invisible_to_house: crate::rules::phobos_switch::phobos_read(|| {
                 // Phobos `Nullable<AffectedHouse>` (`allowNone=false`): every

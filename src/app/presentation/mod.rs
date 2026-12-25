@@ -45,6 +45,7 @@ pub mod per_factory_bar;
 pub(crate) mod placement_geometry;
 pub(crate) mod placement_preview;
 pub(crate) mod radial_indicators;
+pub mod radar_coverage;
 pub mod radiation_beams;
 pub mod render;
 pub mod render_pose;

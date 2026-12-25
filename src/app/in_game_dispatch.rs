@@ -441,6 +441,7 @@ fn left_up_branches(
     }
     let LeftUp::Radar {
         target,
+        contact,
         super_weapon,
         beacon,
     } = click
@@ -513,7 +514,11 @@ fn left_up_branches(
             target_lines,
             strings,
             sounds,
-            ContextOrderTarget::Radar(target),
+            if contact {
+                ContextOrderTarget::ContactCell(target.cell)
+            } else {
+                ContextOrderTarget::Radar(target)
+            },
             true,
         );
     }

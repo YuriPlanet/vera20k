@@ -15,7 +15,7 @@ flight.ini fuel.ini fuel-art.ini VFUEL.png vfuel.vxl vfuel.hva
 VFOIL.png VFOIL.mask.png VFOILMK.png VFOILMK.mask.png OILICON.png
 VTRDC.png VTRDC.mask.png VTRDCMK.png VTRDCMK.mask.png VTLIFT.png VTLIFT.mask.png
 TCICON.png
-vehicle.ini graphics.ini DXSGNL.png dxsgnl.vxl dxsgnl.hva dxsgnltur.vxl dxsgnltur.hva
+vehicle.ini graphics.ini DXSGNL.png Skywarden.glb Skywarden.mask.png
 """.split()) | frozenset(
     f"Q{index}.png" for index in range(122)
 ) | frozenset(

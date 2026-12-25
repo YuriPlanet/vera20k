@@ -342,6 +342,9 @@ pub fn render_game<S>(
     let vsh = sh / z;
 
     let world_camera = state.renderer.batch_renderer.camera_uniform();
+    // VERA's radar coverage, off by default. The minimap and the draw passes
+    // below read what it works out here.
+    crate::app::presentation::radar_coverage::present(state, times.radar_ms, world_camera);
 
     // Phase 1: Build game-world instances (terrain, overlays, entities).
     let phase1_started = render_started.map(|_| Instant::now());
@@ -354,7 +357,10 @@ pub fn render_game<S>(
         state.shell_rules,
         state.match_state.sim_runtime.rules(),
     );
-    let cursor_targets = state.match_state.as_view().cursor_targets(state.config, rules);
+    let cursor_targets = state
+        .match_state
+        .as_view()
+        .cursor_targets(state.config, rules);
     // A selected building is in the selection, so only its few members are
     // asked, not every record of the frame.
     let selected_building = state

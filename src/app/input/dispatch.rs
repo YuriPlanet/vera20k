@@ -156,6 +156,8 @@ pub enum LeftUp {
     /// ([`crate::app::input::radar`]).
     Radar {
         target: crate::render::radar::NativeRadarInputTarget,
+        /// The target cell is a radar estimate.
+        contact: bool,
         super_weapon: Option<crate::app::input::commands::PlaceAction<'static>>,
         /// VERA minimap beacons: the radar answered the beacon action
         /// ([`crate::app::input::radar::with_minimap_beacon`]).

@@ -1,9 +1,10 @@
 //! Common casing, recessed production portraits and switches. The same local
 //! rectangles drive input, both at the end of the strip and in a free window.
 use super::super::health_templates::HealthBand;
+use super::super::radar_coverage::{controls::Readout, steering::MAX_TILT};
 use super::super::sidebar_build::place_canvas_crop_in_slot;
 use super::selection::{Group, Portrait, Selection};
-use super::{Command, Face, Hit, Rect, Tint};
+use super::{Command, Face, Hit, KEYS, Key, Mode, Order, Rect, Tint};
 use crate::app::input::state::MatchInputState;
 use crate::render::batch::SpriteInstance;
 use crate::sim::world::{FlightLoad, FuelFlow};
@@ -79,6 +80,7 @@ impl Face<'_> {
         let primary = matches!(
             hit,
             Hit::Order(Command::Deploy | Command::Pack | Command::Fire | Command::Unload)
+                | Hit::Radar(Key::Order(Order::Scan))
         );
         let tones = if !enabled {
             DISABLED
@@ -135,7 +137,7 @@ impl Face<'_> {
             self.label(box_at(x + 2., y + nudge, w - 4., h), label, ink);
         } else {
             let cx = (x + w * 0.5).floor();
-            let up = hit == Hit::Toggle && !self.layout.expanded;
+            let up = hit == Hit::Radar(Key::Raise) || (hit == Hit::Toggle && !self.layout.expanded);
             let close = hit == Hit::Close;
             for j in 0..if close { 9 } else { 6 } {
                 let row = j as f32;
@@ -868,10 +870,89 @@ impl Face<'_> {
         }
     }
 
+    fn radar(&mut self, display: &Readout<'_>) {
+        let t = display.tracker;
+        let group = &display.group;
+        let l = self.layout;
+        let left = l.keys_left();
+        let right = l.width() - l.inset();
+        let span = right - left;
+        let pin = l.pin_rect();
+        self.soft_key(
+            pin,
+            Hit::Radar(Key::Pin),
+            self.hover,
+            if display.pinned { "Pinned" } else { "Pin map" },
+            display.pinned,
+            true,
+        );
+        let degrees = ((u32::from(t.bearing) + 8192) * 360 + 32768) / 65536 % 360;
+        let x = pin.x + pin.w + 1.;
+        self.label(
+            box_at(x, l.footer(), right - x, 21.),
+            &format!("{degrees:03}°"),
+            ACCENT,
+        );
+        if let Some((range, count)) = display.returns {
+            let y = (l.content_y() + l.order_y()) * 0.5;
+            self.fill(left, y - 2., span, 1., RULE);
+            self.label(
+                box_at(left, y, span * 0.5, 21.),
+                &format!("Range {range} cells"),
+                ICE,
+            );
+            self.label(
+                box_at(left + span * 0.5, y, span * 0.5, 21.),
+                &format!("Returns {count}"),
+                ORANGE,
+            );
+        }
+        if span >= 222. {
+            self.label(box_at(left, l.order_y(), 26., 21.), "Arc", ICE);
+            self.label(box_at(right - 134., l.order_y(), 32., 21.), "Tilt", ICE);
+        }
+        let width = match t.width {
+            Some(n) => format!("{n}°"),
+            None if group.count == 1 => format!("Auto {}°", t.degrees),
+            None => "Auto arc".to_owned(),
+        };
+        let tilt = format!("{}°", t.elevation);
+        let labels = [
+            "Auto",
+            "Spin",
+            "Forward",
+            "Hold",
+            "Scan once",
+            &width,
+            "",
+            &tilt,
+            "",
+        ];
+        for (i, action) in KEYS.into_iter().enumerate() {
+            let active = action == Hit::Radar(Key::Order(Order::Mode(t.mode)))
+                || (action == Hit::Radar(Key::Level) && t.tilt.is_some());
+            let enabled = match action {
+                Hit::Radar(Key::Order(Order::Scan)) => group.ready > 0,
+                Hit::Radar(Key::Raise) => t.tilt != Some(MAX_TILT),
+                Hit::Radar(Key::Lower) => t.tilt != Some(0),
+                _ => true,
+            };
+            self.soft_key(
+                l.action_rect(i),
+                action,
+                self.hover,
+                labels[i],
+                active,
+                enabled,
+            );
+        }
+    }
+
     pub(super) fn paint(
         &mut self,
         selection: &Selection,
         input: &MatchInputState,
+        readout: Option<Readout<'_>>,
         dragging: bool,
         page: &mut usize,
         order_page: &mut usize,
@@ -905,6 +986,36 @@ impl Face<'_> {
         }
         let g = &groups[0];
         self.identity(g);
+        if let Some(readout) = readout {
+            let group = &readout.group;
+            let status = match self.hover {
+                Some(Hit::Radar(Key::Order(Order::Mode(Mode::Auto)))) => "Auto track",
+                Some(Hit::Radar(Key::Order(Order::Mode(Mode::Forward)))) => "Follow hull",
+                Some(Hit::Radar(Key::Order(Order::Mode(Mode::Hold)))) => "Drag to aim",
+                Some(Hit::Radar(Key::Order(Order::Mode(Mode::Spin)))) => "Keep turning",
+                Some(Hit::Radar(Key::Order(Order::Scan))) if group.ready > 0 => "One full turn",
+                Some(Hit::Radar(Key::Width)) => "Change arc",
+                Some(Hit::Radar(Key::Pin)) if readout.pinned => "Unpin map",
+                Some(Hit::Radar(Key::Pin)) => "Pin coverage",
+                Some(Hit::Radar(Key::Level)) => "Auto tilt",
+                Some(Hit::Radar(Key::Raise)) => "Tilt up",
+                Some(Hit::Radar(Key::Lower)) => "Tilt down",
+                _ if group.air => "Air track",
+                _ => group.status(readout.tracker),
+            };
+            self.heading(
+                &g.portrait.name,
+                status,
+                if group.online < group.count {
+                    ORANGE
+                } else {
+                    GREEN
+                },
+                dragging,
+            );
+            self.radar(&readout);
+            return;
+        }
         if g.refinery {
             self.refinery(g, dragging);
             return;

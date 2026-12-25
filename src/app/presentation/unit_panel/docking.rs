@@ -369,6 +369,14 @@ impl Layout {
     pub(super) fn footer(self) -> f32 {
         self.height() - if self.expanded { 35. } else { 28. }
     }
+    pub(super) fn pin_rect(self) -> Rect {
+        self.radar_footer_key(1)
+    }
+    fn radar_footer_key(self, index: usize) -> Rect {
+        // Keep space at the right for the three-digit bearing.
+        let end = self.width() - self.inset() - 44.;
+        self.key_row(self.keys_left(), end, self.footer(), index, 2)
+    }
     pub(super) fn toggle_rect(self) -> Rect {
         Rect {
             x: self.width() - self.inset() - 48.,
@@ -396,6 +404,35 @@ impl Layout {
             w: edge(i + 1) - edge(i) - 2.,
             h: 21.,
         }
+    }
+
+    pub(super) fn action_rect(self, i: usize) -> Rect {
+        let left = self.keys_left();
+        let right = self.width() - self.inset();
+        let span = right - left;
+        let t = self.order_y();
+        let (x, y, w) = match i {
+            0..=3 => {
+                let marks = [0., 0.232, 0.454, 0.778, 1.];
+                let a = ((span + 2.) * marks[i]).round();
+                let b = ((span + 2.) * marks[i + 1]).round();
+                (left + a, self.content_y(), b - a - 2.)
+            }
+            4 => return self.radar_footer_key(0),
+            5 => {
+                let pad = if span >= 222. { 27. } else { 0. };
+                (
+                    left + pad,
+                    t,
+                    span - (if pad > 0. { 136. } else { 106. }) - pad,
+                )
+            }
+            6 => (right - 23., t, 23.),
+            7 => (right - 74., t, 49.),
+            8 => (right - 99., t, 23.),
+            _ => unreachable!(),
+        };
+        Rect { x, y, w, h: 21. }
     }
 
     pub(super) fn resize_hit(self, x: f32, y: f32) -> Option<Hit> {
