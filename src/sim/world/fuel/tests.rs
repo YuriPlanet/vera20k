@@ -1,7 +1,7 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 
-fn vehicle(id: u64, x: i32, cargo: bool, used: i64) -> Vehicle {
+pub(super) fn vehicle(id: u64, x: i32, cargo: bool, used: i64) -> Vehicle {
     let xy = [x * 256, 256];
     Vehicle {
         id,
@@ -303,6 +303,38 @@ fn a_large_station_serves_thousands_once_per_interval_even_when_overlapping() {
     let mut convoy: Vec<_> = (1..=5000).map(|id| vehicle(id, 10, false, FULL)).collect();
     distribute(&grid, &mut convoy);
     assert!(convoy.iter().all(|v| v.used == FULL - FULL / 24));
+}
+
+#[test]
+fn a_new_truck_shows_empty_cargo_before_the_first_fuel_pass() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    use vera20k_wasm_ext_abi::{VarDecl, Visibility};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=TRUCK\n[TRUCK]\nStrength=240\nSpeed=10\nFuel.Cargo=6\nFuel.Initial=0\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 42);
+    let id = sim
+        .spawn_object("TRUCK", "Americans", 12, 12, 0, &rules)
+        .unwrap();
+    let ty = sim
+        .object_type(sim.entities().get(id).unwrap().type_ref(), &rules)
+        .unwrap();
+    let vars = ["FuelUsed", "FuelPosition", "FuelPumping", "FuelSlow"].map(|name| VarDecl {
+        name: name.into(),
+        scope: VarScope::Object,
+        visibility: Visibility::Private,
+        default: 0,
+    });
+    sim.ext_modules_mut()
+        .declare_vars(std::iter::once((ModuleSource::Mod, vars.as_slice())));
+    let gauge = |sim: &Simulation| sim.fuel_readings().unwrap().read(id, ty).unwrap();
+    assert_eq!((gauge(&sim).level, gauge(&sim).remaining), (0, 0));
+    let mut truck = vehicle(id, 12, true, 5 * FULL);
+    truck.old_position = 0;
+    truck.old_used = 0;
+    sim.commit_fuel(Keys::bind(sim.ext_modules.vars()).unwrap(), truck);
+    assert_eq!(gauge(&sim).remaining, 10);
 }
 
 #[test]

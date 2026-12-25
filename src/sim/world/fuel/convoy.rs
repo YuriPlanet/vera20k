@@ -90,12 +90,36 @@ fn squared(a: Cell, b: Cell) -> i64 {
 struct Request {
     client: u64,
     at: Cell,
+    layer: MovementLayer,
     missing: i64,
     forecast: bool,
     claimed: bool,
 }
 
 impl Request {
+    // Match the hose's layer check even when the two vehicles already
+    // look adjacent in map coordinates. A stop underneath a bridge cannot
+    // serve its deck. Skip an unreachable call and try the next vehicle.
+    fn service_stop(
+        &self,
+        from: Cell,
+        layer: MovementLayer,
+        pending: Option<Cell>,
+        clear: impl Fn(Cell, MovementLayer) -> bool,
+    ) -> Option<Cell> {
+        if layer == self.layer && alongside(from, self.at) {
+            return Some(from);
+        }
+        let available = |p| p != from && clear(p, self.layer);
+        if let Some(goal) = pending
+            && alongside(goal, self.at)
+            && available(goal)
+        {
+            return Some(goal);
+        }
+        approach(from, self.at, available)
+    }
+
     fn rank(&self, from: Cell, previous: i64) -> (u8, bool, i64, u64) {
         // Keep a truck committed unless a more urgent call comes in.
         let priority = if self.missing >= FULL * 4 / 5 {
@@ -157,7 +181,7 @@ fn rendezvous(at: Cell, to: Cell, range: u16, used: i64) -> Option<Cell> {
 // trucks may work the same column but should never chase the same vehicle.
 fn requests(
     vehicles: &[Vehicle],
-    mut forecast: impl FnMut(&Vehicle) -> Option<Cell>,
+    mut forecast: impl FnMut(&Vehicle) -> Option<(Cell, MovementLayer)>,
 ) -> BTreeMap<InternedId, Vec<Request>> {
     let mut result = BTreeMap::new();
     for v in vehicles {
@@ -165,8 +189,11 @@ fn requests(
             continue;
         }
         let meeting = forecast(v);
-        let Some(at) = meeting.or_else(|| (v.used >= TOP_UP).then(|| cell(v.xy))) else {
-            continue;
+        let (at, layer) = match meeting {
+            Some(stop) => stop,
+            None if v.used < TOP_UP => continue,
+            None if v.on_bridge => (cell(v.xy), MovementLayer::Bridge),
+            None => (cell(v.xy), MovementLayer::Ground),
         };
         result
             .entry(v.owner)
@@ -174,6 +201,7 @@ fn requests(
             .push(Request {
                 client: v.id,
                 at,
+                layer,
                 missing: v.used,
                 forecast: meeting.is_some(),
                 claimed: false,
@@ -270,20 +298,14 @@ impl Simulation {
         true
     }
 
-    fn can_stage(&self, truck: &Truck, (x, y): Cell) -> bool {
-        self.path_grid().is_some_and(|grid| grid.is_walkable(x, y))
-            && self
-                .substrate
-                .occupancy
-                .is_empty_on_layer(x, y, MovementLayer::Ground)
+    fn can_stage(&self, truck: &Truck, (x, y): Cell, layer: MovementLayer) -> bool {
+        self.path_grid().is_some_and(|grid| {
+            grid.is_walkable_on_layer(x, y, layer)
+                && (layer != MovementLayer::Bridge
+                    || grid.cell(x, y).is_some_and(|c| c.bridge_structural))
+        }) && self.substrate.occupancy.is_empty_on_layer(x, y, layer)
             && self.map.zone_grid.as_ref().is_none_or(|zones| {
-                zones.can_reach(
-                    truck.zone,
-                    truck.at,
-                    truck.layer,
-                    (x, y),
-                    MovementLayer::Ground,
-                )
+                zones.can_reach(truck.zone, truck.at, truck.layer, (x, y), layer)
             })
     }
 
@@ -410,7 +432,13 @@ impl Simulation {
             };
             let ty = self.interner.object_type(entity.type_ref(), rules)?;
             let range = super::scaled_range(ty.fuel_range, bounds);
-            rendezvous(cell(v.xy), (rx, ry), range, v.used)
+            let at = rendezvous(cell(v.xy), (rx, ry), range, v.used)?;
+            let layer = if self.path_grid()?.cell(at.0, at.1)?.bridge_structural {
+                MovementLayer::Bridge
+            } else {
+                MovementLayer::Ground
+            };
+            Some((at, layer))
         });
         let pumps = Self::supply_points(sites);
         // Preserve claims already on the road, then assign the fullest
@@ -436,7 +464,8 @@ impl Simulation {
             let offering = v.signal == FuelFlow::Supplying;
             let needs = jobs.entry(v.owner).or_default();
             let local = pumps.get(&v.owner).map_or(&[][..], Vec::as_slice);
-            let clear = |p: Cell| !stops.contains(&p) && self.can_stage(&t, p);
+            let clear = |p: Cell, layer| !stops.contains(&p) && self.can_stage(&t, p, layer);
+            let ground_free = |p| clear(p, MovementLayer::Ground);
             // When stock is available a truck loads in at most 12 bursts.
             // If production is the bottleneck, a partial load can leave early.
             let wait_for_cargo = filling
@@ -464,7 +493,7 @@ impl Simulation {
                 let mut points: Vec<_> = local.iter().collect();
                 points.sort_by_key(|p| (p.stock < FULL / 2, squared(t.at, p.at), p.at));
                 for pump in points {
-                    if clear(pump.at) {
+                    if ground_free(pump.at) {
                         route.client = 0;
                         next = Some((pump.at, true));
                         break;
@@ -474,23 +503,13 @@ impl Simulation {
 
             if !wait && next.is_none() && remaining > 0 {
                 let mut best = None;
+                let pending = prev.goal().filter(|_| t.own_move && prev.drive > 0);
                 for (i, r) in needs.iter().enumerate().filter(|(_, r)| !r.claimed) {
                     let rank = r.rank(t.at, prev.client);
                     if best.as_ref().is_some_and(|(k, _, _)| *k <= rank) {
                         continue;
                     }
-                    let target = if alongside(t.at, r.at) {
-                        Some(t.at)
-                    } else if let Some(goal) = prev.goal()
-                        && t.own_move
-                        && prev.drive > 0
-                        && alongside(goal, r.at)
-                        && !stops.contains(&goal)
-                    {
-                        Some(goal)
-                    } else {
-                        approach(t.at, r.at, clear)
-                    };
+                    let target = r.service_stop(t.at, t.layer, pending, clear);
                     if let Some(target) = target {
                         best = Some((rank, i, target));
                     }
@@ -514,8 +533,9 @@ impl Simulation {
                 && v.signal == FuelFlow::Docked
                 && needs.is_empty()
                 && waiting.contains(&v.owner)
-                && let Some(exit) =
-                    approach(t.at, t.at, |p| !local.iter().any(|s| s.at == p) && clear(p))
+                && let Some(exit) = approach(t.at, t.at, |p| {
+                    !local.iter().any(|s| s.at == p) && ground_free(p)
+                })
             {
                 next = Some((exit, true));
             }
@@ -614,6 +634,7 @@ mod tests {
             .map(|client| Request {
                 client,
                 at: (30, 40),
+                layer: MovementLayer::Ground,
                 missing: 0,
                 forecast: true,
                 claimed: false,
@@ -631,6 +652,38 @@ mod tests {
         assert_eq!(departure_load(&requests, capacity), FULL / 2);
         requests[0].claimed = true;
         assert_eq!(departure_load(&requests, capacity), capacity);
+    }
+
+    #[test]
+    fn a_ground_truck_leaves_a_blocked_bridge_call_for_an_accessible_client() {
+        use MovementLayer::{Bridge, Ground};
+        let mut deck = super::super::tests::vehicle(1, 9, false, FULL);
+        deck.on_bridge = true;
+        let ground = super::super::tests::vehicle(2, 13, false, TOP_UP);
+        let owner = deck.owner;
+        let jobs = requests(&[deck, ground], |_| None);
+        let clients = &jobs[&owner];
+        let from = (8, 1);
+        let old_goal = Some((9, 2));
+        let available = |_, layer| layer == Ground;
+        assert_eq!(
+            clients[0].service_stop(from, Ground, old_goal, available),
+            None
+        );
+        let reachable = clients.iter().find_map(|r| {
+            r.service_stop(from, Ground, old_goal, available)
+                .map(|p| (r.client, p))
+        });
+        assert_eq!(reachable, Some((2, (12, 1))));
+        assert_eq!(
+            clients[0].service_stop(from, Bridge, None, |_, _| false),
+            Some(from)
+        );
+        assert_eq!(
+            clients[0].service_stop(from, Ground, None, |p, layer| layer == Bridge
+                && p == (10, 1)),
+            Some((10, 1))
+        );
     }
 
     #[test]
@@ -666,7 +719,9 @@ mod tests {
         assert_eq!((first[0].client, first[1].client), (9, 2));
         assert!(first[1].rank((0, 0), 0) < first[0].rank((0, 0), 0));
         assert_eq!(jobs[&InternedId::from_index(2)][0].client, 3);
-        let forecast = requests(&units, |v| (v.id == 4).then_some((90, 15)));
+        let forecast = requests(&units, |v| {
+            (v.id == 4).then_some(((90, 15), MovementLayer::Ground))
+        });
         assert_eq!(forecast[&InternedId::from_index(3)][0].at, (90, 15));
     }
 }

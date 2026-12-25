@@ -61,6 +61,12 @@ fn capacity(ty: &ObjectType) -> i64 {
     FULL * i64::from(ty.fuel_cargo.max(1))
 }
 
+// Before the first service pass the mod's usage counter is still zero.
+// Display and charge the same initial amount, including an empty truck.
+fn initial_usage(ty: &ObjectType) -> i64 {
+    capacity(ty) * i64::from(100 - ty.fuel_initial) / 100
+}
+
 fn location([x, y]: [i32; 2]) -> i64 {
     (i64::from(x) << 32) | i64::from(y as u32)
 }
@@ -399,7 +405,12 @@ impl FuelReadings<'_> {
         let amount = if ty.fuel_production != 0 {
             read(self.keys.stock?).clamp(0, cap)
         } else {
-            cap - read(self.keys.used).clamp(0, cap)
+            let initial = if read(self.keys.position) == 0 {
+                initial_usage(ty)
+            } else {
+                0
+            };
+            cap - (read(self.keys.used).clamp(0, cap) + initial).min(cap)
         };
         let cargo = ty.fuel_cargo > 0;
         let remaining = if cargo {
@@ -627,7 +638,7 @@ impl Simulation {
             let old_used = read(keys.used);
             let cap = capacity(ty);
             let debit = if old_position == 0 {
-                cap * i64::from(100 - ty.fuel_initial) / 100
+                initial_usage(ty)
             } else if cargo {
                 0
             } else {
