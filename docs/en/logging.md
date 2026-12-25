@@ -38,10 +38,9 @@ VERA20k folder (the working directory, or the app's data folder on Android):
   launch; expired `capture-*` and `map-picture-*` crash directories are removed
   by a later main-game or capture launch.
 - `logs/session.json` and `logs/crashes/<run>/` — the current session marker
-  and crash reports (`report.txt`, `meta.json`, `ra2-tail.log`, minidump on
-  Windows where available, plus `hang-<n>.txt` and a Windows `hang-<n>.dmp`
-  after a hang). A session that did not exit cleanly is reported on the next
-  start.
+  and crash reports (`report.txt`, `meta.json`, `ra2-tail.log`, `minidump.dmp`
+  where available, plus `hang-<n>.txt` and a Windows `hang-<n>.dmp` after a
+  hang). A session that did not exit cleanly is reported on the next start.
 
 ## Native crash capture
 
@@ -100,14 +99,24 @@ capture.
 On Linux, macOS and Android, `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE` and
 `SIGABRT` are recorded by a signal handler in
 `logs/crashes/<run>/signal.txt` (signal number, `si_code`, address and thread
-id), then the process exits non-zero; no minidump is produced. Linux also
-records the x86_64 `rip`/`rsp`/`rbp` registers and the main executable's
-`image_bias`: subtract `image_bias` from `rip` before passing it to `addr2line`
-or `llvm-symbolizer` on a PIE build. After recording the report the handler
-exits directly with `128 + signal`, so these caught signals do not go through
-the system's default core-dump path; use an external debugger (for example
-`gdb` catching the signal and running `gcore`) when a full memory dump is
-needed.
+id), then the process exits non-zero. At startup the handler arms a pre-built
+minidump template (`minidump.tmp`) with the system info, module list (from
+`/proc/self/maps` on Linux/Android or dyld on macOS) and one thread entry. On
+a fatal signal the async-signal-safe handler patches only the exception stream,
+thread id and x64 or arm64 register context with `pwrite`, syncs the file and
+renames it to `logs/crashes/<run>/minidump.dmp`; `report.txt` then records
+`dump_status=ok (minidump.dmp)`, or `failed` / `unavailable` if arming, writing
+or renaming failed. Signals map to Windows exception codes (`0xC0000005`
+access violation, `0xC0000006` in-page error, `0xC000001D` illegal instruction,
+`0xC0000094` integer divide by zero, `0xC0000409` fail-fast). A clean exit
+removes the unused `minidump.tmp`. The dump has no stack memory or other
+threads; use an external debugger (for example `gdb` catching the signal and
+running `gcore`) when a full memory dump is needed. `signal.txt` also records
+the x64 or arm64 registers, and on Linux the main executable's `image_bias`:
+subtract `image_bias` from `rip` before passing it to `addr2line` or
+`llvm-symbolizer` on a PIE build. After recording the report the handler exits
+directly with `128 + signal`, so these caught signals do not go through the
+system's default core-dump path.
 
 Outside the Windows native crash window, a fatal error or startup failure shows
 an error dialog with the log and crash directory paths and asks whether to
@@ -257,10 +266,11 @@ vera20k --crash-summary <crash-dir | dump-file>
 with a message on stderr for a missing path, bad option or malformed dump. For
 a crash directory it lists the files, the key `report.txt` / `hang-<n>.txt`
 status lines (`status`, `event`, `kind`, `stalled_s`, `dump_status`, crash
-`code`/`addr`/`tid`) and a summary of every `.dmp` in it. For a Windows
-minidump it reads the MDMP header, exception stream, x64 `rip`/`rsp`/`rbp`
-context and module list without a debugger, then reports the exception code,
-address, thread id and `crash_location` as `module.dll+0xOFFSET`. Helper-written
+`code`/`addr`/`tid`) and a summary of every `.dmp` in it. For a minidump
+(Windows or Unix) it reads the MDMP header, system architecture, exception
+stream, x64 or arm64 register context and module list without a debugger, then
+reports the exception code, address, thread id and `crash_location` as
+`module.dll+0xOFFSET`. Helper-written
 crash dumps may have no exception stream; in directory mode the summary then
 takes `code`/`addr`/`tid` from `report.txt`'s `event=native-crash` line, notes
 that source, and still resolves the address against the dump's modules. A hang

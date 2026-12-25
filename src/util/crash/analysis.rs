@@ -1,6 +1,7 @@
 //! `--crash-summary`: local, read-only summary of a crash directory or a
-//! Windows minidump. Parses the dump header, exception record, x64 context and
-//! module list without external debugger helpers or dependencies.
+//! minidump. Parses the dump header, system info, exception record, x64 or
+//! arm64 context and the module list without external debugger helpers or
+//! dependencies.
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -10,7 +11,11 @@ use std::path::{Path, PathBuf};
 const MDMP_SIGNATURE: u32 = 0x504d_444d;
 const STREAM_MODULE_LIST: u32 = 4;
 const STREAM_EXCEPTION: u32 = 6;
+const STREAM_SYSTEM_INFO: u32 = 7;
+const PROCESSOR_ARCHITECTURE_AMD64: u16 = 9;
+const PROCESSOR_ARCHITECTURE_ARM64: u16 = 12;
 const CONTEXT_AMD64: u32 = 0x0010_0000;
+const CONTEXT_ARM64: u32 = 0x0040_0000;
 const MAX_MODULES: usize = 4096;
 const MAX_MODULE_NAME_BYTES: usize = 4096;
 const MAX_REPORT_BYTES: u64 = 256 * 1024;
@@ -257,16 +262,27 @@ fn summarize_dump_bytes_with_hint(
         "minidump: streams={} flags=0x{:X} timestamp={}\n",
         dump.stream_count, dump.flags, dump.timestamp
     ));
+    if let Some(architecture) = dump.processor_arch {
+        out.push_str(&format!(
+            "architecture: {}\n",
+            architecture_name(architecture)
+        ));
+    }
     if let Some(exception) = &dump.exception {
         out.push_str(&format!(
             "exception: code=0x{:08X} address=0x{:X} tid={}\n",
             exception.code, exception.address, exception.thread_id
         ));
-        if let Some(registers) = &exception.registers {
-            out.push_str(&format!(
+        match &exception.registers {
+            Some(Registers::X64(registers)) => out.push_str(&format!(
                 "registers: rip=0x{:X} rsp=0x{:X} rbp=0x{:X}\n",
                 registers.rip, registers.rsp, registers.rbp
-            ));
+            )),
+            Some(Registers::Arm64(registers)) => out.push_str(&format!(
+                "registers: pc=0x{:X} sp=0x{:X} lr=0x{:X} fp=0x{:X}\n",
+                registers.pc, registers.sp, registers.lr, registers.fp
+            )),
+            None => {}
         }
     } else if let Some(fault) = report_fault {
         let thread = fault
@@ -309,11 +325,21 @@ pub fn summarize_dump_bytes(data: &[u8]) -> Result<String, String> {
     summarize_dump_bytes_with_hint(data, None)
 }
 
+fn architecture_name(architecture: u16) -> String {
+    match architecture {
+        PROCESSOR_ARCHITECTURE_AMD64 => "x86_64".to_owned(),
+        PROCESSOR_ARCHITECTURE_ARM64 => "arm64".to_owned(),
+        0 => "unknown".to_owned(),
+        other => format!("unknown ({other})"),
+    }
+}
+
 #[derive(Debug)]
 struct MinidumpSummary {
     stream_count: u32,
     flags: u64,
     timestamp: u32,
+    processor_arch: Option<u16>,
     modules: Vec<ModuleInfo>,
     exception: Option<ExceptionInfo>,
 }
@@ -336,7 +362,13 @@ struct ExceptionInfo {
     code: u32,
     address: u64,
     thread_id: u32,
-    registers: Option<X64Registers>,
+    registers: Option<Registers>,
+}
+
+#[derive(Debug)]
+enum Registers {
+    X64(X64Registers),
+    Arm64(Arm64Registers),
 }
 
 #[derive(Debug)]
@@ -344,6 +376,14 @@ struct X64Registers {
     rip: u64,
     rsp: u64,
     rbp: u64,
+}
+
+#[derive(Debug)]
+struct Arm64Registers {
+    pc: u64,
+    sp: u64,
+    lr: u64,
+    fp: u64,
 }
 
 fn parse_minidump(data: &[u8]) -> Result<MinidumpSummary, String> {
@@ -369,6 +409,7 @@ fn parse_minidump(data: &[u8]) -> Result<MinidumpSummary, String> {
 
     let mut modules_rva = None;
     let mut exception_rva = None;
+    let mut system_info_rva = None;
     for index in 0..usize::try_from(stream_count).unwrap_or(0) {
         let entry = slice_at(directory, index * 12, 12)
             .ok_or_else(|| "stream directory entry is truncated".to_owned())?;
@@ -378,21 +419,28 @@ fn parse_minidump(data: &[u8]) -> Result<MinidumpSummary, String> {
             modules_rva = Some(rva);
         } else if stream_type == STREAM_EXCEPTION && exception_rva.is_none() {
             exception_rva = Some(rva);
+        } else if stream_type == STREAM_SYSTEM_INFO && system_info_rva.is_none() {
+            system_info_rva = Some(rva);
         }
     }
 
+    let processor_arch = system_info_rva.and_then(|rva| {
+        let start = usize::try_from(rva).ok()?;
+        read_u16(data, start)
+    });
     let modules = match modules_rva {
         Some(rva) => parse_modules(data, rva)?,
         None => Vec::new(),
     };
     let exception = match exception_rva {
-        Some(rva) => parse_exception(data, rva),
+        Some(rva) => parse_exception(data, rva, processor_arch),
         None => None,
     };
     Ok(MinidumpSummary {
         stream_count,
         flags,
         timestamp,
+        processor_arch,
         modules,
         exception,
     })
@@ -442,7 +490,11 @@ fn read_module_name(data: &[u8], string_rva: u32) -> Option<String> {
     Some(name.to_owned())
 }
 
-fn parse_exception(data: &[u8], stream_rva: u32) -> Option<ExceptionInfo> {
+fn parse_exception(
+    data: &[u8],
+    stream_rva: u32,
+    processor_arch: Option<u16>,
+) -> Option<ExceptionInfo> {
     let start = usize::try_from(stream_rva).ok()?;
     let stream = slice_at(data, start, 168)?;
     let thread_id = read_u32(stream, 0)?;
@@ -451,15 +503,7 @@ fn parse_exception(data: &[u8], stream_rva: u32) -> Option<ExceptionInfo> {
     let context_size = usize::try_from(read_u32(stream, 160)?).ok()?;
     let context_rva = usize::try_from(read_u32(stream, 164)?).ok()?;
     let context = slice_at(data, context_rva, context_size)?;
-    let registers = if context_size >= 0x100 && read_u32(context, 0x30) == Some(CONTEXT_AMD64) {
-        Some(X64Registers {
-            rsp: read_u64(context, 0x98)?,
-            rbp: read_u64(context, 0xa0)?,
-            rip: read_u64(context, 0xf8)?,
-        })
-    } else {
-        None
-    };
+    let registers = parse_context_registers(context, processor_arch);
     Some(ExceptionInfo {
         code,
         address,
@@ -468,9 +512,44 @@ fn parse_exception(data: &[u8], stream_rva: u32) -> Option<ExceptionInfo> {
     })
 }
 
+fn parse_context_registers(context: &[u8], processor_arch: Option<u16>) -> Option<Registers> {
+    let arm64 = processor_arch == Some(PROCESSOR_ARCHITECTURE_ARM64)
+        || (processor_arch.is_none()
+            && read_u32(context, 0).is_some_and(|flags| flags & CONTEXT_ARM64 != 0));
+    if arm64 {
+        if context.len() < 0x110 {
+            return None;
+        }
+        return Some(Registers::Arm64(Arm64Registers {
+            fp: read_u64(context, 0xf0)?,
+            lr: read_u64(context, 0xf8)?,
+            sp: read_u64(context, 0x100)?,
+            pc: read_u64(context, 0x108)?,
+        }));
+    }
+    if processor_arch.is_some_and(|arch| arch != PROCESSOR_ARCHITECTURE_AMD64) {
+        return None;
+    }
+    if context.len() < 0x100
+        || read_u32(context, 0x30).is_none_or(|flags| flags & CONTEXT_AMD64 == 0)
+    {
+        return None;
+    }
+    Some(Registers::X64(X64Registers {
+        rsp: read_u64(context, 0x98)?,
+        rbp: read_u64(context, 0xa0)?,
+        rip: read_u64(context, 0xf8)?,
+    }))
+}
+
 fn slice_at(data: &[u8], offset: usize, len: usize) -> Option<&[u8]> {
     let end = offset.checked_add(len)?;
     data.get(offset..end)
+}
+
+fn read_u16(data: &[u8], offset: usize) -> Option<u16> {
+    let bytes = slice_at(data, offset, 2)?;
+    Some(u16::from_le_bytes([bytes[0], bytes[1]]))
 }
 
 fn read_u32(data: &[u8], offset: usize) -> Option<u32> {

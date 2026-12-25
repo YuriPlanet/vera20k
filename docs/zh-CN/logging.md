@@ -29,7 +29,7 @@ VERA20k 每次运行写一份当前日志。桌面版与 Android 位于 VERA20k 
   一次启动中清理；超过 7 天的 `capture-*` 与 `map-picture-*` 崩溃目录会在之后的
   主游戏或捕获启动中清理。
 - `logs/session.json` 与 `logs/crashes/<run>/` —— 本次会话标记和崩溃报告
-  （`report.txt`、`meta.json`、`ra2-tail.log`，Windows 可用时还有 minidump；
+  （`report.txt`、`meta.json`、`ra2-tail.log`，可用时还有 `minidump.dmp`；
   卡死时另有 `hang-<n>.txt` 与 Windows 转储 `hang-<n>.dmp`）。
   上次未正常退出的会话会在下次启动时报告。
 
@@ -72,11 +72,20 @@ Windows 交互式启动时，辅助进程写完 `hang-<n>.txt` 与 `hang-<n>.dmp
 
 Linux、macOS 与 Android 上，`SIGSEGV`、`SIGBUS`、`SIGILL`、`SIGFPE` 与 `SIGABRT`
 由信号处理器写入 `logs/crashes/<run>/signal.txt`（包含信号编号、`si_code`、
-地址与线程号），随后进程以非零状态退出；不生成 minidump。Linux 还会记录
-x86_64 的 `rip`/`rsp`/`rbp` 等寄存器和主程序加载偏移 `image_bias`；对 PIE
-构建用 `addr2line`/`llvm-symbolizer` 解析 `rip` 前先减去 `image_bias`。信号处理器
-记录后直接以 `128+signal` 退出，因此这些已捕获的信号不会再走系统的默认 core dump
-流程；需要完整内存转储时请使用外部调试器（例如 gdb 捕获信号后 `gcore`）。
+地址与线程号），随后进程以非零状态退出。启动时会在崩溃目录预写一份 minidump
+模板 `minidump.tmp`，其中包含系统信息、模块列表（Linux/Android 读取
+`/proc/self/maps`，macOS 读取 dyld 镜像）和一个线程条目。致命信号到来时，
+保持异步信号安全的处理器只用 `pwrite` 修补异常流、线程号和 x64 或 arm64 寄存器
+上下文，同步文件后重命名为 `logs/crashes/<run>/minidump.dmp`；`report.txt` 随后
+记录 `dump_status=ok (minidump.dmp)`，若模板准备、写入或重命名失败则记为
+`failed` / `unavailable`。信号映射为 Windows 异常码（`0xC0000005` 访问冲突、
+`0xC0000006` 页内错误、`0xC000001D` 非法指令、`0xC0000094` 整数除零、
+`0xC0000409` fail-fast）。正常退出会删除未使用的 `minidump.tmp`。该转储不含
+栈内存和其他线程；需要完整内存转储时请使用外部调试器（例如 gdb 捕获信号后
+`gcore`）。`signal.txt` 还会记录 x64 或 arm64 寄存器和 Linux 主程序加载偏移
+`image_bias`；对 PIE 构建用 `addr2line`/`llvm-symbolizer` 解析 `rip` 前先减去
+`image_bias`。信号处理器记录后直接以 `128+signal` 退出，因此这些已捕获的信号
+不会再走系统的默认 core dump 流程。
 
 除 Windows 原生崩溃窗口外，发生致命错误或启动失败时，错误对话框会直接显示日志与
 崩溃目录的路径，并询问是否立即导出一份诊断包；选择导出后会显示诊断包保存路径。
@@ -201,8 +210,8 @@ vera20k --crash-summary <崩溃目录 | dmp 文件>
 损坏时在 stderr 说明并以非零状态退出。传入崩溃目录时，它列出目录文件、`report.txt`
 与 `hang-<n>.txt` 的关键状态行（`status`、`event`、`kind`、`stalled_s`、
 `dump_status` 及崩溃 `code`/`addr`/`tid`），并摘要目录中的每个 `.dmp`。传入
-Windows minidump 时，它不依赖调试器，直接读取 MDMP 头、异常流、x64 的
-`rip`/`rsp`/`rbp` 上下文与模块列表，输出异常码、地址、线程号，以及
+minidump（Windows 或 Unix）时，它不依赖调试器，直接读取 MDMP 头、系统架构、
+异常流、x64 或 arm64 寄存器上下文与模块列表，输出异常码、地址、线程号，以及
 `module.dll+0xOFFSET` 形式的 `crash_location`。辅助进程写的崩溃转储可能没有异常
 流，此时目录模式会从 `report.txt` 的 `event=native-crash` 行读取 `code`/`addr`/`tid`
 并注明来源，仍会用转储的模块列表解析地址。卡死转储没有异常流，会标注为活动进程

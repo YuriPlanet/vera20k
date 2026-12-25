@@ -12,6 +12,8 @@ mod tail;
 
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub mod analysis;
+#[cfg(any(unix, test))]
+pub mod minidump;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
@@ -704,6 +706,10 @@ impl Runtime {
         {
             return;
         }
+        // A normal exit must not leave the armed minidump template behind;
+        // after this point a late fatal signal reports dump_status=unavailable.
+        #[cfg(unix)]
+        unix::discard_pending_dump();
         self.write_session(true);
         // Record the clean exit in this run's report so diagnostics exported
         // after the game closes do not show it as still running. A panic
