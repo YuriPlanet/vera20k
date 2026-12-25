@@ -18,6 +18,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::thread::ThreadId;
 
+#[cfg(target_os = "windows")]
+mod native_crash;
+
 /// Whether a fatal failure may wait on a click; see [`enable_fatal_messages`].
 static FATAL_MESSAGES: AtomicBool = AtomicBool::new(false);
 /// Set by the first fatal message, so a panic that brings down a second thread
@@ -142,6 +145,269 @@ fn crash_message(
         crate::i18n::tr("VERA:CrashTitle"),
         crate::i18n::tr_fill("VERA:CrashText", &[("panic", &what), ("log", &log_note())]),
     )
+}
+
+/// Show the crash box from the pre-started Windows crash helper after it
+/// wrote the minidump. The helper is a separate process started at launch, so
+/// the crashing game's exception handler never creates a window or waits for a
+/// click. Only an interactive launch asks the helper to call this.
+#[cfg(target_os = "windows")]
+pub fn report_native_crash(info: &crate::util::crash::CrashDialogInfo) {
+    crate::i18n::init(None, None);
+    if crate::util::observability::with_user_modal(|| native_crash::show(info)) {
+        return;
+    }
+    let (title, message) = native_crash_message(info);
+    if ask_export(
+        &title,
+        &message,
+        &crate::i18n::tr("VERA:DiagnosticsExportPrompt"),
+        &crate::i18n::tr("VERA:DiagnosticsExportAction"),
+        &crate::i18n::tr("VERA:DiagnosticsExportClose"),
+    ) {
+        let (title, message) =
+            export_result_message(crate::util::diagnostics::export_runtime_diagnostics());
+        show_error(&title, &message);
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub fn report_native_hang(info: &crate::util::crash::HangDialogInfo) {
+    let thread_info = info.clone();
+    let spawned = std::thread::Builder::new()
+        .name("hang-dialog".to_owned())
+        .spawn(move || {
+            crate::i18n::init(None, None);
+            let _ = native_crash::show_hang(&thread_info);
+        });
+    if spawned.is_err() {
+        // The helper process cannot recover from a failed thread spawn; show
+        // the window inline rather than dropping the only player-visible
+        // notice, even though it delays the next dump request.
+        crate::i18n::init(None, None);
+        let _ = native_crash::show_hang(info);
+    }
+}
+
+fn native_crash_message(info: &crate::util::crash::CrashDialogInfo) -> (String, String) {
+    let details = format!(
+        "code=0x{:08X} addr=0x{:X} tid={}",
+        info.exception_code, info.exception_address, info.thread_id
+    );
+    let crash_dir = crate::i18n::tr_fill(
+        "VERA:DiagnosticsDirectory",
+        &[("path", &info.crash_dir.display().to_string())],
+    );
+    (
+        crate::i18n::tr("VERA:CrashTitle"),
+        crate::i18n::tr_fill(
+            "VERA:CrashText",
+            &[("panic", &details), ("log", &crash_dir)],
+        ),
+    )
+}
+
+/// Everything the native crash window draws in its initial state, read before
+/// the window exists so the window procedure never touches the language table.
+#[cfg(target_os = "windows")]
+struct NativeCrashText {
+    heading: String,
+    subtitle: String,
+    error_type_label: String,
+    address_label: String,
+    thread_label: String,
+    dump_label: String,
+    dir_label: String,
+    error_type: String,
+    address: String,
+    thread_id: String,
+    dump_name: String,
+    dump_size: Option<String>,
+    crash_dir_parent: String,
+    crash_dir_leaf: String,
+    copy: String,
+    copied: String,
+    open_crash_dir: String,
+    privacy: String,
+    export_action: String,
+    close: String,
+}
+
+#[cfg(target_os = "windows")]
+fn native_crash_text(info: &crate::util::crash::CrashDialogInfo) -> NativeCrashText {
+    let (dump_name, dump_size) = native_dump_display(info);
+    let (crash_dir_parent, crash_dir_leaf) = split_path_lines(&info.crash_dir);
+    NativeCrashText {
+        heading: crate::i18n::tr("VERA:CrashDialogHeading"),
+        subtitle: crate::i18n::tr("VERA:CrashDialogSubtitle"),
+        error_type_label: crate::i18n::tr("VERA:CrashDialogErrorType"),
+        address_label: crate::i18n::tr("VERA:CrashDialogCrashAddress"),
+        thread_label: crate::i18n::tr("VERA:CrashDialogThreadId"),
+        dump_label: crate::i18n::tr("VERA:CrashDialogDumpFile"),
+        dir_label: crate::i18n::tr("VERA:CrashDialogCrashDir"),
+        error_type: native_error_type(info.exception_code),
+        address: format!("0x{:X}", info.exception_address),
+        thread_id: info.thread_id.to_string(),
+        dump_name,
+        dump_size,
+        crash_dir_parent,
+        crash_dir_leaf,
+        copy: crate::i18n::tr("VERA:CrashDialogCopy"),
+        copied: crate::i18n::tr("VERA:CrashDialogCopied"),
+        open_crash_dir: crate::i18n::tr("VERA:CrashDialogOpenCrashDir"),
+        privacy: crate::i18n::tr("VERA:CrashDialogPrivacy"),
+        export_action: crate::i18n::tr("VERA:DiagnosticsExportAction"),
+        close: crate::i18n::tr("VERA:DiagnosticsExportClose"),
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn native_hang_text(info: &crate::util::crash::HangDialogInfo) -> NativeCrashText {
+    let (dump_name, dump_size) = match info.dump_status {
+        1 | 2 => (
+            format!("hang-{}.dmp", info.sequence),
+            Some(format_byte_size(info.dump_size)),
+        ),
+        3 => (crate::i18n::tr("VERA:CrashDialogDumpTooLarge"), None),
+        _ => (crate::i18n::tr("VERA:CrashDialogDumpMissing"), None),
+    };
+    let (crash_dir_parent, crash_dir_leaf) = split_path_lines(&info.crash_dir);
+    NativeCrashText {
+        heading: crate::i18n::tr("VERA:HangDialogHeading"),
+        subtitle: crate::i18n::tr("VERA:HangDialogSubtitle"),
+        error_type_label: crate::i18n::tr("VERA:HangDialogKind"),
+        address_label: crate::i18n::tr("VERA:HangDialogDuration"),
+        thread_label: crate::i18n::tr("VERA:HangDialogSequence"),
+        dump_label: crate::i18n::tr("VERA:HangDialogDumpFile"),
+        dir_label: crate::i18n::tr("VERA:CrashDialogCrashDir"),
+        error_type: native_hang_kind(&info.kind),
+        address: format!("{:.1} s", info.stalled_s),
+        thread_id: format!("hang-{}.txt", info.sequence),
+        dump_name,
+        dump_size,
+        crash_dir_parent,
+        crash_dir_leaf,
+        copy: crate::i18n::tr("VERA:CrashDialogCopy"),
+        copied: crate::i18n::tr("VERA:CrashDialogCopied"),
+        open_crash_dir: crate::i18n::tr("VERA:CrashDialogOpenCrashDir"),
+        privacy: crate::i18n::tr("VERA:CrashDialogPrivacy"),
+        export_action: crate::i18n::tr("VERA:DiagnosticsExportAction"),
+        close: crate::i18n::tr("VERA:HangDialogWait"),
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn native_hang_kind(kind: &str) -> String {
+    let key = if kind.starts_with("gpu-handoff") {
+        "VERA:HangDialogKindGpuHandoff"
+    } else if kind.starts_with("gpu-acquire") {
+        "VERA:HangDialogKindGpuAcquire"
+    } else if kind.starts_with("sim-tick") {
+        "VERA:HangDialogKindSimTick"
+    } else if kind.starts_with("main-loop") {
+        "VERA:HangDialogKindMainLoop"
+    } else {
+        "VERA:HangDialogKindOther"
+    };
+    crate::i18n::tr(key)
+}
+
+#[cfg(target_os = "windows")]
+fn native_error_type(code: u32) -> String {
+    let name = crate::i18n::tr(match code {
+        0xC000_0005 => "VERA:CrashErrorAccessViolation",
+        0xC000_0006 => "VERA:CrashErrorInPageError",
+        0xC000_001D => "VERA:CrashErrorIllegalInstruction",
+        0xC000_008C => "VERA:CrashErrorBoundsExceeded",
+        0xC000_0094 => "VERA:CrashErrorDivideByZero",
+        0xC000_0095 => "VERA:CrashErrorIntegerOverflow",
+        0xC000_0096 => "VERA:CrashErrorPrivilegedInstruction",
+        0xC000_00FD => "VERA:CrashErrorStackOverflow",
+        0xC000_0409 | 0xC000_0602 => "VERA:CrashErrorFastFail",
+        _ => "VERA:CrashErrorUnknown",
+    });
+    let code = format!("0x{code:08X}");
+    crate::i18n::tr_fill(
+        "VERA:CrashDialogErrorFormat",
+        &[("name", &name), ("code", &code)],
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn native_dump_display(info: &crate::util::crash::CrashDialogInfo) -> (String, Option<String>) {
+    match info.dump_status {
+        1 | 2 => (
+            "minidump.dmp".to_owned(),
+            Some(format_byte_size(info.dump_size)),
+        ),
+        3 => (crate::i18n::tr("VERA:CrashDialogDumpTooLarge"), None),
+        _ => (crate::i18n::tr("VERA:CrashDialogDumpMissing"), None),
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn format_byte_size(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = 1024.0 * 1024.0;
+    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if (bytes as f64) < MB {
+        format!("{:.1} KB", bytes as f64 / KB)
+    } else if (bytes as f64) < GB {
+        format!("{:.2} MB", bytes as f64 / MB)
+    } else {
+        format!("{:.2} GB", bytes as f64 / GB)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn split_path_lines(path: &std::path::Path) -> (String, String) {
+    let leaf = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string());
+    let Some(parent) = path.parent() else {
+        return (String::new(), leaf);
+    };
+    let mut parent = parent.display().to_string();
+    if parent.is_empty() {
+        return (String::new(), leaf);
+    }
+    if !parent.ends_with(['\\', '/']) {
+        parent.push(std::path::MAIN_SEPARATOR);
+    }
+    (parent, leaf)
+}
+
+#[cfg(target_os = "windows")]
+fn native_export_summary(report: &crate::util::diagnostics::ExportReport) -> String {
+    let count = report.files.len();
+    let size = format_byte_size(report.size_bytes);
+    crate::i18n::tr_fill(
+        "VERA:CrashDialogExportSummary",
+        &[("count", &count), ("size", &size)],
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn native_export_folder(report: &crate::util::diagnostics::ExportReport) -> std::path::PathBuf {
+    if report.exported_to.is_dir() {
+        return report.exported_to.clone();
+    }
+    match report.exported_to.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+        _ => std::path::PathBuf::from("."),
+    }
+}
+
+/// Tell the player that another VERA20k is already running and its window was
+/// raised. Only an interactive launch shows this; automation always ignores it.
+pub fn report_already_running() {
+    show_error(
+        &crate::i18n::tr("VERA:AlreadyRunningTitle"),
+        &crate::i18n::tr("VERA:AlreadyRunningText"),
+    );
 }
 
 /// Tell the player why startup failed, before the process exits.
@@ -273,9 +539,16 @@ const GRAPHICS_ADVICE: &str = "VERA:GraphicsAdviceMac";
 const GRAPHICS_ADVICE: &str = "VERA:GraphicsAdviceLinux";
 
 fn log_note() -> String {
-    match crate::util::logging::log_file() {
+    let log_line = match crate::util::logging::log_file() {
         Some(path) => crate::i18n::tr_fill("VERA:LogFileDetails", &[("path", &path.display())]),
         None => crate::i18n::tr("VERA:NoLogFile"),
+    };
+    match crate::util::crash::crash_directory() {
+        Some(dir) => format!(
+            "{log_line}\n{}",
+            crate::i18n::tr_fill("VERA:DiagnosticsDirectory", &[("path", &dir.display())])
+        ),
+        None => log_line,
     }
 }
 
@@ -283,7 +556,165 @@ fn show_fatal(title: &str, message: &str) {
     if !FATAL_MESSAGES.load(Ordering::Acquire) || FATAL_MESSAGE_SHOWN.swap(true, Ordering::AcqRel) {
         return;
     }
-    show_error(title, message);
+    crate::util::observability::with_user_modal(|| {
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        {
+            show_error(title, message);
+        }
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        {
+            if ask_export(
+                title,
+                message,
+                &crate::i18n::tr("VERA:DiagnosticsExportPrompt"),
+                &crate::i18n::tr("VERA:DiagnosticsExportAction"),
+                &crate::i18n::tr("VERA:DiagnosticsExportClose"),
+            ) {
+                let (title, message) =
+                    export_result_message(crate::util::diagnostics::export_runtime_diagnostics());
+                show_error(&title, &message);
+            }
+        }
+    });
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn export_result_message(
+    result: Result<crate::util::diagnostics::ExportReport, String>,
+) -> (String, String) {
+    let title = crate::i18n::tr("VERA:DiagnosticsExportTitle");
+    match result {
+        Ok(report) => {
+            let path = report.exported_to.display().to_string();
+            (
+                title,
+                crate::i18n::tr_fill("VERA:DiagnosticsExportedText", &[("path", &path)]),
+            )
+        }
+        Err(error) => (
+            title,
+            crate::i18n::tr_fill("VERA:DiagnosticsExportFailedText", &[("error", &error)]),
+        ),
+    }
+}
+
+/// Ask whether to export the current logs and crash reports before the fatal
+/// box closes. The dialog itself carries the failure text so a player sees one
+/// box, not a message followed by a separate prompt.
+#[cfg(target_os = "windows")]
+fn ask_export(
+    title: &str,
+    message: &str,
+    prompt: &str,
+    _export_label: &str,
+    _close_label: &str,
+) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        ClipCursor, IDYES, MB_ICONERROR, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
+        ShowCursor,
+    };
+
+    let text = format!("{message}\n\n{prompt}");
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (message, title) = (wide(&text), wide(title));
+    // SAFETY: both strings are NUL-terminated UTF-16 that outlive the calls; a
+    // null rectangle and a null owner are documented arguments.
+    unsafe {
+        ClipCursor(std::ptr::null());
+        for _ in 0..64 {
+            if ShowCursor(1) >= 0 {
+                break;
+            }
+        }
+        MessageBoxW(
+            std::ptr::null_mut(),
+            message.as_ptr(),
+            title.as_ptr(),
+            MB_YESNO | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND,
+        ) == IDYES
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn ask_export(
+    title: &str,
+    message: &str,
+    prompt: &str,
+    export_label: &str,
+    close_label: &str,
+) -> bool {
+    use objc2_app_kit::NSAlertFirstButtonReturn;
+
+    if let Some(mtm) = objc2::MainThreadMarker::new() {
+        let text = format!("{message}\n\n{prompt}");
+        alert(
+            mtm,
+            objc2_app_kit::NSAlertStyle::Critical,
+            title,
+            &text,
+            &[export_label, close_label],
+        ) == NSAlertFirstButtonReturn
+    } else {
+        eprintln!("{title}\n\n{message}");
+        false
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn ask_export(
+    title: &str,
+    message: &str,
+    prompt: &str,
+    export_label: &str,
+    close_label: &str,
+) -> bool {
+    use std::process::{Command, Stdio};
+
+    let text = format!("{title}\n\n{message}\n\n{prompt}");
+    let status = match DialogTool::installed() {
+        Some(DialogTool::Zenity) => Command::new("zenity")
+            .args(["--question", "--no-markup", "--title=VERA20k"])
+            .arg(format!("--text={text}"))
+            .arg(format!("--ok-label={export_label}"))
+            .arg(format!("--cancel-label={close_label}"))
+            .stdin(Stdio::null())
+            .status(),
+        Some(DialogTool::Kdialog) => Command::new("kdialog")
+            .args([
+                "--title",
+                "VERA20k",
+                "--yes-label",
+                export_label,
+                "--no-label",
+                close_label,
+                "--yesno",
+            ])
+            .arg(&text)
+            .stdin(Stdio::null())
+            .status(),
+        None => {
+            eprintln!("{text}");
+            return false;
+        }
+    };
+    matches!(status, Ok(status) if status.success())
+}
+
+#[cfg(not(any(
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "linux",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+)))]
+fn ask_export(
+    title: &str,
+    message: &str,
+    _prompt: &str,
+    _export_label: &str,
+    _close_label: &str,
+) -> bool {
+    eprintln!("{title}\n\n{message}");
+    false
 }
 
 /// Show an error box and wait until the player closes it.
@@ -343,6 +774,7 @@ pub fn alert(
     use objc2_app_kit::NSAlert;
     use objc2_foundation::NSString;
 
+    let _modal = crate::util::observability::ModalGuard::enter();
     let alert = NSAlert::new(mtm);
     alert.setAlertStyle(style);
     alert.setMessageText(&NSString::from_str(title));
@@ -582,5 +1014,173 @@ mod tests {
             ..lost
         });
         assert!(!text.contains("Skirmish Game"), "{text}");
+    }
+
+    #[cfg(target_os = "windows")]
+    fn native_crash_test_info() -> crate::util::crash::CrashDialogInfo {
+        crate::util::crash::CrashDialogInfo {
+            crash_dir: std::path::PathBuf::from(r"logs\crashes\ra2-test"),
+            exception_code: 0xC000_0005,
+            exception_address: 0x1_CC2C_4000_002,
+            thread_id: 22856,
+            dump_status: 1,
+            dump_size: 1_061_513,
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "windows")]
+    fn native_crash_text_has_the_fault_dump_and_crash_directory() {
+        let info = native_crash_test_info();
+        let text = native_crash_text(&info);
+        assert_eq!(text.heading, crate::i18n::tr("VERA:CrashDialogHeading"));
+        assert!(
+            !text.subtitle.is_empty() && !text.subtitle.contains('{'),
+            "{}",
+            text.subtitle
+        );
+        let access = crate::i18n::tr("VERA:CrashErrorAccessViolation");
+        assert!(text.error_type.contains(&access), "{}", text.error_type);
+        assert!(
+            text.error_type.contains("0xC0000005"),
+            "{}",
+            text.error_type
+        );
+        assert!(
+            !text.error_type.contains('{'),
+            "unfilled placeholder: {}",
+            text.error_type
+        );
+        assert_eq!(text.address, "0x1CC2C4000002");
+        assert_eq!(text.thread_id, "22856");
+        assert_eq!(text.dump_name, "minidump.dmp");
+        assert_eq!(text.dump_size.as_deref(), Some("1.01 MB"));
+        assert_eq!(text.crash_dir_leaf, "ra2-test");
+        assert!(
+            text.crash_dir_parent.ends_with('\\'),
+            "{}",
+            text.crash_dir_parent
+        );
+        assert!(!text.crash_dir_leaf.is_empty());
+        for value in [
+            &text.error_type_label,
+            &text.address_label,
+            &text.thread_label,
+            &text.dump_label,
+            &text.dir_label,
+            &text.copy,
+            &text.copied,
+            &text.open_crash_dir,
+            &text.privacy,
+            &text.export_action,
+            &text.close,
+        ] {
+            assert!(!value.is_empty() && !value.contains('{'), "{value}");
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "windows")]
+    fn native_crash_error_type_names_the_common_fatal_codes() {
+        for code in [
+            0xC000_0005u32,
+            0xC000_0006,
+            0xC000_001D,
+            0xC000_008C,
+            0xC000_0094,
+            0xC000_0095,
+            0xC000_0096,
+            0xC000_00FD,
+        ] {
+            let text = native_error_type(code);
+            assert!(
+                text.contains(&format!("0x{code:08X}")) && !text.contains('{'),
+                "{text}"
+            );
+        }
+        let access = native_error_type(0xC000_0005);
+        assert!(
+            access.contains(&crate::i18n::tr("VERA:CrashErrorAccessViolation")),
+            "{access}"
+        );
+        let unknown = native_error_type(0xDEAD_BEEF);
+        assert!(
+            unknown.contains(&crate::i18n::tr("VERA:CrashErrorUnknown")),
+            "{unknown}"
+        );
+        assert!(unknown.contains("0xDEADBEEF"), "{unknown}");
+    }
+
+    #[test]
+    #[cfg(target_os = "windows")]
+    fn native_dump_line_reports_its_size_or_why_it_is_missing() {
+        let mut info = native_crash_test_info();
+        assert_eq!(
+            native_dump_display(&info),
+            ("minidump.dmp".to_owned(), Some("1.01 MB".to_owned()))
+        );
+        info.dump_status = 3;
+        assert_eq!(
+            native_dump_display(&info),
+            (crate::i18n::tr("VERA:CrashDialogDumpTooLarge"), None)
+        );
+        info.dump_status = -1;
+        assert_eq!(
+            native_dump_display(&info),
+            (crate::i18n::tr("VERA:CrashDialogDumpMissing"), None)
+        );
+    }
+
+    #[test]
+    #[cfg(target_os = "windows")]
+    fn byte_sizes_and_paths_are_split_for_the_details_table() {
+        assert_eq!(format_byte_size(0), "0 B");
+        assert_eq!(format_byte_size(1023), "1023 B");
+        assert_eq!(format_byte_size(1536), "1.5 KB");
+        assert_eq!(format_byte_size(1_061_513), "1.01 MB");
+        assert_eq!(format_byte_size(2 * 1024 * 1024 * 1024), "2.00 GB");
+
+        let (parent, leaf) = split_path_lines(std::path::Path::new(
+            r"F:\temp\vera20k-test6f\logs\crashes\ra2-20261224T143409Z-29556",
+        ));
+        assert_eq!(parent, r"F:\temp\vera20k-test6f\logs\crashes\");
+        assert_eq!(leaf, "ra2-20261224T143409Z-29556");
+        let (parent, leaf) = split_path_lines(std::path::Path::new("ra2-test"));
+        assert!(parent.is_empty());
+        assert_eq!(leaf, "ra2-test");
+    }
+
+    #[test]
+    #[cfg(target_os = "windows")]
+    fn export_summary_counts_the_package_and_its_size() {
+        let report = crate::util::diagnostics::ExportReport {
+            exported_to: std::path::PathBuf::from(r"logs\diagnostics-test.zip"),
+            files: vec!["README.txt".to_owned(), "minidump.dmp".to_owned()],
+            size_bytes: 1_061_513,
+        };
+        let summary = native_export_summary(&report);
+        assert!(summary.contains('2'), "{summary}");
+        assert!(summary.contains("1.01 MB"), "{summary}");
+        assert!(!summary.contains('{'), "{summary}");
+        assert_eq!(
+            native_export_folder(&report),
+            std::path::PathBuf::from("logs")
+        );
+    }
+
+    #[test]
+    fn export_result_message_reports_the_archive_or_failure() {
+        let report = crate::util::diagnostics::ExportReport {
+            exported_to: std::path::PathBuf::from("logs/diagnostics-test.zip"),
+            files: vec!["README.txt".to_owned()],
+            size_bytes: 12,
+        };
+        let (title, text) = export_result_message(Ok(report));
+        assert!(!title.is_empty() && !title.contains("MISSING"), "{title}");
+        assert!(text.contains("logs/diagnostics-test.zip"), "{text}");
+        assert!(!text.contains('{'), "{text}");
+        let (_, text) = export_result_message(Err("disk full".to_owned()));
+        assert!(text.contains("disk full"), "{text}");
+        assert!(!text.contains('{'), "{text}");
     }
 }

@@ -614,8 +614,9 @@ In a LAN game, turns between command frames run at the next one.
 
 Its values are in `[VeraAIBrain]` of `src/rules/vera_ai.ini`, with a comment on
 each key. It writes its reasoning to the `vera_ai` log target
-(`RUST_LOG=vera_ai=info`): what it builds and why, each attack with its odds,
-each retreat, and a report every 900 frames.
+(`RUST_LOG=vera_ai=debug`): what it builds and why, each attack with its odds,
+each retreat, and a report every 900 frames. Team posture changes stay at
+`info` as low-frequency milestones.
 
 ### How VERA AI chooses a strategy
 

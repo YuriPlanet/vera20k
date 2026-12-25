@@ -513,6 +513,9 @@ impl SimHost {
         self.lent_factory_slots = None;
         self.early_returns += u32::from(early);
         let wait_started = Instant::now();
+        let _sim_wait = crate::util::observability::PhaseGuard::enter(
+            crate::util::observability::Phase::SimWait,
+        );
         let (runtime, result, cpu) = match self.ended.take() {
             Some(returned) => returned,
             None => self
@@ -521,6 +524,7 @@ impl SimHost {
                 .expect("a lent runtime has a worker")
                 .wait(),
         };
+        drop(_sim_wait);
         let waited = wait_started.elapsed();
         if let Some(cpu) = cpu {
             self.simulation_thread_cpu = cpu;
@@ -826,7 +830,7 @@ impl SimWorker {
         let (jobs, returned) = (Arc::new(Handoff::default()), Arc::new(Handoff::default()));
         let (job_queue, send_back) = (Arc::clone(&jobs), Arc::clone(&returned));
         std::thread::Builder::new()
-            .name("simulation".into())
+            .name("sim".into())
             // The main thread's size: a tick recurses as deep there.
             .stack_size(crate::util::GAME_STACK_BYTES)
             .spawn(move || run_jobs(&job_queue, &send_back))
@@ -894,7 +898,9 @@ type LentJob = (SimRuntime, SimJob, Option<SimWake>);
 /// The simulation thread's loop.
 fn run_jobs(jobs: &Handoff<Option<LentJob>>, returned: &Handoff<Returned>) {
     while let Some((mut runtime, job, wake)) = jobs.wait() {
+        crate::util::observability::sim_job_started();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&mut runtime)));
+        crate::util::observability::sim_job_finished();
         // For the performance panel's Threads row: this thread's clock, read
         // here, goes back with the job.
         let cpu = crate::app::diagnostics::thread_load::calling_thread_cpu();

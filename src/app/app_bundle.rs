@@ -630,6 +630,7 @@ mod first_launch {
         }
 
         fn choose(&mut self, start: Option<&Path>, retry: bool) -> Result<Option<PathBuf>> {
+            let _modal = crate::util::observability::ModalGuard::enter();
             use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
             use objc2_foundation::{NSString, NSURL};
 
@@ -706,6 +707,7 @@ mod first_launch {
     #[cfg(target_os = "linux")]
     impl Player for SystemDialogs {
         fn offer(&mut self, folder: &Path) -> Result<Offer> {
+            let _modal = crate::util::observability::ModalGuard::enter();
             use std::process::Command;
 
             let text = &self.text;
@@ -756,6 +758,7 @@ mod first_launch {
         }
 
         fn choose(&mut self, start: Option<&Path>, retry: bool) -> Result<Option<PathBuf>> {
+            let _modal = crate::util::observability::ModalGuard::enter();
             use std::process::Command;
 
             let message = if retry {

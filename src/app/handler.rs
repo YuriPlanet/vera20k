@@ -1708,6 +1708,7 @@ fn pump_android_pointer(app: &mut App, event_loop: &ActiveEventLoop) {
 
 impl ApplicationHandler for App {
     fn new_events(&mut self, _event_loop: &ActiveEventLoop, _cause: winit::event::StartCause) {
+        crate::util::observability::main_turn();
         if let Some(job) = self.pending_initialization.as_mut() {
             job.admit_event_loop_turn();
         }
@@ -1734,6 +1735,7 @@ impl ApplicationHandler for App {
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, (): ()) {}
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        crate::util::observability::main_turn();
         if self.pending_initialization.is_some() {
             return;
         }
@@ -1843,12 +1845,16 @@ impl ApplicationHandler for App {
             if let Some(state) = self.state.as_mut() {
                 state.renderer.gpu.suspend_surface();
             }
+            crate::util::observability::set_background_phase(
+                crate::util::observability::Phase::Sleeping,
+            );
             _event_loop.set_control_flow(ControlFlow::Wait);
         }
         log::info!("Application suspended");
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        crate::util::observability::main_turn();
         self.dispatch_window_event(event_loop, _id, event);
     }
 
@@ -1884,10 +1890,25 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        crate::util::observability::main_turn();
+        let background_loading = self.pending_initialization.is_some()
+            || self.startup_preparation.is_some()
+            || self
+                .state
+                .as_ref()
+                .is_some_and(|state| state.loading.is_loading());
+        crate::util::observability::set_background_phase(if background_loading {
+            crate::util::observability::Phase::Loading
+        } else {
+            crate::util::observability::Phase::Idle
+        });
         self.run_about_to_wait(event_loop);
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        crate::util::observability::set_background_phase(
+            crate::util::observability::Phase::ShuttingDown,
+        );
         if let Some(state) = self.state.as_mut() {
             let _ = crate::app::match_runtime::sim_tick_driver::flush_replay_log(state);
             state.maps.stop_pictures_for_exit();

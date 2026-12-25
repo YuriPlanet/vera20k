@@ -522,6 +522,7 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
     ("app/match_runtime/frame_pacer.rs", "OnceLock", 1, PROCESS_INPUT),
     ("app/persistence/startup_backend.rs", "Atomic*", 1, PANIC_HOOK),
     ("app/persistence/startup_backend.rs", "OnceLock", 2, PANIC_HOOK),
+    ("app/presentation/entity_atlases.rs", "other", 1, LOG_ONCE),
     // The single immutable value for actors with no optional artwork.
     ("app/presentation/frame.rs", "LazyLock", 1, BUILT_ONCE),
     ("app/presentation/health_templates.rs", "LazyLock", 1, BUILT_ONCE),
@@ -535,16 +536,20 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
     ("app/system_dialog.rs", "Atomic*", 2, PANIC_HOOK),
     ("app/system_dialog.rs", "Mutex", 1, PANIC_HOOK),
     ("app/system_dialog.rs", "OnceLock", 1, PANIC_HOOK),
+    // Process-unique class names keep the crash and hang helper windows distinct.
+    ("app/system_dialog/native_crash.rs", "Atomic*", 1, SERIAL),
     ("asset_tools/canvas.rs", "OnceLock", 1, BUILT_ONCE),
     ("audio/events.rs", "Once", 1, LOG_ONCE),
     ("audio/speaker_gate.rs", "Atomic*", 1, PROCESS_OUTPUT),
     ("audio/tap_output.rs", "OnceLock", 1, PROCESS_OUTPUT),
     ("audio/theme.rs", "Mutex", 1, LOG_ONCE),
+    ("entry.rs", "Atomic*", 1, STARTUP_RESULT),
     ("entry.rs", "Mutex", 1, ANDROID_WORK_DIR),
     ("i18n/chinese.rs", "LazyLock", 1, BUILT_ONCE),
     ("main.rs", "other", 1, FFI_STATIC),
     ("render/batch.rs", "OnceLock", 1, PROCESS_INPUT),
     ("render/cursor_atlas.rs", "Atomic*", 1, SERIAL),
+    ("render/entity_atlas_growth.rs", "other", 1, LOG_ONCE),
     ("render/gpu.rs", "Mutex", 1, PANIC_HOOK),
     ("render/gpu.rs", "OnceLock", 1, PANIC_HOOK),
     ("render/hd_ground.rs", "OnceLock", 1, PROCESS_INPUT),
@@ -616,6 +621,10 @@ const PANIC_HOOK: Why = Why(
 const ANDROID_WORK_DIR: Why = Why(
     "ANDROID_WORK_DIR",
     "Android launcher commands share the process working directory and must serialize changing it and running in it",
+);
+const STARTUP_RESULT: Why = Why(
+    "STARTUP_RESULT",
+    "a one-way startup outcome set before the event loop opens and read once to choose the process exit status",
 );
 const NO_RECEIVER: Why = Why(
     "NO_RECEIVER",

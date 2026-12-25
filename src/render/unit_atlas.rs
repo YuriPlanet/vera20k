@@ -741,7 +741,7 @@ impl Resident {
                     return;
                 };
                 let page = self.page_sizes.len();
-                log::info!("Unit atlas page {page} ({}x{})", size[0], size[1]);
+                log::debug!("Unit atlas page {page} ({}x{})", size[0], size[1]);
                 self.page_sizes.push(size);
                 self.shelf = Some(GrowthShelf { page, shelf });
                 (page, origin)

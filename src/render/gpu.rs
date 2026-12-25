@@ -361,6 +361,12 @@ impl GpuContext {
             adapter_info.driver,
             adapter_info.driver_info
         );
+        crate::util::crash::set_gpu_info(
+            &adapter_info.name,
+            &format!("{:?}", adapter_info.backend),
+            &adapter_info.driver,
+            &adapter_info.driver_info,
+        );
         let texture_dim = requested_texture_dim(
             adapter_info.backend,
             adapter_info.device_type,
@@ -493,6 +499,12 @@ impl GpuContext {
             adapter_info.backend,
             adapter_info.driver,
             adapter_info.driver_info
+        );
+        crate::util::crash::set_gpu_info(
+            &adapter_info.name,
+            &format!("{:?}", adapter_info.backend),
+            &adapter_info.driver,
+            &adapter_info.driver_info,
         );
         // wgpu compiles DirectX 12 shaders with Microsoft's DXC when
         // dxcompiler.dll sits beside the game, where the Windows installer puts
@@ -821,7 +833,13 @@ impl GpuContext {
         let index = Arc::new(std::sync::OnceLock::new());
         let submitted = Arc::clone(&index);
         self.handoff.send(move || {
+            crate::util::observability::handoff_stage(
+                crate::util::observability::HandoffStage::Submit,
+            );
             let _ = submitted.set(queue.submit(std::iter::once(encoder.finish())));
+            crate::util::observability::handoff_stage(
+                crate::util::observability::HandoffStage::Present,
+            );
             frame.present(&queue);
         });
         super::frame_handoff::FrameSubmission::new(index, self.handoff.waiter())
@@ -1066,6 +1084,7 @@ impl GpuContext {
     /// occlusion skip this redraw. Validation failures remain errors.
     /// https://docs.rs/wgpu/31.0.1/wgpu/enum.CurrentSurfaceTexture.html
     pub fn acquire_frame(&self) -> Result<Option<GpuFrame>> {
+        let _acquire = crate::util::observability::enter_acquire();
         // The canvas has no context to draw into until the graphics are built
         // again on a new device (`web::graphics_loss`).
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -1222,8 +1241,15 @@ pub fn lost_device() -> Option<&'static str> {
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 fn watch_device_loss(device: &wgpu::Device) {
     device.set_device_lost_callback(move |reason, message| {
-        log::error!("Graphics device lost ({reason:?}): {message}");
+        // Mark the loss before logging or starting any background work, so
+        // validation errors raised on other threads during the loss are never
+        // mistaken for pre-loss fatal errors.
         let _ = LOST_DEVICE.set(message);
+        log::error!(
+            "Graphics device lost ({reason:?}): {}",
+            LOST_DEVICE.get().map_or("", String::as_str)
+        );
+        vera20k_util::util::diagnostics::request_system_events_for_current_run("GPU device lost");
     });
     let logged = std::sync::atomic::AtomicBool::new(false);
     device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {

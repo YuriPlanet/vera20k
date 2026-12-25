@@ -41,6 +41,19 @@ fn run() -> Result<i32> {
     // anything else runs, so no process this game starts inherits it.
     // SAFETY: nothing has started a thread yet; the worker pool starts below.
     unsafe { vera20k::util::launch_ticket::take_from_env() };
+    // The Windows crash helper is the game executable in a hidden mode. It
+    // must never initialize logging or touch the main session; after writing
+    // a crash dump from an interactive launch it may show the crash dialog.
+    #[cfg(target_os = "windows")]
+    let crash_helper = vera20k::util::crash::run_crash_helper_from_args(
+        vera20k::app::system_dialog::report_native_crash,
+        vera20k::app::system_dialog::report_native_hang,
+    );
+    #[cfg(not(target_os = "windows"))]
+    let crash_helper = vera20k::util::crash::run_crash_helper_from_args(|_| {}, |_| {});
+    if let Some(code) = crash_helper {
+        return Ok(code);
+    }
     // Training starts its own simulation pool. The final installer build
     // has neither this switch nor the benchmark code.
     #[cfg(vera20k_pgo_train)]
@@ -53,6 +66,7 @@ fn run() -> Result<i32> {
     }
     let mut args = Vec::new();
     let mut decoder_on_stdin = false;
+    let mut diagnostic_requested = false;
     let mut input = std::env::args_os().skip(1);
     while let Some(arg) = input.next() {
         if arg == vera20k::util::content_crypt::STDIN_FLAG {
@@ -62,9 +76,27 @@ fn run() -> Result<i32> {
                 .next()
                 .ok_or_else(|| anyhow::anyhow!("--settings-dir needs a folder"))?;
             vera20k::util::config::set_settings_dir(folder.into())?;
+        } else if arg == "--diagnostic" {
+            diagnostic_requested = true;
         } else {
             args.push(arg);
         }
+    }
+    let cli_only = is_cli_only_invocation(&args);
+    let mut app_bundle = false;
+    // A normal launch opens its crash session, panic hook, native handlers and
+    // watchdog before the worker pool, replay checks, config or app startup,
+    // so a crash during early startup still gets a report and dialog.
+    if !cli_only {
+        vera20k::util::diagnostics::configure_from_env_or_cli(diagnostic_requested);
+        app_bundle = vera20k::app::app_bundle::enter_data_folder();
+        let log_path = vera20k::entry::init_logging_with_args(&args);
+        if vera20k::entry::startup_refused() {
+            // Another main game copy owns logs/ra2.lock; the existing window was
+            // raised on Windows and stderr says why where a console exists.
+            return Ok(1);
+        }
+        vera20k::entry::log_banner(log_path.as_deref());
     }
     // The launcher's content decoder, before anything reads a mod or a map:
     // the probes below read them too.
@@ -88,6 +120,24 @@ fn run() -> Result<i32> {
             .ok_or_else(|| anyhow::anyhow!("--set-game-dir requires --settings-dir"))?;
         vera20k::util::config::select_game_folder(directory, &std::path::absolute(&args[1])?)?;
         return Ok(0);
+    }
+    if cli_only {
+        vera20k::util::diagnostics::configure_from_env_or_cli(diagnostic_requested);
+    }
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    if args.iter().any(|arg| arg == "--crash-summary") {
+        return Ok(vera20k::util::crash::analysis::try_cli(&args).unwrap_or(2));
+    }
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    if args.iter().any(|arg| arg == "--crash-history") {
+        let _app_bundle = vera20k::app::app_bundle::enter_data_folder();
+        return Ok(vera20k::util::crash::history::try_cli(&args).unwrap_or(2));
+    }
+    // `--export-diagnostics` reads what the game already wrote under logs/.
+    // Run it before the worker pool, logger and banner so stdout is one JSON line.
+    if args.iter().any(|arg| arg == "--export-diagnostics") {
+        let _app_bundle = vera20k::app::app_bundle::enter_data_folder();
+        return Ok(vera20k::util::diagnostics::try_export_cli(&args).unwrap_or(2));
     }
     // Before any switch below simulates: the pool's workers take simulation
     // items and need the game's stack (`sim::parallel::worker_pool`).
@@ -123,11 +173,31 @@ fn run() -> Result<i32> {
     if let Some(result) = vera20k::app::frontend::launch::try_generate_map(args.iter().cloned()) {
         return result;
     }
-    // A launch from the macOS app bundle or the Linux AppImage works in the
-    // app's data folder. Enter it before the logger opens logs/ there.
-    let app_bundle = vera20k::app::app_bundle::enter_data_folder();
-    let log_path = vera20k::entry::init_logging();
-    vera20k::entry::log_banner(log_path.as_deref());
-
     vera20k::entry::finish(vera20k::entry::run_with_args(app_bundle, args))
+}
+
+/// Commands that print one result and exit without a game window (and
+/// currently without a log file) must not rotate `ra2.log` or open a crash
+/// session. Everything else is a game or capture launch covered by early
+/// crash capture.
+fn is_cli_only_invocation(args: &[std::ffi::OsString]) -> bool {
+    let first = args.first().and_then(|arg| arg.to_str());
+    matches!(
+        first,
+        Some(
+            "--replay-verify"
+                | "--check-game-data"
+                | "--check-language"
+                | "--version"
+                | "--probe"
+                | "--generate-map"
+                | "--set-game-dir"
+                | "--pgo-train"
+        )
+    ) || args.iter().any(|arg| {
+        matches!(
+            arg.to_str(),
+            Some("--crash-summary" | "--crash-history" | "--export-diagnostics")
+        )
+    })
 }

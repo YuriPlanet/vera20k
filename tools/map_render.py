@@ -23,7 +23,7 @@ Markers at the picture's edges are then moved inward until their whole sprite fi
 
 Run it from a checkout whose VERA.INI points at the retail game, with a
 ``fast`` or release vera20k built there (or ``--executable``/``--build-label``).
-The run logs to the checkout's ``logs/map-picture.log``.
+The run logs to the checkout's ``logs/map-picture-<UTC>-<pid>.log``.
 """
 
 from __future__ import annotations
@@ -113,7 +113,7 @@ def render(map_path: Path, output: Path, max_width: int, checkout: Path, binary:
                           timeout_seconds=TIMEOUT_SECONDS, label='map picture run')
         if child.errors or child.exit_status != 0:
             reasons = '; '.join([*child.errors, f'exit status {child.exit_status}'])
-            raise RuntimeError(f'{reasons} (see {checkout / "logs" / "map-picture.log"})')
+            raise RuntimeError(f'{reasons} (see {checkout / "logs" / "map-picture-*.log"})')
         width, height, pixels = read_png_rgb(picture.read_bytes())
         evidence = json.loads(markers.read_text())
     rgb = mark_starts(bytes(channel for pixel in pixels for channel in pixel), width, height,

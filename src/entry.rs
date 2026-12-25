@@ -19,34 +19,87 @@ use winit::event_loop::EventLoop;
 
 use crate::app::frontend::launch::{AppLaunchMode, parse_launch_args};
 
+static STARTUP_REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether startup was refused because another VERA20k copy owns `ra2.lock`.
+pub fn startup_refused() -> bool {
+    STARTUP_REFUSED.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// Open the file logger, fall back to stderr, and install the panic hook.
 ///
 /// Returns the log file path when a file logger opened. A platform without a
-/// writable working directory still gets diagnostics on stderr.
+/// writable working directory still gets diagnostics on stderr. When another
+/// main game copy owns `logs/ra2.lock`, startup is refused: the existing
+/// window is raised on Windows and callers exit non-zero without opening logs.
 pub fn init_logging() -> Option<PathBuf> {
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    init_logging_with_args(&args)
+}
+
+/// [`init_logging`] with the already filtered command line: desktop `main`
+/// removed `--settings-dir` and `--diagnostic` before calling it, so the
+/// interactive check below sees the same launch arguments as the game.
+pub fn init_logging_with_args(args: &[OsString]) -> Option<PathBuf> {
+    // Main already resolved `--diagnostic`; this also covers Android and any
+    // other entry that reaches logging through the environment.
+    crate::util::diagnostics::configure_from_env_or_cli(false);
     // A hidden map-picture run, which the menus start while the game is
     // running, keeps its own log beside the game's.
-    let name = if crate::app::map_picture::is_invocation(std::env::args_os().skip(1)) {
-        "map-picture"
-    } else {
-        "ra2"
+    let is_map_picture = crate::app::map_picture::is_invocation(args.iter().cloned());
+    let name = if is_map_picture { "map-picture" } else { "ra2" };
+    // Capture harnesses are automation-only and stay ungated so parallel
+    // captures can run (docs/en/spawn.md). Map-picture is likewise a helper
+    // of the running game, not a second main game.
+    let is_capture = args.iter().any(|arg| {
+        arg.to_str().is_some_and(|arg| {
+            arg == "--shell-capture" || arg == "--tactical-capture" || arg == "--replay-video"
+        })
+    });
+    let take_instance_lock = name == "ra2" && !is_capture;
+    let interactive = is_interactive_invocation(args);
+    let mut panic_hook_installed = false;
+    let mut on_session_ready = |path: &Path| {
+        crate::util::logging::install_panic_hook(
+            Some(path),
+            Some(crate::app::system_dialog::report_panic),
+        );
+        panic_hook_installed = true;
+        crate::util::crash::install_native_handlers(interactive);
+        crate::util::observability::start_watchdog();
+        crate::util::crash::breadcrumb("startup/capture_ready", 0);
     };
-    let log_path = match crate::util::logging::init_file_logger(name) {
+    let log_path = match crate::util::logging::init_file_logger(
+        name,
+        take_instance_lock,
+        &mut on_session_ready,
+    ) {
         Ok(path) => {
             eprintln!("Logging to {}", path.display());
             Some(path)
         }
+        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+            STARTUP_REFUSED.store(true, std::sync::atomic::Ordering::Release);
+            eprintln!("VERA20k is already running");
+            crate::util::single_instance::raise_existing_window(crate::app::WINDOW_TITLE);
+            if interactive {
+                crate::i18n::init(None, None);
+                crate::app::system_dialog::report_already_running();
+            }
+            return None;
+        }
         Err(err) => {
             eprintln!("Failed to initialize file logger: {err}");
             let _ = crate::util::logging::init_stderr_logger("info");
+            if !panic_hook_installed {
+                crate::util::logging::install_panic_hook(
+                    None,
+                    Some(crate::app::system_dialog::report_panic),
+                );
+            }
             None
         }
     };
-
-    crate::util::logging::install_panic_hook(
-        log_path.as_deref(),
-        Some(crate::app::system_dialog::report_panic),
-    );
 
     log_path
 }
@@ -234,13 +287,54 @@ pub fn run_with_loop_and_entry(
     run_with(launch_mode, app_bundle, event_loop, mod_switch).map(|end| end.status)
 }
 
+/// Whether these process arguments would open an interactive game window, so
+/// a single-instance refusal may show a dialog instead of only stderr.
+fn is_interactive_invocation(args: &[OsString]) -> bool {
+    let Ok((_, args)) = crate::app::mods::take_switch(args.to_vec()) else {
+        return false;
+    };
+    matches!(parse_launch_args(args), Ok(AppLaunchMode::Interactive(_)))
+}
+
+fn should_mark_session_clean(armed: bool, panicking: bool) -> bool {
+    armed && !panicking
+}
+
 fn run_with(
     launch_mode: AppLaunchMode,
     app_bundle: bool,
     event_loop: EventLoop<()>,
     mut mod_switch: Option<crate::app::mods::ModSwitch>,
 ) -> Result<RunEnd> {
+    struct StopWatchdogOnDrop;
+    impl Drop for StopWatchdogOnDrop {
+        fn drop(&mut self) {
+            crate::util::observability::stop_watchdog();
+        }
+    }
+    let _watchdog_stop = StopWatchdogOnDrop;
+    crate::util::crash::breadcrumb("lifecycle/run_start", 0);
+    struct CleanSessionOnDrop {
+        armed: bool,
+    }
+    impl CleanSessionOnDrop {
+        fn disarm(&mut self) {
+            self.armed = false;
+        }
+    }
+    impl Drop for CleanSessionOnDrop {
+        fn drop(&mut self) {
+            if should_mark_session_clean(self.armed, std::thread::panicking()) {
+                crate::util::crash::mark_run_clean();
+            }
+        }
+    }
+    // Every ordinary return (including an early validation error or the
+    // already-running bailout) ends the session cleanly; a panic anywhere in
+    // this function leaves it unclean so the next start reports the crash.
+    let mut clean_session = CleanSessionOnDrop { armed: true };
     crate::app::startup_timing::mark("event loop ready");
+    crate::util::crash::breadcrumb("lifecycle/event_loop_ready", 0);
     // Android reaches here without `main`; on the desktop `main` started it.
     #[cfg(not(target_arch = "wasm32"))]
     crate::sim::parallel::start_worker_pool();
@@ -342,6 +436,7 @@ fn run_with(
     app.set_mod_switch(mod_switch);
     app.set_sim_wake(event_loop.create_proxy());
     crate::app::startup_timing::mark("app ready");
+    crate::util::crash::breadcrumb("lifecycle/app_ready", 0);
     // A panic skips `exiting`, where the match replay is saved. winit stops
     // its loop and hands the panic back here (macOS and Windows catch it in
     // their callbacks; elsewhere it unwinds straight out), with `app` intact.
@@ -352,6 +447,8 @@ fn run_with(
     match ran {
         Ok(result) => result?,
         Err(panic) => {
+            clean_session.disarm();
+            crate::util::observability::stop_watchdog();
             app.save_replay_after_panic();
             log::logger().flush();
             // resume_unwind skips the hook: a worker's panic gets its box here.
@@ -362,6 +459,8 @@ fn run_with(
     // Written for failed launches too, before the failure returns below.
     let spawn_status = app.finish_spawn_launch();
     let restart = app.finish_run()?;
+    crate::util::observability::stop_watchdog();
+    crate::util::crash::breadcrumb("lifecycle/shutdown", 0);
 
     log::info!("VERA20k shut down cleanly");
     Ok(RunEnd {
@@ -373,7 +472,13 @@ fn run_with(
 /// Flush the log, report a failed launch, and return the process status.
 /// A successful shutdown starts the next copy when the Mods page or the
 /// edition switch asked.
+///
+/// Any returned result — including an error from argument validation before
+/// the event loop starts — is a clean session end; a panic unwinds past
+/// `finish` instead of reaching this call.
 pub fn finish(result: Result<RunEnd>) -> Result<i32> {
+    crate::util::observability::stop_watchdog();
+    crate::util::crash::mark_run_clean();
     if let Err(error) = &result {
         log::error!("VERA20k exited with an error: {error:#}");
     }
@@ -390,8 +495,41 @@ pub fn finish(result: Result<RunEnd>) -> Result<i32> {
 
 #[cfg(all(test, tests_root))]
 mod tests {
-    use super::run_with_args;
+    use super::{is_interactive_invocation, run_with_args, should_mark_session_clean};
     use std::ffi::OsString;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn only_an_interactive_launch_shows_player_dialogs() {
+        assert!(is_interactive_invocation(&[]));
+        assert!(!is_interactive_invocation(&[OsString::from("-SPAWN")]));
+        assert!(!is_interactive_invocation(&[OsString::from("--replay")]));
+        assert!(!is_interactive_invocation(&[OsString::from(
+            "--shell-capture"
+        )]));
+        assert!(!is_interactive_invocation(&[OsString::from(
+            "--map-picture"
+        )]));
+    }
+
+    #[test]
+    fn an_unwinding_run_does_not_mark_its_session_clean() {
+        let observed = Arc::new(Mutex::new(None));
+        struct Probe(Arc<Mutex<Option<bool>>>);
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                *self.0.lock().unwrap() =
+                    Some(should_mark_session_clean(true, std::thread::panicking()));
+            }
+        }
+        let probe = Probe(Arc::clone(&observed));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _probe = probe;
+            panic!("unwind through the session guard");
+        }));
+        assert!(result.is_err());
+        assert_eq!(*observed.lock().unwrap(), Some(false));
+    }
 
     #[test]
     fn native_help_exits_without_initializing_an_event_loop() {
