@@ -2131,6 +2131,8 @@ mod tests {
                 },
                 detailed_eva_text: false,
                 campaign_faction_colors: false,
+                chat_box: None,
+                chat_box_top_left: Default::default(),
             },
         };
         let mut match_audio = MatchAudioState::default();

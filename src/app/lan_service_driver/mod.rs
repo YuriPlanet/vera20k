@@ -734,6 +734,7 @@ fn receive(
                 &name,
                 color,
                 &chat.text(),
+                chat.scope(),
             );
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(

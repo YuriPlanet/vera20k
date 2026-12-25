@@ -375,6 +375,8 @@ pub enum Response {
         official_rulesets: bool,
         /// The lobby offers `auto_ready_option`.
         auto_ready_option: bool,
+        /// The lobby offers `chat_box`.
+        chat_box: bool,
         /// The lobby offers `start_prompt`.
         start_prompt: bool,
     },
@@ -1476,6 +1478,7 @@ macro_rules! serial_driver {
                                 auto_ready_option: session.features.iter().any(|feature| feature == "auto_ready_option"),
                                 start_prompt: session.features.iter().any(|feature| feature == "start_prompt"),
                                 campaign_rooms: session.features.iter().any(|feature| feature == "campaign_rooms"),
+                                chat_box: session.features.iter().any(|feature| feature == "chat_box"),
                                 sign_in_token: session
                                     .sign_in_token
                                     .filter(|_| matches!(credential, Credential::Password { remember: true, .. })),

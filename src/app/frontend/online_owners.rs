@@ -123,9 +123,20 @@ impl WolArtOwner {
 #[derive(Debug, Default)]
 pub struct WolAccountOwner {
     globals: WolAccountGlobals,
+    /// VERA: the last online sign-in was a guest's, whom the lobby keeps no
+    /// buddies for.
+    guest: bool,
 }
 
 impl WolAccountOwner {
+    pub fn guest(&self) -> bool {
+        self.guest
+    }
+
+    pub fn set_guest(&mut self, guest: bool) {
+        self.guest = guest;
+    }
+
     pub fn globals(&self) -> &WolAccountGlobals {
         &self.globals
     }

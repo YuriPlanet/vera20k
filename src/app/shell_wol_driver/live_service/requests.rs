@@ -139,6 +139,17 @@ pub(super) fn request_service(
                     },
                 ))];
             };
+            let guest = if service.signing_in_launcher() {
+                frontend
+                    .launcher_sign_in
+                    .is_guest(service.lobby(), &nickname)
+            } else {
+                matches!(
+                    credential,
+                    http::Credential::Guest | http::Credential::GeneratedGuest
+                )
+            };
+            frontend.wol_account.set_guest(guest);
             service.set_signing_in_remembered(
                 !service.signing_in_launcher()
                     && matches!(credential, http::Credential::Remembered(_)),

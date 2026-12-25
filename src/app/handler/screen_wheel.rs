@@ -268,6 +268,11 @@ impl App {
         ) {
             return;
         }
+        if !menu_open
+            && crate::app::input_driver::handle_chat_box_wheel(&mut state.match_state, lines)
+        {
+            return;
+        }
         if crate::app::presentation::super_timers::wheel(
             &state.platform,
             &state.renderer,
