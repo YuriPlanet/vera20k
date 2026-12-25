@@ -168,8 +168,10 @@ start, with a team owned by `<Player @ A>`, `<Player @ B>` and so on.
 
 When no team on the map is one lone dropship, the engine sends its own: a
 dropship in the Nighthawk Transport's look flies in from the player's edge,
-lands at the player's start, unloads and leaves. The first comes as the battle
-starts, the next ones 600 frames apart (20 seconds at 30 frames a second). In
+lands beside the player's start, unloads and leaves. It picks free ground near
+the start, clear of a construction yard deployed there, and another place when
+someone builds on it. The first comes as the battle starts, the next ones 600
+frames apart (20 seconds at 30 frames a second). In
 a campaign it lands at waypoint 98, for the `[Basic] Player=` house; without
 that waypoint, cargo planes drop the loadout as `Paradrop` does. The screen
 offers no ships, `DropshipCarriers` still chooses the aircraft, and

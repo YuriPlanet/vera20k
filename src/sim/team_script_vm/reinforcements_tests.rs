@@ -2121,3 +2121,90 @@ fn the_engines_dropships_land_a_loadout_one_after_the_other() {
     assert_eq!(landed(&sim), 2);
     assert!(!sim.houses().get(&house).unwrap().is_defeated());
 }
+
+/// The engine's own dropship once the player's MCV has deployed on the start,
+/// before it arrives and as it comes in: it lands beside the yard without
+/// going around, unloads and flies home. It never aims at the start itself.
+#[test]
+fn a_yard_on_the_start_neither_holds_up_nor_keeps_the_dropship() {
+    use crate::sim::command::{Command, CommandEnvelope};
+
+    let map = IniFile::from_str(
+        "[Countries]\n0=Americans\n[InfantryTypes]\n0=E1\n[BuildingTypes]\n0=YARD\n\
+         [E1]\nStrength=125\nSpeed=4\nTechLevel=1\nOwner=Americans\n\
+         [YARD]\nStrength=1000\nArmor=wood\nOwner=Americans\nTechLevel=1\n\
+         [Basic]\nStartingDropships=1\nAllowableUnits=E1\n[Waypoints]\n0=50060\n\
+         [General]\nDropshipCountdown=1\nDropshipStartCountdown=0\n\
+         [Road]\nFoot=100%\nTrack=100%\nWheel=100%\nFloat=0%\nBuildable=yes\n",
+    );
+    let ini = crate::map::default_dropship::added_to(&map, []).expect("the dropship");
+    let art = IniFile::from_str("[YARD]\nFoundation=4x4\n");
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    let terrain_rules = TerrainRules::from_ini(&ini);
+    let input = serde_json::json!({"entries": [["E1", 1]], "origin": [60, 50]});
+    // Frames from the battle's start to the last GI out, and to the dropship gone.
+    let deliver = |buildings: &[(u64, u16, u16)]| -> (u64, u64) {
+        let mut sim = reinforcement_world(&rules, &terrain_rules, &input);
+        let policy = RulePolicy::stock_multiplayer();
+        let teams = TeamAiIniRegistry::from_sources(&IniFile::empty(), &ini, policy);
+        sim.install_team_ai_registry(&teams, &rules);
+        let house = sim.interner().get("Americans").unwrap();
+        let session = sim.session_mut_for_test();
+        let start = Waypoint {
+            index: 0,
+            rx: 60,
+            ry: 50,
+        };
+        session.install_waypoints(&HashMap::from([(0, start)]));
+        session.start_slot_houses_mut_for_test().insert(0, house);
+        session.game_options_mut_for_test().short_game = false;
+        sim.read_map_dropship_loadouts(&crate::map::basic::parse_basic_section(&ini), &rules);
+        // An enemy with nothing has lost, and the match ends at once.
+        let enemy = sim.interner().get("ENEMY").unwrap();
+        sim.houses_mut_for_test()
+            .get_mut(&enemy)
+            .unwrap()
+            .tracking_mut_for_test()
+            .set_buildings_for_test(1);
+        let draft = Command::DropshipDraft {
+            picks: vec![0; 5],
+            base: Vec::new(),
+        };
+        let draft = CommandEnvelope::new(house, 1, draft);
+        sim.advance_tick(&[draft], Some(&rules), None, None, 67);
+        while sim.dropship_phase_active() {
+            sim.advance_tick(&[], Some(&rules), None, None, 67);
+        }
+        let mut unloaded = None;
+        for frame in 0..1200 {
+            for &(_, x, y) in buildings.iter().filter(|building| building.0 == frame) {
+                sim.spawn_object_at_height("YARD", "Americans", x, y, 0, 4, &rules)
+                    .expect("the yard stands");
+            }
+            sim.advance_tick(&[], Some(&rules), None, None, 67);
+            let ship = sim
+                .entities()
+                .values()
+                .find(|entity| sim.interner().resolve(entity.type_ref()) == "VERADROP");
+            let Some(ship) = ship else {
+                return (unloaded.expect("it unloads before it leaves"), frame);
+            };
+            if unloaded.is_none() && ship.passenger_role().passenger_count() == 0 {
+                unloaded = Some(frame);
+                let beside = ship.position.rx().abs_diff(60).max(ship.position.ry().abs_diff(50));
+                assert!((4..14).contains(&beside), "{beside} cells from the start");
+            }
+        }
+        panic!("the dropship is still here, unloaded at {unloaded:?}: {buildings:?}");
+    };
+    let (open, gone) = deliver(&[]);
+    for frame in [1, 60, 100, 120] {
+        // The yard an MCV on the start makes, then another base building
+        // where the dropship is heading.
+        for buildings in [vec![(frame, 58, 48)], vec![(frame, 58, 48), (frame + 5, 58, 41)]] {
+            let (unloaded, left) = deliver(&buildings);
+            assert!(unloaded < open + 120, "{buildings:?}: {unloaded}, in the open {open}");
+            assert!(left < gone + 240, "{buildings:?}: {left}, in the open {gone}");
+        }
+    }
+}

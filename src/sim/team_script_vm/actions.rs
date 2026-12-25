@@ -1606,6 +1606,7 @@ impl SimTeamActions for Simulation {
             self.team_assign_mission_target(team_id, target.map(TeamTarget::target_kind), rules);
             self.apply_call_follow_ups(rules, effects);
         }
+        super::dropship_landing::keep_dropship_landing_open(self, team_id, waypoint, rules, effects);
         self.team_coordinate_move(team_id, rules, registry, effects);
     }
 

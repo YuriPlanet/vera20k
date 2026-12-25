@@ -83,7 +83,7 @@ fn team_type_house(
 /// class is a dropship ([`is_dropship_type`]).
 ///
 /// [`is_dropship_type`]: crate::sim::dropship_loadout::is_dropship_type
-fn is_loadout_dropship(
+pub(super) fn is_loadout_dropship(
     entry: crate::sim::team_script_vm::TeamTaskForceEntry,
     interner: &StringInterner,
     rules: &RuleSet,
