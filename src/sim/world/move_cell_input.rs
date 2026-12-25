@@ -136,8 +136,9 @@ impl Simulation {
     /// asks What_Action only for a waypoint from those empty paths.
     ///
     /// Not modelled, each answering another action where native reaches it:
-    /// the attack rungs (`0x007008A6..0x00700AB4`), which callers ask first
-    /// (Ctrl's forced shot, and [`Self::cell_attack_rung_admits`]); the fogged-object scans; and
+    /// the attack rungs (`0x007008A6..0x00700AB4`, including the FogOfWar
+    /// fogged-building scan `0x00700761..0x0070080F`), which callers ask first
+    /// (Ctrl's forced shot, and [`Self::cell_attack_rung_admits`]); and
     /// DirectRocker (`+0x2A8`, `0x00700617`), which nothing in retail sets.
     /// The harvest rungs' FogOfWar scan (`0x0074052A..0x0074056C`) needs a fog
     /// record of WhatAmI 0x14 (Overlay), which only FoggedObjectClass's overlay
@@ -221,8 +222,9 @@ impl Simulation {
 /// asks What_Action only for a waypoint from those empty paths.
 ///
 /// Not modelled, each answering another action where native reaches it:
-/// the attack rungs (`0x007008A6..0x00700AB4`), which callers ask first
-/// (Ctrl's forced shot, and [`Self::cell_attack_rung_admits`]); the fogged-object scans; and
+/// the attack rungs (`0x007008A6..0x00700AB4`, including the FogOfWar
+/// fogged-building scan `0x00700761..0x0070080F`), which callers ask first
+/// (Ctrl's forced shot, and [`Self::cell_attack_rung_admits`]); and
 /// DirectRocker (`+0x2A8`, `0x00700617`), which nothing in retail sets.
 /// The harvest rungs' FogOfWar scan (`0x0074052A..0x0074056C`) needs a fog
 /// record of WhatAmI 0x14 (Overlay), which only FoggedObjectClass's overlay
@@ -882,6 +884,10 @@ impl Simulation {
     /// - 0 for a berserk or warped object (`0x00700609`, `0x00700731`,
     ///   `0x00700743`), and the rung needs a human player's object
     ///   (`0x007008AC`) holding a current weapon (vt+0x3F4, `0x007008BD`);
+    /// - behind the scenario's FogOfWar flag (`0x00700761..0x0070080F`), a
+    ///   visible fogged enemy building on `cell` admits the rung (the scan's
+    ///   fogged-overlay arm never fires: no overlay fog record exists because
+    ///   `0x004D0980` has no caller);
     /// - the Cell must hold a LegalTarget overlay (`0x0070092E..0x0070093E`)
     ///   or be a destroyable cliff (`0x00486900`) for a warhead without
     ///   `Fire=` (`0x00700908..0x00700924`);
@@ -894,12 +900,8 @@ impl Simulation {
     ///   then the same tail. The tails match, so it admits here.
     ///
     /// The planning rung before it (`0x00700840`) never answers in YR; see
-    /// [`Self::cell_move_action`]. Residuals: the fogged-object scan
-    /// behind the scenario's FogOfWar flag
-    /// (`0x00700761..0x0070080F`: a fogged enemy building admits the rung)
-    /// and the veinhole monster (`0x00700990`, no VERA owner) are not
-    /// modelled. The scan's fogged-overlay arm never fires: no overlay fog
-    /// record exists (`0x004D0980` has no caller).
+    /// [`Self::cell_move_action`]. Residual: the veinhole monster
+    /// (`0x00700990`, no VERA owner) is not modelled.
     pub fn cell_attack_rung_admits(
         &self,
         id: u64,
@@ -914,6 +916,7 @@ impl Simulation {
             &self.session,
             &self.house_alliances,
             &self.houses,
+            &self.fog,
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             id,
@@ -931,6 +934,10 @@ impl Simulation {
 /// - 0 for a berserk or warped object (`0x00700609`, `0x00700731`,
 ///   `0x00700743`), and the rung needs a human player's object
 ///   (`0x007008AC`) holding a current weapon (vt+0x3F4, `0x007008BD`);
+/// - behind the scenario's FogOfWar flag (`0x00700761..0x0070080F`), a
+///   visible fogged enemy building on `cell` admits the rung (the scan's
+///   fogged-overlay arm never fires: no overlay fog record exists because
+///   `0x004D0980` has no caller);
 /// - the Cell must hold a LegalTarget overlay (`0x0070092E..0x0070093E`)
 ///   or be a destroyable cliff (`0x00486900`) for a warhead without
 ///   `Fire=` (`0x00700908..0x00700924`);
@@ -943,12 +950,9 @@ impl Simulation {
 ///   then the same tail. The tails match, so it admits here.
 ///
 /// The planning rung before it (`0x00700840`) never answers in YR; see
-/// [`Self::cell_move_action`]. Residuals: the fogged-object scan
-/// behind the scenario's FogOfWar flag
-/// (`0x00700761..0x0070080F`: a fogged enemy building admits the rung)
-/// and the veinhole monster (`0x00700990`, no VERA owner) are not
-/// modelled. The scan's fogged-overlay arm never fires: no overlay fog
-/// record exists (`0x004D0980` has no caller).
+/// [`Self::cell_move_action`]. Residual: the veinhole monster
+/// (`0x00700990`, no VERA owner) is not modelled.
+#[allow(clippy::too_many_arguments)]
 pub fn cell_attack_rung_admits(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -956,6 +960,7 @@ pub fn cell_attack_rung_admits(
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     houses: &Houses,
+    fog: &crate::sim::vision::FogState,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
     id: u64,
@@ -963,11 +968,18 @@ pub fn cell_attack_rung_admits(
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
 ) -> bool {
+    let viewer = session
+        .active_player_view_house()
+        .or_else(|| entities.get(id).map(|entity| entity.owner()));
+    let fog = viewer
+        .filter(|&viewer| crate::sim::world::effective_fog_of_war(session, houses, Some(viewer)))
+        .map(|viewer| (fog, viewer));
     cell_attack_rung_admits_with(
         entities,
         interner,
         terrain_objects,
         alliances,
+        fog,
         terrain,
         overlays,
         session.binary_frame(),
@@ -988,11 +1000,19 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
     ) -> bool {
+        let viewer = self
+            .session
+            .active_player_view_house()
+            .or_else(|| self.substrate.entities.get(id).map(|entity| entity.owner()));
+        let fog = viewer
+            .filter(|&viewer| self.effective_fog_of_war(Some(viewer)))
+            .map(|viewer| (&self.fog, viewer));
         cell_attack_rung_admits_with(
             &self.substrate.entities,
             &self.interner,
             &self.terrain_objects,
             &self.house_alliances,
+            fog,
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
@@ -1005,11 +1025,34 @@ impl Simulation {
     }
 }
 
+fn fogged_enemy_building_on_cell(
+    fog: &crate::sim::vision::FogState,
+    viewer: InternedId,
+    cell: (u16, u16),
+    actor_owner: InternedId,
+    alliances: &HouseAlliances,
+    interner: &StringInterner,
+) -> bool {
+    let Some(ids) = fog.fogged_object_cells().get(&(viewer, cell.0, cell.1)) else {
+        return false;
+    };
+    ids.iter().any(|fog_id| {
+        fog.fogged_objects()
+            .get(fog_id)
+            .and_then(|record| record.drawing.as_ref())
+            .is_some_and(|frozen| {
+                frozen.visible && !alliances.is_allied(interner, actor_owner, frozen.owner)
+            })
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn cell_attack_rung_admits_with(
     entities: &EntityStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    fog: Option<(&crate::sim::vision::FogState, InternedId)>,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
     binary_frame: u32,
@@ -1037,6 +1080,11 @@ pub fn cell_attack_rung_admits_with(
     ) else {
         return false;
     };
+    if let Some((fog, viewer)) = fog
+        && fogged_enemy_building_on_cell(fog, viewer, cell, entity.owner(), alliances, interner)
+    {
+        return true;
+    }
     let warhead = rules.weapon_warhead(weapon);
     let overlay_cell = overlays.map(|grid| grid.cell(cell.0, cell.1));
     let overlay = overlay_cell
