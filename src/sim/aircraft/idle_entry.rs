@@ -424,7 +424,9 @@ pub(crate) fn enter_idle_mode_with(
         } else {
             here
         };
-        if entry == IdleEntry::Ordinary && sim.planning_start_actor(id, rules) {
+        // Fuelled jets can still fly their planned exit after the last
+        // shot. Only start holding when there is no committed leg left.
+        if sim.planning_start_actor(id, rules) {
             return false;
         }
         let _ = sim.assign_target_represented(id, None, rules, frame_effects);

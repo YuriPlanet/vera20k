@@ -2300,7 +2300,7 @@ impl Simulation {
         point: [i32; 2],
         rules: Option<&crate::rules::ruleset::RuleSet>,
     ) -> Option<PlanningPressRefusal> {
-        planning_press_refusal(
+        if let Some(node) = planning_input_refusal_node(
             &self.substrate.entities,
             &self.substrate.voxel_anims,
             &self.interner,
@@ -2311,99 +2311,46 @@ impl Simulation {
             &self.planning,
             selected,
             point,
-            rules,
-        )
+        ) {
+            return planning_invalid_node_reason(&self.planning, selected, node)
+                .map(|_| PlanningPressRefusal::InvalidNode);
+        }
+        self.planning_selection_refusal(selected, rules)
     }
-}
 
-/// PlanMgr 0x0063A5A0, which ScrollClass's left press (0x00693187) runs
-/// ahead of the capture. A node under the press that 63AC70 refuses
-/// answers InvalidNode; an admitted node passes. With no node hit,
-/// 0x00639DA0 walks the selection in order: the first object that is not
-/// a Techno answers NoUnknowns, the first Techno that cannot use waypoints
-/// answers by WhatAmI (Aircraft, Building, else NoUnknowns).
-/// TechnoClass::CanUseWaypoint 0x0070F070 asks the type (vt+0xA0):
-/// AircraftType 0x0041CB50 and BuildingType 0x00465910 answer false, and
-/// Infantry and Unit types jump to the base 0x00711E80, true.
-pub fn planning_press_refusal(
-    entities: &EntityStore,
-    voxel_anims: &VoxelAnimStore,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    session: &ScenarioSession,
-    houses: &Houses,
-    terrain: Option<&ResolvedTerrainGrid>,
-    planning: &crate::sim::world::planning::PlanningState,
-    selected: &[u64],
-    point: [i32; 2],
-    rules: Option<&crate::rules::ruleset::RuleSet>,
-) -> Option<PlanningPressRefusal> {
-    if let Some(node) = planning_input_refusal_node(
-        entities,
-        voxel_anims,
-        interner,
-        terrain_objects,
-        session,
-        houses,
-        terrain,
-        planning,
-        selected,
-        point,
-    ) {
-        return planning_invalid_node_reason(planning, selected, node)
-            .map(|_| PlanningPressRefusal::InvalidNode);
-    }
-    planning_selection_refusal(entities, interner, selected, rules)
-}
-
-impl Simulation {
-    /// PlanMgr639DA0's selection-only check, also used directly by radar
-    /// input653CD1 without a tactical node hit test or refusal message.
+    /// Selection check shared by tactical clicks away from nodes and the radar.
     pub fn planning_selection_refusal(
         &self,
         selected: &[u64],
         rules: Option<&crate::rules::ruleset::RuleSet>,
     ) -> Option<PlanningPressRefusal> {
-        planning_selection_refusal(&self.substrate.entities, &self.interner, selected, rules)
+        selected.iter().find_map(|&id| {
+            let entity = self.substrate.entities.get(id)?;
+            match entity.category() {
+                EntityCategory::Aircraft => {
+                    let allowed = rules.is_some_and(|rules| {
+                        self.flight_panel(id, rules).is_some()
+                            || self
+                                .interner
+                                .object_type(entity.type_ref(), rules)
+                                .is_some_and(|object| {
+                                    object.can_use_waypoint(
+                                        rules.general.extended_aircraft_missions,
+                                        rules.phobos() && rules.general.building_waypoints,
+                                    )
+                                })
+                    });
+                    (!allowed).then_some(PlanningPressRefusal::NoAircraft)
+                }
+                EntityCategory::Structure => {
+                    let allowed = rules
+                        .is_some_and(|rules| rules.phobos() && rules.general.building_waypoints);
+                    (!allowed).then_some(PlanningPressRefusal::NoBuildings)
+                }
+                EntityCategory::Unit | EntityCategory::Infantry => None,
+            }
+        })
     }
-}
-
-/// PlanMgr639DA0's selection-only check, also used directly by radar
-/// input653CD1 without a tactical node hit test or refusal message.
-pub fn planning_selection_refusal(
-    entities: &EntityStore,
-    interner: &StringInterner,
-    selected: &[u64],
-    rules: Option<&crate::rules::ruleset::RuleSet>,
-) -> Option<PlanningPressRefusal> {
-    selected.iter().find_map(|&id| {
-        let entity = entities.get(id)?;
-        match entity.category() {
-            EntityCategory::Aircraft => {
-                let extended = match rules {
-                    Some(rules) => {
-                        interner
-                            .object_type(entity.type_ref(), rules)
-                            .is_some_and(|object| {
-                                object.can_use_waypoint(
-                                    rules.general.extended_aircraft_missions,
-                                    rules.phobos() && rules.general.building_waypoints,
-                                )
-                            })
-                    }
-                    None => false,
-                };
-                (!extended).then_some(PlanningPressRefusal::NoAircraft)
-            }
-            EntityCategory::Structure => {
-                let allowed = rules.is_some_and(|rules| {
-                    rules.phobos() && rules.general.building_waypoints
-                });
-                (!allowed).then_some(PlanningPressRefusal::NoBuildings)
-            }
-            EntityCategory::Unit | EntityCategory::Infantry => None,
-        }
-    })
 }
 
 fn local_planning_authority(
@@ -3540,6 +3487,19 @@ fn planning_append(
     // Capture or Eaten is terminal (1, PostTerminatingCommand 0x006382B6);
     // a continual tail 638C40 accepts is 2 (PostContinualCommand
     // 0x0063831B). A tail is terminal even while it is still being edited.
+    // A fitted bomb makes a single pass over a cell. Leave room for the
+    // outbound leg, both when adding the strike and when reading it back.
+    let continual = |mission, kind| {
+        planning_continual(mission, kind)
+            && !(mission == 1
+                && entity.module_weapon(0).is_some_and(|weapon| {
+                    interner
+                        .object_type(entity.type_ref(), rules)
+                        .and_then(|ty| ty.flight_weapons.as_deref())
+                        .and_then(|weapons| rules.weapon_index(&weapons[1]))
+                        == Some(weapon)
+                }))
+    };
     let tail = planning
         .paths
         .get(&actor)
@@ -3557,7 +3517,7 @@ fn planning_append(
                 PlanningAppendMessage::PostTerminatingCommand,
             );
         }
-        if planning_continual(mission, kind) {
+        if continual(mission, kind) {
             return refuse(
                 lifecycle_outputs,
                 PlanningAppendMessage::PostContinualCommand,
@@ -3577,7 +3537,7 @@ fn planning_append(
         record.payload()[MEGAMISSION_ACTION_OFFSET],
         record.payload()[MEGAMISSION_SECONDARY_KIND_OFFSET],
     );
-    let pending = if matches!(mission, 7..=9) || planning_continual(mission, kind) {
+    let pending = if matches!(mission, 7..=9) || continual(mission, kind) {
         Some(PlanningAppendMessage::PostTerminatingCommand)
     } else {
         (count == 15).then_some(PlanningAppendMessage::NodeMaximum)

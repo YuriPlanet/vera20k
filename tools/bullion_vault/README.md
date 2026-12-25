@@ -28,6 +28,8 @@ Select a Harrier or Black Eagle, or a group of the same type. Choose **AA missil
 
 A move order sends the jet into a banked holding pattern around the destination. After a strike, a player-controlled jet stays airborne even with no ammunition. **Return** calls it back to rearm and refuel. Without an order it turns home at 15% fuel, or sooner if the trip needs a larger reserve. When no pad is available it retries while it still has fuel. A jet stranded in the air with an empty tank crashes.
 
+Hold **Z** (Planning Mode), click the waypoints in order, then release **Z** to fly the route. For a bombing run, plot the approach, attack the target and add an exit waypoint. A jet with an empty rack still follows the route and circles the final waypoint. For a patrol, place at least three waypoints and click the first one again before releasing **Z**. **Return** and low fuel cancel the route.
+
 The two aircraft sections in `flight.ini` name the alternate weapons with `Flight.AA` and `Flight.Bomb`. Their `Fuel.Range` is the number of cells a full tank covers at cruise speed. Every moment in flight counts, including circling. The same large-map bonus applies as for ground vehicles. The airfield services jets separately from the Fuel Trucks. Computer-controlled aircraft and scripted flights keep their usual missions.
 
 ## Fuel and oil

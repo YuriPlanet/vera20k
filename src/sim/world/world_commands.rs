@@ -522,20 +522,23 @@ impl Simulation {
                 return Err(CommandRefusal::Other);
             };
             if planned {
-                if has_grants {
+                let actor = u64::try_from(typed.source_id).map_err(|_| CommandRefusal::Other)?;
+                // A jet can be recalled between publication and execution. Its
+                // detached route must not override the new airfield destination.
+                let flight =
+                    !self.ext_modules.is_empty() && self.flight_panel(actor, rules).is_some();
+                if has_grants || flight {
                     // The generated record retires its own in-flight latch
                     // even when its source exited before this execution.
                     // The live-source gate below still refuses its effects.
                     let issuing_house =
                         command_sender_owner(&self.session, &self.houses, record.house_id());
                     if issuing_house != self.interner.key_id(command_owner)
-                        || !u64::try_from(typed.source_id).is_ok_and(|actor| {
-                            planning_acknowledge_generated(&mut self.planning, actor, record)
-                        })
+                        || !planning_acknowledge_generated(&mut self.planning, actor, record)
                     {
                         return Err(CommandRefusal::Other);
                     }
-                } else if let Ok(actor) = u64::try_from(typed.source_id) {
+                } else {
                     planning_acknowledge(&mut self.planning, actor);
                 }
             }
