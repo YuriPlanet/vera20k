@@ -81,7 +81,7 @@ impl Command {
         match self {
             Self::Load(FlightLoad::Air) => "Air targets",
             Self::Load(FlightLoad::Ground) => "Ground missile",
-            Self::Load(FlightLoad::Bomb) => "Drop overhead",
+            Self::Load(FlightLoad::Bomb) => "Dive bomb",
             Self::Return => "Rearm at base",
             Self::AutoSupply => "Run convoys",
             Self::HoldSupply => "Supply here",

@@ -386,6 +386,7 @@ mod tests {
 
     fn flight_fixture() -> (Simulation, RuleSet, u64, u64) {
         let mut ini = clear_ground_ini(concat!(
+            "[AudioVisual]\nGravity=6\n",
             "[AircraftTypes]\n0=ORCA\n[BuildingTypes]\n0=GAAIRC\n",
             "[GAAIRC]\nStrength=600\nHelipad=yes\nUnitReload=yes\nNumberOfDocks=4\n",
             "[ORCA]\nStrength=150\nSpeed=14\nAmmo=1\nAirportBound=yes\n",
@@ -538,17 +539,41 @@ mod tests {
         );
         start_route(&mut sim, &rules);
         let mut inbound = false;
-        let mut dropped = false;
+        let mut arc = Vec::new();
         for _ in 0..1000 {
             fly_frame(&mut sim, &rules);
             let plane = sim.substrate.entities.get(jet).unwrap();
-            let pos = (plane.position.rx(), plane.position.ry());
-            inbound |= pos.0.abs_diff(26) <= 3 && pos.1.abs_diff(16) <= 3;
-            dropped |= inbound
-                && plane.ammo().unwrap().current() == 0
-                && pos.0.abs_diff(39) <= 2
-                && pos.1.abs_diff(21) <= 2;
-            if dropped && plane.archive_target() == Some(TargetKind::Cell(49, 37)) {
+            inbound |=
+                plane.position.rx().abs_diff(26) <= 3 && plane.position.ry().abs_diff(16) <= 3;
+            if let Some((_, bomb)) = sim
+                .projectiles
+                .iter()
+                .find(|(_, p)| p.source_id() == jet && p.collision().dropping)
+            {
+                assert!(inbound);
+                arc.push((bomb.position(), bomb.velocity().integer_projection()));
+            }
+            if plane.archive_target() == Some(TargetKind::Cell(49, 37)) {
+                assert!(inbound && plane.ammo().unwrap().current() == 0);
+                assert!(arc.len() >= 4, "the bomb must travel visibly before impact");
+                let (first, velocity) = arc[0];
+                let last = arc.last().unwrap().0;
+                let distance = |p: crate::sim::projectile::ProjectileCoord| {
+                    crate::sim::cell_kernel::native_xy_distance(
+                        p.x - (39 * 256 + 128),
+                        p.y - (21 * 256 + 128),
+                    )
+                };
+                assert!(
+                    distance(first) > 256 && distance(last) < 256,
+                    "drop from {first:?} to {last:?}"
+                );
+                assert!(velocity.z < 0 && velocity.x > 0);
+                for pair in arc.windows(2) {
+                    let [(prev, v0), (now, v1)] = [pair[0], pair[1]];
+                    assert_eq!((now.x - prev.x, now.y - prev.y), (velocity.x, velocity.y));
+                    assert!(now.z < prev.z && v1.z < v0.z);
+                }
                 assert!(sim.planning_paths(owner).is_empty());
                 assert!(sim.ext_modules.vars().read(keys.used, Some(holder)).0 > 0);
                 assert_eq!(
@@ -565,7 +590,7 @@ mod tests {
         }
         let plane = sim.substrate.entities.get(jet).unwrap();
         panic!(
-            "inbound={inbound} dropped={dropped} pos={:?} nav={:?} mission={:?} path={:?}",
+            "inbound={inbound} arc={arc:?} pos={:?} nav={:?} mission={:?} path={:?}",
             plane.position,
             plane.navigation.nav_com(),
             sim.substrate.entities.mission(jet).unwrap().effective(),

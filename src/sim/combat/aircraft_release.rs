@@ -701,16 +701,8 @@ fn shoot(
         match act {
             FireAtAct::LevelCourse => {
                 if let Some((bullet, _)) = fired {
-                    if obj.flight_weapons.is_some()
-                        && world
-                            .flight_panel(id, rules)
-                            .is_some_and(|p| p.loaded == crate::sim::world::FlightLoad::Bomb)
-                    {
-                        // Release straight down. The ordinary ballistic step
-                        // adds gravity and handles terrain and bridge impacts.
-                        world
-                            .projectiles
-                            .redirect(bullet, ProjectileVelocity::new(0, 0, -1));
+                    if let Some(velocity) = world.flight_bomb_velocity(id, rules) {
+                        world.projectiles.redirect(bullet, velocity);
                     } else {
                         let course = level_course(&world.substrate.entities, obj, id, binary_frame);
                         set_course(&mut world.projectiles, bullet, course);

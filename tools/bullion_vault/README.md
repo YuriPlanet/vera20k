@@ -24,7 +24,7 @@ The `[HUD]` section in `mod.ini` enables the panel for this mod. Explicit player
 
 ## Airfield operations
 
-Select a Harrier or Black Eagle, or a group of the same type. Choose **AA missile** to intercept aircraft, **Air to ground** for the jet’s usual missile, or **Bomb** to dive towards a ground target, drop one unguided bomb and climb away. Use **Force fire** to bomb an empty cell. The highlighted button selects the next load. The label beside the fuel gauge shows what the jet carries now. A docked jet can switch immediately. An airborne one changes weapons when it lands.
+Select a Harrier or Black Eagle, or a group of the same type. Choose **AA missile** to intercept aircraft, **Air to ground** for the jet’s usual missile, or **Bomb** to dive towards a ground target, drop one unguided bomb and climb away. The jet releases before it reaches the target. The bomb carries the jet’s forward speed and falls away as the jet pulls up. Use **Force fire** to bomb an empty cell. The highlighted button selects the next load. The label beside the fuel gauge shows what the jet carries now. A docked jet can switch immediately. An airborne one changes weapons when it lands.
 
 A move order sends the jet into a banked holding pattern around the destination. After a strike, a player-controlled jet stays airborne even with no ammunition. **Return** calls it back to rearm and refuel. Without an order it turns home at 15% fuel, or sooner if the trip needs a larger reserve. When no pad is available it retries while it still has fuel. A jet stranded in the air with an empty tank crashes.
 
