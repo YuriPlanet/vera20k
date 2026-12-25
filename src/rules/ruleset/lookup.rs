@@ -1084,6 +1084,17 @@ impl RuleSet {
         self.general.fix_original_bugs
     }
 
+    /// Whether turrets and other buildings hidden behind a taller building
+    /// show the `[General] Behind=` indicator: under
+    /// [`Self::fixes_original_bugs`]. Natively a ground building on a cell
+    /// with cover count 1 skips the marker even when it did not contribute to
+    /// that cell (`CanHideThings=False` / `RemoveOccupy`), and retail
+    /// `artmd.ini` sets `CanBeHidden=False` on most base-defense turrets.
+    #[inline]
+    pub fn shows_hidden_turret_markers(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
     /// Whether `ObjectClass::DistanceSquaredXY_To_Object @ 0x005F6500` and
     /// its coordinate twin square in 64 bits and clamp, as Ares hooks them
     /// (`util::native_coord::squared_xy_distance`): when Ares plays, or under

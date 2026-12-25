@@ -935,6 +935,7 @@ pub(crate) fn infantry_sleep_at_slot(
             id,
             entity,
             object,
+            rules,
         )
         .and_then(super::techno_ai::behind_indicator_cell)
         .is_none_or(|(rx, ry)| view.hidden_occupation.count(rx, ry) == 0);
