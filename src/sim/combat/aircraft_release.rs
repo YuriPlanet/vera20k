@@ -701,8 +701,8 @@ fn shoot(
         match act {
             FireAtAct::LevelCourse => {
                 if let Some((bullet, _)) = fired {
-                    if let Some(velocity) = world.flight_bomb_velocity(id, rules) {
-                        world.projectiles.redirect(bullet, velocity);
+                    if let Some(bomb) = world.flight_bomb_run(id, rules) {
+                        world.projectiles.redirect(bullet, bomb.release_velocity());
                     } else {
                         let course = level_course(&world.substrate.entities, obj, id, binary_frame);
                         set_course(&mut world.projectiles, bullet, course);
