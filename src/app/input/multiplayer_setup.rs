@@ -465,7 +465,7 @@ pub fn leaves_escape(
 /// (`app::input::ime`): `key_press` reaches the focused chat with no
 /// verify box, page dialog, notice or ChooseMap over the dialog. Android
 /// routes every GUI edit through `ImeTarget::Gui`.
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "horizon")))]
 pub fn ime_chat_rect(
     renderer: &RendererState,
     screen: &crate::ui::game_screen::GameScreen,

@@ -1792,22 +1792,7 @@ impl App {
                 #[cfg(target_os = "horizon")]
                 if button == MouseButton::Left
                     && crate::app::input::ime::pointer_button_opens_keyboard(
-                        &mut state.platform,
-                        &state.renderer,
-                        &state.shell_art,
-                        &state.frontend,
-                        &state.dialogs,
-                        &state.shell_layout,
-                        &state.maps,
-                        &state.movie_player,
-                        &state.movies,
-                        &state.match_state,
-                        &state.shell_rules,
-                        &state.process_assets,
-                        &state.settings,
-                        &state.saved_games,
-                        &state.strings,
-                        &state.exit,
+                        state,
                         edge.is_pressed(),
                     )
                 {

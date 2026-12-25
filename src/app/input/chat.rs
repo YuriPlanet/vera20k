@@ -1014,8 +1014,8 @@ pub fn send_line(
     );
 }
 
-/// Android: one Backspace in the open chat edit.
-#[cfg(target_os = "android")]
+/// Android/Horizon: one Backspace in the open chat edit.
+#[cfg(any(target_os = "android", target_os = "horizon"))]
 pub fn backspace(
     ctx: &mut MessageCtx<'_>,
     session: &mut MatchSession,
