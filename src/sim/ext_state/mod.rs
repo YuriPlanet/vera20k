@@ -12,7 +12,7 @@
 use std::any::Any;
 use std::hash::{Hash, Hasher};
 
-use vera20k_wasm_ext_abi::{Limits, ModuleState, PAGE_BYTES};
+use vera20k_wasm_ext_abi::{ModuleState, PAGE_BYTES};
 
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -25,6 +25,8 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::{FrameEffects, Simulation};
+
+pub use vera20k_sim_world::sim::ext_state::ext_state_state::ModuleSource;
 
 pub mod claims;
 pub mod client_outbox;
@@ -39,6 +41,7 @@ pub mod motion;
 pub mod order_types;
 pub mod paths;
 pub mod projectiles;
+pub mod recorded;
 pub mod routines;
 pub mod unit_ai;
 pub mod vars;
@@ -49,13 +52,14 @@ pub use client_outbox::{ClientNotify, ClientOutbox, ClientSimEvent};
 pub(crate) use control::{
     crush_allowed_ask, deploy_allowed_ask, destination_set_answer, destination_set_ask,
     fire_allowed_ask, harvest_cell_answer, harvest_cell_ask, module_decides_deploy,
-    module_target_before, retaliate_ask,
+    module_target_before, retaliate_ask, target_changed_answer, target_changed_ask,
 };
 pub(crate) use decide::{
     CommandAdmission, command_admission, command_allowed_asks, defeat_ask,
-    module_grants_production, module_refuses_production, production_queued_ask,
+    module_grants_production, module_refuses_production, obeying_actors, production_queued_ask,
 };
 pub use decide::{DecideAsk, Decided};
+pub(crate) use event_types::ModuleShot;
 pub use event_types::{ModuleEvent, ModuleOffer};
 pub(crate) use event_types::{
     module_bridge_offers, raise_module_global_stock_event, raise_module_line_events,
@@ -154,58 +158,6 @@ pub const fn type_ref(kind: i32, id: u32) -> i64 {
 #[inline]
 pub const fn cell_ref(x: u16, y: u16) -> i64 {
     (REF_CELL << REF_KIND_SHIFT) | ((x as i64) << 16) | y as i64
-}
-
-/// Where a module came from (RFC section 2); mod modules run first, then
-/// the map's, then the bots in seat order.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
-)]
-pub enum ModuleSource {
-    Mod,
-    Map,
-    /// The bot module on computer seat `n` (the launch seat's
-    /// `raw_slot_index`), RFC 0001 6j: it plays that seat's house only.
-    Bot(u8),
-}
-
-impl ModuleSource {
-    /// The sandbox limits of a module from this source.
-    #[inline]
-    pub const fn limits(self) -> Limits {
-        match self {
-            Self::Mod => Limits::MOD,
-            Self::Map => Limits::MAP,
-            Self::Bot(_) => Limits::BOT,
-        }
-    }
-
-    /// Whether it is a seat's bot module.
-    #[inline]
-    pub const fn is_bot(self) -> bool {
-        matches!(self, Self::Bot(_))
-    }
-
-    /// The source in random-stream seeds: mod 0 and map 1 as before bots
-    /// existed, the bot on seat `n` 2 + `n`.
-    #[inline]
-    pub const fn tag(self) -> u64 {
-        match self {
-            Self::Mod => 0,
-            Self::Map => 1,
-            Self::Bot(seat) => 2 + seat as u64,
-        }
-    }
-
-    /// The client modules' source (RFC 10); a bot has none.
-    #[inline]
-    pub const fn client_source(self) -> Option<vera20k_wasm_ext_abi::Source> {
-        match self {
-            Self::Mod => Some(vera20k_wasm_ext_abi::Source::Mod),
-            Self::Map => Some(vera20k_wasm_ext_abi::Source::Map),
-            Self::Bot(_) => None,
-        }
-    }
 }
 
 /// How often a bot helped its own house (RFC 0001 6j) with the calls that
@@ -454,6 +406,9 @@ pub trait ExtRuntimeBackend: Send + Sync {
     fn snapshot_slots(&self) -> Vec<SavedSlot>;
     fn slot_checksum_digests(&self) -> Vec<u32>;
     fn hash_slots(&self, hasher: &mut dyn Hasher);
+    fn hash_bot_orders(&self, hasher: &mut dyn Hasher);
+    /// Every waiting order, in the order [`Self::hash_bot_orders`] reads them.
+    fn waiting_orders(&self) -> Vec<order_types::PendingOrder>;
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
@@ -589,6 +544,9 @@ impl ExtDriverSlot {
 /// operations below and the owner stores they hand out.
 #[derive(Default)]
 pub struct ExtModules {
+    recorded: recorded::RecordedBots,
+    // Scoped to checkpoint encoding. Ordinary player saves retain their modules.
+    checkpoint_encoding: bool,
     /// The live modules (`vera20k-sim-ext`'s runtime behind
     /// [`ExtRuntimeBackend`]); empty until a module is installed.
     runtime: ExtRuntimeSlot,
@@ -670,15 +628,21 @@ struct SavedExtModules {
 
 impl serde::Serialize for ExtModules {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let slots = self
-            .runtime
-            .get()
-            .map_or_else(Vec::new, ExtRuntimeBackend::snapshot_slots);
+        let mut slots = self.snapshot_slots();
+        if self.checkpoint_encoding {
+            for slot in &mut slots {
+                slot.bytes = crate::util::sha256::sha256_bytes(&slot.bytes).to_vec();
+            }
+        }
         SavedExtModules {
             slots,
             modifiers: self.modifiers.clone(),
             vars: self.vars.values().clone(),
-            rules_ini: self.rules_ini.clone(),
+            rules_ini: if self.checkpoint_encoding {
+                None
+            } else {
+                self.rules_ini.clone()
+            },
             held: self.held.clone(),
             ini: self.ini.clone(),
             claims: self.claims.clone(),
@@ -726,9 +690,68 @@ impl Clone for ExtModules {
 }
 
 impl ExtModules {
+    fn snapshot_slots(&self) -> Vec<SavedSlot> {
+        self.runtime
+            .get()
+            .map_or_else(Vec::new, ExtRuntimeBackend::snapshot_slots)
+    }
+
+    /// What the bots did, while a recording captures or plays it.
+    #[inline]
+    pub fn recorded_bots(&self) -> &recorded::RecordedBots {
+        &self.recorded
+    }
+
+    #[inline]
+    pub fn recorded_bots_mut(&mut self) -> &mut recorded::RecordedBots {
+        &mut self.recorded
+    }
+
+    /// Until [`Self::end_checkpoint_encoding`], serializing writes module
+    /// digests in place of module code and leaves out the merged rules, both
+    /// of which the restoring launch supplies.
+    pub(crate) fn begin_checkpoint_encoding(&mut self) {
+        self.checkpoint_encoding = true;
+    }
+
+    /// Back to the encoding player saves use.
+    pub(crate) fn end_checkpoint_encoding(&mut self) {
+        self.checkpoint_encoding = false;
+    }
+
+    /// Only the trusted local launch supplies executable code. Check every
+    /// slot before the driver can instantiate any of them.
+    pub(crate) fn bind_checkpoint_modules(&mut self, fresh: &Self) -> anyhow::Result<()> {
+        let trusted = fresh.snapshot_slots();
+        anyhow::ensure!(
+            self.pending.len() == trusted.len()
+                && self.rules_ini.is_none()
+                && self.claims.matches_checkpoint_roster(&fresh.claims)
+                && self.automation_allowed == fresh.automation_allowed,
+            "checkpoint module seats differ"
+        );
+        for (slot, local) in self.pending.iter_mut().zip(trusted) {
+            anyhow::ensure!(
+                slot.source == local.source
+                    && slot.name == local.name
+                    && slot.memory_seats == local.memory_seats
+                    && slot.frame_budget == local.frame_budget
+                    && slot.seat_budget == local.seat_budget
+                    && (slot.disabled.is_none() || self.claims.seats(slot.source) == 0)
+                    && slot.rng.valid_checkpoint()
+                    && slot.bytes == crate::util::sha256::sha256_bytes(&local.bytes),
+                "checkpoint module identity or budget differs"
+            );
+            slot.bytes = local.bytes;
+        }
+        self.controller = fresh.controller;
+        self.rules_ini = fresh.rules_ini.clone();
+        Ok(())
+    }
+
     #[inline]
     pub fn is_empty(&self) -> bool {
-        !self.runtime.is_active()
+        !self.runtime.is_active() && !self.recorded.playing()
     }
 
     /// The live runtime `vera20k-sim-ext` plugs in.
@@ -1141,6 +1164,32 @@ pub(crate) fn forget_ext_module_object(ext_modules: &mut ExtModules, stable_id: 
     ext_modules.motions.end_push(stable_id);
 }
 
+fn allocate_module_handle(
+    session: &ScenarioSession,
+    triggers: &TriggerRuntime,
+    modules: &mut ExtModules,
+) -> Option<u64> {
+    let frame = u64::from(session.binary_frame());
+    if frame >> (45 - MODULE_HANDLE_FRAME_SHIFT) != 0 {
+        return None;
+    }
+    let first = MODULE_HANDLE_BIT | frame << MODULE_HANDLE_FRAME_SHIFT;
+    let frame_handles = first..=first | ((1 << MODULE_HANDLE_FRAME_SHIFT) - 1);
+    let live = triggers
+        .module_triggers()
+        .last_handle_in(frame_handles.clone())
+        .max(modules.modifiers.last_handle_in(frame_handles.clone()));
+    let handle = modules
+        .next_module_handle
+        .max(live.map_or(first, |last| last + 1))
+        .max(first);
+    if !frame_handles.contains(&handle) {
+        return None;
+    }
+    modules.next_module_handle = handle + 1;
+    Some(handle)
+}
+
 impl Simulation {
     /// A new trigger or modifier handle ([`MODULE_HANDLE_BIT`]): this
     /// frame's next one, and past every live handle of the frame, as the
@@ -1154,31 +1203,7 @@ impl Simulation {
     /// that loads the save draws alike. Draws no object serial. `None` once
     /// this frame has made 65,536 handles, or from frame 2^29 on.
     pub fn allocate_module_handle(&mut self) -> Option<u64> {
-        let frame = u64::from(self.session.binary_frame());
-        if frame >> (45 - MODULE_HANDLE_FRAME_SHIFT) != 0 {
-            return None;
-        }
-        let first = MODULE_HANDLE_BIT | frame << MODULE_HANDLE_FRAME_SHIFT;
-        let frame_handles = first..=first | ((1 << MODULE_HANDLE_FRAME_SHIFT) - 1);
-        let live = self
-            .trigger_runtime
-            .module_triggers()
-            .last_handle_in(frame_handles.clone())
-            .max(
-                self.ext_modules
-                    .modifiers
-                    .last_handle_in(frame_handles.clone()),
-            );
-        let handle = self
-            .ext_modules
-            .next_module_handle
-            .max(live.map_or(first, |last| last + 1))
-            .max(first);
-        if !frame_handles.contains(&handle) {
-            return None;
-        }
-        self.ext_modules.next_module_handle = handle + 1;
-        Some(handle)
+        allocate_module_handle(&self.session, &self.trigger_runtime, &mut self.ext_modules)
     }
 
     /// Shows `text`, a Wasm module's log line or load notice, to the
@@ -1254,6 +1279,23 @@ impl Simulation {
             Some(vtable) => (vtable.decide)(self, rules, ask),
             None => Decided::default(),
         }
+    }
+
+    /// A module's write to a bullet's `Target`
+    /// ([`module_projectile::retarget`]).
+    ///
+    /// [`module_projectile::retarget`]: crate::sim::combat::module_projectile::retarget
+    pub fn retarget_module_projectile(&mut self, id: u64, reference: i64) -> bool {
+        crate::sim::combat::module_projectile::retarget(
+            &mut self.projectiles,
+            &self.substrate.logic,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
+            id,
+            reference,
+        )
     }
 
     /// Raise an object event for bound module triggers and client forwarding.

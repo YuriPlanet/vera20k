@@ -389,15 +389,10 @@ fn typed_duplicate_paid_start_place_and_promotion_preserve_constructor_type() {
                 .owned_count(EntityCategory::Unit, type_id),
             1
         );
-        validate_restored_factory_state(
-            &runtime.simulation.substrate.entities,
-            &runtime.simulation.substrate.slave_managers,
-            &runtime.simulation.substrate.spawn_managers,
-            &runtime.simulation.interner,
-            &runtime.simulation.production,
-            &runtime.resources.rules,
-        )
-        .unwrap();
+        runtime
+            .simulation
+            .validate_restored_factory_state(&runtime.resources.rules)
+            .unwrap();
     }
 }
 
@@ -496,20 +491,12 @@ fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identi
             rules,
         );
         assert!(restored.rebuild_dynamic_navigation(rules));
-        validate_restored_factory_state(
-            &restored.substrate.entities,
-            &restored.substrate.slave_managers,
-            &restored.substrate.spawn_managers,
-            &restored.interner,
-            &restored.production,
-            rules,
-        )
-        .unwrap();
+        restored.validate_restored_factory_state(rules).unwrap();
         assert_eq!(restored.state_hash(), live.simulation.state_hash());
         // Only malformed decoder inputs are mutated. Loosening Unit's Naval
         // relation must not loosen interned-owner/type/concrete-class/limbo integrity.
         // A different valid House may own a Factory-held limbo product.
-        for corruption in 0..4 {
+        for corruption in 0..5 {
             let mut bad = GameSnapshot::load_validated(
                 &bytes,
                 0,
@@ -534,19 +521,15 @@ fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identi
                 } else {
                     EntityCategory::Infantry
                 }),
-                _ => status.lifecycle_mut_for_test().set_in_limbo_for_test(false),
+                3 => status.lifecycle_mut_for_test().set_in_limbo_for_test(false),
+                // A held product may be in limbo yet wrongly scheduled.
+                _ => bad
+                    .substrate
+                    .logic
+                    .try_push_for_test(product, crate::sim::world::ObjectKind::Entity)
+                    .unwrap(),
             }
-            assert!(
-                validate_restored_factory_state(
-                    &bad.substrate.entities,
-                    &bad.substrate.slave_managers,
-                    &bad.substrate.spawn_managers,
-                    &bad.interner,
-                    &bad.production,
-                    rules
-                )
-                .is_err()
-            );
+            assert!(bad.validate_restored_factory_state(rules).is_err());
         }
         let mut restored = SimRuntime {
             simulation: restored,
@@ -660,15 +643,10 @@ fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identi
         );
         for runtime in [&live, &restored] {
             assert_type(runtime, successor, family, "E1");
-            validate_restored_factory_state(
-                &runtime.simulation.substrate.entities,
-                &runtime.simulation.substrate.slave_managers,
-                &runtime.simulation.substrate.spawn_managers,
-                &runtime.simulation.interner,
-                &runtime.simulation.production,
-                &runtime.resources.rules,
-            )
-            .unwrap();
+            runtime
+                .simulation
+                .validate_restored_factory_state(&runtime.resources.rules)
+                .unwrap();
         }
         for runtime in [&mut live, &mut restored] {
             let type_id = runtime.simulation.interner.get("E1").unwrap();
@@ -698,15 +676,10 @@ fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identi
                     .owned_count(EntityCategory::from(family), type_id),
                 if mismatched_naval { 0 } else { 1 }
             );
-            validate_restored_factory_state(
-                &runtime.simulation.substrate.entities,
-                &runtime.simulation.substrate.slave_managers,
-                &runtime.simulation.substrate.spawn_managers,
-                &runtime.simulation.interner,
-                &runtime.simulation.production,
-                &runtime.resources.rules,
-            )
-            .unwrap();
+            runtime
+                .simulation
+                .validate_restored_factory_state(&runtime.resources.rules)
+                .unwrap();
         }
         assert_eq!(
             live.simulation.state_hash(),
@@ -786,7 +759,6 @@ fn name_only_compatibility_and_shared_creators_keep_their_native_type_families()
         &mut runtime.simulation.lifecycle_test_events,
         &mut runtime.simulation.sound_events,
         &mut runtime.simulation.projectiles,
-        &mut runtime.simulation.waves,
         &mut runtime.simulation.map.resolved_terrain,
         &runtime.simulation.map.shared_cell_dummy,
         &mut runtime.simulation.map.overlay_grid,

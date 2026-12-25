@@ -12,8 +12,12 @@ pub struct RenderPose {
     /// Bank direction read from the native SecondaryFacing owner at this
     /// binary frame, without advancing or duplicating its timer.
     pub fly_bank_direction: Option<crate::sim::movement::facing_class::RotationDirection>,
+    /// Pitch and bank from an active player-controlled flight manoeuvre.
+    pub flight_tilt: Option<[f32; 2]>,
     pub angles: [f32; 2],
     pub rocket_pitch: f32,
+    /// Kratos `AircraftAttitude.PitchAngle` for voxel Fly aircraft.
+    pub aircraft_pitch: f32,
     pub visual_lift: f32,
     pub recoil: ([f32; 2], bool),
     /// The Drive/Ship hull's slope phase. Its ramp blend (`0x004AF9B0`)
@@ -34,6 +38,7 @@ impl RenderPose {
         ion_blast_lift: i8,
         frame: u32,
         high_terrain: crate::render::locomotor_visual::HighTerrainLift,
+        kratos_enabled: bool,
     ) -> Self {
         let (x, y) = crate::render::locomotor_visual::screen_position(entity, high_terrain);
         let secondary = entity.barrel_facing.as_ref();
@@ -51,12 +56,18 @@ impl RenderPose {
             fly_bank_direction: secondary
                 .filter(|_| fly)
                 .and_then(|f| f.rotation_direction_at(frame)),
+            flight_tilt: None,
             angles: entity.rocking().map_or([0.; 2], |r| r.angles_native()),
             rocket_pitch: entity
                 .locomotor
                 .as_ref()
                 .and_then(|l| l.rocket_runtime())
                 .map_or(0., |r| r.draw_pitch()),
+            aircraft_pitch: if kratos_enabled {
+                entity.kratos_aircraft_pitch()
+            } else {
+                0.0
+            },
             visual_lift: f32::from(ion_blast_lift),
             recoil: entity.voxel_recoil(),
             slope: crate::sim::movement::slope_transition::phase_for_entity(

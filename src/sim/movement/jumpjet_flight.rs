@@ -325,8 +325,7 @@ pub struct JumpjetFlight {
 }
 
 impl JumpjetFlight {
-    /// See the field.
-    #[cfg(any(test, feature = "test-support"))]
+    /// See the field; Kratos `GetRelativeDir` reads `LocomotionFacing`.
     pub fn facing(&self) -> &FacingClass {
         &self.facing
     }

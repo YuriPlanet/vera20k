@@ -50,6 +50,8 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::radio::{self, RadioMessage, RadioPayload, RadioResponse};
 use crate::sim::world::{FrameEffects, Simulation};
 
+pub(crate) use vera20k_sim_world::sim::docking::airfield_reload_state::DockReloadTimers;
+
 /// What the arm asks and does, each where the original does it. It supplies
 /// the reads of `BuildingClass::Mission_Repair` (`0x0044B780`)'s `UnitReload=`
 /// arm (`0x0044C836..0x0044C96F`).
@@ -171,33 +173,6 @@ pub(crate) fn reload_visit(reload_rate: f64, host: &mut impl ReloadHost) -> i32 
     }
     host.queue_guard();
     3
-}
-
-/// Ares' per-docker timers (BuildingExt DockReloadTimers): for each radio
-/// slot, the frame its docker next reloads, -1 once it was released. Ares
-/// grows the vector to the slot count before each visit; a slot it never
-/// wrote reads 0 here.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct DockReloadTimers {
-    frames: Vec<i32>,
-}
-
-impl DockReloadTimers {
-    pub(crate) fn is_empty(&self) -> bool {
-        self.frames.is_empty()
-    }
-
-    fn get(&self, slot: usize) -> i32 {
-        self.frames.get(slot).copied().unwrap_or(0)
-    }
-
-    fn set(&mut self, slot: usize, frame: i32) {
-        if self.frames.len() <= slot {
-            self.frames.resize(slot + 1, 0);
-        }
-        self.frames[slot] = frame;
-    }
 }
 
 /// What Ares' replacement reads besides the stock arm's.

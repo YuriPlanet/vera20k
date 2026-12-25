@@ -16,7 +16,7 @@ use crate::app::types::PaintedAnchors;
 use crate::app::input::entity_pick::SelectionMutation;
 #[cfg(test)]
 use crate::sim::command::Command;
-use crate::sim::selection::SelectAction;
+use crate::app::input::state::SelectAction;
 
 #[cfg(all(test, tests_app_input_d_z))]
 #[path = "area_guard_tests.rs"]
@@ -53,14 +53,14 @@ pub use dev_tools::{
     toggle_debug_pause_flags,
 };
 pub use selection::{
-    CommittedSelection, KeyModifiers, SelectionCtx, apply_selection_action_line_policy,
-    apply_selection_mutation, is_alt_held, is_ctrl_held, is_shift_held,
-    queue_selection_snapshot_command, reconcile_selection_order_after_sim, selected_in_order,
-    selected_stable_ids_in_order, selection_order_for_world, unselect_all,
+    KeyModifiers, SelectionCtx, apply_selection_action_line_policy, apply_selection_mutation,
+    is_alt_held, is_ctrl_held, is_shift_held, queue_selection_snapshot_command,
+    reconcile_selection_order_after_sim, selected_in_order, selected_stable_ids_in_order,
+    selection_order_for_world, unselect_all, unselect_all_keeping_beacons,
 };
 #[cfg(all(test, tests_app_input_d_z))]
 use selection::{
-    apply_selection_action_line_policy_at_frame, insert_selected_id_by_role, logic_selects,
+    apply_selection_action_line_policy_at_frame, frame_selects, insert_selected_id_by_role,
     reconcile_selection_order_for_sim, resolve_selection_mutation, selection_voice_recipients,
 };
 #[cfg(all(test, tests_app_input_d_z))]
@@ -69,8 +69,8 @@ use unit_orders::{
     queue_stop_orders,
 };
 pub use unit_orders::{
-    queue_deploy_undeploy_for_selected, queue_guard_for_selected, queue_scatter_for_selected,
-    queue_stop_for_selected,
+    Deployment, panel_deployment, queue_deploy_undeploy_for_selected, queue_guard_for_selected,
+    queue_scatter_for_selected, queue_stop_for_selected, stop_qualifies,
 };
 
 #[path = "selection_navigation.rs"]
@@ -156,6 +156,8 @@ pub enum LeftUp {
     /// ([`crate::app::input::radar`]).
     Radar {
         target: crate::render::radar::NativeRadarInputTarget,
+        /// The target cell is a radar estimate.
+        contact: bool,
         super_weapon: Option<crate::app::input::commands::PlaceAction<'static>>,
         /// VERA minimap beacons: the radar answered the beacon action
         /// ([`crate::app::input::radar::with_minimap_beacon`]).
@@ -257,8 +259,7 @@ pub fn mask_view_for_silo(
 #[cfg(all(test, tests_app_input_d_z))]
 mod drag_tests {
     use super::clamp_tactical_drag_endpoint;
-    use crate::app::input::state::BandBoxState;
-    use crate::sim::selection::SelectAction;
+    use crate::app::input::state::{BandBoxState, SelectAction};
 
     #[test]
     fn item82_captured_drag_live_and_release_endpoints_stop_at_tactical_rect() {
@@ -318,6 +319,9 @@ mod drag_tests {
 
 #[cfg(all(test, tests_app_input_d_z))]
 mod item83_selection_order_tests;
+
+#[cfg(all(test, tests_app_input_d_z))]
+mod selection_trigger_tests;
 
 #[cfg(all(test, tests_app_input_d_z))]
 mod deploy_key_tests;

@@ -277,13 +277,13 @@ pub(crate) fn techno_discovered_by_viewer(
     };
     if session.execution_topology().is_lockstep() {
         network_discovery_view_bit(session, houses, viewer)
-            .map_or(entity.seldom.discovery.network_other_discovery, |bit| {
-                entity.seldom.discovery.network_human_discovery & bit != 0
+            .map_or(entity.seldom.discovery.network_other_discovery(), |bit| {
+                entity.seldom.discovery.network_human_discovery() & bit != 0
             })
     } else if session.current_house() == Some(viewer) {
-        entity.seldom.discovery.discovered_by_current_house
+        entity.seldom.discovery.discovered_by_current_house()
     } else {
-        entity.seldom.discovery.discovered_by_other_house
+        entity.seldom.discovery.discovered_by_other_house()
     }
 }
 
@@ -309,7 +309,7 @@ pub(crate) fn update_techno_discovery_from_shroud(
     let Some((entity, status)) = entities.get_with_status(id) else {
         return;
     };
-    if entity.seldom.discovery.discovered_by_current_house {
+    if entity.seldom.discovery.discovered_by_current_house() {
         return;
     }
     let coords = crate::sim::movement::ground_pose::object_get_coords(
@@ -324,7 +324,7 @@ pub(crate) fn update_techno_discovery_from_shroud(
             .expect("queried Techno remains stored")
             .seldom
             .discovery
-            .discovered_by_current_house = true;
+            .discover_by_current_house();
     }
 }
 
@@ -374,15 +374,15 @@ pub(super) fn record_techno_discovery(
         .current_house()
         .and_then(|view| network_discovery_view_bit(session, &*houses, view));
     let seen = if admitted_network_views != 0 {
-        history.network_human_discovery & admitted_network_views == admitted_network_views
+        history.network_human_discovery() & admitted_network_views == admitted_network_views
     } else if network {
-        network_view.map_or(history.network_other_discovery, |bit| {
-            history.network_human_discovery & bit != 0
+        network_view.map_or(history.network_other_discovery(), |bit| {
+            history.network_human_discovery() & bit != 0
         })
     } else if current {
-        history.discovered_by_current_house
+        history.discovered_by_current_house()
     } else {
-        history.discovered_by_other_house
+        history.discovered_by_other_house()
     };
     if seen {
         return DiscoveryOutcome::Known;
@@ -397,7 +397,7 @@ pub(super) fn record_techno_discovery(
     let owned = if network {
         owner == viewer
     } else {
-        history.owned_by_current_house
+        history.owned_by_current_house()
     };
     let (entity, mission) = entities
         .get_mut_with_mission(stable_id)
@@ -407,26 +407,29 @@ pub(super) fn record_techno_discovery(
         // PlayerPtr. Stamp those admissions before callbacks, so an
         // opening's RevealToAll cannot reenter the same shared opening
         // through another logical view whose CellPUT is still pending.
-        entity.seldom.discovery.network_human_discovery |= admitted_network_views;
+        entity
+            .seldom
+            .discovery
+            .admit_network_views(admitted_network_views);
         if actual_view.is_some_and(|bit| admitted_network_views & bit != 0) {
-            entity.seldom.discovery.discovered_by_current_house = true;
+            entity.seldom.discovery.discover_by_current_house();
         }
         if admitted_network_views & !actual_view.unwrap_or(0) != 0 {
-            entity.seldom.discovery.discovered_by_other_house = true;
+            entity.seldom.discovery.discover_by_other_house();
         }
     } else if network {
         if let Some(bit) = network_view {
-            entity.seldom.discovery.network_human_discovery |= bit;
+            entity.seldom.discovery.admit_network_views(bit);
         } else {
-            entity.seldom.discovery.network_other_discovery = true;
+            entity.seldom.discovery.discover_by_network_other();
         }
     }
     if !actual_current {
         // 6F4990 precedes base discovery and the mission inquiry.
-        entity.seldom.discovery.discovered_by_other_house = true;
+        entity.seldom.discovery.discover_by_other_house();
     }
     if actual_current {
-        entity.seldom.discovery.discovered_by_current_house = true;
+        entity.seldom.discovery.discover_by_current_house();
     }
     if !controlled
         && mission.effective().known()
@@ -904,7 +907,6 @@ pub(crate) fn discover_by_player(
         map.resolved_terrain.as_ref(),
         id,
         cell_put,
-        context.terrain(),
     ) else {
         return;
     };
@@ -945,16 +947,9 @@ pub(crate) fn leave_player_discovery(
     cell: (u16, u16),
     rules: &RuleSet,
 ) {
-    let Some((viewer, views)) = player_discovery_viewer(
-        &*entities,
-        session,
-        fog,
-        &*houses,
-        terrain,
-        id,
-        Some(cell),
-        None,
-    ) else {
+    let Some((viewer, views)) =
+        player_discovery_viewer(&*entities, session, fog, &*houses, terrain, id, Some(cell))
+    else {
         return;
     };
     leave_techno_discovery(
@@ -992,7 +987,6 @@ pub(crate) fn player_discovery_is_noop(
         resolved_terrain,
         id,
         Some(cell),
-        None,
     ) else {
         return true;
     };
@@ -1019,7 +1013,6 @@ fn player_discovery_viewer(
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
     cell_put: Option<(u16, u16)>,
-    terrain: Option<&ResolvedTerrainGrid>,
 ) -> Option<(InternedId, u32)> {
     if session.execution_topology().is_lockstep() {
         let owner = entities.get(id)?.owner();
@@ -1045,8 +1038,7 @@ fn player_discovery_viewer(
     if let Some(cell) = cell_put
         && session.uses_local_player_shroud()
     {
-        let terrain = terrain.or(resolved_terrain)?;
-        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(resolved_terrain?);
         if crate::sim::vision::cell_is_shrouded(fog, &cells, viewer, cell) {
             return None;
         }

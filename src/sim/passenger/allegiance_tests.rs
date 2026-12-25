@@ -7,8 +7,6 @@ use crate::rules::{art_data::ArtRegistry, ini_parser::IniFile};
 use crate::sim::building_art::set_building_anim_slot;
 use crate::sim::house_state::HouseState;
 use crate::sim::world::ObjectAiCtx;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::set_logic_order_for_test;
 use serde_json::Value;
 
 fn corpus() -> &'static Value {
@@ -368,14 +366,7 @@ fn building_ai_caller_admission_matches_native_unwarped_gates() {
 fn frame_reports_building_allegiance_from_the_live_object_pass() {
     let corpus = corpus();
     let (mut sim, rules, id, _) = fixture(&corpus["rows"][0]["input"]);
-    set_logic_order_for_test(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        vec![id],
-    );
+    sim.set_logic_order_for_test(vec![id]);
     let tick = sim.advance_tick(&[], Some(&rules), None, None, 67);
     assert!(tick.ownership_changed);
     assert!(

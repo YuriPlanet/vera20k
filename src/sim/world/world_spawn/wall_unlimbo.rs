@@ -286,7 +286,6 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.lighting_sources,
                 &mut self.projectiles,
-                &mut self.waves,
                 &self.houses,
                 &mut self.map,
                 &mut self.dirty_cells,

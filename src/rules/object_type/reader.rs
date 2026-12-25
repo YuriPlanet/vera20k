@@ -116,12 +116,13 @@ impl ObjectType {
             jumpjet_defaults,
             health_text_globals,
             &crate::rules::kratos_building_range::KratosBuildingRangeGlobals::default(),
+            &crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeGlobals::default(),
         )
     }
 
-    /// Includes the game's `[AudioVisual] HealthText.*` and
-    /// `BuildingRange.*` defaults beneath this section's per-type Kratos
-    /// overrides.
+    /// Includes the game's `[AudioVisual] HealthText.*`,
+    /// `BuildingRange.*` and `AircraftAttitude.*` defaults beneath this
+    /// section's per-type Kratos overrides.
     pub fn from_ini_section_with_kratos_defaults(
         id: &str,
         section: &IniSection,
@@ -129,6 +130,7 @@ impl ObjectType {
         jumpjet_defaults: &JumpjetDefaults,
         health_text_globals: &crate::rules::kratos_health_text::KratosHealthTextGlobals,
         building_range_globals: &crate::rules::kratos_building_range::KratosBuildingRangeGlobals,
+        aircraft_attitude_globals: &crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeGlobals,
     ) -> Self {
         let armor = section.read_string("Armor", "none", 0x80);
         let (locomotor, locomotor_alias) =
@@ -277,6 +279,9 @@ impl ObjectType {
             half_damage_smoke_location2: [0; 3],
             name: section.read_name("Name", 0x31).map(str::to_owned),
             ui_name: section.read_name("UIName", 0x20).map(str::to_owned),
+            ui_description: phobos_read(|| {
+                section.read_name("UIDescription", 0x80).map(str::to_owned)
+            }),
             cost: section.read_int("Cost", 0),
             soylent: section.read_int("Soylent", 0),
             points: section.read_int("Points", 0),
@@ -359,6 +364,7 @@ impl ObjectType {
             }),
             kratos_health_text: health_text_globals.read_type(section, category),
             kratos_building_range: building_range_globals.read_type(section, category),
+            kratos_aircraft_attitude: aircraft_attitude_globals.read_type(section, category),
             health_bar_hide_pips: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("HealthBar.HidePips", false)
             }),
@@ -770,9 +776,11 @@ impl ObjectType {
             aibuild_limit: crate::rules::npatch_switch::npatch_read(|| {
                 section.read_int("AIBuildLimit", i32::MAX)
             }),
-            forbid_parallel_ai_queues: crate::rules::phobos_switch::phobos_read(|| {
-                section.read_bool("ForbidParallelAIQueues", false)
-            }),
+            forbid_parallel_ai_queues:
+                crate::rules::phobos_parallel_ai_queues::read_forbid_flag(
+                    section,
+                    "ForbidParallelAIQueues",
+                ),
             // TechnoTypeExt::ExtData::LoadFromINIFile (src/Ext/TechnoType/Body.cpp).
             target_zone_scan_type: crate::rules::phobos_switch::phobos_read(|| {
                 TargetZoneScanType::read_ini(section)
@@ -1183,6 +1191,13 @@ impl ObjectType {
             can_recalc_approach_target: section.read_bool("CanRecalcApproachTarget", true),
             // Default yes. The INI spelling really is "Aquire" — do not correct it.
             can_passive_acquire: section.read_bool("CanPassiveAquire", true),
+            doggie: category == ObjectCategory::Infantry && section.read_bool("Doggie", false),
+            detection_distance: if category == ObjectCategory::Infantry {
+                section.read_int("DetectionDistance", 0)
+            } else {
+                0
+            },
+            can_beach: category == ObjectCategory::Vehicle && section.read_bool("CanBeach", false),
             spray_attack: section.read_bool("SprayAttack", false),
             distributed_fire: section.read_bool("DistributedFire", false),
             vhp_scan: VhpScan::read_ini(section),
@@ -1233,6 +1248,24 @@ impl ObjectType {
             spy_sat: section.read_bool("SpySat", false),
             gap_generator: section.read_bool("GapGenerator", false),
             radar: section.read_bool("Radar", false),
+            flight_weapons: if category == ObjectCategory::Aircraft {
+                section
+                    .read_name("Flight.AA", 0x80)
+                    .zip(section.read_name("Flight.Bomb", 0x80))
+                    .map(|(aa, bomb)| Box::new([aa.to_owned(), bomb.to_owned()]))
+            } else {
+                None
+            },
+            fuel_range: section.read_int("Fuel.Range", 0).clamp(0, 16384) as u16,
+            fuel_cargo: section.read_int("Fuel.Cargo", 0).clamp(0, 1024) as u16,
+            fuel_radius: section.read_int("Fuel.Radius", 0).clamp(0, 16) as u8,
+            fuel_initial: section.read_int("Fuel.Initial", 100).clamp(0, 100) as u8,
+            fuel_production: section.read_int("Fuel.Production", 0).clamp(0, 65535) as u16,
+            fuel_well: section.read_bool("Fuel.Well", false),
+            radar_arc: match section.read_int("Radar.Arc", 360) {
+                arc @ 1..=359 => arc as u16,
+                _ => 360,
+            },
             radar_invisible: section.read_bool("RadarInvisible", false),
             radar_invisible_to_house: crate::rules::phobos_switch::phobos_read(|| {
                 // Phobos `Nullable<AffectedHouse>` (`allowNone=false`): every
@@ -2057,6 +2090,7 @@ impl ObjectType {
             // `Selectable=no` turn it off.
             selectable: section.read_bool("Selectable", true),
             is_selectable_combatant: section.read_bool("IsSelectableCombatant", false),
+            select_at_front: false,
             // The constructor's value; ART supplies the key (`project_art_data`).
             can_be_hidden: true,
             silo_damage: false,

@@ -134,7 +134,7 @@ pub(crate) fn digital_display_instances(
                 .filter(|&viewer| !sim.session().is_observer_house(viewer))
         })
         .flatten();
-    let selected = entity.selection.is_selected();
+    let selected = entity.selected;
     let hovering = hovered_id == Some(entity.stable_id());
     let shield = entity.shield(rules);
     let has_shield = shield.is_some_and(|(shield, _)| shield.shows_bar);

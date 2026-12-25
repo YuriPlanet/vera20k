@@ -11,9 +11,7 @@ use crate::render::batch::{BatchRenderer, DepthAxis, InstanceBufferPool};
 use crate::render::sprite_atlas::build_sprite_atlas;
 use crate::render::terrain_draw::TerrainDrawRenderer;
 use crate::render::terrain_draw_gpu_tests::{Gpu, camera, clear};
-use crate::render::voxel_image_cache::VoxelImageCache;
 use crate::rules::house_colors::NO_REMAP;
-use std::cell::RefCell;
 
 #[test]
 #[ignore = "requires GPU and physical retail RushHr assets; production building viewport admission and raster"]
@@ -50,6 +48,7 @@ fn retail_rushhr_roof_below_viewport_keeps_its_visible_body() {
         sim.entities().ion_blast_lift_pixels(building.stable_id()),
         sim.session().binary_frame(),
         crate::render::locomotor_visual::HighTerrainLift::Native,
+        rules.kratos(),
     );
     let anchor =
         crate::render::locomotor_visual::building_art_anchor(pose.screen[0], pose.screen[1]);
@@ -128,8 +127,6 @@ fn retail_rushhr_roof_below_viewport_keeps_its_visible_body() {
     );
     let zbind = batch.create_zshape_bind_group_on_device(&gpu.device, &zview);
     let lighting = CellLightGrid::new();
-    let voxel_images = RefCell::new(VoxelImageCache::default());
-    let zshape_skips = std::cell::RefCell::default();
     let order = NativeDisplayOrder::from_world(&sim, None);
     let before = (sim.state_hash(), sim.rng_state());
     let mut parents = PlannedObjects::default();
@@ -146,8 +143,6 @@ fn retail_rushhr_roof_below_viewport_keeps_its_visible_body() {
             atlas: Some(&atlas),
             overlay_atlas: None,
             unit_atlas: None,
-            voxel_images: &voxel_images,
-            zshape_skips: &zshape_skips,
             depth_tested_images: None,
             camera: [1160., 2502.],
             render_size: [1024, 768],
@@ -159,7 +154,6 @@ fn retail_rushhr_roof_below_viewport_keeps_its_visible_body() {
             lighting: &lighting,
             house_colors: &colors,
             building_zshape: Some((0, 0)),
-            model_frame: None,
         },
         &mut parents,
         &order,

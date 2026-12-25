@@ -2,8 +2,6 @@ use crate::sim::estimated_health::EstimatedHealth;
 use crate::map::entities::EntityCategory;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::world::Simulation;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::set_logic_order_for_test;
 
 #[test]
 fn recovery_matches_original_techno_ai_instructions() {
@@ -57,14 +55,7 @@ fn actual_object_ai_recovers_each_category_on_binary_frame_mask() {
             .estimated_health_mut_for_test(1)
             .unwrap() = EstimatedHealth::from_raw(-100);
         *sim.test_parts_mut().interner = crate::sim::intern::test_interner();
-        { let __tp = sim.test_parts_owners_mut(); let __tp_map = __tp.map.test_parts_mut(); set_logic_order_for_test(
-            __tp.substrate,
-            __tp.terrain_objects,
-            __tp.projectiles,
-            __tp.waves,
-            __tp_map.smudge_grid.as_ref(),
-            vec![1],
-        ) };
+        sim.set_logic_order_for_test(vec![1]);
         sim.test_parts_mut().session.set_tick_for_test(4);
         sim.test_parts_mut().session.set_binary_frame_for_test(3);
         sim.object_ai_stage(None);
@@ -144,14 +135,7 @@ fn active_tube_bypasses_recovery_until_ordinary_ai_resumes() {
             .estimated_health_mut_for_test(1)
             .unwrap() = EstimatedHealth::from_raw(-100);
         *sim.test_parts_mut().interner = crate::sim::intern::test_interner();
-        { let __tp = sim.test_parts_owners_mut(); let __tp_map = __tp.map.test_parts_mut(); set_logic_order_for_test(
-            __tp.substrate,
-            __tp.terrain_objects,
-            __tp.projectiles,
-            __tp.waves,
-            __tp_map.smudge_grid.as_ref(),
-            vec![1],
-        ) };
+        sim.set_logic_order_for_test(vec![1]);
         sim.test_parts_mut().session.set_binary_frame_for_test(4);
         sim.object_ai_stage(None);
         assert_eq!(
@@ -191,14 +175,7 @@ fn save_restore_preserves_negative_reservations_and_ai_continuation() {
         .entities
         .estimated_health_mut_for_test(id)
         .unwrap() = EstimatedHealth::from_raw(-123);
-    { let __tp = sim.test_parts_owners_mut(); let __tp_map = __tp.map.test_parts_mut(); set_logic_order_for_test(
-        __tp.substrate,
-        __tp.terrain_objects,
-        __tp.projectiles,
-        __tp.waves,
-        __tp_map.smudge_grid.as_ref(),
-        vec![id],
-    ) };
+    sim.set_logic_order_for_test(vec![id]);
     sim.add_entity_occupancy(id);
     *sim.test_parts_mut().interner = crate::sim::intern::test_interner();
     *sim.test_parts_mut().scenario_rng = crate::sim::rng::SimRng::new(0);
@@ -261,14 +238,7 @@ fn common_ai_recovers_before_self_heal_without_mirroring_actual_health() {
         .entities
         .estimated_health_mut_for_test(1)
         .unwrap() = EstimatedHealth::from_raw(10);
-    { let __tp = sim.test_parts_owners_mut(); let __tp_map = __tp.map.test_parts_mut(); set_logic_order_for_test(
-        __tp.substrate,
-        __tp.terrain_objects,
-        __tp.projectiles,
-        __tp.waves,
-        __tp_map.smudge_grid.as_ref(),
-        vec![1],
-    ) };
+    sim.set_logic_order_for_test(vec![1]);
     sim.test_parts_mut().session.set_binary_frame_for_test(900);
 
     sim.object_ai_stage(Some(&rules));

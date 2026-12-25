@@ -13,25 +13,14 @@ use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ini_value::crt_atoi;
-use crate::sim::anim_class::AnimStore;
-use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
-use crate::sim::particles::ParticleSystemStore;
-use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::smudge_grid::SmudgeGrid;
-use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
-use crate::sim::voxel_anim::VoxelAnimStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::DeferredDeleteQueue;
-use crate::sim::world::LogicVector;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
-use crate::sim::world::SpotlightStore;
-use crate::sim::world::classify_object;
 use std::collections::BTreeSet;
 
 /// Validate this owner's retained identities before the restore coordinator
@@ -41,20 +30,11 @@ use std::collections::BTreeSet;
 /// `ares` is the loading game's `RuleSet::ares_form`, which decides the
 /// Tag flags a registration is checked against.
 pub(crate) fn validate_restored_trigger_runtime(
-    logic: &LogicVector,
-    entities: &EntityStore,
-    anims: &AnimStore,
-    voxel_anims: &VoxelAnimStore,
-    spotlights: &SpotlightStore,
-    particle_systems: &ParticleSystemStore,
+    objects: &crate::sim::world::object_lookup::ObjectStores<'_>,
     pending_delete: &DeferredDeleteQueue,
-    terrain_objects: &TerrainObjectStore,
-    projectiles: &ProjectileStore,
-    waves: &WaveStore,
     teams: &dyn crate::sim::teams::TeamRoster,
     houses: &Houses,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
-    smudge_grid: Option<&SmudgeGrid>,
     triggers: &crate::sim::trigger_runtime::TriggerRuntime,
     ares: bool,
 ) -> Result<(), String> {
@@ -222,20 +202,7 @@ pub(crate) fn validate_restored_trigger_runtime(
             return Err(format!("{attachment:?} references unresolved Tag {index}"));
         }
         let resolves = match attachment {
-            TagAttachment::Object(id) => classify_object(
-                logic,
-                entities,
-                anims,
-                voxel_anims,
-                spotlights,
-                particle_systems,
-                terrain_objects,
-                projectiles,
-                waves,
-                smudge_grid,
-                id,
-            )
-            .is_some(),
+            TagAttachment::Object(id) => objects.get(id).is_some(),
             TagAttachment::Team(id) => teams.team(id).is_some(),
         };
         if !resolves {
@@ -773,13 +740,31 @@ pub fn attach_team_trigger_tag(
     let type_index = if let Some(&cached) = triggers.indexes.team_type_tag_cache.1.get(&team_type) {
         cached
     } else {
-        let definitions = triggers.tables();
+        if triggers.indexes.team_type_tag_by_name.0 != team_types_len {
+            let built = {
+                // The linear scan took the first ASCII-case-insensitive match;
+                // keep that order when building the transient name index.
+                let definitions = triggers.tables();
+                let mut by_name = crate::util::lookup_hash::LookupMap::default();
+                for (index, id) in definitions.team_types.iter().enumerate() {
+                    let key = id.to_ascii_lowercase();
+                    by_name
+                        .entry(key)
+                        .or_insert(definitions.team_tags.get(index).copied().flatten());
+                }
+                by_name
+            };
+            triggers.indexes.team_type_tag_by_name = (team_types_len, built);
+        }
         let name = interner.resolve(team_type);
-        let resolved = definitions
-            .team_types
-            .iter()
-            .position(|id| id.eq_ignore_ascii_case(name))
-            .and_then(|index| definitions.team_tags[index]);
+        let key = name.to_ascii_lowercase();
+        let resolved = triggers
+            .indexes
+            .team_type_tag_by_name
+            .1
+            .get(&key)
+            .copied()
+            .flatten();
         triggers
             .indexes
             .team_type_tag_cache

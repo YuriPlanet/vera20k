@@ -517,7 +517,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.houses,
                 &self.effect_anims,
                 &mut self.map.resolved_terrain,
@@ -1408,6 +1407,21 @@ impl Simulation {
             return;
         };
         if object.harvester || object.weeder {
+            // Fix Original Gameplay Bugs (#6778). A Drive product leaves on the
+            // factory's exit track with no NavCom. A Hover or Mech one goes to
+            // the exit cell instead, and its arrival cannot clear that NavCom while
+            // contact 0 is still the War Factory: the factory arm of the Unit
+            // setter (`unit_factory_exit_arm`) returns first. The clearance
+            // above has just dropped the contact, so NavCom would name the
+            // Unit's own cell for good, and the ore search skips a Unit that
+            // has one. As in the original, the harvester then stays parked.
+            if rules.fixes_original_bugs()
+                && contact.is_some_and(|contact| self.is_weapons_factory(contact, rules))
+                && nav_com == Some(NavTargetRef::cell(cell.0, cell.1))
+                && let Some(unit) = self.substrate.entities.get_mut(id)
+            {
+                unit.navigation.stop_moving();
+            }
             // Type+E0E/E0F at73A9AE/73A9C2 select73AAE6. PUSH1/PUSH0xA
             // at73AAE9/73AAEB calls Queue_Mission(+1E8) at73AAEF, after
             // radio8's reciprocal cleanup and before the later Ready call.
@@ -2802,7 +2816,6 @@ impl Simulation {
         let category = entity.category();
         let coord_cell_xy = super::foot_path::coord_cell(position_world_coord(&entity.position));
         let cell = (entity.position.rx(), entity.position.ry());
-        let is_selected = entity.seldom.selection.is_selected();
         let has_temporal = entity.temporal_is_stored();
         let fully_cloaked = entity.cloak().is_some_and(|c| c.is_fully_cloaked());
         if let Some(bounds) = self.playfield_bounds()
@@ -2842,7 +2855,7 @@ impl Simulation {
                 ares_hunter_seeker_parting_strike(
                     &self.substrate.entities,
                     &mut self.substrate.call_follow_ups,
-                    &self.interner,
+                    &mut self.interner,
                     id,
                     rules,
                 );
@@ -2855,17 +2868,15 @@ impl Simulation {
         }
         // 0x004D8DA7..0x004D8DF5: another house's object arriving over the
         // player's shroud leaves the selection.
-        if is_selected {
-            deselect_over_player_shroud(
-                &mut self.substrate.entities,
-                &self.session,
-                &self.fog,
-                &mut self.lifecycle_outputs,
-                self.map.resolved_terrain.as_ref(),
-                id,
-                |_, session, _, _, _, owner| house_is_human_player(session, &self.houses, owner),
-            );
-        }
+        deselect_over_player_shroud(
+            &mut self.substrate.entities,
+            &self.session,
+            &self.fog,
+            &mut self.lifecycle_outputs,
+            self.map.resolved_terrain.as_ref(),
+            id,
+            |_, session, _, _, _, owner| house_is_human_player(session, &self.houses, owner),
+        );
         if has_temporal {
             Self::temporal_release_if_warping(
                 &mut self.substrate,
@@ -2941,7 +2952,6 @@ impl Simulation {
                 lifecycle_test_events: &mut self.lifecycle_test_events,
                 sound_events: &mut self.sound_events,
                 projectiles: &mut self.projectiles,
-                waves: &mut self.waves,
                 map: &mut self.map,
                 dirty_cells: &mut self.dirty_cells,
                 alpha_shapes: &mut self.alpha_shapes,

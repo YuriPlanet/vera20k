@@ -96,7 +96,7 @@ fn quad(rect: [i32; 4], tint: [f32; 3], camera: [f32; 2]) -> SpriteInstance {
 }
 
 /// Every visible labelled beacon's fill, outline and text quads, in the
-/// frame's pixels plus the world camera the UI pass subtracts.
+/// same layout pixels as the beacon's anchor and the tactical clip.
 pub(crate) fn instances(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -132,7 +132,10 @@ pub(crate) fn instances(
         match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
-    let bounds = [left as i32, top as i32, width as i32, height as i32];
+    let bounds = super::ui_overlays::world_overlay_clip(
+        zoom,
+        [left as i32, top as i32, width as i32, height as i32],
+    );
     let rgb565 = crate::render::native_surface_format::RGB565;
     for (house, _, beacon) in presentation.beacons().iter() {
         // 0x004302FB..0x00430309: a record with no label draws no box.
@@ -164,8 +167,8 @@ pub(crate) fn instances(
         let [x, y, z] = beacon.coord;
         let (wx, wy) = crate::util::lepton::absolute_leptons_to_screen(x, y, z);
         let point = [
-            (((wx - camera[0]) * zoom) as i32).saturating_add(offset[0]),
-            (((wy - camera[1]) * zoom) as i32).saturating_add(offset[1]),
+            ((wx - camera[0]) as i32).saturating_add(offset[0]),
+            ((wy - camera[1]) as i32).saturating_add(offset[1]),
         ];
         let rect = label_box(point, measured);
         let Some(clipped) = intersect(rect, bounds) else {

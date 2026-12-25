@@ -32,7 +32,7 @@ vera-ai = ["headless_scenario"]
 # The rules' and maps' tests that need the simulation/headless loader run
 # whenever those lower crates change.
 [package.metadata.test-groups-follow]
-map-in-core = ["vera20k-map"]
+map-in-core = ["vera20k-map", "vera20k-util:util-random"]
 rules-in-core = ["vera20k-rules"]
 sim-ext-modules = ["vera20k-sim-ext"]
 

@@ -451,7 +451,12 @@ impl SlotScene {
             );
         }
         self.assert_slot(slot, false);
-        let (plant, plant_hot) = self.scene.sim().entities().get_with_hot(self.plant).unwrap();
+        let (plant, plant_hot) = self
+            .scene
+            .sim()
+            .entities()
+            .get_with_hot(self.plant)
+            .unwrap();
         assert!(plant.building_art.actually_placed() && !plant.building_up(plant_hot.mission()));
         assert_eq!(
             self.scene
@@ -502,7 +507,7 @@ impl SlotScene {
         assert_eq!(anim.runtime().temporal_paused, erased);
         assert_eq!(anim.draw_runtime().forced_translucent, erased);
         assert!(sim.display_layers().layer_of(expected).is_some());
-        assert!(anim.in_logic_vector());
+        assert!(sim.in_logic_vector(expected));
     }
 
     pub(crate) fn resume_after_power_restoration(&mut self, released_slot: u64) -> u64 {
@@ -674,6 +679,7 @@ impl SlotScene {
             Some(rules),
             "GAPOWR",
             color,
+            None,
             light.building_body_tint_at(cell),
             attached_palette,
             light,

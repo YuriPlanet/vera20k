@@ -31,7 +31,6 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -70,7 +69,6 @@ pub(crate) fn terrain_catch_fire(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -79,6 +77,7 @@ pub(crate) fn terrain_catch_fire(
     alpha_shapes: &mut AlphaShapes,
     terrain_id: u64,
     rules: &RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) -> bool {
     let Some(terrain) = terrain_objects.get(terrain_id) else {
         return false;
@@ -122,7 +121,6 @@ pub(crate) fn terrain_catch_fire(
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             resolved_terrain,
             shared_cell_dummy,
             overlay_grid,
@@ -132,6 +130,7 @@ pub(crate) fn terrain_catch_fire(
             rules,
             descriptor,
             world,
+            houses,
         ) {
             let z_adjust = substrate.anims.get(anim).map_or(0, |anim| anim.z_adjust());
             substrate.set_anim_z_adjust(anim, z_adjust.wrapping_sub(TREE_FIRE_Z_DROP));
@@ -176,7 +175,6 @@ pub(crate) fn ares_spread_forest_fire(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -228,7 +226,6 @@ pub(crate) fn ares_spread_forest_fire(
                 lifecycle_test_events,
                 sounds,
                 projectiles,
-                waves,
                 resolved_terrain,
                 shared_cell_dummy,
                 overlay_grid,
@@ -237,6 +234,7 @@ pub(crate) fn ares_spread_forest_fire(
                 alpha_shapes,
                 neighbour,
                 rules,
+                None,
             );
         }
     }

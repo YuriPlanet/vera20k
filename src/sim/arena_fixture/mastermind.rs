@@ -413,7 +413,7 @@ impl MindScene {
                 );
                 assert!(born.iter().all(|(_, system)| system.alive()
                     && !system.in_limbo()
-                    && system.in_logic_vector()));
+                    && self.sim.in_logic_vector(system.stable_id())));
                 let pulse_frame = self.sim.session.binary_frame() - 1;
                 eprintln!(
                     "MIND ordinary overload visited_frame={pulse_frame} tick={} health={} new_sparks={}",

@@ -241,6 +241,13 @@ impl FlyRuntime {
         self.target_speed_bits = NativeF64Bits::ONE.bits();
     }
 
+    /// Mod-controlled turns and dives keep the native speed ramp.
+    pub fn request_cruise_percent(&mut self, percent: i32) {
+        self.target_speed_bits = stored_speed(
+            X::div(X::load_i32(percent.clamp(1, 150)), X::load_i32(100)).unwrap(),
+        );
+    }
+
     /// The landing callback (`0x004CE840`) asks a stop; the current speed
     /// ramps down to it.
     pub fn request_stop(&mut self) {
@@ -605,6 +612,11 @@ impl FlyRuntime {
         self.target_height
     }
 
+    /// Fly+0x38 `FlightLevel`, read by Kratos `AircraftAttitude::OnUpdate`.
+    pub fn flight_level(&self) -> i32 {
+        self.target_height
+    }
+
     /// MoveTo4CCEAE..4CCED4. The caller owns admission and the Aircraft
     /// landing-base query (zero for ordinary, non-Carryall aircraft).
     pub fn should_begin_takeoff(
@@ -651,6 +663,15 @@ impl FlyRuntime {
     }
 
     pub fn step_height(&self, input: HeightInput) -> HeightOutput {
+        self.step_height_with_climb(None, input)
+    }
+
+    /// Apply a signed vertical velocity during a controlled pass.
+    pub fn step_height_with_climb(
+        &self,
+        climb: Option<i32>,
+        input: HeightInput,
+    ) -> HeightOutput {
         let HeightInput {
             world_z,
             ground_z,
@@ -662,6 +683,21 @@ impl FlyRuntime {
             flight_level,
             hunter_seeker,
         } = input;
+        if let Some(rate) = climb
+            && health > 0
+            && !self.has_phase_callback()
+        {
+            // A controlled dive never enters the landing drift or attaches
+            // to a bridge. Check clearance at the new XY, including cliffs.
+            let surface = bridge_deck_z.unwrap_or(ground_z).max(ground_z);
+            let z = world_z.saturating_add(rate).max(surface.saturating_add(256));
+            return HeightOutput {
+                world_z: z,
+                height: z.saturating_sub(ground_z),
+                on_bridge: false,
+                descended: false,
+            };
+        }
         // Object GetHeight5F5F40 subtracts the current surface. The Fly
         // height step (4CDD0D..4CDFB6) also uses an unattached structural deck
         // once the aircraft's Location reaches it.

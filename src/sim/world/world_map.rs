@@ -84,6 +84,76 @@ pub struct WorldMap {
     pub(crate) smudge_grid: Option<crate::sim::smudge_grid::SmudgeGrid>,
 }
 
+/// Keep allocation identities between pictures, independently of navigation.
+#[derive(Default)]
+pub(super) struct PictureGrids {
+    terrain: Option<ResolvedTerrainGrid>,
+    overlays: Option<crate::sim::overlay_grid::OverlayGrid>,
+    smudges: Option<crate::sim::smudge_grid::SmudgeGrid>,
+}
+
+impl WorldMap {
+    pub(super) fn take_picture_grids(&mut self) -> PictureGrids {
+        PictureGrids {
+            terrain: self.resolved_terrain.take(),
+            overlays: self.overlay_grid.take(),
+            smudges: self.smudge_grid.take(),
+        }
+    }
+
+    pub(super) fn presentation_copy(
+        &mut self,
+        mut grids: PictureGrids,
+        dummy: SharedCellDummy,
+    ) -> Self {
+        fn update<T: Clone>(
+            live: &mut Option<T>,
+            view: &mut Option<T>,
+            sync: impl FnOnce(&mut T, &mut T),
+        ) {
+            match live {
+                Some(live) => sync(live, view.get_or_insert_with(|| live.clone())),
+                None => *view = None,
+            }
+        }
+        crate::sim::parallel::alongside(
+            || {
+                update(
+                    &mut self.resolved_terrain,
+                    &mut grids.terrain,
+                    ResolvedTerrainGrid::sync_into,
+                )
+            },
+            || {
+                update(&mut self.overlay_grid, &mut grids.overlays, |grid, to| {
+                    grid.sync_into(to)
+                });
+                update(&mut self.smudge_grid, &mut grids.smudges, |grid, to| {
+                    grid.sync_into(to)
+                });
+            },
+        );
+        Self {
+            zone_grid: None,
+            path_grid: None,
+            structure_navigation_cells: Default::default(),
+            resolved_terrain: grids.terrain,
+            shared_cell_dummy: dummy,
+            native_local_cell_cursor: self.native_local_cell_cursor.clone(),
+            native_allocated_cell_cursor: self.native_allocated_cell_cursor.clone(),
+            real_cell_bridge_flags_0x1180: self.real_cell_bridge_flags_0x1180.clone(),
+            dynamic_terrain_cells: self.dynamic_terrain_cells.clone(),
+            ice_cracks: self.ice_cracks.clone(),
+            terrain_dent: self.terrain_dent.clone(),
+            bridge_state: self.bridge_state.clone(),
+            pending_bridge_collapses: self.pending_bridge_collapses.clone(),
+            overlay_grid: grids.overlays,
+            crate_authority: self.crate_authority.clone(),
+            smudge_grid: grids.smudges,
+        }
+    }
+}
+
 impl WorldMap {
     /// The resolved terrain grid, once a scenario bound one.
     pub fn resolved_terrain(&self) -> Option<&ResolvedTerrainGrid> {

@@ -24,8 +24,6 @@
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod bridge_test_evidence;
-#[cfg(any(test, feature = "test-support"))]
-pub mod radiation_test_evidence;
 
 use std::path::Path;
 
@@ -43,8 +41,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::drivers::SimDrivers;
 use crate::sim::intern::InternedId;
 use crate::sim::scenario_bootstrap::{
-    AuthoredCampaignStart, FreshScenarioPrefix, FreshScenarioPrefixError, MatchLaunchDescriptor,
-    ScenarioBootstrapRng,
+    AuthoredCampaignStart, FreshScenarioPrefix, MatchLaunchDescriptor, ScenarioBootstrapRng,
 };
 use crate::sim::scenario_session::{ScenarioDescriptor, ScenarioGameMode, TiberiumFlags};
 use crate::sim::world::Simulation;
@@ -233,7 +230,7 @@ pub fn load_replay_start(
             logical_map: Some(startup.map_name()),
         }
     } else {
-        descriptor = startup.launch_descriptor(map)?;
+        descriptor = startup.launch_descriptor()?;
         HeadlessLaunch::Slots(&descriptor)
     };
     let mut assets = AssetManager::new(retail_dir, MediaArchiveMode::STOCK_DIGITAL)?;
@@ -246,7 +243,14 @@ pub fn load_replay_start(
     if let Some(recorded) = &startup.room_inis {
         assets.room_inis = Some(std::sync::Arc::new(recorded.bind(&assets)?));
     }
-    load_with_inputs(
+    let audio_definitions = crate::rules::audio_sources::AudioDefinitions::select(&assets);
+    let mut rules_owner = crate::rules::retail_sources::load_startup_rules(
+        &assets,
+        std::sync::Arc::clone(audio_definitions.sounds()),
+        std::sync::Arc::clone(audio_definitions.eva()),
+    )
+    .ok_or_else(|| anyhow::anyhow!("load native startup rules"))?;
+    let mut scene = load_with_inputs(
         plugins,
         retail_dir,
         map,
@@ -255,11 +259,26 @@ pub fn load_replay_start(
         &mut assets,
         mode,
         Some(startup.native_id_prefix()?),
-        None,
+        Some(&mut rules_owner),
         None,
         Some(startup.tiberium_flags()),
+        startup.smudge_placement(),
     )
-    .map_err(anyhow::Error::from)
+    .map_err(anyhow::Error::from)?;
+    if startup.saved_loads() > 0 {
+        let runtime = &mut scene.runtime;
+        let rules = crate::sim::snapshot::player_restore::rules_after_loads(
+            &rules_owner,
+            &runtime.resources.rules,
+            startup.saved_loads(),
+            &assets,
+            runtime.simulation.session().theater(),
+        )?;
+        std::sync::Arc::get_mut(&mut runtime.resources)
+            .ok_or_else(|| anyhow::anyhow!("the replay's rules are already in use"))?
+            .rules = rules;
+    }
+    Ok(scene)
 }
 
 /// Load a lockstep campaign from the map's own Houses and the accepted role
@@ -407,7 +426,72 @@ pub fn check_campaign_stage(
     })
 }
 
+/// The selected mod's map can be a solo campaign or a resolved slot launch.
+pub enum SelectedScenario<'a> {
+    Mission { difficulty: i32 },
+    Battle(&'a MatchLaunchDescriptor),
+}
+
+impl<'a> SelectedScenario<'a> {
+    fn resolve(self) -> Result<(HeadlessLaunch<'a>, ScenarioGameMode), String> {
+        Ok(match self {
+            SelectedScenario::Mission { difficulty } => {
+                if !(0..=2).contains(&difficulty) {
+                    return Err(format!("invalid human campaign difficulty {difficulty}"));
+                }
+                (
+                    HeadlessLaunch::Mission { difficulty },
+                    ScenarioGameMode::Campaign,
+                )
+            }
+            SelectedScenario::Battle(descriptor) => (
+                HeadlessLaunch::Slots(descriptor),
+                ScenarioGameMode::Skirmish,
+            ),
+        })
+    }
+}
+
+#[cfg(all(test, tests_scenario))]
+mod selected_scenario_tests {
+    use super::*;
+
+    #[test]
+    fn standalone_missions_preserve_the_human_row_and_reject_invalid_rows() {
+        for difficulty in 0..=2 {
+            let mission = SelectedScenario::Mission { difficulty };
+            assert!(
+                matches!(mission.resolve(), Ok((HeadlessLaunch::Mission { difficulty: row }, ScenarioGameMode::Campaign)) if row == difficulty)
+            );
+        }
+        for difficulty in [-1, 3] {
+            assert!(SelectedScenario::Mission { difficulty }.resolve().is_err());
+        }
+    }
+}
+
+/// Use an already opened game provider. In particular, never reopen a mod's
+/// campaign with the stock file names or a different extension policy.
+pub fn load_selected(
+    plugins: &dyn ScenarioPlugins,
+    retail_dir: &Path,
+    map: &str,
+    seed: u32,
+    assets: &mut AssetManager,
+    scenario: SelectedScenario<'_>,
+) -> Result<HeadlessScenario, String> {
+    let (launch, mode) = scenario.resolve()?;
+    load_with_assets(
+        plugins, retail_dir, map, seed, launch, assets, mode, None, None,
+    )
+    .map_err(|error| error.to_string())
+}
+
+#[derive(Clone, Copy)]
 enum HeadlessLaunch<'a> {
+    Mission {
+        difficulty: i32,
+    },
     Slots(&'a MatchLaunchDescriptor),
     Campaign {
         launch: crate::sim::scenario_bootstrap::AuthoredCampaignLaunch<'a>,
@@ -461,6 +545,69 @@ pub fn verify_replay(
     playback.verification(&loaded.runtime)
 }
 
+/// Write `replay` as one new file that holds its map, its players' and
+/// computers' actions, and a restorable world a minute. An older recording is
+/// first played with its original controllers to learn what they did. Every
+/// recorded hash and the final score must match in both passes, or nothing is
+/// written.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub fn pack_replay(
+    plugins: &dyn ScenarioPlugins,
+    retail_dir: &Path,
+    replay: crate::sim::replay::ReplayLog,
+    map_beside: Option<&str>,
+    output: &Path,
+) -> anyhow::Result<crate::sim::replay::ReplayVerification> {
+    use crate::sim::replay::{ReplayLog, ReplayPlayback};
+    use anyhow::Context;
+
+    anyhow::ensure!(
+        replay.embedded_map().is_none() || !replay.carries_actions(),
+        "this recording already plays without its bots"
+    );
+    let map = replay
+        .embedded_map()
+        .or(map_beside)
+        .unwrap_or(&replay.header.map_name)
+        .to_owned();
+    let fresh = |log: &ReplayLog| {
+        let startup = log.standalone_startup()?;
+        let mut scene = load_replay_start(plugins, retail_dir, &map, startup)?;
+        crate::sim::replay::prepare_authored_replay_world(&mut scene.runtime.simulation);
+        anyhow::Ok(scene)
+    };
+    let log = if replay.carries_actions() {
+        replay
+    } else {
+        replay.convertible_startup()?;
+        let mut scene = fresh(&replay)?;
+        let converted = replay
+            .with_actions(
+                &mut scene.runtime,
+                &scene.source,
+                scene.map.ini.content_hash(),
+            )
+            .context("this version of the game cannot reproduce the recording")?;
+        // Check what a reader will decode, not the values still in memory.
+        let mut json = Vec::new();
+        converted.write_json(&mut json)?;
+        ReplayLog::decode_json(&json)?
+    };
+    let mut scene = fresh(&log)?;
+    let assets = AssetManager::new(retail_dir, MediaArchiveMode::STOCK_DIGITAL)?;
+    let bytes = crate::map::source::map_bytes(&scene.source, &assets)?;
+    let mut playback = ReplayPlayback::prepare(
+        &mut scene.runtime,
+        std::sync::Arc::new(log),
+        &scene.source,
+        scene.map.ini.content_hash(),
+    )?;
+    playback
+        .write_indexed_replay(&mut scene.runtime, &bytes, output)
+        .context("the recording does not play back from its actions alone")?;
+    playback.verification(&scene.runtime)
+}
+
 /// Record an authored match from frame zero for the standalone verifier.
 pub fn record_authored_match(
     scene: &mut HeadlessScenario,
@@ -492,29 +639,63 @@ pub fn record_authored_match(
             ..Default::default()
         },
     )?));
+    record_frames(&mut scene.runtime, log, frames, &[])
+}
+
+/// Record a continuation without rebuilding the map or launching the match again.
+pub fn record_checkpoint(
+    checkpoint: &crate::sim::replay::SkirmishCheckpoint,
+    frames: u32,
+) -> anyhow::Result<(
+    crate::sim::runtime::SimRuntime,
+    crate::sim::replay::ReplayLog,
+)> {
+    let mut runtime = checkpoint.restore()?;
+    let log = record_frames(&mut runtime, checkpoint.begin_recording(), frames, &[])?;
+    Ok((runtime, log))
+}
+
+/// Continue `log` for `frames` frames, or up to the final score.
+pub fn record_frames(
+    runtime: &mut crate::sim::runtime::SimRuntime,
+    log: crate::sim::replay::ReplayLog,
+    frames: u32,
+    opening: &[crate::sim::command::CommandEnvelope],
+) -> anyhow::Result<crate::sim::replay::ReplayLog> {
+    record_match(runtime, log, frames, opening, |_, _, _| {})
+}
+
+/// [`record_frames`], calling `before_frame` with the world about to run each
+/// frame, as the client does to keep the minutes a viewer can jump to.
+pub fn record_match(
+    runtime: &mut crate::sim::runtime::SimRuntime,
+    mut log: crate::sim::replay::ReplayLog,
+    frames: u32,
+    opening: &[crate::sim::command::CommandEnvelope],
+    mut before_frame: impl FnMut(
+        &crate::sim::replay::ReplayLog,
+        &mut crate::sim::world::Simulation,
+        &crate::sim::command_queue::FrameChecksumState,
+    ),
+) -> anyhow::Result<crate::sim::replay::ReplayLog> {
+    let tick_ms = SIM_TICK_MS;
     let mut network = crate::sim::replay::ReplayNetworkBoundary {
         checksum: Default::default(),
         every_frame_network: true,
     };
     for index in 0..frames {
-        let mut frame = scene.runtime.advance_frame(
-            &[],
+        before_frame(&log, &mut runtime.simulation, &network.checksum);
+        let mut frame = runtime.advance_frame(
+            if index == 0 { opening } else { &[] },
             tick_ms,
             crate::sim::world::TickLane::Ordinary,
             &mut crate::sim::world::FrameEffects::empty().with_network_commands(&mut network),
         )?;
-        anyhow::ensure!(
-            frame.tick.frame_committed && frame.tick.state_hash.is_some(),
-            "match stopped before frame {}; reduce the requested frame count or inspect the map's trigger holds",
-            index + 1
-        );
-        log.record_tick(
-            frame.tick.tick,
-            frame.take_admitted_commands(),
-            frame.tick.state_hash,
-        );
+        if log.record_completed_frame(&mut frame)? {
+            break;
+        }
     }
-    log.finish(scene.sim());
+    log.finish(&runtime.simulation);
     Ok(log)
 }
 
@@ -676,6 +857,7 @@ pub fn load_with_mod_module(
         None,
         Some(module),
         None,
+        crate::sim::smudge_grid::MapSmudgePlacement::Authored,
     )
     .map_err(|error| error.to_string())
 }
@@ -737,6 +919,7 @@ fn load_with_assets(
         process_rules,
         None,
         None,
+        crate::sim::smudge_grid::MapSmudgePlacement::Authored,
     )
 }
 
@@ -754,9 +937,17 @@ fn load_with_inputs(
     process_rules: Option<&mut crate::rules::process_owner::NativeRulesProcessOwner>,
     mod_module: Option<&[u8]>,
     recorded_tiberium: Option<TiberiumFlags>,
+    smudge_placement: crate::sim::smudge_grid::MapSmudgePlacement,
 ) -> Result<HeadlessScenario, HeadlessLoadError> {
     let (slot_launch, campaign, manifest, campaign_speed, logical_map) = match launch {
-        HeadlessLaunch::Slots(launch) => (Some(launch), None, None, None, None),
+        HeadlessLaunch::Mission { .. } => (None, None, None, None, None),
+        HeadlessLaunch::Slots(launch) => (
+            Some(launch),
+            None,
+            None,
+            None,
+            launch.session().selected_map_file.as_deref(),
+        ),
         HeadlessLaunch::Campaign {
             launch,
             manifest,
@@ -774,6 +965,18 @@ fn load_with_inputs(
                 None => HeadlessLoadError::Runtime(format!("load map {map_file_name}: {error}")),
             })?;
     let source = loaded_map.source;
+    // A loose mission may be given as a relative or absolute path. Its
+    // optional INI is a game filename in the selected provider either way.
+    let logical_map = match (launch, &source) {
+        (
+            HeadlessLaunch::Mission { .. },
+            crate::map::source::LoadedMapSource::Loose { path, .. },
+        ) => path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(map_file_name),
+        _ => logical_map.unwrap_or(map_file_name),
+    };
     if let Some(stage) = manifest {
         let (_, digest) = source.physical_identity().ok_or_else(|| {
             stage.map_error(
@@ -834,15 +1037,26 @@ fn load_with_inputs(
         &assets,
         slot_launch.map(|launch| launch.session().mode.override_file.as_str()),
     )?;
-    let rules_prefix = match campaign {
-        Some(_) => crate::rules::process_owner::NativeScenarioRulesPrefix::Campaign(None),
-        None => crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(
+    // Solo missions run the optional scenario INI through the campaign
+    // prepass. Lockstep starts use only their agreed inputs, never a local
+    // file that happens to share the map's name.
+    let named_ini = if matches!(launch, HeadlessLaunch::Mission { .. }) {
+        let name = Path::new(logical_map).with_extension("INI");
+        let name = name.to_string_lossy();
+        assets
+            .resolve_ref(&name)
+            .map(|_| crate::rules::retail_sources::select_ini(assets, &name))
+            .transpose()?
+            .map(|selected| selected.ini)
+    } else {
+        None
+    };
+    let rules_prefix = match slot_launch {
+        None => crate::rules::process_owner::NativeScenarioRulesPrefix::Campaign(named_ini.as_ref()),
+        Some(_) => crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(
             mode_override.as_ref(),
         ),
     };
-    // This headless entry has no MainMenuTypedCodes owner or THETEAM input.
-    // It shares the process Rules owner; this no-mod entry skips LANGRULE
-    // and cannot admit Full_Init's mode-5 TMCJ4F route.
     // Wasm extension modules (RFC 0001): the mod's rules.wasm, then the
     // map's. Their `on_rules` runs at their layers of this rules load.
     let mut ext_modules = plugins.prepare_modules(
@@ -854,10 +1068,16 @@ fn load_with_inputs(
         slot_launch.map_or(0, |launch| launch.session().mod_ai_slots.len()),
         native_rules_owner.personal_rules().automation_allowed(),
     )?;
+    // VERA: a dropship loadout brings the engine's own dropship along.
+    let with_dropship = crate::map::default_dropship::added_to(
+        &map.ini,
+        std::iter::once(native_rules_owner.selected_rules_root()).chain(rules_prefix.named_rules()),
+    );
+    let map_ini = with_dropship.as_ref().unwrap_or(&map.ini);
     let (scenario_rules, _) = native_rules_owner
         .load_scenario_with_ext_rules(
             rules_prefix,
-            &map.ini,
+            map_ini,
             None::<(
                 &crate::rules::ini_parser::IniFile,
                 fn(crate::rules::ruleset::RuleSet),
@@ -871,7 +1091,9 @@ fn load_with_inputs(
     // Rules were read (`ares_switch::ares_way`).
     let _ares_way = crate::rules::ares_switch::read_ares_way(rules.reads_ares_way());
     let mode_class = slot_launch.map(|launch| launch.session().mode.class);
-    let rule_policy = if let Some(start) = campaign {
+    let rule_policy = if matches!(launch, HeadlessLaunch::Mission { .. }) {
+        crate::rules::rule_policy::RulePolicy::stock_campaign()
+    } else if let Some(start) = campaign {
         start.rule_policy()
     } else {
         // Slot launches keep their native constructor even with scripted rules.
@@ -882,7 +1104,7 @@ fn load_with_inputs(
             .unwrap_or_else(|| game_mode.stock_rule_policy_for_bootstrap(construction, mode_class))
     };
     let team_ai_registry =
-        crate::rules::team_ai_ini::TeamAiIniRegistry::load_retail(&assets, &map.ini, rule_policy)?;
+        crate::rules::team_ai_ini::TeamAiIniRegistry::load_retail(&assets, map_ini, rule_policy)?;
     let theater = theater::load_scenario_theater(assets, &map.header.theater, &map.ini, false)
         .map_err(|error| format!("{error:#}"))?
         .ok_or_else(|| format!("load theater {}", map.header.theater))?;
@@ -904,18 +1126,27 @@ fn load_with_inputs(
             plan.bind_native_rules_receipt(native_rules_receipt, launch, &rules)
                 .map_err(|error| format!("admit rebuilt launch Countries: {error}"))?,
         ),
-        (HeadlessLaunch::Campaign { launch, .. }, None) => FreshScenarioPrefix::Campaign {
-            native_rules_receipt,
-            rules: &rules,
-            map_data: &map,
-            house_roster: &house_roster,
-            difficulty: launch.start.difficulty(),
-            mission_counter: launch.start.mission_counter(),
-            game_options: campaign_options.as_ref(),
-            campaign_index: 0,
-            restart_carry_over: crate::sim::campaign_carry_over::CampaignCarryOver::CLEARED,
-            network: Some(launch),
-        },
+        (HeadlessLaunch::Campaign { .. } | HeadlessLaunch::Mission { .. }, None) => {
+            FreshScenarioPrefix::Campaign {
+                native_rules_receipt,
+                rules: &rules,
+                map_data: &map,
+                house_roster: &house_roster,
+                difficulty: match launch {
+                    HeadlessLaunch::Mission { difficulty } => difficulty,
+                    HeadlessLaunch::Campaign { launch, .. } => launch.start.difficulty(),
+                    HeadlessLaunch::Slots(..) => unreachable!(),
+                },
+                mission_counter: campaign.map_or(1, AuthoredCampaignStart::mission_counter),
+                game_options: campaign_options.as_ref(),
+                campaign_index: 0,
+                restart_carry_over: crate::sim::campaign_carry_over::CampaignCarryOver::CLEARED,
+                network: match launch {
+                    HeadlessLaunch::Campaign { launch, .. } => Some(launch),
+                    _ => None,
+                },
+            }
+        }
         _ => unreachable!("each launch uses its own prepared construction"),
     };
     let lighting_profiles = crate::map::lighting::parse_lighting_profiles(&map.ini);
@@ -928,7 +1159,7 @@ fn load_with_inputs(
         .ok_or_else(|| "fresh cell-array extent overflow".to_string())?;
     let descriptor = ScenarioDescriptor {
         seed,
-        map_name: logical_map.unwrap_or(map_file_name).to_string(),
+        map_name: logical_map.to_string(),
         theater: map.header.theater.clone(),
         rule_policy,
         free_radar: map.basic.free_radar.unwrap_or(false),
@@ -967,14 +1198,8 @@ fn load_with_inputs(
     let bootstrap_rng = ScenarioBootstrapRng::new(seed);
     let (mut sim, scenario_prefix_projection) = bootstrap_rng
         .into_fresh_staged_simulation(&descriptor, prefix)
-        .map_err(|error| match (manifest, &error) {
-            (Some(stage), FreshScenarioPrefixError::DuplicateCampaignHouse(_)) => {
-                HeadlessLoadError::Manifest(stage.map_error(
-                    error.to_string(),
-                    "Give every entry in the map's [Houses] list a distinct name",
-                ))
-            }
-            _ => HeadlessLoadError::Runtime(format!("stage authored Simulation: {error}")),
+        .map_err(|error| {
+            HeadlessLoadError::Runtime(format!("stage authored Simulation: {error}"))
         })?;
     // CreateHouses687FCE..688092 gives WOL humans their node name; other
     // modes use "<human player>". The House owner hashes that native identity,
@@ -1092,7 +1317,7 @@ fn load_with_inputs(
         rules.resolved_overlay_shp_ids(&assets, theater.extension, &map.header.theater);
     sim.construct_native_map_tubes(&map.ini)
         .map_err(|error| format!("construct native [Tubes]: {error}"))?;
-    let bridge_mode = if campaign.is_some() {
+    let bridge_mode = if slot_launch.is_none() {
         crate::map::basic::BridgeDestroyabilityMode::CampaignOrEditor
     } else {
         crate::map::basic::BridgeDestroyabilityMode::SkirmishOrMultiplayer {
@@ -1101,7 +1326,8 @@ fn load_with_inputs(
     };
     let signed_new_ini_format = map.basic.new_ini_format.unwrap_or(0);
     let cliff_back_impassability = rules.general.cliff_back_impassability;
-    let resolved_terrain = crate::sim::runtime::finalize_and_populate_staged_authored_scenario(
+    crate::sim::runtime::finalize_and_populate_staged_authored_scenario(
+        crate::sim::runtime::ScenarioPurpose::Play,
         &mut sim,
         &mut map,
         terrain_fill,
@@ -1117,6 +1343,7 @@ fn load_with_inputs(
         &descriptor.theater,
         bridge_mode,
         &descriptor,
+        smudge_placement,
         |sim, rules| {
             if let Some(launch) = slot_launch {
                 crate::sim::scenario_bootstrap::initialize_skirmish_launch_houses(
@@ -1140,7 +1367,7 @@ fn load_with_inputs(
             &map,
             &house_roster,
             &rules,
-            &resolved_terrain,
+            None,
             launch,
             projection,
         );
@@ -1190,6 +1417,10 @@ fn load_with_inputs(
     }
     sim.publish_scenario_started();
     sim.attach_drivers(plugins.drivers());
+    #[cfg(any(test, feature = "test-support"))]
+    if plugins.driverless_for_test() {
+        sim.run_teams_without_scripts_for_test();
+    }
     Ok(HeadlessScenario {
         runtime: crate::sim::runtime::SimRuntime {
             simulation: sim,
@@ -1241,6 +1472,14 @@ pub trait ScenarioPlugins {
 
     /// The drivers the loaded world runs with.
     fn drivers(&self) -> SimDrivers;
+
+    /// Whether this load is a driverless test scene: its teams run without
+    /// the scripts on purpose, reported and logged instead of stopping a
+    /// debug build.
+    #[cfg(any(test, feature = "test-support"))]
+    fn driverless_for_test(&self) -> bool {
+        false
+    }
 }
 
 /// A load's prepared modules: their `on_rules` runs at their rules layers,
@@ -1294,6 +1533,10 @@ impl ScenarioPlugins for NoPlugins {
             ext: None,
             teams: None,
         }
+    }
+
+    fn driverless_for_test(&self) -> bool {
+        true
     }
 }
 
@@ -1811,7 +2054,7 @@ mod retail_construction_tests {
             [ordinary_id, alias_id]
         );
         let warhead_ref = loaded.intern("HE");
-        loaded.commit_direct_terrain_damage_receiver(
+        loaded.commit_direct_damage_receiver(
             rules,
             Some(rules.overlay_registry()),
             crate::sim::combat::TerrainDamageEvent {
@@ -1823,8 +2066,8 @@ mod retail_construction_tests {
                 distance_leptons: 0,
                 warhead_ref,
                 near_center_ic_isolation_eligible: false,
+                ignore_defenses: true,
             },
-            true,
             &mut Default::default(),
         );
         assert_eq!(
@@ -2697,6 +2940,115 @@ mod launch_special_flags_tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires installed retail assets"]
+    fn skirmish_checkpoint_records_the_uncommitted_score_frame() {
+        use crate::sim::house_state::HouseOutcomeKind;
+        use crate::sim::replay::ReplayLaunchInput;
+        use crate::skirmish_launch::{AiDifficulty, LaunchCountry};
+        let retail = std::path::PathBuf::from(std::env::var_os("RA2_DIR").unwrap());
+        let map = "XMP03T4.MAP";
+        let launch = battle_session(map, &[(LaunchCountry::Russia, AiDifficulty::Easy)]);
+        let mut scene = load_session(&retail, map, 1, launch.clone()).unwrap();
+        let mut origin =
+            record_authored_match(&mut scene, ReplayLaunchInput::Slots(&launch), 4).unwrap();
+        let rt = &mut scene.runtime;
+        assert!(rt.simulation.flag_player_outcome(
+            HouseOutcomeKind::Defeat,
+            true,
+            &rt.resources.rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        ));
+        origin.finish(&rt.simulation);
+        let start = origin.checkpoint(&mut rt.simulation).unwrap();
+        let mut recorded = record_frames(rt, start, 300, &[]).unwrap();
+        let score = rt.simulation.terminal_score_snapshot().unwrap();
+        let report = verify_replay(&retail, &recorded, None).unwrap();
+        assert_eq!(report.terminal_score_snapshot.as_ref(), Some(score));
+        assert_eq!(report.final_tick + 1, 4 + report.checked_hashes as u64);
+        assert!(recorded.checkpoint(&mut rt.simulation).is_err());
+        let mut missing = serde_json::to_value(&recorded).unwrap();
+        missing["ending"]["terminal_score_snapshot"] = serde_json::Value::Null;
+        let invalid: crate::sim::replay::ReplayLog = serde_json::from_value(missing).unwrap();
+        assert!(invalid.standalone_startup().is_err());
+        recorded.ticks.last_mut().unwrap().tick += 1;
+        assert!(recorded.standalone_startup().is_err());
+    }
+
+    #[test]
+    #[ignore = "requires installed retail assets"]
+    fn skirmish_checkpoint_matches_uninterrupted_frames_twice() {
+        use crate::sim::replay::{ReplayLaunchInput, ReplayLog};
+        use crate::skirmish_launch::{AiDifficulty, LaunchCountry};
+        let retail = std::path::PathBuf::from(std::env::var_os("RA2_DIR").unwrap());
+        let map = "XMP03T4.MAP";
+        let launch = battle_session(map, &[(LaunchCountry::Russia, AiDifficulty::Easy)]);
+        let mut original = load_session(&retail, map, 1, launch.clone()).unwrap();
+        let log =
+            record_authored_match(&mut original, ReplayLaunchInput::Slots(&launch), 12).unwrap();
+        let checkpoint = log.checkpoint(&mut original.runtime.simulation).unwrap();
+        let mut bytes = Vec::new();
+        checkpoint.write_json(&mut bytes).unwrap();
+        use crate::sim::command::{Command, CommandEnvelope};
+        let commands = [CommandEnvelope::new(
+            original.sim().session().current_house().unwrap(),
+            13,
+            Command::SetGameSpeed { speed: 4 },
+        )];
+        let expected = record_frames(&mut original.runtime, checkpoint, 16, &commands).unwrap();
+        assert!(!expected.ticks[0].commands.is_empty());
+        let mut damaged = expected.clone();
+        damaged.ticks[0].state_hash = None;
+        assert!(damaged.standalone_startup().is_err());
+        damaged.ticks[0].state_hash = Some(0);
+        damaged.ticks[0].tick = 1;
+        assert!(damaged.standalone_startup().is_err());
+        let mut invalid = serde_json::to_value(&expected).unwrap();
+        invalid["startup"]["checkpoint"]["layout"] = 0.into();
+        assert!(ReplayLog::decode_json(&serde_json::to_vec(&invalid).unwrap()).is_err());
+        invalid["startup"]["checkpoint"] = serde_json::Value::Null;
+        assert!(ReplayLog::decode_json(&serde_json::to_vec(&invalid).unwrap()).is_err());
+        let input = ReplayLog::decode_json(&bytes).unwrap();
+        let startup = input.standalone_startup().unwrap();
+        let started = std::time::Instant::now();
+        let scene = driverless::load_replay_start(&retail, map, startup).unwrap();
+        eprintln!("load {:?}", started.elapsed());
+        let bound = crate::sim::replay::SkirmishCheckpoint::bind(
+            scene.runtime,
+            input,
+            &scene.source,
+            scene.map.ini.content_hash(),
+        )
+        .unwrap();
+        for _ in 0..2 {
+            let started = std::time::Instant::now();
+            let mut runtime = bound.restore().unwrap();
+            eprintln!("restore {:?}", started.elapsed());
+            let log = record_frames(&mut runtime, bound.begin_recording(), 16, &commands).unwrap();
+            assert_eq!(
+                serde_json::to_vec(&log.ticks).unwrap(),
+                serde_json::to_vec(&expected.ticks).unwrap()
+            );
+            assert_eq!(runtime.simulation.state_hash(), original.sim().state_hash());
+            assert_eq!(
+                runtime.simulation.scenario_rng().logical_state(),
+                original.sim().scenario_rng().logical_state()
+            );
+            assert_eq!(
+                runtime.simulation.main_rng().logical_state(),
+                original.sim().main_rng().logical_state()
+            );
+            assert_eq!(
+                runtime.simulation.mapgen_rng().logical_state(),
+                original.sim().mapgen_rng().logical_state()
+            );
+        }
+        assert_eq!(
+            verify_replay(&retail, &expected, None).unwrap().final_tick,
+            28
+        );
+    }
+
+    #[test]
     #[ignore = "slow; CI runs it"]
     fn fresh_offline_battle_uses_the_unaccelerated_retail_ore_timers() {
         let Some((retail, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
@@ -2749,6 +3101,7 @@ mod launch_special_flags_tests {
             None,
             None,
             Some(TiberiumFlags::NETWORK_PREGAME),
+            crate::sim::smudge_grid::MapSmudgePlacement::Authored,
         )
         .unwrap();
         let log =

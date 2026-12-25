@@ -187,14 +187,14 @@ fn unit_hva_frames_match_native_selected_model_remainders() {
             .as_u64()
             .unwrap() as u32
     };
-    let mut frame_counts = std::collections::BTreeMap::new();
+    let mut atlas = crate::render::unit_atlas::UnitAtlas::from_test_entries(Default::default());
     for (model, frames) in [
         ("actual", physical_frames("schp.hva")),
         ("unloading", physical_frames("schd.hva")),
         ("disguise", 3), // supplied native control HVA header
     ] {
-        frame_counts.insert((model.into(), VxlLayer::Body, 0), frames);
-        frame_counts.insert((model.into(), VxlLayer::Turret, 0), 4);
+        atlas.set_test_frame_count(model, VxlLayer::Body, 0, frames);
+        atlas.set_test_frame_count(model, VxlLayer::Turret, 0, 4);
     }
     let entity = crate::sim::game_entity::GameEntity::test_default(1, "SCHP", "Americans", 10, 10);
     let rows = native["draw_frames"].as_array().unwrap();
@@ -208,7 +208,7 @@ fn unit_hva_frames_match_native_selected_model_remainders() {
             .turret_anim_frame
             .set_for_test(row["turret_counter"].as_i64().unwrap() as i32);
         let (body, turret) =
-            unit_animation_frames(&record, row["selected"].as_str().unwrap(), 0, &frame_counts);
+            unit_animation_frames(&record, row["selected"].as_str().unwrap(), 0, &atlas);
         assert_eq!(
             body as i32,
             row["body_frame"].as_i64().unwrap() as i32,
@@ -223,10 +223,7 @@ fn unit_hva_frames_match_native_selected_model_remainders() {
 
     // Aircraft4145B0..4145C0 consumes this same retained Foot counter,
     // using the selected model's physical HVA header for signed IDIV.
-    frame_counts.insert(
-        ("SPYP".into(), VxlLayer::Composite, 0),
-        physical_frames("spyp.hva"),
-    );
+    atlas.set_test_frame_count("SPYP", VxlLayer::Composite, 0, physical_frames("spyp.hva"));
     let aircraft = crate::sim::game_entity::GameEntity::test_default_of_category(
         2,
         "SPYP",
@@ -242,7 +239,7 @@ fn unit_hva_frames_match_native_selected_model_remainders() {
         record
             .body_frame_counter
             .set_for_test(row["body_counter"].as_i64().unwrap() as u32);
-        let (body, _) = unit_animation_frames(&record, "SPYP", 0, &frame_counts);
+        let (body, _) = unit_animation_frames(&record, "SPYP", 0, &atlas);
         assert_eq!(
             body as i32,
             row["body_frame"].as_i64().unwrap() as i32,
@@ -451,7 +448,7 @@ fn retail_spy_plane_flight_counter_reaches_both_physical_hva_frames_on_gpu() {
     );
     let mut atlas = atlas.expect("physical SPYP atlas");
     assert_eq!(
-        atlas.frame_counts[&(smol_str::SmolStr::new("SPYP"), VxlLayer::Composite, 0)],
+        atlas.frame_count("SPYP", VxlLayer::Composite, 0).unwrap(),
         hva.frame_count
     );
     let palette = Palette::from_bytes(assets.get_ref("UNITTEM.PAL").unwrap()).unwrap();
@@ -494,7 +491,7 @@ fn retail_spy_plane_flight_counter_reaches_both_physical_hva_frames_on_gpu() {
             .unwrap();
             assert_eq!(model, "SPYP");
             assert_eq!(body, BodyDraw::Composite);
-            let (frame, _) = unit_animation_frames(record, &model, 0, &atlas.frame_counts);
+            let (frame, _) = unit_animation_frames(record, &model, 0, &atlas);
             let original = native["aircraft_draw_frames"]
                 .as_array()
                 .unwrap()
@@ -517,7 +514,7 @@ fn retail_spy_plane_flight_counter_reaches_both_physical_hva_frames_on_gpu() {
                 })
                 .unwrap();
             atlas.upload(&gpu.device, &gpu.queue, &atlas_batch);
-            let texture = atlas.page_texture(entry.page).unwrap();
+            let texture = atlas.pages().get(entry.page).unwrap();
             if source_frames.len() < 2 {
                 let indices = gpu.read_uint_texels(
                     &texture.view,
@@ -794,11 +791,10 @@ fn indexed_turret_animation_uses_its_selected_hva_count() {
     let entity = crate::sim::game_entity::GameEntity::test_default(1, "FV", "Americans", 10, 10);
     let mut record = ObjectRecord::of_test(&entity);
     record.turret_anim_frame.set_for_test(1);
-    let frames = std::collections::BTreeMap::from([
-        (("FV".into(), VxlLayer::Body, 0), 1),
-        (("FV".into(), VxlLayer::Turret, 0), 1),
-        (("FV".into(), VxlLayer::Turret, 1), 2),
-    ]);
+    let mut frames = crate::render::unit_atlas::UnitAtlas::from_test_entries(Default::default());
+    frames.set_test_frame_count("FV", VxlLayer::Body, 0, 1);
+    frames.set_test_frame_count("FV", VxlLayer::Turret, 0, 1);
+    frames.set_test_frame_count("FV", VxlLayer::Turret, 1, 2);
     assert_eq!(unit_animation_frames(&record, "FV", 0, &frames), (0, 0));
     assert_eq!(unit_animation_frames(&record, "FV", 1, &frames), (0, 1));
 }

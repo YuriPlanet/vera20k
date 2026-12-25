@@ -52,7 +52,7 @@ pub(crate) fn fog_cell(
     }
     for rung in 0..8i16 {
         let candidate = {
-            let Some(terrain) = context.terrain().or(resolved_terrain) else {
+            let Some(terrain) = resolved_terrain else {
                 return;
             };
             let cells = NativeCellQuery::canonical(terrain);
@@ -136,7 +136,7 @@ pub(super) fn freeze_building_in_fog(
         return;
     };
     let footprint = entity_occupancy_cells(entity);
-    let Some(terrain) = context.terrain().or(resolved_terrain) else {
+    let Some(terrain) = resolved_terrain else {
         return;
     };
     let cells = NativeCellQuery::canonical(terrain);
@@ -207,7 +207,6 @@ pub(crate) fn clean_fog(
     resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     viewer: InternedId,
     cell: (u16, u16),
-    context: UninitContext<'_>,
 ) {
     // Native reveal callers admit CleanFog only for Scenario FogOfWar.
     if !session.game_options().fog_of_war {
@@ -216,7 +215,7 @@ pub(crate) fn clean_fog(
     fog.note_shared_write();
     for rung in 0..7i16 {
         let candidate = {
-            let Some(terrain) = context.terrain().or(resolved_terrain) else {
+            let Some(terrain) = resolved_terrain else {
                 return;
             };
             let cells = NativeCellQuery::canonical(terrain);
@@ -240,7 +239,7 @@ pub(crate) fn clean_fog(
             // FoggedObject destructor4D17D2 looks up the CURRENT ground
             // building at saved XYZ. It never follows the old source ID.
             let current = {
-                let terrain = context.terrain().or(resolved_terrain).unwrap();
+                let terrain = resolved_terrain.unwrap();
                 let cells = NativeCellQuery::canonical(terrain);
                 let identity = cells.lookup_world(drawing.location.x, drawing.location.y);
                 let coord = cells.coord(identity);
@@ -285,7 +284,9 @@ mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
     use crate::rules::ruleset::RuleSet;
+    use crate::sim::game_entity::EntityStoreFixtures;
     use crate::sim::snapshot::GameSnapshot;
+    use crate::sim::vision_fixtures::FogStateFixtures;
     use crate::sim::world::FrameEffects;
 
     fn world() -> (Simulation, RuleSet, InternedId) {
@@ -370,13 +371,7 @@ mod tests {
         sim.substrate
             .entities
             .finish_building_construction_for_test(id);
-        sim.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .seldom
-            .selection
-            .set_selected_for_test(true);
+        sim.substrate.entities.set_selected_for_test(id, true);
         id
     }
 
@@ -559,7 +554,7 @@ mod tests {
         freeze_depot(&mut sim, &rules, other, id);
         assert_eq!(sim.fog.fogged_objects().len(), 2);
 
-        sim.reveal_map_for_owner(viewer, &rules);
+        sim.house_maps().set_explored(viewer, true, &rules);
 
         assert!(sim.fog.whole_map_revealed_for_owner(viewer));
         assert!(
@@ -601,7 +596,7 @@ mod tests {
         rules.general.fix_original_bugs = true;
         let id = place(&mut sim, &rules);
         freeze_depot(&mut sim, &rules, viewer, id);
-        sim.reveal_map_for_owner(viewer, &rules);
+        sim.house_maps().set_explored(viewer, true, &rules);
         assert!(!sim.fog.is_object_fogged(viewer, id));
 
         freeze_depot(&mut sim, &rules, viewer, id);
@@ -631,18 +626,17 @@ mod tests {
                     sim.interner(),
                     sim.session(),
                     sim.houses(),
-                    sim.fog(),
+                    sim.fog().simulation_sight(viewer),
                     sim.house_alliances(),
                     sim.resolved_terrain(),
                     &rules,
                     sim.entities().get(id).unwrap(),
                     sim.entities().status(id).unwrap(),
-                    viewer,
                 )
             };
             assert!(!visible(&sim, scout));
             assert!(!visible(&sim, remote));
-            sim.reveal_map_for_owner(viewer, &rules);
+            sim.house_maps().set_explored(viewer, true, &rules);
             sim.houses
                 .get_mut(&viewer)
                 .unwrap()
@@ -675,7 +669,7 @@ mod tests {
                 assert_eq!(visible(&sim, scout), !active);
                 assert!(visible(&sim, remote), "outside the gap");
             }
-            sim.reset_shroud_for_owner(viewer, &rules);
+            sim.house_maps().set_explored(viewer, false, &rules);
             assert!(!visible(&sim, scout));
             assert!(!visible(&sim, remote));
 
@@ -695,7 +689,7 @@ mod tests {
         let id = place(&mut sim, &rules);
         freeze_depot(&mut sim, &rules, viewer, id);
 
-        sim.reveal_map_for_owner(viewer, &rules);
+        sim.house_maps().set_explored(viewer, true, &rules);
 
         assert!(sim.fog.whole_map_revealed_for_owner(viewer));
         assert!(sim.fog.is_object_fogged(viewer, id));
@@ -712,10 +706,10 @@ mod tests {
         rules.general.fix_original_bugs = true;
         let id = place(&mut sim, &rules);
         freeze_depot(&mut sim, &rules, viewer, id);
-        sim.reveal_map_for_owner(viewer, &rules);
+        sim.house_maps().set_explored(viewer, true, &rules);
         assert!(!sim.fog.is_object_fogged(viewer, id));
 
-        sim.reset_shroud_for_owner(viewer, &rules);
+        sim.house_maps().set_explored(viewer, false, &rules);
 
         assert!(
             !sim.fog.is_object_fogged(viewer, id),
@@ -736,7 +730,6 @@ mod tests {
             sim.map.resolved_terrain.as_ref(),
             viewer,
             (12, 12),
-            UninitContext::new(&rules),
         );
         assert!(!sim.fog.is_cell_object_fogged(viewer, (12, 12), None));
         let mut context = UninitContext::new(&rules);
@@ -808,15 +801,7 @@ mod tests {
         let record = sim.fog.fogged_objects().values().next().unwrap().clone();
         assert_eq!(sim.fog.fogged_objects().len(), 1);
         assert_eq!(record.occupied_cells.len(), 4);
-        assert!(
-            !sim.substrate
-                .entities
-                .get(id)
-                .unwrap()
-                .seldom
-                .selection
-                .is_selected()
-        );
+        assert!(!sim.substrate.entities.hot_of(id).unwrap().is_selected());
         assert!(sim.fog.is_object_fogged(viewer, id));
         let (entity, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
         hot.health_mut().set(1);
@@ -868,7 +853,6 @@ mod tests {
             restored.map.resolved_terrain.as_ref(),
             viewer,
             (12, 12),
-            context,
         );
         assert!(restored.fog.fogged_objects().is_empty());
         assert!(!restored.fog.is_object_fogged(viewer, replacement));
@@ -919,7 +903,6 @@ mod tests {
             sim.map.resolved_terrain.as_ref(),
             viewer,
             (12, 12),
-            context,
         );
         assert!(!sim.fog.is_object_fogged(viewer, building));
         assert!(sim.fog.fogged_objects().is_empty());

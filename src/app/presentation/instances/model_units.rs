@@ -28,12 +28,10 @@
 use std::sync::Arc;
 
 use super::helpers::compute_sprite_depth;
-use super::units::{
-    CompositeDrawBounds, animation_frames_with, body_sort_depth, unit_body_draw_state,
-};
+use super::units::{CompositeDrawBounds, UnitScene, animation_frames_with, body_sort_depth};
 use crate::app::presentation::render::draw_plan_lowering::{ObjectPieceInstance, ObjectTexture};
 use crate::app::renderer_state::RendererState;
-use crate::assets::model_file::{Model, ModelPart};
+use crate::assets::model_file::{AnimationPath, Model, ModelPart};
 use crate::map::voxel_pose::VxlSlopeBlend;
 use crate::render::batch::SpriteInstance;
 use crate::render::draw_state::DrawState;
@@ -83,6 +81,24 @@ pub(super) fn declared_model_of<'r>(
     Some(declared.no_spawn_alt.as_ref().unwrap_or(declared))
 }
 
+/// An articulated radar opts into angle-indexed poses with an animated
+/// ELEVATION child on the selected turret. Other clips keep their normal clock.
+fn radar_turret_frame(model: &Model, gun: u32, angle: u8) -> Option<u32> {
+    let part = ModelPart::Turret(gun);
+    let turret = model.part(part)?;
+    let clip = model.animations.get(model.part_clip(part)?)?;
+    let keyed = clip.channels.iter().any(|channel| {
+        channel.path == AnimationPath::Rotation
+            && model.parents.get(channel.node) == Some(&Some(turret))
+            && model.nodes.get(channel.node).is_some_and(|node| {
+                node.name
+                    .as_deref()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("ELEVATION"))
+            })
+    });
+    keyed.then(|| super::super::radar_coverage::elevation_frame(angle, clip.frame_count()))
+}
+
 /// The body's and turret's HVA frame numbers for a declared model, as the
 /// voxel parts take them ([`animation_frames_with`], `Foot+0x538` modulo the
 /// body's count, else `Techno+0x148` modulo the turret's): each count is the
@@ -91,12 +107,16 @@ fn model_frames(
     entity: &crate::app::presentation::frame::ObjectRecord,
     model: &Model,
     gun: Option<u32>,
+    radar_elevation: Option<u8>,
 ) -> [u32; 2] {
     let frames = |part| super::model_art::part_frame_count(model, part);
     let (body, turret) =
         animation_frames_with(entity, frames(ModelPart::Body).unwrap_or(1), || {
             frames(ModelPart::Turret(gun.unwrap_or(0)))
         });
+    let turret = radar_elevation
+        .and_then(|angle| radar_turret_frame(model, gun?, angle))
+        .unwrap_or(turret);
     [body, turret]
 }
 
@@ -175,6 +195,8 @@ pub(super) struct ModelUnitPose {
     pub slope_blend: Option<VxlSlopeBlend>,
     pub body_facing: u8,
     pub turret_facing: u8,
+    /// Full-resolution bearing and tilt in degrees for a directional array.
+    pub radar: Option<(u16, u8)>,
     /// The barrel's pitch step, `d32 - 8` of its elevation (`0x0073BB85`).
     pub barrel_pitch: i8,
     /// `TurretOffset=` in leptons, three-axis when Phobos provides it.
@@ -188,7 +210,7 @@ pub(super) struct ModelUnitDraw<'a> {
     pub entity: &'a crate::app::presentation::frame::ObjectRecord,
     /// The body's draw point on screen, in world pixels.
     pub center: [f32; 2],
-    pub depth_xyz: [i32; 3],
+    pub depth: super::foot_depth::UnitDepth,
     pub lift_correction: f32,
     pub dock_depth_y_offset: f32,
     pub z: u8,
@@ -206,12 +228,22 @@ pub(super) struct ModelUnitDraw<'a> {
 fn pose_matrices(declared: &DeclaredModel, pose: &ModelUnitPose) -> [glam::Mat4; 3] {
     let half_sizes = declared.half_sizes;
     let ground = |ground: GroundPose| {
+        let mounted = GroundPose {
+            turret_offset: pose.turret_offset,
+            ..ground
+        };
+        if let Some((bearing, _)) = pose.radar {
+            return crate::render::vxl_raster::ground_array_pose_matrices(
+                pose.slope_type,
+                mounted,
+                half_sizes,
+                super::super::radar_coverage::steering::bearing_axis(bearing),
+                pose.barrel_pitch,
+            );
+        }
         crate::render::vxl_raster::ground_unit_pose_matrices(
             pose.slope_type,
-            GroundPose {
-                turret_offset: pose.turret_offset,
-                ..ground
-            },
+            mounted,
             half_sizes,
             pose.turret_facing,
             pose.barrel_pitch,
@@ -219,8 +251,25 @@ fn pose_matrices(declared: &DeclaredModel, pose: &ModelUnitPose) -> [glam::Mat4;
     };
     let body_tilt = match pose.tilt {
         Some(PoseTilt::Ground(ground_pose)) => return ground(ground_pose),
-        Some(PoseTilt::Fly(angles)) => BodyTilt::Fly(angles),
-        Some(PoseTilt::FlyNormal { pitch, roll }) => BodyTilt::FlyNormal { pitch, roll },
+        Some(PoseTilt::Fly {
+            angles,
+            aircraft_pitch,
+        }) => BodyTilt::Fly {
+            angles,
+            aircraft_pitch,
+        },
+        Some(PoseTilt::FlyNormal {
+            pitch,
+            roll,
+            aircraft_pitch,
+        }) => BodyTilt::FlyNormal {
+            pitch,
+            roll,
+            aircraft_pitch,
+        },
+        Some(PoseTilt::Flight { facing, angles }) => {
+            crate::render::vxl_raster::flight_body_tilt(facing, angles)
+        }
         Some(PoseTilt::Jumpjet(angles)) => BodyTilt::Jumpjet { angles, half_sizes },
         Some(PoseTilt::Rocket(pitch)) => BodyTilt::Rocket(pitch),
         None => {
@@ -243,31 +292,17 @@ fn pose_matrices(declared: &DeclaredModel, pose: &ModelUnitPose) -> [glam::Mat4;
     [matrix; 3]
 }
 
-/// Draw `declared` for the unit in `draw` at `pose`: its shadow, when
-/// `shadow` admits one, then its body, from the model page; nothing when the
-/// frame has no room for the body.
-/// The match state a unit's model draw reads.
-#[derive(Clone, Copy)]
-pub(super) struct ModelUnitContext<'a> {
-    pub platform: &'a crate::app::PlatformState,
-    pub renderer: &'a crate::app::renderer_state::RendererState,
-    pub screen: &'a crate::ui::game_screen::GameScreen,
-    pub match_state: crate::app::presentation::world::PresentationMatch<'a>,
-    /// The active rules, resolved where the draw began.
-    pub rules: Option<&'a crate::rules::ruleset::RuleSet>,
-    pub settings: &'a crate::app::persistence::options_profile::RetailOptionsProfile,
-}
-
+/// Draw the admitted model shadow, then its body on the same frame.
 pub(super) fn emit_model_unit(
-    state: ModelUnitContext<'_>,
+    scene: &UnitScene<'_>,
+    models: &mut crate::render::model_draw::ModelFrame,
     declared: &Arc<DeclaredModel>,
     pose: ModelUnitPose,
     draw: ModelUnitDraw<'_>,
     shadow: Option<ModelShadowDraw>,
     pieces: &mut Vec<ObjectPieceInstance>,
-    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
 ) {
-    let ramp = state
+    let ramp = scene
         .rules
         .and_then(|rules| super::model_art::model_ramp(rules, draw.house));
     let request = ModelPose {
@@ -275,16 +310,15 @@ pub(super) fn emit_model_unit(
         matrices: pose_matrices(declared, &pose),
         gun: pose.gun,
         ramp,
-        frames: model_frames(draw.entity, &declared.model, pose.gun),
+        frames: model_frames(
+            draw.entity,
+            &declared.model,
+            pose.gun,
+            pose.radar.map(|(_, tilt)| tilt),
+        ),
         light: ModelLight::Unit,
     };
-    let Some(image) = state
-        .renderer
-        .unit_frame
-        .models()
-        .borrow_mut()
-        .request(request)
-    else {
+    let Some(image) = models.request(request) else {
         return;
     };
     let [x, y, width, height] = image.rect;
@@ -292,23 +326,15 @@ pub(super) fn emit_model_unit(
     let top = center_y + y as f32;
     let bottom = top + height as f32;
     let depth = body_sort_depth(
-        &state.match_state.match_presentation,
+        scene.presentation,
         draw.entity,
         bottom + draw.dock_depth_y_offset,
         draw.z,
         draw.lift_correction,
-        high_terrain,
+        scene.frame.high_terrain_lift(),
     );
     if let Some(shadow) = shadow {
-        emit_model_shadow(
-            state,
-            declared,
-            draw.entity,
-            shadow,
-            depth,
-            pieces,
-            high_terrain,
-        );
+        emit_model_shadow(scene, models, declared, draw.entity, shadow, depth, pieces);
     }
     // The drawn rectangle is the composite's, so the sinking waterline is
     // captured from it as from the voxel composite's (`0x0073BEA4`).
@@ -324,41 +350,15 @@ pub(super) fn emit_model_unit(
     };
     // The bridge split is two SHP blits here, so the voxel shader's split
     // flag and clip height are not set.
-    let draw_state = unit_body_draw_state(
-        state.platform,
-        state.renderer,
-        state.screen,
-        state.match_state,
-        state.settings,
-        draw.entity,
-        draw.draw_state,
-        bounds,
-    );
-    let frame = state
-        .match_state
-        .match_presentation
-        .frame(&state.match_state.sim_runtime);
-    let split = super::foot_depth::unit_bridge_split(
-        &state.match_state.sim_runtime,
-        frame.as_deref(),
-        draw.entity,
-        true,
-        draw.depth_xyz,
-    );
-    let z_adjust = super::foot_depth::unit_z_adjust(
-        &state.match_state.sim_runtime,
-        frame.as_deref(),
-        draw.entity,
-        true,
-        Some(draw.depth_xyz),
-    );
-    for region in body_blits(native[1], height, z_adjust, split)
+    let draw_state = scene.body_state(draw.entity, draw.draw_state, bounds);
+    for region in body_blits(native[1], height, draw.depth.z_adjust, draw.depth.split)
         .into_iter()
         .flatten()
     {
         let row = region.top.wrapping_sub(native[1]);
         let rows = region.height as f32 / height as f32;
         let instance = SpriteInstance {
+            affine: [0.0; 4],
             position: [center_x + x as f32, top + row as f32],
             size: [width as f32, region.height as f32],
             uv_origin: [
@@ -389,13 +389,13 @@ pub(super) fn emit_model_unit(
 /// for the shadow key's facing and slope, through the SHP shadow edit, Z
 /// read as the voxel stencil's (`0x00707280`'s blit, gradient Vertical).
 fn emit_model_shadow(
-    state: ModelUnitContext<'_>,
+    scene: &UnitScene<'_>,
+    models: &mut crate::render::model_draw::ModelFrame,
     declared: &Arc<DeclaredModel>,
     entity: &crate::app::presentation::frame::ObjectRecord,
     shadow: ModelShadowDraw,
     body_depth: f32,
     pieces: &mut Vec<ObjectPieceInstance>,
-    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
 ) {
     let request = ModelShadow {
         model: Arc::clone(declared),
@@ -407,13 +407,7 @@ fn emit_model_shadow(
         considered_aircraft: shadow.considered_aircraft,
         nodes: ModelNodes::Unit,
     };
-    let Some(image) = state
-        .renderer
-        .unit_frame
-        .models()
-        .borrow_mut()
-        .request_shadow(request)
-    else {
+    let Some(image) = models.request_shadow(request) else {
         return;
     };
     let [x, y, width, height] = image.rect;
@@ -422,16 +416,14 @@ fn emit_model_shadow(
     let depth = match shadow.depth {
         ShadowDepth::Body => body_depth,
         ShadowDepth::Own { lift_correction } => body_sort_depth(
-            &state.match_state.match_presentation,
+            scene.presentation,
             entity,
             bottom,
             entity.position.z(),
             lift_correction,
-            high_terrain,
+            scene.frame.high_terrain_lift(),
         ),
-        ShadowDepth::Ground => {
-            compute_sprite_depth(&state.match_state.match_presentation, bottom, 0)
-        }
+        ShadowDepth::Ground => compute_sprite_depth(scene.presentation, bottom, 0),
     };
     pieces.push(ObjectPieceInstance {
         target: ObjectTexture::SpriteAtlasEdit(image.page, TerrainPiece::Shadow),
@@ -457,6 +449,98 @@ fn emit_model_shadow(
 #[cfg(all(test, tests_app_presentation_instances))]
 mod tests {
     use super::*;
+
+    fn scanner_model(child: &str, on_turret: bool, path: &str) -> Model {
+        use crate::assets::model_file::test_glb::GlbBuilder;
+        use serde_json::json;
+
+        let mut builder = GlbBuilder::default();
+        let times = builder.floats(&[0., 1., 2.], "SCALAR", 1);
+        let values = if path == "rotation" {
+            builder.floats(
+                &[
+                    0., 0., 0., 1., -0.258819, 0., 0., 0.965926, -0.5, 0., 0., 0.866025,
+                ],
+                "VEC4",
+                4,
+            )
+        } else {
+            builder.floats(&[0.; 9], "VEC3", 3)
+        };
+        let glb = builder.build(json!({
+            "nodes": [
+                { "name": "body", "children": if on_turret { vec![] } else { vec![2] } },
+                { "name": "turret", "children": if on_turret { vec![2] } else { vec![] } },
+                { "name": child },
+                { "name": "turret1" }
+            ],
+            "animations": [{
+                "name": "turret",
+                "channels": [{ "sampler": 0, "target": { "node": 2, "path": path } }],
+                "samplers": [{ "input": times, "output": values }]
+            }]
+        }));
+        Model::from_glb(&glb).expect("valid articulated model")
+    }
+
+    #[test]
+    fn radar_turns_between_voxel_steps_without_moving_the_mount() {
+        use crate::app::presentation::radar_coverage::steering::bearing_axis;
+        use crate::render::vxl_raster::{
+            ground_array_pose_matrices, ground_unit_pose_matrices, voxel_camera_view,
+        };
+
+        let camera = voxel_camera_view().inverse();
+        let sizes = [25., 17.5];
+        for step in 0..32 {
+            let pose = GroundPose {
+                body_facing: step * 8,
+                angles: [0.; 2],
+                tunnel_tilt: None,
+                slope_blend: None,
+                turret_offset: [-26, 0, 0],
+            };
+            for (slope, angles) in [(0, [0.; 2]), (2, [0.08, -0.05])] {
+                let pose = GroundPose { angles, ..pose };
+                let [body, base, _] = ground_unit_pose_matrices(slope, pose, sizes, 0, 0);
+                // Include half ticks and the 16-bit wrap at north.
+                for i in 0..=16u16 {
+                    let bearing = (u16::from(step) * 2048).wrapping_add(i * 128);
+                    let axis = bearing_axis(bearing);
+                    let [hull, panel, _] = ground_array_pose_matrices(slope, pose, sizes, axis, 0);
+                    assert_eq!(hull, body);
+                    assert_eq!(panel.w_axis, base.w_axis);
+                    if slope == 0 {
+                        let forward = (camera * panel).x_axis.truncate().normalize();
+                        let expected = glam::Vec3::new(axis[0], -axis[1], 0.).normalize();
+                        assert!(
+                            forward.distance(expected) < 0.0001,
+                            "{bearing}: {forward:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn radar_elevation_selects_a_pose_from_the_turret_clip() {
+        let model = scanner_model("Elevation", true, "rotation");
+        for (angle, frame) in [(0, 0), (15, 1), (30, 1), (60, 2), (90, 2)] {
+            assert_eq!(radar_turret_frame(&model, 0, angle), Some(frame));
+        }
+        assert_eq!(radar_turret_frame(&model, 1, 30), None);
+    }
+
+    #[test]
+    fn other_glb_channels_keep_their_animation_clock() {
+        let cooler = scanner_model("Cooler", true, "rotation");
+        let sliding = scanner_model("ELEVATION", true, "translation");
+        let elsewhere = scanner_model("ELEVATION", false, "rotation");
+        for model in [cooler, sliding, elsewhere] {
+            assert_eq!(radar_turret_frame(&model, 0, 30), None);
+        }
+    }
 
     /// Over a bridge a body taller than 16 rows is two blits, as `0x0073B2FE`
     /// draws it: the upper rows flat and 5 lower, the bottom 16 vertical;

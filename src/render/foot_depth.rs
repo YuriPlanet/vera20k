@@ -10,6 +10,9 @@
 
 use crate::util::native_x87::adjust_for_z_standard;
 
+#[path = "foot_depth_gpu.rs"]
+pub mod gpu;
+
 pub type CellCoord = [i16; 2];
 
 /// Values read by the native depth helpers. `coord` is the resolved CellClass's
@@ -134,53 +137,108 @@ fn offset(coord: CellCoord, delta: CellCoord) -> CellCoord {
     ]
 }
 
-/// Distinct cells one evaluation can keep: it reads about ten, some 29 times.
-const KEPT_CELLS: usize = 16;
-
-/// A render-local view of dummy identity. Native failed lookups stamp the same
-/// object's coordinate, so a retained dummy pointer sees the latest request.
-/// Only that stamp is reproduced locally; simulation state remains untouched.
-struct Cells<F> {
-    lookup: F,
-    dummy_coord: CellCoord,
-    /// Cells already looked up. The lookup is a pure read of the map, so a
-    /// cell read again is taken from here; the dummy stamp still follows
-    /// every read.
-    kept: [(CellCoord, DepthCell); KEPT_CELLS],
-    kept_len: usize,
+/// The depth selectors only need these facts from a map cell. Keep them
+/// beside the resolved coordinates so adjacent units can share the probes.
+#[derive(Clone, Copy)]
+struct Tile {
+    coord: CellCoord,
+    flags: u32,
+    level: i8,
+    ramp: bool,
+    column: bool,
+    low_bridge: bool,
+    overlay_rock: Option<bool>,
+    tall: bool,
+    is_dummy: bool,
 }
 
-impl<F: FnMut(CellCoord) -> DepthCell> Cells<F> {
-    fn new(lookup: F) -> Self {
+impl Tile {
+    fn read(cell: DepthCell, bridge_base: i32) -> Self {
+        let column = !matches!(cell.iso_tile_index, 0xff | 0xffff)
+            && (7..=16).contains(
+                &cell
+                    .iso_tile_index
+                    .wrapping_sub(bridge_base)
+                    .wrapping_add(1),
+            );
+        Self {
+            coord: cell.coord,
+            flags: cell.flags,
+            level: cell.level,
+            ramp: cell.ramp != 0,
+            column,
+            low_bridge: cell.low_bridge,
+            overlay_rock: cell.overlay_rock,
+            tall: cell.tmp_height > 36,
+            is_dummy: cell.is_dummy,
+        }
+    }
+}
+
+/// A draw borrows one immutable map. Never carry its samples to another
+/// draw: overlays, slopes and bridge flags may all have changed by then.
+#[derive(Default)]
+pub struct DepthGrid {
+    slots: Vec<Option<Tile>>,
+    bridge_base: Option<i32>,
+}
+
+impl DepthGrid {
+    pub fn terms(
+        &mut self,
+        context: FootDepthContext,
+        coefficients: FootDepthCoefficients,
+        lookup: impl FnMut(CellCoord) -> DepthCell,
+    ) -> FootDepthTerms {
+        if self.bridge_base != Some(context.bridge_set_base) {
+            self.slots.clear();
+            self.slots.resize(4096, None);
+            self.bridge_base = Some(context.bridge_set_base);
+        }
+        Cells::new(lookup, &mut self.slots, context.bridge_set_base).terms(context, coefficients)
+    }
+}
+
+struct Cells<'a, F> {
+    lookup: F,
+    dummy_coord: CellCoord,
+    slots: &'a mut [Option<Tile>],
+    bridge_base: i32,
+}
+
+impl<'a, F: FnMut(CellCoord) -> DepthCell> Cells<'a, F> {
+    fn new(lookup: F, slots: &'a mut [Option<Tile>], bridge_base: i32) -> Self {
         Self {
             lookup,
             dummy_coord: [0, 0],
-            kept: [([0, 0], DepthCell::default()); KEPT_CELLS],
-            kept_len: 0,
+            slots,
+            bridge_base,
         }
     }
 
-    fn get(&mut self, coord: CellCoord) -> DepthCell {
-        let kept = self.kept[..self.kept_len]
-            .iter()
-            .find(|(at, _)| *at == coord)
-            .map(|&(_, cell)| cell);
-        let mut cell = kept.unwrap_or_else(|| {
-            let cell = (self.lookup)(coord);
-            if self.kept_len < KEPT_CELLS {
-                self.kept[self.kept_len] = (coord, cell);
-                self.kept_len += 1;
-            }
-            cell
-        });
+    #[inline]
+    fn get(&mut self, coord: CellCoord) -> Tile {
+        let [x, y] = coord.map(|v| v as u16 as usize);
+        // A stride coprime with the table length separates the two axes.
+        let index = (x + y * 69) & (self.slots.len() - 1);
+        let slot = &mut self.slots[index];
+        if let Some(cell) = *slot
+            && cell.coord == coord
+        {
+            return cell;
+        }
+        let mut cell = Tile::read((self.lookup)(coord), self.bridge_base);
         if cell.is_dummy {
             self.dummy_coord = coord;
             cell.coord = coord;
+        } else if cell.coord == coord {
+            // A fixed-grid alias must still return its resolved coordinate.
+            *slot = Some(cell);
         }
         cell
     }
 
-    fn coord(&self, cell: DepthCell) -> CellCoord {
+    fn coord(&self, cell: Tile) -> CellCoord {
         if cell.is_dummy {
             self.dummy_coord
         } else {
@@ -188,42 +246,25 @@ impl<F: FnMut(CellCoord) -> DepthCell> Cells<F> {
         }
     }
 
-    /// 0x00703B10 (mask 0x100), 0x00703CC0 (mask 0x400). All four
-    /// neighbors are resolved before testing, in the native S,N,E,W order,
-    /// so each failed lookup stamps the shared dummy.
-    fn near_bridge(&mut self, context: FootDepthContext, mask: u32) -> bool {
-        let current = self.get(context.cell);
+    /// Both bridge tests read the same five flag words. Only the first
+    /// mask can split the body, but either can activate the column score.
+    fn bridge_terms(&mut self, context: FootDepthContext) -> (bool, i32) {
         if context.on_bridge {
-            return false;
+            return (false, 0);
         }
-        let [south, north, east, west] = [4, 0, 2, 6]
-            .map(|direction| self.get(offset(context.cell, DIRECTIONS[direction])).flags);
-        crate::map::bridge_facts::near_bridge(
-            current.flags,
-            [Some(south), Some(north), Some(east), Some(west)],
-            mask,
-        )
-    }
-
-    /// 0x00703E70: S/E each assign one; SE increments that result.
-    fn column_score(&mut self, context: FootDepthContext) -> i32 {
-        self.get(context.cell);
-        if !self.near_bridge(context, 0x100) && !self.near_bridge(context, 0x400) {
-            return 0;
+        let own = self.get(context.cell).flags;
+        let neighbours = [4, 0, 2, 6]
+            .map(|direction| Some(self.get(offset(context.cell, DIRECTIONS[direction])).flags));
+        let near = |mask| crate::map::bridge_facts::near_bridge(own, neighbours, mask);
+        let near_bridge = near(0x100);
+        if !near_bridge && !near(0x400) {
+            return (false, 0);
         }
         let south = self.get(offset(context.cell, DIRECTIONS[4]));
         let east = self.get(offset(context.cell, DIRECTIONS[2]));
         let southeast = self.get(offset(context.cell, DIRECTIONS[3]));
-        let column = |cell: DepthCell| {
-            !matches!(cell.iso_tile_index, 0xff | 0xffff)
-                && (7..=16).contains(
-                    &cell
-                        .iso_tile_index
-                        .wrapping_sub(context.bridge_set_base)
-                        .wrapping_add(1),
-                )
-        };
-        i32::from(column(south) || column(east)) + i32::from(column(southeast))
+        let score = i32::from(south.column || east.column) + i32::from(southeast.column);
+        (near_bridge, score)
     }
 
     /// 0x00704000: choose a tube in current,N,W priority, then test two steps
@@ -280,7 +321,7 @@ impl<F: FnMut(CellCoord) -> DepthCell> Cells<F> {
         if let Some(special) = context.unit_special_adjustment {
             return base.wrapping_add(special);
         }
-        if current.ramp != 0 {
+        if current.ramp {
             let south = self.get(offset(context.cell, DIRECTIONS[4]));
             let east = self.get(offset(context.cell, DIRECTIONS[2]));
             let southeast = self.get(offset(context.cell, DIRECTIONS[3]));
@@ -293,69 +334,73 @@ impl<F: FnMut(CellCoord) -> DepthCell> Cells<F> {
                 return base.wrapping_add(2);
             }
         }
-        let facing = usize::from(crate::util::direction_tables::dir_from_facing16(
-            context.facing_u16,
-        ));
-        let probes = [
-            facing + 1,
-            facing + 7,
-            facing,
-            facing + 4,
-            facing + 3,
-            facing + 5,
-        ]
-        .map(|direction| self.get(offset(context.cell, DIRECTIONS[direction & 7])));
-        if probes.iter().any(|cell| cell.ramp != 0) || current.ramp != 0 {
+        // A ramp or a diagonal facing always uses the one-row adjustment.
+        // Only the three cells on the selected side can make it two rows,
+        // and a ramp on either side cancels that extra row.
+        let facing = crate::util::direction_tables::dir_from_facing16(context.facing_u16);
+        if current.ramp || facing & 1 != 0 || current.flags & 0x10000 != 0 {
             return base.wrapping_sub(1);
         }
-        let chosen = match facing {
-            0 | 6 => &probes[3..6],
-            2 | 4 => &probes[0..3],
-            _ => return base.wrapping_sub(1),
+        let (chosen, opposite) = match facing {
+            0 | 4 => ([3, 4, 5], [7, 0, 1]),
+            _ => ([1, 2, 3], [5, 6, 7]),
         };
-        if current.flags & 0x10000 != 0 || chosen.iter().any(|cell| cell.flags & 0x10000 != 0) {
-            return base.wrapping_sub(1);
+        let mut tall = false;
+        for direction in chosen {
+            let cell = self.get(offset(context.cell, DIRECTIONS[direction]));
+            if cell.ramp || cell.flags & 0x10000 != 0 {
+                return base.wrapping_sub(1);
+            }
+            tall |= cell.tall;
         }
-        if chosen.iter().any(|cell| cell.tmp_height > 36) {
+        if tall
+            && opposite
+                .into_iter()
+                .all(|direction| !self.get(offset(context.cell, DIRECTIONS[direction])).ramp)
+        {
             base.wrapping_sub(2)
         } else {
             base.wrapping_sub(1)
         }
     }
+
+    fn terms(
+        &mut self,
+        context: FootDepthContext,
+        coefficients: FootDepthCoefficients,
+    ) -> FootDepthTerms {
+        let (near_bridge, column_score) = self.bridge_terms(context);
+        let tunnel_score = self.tunnel_score(context);
+        let cliff_score = self.cliff_score(context);
+        let maximum_fudge = coefficients
+            .column
+            .wrapping_mul(column_score)
+            .max(coefficients.tunnel.wrapping_mul(tunnel_score))
+            .max(coefficients.cliff.wrapping_mul(cliff_score))
+            .max(if near_bridge { coefficients.bridge } else { 0 });
+        let additional_z = self.additional_z(context);
+        let z_adjust = additional_z
+            .wrapping_add(maximum_fudge)
+            .wrapping_add(context.locomotor_z);
+        FootDepthTerms {
+            column_score,
+            tunnel_score,
+            cliff_score,
+            near_bridge,
+            additional_z,
+            maximum_fudge,
+            z_adjust,
+        }
+    }
 }
 
-/// Evaluate selectors in the same order as 0x004DAFC0. The signed maximum
-/// includes a zero bridge candidate only when the bridge predicate is false.
-/// `lookup` must be a pure read: each cell is looked up once.
+/// The single-object case uses a small local table. The map reader is pure.
 pub fn foot_depth_terms(
     context: FootDepthContext,
     coefficients: FootDepthCoefficients,
     lookup: impl FnMut(CellCoord) -> DepthCell,
 ) -> FootDepthTerms {
-    let mut cells = Cells::new(lookup);
-    let column_score = cells.column_score(context);
-    let tunnel_score = cells.tunnel_score(context);
-    let cliff_score = cells.cliff_score(context);
-    let near_bridge = cells.near_bridge(context, 0x100);
-    let maximum_fudge = coefficients
-        .column
-        .wrapping_mul(column_score)
-        .max(coefficients.tunnel.wrapping_mul(tunnel_score))
-        .max(coefficients.cliff.wrapping_mul(cliff_score))
-        .max(if near_bridge { coefficients.bridge } else { 0 });
-    let additional_z = cells.additional_z(context);
-    let z_adjust = additional_z
-        .wrapping_add(maximum_fudge)
-        .wrapping_add(context.locomotor_z);
-    FootDepthTerms {
-        column_score,
-        tunnel_score,
-        cliff_score,
-        near_bridge,
-        additional_z,
-        maximum_fudge,
-        z_adjust,
-    }
+    Cells::new(lookup, &mut [None; 32], context.bridge_set_base).terms(context, coefficients)
 }
 
 pub fn foot_z_adjust(
@@ -379,9 +424,10 @@ pub fn unit_composite_split(
     if !too_big {
         return false;
     }
-    let mut cells = Cells::new(lookup);
-    (cells.near_bridge(context, 0x100) && cells.column_score(context) == 0)
-        || navigating_to_weapons_factory
+    let mut slots = [None; 32];
+    let mut cells = Cells::new(lookup, &mut slots, context.bridge_set_base);
+    let (near_bridge, column_score) = cells.bridge_terms(context);
+    (near_bridge && column_score == 0) || navigating_to_weapons_factory
 }
 
 #[cfg(all(test, tests_render_a_r))]
@@ -473,28 +519,170 @@ mod tests {
             cell: [10, 10],
             ..Default::default()
         };
-        let mut cells = Cells::new(|coord| DepthCell {
-            coord,
-            low_bridge: matches!(coord, [10, 10] | [10, 9] | [10, 7]),
-            ..Default::default()
-        });
+        let mut slots = [None; 32];
+        let mut cells = Cells::new(
+            |coord| DepthCell {
+                coord,
+                low_bridge: matches!(coord, [10, 10] | [10, 9] | [10, 7]),
+                ..Default::default()
+            },
+            &mut slots,
+            context.bridge_set_base,
+        );
         // Current is chosen before N. N's second step qualifies; current's does not.
         assert_eq!(cells.tunnel_score(context), 0);
 
         let mut probes = Vec::new();
-        let mut cells = Cells::new(|coord| {
-            probes.push(coord);
-            DepthCell {
-                coord,
-                low_bridge: matches!(coord, [10, 10] | [9, 9]),
-                is_dummy: matches!(coord, [10, 9] | [9, 10]),
-                ..Default::default()
-            }
-        });
+        let mut slots = [None; 32];
+        let mut cells = Cells::new(
+            |coord| {
+                probes.push(coord);
+                DepthCell {
+                    coord,
+                    low_bridge: matches!(coord, [10, 10] | [9, 9]),
+                    is_dummy: matches!(coord, [10, 9] | [9, 10]),
+                    ..Default::default()
+                }
+            },
+            &mut slots,
+            context.bridge_set_base,
+        );
         // Both first steps retain the same dummy. The west lookup stamps its
         // coordinate before the north pointer is used to construct step two.
         assert_eq!(cells.tunnel_score(context), 1);
         assert_eq!(&probes[probes.len() - 2..], &[[9, 9], [8, 10]]);
+    }
+
+    #[test]
+    fn shared_samples_preserve_cell_identity_and_per_object_depth() {
+        // The second center collides with the first. One map edge aliases
+        // a real slot, while the two missing cells share a dummy.
+        let at = |coord| DepthCell {
+            coord: if coord == [12, 12] { [2, 2] } else { coord },
+            level: if coord == [3, 3] { 4 } else { 0 },
+            is_dummy: matches!(coord, [10, 9] | [9, 10]),
+            low_bridge: matches!(coord, [10, 10] | [9, 9]),
+            flags: if coord == [10, 10] { 0x100 } else { 0 },
+            iso_tile_index: if coord == [11, 10] { 16 } else { 0xffff },
+            tmp_height: if coord == [10, 11] { 37 } else { 30 },
+            ..Default::default()
+        };
+        let mut grid = DepthGrid::default();
+        for base in [10, 20, 10] {
+            for cell in [[10, 10], [79, 9], [11, 11], [10, 10], [10, 10]] {
+                for facing in 0..8 {
+                    let ctx = FootDepthContext {
+                        cell,
+                        facing_u16: facing << 13,
+                        world_z_leptons: 32 * i32::from(facing),
+                        on_bridge: facing == 3,
+                        unit_special_adjustment: (facing == 7).then_some(-14),
+                        bridge_set_base: base,
+                        ..Default::default()
+                    };
+                    let coeff = FootDepthCoefficients {
+                        tunnel: i32::from(facing),
+                        ..Default::default()
+                    };
+                    assert_eq!(grid.terms(ctx, coeff, at), foot_depth_terms(ctx, coeff, at));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_draw_reads_changed_terrain() {
+        let context = FootDepthContext {
+            cell: [10, 10],
+            ..Default::default()
+        };
+        for level in [4, 0] {
+            let mut grid = DepthGrid::default();
+            let mut reads = 0;
+            for pass in 0..2 {
+                let terms = grid.terms(context, Default::default(), |coord| {
+                    reads += 1;
+                    DepthCell {
+                        coord,
+                        level: if coord == [11, 11] { level } else { 0 },
+                        ..Default::default()
+                    }
+                });
+                assert_eq!(terms.cliff_score, if level == 4 { 2 } else { 0 });
+                assert_eq!(reads > 0, pass == 0);
+                reads = 0;
+            }
+        }
+    }
+
+    #[test]
+    fn either_bridge_mask_can_score_columns_but_only_a_live_span_splits() {
+        for flag in [0, 0x100, 0x400, 0x500] {
+            for column in [false, true] {
+                let at = |coord| DepthCell {
+                    coord,
+                    flags: if coord == [10, 11] { flag | 0x800 } else { 0 },
+                    iso_tile_index: if column && coord == [11, 10] {
+                        6
+                    } else {
+                        0xffff
+                    },
+                    ..Default::default()
+                };
+                let terms = evaluate(at);
+                let context = FootDepthContext {
+                    cell: [10, 10],
+                    ..Default::default()
+                };
+                assert_eq!(terms.near_bridge, flag & 0x100 != 0);
+                assert_eq!(terms.column_score, i32::from(column && flag != 0));
+                assert_eq!(
+                    unit_composite_split(context, true, false, at),
+                    flag & 0x100 != 0 && !column
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_tall_tile_needs_a_cardinal_facing_and_clear_ramps_on_both_sides() {
+        // Rotate a single tall tile and a blocking ramp through all eight
+        // neighbors. The ninth ramp position represents flat ground.
+        for direction in 0..8 {
+            let context = FootDepthContext {
+                cell: [10, 10],
+                facing_u16: (direction as u16) << 13,
+                ..Default::default()
+            };
+            let front = [direction, (direction + 1) % 8, (direction + 7) % 8];
+            let back = front.map(|d| (d + 4) % 8);
+            for tall in 0..8 {
+                let selected = match direction {
+                    0 | 6 => back.contains(&tall),
+                    2 | 4 => front.contains(&tall),
+                    _ => false,
+                };
+                for ramp in 0..=8 {
+                    let result = foot_depth_terms(context, Default::default(), |coord| {
+                        let index = DIRECTIONS
+                            .iter()
+                            .position(|&delta| offset(context.cell, delta) == coord);
+                        DepthCell {
+                            coord,
+                            tmp_height: if index == Some(tall) { 37 } else { 36 },
+                            ramp: u8::from(index == Some(ramp)),
+                            ..Default::default()
+                        }
+                    });
+                    let blocked = front.contains(&ramp) || back.contains(&ramp);
+                    assert_eq!(
+                        result.additional_z,
+                        if selected && !blocked { -2 } else { -1 },
+                        "direction {direction}, tall {tall}, ramp {ramp}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

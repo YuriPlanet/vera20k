@@ -172,7 +172,7 @@ fn assert_actor(sim: &Simulation, id: u64, native: &Value, name: &str) {
         ("marked", u8::from(status.cell_marked())),
         (
             "logic_registered",
-            u8::from(actor.seldom.in_logic_vector.is_member()),
+            u8::from(sim.in_logic_vector(actor.stable_id())),
         ),
     ] {
         assert_eq!(json!(actual), native[label], "{name}: {label}");

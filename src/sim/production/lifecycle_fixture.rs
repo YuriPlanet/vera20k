@@ -4,6 +4,7 @@
 use super::{ProductionCategory, STARTING_CREDITS, enqueue_by_type};
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::combat::Health;
+use crate::sim::game_entity::EntityStoreFixtures;
 use crate::sim::intern::InternedId;
 use crate::sim::world::{
     Simulation, append_house_base_building_for_test, house_added_to_game, intern_rule_type_ids,
@@ -87,11 +88,13 @@ pub(super) fn spawn_structure(
         false,
     );
     ge.building_art.set_actually_placed_for_test(true);
-    *ge.tracking_facts_mut_for_test() = crate::sim::house_tracking::TrackingFacts::of(
-        crate::map::entities::EntityCategory::Structure,
-        rules.object(type_id),
-        rules,
-    );
+    if let Some(object) = rules.object(type_id) {
+        *ge.tracking_facts_mut_for_test() = crate::sim::house_tracking::TrackingFacts::of(
+            crate::map::entities::EntityCategory::Structure,
+            object,
+            rules,
+        );
+    }
     sim.substrate.entities.insert_pair((ge, ge_hot));
     let status = sim.substrate.entities.status_mut_for_test(sid).unwrap();
     status.lifecycle_mut_for_test().set_in_limbo_for_test(false);

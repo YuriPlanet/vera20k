@@ -256,7 +256,6 @@ fn cleanup_removed_wall_detaches_its_attacker_with(fix: bool) {
             .unwrap()
             .set_for_test(Some(TargetKind::Cell(rx, 16)));
     }
-    sim.substrate.entities.rebuild_class_registries();
     let warhead = rules.warhead("WH").unwrap().clone();
     let wh = sim.interner.intern("WH");
     let mut effects = crate::sim::world::FrameEffects::default();

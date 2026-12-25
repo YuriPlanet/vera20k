@@ -13,6 +13,9 @@
 //! - Part of sim/ — depends on map/ (resolved terrain for walkability).
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+#[cfg(all(test, tests_sim_pathfinding))]
+use super::blockers::BlockerNeighborCounts;
+use super::blockers::BlockerView;
 use super::search_table::SearchTable;
 use super::zone_hierarchy::{MarkedZones, ZoneLevelGraph};
 use super::zone_map::ZoneId;
@@ -309,190 +312,6 @@ impl SearchMarkerOverlay {
     }
 }
 
-/// Per-cell count of adjacent dynamic blockers used by the hierarchy marker gate.
-///
-/// This is deliberately supplied by callers instead of inferred inside A*: a
-/// missing count surface must not be interpreted as "all counts are zero".
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BlockerNeighborCounts {
-    width: u16,
-    height: u16,
-    counts: Vec<u8>,
-}
-
-impl BlockerNeighborCounts {
-    pub fn new(width: u16, height: u16) -> Self {
-        Self {
-            width,
-            height,
-            counts: vec![0; width as usize * height as usize],
-        }
-    }
-
-    pub fn from_retained_wall_plane(width: u16, height: u16, counts: &[u8]) -> Self {
-        assert_eq!(
-            counts.len(),
-            usize::from(width) * usize::from(height),
-            "retained wall-neighbor plane must match pathfinding dimensions"
-        );
-        Self {
-            width,
-            height,
-            counts: counts.to_vec(),
-        }
-    }
-
-    #[inline]
-    pub fn apply_retained_delta(&mut self, index: usize, delta: u8) {
-        self.counts[index] = self.counts[index].wrapping_add(delta);
-    }
-
-    /// Movement and walls have their own counters in the overlay grid.
-    /// Terrain and foundations remain here. Read the two bytes together only where
-    /// the search tries to leave its zone corridor.
-    pub fn view<'a>(&'a self, retained: Option<&'a [u8]>) -> BlockerView<'a> {
-        assert!(retained.is_none_or(|plane| plane.len() == self.counts.len()));
-        BlockerView {
-            fixed: self,
-            retained: retained.unwrap_or_default(),
-        }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    #[inline]
-    pub fn set_count(&mut self, x: u16, y: u16, count: u8) {
-        if x < self.width && y < self.height {
-            let idx = y as usize * self.width as usize + x as usize;
-            self.counts[idx] = count;
-        }
-    }
-
-    #[inline]
-    pub fn add_single_cell_neighbor_source(&mut self, x: u16, y: u16) {
-        for dy in -1i32..=1 {
-            for dx in -1i32..=1 {
-                if dx == 0 && dy == 0 {
-                    continue;
-                }
-                self.increment_i32(x as i32 + dx, y as i32 + dy);
-            }
-        }
-    }
-
-    /// Reverse one single-cell producer's eight raw-byte neighbor increments.
-    /// The counts wrap, so this is the exact inverse of the add.
-    #[inline]
-    pub fn remove_single_cell_neighbor_source(&mut self, x: u16, y: u16) {
-        for dy in -1i32..=1 {
-            for dx in -1i32..=1 {
-                if dx == 0 && dy == 0 {
-                    continue;
-                }
-                self.decrement_i32(x as i32 + dx, y as i32 + dy);
-            }
-        }
-    }
-
-    pub fn add_building_expanded_foundation(
-        &mut self,
-        origin_x: u16,
-        origin_y: u16,
-        width: u16,
-        height: u16,
-    ) {
-        let min_x = origin_x as i32 - 1;
-        let min_y = origin_y as i32 - 1;
-        let max_x = origin_x as i32 + width as i32;
-        let max_y = origin_y as i32 + height as i32;
-        for y in min_y..=max_y {
-            for x in min_x..=max_x {
-                self.increment_i32(x, y);
-            }
-        }
-    }
-
-    /// Reverse [`Self::add_building_expanded_foundation`].
-    pub fn remove_building_expanded_foundation(
-        &mut self,
-        origin_x: u16,
-        origin_y: u16,
-        width: u16,
-        height: u16,
-    ) {
-        let min_x = origin_x as i32 - 1;
-        let min_y = origin_y as i32 - 1;
-        let max_x = origin_x as i32 + width as i32;
-        let max_y = origin_y as i32 + height as i32;
-        for y in min_y..=max_y {
-            for x in min_x..=max_x {
-                self.decrement_i32(x, y);
-            }
-        }
-    }
-
-    fn increment_i32(&mut self, x: i32, y: i32) {
-        if x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 {
-            return;
-        }
-        let idx = y as usize * self.width as usize + x as usize;
-        self.counts[idx] = self.counts[idx].wrapping_add(1);
-    }
-
-    fn decrement_i32(&mut self, x: i32, y: i32) {
-        if x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 {
-            return;
-        }
-        let idx = y as usize * self.width as usize + x as usize;
-        self.counts[idx] = self.counts[idx].wrapping_sub(1);
-    }
-
-    #[inline]
-    pub fn count_at(&self, x: u16, y: u16) -> u8 {
-        if x >= self.width || y >= self.height {
-            return 0;
-        }
-        self.counts[y as usize * self.width as usize + x as usize]
-    }
-
-    #[inline]
-    fn dimensions(&self) -> (u16, u16) {
-        (self.width, self.height)
-    }
-}
-
-/// A frozen search sees the retained counters in place. Counts wrap at
-/// 256, so a nonzero byte in either plane alone is not sufficient.
-#[derive(Clone, Copy, Debug)]
-pub struct BlockerView<'a> {
-    fixed: &'a BlockerNeighborCounts,
-    retained: &'a [u8],
-}
-
-impl BlockerView<'_> {
-    #[inline]
-    fn at_index(self, index: usize) -> u8 {
-        self.fixed.counts[index].wrapping_add(self.retained.get(index).copied().unwrap_or(0))
-    }
-
-    #[inline]
-    pub fn count_at(self, x: u16, y: u16) -> u8 {
-        let (w, h) = self.fixed.dimensions();
-        if x >= w || y >= h {
-            return 0;
-        }
-        self.at_index(usize::from(y) * usize::from(w) + usize::from(x))
-    }
-
-    /// Independent copy for checks against a full rebuild.
-    pub fn snapshot(self) -> BlockerNeighborCounts {
-        let mut out = self.fixed.clone();
-        for (total, &extra) in out.counts.iter_mut().zip(self.retained) {
-            *total = total.wrapping_add(extra);
-        }
-        out
-    }
-}
-
 /// The chosen zone corridor and the graph that gives each cell its zone.
 #[derive(Debug, Clone, Copy)]
 pub struct HierarchyGate<'a> {
@@ -529,7 +348,7 @@ impl<'a> HierarchyGate<'a> {
     #[inline]
     fn flat_planes_for(&self, width: u16, height: u16) -> Option<(&'a [ZoneId], BlockerView<'a>)> {
         let zones = self.flat_zones_for(width, height)?;
-        (self.blocker_neighbor_counts.fixed.dimensions() == (width, height))
+        (self.blocker_neighbor_counts.dimensions() == (width, height))
             .then_some((zones, self.blocker_neighbor_counts))
     }
 

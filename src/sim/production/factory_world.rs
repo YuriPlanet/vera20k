@@ -319,7 +319,7 @@ mod tests {
             );
             *producer.tracking_facts_mut_for_test() = crate::sim::house_tracking::TrackingFacts::of(
                 EntityCategory::Structure,
-                rules.object("PRODUCER"),
+                rules.object("PRODUCER").unwrap(),
                 &rules,
             );
             sim.substrate.entities.insert_pair((producer, producer_hot));

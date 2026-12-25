@@ -58,6 +58,7 @@ pub struct TickBoundaryPresentationMut<'a> {
     pub has_radar: &'a mut bool,
     pub radar_anim: Option<&'a mut crate::render::radar::anim::RadarAnimState>,
     pub flying_credits: &'a mut super::flying_credits::FlyingCredits,
+    pub kratos_damage_text: &'a mut super::kratos_damage_text::KratosDamageText,
     pub scenario_pause: &'a mut crate::app::match_runtime::scenario_pause::ScenarioPauseClock,
     pub sidebar_projection: &'a mut crate::app::sidebar_projection::SidebarProjectionState,
 }
@@ -80,6 +81,9 @@ pub struct MatchPresentationState {
     /// Client-local placed and received multiplayer beacons, kept outside the
     /// simulation hash and saved games.
     beacons: crate::app::match_runtime::beacons::BeaconManager,
+    /// VERA’s local radar fields, controls and estimated contacts.
+    radar_coverage: super::radar_coverage::RadarCoverage,
+    unit_panel: super::unit_panel::UnitPanel,
     /// Shared dialog/chrome controller (`in_game_chrome`, `ui_modules`, and
     /// scenario modal dialogs that share it).
     dialog_ui: crate::ui::shell::controller::DialogController,
@@ -88,19 +92,13 @@ pub struct MatchPresentationState {
     /// A `RefCell`: the unit visitor writes it while the Display-order
     /// visitors share the match (`build_world_instances`).
     sinking_waterlines: std::cell::RefCell<crate::render::sinking::SinkingWaterlines>,
-    /// The original voxel image caches and UseBuffer flag every voxel draw
-    /// replays: which style and barrel pitch each type's stored images hold.
-    /// A `RefCell`: the unit, debris, building and bullet visitors, all alive
-    /// at once over the shared match, render through it in Display order.
-    voxel_images: std::cell::RefCell<crate::render::voxel_image_cache::VoxelImageCache>,
-    /// The skip table of the building bodies the view's left edge cuts in
-    /// this picture, and the frames it decoded for them. A `RefCell`: the
-    /// building and fogged-object visitors fill it over the shared match.
-    zshape_skips: std::cell::RefCell<crate::render::zshape_skips::ZShapeSkips>,
     /// PALETTE.PAL as `ensure_surface_palette` parsed it; a world install empties it.
     surface_palette: Option<crate::assets::pal_file::Palette>,
     /// Ares DisplayCredits labels, admitted at the tick boundary and stepped on render.
     flying_credits: super::flying_credits::FlyingCredits,
+    /// Kratos DamageText rolling numbers, admitted at the tick boundary and
+    /// drawn on render.
+    kratos_damage_text: super::kratos_damage_text::KratosDamageText,
     /// Native process-lived FPS counter and detail hysteresis, never sim state.
     /// A `RefCell`: the particle, overlay-anim and light draws step it while
     /// they read the presentation through `&`.
@@ -139,12 +137,13 @@ impl MatchPresentationState {
             tooltips: init.tooltips,
             tactical_tip_cache: Default::default(),
             beacons: Default::default(),
+            radar_coverage: Default::default(),
+            unit_panel: Default::default(),
             dialog_ui: Default::default(),
             sinking_waterlines: Default::default(),
-            voxel_images: Default::default(),
-            zshape_skips: Default::default(),
             surface_palette: Default::default(),
             flying_credits: Default::default(),
+            kratos_damage_text: Default::default(),
             detail: Default::default(),
             placement_preview_art: Default::default(),
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -158,6 +157,16 @@ impl MatchPresentationState {
 
     pub fn atlases_mut(&mut self) -> &mut MatchAtlases {
         &mut self.atlases
+    }
+
+    /// Install the shell cursors built after the first frame.
+    pub fn install_shell_cursors(
+        &mut self,
+        software_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
+        ra2_shell_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
+    ) {
+        self.atlases
+            .install_shell_cursors(software_cursor, ra2_shell_cursor);
     }
 
     pub fn map_view(&self) -> &MapTerrainPresentation {
@@ -248,6 +257,57 @@ impl MatchPresentationState {
         self.beacons = Default::default();
     }
 
+    pub fn radar_coverage(&self) -> &super::radar_coverage::RadarCoverage {
+        &self.radar_coverage
+    }
+
+    pub fn radar_coverage_mut(&mut self) -> &mut super::radar_coverage::RadarCoverage {
+        &mut self.radar_coverage
+    }
+
+    pub fn unit_panel(&self) -> &super::unit_panel::UnitPanel {
+        &self.unit_panel
+    }
+
+    pub(super) fn unit_panel_mut(&mut self) -> &mut super::unit_panel::UnitPanel {
+        &mut self.unit_panel
+    }
+
+    pub fn cancel_unit_panel_gesture(&mut self) {
+        self.unit_panel.cancel_control_gesture();
+    }
+
+    pub fn take_unit_panel_action(&mut self) -> Option<super::unit_panel::Action> {
+        self.unit_panel.take_action()
+    }
+
+    pub fn unit_panel_button(&mut self, at: (f32, f32), button: usize, pressed: bool) -> bool {
+        self.unit_panel
+            .control_button(at, button, pressed, &mut self.radar_coverage)
+    }
+
+    pub fn unit_panel_motion(&mut self, at: (f32, f32)) {
+        self.unit_panel.control_motion(at, &mut self.radar_coverage);
+    }
+
+    pub(super) fn draw_unit_panel(
+        &mut self,
+        frame: crate::ui::sidebar::SidebarFrame,
+        input: &crate::app::input::state::MatchInputState,
+        font: &crate::render::bit_font::BitFont,
+        modules: Option<&crate::app::ui_modules::UiModules>,
+    ) {
+        let factory = self.sidebar().per_factory_bar().occupied_area();
+        let gui = self.dialog_ui.gui();
+        self.unit_panel.reserve_panels(
+            factory
+                .into_iter()
+                .chain(modules.into_iter().flat_map(|ui| ui.panel_rects(gui))),
+        );
+        self.unit_panel
+            .draw(frame, input, font, &self.radar_coverage);
+    }
+
     pub fn dialog_ui(&self) -> &crate::ui::shell::controller::DialogController {
         &self.dialog_ui
     }
@@ -260,46 +320,33 @@ impl MatchPresentationState {
         self.dialog_ui = Default::default();
     }
 
-    pub fn sinking_waterlines(
-        &self,
-    ) -> std::cell::Ref<'_, crate::render::sinking::SinkingWaterlines> {
-        self.sinking_waterlines.borrow()
+    pub fn saved_waterlines(&self) -> Vec<(u64, i16)> {
+        self.sinking_waterlines.borrow().saved()
     }
 
-    pub fn sinking_waterlines_mut(
-        &self,
-    ) -> std::cell::RefMut<'_, crate::render::sinking::SinkingWaterlines> {
-        self.sinking_waterlines.borrow_mut()
+    pub fn restore_waterlines(&mut self, rows: Vec<(u64, i16)>) {
+        self.sinking_waterlines.get_mut().restore(rows);
     }
 
-    pub(crate) fn voxel_images(
-        &self,
-    ) -> std::cell::Ref<'_, crate::render::voxel_image_cache::VoxelImageCache> {
-        self.voxel_images.borrow()
+    pub fn clear_waterlines(&mut self) {
+        self.sinking_waterlines.get_mut().clear();
     }
 
-    pub fn voxel_images_mut(
-        &self,
-    ) -> std::cell::RefMut<'_, crate::render::voxel_image_cache::VoxelImageCache> {
-        self.voxel_images.borrow_mut()
+    pub(crate) fn retain_frame_waterlines(&self, frame: &super::frame::PresentationFrame) {
+        self.sinking_waterlines
+            .borrow_mut()
+            .retain(|id| frame.contains(id));
     }
 
-    pub(crate) fn voxel_images_cell(
+    pub(crate) fn unit_waterline(
         &self,
-    ) -> &std::cell::RefCell<crate::render::voxel_image_cache::VoxelImageCache> {
-        &self.voxel_images
-    }
-
-    pub(crate) fn zshape_skips_mut(
-        &self,
-    ) -> std::cell::RefMut<'_, crate::render::zshape_skips::ZShapeSkips> {
-        self.zshape_skips.borrow_mut()
-    }
-
-    pub(crate) fn zshape_skips_cell(
-        &self,
-    ) -> &std::cell::RefCell<crate::render::zshape_skips::ZShapeSkips> {
-        &self.zshape_skips
+        id: u64,
+        sinking: bool,
+        raster_bottom: Option<i32>,
+    ) -> Option<i16> {
+        self.sinking_waterlines
+            .borrow_mut()
+            .unit_draw(id, sinking, raster_bottom)
     }
 
     pub(crate) fn flying_credits(&self) -> &super::flying_credits::FlyingCredits {
@@ -308,6 +355,14 @@ impl MatchPresentationState {
 
     pub fn flying_credits_mut(&mut self) -> &mut super::flying_credits::FlyingCredits {
         &mut self.flying_credits
+    }
+
+    pub fn damage_text(&self) -> &super::kratos_damage_text::KratosDamageText {
+        &self.kratos_damage_text
+    }
+
+    pub fn damage_text_mut(&mut self) -> &mut super::kratos_damage_text::KratosDamageText {
+        &mut self.kratos_damage_text
     }
 
     pub fn detail(&self) -> std::cell::Ref<'_, super::detail::DetailState> {
@@ -429,13 +484,16 @@ impl MatchPresentationState {
         detail_rules: Option<&crate::rules::ruleset::sections::DetailRules>,
     ) {
         self.effects.reset_for_load();
+        // Fresh starts and saved games can both reuse house and object IDs.
+        self.radar_coverage.reset();
+        self.unit_panel = Default::default();
         self.flying_credits.clear_on_load();
+        self.kratos_damage_text.clear_on_load();
         if let Some(detail) = detail_rules {
             self.detail.get_mut().configure_normal(detail);
         }
         self.super_timers.reset_for_load();
         self.surface_palette = None;
-        self.zshape_skips.get_mut().forget_frames();
         self.placement_preview_art.reset();
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         {
@@ -443,25 +501,54 @@ impl MatchPresentationState {
         }
     }
 
+    /// Draw `sim`, another frame of the same match, as an ordinary load of it
+    /// would. Frames change the overlay list and the lighting step by step, so a
+    /// jump leaves them at the frame it came from.
+    pub fn draw_replaced_world(&mut self, sim: &crate::sim::world::Simulation) {
+        if let Some(overlays) = sim.overlay_grid() {
+            let entries = overlays.occupied_entries();
+            self.map_view_mut()
+                .overlays_mut()
+                .replace_from_source(entries);
+        }
+        self.clear_waterlines();
+        if let Some(shroud) = self.atlases.shroud_buffer_mut() {
+            shroud.mark_stale();
+        }
+        let detail_level = self.in_game_options().detail_level;
+        if let Some(terrain) = sim.resolved_terrain() {
+            let lighting = self.effects_mut().lighting_mut();
+            lighting.follow_replaced_world(terrain, sim, detail_level);
+        }
+    }
+
     /// Install incoming world GPU atlases atomically, resetting growth/check
-    /// and cached surface palette/z-shape skips.
+    /// and the cached surface palette.
     pub fn install_world_atlases(&mut self, install: WorldAtlasInstall) {
         self.atlases.install_world_atlases(install);
         self.surface_palette = None;
-        self.zshape_skips.get_mut().forget_frames();
     }
 
     /// Free outgoing map/entity GPU atlases before loading a new match.
     pub fn drop_outgoing_map_atlases(&mut self) {
         self.atlases.drop_world_map_atlases();
-        self.zshape_skips.get_mut().forget_frames();
+    }
+
+    /// Free every outgoing match GPU allocation (world atlases, sidebar chrome,
+    /// minimap, shroud, placement preview) before building a new match on
+    /// Horizon's unified memory.
+    #[cfg(target_os = "horizon")]
+    pub fn drop_outgoing_match_gpu(&mut self) {
+        self.atlases.drop_world_map_atlases();
+        self.atlases.drop_secondary_match_gpu();
+        self.radar.drop_device_art();
+        self.placement_preview_art.reset();
     }
 
     /// Drop every GPU resource held outside `RendererState` on device loss.
     pub fn drop_device_art(&mut self) {
         self.atlases.drop_device_art();
         self.radar.drop_device_art();
-        self.zshape_skips.get_mut().forget_frames();
         self.placement_preview_art.reset();
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         {
@@ -539,6 +626,7 @@ impl MatchPresentationState {
             has_radar,
             radar_anim,
             flying_credits: &mut self.flying_credits,
+            kratos_damage_text: &mut self.kratos_damage_text,
             scenario_pause: self.effects.scenario_pause_mut(),
             sidebar_projection: self.sidebar.projection_mut(),
         }
@@ -603,7 +691,13 @@ impl MatchPresentationState {
             minimap.reconcile_playfield(
                 gpu,
                 grid,
-                runtime,
+                runtime.map(|runtime| {
+                    crate::render::radar::current_cell::CurrentRadarCellAuthority::new(
+                        runtime.simulation.resolved_terrain(),
+                        runtime.simulation.overlay_grid(),
+                        Some(&runtime.resources.rules),
+                    )
+                }),
                 overlay_data,
                 self.map_view.overlay_radar_colors(),
                 self.map_view.theater_name(),
@@ -1203,5 +1297,116 @@ impl TouchHudRects {
     ))]
     pub(crate) fn clear(&mut self) {
         *self = Self::default();
+    }
+}
+
+#[cfg(all(test, tests_app_presentation))]
+mod replaced_world_tests {
+    use super::*;
+    use crate::map::lighting::{CellLightGrid, LightingConfig};
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::overlay_types::OverlayTypeRegistry;
+    use crate::sim::world::Simulation;
+
+    /// A world with a crate overlay on each of `cells`.
+    fn world(cells: &[(u16, u16)]) -> Simulation {
+        let registry = OverlayTypeRegistry::from_ini(
+            &IniFile::from_str("[OverlayTypes]\n0=CRATE\n[CRATE]\nCrate=yes\n"),
+            None,
+        );
+        let id = registry.id_for_name("CRATE").unwrap();
+        let mut sim = Simulation::with_seed(0);
+        sim.install_resolved_terrain_for_new_map(crate::map::resolved_terrain::test_grid(
+            20,
+            20,
+            crate::map::resolved_terrain::test_flat_cell,
+        ));
+        let mut grid = crate::sim::overlay_grid::OverlayGrid::new(20, 20);
+        for &(x, y) in cells {
+            grid.place_overlay(x, y, id, u8::MAX);
+        }
+        *sim.overlay_grid_mut_for_test() = Some(grid);
+        sim
+    }
+
+    fn presentation(sim: &Simulation) -> MatchPresentationState {
+        let mut presentation = MatchPresentationState::new(MatchPresentationInit {
+            high_terrain_lift: crate::render::locomotor_visual::HighTerrainLift::Native,
+            sidebar_layout_spec: Default::default(),
+            tooltips: Default::default(),
+            in_game_options: Default::default(),
+            target_lines: Default::default(),
+            digital_display_enabled: false,
+            show_placement_preview: false,
+            #[cfg(feature = "phobos")]
+            show_flash_on_selecting: false,
+            show_power_plant_enhancer_range: false,
+            show_weeds_counter: false,
+            type_select_use_ifv_mode: false,
+            superweapon_sidebar_required_significance: 0,
+            software_cursor: None,
+            ra2_shell_cursor: None,
+        });
+        let terrain = sim.resolved_terrain().unwrap();
+        presentation.effects_mut().lighting_mut().install(
+            CellLightGrid::new(),
+            LightingConfig::default(),
+            2,
+            Some((terrain, sim)),
+            None,
+        );
+        let overlays = sim.overlay_grid().unwrap().occupied_entries();
+        presentation
+            .map_view_mut()
+            .overlays_mut()
+            .replace_from_source(overlays);
+        presentation
+    }
+
+    /// The overlay cells and the light of a cell `presentation` draws.
+    fn drawn(presentation: &MatchPresentationState) -> (Vec<(u16, u16)>, String) {
+        let overlays = presentation.map_view().overlays().as_slice();
+        let grid = presentation.effects().lighting().grid();
+        let light = grid.cell_light_at((10, 10)).unwrap();
+        let light = format!("{light:?} {:?}", grid.palette_rgb(light.profile_id));
+        (overlays.iter().map(|e| (e.rx, e.ry)).collect(), light)
+    }
+
+    /// A replay jump goes either way past a wall, a crate or a radiation field.
+    #[test]
+    fn a_jump_draws_the_overlays_and_the_light_of_its_own_frame() {
+        let early = world(&[(1, 1), (2, 2)]);
+        let mut late = world(&[(2, 2), (3, 3)]);
+        let rules = crate::rules::ruleset::RuleSet::from_ini(&IniFile::from_str(
+            "[Radiation]\nRadDurationMultiple=1\nRadApplicationDelay=16\nRadLevelMax=500\n\
+             RadLevelDelay=90\nRadLevelFactor=.2\nRadSiteWarhead=RadSite\n",
+        ))
+        .unwrap();
+        let mut sources = std::mem::take(late.lighting_sources_mut_for_test());
+        late.radiation_mut_for_test().apply_detonation(
+            crate::sim::radiation::RadDetonation {
+                rx: 10,
+                ry: 10,
+                rad_level: 500,
+                spread: 2,
+                rad_type: None,
+                firing_house: None,
+                invoker: None,
+            },
+            0,
+            "TEMPERATE",
+            &rules,
+            None,
+            &mut sources,
+        );
+        *late.lighting_sources_mut_for_test() = sources;
+
+        let (at_early, at_late) = (drawn(&presentation(&early)), drawn(&presentation(&late)));
+        assert_ne!(at_early.1, at_late.1, "the field lights its cell");
+        let mut jumping = presentation(&early);
+        jumping.draw_replaced_world(&late);
+        assert_eq!(drawn(&jumping), at_late);
+        jumping.draw_replaced_world(&early);
+        assert_eq!(drawn(&jumping), at_early);
     }
 }

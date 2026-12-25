@@ -142,7 +142,10 @@ fn sinking_waterline_load_replaces_presentation_only_after_commit() {
     assert_eq!(lighting.anim_intensities().len(), 1);
     assert_eq!(presentation.saved(), [(id, waterline)]);
     // A later camera/height sample must use the saved positive waterline.
-    assert_eq!(presentation.unit_draw(id, true, 5000), Some(waterline));
+    assert_eq!(
+        presentation.unit_draw(id, true, Some(5000)),
+        Some(waterline)
+    );
     assert_eq!(presentation.saved(), [(id, waterline)]);
     assert!(runtime.simulation.entities().contains(id));
 }

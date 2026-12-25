@@ -446,15 +446,24 @@ fn phase1_local_ticks_held_target_scan_and_phase4b_appended_anims_match_serial()
     let (serial_hashes, serial_steady) = run(false, 1);
     assert_eq!(serial_steady, 0);
     let (par1_hashes, steady1) = run(true, 1);
-    assert!(steady1 > 0, "expected steady Phase 1 visits (got {steady1})");
+    assert!(
+        steady1 > 0,
+        "expected steady Phase 1 visits (got {steady1})"
+    );
     assert_eq!(
-        par1_hashes.iter().zip(&serial_hashes).position(|(a, b)| a != b),
+        par1_hashes
+            .iter()
+            .zip(&serial_hashes)
+            .position(|(a, b)| a != b),
         None,
         "Phase 1 local ticks, held-target scans, and Phase 4b appended anims must match serial bit-for-bit"
     );
     let (par4_hashes, _) = run(true, 4);
     assert_eq!(
-        par4_hashes.iter().zip(&par1_hashes).position(|(a, b)| a != b),
+        par4_hashes
+            .iter()
+            .zip(&par1_hashes)
+            .position(|(a, b)| a != b),
         None,
         "Phase 1 and Phase 4b must be deterministic across 1 vs 4 worker threads"
     );

@@ -104,16 +104,14 @@ fn retained_mobile_translucency_matches_original_packed_words() {
                                     [rgb[0], rgb[1], rgb[2], if index == 0 { 0 } else { 255 }]
                                 })
                                 .collect();
-                            let page = crate::render::sprite_atlas::SpriteAtlasPage {
-                                texture: batch.create_texture_on_device(
-                                    &gpu.device,
-                                    &gpu.queue,
-                                    &rgba,
-                                    size[0],
-                                    size[1],
-                                    Some(&indices),
-                                ),
-                            };
+                            let page = batch.create_texture_on_device(
+                                &gpu.device,
+                                &gpu.queue,
+                                &rgba,
+                                size[0],
+                                size[1],
+                                Some(&indices),
+                            );
                             (SpriteAtlas::from_test_pages(vec![page]), 0)
                         };
                         let voxel =
@@ -400,7 +398,7 @@ fn retained_mobile_translucency_matches_original_packed_words() {
 fn retained_stock_grizzly_berserk_material_matches_original_pixels() {
     use crate::app::presentation::lighting::{techno_effect_light, unit_voxel_effect_light};
     use crate::render::native_z::{ZGradient, pack_voxel_z_gradient};
-    use crate::render::unit_atlas::{UnitAtlas, UnitAtlasPage};
+    use crate::render::unit_atlas::UnitAtlas;
     use crate::render::unit_pose_cache::VxlPoseFrameCache;
     use crate::rules::house_colors::HouseColorIndex;
     use crate::rules::ini_parser::IniFile;
@@ -529,7 +527,7 @@ fn retained_stock_grizzly_berserk_material_matches_original_pixels() {
                 &indices,
             )
         };
-        let units = UnitAtlas::from_test_pages(vec![UnitAtlasPage { texture: texture() }]);
+        let units = UnitAtlas::from_test_pages(vec![texture()]);
         let poses = VxlPoseFrameCache::from_test_textures(vec![texture()]);
         for row in rows {
             let name = row["name"].as_str().unwrap();
@@ -789,17 +787,14 @@ fn retained_packed_high_resolution_dispatch_preserves_native_pixels() {
             &vec![0; (size[0] * size[1]) as usize],
         );
         batch.bind_shroud(&gpu.device, Some(&fog));
-        let shp =
-            SpriteAtlas::from_test_pages(vec![crate::render::sprite_atlas::SpriteAtlasPage {
-                texture: batch.create_texture_on_device(
-                    &gpu.device,
-                    &gpu.queue,
-                    &[rgb[0], rgb[1], rgb[2], 255],
-                    1,
-                    1,
-                    Some(&[row["index"].as_u64().unwrap() as u8]),
-                ),
-            }]);
+        let shp = SpriteAtlas::from_test_pages(vec![batch.create_texture_on_device(
+            &gpu.device,
+            &gpu.queue,
+            &[rgb[0], rgb[1], rgb[2], 255],
+            1,
+            1,
+            Some(&[row["index"].as_u64().unwrap() as u8]),
+        )]);
         let layers = lower_object_instances(
             positions
                 .iter()

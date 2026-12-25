@@ -64,7 +64,7 @@ fn infantry_fatal_frame_exit_preserves_delivered_cleanup_through_load() {
     assert!(
         object_status.is_dying() && object_status.in_limbo() && !object_status.is_object_alive()
     );
-    assert!(!object.seldom.in_logic_vector.is_member());
+    assert!(!saved.in_logic_vector(object.stable_id()));
     assert!(!saved.occupancy().contains_entity(2, 1, victim));
     assert_eq!(
         saved

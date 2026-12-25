@@ -236,7 +236,7 @@ impl TestStream {
     }
 }
 
-#[cfg(all(test, tests_util))]
+#[cfg(all(test, tests_util_random))]
 mod tests {
     use super::*;
 

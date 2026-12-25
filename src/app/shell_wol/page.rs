@@ -70,8 +70,8 @@ pub fn open(wol: Option<&WolVisit>) -> bool {
     top(wol).is_some()
 }
 
-/// Android: the dialog whose edits take keys, for `app::input::ime::gui_armed`.
-#[cfg(target_os = "android")]
+/// Android/Horizon: the dialog whose edits take keys, for `app::input::ime::gui_armed`.
+#[cfg(any(target_os = "android", target_os = "horizon"))]
 pub fn armed_dialog(wol: Option<&WolVisit>) -> Option<u16> {
     top(wol).map(|dialog| dialog.0)
 }
@@ -665,9 +665,9 @@ pub fn mouse(
         sounds,
         if pressed { Pointer::Down } else { Pointer::Up },
     );
-    // Android: a press that lands on one of the page's edits arms the keyboard
+    // Android/Horizon: a press that lands on one of the page's edits arms the keyboard
     // for this dialog, the tree those edits live in.
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "horizon"))]
     if pressed && dialogs.gui().pressed_edit() {
         crate::util::android_ime::arm(dialog.0);
         crate::util::android_ime::request_show();

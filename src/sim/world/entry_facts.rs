@@ -146,7 +146,7 @@ impl<T: Copy> FactTable<T> {
     {
         if let Some(stored) = self.get(index) {
             debug_assert!(
-                !crate::sim::touch_log::live_read_check_enabled() || read() == Some(*stored),
+                !crate::sim::live_read_check_enabled() || read() == Some(*stored),
                 "entry facts at {index} changed during a search"
             );
             return Some(Fact::Ref(stored));
@@ -446,7 +446,7 @@ impl EntryFacts {
             cell
         };
         debug_assert!(
-            !crate::sim::touch_log::live_read_check_enabled() || cell == read(),
+            !crate::sim::live_read_check_enabled() || cell == read(),
             "real cell {index} changed during a path search"
         );
         cell
@@ -516,7 +516,7 @@ impl EntryFacts {
         {
             let jams = word as u32 & CHAIN_JAMS != 0;
             debug_assert!(
-                !crate::sim::touch_log::live_read_check_enabled()
+                !crate::sim::live_read_check_enabled()
                     || walk().map(|chain| chain.jams) == Ok(jams),
                 "the code-2 chain from real cell {index} changed during a path search"
             );

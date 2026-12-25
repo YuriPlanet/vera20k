@@ -90,6 +90,7 @@ pub fn presentation_frontend_view<'a>(
         scroll_text: multiplayer_shell_runtime.scroll_text(mode),
         replays_playing,
         keyboard_dialog_open: main_menu.keyboard_dialog().is_some(),
+        online_buddies: false,
     }
 }
 
@@ -157,7 +158,7 @@ impl TacticalMatchView<'_> {
         screen: &GameScreen,
     ) -> PresentationMatch<'_> {
         let mut view = self.presentation_view();
-        view.flags.pointer_over_cheat_panel = crate::app::cheat_panel_runtime::pointer_over_panel(
+        view.flags.pointer_over_panel = crate::app::cheat_panel_runtime::pointer_over_panel(
             renderer,
             screen,
             self.input,
@@ -284,7 +285,7 @@ impl TacticalMatchMut<'_> {
             terrain_rect: self.match_presentation.map_view().terrain_rect(),
             scroll_rate: self.match_presentation.in_game_options().scroll_rate,
             is_replay: self.match_diagnostics.is_replay_playback(),
-            cheat_panel_dragging: self.cheat_panel.is_dragging(),
+            panel_dragged: self.cheat_panel.is_dragging(),
         };
         (self.input, world)
     }
@@ -311,7 +312,7 @@ impl TacticalMatchMut<'_> {
         renderer: &RendererState,
         screen: &GameScreen,
     ) -> PresentationMatchMut<'_> {
-        let pointer_over_cheat_panel = crate::app::cheat_panel_runtime::pointer_over_panel(
+        let pointer_over_panel = crate::app::cheat_panel_runtime::pointer_over_panel(
             renderer,
             screen,
             self.input,
@@ -319,7 +320,7 @@ impl TacticalMatchMut<'_> {
             false,
         );
         let mut view = self.presentation_mut();
-        view.flags.pointer_over_cheat_panel = pointer_over_cheat_panel;
+        view.flags.pointer_over_panel = pointer_over_panel;
         view
     }
 
@@ -415,9 +416,40 @@ pub enum TacticalCaptureReply {
     SavedGameLoad(Option<bool>),
 }
 
+/// One pointer message sent to the dropship loadout screen during a map
+/// observation capture, in capture pixels.
+#[derive(Clone, Debug)]
+pub struct DropshipPointerStep {
+    pub at: [i32; 2],
+    /// `move`, `down`, `up` or `right`.
+    pub button: String,
+}
+
+/// What the Entry shell captured from the open dropship loadout screen.
+pub struct DropshipLoadoutCapture {
+    /// Pixels of the loadout screen as opened.
+    pub open: Vec<u8>,
+    /// Pixels after the profile's picks and pointer messages.
+    pub picked: Vec<u8>,
+    /// Candidate ids, money and accepted/refused picks.
+    pub receipt: serde_json::Value,
+}
+
 /// Narrow Entry host seam implemented once by the root client shell.
 pub trait TacticalCaptureHost {
     fn owners(&self) -> TacticalCaptureOwners<'_>;
     fn owners_mut(&mut self) -> TacticalCaptureOwnersMut<'_>;
     fn dispatch(&mut self, command: TacticalCaptureCommand) -> Result<TacticalCaptureReply>;
+
+    /// Renders the open dropship loadout screen, applies the profile's picks
+    /// and pointer messages, commits them, closes the modal and returns the
+    /// before/after pixels with the receipt. The Entry shell owns the screen's
+    /// renderer and modal transition, so the capture layer asks for it here.
+    fn capture_dropship_loadout(
+        &mut self,
+        picks: &[String],
+        pointer: &[DropshipPointerStep],
+        width: u32,
+        height: u32,
+    ) -> Result<DropshipLoadoutCapture>;
 }

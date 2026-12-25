@@ -95,3 +95,33 @@ pub fn speed_factor(limpet_factor: i32) -> NativeF32Bits {
         X::load_f64(NativeF64Bits::from_bits(0.01_f64.to_bits())),
     ))
 }
+
+/// The max speed a Techno's movers read (gamemd vt+0x38C, Firestorm 2.0
+/// vt+0x2A8) for a `type_speed` in leptons per frame (TechnoType+0x678):
+/// Firestorm's `UnitClass::Get_Max_Speed @ 0x00659710` truncates a limpeted
+/// Unit's speed by its factor (`FILD`, `FMUL dword`, `__ftol`,
+/// `0x00659719..0x00659731`). Only UnitClass overrides the slot, so
+/// Infantry, Aircraft and Buildings keep the type speed. Speed 20 at
+/// 0.64999998 is 12, not 13.
+///
+/// Its readers are gamemd's vt+0x38C callers, which match Firestorm's:
+/// `FootClass::GetCurrentSpeed` (`0x004DB1C3`; Firestorm `0x004A5D57`) before
+/// the house and crate stage, the Drive track brake (`0x004B10AC`; Firestorm
+/// `0x0047E847`) and the base-defense threat score (`0x004D985F`,
+/// `0x004D986E`; Firestorm `0x004A4C84`, `0x004A4C93`).
+///
+/// The limpets live in the object's seldom part; the byte
+/// [`FootSpeedState::limpeted`] spares every other speed query that read.
+///
+/// [`FootSpeedState::limpeted`]: crate::sim::components::FootSpeedState::limpeted
+pub fn max_speed(entity: &crate::sim::game_entity_state::GameEntity, type_speed: i32) -> i32 {
+    if !entity.foot_speed.limpeted() {
+        return type_speed;
+    }
+    match entity.seldom.limpets.current_speed_factor() {
+        Some(factor) if entity.category() == crate::map::entities::EntityCategory::Unit => {
+            X::ftol_i32_low_masked(X::mul(X::load_i32(type_speed), X::load_f32(factor)))
+        }
+        _ => type_speed,
+    }
+}

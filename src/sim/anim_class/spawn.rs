@@ -25,6 +25,7 @@ use crate::sim::anim_class::lifecycle::set_anim_owner_object;
 use crate::sim::anim_class::store::effect_anims_presented;
 use crate::sim::bounce::BounceState;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::combat::destruction_effects::apply_phobos_set_anim_owner_house_kind;
 use crate::sim::combat::destruction_effects::ares_set_make_inf_owner;
 use crate::sim::components::AnimClassSpawnDescriptor;
 use crate::sim::dirty_cells::DirtyCells;
@@ -50,7 +51,6 @@ use crate::sim::timer::CdTimer;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::vision::RevealViewers;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::DiscoveryFollowUps;
 use crate::sim::world::ExpiryListeners;
@@ -200,7 +200,6 @@ impl Simulation {
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
             &mut self.projectiles,
-            &mut self.waves,
             &mut self.map.resolved_terrain,
             &self.map.shared_cell_dummy,
             &mut self.map.overlay_grid,
@@ -229,7 +228,6 @@ pub fn spawn_anim_object(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -259,7 +257,6 @@ pub fn spawn_anim_object(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -269,6 +266,7 @@ pub fn spawn_anim_object(
         rules,
         descriptor,
         world_coord,
+        None,
     )
 }
 
@@ -296,7 +294,6 @@ impl Simulation {
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
             &mut self.projectiles,
-            &mut self.waves,
             &self.effect_anims,
             &mut self.map.resolved_terrain,
             &self.map.shared_cell_dummy,
@@ -306,6 +303,7 @@ impl Simulation {
             &mut self.alpha_shapes,
             rules,
             descriptor,
+            Some(&self.houses),
         )
     }
 }
@@ -328,7 +326,6 @@ pub fn spawn_effect_anim_object(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     effect_anims: &EffectAnims,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
@@ -338,6 +335,7 @@ pub fn spawn_effect_anim_object(
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     descriptor: AnimClassSpawnDescriptor,
+    houses: Option<&Houses>,
 ) -> Result<AnimId, AnimSpawnError> {
     let world_coord = AnimWorldCoord::from_cell_sub_z(
         descriptor.rx,
@@ -361,7 +359,6 @@ pub fn spawn_effect_anim_object(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -372,6 +369,7 @@ pub fn spawn_effect_anim_object(
         descriptor,
         world_coord,
         constructor,
+        houses,
     )
 }
 
@@ -424,7 +422,6 @@ impl Simulation {
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
             &mut self.projectiles,
-            &mut self.waves,
             &self.houses,
             &self.effect_anims,
             &mut self.map.resolved_terrain,
@@ -482,7 +479,6 @@ pub fn spawn_combat_explosion_anim(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     effect_anims: &EffectAnims,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
@@ -513,7 +509,6 @@ pub fn spawn_combat_explosion_anim(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         houses,
         effect_anims,
         resolved_terrain,
@@ -556,7 +551,6 @@ pub(crate) fn spawn_combat_explosion_anim_with_z_adjust(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     effect_anims: &EffectAnims,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
@@ -607,7 +601,6 @@ pub(crate) fn spawn_combat_explosion_anim_with_z_adjust(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -618,6 +611,7 @@ pub(crate) fn spawn_combat_explosion_anim_with_z_adjust(
         descriptor,
         world_coord,
         constructor,
+        Some(houses),
     ) {
         Ok(id) => {
             if let Some(house) = owner_house {
@@ -713,7 +707,6 @@ impl Simulation {
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
             &mut self.projectiles,
-            &mut self.waves,
             &mut self.map.resolved_terrain,
             &self.map.shared_cell_dummy,
             &mut self.map.overlay_grid,
@@ -723,6 +716,7 @@ impl Simulation {
             rules,
             descriptor,
             world_coord,
+            Some(&self.houses),
         )
     }
 
@@ -751,7 +745,6 @@ impl Simulation {
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
             &mut self.projectiles,
-            &mut self.waves,
             &mut self.map.resolved_terrain,
             &self.map.shared_cell_dummy,
             &mut self.map.overlay_grid,
@@ -759,11 +752,12 @@ impl Simulation {
             &mut self.dirty_cells,
             &mut self.alpha_shapes,
             rules,
+            &self.houses,
             type_name,
             world_coord,
             delay,
             draw_flags,
-            owner_house,
+            Some(owner_house),
             owner_object,
             invoker,
         )
@@ -789,7 +783,6 @@ pub(crate) fn spawn_owned_anim(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -797,22 +790,16 @@ pub(crate) fn spawn_owned_anim(
     dirty_cells: &mut DirtyCells,
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
+    houses: &Houses,
     type_name: InternedId,
     world_coord: AnimWorldCoord,
     delay: u16,
     draw_flags: u32,
-    owner_house: InternedId,
+    owner_house: Option<InternedId>,
     owner_object: Option<u64>,
     invoker: Option<u64>,
 ) -> Option<AnimId> {
-    let (rx, ry, sub_x, sub_y, z) = world_coord.to_cell_sub_z();
-    let descriptor = AnimClassSpawnDescriptor {
-        delay,
-        draw_flags,
-        owner: owner_object,
-        ..AnimClassSpawnDescriptor::new(type_name, rx, ry, sub_x, sub_y, z)
-    };
-    let id = spawn_anim_at_world(
+    spawn_owned_anim_ext(
         object_placement_scope_depth,
         substrate,
         interner,
@@ -825,7 +812,82 @@ pub(crate) fn spawn_owned_anim(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        Some(houses),
+        type_name,
+        world_coord,
+        1,
+        delay,
+        draw_flags,
+        owner_house,
+        owner_object,
+        invoker,
+        owner_house,
+    )
+}
+
+/// Phobos `GameCreate<AnimClass>` with an explicit `loopCount`, optional
+/// `Owner` house (`SetAnimOwnerHouseKind(..., false, true)`) and a copied
+/// `Invoker`/`InvokerHouse` pair.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_owned_anim_ext(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    houses: Option<&Houses>,
+    type_name: InternedId,
+    world_coord: AnimWorldCoord,
+    loop_count: i32,
+    delay: u16,
+    draw_flags: u32,
+    owner_house: Option<InternedId>,
+    owner_object: Option<u64>,
+    invoker: Option<u64>,
+    invoker_house: Option<InternedId>,
+) -> Option<AnimId> {
+    let (rx, ry, sub_x, sub_y, z) = world_coord.to_cell_sub_z();
+    let descriptor = AnimClassSpawnDescriptor {
+        delay,
+        loop_count,
+        draw_flags,
+        owner: owner_object,
+        ..AnimClassSpawnDescriptor::new(type_name, rx, ry, sub_x, sub_y, z)
+    };
+    let id = spawn_anim_at_world_with_constructor_houses(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -835,10 +897,33 @@ pub(crate) fn spawn_owned_anim(
         rules,
         descriptor,
         world_coord,
+        AnimConstructorInput::Runtime,
+        houses,
     )
     .ok()?;
-    substrate.set_anim_owner_house(id, owner_house);
-    substrate.set_anim_invoker(id, invoker, Some(owner_house));
+    if rules.phobos() {
+        // Phobos `GameCreate<AnimClass>` producers finish with
+        // `SetAnimOwnerHouseKind(pAnim, owner_house, nullptr, false, true)`.
+        if let Some(houses) = houses {
+            apply_phobos_set_anim_owner_house_kind(
+                &mut *substrate,
+                &*interner,
+                rng,
+                houses,
+                id,
+                type_name,
+                rules,
+                owner_house,
+            );
+        } else if let Some(owner_house) = owner_house {
+            // Constructor-time fire spawn has no house registry to resolve
+            // `MakeInfantryOwner`/`CreateUnit.Owner` against.
+            substrate.set_anim_owner_house(id, owner_house);
+        }
+    } else if let Some(owner_house) = owner_house {
+        substrate.set_anim_owner_house(id, owner_house);
+    }
+    substrate.set_anim_invoker(id, invoker, invoker_house);
     Some(id)
 }
 
@@ -874,6 +959,45 @@ pub(crate) fn resolved_anim_names<'a>(rules: &RuleSet, names: &'a [String]) -> V
         .collect()
 }
 
+/// Phobos `HandleDebrisImpact`/`VoxelAnim` water wake: a non-empty resolved
+/// `WakeAnim=` list replaces `[General] Wake=` (one `CreateRandomAnim` draw
+/// over the resolved names); a meteor plays no stock wake.
+pub(crate) fn phobos_water_wake(
+    interner: &mut StringInterner,
+    rng: &mut crate::sim::rng::SimRng,
+    rules: &RuleSet,
+    wake_anims: &[String],
+    is_meteor: bool,
+) -> Option<InternedId> {
+    if let Some(picked) = pick_random_anim_type(interner, rng, rules, wake_anims) {
+        return Some(picked);
+    }
+    if is_meteor {
+        return None;
+    }
+    let wake = rules.general.wake.name.as_str();
+    (!wake.is_empty()).then(|| interner.intern(wake))
+}
+
+/// Phobos `HandleDebrisImpact` water splash: a present `SplashAnims=` (even an
+/// empty or all-unresolved list) replaces `[CombatDamage] SplashList=`;
+/// `PickRandom` draws over the resolved list, otherwise a meteor takes its
+/// last entry and anything else its first.
+pub(crate) fn phobos_water_splash(
+    interner: &mut StringInterner,
+    rng: &mut crate::sim::rng::SimRng,
+    rules: &RuleSet,
+    splash_anims: Option<&[String]>,
+    pick_random: bool,
+    is_meteor: bool,
+) -> Option<InternedId> {
+    let list: &[String] = splash_anims.unwrap_or(&rules.combat_damage.splash_list);
+    let resolved = resolved_anim_names(rules, list);
+    let index =
+        crate::sim::voxel_anim::pick_anim_index(resolved.len(), pick_random, is_meteor, rng)?;
+    resolved.get(index).map(|name| interner.intern(name))
+}
+
 pub fn spawn_anim_at_world(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
@@ -887,7 +1011,6 @@ pub fn spawn_anim_at_world(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -897,6 +1020,7 @@ pub fn spawn_anim_at_world(
     rules: &RuleSet,
     descriptor: AnimClassSpawnDescriptor,
     world_coord: AnimWorldCoord,
+    houses: Option<&Houses>,
 ) -> Result<AnimId, AnimSpawnError> {
     spawn_anim_at_world_with_constructor(
         object_placement_scope_depth,
@@ -911,7 +1035,6 @@ pub fn spawn_anim_at_world(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -922,6 +1045,7 @@ pub fn spawn_anim_at_world(
         descriptor,
         world_coord,
         AnimConstructorInput::Runtime,
+        houses,
     )
 }
 
@@ -948,7 +1072,6 @@ pub(crate) fn trigger_play_anim_at_waypoint(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
@@ -977,7 +1100,6 @@ pub(crate) fn trigger_play_anim_at_waypoint(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         houses,
         resolved_terrain,
         shared_cell_dummy,
@@ -1007,7 +1129,6 @@ pub(crate) fn trigger_play_anim_at_cell(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
@@ -1046,7 +1167,6 @@ pub(crate) fn trigger_play_anim_at_cell(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -1057,6 +1177,7 @@ pub(crate) fn trigger_play_anim_at_cell(
         descriptor,
         world_coord,
         AnimConstructorInput::Runtime,
+        Some(&*houses),
     ) {
         Ok(id) => id,
         Err(_) => return false,
@@ -1113,7 +1234,6 @@ pub(crate) fn spawn_move_flash(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -1122,6 +1242,7 @@ pub(crate) fn spawn_move_flash(
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     cell: (u16, u16),
+    houses: Option<&Houses>,
 ) -> bool {
     if rules.general.move_flash.name.is_empty() {
         return false;
@@ -1193,7 +1314,6 @@ pub(crate) fn spawn_move_flash(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -1204,6 +1324,7 @@ pub(crate) fn spawn_move_flash(
         descriptor,
         world_coord,
         constructor,
+        houses,
     ) {
         Ok(_) => true,
         Err(error) => {
@@ -1230,7 +1351,6 @@ pub(crate) fn trigger_meteor_shower(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -1289,7 +1409,6 @@ pub(crate) fn trigger_meteor_shower(
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             resolved_terrain,
             shared_cell_dummy,
             overlay_grid,
@@ -1328,7 +1447,6 @@ impl Simulation {
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
             &mut self.projectiles,
-            &mut self.waves,
             &mut self.map.resolved_terrain,
             &self.map.shared_cell_dummy,
             &mut self.map.overlay_grid,
@@ -1337,6 +1455,7 @@ impl Simulation {
             &mut self.alpha_shapes,
             rules,
             waypoint,
+            Some(&self.houses),
         )
     }
 }
@@ -1357,7 +1476,6 @@ pub(crate) fn trigger_drop_zone_flare(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -1366,6 +1484,7 @@ pub(crate) fn trigger_drop_zone_flare(
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     waypoint: i32,
+    houses: Option<&crate::sim::houses::Houses>,
 ) -> bool {
     let Some(type_name) = rules.general.drop_zone_anim.as_deref() else {
         //Native would pass the null pointer to the constructor.
@@ -1395,7 +1514,6 @@ pub(crate) fn trigger_drop_zone_flare(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -1405,6 +1523,7 @@ pub(crate) fn trigger_drop_zone_flare(
         rules,
         descriptor,
         world_coord,
+        houses,
     ) {
         Ok(id) => id,
         Err(_) => return false,
@@ -1510,7 +1629,6 @@ pub(crate) fn spawn_anim_at_world_with_constructor(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -1521,6 +1639,62 @@ pub(crate) fn spawn_anim_at_world_with_constructor(
     descriptor: AnimClassSpawnDescriptor,
     world_coord: AnimWorldCoord,
     constructor: AnimConstructorInput,
+    houses: Option<&Houses>,
+) -> Result<AnimId, AnimSpawnError> {
+    spawn_anim_at_world_with_constructor_houses(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        scenario_rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        descriptor,
+        world_coord,
+        constructor,
+        houses,
+    )
+}
+
+/// [`spawn_anim_at_world_with_constructor`] carrying the `Houses` owner
+/// resolver into a constructor-time `AnimClass::Start`/`Middle` callback.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_anim_at_world_with_constructor_houses(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    scenario_rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    descriptor: AnimClassSpawnDescriptor,
+    world_coord: AnimWorldCoord,
+    constructor: AnimConstructorInput,
+    houses: Option<&Houses>,
 ) -> Result<AnimId, AnimSpawnError> {
     // Anim42203D assigns before registry insertion and RandomRate4221F5.
     // Death debris may already have constructed at its pick/draw boundary.
@@ -1614,17 +1788,17 @@ pub(crate) fn spawn_anim_at_world_with_constructor(
         terrain_attached: descriptor.terrain_attached,
         no_effects: false,
         damage_accumulator: NativeF64Bits::ONE,
-        in_logic_vector: false,
         owner_entity: None,
-        building_slot: None,
+        building_link: None,
         building_anim: false,
         invoker: None,
         invoker_house: None,
+        phobos_firepower_mult: NativeF64Bits::ONE,
+        phobos_attached_position: crate::rules::art_data::AttachedAnimPosition::Default,
         from_death_unit: false,
         death_unit_facing: None,
         death_unit_has_turret: false,
         death_unit_turret_facing: None,
-        damage_fire_slot: None,
         completed: false,
         start_sound_active: false,
         stop_sound_id,
@@ -1738,15 +1912,13 @@ pub(crate) fn spawn_anim_at_world_with_constructor(
         .is_some()
     });
     reveal_anim(
-        &mut *substrate,
+        substrate,
         &*interner,
-        &mut *terrain_objects,
-        &mut *lifecycle_test_events,
-        &mut *projectiles,
-        &mut *waves,
+        terrain_objects,
+        lifecycle_test_events,
+        projectiles,
         resolved_terrain.as_ref(),
-        smudge_grid_slot.as_ref(),
-        &mut *alpha_shapes,
+        alpha_shapes,
         stable_id,
         rules,
         !attaches || start_reaches_display,
@@ -1762,16 +1934,16 @@ pub(crate) fn spawn_anim_at_world_with_constructor(
         anim_start(
             object_placement_scope_depth,
             substrate,
-            &*interner,
+            interner,
             terrain_objects,
             ore_growth_config,
             ore_growth_state,
+            session,
             scenario_rng,
             native_unique_ids_slot,
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             resolved_terrain,
             shared_cell_dummy,
             overlay_grid,
@@ -1783,6 +1955,7 @@ pub(crate) fn spawn_anim_at_world_with_constructor(
             config,
             rules,
             Some(rules.overlay_registry()),
+            houses,
         );
     }
     if let Some(owner) = descriptor.owner {
@@ -1808,9 +1981,7 @@ pub(crate) fn scalar_delete_load_terrain_anims(
     fog: &mut FogState,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     expiry_listeners: &mut ExpiryListeners,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
 ) -> usize {
     let mut index = 0;
@@ -1832,9 +2003,7 @@ pub(crate) fn scalar_delete_load_terrain_anims(
             fog,
             sounds,
             projectiles,
-            waves,
             expiry_listeners,
-            smudge_grid,
             alpha_shapes,
             id,
         );
@@ -1971,7 +2140,6 @@ pub(crate) fn spawn_bullet_warning(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -1983,6 +2151,7 @@ pub(crate) fn spawn_bullet_warning(
     world: AnimWorldCoord,
     bullet: u64,
     house: InternedId,
+    houses: Option<&crate::sim::houses::Houses>,
 ) -> Option<AnimId> {
     let type_name = interner.intern(name);
     let (rx, ry, sub_x, sub_y, z) = world.to_cell_sub_z();
@@ -2003,7 +2172,6 @@ pub(crate) fn spawn_bullet_warning(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -2013,6 +2181,7 @@ pub(crate) fn spawn_bullet_warning(
         rules,
         descriptor,
         world,
+        houses,
     ) {
         Ok(id) => id,
         Err(_) => return None,
@@ -2152,7 +2321,6 @@ impl Simulation {
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
             &mut self.projectiles,
-            &mut self.waves,
             &mut self.map.resolved_terrain,
             &self.map.shared_cell_dummy,
             &mut self.map.overlay_grid,
@@ -2188,7 +2356,6 @@ pub(crate) fn spawn_named_anim<'k>(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -2215,7 +2382,6 @@ pub(crate) fn spawn_named_anim<'k>(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -2228,13 +2394,27 @@ pub(crate) fn spawn_named_anim<'k>(
         delay,
         draw_flags,
         z_adjust,
-        None,
+        NamedAnimOwner::Direct(None),
     )
 }
 
-/// [`spawn_named_anim`] plus Kratos' post-constructor `pAnim->Owner = owner`
-/// write (`AnimExtHook.cpp` `0x423CD5`): the water wake and splash take the
-/// landing chunk's owner house when it has one.
+/// How a just-constructed anim receives its owner.
+#[derive(Clone, Copy)]
+pub(crate) enum NamedAnimOwner<'a> {
+    /// Kratos' post-constructor `pAnim->Owner = owner` write.
+    Direct(Option<crate::sim::intern::InternedId>),
+    /// Phobos `AnimExt::SetAnimOwnerHouseKind(pAnim, owner, nullptr, false,
+    /// true)`: resolve the type's `CreateUnit.Owner`/`MakeInfantryOwner`
+    /// selector over `owner`, assign it and its colour remap.
+    PhobosSetAnimOwnerHouseKind {
+        owner: Option<crate::sim::intern::InternedId>,
+        houses: &'a Houses,
+    },
+}
+
+/// [`spawn_named_anim`] plus the post-constructor owner tail: Kratos'
+/// `pAnim->Owner = owner` write (`AnimExtHook.cpp` `0x423CD5`) or Phobos'
+/// `SetAnimOwnerHouseKind`.
 pub(crate) fn spawn_named_anim_with_owner<'k>(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
@@ -2248,7 +2428,6 @@ pub(crate) fn spawn_named_anim_with_owner<'k>(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -2261,7 +2440,7 @@ pub(crate) fn spawn_named_anim_with_owner<'k>(
     delay: u16,
     draw_flags: u32,
     z_adjust: i32,
-    owner_house: Option<crate::sim::intern::InternedId>,
+    owner: NamedAnimOwner<'_>,
 ) -> bool {
     let type_name = type_name.into();
     let type_id = interner.intern_key(type_name);
@@ -2274,7 +2453,7 @@ pub(crate) fn spawn_named_anim_with_owner<'k>(
         reverse: false,
         ..AnimClassSpawnDescriptor::new(type_id, rx, ry, sub_x, sub_y, z)
     };
-    match spawn_anim_at_world(
+    match spawn_anim_at_world_with_constructor_houses(
         object_placement_scope_depth,
         substrate,
         interner,
@@ -2287,7 +2466,6 @@ pub(crate) fn spawn_named_anim_with_owner<'k>(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -2297,10 +2475,33 @@ pub(crate) fn spawn_named_anim_with_owner<'k>(
         rules,
         descriptor,
         coord,
+        AnimConstructorInput::Runtime,
+        match owner {
+            NamedAnimOwner::PhobosSetAnimOwnerHouseKind { houses, .. } => Some(houses),
+            NamedAnimOwner::Direct(_) => None,
+        },
     ) {
         Ok(anim) => {
-            if let Some(house) = owner_house {
-                substrate.set_anim_owner_house(anim, house);
+            match owner {
+                NamedAnimOwner::Direct(Some(house)) => {
+                    substrate.set_anim_owner_house(anim, house);
+                }
+                NamedAnimOwner::Direct(None) => {}
+                NamedAnimOwner::PhobosSetAnimOwnerHouseKind {
+                    owner: owner_house,
+                    houses,
+                } => {
+                    apply_phobos_set_anim_owner_house_kind(
+                        &mut *substrate,
+                        &*interner,
+                        rng,
+                        houses,
+                        anim,
+                        type_id,
+                        rules,
+                        owner_house,
+                    );
+                }
             }
             true
         }
@@ -2461,7 +2662,6 @@ impl crate::sim::world::Simulation {
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
             &mut self.projectiles,
-            &mut self.waves,
             &mut self.houses,
             &mut self.map.resolved_terrain,
             &self.map.shared_cell_dummy,

@@ -386,15 +386,7 @@ fn retail_harrier_team_strikes_the_enemy_miner_and_goes_home() {
             loaded.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
             loaded.reconstruct_map_dummy_for_test();
             loaded.restore_after_snapshot_load().unwrap();
-            crate::sim::production::validate_restored_factory_state(
-                loaded.entities(),
-                loaded.slave_managers(),
-                loaded.spawn_managers(),
-                loaded.interner(),
-                loaded.production(),
-                rules,
-            )
-            .unwrap();
+            loaded.validate_restored_factory_state(rules).unwrap();
             let factory = loaded
                 .production()
                 .factories()

@@ -921,6 +921,14 @@ pub struct AnimTypeReferences {
     pub(super) bounce_sound: Option<String>,
     #[serde(default)]
     pub(super) expire_sound: Option<String>,
+    /// Phobos `AnimTypeExt::DetachedReport` (`ValueableIdx<VocClass>`):
+    /// ReadString2048 through `VocClass::FindIndex (0x007514D0)`; a
+    /// registered name sets the ID, `none`/`<none>` clears it unless that
+    /// literal name is registered, and missing, empty or unknown names
+    /// retain the prior signed ID (constructor -1).
+    /// Presentation-only, so it stays out of the simulation hash.
+    #[serde(default)]
+    pub(super) detached_report: Option<String>,
 }
 
 // A stock-way read never sets `weapon`, and no retail ART sets the Tiberian
@@ -966,6 +974,7 @@ impl AnimTypeReferences {
         config.stop_sound = upper(&self.stop_sound);
         config.bounce_sound = upper(&self.bounce_sound);
         config.expire_sound = upper(&self.expire_sound);
+        config.phobos_detached_report = upper(&self.detached_report);
     }
 }
 
@@ -1028,6 +1037,14 @@ pub struct WeaponSlots {
     pub(super) turret_count: i32,
     pub(super) weapon_count: i32,
     pub(super) clear_all_weapons: bool,
+    /// Whether a successful selection puts this actor first. A missing value
+    /// means the type has never been read or the save predates this flag.
+    #[serde(default)]
+    pub(super) select_at_front: Option<bool>,
+    /// Keep the exact binding across live passes. Stored IDs can collide
+    /// after truncation. Saved games already carry the sampled decision.
+    #[serde(skip)]
+    pub(super) primary_index: Option<usize>,
     /// Base (+898) and elite (+A94) arrays, as stored WeaponType IDs.
     pub(super) base: [Option<String>; WEAPON_SLOT_COUNT],
     pub(super) elite: [Option<String>; WEAPON_SLOT_COUNT],
@@ -1043,6 +1060,17 @@ pub struct WeaponSlots {
 }
 
 impl WeaponSlots {
+    pub(crate) fn select_at_front(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        // An old save has only the final damage. Preserve its original order
+        // policy once on load. A type never read has no primary.
+        self.select_at_front.unwrap_or_else(|| {
+            self.base[0]
+                .as_deref()
+                .and_then(|id| rules.weapon(id))
+                .is_some_and(|weapon| weapon.damage > 0)
+        })
+    }
+
     pub fn offsets(&self) -> &crate::rules::weapon_offsets::WeaponOffsets {
         &self.offsets
     }

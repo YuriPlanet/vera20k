@@ -29,7 +29,7 @@ pub(super) fn build_rings(match_state: PresentationMatch<'_>, view: TacticalView
         frame
             .as_deref()
             .and_then(|frame| frame.object(id))
-            .is_some_and(|entity| entity.selection.is_selected())
+            .is_some_and(|entity| entity.selected)
     };
     for ring in crate::app::input::ferry::marks(
         &match_state.input,
@@ -113,7 +113,7 @@ pub(super) fn build_paths(
             frame
                 .as_deref()
                 .and_then(|frame| frame.object(id))
-                .is_some_and(|entity| entity.selection.is_selected())
+                .is_some_and(|entity| entity.selected)
         },
         |id| {
             frame

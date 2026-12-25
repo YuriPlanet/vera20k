@@ -30,7 +30,6 @@ use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::LoadObjectLifecycle;
@@ -38,6 +37,8 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::WorldMap;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
+
+pub use vera20k_sim_world::sim::tiberium::tiberium_state::ReduceTiberiumOutcome;
 
 /// 8 adjacent directions for spread: N, NE, E, SE, S, SW, W, NW.
 pub(crate) const ADJACENT_OFFSETS: [(i32, i32); 8] = crate::util::direction::DIRECTION_DELTAS;
@@ -410,7 +411,6 @@ pub(crate) fn place_tiberium(
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut crate::sim::dirty_cells::DirtyCells,
@@ -454,7 +454,6 @@ pub(crate) fn place_tiberium(
             sounds,
             lighting_sources,
             projectiles,
-            waves,
             houses,
             map,
             dirty_cells,
@@ -528,7 +527,6 @@ pub(crate) fn place_new_tiberium(
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut crate::sim::dirty_cells::DirtyCells,
@@ -598,7 +596,6 @@ pub(crate) fn place_new_tiberium(
         sounds,
         lighting_sources,
         projectiles,
-        waves,
         houses,
         map,
         dirty_cells,
@@ -660,7 +657,6 @@ pub(crate) fn spread_tiberium(
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut crate::sim::dirty_cells::DirtyCells,
@@ -702,7 +698,6 @@ pub(crate) fn spread_tiberium(
                 sounds,
                 lighting_sources,
                 projectiles,
-                waves,
                 houses,
                 map,
                 dirty_cells,
@@ -787,7 +782,6 @@ pub(crate) fn spread_tiberium(
             sounds,
             lighting_sources,
             projectiles,
-            waves,
             houses,
             map,
             dirty_cells,
@@ -843,7 +837,6 @@ fn spawner_cell_spread(
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut crate::sim::dirty_cells::DirtyCells,
@@ -921,7 +914,6 @@ fn spawner_cell_spread(
             sounds,
             lighting_sources,
             projectiles,
-            waves,
             houses,
             map,
             dirty_cells,
@@ -957,26 +949,6 @@ fn spawner_cell_spread(
 
 fn adjacent_cells_in_range(range: i32) -> Vec<(i16, i16)> {
     crate::sim::cell_rect::cell_spread_offsets(range as u32 as usize).collect()
-}
-
-/// Result of one `Reduce_Tiberium` call.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ReduceTiberiumOutcome {
-    pub tiberium_type: Option<TiberiumTypeId>,
-    pub removed_amount: u16,
-    pub resource_type: Option<ResourceType>,
-    pub fully_removed: bool,
-}
-
-impl ReduceTiberiumOutcome {
-    fn none() -> Self {
-        Self {
-            removed_amount: 0,
-            tiberium_type: None,
-            resource_type: None,
-            fully_removed: false,
-        }
-    }
 }
 
 /// Apply gamemd-shaped tiberium reduction to one cell.
@@ -1147,7 +1119,6 @@ mod tests {
                 &mut sim.sound_events,
                 &mut sim.lighting_sources,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &sim.houses,
                 &mut sim.map,
                 &mut sim.dirty_cells,
@@ -1186,7 +1157,6 @@ mod tests {
                 &mut sim.sound_events,
                 &mut sim.lighting_sources,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &sim.houses,
                 &mut sim.map,
                 &mut sim.dirty_cells,

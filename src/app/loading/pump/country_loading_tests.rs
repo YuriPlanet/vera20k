@@ -67,7 +67,7 @@ fn prepare_map(session: &mut LoadingSession) {
     );
     let stage = std::mem::replace(
         &mut session.stage,
-        LoadingStage::Selected(LoadingRequest::generic_map_load("unused")),
+        LoadingStage::Selected(Box::new(LoadingRequest::generic_map_load("unused"))),
     );
     let LoadingStage::Selected(request) = stage else {
         panic!("selected");
@@ -101,8 +101,11 @@ fn network_replays_skip_outgoing_country_prefix_rules() {
                 crate::sim::scenario_bootstrap::MatchLaunchDescriptor::from_resolved(launch)
                     .unwrap(),
             ),
+            local_map: "test.map".into(),
+            saved_loads: 0,
             game_mode: mode,
             native_id_prefix: 0,
+            smudge_placement: Default::default(),
             seed: crate::app::match_bootstrap::MatchSeed {
                 value: 77,
                 source: crate::app::match_bootstrap::MatchSeedSource::SavedScenario,

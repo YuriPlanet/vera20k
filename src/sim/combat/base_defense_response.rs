@@ -369,16 +369,6 @@ use admission::{
     candidate_admitted, current_target_disposition, destination_cell, primary_range_leptons,
 };
 
-/// Persistent TechnoClass state used by the active House base-defence
-/// responder. The two recruitment admission bytes are constructor-true; an
-/// authored object's scenario line ([`Self::author_recruitable`]) and
-/// `TeamClass::Add_Member` ([`Self::set_team_recruitable`]) write them. The
-/// cooldown starts only when the assigned sum strictly exceeds the budget: an
-/// assignment overshoot, or a scan whose engaged defenders left it negative. The
-/// ArchiveTarget (`+0x218`) stored here is the general Techno field, which
-/// responders, miners, the slave manager and the rally click all write.
-pub(crate) use vera20k_sim_world::sim::combat::BaseDefenseResponseState;
-
 /// Execute one complete native response transaction after the receiver owner
 /// has selected the exact Building or protected-Techno call site.
 ///
@@ -537,18 +527,6 @@ pub(crate) fn respond_to_base_attack(
         attacker_id,
         budget,
     );
-}
-
-impl crate::sim::game_entity::GameEntity {
-    /// `Techno+0x421`, RecruitableA.
-    pub fn recruitable_a(&self) -> bool {
-        self.seldom.base_defense_response.recruitable_a()
-    }
-
-    /// `Techno+0x422`, RecruitableB.
-    pub fn recruitable_b(&self) -> bool {
-        self.seldom.base_defense_response.recruitable_b()
-    }
 }
 
 impl crate::sim::world::Simulation {

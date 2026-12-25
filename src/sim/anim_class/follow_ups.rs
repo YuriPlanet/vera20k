@@ -83,13 +83,13 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.lighting_sources,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.map,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     coord,
                     location,
                     rules,
+                    Some(&self.houses),
                 ) {
                     Ok(Some(reaction)) => {
                         // RESIDUAL: Start returns nothing, so the bridge-change

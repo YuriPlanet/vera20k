@@ -58,13 +58,11 @@ use std::sync::Arc;
 use crate::assets::error::AssetError;
 use crate::assets::mix_crypto;
 use crate::assets::mix_hash::mix_hash;
+use crate::util::content_crypt::{self, EncryptedFile, Sealed};
 use crate::util::read_helpers::{read_u16_le, read_u32_le};
 
-// The browser build's archives in files the page keeps (and its host tests).
-#[cfg(any(
-    all(any(test, feature = "test-support"), feature = "wasm"),
-    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-))]
+// Archives read an entry at a time: encrypted ones, and the browser build's in
+// files the page keeps (and its host tests).
 mod external;
 #[cfg(any(
     all(any(test, feature = "test-support"), feature = "wasm"),
@@ -128,10 +126,6 @@ enum MixBytes {
     Mapped(Arc<memmap2::Mmap>),
     /// An archive read an entry at a time (`external`). `start` and `len`
     /// place it in its file.
-    #[cfg(any(
-        all(any(test, feature = "test-support"), feature = "wasm"),
-        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-    ))]
     External(Arc<external::ExternalMix>),
 }
 
@@ -173,10 +167,6 @@ impl MixData {
             // the file (`external`) before they come here, and a check of the
             // whole archive (`validate_complete_layout`, for a map sent over
             // the network, never external) finds no bytes and refuses it.
-            #[cfg(any(
-                all(any(test, feature = "test-support"), feature = "wasm"),
-                all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-            ))]
             MixBytes::External(_) => return &[],
         };
         &bytes[self.start..self.start + self.len]
@@ -370,48 +360,77 @@ impl MixArchive {
         })
     }
 
-    /// Load a MIX archive from a file path.
+    /// Load a MIX archive from a file path. An encrypted archive
+    /// ([`content_crypt`]) is read an entry at a time as it decrypts, never
+    /// whole.
     pub fn load(path: &Path) -> Result<Self, AssetError> {
+        let mut archive = Self::open_file(path)?;
+        archive.container_path = Some(Arc::from(path));
+        Ok(archive)
+    }
+
+    /// An encrypted archive, read an entry at a time as it decrypts.
+    fn decrypted(file: EncryptedFile) -> Result<Self, AssetError> {
+        let len = usize::try_from(file.len()).map_err(|_| AssetError::InvalidMixHeader {
+            reason: format!("File too large: {} bytes", file.len()),
+        })?;
+        Self::from_external(external::RangeFile::Decrypted(Arc::new(file)), 0, len)
+    }
+
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    fn open_file(path: &Path) -> Result<Self, AssetError> {
         // A file the page keeps (the retail archives) is read as asked for.
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         if let Some(file) = crate::util::file_system::external_file(path) {
+            if let Some(sealed) = EncryptedFile::open_path(path)? {
+                return Self::decrypted(sealed);
+            }
             let len = usize::try_from(file.len()).map_err(|_| AssetError::InvalidMixHeader {
                 reason: format!("File too large: {} bytes", file.len()),
             })?;
-            let mut archive = Self::from_external(file, 0, len)?;
-            archive.container_path = Some(Arc::from(path));
-            return Ok(archive);
+            return Self::from_external(external::RangeFile::Page(file), 0, len);
         }
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        let data = {
-            let bytes = crate::util::file_system::read_shared(path)?;
-            let len = bytes.len();
-            MixData {
-                bytes: MixBytes::Owned(bytes),
-                start: 0,
-                len,
-            }
-        };
-        // WASI has no memory maps (memmap2's stub refuses every map), so the
-        // headless wasm determinism run reads each archive whole.
-        #[cfg(target_os = "wasi")]
-        let data = MixData::from_owned(std::fs::read(path)?);
-        #[cfg(not(any(
-            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
-            target_os = "wasi"
-        )))]
-        let data = {
-            let file = File::open(path)?;
-            // SAFETY: memmap2 cannot stop another process from changing the
-            // file under the map. Nothing in the game writes an archive it has
-            // open; a file changed outside it mid-game is the residual memmap2
-            // documents, taken for reads without copies.
-            let data = unsafe { memmap2::MmapOptions::new().map(&file)? };
-            MixData::from_mapped(data)
-        };
-        let mut archive = Self::from_data(data)?;
-        archive.container_path = Some(Arc::from(path));
-        Ok(archive)
+        let bytes = crate::util::file_system::read_shared(path)?;
+        if content_crypt::is_encrypted(&bytes) {
+            return Self::decrypted(EncryptedFile::open(Sealed::Bytes(bytes))?);
+        }
+        let len = bytes.len();
+        Self::from_data(MixData {
+            bytes: MixBytes::Owned(bytes),
+            start: 0,
+            len,
+        })
+    }
+
+    #[cfg(any(target_os = "wasi", target_os = "horizon"))]
+    fn open_file(path: &Path) -> Result<Self, AssetError> {
+        if let Some(sealed) = EncryptedFile::open_path(path)? {
+            return Self::decrypted(sealed);
+        }
+        Self::from_data(MixData::from_owned(std::fs::read(path)?))
+    }
+
+    #[cfg(not(any(
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+        target_os = "wasi",
+        target_os = "horizon"
+    )))]
+    fn open_file(path: &Path) -> Result<Self, AssetError> {
+        let file = File::open(path)?;
+        // SAFETY: memmap2 cannot stop another process from changing the
+        // file under the map. Nothing in the game writes an archive it has
+        // open; a file changed outside it mid-game is the residual memmap2
+        // documents, taken for reads without copies.
+        let data = unsafe { memmap2::MmapOptions::new().map(&file)? };
+        if content_crypt::is_encrypted(&data) {
+            drop(data);
+            return Self::decrypted(EncryptedFile::open(Sealed::File(file))?);
+        }
+        Self::from_data(MixData::from_mapped(data))
+    }
+
+    /// Whether this archive, or the one it is nested in, was encrypted.
+    pub fn is_decrypted(&self) -> bool {
+        matches!(&self.data.bytes, MixBytes::External(external) if external.is_decrypted())
     }
 
     pub(super) fn container_path(&self) -> Option<&Path> {
@@ -429,7 +448,7 @@ impl MixArchive {
     /// `MixFileSystem__Resolve_First` @ `0x005B4430` (`0x005B44CB..0x005B44FB`)
     /// probes the midpoint of a signed-ID sorted index and stops at equality.
     /// The midpoint rule also decides which entry a repeated ID selects.
-    fn entry_by_id(&self, id: i32) -> Option<&MixEntry> {
+    pub(super) fn entry_by_id(&self, id: i32) -> Option<&MixEntry> {
         let mut entries = self.entries.as_slice();
         loop {
             let mid = entries.len() / 2;
@@ -450,10 +469,6 @@ impl MixArchive {
     /// Bytes of a specific index entry (preserving distinct payloads when an
     /// archive holds repeated hash IDs).
     pub fn entry_bytes(&self, entry: &MixEntry) -> Option<&[u8]> {
-        #[cfg(any(
-            all(any(test, feature = "test-support"), feature = "wasm"),
-            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-        ))]
         if let MixBytes::External(external) = &self.data.bytes {
             return self.external_entry(external, entry);
         }
@@ -478,10 +493,6 @@ impl MixArchive {
     /// [`Self::get_by_id`] as a share of the archive storage.
     pub fn get_shared_by_id(&self, id: i32) -> Option<SharedBytes> {
         let entry = self.entry_by_id(id)?;
-        #[cfg(any(
-            all(any(test, feature = "test-support"), feature = "wasm"),
-            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-        ))]
         if let MixBytes::External(external) = &self.data.bytes {
             return self.external_shared(external, entry).map(SharedBytes::from);
         }
@@ -496,10 +507,6 @@ impl MixArchive {
         let Some(data) = self.entry_view(entry) else {
             return Ok(None);
         };
-        #[cfg(any(
-            all(any(test, feature = "test-support"), feature = "wasm"),
-            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-        ))]
         if let MixBytes::External(external) = &data.bytes {
             let mut archive = Self::external_nested(external, &data)?;
             archive.container_path.clone_from(&self.container_path);
@@ -846,6 +853,29 @@ pub mod test_support {
 #[cfg(all(test, tests_assets))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_encrypted_archive_reads_an_entry_at_a_time() {
+        use crate::util::content_crypt::testing::{install_xor, seal};
+        install_xor();
+        let inner = test_support::make_new_format_mix_bytes(&[("inner.ini", b"[X]\nY=1\n")]);
+        let big = vec![7u8; 5000];
+        let plain = test_support::make_new_format_mix_bytes(&[
+            ("rules.ini", b"[General]\n"),
+            ("big.shp", &big),
+            ("nested.mix", &inner),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("expandmd97.mix");
+        std::fs::write(&path, seal(&plain, 1024, 0x33)).unwrap();
+        let archive = MixArchive::load(&path).unwrap();
+        assert_eq!(archive.get_by_name("rules.ini"), Some(&b"[General]\n"[..]));
+        assert_eq!(archive.get_by_name("big.shp"), Some(&big[..]));
+        assert_eq!(archive.get_shared_by_id(mix_hash("big.shp")).as_deref(), Some(&big[..]));
+        let nested = archive.nested_archive_by_id(mix_hash("nested.mix")).unwrap().unwrap();
+        assert_eq!(nested.get_by_name("inner.ini"), Some(&b"[X]\nY=1\n"[..]));
+        assert_eq!(archive.container_path(), Some(path.as_path()));
+    }
 
     #[test]
     fn encrypted_index_discards_each_rsa_blocks_high_byte() {

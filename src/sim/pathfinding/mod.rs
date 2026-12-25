@@ -7,6 +7,9 @@
 //! - Part of sim/ — depends on map/ (terrain, resolved_terrain).
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+mod blockers;
+pub use blockers::{BlockerNeighborCounts, BlockerSource, BlockerView};
+
 // Core A* algorithm, PathGrid, PathCell
 mod core;
 // Search scratch shared by the cell A* and the zone precheck

@@ -1402,15 +1402,7 @@ fn parallel_reservation_survives_product_expiry_and_state_roundtrip() {
         !ai_limit_holds(&f, second),
         "pointer expiry does not release the reservation"
     );
-    crate::sim::production::validate_restored_factory_state(
-        &f.sim.substrate.entities,
-        &f.sim.substrate.slave_managers,
-        &f.sim.substrate.spawn_managers,
-        &f.sim.interner,
-        &f.sim.production,
-        &f.rules,
-    )
-    .unwrap();
+    f.sim.validate_restored_factory_state(&f.rules).unwrap();
     let saved = serde_json::to_string(f.sim.houses[&f.owner].ai_production()).unwrap();
     let state_hash = f.sim.state_hash();
     {

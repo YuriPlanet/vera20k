@@ -32,7 +32,6 @@ use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::destruction_effects::admit_death_anim;
 use crate::sim::combat::destruction_effects::ares_set_make_inf_owner;
 use crate::sim::combat::destruction_effects::dropped_bomb_water_death_location;
-use crate::sim::combat::destruction_effects::emit_death_anim;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -57,7 +56,6 @@ use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
@@ -149,7 +147,7 @@ pub struct InfantryDeathPostlude {
 impl InfantryDeathPostlude {
     /// The arm's anim: `AnimClass(type, &Location, 0, 1, 0x600, 0, 0)`
     /// inline (e.g. InfDeath 3 at `0x00518693`, 9 at `0x00518A8B`), the
-    /// death producers' constructor ([`Simulation::emit_death_anim`]); then
+    /// death producers' constructor (the shared death animation receiver); then
     /// UnInit for an anim arm (`0x005185F1`, the `Crashable=` test, then
     /// `0x00518B9A`, or `0x0051861D` after a refused Crash) and for an
     /// InfDeath with neither anim nor sequence.
@@ -171,59 +169,13 @@ impl InfantryDeathPostlude {
             AresMakeInfTail, DeathAnimFollowUp, DeathAnimSpawn,
         };
         if matches!(self.recipe, ReceiverDeathRecipe::WaterSplash) {
-            emit_death_anim(
-                world.object_placement_scope_depth(),
-                &mut world.substrate,
-                &mut world.interner,
-                &mut world.terrain_objects,
-                &world.ore_growth_config,
-                &mut world.ore_growth_state,
-                &world.session,
-                &mut world.scenario_rng,
-                &mut world.native_unique_ids,
-                &mut world.lifecycle_test_events,
-                &world.receiver_fixture,
-                &mut world.sound_events,
-                &mut world.projectiles,
-                &mut world.waves,
-                &mut world.houses,
-                &world.effect_anims,
-                &mut world.map.resolved_terrain,
-                &world.map.shared_cell_dummy,
-                &mut world.map.overlay_grid,
-                &mut world.map.smudge_grid,
-                &mut world.dirty_cells,
-                &mut world.alpha_shapes,
-                rules,
+            world.death_animations(rules).emit(
                 &mut effects.explosion_effects,
                 &rules.general.wake.name,
                 DeathAnimSpawn::at(self.location, 0),
             );
             if let Some(splash) = rules.combat_damage.splash_list.first() {
-                emit_death_anim(
-                    world.object_placement_scope_depth(),
-                    &mut world.substrate,
-                    &mut world.interner,
-                    &mut world.terrain_objects,
-                    &world.ore_growth_config,
-                    &mut world.ore_growth_state,
-                    &world.session,
-                    &mut world.scenario_rng,
-                    &mut world.native_unique_ids,
-                    &mut world.lifecycle_test_events,
-                    &world.receiver_fixture,
-                    &mut world.sound_events,
-                    &mut world.projectiles,
-                    &mut world.waves,
-                    &mut world.houses,
-                    &world.effect_anims,
-                    &mut world.map.resolved_terrain,
-                    &world.map.shared_cell_dummy,
-                    &mut world.map.overlay_grid,
-                    &mut world.map.smudge_grid,
-                    &mut world.dirty_cells,
-                    &mut world.alpha_shapes,
-                    rules,
+                world.death_animations(rules).emit(
                     &mut effects.explosion_effects,
                     splash,
                     DeathAnimSpawn::at(
@@ -299,30 +251,7 @@ impl InfantryDeathPostlude {
         if rules.ares()
             && let ReceiverDeathRecipe::AresInfDeathAnim(name) = &self.recipe
         {
-            emit_death_anim(
-                world.object_placement_scope_depth(),
-                &mut world.substrate,
-                &mut world.interner,
-                &mut world.terrain_objects,
-                &world.ore_growth_config,
-                &mut world.ore_growth_state,
-                &world.session,
-                &mut world.scenario_rng,
-                &mut world.native_unique_ids,
-                &mut world.lifecycle_test_events,
-                &world.receiver_fixture,
-                &mut world.sound_events,
-                &mut world.projectiles,
-                &mut world.waves,
-                &mut world.houses,
-                &world.effect_anims,
-                &mut world.map.resolved_terrain,
-                &world.map.shared_cell_dummy,
-                &mut world.map.overlay_grid,
-                &mut world.map.smudge_grid,
-                &mut world.dirty_cells,
-                &mut world.alpha_shapes,
-                rules,
+            world.death_animations(rules).emit(
                 &mut effects.explosion_effects,
                 name,
                 DeathAnimSpawn {
@@ -339,30 +268,7 @@ impl InfantryDeathPostlude {
         if let Some((inf_death, follow_up)) = anim
             && let Some(name) = rules.general.infantry_death_anim(inf_death)
         {
-            emit_death_anim(
-                world.object_placement_scope_depth(),
-                &mut world.substrate,
-                &mut world.interner,
-                &mut world.terrain_objects,
-                &world.ore_growth_config,
-                &mut world.ore_growth_state,
-                &world.session,
-                &mut world.scenario_rng,
-                &mut world.native_unique_ids,
-                &mut world.lifecycle_test_events,
-                &world.receiver_fixture,
-                &mut world.sound_events,
-                &mut world.projectiles,
-                &mut world.waves,
-                &mut world.houses,
-                &world.effect_anims,
-                &mut world.map.resolved_terrain,
-                &world.map.shared_cell_dummy,
-                &mut world.map.overlay_grid,
-                &mut world.map.smudge_grid,
-                &mut world.dirty_cells,
-                &mut world.alpha_shapes,
-                rules,
+            world.death_animations(rules).emit(
                 &mut effects.explosion_effects,
                 name,
                 DeathAnimSpawn {
@@ -450,7 +356,6 @@ fn emit_inline_virus_particle(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     expiry_listeners: &mut ExpiryListeners,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
@@ -481,7 +386,6 @@ fn emit_inline_virus_particle(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         houses,
         resolved_terrain,
         shared_cell_dummy,
@@ -542,9 +446,7 @@ fn emit_inline_virus_particle(
             native_unique_ids_slot,
             lifecycle_test_events,
             projectiles,
-            waves,
             resolved_terrain.as_ref(),
-            smudge_grid_slot.as_ref(),
             alpha_shapes,
             kind,
             glam::IVec3::new(location.x, location.y, location.z),
@@ -557,9 +459,7 @@ fn emit_inline_virus_particle(
         &mut *fog,
         &mut *sounds,
         &mut *projectiles,
-        &mut *waves,
         &mut *expiry_listeners,
-        smudge_grid_slot.as_ref(),
         &mut *alpha_shapes,
         anim,
     );
@@ -873,7 +773,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.houses,
                 &mut self.expiry_listeners,
                 &mut self.map.resolved_terrain,
@@ -944,7 +843,6 @@ impl Simulation {
                         &mut self.lifecycle_test_events,
                         &mut self.sound_events,
                         &mut self.projectiles,
-                        &mut self.waves,
                         &mut self.houses,
                         &mut self.expiry_listeners,
                         &mut self.map.resolved_terrain,
@@ -1195,7 +1093,6 @@ pub(crate) fn leave_dead_body(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
@@ -1235,7 +1132,6 @@ pub(crate) fn leave_dead_body(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         houses,
         resolved_terrain,
         shared_cell_dummy,
@@ -1582,7 +1478,6 @@ mod dead_body_tests {
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &mut sim.houses,
                 &mut sim.map.resolved_terrain,
                 &sim.map.shared_cell_dummy,

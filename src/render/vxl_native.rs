@@ -10,7 +10,7 @@
 //! (leaf table `0x00846840`).
 //!
 //! The flag's state across draws, and the image caches that keep what a
-//! miss rendered, are [`crate::render::voxel_image_cache`]'s; a draw takes
+//! miss rendered, are the voxel image cache's; a draw takes
 //! the style through `VxlRenderParams::use_buffer`. Native also keeps the
 //! colour buffer (0xB2FF78), depth map and the previous draw's crop rect
 //! (0xB2FB60..6C, stored by 754510 at `0x007546A1` and by 7542F0) across
@@ -1047,7 +1047,7 @@ impl PreparedDraw {
     }
 }
 
-#[cfg(all(test, tests_render_s_z))]
+#[cfg(all(test, tests_render_voxel))]
 mod tests {
     use super::*;
     use serde_json::Value;
@@ -1407,12 +1407,11 @@ mod tests {
         assert_eq!(controls.len(), 22);
         for row in controls {
             let label = row["name"].as_str().unwrap();
-            let velocity =
-                crate::sim::projectile::ProjectileVelocity::from_native(std::array::from_fn(|i| {
-                    crate::util::native_x87::NativeF64Bits::from_bits(
-                        u64::from_str_radix(row["velocity_bits"][i].as_str().unwrap(), 16).unwrap(),
-                    )
-                }));
+            let velocity = std::array::from_fn(|i| {
+                crate::util::native_x87::NativeF64Bits::from_bits(
+                    u64::from_str_radix(row["velocity_bits"][i].as_str().unwrap(), 16).unwrap(),
+                )
+            });
             let [heading, pitch] = super::super::projectile_voxel_angles(velocity).unwrap();
             assert_eq!(u64::from(heading), row["heading_word"], "{label} heading");
             assert_eq!(u64::from(pitch), row["pitch_word"], "{label} pitch");

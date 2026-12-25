@@ -93,9 +93,9 @@ impl std::hash::Hash for RadiationType {
         self.duration_multiple.hash(state);
         self.application_delay.hash(state);
         self.application_delay_building.hash(state);
-        // `RadBuildingDamageMaxCount` is retained but not hashed: Phobos
-        // reads the per-site counter and never increments it, so the value
-        // cannot change play and must not refuse a multiplayer start.
+        // `RadBuildingDamageMaxCount` is a later part of the rules digest
+        // (`RadiationTypeCatalog::building_damage_max_counts`), so rules that
+        // never set it keep the digest they had.
         self.level_max.hash(state);
         self.level_delay.hash(state);
         self.light_delay.hash(state);
@@ -188,6 +188,14 @@ impl RadiationTypeCatalog {
 
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.types.iter().map(|entry| entry.name.as_str())
+    }
+
+    /// The types that set their own `RadBuildingDamageMaxCount`, for the rules
+    /// digest.
+    pub(super) fn building_damage_max_counts(&self) -> impl Iterator<Item = (&str, i32)> {
+        self.types
+            .iter()
+            .filter_map(|entry| Some((entry.name(), entry.building_damage_max_count?)))
     }
 
     /// Native case-insensitive lookup retaining the first spelling. The

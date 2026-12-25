@@ -1,0 +1,32 @@
+[package]
+name = "vera20k-sim-tracks"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Deterministic vehicle curve selection, geometry and retained track progress"
+publish = false
+build = "../../test_groups_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+[package.metadata.test-groups]
+sim-tracks = ["sim"]
+
+[features]
+test-support = []
+test-focus = []
+tests-sim-tracks = []
+
+[dependencies]
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

@@ -44,6 +44,7 @@ impl SceneFrame {
             spotlights: spotlights(at),
             psi_warnings_detected: psi_warnings_detected(at),
             planning: at
+                .options
                 .capture_planning
                 .then(|| at.sim.session().current_house())
                 .flatten()
@@ -60,7 +61,7 @@ impl SceneFrame {
 /// against the live objects at capture (including Ares visibility filtering
 /// and facing-frame selection).
 fn alpha_shapes(at: &Capture<'_>) -> Vec<crate::render::shroud_buffer::AlphaShapeDraw> {
-    let rules = at.rules();
+    let rules = at.rules;
     at.sim
         .alpha_shape_draws(rules)
         .filter_map(|shape| {
@@ -83,7 +84,7 @@ fn spotlights(at: &Capture<'_>) -> HashMap<u64, crate::sim::world::BuildingSpotl
         .filter_map(|id| {
             Some((
                 id,
-                sim.building_spotlight(id, at.player_viewer_id, at.rules())?,
+                sim.building_spotlight(id, at.player_viewer_id, at.rules)?,
             ))
         })
         .collect()
@@ -92,7 +93,7 @@ fn spotlights(at: &Capture<'_>) -> HashMap<u64, crate::sim::world::BuildingSpotl
 /// The PsiWarning anims (`AnimType.PsiWarning`) the local player detects.
 fn psi_warnings_detected(at: &Capture<'_>) -> HashSet<u64> {
     let sim = at.sim;
-    let rules = at.rules();
+    let rules = at.rules;
     let Some(viewer) = at.player_viewer_id else {
         return HashSet::new();
     };

@@ -504,7 +504,7 @@ fn an_advance_on_mobile_contacts_respects_alarms_and_regrouping() {
             assert_eq!(state.target_cell, (40, 10));
             assert_eq!(state.target, None);
             assert_eq!(
-                orders.groups.iter().map(Vec::len).sum::<usize>(),
+                orders.groups().iter().map(Vec::len).sum::<usize>(),
                 units.len()
             );
             assert!(
@@ -794,7 +794,7 @@ fn next_gen_new_crews_join_a_committed_wave_without_retreating() {
             &mut Vec::new(),
         );
         assert_eq!(state.wave.contains(&id), master.is_none());
-        assert_eq!(orders.groups.is_empty(), master.is_some());
+        assert_eq!(orders.groups().is_empty(), master.is_some());
     }
 }
 
@@ -888,7 +888,7 @@ fn next_gen_final_plan_keeps_payable_fighters_and_discards_rebuilding() {
         &mut orders,
         &mut Vec::new(),
     );
-    assert!(orders.groups.is_empty());
+    assert!(orders.groups().is_empty());
     assert_eq!(plan.infantry, [0]);
     assert!(plan.unit.is_empty());
 }
@@ -1114,7 +1114,7 @@ fn team_command_responder_dispatches_real_relief_force_while_keeping_home_guard(
     );
     // 65% cap of 10 tanks = 6 sent, 4 kept home as guard.
     assert_eq!(sent.len(), 6);
-    assert!(!orders.groups.is_empty());
+    assert!(!orders.groups().is_empty());
     // `keep_heading` recognizes TEAM_RELIEF orders so a routine regroup in the
     // opposite direction does not yank an outbound relief column around.
     let moving = Own {

@@ -17,6 +17,15 @@ pub enum SetupProfile {
     Wol,
 }
 impl SetupProfile {
+    /// Fresh network rooms use 60 TPS in place of YR's stock 45 TPS.
+    /// Apply this only to rules defaults, before reading any saved speed.
+    pub fn default_game_speed(self, rules_speed: i32) -> i32 {
+        match (self, rules_speed) {
+            (Self::Lan | Self::Wol, 1) => 0,
+            (_, speed) => speed,
+        }
+    }
+
     const fn section(self) -> &'static str {
         match self {
             Self::Skirmish => "Skirmish",
@@ -116,7 +125,7 @@ impl MultiplayerSetupSnapshot {
             profile,
             game_mode: defaults.game_mode,
             scenario_index: defaults.scenario_index,
-            game_speed: defaults.game_speed,
+            game_speed: profile.default_game_speed(defaults.game_speed),
             credits: defaults.credits,
             unit_count: defaults.unit_count,
             short_game: defaults.short_game,
@@ -307,6 +316,41 @@ mod tests {
             mcv_repacks: true,
             crates_appear: true,
             session: Default::default(),
+        }
+    }
+
+    #[test]
+    fn fresh_network_rooms_use_sixty_ticks_without_changing_skirmish_or_other_speeds() {
+        for profile in [SetupProfile::Lan, SetupProfile::Wol] {
+            let fresh = MultiplayerSetupSnapshot::from_global_defaults(defaults(), profile);
+            assert_eq!(
+                crate::net::lockstep::frame_rate_for_game_speed(fresh.game_speed),
+                60
+            );
+            for game_speed in [0, 2, 8] {
+                let rules = SkirmishGlobalDefaults {
+                    game_speed,
+                    ..defaults()
+                };
+                let room = read_setup_snapshot(b"", rules, profile).unwrap();
+                assert_eq!(room.game_speed, game_speed);
+            }
+        }
+        let solo = read_setup_snapshot(b"", defaults(), SetupProfile::Skirmish).unwrap();
+        assert_eq!(solo.game_speed, 1);
+    }
+
+    #[test]
+    fn saved_network_speeds_override_only_their_own_room_default() {
+        for (saved, other) in [
+            (SetupProfile::Lan, SetupProfile::Wol),
+            (SetupProfile::Wol, SetupProfile::Lan),
+        ] {
+            let input = format!("[{}]\nGameSpeed=1\n", saved.section());
+            let read =
+                |profile| read_setup_snapshot(input.as_bytes(), defaults(), profile).unwrap();
+            assert_eq!(read(saved).game_speed, 1);
+            assert_eq!(read(other).game_speed, 0);
         }
     }
 

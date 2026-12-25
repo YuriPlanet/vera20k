@@ -9,6 +9,40 @@ use crate::sim::building_art::set_building_anim_slot;
 use crate::sim::world::set_next_stable_object_id_for_test;
 
 #[test]
+fn parked_shield_state_roundtrips_and_hashes() {
+    let mut sim = Simulation::new();
+    let owner = sim.intern("Americans");
+    let type_ref = sim.intern("TEST");
+    let id = sim.substrate.allocate_stable_id();
+    let mut entity =
+        crate::sim::game_entity::GameEntity::test_default(id, "TEST", "Americans", 0, 0);
+    entity.set_owner_for_test(owner);
+    entity.set_type_ref_for_test(type_ref);
+    entity.set_saved_shield_for_test("TestShield", 40, 100);
+    sim.substrate.entities.insert(entity);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    let before = sim.state_hash();
+
+    let bytes = GameSnapshot::save(&sim, 0, 0, "parked-shield", 0);
+    let mut restored = GameSnapshot::load(&bytes)
+        .expect("parked shield snapshot")
+        .sim;
+    restored
+        .restore_after_snapshot_load()
+        .expect("restore parked shield");
+    let saved = restored
+        .substrate
+        .entities
+        .get(id)
+        .unwrap()
+        .saved_shield_for_test()
+        .expect("parked shield survives save/load");
+    assert_eq!(saved.type_name(), "TestShield");
+    assert_eq!(saved.hp(), 40);
+    assert_eq!(restored.state_hash(), before);
+}
+
+#[test]
 fn signed_actual_and_estimated_health_survive_save_restore_independently() {
     for (actual, estimated) in [(-7, 100_000), (100_000, -19), (i32::MIN, i32::MAX)] {
         let mut sim = Simulation::new();
@@ -1268,7 +1302,6 @@ fn gsi_04_15_active_tube_detachment_and_exact_z_roundtrip_hash() {
     let mut sim = Simulation::new();
     let entity_id = sim.substrate.allocate_stable_id();
     let mut entity = GameEntity::test_default(entity_id, "MTNK", "Americans", 5, 7);
-    entity.seldom.in_logic_vector.set_for_test(true);
     entity.position.set_z_for_test(3);
     entity.position.set_exact_z_leptons_for_test(Some(-37));
     entity.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
@@ -1292,7 +1325,7 @@ fn gsi_04_15_active_tube_detachment_and_exact_z_roundtrip_hash() {
         .set_cell_marked_for_test(false);
     sim.substrate
         .logic
-        .try_push(entity_id, crate::sim::world::ObjectKind::Entity)
+        .try_push_for_test(entity_id, crate::sim::world::ObjectKind::Entity)
         .expect("active TubeMovement fixture enters LogicClass order");
     // Native in-scenario load restarts Scenario RNG from Seed0; isolate
     // TubeMovement persistence on that same post-load cursor.

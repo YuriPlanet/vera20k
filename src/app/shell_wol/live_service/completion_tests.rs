@@ -507,7 +507,42 @@ fn spawned_exit_cleanup_handles_rematch_pending_abort_resume_and_quick_match() {
     let (mut service, _in, _out) = control_service(Some("m-watch"));
     service.spawned = true;
     service.spawned_watch = Some("m-watch".into());
+    service.was_spawned_watch = true;
     begin_spawned_exit_cleanup(&mut service, ExternalMatchResult::Quit, false, now);
     assert!(service.finishing.is_none());
     assert!(service.leaving.is_none());
+}
+
+#[test]
+fn kicked_spawned_watcher_stops_polling_and_retires_cleanly() {
+    let (mut service, input, _output) = control_service(None);
+    service.configure_spawned(
+        false,
+        RELAY_TIMEOUT,
+        "11111111-1111-1111-1111-111111111111".into(),
+        true,
+        "m-watch",
+    );
+    assert_eq!(service.spawned_watch(), Some("m-watch"));
+    assert!(service.was_spawned_watch());
+
+    // Receiving `watch_kicked` clears `spawned_watch` while retaining `was_spawned_watch`
+    // and instructing the worker to stop polling `/v1/events`.
+    service.clear_watching();
+    assert_eq!(service.spawned_watch(), None);
+    assert!(service.was_spawned_watch());
+    assert!(matches!(input.try_recv(), Ok(http::Request::StopWatch)));
+
+    // Even after `clear_watching()`, a kicked spawned watcher must never send
+    // player commands (e.g., `leave` or `finish`).
+    service.command("leave", json!({}));
+    assert!(input.try_recv().is_err());
+
+    // Retiring the kicked spawned watcher stops the worker immediately without
+    // sending `finish`, `leave`, or `logout`.
+    let stopping = Arc::clone(&service.stopping);
+    let mut cleanup = OnlineCleanup::default();
+    cleanup.retire(service, Instant::now());
+    assert!(stopping.load(Ordering::Acquire));
+    assert!(input.try_recv().is_err());
 }

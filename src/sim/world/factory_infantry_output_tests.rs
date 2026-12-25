@@ -43,6 +43,7 @@ use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use serde_json::{Value, json};
 
+use crate::sim::vision_fixtures::FogStateFixtures;
 const TICK_MS: u32 = 67;
 
 fn ground_command_corpus() -> &'static Value {
@@ -585,7 +586,7 @@ fn ground_command_fixture(
         assert_eq!(target_status.cell_marked(), ambient["marked"] != 0);
         assert_eq!(target_status.on_bridge(), ambient["on_bridge"] != 0);
         assert_eq!(
-            target_actor.seldom.in_logic_vector.is_member(),
+            sim.in_logic_vector(target_actor.stable_id()),
             ambient["logic_registered"] != 0
         );
         assert_eq!(
@@ -1923,7 +1924,7 @@ fn joined_two_paid_gi(route: OutputRoute) {
             if view.complete_object().is_some() && progress.completed_frame.is_none() {
                 progress.completed_frame = Some(frame);
                 let (entity, status) = sim.substrate.entities.get_with_status(held).unwrap();
-                assert!(status.in_limbo() && !entity.seldom.in_logic_vector.is_member());
+                assert!(status.in_limbo() && !sim.in_logic_vector(entity.stable_id()));
                 assert!(
                     !pending_command_snapshot(&sim.substrate.entities, &sim.session, &sim.houses, &sim.pending_commands, &sim.local_commands).iter().any(|command| {
                         matches!(&command.payload, Command::SynchronizedRecord { record } if crate::sim::command::PlaceRecord::decode(record).is_some())
@@ -1936,13 +1937,13 @@ fn joined_two_paid_gi(route: OutputRoute) {
             let (entity, entity_hot) = sim.substrate.entities.get_with_hot(progress.id).unwrap();
             let status = entity_hot.status();
             if status.in_limbo() {
-                assert!(!entity.seldom.in_logic_vector.is_member() && !status.cell_marked());
+                assert!(!sim.in_logic_vector(entity.stable_id()) && !status.cell_marked());
                 continue;
             }
             let golden = &native_products[index];
             let state = local_state(&sim, progress.id);
             let context = format!("{route:?} GI[{index}]={} frame={frame}", progress.id);
-            assert!(status.cell_marked() && entity.seldom.in_logic_vector.is_member());
+            assert!(status.cell_marked() && sim.in_logic_vector(entity.stable_id()));
             assert!(sim.substrate.occupancy.contains_entity(
                 entity.position.rx(),
                 entity.position.ry(),

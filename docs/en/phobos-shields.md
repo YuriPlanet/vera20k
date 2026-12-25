@@ -181,16 +181,25 @@ power clears both states.
 `ShieldClass::ConvertCheck` runs when the same object changes type. A shield
 whose old type allows `AllowTransfer.Convert` (falling back to
 `AllowTransfer.Get(Attached)`) survives with its points, type and timers
-unchanged. Otherwise the shield adopts the destination's `ShieldType=` entry,
-scales its points by the two `Strength` values and rescales or restarts the
-recovery timer; a destination with no shield entry drops the shield.
+unchanged. Otherwise, if the destination has a `ShieldType=` entry, the shield
+adopts it, scales its points by the two `Strength` values and rescales or
+restarts the recovery timer. A destination with no shield entry parks the old
+shield on the object without recovery; a later conversion to a shielded
+type restores it through the same `AllowTransfer.Convert` decision (returning
+to its original type keeps its points and type, while a different destination
+shield type either keeps the old type or retypes and rescales). `Attached` is true for a shield
+applied by `Shield.AttachTypes` and false for an innate `ShieldType=`, which is
+the default `AllowTransfer` answer.
 
 `ShieldClass::SyncShieldToAnother` also runs on `DeploysInto` and
 `UndeploysInto`. The receiving unit or building takes the source shield's
-type and full state; `ConvertCheck` on the new object then keeps that type
-when `AllowTransfer` admits the move, or retypes/deletes it by the
-destination's own `ShieldType` as above. The source Building drops its shield;
-the source Unit is uninitialized immediately after.
+type and full state when it has a shield entry; `AllowTransfer` decides whether
+the source type is kept or the shield is retyped by the destination's own
+`ShieldType` as above. That decision uses the receiving shield's existing
+`Attached` flag (false when the receiver had no shield); the source's
+`Attached` is copied only afterward. A destination with no shield entry parks
+the source shield until a later conversion restores it. The source Building
+drops its shield; the source Unit is uninitialized immediately after.
 
 ## Targeting and threat
 
@@ -202,6 +211,12 @@ warhead does not satisfy `CanBePenetrated`; otherwise the techno's own armour
 stands. VERA applies the same substitution in greatest-threat scoring,
 passive acquisition, auto-target engagement, retaliation and the
 primary/secondary `Verses` choice of `CanFire`.
+
+A negative-damage weapon treats a target whose health is full but which has an
+active, damaged shield as healable/repairable in `GetFireError`, cursor action
+and greatest-threat selection when the selected warhead cannot penetrate that
+shield. `Shield.Penetrate` (and a matching `Shield.Penetrate.Types`) skips the
+shield health check and returns to the techno's own health ratio.
 
 ## Where VERA20K owns it
 
@@ -221,9 +236,10 @@ primary/secondary `Verses` choice of `CanFire`.
   bodies, bucketed for the viewer as `ApplyCustomTintValues` does and gated by
   `Tint.VisibleToHouses`.
 
-The shield state is saved, hashed under `phobos-shield-v1`, and a save records
-the build capability. A catalog without a bound entry leaves the object
-shield-less.
+The shield state is saved, with active shields hashed under
+`phobos-shield-v1` and parked shields under `phobos-shield-saved-v1`; a save
+records the build capability. A catalog without a bound entry leaves the
+object shield-less.
 
 ## Residuals
 

@@ -7,7 +7,6 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::projectile::{ProjectileCoord, ProjectilePayload, ProjectileTarget};
 use crate::sim::world::command_schedule::take_due_commands;
 use crate::sim::world::sim_object_admission::admit_projectile;
-use crate::sim::world::sim_object_admission::debug_assert_logic_membership_consistent;
 
 fn consequence_rules() -> RuleSet {
     let mut rules = RuleSet::from_ini(&IniFile::from_str(
@@ -83,18 +82,7 @@ fn delivered_ids(sim: &Simulation) -> Vec<u64> {
     let live = sim.live_object_order_snapshot();
     let selected: Vec<_> = live.into_iter().filter(|id| ids.contains(id)).collect();
     assert_eq!(selected, ids);
-    debug_assert_logic_membership_consistent(
-        &sim.substrate.logic,
-        &sim.substrate.entities,
-        &sim.substrate.anims,
-        &sim.substrate.voxel_anims,
-        &sim.substrate.spotlights,
-        &sim.substrate.particle_systems,
-        &sim.terrain_objects,
-        &sim.projectiles,
-        &sim.waves,
-        sim.map.smudge_grid.as_ref(),
-    );
+    sim.object_stores_for_test().debug_assert_membership();
     ids
 }
 
@@ -258,14 +246,11 @@ fn immediate_bullet_commits_before_return_with_its_original_sound_order() {
     spawn.payload = ProjectilePayload::new(40, sim.interner.intern("AP"), None, false);
     admit_projectile(
         &mut sim.substrate,
-        &mut sim.terrain_objects,
         &mut sim.lifecycle_outputs,
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         sim.map.resolved_terrain.as_ref(),
         &sim.map.shared_cell_dummy,
-        sim.map.smudge_grid.as_ref(),
         sim.session.binary_frame(),
         projectile,
         spawn,

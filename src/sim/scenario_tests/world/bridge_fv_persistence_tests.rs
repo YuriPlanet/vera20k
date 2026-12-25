@@ -34,15 +34,15 @@ fn authority(sim: &Simulation, source: u64, expected_load: bool) -> Value {
                     .arm_timer_mut_for_test()
                     .start(sim.test_parts().session.binary_frame() as i32, 0);
             }
-            json!({"state":bullet,"in_logic":bullet.in_logic_vector()})
+            json!({"state":bullet,"in_logic":sim.in_logic_vector(bullet.id())})
         })
         .collect();
     json!({
         "actor":actor,"actor_hot":crate::util::sha256::sha256_hex(&save_codec::serialize(&crate::sim::game_entity::GameEntityWireRef::from_parts(&actor, hot)).unwrap()),
-        "actor_in_logic":actor.seldom.in_logic_vector.is_member(),
+        "actor_in_logic":sim.in_logic_vector(actor.stable_id()),
         "bullets":bullets,
         "anims":sim.test_parts().substrate.anims.iter().map(|(_, anim)|
-            json!({"state":anim,"in_logic":anim.in_logic_vector(),
+            json!({"state":anim,"in_logic":sim.in_logic_vector(anim.stable_id()),
                 "building_slot":anim.building_slot(),"damage_fire_slot":anim.damage_fire_slot()})
         ).collect::<Vec<_>>(),
         "logic":sim.test_parts().substrate.logic.snapshot(),"display":sim.test_parts().substrate.display,

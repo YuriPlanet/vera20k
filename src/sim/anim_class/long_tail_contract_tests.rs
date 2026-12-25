@@ -17,6 +17,7 @@ fn forced_translucency_reads_double_thick_and_falls_through() {
         end_frame: 10,
         explicit_translucency,
         instance_ramp,
+        phobos_translucency: None,
     };
     for (double_thick, explicit, ramp, expected) in [
         (false, 0, 0, (true, 4)),
@@ -52,6 +53,7 @@ fn instance_ramp_bands_draw_at_25_then_50_then_not_at_all() {
             end_frame: 10,
             explicit_translucency: 0,
             instance_ramp,
+            phobos_translucency: None,
         });
         assert_eq!(
             (result.draw, result.flags),
@@ -78,6 +80,7 @@ fn translucent_ramp_takes_75_percent_at_three_fifths() {
             end_frame: 15,
             explicit_translucency: 0,
             instance_ramp: 0,
+            phobos_translucency: None,
         });
         assert_eq!(
             (result.draw, result.flags),
@@ -111,9 +114,46 @@ fn only_exact_fixed_translucency_values_select_a_stage() {
                 end_frame: 10,
                 explicit_translucency,
                 instance_ramp: 0,
+                phobos_translucency: None,
             }),
             AnimTranslucencyResult { draw: true, flags },
             "Translucency={explicit_translucency}"
+        );
+    }
+}
+
+#[test]
+fn phobos_translucency_level_overrides_stock_translucency_and_respects_fade_ramp() {
+    let input = |phobos_translucency, instance_ramp, explicit_translucency| AnimTranslucencyInput {
+        base_flags: 0,
+        forced_translucent: false,
+        double_thick: false,
+        translucency_detail_level: 0,
+        game_detail_level: 2,
+        translucent_ramp: false,
+        current_frame: 0,
+        end_frame: 10,
+        explicit_translucency,
+        instance_ramp,
+        phobos_translucency: Some(phobos_translucency),
+    };
+    for (level, ramp, expected) in [
+        (25, 0, (true, 2)),
+        (50, 0, (true, 4)),
+        (75, 0, (true, 6)),
+        (75, 14, (true, 6)),
+        (75, 15, (false, 0)),
+        (0, 0, (true, 0)),
+        (0, 5, (true, 2)),
+        (0, 6, (true, 4)),
+        (0, 15, (true, 4)),
+        (0, 16, (false, 0)),
+    ] {
+        let result = anim_translucency_selection(input(level, ramp, 75));
+        assert_eq!(
+            (result.draw, result.flags),
+            expected,
+            "level {level}, ramp {ramp}"
         );
     }
 }

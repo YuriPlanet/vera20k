@@ -385,12 +385,7 @@ fn area_guard_uses_pending_selection_array_before_simulation_membership_commits(
         pending_order, sorted,
         "the native witness distinguishes selection and storage order"
     );
-    assert!(
-        f.sim
-            .entities()
-            .values()
-            .all(|actor| !actor.seldom.selection.is_selected())
-    );
+    assert!(f.sim.entities().selected_ids().next().is_none());
     let selected = selected_stable_ids_in_order(Some(&f.sim), Some(&f.rules), &pending_order, true);
     assert_eq!(selected, pending_order);
     let owner = f.sim.session().current_house().unwrap();
@@ -421,10 +416,7 @@ fn area_guard_uses_pending_selection_array_before_simulation_membership_commits(
         .collect();
     assert_eq!(guard_ids, native_ids);
     assert!(
-        f.sim
-            .entities()
-            .values()
-            .all(|actor| !actor.seldom.selection.is_selected()),
+        f.sim.entities().selected_ids().next().is_none(),
         "issuing Guard never commits selection"
     );
 }

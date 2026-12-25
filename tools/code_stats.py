@@ -94,6 +94,7 @@ SUBSYSTEM_CATALOG: dict[str, tuple[str, str]] = {
     "platform/android": ("Android Native Bridge", "Networking & Platform"),
     "integrations/launcher": ("Desktop Launcher (Tauri)", "Networking & Platform"),
     "util": ("Core Utilities & Math", "Foundation & Tooling"),
+    "values": ("Shared Values & Vocabulary", "Foundation & Tooling"),
     "architecture_guards": ("Architecture & Ownership Guards", "Foundation & Tooling"),
     "tools/verification": ("Verification & Compatibility Tools", "Foundation & Tooling"),
 }
@@ -324,7 +325,7 @@ def subsystem_of(rel_path: str) -> str:
             return "assets"
         if top in ("headless_scenario", "play_cli", "skirmish_launch"):
             return "headless-and-cli"
-        if top in ("render", "ui", "net", "util", "audio", "i18n", "architecture_guards"):
+        if top in ("render", "ui", "net", "util", "values", "audio", "i18n", "architecture_guards"):
             return top
         return "client/entry"
     if root == "crates":

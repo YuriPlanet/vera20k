@@ -309,7 +309,7 @@ fn default_trailer_spawn_delay() -> i32 {
 /// Phobos `ValueableVector<AnimTypeClass*>` over its comma-only `strtok_s`:
 /// an absent or empty value leaves the list empty, and every token that is not
 /// a none marker is kept for the anim lookup.
-fn read_anim_name_list(section: &IniSection, key: &str) -> Option<Vec<String>> {
+pub(crate) fn read_anim_name_list(section: &IniSection, key: &str) -> Option<Vec<String>> {
     section.read_list(key, 0x800).map(|tokens| {
         tokens
             .into_iter()
@@ -499,7 +499,10 @@ mod tests {
         for value in ["", "<DeFaUlT>"] {
             let ini = section(&format!("[RESET]\nDuration=75\nSplashAnims={value}\n"));
             let vat = VoxelAnimType::from_ini_section("RESET", ini.section("RESET").unwrap());
-            assert!(vat.splash_anims.is_none(), "use the global list for {value:?}");
+            assert!(
+                vat.splash_anims.is_none(),
+                "use the global list for {value:?}"
+            );
         }
     }
 }

@@ -2,12 +2,15 @@
 //! the follow-up shot, the strafe run and the exit. States 0, 1 and 3 (the
 //! fire-location search and the approach) live in `world::aircraft_attack`.
 //!
-//! Each state is a pure function over plain facts and a host that performs
-//! every effect where the original performs it, so the order of queries,
-//! shots, destinations and Scenario draws is native:
-//! - [`strike_visit`], states 4..9, runs through the receiver, where VERA's
-//!   FireAt lives (`combat::aircraft_release`);
-//! - [`exit_visit`], state 10, runs in the world's dispatch host.
+//! Each state is pure over plain facts, so the order of queries, shots,
+//! destinations and Scenario draws is native wherever it runs:
+//! - states 4..9 name what their visit does: whether it turns to its target
+//!   ([`strike_aims`]), the questions it asks (GetFireError, then IsClose if
+//!   [`strike_asks_close`]), its effects in order ([`strike_acts`]) and its
+//!   writes ([`strike_visit`]). The receiver runs them, where VERA's FireAt
+//!   lives (`combat::aircraft_release`);
+//! - state 10, [`exit_visit`], asks a host that performs each effect where
+//!   the original does, in the world's dispatch.
 //!
 //! Both run inside the aircraft's own dispatch.
 //!
@@ -76,7 +79,7 @@ pub(crate) struct StrikeFacts {
     /// Target `+0x2B4` is non-NULL.
     pub target: bool,
     /// Ammo `+0x2FC` as the visit opens; -1 is unlimited. The reads after a
-    /// shot ask [`StrikeHost::ammo`].
+    /// shot are [`StrikeSeen::ammo`].
     pub ammo: i32,
     /// IFlyControl `+0x18` (`0x0041B7F0`): weapon 0 fires a projectile with
     /// `ROT<=1` and no `Inviso=` (`combat_weapon::aircraft_strafes`).
@@ -99,36 +102,45 @@ pub(crate) struct StrikeFacts {
     pub charge_follow_up: bool,
 }
 
-/// What a strike visit asks and does, each where the original does it.
-pub(crate) trait StrikeHost {
-    /// `vt+0x3C0(Target, vt+0x2E4 SelectWeapon(Target), 1)`.
-    fn fire_error(&mut self) -> FireError;
-    /// `vt+0x3AC` (`0x006F7780`): InRange with SelectWeapon's slot.
-    fn is_close(&mut self) -> bool;
-    /// PrimaryFacing `+0x388` and SecondaryFacing `+0x3A0` Set(DirTo(Target)).
-    fn face_target(&mut self);
-    /// State 4's release (`0x00418403..0x004184BD`): `+0x6C8` pending, the
-    /// burst loop re-reading SelectWeapon's Burst, then the Scatter.
-    fn release(&mut self);
-    /// VERA (Fix Original Gameplay Bugs): state 5's charge, the `+0x6C8`
-    /// pending round state 4 sets (`0x0041840E`). Returns whether one was
-    /// already pending, which the release before it charged.
-    fn mark_release(&mut self) -> bool;
-    /// `vt+0x3CC FireAt(Target, SelectWeapon(Target))`, once.
-    fn fire_at(&mut self);
-    /// `CellClass::Scatter_Objects(&Location, 1, 0, 0)` on the target's cell.
-    fn scatter(&mut self);
-    /// `vt+0x480 Assign_Destination(Target, 1)`.
-    fn assign_target_destination(&mut self);
+/// What a strike visit does after its questions, each where the original
+/// does it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StrikeAct {
     /// `vt+0x45C Uncloak(0)`.
-    fn uncloak(&mut self);
+    Uncloak,
+    /// State 4's release (`0x00418403..0x004184BD`): `+0x6C8` pending, then
+    /// the burst loop re-reading SelectWeapon's Burst.
+    Release,
+    /// VERA (Fix Original Gameplay Bugs): state 5's charge, the `+0x6C8`
+    /// pending round state 4 sets (`0x0041840E`). It sees whether one was
+    /// already pending ([`StrikeSeen::pending`]), which the release before it
+    /// charged.
+    MarkRelease,
+    /// `vt+0x3CC FireAt(Target, SelectWeapon(Target))`, once.
+    FireAt,
+    /// `CellClass::Scatter_Objects(&Location, 1, 0, 0)` on the target's cell.
+    Scatter,
+    /// `vt+0x480 Assign_Destination(Target, 1)`.
+    AssignTarget,
     /// `0x00418D1D`: `ftol(MissionControl[Mission].Rate * 900)` plus Scenario
-    /// `RandomRanged(0, 2)`.
-    fn epilogue(&mut self) -> i32;
-    /// Ammo `+0x2FC` as it stands after a shot, which states 4 and 5 read
+    /// `RandomRanged(0, 2)`, the delay [`StrikeSeen::epilogue`].
+    Epilogue,
+}
+
+/// What a strike visit's questions and acts answered; each field holds its
+/// default where the visit did not ask.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct StrikeSeen {
+    /// `vt+0x3AC` (`0x006F7780`), asked by [`strike_asks_close`].
+    pub close: bool,
+    /// [`StrikeAct::MarkRelease`] found a round already pending.
+    pub pending: bool,
+    /// [`StrikeAct::Epilogue`]'s delay.
+    pub epilogue: i32,
+    /// Ammo `+0x2FC` as it stands after the acts, which states 4 and 5 read
     /// again (`0x00418506`, `0x00418720`): Fire_At's passenger arm
     /// (Drop_Payload) spends one.
-    fn ammo(&mut self) -> i32;
+    pub ammo: i32,
 }
 
 /// `0x00418BC5`: a refused strafe shot polls next frame; at Ammo 0 the run
@@ -151,161 +163,129 @@ pub(crate) fn strike_leaves(state: u8, target: bool, ammo: i32) -> bool {
     !target || (state == 4 && ammo == 0)
 }
 
-/// States 4..9 (`0x004182A3`, `0x0041858C`, `0x0041879D`, `0x004188AC`,
-/// `0x004189BB`, `0x00418ACA`). The GetFireError switches are
+/// Whether the visit first turns to its target, PrimaryFacing `+0x388` and
+/// SecondaryFacing `+0x3A0` Set(DirTo(Target)): state 5 always, state 4
+/// unless it strafes (`0x004182D3..0x0041830C`: a strafer does not turn to
+/// aim).
+pub(crate) fn strike_aims(facts: &StrikeFacts) -> bool {
+    facts.state == 5 || (facts.state == 4 && !facts.strafe)
+}
+
+/// Whether the visit asks `vt+0x3AC` (`0x006F7780`, InRange with
+/// SelectWeapon's slot) after GetFireError answered `code`: with rounds left,
+/// states 4 and 5 on Facing and state 5 on its default arm.
+pub(crate) fn strike_asks_close(facts: &StrikeFacts, code: FireError) -> bool {
+    use FireError::{Cloaked, Facing, Ok, Rearm};
+    facts.ammo != 0
+        && match facts.state {
+            4 => code == Facing,
+            5 => !matches!(code, Ok | Rearm | Cloaked),
+            _ => false,
+        }
+}
+
+/// What the visit does once its questions are answered, in order. The
+/// GetFireError switches of states 4..9 are
 /// `0x00418D98`/`0x00418DB8`/`0x00418DD0`/`0x00418DE8`/`0x00418E00`/
 /// `0x00418E14`: states 4 and 5 act on codes 0, 2, 3 and 9 and take their
 /// default arm on 1, 4, 5, 6, 7, 8, 10 and 11; states 6..8 fire on 0, 2 and 9
 /// (8 first assigns the Target), state 9 on 0, 2, 8 and 9, and both poll on
 /// the rest.
-pub(crate) fn strike_visit(facts: &StrikeFacts, host: &mut impl StrikeHost) -> Visit {
-    use FireError::{Cloaked, Facing, Ok, Range, Rearm};
-    if !facts.target {
-        return Visit::to(10, 1);
-    }
-    if strike_leaves(facts.state, facts.target, facts.ammo) {
-        return Visit::to(10, 1);
-    }
-    match facts.state {
-        4 => {
-            // `0x004182D3..0x0041830C`: a strafer does not turn to aim.
-            if !facts.strafe {
-                host.face_target();
-            }
-            match host.fire_error() {
-                // `0x004184C2`: the suffix after the burst.
-                Ok => {
-                    host.release();
-                    if facts.strafe {
-                        Visit {
-                            state: 6,
-                            delay: facts.weapon0_rof,
-                            latch: Some(true),
-                        }
-                    } else if facts.fighter {
-                        Visit {
-                            state: if host.ammo() > 0 { 1 } else { 10 },
-                            delay: facts.weapon0_rof,
-                            latch: Some(true),
-                        }
-                    } else {
-                        Visit::to(5, 1)
-                    }
-                }
-                // `0x00418368`.
-                Facing => {
-                    if facts.ammo == 0 {
-                        return Visit::to(10, 1);
-                    }
-                    let state = if !host.is_close() || facts.strafe {
-                        1
-                    } else if facts.fighter || !facts.curley_shuffle {
-                        4
-                    } else {
-                        1
-                    };
-                    Visit::to(state, if facts.strafe { 45 } else { 1 })
-                }
-                Rearm => Visit::to(4, 1),
-                // `0x0041834C`.
-                Cloaked => {
-                    host.uncloak();
-                    Visit::to(4, 1)
-                }
-                // `0x00418544`.
-                _ => {
-                    if facts.ammo == 0 {
-                        Visit::to(10, 1)
-                    } else if facts.strafe {
-                        Visit::to(4, 1)
-                    } else {
-                        Visit::to(5, 1)
-                    }
-                }
-            }
-        }
-        // The follow-up shot of an aircraft that does not strafe.
-        5 => {
-            host.face_target();
-            let shuffle = if facts.curley_shuffle { 1 } else { 4 };
-            match host.fire_error() {
-                // `0x004186B6`: no pending ammo, so the shot is free. After
-                // state 4 refused (`0x00418544`), an aircraft whose target
-                // came into range in the frame between fires here and again
-                // on its next pass, two shots on `Ammo=1`. Fixed, a shot
-                // with rounds left charges one unless state 4's release
-                // already did, and state 1's entry spends it, as after a
-                // Fighter's own state-4 shot (`0x004184C2`). An unlimited or
-                // empty count (0 or less) has none to charge and plays as
-                // the original. A passenger aircraft's Fire_At drops its
-                // cargo instead (Drop_Payload spends Ammo itself); its round
-                // is charged too, as state 4's release charges it.
-                Ok => {
-                    let settle = facts.charge_follow_up && facts.ammo > 0 && !host.mark_release();
-                    host.fire_at();
-                    host.scatter();
-                    let state = if host.ammo() == 0 {
-                        10
-                    } else if settle {
-                        1
-                    } else {
-                        shuffle
-                    };
-                    Visit::to(state, host.epilogue())
-                }
-                // `0x00418634`.
-                Facing => {
-                    if facts.ammo == 0 {
-                        return Visit::to(10, host.epilogue());
-                    }
-                    let state = if host.is_close() && !facts.strafe {
-                        shuffle
-                    } else {
-                        1
-                    };
-                    if facts.strafe {
-                        Visit::to(state, 45)
-                    } else {
-                        Visit::to(state, host.epilogue())
-                    }
-                }
-                Rearm => Visit::to(5, host.epilogue()),
-                // `0x00418623`.
-                Cloaked => {
-                    host.uncloak();
-                    Visit::to(5, host.epilogue())
-                }
-                // `0x0041874E`.
-                _ => {
-                    if facts.ammo == 0 {
-                        return Visit::to(10, host.epilogue());
-                    }
-                    let state = if host.is_close() { shuffle } else { 1 };
-                    Visit::to(state, host.epilogue())
-                }
-            }
-        }
+pub(crate) fn strike_acts(facts: &StrikeFacts, code: FireError) -> &'static [StrikeAct] {
+    use FireError::{Cloaked, Facing, Ok, Range};
+    use StrikeAct::{AssignTarget, Epilogue, FireAt, MarkRelease, Release, Scatter, Uncloak};
+    match (facts.state, code) {
+        (4, Ok) => &[Release, Scatter],
+        // `0x0041834C`.
+        (4, Cloaked) => &[Uncloak],
+        // `0x004186B6`: no pending ammo, so the shot is free. After
+        // state 4 refused (`0x00418544`), an aircraft whose target
+        // came into range in the frame between fires here and again
+        // on its next pass, two shots on `Ammo=1`. Fixed, a shot
+        // with rounds left charges one unless state 4's release
+        // already did, and state 1's entry spends it, as after a
+        // Fighter's own state-4 shot (`0x004184C2`). An unlimited or
+        // empty count (0 or less) has none to charge and plays as
+        // the original. A passenger aircraft's Fire_At drops its
+        // cargo instead (Drop_Payload spends Ammo itself); its round
+        // is charged too, as state 4's release charges it.
+        (5, Ok) if charges_follow_up(facts) => &[MarkRelease, FireAt, Scatter, Epilogue],
+        (5, Ok) => &[FireAt, Scatter, Epilogue],
+        // `0x00418634`: a strafer waits 45 frames, with no epilogue.
+        (5, Facing) if facts.strafe && facts.ammo != 0 => &[],
+        // `0x00418623`.
+        (5, Cloaked) => &[Uncloak, Epilogue],
+        (5, _) => &[Epilogue],
         // The strafe run: one bomb each, flying on through the target.
-        6..=8 => {
-            match host.fire_error() {
-                Ok | Facing | Cloaked => {}
-                Range => host.assign_target_destination(),
-                _ => return strafe_poll(facts),
-            }
-            host.fire_at();
-            host.scatter();
-            host.assign_target_destination();
-            Visit::to(facts.state + 1, facts.weapon0_rof)
-        }
-        // `0x00418B1F`: the last bomb; state 3 consumes the pass's ammo.
-        9 => match host.fire_error() {
-            Ok | Facing | Range | Cloaked => {
-                host.fire_at();
-                host.scatter();
-                Visit::to(3, state9_delay(facts.weapon0_range, facts.speed))
-            }
-            _ => strafe_poll(facts),
+        (6..=8, Range) => &[AssignTarget, FireAt, Scatter, AssignTarget],
+        (6..=8, Ok | Facing | Cloaked) => &[FireAt, Scatter, AssignTarget],
+        // `0x00418B1F`: the last bomb.
+        (9, Ok | Facing | Range | Cloaked) => &[FireAt, Scatter],
+        _ => &[],
+    }
+}
+
+/// VERA (Fix Original Gameplay Bugs): state 5's shot has a round to charge.
+fn charges_follow_up(facts: &StrikeFacts) -> bool {
+    facts.charge_follow_up && facts.ammo > 0
+}
+
+/// The writes of states 4..9 (`0x004182A3`, `0x0041858C`, `0x0041879D`,
+/// `0x004188AC`, `0x004189BB`, `0x00418ACA`) with a Target: where the visit
+/// goes after GetFireError's `code` and what its questions and
+/// [`strike_acts`] answered.
+pub(crate) fn strike_visit(facts: &StrikeFacts, code: FireError, seen: &StrikeSeen) -> Visit {
+    use FireError::{Cloaked, Facing, Ok, Range, Rearm};
+    let shuffle = if facts.curley_shuffle { 1 } else { 4 };
+    match (facts.state, code) {
+        // `0x004184C2`: the suffix after the burst.
+        (4, Ok) if facts.strafe => Visit {
+            state: 6,
+            delay: facts.weapon0_rof,
+            latch: Some(true),
         },
+        (4, Ok) if facts.fighter => Visit {
+            state: if seen.ammo > 0 { 1 } else { 10 },
+            delay: facts.weapon0_rof,
+            latch: Some(true),
+        },
+        (4, Ok) => Visit::to(5, 1),
+        (4, Rearm | Cloaked) => Visit::to(4, 1),
+        // `0x00418368` (Facing) and `0x00418544`.
+        (4, _) if facts.ammo == 0 => Visit::to(10, 1),
+        (4, Facing) => {
+            let state = if !seen.close || facts.strafe {
+                1
+            } else if facts.fighter || !facts.curley_shuffle {
+                4
+            } else {
+                1
+            };
+            Visit::to(state, if facts.strafe { 45 } else { 1 })
+        }
+        (4, _) => Visit::to(if facts.strafe { 4 } else { 5 }, 1),
+        // The follow-up shot of an aircraft that does not strafe.
+        (5, Ok) => {
+            let state = if seen.ammo == 0 {
+                10
+            } else if charges_follow_up(facts) && !seen.pending {
+                1
+            } else {
+                shuffle
+            };
+            Visit::to(state, seen.epilogue)
+        }
+        (5, Rearm | Cloaked) => Visit::to(5, seen.epilogue),
+        // `0x00418634` (Facing) and `0x0041874E`.
+        (5, _) if facts.ammo == 0 => Visit::to(10, seen.epilogue),
+        (5, Facing) if facts.strafe => Visit::to(1, 45),
+        (5, _) => Visit::to(if seen.close { shuffle } else { 1 }, seen.epilogue),
+        (6..=8, Ok | Facing | Range | Cloaked) => Visit::to(facts.state + 1, facts.weapon0_rof),
+        // State 3 consumes the pass's ammo.
+        (9, Ok | Facing | Range | Cloaked) => {
+            Visit::to(3, state9_delay(facts.weapon0_range, facts.speed))
+        }
+        (6..=9, _) => strafe_poll(facts),
         _ => unreachable!("strike_visit runs states 4..9"),
     }
 }

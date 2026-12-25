@@ -186,6 +186,15 @@ pub struct CombatDamageDefaults {
     /// default `override`): how Psychedelic durations combine with the
     /// target's current berserk timer when no per-warhead value overrides it.
     pub psychedelic_stacking_mode: crate::rules::phobos_psychedelic::PsychedelicStackingMode,
+    /// Phobos `[CombatDamage] AnimDamage.DealtByInvoker=` (`Valueable<bool>`,
+    /// default false): animation damage is credited to the animation's invoker
+    /// (and that invoker's house when it is still known) when the animation
+    /// type does not override it.
+    pub anim_damage_dealt_by_invoker: bool,
+    /// Phobos `[CombatDamage] AnimDamage.ApplyFirepowerMult=` (`Valueable<bool>`,
+    /// default false): animation damage is multiplied by the invoker's current
+    /// firepower multiplier, once per animation loop or damage delay.
+    pub anim_damage_apply_firepower_mult: bool,
     /// `TiberiumExplosive=` (`RulesClass+0x17E5`, ReadBool over the current
     /// value at `0x0066CE7E`; constructor false). Stock UnitClass::
     /// Death_Explosion only sums a dead local with it; Ares 1004BD90 (hook
@@ -330,6 +339,12 @@ impl CombatDamageDefaults {
                     crate::rules::phobos_psychedelic::PsychedelicStackingMode::default(),
                 )
             }),
+            anim_damage_dealt_by_invoker: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_bool("AnimDamage.DealtByInvoker", false)
+            }),
+            anim_damage_apply_firepower_mult: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_bool("AnimDamage.ApplyFirepowerMult", false)
+            }),
             tiberium_explosive: crate::rules::ares_switch::ares_way()
                 && section.read_bool("TiberiumExplosive", false),
             ivan_warhead: None,
@@ -390,6 +405,8 @@ impl Default for CombatDamageDefaults {
             temporal_apply_multiplier: false,
             psychedelic_stacking_mode:
                 crate::rules::phobos_psychedelic::PsychedelicStackingMode::Override,
+            anim_damage_dealt_by_invoker: false,
+            anim_damage_apply_firepower_mult: false,
             tiberium_explosive: false,
             ivan_warhead: None,
             ivan_damage: 100,

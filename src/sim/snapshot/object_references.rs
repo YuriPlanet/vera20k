@@ -165,7 +165,7 @@ fn require_resolved_reference(
 /// stores whose objects the coordinate owners (`target_get_coords`,
 /// `nav_target_coordinate`) resolve.
 fn require_object_reference(
-    entity_ids: &BTreeSet<u64>,
+    entities: &EntityStore,
     terrain_objects: &BTreeMap<u64, crate::sim::terrain_object::TerrainObjectState>,
     source_registry: &'static str,
     source_id: u64,
@@ -173,7 +173,7 @@ fn require_object_reference(
     target_id: u64,
 ) -> Result<(), SnapshotRestoreError> {
     require_resolved_reference(
-        entity_ids.contains(&target_id) || terrain_objects.contains_key(&target_id),
+        entities.contains(target_id) || terrain_objects.contains_key(&target_id),
         source_registry,
         source_id,
         field,
@@ -208,26 +208,19 @@ pub(super) fn validate_passenger_size_tables(
     Ok(())
 }
 
-pub(super) fn restore_object_references(
-    sim: &mut Simulation,
-    identities: &BTreeMap<u64, &'static str>,
-) -> Result<(), SnapshotRestoreError> {
+pub(super) fn restore_object_references(sim: &mut Simulation) -> Result<(), SnapshotRestoreError> {
     use crate::sim::combat::TargetKind;
     use crate::sim::docking::bunker_link::BunkerLink;
     use crate::sim::projectile::ProjectileTarget;
 
-    let entity_ids: BTreeSet<u64> = sim.substrate.entities.keys_sorted().into_iter().collect();
-    let anim_ids: BTreeSet<u64> = sim.substrate.anims.iter().map(|(&id, _)| id).collect();
-    let particle_system_ids: BTreeSet<u64> = sim
-        .substrate
-        .particle_systems
-        .iter()
-        .map(|(&id, _)| id)
-        .collect();
+    let entities = &sim.substrate.entities;
+    let anims = &sim.substrate.anims;
+    let systems = &sim.substrate.particle_systems;
+    let mut stale_credit = Vec::new();
 
     if let Some(id) = sim.particle_systems().gas_cloud_system() {
         require_resolved_reference(
-            particle_system_ids.contains(&id),
+            systems.contains_key(id),
             "ParticleSystemStore",
             0,
             "gas_cloud_system",
@@ -240,7 +233,7 @@ pub(super) fn restore_object_references(
     // before weak-pointer cleanup or reverse-index mutation. Anim+CC may remain
     // null, and a deferred Destroy is still a physically present valid target.
     let mut claimed_slots = BTreeMap::new();
-    for (owner_id, entity) in sim.substrate.entities.iter_sorted() {
+    for (owner_id, entity) in entities.iter_sorted() {
         // Diagnostic slots0..20 are Building+55C, slots21..28 are +5C8.
         for (slot, anim_id) in entity
             .building_art
@@ -254,7 +247,7 @@ pub(super) fn restore_object_references(
             if entity.category() != crate::map::entities::EntityCategory::Structure {
                 return Err(SnapshotRestoreError::InvalidBuildingAnimSlotOwner { owner_id, slot });
             }
-            if !anim_ids.contains(&anim_id) {
+            if !anims.contains_shared(anim_id) {
                 return Err(SnapshotRestoreError::MissingBuildingSlotAnim {
                     owner_id,
                     slot,
@@ -277,7 +270,18 @@ pub(super) fn restore_object_references(
     // Swizzle::Apply has no unmatched-reference recovery path. Validate the
     // complete modeled pointer graph before mutating even weak references or
     // derived caches, so a failed restore remains an atomic rejection.
-    for (entity_id, entity) in sim.substrate.entities.iter_sorted() {
+    for (entity_id, entity) in entities.iter_sorted() {
+        // C4 credit is weak. Defer clearing a lost source until all
+        // required links pass, without taking every actor for writing.
+        if entity
+            .building
+            .pending_c4_detonation
+            .pending()
+            .and_then(|pending| pending.source_entity_id())
+            .is_some_and(|id| !entities.contains(id))
+        {
+            stale_credit.push(entity_id);
+        }
         // UnitClass::Load744470 queues +6C8 for swizzling (gamemd.exe).
         // Preserve the independent +6D0 byte, cycles and physically present
         // dead/limbo Units; only class identity and reference resolution apply.
@@ -291,21 +295,16 @@ pub(super) fn restore_object_references(
         }
         if let Some(follower_id) = entity.unit_follower() {
             require_resolved_reference(
-                entity_ids.contains(&follower_id),
+                entities.contains(follower_id),
                 "EntityStore",
                 entity_id,
                 "unit_follower",
                 "EntityStore",
                 follower_id,
             )?;
-            if sim
-                .substrate
-                .entities
-                .get(follower_id)
-                .is_none_or(|follower| {
-                    follower.category() != crate::map::entities::EntityCategory::Unit
-                })
-            {
+            if entities.get(follower_id).is_none_or(|follower| {
+                follower.category() != crate::map::entities::EntityCategory::Unit
+            }) {
                 return Err(SnapshotRestoreError::InvalidUnitFollowerState {
                     object_id: entity_id,
                     reason: "the follower reference must name a Unit",
@@ -318,7 +317,7 @@ pub(super) fn restore_object_references(
             .and_then(|class| class.grapple_anim())
         {
             require_resolved_reference(
-                anim_ids.contains(&anim_id),
+                anims.contains_shared(anim_id),
                 "EntityStore",
                 entity_id,
                 "parasite.grapple.anim",
@@ -350,7 +349,7 @@ pub(super) fn restore_object_references(
         let mut seen_chargers = BTreeSet::new();
         for &charger in entity.building.tesla_charge.chargers() {
             require_resolved_reference(
-                entity_ids.contains(&charger),
+                entities.contains(charger),
                 "EntityStore",
                 entity_id,
                 "tesla_charge.chargers",
@@ -372,7 +371,7 @@ pub(super) fn restore_object_references(
         // native saves can lie between retarget/expiry and Building AI.
         for contact_id in entity.seldom.radio_contacts.iter_live() {
             require_resolved_reference(
-                entity_ids.contains(&contact_id),
+                entities.contains(contact_id),
                 "EntityStore",
                 entity_id,
                 "radio_contacts",
@@ -384,7 +383,7 @@ pub(super) fn restore_object_references(
         if let Some(cargo) = entity.passenger_role().cargo() {
             for &passenger_id in cargo.passengers() {
                 require_resolved_reference(
-                    entity_ids.contains(&passenger_id),
+                    entities.contains(passenger_id),
                     "EntityStore",
                     entity_id,
                     "passenger_role.cargo.passengers",
@@ -398,7 +397,7 @@ pub(super) fn restore_object_references(
         // references; Cargo+114 is validated above, never reclassified by flags.
         for &occupant_id in entity.passenger_role().occupants().ids() {
             require_resolved_reference(
-                entity_ids.contains(&occupant_id),
+                entities.contains(occupant_id),
                 "EntityStore",
                 entity_id,
                 "passenger_role.occupants.ids",
@@ -427,7 +426,7 @@ pub(super) fn restore_object_references(
         }
         for referenced_id in entity.seldom.airstrike.referenced_ids() {
             require_resolved_reference(
-                entity_ids.contains(&referenced_id),
+                entities.contains(referenced_id),
                 "EntityStore",
                 entity_id,
                 "airstrike.reference",
@@ -439,7 +438,7 @@ pub(super) fn restore_object_references(
             for slot in manager.slots() {
                 if let Some(spawn_id) = slot.spawn() {
                     require_resolved_reference(
-                        entity_ids.contains(&spawn_id),
+                        entities.contains(spawn_id),
                         "EntityStore",
                         entity_id,
                         "spawn_manager.slots.spawn",
@@ -450,7 +449,7 @@ pub(super) fn restore_object_references(
             }
             if let Some(TargetKind::Entity(target_id)) = manager.current_target() {
                 require_object_reference(
-                    &entity_ids,
+                    entities,
                     sim.terrain_objects.objects(),
                     "EntityStore",
                     entity_id,
@@ -460,7 +459,7 @@ pub(super) fn restore_object_references(
             }
             if let Some(TargetKind::Entity(target_id)) = manager.queued_target() {
                 require_object_reference(
-                    &entity_ids,
+                    entities,
                     sim.terrain_objects.objects(),
                     "EntityStore",
                     entity_id,
@@ -475,7 +474,7 @@ pub(super) fn restore_object_references(
         // load does not require a reciprocal SpawnControl entry.
         if let Some(parent_id) = entity.seldom.spawn_owner_id.owner() {
             require_resolved_reference(
-                entity_ids.contains(&parent_id),
+                entities.contains(parent_id),
                 "EntityStore",
                 entity_id,
                 "spawn_owner_id",
@@ -492,7 +491,7 @@ pub(super) fn restore_object_references(
             .and_then(|bomb| bomb.planter())
         {
             require_resolved_reference(
-                entity_ids.contains(&planter),
+                entities.contains(planter),
                 "EntityStore",
                 entity_id,
                 "bomb.planter",
@@ -503,7 +502,7 @@ pub(super) fn restore_object_references(
 
         if let Some(TargetKind::Entity(target_id)) = sim.substrate.entities.attack_target_of(entity_id) {
             require_object_reference(
-                &entity_ids,
+                entities,
                 sim.terrain_objects.objects(),
                 "EntityStore",
                 entity_id,
@@ -514,7 +513,7 @@ pub(super) fn restore_object_references(
         if let Some(TargetKind::Entity(target_id)) = entity.seldom.suspended_attack_target.target()
         {
             require_object_reference(
-                &entity_ids,
+                entities,
                 sim.terrain_objects.objects(),
                 "EntityStore",
                 entity_id,
@@ -536,7 +535,7 @@ pub(super) fn restore_object_references(
         ] {
             for target_id in targets.iter().filter_map(|target| target.object_id()) {
                 require_object_reference(
-                    &entity_ids,
+                    entities,
                     sim.terrain_objects.objects(),
                     "EntityStore",
                     entity_id,
@@ -548,7 +547,7 @@ pub(super) fn restore_object_references(
 
         if let Some(target_id) = entity.seldom.tether.partner() {
             require_resolved_reference(
-                entity_ids.contains(&target_id),
+                entities.contains(target_id),
                 "EntityStore",
                 entity_id,
                 "tether",
@@ -560,7 +559,7 @@ pub(super) fn restore_object_references(
         if let Some(manager) = entity.capture_manager() {
             for target_id in manager.victims() {
                 require_resolved_reference(
-                    entity_ids.contains(&target_id),
+                    entities.contains(target_id),
                     "EntityStore",
                     entity_id,
                     "capture_manager.nodes",
@@ -571,7 +570,7 @@ pub(super) fn restore_object_references(
         }
         if let Some(controller_id) = entity.seldom.mind_control.controller() {
             require_resolved_reference(
-                entity_ids.contains(&controller_id),
+                entities.contains(controller_id),
                 "EntityStore",
                 entity_id,
                 "mind_control.controller",
@@ -581,7 +580,7 @@ pub(super) fn restore_object_references(
         }
         for target_id in entity.temporal().references() {
             require_resolved_reference(
-                entity_ids.contains(&target_id),
+                entities.contains(target_id),
                 "EntityStore",
                 entity_id,
                 "temporal",
@@ -591,7 +590,7 @@ pub(super) fn restore_object_references(
         }
         if let Some(pending) = entity.pending_entry() {
             require_resolved_reference(
-                entity_ids.contains(&pending),
+                entities.contains(pending),
                 "EntityStore",
                 entity_id,
                 "pending_entry",
@@ -603,7 +602,7 @@ pub(super) fn restore_object_references(
             && let Some(target_id) = ammo.dock()
         {
             require_resolved_reference(
-                entity_ids.contains(&target_id),
+                entities.contains(target_id),
                 "EntityStore",
                 entity_id,
                 "ammo.dock",
@@ -613,7 +612,7 @@ pub(super) fn restore_object_references(
         }
         if let Some(master_id) = entity.seldom.slave.owner() {
             require_resolved_reference(
-                entity_ids.contains(&master_id),
+                entities.contains(master_id),
                 "EntityStore",
                 entity_id,
                 "slave.owner",
@@ -624,7 +623,7 @@ pub(super) fn restore_object_references(
         if let Some(manager) = sim.substrate.slave_managers.get(entity.stable_id()) {
             for slave_id in manager.slaves() {
                 require_resolved_reference(
-                    entity_ids.contains(&slave_id),
+                    entities.contains(slave_id),
                     "EntityStore",
                     entity_id,
                     "slave_manager.nodes.slave",
@@ -636,7 +635,7 @@ pub(super) fn restore_object_references(
 
         if let Some(target_id) = entity.passenger_role().inside_transport_id() {
             require_resolved_reference(
-                entity_ids.contains(&target_id),
+                entities.contains(target_id),
                 "EntityStore",
                 entity_id,
                 "passenger_role.inside",
@@ -675,7 +674,7 @@ pub(super) fn restore_object_references(
         .filter_map(|(field, system)| system.map(|id| (field, id)))
         {
             require_resolved_reference(
-                particle_system_ids.contains(&system_id),
+                systems.contains_key(system_id),
                 "EntityStore",
                 entity_id,
                 field,
@@ -685,7 +684,7 @@ pub(super) fn restore_object_references(
         }
         if let Some(target_id) = entity.bunker.occupant() {
             require_resolved_reference(
-                entity_ids.contains(&target_id),
+                entities.contains(target_id),
                 "EntityStore",
                 entity_id,
                 "bunker_occupant",
@@ -695,7 +694,7 @@ pub(super) fn restore_object_references(
         }
         if let BunkerLink::Installed(target_id) = entity.bunker.link() {
             require_resolved_reference(
-                entity_ids.contains(&target_id),
+                entities.contains(target_id),
                 "EntityStore",
                 entity_id,
                 "bunker_link",
@@ -705,10 +704,10 @@ pub(super) fn restore_object_references(
         }
     }
 
-    for (&anim_id, anim) in sim.substrate.anims.iter() {
+    for (&anim_id, anim) in anims.iter() {
         if let Some(owner_id) = anim.owner_entity() {
             require_resolved_reference(
-                entity_ids.contains(&owner_id),
+                entities.contains(owner_id),
                 "AnimStore",
                 anim_id,
                 "owner_entity",
@@ -718,7 +717,7 @@ pub(super) fn restore_object_references(
         }
     }
 
-    for (&system_id, system) in sim.substrate.particle_systems.iter() {
+    for (&system_id, system) in systems.iter() {
         // A VoxelAnim owns its AttachedSystem (`0x007498A5`); Smoke follows
         // it through `target_get_coords`, which resolves that store too.
         if let Some(owner_id) = system
@@ -726,7 +725,7 @@ pub(super) fn restore_object_references(
             .filter(|&owner| !sim.substrate.voxel_anims.contains_key(owner))
         {
             require_object_reference(
-                &entity_ids,
+                entities,
                 sim.terrain_objects.objects(),
                 "ParticleSystemStore",
                 system_id,
@@ -736,7 +735,7 @@ pub(super) fn restore_object_references(
         }
         if let Some(crate::sim::combat::TargetKind::Entity(attached_id)) = system.target_ref() {
             require_object_reference(
-                &entity_ids,
+                entities,
                 sim.terrain_objects.objects(),
                 "ParticleSystemStore",
                 system_id,
@@ -754,7 +753,7 @@ pub(super) fn restore_object_references(
     for (&projectile_id, projectile) in sim.projectiles.iter() {
         if let Some(anim_id) = projectile.awaited_anim() {
             require_resolved_reference(
-                anim_ids.contains(&anim_id),
+                anims.contains_shared(anim_id),
                 "ProjectileStore",
                 projectile_id,
                 "awaited_anim",
@@ -764,7 +763,7 @@ pub(super) fn restore_object_references(
         }
         if projectile.source_id() != crate::sim::combat::RAD_NO_ATTACKER {
             require_resolved_reference(
-                entity_ids.contains(&projectile.source_id()),
+                entities.contains(projectile.source_id()),
                 "ProjectileStore",
                 projectile_id,
                 "source_id",
@@ -773,7 +772,7 @@ pub(super) fn restore_object_references(
             )?;
         }
         if let Some((target_id, target_registry, present)) = match projectile.target() {
-            ProjectileTarget::Entity(id) => Some((id, "EntityStore", entity_ids.contains(&id))),
+            ProjectileTarget::Entity(id) => Some((id, "EntityStore", entities.contains(id))),
             ProjectileTarget::Terrain(id) => Some((
                 id,
                 "TerrainObjectStore",
@@ -794,11 +793,10 @@ pub(super) fn restore_object_references(
         }
     }
 
-    let wave_ids = sim.waves.iter().map(|(&id, _)| id).collect::<BTreeSet<_>>();
     for (&wave_id, wave) in sim.waves.iter() {
         if let Some(owner_id) = wave.owner_id() {
             require_resolved_reference(
-                entity_ids.contains(&owner_id),
+                entities.contains(owner_id),
                 "WaveStore",
                 wave_id,
                 "owner_id",
@@ -808,7 +806,7 @@ pub(super) fn restore_object_references(
         }
         if let Some(TargetKind::Entity(target_id)) = wave.target_ref() {
             require_object_reference(
-                &entity_ids,
+                entities,
                 sim.terrain_objects.objects(),
                 "WaveStore",
                 wave_id,
@@ -819,7 +817,7 @@ pub(super) fn restore_object_references(
     }
     for (owner_id, wave_id) in sim.active_wave_links.iter() {
         require_resolved_reference(
-            entity_ids.contains(&owner_id),
+            entities.contains(owner_id),
             "ActiveWaveLinks",
             owner_id,
             "owner",
@@ -827,8 +825,7 @@ pub(super) fn restore_object_references(
             owner_id,
         )?;
         require_resolved_reference(
-            wave_ids.contains(&wave_id)
-                && sim.waves.get(wave_id).and_then(|wave| wave.owner_id()) == Some(owner_id),
+            sim.waves.get(wave_id).and_then(|wave| wave.owner_id()) == Some(owner_id),
             "ActiveWaveLinks",
             owner_id,
             "wave",
@@ -839,7 +836,7 @@ pub(super) fn restore_object_references(
 
     for object_id in sim.custom_sound_objects() {
         require_object_reference(
-            &entity_ids,
+            entities,
             sim.terrain_objects.objects(),
             "ObjectCustomSounds",
             object_id,
@@ -848,21 +845,10 @@ pub(super) fn restore_object_references(
         )?;
     }
 
-    for object_id in sim.substrate.pending_delete.object_tickets() {
-        require_resolved_reference(
-            identities.contains_key(&object_id),
-            "PendingDeleteList",
-            object_id,
-            "entry",
-            "object namespace",
-            object_id,
-        )?;
-    }
-
     for factory in sim.production.factories().iter_insertion_ordered() {
         if let Some(object_id) = factory.object().and_then(|object| object.entity_id) {
             require_resolved_reference(
-                entity_ids.contains(&object_id),
+                entities.contains(object_id),
                 "FactoryRegistry",
                 u64::from(factory.owner().index()),
                 "object.entity_id",
@@ -872,23 +858,14 @@ pub(super) fn restore_object_references(
         }
     }
 
-    // A deliberate weak identity: C4 kill credit may outlive its attacker.
-    for entity in sim.substrate.entities.values_mut() {
-        if entity
-            .building
-            .pending_c4_detonation
-            .pending()
-            .and_then(|pending| pending.source_entity_id())
-            .is_some_and(|id| !entity_ids.contains(&id))
-        {
+    sim.production
+        .retain_primary_factory_links(|id| entities.contains(id));
+    for id in stale_credit {
+        if let Some(entity) = sim.substrate.entities.get_mut(id) {
             entity.building.pending_c4_detonation.forget_source();
         }
     }
 
-    // The primary-factory links (the native primary byte, written by
-    // Building448070/448160) name objects by id. Restore retains limbo
-    // flags and prunes ids the validated object graph no longer holds.
-    sim.production.retain_primary_factory_links(&entity_ids);
-
+    sim.substrate.anims.restore_building_links(claimed_slots);
     Ok(())
 }

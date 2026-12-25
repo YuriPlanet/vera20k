@@ -65,11 +65,7 @@ fn native_automatic_guard_admission_stop_order_and_signed_caller_returns() {
         } else {
             dispatch_foot_mission(&mut sim, id, &rules, &mut Default::default()).unwrap();
             assert_eq!(
-                sim.substrate
-                    .entities
-                    .mission(id)
-                    .unwrap()
-                    .dispatch_timer(),
+                sim.substrate.entities.mission(id).unwrap().dispatch_timer(),
                 MissionDispatchTimer::from_raw(now as i32, expected),
                 "{}: class caller's single timer epilogue",
                 row["input"]["name"]

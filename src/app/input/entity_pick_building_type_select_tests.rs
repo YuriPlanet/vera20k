@@ -39,7 +39,7 @@ fn structure(
     owner: InternedId,
     type_ref: InternedId,
 ) -> (GameEntity, crate::sim::entity_store::HotRow) {
-    let (entity, mut hot) = GameEntity::new_at_frame_with_hot_for_test(
+    let (entity, mut hot) = GameEntity::new_at_frame_for_test(
         id,
         10 + id as u16,
         10,
@@ -68,7 +68,7 @@ fn vehicle(
     owner: InternedId,
     type_ref: InternedId,
 ) -> (GameEntity, crate::sim::entity_store::HotRow) {
-    let (entity, mut hot) = GameEntity::new_at_frame_with_hot_for_test(
+    let (entity, mut hot) = GameEntity::new_at_frame_for_test(
         id,
         10 + id as u16,
         10,

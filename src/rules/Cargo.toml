@@ -41,6 +41,7 @@ tests-rules-o-z = []
 [dependencies]
 vera20k-util = { path = "../util" }
 vera20k-assets = { path = "../assets" }
+vera20k-values = { path = "../values" }
 glam = { workspace = true }
 libm = "0.2.16"
 serde = { workspace = true }

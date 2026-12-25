@@ -144,7 +144,7 @@ fn sonic_constructor_dead_pointer_link_lives_until_deferred_delete_at_239() {
         .wave_of(firer_id)
         .expect("dead pointer stored");
     assert!(sim.waves.get(wave_id).is_some());
-    assert!(!sim.waves.get(wave_id).unwrap().in_logic_vector());
+    assert!(sim.waves.get(wave_id).is_some() && !sim.in_logic_vector(wave_id));
     assert_eq!(sim.substrate.pending_delete.object_ids(), vec![wave_id]);
 
     sim.process_pending_delete();
@@ -331,7 +331,7 @@ fn sonic_constructor_at_240_registers_then_runs_at_same_pass_tail() {
         .wave_of(firer_id)
         .expect("live owner link");
     let wave = sim.waves.get(wave_id).expect("registered Wave");
-    assert!(wave.in_logic_vector());
+    assert!(sim.in_logic_vector(wave.id()));
     assert_eq!(wave.lifetime(), 100, "FireAt only registers the Logic tail");
 
     sim.visit_combat_tail(

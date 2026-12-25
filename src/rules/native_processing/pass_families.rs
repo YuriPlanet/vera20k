@@ -70,6 +70,15 @@ impl RulesPassProcessor {
                     "ExpireSound",
                     member.anim_references.expire_sound.take(),
                 );
+                // Phobos `AnimTypeExt::LoadFromINIFile`: `DetachedReport=`
+                // reads through `ValueableIdx<VocClass>` (ReadString2048 +
+                // `VocClass::FindIndex @ 0x007514D0`); empty or unknown
+                // names keep the prior signed ID (constructor -1).
+                member.anim_references.detached_report = fixed_sounds.read_phobos_reference(
+                    section,
+                    "DetachedReport",
+                    member.anim_references.detached_report.take(),
+                );
                 // AnimTypeRead427D1B admits the inherited Object read, then
                 //427D9D..427DDD supplies its own theater flags and image call.
                 // This retains the existing fresh/unowned read projection;

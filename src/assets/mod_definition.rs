@@ -110,6 +110,9 @@ pub struct ModDefinition {
     pub about: Option<String>,
     pub terms: Option<String>,
     pub needs: Option<String>,
+    /// Optional HUD features for this launch. Player preferences take priority.
+    pub unit_command_panel: bool,
+    pub radar_coverage: bool,
     files: Option<IniRootConfig>,
     archives: ArchiveNames,
     requires_ares: bool,
@@ -134,6 +137,7 @@ impl ModDefinition {
             ));
         }
         let bytes = file_system::read(&path)
+            .and_then(|bytes| crate::util::content_crypt::decode(bytes, Some(FILE_LIMIT)))
             .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
         Self::parse(&String::from_utf8_lossy(&bytes))
             .map_err(|error| format!("{}: {error}", path.display()))
@@ -169,6 +173,18 @@ impl ModDefinition {
             let value = value.trim();
             match section.as_str() {
                 "mod" => definition.read_metadata(&key, value),
+                "hud" => {
+                    let setting = match key.as_str() {
+                        "unitcommandpanel" => &mut definition.unit_command_panel,
+                        "radarcoverage" => &mut definition.radar_coverage,
+                        _ => continue,
+                    };
+                    *setting = match value.to_ascii_lowercase().as_str() {
+                        "yes" | "true" | "on" | "1" => true,
+                        "no" | "false" | "off" | "0" => false,
+                        _ => return Err(format!("[HUD] {key} must be yes or no")),
+                    };
+                }
                 "files" => {
                     let files = definition.files.get_or_insert_with(stock_files);
                     let slot = match key.as_str() {
@@ -291,6 +307,32 @@ fn stock_files() -> IniRootConfig {
 #[cfg(all(test, tests_assets))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hud_defaults_are_independent_of_mod_name_and_loading_sections() {
+        let old = ModDefinition::parse("[Mod]\nName=VERA20k Extended\n").unwrap();
+        assert!(!old.unit_command_panel && !old.radar_coverage);
+        let hud = ModDefinition::parse(
+            "[hUd]\nUnitCommandPanel=On ; client only\nRADARCOVERAGE=0\nFutureSetting=auto\n",
+        )
+        .unwrap();
+        assert!(hud.unit_command_panel && !hud.radar_coverage);
+        assert!(!hud.declares_loading());
+        let radar = ModDefinition::parse("[HUD]\nRadarCoverage=true\n").unwrap();
+        assert!(radar.radar_coverage && !radar.unit_command_panel);
+        assert!(ModDefinition::parse("[HUD]\nUnitCommandPanel=maybe\n").is_err());
+    }
+
+    #[test]
+    fn encrypted_manifest_supplies_the_mod_name() {
+        use crate::util::content_crypt::testing::{install_xor, seal};
+        install_xor();
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = seal(b"[Mod]\nName=Winter War\n", 8, 7);
+        std::fs::write(dir.path().join("mod.ini"), bytes).unwrap();
+        let definition = ModDefinition::read(dir.path()).unwrap();
+        assert_eq!(definition.name.as_deref(), Some("Winter War"));
+    }
 
     #[test]
     fn unsupported_required_extensions_are_refused() {

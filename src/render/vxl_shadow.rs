@@ -41,7 +41,7 @@ impl ShadowSection {
     }
 }
 
-#[cfg(all(test, tests_render_s_z))]
+#[cfg(all(test, tests_render_voxel))]
 #[path = "vxl_shadow_tests.rs"]
 mod tests;
 

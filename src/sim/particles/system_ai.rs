@@ -23,15 +23,7 @@ use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::combat::CombatLightRequest;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::particles::ParticleSystemStore;
-#[cfg(all(test, tests_sim_p_s))]
-use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
-#[cfg(all(test, tests_sim_p_s))]
-use crate::sim::smudge_grid::SmudgeGrid;
-#[cfg(all(test, tests_sim_p_s))]
-use crate::sim::terrain_object::TerrainObjectStore;
-#[cfg(all(test, tests_sim_p_s))]
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -660,9 +652,7 @@ mod tests {
                     &mut sim.native_unique_ids,
                     &mut sim.lifecycle_test_events,
                     &mut sim.projectiles,
-                    &mut sim.waves,
                     sim.map.resolved_terrain.as_ref(),
-                    sim.map.smudge_grid.as_ref(),
                     &mut sim.alpha_shapes,
                     rules.ps_type_id_by_name("HOST").unwrap(),
                     IVec3::ZERO,
@@ -741,23 +731,15 @@ mod tests {
 
     fn insert_live_system(
         substrate: &mut ObjectSubstrate,
-        terrain_objects: &mut TerrainObjectStore,
         lifecycle_test_events: &mut LifecycleTestEvents,
-        projectiles: &mut ProjectileStore,
-        waves: &mut WaveStore,
-        smudge_grid: Option<&SmudgeGrid>,
         mut system: ParticleSystem,
     ) -> u64 {
         let stable_id = substrate.allocate_stable_id();
         system.stable_id = stable_id;
         substrate.particle_systems.insert(system);
         assert!(crate::sim::world::reveal_particle_system(
-            &mut *substrate,
-            &mut *terrain_objects,
-            &mut *lifecycle_test_events,
-            &mut *projectiles,
-            &mut *waves,
-            smudge_grid,
+            substrate,
+            lifecycle_test_events,
             stable_id
         ));
         stable_id
@@ -786,11 +768,7 @@ mod tests {
         let mut sim = Simulation::new();
         let id = insert_live_system(
             &mut sim.substrate,
-            &mut sim.terrain_objects,
             &mut sim.lifecycle_test_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
             fake_system(ParticleSystemTypeId(0), 1),
         );
 
@@ -811,20 +789,12 @@ mod tests {
         let mut sim = Simulation::new();
         let retiring = insert_live_system(
             &mut sim.substrate,
-            &mut sim.terrain_objects,
             &mut sim.lifecycle_test_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
             fake_system(ParticleSystemTypeId(0), 1),
         );
         let successor = insert_live_system(
             &mut sim.substrate,
-            &mut sim.terrain_objects,
             &mut sim.lifecycle_test_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
             fake_system(ParticleSystemTypeId(0), 3),
         );
 
@@ -851,11 +821,7 @@ mod tests {
         let mut sim = Simulation::new();
         insert_live_system(
             &mut sim.substrate,
-            &mut sim.terrain_objects,
             &mut sim.lifecycle_test_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
             fake_system(ParticleSystemTypeId(0), -1),
         );
         // -1 → -2, never == 0; marked stays false; survives.
@@ -874,11 +840,7 @@ mod tests {
         let mut sim = Simulation::new();
         insert_live_system(
             &mut sim.substrate,
-            &mut sim.terrain_objects,
             &mut sim.lifecycle_test_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
             fake_system(ParticleSystemTypeId(0), 100),
         );
         tick_particle_systems(&mut sim, &rules);
@@ -926,15 +888,7 @@ mod tests {
         let mut system = fake_system(ParticleSystemTypeId(0), -1);
         system.done_spawning = true;
         system.particles.push(particle);
-        let id = insert_live_system(
-            &mut sim.substrate,
-            &mut sim.terrain_objects,
-            &mut sim.lifecycle_test_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
-            system,
-        );
+        let id = insert_live_system(&mut sim.substrate, &mut sim.lifecycle_test_events, system);
         tick_particle_systems(&mut sim, rules);
         sim.substrate.pending_delete.contains_object(&id)
     }

@@ -484,14 +484,13 @@ fn world_fire_stamps_phobos_firepower_multiplier_only_when_phobos_is_enabled() {
             None,
         );
         let obj = rules.object("MTNK").unwrap();
-        let selected = super::super::combat_weapon::SelectedWeapon {
-            weapon_id: "105mm",
-            weapon: rules.weapon("105mm").unwrap(),
-            warhead: rules.warhead("AP").unwrap(),
-            slot: super::super::combat_weapon::WeaponSlot::Primary,
-            index: 0,
-            air_garrison: None,
-        };
+        let selected = super::super::combat_weapon::SelectedWeapon::for_test(
+            "105mm",
+            rules.weapon("105mm").unwrap(),
+            rules.warhead("AP").unwrap(),
+            super::super::combat_weapon::WeaponSlot::Primary,
+            0,
+        );
         let target_entity = sim.substrate.entities.get(target).unwrap();
         let target_coords = (
             target_entity.position.rx(),
@@ -504,7 +503,11 @@ fn world_fire_stamps_phobos_firepower_multiplier_only_when_phobos_is_enabled() {
             let slot = sim.substrate.entities.slot_of(shooter).unwrap();
             let firer = sim.substrate.entities.get(shooter).unwrap();
             let mission = sim.substrate.entities.mission(shooter).unwrap();
-            let target_status = sim.substrate.entities.status(target).expect("target status");
+            let target_status = sim
+                .substrate
+                .entities
+                .status(target)
+                .expect("target status");
             let prep = super::try_prepare_shot(
                 &sim.substrate.entities,
                 &sim.substrate.voxel_anims,

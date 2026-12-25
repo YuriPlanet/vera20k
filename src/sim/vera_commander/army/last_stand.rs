@@ -138,7 +138,7 @@ pub(in super::super) fn run(
         unloading = true;
         if first || frame.saturating_sub(state.strategy.since) % 90 < 30 {
             if bunker {
-                orders.push(vec![Command::EjectBunker {
+                orders.push([Command::EjectBunker {
                     bunker_id: carrier.id,
                 }]);
             } else {

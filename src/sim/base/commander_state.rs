@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::sim::intern::InternedId;
-use crate::util::dense_id_map::DenseIdMap;
+use vera20k_sim_storage::sim::dense_id_map::DenseIdMap;
 
 /// A wanted building whose node failed to find a site this often is no
 /// longer moved ahead in the base plan, until its next try comes: every

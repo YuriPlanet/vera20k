@@ -64,18 +64,8 @@ fn item83_final_select_allows_caller_admitted_nonlocal_entity() {
     );
     let _ = sim.advance_tick(&[select], Some(&rules), None, None, 33);
 
-    assert!(
-        sim.substrate
-            .entities
-            .get(mine)
-            .is_some_and(|e| e.seldom.selection.is_selected())
-    );
-    assert!(
-        sim.substrate
-            .entities
-            .get(theirs)
-            .is_some_and(|e| e.seldom.selection.is_selected())
-    );
+    assert!(sim.substrate.entities.is_selected(mine));
+    assert!(sim.substrate.entities.is_selected(theirs));
 }
 
 #[test]
@@ -115,10 +105,7 @@ fn test_select_command_rejects_limbo_object() {
     let _ = sim.advance_tick(&[select], Some(&rules), None, None, 33);
 
     assert!(
-        !sim.substrate
-            .entities
-            .get(cargo)
-            .is_some_and(|e| e.seldom.selection.is_selected()),
+        !sim.substrate.entities.is_selected(cargo),
         "an in-limbo object has no map presence to select"
     );
 }
@@ -159,13 +146,7 @@ fn item83_fresh_selection_rejects_warp_out_but_keeps_preexisting_selection() {
     );
 
     assert!(
-        sim.substrate
-            .entities
-            .get(tank)
-            .unwrap()
-            .seldom
-            .selection
-            .is_selected(),
+        sim.substrate.entities.hot_of(tank).unwrap().is_selected(),
         "entering warp-out does not retroactively remove an existing selection"
     );
     assert!(sim.apply_command(
@@ -176,22 +157,12 @@ fn item83_fresh_selection_rejects_warp_out_but_keeps_preexisting_selection() {
         },
         Some(&rules),
     ));
+    assert!(sim.substrate.entities.hot_of(tank).unwrap().is_selected());
     assert!(
         sim.substrate
             .entities
-            .get(tank)
+            .hot_of(wingman)
             .unwrap()
-            .seldom
-            .selection
-            .is_selected()
-    );
-    assert!(
-        sim.substrate
-            .entities
-            .get(wingman)
-            .unwrap()
-            .seldom
-            .selection
             .is_selected()
     );
 
@@ -204,13 +175,7 @@ fn item83_fresh_selection_rejects_warp_out_but_keeps_preexisting_selection() {
         Some(&rules),
     ));
     assert!(
-        !sim.substrate
-            .entities
-            .get(tank)
-            .unwrap()
-            .seldom
-            .selection
-            .is_selected(),
+        !sim.substrate.entities.hot_of(tank).unwrap().is_selected(),
         "an ordinary replacement still deselects an omitted warp-out member"
     );
     assert!(!try_select_object(
@@ -324,10 +289,8 @@ fn event33_select_command_raises_tags_once_in_payload_order_after_admission() {
     assert!(
         !sim.substrate
             .entities
-            .get(refused)
+            .hot_of(refused)
             .unwrap()
-            .seldom
-            .selection
             .is_selected()
     );
     assert!(sim.apply_command("Americans", &command, Some(&rules)));
@@ -699,7 +662,7 @@ fn unit_self_deploy_site_refused_leaves_shared_cell_dummy_untouched() {
 }
 
 /// Client-side cell lookups used by UI modules (`Simulation::trigger_cell_coord`)
-/// and presentation-only laser tracking (`Simulation::laser_tracking_update`)
+/// and presentation-only laser tracking (`combat::laser::laser_tracking_update`)
 /// must leave the simulation's canonical fallback cell and `state_hash()`
 /// untouched when querying an unallocated map corner.
 #[test]
@@ -747,7 +710,20 @@ fn client_trigger_cell_coord_and_laser_tracking_leave_shared_cell_dummy_untouche
         stop_on_firer_convert: false,
         original_type: None,
     };
-    assert!(sim.laser_tracking_update(&rules, &follow).to.is_some());
+    assert!(
+        crate::sim::combat::laser::laser_tracking_update(
+            sim.entities(),
+            sim.interner(),
+            sim.terrain_objects(),
+            sim.resolved_terrain(),
+            &sim.effective_shared_cell_dummy(),
+            sim.session().binary_frame(),
+            &rules,
+            &follow,
+        )
+        .to
+        .is_some()
+    );
 
     assert_eq!(sim.effective_shared_cell_dummy().snapshot(), dummy_before);
     assert_eq!(sim.state_hash(), hash_before);
@@ -767,7 +743,7 @@ fn sim_runtime_advance_frame_and_cheats_attach_under_client_canonical_guard() {
          [Clear]\nBuildable=yes\nFoot=100%\n",
     );
     let rules = RuleSet::from_ini(&ini).unwrap();
-    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xC4A7);
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0xC4A7, 40);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
     sim.set_debug_session_context(crate::sim::cheats::DebugSessionContext::Offline);
@@ -775,16 +751,20 @@ fn sim_runtime_advance_frame_and_cheats_attach_under_client_canonical_guard() {
     sim.resolve_type_handles(&rules);
     let americans = sim.interner().get("Americans").unwrap();
     sim.session.install_current_house(Some(americans));
-    let gi = sim.spawn_object("E1", "Americans", 5, 5, 0, &rules).unwrap();
-    let side = 32u16;
-    let allocated: Vec<_> = (0..side)
-        .flat_map(|y| (0..side).map(move |x| (x, y)))
-        .filter(|&(x, y)| x >= 4 || y >= 4)
+    // Match the arena's 20 by 20 map. Start the guard inside its
+    // diamond so he survives to execute the order to a missing cell.
+    let allocated: Vec<_> = crate::map::authored_overlay::NativeOverlayMapShape::new(20, 20)
+        .recalc_cells()
+        .into_iter()
+        .map(|(x, y)| (x as u16, y as u16))
         .collect();
     sim.resolved_terrain_mut_for_test()
         .as_mut()
         .unwrap()
         .test_set_native_allocated_cells(&allocated);
+    let gi = sim
+        .spawn_object("E1", "Americans", 12, 12, 0, &rules)
+        .unwrap();
     let move_cmd = cmd_envelope(
         &sim,
         "Americans",
@@ -825,6 +805,7 @@ fn sim_runtime_advance_frame_and_cheats_attach_under_client_canonical_guard() {
         )
         .expect("advance_frame must attach canonical writes");
     assert!(dummy.canonical_writes_guarded_on_this_thread());
+    assert!(runtime.simulation.entities().get(gi).is_some());
     assert_ne!(
         dummy.snapshot().coord,
         (99, 99),
@@ -849,7 +830,7 @@ fn sim_runtime_advance_frame_and_cheats_attach_under_client_canonical_guard() {
                     &crate::sim::skirmish_cheats::SkirmishCheat::SpawnAt {
                         type_id: "E1".to_string(),
                         count: 1,
-                        cell: (4, 4),
+                        cell: (11, 11),
                     },
                     &resources.rules,
                 )
@@ -875,7 +856,7 @@ fn sim_runtime_advance_frame_and_cheats_attach_under_client_canonical_guard() {
     assert!(
         runtime
             .simulation
-            .trainer_spawn_units("E1", 1, Some((4, 4)), None, &resources.rules)
+            .trainer_spawn_units("E1", 1, Some((11, 11)), None, &resources.rules)
             .is_ok()
     );
     assert!(dummy.canonical_writes_guarded_on_this_thread());

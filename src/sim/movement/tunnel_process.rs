@@ -71,7 +71,6 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::vision::RevealViewers;
 use crate::sim::voxel_anim::VoxelAnimStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
@@ -285,7 +284,6 @@ pub(crate) fn tunnel_dig_effects(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -295,6 +293,7 @@ pub(crate) fn tunnel_dig_effects(
     id: u64,
     effects: DigEffects,
     rules: &RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     let Some((entity, status)) = substrate.entities.get_with_status(id) else {
         return;
@@ -345,7 +344,6 @@ pub(crate) fn tunnel_dig_effects(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -355,6 +353,7 @@ pub(crate) fn tunnel_dig_effects(
         rules,
         descriptor,
         world,
+        houses,
     ) {
         log::debug!("Tunnel dig anim [{anim}] did not construct: {error}");
     }
@@ -707,7 +706,6 @@ impl Simulation {
                         &mut self.lifecycle_test_events,
                         &mut self.sound_events,
                         &mut self.projectiles,
-                        &mut self.waves,
                         &mut self.map.resolved_terrain,
                         &self.map.shared_cell_dummy,
                         &mut self.map.overlay_grid,
@@ -741,7 +739,6 @@ impl Simulation {
                         &mut self.lifecycle_test_events,
                         &mut self.sound_events,
                         &mut self.projectiles,
-                        &mut self.waves,
                         &mut self.map.resolved_terrain,
                         &self.map.shared_cell_dummy,
                         &mut self.map.overlay_grid,
@@ -751,6 +748,7 @@ impl Simulation {
                         id,
                         DigEffects::DIG_IN,
                         rules,
+                        Some(&self.houses),
                     );
                     let context = UninitContext::new(rules).with_effects(effects);
                     self.detach_all(id, false, context);
@@ -795,7 +793,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.houses,
                 &mut self.reveal_viewers,
                 &mut self.map,
@@ -825,15 +822,13 @@ impl Simulation {
                         Err(error) => log::debug!("Tunnel {id} arrival PerCellProcess: {error}"),
                     }
                     outcome.per_cell_ran = true;
-                    let on_map = self
-                        .substrate
-                        .entities
-                        .get_with_status(id)
-                        .is_some_and(|(entity, status)| {
+                    let on_map = self.substrate.entities.get_with_status(id).is_some_and(
+                        |(entity, status)| {
                             status.is_object_alive()
                                 && !status.in_limbo()
                                 && !entity.is_falling_down()
-                        });
+                        },
+                    );
                     if on_map {
                         tunnel_stop_moving(
                             self.playfield_bounds(),
@@ -935,7 +930,6 @@ fn tunnel_pre_dig_in(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -995,7 +989,6 @@ fn tunnel_pre_dig_in(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -1005,6 +998,7 @@ fn tunnel_pre_dig_in(
         id,
         DigEffects::DIG_IN,
         rules,
+        None,
     );
 }
 
@@ -1254,7 +1248,6 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.map.resolved_terrain,
                     &self.map.shared_cell_dummy,
                     &mut self.map.overlay_grid,
@@ -1264,6 +1257,7 @@ impl Simulation {
                     id,
                     DigEffects::SURFACING,
                     rules,
+                    Some(&self.houses),
                 );
             }
             tunnel_set_state(&mut self.substrate.entities, id, TunnelState::PreDigOut);
@@ -1314,7 +1308,6 @@ fn tunnel_pre_dig_out(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     reveal_viewers: &mut RevealViewers,
     map: &mut WorldMap,
@@ -1377,7 +1370,6 @@ fn tunnel_pre_dig_out(
                 &mut *lifecycle_test_events,
                 &mut *sounds,
                 &mut *projectiles,
-                &mut *waves,
                 &mut map.resolved_terrain,
                 &map.shared_cell_dummy,
                 &mut map.overlay_grid,
@@ -1387,6 +1379,7 @@ fn tunnel_pre_dig_out(
                 id,
                 DigEffects::DIG_OUT,
                 rules,
+                Some(&*houses),
             );
         }
         return;

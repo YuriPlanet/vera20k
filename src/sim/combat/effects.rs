@@ -27,6 +27,11 @@ pub struct ExplosionEffect {
     /// constructs (`pAnim->Owner`). `None` keeps the constructor's unowned
     /// state.
     pub owner_house: Option<InternedId>,
+    /// Phobos `BulletClass_Logics_DamageAnimSelected` (`0x469C46...`):
+    /// `AnimExt::SetInvoker(pOwner)` for warhead `AnimList`/`SplashList`
+    /// animations, where `pOwner` is the bullet's firing Techno. `None` keeps
+    /// the animation's invoker unset.
+    pub invoker: Option<u64>,
     /// Kratos `SetAnimCreater(pAnim, pBullet)` (`Ext/AnimHook.cpp` hook
     /// `0x469C46` / `0x469EB4`): the living firing Techno that gets kill
     /// credit and is excluded from the animation's own area damage.

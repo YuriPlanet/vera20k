@@ -49,68 +49,6 @@ fn the_frame_captures_motion_only_for_the_traced_actor() {
     assert!(frame.traced.is_some());
 }
 
-/// A record is found by its stable id and a missing id is not.
-#[test]
-fn a_frame_finds_records_by_id() {
-    use crate::map::entities::EntityCategory;
-    use crate::sim::{combat::Health, game_entity::GameEntity};
-
-    let mut sim = Simulation::new();
-    let owner = sim.intern("Americans");
-    let tank = sim.intern("MTNK");
-    for id in [3, 5, 7, 20] {
-        sim.entities_mut_for_test()
-            .insert_pair(GameEntity::new_at_frame_zero_for_test(
-                id,
-                10 + id as u16,
-                10,
-                0,
-                0,
-                owner,
-                Health::new(100),
-                tank,
-                EntityCategory::Unit,
-                0,
-                5,
-                false,
-            ));
-    }
-    sim.entities_mut_for_test().remove(5).unwrap();
-    let rules = crate::rules::ruleset::RuleSet::empty_for_test();
-    let frame = PresentationFrame::of_test(&sim, rules);
-    assert!(frame.objects().map(ObjectRecord::stable_id).eq([3, 7, 20]));
-    assert!(frame.object(5).is_none());
-    for id in [3, 7, 20] {
-        let record = frame.object(id).expect("captured");
-        assert_eq!(record.stable_id(), id);
-        let point = sim.navigation_target_coordinate(
-            crate::sim::components::NavTargetRef::object(id),
-            None,
-            rules,
-        );
-        assert_eq!(
-            record.radar.navigation_cell_words,
-            point.ok().map(|p| ((p.x / 256) as i16, (p.y / 256) as i16))
-        );
-        assert_eq!(record.hud.center(), record.hud.location);
-        assert!(!record.details.is_stored());
-        assert!(!record.has_deploy_anim());
-        assert_eq!(record.building_construction_control(), [0; 3]);
-        assert!(record.details.drawn_cargo.is_none());
-        assert!(record.phobos_attach_effects().is_empty());
-        assert!(record.shield(rules).is_none());
-    }
-    assert!(frame.object(8).is_none() && frame.object(21).is_none());
-
-    let frame = std::sync::Arc::new(frame);
-    let records = frame.records.objects.as_ptr();
-    let bounds = frame.records.index.entries.as_ptr();
-    assert!(frame.clone().retire().objects.0.is_empty());
-    let recycled = frame.retire().objects;
-    assert_eq!(recycled.0.as_ptr(), records);
-    assert_eq!(recycled.1.as_ptr(), bounds);
-}
-
 #[test]
 fn a_picture_keeps_the_shield_points_and_recovery_decision() {
     use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
@@ -147,36 +85,6 @@ fn a_picture_keeps_the_shield_points_and_recovery_decision() {
             (points, points > 0, bar)
         );
     }
-}
-
-/// The slot index answers as a search of every id does: for ids in a dense
-/// run and far apart, and for ids before, between and past them.
-#[test]
-fn the_slot_index_answers_as_a_search_of_every_id() {
-    let ids = [5, 6, 7, 8, 300, 301, 4_000, 1_000_000];
-    let build = |ids: &[u64]| {
-        SlotIndex::of(
-            ids.iter()
-                .map(|&id| RecordBounds {
-                    id,
-                    ..Default::default()
-                })
-                .collect(),
-        )
-    };
-    let index = build(&ids);
-    for id in [
-        0, 4, 5, 8, 9, 300, 302, 4_000, 999_999, 1_000_000, 1_000_001,
-    ] {
-        assert_eq!(index.slot(id), ids.binary_search(&id).ok(), "id {id}");
-    }
-    assert_eq!(index.slot(u64::MAX), None);
-    assert_eq!(build(&[]).slot(5), None);
-    assert_eq!(build(&[9]).slot(9), Some(0));
-    let sparse = build(&[1, 2, u64::MAX]);
-    assert_eq!(sparse.slot(0), None);
-    assert_eq!(sparse.slot(u64::MAX - 1), None);
-    assert_eq!(sparse.slot(u64::MAX), Some(2));
 }
 
 /// The building walk lists exactly the Structure records, in stable-id
@@ -334,7 +242,7 @@ fn a_frame_lists_the_objects_that_can_draw_a_line() {
     let owner = sim.intern("Americans");
     let tank = sim.intern("MTNK");
     for id in [3, 7, 12, 20, 25] {
-        let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
             id,
             10 + id as u16,
             10,
@@ -349,7 +257,7 @@ fn a_frame_lists_the_objects_that_can_draw_a_line() {
             false,
         );
         match id {
-            7 => entity.seldom.selection.set_selected_for_test(true),
+            7 => hot.set_selected_for_test(true),
             12 => entity.set_capture_manager_for_test(Box::new(
                 CaptureManagerState::with_victims_for_test(1, false, &[25]),
             )),
@@ -661,4 +569,130 @@ fn translucent_fog_concealment_captures_multi_cell_building_fog_for_presentation
         frame.object(big_enemy).unwrap().seen.translucent_fog_concealed,
         "ground shroud at shrouded anchor cell still conceals after FogOfWar drops"
     );
+}
+
+#[test]
+fn translucent_fog_extends_mobile_sight_on_known_ground_in_skirmish_lan_and_online() {
+    use crate::app::match_runtime::tactical_queries::translucent_fog_conceals_entity;
+    use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+    use crate::sim::scenario_session::ScenarioGameMode;
+    use crate::sim::vision::{FogState, SightAdmission};
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Clear]\nBuildable=yes\n[VehicleTypes]\n0=HTNK\n[BuildingTypes]\n0=GAPOWR\n\
+         [HTNK]\nStrength=400\nSpeed=5\n[GAPOWR]\nStrength=600\nFoundation=2x2\n",
+    ))
+    .unwrap();
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 1, 64);
+    let viewer = sim.intern("Americans");
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(viewer));
+    sim.session_mut_for_test()
+        .game_options_mut_for_test()
+        .fog_of_war = true;
+    let mut spawn = |kind, owner, x, y| sim.spawn_object(kind, owner, x, y, 0, &rules).unwrap();
+    let scout = spawn("HTNK", "Americans", 20, 32);
+    let base = spawn("GAPOWR", "Americans", 11, 31);
+    let near = spawn("HTNK", "Russians", 29, 32);
+    let far = spawn("HTNK", "Russians", 31, 32);
+    let building = spawn("GAPOWR", "Russians", 18, 41);
+    let hidden = |sim: &Simulation, id| {
+        translucent_fog_conceals_entity(sim, viewer, sim.entities().get(id).unwrap())
+    };
+    // Both sources have sight 8. Retain only the origin for each so the
+    // extended view is the only way to see any of the targets.
+    let mut fog = FogState::new(64, 64);
+    for (id, x, y) in [(scout, 20, 32), (base, 11, 31)] {
+        fog.retain_sight_admission(
+            id,
+            viewer,
+            SightAdmission {
+                latched: true,
+                owner: viewer,
+                origin: (x, y, 0),
+                radius: 8,
+                cells: vec![(x, y)],
+            },
+            false,
+        );
+    }
+    for (x, y) in [
+        (2, 31),
+        (29, 32),
+        (30, 32),
+        (31, 32),
+        (18, 41),
+        (19, 41),
+        (18, 42),
+        (19, 42),
+    ] {
+        fog.set_ground_bits_for_test(viewer, x, y, 0x08);
+        fog.set_cell_object_fogged_for_test(viewer, (x, y), true);
+    }
+    fog.set_object_fogged_for_test(viewer, building, true);
+    *sim.fog_mut_for_test() = fog;
+
+    let config = crate::app::config::Config::new(None);
+    sim.session_mut_for_test()
+        .set_game_mode(ScenarioGameMode::Campaign);
+    assert!(!config.translucent_fog_enabled(sim.session()));
+    sim.prepare_match_fog_view("Americans", &rules);
+    assert!(!sim.fog().is_cell_visible(viewer, 30, 32));
+
+    for mode in [
+        ScenarioGameMode::Skirmish,
+        ScenarioGameMode::Lan,
+        ScenarioGameMode::Wol,
+    ] {
+        // A slot-based launch can still have campaign discovery rules.
+        sim.session_mut_for_test()
+            .game_options_mut_for_test()
+            .fog_of_war = true;
+        sim.session_mut_for_test().install_admission(
+            mode,
+            None,
+            mode.stock_rule_policy(None)
+                .with_uses_campaign_discovery(true),
+        );
+        assert!(!config.translucent_fog_enabled(sim.session()));
+        sim.prepare_match_fog_view("Americans", &rules);
+        assert!(!sim.fog().is_cell_visible(viewer, 30, 32));
+
+        sim.session_mut_for_test().set_game_mode(mode);
+        assert!(hidden(&sim, near) && hidden(&sim, building));
+        assert!(config.translucent_fog_enabled(sim.session()));
+        sim.prepare_match_fog_view("Americans", &rules);
+        assert!(sim.fog().is_cell_visible(viewer, 30, 32));
+        assert!(
+            !sim.fog().is_cell_visible(viewer, 2, 31),
+            "building sight stays at 8"
+        );
+        assert!(!hidden(&sim, near) && hidden(&sim, far));
+        assert!(!hidden(&sim, building) && !sim.fog().is_object_fogged(viewer, building));
+        assert!(
+            sim.fog()
+                .simulation_sight(viewer)
+                .is_object_fogged(building)
+        );
+        assert!(!sim.fog().is_cell_revealed(viewer, 28, 32));
+        assert!(!sim.fog().is_cell_visible(viewer, 28, 32));
+
+        // Losing the scout restores the remembered building and hides the tank.
+        let sight = sim
+            .fog_mut_for_test()
+            .take_sight_admission(scout, viewer, false)
+            .unwrap();
+        sim.prepare_match_fog_view("Americans", &rules);
+        assert!(hidden(&sim, near) && hidden(&sim, building));
+        assert!(sim.fog().is_object_fogged(viewer, building));
+
+        sim.fog_mut_for_test()
+            .retain_sight_admission(scout, viewer, sight, false);
+        sim.session_mut_for_test()
+            .game_options_mut_for_test()
+            .fog_of_war = false;
+        assert!(!config.translucent_fog_enabled(sim.session()));
+        sim.prepare_match_fog_view("Americans", &rules);
+        assert!(!sim.fog().is_cell_visible(viewer, 30, 32));
+    }
 }

@@ -87,14 +87,12 @@ use crate::sim::powered_by::ares_is_powered;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vehicle_theft::ares_is_operated;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::CallFollowUps;
@@ -110,57 +108,14 @@ use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::object_deselect;
 use crate::sim::world::techno_select;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
+pub use vera20k_sim_world::sim::powered_unit_state::Deactivation;
+
+pub use vera20k_sim_world::sim::powered_unit_state::PoweredCenter;
 
 /// String `0x00824E4C`.
 pub(crate) const EVA_ROBOT_TANKS_OFFLINE: &str = "EVA_RobotTanksOffline";
 /// String `0x00824FE4`.
 pub(crate) const EVA_ROBOT_TANKS_BACK_ONLINE: &str = "EVA_RobotTanksBackOnline";
-
-/// A `PowersUnit=` building's share in its house's powered centers,
-/// `BuildingClass+0x662`: the operational edge counts it on and off
-/// (`0x004549D1..0x004549F3`, `0x00454B16..0x00454B38`) and
-/// Removed_From_Game stops it counting (`0x0050269F`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub struct PoweredCenter {
-    counted: bool,
-}
-
-impl PoweredCenter {
-    /// The building counts among its house's powered centers.
-    pub const fn is_counted(self) -> bool {
-        self.counted
-    }
-
-    /// Install a fixture's share.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_for_test(&mut self, counted: bool) {
-        self.counted = counted;
-    }
-}
-
-/// `TechnoClass+0x1C8`: offline for want of a powering building (a Robot
-/// Tank). `TechnoClass::Deactivate @ 0x0070FC90` raises it and `Reactivate @
-/// 0x0070FBE0` clears it; selection, orders, fire, the select voice and the
-/// voxel draw read it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub struct Deactivation {
-    offline: bool,
-}
-
-impl Deactivation {
-    /// The object is offline.
-    pub const fn is_offline(self) -> bool {
-        self.offline
-    }
-
-    /// Install a fixture's state.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_for_test(&mut self, offline: bool) {
-        self.offline = offline;
-    }
-}
 
 /// The `PowersUnit=` arms of the operational-edge dispatcher
 /// (`0x004549B0`), which run before the rest of it: coming online, an
@@ -211,7 +166,7 @@ pub(crate) fn powered_center_edge(
         .expect("same building")
         .building
         .building_powered_center
-        .counted = operational;
+        .count_operational(operational);
     if operational {
         let reactivated = house_gained_powered_center(
             playfield_bounds,
@@ -284,7 +239,7 @@ pub(super) fn powered_center_removed(
         .expect("same building")
         .building
         .building_powered_center
-        .counted = false;
+        .stop_counting();
     house_lost_powered_center(
         &*entities,
         call_follow_ups,
@@ -593,7 +548,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
-        let selected = entity.seldom.selection.is_selected();
+        let selected = self.substrate.entities.is_selected(id);
         let focus =
             (entity.category() == EntityCategory::Structure).then(|| entity.archive_target());
         self.techno_deactivate(id, rules, effects);
@@ -867,13 +822,10 @@ pub(crate) fn techno_reactivate(
 pub(crate) fn techno_reactivate_tail(
     substrate: &mut ObjectSubstrate,
     interner: &StringInterner,
-    terrain_objects: &mut TerrainObjectStore,
     session: &ScenarioSession,
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     map: &WorldMap,
     id: u64,
     was_offline: bool,
@@ -904,15 +856,11 @@ pub(crate) fn techno_reactivate_tail(
         construct_spotlight(
             &mut *substrate,
             interner,
-            terrain_objects,
             placement_depth,
             native_unique_ids_slot,
             lifecycle_test_events,
-            projectiles,
-            waves,
             map.resolved_terrain.as_ref(),
             &map.shared_cell_dummy,
-            map.smudge_grid.as_ref(),
             session.binary_frame(),
             id,
             rules,
@@ -965,7 +913,7 @@ impl Simulation {
             .status_mut(id)
             .expect("same object")
             .deactivated_mut()
-            .offline = deactivated;
+            .latch(deactivated);
     }
 }
 
@@ -1018,10 +966,8 @@ pub(crate) fn deactivated_unit_sparks(
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     binary_frame: u32,
     id: u64,
@@ -1064,9 +1010,7 @@ pub(crate) fn deactivated_unit_sparks(
         native_unique_ids_slot,
         lifecycle_test_events,
         projectiles,
-        waves,
         terrain,
-        smudge_grid,
         alpha_shapes,
         system,
         glam::IVec3::new(
@@ -1127,13 +1071,10 @@ impl Simulation {
         techno_reactivate_tail(
             &mut self.substrate,
             &self.interner,
-            &mut self.terrain_objects,
             &self.session,
             &mut self.native_unique_ids,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &mut self.projectiles,
-            &mut self.waves,
             &self.map,
             id,
             was_offline,

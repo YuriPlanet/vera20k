@@ -44,6 +44,14 @@ use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::opening_view_on_player_technos;
 use crate::sim::world::{FrameEffects, Simulation};
 
+/// A picture has the same initial scene as a match but will never tick.
+/// Movement and route caches have no readers in that world.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScenarioPurpose {
+    Play,
+    MapPicture,
+}
+
 /// Immutable inputs for the one-shot post-map scenario command.
 pub(crate) struct ScenarioPostMapInput<'a> {
     pub(crate) map_width: u16,
@@ -122,18 +130,27 @@ pub fn observe_before_special_allies<R: 'static, T>(
 }
 
 impl Simulation {
-    /// Commit the post-map authority cone in native-observable order.
-    ///
-    /// This is a fresh-load-only command and is intentionally not idempotent:
-    /// a second call would repeat the AI grant, crate RNG, and ore scheduler reset.
-    /// Snapshot restore uses its narrower map-authority reconstruction path.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn finalize_scenario_post_map(
         &mut self,
         input: ScenarioPostMapInput<'_>,
     ) -> Result<ScenarioPostMapOutput, crate::sim::crates::RuntimeOverlayError> {
-        // Runtime rebuilds use this same sim-owned publication seam. Crate
-        // placement below reads the newly published canonical grid.
-        let navigation_published = self.rebuild_dynamic_navigation(input.rules);
+        self.finalize_scenario_post_map_for(ScenarioPurpose::Play, input)
+    }
+
+    /// Finish the initial scene once, in scenario order. A second call
+    /// would repeat the AI grant, crate draws and ore scheduler reset.
+    /// Snapshot restore has its own reconstruction path.
+    pub(crate) fn finalize_scenario_post_map_for(
+        &mut self,
+        purpose: ScenarioPurpose,
+        input: ScenarioPostMapInput<'_>,
+    ) -> Result<ScenarioPostMapOutput, crate::sim::crates::RuntimeOverlayError> {
+        // Crate searches require no matching zone, and their height and
+        // bridge checks prefer the live terrain over navigation. Keep the
+        // same placement code even when the movement grids are absent.
+        let navigation_published = purpose == ScenarioPurpose::Play
+            && self.rebuild_dynamic_navigation(input.rules);
         let uses_launch_houses = !self.session.uses_campaign_world();
 
         #[cfg(any(test, feature = "test-support"))]
@@ -146,7 +163,8 @@ impl Simulation {
                 {
                     skirmish_order[0] = Some(ScenarioPostMapStep::StartupCrates);
                 }
-                let placement = crate::sim::crates::place_scenario_start_crates(
+                let placement = crate::sim::crates::place_scenario_start_crates_for(
+                    purpose,
                     self,
                     input.rules,
                     input.overlay_registry,

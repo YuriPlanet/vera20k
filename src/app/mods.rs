@@ -204,6 +204,19 @@ impl Mods {
         self.active.as_ref()
     }
 
+    /// Only a successfully selected mod can supply defaults. Keep explicit
+    /// per-player choices, including a deliberate opt-out, for this launch.
+    pub fn apply_hud_defaults(&self, graphics: &mut crate::util::config::GraphicsConfig) {
+        if let Some(active) = self.active() {
+            graphics
+                .unit_command_panel
+                .get_or_insert(active.definition.unit_command_panel);
+            graphics
+                .radar_coverage
+                .get_or_insert(active.definition.radar_coverage);
+        }
+    }
+
     pub fn page(&self) -> Option<&[Listed]> {
         self.page.as_deref()
     }
@@ -396,6 +409,66 @@ fn find_folder(mods_dir: &Path, name: &str) -> Option<(String, PathBuf)> {
 /// is kept either.
 const HAS_FOLDER: bool = !cfg!(all(target_arch = "wasm32", target_os = "unknown"));
 
+/// Whether a file that makes the mod what it is (an INI, a MIX archive, a
+/// Wasm module) in the mod's folder itself is encrypted (`content_crypt`): a
+/// launcher encrypts these whenever it encrypts a mod, so a plain mod's
+/// pictures and models, thousands in some, are not opened for this.
+pub fn holds_encrypted_files(dir: &Path) -> bool {
+    const DEFINING: [&str; 3] = ["ini", "mix", "wasm"];
+    file_system::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            let path = entry.path();
+            path.extension()
+                .and_then(|kind| kind.to_str())
+                .is_some_and(|kind| DEFINING.iter().any(|defining| kind.eq_ignore_ascii_case(defining)))
+                && file_system::is_file(&path)
+                && crate::util::content_crypt::file_is_encrypted(&path)
+        })
+    })
+}
+
+/// Whether any file inside an active mod directory (including loose assets and
+/// subdirectories such as `ini/`, `mixfiles/`, `hd_art/`, or `Resources/`) is
+/// encrypted (`content_crypt`). Uses a bounded breadth-first walk so shallow
+/// defining/config directories are probed before deep art trees.
+pub fn mod_has_encrypted_files(dir: &Path) -> bool {
+    const MAX_DEPTH: usize = 6;
+    const MAX_PROBES: usize = 4_096;
+
+    if holds_encrypted_files(dir) {
+        return true;
+    }
+    let mut queue = std::collections::VecDeque::new();
+    queue.push_back((dir.to_path_buf(), 0usize));
+    let mut probed = 0usize;
+    while let Some((current, depth)) = queue.pop_front() {
+        let Ok(entries) = file_system::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+            if std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+                continue;
+            }
+            if file_system::is_dir(&path) {
+                if depth < MAX_DEPTH {
+                    queue.push_back((path, depth + 1));
+                }
+            } else if file_system::is_file(&path) {
+                if probed >= MAX_PROBES {
+                    return false;
+                }
+                probed += 1;
+                if crate::util::content_crypt::file_is_encrypted(&path) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// The mod that `wanted` names in `Mods`, or why it cannot be used, said in
 /// the player's language. Prepare the selected sources before reading their
 /// `mod.ini`, so a patch can replace it along with other files.
@@ -421,6 +494,14 @@ fn resolve(
             format!("Could not load mod {folder}: {error}\n\nThis start uses the original game.")
         })?,
     };
+    // The manifest itself may be encrypted. In that case only the folder name is available.
+    if !crate::util::content_crypt::installed() && holds_encrypted_files(&dir) {
+        log::warn!("Mod {folder} is encrypted and no content decoder was handed over");
+        let title = ModDefinition::read(&dir)
+            .map(|info| info.title(&folder))
+            .unwrap_or_else(|_| folder.clone());
+        return Err(crate::i18n::tr_fill("VERA:ModEncrypted", &[("mod", &title)]));
+    }
     let info = ModDefinition::read(&dir)?;
     let title = info.title(&folder);
     let version = env!("VERA20K_VERSION");
@@ -922,6 +1003,39 @@ mod tests {
     }
 
     #[test]
+    fn an_encrypted_mod_is_told_by_its_defining_files_only() {
+        // The start of an encrypted file is all the check reads.
+        let sealed = crate::util::content_crypt::MAGIC;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("mod.ini"), "[Mod]\nName=Plain\n").unwrap();
+        std::fs::write(dir.path().join("rulesmd.ini"), "[General]\n").unwrap();
+        // A picture is not opened: an encrypted mod's INIs, MIX archives and
+        // Wasm modules always are encrypted too.
+        std::fs::write(dir.path().join("CAMEO.png"), sealed).unwrap();
+        assert!(!holds_encrypted_files(dir.path()));
+        std::fs::write(dir.path().join("ARTMD.INI"), sealed).unwrap();
+        assert!(holds_encrypted_files(dir.path()));
+    }
+
+    #[test]
+    fn mod_has_encrypted_files_finds_encrypted_loose_and_subdirectory_assets() {
+        let sealed = crate::util::content_crypt::MAGIC;
+
+        let loose_dir = tempfile::tempdir().unwrap();
+        std::fs::write(loose_dir.path().join("custom.shp"), sealed).unwrap();
+        assert!(!holds_encrypted_files(loose_dir.path()));
+        assert!(mod_has_encrypted_files(loose_dir.path()));
+
+        let nested_dir = tempfile::tempdir().unwrap();
+        let sub = nested_dir.path().join("hd_art").join("pack");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("reference.pal"), b"plain").unwrap();
+        assert!(!mod_has_encrypted_files(nested_dir.path()));
+        std::fs::write(sub.join("reference.pal"), sealed).unwrap();
+        assert!(mod_has_encrypted_files(nested_dir.path()));
+    }
+
+    #[test]
     fn a_launcher_entry_picks_a_mod_folder_and_nothing_else() {
         assert_eq!(
             launch_entry_switch("mod:Winter War"),
@@ -953,6 +1067,48 @@ mod tests {
             .unwrap()
             .paths;
         (root, paths)
+    }
+
+    #[test]
+    fn only_the_active_mod_supplies_missing_hud_settings() {
+        use crate::app::config::Config;
+        use crate::util::config::GameConfig;
+        let (root, paths) = settings("hud-defaults");
+        let manifest = paths.mods_dir().join("Winter War").join("mod.ini");
+        std::fs::write(
+            &manifest,
+            "[HUD]\nUnitCommandPanel=yes\nRadarCoverage=yes\n",
+        )
+        .unwrap();
+        let start = |switch: ModSwitch, settings: &str| {
+            std::fs::write(
+                root.join("VERA.INI"),
+                format!("[Paths]\nGameDir=game\nMod=winter war\n[VERA]\n{settings}"),
+            )
+            .unwrap();
+            let mut config = GameConfig::load_from(&root, &root.join("vera20k")).unwrap();
+            let mods = begin(&config.paths, Some(&switch), true);
+            mods.apply_hud_defaults(&mut config.graphics);
+            let view = Config::new(Some(config));
+            (
+                view.unit_command_panel_enabled(),
+                view.radar_coverage_enabled(),
+            )
+        };
+        let selected = || ModSwitch::Use("Winter War".into());
+        assert_eq!(start(selected(), ""), (true, true));
+        assert_eq!(start(ModSwitch::NoMod, ""), (false, false));
+        assert_eq!(start(ModSwitch::Use("missing".into()), ""), (false, false));
+        assert_eq!(start(selected(), "UnitCommandPanel=no\n"), (false, true));
+        assert_eq!(start(selected(), "RadarCoverage=off\n"), (true, false));
+        assert_eq!(
+            start(ModSwitch::NoMod, "UnitCommandPanel=yes\n"),
+            (true, false)
+        );
+        assert!(!Config::new(None).unit_command_panel_enabled());
+        std::fs::write(&manifest, "[Mod]\nName=Another mod\n").unwrap();
+        assert_eq!(start(selected(), ""), (false, false));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -1074,7 +1230,7 @@ mod tests {
         };
         std::fs::write(
             &manifest,
-            "[Files]\nRules=storm.ini\n[Archives]\nExpansionPrefix=storm\n[Extensions]\nAres=yes\n",
+            "[Files]\nRules=storm.ini\n[Archives]\nExpansionPrefix=storm\n[Extensions]\nAres=yes\n[HUD]\nUnitCommandPanel=yes\nRadarCoverage=yes\n",
         )
         .unwrap();
         let mut selected = begin(&paths, None, false);
@@ -1086,6 +1242,10 @@ mod tests {
             crate::util::phobos_launch::PhobosSetting::Auto,
         );
         assert!(selected.active.is_none());
+        let mut graphics = crate::util::config::GraphicsConfig::default();
+        selected.apply_hud_defaults(&mut graphics);
+        assert_eq!(graphics.unit_command_panel, None);
+        assert_eq!(graphics.radar_coverage, None);
         assert!(
             selected
                 .notice

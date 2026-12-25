@@ -94,6 +94,8 @@ log = { workspace = true }
 
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
 same-file = "1.0.6"
+tempfile = "=3.27.0"
+zstd = { version = "0.13.3", default-features = false }
 
 [dev-dependencies]
 vera20k-util = { path = "../../util", features = ["test-support"] }
@@ -107,9 +109,6 @@ vera20k-skirmish-launch = { path = "../../skirmish_launch", features = ["test-su
 vera20k-sim-world = { path = "../ecs_world", features = ["test-support"] }
 vera20k-sim-runtime = { path = "../runtime_crate", features = ["dev-overlays", "test-support"] }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
-
-[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dev-dependencies]
-tempfile = "=3.27.0"
 
 [lints]
 workspace = true

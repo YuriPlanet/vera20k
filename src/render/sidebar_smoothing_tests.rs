@@ -195,3 +195,30 @@ fn retarget_finds_stacked_pieces_in_their_packed_copy() {
         before
     );
 }
+
+/// Pieces side by side on one shelf of the atlas are each found: the last one
+/// used to hide those before it.
+#[test]
+fn retarget_finds_pieces_side_by_side_on_a_shelf() {
+    let rgba = image(12, 9, |x, y| [x as u8, y as u8, 7, 255]);
+    let pieces = [[0, 0, 4, 3], [5, 0, 3, 4], [9, 0, 2, 2], [0, 5, 6, 4]];
+    let gathered = SidebarPieces::gather(&rgba, [12, 9], &pieces, 1, 64);
+    let packed = &gathered.source;
+    let [width, height] = packed.size.map(|value| value as f32);
+    for [x, y, w, h] in pieces.map(|piece| piece.map(|value| value as f32)) {
+        let mut instances = [SpriteInstance {
+            uv_origin: [x / 12.0, y / 9.0],
+            uv_size: [w / 12.0, h / 9.0],
+            ..Default::default()
+        }];
+        assert!(gathered.retarget(&mut instances), "{x}, {y}");
+        let [px, py] = [
+            (instances[0].uv_origin[0] * width).round() as usize,
+            (instances[0].uv_origin[1] * height).round() as usize,
+        ];
+        assert_eq!(
+            pixel(&packed.rgba, packed.size[0] as usize, px, py),
+            [x as u8, y as u8, 7, 255]
+        );
+    }
+}

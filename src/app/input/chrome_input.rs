@@ -391,6 +391,8 @@ fn build(gui: &mut Gui) -> Result<ChromeNodes, Refused> {
     // The full-frame tactical catcher is the fallback: create it after every
     // chrome node so a floating layout's minimap or bar wins an overlap.
     let tactical = catcher(gui, root)?;
+    // A module's window finds the room it may move in by this name.
+    gui.set(tactical, Prop::Name, Value::Text("Battlefield".to_owned()))?;
     Ok(ChromeNodes {
         layer,
         serial: BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,
@@ -1294,6 +1296,7 @@ pub fn refresh_pointer(
 /// modal takes the pointer. No delayed release may fire the pre-lock button;
 /// toggle/mode state stays with its sidebar owner.
 pub fn cancel(presentation: &mut MatchPresentationState) {
+    presentation.cancel_unit_panel_gesture();
     let (dialog_ui, sidebar) = presentation.chrome_and_dialog_ui_mut();
     sidebar.in_game_chrome_mut().hover_point = None;
     if let Some(layer) = sidebar
@@ -1386,7 +1389,7 @@ fn apply_cameo_hover_tooltip(presentation: &mut MatchPresentationState, before: 
 
 pub enum SidebarScroll {
     Arrow(bool),
-    ObserverWheel(f32),
+    ObserverWheel { ui_lines: f32, zoom_lines: f32 },
 }
 
 /// The arrows scroll one page and play a button sound. In shell replays the
@@ -1408,7 +1411,10 @@ pub fn scroll_sidebar(
         .map_or(0, |view| view.layout.side2_tile_count);
     let (down, amount) = match input {
         SidebarScroll::Arrow(down) => (down, visible_rows),
-        SidebarScroll::ObserverWheel(lines) => {
+        SidebarScroll::ObserverWheel {
+            ui_lines,
+            zoom_lines,
+        } => {
             if settings.mouse_wheel_zoom()
                 && crate::app::input::camera::cursor_over_battlefield(
                     platform,
@@ -1425,11 +1431,11 @@ pub fn scroll_sidebar(
                     frontend.screen,
                     match_state.camera_mut(),
                     settings,
-                    lines,
+                    zoom_lines,
                 );
                 return;
             }
-            let Some(action) = wheel_notch(lines) else {
+            let Some(action) = wheel_notch(ui_lines) else {
                 return;
             };
             (action == WheelAction::SidebarDown, 1)

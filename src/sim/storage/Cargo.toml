@@ -1,0 +1,33 @@
+[package]
+name = "vera20k-sim-storage"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Generational rows, stable ID indexes and per-reader change tracking for simulation stores"
+publish = false
+build = "../../test_groups_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+[package.metadata.test-groups]
+sim-storage = ["sim"]
+
+[features]
+test-support = []
+test-focus = []
+tests-sim-storage = []
+
+[dependencies]
+serde = { workspace = true }
+
+[dev-dependencies]
+vera20k-util = { path = "../../util" }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

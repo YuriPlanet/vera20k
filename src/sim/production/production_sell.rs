@@ -474,9 +474,7 @@ pub(crate) fn sell_after_owner_change(
             &mut sim.fog,
             &mut sim.sound_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &mut sim.expiry_listeners,
-            &sim.map,
             &mut sim.alpha_shapes,
             id,
             rules,
@@ -1048,9 +1046,7 @@ pub fn sell_stage_zero(
             &mut sim.fog,
             &mut sim.sound_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &mut sim.expiry_listeners,
-            &sim.map,
             &mut sim.alpha_shapes,
             id,
             rules,
@@ -1314,12 +1310,11 @@ pub(crate) fn sell_complete(
     // may change the owner, detach the Tag or remove the receiver. The
     // retained sentinel also applies to their nested accounting callbacks.
     building.suppress_building_sale_loss();
-    // A sale is no death: no Wasm module `FatalDamage` (`record_the_kill`).
-    sim.record_the_kill_by_warhead(
+    // A sale is no death: no Wasm module `FatalDamage`.
+    sim.record_the_kill(
         id,
         KillSource::Techno(None),
-        KillCallback::Terminal,
-        -1,
+        KillCallback::Settled { warhead: -1 },
         context.reborrow(),
     );
     // Ares BuildingClass_Mi_Selling_DetonatePostBuildup (hook 0x44A1FF),

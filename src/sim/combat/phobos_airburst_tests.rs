@@ -228,12 +228,21 @@ fn airburst_target_as_source_uses_cell_get_coords_on_a_bridge() {
         ProjectileTarget::Cell { rx: 10, ry: 20 },
     )
     .unwrap();
-    assert_ne!(ground.z, flight.z, "bridge target coord differs from GetCoords");
+    assert_ne!(
+        ground.z, flight.z,
+        "bridge target coord differs from GetCoords"
+    );
 
     detonate(&mut scene);
     let children = child_ids(&scene);
     assert_eq!(children.len(), 1);
-    let child_z = scene.world.projectiles.get(children[0]).unwrap().position().z;
+    let child_z = scene
+        .world
+        .projectiles
+        .get(children[0])
+        .unwrap()
+        .position()
+        .z;
     assert!(
         child_z < flight.z,
         "TargetAsSource starts from GetCoords, below the bridge deck: {child_z} vs {}",

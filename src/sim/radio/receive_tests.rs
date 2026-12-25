@@ -104,7 +104,7 @@ fn infantry_output_link(weapons_factory: bool) -> (Simulation, crate::rules::rul
         .set_cell_marked_for_test(true);
     let owner = sim.intern("Americans");
     let type_ref = sim.intern("E1");
-    let (mut infantry, mut infantry_hot) = GameEntity::new_at_frame_with_hot_for_test(
+    let (mut infantry, mut infantry_hot) = GameEntity::new_at_frame_for_test(
         1,
         15,
         16,
@@ -559,7 +559,7 @@ fn unit_transport_can_enter_matches_original_radio_controls() {
                 .insert("RUSSIANS".into(), ["AMERICANS".into()].into());
         }
         let carrier_type = sim.intern("TRAN");
-        let (mut carrier, mut carrier_hot) = GameEntity::new_at_frame_with_hot_for_test(
+        let (mut carrier, mut carrier_hot) = GameEntity::new_at_frame_for_test(
             1,
             10,
             10,
@@ -589,7 +589,7 @@ fn unit_transport_can_enter_matches_original_radio_controls() {
             .entities
             .insert_with_hot_for_test(carrier, carrier_hot);
         let passenger_type = sim.intern("E1");
-        let (mut passenger, passenger_hot) = GameEntity::new_at_frame_with_hot_for_test(
+        let (mut passenger, passenger_hot) = GameEntity::new_at_frame_for_test(
             2,
             10,
             10,
@@ -701,7 +701,7 @@ fn ares_aircraft_transport_refuses_a_disallowed_passenger() {
     let mut sim = Simulation::with_seed(31);
     let own = sim.intern("Americans");
     let plane_type = sim.intern("SHAD");
-    let (mut plane, plane_hot) = GameEntity::new_at_frame_with_hot_for_test(
+    let (mut plane, plane_hot) = GameEntity::new_at_frame_for_test(
         1,
         10,
         10,
@@ -722,7 +722,7 @@ fn ares_aircraft_transport_refuses_a_disallowed_passenger() {
         .insert_with_hot_for_test(plane, plane_hot);
     for (id, name) in [(2, "E1"), (3, "E2")] {
         let gi_type = sim.intern(name);
-        let (gi, gi_hot) = GameEntity::new_at_frame_with_hot_for_test(
+        let (gi, gi_hot) = GameEntity::new_at_frame_for_test(
             id,
             11,
             10,

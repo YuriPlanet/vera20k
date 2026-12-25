@@ -126,7 +126,7 @@ inputs and other ship/bridge families are not certified by this packet.
 
 ### Production checks
 
-[`bridge_low_repair_tests.rs`](../../src/sim/world/techno_ai/bridge_low_repair_tests.rs)
+[`bridge_low_repair_tests.rs`](../../src/sim/scenario_tests/world/techno_ai/bridge_low_repair_tests.rs)
 loads physical Shrapnel, issues ordinary Engineer Enter and vehicle Move commands,
 and compares repaired surface/navigation fields with native evidence. FV crosses
 the repaired Road at rawZ208 without a deck; two independently restored approach/

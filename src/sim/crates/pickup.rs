@@ -69,7 +69,6 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
@@ -687,7 +686,6 @@ pub(crate) fn pickup_crate(
             &mut sim.sound_events,
             &mut sim.lighting_sources,
             &mut sim.projectiles,
-            &mut sim.waves,
             &sim.houses,
             &mut sim.map,
             &mut sim.dirty_cells,
@@ -745,7 +743,6 @@ pub(crate) fn pickup_crate(
                     &mut sim.lifecycle_test_events,
                     &mut sim.sound_events,
                     &mut sim.projectiles,
-                    &mut sim.waves,
                     &mut sim.map.resolved_terrain,
                     &sim.map.shared_cell_dummy,
                     &mut sim.map.overlay_grid,
@@ -756,6 +753,7 @@ pub(crate) fn pickup_crate(
                     anim_slot,
                     cell,
                     receiver,
+                    Some(&sim.houses),
                 );
             };
             match effects::place_unit_crate(
@@ -793,7 +791,6 @@ pub(crate) fn pickup_crate(
                         &mut sim.lifecycle_test_events,
                         &mut sim.sound_events,
                         &mut sim.projectiles,
-                        &mut sim.waves,
                         &mut sim.map.resolved_terrain,
                         &sim.map.shared_cell_dummy,
                         &mut sim.map.overlay_grid,
@@ -804,6 +801,7 @@ pub(crate) fn pickup_crate(
                         anim_slot,
                         cell,
                         receiver,
+                        Some(&sim.houses),
                     );
                 }
                 UnitCrateOutcome::FellBackToMoney => {
@@ -876,11 +874,11 @@ pub(crate) fn pickup_crate(
                 }
             }
             POWERUP_DARKNESS => {
-                sim.reset_shroud_for_owner(owner, rules);
+                sim.house_maps().set_explored(owner, false, rules);
             }
             POWERUP_REVEAL => {
                 // `MapClass::Reveal @ 0x00577D90` for the actor's house.
-                sim.reveal_map_for_owner(owner, rules);
+                sim.house_maps().set_explored(owner, true, rules);
                 play_crate_sound(
                     &mut sim.sound_events,
                     rules,
@@ -1052,7 +1050,6 @@ pub(crate) fn pickup_crate(
                     &mut sim.lifecycle_test_events,
                     &mut sim.sound_events,
                     &mut sim.projectiles,
-                    &mut sim.waves,
                     &mut sim.map.resolved_terrain,
                     &sim.map.shared_cell_dummy,
                     &mut sim.map.overlay_grid,
@@ -1107,7 +1104,6 @@ pub(crate) fn pickup_crate(
                     &mut sim.sound_events,
                     &mut sim.lighting_sources,
                     &mut sim.projectiles,
-                    &mut sim.waves,
                     &sim.houses,
                     &mut sim.map,
                     &mut sim.dirty_cells,
@@ -1139,7 +1135,6 @@ pub(crate) fn pickup_crate(
         &mut sim.lifecycle_test_events,
         &mut sim.sound_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &mut sim.map.resolved_terrain,
         &sim.map.shared_cell_dummy,
         &mut sim.map.overlay_grid,
@@ -1150,6 +1145,7 @@ pub(crate) fn pickup_crate(
         anim_slot,
         cell,
         receiver,
+        Some(&sim.houses),
     )
 }
 
@@ -1169,7 +1165,6 @@ fn spawn_pickup_anim(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -1180,6 +1175,7 @@ fn spawn_pickup_anim(
     slot: usize,
     cell: (i16, i16),
     receiver: Option<NativeCellIdentity>,
+    houses: Option<&crate::sim::houses::Houses>,
 ) -> bool {
     // Preserve the existing bounded lookup for a saved index whose Type was
     // deleted without a replacement. Native only checks -1 before indexing.
@@ -1222,7 +1218,6 @@ fn spawn_pickup_anim(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -1236,6 +1231,7 @@ fn spawn_pickup_anim(
             y: center.y,
             z: center.z.wrapping_add(PICKUP_ANIM_HEIGHT),
         },
+        houses,
     ) && !matches!(
         error,
         crate::sim::anim_class::AnimSpawnError::MissingType(_)

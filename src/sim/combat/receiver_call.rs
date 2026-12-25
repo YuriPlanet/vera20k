@@ -254,7 +254,7 @@ pub(super) fn apply_building_receive_prelude(
 
 /// `BuildingClass::ReceiveDamage @ 0x00442230`'s two type gates, which
 /// return 0 after the wrapper's attacker bookkeeping and base response
-/// (already executed by commit_entities) and before the Ares firestorm hook
+/// (already executed by commit_entity) and before the Ares firestorm hook
 /// (`0x004423E7`), the Health0 test and `TechnoClass::ReceiveDamage`.
 /// `0x00442358..0x004423A0`: a `LaserFence=` type (`+0x16BF`,
 /// BuildingTypeClass::ReadINI `0x00460AA9`) without ignoreDefenses (arg5,
@@ -289,23 +289,23 @@ pub(super) fn prepare_infantry_receiver(
     {
         prepared.damage =
             if infantry_spared_mutation(target, target_status.on_bridge(), warhead, terrain) {
-            0
-        } else if let Some(damage) = infantry_deployed_raw_damage(
-            target,
-            warhead,
-            event.damage,
-            event.receiver_flags,
-            rules.ares(),
-        ) {
-            damage
-        } else {
-            infantry_prone_raw_damage(
+                0
+            } else if let Some(damage) = infantry_deployed_raw_damage(
                 target,
                 warhead,
                 event.damage,
-                event.receiver_flags.ignore_defenses,
-            )
-        };
+                event.receiver_flags,
+                rules.ares(),
+            ) {
+                damage
+            } else {
+                infantry_prone_raw_damage(
+                    target,
+                    warhead,
+                    event.damage,
+                    event.receiver_flags.ignore_defenses,
+                )
+            };
     }
     prepared
 }
@@ -437,7 +437,7 @@ pub(super) fn resolve_receive_damage_with_input(
         return None;
     }
     // Building442230 returns before Techno for Health0, after its wrapper
-    // response (already executed by commit_entities). Infantry/Unit instead
+    // response (already executed by commit_entity). Infantry/Unit instead
     // delegate and can re-enter Techno's fatal tail at zero Health.
     if target_is_building && target_health == 0 {
         return None;
@@ -457,17 +457,21 @@ pub(super) fn resolve_receive_damage_with_input(
     // shield stage may have replaced it with the surviving damage.
 
     let allied = |asker: InternedId, other: InternedId| alliances.is_allied(interner, asker, other);
-    // Techno701CA1 asks the live attacker's House about the target;
+    // Stock Techno701CA1 asks the live attacker's House about the target.
     // Psychedelic701CE5 asks the target's House about the literal sourceHouse
     // argument, while Phobos' 0x701D2E uses the live attacker's owner and
-    // falls back to sourceHouse when no attacker is present.
+    // falls back to sourceHouse when no attacker is present. Cached
+    // InvokerHouse eligibility reaches Phobos's per-target effects and the
+    // Phobos-shaped Ares `CanTargetHouse` gate below, not this stock gate.
     let attacker_is_allied =
         source.is_some_and(|attacker| allied(attacker.owner(), target.owner()));
     // Phobos' 0x701D2E hook uses the live attacker's owner and falls back to
     // sourceHouse when no attacker is present; a stock game keeps the original
     // sourceHouse operand.
     let psychedelic_source = if rules.phobos() {
-        source.map(|attacker| attacker.owner()).or(event.source_house)
+        source
+            .map(|attacker| attacker.owner())
+            .or(event.source_house)
     } else {
         event.source_house
     };
@@ -493,18 +497,30 @@ pub(super) fn resolve_receive_damage_with_input(
         (false, false, false, false)
     };
     // Installed Ares TechnoClass_ReceiveDamage_Abilities1004A950, at1004AA5F:
-    // a live attacker's owner wins over arg7 sourceHouse. CanTargetHouse10051B70
+    // an Ares-only game lets a live attacker's owner win over arg7 sourceHouse;
+    // with Phobos on, the resolved source house wins, matching
+    // MapClass_DamageArea's `pDecidedHouse` above. The bullet detonation path
+    // already resolves that house live-owner-first (falling back to the cached
+    // InvokerHouse only once the invoker is gone), while the animation Warhead
+    // path resolves InvokerHouse first as Phobos's AnimClass::AI damage hook
+    // does. CanTargetHouse10051B70
     // replaces the stock ally gate after Poison and before Psychedelic, including
     // ignoreDefenses calls. Reuse the EMP/AttachEffect policy's retained owner.
-    // Phobos hooks Ares' `CanTargetHouse` call (`AresBase+0x4AAAA`) out for
-    // `Psychedelic=yes` warheads, leaving stock `AffectsAllies=` and the
-    // `AllowBerzerkOnAllies` gate to decide.
-    let ares_house_damage_allowed = if rules.ares()
-        && !(rules.phobos() && warhead.is_some_and(|warhead| warhead.psychedelic))
-    {
+    // Phobos' Ares 3.0 patch (`AresBase+0x4AAAA`: `xor eax,eax` + 4 NOPs)
+    // only removes Ares' Psychedelic SourceHouse ally test after the
+    // `CanTargetHouse` call at `AresBase+0x4AA85`. `CanTargetHouse` still
+    // runs, so Ares' `AffectsOwner`/`AffectsAllies`/`AffectsEnemies` gate
+    // decides before Phobos' `0x701D2E` AllowBerzerkOnAllies hook.
+    let ares_house_damage_allowed = if rules.ares() {
         warhead.and_then(|warhead| {
             let settings = warhead.ares_rules()?;
-            let owner = source.map(|entity| entity.owner()).or(event.source_house);
+            let owner = if rules.phobos() {
+                event
+                    .source_house
+                    .or_else(|| source.map(|entity| entity.owner()))
+            } else {
+                source.map(|entity| entity.owner()).or(event.source_house)
+            };
             Some(settings.can_affect_house(
                 owner.is_some(),
                 owner == Some(target.owner()),
@@ -742,9 +758,28 @@ pub(super) fn postmortem_duration_for_event(
         .then(|| postmortem_delay_duration(warhead, event.distance_leptons))
 }
 
-/// `Apply_area_damage` (`0x00489280`)'s isolation pre-scan (`0x0048993E..0x00489968`):
-/// an airborne or primary-cell Iron Curtained receiver under 85 leptons,
-/// without the Force Shield byte, arms it. Adjacent ground records cannot.
+/// A live Iron Curtain can isolate a small blast. Force Shield never starts it.
+#[inline]
+pub(super) fn arms_ic_isolation(
+    target: &GameEntity,
+    core: crate::sim::entity_store::HotCore,
+    distance: i32,
+    frame: u32,
+) -> bool {
+    let status = core.status();
+    distance < 85
+        && status.is_object_alive()
+        && !status.is_dying()
+        && !status.in_limbo()
+        && core.health().current() > 0
+        && target.invulnerability().is_some_and(|state| {
+            state.kind() == crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain
+                && state.is_active(frame as i32)
+        })
+}
+
+/// Standalone receiver batches lack an area collection result. Their events
+/// carry the supplied distances and primary-cell flag.
 fn event_arms_ic_isolation(
     event: &EntityDamageEvent,
     entities: &EntityStore,
@@ -752,29 +787,14 @@ fn event_arms_ic_isolation(
 ) -> bool {
     event.near_center_ic_isolation_eligible
         && !event.adjacent_ground_cell_record
-        && event.distance_leptons < 85
         && entities
             .get_with_core(event.target_id)
             .is_some_and(|(target, core)| {
-                let status = core.status();
-                status.is_object_alive()
-                    && !status.is_dying()
-                    && !status.in_limbo()
-                    && core.health().current() > 0
-                    // 0x0048994E: vt+0x160 IsIronCurtained (0x0041BF40). Every
-                    // GameEntity is TechnoClass-derived, so the AbstractFlags +0x14
-                    // bit-0 identity test before it is inherent in this store.
-                    && crate::sim::superweapon::invulnerability::is_invulnerable(
-                        target.invulnerability(),
-                        current_tick as u32,
-                    )
-                    && target.invulnerability().is_some_and(|state| {
-                        state.kind()
-                            == crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain
-                    })
+                arms_ic_isolation(target, core, event.distance_leptons, current_tick as u32)
             })
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn near_center_ic_isolation_armed(
     damage_events: &[EntityDamageEvent],
     entities: &EntityStore,

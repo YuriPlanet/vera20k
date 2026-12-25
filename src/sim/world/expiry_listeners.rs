@@ -23,7 +23,7 @@ use std::collections::hash_map::Entry;
 
 use super::Simulation;
 use super::substrate::ObjectKind;
-use crate::sim::anim_class::{AnimStore, AnimTouchReader, is_local_anim_id};
+use crate::sim::anim_class::{AnimStore, is_local_anim_id};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::particles::ParticleSystemStore;
 use crate::sim::projectile::ProjectileStore;
@@ -268,7 +268,7 @@ impl ExpiryListeners {
         // A full scan visits shared anims. The touch log also names local
         // anims, including VERA's presentation anims, which keep their owner
         // link until UnInit. Use the same membership for incremental updates.
-        let mut touched = anims.take_touched(AnimTouchReader::ExpiryListeners);
+        let mut touched = anims.take_touched();
         if let Touched::Ids(ids) = &mut touched {
             ids.retain(|&id| !is_local_anim_id(id));
         }
@@ -952,45 +952,15 @@ mod tests {
         attack_target.set(Some(TargetKind::Entity(target)), note);
     }
 
-    fn attacker(id: u64, target: u64) -> (GameEntity, crate::sim::entity_store::HotRow) {
-        let entity = GameEntity::test_default(id, "MTNK", "Americans", 10, 10);
-        let base = crate::sim::entity_store::HotRow::constructed(0, 100);
-        let mut attack_target = crate::sim::combat::TarCom::default();
-        attack_target.set_for_test(Some(TargetKind::Entity(target)));
-        let hot = crate::sim::entity_store::HotRow::from_parts(
-            base.body_frame_counter(),
-            base.unit_firing_counter(),
-            base.unit_death_counter(),
-            base.estimated_health(),
-            base.turret_rotation_latch(),
-            base.last_fire_frame(),
-            base.turret_rotate_latch(),
-            base.airstrike_tint(),
-            base.mover_facts(),
-            base.move_sound(),
-            base.passive_scan(),
-            base.produce_cash(),
-            base.turret_anim_frame(),
-            base.cached_spatial_threat(),
-            base.foot_occupation_enabled(),
-            base.ion_blast_lift_pixels(),
-            base.flashing(),
-            base.stage(),
-            base.rearm_timer(),
-            base.body_facing(),
-            attack_target,
-            base.status(),
-            base.health(),
-            base.mission(),
-        );
-        (entity, hot)
+    fn insert_attacker(entities: &mut EntityStore, id: u64, target: u64) {
+        entities.insert(GameEntity::test_default(id, "MTNK", "Americans", 10, 10));
+        retarget(entities, id, target);
     }
 
     #[test]
     fn the_index_reaches_what_asking_every_entity_reaches() {
         let mut entities = EntityStore::new();
-        let (e1, hot1) = attacker(1, 3);
-        entities.insert_with_hot_for_test(e1, hot1);
+        insert_attacker(&mut entities, 1, 3);
         let mut controller = GameEntity::test_default(2, "YURI", "Russians", 12, 12);
         controller.install_capture_manager(Box::new(CaptureManagerState::with_victims_for_test(
             3,
@@ -999,9 +969,8 @@ mod tests {
         )));
         entities.insert(controller);
         entities.insert(GameEntity::test_default(3, "HTNK", "Russians", 14, 14));
-        let (mut docked, docked_hot) = attacker(4, 3);
-        docked.mark_live_contact_with(3);
-        entities.insert_with_hot_for_test(docked, docked_hot);
+        insert_attacker(&mut entities, 4, 3);
+        entities.get_mut(4).unwrap().mark_live_contact_with(3);
         let mut infested = GameEntity::test_default(6, "HTNK", "Russians", 16, 16);
         infested.parasite_mut().set_eater_for_test(Some(8));
         entities.insert(infested);
@@ -1020,8 +989,7 @@ mod tests {
         assert_eq!(reach(&mut index, &mut stores, 3), [2, 3, 4, 6]);
         assert_eq!(reach(&mut index, &mut stores, 4), [1, 4, 6]);
         // An entity inserted after the index was built.
-        let (e5, hot5) = attacker(5, 3);
-        stores.entities.insert_with_hot_for_test(e5, hot5);
+        insert_attacker(&mut stores.entities, 5, 3);
         assert_eq!(reach(&mut index, &mut stores, 3), [2, 3, 4, 5, 6]);
         // A removed entity reaches nothing and is no listener itself.
         stores.entities.remove(4);

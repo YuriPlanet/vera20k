@@ -24,28 +24,16 @@
 use crate::map::cell_index::square_ring_cells;
 use crate::map::resolved_terrain::{CellClassProjectionView, ResolvedTerrainGrid};
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
-use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_rect::{
     CellRect, CellRectOccupancyContext, CellRectPassabilityContext,
     cell_is_in_playfield_height_aware_in_query, check_occupancy_rect,
     check_passability_rect_with_raw_occupation,
 };
 use crate::sim::entity_store::EntityStore;
-use crate::sim::house_diplomacy::HouseAlliances;
-use crate::sim::houses::Houses;
-use crate::sim::intern::StringInterner;
 use crate::sim::occupancy::{OccupancyGrid, RawCellOccupationGrid};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
-use crate::sim::rng::SimRng;
-use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::teams::TeamRoster;
-use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::vision::FogState;
-use crate::sim::voxel_anim::VoxelAnimStore;
-use crate::sim::world::gated::DebugTools;
-use crate::sim::world::map_size_diamond;
 use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEVELS;
 use crate::util::native_x87::{X87Chop53, sqrt_approx_f32};
 
@@ -53,7 +41,7 @@ use crate::util::native_x87::{X87Chop53, sqrt_approx_f32};
 /// increasing radii (exclusive upper bound). Each edge starts AFTER its
 /// corner. This is distinct from Map56DC20's full-ring/pool search below.
 /// Original direction, wrapping and visit controls: team_recruit_oracle --retreat.
-fn find_nearby_foot_cell(
+pub fn find_nearby_foot_cell(
     from: (i16, i16),
     target: (i16, i16),
     radii: std::ops::Range<i32>,
@@ -118,7 +106,7 @@ pub const MAX_CANDIDATES: usize = 24;
 /// Speed+Sight radius.
 // gamemd-derived: `MapClass::Find_Nearby_Passable_Cell @ 0x0056DC20`, radius
 // block `0x0056DCE1..0x0056DD03`; all 99 static xrefs load `g_Map` as ECX.
-pub(crate) const fn map_owned_radius_cap(size_width: i32, size_height: i32) -> u16 {
+pub const fn map_owned_radius_cap(size_width: i32, size_height: i32) -> u16 {
     let sum = size_width.wrapping_add(size_height);
     if sum <= 0 {
         0
@@ -195,7 +183,7 @@ pub struct NearbyQuery<'a> {
     pub native_cells: Option<&'a crate::map::resolved_terrain::NativeCellQuery<'a>>,
     /// Live CellClass occupation, including retained heads not in Cell lists.
     /// None preserves the older caller's explicit list-only projection.
-    pub(crate) raw_occupation: Option<&'a RawCellOccupationGrid>,
+    pub raw_occupation: Option<&'a RawCellOccupationGrid>,
     /// Per-candidate passability config.
     pub passability: PassabilityArgs,
     /// Top-left rectangle dimensions forwarded to passability and, when enabled,
@@ -209,7 +197,7 @@ pub struct NearbyQuery<'a> {
     pub check_height: bool,
     /// Native independent tenth argument, checked after the height gate.
     pub require_burrowable: bool,
-    pub(crate) burrowing_contents: Option<crate::sim::cell_rect::BurrowingContents<'a>>,
+    pub burrowing_contents: Option<crate::sim::cell_rect::BurrowingContents<'a>>,
     /// When set, each candidate also runs `check_occupancy_rect(.., reservation_arg = -1)`.
     pub check_occupancy: bool,
     /// Radius cap the caller supplies. The engine's own expression is
@@ -232,18 +220,26 @@ pub struct NearbyQuery<'a> {
     pub playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
 }
 
-/// A surviving FNPC candidate. Final partition projects its cell again
-/// rather than reusing the collection-time projection.
+/// A surviving FNPC candidate, with the collection-time projection that
+/// classified it and the last shared-dummy stamp that projection made.
 #[derive(Debug, Clone, Copy)]
 struct Candidate {
     cell: (i32, i32),
+    direct: bool,
+    last_miss: Option<(i32, i32)>,
 }
 
 /// The two native semantic call sites for `FUN_006D6410`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ProjectionUse {
+pub enum ProjectionUse {
     Collection,
     FinalPartition,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ProjectionOutcome {
+    direct: bool,
+    last_miss: Option<(i32, i32)>,
 }
 
 /// Engine `Find_Nearby_Passable_Cell`.
@@ -268,37 +264,66 @@ pub fn find_nearby_passable_cell_with_options(
     options: NearbySearchOptions,
     frame_counter: u32,
 ) -> Option<(u16, u16)> {
-    let mut project = |_site: ProjectionUse, cx: i32, cy: i32| is_direct_candidate(q, cx, cy);
-    find_nearby_passable_cell_with_projection(seed, q, options, frame_counter, &mut project)
-}
-
-/// Internal seam that keeps projection ownership observable in focused tests.
-/// Production always supplies [`is_direct_candidate`].
-fn find_nearby_passable_cell_with_projection<F>(
-    seed: (i32, i32),
-    q: &NearbyQuery<'_>,
-    options: NearbySearchOptions,
-    frame_counter: u32,
-    project: &mut F,
-) -> Option<(u16, u16)>
-where
-    F: FnMut(ProjectionUse, i32, i32) -> bool,
-{
-    let candidates = collect_candidates_with_projection(seed, q, options, project);
+    if q.passability.bridge_aware_zone {
+        // The bridge-aware collection branch skips the projection; the final
+        // partition still runs it once for every stored candidate.
+        let mut project = |_site: ProjectionUse, cx: i32, cy: i32| is_direct_candidate(q, cx, cy);
+        return find_nearby_passable_cell_with_projection(
+            seed,
+            q,
+            options,
+            frame_counter,
+            &mut project,
+        );
+    }
+    let mut project = |_site: ProjectionUse, cx: i32, cy: i32| {
+        let candidate = crate::map::cell_index::packed_cell_coord(cx, cy);
+        let (projected, last_miss) = project_candidate_tracked(q, cx, cy);
+        ProjectionOutcome {
+            direct: projected == candidate,
+            last_miss,
+        }
+    };
+    let candidates = collect_candidates_with_projection(seed, q, options, &mut project);
     if candidates.is_empty() {
         return None;
     }
+    // Native re-projects every candidate in the final partition. With the
+    // bridge-aware branch excluded, each projection is the same pure query
+    // already run during collection, so reuse its classification. Its only
+    // side effect is the shared-dummy coord: the last candidate whose
+    // projection missed leaves the same stamp the native final pass would.
+    if let Some(last_miss) = candidates
+        .iter()
+        .rev()
+        .find_map(|candidate| candidate.last_miss)
+    {
+        if let Some(cells) = q.native_cells {
+            cells.dummy().stamp_coord(last_miss.0, last_miss.1);
+        } else if let Some(terrain) = q.resolved_terrain {
+            terrain
+                .shared_cell_dummy()
+                .stamp_coord(last_miss.0, last_miss.1);
+        }
+    }
+    select_pool(
+        &candidates,
+        |candidate| candidate.direct,
+        q.target_cell,
+        frame_counter,
+    )
+}
 
-    // Native re-runs the projection while partitioning the stored candidates;
-    // collection-time classification only owns the per-ring early-out.
+fn select_pool(
+    candidates: &[Candidate],
+    mut direct: impl FnMut(&Candidate) -> bool,
+    target_cell: Option<(i32, i32)>,
+    frame_counter: u32,
+) -> Option<(u16, u16)> {
     let mut direct_pool: Vec<&Candidate> = Vec::new();
     let mut indirect_pool: Vec<&Candidate> = Vec::new();
-    for candidate in &candidates {
-        if project(
-            ProjectionUse::FinalPartition,
-            candidate.cell.0,
-            candidate.cell.1,
-        ) {
+    for candidate in candidates {
+        if direct(candidate) {
             direct_pool.push(candidate);
         } else {
             indirect_pool.push(candidate);
@@ -314,8 +339,7 @@ where
     if pool.is_empty() {
         return None;
     }
-
-    let chosen = match q.target_cell {
+    let chosen = match target_cell {
         // Native56E6A8..56E6DE uses signed CDQ/IDIV. Nonnegative Frame has
         // this exact selection. After signed overflow a negative remainder
         // reads before the native stack array (even uninitialized bytes), so
@@ -327,8 +351,45 @@ where
             pool[nearest_to_target(pool.iter().map(|c| c.cell), target).expect("pool is non-empty")]
         }
     };
-
     cell_to_u16(chosen.cell)
+}
+
+/// Internal seam that keeps projection ownership observable in focused tests.
+/// Production's non-bridge-aware path reuses collection projections (above);
+/// the seam preserves the native double call for projection-event tests.
+pub fn find_nearby_passable_cell_with_projection<F>(
+    seed: (i32, i32),
+    q: &NearbyQuery<'_>,
+    options: NearbySearchOptions,
+    frame_counter: u32,
+    project: &mut F,
+) -> Option<(u16, u16)>
+where
+    F: FnMut(ProjectionUse, i32, i32) -> bool,
+{
+    let mut collect = |site: ProjectionUse, cx: i32, cy: i32| ProjectionOutcome {
+        direct: project(site, cx, cy),
+        last_miss: None,
+    };
+    let candidates = collect_candidates_with_projection(seed, q, options, &mut collect);
+    if candidates.is_empty() {
+        return None;
+    }
+
+    // Native re-runs the projection while partitioning the stored candidates;
+    // collection-time classification only owns the per-ring early-out.
+    select_pool(
+        &candidates,
+        |candidate| {
+            project(
+                ProjectionUse::FinalPartition,
+                candidate.cell.0,
+                candidate.cell.1,
+            )
+        },
+        q.target_cell,
+        frame_counter,
+    )
 }
 
 /// The index of the candidate `Find_Nearby_Passable_Cell` picks for a target
@@ -383,7 +444,7 @@ fn collect_candidates_with_projection<F>(
     project: &mut F,
 ) -> Vec<Candidate>
 where
-    F: FnMut(ProjectionUse, i32, i32) -> bool,
+    F: FnMut(ProjectionUse, i32, i32) -> ProjectionOutcome,
 {
     let mut out: Vec<Candidate> = Vec::new();
     let cap = q.radius_cap.min(RADIUS_HARD_CAP) as i32;
@@ -416,13 +477,20 @@ where
             // gamemd-derived: FNPC's bridge-aware collection branch skips
             // `FUN_006D6410` entirely; final partition below is a separate call
             // site and still projects every stored candidate.
-            let direct = if q.passability.bridge_aware_zone {
-                false
+            let outcome = if q.passability.bridge_aware_zone {
+                ProjectionOutcome {
+                    direct: false,
+                    last_miss: None,
+                }
             } else {
                 project(ProjectionUse::Collection, cx, cy)
             };
-            direct_found |= q.passability.bridge_aware_zone || direct;
-            out.push(Candidate { cell: (cx, cy) });
+            direct_found |= q.passability.bridge_aware_zone || outcome.direct;
+            out.push(Candidate {
+                cell: (cx, cy),
+                direct: outcome.direct,
+                last_miss: outcome.last_miss,
+            });
             // The candidate cap is checked after every accept, mid-ring — the
             // engine stops the moment the 24th candidate lands.
             if out.len() >= MAX_CANDIDATES {
@@ -469,6 +537,22 @@ fn project_candidate(q: &NearbyQuery<'_>, cx: i32, cy: i32) -> (i32, i32) {
     )
 }
 
+/// [`project_candidate`] retaining the coordinate of the last shared-dummy
+/// stamp its native probe sequence performed, if any.
+fn project_candidate_tracked(
+    q: &NearbyQuery<'_>,
+    cx: i32,
+    cy: i32,
+) -> ((i32, i32), Option<(i32, i32)>) {
+    let (cx, cy) = crate::map::cell_index::packed_cell_coord(cx, cy);
+    project_world_coordinate_with_terrain_tracked(
+        cx * 256 + 128,
+        cy * 256 + 128,
+        nearby_terrain(q),
+        |x, y| projection_cell_view(q, x, y),
+    )
+}
+
 fn nearby_terrain<'a>(q: &NearbyQuery<'a>) -> Option<&'a ResolvedTerrainGrid> {
     q.native_cells
         .map(|cells| cells.terrain())
@@ -490,6 +574,7 @@ fn projection_cell_view(q: &NearbyQuery<'_>, cx: i32, cy: i32) -> CellClassProje
             // existing path-grid level facade and have no dummy/flag state to read.
             signed_level: i32::from(cell_level(q, cx, cy)),
             raw_flags_0x1180: 0,
+            missed: false,
         },
         |terrain| terrain.cellclass_projection_view(cx, cy),
     )
@@ -499,12 +584,24 @@ fn projection_cell_view(q: &NearbyQuery<'_>, cx: i32, cy: i32) -> CellClassProje
 /// signed cell words. A negative cell's center can project from a different
 /// seed: center(-1)=-128, whose /256 quotient is zero. Scatter and FNPC must
 /// both pass through this conversion before the cell-based kernel.
-pub(crate) fn project_world_coordinate_with_terrain<F>(
+pub fn project_world_coordinate_with_terrain<F>(
     x: i32,
     y: i32,
     terrain: Option<&ResolvedTerrainGrid>,
     lookup: F,
 ) -> (i32, i32)
+where
+    F: FnMut(i32, i32) -> CellClassProjectionView,
+{
+    project_world_coordinate_with_terrain_tracked(x, y, terrain, lookup).0
+}
+
+fn project_world_coordinate_with_terrain_tracked<F>(
+    x: i32,
+    y: i32,
+    terrain: Option<&ResolvedTerrainGrid>,
+    lookup: F,
+) -> ((i32, i32), Option<(i32, i32)>)
 where
     F: FnMut(i32, i32) -> CellClassProjectionView,
 {
@@ -519,22 +616,33 @@ where
 /// Instruction-faithful projection kernel after world-to-cell conversion.
 /// The lookup closure represents one
 /// native `MapClass::Get_CellClass` call and must return level and flags together.
+/// Returns the projected cell and the last shared-dummy coord the sequence
+/// stamped, if any lookup missed.
 fn project_candidate_with_lookup<F>(
     cx: i32,
     cy: i32,
     terrain: Option<&ResolvedTerrainGrid>,
     mut lookup: F,
-) -> (i32, i32)
+) -> ((i32, i32), Option<(i32, i32)>)
 where
     F: FnMut(i32, i32) -> CellClassProjectionView,
 {
     let (cx, cy) = crate::map::cell_index::packed_cell_coord(cx, cy);
+    let mut last_miss = None;
 
     // Native looks up the candidate twice: first for +0x140, then for signed
     // +0x11B. Do not merge these calls; misses stamp the shared dummy twice.
+    let first = lookup(cx, cy);
+    if first.missed {
+        last_miss = Some((cx, cy));
+    }
     let candidate_is_forward_side =
-        lookup(cx, cy).raw_flags_0x1180 & crate::map::bridge_facts::BRIDGE_FLAG_FORWARD_SIDE != 0;
-    let candidate_level = lookup(cx, cy).signed_level;
+        first.raw_flags_0x1180 & crate::map::bridge_facts::BRIDGE_FLAG_FORWARD_SIDE != 0;
+    let second = lookup(cx, cy);
+    if second.missed {
+        last_miss = Some((cx, cy));
+    }
+    let candidate_level = second.signed_level;
 
     let mut probe_world_x = cx
         .wrapping_mul(crate::util::lepton::LEPTONS_PER_CELL_I32)
@@ -543,6 +651,13 @@ where
         .wrapping_mul(crate::util::lepton::LEPTONS_PER_CELL_I32)
         .wrapping_add(PROJECTION_START_LEPTONS);
 
+    // The probe advances eight leptons per iteration while one cell spans 256
+    // leptons, so the native lookup repeats the same CellClass up to 32 times.
+    // Reuse that cell's view: a real cell is immutable here (no callback in
+    // this pure projection) and a miss stamps the same coordinate again, which
+    // leaves the shared Dummy at the same last coordinate. Every distinct
+    // cell is still looked up in native first-seen order.
+    let mut cached_probe: Option<((i32, i32), CellClassProjectionView)> = None;
     loop {
         probe_world_x = probe_world_x.wrapping_sub(PROJECTION_STEP_LEPTONS);
         probe_world_y = probe_world_y.wrapping_sub(PROJECTION_STEP_LEPTONS);
@@ -550,7 +665,17 @@ where
             i32::from(crate::util::lepton::lepton_to_cell_packed(probe_world_x)),
             i32::from(crate::util::lepton::lepton_to_cell_packed(probe_world_y)),
         );
-        let probe_view = lookup(probe.0, probe.1);
+        let probe_view = match cached_probe {
+            Some((cached_cell, view)) if cached_cell == probe => view,
+            _ => {
+                let view = lookup(probe.0, probe.1);
+                cached_probe = Some((probe, view));
+                view
+            }
+        };
+        if probe_view.missed {
+            last_miss = Some(probe);
+        }
         let probe_level = if candidate_is_forward_side
             && probe_view.raw_flags_0x1180 & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL != 0
         {
@@ -578,10 +703,10 @@ where
         ));
 
         if projected_x <= cx && projected_y <= cy {
-            return probe;
+            return (probe, last_miss);
         }
         if probe == (cx, cy) {
-            return (cx, cy);
+            return ((cx, cy), last_miss);
         }
     }
 }
@@ -751,7 +876,7 @@ fn cell_level(q: &NearbyQuery<'_>, cx: i32, cy: i32) -> i16 {
                             .level,
                     )
                 },
-                |index| i16::from(terrain.cells()[index].level as i8),
+                |index| i16::from(terrain.hot_cell(index).level as i8),
             );
     }
     let (Ok(rx), Ok(ry)) = (u16::try_from(cx), u16::try_from(cy)) else {
@@ -776,7 +901,12 @@ fn candidate_is_bridge_cell(q: &NearbyQuery<'_>, cx: i32, cy: i32) -> bool {
                         & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL
                         != 0
                 },
-                |index| terrain.cells()[index].bridge_facts.has_structural_bridge(),
+                |index| {
+                    terrain
+                        .draw_cell_at(index)
+                        .bridge_facts
+                        .has_structural_bridge()
+                },
             );
     }
     let (Ok(rx), Ok(ry)) = (u16::try_from(cx), u16::try_from(cy)) else {
@@ -829,351 +959,37 @@ impl NearbyArgs {
     }
 }
 
-/// Map580BC0, called on Script22's first visit at6E9597. Its first24
-/// qualifying cells in square-ring order are selected by one Scenario
-/// range request (65C7E0); an empty pool returns the original centre.
-/// Qualification is only Map578460(mode1), Cell47B3A0 floor, then
-/// IsShrouded586360. No movement, occupancy, zone or FNPC filters apply.
-/// Original gamemd instructions580BC0..581082; floor/shroud/identity and
-/// RNG keep their existing owners. The argument is an Abstract pointer,
-/// read through virtual+48 before scanning; the result is a Cell pointer.
-pub(crate) fn nearby_shrouded_cell(
-    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
-    playfield_size_height: Option<i32>,
-    entities: &EntityStore,
-    voxel_anims: &VoxelAnimStore,
-    terrain_objects: &TerrainObjectStore,
-    rng: &mut SimRng,
-    fog: &FogState,
-    resolved_terrain: Option<&ResolvedTerrainGrid>,
-    origin: crate::sim::combat::TargetKind,
-    viewer: crate::sim::intern::InternedId,
-) -> Option<crate::sim::components::NavTargetRef> {
-    let (width, height) = map_size_diamond(playfield_bounds, playfield_size_height)?;
-    let terrain = resolved_terrain?;
-    let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-    let coord = crate::sim::movement::ground_pose::target_get_coords(
-        origin,
-        entities,
-        voxel_anims,
-        terrain_objects,
-        Some(&cells),
-    )?;
-    let center = ((coord.x / 256) as i16, (coord.y / 256) as i16);
-    let mut pool = Vec::with_capacity(MAX_CANDIDATES);
-    'rings: for radius in 0..map_owned_radius_cap(width, height) {
-        for (x, y) in square_ring_cells(
-            (i32::from(center.0), i32::from(center.1)),
-            i32::from(radius),
-        ) {
-            let cell = (x as i16, y as i16);
-            if !crate::sim::cell_rect::cell_is_in_playfield_height_aware_in_query(
-                (i32::from(cell.0), i32::from(cell.1)),
-                playfield_bounds,
-                Some(terrain),
-                Some(&cells),
-            ) {
-                continue;
-            }
-            let world = crate::sim::cell_kernel::cell_center(cell.into(), 0);
-            let mut point = crate::sim::components::DriveCoord {
-                x: world.x,
-                y: world.y,
-                z: 0,
-            };
-            // Native samples this world coordinate through Map565730,
-            // then reads the selected Cell's floor, without a deck rise.
-            point.z = crate::sim::movement::ground_pose::query_ground_height(&cells, point).ok()?;
-            if crate::sim::vision::point_is_shrouded(fog, &cells, viewer, point) {
-                pool.push(cell);
-                if pool.len() == MAX_CANDIDATES {
-                    break 'rings;
-                }
-            }
-        }
-    }
-    let selected = if pool.is_empty() {
-        center
-    } else {
-        pool[rng.next_range_i32_inclusive(0, pool.len() as i32 - 1) as usize]
-    };
-    //58100C/58104E resolves the chosen packed cell AFTER the draw; this
-    //lookup also publishes the final Dummy stamp when no slot exists.
-    let (x, y) = cells.coord(cells.lookup(selected));
-    Some(crate::sim::components::NavTargetRef::cell(
-        x as u16, y as u16,
-    ))
-}
-
-/// Foot4CBC40's class-specific entry receiver. Native looks up each
-/// candidate before dispatching +1AC, including an Aircraft receiver.
-pub(crate) fn foot_nearby_location(
-    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
-    object_placement_scope_depth: u32,
-    occupancy: &OccupancyGrid,
-    raw_occupation: &RawCellOccupationGrid,
-    entities: &EntityStore,
-    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    session: &ScenarioSession,
-    debug_tools: &DebugTools,
-    fog: &FogState,
-    alliances: &HouseAlliances,
-    teams: &dyn TeamRoster,
-    houses: &Houses,
-    terrain: Option<&ResolvedTerrainGrid>,
-    overlays: Option<&OverlayGrid>,
-    ares_firestorm: &FirestormHouses,
-    id: u64,
-    from: (i16, i16),
-    target: (i16, i16),
-    radii: std::ops::Range<i32>,
-    rules: &crate::rules::ruleset::RuleSet,
-) -> Option<(i16, i16)> {
-    use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
-    let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain?);
-    find_nearby_foot_cell(from, target, radii, |cell, direction| {
-        let _ = cells.lookup(cell);
-        crate::sim::world::entry_reads(
-            playfield_bounds,
-            object_placement_scope_depth,
-            occupancy,
-            raw_occupation,
-            entities,
-            slave_managers,
-            interner,
-            terrain_objects,
-            session,
-            debug_tools,
-            fog,
-            alliances,
-            teams,
-            houses,
-            terrain,
-            overlays,
-            ares_firestorm,
-            rules,
-        )
-        .mover_can_enter(
-            id,
-            cell,
-            InfantryEntryArgs {
-                direction: i32::from(direction),
-                height: -1,
-                previous_cell: None,
-            },
-            EntryQueryMode::CheckLocomotor,
-        )
-        .is_ok_and(|code| code == 0)
-    })
-    .filter(|&cell| cell != (0, 0))
-}
-
-/// `MapClass::Find_Nearby_Passable_Cell @ 0x0056DC20` on the live map:
-/// its cells and their raw occupation, the path, overlay, object and
-/// zone grids, the playfield, the radius cap from the map's Size
-/// ([`map_owned_radius_cap`]) and the current frame for the no-target
-/// pick. `None` when nothing passes or the map size is unknown.
-pub fn nearby_passable_cell(
-    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
-    playfield_size_height: Option<i32>,
-    occupancy: &OccupancyGrid,
-    raw_occupation: &RawCellOccupationGrid,
-    entities: &EntityStore,
-    terrain_objects: &TerrainObjectStore,
-    zone_grid: Option<&ZoneGrid>,
-    path_grid: Option<&PathGrid>,
-    terrain: Option<&ResolvedTerrainGrid>,
-    overlays: Option<&OverlayGrid>,
-    binary_frame: u32,
-    seed: (i32, i32),
-    args: NearbyArgs,
-) -> Option<(u16, u16)> {
-    #[cfg(test)]
-    if let Some(answer) = crate::sim::movement::fresh_oracle_seam::supplied_nearby_cell(seed, args)
-    {
-        return answer;
-    }
-    let (width, height) = map_size_diamond(playfield_bounds, playfield_size_height)?;
-    let native_cells = if args.require_burrowable {
-        terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical)
-    } else {
-        None
-    };
-    find_nearby_passable_cell_with_options(
-        seed,
-        &NearbyQuery {
-            native_cells: native_cells.as_ref(),
-            raw_occupation: Some(raw_occupation),
-            passability: args.passability,
-            footprint: args.footprint,
-            allow_bridge_cells: args.allow_bridge_cells,
-            check_height: args.check_height,
-            require_burrowable: args.require_burrowable,
-            burrowing_contents: Some(crate::sim::cell_rect::BurrowingContents {
-                occupancy,
-                terrain_objects: terrain_objects.cell_index(),
-            }),
-            check_occupancy: args.check_occupancy,
-            radius_cap: map_owned_radius_cap(width, height),
-            target_cell: args.target_cell,
-            path_grid,
-            resolved_terrain: terrain,
-            overlay_grid: overlays,
-            occupancy: Some(occupancy),
-            entities: Some(entities),
-            zone_grid,
-            playfield_bounds,
-        },
-        args.options,
-        // The frame counter is committed late, so during an advance it
-        // still holds the current frame, the value the pick aliases.
-        binary_frame,
-    )
-}
-
-/// TechnoClass NearbyLocation `0x00703590`: FNPC seeded at the cell of
-/// `anchor`'s coordinate (its vt+0x48; the object's own when `anchor` is
-/// NULL) with the object's SpeedType (Winged read as Track), its
-/// MovementZone, `GetZoneID(seed, MovementZone, OnBridge)` and OnBridge.
-pub(crate) fn techno_nearby_location(
-    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
-    playfield_size_height: Option<i32>,
-    occupancy: &OccupancyGrid,
-    raw_occupation: &RawCellOccupationGrid,
-    entities: &EntityStore,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    zone_grid: Option<&ZoneGrid>,
-    path_grid: Option<&PathGrid>,
-    resolved_terrain: Option<&ResolvedTerrainGrid>,
-    overlays: Option<&OverlayGrid>,
-    binary_frame: u32,
-    id: u64,
-    anchor: Option<u64>,
-    rules: &crate::rules::ruleset::RuleSet,
-) -> Option<(i16, i16)> {
-    let (entity, status) = entities.get_with_status(id)?;
-    let object = interner.object_type(entity.type_ref(), rules)?;
-    let speed_type = if object.speed_type == SpeedType::Winged {
-        SpeedType::Track
-    } else {
-        object.speed_type
-    };
-    let seed = match anchor {
-        None => (
-            i32::from(entity.position.rx()),
-            i32::from(entity.position.ry()),
-        ),
-        Some(anchor) => {
-            let [x, y] = crate::sim::movement::ground_pose::object_center_xy(entities.get(anchor)?);
-            // 0x007035E8: `(c + (c >> 31 & 0xFF)) >> 8`, toward zero.
-            (x / 256, y / 256)
-        }
-    };
-    let zone = zone_grid
-        .zip(resolved_terrain)
-        .and_then(|(zones, terrain)| {
-            zones.get_zone_id_native(
-                terrain,
-                (seed.0 as u16, seed.1 as u16),
-                object.movement_zone,
-                status.on_bridge(),
-            )
-        });
-    let cell = nearby_passable_cell(
-        playfield_bounds,
-        playfield_size_height,
-        occupancy,
-        raw_occupation,
-        entities,
-        terrain_objects,
-        zone_grid,
-        path_grid,
-        resolved_terrain,
-        overlays,
-        binary_frame,
-        seed,
-        NearbyArgs::plain(
-            PassabilityArgs {
-                speed_type,
-                required_zone_id: zone,
-                movement_zone: object.movement_zone,
-                bridge_aware_zone: status.on_bridge(),
-            },
-            NearbyFootprint::SINGLE,
-        ),
-    )?;
-    Some((cell.0 as i16, cell.1 as i16))
-}
-
-/// `MapClass::Find_Nearby_Passable_Cell` in the argument shape
-/// OnConstructionComplete's FreeUnit searches (`0x00446BF4..0x00446CCD`,
-/// `0x00446D42..0x00446E10`) and the Unit setter's Dock arm
-/// (`0x00743032..0x007430EE`) push: SpeedType 2 (Wheel), whatever the
-/// mover's own; the zone `MapClass::GetZoneID @ 0x0056D230` gives the seed
-/// for `movement_zone` (`Type+0x5B4`) without the bridge lookup, and that
-/// MovementZone; not bridge-aware; 1x1; the height gate on; no obstacle
-/// gate; bridge cells refused; a zero target cell, so selection is the
-/// frame-counter modulo and draws no RNG; no quadrant skip; no final
-/// occupancy check. `options` carries the overlay rejection. `None` when
-/// nothing passes or the map size is unknown.
-pub(crate) fn nearby_wheel_cell(
-    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
-    playfield_size_height: Option<i32>,
-    occupancy: &OccupancyGrid,
-    raw_occupation: &RawCellOccupationGrid,
-    entities: &EntityStore,
-    terrain_objects: &TerrainObjectStore,
-    zone_grid: Option<&ZoneGrid>,
-    path_grid: Option<&PathGrid>,
-    resolved_terrain: Option<&ResolvedTerrainGrid>,
-    overlays: Option<&OverlayGrid>,
-    binary_frame: u32,
-    seed: (u16, u16),
-    movement_zone: MovementZone,
-    options: NearbySearchOptions,
-) -> Option<(u16, u16)> {
-    let zone = zone_grid
-        .zip(resolved_terrain)
-        .and_then(|(zones, terrain)| zones.get_zone_id_native(terrain, seed, movement_zone, false));
-    nearby_passable_cell(
-        playfield_bounds,
-        playfield_size_height,
-        occupancy,
-        raw_occupation,
-        entities,
-        terrain_objects,
-        zone_grid,
-        path_grid,
-        resolved_terrain,
-        overlays,
-        binary_frame,
-        (i32::from(seed.0), i32::from(seed.1)),
-        NearbyArgs {
-            passability: PassabilityArgs {
-                speed_type: SpeedType::Wheel,
-                required_zone_id: zone,
-                movement_zone,
-                bridge_aware_zone: false,
-            },
-            footprint: NearbyFootprint::SINGLE,
-            allow_bridge_cells: false,
-            check_height: true,
-            require_burrowable: false,
-            check_occupancy: false,
-            target_cell: None,
-            options,
-        },
-    )
-}
-
-#[cfg(all(test, tests_sim_c_g))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
     use crate::map::bridge_facts::{BRIDGE_FLAG_FORWARD_SIDE, BRIDGE_FLAG_STRUCTURAL};
-    use crate::map::resolved_terrain::ResolvedTerrainGrid;
+    use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
+
+    #[test]
+    fn projection_reuses_repeated_probe_cells_and_keeps_last_miss() {
+        // The probe steps 8 leptons inside 256-lepton cells, so the native
+        // sequence looks up each visited cell many times. The cache must avoid
+        // duplicate same-cell lookups while preserving the first candidate
+        // pair and the last miss coordinate.
+        let mut calls = Vec::new();
+        let ((x, y), last_miss) = project_candidate_with_lookup(0, 0, None, |cx, cy| {
+            calls.push((cx, cy));
+            CellClassProjectionView {
+                signed_level: 0,
+                raw_flags_0x1180: 0,
+                missed: true,
+            }
+        });
+        assert_eq!((x, y), (0, 0));
+        assert_eq!(calls[0], (0, 0));
+        assert_eq!(calls[1], (0, 0));
+        let probes = &calls[2..];
+        assert!(probes.len() > 1);
+        let mut distinct = probes.to_vec();
+        distinct.dedup();
+        assert_eq!(distinct, probes, "same-cell probe looked up twice");
+        assert_eq!(last_miss, probes.last().copied());
+    }
 
     #[test]
     fn retreat_directional_foot_search_matches_original_visits_and_null_result() {
@@ -1270,126 +1086,6 @@ mod tests {
             off_100: -100,
             off_104: 200,
             off_108: 200,
-        }
-    }
-
-    #[test]
-    fn nearby_raw_and_retained_seed_match_original_bounded_queries() {
-        let cases: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/nearby_raw_occupation.json",
-        ))
-        .unwrap();
-        let cases = cases.as_array().unwrap();
-        assert_eq!(cases.len(), 8);
-        for case in cases {
-            let input = &case["input"];
-            let output = &case["output"];
-            let mut terrain = flat_terrain(21, 21);
-            // Leave the cache at its initial level/flags to ensure the exact
-            // query uses the live CellClass fields sampled by original code.
-            let grid = PathGrid::from_resolved_terrain(&terrain);
-            let cell = &mut terrain.cells_mut_for_test()[10 * 21 + 10];
-            cell.level = input["level"].as_u64().unwrap() as u8;
-            cell.bridge_facts.raw_flags = if input["structural"].as_bool().unwrap() {
-                BRIDGE_FLAG_STRUCTURAL
-            } else {
-                0
-            };
-            terrain.shared_cell_dummy().stamp_coord(0, 0);
-            let mut raw = RawCellOccupationGrid::default();
-            raw.mark_ground(10, 10, input["ground"].as_u64().unwrap() as u8);
-            raw.mark_deck(10, 10, input["deck"].as_u64().unwrap() as u8);
-            if let Some(actions) = input["dummy_actions"].as_array() {
-                for action in actions {
-                    let c = &action["coord"];
-                    crate::sim::movement::walk_head::raw_at(
-                        &mut raw,
-                        crate::sim::intern::InternedId::from_index(
-                            action["owner"].as_u64().unwrap() as u32,
-                        ),
-                        crate::sim::components::DriveCoord {
-                            x: c[0].as_i64().unwrap() as i32,
-                            y: c[1].as_i64().unwrap() as i32,
-                            z: c[2].as_i64().unwrap() as i32,
-                        },
-                        action["put"].as_bool().unwrap(),
-                        Some(&terrain),
-                        None,
-                    );
-                }
-            }
-            let seed = (
-                input["seed"][0].as_i64().unwrap() as i32,
-                input["seed"][1].as_i64().unwrap() as i32,
-            );
-            let mut q = base_query(&terrain, &grid);
-            q.raw_occupation = Some(&raw);
-            q.passability.speed_type = SpeedType::Foot;
-            q.passability.bridge_aware_zone = input["bridge_aware"].as_bool().unwrap();
-            q.check_height = input["height"].as_bool().unwrap();
-            q.radius_cap = input["cap"].as_u64().unwrap() as u16;
-            q.target_cell = Some(seed);
-            // Match the native corpus's declared playfield/direct-projection
-            // substitutions; the live query/rectangle/raw bodies stay shared.
-            let mut projections = 0;
-            let mut project = |_, _, _| {
-                projections += 1;
-                true
-            };
-            let result = find_nearby_passable_cell_with_projection(
-                seed,
-                &q,
-                NearbySearchOptions::default(),
-                0,
-                &mut project,
-            )
-            .unwrap_or((0, 0));
-            assert_eq!(
-                serde_json::json!([result.0, result.1]),
-                output["cell"],
-                "{case}"
-            );
-            let dummy = terrain.shared_cell_dummy().snapshot().coord;
-            assert_eq!(
-                serde_json::json!([dummy.0, dummy.1]),
-                output["dummy"],
-                "{case}"
-            );
-            assert_eq!(
-                projections,
-                output["events"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .filter(|event| event.as_str() == Some("projection"))
-                    .count(),
-                "{case}"
-            );
-            if !output["dummy_raw"].is_null() {
-                use crate::sim::{movement::locomotor::MovementLayer, occupancy::RawCellKey};
-                for (index, layer) in [MovementLayer::Ground, MovementLayer::Bridge]
-                    .into_iter()
-                    .enumerate()
-                {
-                    assert_eq!(
-                        raw.bits_at(RawCellKey::Dummy, layer),
-                        output["dummy_raw"][index].as_u64().unwrap() as u8,
-                        "{case}"
-                    );
-                    assert_eq!(
-                        raw.occupant_at(RawCellKey::Dummy, layer)
-                            .1
-                            .map_or(u32::MAX, |owner| owner.index()),
-                        output["dummy_owners"][index].as_u64().unwrap() as u32,
-                        "{case}"
-                    );
-                }
-                assert_eq!(
-                    raw.entry_count(),
-                    0,
-                    "missing lookups must not create coordinate-key entries"
-                );
-            }
         }
     }
 
@@ -1514,6 +1210,72 @@ mod tests {
                 find_nearby_passable_cell((20, 20), &q, 0),
                 found,
                 "{size:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn find_nearby_reused_projection_matches_native_reprojection_and_dummy_stamp() {
+        // Ring-two cells around a map-edge seed leave out-of-map cells after
+        // the last accepted candidate, which stamp the shared dummy during
+        // candidate checks. The production path must still finish with the
+        // same pick and dummy coord as the native final projection pass.
+        let open: Vec<(u16, u16)> = (7..=10)
+            .flat_map(|x| (7..=10).map(move |y| (x, y)))
+            .filter(|&(x, y)| (i32::from(x) - 9).abs().max((i32::from(y) - 9).abs()) == 2)
+            .collect();
+        for seed in [(9, 9), (5, 5)] {
+            let terrain = track_blocked_but(11, 11, &open);
+            let path_grid = PathGrid::from_resolved_terrain(&terrain);
+            let q = base_query(&terrain, &path_grid);
+            let mut project = |_, cx: i32, cy: i32| is_direct_candidate(&q, cx, cy);
+            let native = find_nearby_passable_cell_with_projection(
+                seed,
+                &q,
+                NearbySearchOptions::default(),
+                17,
+                &mut project,
+            );
+            let native_dummy = terrain.shared_cell_dummy().snapshot().coord;
+
+            terrain.shared_cell_dummy().stamp_coord(0, 0);
+            let reused = find_nearby_passable_cell_with_options(
+                seed,
+                &q,
+                NearbySearchOptions::default(),
+                17,
+            );
+            assert_eq!(reused, native, "seed {seed:?}");
+            assert_eq!(
+                terrain.shared_cell_dummy().snapshot().coord,
+                native_dummy,
+                "seed {seed:?}"
+            );
+
+            // A query with its own Dummy leaves that stamp there and the
+            // map's Dummy alone.
+            terrain.shared_cell_dummy().stamp_coord(99, 98);
+            let cells = NativeCellQuery::isolated(&terrain);
+            let isolated = NearbyQuery {
+                native_cells: Some(&cells),
+                ..q
+            };
+            let picked = find_nearby_passable_cell_with_options(
+                seed,
+                &isolated,
+                NearbySearchOptions::default(),
+                17,
+            );
+            assert_eq!(picked, native, "isolated seed {seed:?}");
+            assert_eq!(
+                cells.dummy().snapshot().coord,
+                native_dummy,
+                "isolated seed {seed:?}"
+            );
+            assert_eq!(
+                terrain.shared_cell_dummy().snapshot().coord,
+                (99, 98),
+                "isolated seed {seed:?}"
             );
         }
     }

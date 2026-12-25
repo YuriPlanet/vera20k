@@ -7,6 +7,9 @@ use super::*;
 use crate::sim::ares_rubble::ares_destroy_into_rubble;
 use crate::sim::ares_tiberium::ares_spill_tiberium;
 use crate::sim::ares_tiberium::ares_tiberium_remains;
+use crate::sim::attach_effect::{
+    attach_effect_death_detonations, attach_effect_revenge_detonations,
+};
 use crate::sim::combat::unit_damage_response::drop_unit_cargo_crate;
 use crate::sim::world::begin_ship_sinking;
 
@@ -78,10 +81,17 @@ pub(crate) fn handle_death(
             // before the native death arm frees slaves and before the death
             // weapon.
             if callbacks_enabled(&world.receiver_fixture) {
-                world.apply_attach_effect_death_weapons(
+                let detonations = attach_effect_death_detonations(
+                    &world.substrate.entities,
+                    &mut world.interner,
+                    world.map.resolved_terrain.as_ref(),
                     dead_id,
                     rules,
+                );
+                world.commit_projectile_detonations(
+                    rules,
                     overlay_registry,
+                    &detonations,
                     run.effects(),
                 );
             }
@@ -197,7 +207,6 @@ pub(crate) fn handle_death(
                         &mut world.sound_events,
                         &mut world.lighting_sources,
                         &mut world.projectiles,
-                        &mut world.waves,
                         &world.houses,
                         &mut world.map,
                         &mut world.dirty_cells,
@@ -234,7 +243,6 @@ pub(crate) fn handle_death(
                         &mut world.sound_events,
                         &mut world.lighting_sources,
                         &mut world.projectiles,
-                        &mut world.waves,
                         &world.houses,
                         &mut world.map,
                         &mut world.dirty_cells,
@@ -278,31 +286,8 @@ pub(crate) fn handle_death(
                 // death weapon; ordinary water deaths still run them. The
                 // plan carries that test.
                 if plan.debris {
-                    throw_debris_for_death(
-                        world.object_placement_scope_depth(),
-                        &mut world.substrate,
-                        &mut world.interner,
-                        &mut world.terrain_objects,
-                        &world.ore_growth_config,
-                        &mut world.ore_growth_state,
-                        &world.session,
-                        &mut world.scenario_rng,
-                        &mut world.native_unique_ids,
-                        &mut world.lifecycle_test_events,
-                        &world.receiver_fixture,
-                        &mut world.sound_events,
-                        &mut world.projectiles,
-                        &mut world.waves,
-                        &mut world.houses,
-                        &world.effect_anims,
-                        &mut world.map.resolved_terrain,
-                        &world.map.shared_cell_dummy,
-                        &mut world.map.overlay_grid,
-                        &mut world.map.smudge_grid,
-                        &mut world.dirty_cells,
-                        &mut world.alpha_shapes,
+                    world.death_animations(rules).throw_debris_for_death(
                         obj,
-                        rules,
                         owner,
                         glam::IVec3::new(center.0, center.1, location.z),
                         &mut voxel_debris,
@@ -365,11 +350,20 @@ pub(crate) fn handle_death(
                 && let Some(attacker_id) =
                     killing_attacker(&world.substrate.entities, damage_events, dead_id)
             {
-                world.apply_attach_effect_revenge_weapons(
+                let detonations = attach_effect_revenge_detonations(
+                    &world.substrate.entities,
+                    &mut world.interner,
+                    &world.houses,
+                    &world.house_alliances,
+                    world.map.resolved_terrain.as_ref(),
                     dead_id,
                     attacker_id,
                     rules,
+                );
+                world.commit_projectile_detonations(
+                    rules,
                     overlay_registry,
+                    &detonations,
                     run.effects(),
                 );
             }
@@ -488,7 +482,7 @@ pub(crate) fn handle_death(
 
 /// Concrete receiver work after shared Techno death effects return.
 /// Evidence: Infantry517FA0, Unit737C90 and Building442230 base-call order.
-/// `selected_by_player` is the dying unit's local-player selection on
+/// `selected_by_player` is the dying unit's human-player selection on
 /// receiver entry ([`ReceiverRun::selected_units`]), which the kill's Destroy
 /// callback has since cleared.
 fn finish_concrete_death(
@@ -502,7 +496,7 @@ fn finish_concrete_death(
     effects: &mut DeathEffects,
     frame_effects: &mut FrameEffects<'_>,
 ) {
-    let Some(entity) = world.substrate.entities.get(dead_id) else {
+    let Some((slot, entity)) = world.substrate.entities.get_in_hot_slot(dead_id) else {
         return;
     };
     let category = entity.category();
@@ -511,7 +505,7 @@ fn finish_concrete_death(
         entity.owner(),
         entity.position.rx(),
         entity.position.ry(),
-        entity.animation.is_some(),
+        world.substrate.entities.animation_at(slot).is_some(),
     );
     let mut concrete_smudge_plans = Vec::new();
     // Ares TechnoClass_ReceiveDamage_SuppressUnitLost (1004B020, hook
@@ -608,33 +602,10 @@ fn finish_concrete_death(
                     dead_id,
                 );
                 world.apply_call_follow_ups(rules, frame_effects);
-            } else if !unit_dropped_bomb_water_splash(
-                world.object_placement_scope_depth(),
-                &mut world.substrate,
-                &mut world.interner,
-                &mut world.terrain_objects,
-                &world.ore_growth_config,
-                &mut world.ore_growth_state,
-                &world.session,
-                &mut world.scenario_rng,
-                &mut world.native_unique_ids,
-                &mut world.lifecycle_test_events,
-                &world.receiver_fixture,
-                &mut world.sound_events,
-                &mut world.projectiles,
-                &mut world.waves,
-                &mut world.houses,
-                &world.effect_anims,
-                &mut world.map.resolved_terrain,
-                &world.map.shared_cell_dummy,
-                &mut world.map.overlay_grid,
-                &mut world.map.smudge_grid,
-                &mut world.dirty_cells,
-                &mut world.alpha_shapes,
-                rules,
-                dead_id,
-                &mut effects.explosion_effects,
-            ) {
+            } else if !world
+                .death_animations(rules)
+                .unit_dropped_bomb_water_splash(dead_id, &mut effects.explosion_effects)
+            {
                 world.unit_death_explosion(
                     rules,
                     dead_id,
@@ -644,33 +615,9 @@ fn finish_concrete_death(
                 );
             }
         }
-        EntityCategory::Aircraft => aircraft_death_explosion(
-            world.object_placement_scope_depth(),
-            &mut world.substrate,
-            &mut world.interner,
-            &mut world.terrain_objects,
-            &world.ore_growth_config,
-            &mut world.ore_growth_state,
-            &world.session,
-            &mut world.scenario_rng,
-            &mut world.native_unique_ids,
-            &mut world.lifecycle_test_events,
-            &world.receiver_fixture,
-            &mut world.sound_events,
-            &mut world.projectiles,
-            &mut world.waves,
-            &mut world.houses,
-            &world.effect_anims,
-            &mut world.map.resolved_terrain,
-            &world.map.shared_cell_dummy,
-            &mut world.map.overlay_grid,
-            &mut world.map.smudge_grid,
-            &mut world.dirty_cells,
-            &mut world.alpha_shapes,
-            rules,
-            dead_id,
-            &mut effects.explosion_effects,
-        ),
+        EntityCategory::Aircraft => world
+            .death_animations(rules)
+            .aircraft_death_explosion(dead_id, &mut effects.explosion_effects),
         _ => {}
     }
     // `UnitClass::ReceiveDamage` then lifts the dying unit off its cell
@@ -732,7 +679,6 @@ fn finish_concrete_death(
             &mut world.sound_events,
             &mut world.lighting_sources,
             &mut world.projectiles,
-            &mut world.waves,
             &world.houses,
             &mut world.map,
             &mut world.dirty_cells,
@@ -745,7 +691,7 @@ fn finish_concrete_death(
 
     // InfantryClass::ReceiveDamage reads the killing call's InfDeath off its
     // warhead argument with no null test (`0x00518362..0x00518369`).
-    // commit_entities hands every production kill that call's record, whose
+    // commit_entity hands every production kill that call's record, whose
     // warhead its receiver resolved (a record it cannot resolve does no
     // damage). Only a receiver fixture without one falls back, to the
     // constructor's InfDeath.
@@ -820,11 +766,11 @@ fn finish_concrete_death(
         // Non-Infantry SHP lifetime remains on its existing, VERA-only path.
         // Natively only InfantryClass::ReceiveDamage reads InfDeath; this
         // corpse borrows the infantry table's Die1/Die2 arms.
-        if let Some((entity, status)) = world.substrate.entities.get_mut_with_status(dead_id) {
+        if let Some((status, animation)) = world.substrate.entities.death_sprite_mut(dead_id) {
             status.death_mut().begin();
             if let (Some(sequence), Some(anim)) = (
                 crate::sim::world::InfantryDeathSequence::for_inf_death(inf_death),
-                entity.animation.as_mut(),
+                animation,
             ) {
                 anim.switch_to(sequence.animation());
             }
@@ -845,14 +791,12 @@ fn finish_concrete_death(
         if rules.ares() {
             //41668B ->10048C50 reads the live selected byte here (unlike
             //Unit's entry snapshot), then calls shared survivors100464C0.
-            let selected = world
-                .substrate
-                .entities
-                .get(dead_id)
-                .is_some_and(|aircraft| {
-                    aircraft.seldom.selection.is_selected()
-                        && owner_is_human(&world.session, &world.houses, aircraft.owner())
-                });
+            let selected = world.substrate.entities.is_selected(dead_id)
+                && world
+                    .substrate
+                    .entities
+                    .owner_of(dead_id)
+                    .is_some_and(|owner| owner_is_human(&world.session, &world.houses, owner));
             let dying = crate::sim::crew_survival::DyingTransport {
                 attacker: killing_attacker(&world.substrate.entities, damage_events, dead_id),
                 ignore_defenses,

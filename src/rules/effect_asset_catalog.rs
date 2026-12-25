@@ -380,6 +380,21 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
             if let Some(Some(animation)) = &sw.presentation.animation {
                 insert(animation);
             }
+            // The Ares Dominator follows its own AnimClass instances for
+            // strike timing. Their damage and Next chains need physical
+            // frames even when the global defaults use different types.
+            if sw.kind == crate::rules::superweapon_type::SuperWeaponKind::PsychicDominator
+                && let Some(metadata) = rules.super_weapon_metadata(&sw.id)
+            {
+                let dom = metadata.launch().dominator();
+                for name in [&dom.first_anim, &dom.second_anim, &dom.control_anim]
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                {
+                    insert(name);
+                }
+            }
         }
     }
     for warhead in rules.warheads_iter() {
@@ -533,6 +548,25 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
     // AnimType constructors even when no other producer names them. The
     // keys are ignored while Phobos is off, so their art stays unbound then.
     if rules.phobos() {
+        // Phobos `[AudioVisual] SmallFire=`/`LargeFire=` and AnimTypeExt fire
+        // and water-impact lists are constructor roots even when no other list
+        // names them.
+        insert(&rules.general.small_fire.name);
+        insert(&rules.general.large_fire.name);
+        for anim_type in &rules.anim_type_names {
+            let Some(config) = rules.art().anim_runtime_config(anim_type) else {
+                continue;
+            };
+            for name in config
+                .phobos_wake_anim
+                .iter()
+                .chain(config.phobos_splash_anims.iter().flatten())
+                .chain(&config.phobos_small_fire_anims)
+                .chain(&config.phobos_large_fire_anims)
+            {
+                insert(name);
+            }
+        }
         for name in [
             rules.general.wake_grapple.as_deref(),
             rules.general.wake_sinking.as_deref(),
@@ -548,6 +582,18 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
                 object.grapple_wake_name(rules),
                 object.sinking_wake_name(rules),
             ] {
+                insert(name);
+            }
+        }
+        // An effect can be the only producer of an animation. Bind its
+        // own type even when its frames come from another image.
+        for effect in rules.attach_effect_types().types() {
+            for name in effect
+                .animation
+                .iter()
+                .chain(&effect.cumulative_animations)
+                .chain(&effect.armor_multiplier_hit_anim)
+            {
                 insert(name);
             }
         }
@@ -889,6 +935,21 @@ mod anim_class_root_tests {
     use super::anim_class_roots;
     use crate::rules::ini_parser::IniFile;
     use crate::rules::ruleset::RuleSet;
+
+    #[test]
+    fn roots_cover_per_weapon_ares_dominator_animations() {
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[Animations]\n0=VORTEX\n1=BURST\n2=CONTROLFX\n\
+             [SuperWeaponTypes]\n0=Storm\n[Storm]\nType=PsychicDominator\n\
+             Dominator.FirstAnim=VORTEX\nDominator.SecondAnim=BURST\nDominator.ControlAnim=CONTROLFX\n",
+        ))
+        .unwrap();
+        let roots = anim_class_roots(&rules);
+        for name in ["VORTEX", "BURST", "CONTROLFX"] {
+            assert!(roots.iter().any(|root| root == name), "{name} missing");
+        }
+    }
 
     #[test]
     fn bridge_roots_preserve_literal_factory_tokens_and_unread_types() {

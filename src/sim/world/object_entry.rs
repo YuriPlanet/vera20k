@@ -1190,10 +1190,9 @@ impl<'a> EntryMover<'a> {
     /// Friendly queues and empty cells need no armament lookup.
     #[inline]
     fn primary(&self) -> Option<&'a crate::rules::weapon_type::WeaponType> {
-        *self.weapon0.get_or_init(|| {
-            combat_weapon::weapon_for_index(self.obj, self.e.veterancy.rank(), 0)
-                .and_then(|record| record.weapon(self.rules))
-        })
+        *self
+            .weapon0
+            .get_or_init(|| combat_weapon::own_primary(self.e, self.obj, self.rules))
     }
 
     fn weapon_damage(&self, live: &EntryReadContext<'_>) -> i32 {
@@ -1315,7 +1314,7 @@ fn classify_foot_entry_step<'a>(
     if let Some(step) = mover_plain_step(live, mover, cell, args, backstep_verified) {
         if let Some(code) = plain_step_entry(live, mover, step, args.direction) {
             debug_assert!(
-                !crate::sim::touch_log::live_read_check_enabled()
+                !crate::sim::live_read_check_enabled()
                     || full_foot_entry(live, mover, cell, args, false) == Ok(code),
                 "a plain step to {cell:?} answers {code}, unlike the full check"
             );
@@ -2000,7 +1999,7 @@ fn full_foot_entry_inner<'a>(
                         )
                     },
                 );
-                let weapon = combat_weapon::weapon_for_index(obj, e.veterancy.rank(), selected)
+                let weapon = combat_weapon::own_weapon(e, obj, selected, live.rules)
                     .and_then(|record| record.weapon(live.rules));
                 if !weapon
                     .and_then(|w| live.rules.weapon_warhead(w))

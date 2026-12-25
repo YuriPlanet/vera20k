@@ -52,11 +52,13 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "app/presentation/frame.rs",
-        4,
-        "the object records read through the capture's isolated query \
-         (`Capture::cells`); the planning graph and psychic warnings look up \
-         inside `detached`; the Display order and anim coordinates read stored \
-         coordinates, and an old frame is dropped on the pool",
+        3,
+        "Display order and anim coordinates read captured positions. Scene queries are detached and a retired frame is dropped on the pool.",
+    ),
+    (
+        "app/presentation/frame/records.rs",
+        1,
+        "Frame records use the isolated cell query held by the capture.",
     ),
     (
         "app/presentation/sidebar_render.rs",
@@ -68,6 +70,11 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "assets/mix_archive.rs",
         1,
         "never looks a cell up: a read-ahead thread touches a mapped file's pages",
+    ),
+    (
+        "headless_scenario/ai_batch.rs",
+        2,
+        "batch workers launch independent benchmark processes and collect exit results. They never access a simulation or its cells.",
     ),
     (
         "map/rmg/build.rs",
@@ -93,7 +100,8 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "never looks a cell up: Phase 4b pure Anim evaluation reads only AnimStore, \
          PendingDeleteQueue, and AnimTypeRuntimeConfig, deferring cell/world anims",
     ),
-    ("sim/base/lib.rs", 1, "declares the `parallel` module"),
+    ("sim/base/lib.rs", 1, "re-exports the `parallel` module"),
+    ("sim/execution/lib.rs", 1, "declares the `parallel` module"),
     (
         "sim/combat/greatest_threat.rs",
         1,
@@ -119,17 +127,27 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          forces the ordered visit.",
     ),
     (
-        "sim/entity_store.rs",
-        7,
-        "Defines `par_select`, `par_map` and `par_filter_map` for their callers. \
-         The paired picture columns read the same components in app/presentation/frame.rs. \
-         Its own debug check reads held Anims only.",
+        "sim/entity_store/walks.rs",
+        6,
+        "Defines the three parallel entity walks. The paired picture columns read the same components.",
+    ),
+    (
+        "sim/entity_store/indexes.rs",
+        1,
+        "The debug membership check reads held animations only.",
     ),
     (
         "sim/entity_store/ground_motion.rs",
         1,
         "Only disjoint entity rows, their local motion and precomputed updates are \
          accessed. There is no map input.",
+    ),
+    (
+        "sim/entity_store/rest.rs",
+        1,
+        "mark_resting_after_pass reads entity rows and types. The Behind indicator \
+         reads a real bridge deck via `native_fixed_cell_index` and ground via \
+         `ground_fields_at`. Both return None off the map without stamping the Dummy.",
     ),
     (
         "sim/house_threat.rs",
@@ -195,6 +213,12 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "never looks a cell up: the filter reads each building's type in the rules",
     ),
     (
+        "sim/replay/archive.rs",
+        2,
+        "never looks a cell up: the thread compresses a match's packed minutes, \
+         which hold no reference to the world",
+    ),
+    (
         "sim/snapshot.rs",
         1,
         "never looks a cell up: the layout trace decodes made-up values on a \
@@ -216,11 +240,6 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "sim/pathfinding/zone_map_history.rs",
         2,
         "Reads stored zone, block and component data by index with no fallback cell query.",
-    ),
-    (
-        "sim/state_hasher.rs",
-        3,
-        "never looks a cell up: digests of the items its callers hash",
     ),
     (
         "sim/team_script_vm/parallel_team.rs",
@@ -269,23 +288,15 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "never looks a cell up: re-reads the ids an object record names",
     ),
     (
-        "sim/world/mod.rs",
+        "sim/world/presentation.rs",
         1,
-        "never looks a cell up: syncs the presentation copy's parts side by side",
+        "The caller forks the shared cell before workers copy stores or drop the previous frame. \
+         No task looks up a cell.",
     ),
     (
-        "sim/world/sim_construction.rs",
-        4,
-        "the workers sync and clone the presentation stores and drop the old copy without \
-         looking up a cell. The new copy then forks its Dummy",
-    ),
-    (
-        "sim/world/steady_ai.rs",
+        "sim/world/substrate.rs",
         1,
-        "never looks a cell up: the quiet and steady questions asked after the \
-         object pass read each object's record and type. The Behind indicator's \
-         coordinate resolves a bridge deck with `native_fixed_cell_index` and its \
-         ground with `cell()`, which answers `None` off the map",
+        "Workers copy draw records and synchronize occupancy by index without looking up a cell.",
     ),
     (
         "sim/world/world_hash.rs",
@@ -295,10 +306,22 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          The calling thread hashes the shared dummy itself.",
     ),
     (
+        "sim/world/world_map.rs",
+        1,
+        "The copy synchronizes changed grid storage by index and forks the terrain's own fallback \
+         cell without querying or stamping the live one.",
+    ),
+    (
         "util/logging.rs",
         1,
         "never looks a cell up: the log-writer thread writes formatted lines and \
          rolls the log file over",
+    ),
+    (
+        "util/content_crypt.rs",
+        2,
+        "never looks a cell up: threads read the content decoder's handoff from \
+         standard input and write it to a child process's standard input",
     ),
 ];
 
@@ -454,7 +477,7 @@ fn in_game_input_and_local_passes_hold_the_process_dummy_detached() {
     const INPUT_DETACH: &str = "let _input = state.process_assets.shared_cell_dummy.detach();";
     const LASER_DETACH: &str = "let _laser = state.process_assets.shared_cell_dummy.detach();";
     const UI_MOD_DETACH: &str =
-        "let _ui_modules = state.process_assets.shared_cell_dummy.detach();";
+        "let _ui_modules = process_assets.shared_cell_dummy.detach();";
 
     let input_files = production_files_in(&["app/input_driver.rs"]);
     let (_, raw_input) = input_files.first().expect("app/input_driver.rs");
@@ -595,6 +618,24 @@ fn in_game_input_and_local_passes_hold_the_process_dummy_detached() {
         ui_block.contains("crate::app::in_game_dispatch::run_button_command("),
         "module command dispatch must stay inside the detached ui_modules block"
     );
+}
+
+/// Client modules read the live world, so a pass gives them the frame they are
+/// owed after it takes the last tick back and before it lends the next: with
+/// every tick lent, no picture finds the world home.
+#[test]
+fn a_pass_runs_owed_client_modules_before_it_lends_a_tick() {
+    let files = production_files_in(&["app/frame.rs"]);
+    let (_, text) = files.first().expect("app/frame.rs");
+    let once = &text[text
+        .find("fn service_match_runtime_once(")
+        .expect("one service pass")..];
+    let at = |call: &str| once.find(call).unwrap_or_else(|| panic!("{call}"));
+    let modules = at("ui_modules::FrameCall::BeforeTick");
+    assert!(at("sim_tick_driver::finish_threaded_frame(") < modules);
+    assert!(modules < at("sim_tick_driver::advance_in_game_runtime("));
+    // A picture is what leaves a frame owed.
+    assert!(text.contains("ui_modules::FrameCall::Picture"));
 }
 
 /// Every client startup path that installs `AppState` onto `App` must store a
@@ -820,6 +861,12 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
          the digest and sizes the simulation reads are fixed at binding",
     ),
     (
+        "sim/base/ai_observation.rs",
+        4,
+        "opt-in headless AI observer's per-thread capture and last-outcome map; drained \
+         between ticks and never read by simulation state, saves, RNG or hashes",
+    ),
+    (
         "sim/frame_profile.rs",
         4,
         "the opt-in frame profiler's clock for the running object pass; wall time \
@@ -856,11 +903,24 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
         "a process-unique serial per interner, never hashed or saved",
     ),
     (
+        "sim/movement/approach_oracle_seam.rs",
+        4,
+        "test oracle: a test installs supplied approach returns in a thread-local; \
+         `vera20k-sim-movement-core` mounts the module only for tests and \
+         test-support, a gate on its `lib.rs` declaration this scan cannot follow",
+    ),
+    (
         "sim/movement/foot_path.rs",
         3,
         "one search's own-cell mark, approach and last real cell: A* and path finishing \
          hold the entry's marker overlay by `&` across every class question, \
          so the entry is shared, never lent `&mut`",
+    ),
+    (
+        "sim/movement/fresh_oracle_seam.rs",
+        4,
+        "test oracle: a test installs supplied fresh-track answers in a thread-local; \
+         mounted only for tests and test-support like `approach_oracle_seam`",
     ),
     (
         "sim/movement/path_batch.rs",

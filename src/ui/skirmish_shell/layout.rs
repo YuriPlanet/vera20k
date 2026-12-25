@@ -383,36 +383,11 @@ impl AdvancedField {
         Self::Wild,
     ];
 
-    /// Sliders on a page. The dialog has room for the original seven rows.
+    /// Rows a tab has room for: the dialog's seven.
     pub const PAGE_SIZE: usize = 7;
-    pub const PAGE_COUNT: usize = 2;
 
     pub const fn row(self) -> usize {
         self as usize
-    }
-
-    /// The page this slider is on: the original seven first, then VERA's.
-    pub const fn page(self) -> usize {
-        self.row() / Self::PAGE_SIZE
-    }
-
-    /// The row within the page, used to index the seven dialog control rects.
-    pub const fn page_row(self) -> usize {
-        self.row() % Self::PAGE_SIZE
-    }
-
-    /// The Advanced view's native vertical scrollbar, to the right of the
-    /// reusable slider windows. Its span is exactly the sliders' span, so it
-    /// stays aligned at every page scale.
-    pub fn advanced_scrollbar_rect(layout: &RandomMapSetupLayout) -> RectPx {
-        let first = layout.advanced_control_rects[0];
-        let last = layout.advanced_control_rects[Self::PAGE_SIZE - 1];
-        RectPx::new(
-            first.x + first.w + 4,
-            first.y,
-            ListMetrics::scaled(layout.scale).scrollbar_w,
-            last.y + last.h - first.y,
-        )
     }
 
     /// The row label: the string table's own names where it has one.
@@ -451,20 +426,18 @@ pub enum RandomMapSetupControl {
     Save0x6c3,
     Delete0x6c4,
     Cancel0x5c0,
-    /// VERA: switches the option rows between the original controls and
-    /// the Advanced sliders.
-    AdvancedToggle,
-    /// VERA: one of the Advanced view's sliders.
+    /// VERA: a tab of the strip over the option rows
+    /// (`state::random_map_tabs`).
+    Tab(super::state::RandomMapTab),
+    /// VERA: one of the sliders of the tab on show.
     Advanced(AdvancedField),
-    /// VERA: the vertical scrollbar that pages the Advanced sliders.
-    AdvancedScrollbar,
     /// VERA: writes the generated map as a `.yrm` file.
     ExportMap,
     /// VERA: turns Fair Starts on or off.
     FairStartsToggle,
     /// VERA: applies the next ready-made option set.
     PresetCycle,
-    /// VERA: a row of the Extras view, top down from 0.
+    /// VERA: a choice or tool row of the tab on show, top down from 0.
     ExtrasRow(usize),
     /// Ares' Urban Areas box (`ARES_CHK_RMG_URBAN_AREAS`, Ares' dialog 261).
     /// Hit-tested only when Ares.dll is loaded (the game is read the Ares
@@ -544,9 +517,26 @@ impl RandomMapSetupLayout {
     /// VERA's layout key for the progress meter at retail control 0x639.
     pub const PROGRESS_BAR: u16 = 0x7452;
 
-    /// What stands under the option rows, by id: Surprise Me, Generate, the
-    /// progress text, VERA's report and bar, and Ares' Urban Areas.
-    const UNDER_OPTIONS: [u16; 6] = [0x621, 0x620, 0x6C6, 0x7451, Self::PROGRESS_BAR, 5000];
+    /// VERA's tab strip over the option rows, one id a tab in strip order.
+    pub const TABS: [u16; 6] = [0x7460, 0x7461, 0x7462, 0x7463, 0x7464, 0x7465];
+
+    /// What stands round the option rows, by id: Surprise Me, Generate, the
+    /// progress text, VERA's report and bar, Ares' Urban Areas and VERA's
+    /// tabs.
+    const UNDER_OPTIONS: [u16; 12] = [
+        0x621,
+        0x620,
+        0x6C6,
+        0x7451,
+        Self::PROGRESS_BAR,
+        5000,
+        Self::TABS[0],
+        Self::TABS[1],
+        Self::TABS[2],
+        Self::TABS[3],
+        Self::TABS[4],
+        Self::TABS[5],
+    ];
 
     /// Whether this is VERA's wide page ([`compute_wide_random_map_setup_layout`]).
     pub fn is_wide(&self) -> bool {
@@ -556,7 +546,6 @@ impl RandomMapSetupLayout {
     /// VERA: the one ground behind the wide page's options and what stands
     /// under them, in any of its views, a little larger than them all.
     pub fn options_ground(&self) -> RectPx {
-        let scrollbar = AdvancedField::advanced_scrollbar_rect(self);
         // A combo's rect runs down over its list; only the face shows.
         let faces = self.control_rects.map(|rect| combo_face_rect(rect, self.scale));
         let parts = (self.label_rects.into_iter())
@@ -565,7 +554,7 @@ impl RandomMapSetupLayout {
             .chain(self.advanced_control_rects)
             .chain(Self::UNDER_OPTIONS.map(|id| self.rect(id)));
         let pad = (8.0 * self.scale.factor()).round() as i32;
-        parts.fold(scrollbar, RectPx::union).outset(pad)
+        parts.reduce(RectPx::union).unwrap_or_default().outset(pad)
     }
 
     /// Control `id`'s rect ([`Self::rects`]).

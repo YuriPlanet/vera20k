@@ -6,6 +6,7 @@
 
 use super::victim_tests::{emp, rules, scene, spawn};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::game_entity::EntityStoreFixtures;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// A finished building of the player's, owned and discovered.
@@ -40,6 +41,7 @@ fn pulse(sim: &mut Simulation, rules: &RuleSet, source: u64, id: u64) {
         status.on_bridge(),
         sim.map.resolved_terrain.as_ref(),
     );
+    let source_house = sim.entities().get(source).unwrap().owner();
     sim.apply_ares_emp_detonation(
         crate::sim::projectile::ProjectileCoord {
             x: centre.x,
@@ -47,6 +49,7 @@ fn pulse(sim: &mut Simulation, rules: &RuleSet, source: u64, id: u64) {
             z: centre.z,
         },
         Some(source),
+        Some(source_house),
         rules.warhead("EMPWH").unwrap(),
         rules,
         &mut FrameEffects::default(),

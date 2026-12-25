@@ -258,15 +258,9 @@ fn transferred_held_infantry_uses_its_owner_for_rates_and_survives_restore() {
     );
     restored.restore_after_snapshot_load().unwrap();
     restored.resolve_type_handles(&rules);
-    crate::sim::production::validate_restored_factory_state(
-        &restored.substrate.entities,
-        &restored.substrate.slave_managers,
-        &restored.substrate.spawn_managers,
-        &restored.interner,
-        &restored.production,
-        &rules,
-    )
-    .expect("admit actually reachable dual-owner Factory");
+    restored
+        .validate_restored_factory_state(&rules)
+        .expect("admit actually reachable dual-owner Factory");
     assert_eq!(restored.production.factories(), sim.production.factories());
     assert_eq!(
         restored.substrate.entities.get(infantry).unwrap().owner(),

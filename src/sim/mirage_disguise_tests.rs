@@ -11,6 +11,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::locomotor::{LocomotorState, MovementLayer};
 use crate::sim::occupancy::CellListInsertion;
+use crate::sim::timer::CdTimer;
 use crate::sim::world::Simulation;
 use crate::sim::world::rng_state;
 use crate::util::fixed_math::SimFixed;
@@ -33,18 +34,18 @@ pub(in crate::sim) fn state_from_native(sim: &mut Simulation, native: &Value) ->
         .as_str()
         .map(|name| sim.interner.intern(name));
     assert_eq!(native["house_pointer"], "0x0", "ordinary Mirage NULL house");
-    DisguiseRuntime {
-        disguised: native["disguised"] == 1,
-        disguise_creation_frame: signed(&native["creation_frame"]) as u32,
-        disguise_type: type_id,
-        disguised_as_house: None,
-        reveal_timer: CdTimer::from_raw(
+    DisguiseRuntime::from_raw_for_test(
+        native["disguised"] == 1,
+        signed(&native["creation_frame"]) as u32,
+        type_id,
+        None,
+        CdTimer::from_raw(
             signed(&native["reveal_start"]),
             signed(&native["reveal_duration"]),
         ),
         // The capture records no +1EC/+1F4 firing blink; none of its rows fires.
-        blink_timer: CdTimer::default(),
-    }
+        CdTimer::default(),
+    )
 }
 
 fn assert_state(sim: &Simulation, native: &Value, context: &str) {

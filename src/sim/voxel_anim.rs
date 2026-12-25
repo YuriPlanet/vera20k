@@ -68,9 +68,6 @@ pub struct VoxelAnimObject {
     /// gamemd's destructor and CRC (`0x0074AA63`) then read a freed system;
     /// VERA keeps the stale handle and reads nothing through it.
     attached_system: Option<u64>,
-    /// LogicClass membership, reconstructed from the serialized vector.
-    #[serde(skip)]
-    in_logic_vector: bool,
 }
 
 impl VoxelAnimObject {
@@ -87,18 +84,6 @@ impl VoxelAnimObject {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_location_for_test(&mut self, value: IVec3) {
         self.location = value.to_array();
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_in_logic_vector_for_test(&mut self, value: bool) {
-        self.in_logic_vector = value;
-    }
-
-    /// LogicClass membership: RegisterObject sets it (`0x0055BAC6`),
-    /// UnregisterObject clears it (`0x0055BB27`). Only the logic vector's
-    /// owner writes it, and a load rebuilds it from the saved vector.
-    pub(crate) fn mark_logic_membership(&mut self, member: bool) {
-        self.in_logic_vector = member;
     }
 
     pub const fn stable_id(&self) -> u64 {
@@ -123,10 +108,6 @@ impl VoxelAnimObject {
 
     pub const fn bounce(&self) -> BounceState {
         self.bounce
-    }
-
-    pub const fn in_logic_vector(&self) -> bool {
-        self.in_logic_vector
     }
 
     pub const fn lifecycle(&self) -> ObjectLifecycle {
@@ -276,10 +257,6 @@ impl VoxelAnimStore {
         self.0.get(&id)
     }
 
-    pub(crate) fn values_mut(&mut self) -> impl Iterator<Item = &mut VoxelAnimObject> + '_ {
-        self.0.values_mut()
-    }
-
     pub fn get_mut(&mut self, id: u64) -> Option<&mut VoxelAnimObject> {
         self.0.get_mut(&id)
     }
@@ -407,7 +384,6 @@ pub fn spawn_debris_piece(
             lifecycle: ObjectLifecycle::default(),
             bounce,
             attached_system: None,
-            in_logic_vector: false,
         });
     }
 
@@ -468,7 +444,6 @@ pub fn spawn_debris_piece(
         lifecycle: ObjectLifecycle::default(),
         bounce,
         attached_system: None,
-        in_logic_vector: false,
     })
 }
 
@@ -1286,9 +1261,7 @@ mod tests {
             &mut sim.native_unique_ids,
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &sim.map.resolved_terrain,
-            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             VoxelAnimTypeId(0),
             &tire(),

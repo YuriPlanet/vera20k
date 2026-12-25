@@ -67,6 +67,7 @@ Im normalen Spiel wird der gesamte Zustand alle 15 Frames für das Diagnose-Repl
 - [Formationslinie](formation-line.md): F halten und mit der linken Taste ziehen, um eine Gruppe entlang einer gezeichneten Linie auszurichten.
 - [Gesundheitsstreifen-Modi](health-bars.md): die Client-Option `[VERA] HealthBars=`.
 - [RA2-Modus](ra2-mode.md): in den Optionen aktivieren; der nächste Start spielt das Original-Red-Alert-2.
+- [Spielfehler des Originals beheben](original-bug-fixes.md) zeigt im Überblick, welche Fehler diese Spieloption behebt.
 - [Lobby-Spielerfarben](skirmish-colors.md): die dreißig Farben der Lobby und `[SkirmishColors]` für eigene.
 - [Schnittstellenlayout](interface-layout.md): `veraui.ini`, eigene Plätze für Seitenleiste, Kommandoleiste und deren Teile.
 - [VERA-KI](vera-ai.md): der stärkere Computergegner, den Scharmützel und Onlinematches spielen, und das Optionskästchen, das die KI des Originalspiels zurückbringt.

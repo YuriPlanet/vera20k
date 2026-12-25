@@ -64,11 +64,8 @@ pub(crate) fn entity_layer(
         }
     }
     let raw = position_world_coord(&entity.position);
-    let height = crate::sim::movement::air_movement::current_fly_height(
-        entity,
-        status.on_bridge(),
-        terrain,
-    );
+    let height =
+        crate::sim::movement::air_movement::current_fly_height(entity, status.on_bridge(), terrain);
     let mut adjusted_height = height;
     if kind == Some(LocomotorKind::Jumpjet) && !status.on_bridge() {
         // This map lookup precedes the high-flying gate even when +74 is false.
@@ -136,6 +133,17 @@ fn entity_sort_key(
     coord.x.wrapping_add(coord.y).wrapping_add(adjust)
 }
 
+/// [`DrawView::tiebreak_y`] of an entity. A building uses the render
+/// coordinate its sort key reads, which its slot anims are placed from.
+fn entity_tiebreak_y(entity: &GameEntity) -> i32 {
+    let raw = position_world_coord(&entity.position);
+    if entity.category() == EntityCategory::Structure {
+        building_render_order_parts(raw, false, false).0.y
+    } else {
+        raw.y
+    }
+}
+
 /// Draw sorting has a read-only view of the registered and local objects.
 struct DrawView<'a> {
     display: &'a DisplayLayers,
@@ -181,6 +189,71 @@ impl DrawView<'_> {
         // GetCoords XY, independent of presentation lift.
         let coord = self.terrain.get(&id)?.world_coord();
         Some(coord.x.wrapping_add(coord.y))
+    }
+
+    /// FixOriginalBugs' order for Ground members with equal keys, which share
+    /// a screen row: the smaller Y is farther right and draws first. A
+    /// building's shadow falls to the right, so it then darkens its
+    /// neighbour's pad instead of rejecting it. A building's slot anims and
+    /// damage fires share its place in the row, in submission order; those of
+    /// an occupied Tank Bunker go by their own key ([`Self::bunker_group`]).
+    fn tiebreak_y(&self, id: u64) -> Option<i32> {
+        if let Some(entity) = self.entities.get(id) {
+            return Some(entity_tiebreak_y(entity));
+        }
+        if let Some(system) = self.particles.get(id) {
+            return Some(system.coords().y);
+        }
+        if let Some(anim) = self.anims.get(id) {
+            let building = anim
+                .building_slot()
+                .or_else(|| anim.damage_fire_slot())
+                .and_then(|(building, _)| self.entities.get(building));
+            return Some(building.map_or_else(
+                || crate::sim::anim_class::anim_world_coords(anim, self.entities, None).y,
+                entity_tiebreak_y,
+            ));
+        }
+        self.terrain.get(&id).map(|object| object.world_coord().y)
+    }
+
+    /// The occupied Tank Bunker that `id` belongs to: a slot animation or
+    /// damage fire of it, or the vehicle installed in it. Its front wall sorts
+    /// 750 ahead of it, past a neighbour that stands in front of the bunker
+    /// (#6771), so these members sort where the bunker stands, and their own
+    /// GetYSort orders them among themselves. The walls start to rise before
+    /// the vehicle is installed and fall after it is released: then each keeps
+    /// its own key, and the wall stays in front. Other buildings' slot
+    /// animations always keep theirs: it draws a crane or a tower over a
+    /// vehicle standing behind the building, which nothing else does, since
+    /// these animations write no depth.
+    fn bunker_group(&self, id: u64) -> Option<u64> {
+        let building = match self.entities.get(id) {
+            Some(entity) => entity.bunker.link().installed_in()?,
+            None => {
+                let anim = self.anims.get(id)?;
+                anim.building_slot().or_else(|| anim.damage_fire_slot())?.0
+            }
+        };
+        self.entities.get(building)?.bunker.occupant()?;
+        Some(building)
+    }
+
+    /// Ground tuple for `DrawSlot`: the key it sorts at, the depth tiebreak
+    /// and its own GetYSort, which only a bunker's members differ in.
+    fn ground_sort_parts(&self, id: u64, fix_original_bugs: bool) -> (i32, i32, i32) {
+        let own_key = self.key(id).unwrap_or(i32::MIN);
+        if !fix_original_bugs {
+            return (own_key, 0, 0);
+        }
+        let own_y = self.tiebreak_y(id).unwrap_or(i32::MIN);
+        let Some(building) = self.bunker_group(id) else {
+            return (own_key, own_y, own_key);
+        };
+        let Some(key) = self.key(building) else {
+            return (own_key, own_y, own_key);
+        };
+        (key, self.tiebreak_y(building).unwrap_or(own_y), own_key)
     }
 }
 
@@ -273,20 +346,23 @@ impl DrawView<'_> {
         unshared: &[(u64, u64)],
     ) {
         let (registered, submission) = self.display.submissions(layer);
+        let fix_original_bugs = self.rules.is_some_and(|rules| rules.fixes_original_bugs());
         crate::sim::parallel::extend_sorted(order, registered + unshared.len(), |i| {
             let (place, id) = if i < registered {
                 submission(i)
             } else {
                 unshared[i - registered]
             };
-            let key = if layer == DisplayLayer::GROUND {
-                self.key(id).unwrap_or(i32::MIN)
+            let (key, tiebreak, internal) = if layer == DisplayLayer::GROUND {
+                self.ground_sort_parts(id, fix_original_bugs)
             } else {
-                0
+                (0, 0, 0)
             };
             DrawSlot {
                 layer,
                 ground_key: key,
+                ground_tiebreak: tiebreak,
+                ground_internal: internal,
                 submission: place,
                 id,
                 registered: i < registered,
@@ -302,7 +378,6 @@ impl Simulation {
         resolved_terrain: &Option<ResolvedTerrainGrid>,
         id: u64,
         rules: &RuleSet,
-        terrain: Option<&ResolvedTerrainGrid>,
     ) {
         let Some((entity, status)) = substrate.entities.get_with_status(id) else {
             return;
@@ -310,10 +385,53 @@ impl Simulation {
         let layer = entity_layer(
             entity,
             status,
-            terrain.or(resolved_terrain.as_ref()),
+            resolved_terrain.as_ref(),
             Some((rules, interner)),
         );
+        Self::submit_entity_display_layer(substrate, id, layer);
+    }
+
+    /// Submit an entity's already-resolved display layer.
+    pub(crate) fn submit_entity_display_layer(
+        substrate: &mut ObjectSubstrate,
+        id: u64,
+        layer: DisplayLayer,
+    ) {
         Self::submit_object_display(substrate, id, layer);
+    }
+
+    /// Phobos's Jumpjet/Fly `DisplayClass::Submit` wrappers call
+    /// `TechnoExt::UpdateAttachedAnimLayers` after the native submit, and that
+    /// owner returns immediately unless `HasParachute` (Object+84) is set.
+    /// Resubmit attached anims only at those two call sites, never from an
+    /// ordinary entity display submission.
+    pub(crate) fn submit_entity_display_with_attached_anim_layers(
+        interner: &StringInterner,
+        substrate: &mut ObjectSubstrate,
+        resolved_terrain: &Option<ResolvedTerrainGrid>,
+        id: u64,
+        rules: &RuleSet,
+    ) {
+        Self::submit_entity_display(interner, substrate, resolved_terrain, id, rules);
+        if !rules.phobos() {
+            return;
+        }
+        let Some((entity, _)) = substrate.entities.get_with_status(id) else {
+            return;
+        };
+        if !entity.is_parachuted() {
+            return;
+        }
+        let attached = substrate.anims.attached_anim_ids(id);
+        for anim_id in attached {
+            crate::sim::anim_class::submit_anim_display(
+                substrate,
+                interner,
+                resolved_terrain.as_ref(),
+                anim_id,
+                rules,
+            );
+        }
     }
 }
 
@@ -326,9 +444,9 @@ pub fn entity_display_layer(
     id: u64,
     rules: &RuleSet,
 ) -> Option<DisplayLayer> {
-    entities.get_with_status(id).map(|(entity, status)| {
-        entity_layer(entity, status, terrain, Some((rules, interner)))
-    })
+    entities
+        .get_with_status(id)
+        .map(|(entity, status)| entity_layer(entity, status, terrain, Some((rules, interner))))
 }
 
 impl Simulation {
@@ -360,11 +478,28 @@ pub fn resubmit_entity_display_for_test(
         resolved_terrain,
         id,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
     );
 }
 
 impl Simulation {
+    /// Test entry to the Jumpjet `DisplayClass::Submit` wrapper callsite.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn complete_jumpjet_display_process_for_test(
+        &mut self,
+        id: u64,
+        before: DisplayLayer,
+        rules: &RuleSet,
+    ) {
+        Self::complete_jumpjet_display_process(
+            &self.interner,
+            &mut self.substrate,
+            &self.map.resolved_terrain,
+            id,
+            before,
+            rules,
+        );
+    }
+
     /// Jumpjet54AECB/54AED1 captures the live query before Process.54B16F
     /// checks alive, then54B17F compares the new answer with that capture,
     /// not Object+94. Fly has different explicit resubmission sites and must
@@ -388,7 +523,13 @@ impl Simulation {
                 Some((rules, interner)),
             ) != before
         {
-            Self::submit_entity_display(interner, substrate, resolved_terrain, id, rules, None);
+            Self::submit_entity_display_with_attached_anim_layers(
+                interner,
+                substrate,
+                resolved_terrain,
+                id,
+                rules,
+            );
         }
     }
 }
@@ -449,6 +590,223 @@ mod tests {
             Simulation::submit_object_display(&mut sim.substrate, id, DisplayLayer::GROUND);
         }
         assert_eq!(sim.ground_draw_order(Some(&rules)), [3, 1, 4, 2]);
+    }
+
+    /// #6392: Tank Bunker bib (z=-3) drawn after a tied neighbour's shadow
+    /// (z=-4) loses its covered corner in the native FIFO order. Under
+    /// FixOriginalBugs, equal GetYSort values use the render Y so the building
+    /// on the right draws first and its left neighbour's shadow darkens the pad.
+    #[test]
+    fn fix_original_bugs_orders_tied_buildings_by_render_y() {
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(
+            "[BuildingTypes]\n0=GRINDER\n1=BUNKER\n\
+             [GRINDER]\nStrength=100\n[BUNKER]\nStrength=100\n",
+        ))
+        .unwrap();
+        let mut sim = Simulation::new();
+        let owner = sim.interner.intern("Americans");
+        // Grinder (9,22) and Bunker (11,20): both GetYSort 7936.
+        for (id, name, rx, ry) in [(1, "GRINDER", 9, 22), (2, "BUNKER", 11, 20)] {
+            let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
+                id,
+                rx,
+                ry,
+                13,
+                0,
+                owner,
+                crate::sim::combat::Health::new(100),
+                sim.interner.intern(name),
+                EntityCategory::Structure,
+                0,
+                5,
+                false,
+            );
+            entity.position.set_sub_x_for_test(SimFixed::from_num(128));
+            entity.position.set_sub_y_for_test(SimFixed::from_num(128));
+            sim.substrate.entities.insert_pair((entity, hot));
+            Simulation::submit_object_display(&mut sim.substrate, id, DisplayLayer::GROUND);
+        }
+        assert_eq!(sim.ground_draw_order(Some(&rules)), [1, 2]);
+        rules.general.fix_original_bugs = true;
+        assert_eq!(sim.ground_draw_order(Some(&rules)), [2, 1]);
+    }
+
+    /// A slot anim that ties with its building keeps its place beside it, also
+    /// when its art offset (`offset`) moves it along the row.
+    #[test]
+    fn fix_original_bugs_keeps_slot_anims_with_their_building() {
+        use crate::sim::anim_class::{AnimObject, AnimRuntime, AnimWorldCoord};
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(
+            "[BuildingTypes]\n0=POWER\n[POWER]\nStrength=100\n",
+        ))
+        .unwrap();
+        rules.general.fix_original_bugs = true;
+        for offset in [0, 64] {
+            let mut sim = Simulation::new();
+            let owner = sim.interner.intern("Americans");
+            let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
+                1,
+                10,
+                20,
+                13,
+                0,
+                owner,
+                crate::sim::combat::Health::new(100),
+                sim.interner.intern("POWER"),
+                EntityCategory::Structure,
+                0,
+                5,
+                false,
+            );
+            entity.position.set_sub_x_for_test(SimFixed::from_num(128));
+            entity.position.set_sub_y_for_test(SimFixed::from_num(128));
+            sim.substrate.entities.insert_pair((entity, hot));
+            let type_id = sim.interner.intern("POWER_A");
+            let mut anim = AnimObject::new_unattached_for_test(
+                2,
+                2,
+                type_id,
+                AnimWorldCoord {
+                    x: 2_560 + offset,
+                    y: 5_120 - offset,
+                    z: 0,
+                },
+                AnimRuntime {
+                    current_frame: 0,
+                    frame_step: 1,
+                    delay_remaining: 0,
+                    rate_reload: 1,
+                    frame_timer: crate::sim::timer::CdTimer::started(0, 1),
+                    loop_remaining: 0,
+                    first_ai_guard: false,
+                    constructor_reverse: false,
+                    inactive: false,
+                    paused: false,
+                    is_veins: false,
+                    temporal_paused: false,
+                },
+            );
+            anim.set_building_slot_for_test(Some((1, 0)));
+            assert!(sim.substrate.anims.insert_for_test(anim).is_none());
+            for id in [1, 2] {
+                Simulation::submit_object_display(&mut sim.substrate, id, DisplayLayer::GROUND);
+            }
+            let view = sim.draw_view(Some(&rules));
+            assert_eq!(view.key(1), view.key(2), "the anim ties with its building");
+            assert_eq!(
+                sim.ground_draw_order(Some(&rules)),
+                [1, 2],
+                "offset {offset}"
+            );
+        }
+    }
+
+    /// #6771: the occupied Tank Bunker front wall (`SpecialAnimYSort=750`)
+    /// drew over an adjacent 1x1 Psychic Tower. The wall and the installed tank
+    /// sort at the bunker's key, while the wall's own key keeps it in front of
+    /// the tank. A bunker whose tank has just been released keeps the original
+    /// order, so its falling wall still hides the tank driving out.
+    #[test]
+    fn fix_original_bugs_keeps_bunker_wall_and_occupant_at_the_bunkers_ground_key() {
+        use crate::sim::anim_class::{AnimObject, AnimRuntime, AnimWorldCoord};
+        use crate::sim::docking::bunker_link::BunkerLink;
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(
+            "[BuildingTypes]\n0=NATBNK\n1=YAPSYT\n\
+             [NATBNK]\nStrength=100\n[YAPSYT]\nStrength=100\n\
+             [UnitTypes]\n0=TANK\n[TANK]\nStrength=100\n",
+        ))
+        .unwrap();
+        let mut sim = Simulation::new();
+        let owner = sim.interner.intern("Americans");
+        // Bunker (10,20) key 7680; tower (9,22) key 7936 = 7680 + 256.
+        for (id, name, rx, ry) in [(1, "NATBNK", 10, 20), (2, "YAPSYT", 9, 22)] {
+            let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
+                id,
+                rx,
+                ry,
+                13,
+                0,
+                owner,
+                crate::sim::combat::Health::new(100),
+                sim.interner.intern(name),
+                EntityCategory::Structure,
+                0,
+                5,
+                false,
+            );
+            entity.position.set_sub_x_for_test(SimFixed::from_num(128));
+            entity.position.set_sub_y_for_test(SimFixed::from_num(128));
+            if id == 1 {
+                entity.bunker.set_bunker_occupant_for_test(Some(3));
+            }
+            sim.substrate.entities.insert_pair((entity, hot));
+        }
+        // Installed tank key 8192 = 7680 + 512, between the bunker and wall.
+        let (mut tank, hot) = GameEntity::new_at_frame_zero_for_test(
+            3,
+            11,
+            20,
+            0,
+            0,
+            owner,
+            crate::sim::combat::Health::new(100),
+            sim.interner.intern("TANK"),
+            EntityCategory::Unit,
+            0,
+            5,
+            true,
+        );
+        tank.position.set_sub_x_for_test(SimFixed::from_num(128));
+        tank.position.set_sub_y_for_test(SimFixed::from_num(128));
+        tank.bunker
+            .set_bunker_link_for_test(BunkerLink::Installed(1));
+        sim.substrate.entities.insert_pair((tank, hot));
+        let mut wall = AnimObject::new_unattached_for_test(
+            4,
+            4,
+            sim.interner.intern("NATBNK_A"),
+            AnimWorldCoord {
+                x: 2_560,
+                y: 5_120,
+                z: 0,
+            },
+            AnimRuntime {
+                current_frame: 0,
+                frame_step: 1,
+                delay_remaining: 0,
+                rate_reload: 1,
+                frame_timer: crate::sim::timer::CdTimer::started(0, 1),
+                loop_remaining: 0,
+                first_ai_guard: false,
+                constructor_reverse: false,
+                inactive: false,
+                paused: false,
+                is_veins: false,
+                temporal_paused: false,
+            },
+        );
+        wall.set_building_slot_for_test(Some((1, 10)));
+        wall.mark_building_anim(750);
+        assert!(sim.substrate.anims.insert_for_test(wall).is_none());
+        for id in [1, 2, 3, 4] {
+            Simulation::submit_object_display(&mut sim.substrate, id, DisplayLayer::GROUND);
+        }
+        assert_eq!(sim.ground_draw_order(Some(&rules)), [1, 2, 3, 4]);
+        rules.general.fix_original_bugs = true;
+        assert_eq!(
+            sim.ground_draw_order(Some(&rules)),
+            [1, 3, 4, 2],
+            "bunker, tank, wall, then the tower in front"
+        );
+        let entities = &mut sim.substrate.entities;
+        let bunker = entities.get_mut(1).unwrap();
+        bunker.bunker.set_bunker_occupant_for_test(None);
+        entities.get_mut(3).unwrap().bunker.leave_bunker();
+        assert_eq!(
+            sim.ground_draw_order(Some(&rules)),
+            [1, 2, 3, 4],
+            "the falling wall stays in front of the tank driving out"
+        );
     }
 
     /// Ground551A90 inserts after equal keys and Display4A9770 removes in
@@ -552,7 +910,11 @@ mod tests {
                     EntityCategory::Unit
                 },
             );
-            let (entity, status) = sim.substrate.entities.get_mut_with_status_for_test(1).unwrap();
+            let (entity, status) = sim
+                .substrate
+                .entities
+                .get_mut_with_status_for_test(1)
+                .unwrap();
             entity.position.set_rx_for_test(10);
             entity.position.set_ry_for_test(10);
             entity.position.set_sub_x_for_test(SimFixed::from_num(128));
@@ -606,7 +968,12 @@ mod tests {
             );
             let rules = RuleSet::from_ini(&IniFile::from_str(&ini)).unwrap();
             assert_eq!(
-                entity_layer(entity, *status, Some(&terrain), Some((&rules, &sim.interner))),
+                entity_layer(
+                    entity,
+                    *status,
+                    Some(&terrain),
+                    Some((&rules, &sim.interner))
+                ),
                 DisplayLayer::from_index(row["layer"].as_u64().unwrap() as u8).unwrap(),
                 "{name}"
             );

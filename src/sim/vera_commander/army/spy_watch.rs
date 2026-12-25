@@ -29,16 +29,12 @@ use crate::rules::ruleset::RuleSet;
 use crate::rules::vera_ai::BrainTuning;
 use crate::sim::ai_buildable::{CountryBuildMasks, candidate_allowed};
 use crate::sim::combat::threat_range_leptons;
-use crate::sim::command::Command;
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::vera_commander::model::{Force, Kind, Profiles, distance_sq};
 use crate::sim::vera_commander::view::{Memory, View};
 use crate::sim::world::{Simulation, TypeTechLevels};
 
-/// Frames after which a watcher at its post that no longer Area Guards
-/// gets the order again.
-const STALE_GUARD: u32 = 150;
 /// A watcher farther than this from its post is sent back to it; nearer,
 /// it is left to its guard scan.
 const POST_CELLS: i32 = 6;
@@ -368,11 +364,6 @@ fn raided(view: &View, profiles: &Profiles, tuning: &BrainTuning) -> bool {
     raid.value >= RAID_WORTH
 }
 
-/// The cell of a last order's target key ([`super::cell_key`]).
-fn key_cell(target: u64) -> (u16, u16) {
-    (((target >> 16) & 0xFFFF) as u16, (target & 0xFFFF) as u16)
-}
-
 /// Whether the last order `unit` got was the watch's, to a post whose cell
 /// is `cell`: a Move there or Area Guard there, within `HOLD_CELLS`, so a
 /// post that shifts a little as the base grows keeps its watcher.
@@ -380,7 +371,7 @@ fn holds(state: &ArmyState, unit: u64, cell: (u16, u16)) -> bool {
     state.orders.get(&unit).is_some_and(|last| {
         matches!(last.kind, GUARD_AREA | WATCH_MOVE)
             && last.target >> 40 == 1
-            && distance_sq(key_cell(last.target), cell) <= HOLD_CELLS * HOLD_CELLS
+            && distance_sq(super::decode_cell_key(last.target), cell) <= HOLD_CELLS * HOLD_CELLS
     })
 }
 
@@ -861,7 +852,7 @@ pub(crate) fn plan_with_cache(
         .iter()
         .filter_map(|unit| state.orders.get(&unit.id))
         .filter(|last| matches!(last.kind, GUARD_AREA | WATCH_MOVE) && last.target >> 40 == 1)
-        .map(|last| key_cell(last.target))
+        .map(|last| super::decode_cell_key(last.target))
         .collect();
     let pickets_gates: Vec<(u16, u16)> = state.pickets.iter().map(|&(_, gate)| gate).collect();
     let rules_serial = rules.serial();
@@ -1201,7 +1192,7 @@ pub(crate) fn plan_with_cache(
             .filter(|&index| {
                 state.orders.get(&free[index].id).is_some_and(|last| {
                     last.target >> 40 == 1
-                        && distance_sq(key_cell(last.target), post.cell)
+                        && distance_sq(super::decode_cell_key(last.target), post.cell)
                             <= (HOLD_CELLS + 3) * (HOLD_CELLS + 3)
                 }) && stand(free[index], post.cell)
                     .is_some_and(|cell| holds(state, free[index].id, cell))
@@ -1381,35 +1372,6 @@ pub(crate) fn post(
         {
             orders.guard_area(state, unit, cell);
         }
-    }
-}
-
-impl Orders<'_> {
-    /// Area Guard where it stands (a Guard order without a post: the
-    /// unit's handler takes its own cell). One back in plain Guard (a Yuri
-    /// Clone after its mind control, which does not default to Area Guard)
-    /// gets it again once its last Area Guard is `STALE_GUARD` frames old.
-    fn guard_area(&mut self, state: &mut ArmyState, unit: &super::Own, cell: (u16, u16)) {
-        if state.orders.get(&unit.id).is_some_and(|last| {
-            last.kind == GUARD_AREA && self.frame.saturating_sub(last.frame) > STALE_GUARD
-        }) {
-            state.orders.remove(&unit.id);
-        }
-        let ids = self.needing(
-            state,
-            &[unit],
-            GUARD_AREA,
-            super::cell_key(cell),
-            Some(cell),
-        );
-        self.push(
-            ids.into_iter()
-                .map(|entity_id| Command::Guard {
-                    entity_id,
-                    target: None,
-                })
-                .collect(),
-        );
     }
 }
 

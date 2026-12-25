@@ -155,7 +155,7 @@ pub(crate) fn build_selection_bracket_lines(
     parents
         .into_iter()
         .filter_map(|id| frame.object(id))
-        .filter(|e| e.category() == EntityCategory::Structure && e.selection.is_selected())
+        .filter(|e| e.category() == EntityCategory::Structure && e.selected)
         .filter_map(|e| {
             let object = rules.object(sim.interner().resolve(e.type_ref()))?;
             // Phobos `HealthBar.Hide=` also suppresses the selected-building

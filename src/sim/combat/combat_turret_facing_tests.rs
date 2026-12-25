@@ -17,7 +17,6 @@ use crate::sim::movement::turret::{body_facing_to_turret, facing_update};
 use crate::sim::power_system::PowerState;
 use crate::sim::world::Simulation;
 use crate::sim::world::path_grid_snapshot;
-use crate::sim::world::rebuild_logic_membership;
 
 /// Unit736F78..736FAC re-aims a turret on FACING before Facing_Update,
 /// including when +6AF blocks that later routine's ordinary aiming arm.
@@ -370,13 +369,7 @@ fn save_load_round_trip_on_kill_tick() {
     let hash_before = sim.state_hash();
     let bytes = GameSnapshot::save(&sim, 0, 0, "test_map", 0);
     let mut restored = GameSnapshot::load(&bytes).expect("load").sim;
-    rebuild_logic_membership(
-        &mut restored.substrate,
-        &mut restored.terrain_objects,
-        &mut restored.projectiles,
-        &mut restored.waves,
-        restored.map.smudge_grid.as_ref(),
-    ); // the real post-deserialize step
+    restored.bind_turn_kinds(); // the real post-deserialize step
     assert_eq!(
         restored.state_hash(),
         hash_before,

@@ -54,13 +54,8 @@ fn check_row(input: &Value, row: &Value, terrain: &ResolvedTerrainGrid) {
         "{input}"
     );
     assert_eq!(
-        projection_admitted(
-            actual.body.point,
-            TacticalAdmission {
-                corner: camera,
-                size: viewport,
-            }
-        ),
+        LocalTacticalView::from_corner_size(camera, viewport)
+            .contains_world_point(actual.body.point),
         row["projection_visible"] == 1,
         "{input}: padded viewport"
     );

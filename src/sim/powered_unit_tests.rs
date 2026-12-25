@@ -78,10 +78,8 @@ fn offline_sparks_match_original_execution() {
             &mut sim.native_unique_ids,
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
-            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             sim.session.binary_frame(),
             1,
@@ -351,13 +349,7 @@ fn losing_and_regaining_the_last_powered_center_switches_robot_tanks() {
     assert_eq!(lines(&events, americans, EVA_ROBOT_TANKS_BACK_ONLINE), 1);
     assert_eq!(lines(&events, russians, EVA_ROBOT_TANKS_BACK_ONLINE), 1);
     assert_eq!(sounds(&rules, &events, "RobotTankOnline"), 0);
-    sim.substrate
-        .entities
-        .get_mut(tanks[0])
-        .unwrap()
-        .seldom
-        .selection
-        .set_selected_for_test(true);
+    sim.substrate.entities.set_selected_for_test(tanks[0], true);
 
     events.clear();
     destroy(&mut sim, &rules, plant);
@@ -374,8 +366,8 @@ fn losing_and_regaining_the_last_powered_center_switches_robot_tanks() {
     assert_eq!(sounds(&rules, &events, "RobotTankOffline"), 2);
     let guard = MissionId::from_known(MissionType::Guard);
     for id in tanks {
-        let (tank, tank_hot) = sim.substrate.entities.get_with_hot(id).unwrap();
-        assert!(!tank.seldom.selection.is_selected());
+        let tank_hot = sim.substrate.entities.hot_of(id).unwrap();
+        assert!(!tank_hot.is_selected());
         assert!([tank_hot.mission().current(), tank_hot.mission().queued()].contains(&guard));
         assert!(!techno_player_controllable(
             &sim.substrate.entities,

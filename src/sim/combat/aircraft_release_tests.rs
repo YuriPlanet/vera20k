@@ -6,8 +6,6 @@ use crate::sim::intern::test_interner;
 use crate::sim::mission::leaf::MissionLeafState;
 use crate::sim::movement::{FacingClass, locomotor::LocomotorState};
 #[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::set_logic_order_for_test;
-#[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::set_next_stable_object_id_for_test;
 use serde_json::Value;
 
@@ -147,14 +145,7 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
         sim.substrate.entities.insert(infantry);
         set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 3);
     }
-    set_logic_order_for_test(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        vec![1],
-    );
+    sim.set_logic_order_for_test(vec![1]);
     (sim, rules)
 }
 
@@ -301,14 +292,7 @@ fn aircraft_release_snapshot_retains_burst_pending_and_mission_delay() {
 #[test]
 fn aircraft_release_runs_through_advance_tick() {
     let (mut sim, rules) = fixture(&serde_json::json!({"burst":2,"fighter":true}));
-    set_logic_order_for_test(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        vec![1],
-    );
+    sim.set_logic_order_for_test(vec![1]);
     sim.advance_tick(&[], Some(&rules), None, None, 67);
     assert_eq!(sim.fire_events.len(), 2);
     let (entity, entity_hot) = sim.substrate.entities.get_with_hot(1).unwrap();

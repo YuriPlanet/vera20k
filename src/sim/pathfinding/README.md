@@ -235,7 +235,7 @@ next opening in order. Other lanes keep their routes. At a diagonal
 crossing, the vehicle already moving across the corner gets priority even
 when the other vehicle's destination cell is empty.
 
-The [formation spread](../movement/group_destination.rs) keeps the
+The [formation spread](../formations/group_destination.rs) keeps the
 usual placement probes and the first claim on each slot. When two
 ground vehicles from separate cells would share a slot on a plain move,
 the later vehicle can use its original offset from the group anchor
@@ -332,7 +332,7 @@ checks. A paced group making a small sideways adjustment on open terrain
 can line up early so vehicles reach their slots without a last-cell turn.
 
 When a whole group receives a single move to a clear right-angle exit,
-[slot assignment](../movement/formation_flow.rs) can rotate the footprint
+[slot assignment](../formations/formation_flow.rs) can rotate the footprint
 to match the turn. If the spread would leave vehicles sharing a position,
 it can look for a connected set of open cells around the click. Both
 operations check the proposed placements for every driver. Explicit line
@@ -390,7 +390,7 @@ orders to a cell on the deck keep their ordinary route search.
 
 A click can give every selected unit the same initial destination cell
 ([`click_command`](../../app/input/context_order/click_command.rs)).
-The [command scheduler](../world/command_schedule.rs) can spread a group
+The [group order handler](../world/group_orders.rs) can spread a group
 order across formation slots before individual units ask for a path.
 Sharing the middle of a route can still help when the final cells differ.
 

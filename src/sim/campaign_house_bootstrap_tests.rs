@@ -529,6 +529,156 @@ fn fresh_campaign_constructs_registered_supers_without_supported_dispatch_bodies
     }
 }
 
+fn fresh_repeated_house_campaign_fixture() -> Simulation {
+    let root = IniFile::from_str(
+        "[Colors]\nLightGold=25,255,255\nGold=43,239,255\n\
+         [Countries]\n0=Americans\n[Americans]\nColor=Gold\n\
+         [General]\nTeamDelays=1,1,1\n",
+    );
+    let mut process = NativeRulesProcessOwner::from_cold_start_sources(
+        root,
+        None,
+        IniFile::empty(),
+        std::sync::Arc::default(),
+        Default::default(),
+    )
+    .unwrap();
+    let map = MapFile::from_bytes(
+        b"[Map]\nSize=0,0,4,4\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n\
+          [Basic]\nPlayer=GDI\n\
+          [Houses]\n0=GDI\n1=GDI\n2=gdi\n3=Nod\n\
+          [GDI]\nCountry=Americans\nAllies=gdi,Nod\n\
+          [gdi]\nCountry=Americans\nAllies=GDI,Nod\n\
+          [Nod]\nCountry=Americans\nAllies=GDI,Nod\n",
+    )
+    .unwrap();
+    let (rules, _, _, receipt) = process
+        .load_scenario(NativeScenarioRulesPrefix::Campaign(None), &map.ini)
+        .unwrap()
+        .into_parts();
+    let roster = parse_house_roster(&map.ini, &rules.color_schemes, Some(&rules));
+    assert_eq!(roster.houses.len(), 4);
+    let (sim, projection) = ScenarioBootstrapRng::new(31)
+        .into_fresh_staged_simulation(
+            &ScenarioDescriptor {
+                seed: 31,
+                ..Default::default()
+            },
+            FreshScenarioPrefix::Campaign {
+                network: None,
+                native_rules_receipt: receipt,
+                rules: &rules,
+                map_data: &map,
+                house_roster: &roster,
+                difficulty: 1,
+                mission_counter: 1,
+                game_options: None,
+                campaign_index: 0,
+                restart_carry_over: crate::sim::campaign_carry_over::CampaignCarryOver::CLEARED,
+            },
+        )
+        .expect("repeated [Houses] entries keep their House-array positions");
+    assert!(projection.is_none());
+    sim
+}
+
+#[test]
+fn fresh_campaign_keeps_repeated_house_names_at_distinct_indices_and_ally_bits() {
+    let sim = fresh_repeated_house_campaign_fixture();
+    let order = sim.houses.order();
+    assert_eq!(order.len(), 4);
+    for (index, expected) in ["GDI", "GDI", "gdi", "Nod"].into_iter().enumerate() {
+        assert_eq!(
+            sim.houses[&order[index]].native_scenario_name(),
+            Some(expected)
+        );
+        assert_eq!(sim.house_display_name(order[index]), expected);
+    }
+    assert_eq!(sim.interner.resolve(order[0]), "GDI");
+    assert_eq!(sim.interner.resolve(order[1]), "\0HOUSE:1:GDI");
+    assert_eq!(sim.interner.resolve(order[2]), "\0HOUSE:2:gdi");
+    assert_eq!(sim.interner.resolve(order[3]), "Nod");
+    assert_eq!(
+        Simulation::scenario_house_named(&sim.houses, "GDI"),
+        Some(order[0])
+    );
+    assert_eq!(
+        Simulation::scenario_house_named(&sim.houses, "gdi"),
+        Some(order[2])
+    );
+    assert_eq!(
+        Simulation::scenario_house_named(&sim.houses, "Nod"),
+        Some(order[3])
+    );
+    let allied = |asker, other| {
+        sim.house_alliances
+            .is_allied(&sim.interner, order[asker], order[other])
+    };
+    // [GDI] resolves `gdi` at index 2 and `Nod` at index 3.
+    assert!(!allied(0, 1));
+    assert!(allied(0, 2));
+    assert!(allied(0, 3));
+    // Both exact GDI entries read the same section but remain separate rows.
+    assert!(allied(1, 2));
+    assert!(allied(1, 3));
+    assert!(!allied(1, 0));
+    // [gdi] `Allies=GDI` resolves the first GDI (index 0), not index 1.
+    assert!(allied(2, 0));
+    assert!(!allied(2, 1));
+    assert!(allied(2, 3));
+    // [Nod] resolves GDI at index 0 and Nod itself at index 3.
+    assert!(allied(3, 0));
+    assert!(!allied(3, 1));
+    assert!(!allied(3, 2));
+}
+
+#[test]
+fn repeated_house_save_round_trip_keeps_internal_keys_display_names_and_allies() {
+    use crate::sim::snapshot::GameSnapshot;
+
+    let mut sim = fresh_repeated_house_campaign_fixture();
+    let before = sim.houses.order().to_vec();
+    sim.session.set_current_house_for_test(Some(before[1]));
+    // Stock in-scenario load restarts Scenario RNG from Seed(0).
+    *sim.scenario_rng_mut_for_test() = crate::sim::rng::SimRng::new(0);
+    let expected_hash = sim.state_hash();
+    let bytes = GameSnapshot::save_validated(&sim, 0, 0, "repeated houses", 0);
+    let mut restored = GameSnapshot::load_validated(&bytes, 0, 0, sim.session().map_name())
+        .unwrap()
+        .sim;
+    restored.restore_after_snapshot_load().unwrap();
+
+    assert_eq!(restored.state_hash(), expected_hash);
+    let order = restored.houses.order().to_vec();
+    assert_eq!(order.len(), 4);
+    for (index, (expected_name, expected_key)) in [
+        ("GDI", "GDI"),
+        ("GDI", "\0HOUSE:1:GDI"),
+        ("gdi", "\0HOUSE:2:gdi"),
+        ("Nod", "Nod"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(
+            restored.houses[&order[index]].native_scenario_name(),
+            Some(expected_name)
+        );
+        assert_eq!(restored.house_display_name(order[index]), expected_name);
+        assert_eq!(restored.interner.resolve(order[index]), expected_key);
+    }
+    assert_eq!(restored.session.current_house(), Some(order[1]));
+    let allied = |asker, other| {
+        restored
+            .house_alliances
+            .is_allied(&restored.interner, order[asker], order[other])
+    };
+    assert!(allied(0, 2) && allied(0, 3) && !allied(0, 1));
+    assert!(allied(1, 2) && allied(1, 3) && !allied(1, 0));
+    assert!(allied(2, 0) && allied(2, 3) && !allied(2, 1));
+    assert!(allied(3, 0) && !allied(3, 1) && !allied(3, 2));
+}
+
 #[test]
 fn fresh_campaign_rejects_an_absent_stock_roster_instead_of_fabricating_offline_houses() {
     assert!(matches!(
@@ -723,6 +873,22 @@ fn construct_authored_campaign(
     start: &AuthoredCampaignStart,
     local_source: Option<i8>,
 ) -> Simulation {
+    construct_authored_campaign_with_map(
+        start,
+        local_source,
+        b"[Map]\nSize=0,0,4,4\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n\
+          [Basic]\nPlayer=One\n[Houses]\n0=One\n1=Two\n2=Computer\n\
+          [One]\nCountry=Americans\nCredits=10\nPlayerControl=Yes\n\
+          [Two]\nCountry=Americans\nCredits=10\n\
+          [Computer]\nCountry=Americans\nCredits=10\nPlayerControl=Yes\n",
+    )
+}
+
+fn construct_authored_campaign_with_map(
+    start: &AuthoredCampaignStart,
+    local_source: Option<i8>,
+    map_bytes: &[u8],
+) -> Simulation {
     let root = IniFile::from_str(
         "[Colors]\nLightGold=25,255,255\nGold=43,239,255\n\
          [Countries]\n0=Americans\n[Americans]\nColor=Gold\n\
@@ -736,14 +902,7 @@ fn construct_authored_campaign(
         Default::default(),
     )
     .unwrap();
-    let map = MapFile::from_bytes(
-        b"[Map]\nSize=0,0,4,4\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n\
-          [Basic]\nPlayer=One\n[Houses]\n0=One\n1=Two\n2=Computer\n\
-          [One]\nCountry=Americans\nCredits=10\nPlayerControl=Yes\n\
-          [Two]\nCountry=Americans\nCredits=10\n\
-          [Computer]\nCountry=Americans\nCredits=10\nPlayerControl=Yes\n",
-    )
-    .unwrap();
+    let map = MapFile::from_bytes(map_bytes).unwrap();
     let (rules, _, _, receipt) = process
         .load_scenario(NativeScenarioRulesPrefix::Campaign(None), &map.ini)
         .unwrap()
@@ -771,6 +930,67 @@ fn construct_authored_campaign(
         )
         .unwrap()
         .0
+}
+
+#[test]
+fn authored_manifest_house_references_stay_case_insensitive_and_take_first_roster_match() {
+    use crate::sim::control_authority::ControlScope;
+
+    // Manifest House references are authored VERA IDs compared without ASCII
+    // case (docs/en/campaign-manifest.md and CampaignStage::validate_house_names;
+    // read_grant rejects a primary-House target case-insensitively). When the map
+    // carries both spellings, the first roster entry matching case-insensitively
+    // takes the role and grant; native FromName for live objects stays byte-exact.
+    let manifest = CampaignManifest::read(
+        "campaign.ini",
+        b"[Stage Start]\nMap=first.map\n[Roles Start]\nLead=gdi\nSupport=Nod\n\
+          [Grants Start]\nsupport.GDI=UnitsOnly\n"
+            .as_slice(),
+    )
+    .unwrap();
+    let stage = &manifest.stages[0];
+    stage.validate_house_names(["GDI", "gdi", "Nod"]).unwrap();
+    let start = AuthoredCampaignStart::from_stage(stage, 0, 1, Default::default()).unwrap();
+    let sim = construct_authored_campaign_with_map(
+        &start,
+        Some(0),
+        b"[Map]\nSize=0,0,4,4\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n\
+          [Basic]\nPlayer=GDI\n[Houses]\n0=GDI\n1=gdi\n2=Nod\n\
+          [GDI]\nCountry=Americans\nCredits=10\nPlayerControl=Yes\n\
+          [gdi]\nCountry=Americans\nCredits=10\n\
+          [Nod]\nCountry=Americans\nCredits=10\n",
+    );
+    let order = sim.houses.order();
+    assert_eq!(order.len(), 3);
+    assert_eq!(sim.house_display_name(order[0]), "GDI");
+    assert_eq!(sim.house_display_name(order[1]), "gdi");
+    assert_eq!(
+        Simulation::scenario_house_named(&sim.houses, "gdi"),
+        Some(order[1])
+    );
+    assert!(sim.houses[&order[0]].is_human());
+    assert!(sim.houses[&order[2]].is_human());
+    assert!(!sim.houses[&order[1]].is_human());
+    assert_eq!(
+        sim.control_scope_for_source(0, order[0]),
+        ControlScope::OwnFull
+    );
+    assert_eq!(
+        sim.control_scope_for_source(1, order[2]),
+        ControlScope::OwnFull
+    );
+    assert_eq!(
+        sim.control_scope_for_source(1, order[0]),
+        ControlScope::UnitsOnly
+    );
+    assert_eq!(
+        sim.control_scope_for_source(0, order[2]),
+        ControlScope::None
+    );
+    assert_eq!(
+        sim.control_scope_for_source(1, order[1]),
+        ControlScope::None
+    );
 }
 
 #[test]
@@ -880,6 +1100,31 @@ fn shared_campaign_role_grants_follow_each_controller_but_not_another_role_on_th
     );
     start.roles[2].house = "One".into();
     assert!(start.validate().is_err());
+}
+
+/// Players sharing the map's own `Player=` house look it up by its owner key,
+/// so one that repeats an earlier name in another case is still found.
+#[test]
+fn shared_players_of_a_repeated_house_name_find_their_own_house() {
+    const MAP: &str = "[Map]\nSize=0,0,4,4\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n\
+        [Basic]\nPlayer=gdi\n[Houses]\n0=GDI\n1=gdi\n\
+        [GDI]\nCountry=Americans\n[gdi]\nCountry=Americans\nPlayerControl=Yes\n";
+    let manifest = CampaignManifest::read(
+        "campaign.ini",
+        b"[Stage Start]\nMap=first.map\nMaxPlayers=2\n".as_slice(),
+    )
+    .unwrap();
+    let start =
+        AuthoredCampaignStart::for_players(&manifest.stages[0], 0, 0, Default::default(), 2)
+            .unwrap();
+    let sim = construct_authored_campaign_with_map(&start, Some(0), MAP.as_bytes());
+    let ini = IniFile::from_str(MAP);
+    let roster = crate::map::houses::parse_house_roster(&ini, &[], None);
+    let keys = start.primary_house_names(&roster, &ini).unwrap();
+    assert_eq!(keys, ["\0HOUSE:1:gdi"; 2]);
+    let owner = sim.interner.get(&keys[0]).unwrap();
+    assert_eq!(owner, sim.houses.order()[1]);
+    assert!(sim.houses[&owner].is_human());
 }
 
 #[test]

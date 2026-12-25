@@ -4,7 +4,6 @@
 //! factory-held identity. Factory accounting settles in factory_lifecycle.
 
 use crate::sim::world::FrameEffects;
-use std::collections::BTreeMap;
 
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
@@ -83,57 +82,7 @@ pub fn power_balance_for_owner(sim: &Simulation, _rules: &RuleSet, owner: &str) 
 /// The options the player's sidebar shows for `owner`, by category
 /// ([`BuildOption::visible_in_sidebar`]).
 pub fn build_options_for_owner(sim: &Simulation, rules: &RuleSet, owner: &str) -> Vec<BuildOption> {
-    let options: Vec<BuildOption> =
-        super::production_tech::all_build_options_for_owner(sim, rules, owner);
-
-    // Diagnostic: log reason breakdown when nothing is buildable.
-    let enabled_count = options.iter().filter(|o| o.enabled).count();
-    if enabled_count == 0 && sim.session.tick().is_multiple_of(90) {
-        let mut reason_counts: BTreeMap<&str, usize> = BTreeMap::new();
-        for opt in &options {
-            let key = match &opt.reason {
-                Some(BuildDisabledReason::NoFactory) => "NoFactory",
-                Some(BuildDisabledReason::CannotBuild) => "CannotBuild",
-                Some(BuildDisabledReason::NoReadyFactory) => "NoReadyFactory",
-                Some(BuildDisabledReason::AtBuildLimit) => "AtBuildLimit",
-                None => "Enabled",
-            };
-            *reason_counts.entry(key).or_default() += 1;
-        }
-        log::warn!(
-            "[BUILD-DIAG] owner='{}' tick={} total_items={} reasons={:?}",
-            owner,
-            sim.session.tick(),
-            options.len(),
-            reason_counts
-        );
-        // Log owned structures and their factory status.
-        for (_, e, hot) in sim.substrate.entities.iter_with_hot() {
-            if sim.interner.resolve(e.owner()).eq_ignore_ascii_case(owner)
-                && e.category() == crate::map::entities::EntityCategory::Structure
-            {
-                let ts = sim.interner.resolve(e.type_ref());
-                log::warn!(
-                    "[BUILD-DIAG]   structure '{}' building_up={} factory_type={:?}",
-                    ts,
-                    e.building_up(hot.mission()),
-                    entity_object_type(&sim.interner, e, rules)
-                        .and_then(|object| object.factory_type())
-                );
-            }
-        }
-        // Log a few sample failures to show the exact reason per item.
-        for opt in options.iter().filter(|o| !o.enabled).take(5) {
-            let type_str = sim.interner.resolve(opt.type_id);
-            log::warn!(
-                "[BUILD-DIAG]   sample: '{}' reason={:?}",
-                type_str,
-                opt.reason
-            );
-        }
-    }
-
-    options
+    super::production_tech::all_build_options_for_owner(sim, rules, owner)
         .into_iter()
         .filter(BuildOption::visible_in_sidebar)
         .collect()

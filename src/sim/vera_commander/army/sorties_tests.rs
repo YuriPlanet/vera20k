@@ -209,7 +209,7 @@ impl Arena {
             &mut Vec::new(),
         );
         orders
-            .groups
+            .into_groups()
             .into_iter()
             .flatten()
             .map(|envelope| envelope.payload)

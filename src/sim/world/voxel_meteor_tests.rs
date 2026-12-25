@@ -102,9 +102,7 @@ fn retail_meteor02_rings_its_impact_cell_with_ore_and_pebble_seeds_its_own() {
         &mut sim.native_unique_ids,
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &sim.map.resolved_terrain,
-        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         &rules,
         meteor.0 as i32,
@@ -128,9 +126,7 @@ fn retail_meteor02_rings_its_impact_cell_with_ore_and_pebble_seeds_its_own() {
         &mut sim.native_unique_ids,
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &sim.map.resolved_terrain,
-        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         pebble,
         rules.voxel_anim_type(pebble),
@@ -173,9 +169,7 @@ fn retail_meteor_water_landing_ends_at_the_last_splash() {
         &mut sim.native_unique_ids,
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &sim.map.resolved_terrain,
-        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         &rules,
         meteor.0 as i32,
@@ -200,7 +194,7 @@ fn retail_meteor_water_landing_ends_at_the_last_splash() {
 }
 
 #[test]
-fn phobos_voxel_debris_warhead_detonate_attributes_source_house() {
+fn phobos_voxel_debris_warhead_detonate_has_no_source_house() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let ini = crate::rules::ini_parser::IniFile::from_str(
         "[General]\nAres=yes\nPhobos=yes\n\
@@ -236,12 +230,14 @@ fn phobos_voxel_debris_warhead_detonate_attributes_source_house() {
     let mut sim = waypoint_sim(&rules);
     let us = sim.interner.intern("Americans");
     let ru = sim.interner.intern("Russians");
-    sim.houses.register(crate::sim::house_state::HouseState::new(
-        us, 0, None, true, 0, 10,
-    ));
-    sim.houses.register(crate::sim::house_state::HouseState::new(
-        ru, 1, None, false, 0, 10,
-    ));
+    sim.houses
+        .register(crate::sim::house_state::HouseState::new(
+            us, 0, None, true, 0, 10,
+        ));
+    sim.houses
+        .register(crate::sim::house_state::HouseState::new(
+            ru, 1, None, false, 0, 10,
+        ));
     let ally = sim
         .spawn_object("MTNK", "Americans", 40, 40, 0, &rules)
         .expect("spawn owner tank");
@@ -259,9 +255,7 @@ fn phobos_voxel_debris_warhead_detonate_attributes_source_house() {
         &mut sim.native_unique_ids,
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &sim.map.resolved_terrain,
-        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         debris_type,
         rules.voxel_anim_type(debris_type),
@@ -277,9 +271,9 @@ fn phobos_voxel_debris_warhead_detonate_attributes_source_house() {
 
     let ally_hp = sim.substrate.entities.health(ally).unwrap().current();
     let enemy_hp = sim.substrate.entities.health(enemy).unwrap().current();
-    assert_eq!(
-        ally_hp, 200,
-        "Warhead.Detonate=yes with AffectsOwner=no must spare the owner house's tank"
+    assert!(
+        ally_hp < 200,
+        "DetonateAt(..., nullptr, ...) carries no source house, so AffectsOwner=no cannot spare the owner tank (hp={ally_hp})"
     );
     assert!(
         enemy_hp < 200,

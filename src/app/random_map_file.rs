@@ -343,15 +343,19 @@ mod tests {
         for (sed, sha256) in [
             (
                 SMALL_SED,
-                "66e4edc6ebaa5b37da13e661d2b917164625fac79863ddefaa5eb0f836732e0f",
+                "0066181512d1026974f4341beeb009a564097ef43f086c050fa8758a527e618b",
             ),
             (
                 "[RandomMap]\nWidth=1\nHeight=1\nNumPlayers=4\nSeed=777\nMapType=3\nTheater=1\nVeraFair=yes\n",
-                "c23bc8dd3380390ff9d63da7128011bcbba4ba926c41f36b9a4c83d91932e5c4",
+                "7c80e6340fc06c4e7b41bcc842052d2d2a2043d2e353aaea198031ba6913728f",
             ),
             (
                 "[RandomMap]\nWidth=0\nHeight=0\nNumPlayers=3\nSeed=31\nMapType=0\nTheater=0\nWaterAmount=60\n",
-                "92c4bb01c582da5b0debee84e4bb351cbfd9b7d4f620d98ee14ea70a15f74b7c",
+                "96ec6b682d358acbca37aac15f511be7efdbd55f04b965a4bd71b95867259cab",
+            ),
+            (
+                "[RandomMap]\nWidth=0\nHeight=0\nNumPlayers=4\nSeed=7\nMapType=2\nTheater=0\nWaterAmount=50\n",
+                "a10ea7a50b230cdcc37a8e4e5715970a8d502ada912342621eb674c47a34e47e",
             ),
         ] {
             let first = generate_in(&mut process, sed);

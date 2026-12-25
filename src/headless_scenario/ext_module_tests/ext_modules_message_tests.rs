@@ -9,7 +9,7 @@ use super::tests::{mem_i32, mem_i64, scenario};
 use super::{ModuleSource, house_ref};
 use crate::headless_scenario::HeadlessScenario;
 use crate::map::entities::EntityCategory;
-use crate::sim::command::{CommandEnvelope, ModuleMessageRecord};
+use crate::sim::command::{CommandEnvelope, DropshipLoadoutRecord, ModuleMessageRecord};
 use crate::sim::ext_modules::client_outbox::take_client_outbox;
 use crate::sim::intern::InternedId;
 use crate::sim::world::encode_module_message_record;
@@ -88,6 +88,32 @@ fn a_message_record_carries_its_source_and_bytes() {
         crate::sim::command::event_body_len(crate::sim::command::VERA_MODULE_MESSAGE_OPCODE),
         Some(98)
     );
+}
+
+#[test]
+fn a_dropship_record_round_trips_and_rejects_invalid_count_and_padding() {
+    let picks = DropshipLoadoutRecord {
+        house_id: 2,
+        frame: 40,
+        picks: vec![3, 0, 7],
+        base: vec![3, 7],
+    };
+    let mut record = picks.encode().expect("encodes");
+    assert_eq!(DropshipLoadoutRecord::decode(&record), Some(picks));
+    assert_eq!(
+        crate::sim::command::event_body_len(crate::sim::command::VERA_DROPSHIP_LOADOUT_OPCODE),
+        Some(32)
+    );
+    // Both lists: the count, then the byte after the last pick.
+    for (at, count) in [(0, 3), (16, 2)] {
+        record.payload_mut()[at] = 16;
+        assert!(DropshipLoadoutRecord::decode(&record).is_none());
+        record.payload_mut()[at] = count;
+        record.payload_mut()[at + usize::from(count) + 1] = 1;
+        assert!(DropshipLoadoutRecord::decode(&record).is_none());
+        record.payload_mut()[at + usize::from(count) + 1] = 0;
+        assert!(DropshipLoadoutRecord::decode(&record).is_some());
+    }
 }
 
 /// A module sends a declared notification to a house: the client outbox

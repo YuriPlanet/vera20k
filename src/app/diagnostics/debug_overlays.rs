@@ -338,10 +338,11 @@ pub(crate) fn build_path_overlay_instances(
     const GOAL_TINT: [f32; 3] = [0.7, 0.7, 0.0];
     const PATH_DEPTH: f32 = 0.0002;
 
-    for entity in sim.entities().values() {
-        if !entity.seldom.selection.is_selected() {
-            continue;
-        }
+    for entity in sim
+        .entities()
+        .selected_ids()
+        .filter_map(|id| sim.entities().get(id))
+    {
         if crate::sim::movement::motion_query::is_moving(entity) != Some(true) {
             continue;
         }
@@ -667,10 +668,11 @@ pub(crate) fn build_foot_path_overlay_instances(
         };
     };
 
-    for entity in sim.entities().values() {
-        if !entity.seldom.selection.is_selected() {
-            continue;
-        }
+    for entity in sim
+        .entities()
+        .selected_ids()
+        .filter_map(|id| sim.entities().get(id))
+    {
         if crate::sim::movement::motion_query::is_moving(entity) != Some(true) {
             continue;
         }
