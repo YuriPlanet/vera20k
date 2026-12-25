@@ -602,6 +602,86 @@ impl App {
     ) -> bool {
         let menu = state.match_state.menus.in_game_menu();
         match screen {
+            ScreenPage::InGameShell(InGameMenuState::DropshipLoadout) => {
+                // This page consumes keys before the normal match dispatcher.
+                // Resolve the same player binding that dispatches LayoutEdit
+                // in a match, including remapped keys.
+                if fresh_press {
+                    let unmodified = event.key_without_modifiers();
+                    let key = crate::app::input::hotkeys::binding_logical_key(
+                        &event.logical_key,
+                        &unmodified,
+                        event.location,
+                    );
+                    let resolution = state.match_state.input.hotkey_bindings().resolve_event(
+                        key,
+                        event.location,
+                        state.platform.modifiers.live(),
+                    );
+                    if resolution
+                        == crate::app::input::hotkeys::HotkeyResolution::Command(
+                            HotkeyCommand::LayoutEdit,
+                        )
+                    {
+                        if let Some(screen) = state.match_state.dropship_screen.as_mut() {
+                            screen.toggle_layout_edit();
+                        }
+                        return true;
+                    }
+                }
+                if let Some(screen) = state.match_state.dropship_screen.as_mut()
+                    && screen.editing_layout()
+                {
+                    if fresh_press && code == KeyCode::Escape {
+                        screen.toggle_layout_edit();
+                    }
+                    return true;
+                }
+                // Esc opens the in-game menu over the screen (PR 2270 sells
+                // everything); closing the menu returns here.
+                if fresh_press && code == KeyCode::Escape {
+                    let rules_source = state.frontend.chrome.rules_source();
+                    Self::enter_in_game_menu_state(
+                        &mut state.platform,
+                        &state.config,
+                        &state.renderer,
+                        &mut state.shell_art,
+                        &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
+                        &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
+                        &state.process_assets,
+                        &state.strings,
+                        &mut state.audio,
+                        &state.persistence,
+                        &mut state.settings,
+                        InGameMenuState::Menu,
+                    );
+                    return true;
+                }
+                // PR 2270: the arrow keys scroll.
+                if fresh_press && matches!(code, KeyCode::ArrowUp | KeyCode::ArrowDown) {
+                    let size = [
+                        state.renderer.render_width(state.frontend.chrome.screen()) as i32,
+                        state.renderer.render_height(state.frontend.chrome.screen()) as i32,
+                    ];
+                    crate::app::dropship_driver::with_screen(
+                        &mut state.match_state,
+                        &state.process_assets,
+                        &mut state.audio,
+                        |screen, _, _| screen.arrow(code == KeyCode::ArrowUp, size),
+                    );
+                    return true;
+                }
+                if fresh_press
+                    && matches!(code, KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter)
+                {
+                    crate::app::dropship_driver::commit(&mut state.match_state);
+                }
+                return true;
+            }
             ScreenPage::Wol => {
                 let key = WolCall::Key {
                     code: Some(code),

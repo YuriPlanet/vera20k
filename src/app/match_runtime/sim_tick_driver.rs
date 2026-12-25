@@ -1219,20 +1219,28 @@ fn advance_in_game_runtime_mode(
             .tactical_composite_mut()
             .note_main_tick();
     }
+    let (paused, menu_open) = state.match_state.frame_pause_inputs();
     let mut decision = decide_runtime_pass(RuntimePassInputs {
         exact_step: matches!(mode, RuntimeAdvanceMode::ExactOneStep),
         window_active: state.platform.focus.window_active(),
         focus_frozen: crate::app::state::focus_freeze_active(&state.platform, &state.match_state),
         startup_admitted,
         frame_stepping,
-        paused: state.match_state.paused(),
+        paused,
         scenario_paused: scenario_paused && !replaying,
-        menu_open: state.match_state.menus.is_open(),
+        menu_open,
         session_mode: state.match_state.session_mode(),
         pacer_timing_admits,
         network_wait: state.match_state.network_wait.waiting(),
         network_dialog_open: state.match_state.network_wait.dialog_open(),
     });
+    // The loadout screen issues gameplay records. Keep command admission and
+    // dispatch active while players choose, also with the menu over it, unlike
+    // the ordinary network menu.
+    if state.match_state.session_mode().is_network() && state.match_state.dropship_screen.is_some()
+    {
+        decision.tick_lane = TickLane::Ordinary;
+    }
     if resume_wait {
         // Native Wait_For_Players is inside the already admitted MainTick.
         // Pacing and pause cannot re-admit that frame. Before0xEA opens,

@@ -38,6 +38,9 @@ pub struct PresentationFrontend<'a> {
     pub scroll_text: bool,
     pub replays_playing: bool,
     pub keyboard_dialog_open: bool,
+    /// An online match whose service keeps a buddy list, which VERA's chat
+    /// box can add to.
+    pub online_buddies: bool,
 }
 
 /// Plain scalar match flags projected from `Layer::Entry` (`MatchState` + `MatchMenusState`)

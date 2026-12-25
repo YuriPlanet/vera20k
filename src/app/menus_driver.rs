@@ -64,6 +64,39 @@ pub(crate) fn in_game_pointer(
     down: Option<bool>,
 ) {
     match menu {
+        InGameMenuState::DropshipLoadout => {
+            let screen = frontend.chrome.screen();
+            let (x, y) = match_state
+                .input
+                .window_cursor_position(renderer.tactical_zoom(screen));
+            let size = [
+                renderer.render_width(screen) as i32,
+                renderer.render_height(screen) as i32,
+            ];
+            let settings_dir = config
+                .game_config()
+                .map(|game| game.paths.settings_dir().to_path_buf());
+            let finish = crate::app::dropship_driver::with_screen(
+                match_state,
+                process_assets,
+                audio,
+                |screen, keys, rules| {
+                    let finish = screen.pointer(
+                        [x.round() as i32, y.round() as i32],
+                        size,
+                        down,
+                        keys,
+                        rules,
+                    );
+                    screen.save_layout(settings_dir.as_deref());
+                    finish
+                },
+            )
+            .unwrap_or(false);
+            if finish {
+                crate::app::dropship_driver::commit(match_state);
+            }
+        }
         InGameMenuState::Menu | InGameMenuState::GameControls => {
             let rules = active_rules(rules_source, shell_rules, match_state.sim_runtime.rules());
             let match_ending =

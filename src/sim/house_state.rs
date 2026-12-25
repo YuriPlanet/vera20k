@@ -2227,6 +2227,31 @@ impl HouseState {
         self.ui_name = name;
     }
 
+    /// The House's own start timers count `frames` later (the dropship
+    /// loadout phase): strategy, enemy search, team creation, EVA funds,
+    /// repair latch, fire sale, result and attack timers.
+    pub(crate) fn delay_timers(&mut self, frames: i32) {
+        if let Some(construction) = self.native_construction.as_mut() {
+            construction.attack_timer.delay(frames);
+        }
+        if let Some(timer) = self.strategy_emergency.ai_fire_sale_delay_timer.as_mut() {
+            timer.delay(frames);
+        }
+        // A House whose player left in that time dies as the battle starts.
+        if !self.to_die {
+            self.allow_win_timer.delay(frames);
+        }
+        for timer in [
+            &mut self.strategy_timer,
+            &mut self.enemy_search_timer,
+            &mut self.eva_funds_timer,
+            &mut self.repair_latch_timer,
+        ] {
+            timer.delay(frames);
+        }
+        self.team_creation.delay_timer(frames);
+    }
+
     pub fn left_game(&self) -> bool {
         self.left_game
     }

@@ -1,6 +1,7 @@
 //! A deterministic, command-free smoke check of a selected mod's map.
-use super::{SIM_TICK_MS, SelectedScenario, battle_session, load_selected};
+use super::{HeadlessScenario, SIM_TICK_MS, SelectedScenario, battle_session, load_selected};
 use crate::assets::asset_manager::AssetManager;
+use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::house_state::HouseOutcomeKind;
 use crate::sim::scenario_bootstrap::MatchLaunchDescriptor;
 use crate::sim::trigger_runtime::TriggerEffect;
@@ -44,6 +45,39 @@ fn battle_launch(assets: &AssetManager, map: &str) -> Result<MatchLaunchDescript
     MatchLaunchDescriptor::from_resolved(session).map_err(anyhow::Error::msg)
 }
 
+/// A dropship loadout holds the world until its player continues. Nobody is
+/// here to choose, so accept the picks the map gives and let the battle begin.
+fn start_with_the_default_loadout(scene: &mut HeadlessScenario) -> Result<()> {
+    // Longer than the longest start countdown (10 s) at any game speed.
+    const LIMIT: u32 = 10 * 120;
+    let mut frames = 0;
+    while scene.sim().dropship_phase_pending_or_active() {
+        ensure!(frames < LIMIT, "the dropship loadout never ended");
+        let sim = scene.sim();
+        let tick = sim.session().tick();
+        let accept: Vec<_> = sim
+            .dropship_players()
+            .into_iter()
+            .filter(|&house| !sim.session().dropship_loadouts().has_committed(house))
+            .map(|house| {
+                let continues = Command::DropshipLoadout {
+                    picks: Vec::new(),
+                    base: Vec::new(),
+                };
+                CommandEnvelope::new(house, tick, continues)
+            })
+            .collect();
+        scene.runtime.advance_frame(
+            &accept,
+            SIM_TICK_MS,
+            TickLane::Ordinary,
+            &mut FrameEffects::default(),
+        )?;
+        frames += 1;
+    }
+    Ok(())
+}
+
 /// Start a fresh mission at the given human difficulty, or Battle for `None`.
 /// Use the same opened provider throughout selection, loading and reporting.
 pub fn check_selected(
@@ -70,6 +104,7 @@ pub fn check_selected(
         scene.sim().session().active_player_view_house().is_some(),
         "no player house"
     );
+    start_with_the_default_loadout(&mut scene)?;
     let start = scene.sim().session().tick();
     let mut local_trigger_effects = 0;
     let mut first_messages = BTreeMap::new();

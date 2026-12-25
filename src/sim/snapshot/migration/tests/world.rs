@@ -475,7 +475,9 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         // overrides, the four-byte parasite default read state and the
         // nine-byte jumpjet override default read state on that type, the
         // two zeroed parasite rules scalars, and the one-byte `None` tags for
-        // that type's detached anim report and selection priority.
+        // that type's detached anim report and selection priority, and the
+        // empty dropship loadouts with the map's three absent dropship keys.
+        let loadouts = crate::sim::dropship_loadout::DropshipLoadouts::default();
         assert_eq!(
             bytes.len(),
             original_len
@@ -486,6 +488,8 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
                 + JUMPJET_DEFAULT_READ.len()
                 + 2
                 + 2 * NONE_OPTION.len()
+                + save_codec::serialize(&loadouts).unwrap().len()
+                + 3 * NONE_OPTION.len()
         );
         GameSnapshot::load_with_resources(&bytes).unwrap();
     });
