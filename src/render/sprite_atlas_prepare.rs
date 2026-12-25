@@ -10,7 +10,9 @@ use crate::render::picture_atlas::PictureSources;
 /// start"). Elsewhere every file is one group.
 #[cfg(target_os = "android")]
 const PICTURE_DECODE_CHUNK_BYTES: u64 = 192 << 20;
-#[cfg(not(target_os = "android"))]
+#[cfg(target_os = "horizon")]
+const PICTURE_DECODE_CHUNK_BYTES: u64 = 128 << 20;
+#[cfg(not(any(target_os = "android", target_os = "horizon")))]
 const PICTURE_DECODE_CHUNK_BYTES: u64 = u64::MAX;
 
 /// Split files whose decoded frames take `bytes` each into consecutive groups
@@ -411,7 +413,10 @@ pub fn prepare_sprite_atlas(
         .unwrap_or_default();
     // VERA-only, experimental (docs/en/picture-model-art.md): the body, Buildup
     // and bib pictures the bounds below fold, decoded side by side.
-    if !browser_pictures && let Some(routes) = picture_routes.as_ref() {
+    // Horizon also needs a bounded first pass. Avoid retaining the entire
+    // set of decoded building pictures before chunked atlas construction.
+    let bounded_bounds = browser_pictures || cfg!(target_os = "horizon");
+    if !bounded_bounds && let Some(routes) = picture_routes.as_ref() {
         let sources: Vec<PictureSource> = new_objects
             .iter()
             .filter(|(type_id, _)| !building_type_bounds.contains_key(type_id))
@@ -453,9 +458,9 @@ pub fn prepare_sprite_atlas(
                 .get(&body.section)
                 .and_then(|entry| entry.bib_shape.as_deref())
                 .and_then(|bib| routes.bibs.get(&bib.to_ascii_uppercase()));
-            // The browser keeps only this building's bounds inputs. Its atlas
+            // Keep only this building's bounds inputs. The atlas
             // decodes the compressed files later in bounded batches.
-            if browser_pictures {
+            if bounded_bounds {
                 pictures = PictureSources::default();
             }
             let bounds = pictures.building_bounds(
@@ -1300,7 +1305,11 @@ pub fn prepare_sprite_atlas(
         drop(pictures);
         crate::util::android_memory::release_free_memory();
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "horizon")]
+    {
+        drop(pictures);
+    }
+    #[cfg(not(any(target_os = "android", target_os = "horizon")))]
     if prepared_pictures.frames.is_empty() {
         drop(pictures);
     } else {
