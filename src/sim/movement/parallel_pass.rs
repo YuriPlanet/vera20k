@@ -400,9 +400,11 @@ enum PureMove {
     /// an effective Enter mission and/or queueing Move for a Guard with NavCom
     /// that is not AirportBound.
     FlyRest {
+        clear_spin: bool,
         commence: bool,
         drop_cruise: bool,
         queue_move: bool,
+        enter_playfield: bool,
     },
     /// Rocket Process frame whose only writes are its runtime, one location
     /// update and/or one body facing update; any host callback stayed deferred.
@@ -1145,9 +1147,11 @@ fn special_process_plan(
                 PureMove::ProcessRest
             } else {
                 PureMove::FlyRest {
+                    clear_spin: ops.clear_spin,
                     commence: ops.commence,
                     drop_cruise: ops.drop_cruise,
                     queue_move: ops.queue_move,
+                    enter_playfield: ops.enter_playfield,
                 }
             }
         }),
@@ -1219,14 +1223,20 @@ fn special_process_plan(
 
 #[derive(Debug, Clone, Copy, Default)]
 struct FlyRestOps {
+    clear_spin: bool,
     commence: bool,
     drop_cruise: bool,
     queue_move: bool,
+    enter_playfield: bool,
 }
 
 impl FlyRestOps {
     fn is_noop(self) -> bool {
-        !self.commence && !self.drop_cruise && !self.queue_move
+        !self.clear_spin
+            && !self.commence
+            && !self.drop_cruise
+            && !self.queue_move
+            && !self.enter_playfield
     }
 }
 
@@ -1239,6 +1249,11 @@ fn fly_process_rests(
     loco: &crate::sim::movement::locomotor::LocomotorState,
 ) -> Option<FlyRestOps> {
     let state = loco.fly_runtime()?;
+    // Unpowered Fly returns before Horizontal_Step, complete_fly_phase and
+    // fly_playfield_latch; leave that frame on the serial wrapper.
+    if !loco.is_powered() {
+        return None;
+    }
     let rules = view.entry.rules;
     let entities = view.entry.entities;
     let mission = entities.mission_at(slot);
@@ -1293,7 +1308,6 @@ fn fly_process_rests(
         || state.moving()
         || state.is_moving_now()
         || entity.flight_attitude().blocks_landing()
-        || state.spin().is_some()
     {
         return None;
     }
@@ -1335,7 +1349,9 @@ fn fly_process_rests(
     let queue_move =
         effective == guard && entity.navigation.nav_com().is_some() && !state.airport_bound();
     // fly_playfield_latch promotes an inside object and pushes a teardown for
-    // a retreating one outside. An already-promoted inside object is a no-op.
+    // a retreating one outside. Promotion is a pure status write committed
+    // after the rest actions; a retreat teardown stays on the wrapper.
+    let mut enter_playfield = false;
     if let Some(bounds) = view.entry.playfield_bounds {
         let location = crate::sim::movement::ground_pose::object_location(
             entity,
@@ -1347,17 +1363,17 @@ fn fly_process_rests(
             Some(bounds),
             view.entry.terrain,
         ) {
-            if !status.in_playfield() {
-                return None;
-            }
+            enter_playfield = !status.in_playfield();
         } else if effective == retreat {
             return None;
         }
     }
     Some(FlyRestOps {
+        clear_spin: state.spin().is_some(),
         commence,
         drop_cruise,
         queue_move,
+        enter_playfield,
     })
 }
 
@@ -3557,10 +3573,25 @@ fn apply_pure_one(
     match update {
         PureMove::NoOp | PureMove::ProcessRest => {}
         PureMove::FlyRest {
+            clear_spin,
             commence,
             drop_cruise,
             queue_move,
+            enter_playfield,
         } => {
+            if *clear_spin {
+                let Some(()) = entities.edit_movement(slot, id, true, |entity, _hot| {
+                    if let Some(state) = entity
+                        .locomotor
+                        .as_mut()
+                        .and_then(|locomotor| locomotor.fly_runtime_mut())
+                    {
+                        state.spin_step(true);
+                    }
+                }) else {
+                    return false;
+                };
+            }
             if *commence {
                 let Some((entity, mission)) = entities.get_mut_with_mission(id) else {
                     return false;
@@ -3592,6 +3623,12 @@ fn apply_pure_one(
                     id,
                     crate::sim::mission::MissionType::Move,
                 );
+            }
+            if *enter_playfield {
+                let Some(status) = entities.status_mut(id) else {
+                    return false;
+                };
+                status.in_playfield_mut().enter();
             }
         }
         PureMove::RocketStep { step } => {

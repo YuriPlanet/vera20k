@@ -1612,6 +1612,136 @@ fn idle_fly_is_pure_air_rest() {
 }
 
 #[test]
+fn idle_fly_inside_playfield_plans_latch_promotion_and_matches_serial() {
+    let setup = || {
+        let (mut sim, rules, id) = landed_fly_fixture();
+        sim.substrate
+            .entities
+            .status_mut(id)
+            .unwrap()
+            .set_in_playfield_for_test(false);
+        (sim, rules, id)
+    };
+    let (mut sim, rules, id) = setup();
+    assert!(!sim.substrate.entities.status(id).unwrap().in_playfield());
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![true]);
+    assert!(
+        deferred.is_empty(),
+        "inside-playfield Fly latch promotion must be a pure Fly rest"
+    );
+    assert!(sim.substrate.entities.status(id).unwrap().in_playfield());
+
+    let (mut serial, serial_rules, serial_id) = setup();
+    serial
+        .process_active_locomotor(
+            serial_id,
+            &serial_rules,
+            &mut crate::sim::world::ObjectAiCtx {
+                effects: crate::sim::world::FrameEffects::default(),
+                overlay_registry: Some(serial_rules.overlay_registry()),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        sim.substrate.entities.status(id).unwrap().in_playfield(),
+        serial
+            .substrate
+            .entities
+            .status(serial_id)
+            .unwrap()
+            .in_playfield()
+    );
+}
+
+#[test]
+fn idle_fly_powered_spin_stop_plans_and_matches_serial() {
+    let setup = || {
+        let (mut sim, rules, id) = landed_fly_fixture();
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .locomotor
+            .as_mut()
+            .unwrap()
+            .fly_runtime_mut()
+            .unwrap()
+            .start_spin(4);
+        (sim, rules, id)
+    };
+    let (mut sim, rules, id) = setup();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![true]);
+    assert!(
+        deferred.is_empty(),
+        "powered Fly spin stop must be a pure Fly rest"
+    );
+    assert!(
+        sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .fly_runtime()
+            .unwrap()
+            .spin()
+            .is_none()
+    );
+
+    let (mut serial, serial_rules, serial_id) = setup();
+    serial
+        .process_active_locomotor(
+            serial_id,
+            &serial_rules,
+            &mut crate::sim::world::ObjectAiCtx {
+                effects: crate::sim::world::FrameEffects::default(),
+                overlay_registry: Some(serial_rules.overlay_registry()),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .fly_runtime()
+            .unwrap()
+            .spin(),
+        serial
+            .substrate
+            .entities
+            .get(serial_id)
+            .unwrap()
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .fly_runtime()
+            .unwrap()
+            .spin()
+    );
+}
+
+#[test]
 fn idle_fly_guard_with_nav_com_plans_queued_move_and_matches_serial() {
     use crate::sim::mission::MissionId;
     use crate::sim::mission::MissionType;
