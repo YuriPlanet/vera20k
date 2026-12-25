@@ -480,27 +480,13 @@ fn find_cursor_feedback_kind(
         if crate::app::input::beacon::mode_active(facts.gadgets) {
             return Some(CursorFeedbackKind::PlaceBeacon);
         }
-        let world_point = crate::app::input::camera::screen_point_to_world(
-            input,
-            input.cursor_x(),
-            input.cursor_y(),
-        );
         let cell = crate::app::input::camera::screen_point_to_world_cell(
             input,
             sim_runtime,
             input.cursor_x(),
             input.cursor_y(),
         );
-        if crate::app::input::beacon::beacon_at_cell(
-            facts.beacons,
-            config,
-            sim_runtime,
-            Some(facts.painted_anchors),
-            sandbox_full_visibility,
-            rules,
-            world_point,
-            cell,
-        ) {
+        if crate::app::input::beacon::beacon_at_cell(facts.beacons, sim_runtime, cell).is_some() {
             return Some(CursorFeedbackKind::Select);
         }
     }
