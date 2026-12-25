@@ -1962,10 +1962,17 @@ fn build_planning_draw_graph(
             .flatten();
         // A replacement order can leave an empty token behind. Only show
         // the staged leg while the destination still matches.
-        let staged_draw = !draw_action
-            && !has_nodes
-            && staged_target.is_some()
-            && destination == staged_target;
+        // With no order, the destination query falls back to the actor's
+        // position. At arrival that can equal the last waypoint exactly.
+        let staged_draw = staged_target.is_some()
+            && destination == staged_target
+            && if mission == Some(MissionType::Attack) {
+                hot.attack_target().target().is_some()
+            } else {
+                entity.category() != EntityCategory::Structure
+                    && (entity.navigation.nav_com_aux().is_some()
+                        || entity.navigation.nav_com().is_some())
+            };
         if !draw_action && !staged_draw && !has_nodes {
             continue;
         }

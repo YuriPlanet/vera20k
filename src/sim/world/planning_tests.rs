@@ -2822,6 +2822,18 @@ fn draw_graph_keeps_the_executing_leg_of_a_consumed_single_waypoint_route() {
         graph.actors[0].current_leg.as_ref().unwrap().target,
         DriveCoord::cell(20, 15, 0)
     );
+    // At arrival the token remembers the order, but no marker should linger.
+    let mut arrived = sim.clone();
+    let actor = arrived.substrate.entities.get_mut(1).unwrap();
+    actor.position.set_rx_for_test(20);
+    actor.position.set_ry_for_test(15);
+    actor.position.set_sub_x_for_test(crate::util::lepton::CELL_CENTER_LEPTON);
+    actor.position.set_sub_y_for_test(crate::util::lepton::CELL_CENTER_LEPTON);
+    actor.position.set_exact_z_leptons_for_test(Some(0));
+    actor.navigation.set_nav_com_for_test(None);
+    actor.navigation.set_nav_com_aux_for_test(None);
+    assert!(arrived.planning_draw_graph(owner, None, None).actors.is_empty());
+
     // An ownership change leaves a token with neither a node nor a staged
     // order: that actor draws nothing.
     append(&mut sim, &rules, owner, 2, (16, 15));
