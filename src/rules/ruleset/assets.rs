@@ -95,7 +95,7 @@ impl RuleSet {
             buildings_checked += 1;
             obj.hidden_occupancy = art.building_hidden_occupancy_profile(&obj.id, art_key);
             // Keep the cell's self-cover check and the local Show Hidden
-            // option intact. Only the eligibility gate at 0x006FA2A2 changes.
+            // option intact. Only marker eligibility changes.
             if fix_turret_markers && is_stock_defense_turret(obj) {
                 obj.can_be_hidden = true;
             }
