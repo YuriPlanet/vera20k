@@ -132,6 +132,8 @@ pub enum ChatLineKind {
     Allied,
     /// A private message the player received.
     PmFrom,
+    /// A delayed translation of a PM, which must not change the reply target.
+    PmTranslation,
     /// A private message the player sent to `to`.
     PmTo { to: String },
     /// A system or game message.
@@ -145,7 +147,10 @@ impl ChatLineKind {
             (ChatLineKind::System, _) => false,
             (_, ChatTab::All) => true,
             (ChatLineKind::Allied, ChatTab::Allied) => true,
-            (ChatLineKind::PmFrom | ChatLineKind::PmTo { .. }, ChatTab::Pm) => true,
+            (
+                ChatLineKind::PmFrom | ChatLineKind::PmTranslation | ChatLineKind::PmTo { .. },
+                ChatTab::Pm,
+            ) => true,
             _ => false,
         }
     }
@@ -155,7 +160,9 @@ impl ChatLineKind {
         match self {
             ChatLineKind::Public => None,
             ChatLineKind::Allied => Some(ChatTab::Allied),
-            ChatLineKind::PmFrom | ChatLineKind::PmTo { .. } => Some(ChatTab::Pm),
+            ChatLineKind::PmFrom | ChatLineKind::PmTranslation | ChatLineKind::PmTo { .. } => {
+                Some(ChatTab::Pm)
+            }
             ChatLineKind::System => Some(ChatTab::System),
         }
     }
@@ -334,6 +341,8 @@ pub struct ChatBox {
     muted: BTreeSet<String>,
     /// Who last sent the player a PM, for `/r`.
     reply_to: Option<String>,
+    /// The name selected in the log, until the player edits the address.
+    clicked_player: Option<String>,
     /// Who the player last messaged or replied to, for the PM tab.
     partner: Option<String>,
     /// Who the line being typed replies to, kept from when it began: a PM
@@ -544,6 +553,7 @@ impl ChatBox {
             drag: None,
             muted: BTreeSet::new(),
             reply_to: None,
+            clicked_player: None,
             partner: None,
             replying_to: None,
             focused: false,
@@ -904,6 +914,12 @@ impl ChatBox {
 
     pub fn set_draft(&mut self, draft: impl Into<String>) {
         self.draft = draft.into();
+        if let Some(name) = &self.clicked_player
+            && self.draft.strip_prefix("/w ").and_then(|rest| rest.strip_prefix(name.as_str()))
+                .is_none_or(|tail| !tail.is_empty() && !tail.starts_with(' '))
+        {
+            self.clicked_player = None;
+        }
         self.hold_player();
     }
 
@@ -950,6 +966,9 @@ impl ChatBox {
     /// Keeps the player the input's reply began with, or lets go of them once
     /// the line is no reply.
     fn hold_player(&mut self) {
+        if self.draft.is_empty() {
+            self.clicked_player = None;
+        }
         self.replying_to = self
             .reply_by()
             .and_then(|by| Some((by, self.reply_player(by)?.clone())));
@@ -1177,6 +1196,7 @@ impl ChatBox {
     pub fn click_name(&mut self, name: &str) {
         self.open(None);
         self.set_draft(format!("/w {name} "));
+        self.clicked_player = Some(name.to_owned());
     }
 
     /// Escape: the input loses focus and the draft goes.
@@ -1206,13 +1226,22 @@ impl ChatBox {
         self.destination_on(self.tab, players)
     }
 
+    // A click names one player even when the message starts with part
+    // of another player's name. Submission still checks they are present.
+    fn whisper<'a, 'p>(&'p self, rest: &'a str, players: &[&'p str]) -> Option<(&'p str, &'a str)> {
+        if let Some(name) = self.clicked_player.as_deref() {
+            return match_player(rest, &[name]);
+        }
+        match_player(rest, players)
+    }
+
     fn destination_on(&self, tab: ChatTab, players: &[&str]) -> ChatDestination {
         match command(&self.draft) {
             Some(Command::Whisper(rest)) => {
                 if match_player(rest, &[self.own_name.as_str()]).is_some() {
                     return self.tab_destination(tab);
                 }
-                if let Some((name, _)) = match_player(rest, players) {
+                if let Some((name, _)) = self.whisper(rest, players) {
                     return ChatDestination::Player(name.to_string());
                 }
             }
@@ -1292,7 +1321,7 @@ impl ChatBox {
                 if match_player(rest, &[self.own_name.as_str()]).is_some() {
                     return Err(ChatBoxError::Yourself);
                 }
-                let (name, text) = match_player(rest, players).ok_or_else(|| {
+                let (name, text) = self.whisper(rest, players).ok_or_else(|| {
                     let word = rest.split_whitespace().next().unwrap_or_default();
                     ChatBoxError::UnknownPlayer(word.to_string())
                 })?;
@@ -1631,6 +1660,41 @@ mod tests {
         );
         chat.set_draft("/wave hi");
         assert!(!chat.draft_is_command());
+    }
+
+    #[test]
+    fn a_delayed_translation_does_not_redirect_a_reply() {
+        let mut chat = ChatBox::new();
+        chat.push(line(ChatLineKind::PmFrom, Some("Ann"), "one"), 1);
+        chat.push(line(ChatLineKind::PmFrom, Some("Bob"), "two"), 2);
+        chat.push(line(ChatLineKind::PmTranslation, Some("Ann"), "first"), 3);
+        assert_eq!(chat.lines(ChatTab::Pm, 1)[0].text, "first");
+        chat.open(None);
+        chat.set_draft("/r yes");
+        assert_eq!(
+            chat.submit(&PLAYERS, 4).unwrap().to,
+            ChatDestination::Player("Bob".into())
+        );
+    }
+
+    #[test]
+    fn a_clicked_player_stays_the_recipient_when_names_overlap() {
+        let mut chat = ChatBox::new();
+        let names = ["Ann", "Ann Lee"];
+        chat.click_name("Ann");
+        chat.type_line("Lee is coming");
+        assert_eq!(chat.destination(&names), ChatDestination::Player("Ann".into()));
+        let sent = chat.submit(&names, 1).unwrap();
+        assert_eq!(sent.to, ChatDestination::Player("Ann".into()));
+        assert_eq!(sent.text, "Lee is coming");
+        chat.click_name("Ann Lee");
+        chat.set_draft("/w Ann Lee hello");
+        assert_eq!(
+            chat.submit(&["Ann"], 2),
+            Err(ChatBoxError::UnknownPlayer("Ann Lee".into()))
+        );
+        chat.set_draft("/w Ann hello");
+        assert_eq!(chat.submit(&names, 3).unwrap().to, ChatDestination::Player("Ann".into()));
     }
 
     #[test]

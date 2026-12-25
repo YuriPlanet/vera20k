@@ -150,7 +150,7 @@ pub(super) fn route(state: &mut AppState, service: &mut LiveService, step: Step)
                     &in_match.name,
                     &in_match.text,
                     rgb,
-                    crate::app::input::chat::received_kind(in_match.scope),
+                    crate::app::input::chat::translated_kind(in_match.scope),
                 );
             }
             play_ui_sounds(

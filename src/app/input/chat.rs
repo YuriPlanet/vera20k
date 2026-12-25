@@ -1172,6 +1172,7 @@ fn apply_input(
     // GetEditBuffer 0x005D4400 reads the list's own buffer, which keeps the
     // last text after Input ends the edit.
     let font = ctx.bit_font;
+    let box_on = ctx.messages.chat_box_on();
     let (list, chat) = ctx.messages.list_and_chat_mut();
     let draft = list.has_composed_draft();
     let before = if !draft && key == EditKey::RightClick {
@@ -1179,14 +1180,17 @@ fn apply_input(
     } else {
         Vec::new()
     };
-    // Keep word boundaries through any later reflow of a pasted
-    // online draft. Dropping a tab could turn "/r" into "/rtext".
-    let key =
-        if draft && chat.target.online_chat(session_mode) && matches!(key, EditKey::Unit(9..=13)) {
-            EditKey::Unit(u16::from(b' '))
-        } else {
-            key
-        };
+    // The box (including its touch editor) parses commands after editing.
+    // Dropping a pasted separator could turn a whisper into public text.
+    let box_input_line = chat.target == ChatTarget::Box
+        || (box_on && chat.target == ChatTarget::Listeners && session_mode.is_network());
+    let key = if (box_input_line || (draft && chat.target.online_chat(session_mode)))
+        && matches!(key, EditKey::Unit(9..=13))
+    {
+        EditKey::Unit(u16::from(b' '))
+    } else {
+        key
+    };
     if key == EditKey::Enter
         && chat.target.online_chat(session_mode)
         && chat.overflow != Some(LineKind::Command)
@@ -1613,11 +1617,28 @@ fn send<'a>(
     let Some(local) = local_house(ctx.sim_runtime) else {
         return;
     };
-    let Some((mut recipients, refused)) =
+    let Some((mut recipients, mut refused)) =
         route(session, ctx.sim_runtime, ctx.messages.chat(), local, target)
     else {
         return;
     };
+    if target == ChatTarget::Listeners && ctx.messages.chat_box_on() {
+        // The Diplomacy tick covers a whole House. Players sharing it can
+        // be muted individually, and observers cannot send to a subset.
+        let count = recipients.len();
+        recipients.retain(|&source| {
+            let name = crate::app::match_runtime::network_match::participant_name(session, source);
+            !ctx.messages.chat_box().is_muted(&name)
+        });
+        if recipients.len() != count
+            && ctx
+                .sim_runtime
+                .runtime()
+                .is_some_and(|runtime| runtime.simulation.local_player_defeated())
+        {
+            refused = true;
+        }
+    }
     if refused {
         crate::app::input::messages::post_observer_refusal(ctx, strings, sounds);
         // Refusing an automatic line must keep the rest of an online
@@ -1848,14 +1869,22 @@ fn route_houses(
     (recipients, false)
 }
 
-/// The chat box's kind of a line received with `scope`, and of its
-/// translation.
+/// The chat box's kind of a line received with `scope`.
 pub fn received_kind(scope: crate::net::lan_messages::ingame::ChatScope) -> ChatLineKind {
     use crate::net::lan_messages::ingame::ChatScope;
     match scope {
         ChatScope::Unknown | ChatScope::All => ChatLineKind::Public,
         ChatScope::Allied => ChatLineKind::Allied,
         ChatScope::Private => ChatLineKind::PmFrom,
+    }
+}
+
+/// A translation follows the original line's audience, but can arrive
+/// after another player's message. Only the original sets the reply target.
+pub fn translated_kind(scope: crate::net::lan_messages::ingame::ChatScope) -> ChatLineKind {
+    match scope {
+        crate::net::lan_messages::ingame::ChatScope::Private => ChatLineKind::PmTranslation,
+        _ => received_kind(scope),
     }
 }
 
@@ -2228,7 +2257,11 @@ fn box_submit(
         );
         if !sent {
             // The line stays to be mended, as after any other error.
-            ctx.messages.chat_box_mut().set_draft(draft);
+            let chat_box = ctx.messages.chat_box_mut();
+            if let ChatDestination::Player(name) = &line.to {
+                chat_box.click_name(name);
+            }
+            chat_box.set_draft(draft);
             return Err(ChatBoxError::Refused);
         }
     }

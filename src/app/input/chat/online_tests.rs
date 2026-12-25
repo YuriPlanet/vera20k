@@ -16,11 +16,24 @@ fn with_player_state(
     defeated: bool,
     run: impl FnOnce(&mut MessageCtx<'_>, &mut MatchSession),
 ) {
+    with_roster(mode, width, defeated, false, run);
+}
+
+fn with_roster(
+    mode: SessionMode,
+    width: i32,
+    defeated: bool,
+    shared: bool,
+    run: impl FnOnce(&mut MessageCtx<'_>, &mut MatchSession),
+) {
     let mut launch = crate::skirmish_launch::battle_session("CHAT.MAP", &[]);
     for (idx, name) in [(1, "Friend"), (2, "Rival")] {
         let mut guest = launch.local_player().clone();
         guest.raw_slot_index = Some(idx);
         guest.slot.color_index = idx;
+        if shared {
+            guest.slot.start_position = crate::skirmish_launch::LaunchStartPosition::Position(1);
+        }
         guest.name = name.into();
         launch.humans.push(guest);
     }
@@ -44,6 +57,10 @@ fn with_player_state(
     let mut sim = crate::sim::world::Simulation::with_seed(1);
     let country = sim.intern("Americans");
     for (index, name) in ["Player", "Friend", "Rival"].into_iter().enumerate() {
+        if shared && index == 2 {
+            assert_eq!(session.network_source_owner(1), session.network_source_owner(2));
+            continue;
+        }
         let owner = sim.intern(&session.network_source_owner(index).unwrap());
         let mut house =
             crate::sim::house_state::HouseState::new(owner, 0, Some(country), true, 0, 10);
@@ -1170,6 +1187,11 @@ fn a_received_lines_translation_keeps_who_it_was_for() {
         (ChatScope::Private, ChatLineKind::PmFrom),
     ] {
         assert_eq!(received_kind(scope), kind);
+        if scope == ChatScope::Private {
+            assert_eq!(translated_kind(scope), ChatLineKind::PmTranslation);
+        } else {
+            assert_eq!(translated_kind(scope), kind);
+        }
     }
 }
 
@@ -1204,5 +1226,56 @@ fn a_mute_and_the_diplomacy_tick_are_one_switch() {
             set_house_chat(ctx.messages, session, host, 2, true);
             assert!(!ctx.messages.chat_box().is_muted("Rival"));
         });
+    });
+}
+
+#[test]
+fn pasted_separators_keep_commands_out_of_public_chat() {
+    crate::test_fixture::on_game_stack(|| {
+        let strings = Strings::new(None);
+        for mode in [SessionMode::Wol, SessionMode::Lan] {
+            with_room(mode, 1200, |ctx, session| {
+                ctx.messages.turn_chat_box_on();
+                ctx.messages.chat_box_mut().set_modes(true, mode == SessionMode::Wol);
+                let mut effects = ChatEffects::default();
+                for text in ["/w\tRival private", "/w\nRival private"] {
+                    assert!(open_box(ctx, session, &strings, Some(ChatTab::All), &mut effects));
+                    compose(ctx, session, mode, text);
+                    keys(ctx, session, &strings, mode, [EditKey::Enter], &mut effects);
+                    assert_eq!(queued(session), [(vec![2], "private".to_owned())]);
+                }
+                if mode == SessionMode::Wol {
+                    assert!(open_box(ctx, session, &strings, Some(ChatTab::All), &mut effects));
+                    compose(ctx, session, mode, "/on\tdetail");
+                    keys(ctx, session, &strings, mode, [EditKey::Enter], &mut effects);
+                    assert!(queued(session).is_empty());
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn muting_one_controller_filters_a_shared_house_and_preserves_the_observer_gate() {
+    crate::test_fixture::on_game_stack(|| {
+        for defeated in [false, true] {
+            with_roster(SessionMode::Wol, 1200, defeated, true, |ctx, session| {
+                ctx.messages.turn_chat_box_on();
+                ctx.messages.chat_box_mut().set_modes(true, true);
+                assert!(box_say(ctx, session, "/mute Rival"));
+                assert!(ctx.messages.chat().listens(1));
+                assert!(box_say(ctx, session, "hello"));
+                if defeated {
+                    assert!(queued(session).is_empty());
+                } else {
+                    assert_eq!(queued(session), [(vec![1], "hello".to_owned())]);
+                    assert!(box_say(ctx, session, "/w Rival hi"));
+                    assert_eq!(queued(session), [(vec![2], "hi".to_owned())]);
+                }
+                assert!(box_say(ctx, session, "/unmute Rival"));
+                assert!(box_say(ctx, session, "back"));
+                assert_eq!(queued(session), [(vec![1, 2], "back".to_owned())]);
+            });
+        }
     });
 }

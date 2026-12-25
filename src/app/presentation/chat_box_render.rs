@@ -491,7 +491,7 @@ fn line_runs(line: &ChatLine) -> (Vec<Run>, [f32; 3]) {
             }
             GOLD_RGB
         }
-        ChatLineKind::PmFrom => {
+        ChatLineKind::PmFrom | ChatLineKind::PmTranslation => {
             runs.push(pm("VERA:ChatBoxTagPm", line.sender.as_deref().unwrap_or("")));
             WHISPER_RGB
         }
