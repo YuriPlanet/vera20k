@@ -667,6 +667,25 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_overlay_keeps_unit_counts_and_rows_without_a_cameo_atlas() {
+        let glyphs: Vec<_> = (0x20u16..=0x7e).map(|ch| (ch, 6)).collect();
+        let font = crate::render::bit_font::tests::make_test_font(&glyphs, 4);
+        let (sim, _, _) = world();
+        let mut rows = rows(&sim, |house| (sim.interner().resolve(house).to_owned(), WHITE));
+        rows[0].units.push(("E1".to_owned(), 2));
+        rows[0].taken = 2;
+        let panel = layout(&font, None, "Loadout", &rows, [0.0; 2], 480.0, 1.0);
+        assert_eq!(panel.size, [480.0, HEADER + 2.0 * ROW]);
+        assert!(panel.pictures.is_empty());
+        assert_eq!(panel.plates.len(), 1, "the pair still has a count label");
+        assert!(panel.plates[0].position[1] >= HEADER);
+        assert!(panel.plates[0].position[1] < HEADER + ROW);
+        assert!(
+            panel.fills.iter().all(|fill| fill.position[0] + fill.size[0] <= panel.size[0])
+        );
+    }
+
     /// Draws a sample panel with the retail pictures and font into
     /// `VERA20K_LOADOUT_OVERLAY_OUTPUT` (a PNG path), to look at.
     #[test]
