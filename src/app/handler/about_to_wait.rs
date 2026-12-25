@@ -239,6 +239,24 @@ impl App {
                 &state.settings,
                 &state.exit,
             );
+            let close = {
+                let (keyboard_dialog, controller_dialog) =
+                    state.frontend.main_menu.keyboard_and_controller_slots_mut();
+                crate::app::input::controller::poll(
+                    &state.platform,
+                    &state.config,
+                    keyboard_dialog.as_ref(),
+                    controller_dialog,
+                    state.frontend.shell_exit.is_some(),
+                    &state.strings,
+                )
+            };
+            if let Some(close) = close {
+                crate::app::menus_driver::keyboard_input(
+                    state,
+                    crate::app::input::keyboard::KeyboardInput::ControllerClose(close),
+                );
+            }
         }
         // cursor lock: the OS drops the clip on focus loss /
         // Windows key, so re-assert the player's choice every frame while

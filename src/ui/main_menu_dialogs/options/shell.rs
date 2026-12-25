@@ -1423,6 +1423,14 @@ impl OptionsDialogState {
         id: LauncherButton,
         layout: &LauncherOptionsLayout,
     ) -> Cow<'_, str> {
+        #[cfg(target_os = "horizon")]
+        if matches!(
+            id,
+            LauncherButton::Exit(LauncherParentResult::Keyboard) | LauncherButton::InGameKeyboard
+        ) && !crate::util::input_device::keyboard_present()
+        {
+            return Cow::Owned(crate::i18n::tr("VERA:Controller"));
+        }
         self.text(match id {
             LauncherButton::Exit(LauncherParentResult::Keyboard)
             | LauncherButton::InGameKeyboard => "GUI:Keyboard",

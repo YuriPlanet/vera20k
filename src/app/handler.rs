@@ -796,6 +796,10 @@ impl App {
             .main_menu
             .keyboard_dialog()
             .is_some_and(|dialog| dialog.capture_focused());
+        #[cfg(target_os = "horizon")]
+        if frontend.main_menu.controller_dialog().is_some() {
+            return false;
+        }
         let window_command = fixed.or_else(|| {
             if capturing {
                 return None;

@@ -414,7 +414,16 @@ def plan_for_files(
     wide = WIDE_RUST_FILES | {path for crate in crates.values()
                               for path in (crate.manifest, crate.crate_root, crate.build_script) if path}
     wide_touch = sorted(p for p in paths if p in wide)
-    if wide_touch:
+    # Adding a page to a split app crate also edits its module list. Keep
+    # the normal group cap and test the changed modules in those crates.
+    # Workspace, manifest and build-script changes still use the wide gate.
+    app_roots = {crate.crate_root for crate in crates.values()
+                 if crate.package.startswith('vera20k-app-')}
+    if wide_touch and set(wide_touch) <= app_roots:
+        paths = [p for p in paths if p.endswith('.rs') and p not in wide
+                 and (owner := group_tests.file_owner(p, crates)) is not None
+                 and owner.crate_root in wide_touch]
+    elif wide_touch:
         notes.append(f'wide Rust config/root changed ({", ".join(wide_touch)}); skipping diff-scoped test groups')
         return FastPlan(
             run_rust=True,

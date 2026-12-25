@@ -480,6 +480,17 @@ class TestPrFastPlan(unittest.TestCase):
         )
         self.assertEqual(plan.client_groups, ('app', 'app-input-d-z'))
 
+    def test_controller_registration_keeps_the_changed_menu_tests(self):
+        files = ['src/app/leaf/lib.rs', 'src/app/menus_layer/lib.rs',
+                 'src/app/input/controller_capture.rs', 'src/app/input/keyboard.rs']
+        plan = pr_fast_plan.plan_for_files(REPO_ROOT, files)
+        self.assertEqual(plan.run_for('vera20k-app-menus').groups, ('app-menus',))
+        self.assertIn('app::', plan.run_for('vera20k-app-menus').filters)
+        self.assertEqual(plan.client_groups, ('app',))
+        wide = pr_fast_plan.plan_for_files(REPO_ROOT, files + ['Cargo.lock'])
+        self.assertTrue(wide.run_rust)
+        self.assertEqual(wide.crate_runs, ())
+
     def test_real_repo_menus_edit_runs_menus_and_root_app_group(self):
         plan = pr_fast_plan.plan_for_files(
             REPO_ROOT,
