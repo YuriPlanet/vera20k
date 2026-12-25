@@ -1736,6 +1736,79 @@ pub fn listener_peers(
         .map_or_else(Vec::new, |(recipients, _)| recipients)
 }
 
+/// VERA: the other players of the House at `index`, by the names their chat
+/// comes under. The House's own name is cut to 20 letters, and players may
+/// share a House.
+fn house_players(session: &MatchSession, sim_runtime: &SimHost, index: usize) -> Vec<String> {
+    use crate::app::match_runtime::network_match::{local_source, participant_name};
+    let Some(runtime) = sim_runtime.runtime() else {
+        return Vec::new();
+    };
+    let sim = &runtime.simulation;
+    let Some(house) = sim.houses().order().get(index) else {
+        return Vec::new();
+    };
+    let local = local_source(session);
+    session
+        .network_owner_sources(sim.interner().resolve(*house))
+        .into_iter()
+        .filter(|source| Some(*source) != local)
+        .map(|source| participant_name(session, source))
+        .collect()
+}
+
+/// VERA: whether the chat box is on and has muted every player of the House
+/// at `index`, whose Diplomacy Chat box then shows unticked.
+pub fn house_muted(
+    messages: &MatchMessagesState,
+    session: &MatchSession,
+    sim_runtime: &SimHost,
+    index: usize,
+) -> bool {
+    if !messages.chat_box_on() {
+        return false;
+    }
+    let players = house_players(session, sim_runtime, index);
+    !players.is_empty() && players.iter().all(|name| messages.chat_box().is_muted(name))
+}
+
+/// A Diplomacy Chat box click (`0x00658294..0x006582C3`). VERA: with the
+/// chat box on, an unticked player is muted there too.
+pub fn set_house_chat(
+    messages: &mut MatchMessagesState,
+    session: &MatchSession,
+    sim_runtime: &SimHost,
+    index: usize,
+    on: bool,
+) {
+    messages.chat_mut().set_listens(index, on);
+    if messages.chat_box_on() {
+        for name in house_players(session, sim_runtime, index) {
+            messages.chat_box_mut().set_muted(&name, !on);
+        }
+    }
+}
+
+/// VERA: the chat box muted `name` or lets them be heard: their House's
+/// Diplomacy Chat box follows, unticked once all its players are muted.
+fn tick_by_mutes(
+    messages: &mut MatchMessagesState,
+    session: &MatchSession,
+    sim_runtime: &SimHost,
+    name: &str,
+) {
+    let houses = sim_runtime
+        .runtime()
+        .map_or(0, |runtime| runtime.simulation.houses().order().len());
+    for index in 0..houses {
+        let players = house_players(session, sim_runtime, index);
+        if players.iter().any(|player| player.eq_ignore_ascii_case(name)) {
+            let muted = players.iter().all(|player| messages.chat_box().is_muted(player));
+            messages.chat_mut().set_listens(index, !muted);
+        }
+    }
+}
+
 /// One Multiplay House as the send block sees it.
 #[derive(Debug, Clone)]
 struct ChatHouse {
@@ -1969,7 +2042,10 @@ fn box_mute(
     let chat_box = ctx.messages.chat_box_mut();
     chat_box.set_own_name(&box_own_name(session));
     match chat_box.toggle_mute(name) {
-        Some(muted) => box_mute_notice(ctx, sounds, name, muted),
+        Some(muted) => {
+            tick_by_mutes(ctx.messages, session, ctx.sim_runtime, name);
+            box_mute_notice(ctx, sounds, name, muted);
+        }
         None => box_error(ctx, sounds, &ChatBoxError::MuteYourself),
     }
 }
@@ -2133,6 +2209,7 @@ fn box_submit(
         }
     };
     if let ChatDestination::Mute { name, on } = &line.to {
+        tick_by_mutes(ctx.messages, session, ctx.sim_runtime, name);
         box_mute_notice(ctx, &mut effects.sounds, name, *on);
         return Ok(());
     }

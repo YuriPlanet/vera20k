@@ -131,7 +131,7 @@ pub fn render_diplomacy_shell(
                 &[paging::PREVIOUS, paging::NEXT, paging::COUNTER],
                 style,
             );
-            // The Allies, Chat and Mute headers hide as their columns do.
+            // The Allies and Chat headers hide as their columns do.
             let headers = DiplomacyHeader::ALL.map(|header| DiplomacyControl::Header(header).id());
             paint.nodes(ime, bit_font, shell_art, dialogs, rules, strings, ui, &headers, style);
             for row in 0..DIPLOMACY_ROWS {
@@ -141,7 +141,6 @@ pub fn render_diplomacy_shell(
                     DiplomacyControl::Kills(row),
                     DiplomacyControl::Allies(row),
                     DiplomacyControl::Chat(row),
-                    DiplomacyControl::Mute(row),
                 ]
                 .map(|c| c.id());
                 paint.nodes(ime, bit_font, shell_art, dialogs, rules, strings, ui, &ids, style);

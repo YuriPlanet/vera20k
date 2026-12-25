@@ -511,16 +511,3 @@ fn state_machine_refuses_modals_once_the_local_house_is_flagged() {
         Some(false)
     );
 }
-
-/// VERA: a row is muted when the chat box hears none of its players.
-#[test]
-fn a_mute_box_speaks_for_every_player_of_its_row() {
-    let mut chat_box = crate::ui::chat_box::ChatBox::new();
-    let pair = ["ALongNameOfTwentyThree1".to_owned(), "Bob".to_owned()];
-    assert_eq!(muted_players(&chat_box, &[]), None);
-    assert_eq!(muted_players(&chat_box, &pair), Some(false));
-    chat_box.set_muted("bob", true);
-    assert_eq!(muted_players(&chat_box, &pair), Some(false));
-    chat_box.set_muted(&pair[0], true);
-    assert_eq!(muted_players(&chat_box, &pair), Some(true));
-}

@@ -1172,3 +1172,37 @@ fn a_received_lines_translation_keeps_who_it_was_for() {
         assert_eq!(received_kind(scope), kind);
     }
 }
+
+/// A mute and the Diplomacy screen's Chat tick are one switch with the box on:
+/// what it hides, it also stops sending to.
+#[test]
+fn a_mute_and_the_diplomacy_tick_are_one_switch() {
+    crate::test_fixture::on_game_stack(|| {
+        with_room(SessionMode::Wol, 1200, |ctx, session| {
+            let host = ctx.sim_runtime;
+            // Without the box a tick only chooses who gets the lines.
+            set_house_chat(ctx.messages, session, host, 1, false);
+            assert!(!ctx.messages.chat_box().is_muted("Friend"));
+            set_house_chat(ctx.messages, session, host, 1, true);
+
+            ctx.messages.turn_chat_box_on();
+            ctx.messages.chat_box_mut().set_modes(true, true);
+            let to = |ctx: &mut MessageCtx<'_>, session: &mut MatchSession, command: &str| {
+                assert!(box_say(ctx, session, command), "{command}");
+                assert!(box_say(ctx, session, "hello"));
+                queued(session).into_iter().flat_map(|(to, _)| to).collect::<Vec<_>>()
+            };
+            assert!(to(ctx, session, "/mute friend").is_empty());
+            assert!(house_muted(ctx.messages, session, host, 1));
+            assert_eq!(to(ctx, session, "/unmute Friend"), [1]);
+            assert_eq!(to(ctx, session, "/mute Rival"), [1]);
+            assert_eq!(to(ctx, session, "/unmute Rival"), [1, 2]);
+
+            set_house_chat(ctx.messages, session, host, 2, false);
+            assert!(ctx.messages.chat_box().is_muted("Rival"));
+            assert!(!ctx.messages.chat_box().is_muted("Friend"));
+            set_house_chat(ctx.messages, session, host, 2, true);
+            assert!(!ctx.messages.chat_box().is_muted("Rival"));
+        });
+    });
+}
