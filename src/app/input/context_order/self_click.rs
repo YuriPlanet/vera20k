@@ -219,12 +219,9 @@ pub(super) fn ares_head_hook_selection_click(
     )
 }
 
-/// The command a click on the one selected object issues when it clicks
-/// itself. `TechnoClass::What_Action_OnObject` returns ACTION_SELF only when
-/// the target is the acting object, exactly one object is selected
-/// (`[0xA8ECC8] == 1`, `0x007000C1`) and its owner passes
-/// `HouseClass::IsHumanPlayer` (`0x0050B6F0`, called at `0x007000D3` inside
-/// `0x007000B9..0x007000DF`). With more selected, a click on one of them
+/// Retail offers the self action for one selected object under player
+/// control. In campaigns this includes additional PlayerControl houses.
+/// With more selected, a click on one of them
 /// takes the tail (`0x0070056C..0x007005E6`), whose 0 over a selected object
 /// (`0x007005BF`) a player's Unit or Infantryman turns into NoMove
 /// (`0x007403EB`, `0x0051F05E`), as the cursor shows. NoMove dispatches
@@ -487,8 +484,10 @@ fn self_action(
     // click queues Unload443514, which toggles the super-charge. Residual:
     // a type both GapGenerator= and a factory would also take the primary
     // tail4472EC and Event17 (44345F); no retail type is both.
-    // `can_order_self` above already verified `IsHumanPlayer` / control grant.
-    if let Some(offered) = sim.gap_generator_self_action(target.stable_id, rules) {
+    // Supercharging still requires the player's own house or a control grant.
+    if control.can_order_from(entity.owner(), local_owner)
+        && let Some(offered) = sim.gap_generator_self_action(target.stable_id, rules)
+    {
         return offered.then_some(Command::UnloadPassengers {
             transport_id: target.stable_id,
         });

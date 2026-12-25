@@ -355,7 +355,7 @@ fn a_second_player_controlled_campaign_house_can_deploy_its_own_units() {
 }
 
 #[test]
-fn a_second_player_controlled_campaign_house_keeps_self_no_deploy_and_absorber_gates() {
+fn a_second_player_controlled_campaign_house_distinguishes_self_click_from_the_deploy_key() {
     use crate::app::input::context_order::{
         OrderModifier, self_answers_no_deploy, self_click_command,
     };
@@ -456,7 +456,7 @@ fn a_second_player_controlled_campaign_house_keeps_self_no_deploy_and_absorber_g
     ));
     runtime.simulation.session_mut_for_test().set_game_mode(Campaign);
 
-    // Bio Reactor absorber cargo keeps strict owner comparison (not evacuated).
+    // A controlled Bio Reactor unloads on self-click. The deploy key is for garrisons.
     let reactor_hover = hover_object_by_id(
         &runtime.simulation,
         reactor,
@@ -474,7 +474,7 @@ fn a_second_player_controlled_campaign_house_keeps_self_no_deploy_and_absorber_g
             Some(&reactor_hover),
             false,
         ),
-        None
+        Some(Command::UnloadPassengers { transport_id: reactor })
     );
     assert!(deploy_key_commands(&runtime.simulation, Some(rules), &[reactor], Some(player)).is_empty());
 
@@ -1399,12 +1399,10 @@ fn retail_garrison_deploy_key_clears_target_before_releasing_real_occupants() {
     }
 }
 
-/// Issue #6579: a second Campaign house with `PlayerControl=yes` admits
-/// structure self-click actions (factory primary selection and Gap Generator
-/// supercharge), while absorber cargo keeps its strict owner check and
-/// Skirmish refuses another house's structures.
+/// A second controlled campaign house can set a primary factory and unload
+/// cargo. Supercharging is specific to the current house.
 #[test]
-fn a_second_player_controlled_campaign_house_admits_factory_primary_and_gap_self_click() {
+fn campaign_structure_self_click_respects_each_actions_ownership_rule() {
     use crate::app::input::context_order::{OrderModifier, self_click_command};
     use crate::app::input::cursor::capability_cursor_for_hover;
     use crate::app::input::entity_pick::hover_object_by_id;
@@ -1598,7 +1596,7 @@ Foundation=2x2
         CursorFeedbackKind::Deploy
     );
 
-    // Campaign: Gap Generator offers UnloadPassengers (supercharge) + Deploy cursor.
+    // The second house has enough power but only the current house can supercharge.
     let gap_hover = hover_for(&sim, gap);
     assert_eq!(
         self_click_command(
@@ -1610,7 +1608,7 @@ Foundation=2x2
             Some(&gap_hover),
             false,
         ),
-        Some(Command::UnloadPassengers { transport_id: gap })
+        None
     );
     assert_eq!(
         capability_cursor_for_hover(
@@ -1625,10 +1623,10 @@ Foundation=2x2
             false,
             &mut Default::default(),
         ),
-        CursorFeedbackKind::Deploy
+        CursorFeedbackKind::Default
     );
 
-    // Campaign: Bio Reactor absorber cargo still keeps strict owner comparison.
+    // A loaded Bio Reactor only needs campaign control.
     let reactor_hover = hover_for(&sim, reactor);
     assert_eq!(
         self_click_command(
@@ -1640,7 +1638,7 @@ Foundation=2x2
             Some(&reactor_hover),
             false,
         ),
-        None
+        Some(Command::UnloadPassengers { transport_id: reactor })
     );
     assert_eq!(
         capability_cursor_for_hover(
@@ -1655,7 +1653,7 @@ Foundation=2x2
             false,
             &mut Default::default(),
         ),
-        CursorFeedbackKind::Default
+        CursorFeedbackKind::Deploy
     );
 
     // Skirmish: another house's structures are rejected even if player_control is set.
