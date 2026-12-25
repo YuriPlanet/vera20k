@@ -6,7 +6,7 @@ use super::selection::{Group, Portrait, Selection};
 use super::{Command, Face, Hit, Rect, Tint};
 use crate::app::input::state::MatchInputState;
 use crate::render::batch::SpriteInstance;
-use crate::sim::world::FuelFlow;
+use crate::sim::world::{FlightLoad, FuelFlow};
 
 const fn rgb(c: u32) -> Tint {
     [
@@ -426,7 +426,7 @@ impl Face<'_> {
         }
         let ink = if hot {
             YELLOW
-        } else if g.signal == FuelFlow::Offline {
+        } else if g.signal == FuelFlow::Offline || (group.flight.is_some() && g.level <= 200) {
             ORANGE
         } else if !matches!(g.signal, FuelFlow::Idle | FuelFlow::Parked) {
             GREEN
@@ -435,7 +435,9 @@ impl Face<'_> {
         } else {
             rgb(0xffcb67)
         };
-        let detail = if g.cargo {
+        let detail = if group.flight.is_some() {
+            format!("{}%", g.level.div_ceil(10))
+        } else if g.cargo {
             format!(
                 "{}.{}/{} loads",
                 g.remaining / 10,
@@ -447,7 +449,7 @@ impl Face<'_> {
         } else {
             format!("{} cells", g.remaining)
         };
-        let number = if w > 95. {
+        let number = if w > 95. || group.flight.is_some() {
             self.font.text_width(&detail) as f32 + 5.
         } else {
             0.
@@ -654,7 +656,7 @@ impl Face<'_> {
             right
         };
         let mut x = left;
-        if g.ranks != 0 {
+        if g.flight.is_none() && g.ranks != 0 {
             let rank_color = if g.ranks == 4 || g.ranks == 2 {
                 rgb(0xffcc71)
             } else {
@@ -686,7 +688,15 @@ impl Face<'_> {
                 x += text_width + 3.;
             }
         }
-        let summary = if g.room > 0 {
+        let summary = if let Some(flight) = g.flight {
+            let load = match flight.loaded {
+                _ if g.mixed_load => "Mixed",
+                FlightLoad::Ground => "A/G",
+                FlightLoad::Air => "AA",
+                FlightLoad::Bomb => "Bomb",
+            };
+            format!("{}  {}/{}", load, g.ammo, g.magazine)
+        } else if g.room > 0 {
             format!("Load {} / {}", g.cargo, g.room)
         } else if g.magazine > 0 {
             format!("Ammo {} / {}", g.ammo, g.magazine)
@@ -714,8 +724,8 @@ impl Face<'_> {
                 if x == left { 0. } else { 1. },
             );
         }
-        let split = if commands.len() > 4 {
-            3
+        let split = if g.flight.is_some() || commands.len() > 4 {
+            commands.len().min(3)
         } else if commands.len() > 2 {
             2
         } else {
@@ -726,7 +736,16 @@ impl Face<'_> {
             self.fill(left, y + 23., span, 1., RULE);
             let top = y + 25.;
             let h = l.order_y() - top - 1.;
-            if g.room > 0 {
+            if let Some(flight) = g.flight {
+                let note = if g.mixed_next {
+                    "Mixed loadouts"
+                } else if g.mixed_load || flight.loaded != flight.next {
+                    "Change on landing"
+                } else {
+                    "Select loadout"
+                };
+                self.label(box_at(left, top, span, h), note, ICE);
+            } else if g.room > 0 {
                 self.manifest(box_at(left, top, span, h), g, page);
             } else {
                 // Show each binding directly above the key it operates.
@@ -752,6 +771,10 @@ impl Face<'_> {
         for (row, y) in [(top_row, l.order_y()), (bottom, l.footer())] {
             self.order_row(row, left, right, y, |command| {
                 command.active(input)
+                    || g.flight
+                        .is_some_and(|f| !g.mixed_next && command == Command::Load(f.next))
+                    || (command == Command::Return
+                        && g.gauge.is_some_and(|f| f.signal == FuelFlow::Returning))
                     || (command == Command::AutoSupply && g.trucks_held == 0)
                     || (command == Command::HoldSupply && g.trucks_held == g.ids.len())
                     || (command == Command::Guard
@@ -894,6 +917,23 @@ impl Face<'_> {
             "Pick target"
         } else if input.attack_move_chord() {
             "Pick destination"
+        } else if let Some(flight) = g.flight {
+            match g.gauge.map(|f| f.signal) {
+                Some(FuelFlow::Returning) => "Returning",
+                Some(FuelFlow::Holding) => "No free pad",
+                Some(FuelFlow::Filling) => "Refueling",
+                _ if g.mixed_next => "Mixed loads",
+                _ if g.mixed_load || flight.loaded != flight.next => match flight.next {
+                    FlightLoad::Air => "Next AA",
+                    FlightLoad::Ground => "Next A/G",
+                    FlightLoad::Bomb => "Next bomb",
+                },
+                Some(FuelFlow::Docked) if g.ammo < g.magazine => "Rearming",
+                Some(FuelFlow::Docked) => "On pad",
+                _ if g.ammo == 0 => "No ammo",
+                _ if g.mission == Some(crate::sim::mission::MissionType::Guard) => "Circling",
+                _ => g.status(),
+            }
         } else if g.trucks_held > 0 && g.trucks_held < g.ids.len() {
             "Mixed modes"
         } else if let Some(f) = g.gauge {

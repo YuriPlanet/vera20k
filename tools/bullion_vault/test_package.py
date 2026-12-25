@@ -77,7 +77,10 @@ class ExtendedRelease(unittest.TestCase):
                 ("Art", "artmd.ini", "vault-art.ini", "graphics.ini", "fuel-art.ini"),
             ):
                 root = read_ini(mod["Files"][key])
-                self.assertEqual(dict(root["$Include"]), {"1": base, "2": bank, "3": radar, "4": fuel})
+                expected = {"1": base, "2": bank, "3": radar, "4": fuel}
+                if key == "Rules":
+                    expected["5"] = "flight.ini"
+                self.assertEqual(dict(root["$Include"]), expected)
                 self.assertNotIn(base, z.namelist())
                 self.assertIn("VTRDC", read_ini(bank))
                 self.assertIn("DXSGNL", read_ini(radar))
@@ -116,6 +119,25 @@ class ExtendedRelease(unittest.TestCase):
                 "dxsgnltur.hva", "vehicle.ini", "graphics.ini",
             ):
                 self.assertEqual(z.read(name), (original / name).read_bytes(), name)
+
+    def test_flight_choices_keep_the_original_ground_missile(self):
+        package.build(self.zip)
+        with zipfile.ZipFile(self.zip) as z:
+            flight = configparser.ConfigParser()
+            flight.read_string(z.read("flight.ini").decode("ascii"))
+            for jet in ("ORCA", "BEAG"):
+                self.assertNotIn("Primary", flight[jet])
+                self.assertNotIn("ElitePrimary", flight[jet])
+                self.assertGreater(flight[jet].getint("Fuel.Range"), 0)
+                aa = flight[flight[jet]["Flight.AA"]]
+                self.assertEqual(aa["Projectile"], "AAHeatSeeker")
+                bomb = flight[flight[jet]["Flight.Bomb"]]
+                self.assertEqual(bomb.getint("Burst"), 1)
+                projectile = flight[bomb["Projectile"]]
+                self.assertTrue(projectile.getboolean("AG"))
+                self.assertFalse(projectile.getboolean("AA"))
+                self.assertTrue(projectile.getboolean("Dropping"))
+                self.assertEqual(projectile.getint("ROT"), 0)
 
     def test_missing_turret_blocks_packaging(self):
         source = self.root / "partial"

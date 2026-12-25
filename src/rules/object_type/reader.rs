@@ -1248,6 +1248,14 @@ impl ObjectType {
             spy_sat: section.read_bool("SpySat", false),
             gap_generator: section.read_bool("GapGenerator", false),
             radar: section.read_bool("Radar", false),
+            flight_weapons: if category == ObjectCategory::Aircraft {
+                section
+                    .read_name("Flight.AA", 0x80)
+                    .zip(section.read_name("Flight.Bomb", 0x80))
+                    .map(|(aa, bomb)| Box::new([aa.to_owned(), bomb.to_owned()]))
+            } else {
+                None
+            },
             fuel_range: section.read_int("Fuel.Range", 0).clamp(0, 16384) as u16,
             fuel_cargo: section.read_int("Fuel.Cargo", 0).clamp(0, 1024) as u16,
             fuel_radius: section.read_int("Fuel.Radius", 0).clamp(0, 16) as u8,

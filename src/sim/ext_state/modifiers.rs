@@ -712,7 +712,11 @@ impl Simulation {
             );
         }
         if stat == Stat::Selectable {
-            self.deselect_unselectable(target);
+            deselect_unselectable(
+                &mut self.substrate.entities,
+                &mut self.lifecycle_outputs,
+                target,
+            );
         }
         self.end_module_modifiers(rules, frame_effects, &replaced);
         if let Some((modifier, start)) =
@@ -828,24 +832,29 @@ impl Simulation {
         // An older modifier may apply again.
         for (_, modifier) in removed {
             if modifier.stat == Stat::Selectable {
-                self.deselect_unselectable(modifier.target);
+                deselect_unselectable(
+                    &mut self.substrate.entities,
+                    &mut self.lifecycle_outputs,
+                    modifier.target,
+                );
             }
         }
         for event in ModuleEvent::modifiers_expired(removed) {
             self.raise_module_event(rules, frame_effects, event);
         }
     }
+}
 
-    /// Takes `target` out of the selection when its modifiers make it
-    /// unselectable.
-    fn deselect_unselectable(&mut self, target: u64) {
-        let entities = &mut self.substrate.entities;
-        if entities
-            .get(target)
-            .is_some_and(|entity| !entity.module_selectable())
-        {
-            crate::sim::world::object_deselect(entities, &mut self.lifecycle_outputs, target);
-        }
+fn deselect_unselectable(
+    entities: &mut EntityStore,
+    outputs: &mut crate::sim::world::FrameChannel<crate::sim::world::LifecycleOutput>,
+    target: u64,
+) {
+    if entities
+        .get(target)
+        .is_some_and(|entity| !entity.module_selectable())
+    {
+        crate::sim::world::object_deselect(entities, outputs, target);
     }
 }
 

@@ -1,0 +1,478 @@
+//! Airport service for mod aircraft. The module owns the next load and
+//! recall request. The current primary is the same saved weapon modifier
+//! read by targeting, the cursor and the actual shot.
+mod handling;
+pub(crate) use handling::{FlightStep, flight_controls, has_flight_controls};
+
+use super::{CELL, FULL, FuelFlow, INTERVAL, distance2, scaled_range};
+use crate::rules::object_type::ObjectType;
+use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_state::{Modifier, ModifierOp, ModuleSource, Stat, VarStore, vars::Holder};
+use crate::sim::game_entity::GameEntity;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::mission::MissionType;
+use crate::sim::movement::{air_movement, ground_pose::position_world_xy};
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::teams::TeamRoster;
+use crate::sim::world::sim_house_ownership::owner_is_human;
+use crate::sim::world::{FrameEffects, Simulation};
+use vera20k_wasm_ext_abi::VarScope;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum FlightLoad {
+    Ground = 0,
+    Air = 1,
+    Bomb = 2,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FlightPanel {
+    pub loaded: FlightLoad,
+    pub next: FlightLoad,
+}
+
+#[derive(Clone, Copy)]
+struct FlightKeys {
+    used: i32,
+    flow: i32,
+    next: i32,
+    recall: i32,
+}
+
+fn flight_var(vars: &VarStore, name: &str) -> Option<i32> {
+    let id = vars.lookup(ModuleSource::Mod, name)?;
+    let (scope, _, initial) = vars.declared(id)?;
+    (scope == VarScope::Object && initial == 0).then_some(id)
+}
+
+impl FlightKeys {
+    fn bind(vars: &VarStore) -> Option<Self> {
+        let key = |name| flight_var(vars, name);
+        Some(Self {
+            used: key("FuelUsed")?,
+            flow: key("FuelPumping")?,
+            next: key("FlightNext")?,
+            recall: key("FlightRecall")?,
+        })
+    }
+}
+
+const FLIGHT_GROUP: i32 = 701;
+
+// The map-size policy and units are shared with ground supply. A jet pays
+// for time at cruise speed, including turns and stationary flight.
+fn burn_interval(range: i64, speed: i32) -> i64 {
+    let speed = i64::from(crate::util::fixed_math::ra2_speed_to_leptons_per_frame(speed).max(1));
+    (FULL * speed * i64::from(INTERVAL) + range - 1) / range
+}
+
+fn needs_return(spent: i64, range: i64, distance: Option<i64>) -> bool {
+    // Keep at least 15%, or enough to reach the pad plus time for
+    // manoeuvring. Very short ranges must still permit a takeoff.
+    let margin = (40 * CELL).min(range / 4);
+    let reserve = (range * 15 / 100).max(distance.unwrap_or(0) + margin);
+    (FULL - spent) * range <= reserve * FULL
+}
+
+fn panel(
+    vars: &VarStore,
+    keys: FlightKeys,
+    plane: &GameEntity,
+    ty: &ObjectType,
+    rules: &RuleSet,
+) -> Option<FlightPanel> {
+    let [aa, bomb] = ty.flight_weapons.as_deref()?;
+    let air = rules.weapon_index(aa)?;
+    let bomb = rules.weapon_index(bomb)?;
+    let loaded = match plane.module_weapon(0) {
+        Some(i) if i == air => FlightLoad::Air,
+        Some(i) if i == bomb => FlightLoad::Bomb,
+        _ => FlightLoad::Ground,
+    };
+    let next = match vars
+        .read(keys.next, Some(Holder::Object(plane.stable_id())))
+        .0
+    {
+        1 => FlightLoad::Air,
+        2 => FlightLoad::Bomb,
+        _ => FlightLoad::Ground,
+    };
+    Some(FlightPanel { loaded, next })
+}
+
+/// Eligibility is shared by service, flight control and the panel.
+fn flight_keys(
+    plane: &GameEntity,
+    ty: &ObjectType,
+    vars: &VarStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    teams: &dyn TeamRoster,
+) -> Option<FlightKeys> {
+    if ty.flight_weapons.is_none()
+        || !ty.airport_bound
+        || ty.fuel_range == 0
+        || plane.is_mission_only()
+        || plane.airstrike_link().is_some()
+        || plane.crash.is_crashing()
+        || !owner_is_human(session, houses, plane.owner())
+        || teams.team_of(plane.stable_id()).is_some()
+    {
+        return None;
+    }
+    FlightKeys::bind(vars)
+}
+
+fn flight_panel(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    vars: &VarStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    teams: &dyn TeamRoster,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<FlightPanel> {
+    let plane = entities.get(id)?;
+    let ty = interner.object_type(plane.type_ref(), rules)?;
+    let keys = flight_keys(plane, ty, vars, session, houses, teams)?;
+    panel(vars, keys, plane, ty, rules)
+}
+
+/// An order for a pad alone is never proof of landing. Require ground
+/// height and an actual contact with a compatible airfield.
+fn flight_pad(
+    plane: &GameEntity,
+    ty: &ObjectType,
+    entities: &EntityStore,
+    interner: &StringInterner,
+) -> bool {
+    plane
+        .seldom
+        .radio_contacts
+        .slot(0)
+        .and_then(|id| entities.get_with_core(id))
+        .is_some_and(|(base, core)| {
+            core.is_alive()
+                && base.owner() == plane.owner()
+                && ty
+                    .dock
+                    .iter()
+                    .any(|kind| kind.eq_ignore_ascii_case(interner.resolve(base.type_ref())))
+        })
+}
+
+impl Simulation {
+    pub fn flight_panel(&self, id: u64, rules: &RuleSet) -> Option<FlightPanel> {
+        flight_panel(
+            &self.substrate.entities,
+            &self.interner,
+            self.ext_modules.vars(),
+            &self.session,
+            &self.houses,
+            &*self.team_script_vm,
+            id,
+            rules,
+        )
+    }
+
+    fn fit_flight_load(
+        &mut self,
+        id: u64,
+        ty: &ObjectType,
+        next: FlightLoad,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        let Some(weapons) = ty.flight_weapons.as_deref() else {
+            return;
+        };
+        let slot = match next {
+            FlightLoad::Ground => {
+                self.remove_module_modifier_group(
+                    rules,
+                    effects,
+                    id,
+                    ModuleSource::Mod,
+                    FLIGHT_GROUP,
+                    Some(Stat::PrimaryWeapon),
+                );
+                return;
+            }
+            FlightLoad::Air => 0,
+            FlightLoad::Bomb => 1,
+        };
+        let Some(weapon) = rules.weapon_index(&weapons[slot]) else {
+            return;
+        };
+        self.add_module_modifier(
+            rules,
+            effects,
+            Modifier {
+                target: id,
+                stat: Stat::PrimaryWeapon,
+                op: ModifierOp::Override,
+                value: i64::from(weapon),
+                expires: None,
+                source: 0,
+                group: FLIGHT_GROUP,
+                origin: ModuleSource::Mod,
+            },
+        );
+    }
+
+    pub(crate) fn service_flight(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        let Some((plane, core, mission)) = self.substrate.entities.get_with_core_and_mission(id)
+        else {
+            return false;
+        };
+        let Some(ty) = self.interner.object_type(plane.type_ref(), rules) else {
+            return false;
+        };
+        let Some(keys) = flight_keys(
+            plane,
+            ty,
+            self.ext_modules.vars(),
+            &self.session,
+            &self.houses,
+            &*self.team_script_vm,
+        ) else {
+            return false;
+        };
+        if !core.is_alive() || core.status().is_dying() || core.status().in_limbo() {
+            return false;
+        }
+        let tick = self.session.binary_frame().is_multiple_of(INTERVAL);
+        let airborne = air_movement::current_fly_height(
+            plane,
+            core.status().on_bridge(),
+            self.map.resolved_terrain.as_ref(),
+        ) > 0;
+        if airborne && !tick {
+            return true;
+        }
+        let holder = Holder::Object(id);
+        let vars = self.ext_modules.vars();
+        let read = |key| vars.read(key, Some(holder)).0;
+        let used = read(keys.used).clamp(0, FULL);
+        let recall = read(keys.recall) != 0;
+        let flow = FuelFlow::from_var(read(keys.flow));
+        let (new_used, new_flow) = if !airborne {
+            if !flight_pad(plane, ty, &self.substrate.entities, &self.interner) {
+                return true;
+            }
+            let load = panel(vars, keys, plane, ty, rules);
+            if let Some(load) = load
+                && load.loaded != load.next
+                && !plane.module_ignores_orders()
+            {
+                self.fit_flight_load(id, ty, load.next, rules, effects);
+            }
+            if recall {
+                self.set_module_var(keys.recall, holder, 0);
+            }
+            let left = if tick {
+                (used - FULL / 20).max(0)
+            } else {
+                used
+            };
+            (
+                left,
+                if left == 0 {
+                    FuelFlow::Docked
+                } else {
+                    FuelFlow::Filling
+                },
+            )
+        } else {
+            let range =
+                i64::from(scaled_range(ty.fuel_range, self.map_size_diamond())).max(1) * CELL;
+            let spent = (used + burn_interval(range, ty.speed)).min(FULL);
+            let entering = mission.current().known() == Some(MissionType::Enter)
+                || mission.queued().known() == Some(MissionType::Enter);
+            let here = position_world_xy(&plane.position);
+            let to_pad = |base: u64| {
+                let (base, hot, orders) =
+                    self.substrate.entities.get_with_core_and_mission(base)?;
+                (hot.is_alive()
+                    && !hot.status().in_limbo()
+                    && base.owner() == plane.owner()
+                    && !orders.is_constructing_or_selling()
+                    && base.seldom.radio_contacts.has_free_or(id)
+                    && ty.dock.iter().any(|kind| {
+                        kind.eq_ignore_ascii_case(self.interner.resolve(base.type_ref()))
+                    }))
+                .then(|| distance2(here, position_world_xy(&base.position)).isqrt())
+            };
+            let distance = plane
+                .ammo()
+                .and_then(|a| a.dock())
+                .and_then(to_pad)
+                .or_else(|| {
+                    self.houses
+                        .get(&plane.owner())?
+                        .base_projection()
+                        .buildings()
+                        .iter()
+                        .copied()
+                        .filter_map(to_pad)
+                        .min()
+                });
+            let returning = recall
+                || matches!(flow, FuelFlow::Returning | FuelFlow::Holding)
+                || needs_return(spent, range, distance);
+            let signal = if entering {
+                FuelFlow::Returning
+            } else if !returning {
+                FuelFlow::Idle
+            } else if crate::sim::aircraft::return_to_airfield(self, id, rules, effects) {
+                FuelFlow::Returning
+            } else {
+                if spent == FULL {
+                    self.foot_crash(id, None, rules, effects);
+                }
+                FuelFlow::Holding
+            };
+            (spent, signal)
+        };
+        if new_used != used {
+            self.set_module_var(keys.used, holder, new_used);
+        }
+        if new_flow != flow {
+            self.set_module_var(keys.flow, holder, new_flow as i64);
+        }
+        true
+    }
+}
+
+#[cfg(all(test, tests_sim_world_c_o))]
+mod tests {
+    use super::*;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    use vera20k_wasm_ext_abi::{VarDecl, Visibility};
+
+    #[test]
+    fn cruising_and_holding_have_the_same_endurance_and_allow_a_longer_trip_home() {
+        let range = 540 * CELL;
+        let large = i64::from(scaled_range(540, Some((500, 500)))) * CELL;
+        assert!(burn_interval(range, 14) > burn_interval(large, 14));
+        assert!(burn_interval(large, 14) > 0);
+        assert!(!needs_return(849_999, range, Some(8 * CELL)));
+        assert!(needs_return(850_000, range, Some(8 * CELL)));
+        assert!(needs_return(600_000, range, Some(180 * CELL)));
+        assert!(!needs_return(600_000, large, Some(180 * CELL)));
+        assert!(!needs_return(0, 32 * CELL, Some(CELL)));
+        assert!(needs_return(FULL, range, None));
+    }
+
+    #[test]
+    fn only_the_docked_human_jet_swaps_weapons_and_refuels() {
+        let mut ini = clear_ground_ini(concat!(
+            "[AircraftTypes]\n0=ORCA\n[BuildingTypes]\n0=GAAIRC\n",
+            "[GAAIRC]\nStrength=600\nHelipad=yes\nUnitReload=yes\nNumberOfDocks=4\n",
+            "[ORCA]\nStrength=150\nSpeed=14\nAmmo=1\nAirportBound=yes\n",
+            "Landable=yes\nFighter=yes\nDock=GAAIRC\nPrimary=Ground\n",
+            "Locomotor={4A582746-9839-11D1-B709-00A024DDAFD1}\n",
+            "[Ground]\nDamage=20\nProjectile=GroundShot\nRange=6\n[GroundShot]\nROT=60\n",
+            "[AAHeatSeeker]\nAA=yes\nAG=no\nROT=80\n",
+        ));
+        // As with the mod's include list, apply aircraft additions as an
+        // overlay. Duplicate sections in a single INI keep the first entry.
+        ini.merge(&crate::rules::ini_parser::IniFile::from_str(include_str!(
+            "../../../../data/Mods/BullionVault/flight.ini"
+        )));
+        let rules = RuleSet::from_ini(&ini).unwrap();
+        let ty = rules.object("ORCA").unwrap();
+        assert!(ty.flight_weapons.is_some() && ty.fuel_range > 0 && ty.airport_bound);
+        let mut sim = rival_arena(&rules, 99);
+        let pad = sim
+            .spawn_object("GAAIRC", "Americans", 10, 10, 0, &rules)
+            .unwrap();
+        let jet = sim
+            .spawn_object("ORCA", "Americans", 14, 12, 0, &rules)
+            .unwrap();
+        let ai = sim
+            .spawn_object("ORCA", "Russians", 21, 14, 0, &rules)
+            .unwrap();
+        assert!(sim.flight_panel(jet, &rules).is_none());
+        let vars = ["FuelUsed", "FuelPumping", "FlightNext", "FlightRecall"].map(|name| VarDecl {
+            name: name.into(),
+            scope: VarScope::Object,
+            visibility: Visibility::Private,
+            default: 0,
+        });
+        sim.ext_modules_mut()
+            .declare_vars(std::iter::once((ModuleSource::Mod, vars.as_slice())));
+        assert!(sim.flight_panel(ai, &rules).is_none());
+        let keys = FlightKeys::bind(sim.ext_modules.vars()).unwrap();
+        let holder = Holder::Object(jet);
+        let mut effects = FrameEffects::default();
+        sim.set_module_var(keys.next, holder, FlightLoad::Air as i64);
+        sim.session.set_binary_frame_for_test(INTERVAL);
+        sim.service_flight(jet, &rules, &mut effects);
+        assert_eq!(
+            sim.flight_panel(jet, &rules).unwrap().loaded,
+            FlightLoad::Ground
+        );
+        sim.substrate
+            .entities
+            .get_mut(jet)
+            .unwrap()
+            .seldom
+            .radio_contacts
+            .insert(pad)
+            .unwrap();
+        sim.substrate
+            .entities
+            .get_mut(pad)
+            .unwrap()
+            .seldom
+            .radio_contacts
+            .insert(jet)
+            .unwrap();
+        sim.service_flight(jet, &rules, &mut effects);
+        let equipped = |s: &Simulation| s.substrate.entities.get(jet).unwrap().module_weapon(0);
+        assert_eq!(
+            equipped(&sim),
+            Some(rules.weapon_index("VIntercept").unwrap())
+        );
+        // The radio connection can already exist on final approach.
+        sim.substrate
+            .entities
+            .get_mut(jet)
+            .unwrap()
+            .position
+            .set_exact_z_leptons_for_test(Some(1500));
+        sim.set_module_var(keys.next, holder, FlightLoad::Bomb as i64);
+        sim.service_flight(jet, &rules, &mut effects);
+        let panel = sim.flight_panel(jet, &rules).unwrap();
+        assert_eq!(
+            (panel.loaded, panel.next),
+            (FlightLoad::Air, FlightLoad::Bomb)
+        );
+        assert!(sim.ext_modules.vars().read(keys.used, Some(holder)).0 > 0);
+        sim.substrate
+            .entities
+            .get_mut(jet)
+            .unwrap()
+            .position
+            .set_exact_z_leptons_for_test(Some(0));
+        sim.service_flight(jet, &rules, &mut effects);
+        assert_eq!(
+            equipped(&sim),
+            Some(rules.weapon_index("VStrikeBomb").unwrap())
+        );
+        assert_eq!(sim.ext_modules.vars().read(keys.used, Some(holder)).0, 0);
+        sim.set_module_var(keys.next, holder, FlightLoad::Ground as i64);
+        sim.service_flight(jet, &rules, &mut effects);
+        assert_eq!(equipped(&sim), None);
+    }
+}

@@ -571,3 +571,45 @@ fn refinery_hud_has_no_mobile_orders_or_empty_tank_action() {
         );
     }
 }
+
+#[test]
+fn loadout_keys_and_return_work_in_both_jet_panel_sizes() {
+    use crate::sim::world::{FlightLoad, FlightPanel, FuelFlow, FuelGauge};
+    use Command::{ForceFire, Load, Return, Stop};
+    let mut f = fixture();
+    let ids = f.tanks;
+    f.show(&ids);
+    let commands = [
+        Load(FlightLoad::Air),
+        Load(FlightLoad::Ground),
+        Load(FlightLoad::Bomb),
+        Stop,
+        ForceFire,
+        Return,
+    ];
+    f.view.unit_panel_mut().selection.orders.keys = commands.to_vec();
+    let g = &mut f.view.unit_panel_mut().selection.groups[0];
+    g.flight = Some(FlightPanel {
+        loaded: FlightLoad::Ground,
+        next: FlightLoad::Bomb,
+    });
+    g.gauge = Some(FuelGauge {
+        level: 410,
+        remaining: 222,
+        cargo: false,
+        signal: FuelFlow::Idle,
+    });
+    g.ammo = 1;
+    g.magazine = 2;
+    for expanded in [false, true] {
+        if expanded {
+            let panel = f.view.unit_panel_mut();
+            panel.placement.toggle(panel.layout.unwrap());
+        }
+        f.paint();
+        assert_eq!(f.view.unit_panel().layout.unwrap().expanded, expanded);
+        for cmd in commands {
+            assert_eq!(f.click(Hit::Order(cmd)), Some(Action::Issue(cmd)));
+        }
+    }
+}

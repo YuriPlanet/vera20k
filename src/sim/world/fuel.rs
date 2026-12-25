@@ -3,6 +3,9 @@
 //! checksum and ownership using the same machinery as the mod's other stats.
 
 mod convoy;
+mod flight;
+pub(crate) use flight::{FlightStep, flight_controls, has_flight_controls};
+pub use flight::{FlightLoad, FlightPanel};
 
 pub(super) enum DispatchOrder {
     Auto,

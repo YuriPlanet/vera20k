@@ -1,6 +1,6 @@
 # VERA20k Extended
 
-The optional mod in [data/Mods/BullionVault](../../data/Mods/BullionVault) combines the Treasury, field refueling, the Unit Command Panel and Firefinder. The two INI roots load the player's Yuri's Revenge rules and art first. The archive contains only the mod's additions.
+The optional mod in [data/Mods/BullionVault](../../data/Mods/BullionVault) combines jet loadouts, field refueling, the Treasury, the Unit Command Panel and Firefinder. The two INI roots load the player's Yuri's Revenge rules and art first. The archive contains only the mod's additions.
 
 ## Build a player ZIP
 
@@ -22,9 +22,17 @@ Build a Battle Lab and produce Firefinder at an Allied War Factory for $900. The
 
 The `[HUD]` section in `mod.ini` enables the panel for this mod. Explicit player settings under `[VERA]` in `VERA.INI` take precedence. The mod leaves that file untouched.
 
+## Airfield operations
+
+Select a Harrier or Black Eagle, or a group of the same type. Choose **AA missile** to intercept aircraft, **Air to ground** for the jet’s usual missile, or **Bomb** to dive towards a ground target, drop one unguided bomb and climb away. Use **Force fire** to bomb an empty cell. The highlighted button selects the next load. The label beside the fuel gauge shows what the jet carries now. A docked jet can switch immediately. An airborne one changes weapons when it lands.
+
+A move order sends the jet into a banked holding pattern around the destination. After a strike, a player-controlled jet stays airborne even with no ammunition. **Return** calls it back to rearm and refuel. Without an order it turns home at 15% fuel, or sooner if the trip needs a larger reserve. When no pad is available it retries while it still has fuel. A jet stranded in the air with an empty tank crashes.
+
+The two aircraft sections in `flight.ini` name the alternate weapons with `Flight.AA` and `Flight.Bomb`. Their `Fuel.Range` is the number of cells a full tank covers at cruise speed. Every moment in flight counts, including circling. The same large-map bonus applies as for ground vehicles. The airfield services jets separately from the Fuel Trucks. Computer-controlled aircraft and scripted flights keep their usual missions.
+
 ## Fuel and oil
 
-Ground vehicles with `Fuel.Range` consume fuel by distance while driving. When stationary, they burn 30% of their normal cruising rate. A parked vehicle starts a new refill at 90% fuel so the truck can move on between visits. Select a vehicle to read its remaining range. A group's gauge shows its shortest range. Select the amber low-fuel warning to isolate vehicles at or below 20%. At zero, the vehicle keeps its weapon and moves at a quarter of normal speed. The range grows on maps longer than 180 cells, reaching 1.8 times the usual range at 500. Miners, MCVs, ships, aircraft and infantry use their ordinary rules.
+Ground vehicles with `Fuel.Range` consume fuel by distance while driving. When stationary, they burn 30% of their normal cruising rate. A parked vehicle starts a new refill at 90% fuel so the truck can move on between visits. Select a vehicle to read its remaining range. A group's gauge shows its shortest range. Select the amber low-fuel warning to isolate vehicles at or below 20%. At zero, the vehicle keeps its weapon and moves at a quarter of normal speed. The range grows on maps longer than 180 cells, reaching 1.8 times the usual range at 500. Miners, MCVs, ships and infantry use their ordinary rules.
 
 A $600 Fuel Truck starts empty. Its own engine can always drive to a powered Oil Refinery. Only a truck parked at one of its two exterior pumps can load cargo. Each truck carries up to six full refills. Select one or two trucks and click your refinery to send them there yourself.
 

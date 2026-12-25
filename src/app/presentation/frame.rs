@@ -840,7 +840,7 @@ impl ObjectRecord {
     ) -> Self {
         let status = hot.status();
         let primary_facing = hot.body_facing().current(at.binary_frame);
-        let pose = RenderPose::read(
+        let mut pose = RenderPose::read(
             entity,
             primary_facing,
             status.on_bridge(),
@@ -866,6 +866,9 @@ at.options.high_terrain_lift,
         );
         let place = Place::of(entity, hot, &pose, at);
         let object = at.object_type(entity);
+        if let Some(ty) = object.filter(|ty| ty.flight_weapons.is_some()) {
+            pose.flight_tilt = at.sim.flight_tilt(entity.stable_id(), ty);
+        }
         let mut seen = Seen::of(entity, at, object);
         let details =
             ObjectDetails::capture(entity, hot, at, seen, object, place.psychically_detected);

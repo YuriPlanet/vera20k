@@ -1823,7 +1823,10 @@ pub struct ObjectType {
     /// Radar=yes in rules.ini. Used by GARADR (Allied), NARADR (Soviet), YARADR (Yuri).
     /// SpySat=yes is a separate full-map reveal authority and does not imply Radar=yes.
     pub radar: bool,
-    /// Optional ground logistics. Range is in cells per tank, cargo in full
+    /// Two alternate primary weapons carried one at a time by airport aircraft.
+    /// The ordinary primary is the air-to-ground weapon.
+    pub flight_weapons: Option<Box<[String; 2]>>,
+    /// Optional logistics. Range is in cells per tank, cargo in full
     /// vehicle refills and service radius in cells. Zero disables each role.
     pub fuel_range: u16,
     pub fuel_cargo: u16,

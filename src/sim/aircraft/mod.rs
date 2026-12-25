@@ -19,7 +19,9 @@ mod hunt_mission;
 mod idle_entry;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use idle_entry::record_idle_calls_for_test;
-pub(crate) use idle_entry::{IdleEntry, enter_idle_mode_for, enter_idle_mode_with};
+pub(crate) use idle_entry::{
+    IdleEntry, enter_idle_mode_for, enter_idle_mode_with, return_to_airfield,
+};
 
 pub use vera20k_sim_world::sim::aircraft::aircraft_state::MissionOnly;
 

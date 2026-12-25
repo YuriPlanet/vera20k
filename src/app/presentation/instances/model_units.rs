@@ -233,6 +233,9 @@ fn pose_matrices(declared: &DeclaredModel, pose: &ModelUnitPose) -> [glam::Mat4;
             roll,
             aircraft_pitch,
         },
+        Some(PoseTilt::Flight { facing, angles }) => {
+            crate::render::vxl_raster::flight_body_tilt(facing, angles)
+        }
         Some(PoseTilt::Jumpjet(angles)) => BodyTilt::Jumpjet { angles, half_sizes },
         Some(PoseTilt::Rocket(pitch)) => BodyTilt::Rocket(pitch),
         None => {

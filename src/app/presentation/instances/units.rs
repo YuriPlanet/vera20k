@@ -1078,7 +1078,17 @@ pub(crate) fn unit_visitor<'a>(
                 };
                 // The actual object still owns locomotor pose and shadow admission.
                 if let Some(tilt) = geometry.tilt {
-                    body = BodyDraw::Pose(tilt);
+                    body = BodyDraw::Pose(match tilt {
+                        PoseTilt::FlyNormal {
+                            pitch,
+                            roll,
+                            aircraft_pitch,
+                        } if render_pose.flight_tilt.is_some() => PoseTilt::Flight {
+                            facing: render_pose.body,
+                            angles: [pitch, roll, aircraft_pitch],
+                        },
+                        _ => tilt,
+                    });
                 } else if matches!(body, BodyDraw::Pose(_)) {
                     body = BodyDraw::Composite;
                 }
@@ -2377,6 +2387,13 @@ fn normal_fly_pose(
     let Motion::Fly { speed, .. } = entity.details().motion? else {
         return None;
     };
+    if let Some([pitch, roll]) = entity.pose.flight_tilt {
+        return Some(PoseTilt::FlyNormal {
+            pitch,
+            roll,
+            aircraft_pitch: entity.pose.aircraft_pitch,
+        });
+    }
     let speed = f64::from_bits(speed.bits());
     let pitching = speed > object.fly_pitch_speed();
     let pitch = if pitching {

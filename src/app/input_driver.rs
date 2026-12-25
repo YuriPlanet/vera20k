@@ -2018,6 +2018,7 @@ pub(crate) fn handle_mouse_input(
 enum PanelDispatch {
     Select(Vec<u64>),
     Hotkey(hotkeys::HotkeyCommand),
+    Flight { jets: Vec<u64>, order: u8 },
 }
 
 /// Resolve a release against its original selection. Targeting belongs to
@@ -2058,6 +2059,14 @@ fn take_panel_dispatch(world: &mut MatchState) -> Option<PanelDispatch> {
             }
             None
         }
+        Action::Issue(Command::Load(load)) => Some(PanelDispatch::Flight {
+            jets: current,
+            order: load as u8,
+        }),
+        Action::Issue(Command::Return) => Some(PanelDispatch::Flight {
+            jets: current,
+            order: 3,
+        }),
         Action::Issue(order) => order.hotkey().map(PanelDispatch::Hotkey),
         Action::Isolate(_) | Action::Dismiss => {
             // Dismiss clears the selection so clicking the same unit can
@@ -2069,6 +2078,31 @@ fn take_panel_dispatch(world: &mut MatchState) -> Option<PanelDispatch> {
                 Vec::new()
             };
             Some(PanelDispatch::Select(ids))
+        }
+    }
+}
+
+fn queue_flight_order(world: &mut MatchState, jets: &[u64], order: u8) {
+    use crate::app::input::commands::{preferred_command_owner, try_schedule_command};
+    let Some(owner) = preferred_command_owner(&world.sim_runtime) else {
+        return;
+    };
+    // A mod message fits 23 creation numbers and a two-byte header.
+    for group in jets.chunks(23) {
+        let mut data = vec![b'F', order];
+        for &id in group {
+            if let Ok(id) = u32::try_from(id) {
+                data.extend(id.to_le_bytes());
+            }
+        }
+        if data.len() > 2 {
+            try_schedule_command(
+                &mut world.sim_runtime,
+                &world.match_diagnostics,
+                world.live_network.as_ref(),
+                &owner,
+                crate::sim::command::Command::ModuleMessage { source: 0, data },
+            );
         }
     }
 }
@@ -2312,6 +2346,9 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                     &mut state.audio.sfx_player,
                     sounds,
                 );
+            }
+            Some(PanelDispatch::Flight { jets, order }) => {
+                queue_flight_order(&mut state.match_state, &jets, order);
             }
             Some(PanelDispatch::Hotkey(hotkey)) => {
                 crate::app::in_game_dispatch::hotkeys::dispatch_retail_hotkey(

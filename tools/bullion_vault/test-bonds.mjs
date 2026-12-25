@@ -18,6 +18,44 @@ const STALE = 8,
   FULL = 10,
   REJECT = 11;
 
+// The airfield shares the mod message channel with Treasury trades.
+{
+  const m = market();
+  const flight = (load, ...ids) => {
+    const b = Buffer.alloc(2 + 4 * ids.length);
+    b[0] = 70;
+    b[1] = load;
+    ids.forEach((id, index) => b.writeUInt32LE(Number(id), 2 + index * 4));
+    m.send(A, b);
+  };
+  flight(1, site);
+  assert.equal(m.get('FlightNext', site), 0n);
+  m.env.types.set(site, 23);
+  m.env.types.set(other, 24);
+  flight(1, site, other);
+  assert.equal(m.get('FlightNext', site), 1n);
+  assert.equal(m.get('FlightNext', other), 0n);
+  m.owners.set(other, A);
+  flight(2, site, other);
+  assert.equal(m.get('FlightNext', site), 2n);
+  assert.equal(m.get('FlightNext', other), 2n);
+  flight(3, site);
+  assert.equal(m.get('FlightRecall', site), 1n);
+  assert.equal(m.get('FlightNext', site), 2n);
+  assert.equal(m.get('FlightRecall', other), 0n);
+  flight(99, site);
+  m.send(A, Buffer.from([70, 1, 77, 0, 0]));
+  assert.equal(m.get('FlightNext', site), 2n);
+  m.env.health = 0;
+  flight(1, site);
+  assert.equal(m.get('FlightNext', site), 2n);
+  m.env.health = 150;
+  flight(0, site);
+  assert.equal(m.get('FlightNext', site), 0n);
+  assert.equal(m.receipts.length, 0);
+}
+console.log('PASS loadout, recall, flight ownership and malformed orders');
+
 // Install a controlled pair at par. Interest rates are tenths of a point.
 function offer(m, row, loan = false) {
   const e =

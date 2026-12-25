@@ -1092,6 +1092,32 @@ pub(crate) fn forget_ext_module_object(ext_modules: &mut ExtModules, stable_id: 
     ext_modules.motions.end_push(stable_id);
 }
 
+fn allocate_module_handle(
+    session: &ScenarioSession,
+    triggers: &TriggerRuntime,
+    modules: &mut ExtModules,
+) -> Option<u64> {
+    let frame = u64::from(session.binary_frame());
+    if frame >> (45 - MODULE_HANDLE_FRAME_SHIFT) != 0 {
+        return None;
+    }
+    let first = MODULE_HANDLE_BIT | frame << MODULE_HANDLE_FRAME_SHIFT;
+    let frame_handles = first..=first | ((1 << MODULE_HANDLE_FRAME_SHIFT) - 1);
+    let live = triggers
+        .module_triggers()
+        .last_handle_in(frame_handles.clone())
+        .max(modules.modifiers.last_handle_in(frame_handles.clone()));
+    let handle = modules
+        .next_module_handle
+        .max(live.map_or(first, |last| last + 1))
+        .max(first);
+    if !frame_handles.contains(&handle) {
+        return None;
+    }
+    modules.next_module_handle = handle + 1;
+    Some(handle)
+}
+
 impl Simulation {
     /// A new trigger or modifier handle ([`MODULE_HANDLE_BIT`]): this
     /// frame's next one, and past every live handle of the frame, as the
@@ -1105,31 +1131,7 @@ impl Simulation {
     /// that loads the save draws alike. Draws no object serial. `None` once
     /// this frame has made 65,536 handles, or from frame 2^29 on.
     pub fn allocate_module_handle(&mut self) -> Option<u64> {
-        let frame = u64::from(self.session.binary_frame());
-        if frame >> (45 - MODULE_HANDLE_FRAME_SHIFT) != 0 {
-            return None;
-        }
-        let first = MODULE_HANDLE_BIT | frame << MODULE_HANDLE_FRAME_SHIFT;
-        let frame_handles = first..=first | ((1 << MODULE_HANDLE_FRAME_SHIFT) - 1);
-        let live = self
-            .trigger_runtime
-            .module_triggers()
-            .last_handle_in(frame_handles.clone())
-            .max(
-                self.ext_modules
-                    .modifiers
-                    .last_handle_in(frame_handles.clone()),
-            );
-        let handle = self
-            .ext_modules
-            .next_module_handle
-            .max(live.map_or(first, |last| last + 1))
-            .max(first);
-        if !frame_handles.contains(&handle) {
-            return None;
-        }
-        self.ext_modules.next_module_handle = handle + 1;
-        Some(handle)
+        allocate_module_handle(&self.session, &self.trigger_runtime, &mut self.ext_modules)
     }
 
     /// Shows `text`, a Wasm module's log line or load notice, to the

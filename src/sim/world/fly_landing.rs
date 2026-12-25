@@ -1566,6 +1566,7 @@ mod tests {
             health,
             Some(terrain),
             Some((&rules, &sim.interner)),
+            None,
         );
         assert_eq!(aircraft.position.exact_z_leptons(), Some(deck_z));
         assert!(hot.status().on_bridge());
