@@ -116,6 +116,8 @@ pub(crate) struct Profile {
     pub passengers: i32,
     pub size_limit: i32,
     pub size: i32,
+    /// Ares `NoManualEnter=yes`: units cannot be ordered to board this carrier.
+    pub no_manual_enter: bool,
     /// A carrier its passengers fire out of (`OpenTopped=`: a Battle
     /// Fortress), and one whose weapon its gunner picks (`Gunner=`: an IFV).
     pub open_topped: bool,
@@ -518,6 +520,7 @@ impl Profile {
             passengers: object.passengers.max(0),
             size_limit: object.size_limit.round() as i32,
             size: (object.size.round() as i32).max(1),
+            no_manual_enter: rules.ares() && object.techno_combat().movement().no_manual_enter(),
             open_topped: object.open_topped && object.passengers > 0,
             gunner: object.gunner && object.passengers > 0,
             occupy_fire: object.category == ObjectCategory::Building
@@ -835,6 +838,7 @@ impl Profile {
         profile.siege_range = profile.ground_range.max(profile.deployed_range);
         profile.refresh_cached_rates();
         let armed = profile.hits_ground() || profile.hits_air();
+        let takes_manual_passengers = object.passengers > 0 && !profile.no_manual_enter;
         profile.kind = match object.category {
             ObjectCategory::Building if object.wall => Kind::Other,
             ObjectCategory::Building if object.is_base_defense && armed => Kind::Defense,
@@ -851,12 +855,12 @@ impl Profile {
             }
             _ if object.engineer => Kind::Engineer,
             _ if object.spawned || object.missile_spawn => Kind::Other,
-            _ if !armed && object.passengers > 0 => Kind::Transport,
+            _ if !armed && takes_manual_passengers => Kind::Transport,
             // A carrier that fires only where it is told to, neither on its
             // way (`PreventAttackMove=`) nor at what comes near
             // (`CanPassiveAquire=no`): a Nighthawk does nothing in the fights
             // the army moves through, and carries.
-            _ if object.passengers > 0
+            _ if takes_manual_passengers
                 && !object.can_attack_move()
                 && !object.can_passive_acquire =>
             {
@@ -1099,7 +1103,10 @@ impl Profiles {
         for &(type_id, object) in &objects {
             let profile = Profile::of(object, rules);
             let idx = profiles.len() as u32;
-            let is_lift = profile.kind == Kind::Transport && profile.flies && profile.passengers > 0;
+            let is_lift = profile.kind == Kind::Transport
+                && profile.flies
+                && profile.passengers > 0
+                && !profile.no_manual_enter;
             profiles.push(profile);
             set_slot(&mut by_type, type_id, idx);
             if is_lift {
@@ -1167,7 +1174,14 @@ impl Profiles {
         let repair_kit = gunners
             .iter()
             .copied()
-            .find(|&(_, idx)| profiles[idx as usize].repairs())
+            .find(|&((carrier, _), idx)| {
+                profiles[idx as usize].repairs()
+                    && by_type
+                        .get(carrier.index() as usize)
+                        .copied()
+                        .filter(|&slot| slot != MISSING_PROFILE)
+                        .is_none_or(|slot| !profiles[slot as usize].no_manual_enter)
+            })
             .map(|((carrier, gunner), idx)| (carrier, gunner, idx));
 
         let mut occupant_map = BTreeMap::new();

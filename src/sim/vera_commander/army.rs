@@ -3973,6 +3973,9 @@ fn board_reach(state: &ArmyState, carrier: &Own, unit: &Own) -> i32 {
 /// gunner's while it has none, else what an `OpenTopped=` one holds less
 /// its passengers and the infantry on its way in.
 fn seats_left(profile: &Profile, carrier: &Own, state: &ArmyState) -> i32 {
+    if profile.no_manual_enter {
+        return 0;
+    }
     let coming = state
         .boarding
         .values()
@@ -4001,7 +4004,10 @@ fn gunner_carriers(
     let mut carriers = 0;
     let mut crewed = 0;
     for unit in view.own.iter().filter(|unit| unit.kind.fights()) {
-        if !profiles.get(unit.type_id).is_some_and(|p| p.gunner) {
+        if !profiles
+            .get(unit.type_id)
+            .is_some_and(|p| p.gunner && !p.no_manual_enter)
+        {
             continue;
         }
         carriers += 1;

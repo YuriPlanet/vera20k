@@ -221,8 +221,15 @@ pub(super) fn ferry(
         let Some(profile) = profiles.get(transport.type_id) else {
             continue;
         };
+        if profile.no_manual_enter {
+            continue;
+        }
         if distance_sq(transport.cell, view.base_center) > home_radius * home_radius {
             orders.move_to(state, &[transport], state.rally);
+            continue;
+        }
+        let free_seats = (profile.passengers - transport.passengers as i32).max(0);
+        if free_seats <= 0 {
             continue;
         }
         let mut load = Vec::new();
@@ -232,13 +239,13 @@ pub(super) fn ferry(
                 continue;
             }
             let size = profiles.get(unit.type_id).map_or(1, |p| p.size);
-            if size > profile.size_limit.max(1) || used + size > profile.passengers {
+            if size > profile.size_limit.max(1) || used + size > free_seats {
                 continue;
             }
             used += size;
             load.push(unit.id);
         }
-        if load.is_empty() || used * 2 < profile.passengers {
+        if load.is_empty() || used * 2 < free_seats {
             continue;
         }
         taken.extend(load.iter().copied());
@@ -865,7 +872,11 @@ pub(super) fn lift_seats_needed(
         .own
         .iter()
         .filter(|unit| unit.kind == Kind::Transport && !unit.in_team)
-        .filter(|unit| profiles.get(unit.type_id).is_some_and(|p| p.flies))
+        .filter(|unit| {
+            profiles
+                .get(unit.type_id)
+                .is_some_and(|p| p.flies && !p.no_manual_enter)
+        })
         .filter(|lift| {
             !state.drops.iter().any(|drop| {
                 drop.lift == lift.id && matches!(drop.leg, Leg::Crossing | Leg::Landing)
@@ -882,6 +893,9 @@ pub(super) fn lift_seats_needed(
     let Some(lift_profile) = lift_profile else {
         return 0;
     };
+    if lift_profile.no_manual_enter {
+        return 0;
+    }
     let seats_per_lift = i64::from(lift_profile.passengers.max(0));
     if seats_per_lift <= 0 {
         return 0;
@@ -1586,7 +1600,7 @@ pub(super) fn air_drops(
             factory
                 .object()
                 .and_then(|object| profiles.get(object.type_id))
-                .is_some_and(|p| p.kind == Kind::Transport && p.flies)
+                .is_some_and(|p| p.kind == Kind::Transport && p.flies && !p.no_manual_enter)
         })
         .count();
     let total_lifts = lifts.len() + lifts_building;
@@ -1720,7 +1734,12 @@ pub(super) fn air_drops(
     let idle_at_home: Vec<&Own> = idle
         .iter()
         .copied()
-        .filter(|lift| at_home(lift.cell))
+        .filter(|lift| {
+            at_home(lift.cell)
+                && profiles
+                    .get(lift.type_id)
+                    .is_some_and(|p| !p.no_manual_enter)
+        })
         .collect();
 
     let staged_count = state
@@ -1796,7 +1815,13 @@ pub(super) fn air_drops(
         let mut loads: Vec<(Vec<u64>, i32, i32)> = to_fill
             .iter()
             .map(|lift| {
-                let cap = profiles.get(lift.type_id).map_or(0, |p| p.passengers);
+                let cap = profiles.get(lift.type_id).map_or(0, |p| {
+                    if p.no_manual_enter {
+                        0
+                    } else {
+                        (p.passengers - lift.passengers as i32).max(0)
+                    }
+                });
                 (Vec::new(), 0, cap)
             })
             .collect();
