@@ -229,6 +229,24 @@ pub(super) struct Portrait {
     pub cameo: Option<SidebarCameoEntry>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FuelBuilding {
+    Refinery,
+    Reserve,
+}
+
+impl FuelBuilding {
+    fn for_type(ty: &ObjectType) -> Option<Self> {
+        if ty.is_fuel_reserve() {
+            Some(Self::Reserve)
+        } else if ty.fuel_production > 0 {
+            Some(Self::Refinery)
+        } else {
+            None
+        }
+    }
+}
+
 pub(super) struct Group {
     pub kind: InternedId,
     pub ability: &'static str,
@@ -241,7 +259,7 @@ pub(super) struct Group {
     pub mixed_next: bool,
     pub max_loads: u16,
     pub trucks_held: usize,
-    pub refinery: bool,
+    pub fuel_building: Option<FuelBuilding>,
     pub low_fuel: Vec<u64>,
     pub strength: i64,
     pub band: HealthBand,
@@ -286,7 +304,7 @@ impl Group {
             mixed_next: false,
             max_loads: object.fuel_cargo,
             trucks_held: 0,
-            refinery: object.fuel_production > 0,
+            fuel_building: FuelBuilding::for_type(object),
             low_fuel: Vec::new(),
             strength: 0,
             band: HealthBand::Green,
@@ -422,10 +440,12 @@ impl Selection {
             let object = sim.interner().object_type(kind, rules)?;
             let role = entity.passenger_role();
             let occupants = role.occupants().count();
+            let gauge = fuel.as_ref().and_then(|readings| readings.read(id, object));
             // Leave the building UI, including the Treasury, to its owner.
             if record.category() == EntityCategory::Structure
                 && (view.ids.len() != 1
-                    || (occupants == 0 && (object.fuel_production == 0 || fuel.is_none())))
+                    || (occupants == 0
+                        && (FuelBuilding::for_type(object).is_none() || gauge.is_none())))
             {
                 return None;
             }
@@ -462,8 +482,8 @@ impl Selection {
                 }
             }
             group.ids.push(id);
-            if let Some(gauge) = fuel.as_ref().and_then(|readings| readings.read(id, object)) {
-                if gauge.level <= 200 && !group.refinery {
+            if let Some(gauge) = gauge {
+                if gauge.level <= 200 && group.fuel_building.is_none() {
                     group.low_fuel.push(id);
                 }
                 // The shortest remaining range determines how far this group can go.
@@ -540,7 +560,7 @@ impl Selection {
         // Keep mixed-force orders intact. For a tanker selection, name the
         // existing guard and stop bindings by the dispatch modes they set.
         if let [group] = view.groups.as_mut_slice()
-            && !group.refinery
+            && group.fuel_building.is_none()
             && group.gauge.is_some_and(|g| g.cargo)
             && view.orders.keys.contains(&Command::Stop)
             && view.orders.keys.contains(&Command::Guard)
