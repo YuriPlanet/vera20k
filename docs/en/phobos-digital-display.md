@@ -98,9 +98,11 @@ positive, matching Phobos.
 - Shield reads the Phobos shield points and type `Strength`; a broken,
   non-respawning shield draws nothing. The shield chain is compiled into every
   build and gated by the same `RuleSet::phobos()` switch as this page.
-- Ammo, Passengers, Tiberium, Occupants and Experience read the existing ammo,
-  cargo, storage, garrison and veterancy owners (`VeteranRatio * Cost`, with
-  twice that as the maximum).
+- Ammo, Passengers, Occupants and Experience read the existing ammo, cargo,
+  garrison and veterancy owners (`VeteranRatio * Cost`, with twice that as the
+  maximum). Tiberium reads each building storage slot's float amount truncated
+  toward zero (`StorageClass::GetTotalAmount` semantics) and, on units, the bale
+  count without summing each bale's value.
 - MindControl reads the capture manager's count and `MaxControlNodes`.
 - Spawns reads alive / docked / launching counts. Launching is alive minus
   docked, the Phobos `CountLaunchingSpawns` category. SpawnTimer scans the
@@ -110,8 +112,10 @@ positive, matching Phobos.
 - ROF and Reload read the rearm and ammo-reload timers. Reload falls back to
   `Reload=`/`EmptyReload=` when the timer has no duration.
 - ProduceCash, SuperWeapon, IronCurtain and FactoryProcess are building-only.
-  SuperWeapon selects `SuperWeapon`, `SuperWeapon2` or the Ares
-  `SuperWeapons=` list by `InfoIndex`, then reads the owner's charge timer.
+  SuperWeapon selects `SuperWeapon`, `SuperWeapon2` or the `SuperWeapons=` list
+  by `InfoIndex`, then reads the owner's charge timer. Phobos reads that list
+  without Ares and projects nonempty values into `AdditionalSuperWeapons` and
+  the multiplayer rules digest.
 - TemporalLife reads `WarpRemaining` from the chain head's temporal link and
   uses `Strength * 10` as the maximum.
 - `PassengerKill` reads the running `PassengerDeletion.Rate=` countdown and
@@ -138,7 +142,11 @@ every bomb-list step visits each registered object that is not in logic
 (`Ext/Scenario/Body.cpp:101-110`). UnInit, a type conversion that clears the
 behavior and a completed death remove the registration. `OnOwnerChange` latches
 death through `TechnoClass::Captured` (`Ext/House/Hooks.cpp:210-258`), and a
-transport owner change with `AllowLimboed=no` cancels it.
+transport owner change with `AllowLimboed=no` cancels it. `Passengers.SyncOwner`
+(the general key or a nullable type override) makes loaded passengers follow
+their transport's owner change, restores their recorded original owner on exit
+or transport death unless `Passengers.SyncOwner.RevertOnExit=no`, and suppresses
+`ThreatEvals_OpenToppedOwner` controlled-transport house lookups while active.
 
 `PassengerDeletion.Rate=` (`Ext/Techno/Body.Update.cpp:261-448`) runs in
 `TechnoExt::OnEarlyUpdate` before `ApplyMindControlRangeLimit`. Limbo always

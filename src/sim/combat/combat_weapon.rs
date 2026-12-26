@@ -499,12 +499,20 @@ pub fn controlled_transport_house(
     rider: &GameEntity,
 ) -> Option<InternedId> {
     let transport = entities.get(rider.passenger_role().transporter()?)?;
-    let open_topped = interner
-        .object_type(transport.type_ref(), rules)
-        .is_some_and(|obj| obj.open_topped);
-    open_topped
-        .then(|| transport.seldom.mind_control.controller())
-        .flatten()
+    let object = interner.object_type(transport.type_ref(), rules)?;
+    if !object.open_topped {
+        return None;
+    }
+    // Phobos `TechnoClass_ThreatEvals_OpenToppedOwner`
+    // (`Ext/Techno/Hooks.Transport.cpp:6-42`) skips this controlled-transport
+    // house lookup when the transport type enables `Passengers.SyncOwner`.
+    if object.passengers_sync_owner(rules) {
+        return None;
+    }
+    transport
+        .seldom
+        .mind_control
+        .controller()
         .and_then(|controller| entities.get(controller))
         .map(|controller| controller.owner())
 }

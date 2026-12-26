@@ -78,12 +78,12 @@ HealthBar.HidePips=false        ; 布尔；隐藏建筑与移动单位的血条 
 
 - Health 读取实体生命与类型的 `Strength`。`DigitalDisplay.Health.FakeAtDisguise` 在观看者与所有者不结盟时，用伪装类型的 `Strength` 替换最大值，并按比例换算当前值。
 - Shield 读取 Phobos 护盾点数与类型 `Strength`；已破碎且不会重生的护盾不绘制任何内容。护盾链在所有构建中都会编译，并与本页共用 `RuleSet::phobos()` 运行时开关。
-- Ammo、Passengers、Tiberium、Occupants 与 Experience 读取现有的弹药、货舱、储存、驻军与老兵所有者（`VeteranRatio * Cost`，最大值为其两倍）。
+- Ammo、Passengers、Occupants 与 Experience 读取现有的弹药、货舱、驻军与老兵所有者（`VeteranRatio * Cost`，最大值为其两倍）。Tiberium 对建筑读取各储存槽位的浮点储量并向零截断（`StorageClass::GetTotalAmount` 语义），对单位读取矿包数量而不累加每包价值。
 - MindControl 读取捕获管理器的计数与 `MaxControlNodes`。
 - Spawns 读取存活/停靠/发射中计数。发射中即存活减停靠，对应 Phobos 的 `CountLaunchingSpawns` 类别。SpawnTimer 扫描 `Regenerating` 槽位，取最小的非零剩余时间。
 - GattlingStage/GattlingTimer 读取共享的加特林状态与类型的 `WeaponStages` 阈值（精英时用精英阶段表）。
 - ROF 与 Reload 读取重新装填与弹药装填计时器。计时器没有时长时，Reload 回退到 `Reload=`/`EmptyReload=`。
-- ProduceCash、SuperWeapon、IronCurtain 与 FactoryProcess 仅限建筑。SuperWeapon 按 `InfoIndex` 选择 `SuperWeapon`、`SuperWeapon2` 或 Ares 的 `SuperWeapons=` 列表，然后读取所有者的充能计时器。
+- ProduceCash、SuperWeapon、IronCurtain 与 FactoryProcess 仅限建筑。SuperWeapon 按 `InfoIndex` 选择 `SuperWeapon`、`SuperWeapon2` 或 `SuperWeapons=` 列表，然后读取所有者的充能计时器；Phobos 在没有 Ares 时也会读取该列表，非空值同时进入 `AdditionalSuperWeapons` 与多人规则摘要。
 - TemporalLife 从链头的超时空链接读取 `WarpRemaining`，最大值用 `Strength * 10`。
 - `PassengerKill` 读取 `PassengerDeletion.Rate=` 的倒计时；`AutoDeath` 在倒计时运行时读取 `AutoDeath.AfterDelay=`，否则在 `AutoDeath.OnAmmoDepletion=yes` 时读取当前/最大弹药。对应链没有可显示状态时，这一行不绘制。
 
@@ -91,7 +91,7 @@ HealthBar.HidePips=false        ; 布尔；隐藏建筑与移动单位的血条 
 
 两条玩法链在所有构建中编译。它们的类型键通过 Phobos 读取器读取，因此其中任意一个键也会打开 `RuleSet::phobos()`。
 
-`AutoDeath.Behavior=`（`Ext/Techno/Body.Update.cpp:138-255`）在 `TechnoExt::OnEarlyUpdate` 中、`ApplyMindControlRangeLimit` 之后运行。判定顺序为：limbo 门控、已锁存的 `ShouldBeDead`、`AutoDeath.OnAmmoDepletion=yes` 时的空弹、正的 `AutoDeath.AfterDelay=` 倒计时，然后是 `PlayerPowerState`、`PlayerMoney.Max/Min`、`TechnosDontExist` 与 `TechnosExist`。首次访问会启动倒计时，即使更早的测试已经致死。`kill` 用 `C4Warhead` 对自己造成伤害；`sell` 走普通出售；`vanish` 从 `AutoDeath.VanishAnimation=` 随机生成一个动画后移除对象。首次成功 Unlimbo 会把带有行为的对象注册到 `ScenarioExt::AutoDeathObjects`（`Ext/House/Hooks.cpp:185-207`）；每个 BombList 步都会访问每个不在逻辑中的已注册对象（`Ext/Scenario/Body.cpp:101-110`）。UnInit、清除该行为的类型转换和完成的死亡都会移除注册。`OnOwnerChange` 通过 `TechnoClass::Captured` 锁存死亡（`Ext/House/Hooks.cpp:210-258`），运输载具换主时若 `AllowLimboed=no` 会取消该锁存。
+`AutoDeath.Behavior=`（`Ext/Techno/Body.Update.cpp:138-255`）在 `TechnoExt::OnEarlyUpdate` 中、`ApplyMindControlRangeLimit` 之后运行。判定顺序为：limbo 门控、已锁存的 `ShouldBeDead`、`AutoDeath.OnAmmoDepletion=yes` 时的空弹、正的 `AutoDeath.AfterDelay=` 倒计时，然后是 `PlayerPowerState`、`PlayerMoney.Max/Min`、`TechnosDontExist` 与 `TechnosExist`。首次访问会启动倒计时，即使更早的测试已经致死。`kill` 用 `C4Warhead` 对自己造成伤害；`sell` 走普通出售；`vanish` 从 `AutoDeath.VanishAnimation=` 随机生成一个动画后移除对象。首次成功 Unlimbo 会把带有行为的对象注册到 `ScenarioExt::AutoDeathObjects`（`Ext/House/Hooks.cpp:185-207`）；每个 BombList 步都会访问每个不在逻辑中的已注册对象（`Ext/Scenario/Body.cpp:101-110`）。UnInit、清除该行为的类型转换和完成的死亡都会移除注册。`OnOwnerChange` 通过 `TechnoClass::Captured` 锁存死亡（`Ext/House/Hooks.cpp:210-258`），运输载具换主时若 `AllowLimboed=no` 会取消该锁存。`Passengers.SyncOwner`（全局键或可空类型覆盖）让已装载乘客跟随运输载具换主，在离舱或运输载具死亡时恢复记录的原所有者（`Passengers.SyncOwner.RevertOnExit=no` 除外），生效期间跳过 `ThreatEvals_OpenToppedOwner` 对受控运输载具房屋的查询。
 
 `PassengerDeletion.Rate=`（`Ext/Techno/Body.Update.cpp:261-448`）在 `TechnoExt::OnEarlyUpdate` 中、`ApplyMindControlRangeLimit` 之前运行。limbo 总是暂停倒计时；停用与 EMP 也会暂停，除非 `PassengerDeletion.UnderEMP=yes`。倒计时完成后会按货舱顺序断开最后一个合格乘客，播放 `ReportSound=`、生成 `Anim=`、按 `Soylent` 退款并重新选择炮手。`Rate.SizeMultiply` 把乘客 `Size` 四舍五入到整数；`UseCostAsRate` 使用 `Cost * CostMultiplier`，并由 `CostRateCap` 封顶。
 
