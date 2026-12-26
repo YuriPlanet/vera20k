@@ -776,11 +776,10 @@ impl ObjectType {
             aibuild_limit: crate::rules::npatch_switch::npatch_read(|| {
                 section.read_int("AIBuildLimit", i32::MAX)
             }),
-            forbid_parallel_ai_queues:
-                crate::rules::phobos_parallel_ai_queues::read_forbid_flag(
-                    section,
-                    "ForbidParallelAIQueues",
-                ),
+            forbid_parallel_ai_queues: crate::rules::phobos_parallel_ai_queues::read_forbid_flag(
+                section,
+                "ForbidParallelAIQueues",
+            ),
             // TechnoTypeExt::ExtData::LoadFromINIFile (src/Ext/TechnoType/Body.cpp).
             target_zone_scan_type: crate::rules::phobos_switch::phobos_read(|| {
                 TargetZoneScanType::read_ini(section)
@@ -1983,6 +1982,9 @@ impl ObjectType {
             // Retained per-pass flag/table from the ordered Rules owner.
             is_gattling: false,
             gattling_stages: Default::default(),
+            phobos_rate_down: crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::phobos_rate_down::PhobosRateDown::read(section)
+            }),
             turret_count: 0,
             has_turret_tooltips: section.read_bool("HasTurretTooltips", false),
             drainable: section.read_bool("Drainable", false),

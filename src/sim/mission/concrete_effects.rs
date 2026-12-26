@@ -581,6 +581,13 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             self.rules.ares_form(),
             self.rules.keeps_interrupted_burst(),
         ) {
+            // Phobos `0x6FCF3E`: `UpdateGattlingRateDownReset` runs right
+            // after the target store, before the spawn-manager clear.
+            sim.apply_rate_down_target_reset(
+                prepared.receiver,
+                self.rules,
+                &mut self.frame_effects,
+            );
             // `0x006FCF38..0x006FCF4E`: a stored NULL target reaches
             // SpawnManagerClass::SetTarget (`0x006B7B90`), dropping only its
             // queued retarget. The world-owned manager applies that write.

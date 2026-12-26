@@ -351,6 +351,7 @@ impl Simulation {
                 .unwrap();
             let note = entity.note_names();
             attack_target.set(None, note);
+            self.apply_rate_down_target_reset(id, rules, &mut ctx.effects);
             if let Some(event) = ModuleEvent::target_changed(
                 &self.trigger_runtime,
                 &self.substrate.entities,
@@ -378,6 +379,7 @@ impl Simulation {
                 let note = entity.note_names();
                 attack_target.set(target, note);
             }
+            self.apply_rate_down_target_reset(id, rules, &mut ctx.effects);
             if let Some(event) = ModuleEvent::target_changed(
                 &self.trigger_runtime,
                 &self.substrate.entities,

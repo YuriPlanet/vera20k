@@ -1268,6 +1268,24 @@ const HISTORY: &[Writer] = &[
             Fields("WeaponOffsets", &["burst_flhs", "elite_burst_flhs"]),
         ],
     },
+    // Phobos extended Gattling rate-down decay state: accumulated ticks,
+    // whether the first Delay wait finished, and the last reset target id.
+    // Older saves had no Phobos decay state.
+    Writer {
+        layout: 0xBF7E_BF03,
+        after: &[0x8FD1_415D],
+        adds: &[
+            Fields(
+                "GattlingState",
+                &["rate_down_accumulated", "rate_down_should_update"],
+            ),
+            Filled(
+                "GattlingState",
+                "rate_down_last_target",
+                &[0xFF, 0xFF, 0xFF, 0xFF],
+            ),
+        ],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

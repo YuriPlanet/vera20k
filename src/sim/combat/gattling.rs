@@ -112,8 +112,6 @@ pub(crate) fn unit_fire_tail(outcome: UnitFireOutcome) -> StageCall {
     }
 }
 
-
-
 /// Whether the unit update advances `+0x148`, the turret animation counter
 /// (`0x007370D5`, `0x007370F2`, `0x0073713A`): a gattling type while its
 /// value is positive after the tail, any other type on OK and REARM.
@@ -416,6 +414,72 @@ impl crate::sim::world::Simulation {
             frame_effects,
         )
     }
+
+    /// Phobos `TechnoExt::UpdateGattlingRateDownReset`
+    /// (`Ext/Techno/Hooks.cpp` at `SetTarget 0x6FCF3E` and the bare attack-move
+    /// writes `0x4DF3D3`/`0x4DF46A`/`0x4DF4A5`). Called after a target store:
+    /// when `RateDown.Reset=yes` and the target is absent or changed, the
+    /// Gattling value and stage reset, and a previously non-zero stage runs
+    /// `GattlingRateDown(0)` through the production update path.
+    pub(crate) fn apply_rate_down_target_reset(
+        &mut self,
+        id: u64,
+        rules: &crate::rules::ruleset::RuleSet,
+        frame_effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) {
+        if !rules.phobos() {
+            return;
+        }
+        let Some(entity) = self.substrate.entities.get(id) else {
+            return;
+        };
+        let Some(obj) = self.interner.object_type(entity.type_ref(), rules) else {
+            return;
+        };
+        if !obj.is_gattling || !obj.phobos_rate_down.reset {
+            return;
+        }
+        let settings = obj.phobos_rate_down;
+        let target_unique = match self.substrate.entities.attack_target_of(id) {
+            Some(crate::sim::combat::TargetKind::Entity(target)) => self
+                .substrate
+                .entities
+                .get(target)
+                .map(|target| target.native_unique_id() as u32)
+                .or_else(|| {
+                    self.terrain_objects
+                        .get(target)
+                        .and_then(|target| target.native_unique_id())
+                        .map(|unique| unique as u32)
+                }),
+            // RESIDUAL: Ground-targeted Cell targets carry map coordinates
+            // rather than an AbstractClass UniqueID, so they currently read
+            // as "no target" and always take the reset branch.
+            _ => None,
+        };
+        let mut state = *entity.gattling();
+        let old_stage_nonzero = state.reset_rate_down(&settings, target_unique);
+        if let Some(entity) = self.substrate.entities.get_mut(id) {
+            entity.set_gattling(state);
+        }
+        if old_stage_nonzero {
+            gattling_update(
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.sound_events,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                &self.super_weapons,
+                id,
+                rules,
+                0,
+                frame_effects,
+            );
+        }
+    }
 }
 
 /// `UpdateGattlingStage(ticks)` on one techno.
@@ -441,31 +505,54 @@ pub(crate) fn gattling_update(
         return;
     };
     let elite = is_elite(entity);
+    let ammo = entity.ammo_current();
     let mut state = *entity.gattling();
-    state.update(&obj.gattling_stages, elite, ticks, || {
-        // Update70E013 reaches Release406060 before latch/value writes,
-        // including an already cleared handle. The sound owner validates
-        // Type0/stale handles. Source: gattling_loop.json's Unit release.
-        sounds.emit(crate::sim::world::SimSoundEvent::GattlingLoopRelease {
-            owner: gattling_sound_owner(id),
+    let settings = obj.phobos_rate_down;
+    if rules.phobos() {
+        state.update_phobos(&obj.gattling_stages, elite, ticks, &settings, ammo, || {
+            sounds.emit(crate::sim::world::SimSoundEvent::GattlingLoopRelease {
+                owner: gattling_sound_owner(id),
+            });
+            frame_effects.flush_sound(
+                || {
+                    client_world(
+                        session,
+                        interner,
+                        houses,
+                        alliances,
+                        fog,
+                        terrain,
+                        &*entities,
+                        &*sounds,
+                        super_weapons,
+                    )
+                },
+                rules,
+            );
         });
-        frame_effects.flush_sound(
-            || {
-                client_world(
-                    session,
-                    interner,
-                    houses,
-                    alliances,
-                    fog,
-                    terrain,
-                    &*entities,
-                    &*sounds,
-                    super_weapons,
-                )
-            },
-            rules,
-        );
-    });
+    } else {
+        state.update(&obj.gattling_stages, elite, ticks, || {
+            sounds.emit(crate::sim::world::SimSoundEvent::GattlingLoopRelease {
+                owner: gattling_sound_owner(id),
+            });
+            frame_effects.flush_sound(
+                || {
+                    client_world(
+                        session,
+                        interner,
+                        houses,
+                        alliances,
+                        fog,
+                        terrain,
+                        &*entities,
+                        &*sounds,
+                        super_weapons,
+                    )
+                },
+                rules,
+            );
+        });
+    }
     if let Some(entity) = entities.get_mut(id) {
         entity.set_gattling(state);
     }
@@ -542,6 +629,9 @@ pub(crate) fn gattling_limbo(
     }
 }
 
+#[cfg(all(test, tests_sim_combat_d_z))]
+#[path = "gattling_rate_down_tests.rs"]
+mod rate_down_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 #[path = "gattling_tests.rs"]
 mod tests;

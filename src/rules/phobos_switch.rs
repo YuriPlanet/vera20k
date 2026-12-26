@@ -215,7 +215,9 @@
 //! and the Temporal/Psychedelic options (`[CombatDamage] Temporal.ApplyVersus`,
 //! `Temporal.ApplyMultiplier` and `Psychedelic.StackingMode`, and a
 //! WarheadType's `Temporal.ApplyVersus`, `Temporal.ApplyMultiplier` and
-//! `Psychedelic.StackingMode`). Phobos also reads the Ares-owned
+//! `Psychedelic.StackingMode`), and the extended Gattling rate-down keys (a
+//! TechnoType's `RateDown.Delay`, `RateDown.Reset`, `RateDown.Cover.Value` and
+//! `RateDown.Cover.AmmoBelow`). Phobos also reads the Ares-owned
 //! `Damage.Deployed` through its own parser for Temporal helpers; that read is
 //! kept out of the switch recorder so the Ares key still belongs to Ares.
 //! Phobos also turns on from the mind-control threat delay (`[General]` and a

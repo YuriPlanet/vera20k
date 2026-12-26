@@ -595,6 +595,27 @@ impl RuleSet {
                     .collect::<BTreeMap<_, _>>()
                     .hash(&mut hasher);
             }
+            // Phobos extended Gattling rate-down keys change decay delay,
+            // target-change reset and low-ammo decay. Fold them only when a
+            // type authors a non-default value, so an unused game keeps its
+            // old hash.
+            let rate_down_changed = self
+                .object_list
+                .iter()
+                .any(|object| object.phobos_rate_down != Default::default());
+            if rate_down_changed {
+                b"phobos-rate-down-v1".hash(&mut hasher);
+                self.object_list
+                    .iter()
+                    .map(|object| {
+                        (
+                            (object.category, object.id.to_ascii_uppercase()),
+                            object.phobos_rate_down,
+                        )
+                    })
+                    .collect::<BTreeMap<_, _>>()
+                    .hash(&mut hasher);
+            }
             // Phobos factory restrictions change production cost, refunds and
             // the MultipleFactory count. Fold them only when a type authors one,
             // so an unused game keeps its old hash.
@@ -1560,11 +1581,13 @@ impl RuleSet {
         // Kratos AircraftAttitude changes simulation pitch and spawn child
         // facings; customized aircraft settings join the digest while Kratos
         // plays so default rules keep their old identity.
-        if self.kratos() && self.object_list.iter().any(|object| {
-            object.category == ObjectCategory::Aircraft
+        if self.kratos()
+            && self.object_list.iter().any(|object| {
+                object.category == ObjectCategory::Aircraft
                 && *object.kratos_aircraft_attitude()
                     != crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeData::default()
-        }) {
+            })
+        {
             b"kratos-aircraft-attitude-v1".hash(&mut hasher);
             self.object_list
                 .iter()
@@ -3954,13 +3977,16 @@ impl RuleSet {
     /// `Lightning.CloudHeight` is negative.
     fn lightning_bolt_height_anims(&self) -> impl Iterator<Item = &str> {
         let general = self.general.weather_con_bolts.first().map(String::as_str);
-        let per_weapon = self.ares_super_weapon_metadata.values().filter_map(|metadata| {
-            let lightning = metadata.launch().lightning();
-            if lightning.cloud_height >= 0 {
-                return None;
-            }
-            lightning.bolts.as_deref()?.first().map(String::as_str)
-        });
+        let per_weapon = self
+            .ares_super_weapon_metadata
+            .values()
+            .filter_map(|metadata| {
+                let lightning = metadata.launch().lightning();
+                if lightning.cloud_height >= 0 {
+                    return None;
+                }
+                lightning.bolts.as_deref()?.first().map(String::as_str)
+            });
         general.into_iter().chain(per_weapon)
     }
 

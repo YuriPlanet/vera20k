@@ -2067,8 +2067,14 @@ pub fn gattling_idle(
         let since = now.wrapping_sub(last_fire_frame as i32);
         if since > rules.general.guard_area_targeting_delay.wrapping_add(5) {
             let elite = is_elite(entity);
+            let ammo = entity.ammo_current();
             let mut gattling = *entity.gattling();
-            gattling.idle_decay(&obj.gattling_stages, elite);
+            if rules.phobos() {
+                let settings = obj.phobos_rate_down;
+                gattling.idle_decay_phobos(&obj.gattling_stages, elite, &settings, ammo);
+            } else {
+                gattling.idle_decay(&obj.gattling_stages, elite);
+            }
             entity.set_gattling(gattling);
         }
         if entity.gattling().value() > 0 {
