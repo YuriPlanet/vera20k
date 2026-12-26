@@ -13,13 +13,18 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def send(self,code,obj,raw=None,headers=None):
         data=raw if raw is not None else json.dumps(obj,separators=(",",":")).encode()
-        self.send_response(code)
-        self.send_header("Content-Type","application/json")
-        self.send_header("Content-Length",str(len(data)))
-        for k,v in (headers or {}).items(): self.send_header(k,v)
-        self.end_headers()
-        try: self.wfile.write(data)
-        except (BrokenPipeError,ConnectionResetError,OSError): pass
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type","application/json")
+            self.send_header("Content-Length",str(len(data)))
+            for k,v in (headers or {}).items(): self.send_header(k,v)
+            self.end_headers()
+            self.wfile.write(data)
+        except ConnectionError:
+            # A timed-out Adapter may close before headers are flushed,
+            # not just during the body write (Windows WSAECONNRESET).
+            # This is a transport disconnect, not invalid model context.
+            self.close_connection=True
     def do_POST(self):
         s=self.server
         if self.path!="/decision":
