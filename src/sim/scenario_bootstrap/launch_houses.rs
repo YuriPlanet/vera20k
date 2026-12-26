@@ -137,6 +137,7 @@ pub struct MatchLaunchDescriptor {
     control_grants: Vec<crate::sim::control_authority::ControlGrant>,
     personal_rules: Option<crate::rules::personal_rules::PersonalRules>,
     network_start: Option<MatchNetworkStart>,
+    continuation_locals: Option<crate::sim::trigger_runtime::RetainedLocalVariables>,
     /// Older recordings assigned every base its ID before creating support units.
     legacy_base_order: bool,
     /// WOL Quick Co-op (`[0xA8B244] == 2`) at scenario load: the start
@@ -218,9 +219,24 @@ impl MatchLaunchDescriptor {
             control_grants: Vec::new(),
             personal_rules: None,
             network_start: None,
+            continuation_locals: None,
             legacy_base_order: false,
             quick_coop_starts: false,
         })
+    }
+
+    /// The previous LAN mission's local flags, before the incoming map applies
+    /// explicit assignments. Live starts and independent playback use one path.
+    pub fn with_continuation_locals(
+        mut self,
+        locals: Option<crate::sim::trigger_runtime::RetainedLocalVariables>,
+    ) -> Self {
+        self.continuation_locals = locals;
+        self
+    }
+
+    pub fn continuation_locals(&self) -> Option<crate::sim::trigger_runtime::RetainedLocalVariables> {
+        self.continuation_locals.clone()
     }
 
     /// Use admitted custom rules while constructing and running the world.

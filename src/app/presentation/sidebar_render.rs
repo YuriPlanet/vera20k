@@ -1231,7 +1231,7 @@ pub(crate) fn minimap_shown(presentation: &MatchPresentationState) -> bool {
 
 /// Whether the cursor is over the radar's map gadget (`0x00B04A10`): the
 /// aperture, online or not. [`is_cursor_over_minimap`] is its image.
-pub(crate) fn is_cursor_over_radar_gadget(
+pub fn is_cursor_over_radar_gadget(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,

@@ -334,6 +334,18 @@ fn keep(at: (i32, i32), size: (i32, i32)) -> Keep {
 // ---------------------------------------------------------------- scenarios
 
 #[test]
+fn a_raid_at_the_lab_outweighs_room_for_walls_and_three_towers() {
+    let scene = Scene {
+        defenses: vec![(31, 23), (32, 22), (33, 24)],
+        raids: vec![(31, 23)],
+        ..plain_scene()
+    };
+    let exposed = score(&scene, (30, 22), (3, 3), true);
+    let sheltered = score(&scene, (30, 36), (3, 3), false);
+    assert!(sheltered > exposed);
+}
+
+#[test]
 fn vera_ai_puts_its_battle_lab_on_the_far_side_of_its_base_from_the_enemy() {
     let rules = tech_rules();
     let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 0);

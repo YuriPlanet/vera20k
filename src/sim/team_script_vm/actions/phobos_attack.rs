@@ -32,14 +32,15 @@ pub(crate) struct AttackProfile {
     random: bool,
 }
 
-/// Phobos' `[ScriptTypes]` action IDs this module owns: its attack actions
-/// 10000..=10017, its move actions 10050..=10061, the `WaitIfNoTarget` setup
+/// Phobos' `[ScriptTypes]` action IDs this module owns: its ammo wait
+/// 73/10101, its attack actions 10000..=10017, its move actions 10050..=10061,
+/// the `WaitIfNoTarget` setup
 /// action 12000, the move tuners 12001/12002, and the global
 /// `OnlyTargetHouseEnemy` force action 14004.
 pub(super) const fn is_phobos_script_action(action_id: i32) -> bool {
     is_phobos_attack(action_id)
         || super::phobos_move::is_phobos_move(action_id)
-        || matches!(action_id, 12000..=12002 | 14004)
+        || matches!(action_id, 73 | 10101 | 12000..=12002 | 14004)
 }
 
 /// Phobos' `[ScriptTypes]` action IDs 10000..=10017. The values are the

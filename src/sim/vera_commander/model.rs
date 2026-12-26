@@ -1273,7 +1273,7 @@ impl Profiles {
                     aa_defense_plan_indices.push(plan_idx);
                 }
             }
-            if building.ore_purifier || building.factory_plant {
+            if building.ore_purifier || building.factory_plant || building.cloning {
                 econ_multiplier_plan_indices.push(plan_idx);
             }
             if let Some(sw) = building

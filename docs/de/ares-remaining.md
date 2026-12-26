@@ -75,7 +75,6 @@ Offen: ein Paar, dessen zwei Typen sich in TurretCount oder IsGattling untersche
 - Das Ares-Kampagnenmenü (uimd.ini `[UISettings]` `CampaignList`, `Campaign1`..`Campaign4`, die Kampagnenschlüssel `DebugOnly`/`HoverSound`/`Summary`) und unbegrenzte Spielerfarben (`[Colors] Count` über 8). Die Standardeinstellungen von Ares stimmen mit der Engine überein. Siehe [ares-sidebar-ui-hooks.md](ares-sidebar-ui-hooks.md).
 - Ares' MapSnapshot-Tastaturbefehl (Hook `0x533058`); FPSCounter, TogglePower und die Debug-Befehle befinden sich in [ares-commands.md](ares-commands.md).
 - Die Front-End-Hooks gehören zu den unberührten unten: die Skirmish-MultiEngineer-Option und die uimd.ini-Einstellungen. Die DLL-Installation (Prüfsummen, Speicherstrom, Kopierschutz, Protokoll, Swizzling, Start und Befehlszeile) befindet sich in [ares-skipped-hooks.md](ares-skipped-hooks.md).
-- Overlay-Radarfarben (OverlayTypeClass_GetRadarColor, `1006ACC0`, Hook `0x5FED00`): Ares gibt das `RadarColor`-Feld des OverlayType zurück, in dem VERA die SHP-Frame-Header-Farbe für die Kartenvorschau liest. Der Rest von `Misc/RMG.cpp` befindet sich in [ares-rmg.md](ares-rmg.md).
 
 ## So geht es weiter
 

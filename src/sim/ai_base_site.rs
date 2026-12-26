@@ -128,7 +128,10 @@ pub(crate) enum SiteKey<'a> {
         argument: i32,
     },
     /// Known land approaches for a commander's ground defenses.
-    Approach { gates: &'a [(u16, u16)], grid: Option<&'a CoverageGrid> },
+    Approach {
+        gates: &'a [(u16, u16)],
+        grid: Option<&'a CoverageGrid>,
+    },
     /// The inner-base key (`0x00506329..0x0050640D`), which an inner-base
     /// type takes in place of the caller's key, with the GetCoords (Cell
     /// vt+0x48) of the house's base-or-starting cell (`0x0050DEF0`), or
@@ -142,19 +145,54 @@ impl SiteKey<'_> {
             Self::Approach { gates, grid } => {
                 // Penalize already covered cells, but keep a tower near
                 // a real approach rather than filling the rear quadrant.
-                let nearest = gates.iter().map(|&(x, y)| {
-                    let dx = i64::from(cell.0) - i64::from(x);
-                    let dy = i64::from(cell.1) - i64::from(y);
-                    dx * dx + dy * dy
-                }).min().unwrap_or(0);
-                let cover = grid.map_or(0, |g| g.key(0, cell, center, -1).clamp(0, 8_000_000) / 128_000);
-                (nearest.min(1_000_000) as i32 + cover).saturating_mul(1024).saturating_add(index)
+                let nearest = gates
+                    .iter()
+                    .map(|&(x, y)| {
+                        let dx = i64::from(cell.0) - i64::from(x);
+                        let dy = i64::from(cell.1) - i64::from(y);
+                        dx * dx + dy * dy
+                    })
+                    .min()
+                    .unwrap_or(0);
+                let cover = grid.map_or(0, |g| g.value_at(cell).clamp(0, 62));
+                (nearest.min(1_000_000) as i32 + cover)
+                    .saturating_mul(1024)
+                    .saturating_add(index)
             }
             Self::Ordinary => ordinary_key(index, cell, center),
             Self::Defense { grid, argument } => grid.key(index, cell, center, argument),
             Self::InnerBase { base } => inner_base_key(index, cell, base),
         }
     }
+}
+
+/// Inner-base placement has priority over the commander's preference
+/// for covering known approaches. Pure anti-air towers keep the caller's key.
+fn placement_key<'a>(
+    key: SiteKey<'a>,
+    rules: &RuleSet,
+    ty: &ObjectType,
+    house: &'a crate::sim::house_state::HouseState,
+    terrain: Option<&ResolvedTerrainGrid>,
+) -> SiteKey<'a> {
+    if let Some(base) = inner_base(rules, ty, house, terrain) {
+        return SiteKey::InnerBase { base };
+    }
+    if ty.is_base_defense
+        && (ty.anti_armor_value > 0 || ty.anti_infantry_value > 0)
+        && house.commander_caps_towers(rules)
+        && let Some(state) = house.vera_commander()
+        && !state.army.gates.is_empty()
+    {
+        return SiteKey::Approach {
+            gates: &state.army.gates,
+            grid: match key {
+                SiteKey::Defense { grid, .. } => Some(grid),
+                _ => None,
+            },
+        };
+    }
+    key
 }
 
 /// The House and BuildingType inputs of one ordinary search.
@@ -251,19 +289,7 @@ pub(crate) fn find_base_building_site(
         .map(|&packed| unpack_base_plan_cell(packed))
         .collect();
     let (width, height) = foundation_size(ty);
-    let key = if ty.is_base_defense && (ty.anti_armor_value > 0 || ty.anti_infantry_value > 0)
-        && house.commander_caps_towers(rules)
-        && let Some(state) = house.vera_commander()
-        && !state.army.gates.is_empty()
-    {
-        let grid = match key {
-            SiteKey::Defense { grid, .. } => Some(grid),
-            _ => None,
-        };
-        SiteKey::Approach { gates: &state.army.gates, grid }
-    } else {
-        inner_base(rules, ty, house, terrain).map_or(key, |base| SiteKey::InnerBase { base })
-    };
+    let key = placement_key(key, rules, ty, house, terrain);
     let center = if ty.refinery
         && house.commander_expands_bases(rules)
         && house.build_const_order().len() > 1
