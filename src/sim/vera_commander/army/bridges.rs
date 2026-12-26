@@ -353,6 +353,8 @@ pub(super) fn engineers(
         tech_candidates.sort_by_key(|tech| {
             (
                 current_trip != Some(tech.0),
+                !(tuning.next_gen && distance_sq(tech.1, engineer.cell) <= 96 * 96
+                    && super::super::tech_power(sim, rules, tech.0)),
                 distance_sq(tech.1, engineer.cell),
                 tech.0,
             )

@@ -2337,7 +2337,7 @@ fn engineers_single_claim_tech_shun_stalled_and_fallback_to_repair_or_base() {
     let rules = RuleSet::from_ini(&clear_ground_ini(
         "[Countries]\n0=Americans\n1=Russians\n\
          [InfantryTypes]\n0=ENGINEER\n\
-         [BuildingTypes]\n0=GAPOWR\n1=GAREFN\n2=CAOILD\n\
+         [BuildingTypes]\n0=GAPOWR\n1=GAREFN\n2=CAOILD\n3=CAAIRP\n[CAAIRP]\nStrength=1000\nCapturable=yes\nNeedsEngineer=yes\nSuperWeapon=ParaDropSpecial\n[SuperWeaponTypes]\n0=ParaDropSpecial\n[ParaDropSpecial]\nType=ParaDrop\n\
          [ENGINEER]\nStrength=75\nCost=500\nSpeed=4\nEngineer=yes\n\
          [GAPOWR]\nStrength=750\nCost=800\nRepairable=yes\n\
          [GAREFN]\nStrength=1000\nCost=2000\nRepairable=yes\n\
@@ -2385,6 +2385,18 @@ fn engineers_single_claim_tech_shun_stalled_and_fallback_to_repair_or_base() {
     view.base_center = (10, 10);
     view.map_size = (64, 64);
     view.tech = vec![(oil_id, (22, 10))];
+    // A fresh engineer takes the farther airport before the closer oil.
+    let airport = sim.spawn_object("CAAIRP", "Russians", 35, 10, 0, &rules).unwrap();
+    view.tech.push((airport, (35, 10)));
+    let mut early = ArmyState::default();
+    bridges::engineers(
+        &sim, &rules, &profiles, &view,
+        &BrainTuning { next_gen: true, smart_macro: true, ..Default::default() },
+        &mut early, &mut Orders::new(view.owner, 200, 200), None, None,
+        &Default::default(), &mut Vec::new(),
+    );
+    assert_eq!(early.hut_trips[&1].hut, airport);
+    view.tech.pop();
     let dangers = route::Dangers::new(&view, &Memory::default(), &profiles, &[]);
 
     bridges::engineers(
