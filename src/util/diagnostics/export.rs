@@ -701,7 +701,7 @@ fn collect_crash_tree(
             .and_then(|name| name.to_str())
             .unwrap_or_default()
             .to_owned();
-        let rank = if name == "minidump.dmp" {
+        let rank = if crate::util::crash::is_primary_crash_dump(&name) {
             0
         } else if name.starts_with("hang-") && name.ends_with(".dmp") {
             1
@@ -2042,6 +2042,38 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         assert!(
             !writer.files.contains_key("crashes/run-hang/hang-1.dmp"),
             "a real crash dump must be kept before optional hang dumps"
+        );
+        assert!(writer.omitted_count > 0);
+    }
+
+    #[test]
+    fn fallback_minidump_is_kept_before_hang_dumps_in_same_run() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let log_dir = temp.path().join("logs");
+        let dir = log_dir.join("crashes/run-hang");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("report.txt"), "0123456789").unwrap();
+        std::fs::write(dir.join("minidump-fallback.dmp"), [7u8; 60]).unwrap();
+        std::fs::write(dir.join("hang-1.dmp"), [7u8; 60]).unwrap();
+        let mut writer = PackageWriter {
+            root: temp.path().join("pkg"),
+            home: None,
+            files: BTreeMap::new(),
+            bytes: 0,
+            limit: 75,
+            omitted: Vec::new(),
+            omitted_count: 0,
+        };
+        collect_crashes(&log_dir, &mut writer, ExportOptions::default()).unwrap();
+        assert!(writer.files.contains_key("crashes/run-hang/report.txt"));
+        assert!(
+            writer
+                .files
+                .contains_key("crashes/run-hang/minidump-fallback.dmp")
+        );
+        assert!(
+            !writer.files.contains_key("crashes/run-hang/hang-1.dmp"),
+            "a primary timeout fallback dump must be kept before optional hang dumps"
         );
         assert!(writer.omitted_count > 0);
     }

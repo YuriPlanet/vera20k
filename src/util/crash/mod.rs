@@ -80,6 +80,20 @@ pub const KEPT_CRASH_DIRS: usize = 10;
 pub const MAX_CRASH_BYTES: u64 = 200 * 1024 * 1024;
 /// Size cap for a single minidump file.
 pub const MAX_MINIDUMP_BYTES: u64 = 64 * 1024 * 1024;
+/// Helper-owned crash dump target and the in-process fallback written after a
+/// helper timeout. The fallback uses a separate file so a late helper rename
+/// can never overwrite a dump the crashing process has already published.
+pub(crate) const MINIDUMP_HELPER_NAME: &str = "minidump.dmp";
+pub(crate) const MINIDUMP_FALLBACK_NAME: &str = "minidump-fallback.dmp";
+
+/// Whether a dump file is the primary crash dump. History summaries,
+/// diagnostics export and `--crash-summary` share this ordering so a fallback
+/// dump always outranks optional hang dumps. Dumps written at crash time may
+/// omit the exception stream; the fault recorded in `report.txt` is their hint.
+pub(crate) fn is_primary_crash_dump(name: &str) -> bool {
+    matches!(name, MINIDUMP_HELPER_NAME | MINIDUMP_FALLBACK_NAME)
+}
+
 /// Helper- and capture-owned crash directories older than this are removed by
 /// a later main-game or capture start. They never count toward the main game's
 /// crash count or size limits.
@@ -1222,10 +1236,10 @@ fn replay_relative_reference(path: &Path, game_root: &Path) -> Option<String> {
     Some(reference)
 }
 
-/// Append the replay line to an existing run report. The live report is
-/// append-only (like `status=running` -> `status=crash`), so a crash handler
-/// appending to the same file cannot race a rewrite; readers use the last
-/// `replay=` line.
+/// Append the replay status line to an existing run report. Replay export
+/// reads the path from the separate `replay.txt` reference; this line only
+/// records that a replay was saved, and a later clean-exit or panic rewrite
+/// replaces it with the report's current `replay=` state.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 fn append_replay_recorded_to_report(crash_dir: &Path) {
     let Ok(mut file) = OpenOptions::new()

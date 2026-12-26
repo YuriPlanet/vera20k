@@ -7,6 +7,8 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use super::is_primary_crash_dump;
+
 const DEFAULT_LIMIT: usize = 10;
 const MAX_LIMIT: usize = 100;
 const MAX_TEXT_BYTES: u64 = 256 * 1024;
@@ -124,7 +126,7 @@ fn read_preview(path: &Path) -> String {
 /// Prefer the crash dump; among hang dumps choose the highest numeric sequence
 /// instead of depending on `read_dir` order.
 fn dump_rank(name: &str) -> (u8, u64) {
-    if name == "minidump.dmp" {
+    if is_primary_crash_dump(name) {
         return (2, 0);
     }
     if let Some(sequence) = name
@@ -564,6 +566,32 @@ mod tests {
         let entries = collect(&root).unwrap();
         assert_eq!(entries[0].dump_file.as_deref(), Some("minidump.dmp"));
         assert_eq!(entries[0].dump_bytes, 444);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn timeout_fallback_dump_outranks_hang_dumps_in_history() {
+        let root = fixture_root("fallback-dump");
+        let run = root.join("ra2-20261225T080000Z-9");
+        write(
+            &run.join("report.txt"),
+            "started_at=2026-12-25T08:00:00Z\nstatus=crash\nevent=native-crash code=0xc0000005 addr=0x1234 tid=42\n",
+        );
+        write(
+            &run.join("hang-1.txt"),
+            "status=hang\nevent=main-loop-stall\n",
+        );
+        fs::write(run.join("hang-1.dmp"), vec![0u8; 128]).unwrap();
+        fs::write(run.join("minidump-fallback.dmp"), vec![0u8; 256]).unwrap();
+
+        let entries = collect(&root).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].kind, "crash");
+        assert_eq!(
+            entries[0].dump_file.as_deref(),
+            Some("minidump-fallback.dmp")
+        );
+        assert_eq!(entries[0].dump_bytes, 256);
         let _ = fs::remove_dir_all(&root);
     }
 

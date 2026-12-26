@@ -8,6 +8,8 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use super::is_primary_crash_dump;
+
 const MDMP_SIGNATURE: u32 = 0x504d_444d;
 const STREAM_MODULE_LIST: u32 = 4;
 const STREAM_MEMORY_LIST: u32 = 5;
@@ -85,13 +87,6 @@ pub fn summarize_path(path: &Path) -> Result<String, String> {
     } else {
         Err(format!("crash path does not exist: {}", path.display()))
     }
-}
-
-/// Crash dumps written at crash time (by the helper or by the crashing
-/// process after a helper timeout) may omit the exception stream; the fault
-/// recorded in `report.txt` is their hint.
-fn is_primary_crash_dump(name: &str) -> bool {
-    matches!(name, "minidump.dmp" | "minidump-fallback.dmp")
 }
 
 fn summarize_directory(dir: &Path) -> Result<String, String> {

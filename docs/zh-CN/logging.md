@@ -226,8 +226,8 @@ minidump）、环境信息、`VERA.INI` 中选定的图形/音频/
 后面）。游戏每次保存 replay 时会把相对游戏根目录的路径（例如
 `replays/recent/.../match.json.gz` 或 `replays/replay_...json`）写入
 `logs/replay.txt` 和当前崩溃目录的 `replay.txt`，并向本次运行的 `report.txt`
-追加 `replay=recorded (see replay.txt)`，覆盖先前的 `replay=none recorded yet`
-（读取时以最后一条 `replay=` 为准）。只有指定 `--include-replay`
+追加 `replay=recorded (see replay.txt)` 作为状态提示；实际导出读取的是独立的
+`replay.txt` 中的路径，而不是 `report.txt`。只有指定 `--include-replay`
 才复制 replay 文件，并且同样受该上限约束；否则只保留该引用。导出只接受位于游戏
 自身 `replays/` 目录内的引用，拒绝绝对路径、`..`、符号链接和非 replay 后缀。
 `--no-dumps` 会省略二进制 minidump 与卡死转储，但仍保留文本

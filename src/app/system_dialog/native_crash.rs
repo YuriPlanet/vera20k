@@ -684,8 +684,7 @@ impl DialogState {
         let Some(action) = self
             .layout
             .as_ref()
-            .and_then(|layout| layout.buttons.get(index))
-            .map(|button| button.action)
+            .and_then(|layout| enabled_button_action(layout, index))
         else {
             return;
         };
@@ -1152,6 +1151,33 @@ fn hit_button(layout: &Layout, x: f32, y: f32) -> Option<usize> {
         .buttons
         .iter()
         .position(|button| !button.disabled && button.rect.contains(x, y))
+}
+
+fn enabled_button_action(layout: &Layout, index: usize) -> Option<Action> {
+    layout
+        .buttons
+        .get(index)
+        .filter(|button| !button.disabled)
+        .map(|button| button.action)
+}
+
+fn next_enabled_focus(layout: &Layout, focus: usize, forward: bool) -> usize {
+    let count = layout.buttons.len();
+    if count == 0 {
+        return 0;
+    }
+    let mut index = focus.min(count - 1);
+    for _ in 0..count {
+        index = if forward {
+            (index + 1) % count
+        } else {
+            (index + count - 1) % count
+        };
+        if !layout.buttons[index].disabled {
+            return index;
+        }
+    }
+    focus.min(count - 1)
 }
 
 fn draw_button(
@@ -1870,12 +1896,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
             match key {
                 VK_TAB => {
                     let backwards = unsafe { GetKeyState(VK_SHIFT) } < 0;
-                    let focus = state.focus.min(count - 1);
-                    state.focus = if backwards {
-                        (focus + count - 1) % count
-                    } else {
-                        (focus + 1) % count
-                    };
+                    state.focus = state.layout.as_ref().map_or(state.focus, |layout| {
+                        next_enabled_focus(layout, state.focus, !backwards)
+                    });
                     state.keyboard_focus = true;
                     state.hover = None;
                     state.pressed = None;
@@ -1885,12 +1908,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
                     0
                 }
                 VK_LEFT | VK_RIGHT => {
-                    let focus = state.focus.min(count - 1);
-                    state.focus = if key == VK_LEFT {
-                        (focus + count - 1) % count
-                    } else {
-                        (focus + 1) % count
-                    };
+                    state.focus = state.layout.as_ref().map_or(state.focus, |layout| {
+                        next_enabled_focus(layout, state.focus, key == VK_RIGHT)
+                    });
                     state.keyboard_focus = true;
                     state.hover = None;
                     unsafe {
@@ -2195,4 +2215,53 @@ unsafe fn show_inner(crash_dir: PathBuf, text: NativeCrashText) -> bool {
         UnregisterClassW(class_name.as_ptr(), instance);
     }
     true
+}
+
+#[cfg(all(test, tests_app_leaf))]
+mod tests {
+    use super::*;
+
+    fn make_layout(disabled: [bool; 3]) -> Layout {
+        let actions = [Action::Close, Action::OpenCrashDir, Action::Export];
+        Layout {
+            buttons: actions
+                .into_iter()
+                .zip(disabled)
+                .map(|(action, disabled)| ButtonLayout {
+                    action,
+                    rect: RectF::new(0.0, 0.0, 1.0, 1.0),
+                    label: String::new(),
+                    primary: false,
+                    disabled,
+                })
+                .collect(),
+            copy: RectF::new(0.0, 0.0, 0.0, 0.0),
+            value_x: 0.0,
+        }
+    }
+
+    #[test]
+    fn disabled_buttons_ignore_keyboard_activation() {
+        let layout = make_layout([false, true, false]);
+        assert!(matches!(
+            enabled_button_action(&layout, 0),
+            Some(Action::Close)
+        ));
+        assert!(enabled_button_action(&layout, 1).is_none());
+        assert!(matches!(
+            enabled_button_action(&layout, 2),
+            Some(Action::Export)
+        ));
+    }
+
+    #[test]
+    fn keyboard_focus_skips_disabled_buttons() {
+        let layout = make_layout([false, true, false]);
+        assert_eq!(next_enabled_focus(&layout, 0, true), 2);
+        assert_eq!(next_enabled_focus(&layout, 2, false), 0);
+
+        let exporting = make_layout([true, true, true]);
+        assert_eq!(next_enabled_focus(&exporting, 2, true), 2);
+        assert_eq!(next_enabled_focus(&exporting, 2, false), 2);
+    }
 }

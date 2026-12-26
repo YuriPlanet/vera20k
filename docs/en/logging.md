@@ -288,8 +288,8 @@ ahead of minidumps). When the game saves a replay it records its path relative
 to the game root in `logs/replay.txt` and the current crash directory's
 `replay.txt` (for example `replays/recent/.../match.json.gz` or
 `replays/replay_...json`), and appends `replay=recorded (see replay.txt)` to
-the live run's `report.txt` so the earlier `replay=none recorded yet` line is
-superseded (readers use the last `replay=` line). Replay files are copied only
+the live run's `report.txt` as a status line; export reads the referenced path
+from the separate `replay.txt`, not from `report.txt`. Replay files are copied only
 with `--include-replay` and within the same cap; otherwise only that reference is kept. Export resolves
 references only inside the game's own `replays/` directory and refuses absolute
 paths, `..`, symlinks and non-replay extensions. `--no-dumps`

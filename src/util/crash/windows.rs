@@ -19,6 +19,8 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, AtomicU32, Ordering};
 
+use super::{MINIDUMP_FALLBACK_NAME, MINIDUMP_HELPER_NAME};
+
 const INVALID_HANDLE_VALUE: *mut c_void = !0usize as *mut c_void;
 const GENERIC_WRITE: u32 = 0x4000_0000;
 const FILE_APPEND_DATA: u32 = 0x0000_0004;
@@ -83,11 +85,6 @@ static HANG_REQUEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// that dump. Later hang requests use the in-process fallback instead of
 /// reusing the shared events and seq fields.
 static HANG_HELPER_DISABLED: AtomicBool = AtomicBool::new(false);
-/// Helper-owned crash dump target. The in-process fallback after a helper
-/// timeout writes a separate file so a late helper rename can never overwrite
-/// a dump the crashing process has already published.
-const MINIDUMP_HELPER_NAME: &str = "minidump.dmp";
-const MINIDUMP_FALLBACK_NAME: &str = "minidump-fallback.dmp";
 static MINIDUMP_PATH: OnceLock<Vec<u16>> = OnceLock::new();
 static FALLBACK_MINIDUMP_PATH: OnceLock<Vec<u16>> = OnceLock::new();
 /// Thread that installed the handlers. On MSVC its unhandled faults reach the
