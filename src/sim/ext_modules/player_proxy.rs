@@ -119,7 +119,7 @@ impl PlayerAuthority {
 
     pub fn source(&self) -> i8 { self.source }
 
-    fn owns_actor(&self, sim: &Simulation, id: u64) -> bool {
+    pub(super) fn owns_actor(&self, sim: &Simulation, id: u64) -> bool {
         sim.entities().is_active(id)
             && sim.entities().get(id).is_some_and(|entity| entity.owner() == self.owner)
     }
@@ -282,12 +282,23 @@ impl Copilot {
             staged: VecDeque::new(), beacons: Default::default(), next_beacon: 0, revoked: false })
     }
 
-    fn advance_generation(&mut self) -> Result<(), Refusal> {
+    pub(super) fn advance_generation(&mut self) -> Result<(), Refusal> {
         self.generation = self.generation.checked_add(1).ok_or(Refusal::Capacity)?;
         Ok(())
     }
 
     pub fn generation(&self) -> u64 { self.generation }
+
+    /// Explicit player regrant, not a timer or a Guest request.
+    pub(super) fn regrant_manual(&mut self,scope:&ForceScope) {
+        match scope {
+            ForceScope::AllOwned=>{ self.manual_actors.clear(); self.manual_domains.clear(); }
+            ForceScope::Only(ids)=>{
+                for actor in ids { self.manual_actors.remove(actor); }
+                self.manual_domains.remove(&Domain::Forces);
+            }
+        }
+    }
 
     /// Trusted player configuration. Reconfiguration never implicitly enables
     /// a newly allowed operation, and invalidates all prior proposals.
@@ -555,6 +566,51 @@ impl Copilot {
             .map_err(ObservationFailure::Host)?.map_err(ObservationFailure::Status)
     }
 
+    /// Capture intent and world projection in one owner call. No live
+    /// references or unfiltered target IDs are sent to the Worker.
+    pub(super) fn observe_with_intents(&self,sim:&Simulation,rules:&RuleSet)
+        ->Result<std::sync::Arc<super::snapshot_view::SeatSnapshot>,ObservationFailure> {
+        use vera20k_wasm_ext_abi::copilot_intents_v1 as w;
+        let mut image=self.observe(sim,rules)?;
+        let views=self.beacon_views(sim,rules).map_err(ObservationFailure::Refused)?;
+        let mut actors=Vec::new();
+        for row in image.objects() {
+            let Ok(actor)=u64::try_from(row.reference) else {continue;};
+            if self.authority.owns_actor(sim,actor) &&
+                self.check_subject(Subject {domain:Domain::Forces,actor:Some(actor)}).is_ok() {
+                if actors.len()==w::MAX_ACTORS {return Err(ObservationFailure::Status(vera20k_wasm_ext::Status::Refused));}
+                actors.push(actor);
+            }
+        }
+        let mut bytes=Vec::with_capacity(w::HEADER_BYTES+views.len()*w::ROW_BYTES+actors.len()*8);
+        bytes.extend(w::VERSION.to_le_bytes());
+        bytes.extend(image.frame().to_le_bytes());
+        bytes.extend(self.generation.to_le_bytes());
+        bytes.extend(u32::from(self.active.0).to_le_bytes());
+        bytes.extend((views.len() as u32).to_le_bytes());
+        bytes.extend((actors.len() as u32).to_le_bytes());
+        bytes.extend(0u32.to_le_bytes());
+        for view in views {
+            bytes.extend(view.id.to_le_bytes());
+            let kind=match view.kind { BeaconKind::Attack=>1u32,BeaconKind::ExpandClaim=>2,BeaconKind::AssistProtect=>3 };
+            bytes.extend(kind.to_le_bytes());
+            bytes.extend(u32::from(view.priority).to_le_bytes());
+            let (target,payload)=match view.target {
+                None=>(0u32,0u64),
+                Some(BeaconTarget::Entity(id))=>(1,id),
+                Some(BeaconTarget::Cell(x,y))=>(2,super::cell_ref(x,y) as u64),
+                Some(BeaconTarget::Region{x,y,width,height})=>(3,u64::from(x)|(u64::from(y)<<16)|(u64::from(width)<<32)|(u64::from(height)<<48)),
+            };
+            bytes.extend(target.to_le_bytes());
+            bytes.extend(0u32.to_le_bytes());
+            bytes.extend(payload.to_le_bytes());
+        }
+        for actor in actors {bytes.extend(actor.to_le_bytes());}
+        super::snapshot_view::SeatSnapshot::attach_intents(&mut image,self.generation,bytes)
+            .map_err(ObservationFailure::Host)?;
+        Ok(image)
+    }
+
     fn valid_target(&self, sim: &Simulation, rules: &RuleSet, target: BeaconTarget) -> bool {
         let cell = |x, y| sim.resolved_terrain().is_some_and(|grid| grid.cell(x, y).is_some());
         match target {
@@ -581,6 +637,7 @@ impl Copilot {
         self.validate_beacon(sim, rules, beacon)?;
         if self.beacons.len() >= MAX_BEACONS { return Err(Refusal::Capacity); }
         let id = self.next_beacon.checked_add(1).ok_or(Refusal::Capacity)?;
+        self.advance_generation()?;
         self.next_beacon = id;
         self.beacons.insert(id, beacon);
         Ok(id)
@@ -588,12 +645,16 @@ impl Copilot {
 
     pub fn update_beacon(&mut self, sim: &Simulation, rules: &RuleSet, id: u64, beacon: Beacon) -> Result<(), Refusal> {
         self.validate_beacon(sim, rules, beacon)?;
-        let entry = self.beacons.get_mut(&id).ok_or(Refusal::GoneOrForeign)?;
-        *entry = beacon;
+        if !self.beacons.contains_key(&id) {return Err(Refusal::GoneOrForeign);}
+        self.advance_generation()?;
+        self.beacons.insert(id,beacon);
         Ok(())
     }
 
-    pub fn cancel_beacon(&mut self, id: u64) -> bool { self.beacons.remove(&id).is_some() }
+    pub fn cancel_beacon(&mut self, id: u64) -> bool {
+        if !self.beacons.contains_key(&id) || self.advance_generation().is_err() {return false;}
+        self.beacons.remove(&id).is_some()
+    }
 
     pub fn beacon_views(&self, sim: &Simulation, rules: &RuleSet) -> Result<Vec<BeaconView>, Refusal> {
         self.check_local(sim)?;
@@ -604,6 +665,11 @@ impl Copilot {
     }
 }
 
+
+/// Local trusted player input; never accepted as a Guest import.
+pub enum PlayerEdit {
+    SetCell(u16,u16), CyclePriority, Clear, Pause, All, Only(BTreeSet<u64>),
+}
 
 /// Match-owner handle; not a world component and never serialized. A prior
 /// non-returning worker prevents a replacement from leaking more threads.
@@ -618,6 +684,16 @@ pub struct Session {
 }
 
 impl Session {
+    pub fn edit_intent(&mut self,sim:&Simulation,rules:&RuleSet,edit:PlayerEdit)->Result<String,String> {
+        #[cfg(any(target_os="linux",target_os="windows",target_os="macos"))]
+        {
+            if self.stopping_network {return Err("Copilot retiring".into());}
+            self.worker.as_mut().ok_or("Enable Copilot first")?.edit_intent(sim,rules,edit)
+        }
+        #[cfg(not(any(target_os="linux",target_os="windows",target_os="macos")))]
+        {let _=(sim,rules,edit);Err("Copilot requires desktop runtime".into())}
+    }
+
     pub fn active(&self) -> bool {
         #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         { self.worker.is_some() }

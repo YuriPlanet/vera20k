@@ -5,7 +5,7 @@ use crate::sim::command::CommandRecord;
 use crate::sim::ext_modules::player_proxy::{Admission, Copilot, ForceScope, Grant, Permissions, PlayerAuthority, Policy, ObservationFailure};
 use std::collections::BTreeSet;
 use vera20k_net::net::live_commands::{LiveCommandSession, automation::{AuthorityLease,Ticket,Execution}};
-use crate::sim::ext_modules::player_proxy::{Refusal,network_bookkeeping};
+use crate::sim::ext_modules::player_proxy::{Refusal,network_bookkeeping,Beacon,BeaconView};
 
 struct PendingNative {
     ticket: MailTicket,
@@ -37,6 +37,8 @@ pub struct PlayerDiagnostics {
     pub indeterminate: u64,
     pub manual_barriers: u64,
     pub callbacks: u64,
+    pub grant_generation:u64,
+    pub stale_grant_refused:u64,
 }
 
 pub struct PlayerWorker {
@@ -51,6 +53,10 @@ pub struct PlayerWorker {
     manual_barriers: u64,
     lease: Option<AuthorityLease>,
     network_stopping: bool,
+    allowed_ceiling:Permissions,
+    stale_grant_refused:u64,
+    ui_beacon:Option<(u64,Beacon)>,
+    last_beacon_views:Vec<BeaconView>,
 }
 
 impl PlayerWorker {
@@ -90,7 +96,7 @@ impl PlayerWorker {
         pilot.autoplay(true).map_err(|e| format!("Copilot enable: {e:?}"))?;
         let worker = spawn_controller(sim.session(), seat, usize::from(seat), config, Arc::from(bytes), 1, 0, None, 0)?;
         Ok(Self { worker, pilot, selected: BTreeSet::new(), observation_floor: sim.session().binary_frame(),
-            pending: None, applied: 0, refused: 0, indeterminate: 0, manual_barriers: 0, lease, network_stopping:false })
+            pending: None, applied: 0, refused: 0, indeterminate: 0, manual_barriers: 0, lease, network_stopping:false, allowed_ceiling:allowed, stale_grant_refused:0, ui_beacon:None, last_beacon_views:Vec::new() })
     }
 
     pub fn stop(self) -> Retiring {
@@ -111,6 +117,100 @@ impl PlayerWorker {
             acknowledged: c.shared.acknowledged.load(Ordering::Relaxed), admitted: c.native_queued,
             applied: self.applied, refused: self.refused, indeterminate: self.indeterminate,
             manual_barriers: self.manual_barriers, callbacks: c.shared.callbacks.load(Ordering::Relaxed),
+            grant_generation:self.pilot.generation(),stale_grant_refused:self.stale_grant_refused,
+        }
+    }
+
+    fn editable(&self,sim:&Simulation)->Result<(),String> {
+        if self.network_stopping || self.worker.shared.phase.load(Ordering::Acquire)>=FAULTED
+            || self.lease.as_ref().is_some_and(|lease|!lease.valid())
+            || sim.replay_presentation_enabled() || sim.session().outcome_request().is_some() {
+            return Err("Copilot no longer accepts player edits".into());
+        }
+        self.pilot.check_local(sim).map_err(|e|format!("Copilot authority: {e:?}"))
+    }
+    fn changed(&mut self) {
+        // A fresh image can be published at the next owner safe point even
+        // if the last image was captured in this binary frame. Its grant
+        // generation, not the mutable current value, travels with proposals.
+        self.worker.last_capture_attempt=None;
+    }
+    pub fn create_beacon(&mut self,sim:&Simulation,rules:&RuleSet,beacon:Beacon)->Result<u64,String> {
+        self.editable(sim)?;
+        let id=self.pilot.create_beacon(sim,rules,beacon).map_err(|e|format!("Beacon: {e:?}"))?;
+        self.changed(); Ok(id)
+    }
+    pub fn update_beacon(&mut self,sim:&Simulation,rules:&RuleSet,id:u64,beacon:Beacon)->Result<(),String> {
+        self.editable(sim)?;
+        self.pilot.update_beacon(sim,rules,id,beacon).map_err(|e|format!("Beacon: {e:?}"))?;
+        self.changed(); Ok(())
+    }
+    pub fn cancel_beacon(&mut self,sim:&Simulation,id:u64)->Result<(),String> {
+        self.editable(sim)?;
+        if !self.pilot.cancel_beacon(id) {return Err("Beacon unavailable".into());}
+        self.changed(); Ok(())
+    }
+    pub fn beacon_views(&self,sim:&Simulation,rules:&RuleSet)->Result<Vec<BeaconView>,String> {
+        self.editable(sim)?;
+        self.pilot.beacon_views(sim,rules).map_err(|e|format!("Beacon: {e:?}"))
+    }
+    /// Explicit player action. Scope can only narrow the original ceiling.
+    /// LAN still filters every native proposal to Move; no local mutation
+    /// of the synchronized transport epoch, ticket or accepted native queue.
+    pub fn delegate(&mut self,sim:&Simulation,scope:ForceScope,allowed:Permissions)->Result<(),String> {
+        self.editable(sim)?;
+        if !self.allowed_ceiling.contains(allowed) {
+            return Err("Delegation exceeds the initial approved permissions".into());
+        }
+        if let ForceScope::Only(ids)=&scope {
+            let authority=PlayerAuthority::bind(sim,if self.lease.is_some(){Policy::RoomApprovedPlayer}else{Policy::OfflineOnly})
+                .map_err(|e|format!("Delegation: {e:?}"))?;
+            if ids.is_empty() || ids.iter().any(|id|!authority.owns_actor(sim,*id)) {
+                return Err("Delegate only currently owned units".into());
+            }
+            if !Permissions::FORCES.contains(allowed) {return Err("Unit scope delegates forces only".into());}
+        }
+        self.pilot.configure(Grant{allowed,forces:scope.clone(),exclude_selected:true}).map_err(|e|format!("Grant: {e:?}"))?;
+        self.pilot.enable(allowed).map_err(|e|format!("Grant: {e:?}"))?;
+        if allowed!=Permissions::NONE {self.pilot.regrant_manual(&scope);}
+        self.changed();
+        Ok(())
+    }
+    pub fn pause_delegation(&mut self,sim:&Simulation)->Result<(),String> {
+        self.editable(sim)?;
+        self.pilot.enable(Permissions::NONE).map_err(|e|format!("Grant: {e:?}"))?;
+        self.changed(); Ok(())
+    }
+    pub fn delegate_all(&mut self,sim:&Simulation)->Result<(),String> {
+        self.delegate(sim,ForceScope::AllOwned,self.allowed_ceiling)
+    }
+
+    pub fn edit_intent(&mut self,sim:&Simulation,rules:&RuleSet,edit:crate::sim::ext_modules::player_proxy::PlayerEdit)->Result<String,String> {
+        use crate::sim::ext_modules::player_proxy::{PlayerEdit,BeaconKind,BeaconTarget};
+        self.editable(sim)?;
+        match edit {
+            PlayerEdit::SetCell(x,y)=>{
+                let beacon=Beacon{kind:BeaconKind::AssistProtect,target:BeaconTarget::Cell(x,y),
+                    priority:self.ui_beacon.map_or(50,|(_,b)|b.priority)};
+                let id=if let Some((id,_))=self.ui_beacon { self.update_beacon(sim,rules,id,beacon)?;id }
+                    else { self.create_beacon(sim,rules,beacon)? };
+                self.ui_beacon=Some((id,beacon)); Ok(format!("Beacon {id}: ({x},{y}), priority {}",beacon.priority))
+            }
+            PlayerEdit::CyclePriority=>{
+                let (id,mut beacon)=self.ui_beacon.ok_or("No local beacon")?;
+                beacon.priority=if beacon.priority>=100 {25}else{beacon.priority+25};
+                self.update_beacon(sim,rules,id,beacon)?;
+                self.ui_beacon=Some((id,beacon));Ok(format!("Beacon {id}: priority {}",beacon.priority))
+            }
+            PlayerEdit::Clear=>{
+                let (id,_)=self.ui_beacon.ok_or("No local beacon")?;
+                self.cancel_beacon(sim,id)?;
+                self.ui_beacon=None;Ok("Beacon cleared".into())
+            }
+            PlayerEdit::Pause=>{self.pause_delegation(sim)?;Ok("Copilot delegation paused; manual control".into())}
+            PlayerEdit::All=>{self.delegate_all(sim)?;Ok("Copilot: approved domains regranted; selected units still manual".into())}
+            PlayerEdit::Only(ids)=>{self.delegate(sim,ForceScope::Only(ids),Permissions::FORCES)?;
+                Ok("Copilot: selected owned units delegated; deselect to hand over".into())}
         }
     }
 
@@ -171,11 +271,19 @@ impl PlayerWorker {
             return Err(format!("Copilot worker stopped: {reason:?}"));
         }
         let frame = sim.session().binary_frame();
+        // Entity intent may become hidden or gone without a UI edit.
+        // Invalidate older callback observations before native admission.
+        let current_views=self.pilot.beacon_views(sim,rules).map_err(|e|format!("Beacon: {e:?}"))?;
+        if current_views!=self.last_beacon_views {
+            self.pilot.advance_generation().map_err(|e|format!("Grant: {e:?}"))?;
+            self.last_beacon_views=current_views;
+            self.changed();
+        }
         let mut pending = sim.pending_command_snapshot();
         if live.is_some() { pending.retain(|entry| !network_bookkeeping(entry)); }
         let blocked = manual_busy || sim.session().input_locked() || selected != self.selected
             || sim.pending_local_command_count() != 0 || !pending.is_empty();
-        if self.pending.is_none() {
+        if self.pending.is_none() || manual_busy {
             for entry in &pending {
                 self.pilot.hold_manual_order(entry).map_err(|e| format!("Copilot manual hold: {e:?}"))?;
             }
@@ -183,6 +291,9 @@ impl PlayerWorker {
         if blocked {
             self.observation_floor = frame.saturating_add(1);
             self.manual_barriers += 1;
+        }
+        if manual_busy || selected != self.selected {
+            self.pilot.advance_generation().map_err(|e|format!("Grant: {e:?}"))?;
         }
         self.pilot.selected(selected.clone()).map_err(|e| format!("Copilot selection: {e:?}"))?;
         self.selected = selected;
@@ -207,7 +318,12 @@ impl PlayerWorker {
                     Err(e) => return Err(mail_fault(e)),
                 }
                 c.sealed.pop_front();
-                let command = if blocked || proposal.observed_frame < self.observation_floor {
+                let stale_grant=proposal.grant_generation!=self.pilot.generation();
+                if stale_grant {
+                    self.stale_grant_refused+=1;
+                    log::debug!(target:"copilot","I6 stale grant observed={} current={} ticket={}",proposal.grant_generation,self.pilot.generation(),ticket.sequence());
+                }
+                let command = if stale_grant || blocked || proposal.observed_frame < self.observation_floor {
                     None
                 } else {
                     // The checked table is shared with native module orders.
@@ -220,7 +336,7 @@ impl PlayerWorker {
                 let command=command.filter(|command| live.is_none() || matches!(command,crate::sim::command::Command::Move { .. }));
                 let mut network_ticket=None;
                 let admission = match command {
-                    Some(command) => match self.pilot.stage(self.pilot.generation(), proposal.observed_frame, command) {
+                    Some(command) => match self.pilot.stage(proposal.grant_generation, proposal.observed_frame, command) {
                         Ok(_) => {
                             if let Some(live)=live.as_deref_mut() {
                                 let lease=self.lease.as_ref().expect("network mode checked");
@@ -259,7 +375,7 @@ impl PlayerWorker {
         if blocked || frame < self.observation_floor { return Ok(()); }
         if c.last_capture_attempt.is_some_and(|prev| frame.saturating_sub(prev) < c.config.snapshot_interval) { return Ok(()); }
         c.last_capture_attempt = Some(frame);
-        let image = match self.pilot.observe(sim, rules) {
+        let image = match self.pilot.observe_with_intents(sim, rules) {
             Ok(image) => image,
             Err(ObservationFailure::Status(Status::Refused)) => { c.snapshot_refused += 1; return Ok(()); }
             Err(e) => return Err(format!("Copilot observation: {e:?}")),

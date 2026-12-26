@@ -270,6 +270,54 @@ const SHORTCUT_COMMANDS: [CommandMetadata; 21] = [
         None
     ),
     command!(
+        HotkeyCommand::CopilotBeacon,
+        "CopilotBeacon",
+        "VERA:CopilotBeacon",
+        "VERA:HotkeyCategory",
+        "VERA:CopilotBeaconDesc",
+        None
+    ),
+    command!(
+        HotkeyCommand::CopilotClearBeacon,
+        "CopilotClearBeacon",
+        "VERA:CopilotClearBeacon",
+        "VERA:HotkeyCategory",
+        "VERA:CopilotClearBeaconDesc",
+        None
+    ),
+    command!(
+        HotkeyCommand::CopilotBeaconPriority,
+        "CopilotBeaconPriority",
+        "VERA:CopilotBeaconPriority",
+        "VERA:HotkeyCategory",
+        "VERA:CopilotBeaconPriorityDesc",
+        None
+    ),
+    command!(
+        HotkeyCommand::CopilotPause,
+        "CopilotPause",
+        "VERA:CopilotPause",
+        "VERA:HotkeyCategory",
+        "VERA:CopilotPauseDesc",
+        None
+    ),
+    command!(
+        HotkeyCommand::CopilotDelegateAll,
+        "CopilotDelegateAll",
+        "VERA:CopilotDelegateAll",
+        "VERA:HotkeyCategory",
+        "VERA:CopilotDelegateAllDesc",
+        None
+    ),
+    command!(
+        HotkeyCommand::CopilotDelegateSelected,
+        "CopilotDelegateSelected",
+        "VERA:CopilotDelegateSelected",
+        "VERA:HotkeyCategory",
+        "VERA:CopilotDelegateSelectedDesc",
+        None
+    ),
+    command!(
         HotkeyCommand::ToggleHdArt,
         "ToggleHdArt",
         "VERA:ToggleHdArt",

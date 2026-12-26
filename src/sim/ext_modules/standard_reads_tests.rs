@@ -2893,10 +2893,19 @@ mod player_proxy_tests {
         assert!(after.object(scene.own as i64).is_some());
         assert!(before.object(scene.own as i64).is_none(), "retained image is immutable");
         let id = pilot.create_beacon(&scene.sim, &scene.rules, target).unwrap();
+        let seen_intents=pilot.observe_with_intents(&scene.sim,&scene.rules).unwrap();
+        let bytes=seen_intents.intent_bytes().unwrap();
+        assert_eq!(u64::from_le_bytes(bytes[56..64].try_into().unwrap()),scene.own);
         assert_eq!(pilot.beacon_views(&scene.sim, &scene.rules).unwrap()[0].target, Some(target.target));
         *scene.sim.fog_mut_for_test() = FogState::new(32, 32);
         let views = pilot.beacon_views(&scene.sim, &scene.rules).unwrap();
         assert_eq!((views[0].id, views[0].target), (id, None));
+        let hidden_intents=pilot.observe_with_intents(&scene.sim,&scene.rules).unwrap();
+        let bytes=hidden_intents.intent_bytes().unwrap();
+        assert_eq!(&bytes[48..52],&0u32.to_le_bytes());
+        assert_eq!(&bytes[56..64],&0u64.to_le_bytes());
+        assert_eq!(u64::from_le_bytes(seen_intents.intent_bytes().unwrap()[56..64].try_into().unwrap()),scene.own);
+        eprintln!("I6 intent visibility: hidden target unavailable, payload zero; retained image immutable");
         let region = Beacon { kind: BeaconKind::ExpandClaim,
             target: BeaconTarget::Region { x: 5, y: 5, width: 3, height: 3 }, priority: 20 };
         pilot.update_beacon(&scene.sim, &scene.rules, id, region).unwrap();
@@ -3083,6 +3092,53 @@ mod player_proxy_tests {
     }
 
     #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    fn intent_mover(count:u32,refused_first:bool)->Vec<u8> {
+        let refused_first=u32::from(refused_first);
+        wat::parse_str(format!(r#"(module
+          (import "vera:sim@1.0" "frame" (func $frame (result i32)))
+          (import "vera:sim@1.0" "copilot_intents" (func $intent (param i32 i32 i32) (result i32)))
+          (import "vera:sim@1.0" "async_submit" (func $submit (param i32 i32 i32) (result i32)))
+          (import "vera:sim@1.0" "async_receipt" (func $receipt (param i64 i32 i32) (result i32)))
+          (memory (export "memory") 1)
+          (global $ticket (mut i64) (i64.const 0))
+          (global $done (mut i32) (i32.const 0))
+          (func (export "on_frame") (local $expected i64)
+            (if (i32.ge_u (global.get $done) (i32.const {count})) (then (return)))
+            (if (i64.eqz (global.get $ticket))
+              (then
+                (if (call $intent (i32.const 1024) (i32.const 36000) (i32.const 0)) (then unreachable))
+                (if (i32.ne (i32.load (i32.const 1024)) (i32.const 1)) (then unreachable))
+                (if (i32.ne (i32.load (i32.const 1028)) (call $frame)) (then unreachable))
+                (if (i64.eqz (i64.load (i32.const 1032))) (then unreachable))
+                (if (i32.ne (i32.load (i32.const 1040)) (i32.const 4)) (then (return)))
+                (if (i32.ne (i32.load (i32.const 1044)) (i32.const 1)) (then (return)))
+                (if (i32.ne (i32.load (i32.const 1048)) (i32.const 1)) (then (return)))
+                (if (i32.ne (i32.load (i32.const 0)) (i32.const 72)) (then unreachable))
+                (if (i32.ne (i32.load (i32.const 1064)) (i32.const 3)) (then unreachable))
+                (if (i32.ne (i32.load (i32.const 1072)) (i32.const 2)) (then (return)))
+                (i32.store (i32.const 256) (i32.const 0))
+                (i32.store (i32.const 260) (i32.const 1))
+                (i64.store (i32.const 264) (i64.load (i32.const 1080)))
+                (i64.store (i32.const 272) (i64.const 0))
+                (i64.store (i32.const 280) (i64.load (i32.const 1088)))
+                (if (call $submit (i32.const 256) (i32.const 32) (i32.const 8)) (then unreachable))
+                (if (i64.gt_s (i64.load (i32.const 8)) (i64.const 0))
+                  (then (global.set $ticket (i64.load (i32.const 8))))))
+              (else
+                (if (call $receipt (global.get $ticket) (i32.const 0) (i32.const 16)) (then unreachable))
+                (if (i64.ge_s (i64.load (i32.const 16)) (i64.const 4))
+                  (then
+                    (local.set $expected (i64.const 4))
+                    (if (i32.lt_u (global.get $done) (i32.const {refused_first}))
+                      (then (local.set $expected (i64.const 5))))
+                    (if (i64.ne (i64.load (i32.const 16)) (local.get $expected)) (then unreachable))
+                    (if (call $receipt (global.get $ticket) (i32.const 1) (i32.const 24)) (then unreachable))
+                    (if (i64.eq (i64.load (i32.const 24)) (local.get $expected))
+                      (then
+                        (global.set $done (i32.add (global.get $done) (i32.const 1)))
+                        (global.set $ticket (i64.const 0))))))))))"#)).unwrap()
+    }
+
     mod worker_integration {
         use super::*;
         use crate::sim::ext_modules::offline_async::{Config, WorkerPhase, player_worker::PlayerWorker};
@@ -3190,6 +3246,78 @@ mod player_proxy_tests {
             eprintln!("copilot persistent manual hold: {d:?}");
             assert_eq!((d.admitted, d.applied, d.refused, d.acknowledged), (0, 0, 1, 1));
         }
+        #[test]
+        fn player_worker_beacon_guest_reads_intents_and_moves() {
+            use crate::sim::ext_modules::player_proxy::{Beacon,BeaconKind,BeaconTarget};
+            let mut scene=local_scene(false);
+            let actor=scene.hidden_enemy;
+            let bytes=intent_mover(1,false);
+            let mut worker=PlayerWorker::start(&scene.sim,&bytes,Permissions::FORCES,config()).unwrap();
+            worker.delegate(&scene.sim,ForceScope::Only([actor].into_iter().collect()),Permissions::FORCES).unwrap();
+            assert!(worker.delegate(&scene.sim,ForceScope::AllOwned,Permissions::PRODUCTION).is_err());
+            assert!(worker.delegate(&scene.sim,ForceScope::Only([scene.own].into_iter().collect()),Permissions::FORCES).is_err());
+            let initial=crate::sim::movement::ground_pose::position_world_xy(&scene.sim.entities().get(actor).unwrap().position);
+            for _ in 0..5 { step(&mut scene,&mut worker,Default::default(),false); }
+            assert_eq!(worker.diagnostics().submitted,0,"Guest cannot choose a target before intent exists");
+            let id=worker.create_beacon(&scene.sim,&scene.rules,Beacon{kind:BeaconKind::AssistProtect,
+                target:BeaconTarget::Cell(12,10),priority:75}).unwrap();
+            drive(&mut scene,&mut worker,Default::default());
+            let d=worker.diagnostics();
+            assert_eq!((d.submitted,d.admitted,d.applied,d.refused,d.acknowledged),(1,1,1,0,1));
+            for _ in 0..256 {
+                if crate::sim::movement::ground_pose::position_world_xy(&scene.sim.entities().get(actor).unwrap().position)[0]>initial[0] {break;}
+                step(&mut scene,&mut worker,Default::default(),false);
+            }
+            let final_xy=crate::sim::movement::ground_pose::position_world_xy(&scene.sim.entities().get(actor).unwrap().position);
+            assert!(final_xy[0]>initial[0]);
+            worker.cancel_beacon(&scene.sim,id).unwrap();
+            assert!(worker.beacon_views(&scene.sim,&scene.rules).unwrap().is_empty());
+            eprintln!("I6 real beacon Guest: {d:?}; physical {initial:?} -> {final_xy:?}; intent canceled");
+        }
+
+        #[test]
+        fn player_worker_stale_grant_refused_then_regrant_uses_updated_beacon() {
+            use crate::sim::ext_modules::player_proxy::{Beacon,BeaconKind,BeaconTarget};
+            let mut scene=local_scene(false);
+            let actor=scene.hidden_enemy;
+            let bytes=intent_mover(2,true);
+            let mut worker=PlayerWorker::start(&scene.sim,&bytes,Permissions::FORCES,config()).unwrap();
+            let scope=ForceScope::Only([actor].into_iter().collect());
+            worker.delegate(&scene.sim,scope.clone(),Permissions::FORCES).unwrap();
+            let mut beacon=Beacon{kind:BeaconKind::AssistProtect,target:BeaconTarget::Cell(8,10),priority:25};
+            let id=worker.create_beacon(&scene.sim,&scene.rules,beacon).unwrap();
+            worker.pause_for_test(true);
+            let deadline=Instant::now()+Duration::from_secs(5);
+            while worker.diagnostics().phase!=WorkerPhase::Thinking {
+                assert!(Instant::now()<deadline);
+                step(&mut scene,&mut worker,Default::default(),false);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let observed=worker.diagnostics().grant_generation;
+            let start=crate::sim::movement::ground_pose::position_world_xy(&scene.sim.entities().get(actor).unwrap().position);
+            worker.pause_delegation(&scene.sim).unwrap();
+            beacon.target=BeaconTarget::Cell(12,10);beacon.priority=75;
+            worker.update_beacon(&scene.sim,&scene.rules,id,beacon).unwrap();
+            worker.delegate(&scene.sim,scope,Permissions::FORCES).unwrap();
+            assert!(worker.diagnostics().grant_generation>observed);
+            worker.pause_for_test(false);
+            let deadline=Instant::now()+Duration::from_secs(5);
+            while worker.diagnostics().acknowledged<2 {
+                assert!(Instant::now()<deadline,"I6 diagnostics: {:?}",worker.diagnostics());
+                step(&mut scene,&mut worker,Default::default(),false);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let d=worker.diagnostics();
+            assert_eq!((d.submitted,d.admitted,d.applied,d.refused,d.acknowledged,d.stale_grant_refused),(2,1,1,1,2,1));
+            for _ in 0..256 {
+                if crate::sim::movement::ground_pose::position_world_xy(&scene.sim.entities().get(actor).unwrap().position)[0]>start[0] {break;}
+                step(&mut scene,&mut worker,Default::default(),false);
+            }
+            let end=crate::sim::movement::ground_pose::position_world_xy(&scene.sim.entities().get(actor).unwrap().position);
+            assert!(end[0]>start[0],"updated eastward beacon, never the old westward proposal");
+            eprintln!("I6 stale grant refused: observed={observed} current={} {d:?}; physical {start:?} -> {end:?}",d.grant_generation);
+        }
+
         #[test]
         fn player_worker_network_rejected_and_stop_does_not_join() {
             let mut scene = local_scene(false);
@@ -3336,15 +3464,17 @@ mod player_proxy_tests {
         }
 
         #[test]
-        fn network_guest_chain_real_lan_move_and_revoke() { drive_guest_chain(1); }
+        fn network_guest_chain_real_lan_move_and_revoke() { drive_guest_chain(1,false); }
         #[test]
-        fn network_guest_chain_multiple_moves_and_revoke() { drive_guest_chain(2); }
+        fn network_guest_chain_multiple_moves_and_revoke() { drive_guest_chain(2,false); }
+        #[test]
+        fn network_guest_chain_beacon_pause_preserves_committed_move() { drive_guest_chain(2,true); }
 
-        fn drive_guest_chain(count:u32) {
+        fn drive_guest_chain(count:u32,with_intents:bool) {
             let mut scenes=[scene(0),scene(1)];
             let actor=scenes[1].hidden_enemy;
             assert_eq!(actor,scenes[0].hidden_enemy);
-            let bytes=super::super::offline_async_tests::mover_count(actor,1,cell_ref(12,10),4,count);
+            let bytes=if with_intents {intent_mover(count,false)} else {super::super::offline_async_tests::mover_count(actor,1,cell_ref(12,10),4,count)};
             let policy=AutomationPolicy {
                 room_nonce:[71;16],room_revision:1,authority_row:1,sender:1,
                 guest_sha256:crate::util::sha256::sha256_bytes(&bytes),
@@ -3371,6 +3501,15 @@ mod player_proxy_tests {
             let config=Config {snapshot_interval:1,max_observation_lag:600,mailbox_capacity:8};
             assert!(PlayerWorker::start_network(&scenes[0].sim,&mut boundaries[0].live.borrow_mut(),&bytes,config).is_err());
             let mut worker=PlayerWorker::start_network(&scenes[1].sim,&mut boundaries[1].live.borrow_mut(),&bytes,config).unwrap();
+            use crate::sim::ext_modules::player_proxy::{Beacon,BeaconKind,BeaconTarget};
+            let mut intent_id=None;
+            if with_intents {
+                worker.delegate(&scenes[1].sim,ForceScope::Only([actor].into_iter().collect()),Permissions::FORCES).unwrap();
+                assert!(worker.delegate(&scenes[1].sim,ForceScope::AllOwned,Permissions::PRODUCTION).is_err());
+                intent_id=Some(worker.create_beacon(&scenes[1].sim,&scenes[1].rules,Beacon{kind:BeaconKind::AssistProtect,
+                    target:BeaconTarget::Cell(12,10),priority:75}).unwrap());
+            }
+            let mut paused=false; let mut resumed=false;
             let xy=|scene:&Arena|crate::sim::movement::ground_pose::position_world_xy(
                 &scene.sim.entities().get(actor).unwrap().position);
             let initial=xy(&scenes[1]);
@@ -3383,6 +3522,18 @@ mod player_proxy_tests {
                 if worker.diagnostics().admitted==1 && admitted_at.is_none() {
                     admitted_at=Some(scene.sim.session().binary_frame());
                 }
+                if with_intents && !paused && worker.diagnostics().admitted==1 {
+                    worker.pause_delegation(&scene.sim).unwrap();
+                    paused=true;
+                    eprintln!("I6 LAN pause after native admission; committed ticket retained");
+                }
+                if with_intents && paused && !resumed && worker.diagnostics().acknowledged==1 {
+                    assert_eq!(worker.diagnostics().admitted,1);
+                    worker.update_beacon(&scene.sim,&scene.rules,intent_id.unwrap(),Beacon{kind:BeaconKind::AssistProtect,
+                        target:BeaconTarget::Cell(13,10),priority:100}).unwrap();
+                    worker.delegate(&scene.sim,ForceScope::Only([actor].into_iter().collect()),Permissions::FORCES).unwrap();
+                    resumed=true;
+                }
                 samples+=u32::from(pair_frame(&mut scenes,&boundaries,f));
                 assert_eq!(xy(&scenes[0]),xy(&scenes[1]),"LAN physical position at {f}");
                 last_frame=f;
@@ -3393,6 +3544,7 @@ mod player_proxy_tests {
             }
             assert!(finished,"LAN guest did not settle and move: {:?}",worker.diagnostics());
             assert!(samples>0,"must compare real multiplayer checksum samples");
+            if with_intents {assert!(paused && resumed,"actual pause and regrant");}
             let d=worker.diagnostics();
             let expected=u64::from(count);
             assert_eq!((d.submitted,d.admitted,d.applied,d.acknowledged,d.indeterminate),(expected,expected,expected,expected,0));
@@ -3412,12 +3564,20 @@ mod player_proxy_tests {
                     .is_some_and(|m| m.source_id==actor as i32 &&
                         matches!(m.order,crate::sim::command::MegaMissionOrder::Move { .. }))).collect::<Vec<_>>();
                 assert_eq!(moves.len(),count as usize);
-                for (actual,receipt) in moves.iter().zip(receipts0.iter()) {
+                for (index,(actual,receipt)) in moves.iter().zip(receipts0.iter()).enumerate() {
+                    if with_intents {
+                        let decoded=crate::sim::command::MegaMissionRecord::decode(&actual.1).unwrap();
+                        assert_eq!(decoded.order,crate::sim::command::MegaMissionOrder::Move {
+                            target_x:12+index as i16,target_y:10 });
+                    }
                     assert!(actual.2);
                     assert_eq!(actual.0,receipt.frame);
                 }
             }
             eprintln!("I3-B actual LAN Guest: {d:?}; admitted_at={admitted_at:?}; retimed receipts={:?}; samples={samples}; physical {initial:?} -> {:?}",&*receipts0,xy(&scenes[1]));
+            if with_intents {
+                eprintln!("I6 LAN intent Guest: committed first Move settled during pause; updated beacon issued second Move; {d:?}");
+            }
             drop(receipts0);drop(receipts1);
             assert!(worker.revoke_network(&mut boundaries[1].live.borrow_mut()).unwrap());
             let scene=&mut scenes[1];

@@ -45,6 +45,7 @@ pub const IMPORTS: &[(&str, &str)] = &[
     ("submit_entry", "(actor: i64, target: i64) -> status"),
     ("query_factory", "(holder: i64, scope: i32, category: i32, field: i32, out: ptr) -> status"),
     ("snapshot_capture", "(out: ptr, cap: i32, len_out: ptr) -> status"),
+    ("copilot_intents", "(out: ptr, cap: i32, len_out: ptr) -> status"),
     ("async_submit", "(ptr: ptr, len: i32, out: ptr) -> status"),
     ("async_receipt", "(ticket: i64, ack: i32, out: ptr) -> status"),
     ("order_at", "(frame: i32, ordinal: i32, ptr, len: i32, out: ptr) -> status"),
@@ -372,6 +373,24 @@ pub const FACTORY_KINDS: [&str; 6] = [
 /// Each value is i64 plus i32 status (little endian, non-Ok value zero).
 /// Object rows are reference:i64 then eleven values, in increasing ref order.
 /// Not a world/save dump. Only listed objects and gate-approved scalars.
+/// Optional detached Copilot-only observation; distinct from snapshot_v1.
+/// Header: version:u32, frame:u32, generation:u64, active:u32,
+/// beacon_count:u32, eligible_count:u32, reserved:u32.
+/// Beacon row: id:u64, kind:u32 (1..3), priority:u32 (0..100),
+/// target_kind:u32 (0=unavailable,1=entity,2=cell,3=region),
+/// reserved:u32, payload:u64 (unavailable=0, cell=standard Cell ref,
+/// region= x,y,width,height in four low-to-high u16 fields).
+/// Tail: strictly increasing eligible owned unit references, u64 each.
+/// This is local intent, not a synchronized game-state component.
+pub mod copilot_intents_v1 {
+    pub const VERSION:u32=1;
+    pub const HEADER_BYTES:usize=32;
+    pub const ROW_BYTES:usize=32;
+    pub const MAX_BEACONS:usize=64;
+    pub const MAX_ACTORS:usize=4096;
+    pub const MAX_BYTES:usize=HEADER_BYTES+MAX_BEACONS*ROW_BYTES+MAX_ACTORS*8;
+}
+
 pub mod snapshot_v1 {
     pub const VERSION: u32 = 1;
     pub const HOUSE_FIELDS: [&str; 5] =
@@ -891,6 +910,11 @@ pub trait SimHost {
     /// A detached standard observation v1, encoded in snapshot_v1 format.
     /// The sandbox copies this only if the guest buffer fits the entire image.
     fn snapshot_capture(&mut self) -> Result<(Vec<u8>, Status), Invalid> {
+        Ok((Vec::new(), Status::Unsupported))
+    }
+    /// Optional Copilot intent image from the same immutable callback
+    /// observation. Ordinary Bot/client/live-world hosts do not expose it.
+    fn copilot_intents(&mut self) -> Result<(Vec<u8>, Status), Invalid> {
         Ok((Vec::new(), Status::Unsupported))
     }
     /// Writes a property through its owner; `prop` is a [`PROPERTIES`] ID.

@@ -32,10 +32,25 @@ pub struct SeatSnapshot {
     seat: i64,
     house: [ObservationValue; wire::HOUSE_FIELDS.len()],
     objects: Vec<ObjectObservation>,
+    // Optional owner-local intent view, not part of snapshot_v1 encoding.
+    intent_bytes:Option<Vec<u8>>,
+    grant_generation:u64,
 }
 
 impl SeatSnapshot {
     pub fn frame(&self) -> u32 { self.frame }
+    pub(super) fn grant_generation(&self)->u64 { self.grant_generation }
+    pub(super) fn intent_bytes(&self)->Option<&[u8]> { self.intent_bytes.as_deref() }
+    /// Only the simulation owner, before publishing the Arc.
+    pub(super) fn attach_intents(image:&mut Arc<Self>,generation:u64,bytes:Vec<u8>)->Result<(),Invalid> {
+        let image=Arc::get_mut(image).ok_or_else(||Invalid("intent image already shared".into()))?;
+        if generation==0 || bytes.len()>vera20k_wasm_ext_abi::copilot_intents_v1::MAX_BYTES {
+            return Err(Invalid("invalid Copilot intent image".into()));
+        }
+        image.grant_generation=generation;
+        image.intent_bytes=Some(bytes);
+        Ok(())
+    }
     pub fn seat(&self) -> i64 { self.seat }
     pub fn house_fields(&self) -> &[ObservationValue; wire::HOUSE_FIELDS.len()] { &self.house }
     pub fn objects(&self) -> &[ObjectObservation] { &self.objects }
@@ -138,5 +153,5 @@ pub(super) fn capture_house_snapshot(
     }
     // Stable order regardless of underlying store layout.
     objects.sort_unstable_by_key(|row| row.reference);
-    Ok(Ok(Arc::new(SeatSnapshot { frame: sim.session().binary_frame(), seat, house, objects })))
+    Ok(Ok(Arc::new(SeatSnapshot { frame: sim.session().binary_frame(), seat, house, objects, intent_bytes:None, grant_generation:0 })))
 }

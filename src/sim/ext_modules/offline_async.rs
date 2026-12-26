@@ -730,12 +730,15 @@ impl SimHost for WorkerHost<'_> {
         Ok(value.map_or((0, Status::Unsupported), |v| (v.value, v.status)))
     }
     fn snapshot_capture(&mut self) -> Result<(Vec<u8>, Status), Invalid> { Ok((self.image.encode(), Status::Ok)) }
+    fn copilot_intents(&mut self)->Result<(Vec<u8>,Status),Invalid> {
+        Ok(self.image.intent_bytes().map_or((Vec::new(),Status::Unsupported),|bytes|(bytes.to_vec(),Status::Ok)))
+    }
     fn async_submit(&mut self, order: &Order) -> Result<(i64, Status), Invalid> {
         if self.shared.stop.load(Ordering::Acquire) { return Ok((codes::REVOKED, Status::Ok)); }
         let sequence = *self.next_sequence;
         let ticket = i64::try_from(sequence).ok().and_then(|n| n.checked_add(1))
             .ok_or_else(|| Invalid("async ticket exhausted".into()))?;
-        let proposal = Proposal { observed_frame: self.image.frame(), order: order.clone() };
+        let proposal = Proposal { observed_frame: self.image.frame(), grant_generation:self.image.grant_generation(), order: order.clone() };
         let code = match self.producer.try_submit(sequence, proposal) {
             Ok(_) => {
                 *self.next_sequence += 1;

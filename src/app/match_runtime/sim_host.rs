@@ -74,7 +74,13 @@ pub enum SimWrite {
 
 /// Process-local controller injected by the top-level app, just like the
 /// simulation's other runtime drivers. No Wasm dependency in app-match.
+#[derive(Clone,Debug)]
+pub enum CopilotEdit {
+    SetCell(u16,u16), CyclePriority, Clear, Pause, All, Only(std::collections::BTreeSet<u64>),
+}
 pub trait CopilotDriver: Send {
+    fn edit_intent(&mut self,_sim:&crate::sim::world::Simulation,_rules:&crate::rules::ruleset::RuleSet,
+        _edit:CopilotEdit)->Result<String,String> {Err("Copilot intent editing unavailable".into())}
     fn active(&self) -> bool;
     fn start(&mut self, sim: &crate::sim::world::Simulation) -> Result<String, String>;
     fn stop(&mut self);
@@ -744,6 +750,13 @@ impl SimHost {
     }
 
     pub fn copilot_active(&self) -> bool { self.copilot.active() }
+    pub fn edit_copilot(&mut self,edit:CopilotEdit)->Result<String,String> {
+        if self.copilot.network_retiring || !self.copilot.active() {return Err("Enable Copilot first".into());}
+        self.reclaim(true);
+        let rt=self.runtime.as_ref().ok_or("No live match")?;
+        self.copilot.driver.as_mut().ok_or("No Copilot driver")?
+            .edit_intent(&rt.simulation,&rt.resources.rules,edit)
+    }
 
     pub fn stop_copilot(&mut self) { self.copilot.stop(); }
 
@@ -1167,6 +1180,12 @@ mod tests {
         struct Probe { active: bool, manual: Arc<AtomicBool>, stops: Arc<AtomicUsize> }
         impl CopilotDriver for Probe {
             fn active(&self) -> bool { self.active }
+            fn edit_intent(&mut self,_:&Simulation,_:&crate::rules::ruleset::RuleSet,
+                edit:CopilotEdit)->Result<String,String> {
+                assert!(self.active);
+                assert!(matches!(edit,CopilotEdit::SetCell(12,10)));
+                Ok("beacon forwarded".into())
+            }
             fn start(&mut self, _: &Simulation) -> Result<String, String> { self.active = true; Ok("on".into()) }
             fn stop(&mut self) { if self.active { self.stops.fetch_add(1, Ordering::SeqCst); } self.active = false; }
             fn before_frame(&mut self, _: &mut Simulation, _: &crate::rules::ruleset::RuleSet,
@@ -1180,6 +1199,7 @@ mod tests {
         let stops = Arc::new(AtomicUsize::new(0));
         host.toggle_copilot(|| Box::new(Probe { active: false, manual: Arc::clone(&manual), stops: Arc::clone(&stops) })).unwrap();
         assert!(host.copilot_active());
+        assert_eq!(host.edit_copilot(CopilotEdit::SetCell(12,10)).unwrap(),"beacon forwarded");
         assert!(host.write_sim(SimWrite::Command).is_some());
         let (runtime, _, driver) = host.frame_parts_with_copilot(false).unwrap();
         driver.before_frame(&mut runtime.simulation, &runtime.resources.rules, Default::default(), false);
@@ -1191,6 +1211,7 @@ mod tests {
         assert_eq!(stops.load(Ordering::SeqCst), 1);
         host.install(Some(SimRuntime::from_simulation(Simulation::new())));
         assert!(!host.copilot_active(), "no automatic restart in a new match");
+        assert!(host.edit_copilot(CopilotEdit::SetCell(12,10)).is_err());
     }
 
     fn strike_dominator(runtime: &mut SimRuntime, cell: (i16, i16)) {

@@ -1238,6 +1238,44 @@ pub(crate) fn dispatch_retail_hotkey(
             crate::app::persistence::options::persist_options_profile_mut(config, settings);
             log::info!("Convenience help: {}", if on { "shown" } else { "hidden" });
         }
+        HotkeyCommand::CopilotBeacon | HotkeyCommand::CopilotClearBeacon
+        | HotkeyCommand::CopilotBeaconPriority | HotkeyCommand::CopilotPause
+        | HotkeyCommand::CopilotDelegateAll | HotkeyCommand::CopilotDelegateSelected => {
+            use crate::app::match_runtime::sim_host::CopilotEdit;
+            let result=(||->Result<String,String> {
+                if !match_state.sim_runtime.copilot_active() || match_state.is_watching()
+                    || match_state.is_input_locked() || match_state.match_diagnostics.is_replay_playback() {
+                    return Err("Copilot edits unavailable".into());
+                }
+                let edit=match command {
+                    HotkeyCommand::CopilotBeacon=>{
+                        if !crate::app::input::camera::cursor_over_battlefield(platform,renderer,frontend.chrome.screen(),
+                            &match_state.input,match_state.match_presentation.sidebar_layout_spec(),settings)
+                            || crate::app::input::camera::cursor_outside_map(&match_state.input,&match_state.sim_runtime) {
+                            return Err("Point at a battlefield cell".into());
+                        }
+                        let (x,y)=crate::app::input::camera::screen_point_to_world_cell(&match_state.input,&match_state.sim_runtime,
+                            match_state.input.cursor_x(),match_state.input.cursor_y());
+                        CopilotEdit::SetCell(x,y)
+                    }
+                    HotkeyCommand::CopilotClearBeacon=>CopilotEdit::Clear,
+                    HotkeyCommand::CopilotBeaconPriority=>CopilotEdit::CyclePriority,
+                    HotkeyCommand::CopilotPause=>CopilotEdit::Pause,
+                    HotkeyCommand::CopilotDelegateAll=>CopilotEdit::All,
+                    HotkeyCommand::CopilotDelegateSelected=>{
+                        let selected=selected_stable_ids_in_order(match_state.sim_runtime.runtime().map(|rt|&rt.simulation),
+                            match_state.sim_runtime.rules(),match_state.input.selection_order(),match_state.input.selection_order_pending());
+                        CopilotEdit::Only(selected.into_iter().collect())
+                    }
+                    _=>unreachable!(),
+                };
+                match_state.sim_runtime.edit_copilot(edit)
+            })();
+            let message=result.unwrap_or_else(|error|format!("Copilot: {error}"));
+            log::info!(target:"copilot","{message}");
+            let mut ctx=match_state.message_ctx(platform,renderer,diag,frontend,rules_source,shell_rules,settings);
+            crate::app::input::messages::post_module_message(&mut ctx,strings,&mut sounds,&message,None);
+        }
         HotkeyCommand::Copilot => {
             let active = match_state.sim_runtime.copilot_active();
             let result = if !active && (match_state.match_diagnostics.is_replay_playback()
@@ -1967,6 +2005,15 @@ fn handle_dev_hotkey_pressed(
 struct WasmCopilot(crate::sim::ext_modules::player_proxy::Session);
 impl crate::app::match_runtime::sim_host::CopilotDriver for WasmCopilot {
     fn active(&self) -> bool { self.0.active() }
+    fn edit_intent(&mut self,sim:&crate::sim::world::Simulation,rules:&crate::rules::ruleset::RuleSet,
+        edit:crate::app::match_runtime::sim_host::CopilotEdit)->Result<String,String> {
+        use crate::app::match_runtime::sim_host::CopilotEdit as E;
+        use crate::sim::ext_modules::player_proxy::PlayerEdit as P;
+        self.0.edit_intent(sim,rules,match edit {
+            E::SetCell(x,y)=>P::SetCell(x,y),E::CyclePriority=>P::CyclePriority,E::Clear=>P::Clear,
+            E::Pause=>P::Pause,E::All=>P::All,E::Only(ids)=>P::Only(ids),
+        })
+    }
     fn start(&mut self, sim: &crate::sim::world::Simulation) -> Result<String, String> {
         #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         {

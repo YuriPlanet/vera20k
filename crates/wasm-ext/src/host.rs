@@ -119,6 +119,7 @@ macro_rules! for_each_import {
         $wrap!("submit_entry", submit_entry(actor: i64, target: i64) -> i32);
         $wrap!("query_factory", query_factory(holder: i64, scope: i32, category: i32, field: i32, out: i32) -> i32);
         $wrap!("snapshot_capture", snapshot_capture(out: i32, cap: i32, len_out: i32) -> i32);
+    $wrap!("copilot_intents", copilot_intents(out: i32, cap: i32, len_out: i32) -> i32);
         $wrap!("async_submit", async_submit(ptr: i32, len: i32, out: i32) -> i32);
         $wrap!("async_receipt", async_receipt(ticket: i64, ack: i32, out: i32) -> i32);
         $wrap!("order_at", order_at(frame: i32, ordinal: i32, ptr: i32, len: i32, out: i32) -> i32);
@@ -556,6 +557,32 @@ pub(crate) fn snapshot_capture(g: &mut dyn Guest, out: i32, cap: i32, len_out: i
         return Ok(status as i32);
     }
     if bytes.len() > vera20k_wasm_ext_abi::snapshot_v1::MAX_BYTES {
+        write(g, len_out, &0i32.to_le_bytes())?;
+        return Ok(Status::Refused as i32);
+    }
+    charge(g, bytes.len() as u64)?;
+    write(g, len_out, &(bytes.len() as i32).to_le_bytes())?;
+    if bytes.len() > cap {
+        return Ok(Status::Refused as i32);
+    }
+    write(g, out, &bytes)?;
+    Ok(Status::Ok as i32)
+}
+
+pub(crate) fn copilot_intents(g: &mut dyn Guest, out: i32, cap: i32, len_out: i32) -> R<i32> {
+    let cap = count_arg(cap, "intent capacity").map_err(|e| fail(g, e))?;
+    let output = check_buffer(g, out, cap, 1).map_err(|e| fail(g, e))?;
+    let length = check_buffer(g, len_out, 1, 4).map_err(|e| fail(g, e))?;
+    if output.start < length.end && length.start < output.end {
+        return Err(fail(g, Invalid("intent output and length overlap".into())));
+    }
+    let result = enter(g, 0)?.copilot_intents();
+    let (bytes, status) = result.map_err(|e| fail(g, e))?;
+    if status != Status::Ok {
+        write(g, len_out, &0i32.to_le_bytes())?;
+        return Ok(status as i32);
+    }
+    if bytes.len() > vera20k_wasm_ext_abi::copilot_intents_v1::MAX_BYTES {
         write(g, len_out, &0i32.to_le_bytes())?;
         return Ok(Status::Refused as i32);
     }

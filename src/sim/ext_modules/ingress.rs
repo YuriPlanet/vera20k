@@ -111,7 +111,7 @@ impl MailTicket {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Proposal { pub observed_frame: u32, pub order: Order }
+pub struct Proposal { pub observed_frame: u32, pub grant_generation:u64, pub order: Order }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MailError {
@@ -334,7 +334,7 @@ mod tests {
     use super::*;
 
     fn proposal(frame: u32, target: i64) -> Proposal {
-        Proposal { observed_frame: frame, order: Order { kind: 0, target, value: 0, units: vec![1] } }
+        Proposal { observed_frame: frame, grant_generation:0, order: Order { kind: 0, target, value: 0, units: vec![1] } }
     }
 
     #[test]
