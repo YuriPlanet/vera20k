@@ -358,7 +358,10 @@ fn crew_rules() -> String {
             "2=TANY\n3=GGI\n4=SHK\n5=GHOST\n6=ENGINEER\n7=CLEG\n8=OTHER\n",
         )
         .replace("1=HTNK\n", "1=HTNK\n2=BFRT\n")
-        .replace("3=HollowPoint\n", "3=HollowPoint\n4=Mechanical\n")
+        .replace(
+            "3=HollowPoint\n",
+            "3=HollowPoint\n4=Mechanical\n5=ChronoBeam\n",
+        )
         .replace("WeaponCount=6\n", "WeaponCount=11\n")
         .replace(
             "Weapon3=CRM60\n",
@@ -373,12 +376,22 @@ Strength=125
 Cost=1500
 Speed=5
 IFVMode=10
+Primary=NeutronRifle
+[NeutronRifle]
+Damage=8
+ROF=120
+Range=5
+Projectile=InvisibleLow
+Warhead=ChronoBeam
 [CRNeutronRifle]
 Damage=5
 ROF=120
 Range=6
 Projectile=InvisibleLow
-Warhead=AP
+Warhead=ChronoBeam
+[ChronoBeam]
+Temporal=yes
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,0%
 [OTHER]
 Strength=100
 [ENGINEER]
@@ -509,8 +522,21 @@ fn only_its_crew_mans_an_ifv() {
     let ifv = profiles.get(fv).unwrap();
     let infantry = force(&interner, &profiles, &[("E1", 6)]);
     let tanks = force(&interner, &profiles, &[("HTNK", 4)]);
-    let chrono = profiles.part(Part::Gunner(fv, id("CLEG"))).unwrap();
-    assert!(tanks.hit_by(chrono, &profiles));
+    // A Chrono Legionnaire reaches the comparison with its weapon on foot.
+    let chrono = id("CLEG");
+    let escort = force(&interner, &profiles, &[("CLEG", 1), ("FV", 1)]);
+    assert!(
+        aboard(
+            &escort,
+            &tanks,
+            &profiles,
+            chrono,
+            profiles.get(chrono).unwrap().hp,
+            fv,
+            ifv.hp
+        )
+        .is_some()
+    );
     for (unit, enemy) in [(gi, &infantry), (ggi, &tanks)] {
         let walking = profiles.get(unit).unwrap();
         let mut army = force(&interner, &profiles, &[("HTNK", 1), ("FV", 1)]);
