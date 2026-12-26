@@ -438,21 +438,26 @@ picture and model files (`RuleSet::file_inputs_hash`), reported as the `asset_fi
 start part. No room compares those files: the rules digest covers INI text, and SHP
 and VXL files only inside a mod's folder. Yet the simulation reads them. A Buildup
 SHP's frame count times a building's unfolding and its sale, the frame count of an
-animation that affects play its end, that of a deployment's, the Psychic Dominator's
-or the Lightning Storm's what waits for it, a resource spawner's its growth, a main voxel model's load and
-first limb's size a shot's origin, a LeaveRubble image's length its rubble, a
-scorching or cratering animation's large or small frame its smudge, the first weather bolt's
-height the storm's clouds, and in an Ares game a particle's loaded AlphaImage its
+animation that affects play its end, that of a deployment's, a delayed-fire
+building's `ActiveAnim`/`SpecialAnim` entries, the Psychic Dominator's or the
+Lightning Storm's what waits for it, a resource spawner's its growth, a main
+voxel model's load and first limb's size a shot's origin, a LeaveRubble image's
+length its rubble, a scorching or cratering animation's large or small frame its
+smudge, the first weather bolt's height the storm's clouds (for an Ares
+superweapon with a negative `Lightning.CloudHeight`, its own first bolt's
+height), and in an Ares game a particle's loaded AlphaImage its
 simulation. Two games whose files differed in one of these used to start and leave
 step in mid-match; now they are refused at the start, by LAN's startup handshake and
 by the relay alike, with the start-mismatch box. The number folds nothing that only
 draws: other pixels, another palette, a model's other parts, which file supplied an
 image, the frames of an effect animation that changes nothing but its picture, or a
 smudging animation's frame size on the same side of the size test the smudge pick
-makes. A graphics pack that keeps the folded values plays with games without it. Of
-the picture-only animations something in the simulation waits on, only a unit's
-`DeployingAnim=`, the Psychic Dominator's two and the Lightning Storm's clouds are
-folded yet. A refused game is not told which part differed, so its box names what its
+makes. A graphics pack that keeps the folded values plays with games without it.
+The picture-only animations something in the simulation waits on are folded too:
+a unit's `DeployingAnim=` and `DeployingAnims=`, a building flagged
+`IsAnimDelayedFire=yes` and its regular `ActiveAnim`/`SpecialAnim` entries, the
+Psychic Dominator's two, the Lightning Storm's clouds and an Ares superweapon's own
+`Lightning.Clouds=`, `Lightning.Bolts=` and `Lightning.Debris=` lists. A refused game is not told which part differed, so its box names what its
 own folder changes: before the changed game files, every game-folder file whose
 picture or model gives the number another value than the copy a retail install reads,
 or one a retail install lacks (`RuleSet::file_input_folder_files`; each binder holds

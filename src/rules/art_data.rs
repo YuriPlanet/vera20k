@@ -3081,13 +3081,14 @@ impl ArtRegistry {
     /// VERA: the game-folder files that change what the simulation reads of
     /// the animations: another frame count for an AnimType whose frames it
     /// reads ([`Self::fold_anim_frame_bounds`]'s types, with `paced` as
-    /// there), another image height for `measured` (the weather bolt), and
+    /// there), another image height for every name in `measured` (the
+    /// weather bolts whose height lifts the Lightning Storm clouds), and
     /// a smudging frame on the other side of the size test
     /// ([`Self::fold_smudge_frame_classes`]).
     pub(crate) fn anim_folder_files<'a>(
         &self,
         paced: impl IntoIterator<Item = &'a str>,
-        measured: Option<&str>,
+        measured: impl IntoIterator<Item = &'a str>,
     ) -> BTreeSet<&str> {
         let mut files: BTreeSet<&str> = self
             .anims_read_for_play(paced)
@@ -3096,13 +3097,11 @@ impl ArtRegistry {
             .flat_map(|files| &files.frames)
             .map(String::as_str)
             .collect();
-        files.extend(
-            measured
-                .and_then(|name| self.anim_folder_files.get(&name.to_ascii_uppercase()))
-                .into_iter()
-                .flat_map(|files| &files.height)
-                .map(String::as_str),
-        );
+        for name in measured {
+            if let Some(entry) = self.anim_folder_files.get(&name.to_ascii_uppercase()) {
+                files.extend(entry.height.iter().map(String::as_str));
+            }
+        }
         files.extend(self.smudge_folder_files.iter().map(String::as_str));
         files
     }

@@ -40,12 +40,12 @@ use crate::rules::theater::{THEATER_DEFS, TheaterDef};
 /// Language archives (`langmd.mix`, `language.mix`) contribute no entries to
 /// these digests, so every localized retail install shares the same values.
 const ORIGINAL_THEATER_ART_HASHES: &[(&str, u64)] = &[
-    ("TEMPERATE", 0x1897_23a0_cd75_6978),
-    ("SNOW", 0x6579_86c9_166b_8d9a),
-    ("URBAN", 0xdd4c_6bb6_624d_7e2a),
-    ("LUNAR", 0x7bf9_6054_b52e_b1a7),
-    ("DESERT", 0x7bf9_6054_b52e_b1a7),
-    ("NEWURBAN", 0x0881_cdbb_4f20_1d82),
+    ("TEMPERATE", 0xa228_ea38_21ec_00c3),
+    ("SNOW", 0x2835_c7d1_268a_de85),
+    ("URBAN", 0x4518_8137_e5e5_3428),
+    ("LUNAR", 0xeae8_3c25_fa01_e49a),
+    ("DESERT", 0xeae8_3c25_fa01_e49a),
+    ("NEWURBAN", 0xef7a_a7c1_0290_60df),
 ];
 
 /// Return the canonical `(name, TheaterDef, expected_hash)` for a retail
