@@ -365,7 +365,10 @@ fn a_reactor_offers_its_free_seats_at_its_health() {
     let [reactor] = read(&arena.sim)[..] else {
         panic!("one reactor");
     };
-    assert_eq!(reactor.per_seat, 50);
+    assert_eq!((reactor.per_seat, reactor.worth), (50, 200));
+    arena.sim.entities_mut_for_test().health_mut(arena.reactor).unwrap().set_for_test(1);
+    assert!(read(&arena.sim).is_empty());
+    arena.sim.entities_mut_for_test().health_mut(arena.reactor).unwrap().set_for_test(750);
     // Another house's reactor is not its own.
     let americans = arena.sim.interner().get("Americans").unwrap();
     arena.sim.change_owner(arena.reactor, americans);

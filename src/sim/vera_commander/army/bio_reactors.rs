@@ -80,8 +80,11 @@ pub(crate) fn reactors(sim: &Simulation, rules: &RuleSet, view: &View) -> Vec<Re
                 i64::from(extra) * i64::from(object.hp.max(0)) / i64::from(kind.strength),
             )
             .unwrap_or(extra);
+            if per_seat <= 0 {
+                return None;
+            }
             let worth = if kind.power > 0 {
-                i32::try_from(i64::from(kind.cost) * i64::from(extra) / i64::from(kind.power))
+                i32::try_from(i64::from(kind.cost) * i64::from(per_seat) / i64::from(kind.power))
                     .unwrap_or(i32::MAX)
             } else {
                 kind.cost
