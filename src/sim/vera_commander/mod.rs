@@ -846,6 +846,18 @@ fn think_and_route(
     groups
 }
 
+fn can_train_for_power(money:i32,reserve:i32,cost:i32)->bool{
+    money.saturating_sub(reserve)>=cost
+}
+
+#[cfg(all(test,tests_sim_commander))]
+#[test]
+fn power_margin_keeps_construction_credits_before_ordering_an_initiate(){
+    assert!(!can_train_for_power(700,600,200));
+    assert!(can_train_for_power(800,600,200));
+}
+
+
 #[allow(
     clippy::too_many_arguments,
     reason = "the think's inputs, kept explicit"
@@ -1700,6 +1712,57 @@ fn think_with_cache(
         refineries,
         slave_miner_economy,
     );
+    // Idle infantry at home goes into its Bio Reactors first; a power plant
+    // only for what they do not cover (`FillBioReactors=`).
+    // Use the full building price here, even when a later emergency
+    // exception would release those credits to the army.
+    let construction_reserve = sim.houses().get(&owner)
+        .and_then(|h| rules.building_type_at(h.ai_production().building_choice()))
+        .map_or(0, |t| t.cost.max(0));
+    let mut train_initiate = None;
+    let power = if controls_forces
+        && tuning.fill_bio_reactors
+        && !module_claims(
+            sim.houses(),
+            sim.ext_modules(),
+            owner,
+            vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
+        ) {
+        let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
+            .with_commander_control(tuning.commander_control);
+        let power = army::fill_bio_reactors(
+            sim,
+            rules,
+            &view,
+            profiles,
+            tuning,
+            &mut state.army,
+            &mut orders,
+            power,
+            &mut log,
+        );
+        groups.extend(orders.into_groups());
+        let mut covered=false;
+        if let Some(need)=power && tuning.next_gen && factories.barracks>0
+            && !situation.wants_engineer && !situation.repair_engineer && !situation.wants_spy
+            && situation.detector.is_none() && !matches!(situation.approach,Approach::LastStand|Approach::Defend)
+            && let Some(ty)=rules.object("INIT")
+            && can_train_for_power(money,construction_reserve,ty.cost) && roster.can_build(sim,rules,ty)
+            && let Some(index)=rules.type_array_ids(crate::rules::object_type::ObjectCategory::Infantry)
+                .iter().position(|name|name.eq_ignore_ascii_case("INIT"))
+            && let Some(enough)=army::train_for_power(sim,rules,&view,&state.army,need,ty.cost)
+        {
+            let pending=sim.production().factories().holders_insertion_ordered()
+                .filter(|(_,f)|f.owner()==owner).filter_map(|(_,f)|f.object())
+                .filter_map(|o|sim.interner().object_type(o.type_id,rules))
+                .find(|t|t.category==crate::rules::object_type::ObjectCategory::Infantry);
+            if pending.is_none(){train_initiate=Some(index as i32);}
+            covered=enough && pending.is_none_or(|t| t.id.eq_ignore_ascii_case("INIT"));
+        }
+        if covered {None} else {power}
+    } else {
+        power
+    };
     let wanted_power_cell: std::cell::OnceCell<Option<i32>> = std::cell::OnceCell::new();
     let wanted_power = || {
         *wanted_power_cell.get_or_init(|| {
@@ -1841,6 +1904,12 @@ fn think_with_cache(
             plan.aircraft.first().copied(),
         )
     };
+    if let Some(index)=train_initiate {
+        plan.infantry.retain(|&i|i!=index);
+        plan.infantry.insert(0,index);
+        plan.lead[2]=1;
+        plan.near[2]=0;
+    }
     if log_on && tops(&plan) != tops(&state.plan) {
         log.push(format!("builds {}", notes.join(" ")));
     }

@@ -52,6 +52,8 @@ mod home_guard;
 pub(crate) use home_guard::air_raid;
 use home_guard::{post_air_guard, post_air_guard_ships};
 pub(super) mod last_stand;
+mod bio_reactors;
+pub(crate) use bio_reactors::{fill_bio_reactors, on_the_way, train_for_power};
 mod liquidation;
 pub(super) mod strategy;
 mod objective;
@@ -1432,6 +1434,12 @@ pub(crate) fn think_keeping(
         .or_else(|| view.rival_start());
     if tuning.next_gen {
         fliers.retain(|unit| !orders.held(unit.id));
+    }
+    // Infantry on its way into its Bio Reactors leaves the army meanwhile
+    // (`FillBioReactors=`).
+    if tuning.fill_bio_reactors {
+        let away = on_the_way(sim, rules, view, state);
+        walkers.retain(|unit| !away.contains(&unit.id));
     }
     let land: Vec<&Own> = walkers.iter().chain(fliers.iter()).copied().collect();
 
