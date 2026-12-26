@@ -754,8 +754,9 @@ fn is_unplaced_wall_tower(rules: &RuleSet, node: &BasePlanNode) -> bool {
         })
 }
 
-/// GAROBO is in the generic base plan even without a use for Robot
-/// Tanks. Require a planned purchase or an existing robot even on islands.
+/// A `PowersUnit=` control building (such as `GAROBO`) is in the generic base
+/// plan even without a use for its powered vehicle. Require a planned purchase
+/// or an existing powered vehicle even on islands.
 fn defer_robot_center(
     substrate: &ObjectSubstrate,
     interner: &StringInterner,
@@ -764,24 +765,38 @@ fn defer_robot_center(
     owner: InternedId,
     ty: &ObjectType,
 ) -> bool {
-    if !ty.id.eq_ignore_ascii_case("GAROBO")
-        || !ty.powers_unit.as_deref().is_some_and(|id| id.eq_ignore_ascii_case("ROBO"))
-        || !house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen)
+    let Some(robot_id) = ty.powers_unit.as_deref() else {
+        return false;
+    };
+    if !house
+        .ai_rules(rules)
+        .vera_brain_tuning()
+        .is_some_and(|t| t.next_gen)
     {
         return false;
     }
-    let Some(commander) = house.vera_commander() else { return false };
-    let Some(index) = rules.type_array_index(ObjectCategory::Vehicle, "ROBO") else { return false };
+    let Some(commander) = house.vera_commander() else {
+        return false;
+    };
+    let Some(index) = rules.type_array_index(ObjectCategory::Vehicle, robot_id) else {
+        return false;
+    };
     if commander.plan().unit.contains(&index)
         || house.ai_unit_choices().get(UnitChoiceKind::Unit) == index
     {
         return false;
     }
-    !substrate.entities.owned_ids(owner, EntityCategory::Unit).iter().any(|&id| {
-        substrate.entities.get(id).is_some_and(|unit| {
-            interner.resolve(unit.type_ref()).eq_ignore_ascii_case("ROBO")
+    !substrate
+        .entities
+        .owned_ids(owner, EntityCategory::Unit)
+        .iter()
+        .any(|&id| {
+            substrate.entities.get(id).is_some_and(|unit| {
+                interner
+                    .resolve(unit.type_ref())
+                    .eq_ignore_ascii_case(robot_id)
+            })
         })
-    })
 }
 
 /// A fixed upgrade order keeps its host address while the building is
