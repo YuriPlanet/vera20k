@@ -18,6 +18,7 @@ use std::io;
 use std::net::SocketAddrV4;
 use std::num::NonZeroU32;
 
+pub mod automation;
 mod sequenced;
 mod startup;
 mod timing;
@@ -232,6 +233,8 @@ pub struct LiveCommandSession {
     current: Option<CurrentFrame>,
     last_service: Option<UdpServiceReport>,
     sequenced: Option<sequenced::SequencedSession>,
+    automation_lease: automation::LeaseOwner,
+    automation_ledger: Option<automation::CommittedLedger>,
 }
 
 impl LiveCommandSession {
@@ -246,6 +249,16 @@ impl LiveCommandSession {
         mode: LiveCommandMode,
         clock: Option<OrderingCertificate>,
     ) -> Result<Self, LiveCommandError> {
+        // Relay provenance and the lobby option are not yet connected.
+        // A certified opt-in cannot silently fall back to an uncertified mode.
+        if let Some(policy) = agreement.automation() {
+            if clock.is_some() || mode != LiveCommandMode::Lan
+                || !transport.lan_scope().is_some_and(|scope|
+                    scope.epoch == policy.room_nonce && scope.revision == policy.room_revision)
+            {
+                return Err(StartupError::InvalidAdmission.into());
+            }
+        }
         if local_house < 0 {
             return Err(LiveCommandError::InvalidLocalHouse(local_house));
         }
@@ -303,7 +316,38 @@ impl LiveCommandSession {
             current: None,
             last_service: None,
             sequenced,
+            automation_lease: Default::default(),
+            automation_ledger: None,
         })
+    }
+
+    /// Status of the certified experimental policy, not an enabled Guest.
+    pub fn automation_policy(&self) -> Option<automation::AutomationPolicy> {
+        self.startup.automation()
+    }
+
+    /// One local lease, after all HELLO/READY controls agreed. The Guest
+    /// runner must also obtain the simulation grant and committed-stream
+    /// adapter; neither is activated by this API.
+    pub fn claim_automation_authority(&mut self, guest: &[u8])
+        -> Result<automation::AuthorityLease, automation::AutomationError> {
+        use automation::AutomationError;
+        let policy = self.startup.automation().ok_or(AutomationError::Disabled)?;
+        if self.startup.failed() || !self.automation_lease.active() {
+            return Err(AutomationError::Revoked);
+        }
+        if !self.startup.released() { return Err(AutomationError::Unreleased); }
+        self.automation_lease.issue(self.startup.automation_identity(), policy, self.local_house, guest)
+    }
+
+    /// The local lease is retired immediately on transport loss. Do not
+    /// mutate shared-world revocation here: that requires an ordered event.
+    pub fn retire_automation_authority(&mut self) { self.automation_lease.revoke(); }
+
+    /// Reference ledger for the future committed-stream adapter. No live
+    /// receive/dispatch path calls register or executed in this revision.
+    pub(crate) fn automation_ledger_mut(&mut self) -> Option<&mut automation::CommittedLedger> {
+        self.automation_ledger.as_mut()
     }
 
     pub fn primary_addr(&self) -> io::Result<SocketAddrV4> {
@@ -532,6 +576,7 @@ impl LiveCommandSession {
 
     /// This process replaces one that left a match under way (Networking.md).
     pub fn begin_match_restore(&mut self) {
+        self.retire_automation_authority();
         if let Some(session) = self.sequenced.as_mut() {
             session.begin_restore();
         }
@@ -624,6 +669,9 @@ impl LiveCommandSession {
             &mut self.last_service,
             self.transport.service(now_wall_bucket),
         );
+        if self.last_service.as_ref().is_some_and(|report| report.failed_peer.is_some()) {
+            self.retire_automation_authority();
+        }
         if let Some(session) = &mut self.sequenced {
             session.service(&mut self.transport, now_wall_bucket.wrapping_shl(4));
         }
@@ -743,6 +791,7 @@ impl LiveCommandSession {
         if !self.exchange.remove_peer(house) {
             return false;
         }
+        self.retire_automation_authority();
         if !self.uses_sequenced_lockstep() {
             self.startup.abort();
         }
@@ -903,6 +952,9 @@ impl LiveCommandSession {
             now_millis,
             latency_fudge,
         );
+        if result.is_err() || self.last_service.as_ref().is_some_and(|report| report.failed_peer.is_some()) {
+            self.retire_automation_authority();
+        }
         if result.is_err()
             && let Some(current) = &mut self.current
         {
@@ -1002,6 +1054,11 @@ impl LiveCommandSession {
                         return Ok(NetworkQueuePass::Waiting);
                     }
                     self.startup.release();
+                    self.automation_ledger = self.startup.automation_ledger();
+                    if let Some(policy) = self.startup.automation() {
+                        log::info!(target: "copilot", "LAN automation policy certified: row={} sender={} identity={:?}; Worker activation not wired",
+                            policy.authority_row, policy.sender, self.startup.automation_identity());
+                    }
                     self.exchange.finish_initial_barrier();
                     //647B2E/647B32: only a successful initial wait clears
                     //manager response histories, after the peer-frame clear.

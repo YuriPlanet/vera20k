@@ -8,6 +8,7 @@
 
 use crate::net::reliable::Delivery;
 use std::num::NonZeroU32;
+use super::automation::{AutomationPolicy, CommittedLedger};
 
 const MAGIC: &[u8; 4] = b"VSA1";
 const HELLO: u8 = 1;
@@ -52,6 +53,8 @@ pub struct StartupAgreement {
     /// which no room compares. Games whose files would make their battles
     /// differ never start.
     files: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    automation: Option<AutomationPolicy>,
 }
 
 impl StartupAgreement {
@@ -117,7 +120,27 @@ impl StartupAgreement {
             build: build_part(version),
             rules: rules_part(rules_digest),
             files: file_inputs,
+            automation: None,
         })
+    }
+
+    /// Explicit identical opt-in by all original participants. The existing
+    /// startup HELLO/READY bytes certify this policy, not a unilateral host
+    /// flag. A reduced loading roster may not enable automation.
+    pub fn with_automation(mut self, policy: AutomationPolicy) -> Result<Self, StartupError> {
+        if !policy.valid() || self.houses.len() < 2
+            || self.active.count_ones() as usize != self.houses.len()
+            || self.row_for_house(policy.sender) != Some(policy.authority_row) {
+            return Err(StartupError::InvalidAdmission);
+        }
+        self.automation = Some(policy);
+        Ok(self)
+    }
+
+    pub fn automation(&self) -> Option<AutomationPolicy> { self.automation }
+
+    pub(super) fn automation_identity(&self) -> [u8; 32] {
+        crate::util::sha256::sha256_bytes(&self.identity())
     }
 
     pub(super) fn original_houses(&self) -> usize {
@@ -185,6 +208,7 @@ impl StartupAgreement {
         bytes.extend(self.build.to_le_bytes());
         bytes.extend(self.rules.to_le_bytes());
         bytes.extend(self.files.to_le_bytes());
+        if let Some(policy) = self.automation { policy.append_identity(&mut bytes); }
         bytes
     }
 }
@@ -270,6 +294,13 @@ impl StartupHandshake {
             ready: 1u32 << local_row,
             phase: Phase::Pending,
         })
+    }
+
+    pub(super) fn automation(&self) -> Option<AutomationPolicy> { self.agreement.automation() }
+    pub(super) fn automation_identity(&self) -> [u8; 32] { self.agreement.automation_identity() }
+    pub(super) fn automation_ledger(&self) -> Option<CommittedLedger> {
+        if !self.released() { return None; }
+        self.automation().map(|policy| CommittedLedger::new(self.automation_identity(), policy))
     }
 
     pub(super) fn pending(&self) -> bool {
