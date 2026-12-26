@@ -834,7 +834,11 @@ impl Simulation {
         }
         // Match ai_base_building::update_production_choices. The original
         // RA2 chooser runs every frame. A factory refusal is always immediate.
-        if kind.is_none() && !rules.ra2() && self.session.binary_frame() % 8 != 0 {
+        if kind.is_none() && !rules.ra2() && self.session.binary_frame() % 8 != 0
+            && !self.houses.get(&owner).is_some_and(|house| {
+                crate::sim::ai_base_building::opening_production(&self.session, house, rules)
+            })
+        {
             return;
         }
         if self.computer_inputs.capturing() {
@@ -1087,6 +1091,32 @@ mod tests {
             // A recording without the decision is refused.
             viewer.computer_rebuild(&rules, owner, |_| panic!("re-ran the plan"));
             assert!(viewer.check_computer_inputs().is_err());
+        }
+    }
+
+    #[test]
+    fn recorded_opening_production_stops_on_the_same_frame_as_live() {
+        let (mut live, rules, owner) = scene();
+        let house = live.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+        house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
+        let mut viewer = live.clone();
+        live.begin_action_capture().unwrap();
+        viewer.play_computer_inputs().unwrap();
+        assert!(viewer.houses[&owner].plays_commander());
+        assert!(viewer.houses[&owner].vera_commander().is_none());
+        for (frame, expected) in [(3599, 1), (3600, 1), (3601, 0), (3608, 1)] {
+            live.session.set_binary_frame_for_test(frame);
+            viewer.session.set_binary_frame_for_test(frame);
+            live.computer_production(&rules, owner, None, |sim| {
+                sim.scenario_rng.next_u32();
+            });
+            let inputs = live.take_frame_actions().computers;
+            assert_eq!(inputs.len(), expected, "frame {frame}");
+            viewer.queue_computer_inputs(&inputs).unwrap();
+            viewer.computer_production(&rules, owner, None, |_| panic!("replayed decision"));
+            viewer.check_computer_inputs().unwrap();
+            assert!(viewer.scenario_rng.same_state_as(&live.scenario_rng));
         }
     }
 

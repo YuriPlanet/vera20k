@@ -332,7 +332,6 @@ const CELLS_TO_REMOVE: &[(&str, usize, Why)] = &[
     ("app/diagnostics/performance_overlay.rs", 3, SHARED_DRAW),
     ("app/input/ferry.rs", 2, KEPT_ANSWER),
     ("app/input/guard_zone.rs", 2, KEPT_ANSWER),
-    ("app/input/planning_mode.rs", 1, KEPT_ANSWER),
     ("app/input/state.rs", 2, KEPT_ANSWER),
     ("app/input/tooltips.rs", 1, KEPT_ANSWER),
     ("app/match_diagnostics.rs", 1, SHARED_DRAW),

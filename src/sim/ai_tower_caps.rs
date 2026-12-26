@@ -239,6 +239,7 @@ fn own_buildings<'r>(
 }
 
 fn air_threat_of(
+    warn_bombers: bool,
     memory: &Memory,
     interner: &StringInterner,
     rules: &RuleSet,
@@ -249,6 +250,8 @@ fn air_threat_of(
         .filter(|building| !building.ty.wall && !base_defense(rules, building.ty))
         .map(|building| building.cell)
         .collect();
+    // A launcher can account only for payloads from its own house.
+    let mut naval = std::collections::BTreeMap::new();
     let mut value = 0_i64;
     let mut threatened = vec![false; targets.len()];
     for object in memory.objects.values() {
@@ -258,20 +261,27 @@ fn air_threat_of(
         let Some(ty) = interner.object_type(object.type_id, rules) else {
             continue;
         };
-        if !flies(ty) {
+        let launcher = warn_bombers && !object.lost
+            && (ty.id.eq_ignore_ascii_case("DRED") || ty.id.eq_ignore_ascii_case("CARRIER"));
+        if !flies(ty) && !launcher {
             continue;
         }
         // A missile has no weapon of its own: it strikes where it lands.
-        let Some(reach) = ground_reach(rules, ty).or_else(|| ty.missile_spawn.then_some(0)) else {
+        let Some(reach) = launcher.then_some(22).or_else(|| ground_reach(rules, ty)).or_else(|| ty.missile_spawn.then_some(0)) else {
             continue;
         };
-        let near = if ty.airport_bound {
+        // Bombers have almost no weapon range. Waiting for that range
+        // leaves no time to finish a tower before the first bomb lands.
+        let bomber = warn_bombers && !object.lost && ty.id.eq_ignore_ascii_case("ZEP");
+        let near = if ty.airport_bound || bomber {
             AIR_REACH
         } else {
             reach + AIR_MARGIN
         };
         let near_sq = i64::from(near).pow(2);
-        let hit_sq = i64::from((reach + AIR_MARGIN).max(AIR_MARGIN * 2)).pow(2);
+        let hit_sq = if bomber { near_sq } else {
+            i64::from((reach + AIR_MARGIN).max(AIR_MARGIN * 2)).pow(2)
+        };
         let mut threatens = false;
         for (index, &cell) in targets.iter().enumerate() {
             let distance = distance_sq(cell, object.cell);
@@ -287,7 +297,16 @@ fn air_threat_of(
         if threatens {
             let health = i64::from(object.hp.max(0));
             let most = i64::from(ty.strength.max(1));
-            value += flier_worth(rules, ty) * health.min(most) / most;
+            let worth = flier_worth(rules, ty) * health.min(most) / most;
+            if launcher {
+                let key = (object.owner, ty.id.eq_ignore_ascii_case("CARRIER"));
+                naval.entry(key).or_insert([0_i64; 2])[0] += worth;
+            } else if warn_bombers && matches!(ty.id.as_str(), "DMISL" | "HORNET") {
+                let key = (object.owner, ty.id == "HORNET");
+                naval.entry(key).or_insert([0_i64; 2])[1] += worth;
+            } else {
+                value += worth;
+            }
         }
     }
     let defenses: Vec<((u16, u16), i64)> = own
@@ -311,7 +330,7 @@ fn air_threat_of(
                 >= AIR_COVER
         });
     AirThreat {
-        value,
+        value: value + naval.values().map(|&[ship, payload]| ship.max(payload)).sum::<i64>(),
         covered: any && covered,
     }
 }
@@ -331,7 +350,7 @@ pub fn air_threat(
     memory: &Memory,
 ) -> AirThreat {
     let own = own_buildings(entities, interner, rules, owner);
-    air_threat_of(memory, interner, rules, &own)
+    air_threat_of(false, memory, interner, rules, &own)
 }
 
 /// The raid that counts at `frame`: the one its commander keeps to size its
@@ -365,11 +384,31 @@ pub struct Towers {
     pub anti_air: usize,
     /// Its power-hungry defenses ([`Tower::Powered`]).
     pub powered: usize,
+    /// Use a separate Grand Cannon allowance for adaptive France.
+    pub french: bool,
+    pub cannons: usize,
     /// Its other defenses, and those that hit aircraft and the ground.
     pub other: usize,
     pub air: AirThreat,
     /// The raid that counts ([`recent_raid`]).
     pub raid: i64,
+    /// Range of approaching siege vehicles. Static guns must be able to reply.
+    pub incoming_range: i32,
+}
+
+/// Minimum ground reach of an artillery vehicle in the Adaptive plan.
+pub const SIEGE_RANGE: i32 = 9;
+
+/// Use the current survey, including between commander turns. A column
+/// already within sixteen cells threatens the site even when it stops.
+pub fn siege_threatens(
+    group: &crate::sim::commander_state::EnemyGroup,
+    survey: u32,
+    site: (u16, u16),
+) -> bool {
+    let distance = distance_sq(group.cell, site);
+    group.seen == survey && distance <= 48 * 48
+        && (distance <= 16 * 16 || group.closing_on(site) >= 3)
 }
 
 impl Towers {
@@ -382,16 +421,18 @@ impl Towers {
         owner: InternedId,
         memory: Option<&Memory>,
         raid: i64,
+        warn_bombers: bool,
     ) -> Self {
         let own = own_buildings(entities, interner, rules, owner);
         let mut towers = Self {
             air: memory.map_or_else(AirThreat::default, |memory| {
-                air_threat_of(memory, interner, rules, &own)
+                air_threat_of(warn_bombers, memory, interner, rules, &own)
             }),
             raid,
             ..Self::default()
         };
         for building in &own {
+            if building.ty.id.eq_ignore_ascii_case("GTGCAN"){towers.cannons+=1;}
             towers.spare_power += i64::from(building.ty.power);
             match tower(rules, building.ty) {
                 Some(Tower::Powered) => towers.powered += 1,
@@ -419,7 +460,20 @@ impl Towers {
     ) -> Self {
         let commander: Option<&CommanderState> =
             houses.get(&owner).and_then(|house| house.vera_commander());
-        Self::of(
+        Self::with_commander(entities, interner, houses, rules, owner, frame, commander)
+    }
+
+    /// During a think the current survey belongs to the commander job.
+    pub fn with_commander(
+        entities: &EntityStore,
+        interner: &StringInterner,
+        houses: &Houses,
+        rules: &RuleSet,
+        owner: InternedId,
+        frame: u32,
+        commander: Option<&CommanderState>,
+    ) -> Self {
+        let mut result = Self::of(
             entities,
             interner,
             rules,
@@ -428,7 +482,55 @@ impl Towers {
             commander.map_or(0, |commander| {
                 recent_raid(commander.army.raid, commander.army.raid_frame, frame)
             }),
-        )
+            houses.get(&owner).and_then(|h| h.ai_rules(rules).vera_brain_tuning())
+                .is_some_and(|t| t.next_gen),
+        );
+        result.french=houses.get(&owner).is_some_and(|h|
+            h.ai_rules(rules).vera_brain_tuning().is_some_and(|t|t.next_gen)
+            && interner.resolve(h.country().unwrap_or_else(||h.house_type_id())).eq_ignore_ascii_case("French"));
+        // Count damage to French power plants when the normal defense
+        // planner checks the reserve for an additional cannon.
+        if result.french {
+            for &id in entities.owned_ids(owner, EntityCategory::Structure) {
+                let Some((entity, status)) = entities.get_with_status(id) else { continue };
+                if !status.is_object_alive() || status.in_limbo() {
+                    continue;
+                }
+                let Some(plant) = interner.object_type(entity.type_ref(), rules) else { continue };
+                if plant.power > 0 && plant.strength > 0
+                    && let Some(health) = entities.health(id)
+                {
+                    let missing = plant.strength.saturating_sub(health.current()).clamp(0, plant.strength);
+                    result.spare_power -= (i64::from(plant.power) * i64::from(missing)
+                        + i64::from(plant.strength) - 1) / i64::from(plant.strength);
+                }
+            }
+        }
+        if let Some(brain) = commander
+            && houses.get(&owner).and_then(|h| h.ai_rules(rules).vera_brain_tuning())
+                .is_some_and(|t| t.next_gen)
+            && !brain.army.groups.is_empty()
+        {
+            // The commander replaces its memory on each survey. Never use
+            // a retained trail with a contact from a different survey.
+            let sites = own_buildings(entities, interner, rules, owner);
+            result.incoming_range = brain.army.groups.iter().filter_map(|group| {
+                let mut members = group.members.iter()
+                    .filter_map(|id| brain.memory.objects.get(id))
+                    .filter(|e| !e.lost && e.seen == group.seen);
+                let first = members.next()?;
+                if !sites.iter().any(|site| siege_threatens(group, first.seen, site.cell)) {
+                    return None;
+                }
+                std::iter::once(first).chain(members)
+                    .filter_map(|e| interner.object_type(e.type_id, rules))
+                    .filter(|ty| !flies(ty) && !ty.naval && ty.category == ObjectCategory::Vehicle)
+                    .filter_map(|ty| ground_reach(rules, ty))
+                    .filter(|&range| range >= SIEGE_RANGE)
+                    .max()
+            }).max().unwrap_or(0);
+        }
+        result
     }
 
     /// The most defenses that hit aircraft the threat calls for.
@@ -462,7 +564,12 @@ impl Towers {
     pub fn allows(&self, rules: &RuleSet, ty: &ObjectType) -> bool {
         let room = match tower(rules, ty) {
             None => return true,
-            Some(Tower::Powered) => self.powered < self.powered_cap(),
+            Some(Tower::Powered) if self.french && ty.id.eq_ignore_ascii_case("GTGCAN") =>
+                self.cannons < self.powered_cap().max(2) && self.powered < POWERED_MOST
+                && self.spare_power+i64::from(ty.power)>=100
+                && ground_reach(rules,ty).is_none_or(|range|range>=self.incoming_range),
+            Some(Tower::Powered) => self.powered < self.powered_cap()
+                && ground_reach(rules, ty).is_none_or(|range| range >= self.incoming_range),
             Some(Tower::AntiAir { ground }) => {
                 self.anti_air_room() || (ground && self.other < self.other_cap())
             }

@@ -27,9 +27,9 @@ pub use lan_steps::{
 mod service;
 pub use service::{
     GoFailure, HOST_LEFT_LABEL, HostOptions, NetworkSetupEvent, SetupServiceOutcome,
-    accept_network_map_source, accept_network_random_map_preview, fail_go_handoff_with_notice,
-    invalidate_network_agreement, poll, prepare_lan_guest_handoff, refuse_local_acceptance,
-    service_event, set_network_map_progress,
+    accept_network_map_source, accept_network_random_map_preview, fail_go_handoff_with_message,
+    fail_go_handoff_with_notice, invalidate_network_agreement, poll, prepare_lan_guest_handoff,
+    refuse_local_acceptance, service_event, set_network_map_progress,
 };
 mod team_menus;
 mod teams;

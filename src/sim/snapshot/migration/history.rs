@@ -1251,6 +1251,23 @@ const HISTORY: &[Writer] = &[
         after: &[0x9105_1694],
         adds: &[Fields("SavedMapMetadata", &["replay_start"])],
     },
+    // Phobos MultiWeapon weapon-slot keys and ParseBurstFLHs ART offsets.
+    // Older saves had neither.
+    Writer {
+        layout: 0x8FD1_415D,
+        after: &[0x9937_4990],
+        adds: &[
+            Fields(
+                "WeaponSlots",
+                &[
+                    "multi_weapon",
+                    "multi_weapon_select_count",
+                    "multi_weapon_is_secondary",
+                ],
+            ),
+            Fields("WeaponOffsets", &["burst_flhs", "elite_burst_flhs"]),
+        ],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.
