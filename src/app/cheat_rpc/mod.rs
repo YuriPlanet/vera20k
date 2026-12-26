@@ -87,7 +87,11 @@ impl CheatRpcOwner {
     pub fn stop(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.server.take();
+            if self.server.take().is_some() {
+                // The token-bearing URL is a bearer credential: remove the
+                // local file when the endpoint stops.
+                let _ = std::fs::remove_file(std::path::Path::new("logs/cheat-rpc-url.txt"));
+            }
         }
     }
 

@@ -17,6 +17,7 @@ use crate::sim::world::Simulation;
 
 const DEFAULT_ENTITY_LIMIT: usize = 200;
 const MAX_ENTITY_LIMIT: usize = 500;
+const MAX_ROSTER_TYPES: usize = 32;
 
 fn category_name(category: EntityCategory) -> &'static str {
     match category {
@@ -61,14 +62,17 @@ fn house_rows(sim: &Simulation) -> Vec<Value> {
         .map(|(owner, house)| {
             let count = counts.get(owner).copied().unwrap_or_default();
             let power = sim.power_states().get(owner);
-            let roster: Vec<Value> = rosters
+            let mut roster: Vec<(&String, &u32)> = rosters
                 .get(owner)
-                .map(|rows| {
-                    rows.iter()
-                        .map(|(type_id, count)| json!({ "type_id": type_id, "count": count }))
-                        .collect()
-                })
+                .map(|rows| rows.iter().collect())
                 .unwrap_or_default();
+            roster.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+            roster.truncate(MAX_ROSTER_TYPES);
+            roster.sort_by(|a, b| a.0.cmp(b.0));
+            let roster: Vec<Value> = roster
+                .into_iter()
+                .map(|(type_id, count)| json!({ "type_id": type_id, "count": count }))
+                .collect();
             json!({
                 "name": sim.house_display_name(*owner),
                 "side_index": house.side_index(),

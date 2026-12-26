@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use super::http::CheatRpcServer;
 use super::protocol::*;
 use crate::app::cheat_panel::CheatPanelAction;
+use crate::sim::skirmish_cheats::MAX_SPAWN_COUNT;
 
 fn addr() -> SocketAddr {
     "127.0.0.1:0".parse().unwrap()
@@ -95,6 +96,51 @@ fn translates_write_methods_to_panel_actions() {
         INVALID_PARAMS
     );
     assert_eq!(spawn_cell(&json!({"x": 10, "y": 20})).unwrap(), Some((10, 20)));
+    assert_eq!(
+        translate_action(
+            RpcMethod::CheatSetFlag,
+            &json!({"toggle": "infinite_money", "on": "yes"}),
+        )
+        .unwrap_err()
+        .code,
+        INVALID_PARAMS
+    );
+    let capabilities = RpcMethod::capabilities();
+    let spawn = capabilities["methods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["name"] == "cheat.spawn")
+        .unwrap();
+    assert_eq!(spawn["params"]["count"], format!("1..={MAX_SPAWN_COUNT}"));
+}
+
+#[test]
+fn timed_out_calls_are_cancelled_and_removed_from_the_queue() {
+    let server = CheatRpcServer::start(addr()).unwrap();
+    let authority = server.addr().to_string();
+    let url = server.endpoint_url().to_string();
+    let (path, query) = url
+        .strip_prefix(&format!("http://{authority}"))
+        .unwrap()
+        .split_once('?')
+        .unwrap();
+    let body = r#"{"jsonrpc":"2.0","id":9,"method":"cheat.add_credits","params":{"amount":500}}"#;
+    let request = format!(
+        "POST {path}?{query} HTTP/1.1\r\nHost: {authority}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let mut stream = TcpStream::connect(server.addr()).unwrap();
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    let payload: Value = serde_json::from_str(response.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    assert_eq!(payload["error"]["code"], SERVER_ERROR);
+    assert!(
+        server.drain_calls().is_empty(),
+        "timed-out call must not run later"
+    );
 }
 
 #[test]

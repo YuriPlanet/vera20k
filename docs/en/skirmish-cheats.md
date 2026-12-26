@@ -80,9 +80,10 @@ The Cheat Panel's **General** tab has a **LOCAL RPC** section with a **Start
 RPC** / **Stop RPC** button. Starting it binds a loopback-only
 `127.0.0.1:0` listener (the OS picks a free port) and displays the address and
 port in the panel. The complete URL, including its per-launch random token, is
-written to `logs/cheat-rpc-url.txt` and printed to the local terminal. Set
-`[VERA] CheatRpc=yes` in `VERA.INI` to start the endpoint automatically when an
-offline cheat match begins.
+written to `logs/cheat-rpc-url.txt` and printed to the local terminal. The
+token is the credential for the endpoint; the file is removed when the endpoint
+stops. Set `[VERA] CheatRpc=yes` in `VERA.INI` to start the endpoint
+automatically when an offline cheat match begins.
 
 Closing the Cheat Panel does not stop the endpoint; leaving the match or losing
 offline cheat admission stops it and clears pending requests. Network sessions,

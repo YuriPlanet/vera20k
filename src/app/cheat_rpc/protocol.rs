@@ -3,7 +3,8 @@
 //! This module is pure: it maps bytes to a known method plus parameters, or to
 //! a standard error. It never reads `Simulation` or touches the network.
 
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 
 use serde_json::{Value, json};
 
@@ -18,7 +19,7 @@ pub const METHOD_NOT_FOUND: i32 = -32601;
 pub const INVALID_PARAMS: i32 = -32602;
 pub const SERVER_ERROR: i32 = -32000;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RpcId {
     Number(i64),
     String(String),
@@ -117,6 +118,7 @@ impl RpcMethod {
 
     /// Human- and LLM-readable method list with parameter shapes.
     pub fn capabilities() -> Value {
+        let count_range = format!("1..={MAX_SPAWN_COUNT}");
         json!({
             "protocol": "jsonrpc-2.0",
             "methods": [
@@ -127,7 +129,7 @@ impl RpcMethod {
                 { "name": "match.get_catalog", "params": { "category": "optional building|infantry|vehicle|ship|aircraft" } },
                 { "name": "cheat.add_credits", "params": { "amount": "integer" } },
                 { "name": "cheat.set_credits", "params": { "amount": "integer" } },
-                { "name": "cheat.spawn", "params": { "type_id": "rules ID", "count": "1..=1000", "x": "optional cell", "y": "optional cell", "house": "optional house name" } },
+                { "name": "cheat.spawn", "params": { "type_id": "rules ID", "count": count_range, "x": "optional cell", "y": "optional cell", "house": "optional house name" } },
                 { "name": "cheat.set_flag", "params": { "toggle": "toggle name", "on": "optional bool", "money_target": "optional integer" } },
                 { "name": "cheat.trainer_action", "params": { "action": "heal_all|veteran_all|promote_selected|superweapons_ready|reveal_map_once" } }
             ]
@@ -142,6 +144,15 @@ pub struct RpcCall {
     pub method: RpcMethod,
     pub params: Value,
     pub reply: mpsc::SyncSender<String>,
+    /// Set by the worker thread when its reply deadline expires; the game
+    /// thread skips cancelled calls instead of applying a stale write.
+    pub cancelled: Arc<AtomicBool>,
+}
+
+impl RpcCall {
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
 }
 
 pub fn parse_request(bytes: &[u8]) -> Result<(RpcId, RpcMethod, Value), RpcError> {
@@ -309,6 +320,12 @@ pub fn translate_action(method: RpcMethod, params: &Value) -> Result<CheatPanelA
             let name = required_string(params, "toggle")?;
             let toggle = cheat_toggle(&name)
                 .ok_or_else(|| RpcError::new(INVALID_PARAMS, format!("unknown toggle: {name}")))?;
+            if let Some(on) = params.get("on")
+                && !on.is_null()
+                && !on.is_boolean()
+            {
+                return Err(RpcError::new(INVALID_PARAMS, "on must be a bool"));
+            }
             let money_target = match params.get("money_target") {
                 None | Some(Value::Null) => 50_000,
                 Some(value) => value

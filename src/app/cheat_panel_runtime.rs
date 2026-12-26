@@ -1470,6 +1470,9 @@ fn service_cheat_rpc(
             cheat_rpc,
         };
         for call in calls {
+            if call.is_cancelled() {
+                continue;
+            }
             let result = execute_rpc_call(&mut ctx, call.method, &call.params);
             let _ = call.reply.send(protocol::format_response(&call.id, result));
         }
@@ -1535,13 +1538,18 @@ fn rpc_spawn_at_cell(
     use serde_json::json;
     use crate::sim::skirmish_cheats::{MAX_SPAWN_COUNT, SkirmishCheat};
 
-    if let Some(house) = params.get("house").and_then(serde_json::Value::as_str)
-        && !house.is_empty()
-    {
-        return Err(RpcError::new(
-            INVALID_PARAMS,
-            "house applies only to At Base spawns (omit x/y)",
-        ));
+    match params.get("house") {
+        None | Some(serde_json::Value::Null) => {}
+        Some(serde_json::Value::String(house)) if house.is_empty() => {}
+        Some(serde_json::Value::String(_)) => {
+            return Err(RpcError::new(
+                INVALID_PARAMS,
+                "house applies only to At Base spawns (omit x/y)",
+            ));
+        }
+        _ => {
+            return Err(RpcError::new(INVALID_PARAMS, "house must be a string"));
+        }
     }
     let type_id = params
         .get("type_id")
@@ -1583,7 +1591,7 @@ fn rpc_spawn_at_cell(
     };
     // Recorded skirmish cheats go through the same replay log as a clicked
     // map placement; otherwise the replay would diverge from the live match.
-    let result = match ctx.match_diagnostics.replay_log_mut() {
+    let result = match ctx.match_diagnostics.get_or_begin_replay(rt) {
         Some(log) => log.apply_skirmish_cheat(&mut rt.simulation, &rt.resources.rules, cheat),
         None => rt
             .simulation

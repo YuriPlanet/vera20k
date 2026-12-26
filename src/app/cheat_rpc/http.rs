@@ -137,7 +137,10 @@ impl CheatRpcServer {
         self.shared
             .calls
             .lock()
-            .map(|mut calls| calls.drain(..).collect())
+            .map(|mut calls| {
+                calls.retain(|call| !call.is_cancelled());
+                calls.drain(..).collect()
+            })
             .unwrap_or_default()
     }
 
@@ -159,8 +162,13 @@ impl Drop for CheatRpcServer {
 }
 
 fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
+    let mut workers: Vec<thread::JoinHandle<()>> = Vec::new();
     loop {
+        workers.retain(|handle| !handle.is_finished());
         if shared.stop.load(Ordering::Acquire) {
+            for handle in workers {
+                let _ = handle.join();
+            }
             return;
         }
         match listener.accept() {
@@ -177,8 +185,11 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
                         let _ = serve_connection(stream, &worker_shared);
                         worker_shared.workers.fetch_sub(1, Ordering::AcqRel);
                     });
-                if spawned.is_err() {
-                    shared.workers.fetch_sub(1, Ordering::AcqRel);
+                match spawned {
+                    Ok(handle) => workers.push(handle),
+                    Err(_) => {
+                        shared.workers.fetch_sub(1, Ordering::AcqRel);
+                    }
                 }
             }
             Err(error)
@@ -189,8 +200,19 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
             {
                 thread::sleep(POLL);
             }
-            Err(_) => return,
+            Err(_) => {
+                for handle in workers {
+                    let _ = handle.join();
+                }
+                return;
+            }
         }
+    }
+}
+
+fn drop_cancelled_calls(shared: &Shared) {
+    if let Ok(mut calls) = shared.calls.lock() {
+        calls.retain(|call| !call.is_cancelled());
     }
 }
 
@@ -421,10 +443,12 @@ fn serve_connection(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
     if path != "/rpc" {
         return serve_status(&mut stream, shared, 404, "Not Found", "not found");
     }
-    let length = request
+    let Some(length) = request
         .header("Content-Length")
         .and_then(|value| value.parse::<usize>().ok())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing Content-Length"))?;
+    else {
+        return serve_status(&mut stream, shared, 400, "Bad Request", "bad request");
+    };
     let body = match read_body(&mut stream, tail, length, shared, deadline) {
         Ok(body) => body,
         Err(_) => return serve_status(&mut stream, shared, 400, "Bad Request", "bad request"),
@@ -436,7 +460,11 @@ fn serve_connection(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
             return serve_json(&mut stream, shared, response.as_bytes(), 200, "OK");
         }
     };
+    if shared.stop.load(Ordering::Acquire) {
+        return serve_status(&mut stream, shared, 503, "Service Unavailable", "stopped");
+    }
     let (sender, receiver) = mpsc::sync_channel(1);
+    let cancelled = Arc::new(AtomicBool::new(false));
     let admitted = {
         let mut calls = match shared.calls.lock() {
             Ok(calls) => calls,
@@ -450,6 +478,7 @@ fn serve_connection(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
                 method,
                 params,
                 reply: sender,
+                cancelled: Arc::clone(&cancelled),
             });
             true
         }
@@ -462,6 +491,8 @@ fn serve_connection(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
     let response = match receiver.recv_timeout(REPLY_DEADLINE) {
         Ok(response) => response,
         Err(_) => {
+            cancelled.store(true, Ordering::Release);
+            drop_cancelled_calls(shared);
             let error = RpcError::new(SERVER_ERROR, "RPC timed out or endpoint stopped");
             format_response(&id, Err(error))
         }
