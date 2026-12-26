@@ -1256,6 +1256,7 @@ pub(super) fn dispatch_draw_passes<S>(
         );
     }
 
+    renderer.radar_coverage.draw_air_beams(&mut pass);
     // Contacts lie above terrain effects, but the deferred health strips,
     // map border and screen controls remain on top of them.
     if renderer.radar_coverage.has_contacts() {
@@ -2464,8 +2465,10 @@ mod tests {
         assert!(placement < sparkle);
         // 6D492B, then timer lines6D4941..6D4B25 and tactical text6D4E20.
         // The result owner supplies either GRFXTXT or its CSF fallback.
+        let beams = source_offset("renderer.radar_coverage.draw_air_beams(");
         let contacts = source_offset("renderer.radar_coverage.draw_contacts(");
-        assert!(sparkle < contacts && contacts < health && health < border);
+        assert!(sparkle < beams && beams < contacts);
+        assert!(contacts < health && health < border);
         assert!(border < timer_fill);
         assert!(timer_fill < timer_text);
         assert!(timer_text < outcome_start);
@@ -2485,8 +2488,8 @@ mod tests {
         let timer_tail = &PRODUCTION[sparkle..outcome_start];
         assert_eq!(
             timer_tail.matches(".draw").count() + timer_tail.matches("draw_pooled").count(),
-            7,
-            "PixelFX, radar contacts, the map border, the two timer submissions and VERA's module battlefield layer \
+            8,
+            "PixelFX, air beams, radar contacts, the map border, the two timer submissions and VERA's module battlefield layer \
              (its fills and named pictures, then its text after its picture files) \
              precede the native result draw"
         );
