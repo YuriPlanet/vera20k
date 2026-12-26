@@ -1513,7 +1513,11 @@ fn think_with_cache(
         } else if refineries >= FIELD_REFINERIES_MOST {
             refineries
         } else {
-            refineries + u32::from(best_ore_value().is_some_and(|v| v >= FIELD_MIN_VALUE))
+            let open = best_ore_value().is_some_and(|v| v >= FIELD_MIN_VALUE);
+            let arriving = !open && tuning.next_gen && tuning.expand_bases && has_yard
+                && wanted_refinery.is_some() && !slave_miner_economy
+                && army::expand::arriving(sim, rules, &view, &state.memory, profiles, &state.army);
+            refineries + u32::from(open || arriving)
         }
     };
     let ore_open = || best_ore_value().is_some();
