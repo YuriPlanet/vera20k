@@ -143,7 +143,7 @@ fn plan(
                 };
                 let pickup = distance_sq(eng.cell, car.cell);
                 if p.no_manual_enter
-                    || p.passengers < 1
+                    || p.passengers < 1 || !fits(sim,rules,car,eng)
                     || (walk
                         && (pickup > 12 * 12
                             || p.flies || p.naval || p.speed <= 0))
@@ -260,7 +260,7 @@ pub(super) fn dispatch(
 #[test]
 fn remote_engineer_rides_cross_water_or_use_spare_ground_carriers() {
     use crate::sim::arena_fixture::{clear_ground_ini, flood, rival_arena_with_size};
-    let rules=RuleSet::from_ini(&clear_ground_ini("[Water]\nFloat=100%\n[BuildingTypes]\n0=CAOILD\n[CAOILD]\nProduceCashAmount=10\nProduceCashDelay=30\nNeedsEngineer=yes\nStrength=1000\n[InfantryTypes]\n0=ENGINEER\n[ENGINEER]\nEngineer=yes\nStrength=60\nSpeed=4\n[VehicleTypes]\n0=FERRY\n1=FV\n2=HTK\n3=LIFT\n[FERRY]\nStrength=300\nPassengers=12\nSizeLimit=6\nMovementZone=Amphibious\nSpeedType=Hover\nSpeed=7\n[FV]\nStrength=200\nPassengers=1\nSpeed=10\n[HTK]\nStrength=200\nPassengers=5\nSpeed=9\n[LIFT]\nStrength=200\nPassengers=5\nSpeed=10\nConsideredAircraft=yes\nJumpJet=yes\nMovementZone=Fly\n")).unwrap();
+    let rules=RuleSet::from_ini(&clear_ground_ini("[Water]\nFloat=100%\n[BuildingTypes]\n0=CAOILD\n[CAOILD]\nProduceCashAmount=10\nProduceCashDelay=30\nNeedsEngineer=yes\nStrength=1000\n[InfantryTypes]\n0=ENGINEER\n[ENGINEER]\nSize=1\nEngineer=yes\nStrength=60\nSpeed=4\n[VehicleTypes]\n0=FERRY\n1=FV\n2=HTK\n3=LIFT\n4=TINY\n[TINY]\nStrength=100\nSpeed=9\nPassengers=2\nSizeLimit=0.5\n[FERRY]\nStrength=300\nPassengers=12\nSizeLimit=6\nMovementZone=Amphibious\nSpeedType=Hover\nSpeed=7\n[FV]\nSizeLimit=1\nStrength=200\nPassengers=1\nSpeed=10\n[HTK]\nSizeLimit=1\nStrength=200\nPassengers=5\nSpeed=9\n[LIFT]\nSizeLimit=1\nStrength=200\nPassengers=5\nSpeed=10\nConsideredAircraft=yes\nJumpJet=yes\nMovementZone=Fly\n")).unwrap();
     for (name, island) in [
         ("FERRY", true),
         ("LIFT", true),
@@ -276,6 +276,8 @@ fn remote_engineer_rides_cross_water_or_use_spare_ground_carriers() {
         let owner = sim.interner().get("Russians").unwrap();
         let eng = sim
             .spawn_object("ENGINEER", "Russians", 12, 30, 0, &rules)
+            .unwrap();
+        sim.spawn_object("TINY", "Russians", 13, 30, 0, &rules)
             .unwrap();
         let car = sim
             .spawn_object(name, "Russians", 14, 30, 0, &rules)
@@ -300,6 +302,11 @@ fn remote_engineer_rides_cross_water_or_use_spare_ground_carriers() {
                 .collect::<Vec<_>>()
         };
         let first = step(&sim, &view, &mut state);
+        assert_eq!(
+            state.tech_ride.as_ref().map(|r| r.carrier),
+            Some(car),
+            "skip incompatible transport"
+        );
         assert!(
             state.tech_ride.is_some(),
             "{name} {first:?} {:?}",
@@ -350,4 +357,27 @@ fn remote_engineer_rides_cross_water_or_use_spare_ground_carriers() {
         assert_eq!(state.orders[&eng].target, oil);
         assert!(state.tech_ride.is_none());
     }
+}
+
+fn fits(sim: &Simulation, rules: &RuleSet, carrier: &Own, passenger: &Own) -> bool {
+    use crate::sim::passenger::PassengerCargo;
+    let Some(car) = sim.interner().object_type(carrier.type_id, rules) else {
+        return false;
+    };
+    let Some(unit) = sim.interner().object_type(passenger.type_id, rules) else {
+        return false;
+    };
+    if rules.ares_form() {
+        if !car
+            .techno_combat()
+            .movement()
+            .passenger_allowed(unit.category, &unit.id)
+        {
+            return false;
+        }
+        if !car.ares_passengers_by_size {
+            return PassengerCargo::size_within_limit(unit.size, car.size_limit);
+        }
+    }
+    PassengerCargo::size_fits_transport(0, unit.size, car.passengers, car.size_limit)
 }
