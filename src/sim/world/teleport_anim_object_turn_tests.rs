@@ -729,8 +729,38 @@ fn phobos_multi_weapon_warp_weapons_detonate_at_self_with_distance_damage() {
     assert_eq!(health, 85, "both warp weapons hit the teleporter itself");
 }
 
+#[test]
+fn lethal_warp_out_stops_before_relocation_and_arrival() {
+    let rules = rules_with_extras(
+        true,
+        "Phobos=yes\n",
+        "WarpOutWeapon=WOW\nWarpInWeapon=WOW\n",
+        "[WeaponTypes]\n0=WOW\n[Warheads]\n0=WARPH\n\
+         [WOW]\nDamage=200\nWarhead=WARPH\n\
+         [WARPH]\nCellSpread=0\nAllowDamageOnSelf=yes\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    );
+    let mut sim = relocating_chrono_unit((8, 9));
+    flatten_warp_ground(&mut sim);
+    let warp = sim.intern("WARPOUT");
+    sim.advance_live_object_turn(1, &rules, &mut techno_ai::ObjectAiCtx::default())
+        .unwrap();
+    let ends: Vec<_> = sim.substrate.anims.iter()
+        .filter(|(_, anim)| anim.type_id() == warp)
+        .map(|(_, anim)| {
+            let (x, y, ..) = anim.world_coord().to_cell_sub_z();
+            (x, y)
+        })
+        .collect();
+    assert_eq!(ends, [(5, 5)], "only the departure animation runs");
+    if let Some((unit, core)) = sim.substrate.entities.get_with_core(1) {
+        assert!(!core.health().is_alive() || !core.status().is_active());
+        assert_ne!((unit.position.rx(), unit.position.ry()), (8, 9));
+    }
+}
+
 /// WarpIn picks `WarpInMinRangeWeapon` when the distance crossed (in leptons)
-/// is at or below `ChronoRangeMinimum`, and `UseDistanceAsDamage=no` keeps the
+/// is below `ChronoRangeMinimum`, and `UseDistanceAsDamage=no` keeps the
 /// weapon's own damage. On level ground one adjacent cell is exactly 256
 /// leptons, so the threshold is checked on both sides of the strict `<`.
 #[test]
