@@ -487,17 +487,18 @@ fn a_land_route_does_not_starve_the_first_bombardment_ship() {
     sim.spawn_object("GAYARD", "Russians", 12, 6, 0, &rules).unwrap();
     let profiles = model::Profiles::new(sim.interner(), &rules);
     let tuning = BrainTuning { smart_macro: true, next_gen: true, save_for_best: 50, ..Default::default() };
-    let decide = |sim: &Simulation, naval_reach| {
+    let decide = |sim: &Simulation, naval_reach, building_reserve| {
         let view = view::View::read(sim, &rules, &profiles, owner, false, false).unwrap();
         let factories = Factories::of(&view, &profiles, &rules, sim);
         let foe = enemy(sim, &profiles, "GOOD", 8);
-        let situation = Situation { land_reach: true, naval_reach, enemy: foe.clone(), enemy_units: foe, ..Default::default() };
+        let situation = Situation { building_reserve, land_reach: true, naval_reach, enemy: foe.clone(), enemy_units: foe, ..Default::default() };
         plan(sim, &rules, &view, &profiles, &factories, &situation, &tuning).0
     };
-    assert!(!decide(&sim, false).naval_first);
-    let first = decide(&sim, true);
+    assert!(!decide(&sim, false, 0).naval_first);
+    assert!(!decide(&sim, true, i32::MAX).naval_first);
+    let first = decide(&sim, true, 0);
     assert!(first.naval_first);
     assert_eq!(first.naval[0], index(&rules, ObjectCategory::Vehicle, "SHELLER"));
     sim.spawn_object("SHELLER", "Russians", 12, 12, 0, &rules).unwrap();
-    assert!(!decide(&sim, true).naval_first);
+    assert!(!decide(&sim, true, 0).naval_first);
 }

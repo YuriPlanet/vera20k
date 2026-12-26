@@ -101,6 +101,7 @@ pub(crate) fn buildable(
 /// What the army stands against when it chooses what to build.
 #[derive(Default)]
 pub(crate) struct Situation {
+    pub building_reserve: i32,
     pub approach: Approach,
     /// The enemy as one force, for the report.
     pub enemy: Force,
@@ -776,7 +777,7 @@ pub(crate) fn plan_with_roster(
     // A shared queue with land access otherwise always serves the war
     // factory first. Reserve one affordable shore bombardment ship.
     let bombardment = |p: &Profile| p.kind == Kind::Naval && p.ground_range >= 14 && p.rate_vs_buildings() > 0;
-    let want_ship = tuning.next_gen && situation.naval_reach && factories.naval_yards > 0
+    let want_ship = tuning.next_gen && !rules.npatch() && situation.naval_reach && factories.naval_yards > 0
         && !situation.save_for_mcv && situation.approach != Approach::LastStand
         && !land_raid(view, profiles)
         && !view.army().any(|u| profiles.get(u.type_id).is_some_and(bombardment));
@@ -1114,7 +1115,11 @@ pub(crate) fn plan_with_roster(
         }
         if want_ship && kind == UnitChoiceKind::NavalUnit && transport.is_none()
             && let Some(at) = scored.iter().position(|entry| {
-                profiles.get(entry.2).is_some_and(|p| bombardment(p) && p.cost <= money)
+                profiles.get(entry.2).is_some_and(bombardment)
+                    && rules.type_array_at(category, entry.1).is_some_and(|ty| {
+                        cost_of(sim.interner(), sim.houses(), owner, ty, rules)
+                            <= money.saturating_sub(situation.building_reserve)
+                    })
             })
         {
             first_ship = Some(scored.remove(at).1);
