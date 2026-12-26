@@ -515,6 +515,8 @@ export interface RoomSeat {
   ready: boolean;
   aiDifficulty?: AiDifficultyCode;
   aiMetadata?: RoomAiSeatMetadata;
+  /** Native /hc applied to this occupant, independent of launcher row compaction. */
+  seatCredits?: { player?: string; credits: number };
 }
 
 export interface RoomSpectator {

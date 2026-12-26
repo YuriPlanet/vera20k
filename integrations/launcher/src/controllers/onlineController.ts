@@ -56,6 +56,7 @@ import {
   pickQuickMatchMapIndex,
   resolveOnlineGameModeForEdition,
   resolveQuickMatchPicks,
+  seatCreditsFor,
 } from '../features/onlineCompat';
 import { badgeFromOs, badgeFromWolPoints } from '../features/rankBadges';
 import { translateTargetCode } from '../features/rmgAndChat';
@@ -369,6 +370,18 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       opts.teams = Math.min(15, r.teamsCount);
     }
     if (!rm.isQuickMatch) {
+      if (mode.class !== 'Cooperative') {
+        // Leaving players and gaps disappear when the launcher rebuilds raw rows.
+        // Only House owners can carry an assignment into the new roster.
+        const ownerRows = new Set(humanNodes.filter((node) => !node.observer).map((node) => node.source_order));
+        const credits = [...humanSeats, ...aiSeats].flatMap((seat, row) => {
+          const grant = seat.seatCredits;
+          if (!grant || (!seat.isAi && !ownerRows.has(row))) return [];
+          if (grant.player !== (seat.isAi ? undefined : seat.name)) return [];
+          return [{ row, ...grant }];
+        });
+        if (credits.length) opts.seat_credits = credits;
+      }
       if (r.options.noHarvesterAutoAttack) {
         opts.no_harvester_auto_attack = true;
       }
@@ -1084,6 +1097,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     const myNick = (state.online.nickname || state.user.name).toLowerCase();
     const rawQueue = Array.isArray(opts.queue) ? (opts.queue as unknown[]) : [];
 
+    const credits = rm.isQuickMatch || resolvedMode.class === 'Cooperative' ? undefined : opts.seat_credits;
     const newSeats: RoomSeat[] = [];
     const newSpecs: { id: string; name: string; os: number; isMe: boolean }[] = [];
     let maxExplicitTeam = -1;
@@ -1128,6 +1142,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         colorRandom: Boolean(slot.color_random),
         start: startPos,
         ready: Boolean(rm.readyMap[name]),
+        seatCredits: typeof h.name === 'string' ? seatCreditsFor(credits, h.raw_slot_index, h.name) : undefined,
       });
     }
 
@@ -1171,6 +1186,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         ready: true,
         aiDifficulty: aiDiff,
         ...(aiMetadata ? { aiMetadata } : {}),
+        seatCredits: seatCreditsFor(credits, ai.raw_slot_index),
       });
     });
 
@@ -1181,6 +1197,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     if (newSeats.length > 0 || newSpecs.length > 0) {
       r.seats = newSeats;
       r.spectators = newSpecs;
+    } else {
+      // An empty wire roster gives no existing seat a verified identity.
+      for (const seat of r.seats) delete seat.seatCredits;
     }
     const seatedLower = new Set(r.seats.map((s) => s.name.toLowerCase()));
     const seenHydratedQueue = new Set<string>();
@@ -1948,6 +1967,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
               country: prev ? prev.country : 'Random',
               colorIdx,
               colorRandom: prev?.colorRandom,
+              seatCredits: prev?.name === m.name ? prev.seatCredits : undefined,
               start: prev ? prev.start : 0,
               ready: false,
             };
