@@ -264,17 +264,17 @@ fn phobos_ammo_wait_checks_the_entire_team_before_the_next_line() {
         };
         ammo(&mut sim, transport, 0);
         ammo(&mut sim, plane, 1);
+        let returning = |sim: &Simulation| {
+            let mission = sim.entities().get_with_hot(plane).unwrap().1.mission();
+            let enter = MissionId::from_known(MissionType::Enter);
+            mission.current() == enter || mission.queued() == enter
+        };
         ammo(&mut sim, tank, 4);
         assert!(!step(&mut sim));
+        assert!(!returning(&sim), "{action}: the tank still needs to reload");
         ammo(&mut sim, tank, 5);
         assert!(!step(&mut sim));
-        let mission = sim.entities().get_with_hot(plane).unwrap().1.mission();
-        let enter = MissionId::from_known(MissionType::Enter);
-        assert_eq!(
-            mission.current() == enter || mission.queued() == enter,
-            enabled,
-            "{action}: {mission:?}"
-        );
+        assert_eq!(returning(&sim), enabled, "{action}");
         // The newer wait ignores a sinking member even with positive HP.
         if sinks {
             sim.entities_mut_for_test()
