@@ -655,7 +655,8 @@ pub(crate) fn expansion_ore_site(
             let house = sim.houses().get(&view.owner)?;
             let ty = crate::sim::ai_buildable::first_buildable_from_array(
                 rules, &rules.build_refinery_types,
-                sim.interner().resolve(house.house_type_id()), house.side_index(),
+                sim.interner().resolve(house.country().unwrap_or_else(|| house.house_type_id())),
+                house.side_index(),
                 sim.session().game_options().super_weapons,
             )?;
             let mut centers = Vec::new();
@@ -664,7 +665,9 @@ pub(crate) fn expansion_ore_site(
             )?;
             Some(centers)
         });
-        if direct.as_ref().is_some_and(|centers| centers.iter().any(|&center| distance_sq(center, ore_cell) <= 10 * 10)) {
+        if direct.as_ref().is_some_and(|centers| {
+            crate::sim::commander_bridge::refinery_serves_ore(centers, ore_cell)
+        }) {
             continue;
         }
         if let Some(site) =

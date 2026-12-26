@@ -103,6 +103,8 @@ pub mod client_outbox;
 pub mod client_reads;
 pub mod decide;
 mod events;
+#[cfg(all(test, tests_sim_ext))]
+mod find_tests;
 pub mod held;
 mod ini_start;
 pub mod ini_triggers;
@@ -2048,7 +2050,16 @@ impl Reader<'_> {
                         .type_handle_in_category(category.into(), &object.id)
                         .is_some()
                 }) {
-                    let ids = store.owned_ids(owner, category);
+                    // A production decision can afford only a small page.
+                    // Exact building queries should pay for the requested
+                    // type even when the house owns thousands of other buildings.
+                    let ids = match (category, wanted) {
+                        (EntityCategory::Structure, Some((_, object))) => self
+                            .interner
+                            .get(&object.id)
+                            .map_or(&[][..], |kind| store.owned_building_ids(owner, kind)),
+                        _ => store.owned_ids(owner, category),
+                    };
                     *list = &ids[ids.partition_point(|&id| id < after)..];
                 }
             }

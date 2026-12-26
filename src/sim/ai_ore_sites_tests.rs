@@ -258,3 +258,24 @@ fn a_distant_tech_repair_outpost_can_host_a_refinery() {
     sim.spawn_object("OUTPOST", "Russians", 47, 32, 0, &rules).unwrap();
     assert!(ore_site(&sim, &rules, owner).is_some());
 }
+
+#[test]
+fn an_outpost_covering_one_field_does_not_cancel_a_separate_expansion() {
+    use crate::sim::commander_bridge::{refinery_field_site, refinery_serves_ore};
+    let rules = ore_rules();
+    let nearby = (45, 33);
+    let remote = (60, 32);
+    let (mut sim, owner) = ore_arena(&rules, AiProfile::Adaptive, &[nearby, remote]);
+    sim.spawn_object("OUTPOST", "Russians", 45, 29, 0, &rules).unwrap();
+    let mut centers = Vec::new();
+    refinery_field_site(
+        &sim, &rules, owner, rules.object("GAREFN").unwrap(), super::SITE_MIN_VALUE,
+        Some(&mut centers),
+    )
+    .unwrap();
+    assert!(refinery_serves_ore(&centers, nearby));
+    assert!(!refinery_serves_ore(&centers, remote));
+    assert!(refinery_serves_ore(&[(50, 32)], (57, 32)));
+    assert!(!refinery_serves_ore(&[(50, 32)], (58, 32)));
+    assert!(!refinery_serves_ore(&[(50, 32)], remote));
+}

@@ -6,6 +6,8 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use crate::render::overlay_atlas::OverlayRadarColors;
+
 use super::current_cell::CurrentRadarCellAuthority;
 use super::geometry::NativeRadarSurfaceGeometry;
 use super::helpers::{MINIMAP_WIDTH, OverlayPixel, TerrainPixels, set_pixel};
@@ -132,7 +134,7 @@ pub fn stage_radar_terrain_dirty_generation(
     layers: RadarTerrainUpdateLayers<'_>,
     authority: CurrentRadarCellAuthority<'_>,
     structural_bridge_color: [u8; 3],
-    overlay_radar_colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
+    overlay_radar_colors: &OverlayRadarColors,
     cells: &[(u16, u16)],
     generation: u64,
     last_generation: u64,
@@ -168,7 +170,7 @@ pub(super) fn apply_radar_terrain_dirty_cells(
     layers: RadarTerrainUpdateLayers<'_>,
     authority: CurrentRadarCellAuthority<'_>,
     structural_bridge_color: [u8; 3],
-    overlay_radar_colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
+    overlay_radar_colors: &OverlayRadarColors,
     cells: &[(u16, u16)],
 ) -> Option<[i32; 4]> {
     let Some(surface) = layers.native_terrain.as_mut() else {
@@ -255,7 +257,7 @@ fn apply_mapless_dirty_cells(
     layers: RadarTerrainUpdateLayers<'_>,
     authority: CurrentRadarCellAuthority<'_>,
     structural_bridge_color: [u8; 3],
-    overlay_radar_colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
+    overlay_radar_colors: &OverlayRadarColors,
     cells: &[(u16, u16)],
 ) {
     let mut updates: Vec<Option<OverlayPixel>> = Vec::new();

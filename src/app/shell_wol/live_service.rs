@@ -58,6 +58,10 @@ pub use sign_in::{
 };
 
 pub const POLL_INTERVAL: Duration = Duration::from_millis(50);
+/// The lobby starts this window when it issues the match. A launched game
+/// may still need to open its map and initialize the engine before connecting.
+pub(crate) const RELAY_ADMISSION_TIMEOUT: Duration = Duration::from_secs(60);
+/// Peer measurements and ordinary command timeouts keep their shorter window.
 pub const RELAY_TIMEOUT: Duration = Duration::from_secs(30);
 pub const EXIT_CLEANUP_TIMEOUT: Duration = Duration::from_secs(90);
 /// The most `ended_ago` VERA20K Online's lobby accepts in a `finish`, a day.
@@ -398,8 +402,8 @@ pub struct LiveService {
     /// The lobby match's network report (`network_quality`), kept as its
     /// transport returned, for its `finish`.
     network_quality: Option<Value>,
-    /// Each admission barrier's client deadline; `[Relay] AdmissionTimeout`
-    /// for a spawned match.
+    /// Time to connect to the relay. A spawned match can override it with
+    /// `[Relay] AdmissionTimeout`. Peer timing has its own deadline.
     relay_timeout: Duration,
     /// The sign-in (`auth_attempt`) that already showed its lobby-upgrade notice.
     outdated_notice: Option<u64>,
