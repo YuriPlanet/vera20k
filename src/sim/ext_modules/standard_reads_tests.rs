@@ -42,8 +42,21 @@ struct Arena {
 }
 
 fn arena(policy: BotSeatPolicy) -> Arena {
+    arena_with_overlay(policy, false)
+}
+
+/// Only the full-map roundtrip needs serialized overlay authority.
+/// Install it before spawning units so native neighbor counts can be
+/// recorded from their first placement. Keep component-only arenas intact.
+fn arena_with_overlay(policy: BotSeatPolicy, install_overlay: bool) -> Arena {
     let rules = rules();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x51A7);
+    if install_overlay {
+        let terrain = sim.resolved_terrain().expect("arena terrain");
+        let (width, height) = (terrain.width(), terrain.height());
+        *sim.overlay_grid_mut_for_test() =
+            Some(crate::sim::overlay_grid::OverlayGrid::new(width, height));
+    }
     let own = sim
         .spawn_object("MTNK", "Russians", 4, 4, 0, &rules)
         .expect("own tank");
@@ -2465,7 +2478,7 @@ mod offline_async_tests {
 
     #[test]
     fn async_checkpoint_roundtrip_restores_guest_and_next_native_ticket() {
-        let mut scene = arena(BotSeatPolicy::StandardPlayer);
+        let mut scene = arena_with_overlay(BotSeatPolicy::StandardPlayer, true);
         offline(&mut scene);
         // Keep the second proposal well after the explicit save barrier.
         let second_frame = scene.sim.session().binary_frame().saturating_add(100);
@@ -2482,12 +2495,26 @@ mod offline_async_tests {
         use crate::sim::{drivers::SimDrivers, snapshot::GameSnapshot};
         let terrain = scene.sim.resolved_terrain().unwrap().clone();
         let speed = scene.sim.terrain_speed_config().clone();
+        // The overlay authority is serialized, not reconstructed from the
+        // external terrain template. Check it on both sides of the codec.
+        let expected_overlay_size = (terrain.width(), terrain.height());
+        let expected_cells = usize::from(terrain.width()) * usize::from(terrain.height());
+        let check_overlay = |sim: &Simulation| {
+            let grid = sim.overlay_grid().expect("roundtrip fixture must carry OverlayGrid");
+            assert_eq!((grid.width(), grid.height()), expected_overlay_size);
+            assert_eq!(grid.cell_storage_len(), expected_cells);
+            assert_eq!(grid.retained_neighbor_counts().len(), expected_cells);
+        };
+        check_overlay(&scene.sim);
         let bytes = GameSnapshot::save_validated(&scene.sim, 0, scene.rules.simulation_config_hash(),
             "settled async checkpoint", 0);
         let mut snapshot = GameSnapshot::load(&bytes).unwrap();
+        check_overlay(&snapshot.sim);
         snapshot.attach_drivers(SimDrivers { ext: Some(crate::sim::ext_modules::driver()), ..SimDrivers::NONE });
         scene.sim = snapshot.restore_checkpoint_map_for_test(
-            &scene.rules, scene.rules.overlay_registry(), terrain, speed).unwrap();
+            &scene.rules, scene.rules.overlay_registry(), terrain, speed)
+            .expect("restore complete map authority and async checkpoint");
+        check_overlay(&scene.sim);
         scene.sim.resolve_type_handles(&scene.rules);
         let restored = live_diagnostics(&scene, 0);
         assert_eq!((restored.generation, restored.submitted, restored.acknowledged), (2, 1, 1));
