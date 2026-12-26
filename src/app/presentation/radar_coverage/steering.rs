@@ -12,7 +12,8 @@ use std::collections::BTreeMap;
 
 const STEP: u16 = 2048; // 32 voxel bearings.
 const TURN: u32 = 512;
-const SWEEP: u32 = 256; // One full revolution in 256 simulation ticks.
+const SWEEP: u32 = 256; // Air search and single surveys take 256 ticks per turn.
+const SPIN_TICKS: u64 = 384;
 const REVIEW: u32 = 20;
 const WIDTH_STEP: u32 = 3;
 const GUARD: u32 = 90;
@@ -623,8 +624,16 @@ impl Tracker {
             self.moving = false;
         }
         if self.rotating() {
-            self.swept = dt.saturating_mul(SWEEP).min(65536);
-            self.bearing = self.bearing.wrapping_add(dt.wrapping_mul(SWEEP) as u16);
+            let travel = if self.mode == Mode::Spin {
+                // Subtract absolute phases so fractional steps add up to an
+                // exact revolution even if the renderer skips some ticks.
+                let phase = |tick: u32| u64::from(tick) * 65536 / SPIN_TICKS;
+                phase(frame) - phase(frame - dt)
+            } else {
+                u64::from(dt) * u64::from(SWEEP)
+            };
+            self.swept = travel.min(65536) as u32;
+            self.bearing = self.bearing.wrapping_add(travel as u16);
             self.desired = self.bearing;
         } else if let Some(pass) = self.pass.take() {
             self.advance_pass(pass, dt, &here, reports);

@@ -32,27 +32,27 @@ fn update(t: &mut Tracker, here: Situation<'_>, pings: &[[f32; 2]]) -> Sector {
 
 #[test]
 fn redraws_interpolate_the_same_turn_without_advancing_the_sweep() {
-    let mut t = unit(65408);
+    let mut t = unit(65451);
     t.order(Order::Mode(Mode::Spin));
     update(&mut t, at(0), &[]);
     assert_eq!(t.present_turn(Some(0.5)), None);
     let scan = update(&mut t, at(1), &[]);
-    assert_eq!(scan.bearing, 128);
-    assert_eq!(t.present_turn(Some(0.25)), Some(65472));
-    assert_eq!(t.swept, SWEEP);
-    for (phase, expected) in [(0.5, 0), (0.75, 64), (1., 128)] {
+    assert_eq!(scan.bearing, 85);
+    assert_eq!(t.present_turn(Some(0.25)), Some(65494));
+    assert_eq!(t.swept, 170);
+    for (phase, expected) in [(0.5, 0), (0.75, 43), (1., 85)] {
         assert_eq!(update(&mut t, at(1), &[]), scan);
         t.present_turn(Some(phase));
         assert_eq!(t.displayed_bearing(), expected);
-        assert_eq!(t.bearing, 128);
+        assert_eq!(t.bearing, 85);
         assert_eq!(t.swept, 0);
     }
 
-    t.order(Order::Point(65408));
+    t.order(Order::Point(65451));
     update(&mut t, at(2), &[]);
     assert_eq!(t.present_turn(Some(0.5)), Some(0));
     assert_eq!(t.present_turn(None), None);
-    assert_eq!(t.displayed_bearing(), 65408);
+    assert_eq!(t.displayed_bearing(), 65451);
 }
 
 #[test]
@@ -61,7 +61,7 @@ fn a_skipped_tick_or_lost_link_discards_the_old_turn() {
     t.order(Order::Mode(Mode::Spin));
     update(&mut t, at(0), &[]);
     update(&mut t, at(1), &[]);
-    assert_eq!(t.present_turn(Some(0.5)), Some(128));
+    assert_eq!(t.present_turn(Some(0.5)), Some(85));
     for here in [
         at(5),
         Situation {
@@ -97,10 +97,12 @@ fn one_pass_travels_a_full_revolution_then_holds_the_original_bearing() {
     assert_eq!(held.degrees, 120);
     t.order(Order::Mode(Mode::Spin));
     assert_eq!(
-        update(&mut t, at(1064), &[]).bearing,
+        update(&mut t, at(1096), &[]).bearing,
         60000u16.wrapping_add(16384)
     );
-    update(&mut t, at(1256), &[]);
+    assert_eq!(update(&mut t, at(1384), &[]).bearing, 60000);
+    assert_eq!(update(&mut t, at(1768), &[]).bearing, 60000);
+    assert_eq!(t.swept, 65536);
     assert!(t.scanning());
 }
 
@@ -415,6 +417,7 @@ fn air_mode_searches_past_ground_reports_then_keeps_the_long_range_lock() {
     t.order(Order::Mode(Mode::AirTrack));
     update(&mut t, at(0), &[]);
     update(&mut t, at(30), &[[42., 30.]]);
+    assert_eq!(t.swept, 30 * 256);
     assert!(t.scanning());
     assert!(!t.tracking);
     let mut plane = [AirReport {

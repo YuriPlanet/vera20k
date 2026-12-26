@@ -8,6 +8,8 @@ use crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
 const SHADER: &str = concat!(
     include_str!("native_z.wgsl"),
     "\n",
+    include_str!("radar_current.wgsl"),
+    "\n",
     include_str!("radar_coverage.wgsl")
 );
 
@@ -98,7 +100,7 @@ pub struct SelectedRadar {
     /// Zero for omnidirectional stations.
     pub half_angle: f32,
     pub sweep_radius: f32,
-    /// Decorative ground rings cycle independently of actual detection.
+    /// Decorative pulse cycles. The whole part drives the array's slower ground effects.
     pub pulse_phase: f32,
 }
 

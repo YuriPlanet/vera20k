@@ -109,13 +109,17 @@ fn footprint(field: texture_2d<u32>, window: vec4i, at: vec2f) -> f32 {
 
 // The array emits twice per 2.5-second cycle. Scale distance and time
 // together so both kinds of station still sweep outwards at two cells/s.
-fn pulse(at: vec2f) -> f32 {
+fn pulse(at: vec2f) -> vec2f {
     let delta = at - view.panel.xy;
     let r = length(delta);
-    let waves_per_cycle = select(1.0, 2.0, view.aperture.x > 0.0);
-    let phase = (r / 5.0 - view.pulse_phase) * waves_per_cycle * 6.2831853;
-    // A full cosine spreads the light evenly over the rise and fall.
-    return (0.5 + 0.5 * cos(phase)) * smoothstep(0.3, 1.9, r);
+    let directional = view.aperture.x > 0.0;
+    let waves_per_cycle = select(1.0, 2.0, directional);
+    let phase = (r / 5.0 - fract(view.pulse_phase)) * waves_per_cycle * 6.2831853;
+    // Soften the array's crest and trough equally around the same mean tint.
+    // The trailing shimmer follows the same reduction in contrast.
+    let contrast = select(1.0, 0.3185, directional);
+    let cycle = contrast * vec2f(cos(phase), sin(phase));
+    return vec2f(0.5 + 0.5 * cycle.x, cycle.y) * smoothstep(0.3, 1.9, r);
 }
 
 // Merge the two layers before blending onto the map. The selected station
@@ -126,15 +130,21 @@ fn selected_field(at: vec2f, incline: vec2f) -> vec4f {
         allied_mask = mix(footprint(previous, view.windows[0], at), allied_mask, view.change);
     }
     let own = footprint(station, view.windows[2], at) * (1.0 - view.focus_idle);
-    var wave = 0.0;
+    var wave = vec2f(0.0);
     if own > 0.0 { wave = pulse(at); }
     let allied = paint(vec3f(0.039, 0.225, 0.085), 0.036 * max(0.0, allied_mask - own));
     // Keep transparency steady. Spread the array's light over the full
     // cosine so the field brightens gradually without a narrow ridge.
-    var field = paint(vec3f(0.002, 0.245 + 0.048 * wave, 0.021), 0.115 * own);
-    if view.aperture.x > 0.0 {
-        let tint = mix(MATRIX_SKIRT, MATRIX_CORE, 0.08 * wave);
+    var field = paint(vec3f(0.002, 0.245 + 0.048 * wave.x, 0.021), 0.115 * own);
+    if view.aperture.x > 0.0 && own > 0.0 {
+        let tint = mix(MATRIX_SKIRT, MATRIX_CORE, 0.08 * wave.x);
         field = paint(tint, 0.18 * own);
+        // Let the finest details fade out before they can flicker at strategic zoom.
+        let detail = smoothstep(6.0, 22.0, view.cell.x);
+        if detail > 0.0 {
+            let current = ground_current(at, view.panel.xy, view.pulse_phase, wave);
+            field = vec4f(field.rgb + current * (detail * own), field.a);
+        }
     }
     let fill = allied + field;
     if view.focus_idle > 0.0 {
@@ -513,14 +523,15 @@ fn fs_air_beam(input: BeamVertex) -> BeamSample {
     let radius = beam_radius(reach * clamp(u, 0., 1.18));
     let across = dist / radius;
     let envelope = smoothstep(-0.005, 0.025, u) * (1. - smoothstep(0.90, 1.08, u));
-    let phase = fract(view.pulse_phase * 2. + f32(input.slot) / 3.);
+    // Stagger one soft pulse per beam over the full 2.5-second cycle.
+    let phase = fract(view.pulse_phase + f32(input.slot) / 3.);
     let strength = view.focus_strength * beam.origin.w * envelope;
-    // A dim phosphor skirt gives the narrow green return contrast over
-    // bright terrain. Only the travelling crest reaches full brightness.
+    // Keep the steady beam readable over bright terrain. The moving highlight
+    // adds only a small lift to both the tint and opacity.
     let shoulder = 1. - smoothstep(0.08, 0.94, across);
     let core = 1. - smoothstep(0.04, 0.40, across);
     let front = phase * 1.36 - 0.15 - u;
-    let flash = 1. - smoothstep(0., select(0.065, 0.17, front > 0.), abs(front));
+    let flash = 0.4 * (1. - smoothstep(0., select(0.065, 0.17, front > 0.), abs(front)));
     let tint = mix(MATRIX_SKIRT, MATRIX_CORE, core);
     let color = mix(tint, vec3f(0.12, 1., 0.26), flash * (0.28 + 0.52 * core));
     let opacity = strength * (0.092 * shoulder + 0.124 * core + 0.12 * flash * shoulder);

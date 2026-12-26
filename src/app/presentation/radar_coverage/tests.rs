@@ -1010,6 +1010,27 @@ fn only_a_pure_friendly_array_selection_opens_the_console() {
 }
 
 #[test]
+fn only_ground_arrays_keep_phase_across_slow_shimmer_cycles() {
+    let (mut game, _) = Match::with_radar();
+    let truck = game.spawn("ARRAY", "Americans", [32, 32]);
+    game.sim
+        .entities_mut_for_test()
+        .set_selected_for_test(truck, true);
+    game.run(0.6);
+    let phase = |game: &Match| game.coverage.moment().selection.unwrap().pulse_phase;
+    game.coverage.now = 3.75;
+    assert_eq!(phase(&game), 1.5);
+    game.coverage.now += 240.;
+    assert_eq!(phase(&game), 1.5);
+    game.coverage
+        .arrays
+        .get_mut(&truck)
+        .unwrap()
+        .order(steering::Order::Mode(Mode::AirTrack));
+    assert_eq!(phase(&game), 0.5);
+}
+
+#[test]
 fn selected_fixed_array_redraws_both_views_without_rebuilding_coverage() {
     let (mut game, _) = Match::with_radar();
     let truck = game.spawn("ARRAY", "Americans", [32, 32]);
@@ -1352,10 +1373,10 @@ fn joining_a_target_behind_the_pulse_waits_for_a_real_crossing() {
 #[test]
 fn surveys_catch_a_stationary_target_on_the_first_turn_at_both_speeds() {
     use steering::Order;
-    for (order, start, ms, crossing) in [
-        (Order::Scan, 49152, 32, 128),
-        (Order::Mode(Mode::Spin), 40960, 16, 160),
-        (Order::Mode(Mode::Spin), 40960, 32, 160),
+    for (order, start, ms, turn, crossing) in [
+        (Order::Scan, 49152, 32, 256, 128),
+        (Order::Mode(Mode::Spin), 40960, 16, 384, 240),
+        (Order::Mode(Mode::Spin), 40960, 32, 384, 240),
     ] {
         let (mut game, _) = Match::with_radar();
         let id = game.spawn("ARRAY", "Americans", [32, 32]);
@@ -1372,7 +1393,7 @@ fn surveys_catch_a_stationary_target_on_the_first_turn_at_both_speeds() {
         game.coverage.arrays.get_mut(&id).unwrap().order(order);
         let frame = PresentationFrame::of_test(&game.sim, &game.rules);
         let mut first = None;
-        for tick in 1..=256 {
+        for tick in 1..=turn {
             game.tick(&frame, ms);
             if let Some(contact) = game
                 .coverage
