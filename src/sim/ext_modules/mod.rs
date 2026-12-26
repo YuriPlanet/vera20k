@@ -108,6 +108,8 @@ pub mod snapshot_view;
 pub mod ingress;
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 pub mod offline_async;
+/// Trusted local player-proxy preview; not a Wasm import or room activation.
+pub mod player_proxy;
 
 /// Offline checkpoint envelope family, not a valid Wasm binary.
 pub(super) const ASYNC_CHECKPOINT_PREFIX: &[u8] = b"VERA.ASYNC.CP";

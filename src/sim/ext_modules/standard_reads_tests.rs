@@ -2734,3 +2734,58 @@ mod offline_async_tests {
             .any(|s| s.source == ModuleSource::Bot(0) && s.disabled.is_some()));
     }
 }
+
+
+mod player_proxy_tests {
+    use super::*;
+    use crate::sim::ext_modules::player_proxy::{PlayerAuthority, Policy, Refusal};
+    use crate::sim::scenario_session::ScenarioGameMode;
+
+    fn local_scene(network: bool) -> Arena {
+        let mut scene = arena(BotSeatPolicy::StandardPlayer);
+        scene.sim.install_session_mode(if network { ScenarioGameMode::Lan } else { ScenarioGameMode::Skirmish });
+        let local = scene.sim.houses().order()[1];
+        let session = scene.sim.session_mut_for_test();
+        session.set_current_house_for_test(Some(local));
+        session.game_options_mut_for_test().short_game = false;
+        if network {
+            session.install_network_timing(10);
+            session.install_network_command_timing(1, std::num::NonZeroU8::new(1).unwrap(), [1]);
+        }
+        scene
+    }
+
+    fn movement(actor: u64) -> Command {
+        Command::Move { entity_id: actor, target_rx: 12, target_ry: 10 }
+    }
+
+    #[test]
+    fn player_proxy_authority_refuses_unapproved_network_and_foreign_actor() {
+        let mut scene = local_scene(true);
+        assert!(matches!(PlayerAuthority::bind(&scene.sim, Policy::Disabled), Err(Refusal::Policy)));
+        assert!(matches!(PlayerAuthority::bind(&scene.sim, Policy::OfflineOnly), Err(Refusal::Policy)));
+        let authority = PlayerAuthority::bind(&scene.sim, Policy::RoomApprovedPlayer).unwrap();
+        assert_eq!(authority.source(), 1);
+        assert!(matches!(authority.issue(&mut scene.sim, &scene.rules, &movement(scene.own)), Err(Refusal::GoneOrForeign)));
+        assert!(matches!(authority.issue(&mut scene.sim, &scene.rules, &Command::ExitMatch), Err(Refusal::Unsupported)));
+        assert_eq!(scene.sim.pending_local_command_count(), 0);
+        scene.sim.session_mut_for_test().set_current_house_for_test(None);
+        assert!(matches!(authority.issue(&mut scene.sim, &scene.rules, &movement(scene.hidden_enemy)), Err(Refusal::Authority)));
+        assert_eq!(scene.sim.pending_local_command_count(), 0);
+    }
+
+    #[test]
+    fn player_proxy_native_outlist_uses_local_sender_and_existing_codec() {
+        let mut scene = local_scene(true);
+        let authority = PlayerAuthority::bind(&scene.sim, Policy::RoomApprovedPlayer).unwrap();
+        let command = movement(scene.hidden_enemy);
+        let record = authority.issue(&mut scene.sim, &scene.rules, &command).unwrap();
+        assert_eq!(record.house_id(), 1);
+        assert_eq!(record.opcode(), crate::sim::command::MEGAMISSION_OPCODE);
+        let decoded = scene.sim.decode_native_command_record(&record, scene.sim.session().tick()).unwrap();
+        assert_eq!(decoded.owner, scene.sim.houses().order()[1]);
+        assert_eq!(decoded.payload, command);
+        assert_eq!(scene.sim.pending_local_command_count(), 1);
+        assert_eq!(scene.sim.pending_command_snapshot()[0].payload, command);
+    }
+}
