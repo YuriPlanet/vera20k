@@ -521,3 +521,19 @@ fn aa_ships_intercept_and_break_off_under_surface_fire() {
         matches!(order.payload, Command::Move { entity_id: 3, .. })
     }));
 }
+
+#[test]
+fn coastal_raid_rejects_inland_sites_and_guarded_approaches() {
+    use crate::sim::vera_commander::view::Seen;
+    let a = arena();
+    let mut view = a.view();
+    let raid = |v:&View|super::super::coastal_raid(&a.sim,v,&a.profiles,Some((42,40)));
+    view.seen.push(Seen {id:60,owner:a.enemy,type_id:a.key("POWR"),kind:Kind::Building,
+        cell:(65,40),hp:750,on_bridge:false,cargo:vec![],invulnerable:false});
+    assert!(raid(&view).is_none());
+    view.seen[0].cell=(53,40);
+    assert_eq!(raid(&view).unwrap().0,60);
+    view.seen.push(Seen {id:61,owner:a.enemy,type_id:a.key("DEST"),kind:Kind::Naval,
+        cell:(45,40),hp:800,on_bridge:false,cargo:vec![],invulnerable:false});
+    assert!(raid(&view).is_none());
+}

@@ -120,6 +120,18 @@ fn an_engineer_ifv_services_a_carrier_without_a_yard() {
     let mut first = Orders::new(view.owner, 60, 60);
     super::recovery::pull_back(&sim, rules, &view, &profiles, &mut state, &mut first);
     assert_eq!(state.orders[&80].kind, APPROACH);
+    // A second pair arriving together must use a different shoreline slot.
+    let mut two = huts_view(90, view.own.clone(), vec![]);
+    let mut second_ship = two.own[0].clone();
+    let mut second_mechanic = two.own[1].clone();
+    second_ship.id = 82;
+    second_mechanic.id = 83;
+    two.own.extend([second_ship, second_mechanic]);
+    let mut pair_state = ArmyState::default();
+    let mut pair_orders = Orders::new(two.owner, 60, 60);
+    super::recovery::pull_back(&sim, rules, &two, &profiles, &mut pair_state, &mut pair_orders);
+    assert_eq!(pair_state.orders[&82].kind, APPROACH);
+    assert_ne!(pair_state.orders[&80].target, pair_state.orders[&82].target);
     view.own[0].cell = (32, 24);
     view.own[0].hp = 650;
     view.own[0].mission = Some(MissionType::Move);
