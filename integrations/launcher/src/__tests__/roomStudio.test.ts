@@ -164,7 +164,7 @@ describe('Host room settings', () => {
     app.state.online.connected = true;
     Object.assign(app.state.engine, { veraBin: '/bin/vera20k', ra2Dir: '/game' });
     Object.assign(app.state.online.room, {
-      inRoom: true, isHost: true, hostOptions: accepted, localMapPath: '/maps/duel.map',
+      inRoom: true, isHost: true, channelId: 'room-a', hostOptions: accepted, localMapPath: '/maps/duel.map',
       officialMapFileName: null, officialRuleset: null, localMapProbe: probe, localMapProbeModeId: 1,
       startPending: false,
     });
@@ -208,9 +208,62 @@ describe('Host room settings', () => {
     expect(mocks.sendLobbyCommand).not.toHaveBeenCalled();
     expect(app.state.online.room.hostOptions).toBe(accepted);
     expect(document.getElementById('toast-root')?.textContent).toContain('Need 3 starts (map has 2)');
+    expect(mocks.uploadRoomMap).not.toHaveBeenCalled();
     r.seats[1].start = 1;
-    await app.publishHostOptions();
+    await app.publishHostOptions(false);
     expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('options', expect.anything());
+    expect(mocks.uploadRoomMap).toHaveBeenCalledWith('/maps/duel.map');
+    await app.publishHostOptions(false);
+    expect(mocks.uploadRoomMap).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['room', 'map'])('does not carry a deferred upload into a different %s', async (change) => {
+    const rm = app.state.online.room;
+    await app.publishHostOptions(true);
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalled();
+    app.state.activeRoom.seats.pop();
+    if (change === 'room') rm.channelId = 'room-b';
+    else {
+      rm.localMapPath = '/maps/ice.map';
+      rm.localMapProbe = null;
+      mocks.probeRoomMap.mockResolvedValueOnce({ ...probe, mapFileName: 'ice.map' });
+    }
+    await app.publishHostOptions(false);
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('options', expect.anything());
+    expect(mocks.uploadRoomMap).not.toHaveBeenCalled();
+  });
+
+  it('ignores an older map probe that finishes after the newer selection was uploaded', async () => {
+    const rm = app.state.online.room;
+    app.state.activeRoom.seats.pop();
+    rm.localMapProbe = null;
+    let finish!: (value: unknown) => void;
+    mocks.probeRoomMap.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const older = app.publishHostOptions(true);
+    rm.localMapPath = '/maps/ice.map';
+    const ice = { ...probe, mapFileName: 'ice.map', sourceSha256: 'd'.repeat(64) };
+    mocks.probeRoomMap.mockResolvedValueOnce(ice);
+    await app.publishHostOptions(true);
+    finish(probe);
+    await older;
+    expect(rm.localMapPath).toBe('/maps/ice.map');
+    expect(rm.localMapProbe).toBe(ice);
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledTimes(1);
+    expect(mocks.uploadRoomMap).toHaveBeenCalledTimes(1);
+    expect(mocks.uploadRoomMap).toHaveBeenCalledWith('/maps/ice.map');
+  });
+
+  it('does not publish a map that finished probing after host handover', async () => {
+    const rm = app.state.online.room;
+    app.state.activeRoom.seats.pop();
+    rm.localMapProbe = null;
+    mocks.probeRoomMap.mockResolvedValueOnce(probe);
+    const publish = app.publishHostOptions(true);
+    rm.isHost = false;
+    await publish;
+    expect(rm.localMapProbe).toBeNull();
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalled();
+    expect(mocks.uploadRoomMap).not.toHaveBeenCalled();
   });
 
   it('counts teams and unteamed armies, reserving rows but no starts for spectators', async () => {

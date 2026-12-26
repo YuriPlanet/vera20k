@@ -533,10 +533,22 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     return { official_ruleset: ruleset, options };
   }
 
-  async function ensureHostMapProbed(): Promise<RoomMapProbeResult | null> {
+  function hostMapTarget() {
     const rm = state.online.room;
+    const { channelId, hostName } = rm;
     const isOfficialTarget = !rm.localMapPath && Boolean(rm.officialMapFileName);
     const mapPath = isOfficialTarget ? rm.officialMapFileName : resolveDefaultRoomMapPath();
+    const current = () =>
+      state.online.connected && state.online.room === rm && rm.inRoom && rm.isHost &&
+      rm.channelId === channelId && rm.hostName === hostName &&
+      isOfficialTarget === (!rm.localMapPath && Boolean(rm.officialMapFileName)) &&
+      mapPath === (isOfficialTarget ? rm.officialMapFileName : resolveDefaultRoomMapPath());
+    return { isOfficialTarget, mapPath, current };
+  }
+
+  async function ensureHostMapProbed(target = hostMapTarget()): Promise<RoomMapProbeResult | null> {
+    const rm = state.online.room;
+    const { isOfficialTarget, mapPath } = target;
     if (!mapPath || !state.engine.veraBin) return null;
     const activeMode = getActiveRoomMode();
     const modeDef = resolveOnlineGameModeForEdition(
@@ -570,6 +582,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             mapPath,
             modeDef.id
           );
+      // A slower probe must not replace a newer map or a different host's selection.
+      if (!target.current() || activeMode.id !== getActiveRoomMode().id) return null;
       if (isOfficialTarget) {
         rm.localMapPath = null;
         rm.officialMapFileName = mapPath;
@@ -651,6 +665,10 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       : {};
   }
 
+  // A rejected map selection may be repaired by a seat edit. Keep its upload
+  // until the lobby accepts settings for that same room and local file.
+  let pendingHostUpload: ReturnType<typeof hostMapTarget> | null = null;
+
   async function publishHostOptions(
     uploadMapIfNeeded = false,
     publishOpts?: { omitAutoReady?: boolean }
@@ -659,9 +677,16 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       return;
     }
     const rm = state.online.room;
+    const target = hostMapTarget();
+    if (!pendingHostUpload?.current()) pendingHostUpload = null;
+    if (uploadMapIfNeeded && target.mapPath && !target.isOfficialTarget) pendingHostUpload ??= target;
+    const upload = pendingHostUpload;
     try {
-      checkedHostMap(await ensureHostMapProbed());
+      const probe = await ensureHostMapProbed(target);
+      if (!target.current()) return;
+      checkedHostMap(probe);
     } catch (error) {
+      if (!target.current()) return;
       showToast(error instanceof Error ? error.message : String(error), 'warning');
       return;
     }
@@ -680,11 +705,12 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         throw err;
       }
       applyLobbyEvents(res);
-      if (uploadMapIfNeeded && state.online.room.localMapPath) {
+      if (upload?.mapPath && pendingHostUpload === upload && upload.current() && rm.localMapPath === upload.mapPath) {
+        pendingHostUpload = null;
         state.online.room.mapUploading = true;
         applyLiveTickDomPatches({ roomLiveDirty: true });
         try {
-          await uploadRoomMap(state.online.room.localMapPath);
+          await uploadRoomMap(upload.mapPath);
         } catch {
           // Library maps or already uploaded maps may already be available
         } finally {
@@ -1888,6 +1914,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           ensureQuickMatchSearchTimerStarted();
           structuralDirty = true;
         } else if (chKind === 41 && chName) {
+          pendingHostUpload = null;
           pendingHostPublish = 'none';
           leaveQuickMatchQueueIfActive(false);
           const rm = state.online.room;
@@ -2192,6 +2219,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         const newHost = String(m.name || '');
         if (newHost) {
           const rm = state.online.room;
+          pendingHostUpload = null;
           const wasHost = rm.isHost;
           const prevHostName = rm.hostName;
           const newHostLower = newHost.toLowerCase();
