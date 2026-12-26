@@ -40,6 +40,7 @@ pub(crate) fn opportunity(sim: &Simulation, rules: &RuleSet, v: &View, p: &Profi
 
 pub(super) fn can_fly(
     sim: &Simulation,
+    rules: &RuleSet,
     v: &View,
     p: &Profiles,
     s: &ArmyState,
@@ -49,6 +50,7 @@ pub(super) fn can_fly(
     v.contact(id).is_some_and(|target| {
         v.own.iter().any(|u| {
             carrier(p, u, true)
+                && fits(sim, rules, u, rider)
                 && p.get(u.type_id).is_some_and(|ty| ty.flies)
                 && distance_sq(u.cell, rider.cell) <= 18 * 18
                 && !s.drops.iter().any(|d| d.lift == u.id)
@@ -178,6 +180,7 @@ pub(super) fn run(
                 .iter()
                 .filter(|u| {
                     carrier(p, u, spy)
+                        && fits(sim, rules, u, rider)
                         && !o.held(u.id)
                         && !out_with_attack(s, u.id)
                         && !raids.iter().any(|r| r.carrier == u.id)
@@ -421,4 +424,27 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
     let pad = approach(&sim, &v, &p, &heli, e, true).unwrap();
     assert!(distance_sq(pad, e.cell) >= 100);
     assert!(distance_sq(approach(&sim, &v, &p, &v.own[2], e, false).unwrap(), e.cell) <= 9);
+}
+
+fn fits(sim: &Simulation, rules: &RuleSet, carrier: &Own, passenger: &Own) -> bool {
+    use crate::sim::passenger::PassengerCargo;
+    let Some(car) = sim.interner().object_type(carrier.type_id, rules) else {
+        return false;
+    };
+    let Some(unit) = sim.interner().object_type(passenger.type_id, rules) else {
+        return false;
+    };
+    if rules.ares_form() {
+        if !car
+            .techno_combat()
+            .movement()
+            .passenger_allowed(unit.category, &unit.id)
+        {
+            return false;
+        }
+        if !car.ares_passengers_by_size {
+            return PassengerCargo::size_within_limit(unit.size, car.size_limit);
+        }
+    }
+    PassengerCargo::size_fits_transport(0, unit.size, car.passengers, car.size_limit)
 }

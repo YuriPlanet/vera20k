@@ -990,7 +990,7 @@ pub(super) fn manage_spies(
                 continue;
             };
             if !profile.spyable || (!unit_reaches(sim, profiles, spy, cell, 4)
-                && !(tuning.next_gen && insertion::can_fly(sim,view,profiles,state,spy,id))) {
+                && !(tuning.next_gen && insertion::can_fly(sim,rules,view,profiles,state,spy,id))) {
                 continue;
             }
             if detectors
