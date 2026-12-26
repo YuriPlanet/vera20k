@@ -17,14 +17,17 @@ pub(super) fn route(
     orders: &mut Orders<'_>,
     strike: &mut Vec<&Own>,
 ) {
-    let mut claimed: BTreeSet<_> = strike
+    let mut claimed: BTreeSet<_> = state
+        .orders
         .iter()
-        .filter_map(|j| {
-            state
-                .orders
-                .get(&j.id)
-                .filter(|o| matches!(o.kind, APPROACH | SERVICE))
-                .map(|o| o.target)
+        .filter_map(|(&id, o)| {
+            let actor = view.unit(id)?;
+            let reserved = match actor.kind {
+                Kind::Air => matches!(o.kind, APPROACH | SERVICE),
+                Kind::Vehicle | Kind::Naval => o.kind == ENTER,
+                _ => false,
+            };
+            (reserved && view.frame.saturating_sub(o.frame) < 900).then_some(o.target)
         })
         .collect();
     strike.retain(|&jet| {
@@ -37,7 +40,7 @@ pub(super) fn route(
             .copied()
             .filter(|o| matches!(o.kind, APPROACH | SERVICE | ENTER));
         let returning = jet.airborne && jet.mission == Some(MissionType::Enter);
-        if last.is_none() && (jet.hp >= ty.strength || !(returning || landed(jet, true))) {
+        if last.is_none() && (jet.hp >= ty.strength || !landed(jet, true)) {
             return true;
         }
         let facility = |b: &Own| sim.interner().object_type(b.type_id, rules);
@@ -64,19 +67,54 @@ pub(super) fn route(
                     })
                     && (contact(b.id) || available(b))
             })
-            .min_by_key(near);
+            .min_by_key(|b| (!contact(b.id), near(b)));
         let Some(pad) = pad else {
             return last.is_none();
         };
-        let mut send = |bay: &Own, kind| {
+        if last.is_none() && !contact(pad.id) {
+            return true;
+        }
+        // Leave room for takeoff and the transition to auto-return. Never divert
+        // a sortie that is still coming home from its target.
+        let staging = if last.is_none() {
+            let Some(point) = [
+                (-7, 8),
+                (7, 8),
+                (-7, -8),
+                (7, -8),
+                (0, 10),
+                (0, -10),
+                (10, 0),
+                (-10, 0),
+            ]
+            .into_iter()
+            .filter_map(|(dx, dy)| {
+                Some((
+                    pad.cell.0.checked_add_signed(dx)?,
+                    pad.cell.1.checked_add_signed(dy)?,
+                ))
+            })
+            .find(|&c| {
+                reach_at(sim, MovementZone::Normal, c).is_some()
+                    && !orders.blocks_ground_cell(c, false)
+                    && !view.own.iter().any(|u| distance_sq(u.cell, c) <= 4)
+                    && !view.contacts().any(|e| distance_sq(e.cell, c) <= 100)
+            }) else {
+                return true;
+            };
+            point
+        } else {
+            pad.cell
+        };
+        let mut send = |bay: &Own, kind, point: (u16, u16)| {
             if orders.held(jet.id) {
                 return;
             }
             let command = if kind == APPROACH {
                 Command::Move {
                     entity_id: jet.id,
-                    target_rx: bay.cell.0,
-                    target_ry: bay.cell.1,
+                    target_rx: point.0,
+                    target_ry: point.1,
                 }
             } else {
                 Command::MoveToObject {
@@ -116,7 +154,7 @@ pub(super) fn route(
                 }
                 if order.kind == APPROACH && age < 450 && available(bay) {
                     if returning {
-                        send(bay, SERVICE);
+                        send(bay, SERVICE, bay.cell);
                     }
                     return false;
                 }
@@ -144,7 +182,7 @@ pub(super) fn route(
             return true;
         };
         claimed.insert(bay.id);
-        send(bay, if returning { SERVICE } else { APPROACH });
+        send(bay, APPROACH, staging);
         false
     });
 }
@@ -188,14 +226,14 @@ mod tests {
             vec![],
         );
         let mut state = ArmyState::default();
-        let mut think = |mission, hp| {
+        let mut think = |state: &mut ArmyState, mission, hp| {
             view.frame += 30;
             view.own[2].airborne = true;
             view.own[2].mission = Some(mission);
             view.own[2].hp = hp;
             let mut group = vec![&view.own[2]];
             let mut orders = Orders::new(view.owner, 1, view.frame);
-            route(&sim, &rules, &view, &mut state, &mut orders, &mut group);
+            route(&sim, &rules, &view, state, &mut orders, &mut group);
             (
                 group.len(),
                 orders
@@ -206,24 +244,33 @@ mod tests {
                     .collect::<Vec<_>>(),
             )
         };
-        assert_eq!(think(MissionType::Attack, 50).0, 1);
+        assert_eq!(think(&mut state, MissionType::Attack, 50).0, 1);
+        assert_eq!(think(&mut state, MissionType::Enter, 50), (1, vec![]));
+        state.orders.insert(
+            90,
+            LastOrder {
+                kind: APPROACH,
+                target: bay,
+                frame: 90,
+            },
+        );
         assert_eq!(
-            think(MissionType::Enter, 50).1,
+            think(&mut state, MissionType::Enter, 50).1,
             vec![Command::MoveToObject {
                 entity_id: 90,
                 target_id: bay
             }]
         );
-        assert_eq!(think(MissionType::Guard, 125), (0, vec![]));
+        assert_eq!(think(&mut state, MissionType::Guard, 125), (0, vec![]));
         assert_eq!(
-            think(MissionType::Guard, 150).1,
+            think(&mut state, MissionType::Guard, 150).1,
             vec![Command::clicked_mission(
                 90,
                 MissionType::Enter,
                 TargetKind::Entity(pad)
             )]
         );
-        assert_eq!(think(MissionType::Enter, 150), (0, vec![]));
+        assert_eq!(think(&mut state, MissionType::Enter, 150), (0, vec![]));
         assert!(!landed(&view.own[2], true));
         view.own[2].mission = Some(MissionType::Sleep);
         view.own[2].airborne = false;
