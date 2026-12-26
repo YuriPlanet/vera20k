@@ -1114,6 +1114,22 @@ impl SimHost for Host<'_, '_> {
         )
     }
 
+    fn query_entry(&mut self, actor: i64, target: i64) -> Result<(i64, Status), Invalid> {
+        if !self.is_standard_player() {
+            return Ok((0, Status::Unsupported));
+        }
+        let Some(owner) = self.seat_house().and_then(|index| self.sim.houses().order().get(index).copied()) else {
+            return Ok((0, Status::Gone));
+        };
+        let (Some(Ref::Object(actor)), Some(Ref::Object(target))) = (decode_ref(actor)?, decode_ref(target)?) else {
+            return Ok((0, Status::Gone));
+        };
+        Ok(match self.sim.module_entry_context(owner, actor, target, self.rules) {
+            Some(available) => (i64::from(available), Status::Ok),
+            None => (0, Status::Gone),
+        })
+    }
+
     fn get(&mut self, reference: i64, prop: i32) -> Result<(i64, Status), Invalid> {
         if self.is_standard_player() {
             let name = property_name(prop).unwrap_or_default();

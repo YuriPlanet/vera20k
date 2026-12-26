@@ -1646,3 +1646,77 @@ fn standard_guest_queue_paid_cancel_and_duplicate_refusal() {
     assert_eq!(read_i64(&memory, 16384 + 2 * 120 + 80),
         crate::sim::command::CommandRefusal::Other as i64);
 }
+
+/// Original synthetic fixture for the native own-carrier context slice.
+struct EntryArena {
+    sim: Simulation,
+    rules: crate::rules::ruleset::RuleSet,
+    actor: u64,
+    carrier: u64,
+    other: u64,
+}
+
+fn entry_arena(policy: BotSeatPolicy) -> EntryArena {
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Russians\n1=Americans\n\
+         [InfantryTypes]\n0=PROBEWALKER\n\
+         [VehicleTypes]\n0=PROBECARRIER\n\
+         [PROBEWALKER]\nStrength=100\nSpeed=4\nSize=1\n\
+         [PROBECARRIER]\nStrength=300\nSpeed=4\nPassengers=2\nSizeLimit=2\n\
+         Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Normal\n",
+    )).expect("entry fixture rules");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x10_001);
+    let actor = sim.spawn_object("PROBEWALKER", "Russians", 4, 4, 0, &rules)
+        .expect("own walker");
+    let carrier = sim.spawn_object("PROBECARRIER", "Russians", 6, 4, 0, &rules)
+        .expect("own carrier");
+    let other = sim.spawn_object("PROBECARRIER", "Americans", 12, 12, 0, &rules)
+        .expect("other carrier");
+    sim.resolve_type_handles(&rules);
+    assert!(sim.ext_modules_mut().claims_mut_for_test()
+        .seat_bot_with_policy_for_test(0, 0, policy));
+    EntryArena { sim, rules, actor, carrier, other }
+}
+
+#[test]
+fn standard_native_entry_query_uses_own_seat_and_hides_foreign_handles() {
+    let mut scene = entry_arena(BotSeatPolicy::StandardPlayer);
+    let (actor, carrier, other) = (scene.actor, scene.carrier, scene.other);
+    let source = ModuleSource::Bot(0);
+    let own = scene.sim.houses().order()[0];
+    assert_eq!(scene.sim.module_entry_context(own, actor, carrier, &scene.rules), Some(true),
+        "native own-carrier Select entry is available");
+    let query = |sim: &mut Simulation, actor, target| sim.with_module_host(
+        &scene.rules, source, |host| host.query_entry(actor, target).expect("context query"),
+    );
+    assert_eq!(query(&mut scene.sim, actor as i64, carrier as i64), (1, Status::Ok));
+    assert_eq!(query(&mut scene.sim, actor as i64, actor as i64), (0, Status::Ok));
+    assert_eq!(query(&mut scene.sim, actor as i64, other as i64), (0, Status::Gone));
+    assert_eq!(query(&mut scene.sim, actor as i64, 0x1111_1111), (0, Status::Gone));
+    assert_eq!(query(&mut scene.sim, other as i64, carrier as i64), (0, Status::Gone));
+
+    // Independent import invocation: verify sandbox status and little-endian
+    // output, not just the Rust host method. Non-Ok clears the output.
+    let wat = wat::parse_str(format!(r#"(module
+      (import "vera:sim@1.0" "query_entry" (func $query (param i64 i64 i32) (result i32)))
+      (memory (export "memory") 1)
+      (func (export "on_frame")
+        (i32.store (i32.const 0) (call $query (i64.const {actor}) (i64.const {carrier}) (i32.const 16)))
+        (i64.store (i32.const 24) (i64.const 99))
+        (i32.store (i32.const 4) (call $query (i64.const {actor}) (i64.const {other}) (i32.const 24)))))"#))
+        .expect("context guest");
+    scene.sim.install_ext_module(&scene.rules, source, &wat).expect("install context guest");
+    scene.sim.run_ext_module_phase_impl(&scene.rules, None, &mut crate::sim::world::FrameEffects::default());
+    assert_eq!(scene.sim.ext_modules().status()[0].1, None);
+    let memory = scene.sim.ext_modules().slot_memory_for_test(0);
+    assert_eq!(i32::from_le_bytes(memory[0..4].try_into().unwrap()), Status::Ok as i32);
+    assert_eq!(i64::from_le_bytes(memory[16..24].try_into().unwrap()), 1);
+    assert_eq!(i32::from_le_bytes(memory[4..8].try_into().unwrap()), Status::Gone as i32);
+    assert_eq!(i64::from_le_bytes(memory[24..32].try_into().unwrap()), 0);
+
+    let mut compatibility = entry_arena(BotSeatPolicy::Compatibility);
+    let (a, c) = (compatibility.actor, compatibility.carrier);
+    assert_eq!(compatibility.sim.with_module_host(&compatibility.rules, source, |host| {
+        host.query_entry(a as i64, c as i64).expect("compat context")
+    }), (0, Status::Unsupported));
+}

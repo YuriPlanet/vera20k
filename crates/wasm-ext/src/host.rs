@@ -115,6 +115,7 @@ macro_rules! for_each_import {
         $wrap!("lookup", lookup(kind: i32, ptr: i32, len: i32, out: i32) -> i32);
         $wrap!("name_of", name_of(kind: i32, id: i32, out: i32, cap: i32, len_out: i32) -> i32);
         $wrap!("get", get(reference: i64, prop: i32, out: i32) -> i32);
+        $wrap!("query_entry", query_entry(actor: i64, target: i64, out: i32) -> i32);
         $wrap!("get_many", get_many(refs: i32, n: i32, props: i32, m: i32, out: i32, count_out: i32) -> i32);
         $wrap!("set", set(reference: i64, prop: i32, value: i64) -> i32);
         $wrap!("modify", modify(reference: i64, prop: i32, op: i32, value: i64, frames: i32, source: i64, group: i32, out: i32) -> i32);
@@ -503,6 +504,15 @@ pub(crate) fn get(g: &mut dyn Guest, reference: i64, prop: i32, out: i32) -> R<i
     }
     let result = enter_reads(g, 0)?.get(reference, prop);
     let (value, status) = result.map_err(|e| fail(g, e))?;
+    let value = if status == Status::Ok { value } else { 0 };
+    write(g, out, &value.to_le_bytes())?;
+    Ok(status as i32)
+}
+
+/// Provisional simulation-only context read. No output on a non-Ok status.
+pub(crate) fn query_entry(g: &mut dyn Guest, actor: i64, target: i64, out: i32) -> R<i32> {
+    let result = enter(g, 0)?.query_entry(actor, target);
+    let (value, status) = result.map_err(|error| fail(g, error))?;
     let value = if status == Status::Ok { value } else { 0 };
     write(g, out, &value.to_le_bytes())?;
     Ok(status as i32)

@@ -41,6 +41,7 @@ pub const IMPORTS: &[(&str, &str)] = &[
         "(kind: i32, id: i32, out: ptr, cap: i32, len_out: ptr) -> status",
     ),
     ("get", "(ref: i64, prop: i32, out: ptr) -> status"),
+    ("query_entry", "(actor: i64, target: i64, out: ptr) -> status"),
     (
         "get_many",
         "(refs: ptr, n: i32, props: ptr, m: i32, out: ptr, count_out: ptr) -> status",
@@ -789,6 +790,12 @@ pub trait SimHost {
     fn name_of(&mut self, kind: i32, id: i32) -> Result<(String, Status), Invalid>;
     /// A property's effective value; `prop` is a [`PROPERTIES`] ID.
     fn get(&mut self, reference: i64, prop: i32) -> Result<(i64, Status), Invalid>;
+    /// Provisional standard-module native entry context. Value 1 is the
+    /// ordinary own mobile-carrier Enter action; 0 means none. Other worlds
+    /// and engines may not implement this optional import.
+    fn query_entry(&mut self, _actor: i64, _target: i64) -> Result<(i64, Status), Invalid> {
+        Ok((0, Status::Unsupported))
+    }
     /// Writes a property through its owner; `prop` is a [`PROPERTIES`] ID.
     fn set(&mut self, reference: i64, prop: i32, value: i64) -> Result<Status, Invalid>;
     /// Up to `cap` (at least 1) matches of `query`, from sort key
