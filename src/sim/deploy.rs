@@ -57,6 +57,11 @@ use crate::sim::world::{SimSoundEvent, Simulation};
 /// (`+0x418`) and not under EMP (`+0x504`, which nothing writes yet). Then it
 /// sends OVER_OUT to its radio contact 0 (vt+0x274(3), `0x004C77E4`).
 ///
+/// Native Event9 calls neither `TeamClass::Remove_Member` (`0x006EA870`) nor
+/// the SlaveManager abandon (`0x006B0C80`); those belong to the MEGAMISSION
+/// and Stop paths. A `DeploysInto` conversion removes the unit from its team
+/// in `UnInit` and transfers its slave manager during deployment.
+///
 /// RESIDUAL: native refuses only an aircraft (`0x004C777E`) and the
 /// Construction/Selling missions below; VERA admits Buildings, Infantry and
 /// the Unit kinds whose Unload arms it ports: an MCV, a simple deployer, a
