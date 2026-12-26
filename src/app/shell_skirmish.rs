@@ -386,7 +386,7 @@ pub fn map_drive_distances(
         return None;
     };
     Some(
-        crate::sim::pathfinding::drive_distance::map_drive_distances(
+        crate::sim::pathfinding::map_drive_distances(
             &map,
             &theater,
             assets,

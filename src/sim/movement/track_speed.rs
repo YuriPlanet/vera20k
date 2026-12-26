@@ -10,7 +10,7 @@ use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig;
+use crate::sim::pathfinding::TerrainSpeedConfig;
 #[cfg(test)]
 use crate::util::fixed_math::{SIM_ONE, SimFixed};
 use crate::util::native_x87::{NativeF64Bits, sqrt_approx_length};
@@ -32,7 +32,7 @@ pub(super) fn fresh_track_target_pure(
 ) -> Option<NativeF64Bits> {
     let loco = entity.locomotor.as_ref()?;
     let speed_type = loco.speed_type();
-    let below_yellow = crate::sim::pathfinding::terrain_speed::is_at_or_below_condition_yellow(
+    let below_yellow = crate::sim::pathfinding::is_at_or_below_condition_yellow(
         health.current(),
         strength,
         rules.general.condition_yellow,
@@ -64,7 +64,7 @@ pub(super) fn fresh_track_target_pure(
         })
         .unwrap_or(on_bridge);
     Some(
-        crate::sim::pathfinding::terrain_speed::fresh_track_speed_fraction(
+        crate::sim::pathfinding::fresh_track_speed_fraction(
             speed_type,
             (xy[0], xy[1]),
             next_cell,

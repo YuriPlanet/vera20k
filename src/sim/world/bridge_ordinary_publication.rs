@@ -278,7 +278,7 @@ impl OrdinaryBridgeHost for LiveOrdinary<'_, '_> {
         self.live.update_bridge_connectivity(true)
     }
     fn rebuild_rectangle(&mut self, rect: Rect) -> Result<(), String> {
-        crate::sim::pathfinding::zone_incremental::recalculate_zone_rectangle(self.live, rect)
+        crate::sim::pathfinding::zone::recalculate_zone_rectangle(self.live, rect)
     }
 }
 

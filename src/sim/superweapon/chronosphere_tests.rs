@@ -1033,7 +1033,7 @@ fn edge_playfield_world(
     let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     let grid = crate::sim::pathfinding::PathGrid::from_resolved_terrain(terrain);
     sim.map.zone_grid = Some(
-        crate::sim::pathfinding::zone_map::ZoneGrid::build_with_native_map_context(
+        crate::sim::pathfinding::test_support::ZoneGrid::build_with_native_map_context(
             &grid,
             terrain,
             &[],

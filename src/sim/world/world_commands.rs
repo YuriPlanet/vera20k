@@ -171,7 +171,7 @@ pub(crate) fn take_wall_sell_zone_repair_test_trace() -> Vec<WallSellZoneRepairT
 
 #[cfg(any(test, feature = "test-support"))]
 fn trace_wall_sell_zone_repair_step(
-    zone_grid: &crate::sim::pathfinding::zone_map::ZoneGrid,
+    zone_grid: &crate::sim::pathfinding::zone::ZoneGrid,
     tail_grid: &PathGrid,
     sold_cell: (u16, u16),
     repair_cell: (u16, u16),

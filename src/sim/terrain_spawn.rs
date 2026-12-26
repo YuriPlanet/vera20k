@@ -1855,7 +1855,7 @@ mod tests {
     fn retail_tree_signed_masks_survive_authored_mark_restore_and_limbo() {
         use crate::sim::world::Simulation;
         let assert_movement_zone = |sim: &Simulation| {
-            let zone = crate::sim::pathfinding::zone_build::movement_class_for_cell(
+            let zone = crate::sim::pathfinding::zone::movement_class_for_cell(
                 sim.map.resolved_terrain.as_ref().unwrap(),
                 2,
                 2,
@@ -1864,7 +1864,7 @@ mod tests {
             // selected dword with exactly7, independently of occupation.
             assert_eq!(zone, crate::map::resolved_terrain::zone_class::BUILDING);
             use crate::rules::locomotor_type::MovementZone;
-            use crate::sim::pathfinding::passability::is_passable_for_zone;
+            use crate::sim::pathfinding::is_passable_for_zone;
             assert!(is_passable_for_zone(zone, MovementZone::Infantry));
             assert!(!is_passable_for_zone(zone, MovementZone::Destroyer));
         };

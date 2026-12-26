@@ -175,7 +175,7 @@ fn world_queries_match_all_original_foot_coordinate_rows_and_snapshot() {
             // the production cache rebuild. Only the Foot transit state is saved.
             restored.rebuild_caches_after_load(
                 terrain.clone(),
-                crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+                crate::sim::pathfinding::TerrainSpeedConfig::default(),
                 &crate::sim::runtime::SimResources::empty().rules,
             );
         }

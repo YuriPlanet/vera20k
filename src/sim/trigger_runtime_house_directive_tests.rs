@@ -329,7 +329,7 @@ fn house_directive_base_control_and_saved_return_use_reverse_live_lists_and_shar
     loaded.restore_after_snapshot_load().unwrap();
     loaded.rebuild_caches_after_load(
         sim.map.resolved_terrain.as_ref().unwrap().clone(),
-        crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+        crate::sim::pathfinding::TerrainSpeedConfig::default(),
         &rules,
     );
     loaded

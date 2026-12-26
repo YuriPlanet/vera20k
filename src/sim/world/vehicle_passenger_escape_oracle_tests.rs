@@ -27,7 +27,7 @@ use crate::sim::movement::track_process::TrackFamily;
 use crate::sim::occupancy::RawCellKey;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::passenger::PassengerRole;
-use crate::sim::pathfinding::{PathGrid, zone_map::ZoneGrid};
+use crate::sim::pathfinding::{PathGrid, test_support::ZoneGrid};
 use crate::sim::rng::SimRng;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::sim_construction::intern_rule_type_ids;

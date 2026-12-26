@@ -289,7 +289,7 @@ fn retail_rocketeer_hover_raises_its_cell_tag_on_absolute_frames_after_restore()
                     .as_ref()
                     .unwrap()
                     .clone(),
-                crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+                crate::sim::pathfinding::TerrainSpeedConfig::default(),
                 &resources.rules,
             );
             loaded

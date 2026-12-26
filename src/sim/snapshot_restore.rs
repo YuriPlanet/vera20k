@@ -26,7 +26,7 @@ use crate::sim::light_sources::{
     rebuild_lighting_sources_after_load, reinitialize_lighting_after_user_load,
 };
 use crate::sim::occupancy::RawCellOccupation;
-use crate::sim::pathfinding::zone_hierarchy::{ZONE_PRECHECK_LEVELS, ZoneLevelGraph};
+use crate::sim::pathfinding::zone::{ZONE_PRECHECK_LEVELS, ZoneLevelGraph};
 use crate::sim::world::{
     Simulation, bind_shared_cell_dummy, effective_shared_cell_dummy, intern_rule_type_ids,
     reconstruct_cellclass_dummy_for_map_resize, retain_process_state_for_load,
@@ -444,7 +444,7 @@ impl Simulation {
         process: crate::sim::world::SnapshotProcessState<'_>,
         rules: &crate::rules::ruleset::RuleSet,
         terrain_template: crate::map::resolved_terrain::ResolvedTerrainGrid,
-        terrain_speed_config: crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig,
+        terrain_speed_config: crate::sim::pathfinding::TerrainSpeedConfig,
         cells: PlayerSaveCells<'_, '_>,
     ) -> Result<(Simulation, SnapshotMapRestoreOutput), SnapshotRestoreError> {
         self.restore_world(
@@ -467,7 +467,7 @@ impl Simulation {
         )>,
         rules: &crate::rules::ruleset::RuleSet,
         terrain_template: crate::map::resolved_terrain::ResolvedTerrainGrid,
-        terrain_speed_config: crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig,
+        terrain_speed_config: crate::sim::pathfinding::TerrainSpeedConfig,
     ) -> Result<(Simulation, SnapshotMapRestoreOutput), SnapshotRestoreError> {
         let overlay_registry = rules.overlay_registry();
         self.validate_saved_interned_ids()?;
@@ -800,7 +800,7 @@ mod tests {
     use crate::rules::locomotor_type::MovementZone;
     use crate::sim::movement::locomotor::MovementLayer;
     use crate::sim::pathfinding::PathGrid;
-    use crate::sim::pathfinding::zone_map::ZoneGrid;
+    use crate::sim::pathfinding::zone::ZoneGrid;
     use crate::sim::snapshot::{
         GameSnapshot, PlayerSaveCells, SnapshotRestoreError, snapshot_layout,
     };
@@ -878,7 +878,7 @@ mod tests {
                 let graph_b = hierarchy_b.level(level).unwrap();
                 assert_eq!(graph_a.record_slot_count(), graph_b.record_slot_count());
                 for slot in 0..graph_a.record_slot_count() {
-                    let zone = crate::sim::pathfinding::zone_map::ZoneId::try_from(slot).unwrap();
+                    let zone = crate::sim::pathfinding::zone::ZoneId::try_from(slot).unwrap();
                     assert_eq!(graph_a.record(zone), graph_b.record(zone));
                     assert_eq!(graph_a.edges(zone), graph_b.edges(zone));
                 }

@@ -42,7 +42,7 @@ use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::ore_growth::tick_native_growth_driver;
 use crate::sim::ore_growth::tick_native_spread_driver;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::superweapon::lightning_storm::LightningStorm;

@@ -142,7 +142,7 @@ pub(crate) fn greatest_threat_for_entity(
     terrain: Option<&ResolvedTerrainGrid>,
     require_playfield_membership: bool,
     mask: ScanMission,
-    zone_grid: Option<&crate::sim::pathfinding::zone_map::ZoneGrid>,
+    zone_grid: Option<&crate::sim::pathfinding::zone::ZoneGrid>,
     los: super::line_of_fire::LineOfFireInputs<'_>,
     fire_world: Option<super::greatest_threat::ScanWorld<'_>>,
     scan_coord: Option<[i32; 3]>,

@@ -26,7 +26,7 @@ use crate::rules::vera_ai::BrainTuning;
 use crate::sim::build_site::{LiftedUnit, can_place_building_at};
 use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim::pathfinding::zone_map::{ZONE_INVALID, ZoneId};
+use crate::sim::pathfinding::zone::{ZONE_INVALID, ZoneId};
 use crate::sim::vera_commander::model::{self, Kind, Profiles, distance_sq};
 use crate::sim::vera_commander::route::Dangers;
 use crate::sim::vera_commander::view::{Memory, Own, View};
@@ -387,7 +387,7 @@ fn shipyard_water_near(
 /// Fast O(1)-grid water prefilter: whether any `MovementZone::Water` cell lies
 /// inside `(center ± radius)` sampled at `step`.
 fn box_has_water(
-    water_map: &crate::sim::pathfinding::zone_map::ZoneMap,
+    water_map: &crate::sim::pathfinding::zone::ZoneMap,
     width: u16,
     height: u16,
     center: (u16, u16),

@@ -33,7 +33,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::mission::MissionType;
 use crate::sim::movement::ground_pose::position_world_coord;
-use crate::sim::pathfinding::passability::is_passable_for_zone;
+use crate::sim::pathfinding::is_passable_for_zone;
 use crate::sim::world::display_layers::DisplayLayer;
 use crate::sim::world::{FrameEffects, Simulation, entity_layer};
 use crate::util::lepton::LEPTONS_PER_CELL_I32;

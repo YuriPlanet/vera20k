@@ -159,7 +159,7 @@ fn live_avoid_threats_membership_reads_admitted_house_grid_through_search_and_sn
     restored.restore_after_snapshot_load().unwrap();
     restored.rebuild_caches_after_load(
         terrain,
-        crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+        crate::sim::pathfinding::TerrainSpeedConfig::default(),
         &rules,
     );
     restored

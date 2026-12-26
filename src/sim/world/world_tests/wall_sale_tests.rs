@@ -202,18 +202,18 @@ fn gsi_04_07_wall_sell_ordered_cleanup_detach_navigation_and_zero_refund_rng() {
         .expect("normal zone map");
     assert_eq!(
         ground_zone_before.zone_at(4, 3, MovementLayer::Ground),
-        crate::sim::pathfinding::zone_map::ZONE_INVALID,
+        crate::sim::pathfinding::test_support::ZONE_INVALID,
         "the north cleanup candidate starts blocked and unassigned"
     );
     assert_eq!(
         ground_zone_before.zone_at(5, 4, MovementLayer::Ground),
-        crate::sim::pathfinding::zone_map::ZONE_INVALID,
+        crate::sim::pathfinding::test_support::ZONE_INVALID,
         "the east cleanup candidate starts blocked and unassigned"
     );
     let expected_ground_zone = ground_zone_before.zone_at(4, 2, MovementLayer::Ground);
     assert_ne!(
         expected_ground_zone,
-        crate::sim::pathfinding::zone_map::ZONE_INVALID
+        crate::sim::pathfinding::test_support::ZONE_INVALID
     );
     sim.map.path_grid = Some(std::sync::Arc::new(path.clone()));
 

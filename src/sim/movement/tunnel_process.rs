@@ -59,7 +59,7 @@ use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
@@ -1475,8 +1475,8 @@ fn tunnel_should_dig(
     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
     let reachable = zones.can_reach_native(
         &cells,
-        crate::sim::pathfinding::zone_map::ZoneQueryCell::Copied(from),
-        crate::sim::pathfinding::zone_map::ZoneQueryCell::Copied(to),
+        crate::sim::pathfinding::zone::ZoneQueryCell::Copied(from),
+        crate::sim::pathfinding::zone::ZoneQueryCell::Copied(to),
         crate::rules::locomotor_type::MovementZone::Normal,
         false,
         false,
@@ -1519,8 +1519,8 @@ fn tunnel_should_dig(
         zone_grid,
         resolved_terrain,
         id,
-        crate::sim::pathfinding::zone_map::ZoneQueryCell::Copied(from),
-        crate::sim::pathfinding::zone_map::ZoneQueryCell::Copied(to),
+        crate::sim::pathfinding::zone::ZoneQueryCell::Copied(from),
+        crate::sim::pathfinding::zone::ZoneQueryCell::Copied(to),
         false,
         to_bridge,
         rules,

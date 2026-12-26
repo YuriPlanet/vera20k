@@ -17,8 +17,8 @@ use crate::sim::overlay_grid::{
     OverlayGrid, OverlayRecalcOutcome, RecomputeResult, runtime_wall_cleanup_visit_at,
 };
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_incremental::ZoneRepairKind;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneRepairKind;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameChannel;
 #[cfg(test)]

@@ -830,7 +830,7 @@ fn retail_all07_elapsed_crates_and_money_survive_save_and_notify_logic() {
     sim.restore_after_snapshot_load().unwrap();
     sim.rebuild_caches_after_load(
         map_terrain.clone(),
-        crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+        crate::sim::pathfinding::TerrainSpeedConfig::default(),
         &rules,
     );
     sim.restore_map_authority_after_snapshot_load(&rules, &registry, None)
@@ -890,7 +890,7 @@ fn retail_all07_elapsed_crates_and_money_survive_save_and_notify_logic() {
     sim.restore_after_snapshot_load().unwrap();
     sim.rebuild_caches_after_load(
         map_terrain,
-        crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+        crate::sim::pathfinding::TerrainSpeedConfig::default(),
         &rules,
     );
     sim.restore_map_authority_after_snapshot_load(&rules, &registry, None)

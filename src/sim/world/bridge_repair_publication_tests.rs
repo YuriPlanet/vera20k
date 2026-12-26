@@ -683,7 +683,7 @@ fn repair_queries_unrelated_rocketeer_after_move_and_snapshot_restore() {
             &mut restored.metallic_debris,
             &mut restored.terrain_speed_config,
             map_terrain,
-            crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+            crate::sim::pathfinding::TerrainSpeedConfig::default(),
             &rules,
         );
         restored
@@ -1375,7 +1375,7 @@ fn floating_ordinary_bridge_middle_collapses_kills_units_and_opens_water_passage
 #[test]
 fn collapse_detached_bridges_no_keeps_retail_floating_middle_and_alters_config_hash() {
     use crate::map::resolved_terrain::zone_class;
-    use crate::sim::pathfinding::passability::LandType;
+    use crate::sim::pathfinding::LandType;
 
     let mut base_extra = String::from(
         "[OverlayTypes]\n74=O74\n75=O75\n76=O76\n77=O77\n80=O80\n81=O81\n82=O82\n92=O92\n93=O93\n94=O94\n95=O95\n100=O100\n",

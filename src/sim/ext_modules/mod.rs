@@ -865,7 +865,7 @@ pub struct Reader<'a> {
     pub(crate) houses: &'a Houses,
     pub(crate) resolved_terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
     pub(crate) overlay_grid: Option<&'a crate::sim::overlay_grid::OverlayGrid>,
-    pub(crate) zone_grid: Option<&'a crate::sim::pathfinding::zone_map::ZoneGrid>,
+    pub(crate) zone_grid: Option<&'a crate::sim::pathfinding::zone::ZoneGrid>,
     pub(crate) power_states: &'a PowerStates,
     pub(crate) super_weapons: &'a std::collections::BTreeMap<
         crate::sim::intern::InternedId,

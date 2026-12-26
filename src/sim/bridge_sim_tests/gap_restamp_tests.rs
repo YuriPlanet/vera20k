@@ -166,7 +166,7 @@ fn gap_flags_snapshot_hash_and_later_setter_preserve_value_authority() {
     let rules = crate::rules::ruleset::RuleSet::from_ini(&ini).unwrap();
     restored.rebuild_caches_after_load(
         pristine,
-        crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+        crate::sim::pathfinding::TerrainSpeedConfig::default(),
         &rules,
     );
     restored

@@ -665,7 +665,7 @@ fn retail_planned_and_ordinary_harvest_extracts_ore_after_walking() {
                     .cell(17, 12)
                     .unwrap()
                     .land_type,
-                crate::sim::pathfinding::passability::LandType::Tiberium.as_index()
+                crate::sim::pathfinding::LandType::Tiberium.as_index()
             );
             if planning {
                 planned(&mut sim, &rules, owner, order);

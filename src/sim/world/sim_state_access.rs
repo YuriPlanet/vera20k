@@ -19,8 +19,8 @@ use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::overlay_grid::OverlayGrid;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::overlay_grid::recalc_overlay_passability;
-use crate::sim::pathfinding::terrain_speed;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::TerrainSpeedConfig;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::production::ProductionState;
 use crate::sim::rng::MainRng;
 use crate::sim::rng::SimRng;
@@ -614,7 +614,7 @@ impl Simulation {
         crate::sim::superweapon::psychic_dominator::active(&self.psychic_dominator)
     }
 
-    pub fn terrain_speed_config(&self) -> &terrain_speed::TerrainSpeedConfig {
+    pub fn terrain_speed_config(&self) -> &TerrainSpeedConfig {
         &self.terrain_speed_config
     }
 
@@ -631,10 +631,10 @@ impl Simulation {
 /// Wire the cliff/slope coefficients from `[General]` into the live
 /// config; it otherwise holds the compiled vanilla defaults.
 pub(crate) fn install_terrain_speed_rules(
-    terrain_speed_config: &mut crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig,
+    terrain_speed_config: &mut crate::sim::pathfinding::TerrainSpeedConfig,
     general: &crate::rules::ruleset::GeneralRules,
 ) {
-    *terrain_speed_config = terrain_speed::TerrainSpeedConfig::from_general(
+    *terrain_speed_config = TerrainSpeedConfig::from_general(
         general.tracked_uphill,
         general.tracked_downhill,
         general.wheeled_uphill,
@@ -1869,15 +1869,15 @@ pub fn set_connection_lost_for_test(connection_lost: &mut bool, lost: bool) {
 
 impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
-    pub fn set_terrain_speed_config_for_test(&mut self, config: terrain_speed::TerrainSpeedConfig) {
+    pub fn set_terrain_speed_config_for_test(&mut self, config: TerrainSpeedConfig) {
         set_terrain_speed_config_for_test(&mut self.terrain_speed_config, config)
     }
 }
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn set_terrain_speed_config_for_test(
-    terrain_speed_config: &mut crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig,
-    config: terrain_speed::TerrainSpeedConfig,
+    terrain_speed_config: &mut crate::sim::pathfinding::TerrainSpeedConfig,
+    config: TerrainSpeedConfig,
 ) {
     *terrain_speed_config = config;
 }
@@ -2306,7 +2306,7 @@ impl Simulation {
     ) {
         let terrain = self.map.resolved_terrain.as_ref().unwrap();
         let zones = self.map.zone_grid.as_mut().unwrap();
-        crate::sim::pathfinding::zone_incremental::repair_zone_hierarchy_around_cell(
+        crate::sim::pathfinding::zone::repair_zone_hierarchy_around_cell(
             zones,
             cell,
             bounds,

@@ -7,10 +7,9 @@
 use super::PathfindingContext;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::NativeCellQuery;
-use crate::sim::pathfinding::path_smooth::{self, PathFinishingContext};
 use crate::sim::pathfinding::{
-    LayeredPathStep, PathGrid, SearchEntryCandidate, SearchEntryQuery, SearchFootEntry,
-    SearchMarkerOverlay,
+    LayeredPathStep, PathFinishingContext, PathGrid, SearchEntryCandidate, SearchEntryQuery,
+    SearchFootEntry, SearchMarkerOverlay, finish_path,
 };
 use crate::util::native_x87::NativeF64Bits;
 
@@ -154,7 +153,7 @@ pub(super) fn finish(
         .collect::<Vec<_>>();
     // The outgoing-node heights are the steps' own, one per direction.
     let heights = &path[..directions.len()];
-    path_smooth::finish_path(start, &mut directions, heights, &ctx)?;
+    finish_path(start, &mut directions, heights, &ctx)?;
     // AStar_main_loop (0x0042A432) returns these words directly. Smoothing
     // can admit the native Dummy beyond the edge of VERA's PathGrid.
     Ok(directions)

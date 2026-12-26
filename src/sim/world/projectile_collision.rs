@@ -1854,7 +1854,7 @@ mod tests {
                 &mut restored.metallic_debris,
                 &mut restored.terrain_speed_config,
                 terrain_template,
-                crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+                crate::sim::pathfinding::TerrainSpeedConfig::default(),
                 &runtime.resources.rules,
             );
             restored

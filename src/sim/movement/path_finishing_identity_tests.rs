@@ -95,7 +95,7 @@ fn smoothing_keeps_the_fixed_deck_height_for_the_next_entry() {
         markers: None,
     };
     let mut directions = [1, 3];
-    path_smooth::smooth_corners((2, 3), &mut directions, &[10, 10], &ctx).unwrap();
+    crate::sim::pathfinding::smooth_corners((2, 3), &mut directions, &[10, 10], &ctx).unwrap();
     assert_eq!(directions, [2, 2]);
 }
 

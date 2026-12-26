@@ -578,7 +578,7 @@ fn held_factory_and_consumed_upgrade_stay_off_navigation_through_frame_and_resto
     );
 }
 
-fn normal_zone_storage(sim: &Simulation) -> *const crate::sim::pathfinding::zone_map::ZoneId {
+fn normal_zone_storage(sim: &Simulation) -> *const crate::sim::pathfinding::test_support::ZoneId {
     use crate::rules::locomotor_type::MovementZone;
     sim.map
         .zone_grid

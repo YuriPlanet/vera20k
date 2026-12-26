@@ -1,15 +1,15 @@
 //! Tests for zone-aware pathfinding wrappers.
 
 use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim::pathfinding::zone_hierarchy::{
+use crate::sim::pathfinding::test_support::{
     ZoneEdgeRecord, ZoneHierarchy, ZoneLevelGraph, ZonePrecheckExclusions, ZonePrecheckOutcome,
     ZoneRecord, zone_precheck_flat,
 };
-use crate::sim::pathfinding::zone_map::{ZoneGrid, ZoneId};
-use crate::sim::pathfinding::zone_search::native_path_entry::{
+use crate::sim::pathfinding::test_support::{ZoneGrid, ZoneId};
+use crate::sim::pathfinding::test_support::{
     NativePathEntry, prepare_native_path_entry,
 };
-use crate::sim::pathfinding::zone_search::*;
+use crate::sim::pathfinding::test_support::*;
 use crate::sim::pathfinding::{
     BlockerNeighborCounts, HierarchyGate, MoverSearchFacts, RouteProgress, SearchMarkerOverlay,
     find_layered_path_marker,
@@ -773,7 +773,7 @@ fn tube_hierarchy_dword_zone_query_matches_original_executable() {
 /// the zone entry precheck.
 #[test]
 fn amphibious_row_crosses_open_water() {
-    let terrain = crate::sim::pathfinding::zone_map::terrain_from_zone_classes(
+    let terrain = crate::sim::pathfinding::test_support::terrain_from_zone_classes(
         4,
         1,
         &[
@@ -832,7 +832,7 @@ fn amphibious_row_crosses_open_water() {
 /// `Amphibious` (row 5) marks it blocked and rejects the search at entry.
 #[test]
 fn infantry_row_admits_a_building_goal_that_the_amphibious_row_blocks() {
-    let terrain = crate::sim::pathfinding::zone_map::terrain_from_zone_classes(
+    let terrain = crate::sim::pathfinding::test_support::terrain_from_zone_classes(
         2,
         1,
         &[zone_class::GROUND, zone_class::BUILDING],
@@ -1024,7 +1024,7 @@ fn tube_hierarchy_native_entry_prefix_matches_original_executable() {
 /// joins them, searches.
 #[test]
 fn water_rows_reject_split_labels_before_the_cell_astar() {
-    let terrain = crate::sim::pathfinding::zone_map::terrain_from_zone_classes(
+    let terrain = crate::sim::pathfinding::test_support::terrain_from_zone_classes(
         3,
         1,
         &[zone_class::WATER, zone_class::GROUND, zone_class::WATER],

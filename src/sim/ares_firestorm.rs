@@ -50,7 +50,7 @@ use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::projectile::{ProjectileCoord, ProjectileTarget};
 use crate::sim::rng::SimRng;
@@ -352,7 +352,7 @@ pub(crate) fn ares_firestorm_update_pathfinding(
         rules,
     };
     if let Err(error) =
-        crate::sim::pathfinding::zone_incremental::recalculate_zone_batch(&mut batch, &cells)
+        crate::sim::pathfinding::zone::recalculate_zone_batch(&mut batch, &cells)
     {
         log::warn!("firestorm zone batch fell back to a rebuild: {error}");
         if let (Some(zones), Some(terrain)) = (zone_grid_slot.as_mut(), resolved_terrain.as_ref()) {
@@ -1780,7 +1780,7 @@ struct FirestormZoneBatch<'a> {
     rules: &'a RuleSet,
 }
 
-impl crate::sim::pathfinding::zone_incremental::ZoneBatchHost for FirestormZoneBatch<'_> {
+impl crate::sim::pathfinding::zone::ZoneBatchHost for FirestormZoneBatch<'_> {
     type Error = String;
 
     fn admitted(&mut self, coord: (i16, i16)) -> Result<bool, String> {
@@ -1842,7 +1842,7 @@ impl crate::sim::pathfinding::zone_incremental::ZoneBatchHost for FirestormZoneB
     fn fine_zone(
         &self,
         coord: (i16, i16),
-    ) -> Result<crate::sim::pathfinding::zone_map::ZoneId, String> {
+    ) -> Result<crate::sim::pathfinding::zone::ZoneId, String> {
         self.zone_grid_slot
             .as_ref()
             .and_then(|zones| zones.hierarchy_zone_at_native(0, (coord.0 as u16, coord.1 as u16)))
@@ -1862,7 +1862,7 @@ impl crate::sim::pathfinding::zone_incremental::ZoneBatchHost for FirestormZoneB
             .zone_grid_slot
             .as_mut()
             .ok_or("firestorm zone batch has no zones")?;
-        crate::sim::pathfinding::zone_incremental::repair_zone_hierarchy_around_cell(
+        crate::sim::pathfinding::zone::repair_zone_hierarchy_around_cell(
             zones, coord, bounds, terrain, records,
         );
         Ok(())

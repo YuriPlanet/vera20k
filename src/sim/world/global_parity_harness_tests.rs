@@ -345,7 +345,7 @@ fn seed_scenario(sim: &mut Simulation, rules: &RuleSet, overlays: &OverlayTypeRe
     // rather than installing a second grid while completing the zone fixture.
     let path = PathGrid::new(HARNESS_CELL_SIDE, HARNESS_CELL_SIDE);
     *parts.map.zone_grid = Some(
-        crate::sim::pathfinding::zone_map::ZoneGrid::build_with_native_map_context(
+        crate::sim::pathfinding::test_support::ZoneGrid::build_with_native_map_context(
             &path,
             parts.map.resolved_terrain.as_ref().unwrap(),
             &[],
