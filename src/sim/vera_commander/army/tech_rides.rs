@@ -23,20 +23,31 @@ fn safe(view: &View, cell: Cell) -> bool {
     })
 }
 
-fn priority(sim: &Simulation, id: u64) -> Option<u8> {
-    match sim.interner().resolve(sim.entities().get(id)?.type_ref()) {
-        "CAAIRP" => Some(0),
-        "CAOILD" => Some(1),
-        _ => None,
+fn priority(sim: &Simulation, rules: &RuleSet, id: u64) -> Option<u8> {
+    let site = sim
+        .interner()
+        .object_type(sim.entities().get(id)?.type_ref(), rules)?;
+    if !site.needs_engineer {
+        return None;
     }
+    if [site.super_weapon.as_deref(), site.super_weapon2.as_deref()]
+        .into_iter()
+        .flatten()
+        .chain(site.additional_super_weapons().iter().map(String::as_str))
+        .any(|name| crate::sim::commander_bridge::commander_takes_paradrop(rules, name))
+    {
+        Some(0)
+    } else if site.produce_cash_amount > 0 && site.produce_cash_delay > 0 {
+        Some(1)
+    } else {None}
 }
 
-pub(crate) fn needs_crossing(sim: &Simulation, view: &View, state: &ArmyState) -> bool {
+pub(crate) fn needs_crossing(sim: &Simulation, rules: &RuleSet, view: &View, state: &ArmyState) -> bool {
     let Some(home) = infantry_reach_near(sim, view.base_center) else {
         return false;
     };
     view.tech.iter().any(|&(id, c)| {
-        priority(sim, id).is_some()
+        priority(sim, rules, id).is_some()
             && safe(view, c)
             && !hut_given_up(state, id, view.frame)
             && !reaches(sim, home, c, 3)
@@ -84,6 +95,7 @@ fn landing(
 
 fn plan(
     sim: &Simulation,
+    rules: &RuleSet,
     view: &View,
     profiles: &Profiles,
     state: &ArmyState,
@@ -105,7 +117,7 @@ fn plan(
         for &(id, c) in &view.tech {
             let walk = reaches(sim, foot, c, 3);
             let dist = distance_sq(eng.cell, c);
-            let rank = priority(sim, id);
+            let rank = priority(sim, rules, id);
             if (walk && dist < 35 * 35)
                 || (!walk && rank.is_none())
                 || !safe(view, c)
@@ -134,7 +146,7 @@ fn plan(
                     || p.passengers < 1
                     || (walk
                         && (pickup > 12 * 12
-                            || !matches!(sim.interner().resolve(car.type_id), "FV" | "HTK")))
+                            || p.flies || p.naval || p.speed <= 0))
                     || (!walk && (car.kind != Kind::Transport || !crosses(p)))
                     || landing(sim, view, profiles, car, c).is_none()
                 {
@@ -161,6 +173,7 @@ fn plan(
 
 pub(super) fn dispatch(
     sim: &Simulation,
+    rules: &RuleSet,
     view: &View,
     profiles: &Profiles,
     state: &mut ArmyState,
@@ -169,7 +182,7 @@ pub(super) fn dispatch(
     let Some(mut ride) = state
         .tech_ride
         .take()
-        .or_else(|| plan(sim, view, profiles, state, orders))
+        .or_else(|| plan(sim, rules, view, profiles, state, orders))
     else {
         return;
     };
@@ -247,7 +260,7 @@ pub(super) fn dispatch(
 #[test]
 fn remote_engineer_rides_cross_water_or_use_spare_ground_carriers() {
     use crate::sim::arena_fixture::{clear_ground_ini, flood, rival_arena_with_size};
-    let rules=RuleSet::from_ini(&clear_ground_ini("[Water]\nFloat=100%\n[BuildingTypes]\n0=CAOILD\n[CAOILD]\nNeedsEngineer=yes\nStrength=1000\n[InfantryTypes]\n0=ENGINEER\n[ENGINEER]\nEngineer=yes\nStrength=60\nSpeed=4\n[VehicleTypes]\n0=FERRY\n1=FV\n2=HTK\n3=LIFT\n[FERRY]\nStrength=300\nPassengers=12\nSizeLimit=6\nMovementZone=Amphibious\nSpeedType=Hover\nSpeed=7\n[FV]\nStrength=200\nPassengers=1\nSpeed=10\n[HTK]\nStrength=200\nPassengers=5\nSpeed=9\n[LIFT]\nStrength=200\nPassengers=5\nSpeed=10\nConsideredAircraft=yes\nJumpJet=yes\nMovementZone=Fly\n")).unwrap();
+    let rules=RuleSet::from_ini(&clear_ground_ini("[Water]\nFloat=100%\n[BuildingTypes]\n0=CAOILD\n[CAOILD]\nProduceCashAmount=10\nProduceCashDelay=30\nNeedsEngineer=yes\nStrength=1000\n[InfantryTypes]\n0=ENGINEER\n[ENGINEER]\nEngineer=yes\nStrength=60\nSpeed=4\n[VehicleTypes]\n0=FERRY\n1=FV\n2=HTK\n3=LIFT\n[FERRY]\nStrength=300\nPassengers=12\nSizeLimit=6\nMovementZone=Amphibious\nSpeedType=Hover\nSpeed=7\n[FV]\nStrength=200\nPassengers=1\nSpeed=10\n[HTK]\nStrength=200\nPassengers=5\nSpeed=9\n[LIFT]\nStrength=200\nPassengers=5\nSpeed=10\nConsideredAircraft=yes\nJumpJet=yes\nMovementZone=Fly\n")).unwrap();
     for (name, island) in [
         ("FERRY", true),
         ("LIFT", true),
@@ -275,10 +288,10 @@ fn remote_engineer_rides_cross_water_or_use_spare_ground_carriers() {
         view.tech = vec![(oil, (52, 30))];
         view.base_center = (12, 30);
         let mut state = ArmyState::default();
-        assert_eq!(needs_crossing(&sim, &view, &state), island);
+        assert_eq!(needs_crossing(&sim, &rules, &view, &state), island);
         let step = |sim: &Simulation, view: &View, state: &mut ArmyState| {
             let mut orders = Orders::new(owner, 100, 100);
-            dispatch(sim, view, &profiles, state, &mut orders);
+            dispatch(sim, &rules, view, &profiles, state, &mut orders);
             orders
                 .into_groups()
                 .into_iter()
@@ -308,7 +321,7 @@ fn remote_engineer_rides_cross_water_or_use_spare_ground_carriers() {
             .set_passengers_for_test(vec![eng]);
         let mut busy = Orders::new(owner, 100, 100);
         busy.hold(car);
-        dispatch(&sim, &view, &profiles, &mut state, &mut busy);
+        dispatch(&sim, &rules, &view, &profiles, &mut state, &mut busy);
         assert!(state.tech_ride.is_some());
         let next = step(&sim, &view, &mut state);
         let Command::Move {

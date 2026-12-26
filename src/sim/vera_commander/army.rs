@@ -1371,7 +1371,7 @@ pub(crate) fn think_keeping(
     note_strike_losses(view, memory, tuning, state, log);
     state.orders.retain(|id, _| view.unit(*id).is_some());
     if tuning.next_gen && !tuning.turtle {
-        tech_rides::dispatch(sim, view, profiles, state, orders);
+        tech_rides::dispatch(sim, rules, view, profiles, state, orders);
     }
     state.avoid.retain(|&(_, until)| frame < until);
     state.stalled.retain(|id| memory.objects.contains_key(id));

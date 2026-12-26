@@ -1517,7 +1517,7 @@ fn think_with_cache(
     let mut situation = situation;
     let remote_tech = tuning.next_gen && !tuning.turtle && factories.war_factories > 0
         && state.army.tech_ride.is_none()
-        && army::tech_rides::needs_crossing(sim, &view, &state.army);
+        && army::tech_rides::needs_crossing(sim, rules, &view, &state.army);
     if remote_tech {
         let have = view.own.iter().any(|u| u.kind == model::Kind::Transport
             && !u.in_team && profiles.get(u.type_id).is_some_and(army::tech_rides::crosses));
