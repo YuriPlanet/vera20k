@@ -443,9 +443,8 @@ pub(super) fn request_start(
     multiplayer_shell_runtime.complete_network_mode_assignments(launch)?;
     if !is_wol && lan_service.as_ref().is_some_and(|service|service.automation_offered()) {
         lan_service.as_mut().expect("checked").prepare_automation_review(session)?;
-        let notice="LAN Copilot: final options; all type /ai yes ROW SHA256 (Move only). Host Start again.";
-        super::super::room_notice(renderer,route,multiplayer_setup,wol,dialogs,shell_layout,session,session_mode,notice);
-        queue(protocol,NetworkSetupRequest::Chat(notice.encode_utf16().collect()));
+        let notice=crate::i18n::tr("VERA:LanAiFinalReview");
+        super::super::room_notice(renderer,route,multiplayer_setup,wol,dialogs,shell_layout,session,session_mode,&notice);
         return Ok(());
     }
     let users: Vec<String> = launch

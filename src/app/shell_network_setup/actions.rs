@@ -72,6 +72,7 @@ fn held_while_starting(phase: StartPhase, action: &SetupAction, kick: bool) -> b
         | SetupAction::Trackbar { .. }
         | SetupAction::Join { .. }
         | SetupAction::DropRow { .. }
+        | SetupAction::LanAutomation(_)
         | SetupAction::Lobby => phase.in_progress(),
         _ => false,
     }
@@ -238,6 +239,35 @@ pub fn apply_action(
     );
     let mut outcome = SetupActionOutcome::None;
     let result = match action {
+        SetupAction::LanAutomation(control) => {
+            let reply=(||->anyhow::Result<String>{
+                anyhow::ensure!(session_mode==SessionMode::Lan && !dialog.wol()
+                    && protocol.as_ref().is_some_and(|p|!p.locked && !p.external),"LAN automation review unavailable");
+                let service=lan_service.as_mut().ok_or_else(||anyhow::anyhow!("No LAN service"))?;
+                match control {
+                    LAN_AI_FILE=>{
+                        let edit=dialogs.control(dialog.page().dialog,CHAT)
+                            .ok_or_else(||anyhow::anyhow!("No local path field"))?;
+                        let draft=dialogs.gui().edit_state(edit).unwrap_or_default();
+                        let typed=String::from_utf16_lossy(&draft.wide_text(111));
+                        let path=typed.trim().trim_matches('"');
+                        if path.is_empty() {
+                            return Ok(crate::i18n::tr("VERA:LanAiPathHelp"));
+                        }
+                        let label=service.select_automation_guest(session,std::path::Path::new(path))?;
+                        let _=dialogs.gui_mut().set_edit_state(edit,&Default::default());
+                        Ok(format!("{}\n{label}",crate::i18n::tr("VERA:LanAiReviewPending")))
+                    }
+                    LAN_AI_REVIEW=>Ok(service.automation_review_text(session)),
+                    LAN_AI_ACCEPT=>{service.accept_automation_review(session)?;Ok(service.automation_review_text(session))},
+                    LAN_AI_OFF=>{service.clear_automation_review(session)?;Ok(service.automation_review_text(session))},
+                    _=>anyhow::bail!("Unknown automation control"),
+                }
+            })();
+            let notice=reply.unwrap_or_else(|error|format!("{}: {error}",crate::i18n::tr("VERA:LanAiRefused")));
+            super::room_notice(renderer,route,multiplayer_setup,wol,dialogs,shell_layout,session,session_mode,&notice);
+            Ok(())
+        }
         SetupAction::Start => start::request_start(
             game_config,
             renderer,

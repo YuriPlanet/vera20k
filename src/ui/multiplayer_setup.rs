@@ -60,6 +60,11 @@ pub const AUTO_READY: u16 = 0x7F1E;
 /// VERA-only: over the local guest's own ready star, in a room whose guests
 /// do not accept by themselves; a click accepts or takes the ready back.
 pub const READY_STAR: u16 = 0x7F1F;
+pub const LAN_AI_FILE:u16=0x7F21;
+pub const LAN_AI_REVIEW:u16=0x7F22;
+pub const LAN_AI_ACCEPT:u16=0x7F23;
+pub const LAN_AI_OFF:u16=0x7F24;
+pub const LAN_AI_CONTROLS:[u16;4]=[LAN_AI_FILE,LAN_AI_REVIEW,LAN_AI_ACCEPT,LAN_AI_OFF];
 /// VERA-only, in an online room: Lobby, to the public lobby while the room
 /// goes on hidden (docs/en/lobby-protocol.md "Visiting the lobby").
 pub const LOBBY: u16 = 0x7F16;
@@ -1342,6 +1347,9 @@ impl SetupView {
             }
             ACCEPT => !self.dialog.host && self.accept_enabled,
             AUTO_READY => self.dialog.host && self.auto_ready.switchable,
+            id if LAN_AI_CONTROLS.contains(&id) => self.dialog.modern && !self.dialog.wol()
+                && !self.campaign && (id!=LAN_AI_FILE || self.dialog.host)
+                && cfg!(any(target_os="windows",target_os="linux",target_os="macos")),
             // Ready again takes what Accept takes; the ready star is always
             // the player's own to take back.
             READY_STAR => self.ready_star.is_some_and(|row| {
@@ -1374,6 +1382,7 @@ impl SetupView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SetupAction {
     Start,
+    LanAutomation(u16),
     Accept,
     /// The local guest's ready star ([`READY_STAR`]): Accept, or Not ready
     /// once accepted.
@@ -1986,7 +1995,27 @@ impl MultiplayerSetupLayout {
     }
 
     /// The chat edit leaves room for the LAN send button when it is shown.
+    fn lan_ai_row(&self,dialog:SetupDialog)->Option<(RectPx,i32)> {
+        if !dialog.modern || dialog.wol() || self.campaign.is_some()
+            || !cfg!(any(target_os="windows",target_os="linux",target_os="macos")) {
+            return None;
+        }
+        let rect=self.chat;
+        let unit=self.page.scale.scale_rect(RectPx::new(0,0,64,0)).w;
+        (unit>0 && rect.w>=unit*5).then_some((rect,unit))
+    }
+    pub fn lan_ai_rect(&self,dialog:SetupDialog,id:u16)->Option<RectPx> {
+        let (rect,unit)=self.lan_ai_row(dialog)?;
+        if id==LAN_AI_FILE && !dialog.host {return None;}
+        let index=LAN_AI_CONTROLS.iter().position(|candidate|*candidate==id)? as i32;
+        let gap=self.page.scale.scale_rect(RectPx::new(0,0,3,0)).w.max(1);
+        Some(RectPx::new(rect.x+rect.w-unit*(4-index),rect.y,unit-gap,rect.h))
+    }
+
     pub fn chat_text(&self, dialog: SetupDialog) -> RectPx {
+        if let Some((rect,unit))=self.lan_ai_row(dialog) {
+            return RectPx::new(rect.x,rect.y,rect.w-unit*4,rect.h);
+        }
         // The room's chat row is the same online and on the LAN: `chat` is
         // already narrowed for the key beside it.
         if self.roster {
@@ -2703,6 +2732,7 @@ fn page_spec(dialog: SetupDialog) -> NodeSpec {
     let buttons = rows
         .map(team_join)
         .chain([PREVIOUS_ROWS, NEXT_ROWS, EMOTE])
+        .chain(LAN_AI_CONTROLS)
         .chain(dialog.page().buttons().map(|button| button.id));
     let list = |id| {
         node(NodeKind::List, id)
@@ -2712,6 +2742,10 @@ fn page_spec(dialog: SetupDialog) -> NodeSpec {
     let button = |id| match id {
         PREVIOUS_ROWS => node(NodeKind::Button, id).label("VERA:Previous"),
         NEXT_ROWS => node(NodeKind::Button, id).label("VERA:Next"),
+        LAN_AI_FILE=>node(NodeKind::Button,id).label("VERA:LanAiFile"),
+        LAN_AI_REVIEW=>node(NodeKind::Button,id).label("VERA:LanAiReview"),
+        LAN_AI_ACCEPT=>node(NodeKind::Button,id).label("VERA:LanAiAccept"),
+        LAN_AI_OFF=>node(NodeKind::Button,id).label("VERA:LanAiOff"),
         id => node(NodeKind::Button, id),
     };
     let help = tooltip_key(dialog, CHAT).unwrap_or_default();
@@ -3089,6 +3123,9 @@ fn map_offer_spec() -> NodeSpec {
 /// one, Previous and Next on a roster of pages while they lead to
 /// one, and VERA's roster's scrollbar.
 fn control_rect(view: &SetupView, layout: &MultiplayerSetupLayout, id: u16) -> Option<RectPx> {
+    if LAN_AI_CONTROLS.contains(&id) {
+        return (!view.campaign).then(||layout.lan_ai_rect(view.dialog,id)).flatten();
+    }
     if let Some(rect) = painted_rect(view, layout, id) {
         return rect;
     }
@@ -3611,6 +3648,7 @@ pub fn action(view: &SetupView, page: RoomBox, event: PageEvent) -> Option<Setup
     Some(match event {
         PageEvent::Activated(control) => match control {
             START => SetupAction::Start,
+            id if LAN_AI_CONTROLS.contains(&id) && view.enabled(id)=>SetupAction::LanAutomation(id),
             ACCEPT if view.dialog.modern => SetupAction::ToggleReady,
             ACCEPT => SetupAction::Accept,
             READY_STAR => SetupAction::ToggleReady,

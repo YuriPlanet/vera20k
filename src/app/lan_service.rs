@@ -1655,6 +1655,7 @@ pub fn advance_campaign_transport(
 }
 
 mod automation;
+pub use automation::is_control as is_automation_control;
 pub mod cooperative;
 mod gameplay;
 pub mod loading;

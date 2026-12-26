@@ -452,6 +452,10 @@ pub fn send_agreed_request(
                 })
                 .collect::<Result<Vec<_>>>()?;
             let service = lan_service.as_mut().ok_or_else(closed_visit)?;
+            if service.automation_offered() && service.confirm_automation_review(session).is_err() {
+                log::warn!(target:"copilot","I5 GO held: final automation consent not unanimous/current");
+                return Ok(false);
+            }
             if !service.queue_go(&LanMessage::go(max_ahead_frames), &destinations)? {
                 return Ok(false);
             }

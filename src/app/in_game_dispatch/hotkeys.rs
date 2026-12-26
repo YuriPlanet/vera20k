@@ -2000,16 +2000,9 @@ impl crate::app::match_runtime::sim_host::CopilotDriver for WasmCopilot {
         live:&mut crate::net::live_commands::LiveCommandSession)->Result<String,String> {
         #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         {
-            use std::io::Read;
-            // LAN policy v1 delegates ordinary Move only. Offline domain
-            // configuration cannot expand the agreed network policy.
-            let path=std::env::var_os("VERA20K_COPILOT_WASM").ok_or("Set VERA20K_COPILOT_WASM to the certified Guest")?;
-            let limit=crate::map::ext_module_pack::MAX_MODULE_BYTES;
-            let file=std::fs::File::open(path).map_err(|e|format!("Copilot guest: {e}"))?;
-            if !file.metadata().map_err(|e|e.to_string())?.is_file() { return Err("Copilot guest must be a regular file".into()); }
-            let mut bytes=Vec::new();
-            file.take(limit as u64+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
-            if bytes.len()>limit { return Err("Copilot guest exceeds module size limit".into()); }
+            // Production LAN uses the reviewed immutable bytes, not an
+            // environment path reopened after the players agreed.
+            let bytes=live.local_automation_guest().ok_or("No local certified Lobby Guest")?.to_vec();
             self.0.start_network(sim,live,&bytes)?;
             Ok("Copilot ON — certified LAN Move only; toggle to retire for this match".into())
         }

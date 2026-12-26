@@ -237,6 +237,14 @@ pub struct LiveCommandSession {
     sequenced: Option<sequenced::SequencedSession>,
     automation_lease: automation::LeaseOwner,
     automation_ledger: Option<automation::CommittedLedger>,
+    local_automation_guest: Option<LocalAutomationGuest>,
+}
+
+struct LocalAutomationGuest(Vec<u8>);
+impl std::fmt::Debug for LocalAutomationGuest {
+    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {
+        f.debug_struct("LocalAutomationGuest").field("length",&self.0.len()).finish()
+    }
 }
 
 impl LiveCommandSession {
@@ -320,12 +328,28 @@ impl LiveCommandSession {
             sequenced,
             automation_lease: Default::default(),
             automation_ledger: None,
+            local_automation_guest: None,
         })
     }
 
     /// Status of the certified experimental policy, not an enabled Guest.
     pub fn automation_policy(&self) -> Option<automation::AutomationPolicy> {
         self.startup.automation()
+    }
+
+    /// Exact bytes reviewed by the local authority in the Lobby.
+    /// Never a remotely provided path. The lease still checks certification.
+    pub fn install_local_automation_guest(&mut self,bytes:Vec<u8>)->Result<(),automation::AutomationError> {
+        use automation::AutomationError as E;
+        let policy=self.automation_policy().ok_or(E::Disabled)?;
+        if self.local_house!=policy.sender {return Err(E::Authority);}
+        if crate::util::sha256::sha256_bytes(&bytes)!=policy.guest_sha256 {return Err(E::GuestMismatch);}
+        if self.local_automation_guest.is_some() {return Err(E::Revoked);}
+        self.local_automation_guest=Some(LocalAutomationGuest(bytes));
+        Ok(())
+    }
+    pub fn local_automation_guest(&self)->Option<&[u8]> {
+        self.local_automation_guest.as_ref().map(|guest|guest.0.as_slice())
     }
 
     /// One local lease, after all HELLO/READY controls agreed. The Guest

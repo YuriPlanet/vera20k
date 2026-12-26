@@ -437,6 +437,13 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
         App::fail_external_launch(state, &crate::i18n::tr("VERA:StartRefusedSetup"));
     }
     setup_room::drain_setup_requests(state, now);
+    if lease_active {
+        if let Some(service)=state.match_state.lan_service.as_mut() {
+            if let Err(error)=service.publish_automation_review(&state.match_state.session) {
+                log::debug!(target:"copilot","I5 review not published: {error:#}");
+            }
+        }
+    }
     drain_match_requests(state);
     advance_go(state, now, true);
 }
@@ -584,6 +591,22 @@ fn receive(
             .map(u32::from_le_bytes)
             != Some(LanMessageKind::JoinCanceled.raw())
     {
+        return Ok(());
+    }
+    if lan_service::is_automation_control(&incoming.payload) {
+        if state.match_state.session_mode()==SessionMode::Lan
+            && state.frontend.multiplayer_setup.is_some()
+            && state.frontend.network_setup_protocol.is_some()
+            && state.match_state.live_network.is_none()
+            && state.match_state.session.network_setup_capacity().is_some()
+        {
+            if let Some(service)=state.match_state.lan_service.as_mut() {
+                if service.receive_automation_control(&state.match_state.session,incoming.source,
+                    &incoming.payload,incoming.delivery)? {
+                    state.platform.window.request_redraw();
+                }
+            }
+        }
         return Ok(());
     }
     if incoming.payload.starts_with(lan_service::maps::MAGIC) {

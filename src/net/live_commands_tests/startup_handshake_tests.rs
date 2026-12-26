@@ -948,6 +948,11 @@ mod automation_i3 {
         ).collect::<Vec<_>>();
         assert!(matches!(clients[0].claim_automation_authority(GUEST), Err(AutomationError::Unreleased)));
         assert!(clients[0].automation_ledger_mut().is_none());
+        assert_eq!(clients[1].install_local_automation_guest(GUEST.to_vec()),Err(AutomationError::Authority));
+        assert_eq!(clients[0].install_local_automation_guest(b"wrong guest".to_vec()),Err(AutomationError::GuestMismatch));
+        clients[0].install_local_automation_guest(GUEST.to_vec()).unwrap();
+        assert_eq!(clients[0].local_automation_guest(),Some(GUEST));
+        assert!(clients[1].local_automation_guest().is_none());
         let mut worlds = [Simulation::with_seed(73), Simulation::with_seed(73)];
         let context = NetworkQueueContext { frame: 0, checksum: 7 };
         let mut passes = [NetworkQueuePass::Waiting; 2];

@@ -734,6 +734,9 @@ pub fn render_multiplayer_setup(
         let chat = paint_node(nodes.chat, chat_edit);
         controls.extend(chat.lane(Material::Controls).copied());
         texts.extend(chat.texts);
+        let ai=paint_ids(page_root,&LAN_AI_CONTROLS,scale,room_style);
+        controls.extend(ai.lane(Material::Controls).copied());
+        texts.extend(ai.texts);
         let chat_rows = |_| {
             let line = |line: &crate::ui::lan_shell::LanChatLine| {
                 (String::from_utf16_lossy(&line.text), line.color)
@@ -1353,6 +1356,10 @@ fn widget_text(
                 ],
             ));
         }
+        LAN_AI_FILE=>return Some(crate::i18n::tr("VERA:LanAiFile")),
+        LAN_AI_REVIEW=>return Some(crate::i18n::tr("VERA:LanAiReview")),
+        LAN_AI_ACCEPT=>return Some(crate::i18n::tr("VERA:LanAiAccept")),
+        LAN_AI_OFF=>return Some(crate::i18n::tr("VERA:LanAiOff")),
         TEAMS_CAPTION => return Some(crate::i18n::tr("VERA:Teams")),
         ROOM_SIZE_CAPTION => return Some(crate::i18n::tr("VERA:RoomSize")),
         COOPERATIVE_TEXT => return view.cooperative_description.clone(),
