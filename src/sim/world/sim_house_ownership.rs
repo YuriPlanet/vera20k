@@ -425,6 +425,9 @@ impl Simulation {
         };
         let debug_full_power =
             debug_flags_for(&self.session, &self.debug_tools, &self.houses, owner).infinite_power;
+        let generation_multiplier = if self.session.game_mode() == crate::sim::scenario_session::ScenarioGameMode::Skirmish {
+            rules.match_cheat_for_owner(self.interner.resolve(owner)).map_or(1, |p| p.power())
+        } else { 1 };
         let state = self.power_states.house_mut(owner);
         state.set_debug_full_power(debug_full_power);
         if unit_power_recheck {
@@ -435,7 +438,7 @@ impl Simulation {
         }
         let debug_power_changed = state.take_debug_power_changed();
         let was_low_power = state.low_power();
-        let assessed = power_system::assess_house_power(
+        let assessed = power_system::assess_house_power_scaled(
             state,
             &self.substrate.entities,
             self.houses[&owner].base_projection().buildings(),
@@ -444,6 +447,7 @@ impl Simulation {
             self.session.binary_frame(),
             require_discovery,
             unit_power,
+            generation_multiplier,
         );
         if assessed {
             production::refresh_factory_rates_for_house(

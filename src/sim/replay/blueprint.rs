@@ -212,6 +212,9 @@ impl MatchStartBlueprint {
             .slot_facts()
             .context("replay launch has no slot startup")?;
         let scripted = scripted_lockstep(&self.admitted);
+        anyhow::ensure!(facts.personal_rules.match_cheat().is_none()
+            || self.admitted.game_mode()==crate::sim::scenario_session::ScenarioGameMode::Skirmish,
+            "match cheat profile in non-Skirmish replay");
         anyhow::ensure!(
             match self.launch() {
                 ReplayLaunch::Skirmish(_) =>
@@ -314,6 +317,7 @@ impl MatchStartBlueprint {
             launch = launch.with_quick_coop_starts();
         }
         launch.set_personal_rules(facts.personal_rules.clone());
+        launch.validate_match_cheat(self.admitted.game_mode()).map_err(anyhow::Error::msg)?;
         if self.admitted.execution_topology().is_lockstep() {
             launch.set_network_start(MatchNetworkStart {
                 max_ahead_frames: self.admitted.network_max_ahead_frames(),

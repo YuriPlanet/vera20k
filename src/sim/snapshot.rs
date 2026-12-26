@@ -658,10 +658,30 @@ impl GameSnapshot {
         terrain: crate::map::resolved_terrain::ResolvedTerrainGrid,
         speed: crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig,
     ) -> Result<Simulation, SnapshotRestoreError> {
+        self.validate_match_cheat_restore(rules)?;
         let mut simulation = self.restore_references_for_test()?;
         simulation.rebuild_caches_after_load(terrain, speed, rules);
         simulation.restore_map_authority_after_snapshot_load(rules, overlay_registry, None)?;
         Ok(simulation)
+    }
+
+    fn validate_match_cheat_restore(&self, rules: &crate::rules::ruleset::RuleSet)
+        -> Result<(), SnapshotRestoreError>
+    {
+        if let Some(profile) = rules.match_cheat() {
+            let invalid = || SnapshotRestoreError::InvalidMatchCheat(
+                "profile requires exact Skirmish rules digest and saved seat identity".into());
+            if self.sim.session().game_mode() != crate::sim::scenario_session::ScenarioGameMode::Skirmish
+                || self.rules_hash != rules.simulation_config_hash() {
+                return Err(invalid());
+            }
+            let owner = self.sim.houses().order().get(profile.seat()).ok_or_else(invalid)?;
+            if self.sim.interner().resolve(*owner) != profile.owner()
+                || self.sim.houses().get(owner).is_none_or(|h| h.multiplay_passive()) {
+                return Err(invalid());
+            }
+        }
+        Ok(())
     }
 
     /// Prepare a detached player world for the caller's transaction. All fallible
@@ -675,6 +695,7 @@ impl GameSnapshot {
         terrain_speed_config: crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig,
         cells: PlayerSaveCells<'_, '_>,
     ) -> Result<(Simulation, SnapshotMapRestoreOutput), SnapshotRestoreError> {
+        self.validate_match_cheat_restore(rules)?;
         // The save's envelope parts name ids of the simulation's interner.
         saved_ids::check_saved_interned_ids(&self.sidebar_order, self.sim.interner().len())?;
         self.sim.restore_player_world_state(

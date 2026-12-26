@@ -785,6 +785,7 @@ fn recalculate_power_for_owner(
     binary_frame: u32,
     require_discovery: bool,
     unit_power: (i64, i64),
+    generation_multiplier: u8,
 ) {
     // Ares HouseClass_UpdatePower_Auxiliary10024650 (hook 508C7F) starts
     // the counters from HouseExt AuxPower: positive as output, negative as
@@ -988,6 +989,11 @@ fn recalculate_power_for_owner(
     // unlike clamping the unit subtotal before this addition.
     let (unit_output, unit_drain) = unit_power;
     let produced = i64::from(produced).saturating_add(unit_output);
+    // Multiply only the actual positive native generation after outage and
+    // unit-output handling. Demand and all native eligibility gates remain.
+    let produced = if produced > 0 {
+        produced.saturating_mul(i64::from(generation_multiplier))
+    } else { produced };
     let drained = i64::from(drained).saturating_add(unit_drain);
     let produced = produced.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
     let drained = drained.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
@@ -1088,6 +1094,22 @@ pub fn assess_house_power(
     require_discovery: bool,
     unit_power: (i64, i64),
 ) -> bool {
+    assess_house_power_scaled(state, entities, building_order, rules, interner,
+        binary_frame, require_discovery, unit_power, 1)
+}
+
+/// Native House assessment with a frozen, host-approved generation multiplier.
+pub(crate) fn assess_house_power_scaled(
+    state: &mut PowerState,
+    entities: &EntityStore,
+    building_order: &[u64],
+    rules: &RuleSet,
+    interner: &crate::sim::intern::StringInterner,
+    binary_frame: u32,
+    require_discovery: bool,
+    unit_power: (i64, i64),
+    generation_multiplier: u8,
+) -> bool {
     if state.blackout_remaining(binary_frame) == 1 {
         state.blackout_timer.start(binary_frame as i32, 0);
         state.invalidate(false);
@@ -1110,6 +1132,7 @@ pub fn assess_house_power(
         binary_frame,
         require_discovery,
         unit_power,
+        generation_multiplier,
     );
     state.radar_dirty = true;
     true
@@ -1600,6 +1623,7 @@ Powered=no
                 0,
                 false,
                 (0, 0),
+                1,
             );
             assert_eq!(
                 (state.total_output(), state.total_drain()),
@@ -1646,6 +1670,7 @@ Powered=no
                 0,
                 false,
                 (0, 0),
+                1,
             );
             assert_eq!(
                 state.total_output,

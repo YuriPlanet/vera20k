@@ -15,9 +15,82 @@ use std::borrow::Cow;
 
 use crate::rules::ini_parser::IniFile;
 
+/// Explicit owner-approved offline match rule. The normalized House ordinal
+/// AND exact internal name must match the frozen launch roster. This is
+/// deliberately unrelated to any Wasm/Bridge command or observation grant.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "MatchCheatInput")]
+pub struct MatchCheatProfile {
+    seat: u8,
+    owner: String,
+    income: u8,
+    opening_credits: i32,
+    power: u8,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MatchCheatInput {
+    seat: u8,
+    owner: String,
+    income: u8,
+    opening_credits: i32,
+    power: u8,
+}
+impl TryFrom<MatchCheatInput> for MatchCheatProfile {
+    type Error = String;
+    fn try_from(v: MatchCheatInput) -> Result<Self, String> {
+        Self::approve(v.seat, v.owner, v.income, v.opening_credits, v.power)
+    }
+}
+
+impl MatchCheatProfile {
+    /// Host launch code only. Identity is exact ASCII to make the saved
+    /// metadata unambiguous. No neutral, special, or observer target.
+    pub fn approve(seat:u8, owner:String, income:u8, opening_credits:i32, power:u8)
+        -> Result<Self,String>
+    {
+        if seat>=32 || owner.is_empty() || owner.len()>64
+            || !owner.bytes().all(|b|b.is_ascii_alphanumeric() || b==b'_' || b==b'-')
+            || owner.eq_ignore_ascii_case("Neutral") || owner.eq_ignore_ascii_case("Special")
+            || !(1..=5).contains(&income) || !(1..=5).contains(&power)
+            || !(0..=100_000).contains(&opening_credits)
+            || (income==1 && power==1 && opening_credits==0)
+        {return Err("invalid or empty match cheat approval".into());}
+        Ok(Self{seat,owner,income,opening_credits,power})
+    }
+    pub fn seat(&self)->usize {usize::from(self.seat)}
+    pub fn owner(&self)->&str {&self.owner}
+    pub fn income(&self)->u8 {self.income}
+    pub fn opening_credits(&self)->i32 {self.opening_credits}
+    pub fn power(&self)->u8 {self.power}
+    pub fn audit(&self)->String {
+        format!("v1:{}:{}:{}:{}:{}",self.seat,self.owner,self.income,self.opening_credits,self.power)
+    }
+    pub(crate) fn from_audit(text:&str)->Result<Self,String> {
+        let fields:Vec<_>=text.split(':').collect();
+        let ["v1",seat,owner,income,opening,power]=fields.as_slice() else {
+            return Err("unknown saved match cheat profile".into());
+        };
+        let profile=Self::approve(seat.parse().map_err(|_|"invalid seat")?,(*owner).to_owned(),
+            income.parse().map_err(|_|"invalid income")?,opening.parse().map_err(|_|"invalid opening credits")?,
+            power.parse().map_err(|_|"invalid power")?)?;
+        if profile.audit()!=text {return Err("noncanonical match cheat record".into());}
+        Ok(profile)
+    }
+}
+
+/// Reserved only for the trusted post-processing owner and saved Rules
+/// resources. Fresh map/mod/extension Rules may never supply this section.
+pub(crate) const MATCH_CHEAT_SECTION:&str="VERA20K.MatchCheat.v1";
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PersonalRules {
+    /// Explicit match-only approval. Never copied into HostRules or
+    /// controller grants. Absent in ordinary matches and older recordings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    match_cheat: Option<MatchCheatProfile>,
     /// The skirmish Game Options' Terrain Deformation box (`[VERA] TerrainDeformation=`
     /// in VERA.INI). Each new scenario's root reads it, so it needs no restart.
     terrain_deformation: bool,
@@ -94,6 +167,8 @@ pub struct PersonalRules {
 }
 
 impl PersonalRules {
+    pub fn match_cheat(&self)->Option<&MatchCheatProfile> {self.match_cheat.as_ref()}
+    pub fn set_match_cheat(&mut self,profile:Option<MatchCheatProfile>){self.match_cheat=profile;}
     pub fn set_wasm_budget(&mut self, budget: u32) {
         self.wasm_budget = budget;
     }
@@ -213,7 +288,7 @@ impl PersonalRules {
     /// A switch changes the game: [`Self::scenario_root`] composes it and
     /// [`Self::compatibility_crc`] adds it to the network rules digest.
     pub fn in_effect(&self) -> bool {
-        self.changes_rules() || self.wasm_budget != 0 || self.automation_allowed
+        self.changes_rules() || self.wasm_budget != 0 || self.automation_allowed || self.match_cheat.is_some()
     }
 
     /// A switch that composes rules into the scenario root.
@@ -353,6 +428,9 @@ impl PersonalRules {
         }
         if self.retail_pathfinding() {
             header.push_str("RetailPathfinding=yes\n");
+        }
+        if let Some(profile)=&self.match_cheat {
+            header.push_str(&format!("MatchCheat={}\n",profile.audit()));
         }
         Some(IniFile::from_str(&header).native_crc())
     }

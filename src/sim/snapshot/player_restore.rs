@@ -211,8 +211,9 @@ impl StagedPlayerSave {
         // A converted save takes the rules this game has.
         let expected = rules.simulation_config_hash();
         if snapshot.rules_hash != expected
-            && snapshot.rules_hash != CONVERTED_RULES_HASH
-            && !rules.matches_save_without_newest_parts(snapshot.layout, snapshot.rules_hash)
+            && (rules.match_cheat().is_some()
+                || (snapshot.rules_hash != CONVERTED_RULES_HASH
+                    && !rules.matches_save_without_newest_parts(snapshot.layout, snapshot.rules_hash)))
         {
             return Err(PlayerSavePrepareError::from(SnapshotError::RulesMismatch {
                 expected,

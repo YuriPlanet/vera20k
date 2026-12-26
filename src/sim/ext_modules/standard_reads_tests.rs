@@ -1514,17 +1514,41 @@ fn standard_seat_does_not_reveal_sim_only_handles() {
 /// state, native money, and deferred event records delivered back to Wasm.
 #[test]
 fn standard_guest_queue_paid_cancel_and_duplicate_refusal() {
+    paid_cancel_with_match_profile(false);
+}
+
+#[test]
+fn match_cheat_b1_paid_cancel_unchanged() {
+    paid_cancel_with_match_profile(true);
+    eprintln!("R26-B1 native paid cancel: income profile 2x; exact original refund and duplicate refusal");
+}
+
+fn paid_cancel_with_match_profile(cheat: bool) {
     use crate::sim::production::ProductionCategory;
 
-    let rules = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(
+    let ini = clear_ground_ini(
         "[Countries]\n0=Russians\n1=Americans\n\
          [VehicleTypes]\n0=PROBEUNIT\n\
          [BuildingTypes]\n0=PROBEFACTORY\n\
          [PROBEUNIT]\nOwner=Russians,Americans\nCost=540\nStrength=300\nSpeed=4\nTechLevel=1\n\
          Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Normal\n\
          [PROBEFACTORY]\nOwner=Russians\nFactory=UnitType\nStrength=1000\nFoundation=1x1\n",
-    )).expect("synthetic production rules");
+    );
+    let rules = if cheat {
+        let mut personal = crate::rules::personal_rules::PersonalRules::default();
+        personal.set_match_cheat(Some(crate::rules::personal_rules::MatchCheatProfile::approve(
+            0, "Russians".into(), 2, 0, 1).unwrap()));
+        let (_, rules) = match_cheat_rules(ini, personal);
+        assert_eq!(rules.match_cheat().unwrap().income(), 2);
+        rules
+    } else {
+        crate::rules::ruleset::RuleSet::from_ini(&ini).expect("synthetic production rules")
+    };
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x607_008);
+    if cheat {
+        sim.install_session_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+        sim.session_mut_for_test().game_options_mut_for_test().short_game = false;
+    }
     sim.spawn_object("PROBEFACTORY", "Russians", 10, 10, 0, &rules)
         .expect("own factory");
     sim.spawn_object("PROBEUNIT", "Americans", 22, 22, 0, &rules)
@@ -3936,4 +3960,191 @@ mod player_proxy_tests {
             eprintln!("I3-B ordered revoke: remote retired; new lease refused; checksum samples={samples}");
         }
     }
+}
+
+
+// R26-B1: trusted launch -> native Rules owner -> actual House construction,
+// native refinery settlement, power assessment and saved-resource restore.
+fn match_cheat_rules(
+    ini: crate::rules::ini_parser::IniFile,
+    personal: crate::rules::personal_rules::PersonalRules,
+) -> (crate::rules::process_owner::NativeRulesProcessOwner, crate::rules::ruleset::RuleSet) {
+    use crate::rules::process_owner::{NativeRulesProcessOwner, NativeScenarioRulesPrefix};
+    let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
+        ini, None, crate::rules::ini_parser::IniFile::from_str(""),
+        std::sync::Arc::default(), Default::default(),
+    ).unwrap();
+    owner.use_personal_rules(personal);
+    let loaded = owner.load_scenario(
+        NativeScenarioRulesPrefix::NonCampaign(None),
+        &crate::rules::ini_parser::IniFile::from_str(""),
+    ).expect("trusted fresh Rules");
+    let (rules, _, _, _) = loaded.into_parts();
+    (owner, rules)
+}
+
+fn match_cheat_b1_launch_fixture(cheat: bool)
+    -> crate::sim::scenario_bootstrap::MatchLaunchDescriptor
+{
+    use crate::skirmish_launch::{battle_session, LaunchCountry, AiDifficulty};
+    let mut launch = battle_session("cheat-fixture.map", &[
+        (LaunchCountry::from_country_index(1), AiDifficulty::Normal)
+    ]);
+    launch.humans[0].slot.country = LaunchCountry::from_country_index(0);
+    launch.options.starting_credits = 2000;
+    launch.options.short_game = false;
+    let mut descriptor = crate::sim::scenario_bootstrap::MatchLaunchDescriptor::from_resolved(launch)
+        .expect("resolved fixture");
+    if cheat {
+        descriptor.approve_match_cheat(crate::rules::personal_rules::MatchCheatProfile::approve(
+            0, "Player".into(), 2, 500, 3).unwrap()).unwrap();
+    }
+    descriptor
+}
+
+fn match_cheat_b1_world(cheat: bool) -> (
+    crate::rules::process_owner::NativeRulesProcessOwner,
+    crate::rules::ruleset::RuleSet, Simulation, u64,
+) {
+    let descriptor = match_cheat_b1_launch_fixture(cheat);
+    let (owner, rules) = match_cheat_rules(clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [BuildingTypes]\n0=B1REF\n1=B1GEN\n2=B1DRAIN\n\
+         [Tiberiums]\n0=Riparius\n[Riparius]\nValue=25\n\
+         [B1REF]\nOwner=Americans,Russians\nStrength=1000\nFoundation=1x1\n\
+         [B1GEN]\nOwner=Americans,Russians\nStrength=1000\nFoundation=1x1\nPower=100\n\
+         [B1DRAIN]\nOwner=Americans,Russians\nStrength=1000\nFoundation=1x1\nPower=-150\n",
+    ), descriptor.personal_rules().cloned().unwrap_or_default());
+    descriptor.validate_countries(&rules).unwrap();
+    let mut sim = Simulation::with_seed(0xB106);
+    sim.install_session_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    let (width, height) = {
+        let terrain = sim.resolved_terrain().unwrap();
+        (terrain.width(), terrain.height())
+    };
+    *sim.overlay_grid_mut_for_test() = Some(crate::sim::overlay_grid::OverlayGrid::new(width, height));
+    crate::sim::scenario_bootstrap::initialize_skirmish_launch_houses(
+        &mut sim, &Default::default(), &rules, &descriptor);
+    let refinery = sim.spawn_object("B1REF", "Player", 8, 8, 0, &rules).unwrap();
+    sim.spawn_object("B1GEN", "Player", 12, 8, 0, &rules).unwrap();
+    sim.spawn_object("B1DRAIN", "Player", 16, 8, 0, &rules).unwrap();
+    sim.spawn_object("B1GEN", "Computer1", 22, 22, 0, &rules).unwrap();
+    sim.resolve_type_handles(&rules);
+    (owner, rules, sim, refinery)
+}
+
+#[test]
+fn match_cheat_b1_native_economy_power_and_opening() {
+    let (_, ordinary, mut control, control_ref) = match_cheat_b1_world(false);
+    let (_, rules, mut approved, refinery) = match_cheat_b1_world(true);
+    let own = approved.houses().order()[0];
+    let normal = control.houses().order()[0];
+    let rival = approved.houses().order()[1];
+    let control_rival = control.houses().order()[1];
+    assert_eq!(approved.houses()[&own].economy().credits(), 2500);
+    assert_eq!(control.houses()[&normal].economy().credits(), 2000);
+    assert_eq!(approved.houses()[&rival].economy().credits(),
+        control.houses()[&control_rival].economy().credits());
+    assert_ne!(rules.simulation_config_hash(), ordinary.simulation_config_hash());
+    let before = approved.houses()[&own].economy().available_money();
+    let baseline = control.houses()[&normal].economy().available_money();
+    // Test seam invokes the very same settlement receiver as a native unload.
+    approved.pay_refinery_owner_for_test(&rules, refinery, 0, 4);
+    control.pay_refinery_owner_for_test(&ordinary, control_ref, 0, 4);
+    let paid = approved.houses()[&own].economy().available_money() - before;
+    let base_paid = control.houses()[&normal].economy().available_money() - baseline;
+    assert!(base_paid > 0);
+    assert_eq!(paid, base_paid * 2);
+    for _ in 0..3 {
+        approved.advance_tick(&[], Some(&rules), None, Some(rules.overlay_registry()), 67);
+        control.advance_tick(&[], Some(&ordinary), None, Some(ordinary.overlay_registry()), 67);
+    }
+    let p = &approved.power_states()[&own];
+    let n = &control.power_states()[&normal];
+    assert!(n.total_output() > 0 && n.total_drain() > 0);
+    assert_eq!(p.total_output(), n.total_output() * 3);
+    assert_eq!(p.total_drain(), n.total_drain());
+    assert_eq!(approved.power_states()[&rival].total_output(),
+        control.power_states()[&control_rival].total_output());
+    eprintln!("R26-B1 native economy/power: opening 2000->2500, ore {base_paid}->{paid}, generation {}->{}, unchanged drain {}",
+        n.total_output(),p.total_output(),p.total_drain());
+}
+
+#[test]
+fn match_cheat_b1_saved_rules_and_world_restore() {
+    use crate::sim::{drivers::SimDrivers, snapshot::GameSnapshot};
+    use crate::sim::snapshot::scenario_resources::{SavedScenarioResourcesRef, SavedMapMetadata};
+    let (mut owner, rules, mut sim, refinery) = match_cheat_b1_world(true);
+    let house = sim.houses().order()[0];
+    sim.pay_refinery_owner_for_test(&rules, refinery, 0, 4);
+    let balance = sim.houses()[&house].economy().available_money();
+    let digest = rules.simulation_config_hash();
+    let speed = sim.terrain_speed_config().clone();
+    let terrain = sim.resolved_terrain().unwrap().clone();
+    let mut resources = crate::sim::runtime::SimResources::new(rules);
+    resources.terrain_template = Some(terrain.clone());
+    let source = crate::map::source::LoadedMapSource::Loose {
+        cache_lease: Default::default(),
+        path: "/nonexistent/b1.map".into(), payload_len: 7,
+        source_sha256: "b1-fixture".into(),
+    };
+    let saved = SavedScenarioResourcesRef::capture(
+        &resources, owner.saved_scenario_rules().unwrap(), owner.fixed_art().content_hash(),
+        terrain.capture_saved_template().unwrap(),
+        SavedMapMetadata::capture(1, &source, &Default::default(), &Default::default(),
+            &Default::default(), &[], &Default::default(), &Default::default(),
+            &Default::default(), 0, None, [-1,-1], false),
+    );
+    let bytes = GameSnapshot::save_validated_with_presentation(
+        &sim, 1, digest, "B1 saved profile", 0, &[], &[], None, None, None, Some(&saved),
+    ).expect("production save envelope");
+    let mut snapshot = GameSnapshot::load_with_resources(&bytes).expect("production resource decode");
+    let saved = snapshot.take_scenario_resources().expect("retained Rules resources");
+    owner.use_personal_rules(Default::default()); // cannot recover from the outgoing host profile
+    let restored_rules = owner.project_saved_scenario_rules(saved.processed_rules()).unwrap();
+    assert_eq!(restored_rules.simulation_config_hash(), digest);
+    assert_eq!(restored_rules.match_cheat(), resources.rules.match_cheat());
+    snapshot.attach_drivers(SimDrivers { ext: Some(crate::sim::ext_modules::driver()), ..SimDrivers::NONE });
+    let mut restored = snapshot.restore_checkpoint_map_for_test(&restored_rules,
+        restored_rules.overlay_registry(), terrain, speed).expect("actual full-map checkpoint restore");
+    restored.resolve_type_handles(&restored_rules);
+    assert_eq!(restored.houses()[&house].economy().available_money(), balance);
+    let original_before = sim.houses()[&house].economy().available_money();
+    sim.pay_refinery_owner_for_test(&resources.rules, refinery, 0, 4);
+    restored.pay_refinery_owner_for_test(&restored_rules, refinery, 0, 4);
+    assert!(sim.houses()[&house].economy().available_money() > original_before);
+    assert_eq!(restored.houses()[&house].economy().available_money(),
+        sim.houses()[&house].economy().available_money());
+    eprintln!("R26-B1 saved resource/world restore: digest={digest:#x}, balance {balance}, no second bonus, continued native settlement");
+}
+
+#[test]
+fn match_cheat_b1_launch_and_reserved_rules_reject_invalid() {
+    use crate::rules::personal_rules::{PersonalRules, MatchCheatProfile};
+    use crate::sim::scenario_session::ScenarioGameMode;
+    use crate::rules::process_owner::{NativeRulesProcessOwner, NativeScenarioRulesPrefix};
+    assert!(PersonalRules::default().match_cheat().is_none());
+    assert!(MatchCheatProfile::approve(0, "Player".into(), 0, 0, 1).is_err());
+    assert!(MatchCheatProfile::approve(0, "Neutral".into(), 2, 0, 1).is_err());
+    let mut launch = match_cheat_b1_launch_fixture(false);
+    assert!(launch.approve_match_cheat(MatchCheatProfile::approve(
+        0, "Wrong".into(), 2, 0, 1).unwrap()).is_err());
+    assert!(launch.approve_match_cheat(MatchCheatProfile::approve(
+        1, "Computer1".into(), 2, 500, 1).unwrap()).is_err());
+    let launch = match_cheat_b1_launch_fixture(true);
+    assert!(launch.validate_match_cheat(ScenarioGameMode::Skirmish).is_ok());
+    assert!(launch.validate_match_cheat(ScenarioGameMode::Lan).is_err());
+    assert!(launch.validate_match_cheat(ScenarioGameMode::Wol).is_err());
+    assert!(launch.validate_match_cheat(ScenarioGameMode::Campaign).is_err());
+    let personal = launch.personal_rules().unwrap();
+    let replay: PersonalRules = serde_json::from_str(&serde_json::to_string(personal).unwrap()).unwrap();
+    assert_eq!(&replay, personal);
+    let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
+        clear_ground_ini(""), None, crate::rules::ini_parser::IniFile::from_str(""),
+        std::sync::Arc::default(), Default::default()).unwrap();
+    let injection = crate::rules::ini_parser::IniFile::from_str(
+        "[VERA20K.MatchCheat.v1]\nProfile=v1:0:Player:2:500:3\n");
+    assert!(owner.load_scenario(NativeScenarioRulesPrefix::NonCampaign(None), &injection).is_err());
+    eprintln!("R26-B1 profile gates: invalid seat, wrong mode, AI opening bonus and authored marker rejected; replay JSON retained");
 }
