@@ -580,19 +580,34 @@ fn early_expansion_waits_for_its_economy_core_an_army_and_quiet() {
 
 #[test]
 fn ore_yard_needs_room_for_a_second_foundation() {
-    let rules = rules();
-    let mut sim = rival_arena_with_size(&rules, 17, SIZE);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    let rules = RuleSet::from_ini(&clear_ground_ini(&format!(
+        "[BuildingTypes]\n0=NACNST\n1=NAREFN\n[Water]\nFloat=100%\n\
+         [NACNST]\nBaseNormal=yes\nStrength=1000\nConstructionYard=yes\nFactory=BuildingType\n\
+         [NAREFN]\nAdjacent=2\nStrength=1000\nRefinery=yes\n{}",
+        crate::sim::tiberium::test_support::tiberium_rules_text()
+    ))).unwrap();
     let yard = rules.object("NACNST").unwrap();
     let refinery = rules.object("NAREFN").unwrap();
-    let site = |sim: &Simulation, other| {
-        super::yard_site(sim, &rules, None, None, yard, (30, 30), 0..=0, other)
-    };
-    assert!(site(&sim, Some(refinery)).is_some());
     let (w,h) = yard.foundation.dimensions();
-    flood(&mut sim, &rules, SIZE, (20..40).flat_map(|x| (20..40).map(move |y| (x,y)))
-        .filter(|&(x,y)| x < 29 || y < 29 || x >= 29+w as u16 || y >= 29+h as u16));
-    assert!(site(&sim, None).is_some());
-    assert!(site(&sim, Some(refinery)).is_none());
+    let (rw,rh) = refinery.foundation.dimensions();
+    for gap in [0, 1] {
+        let mut sim = rival_arena_with_size(&rules, 17, SIZE);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let owner = sim.interner().get("Russians").unwrap();
+        let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Adaptive, &rules, 0, 0);
+        flood(&mut sim, &rules, SIZE, (20..40).flat_map(|x| (20..40).map(move |y| (x,y)))
+            .filter(|&(x,y)| x < 29 || y < 29 || x >= 29+w as u16+rw as u16+gap || y >= 29+h.max(rh) as u16));
+        let site = |other| super::yard_site(&sim, &rules, None, None, yard, (30,30), 0..=0, other);
+        assert!(site(None).is_some());
+        assert_eq!(site(Some(refinery)).is_some(), gap == 1);
+        if gap == 1 {
+            sim.spawn_object("NACNST","Russians",29,29,0,&rules).unwrap();
+            crate::sim::commander_bridge::fixtures::place_ore(&mut sim, [(29+w as u16,29)]);
+            assert!(crate::sim::commander_bridge::refinery_field_best_value(
+                &sim, &rules, owner, refinery, 0).is_some());
+        }
+    }
 }

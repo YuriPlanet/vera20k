@@ -312,7 +312,7 @@ pub(crate) fn deployable_mcv_cell(
     yard_site(sim, rules, reach, mcv_id, building_ty, target, min_radius..=max_radius, None)
 }
 
-// Try adjoining foundations on all four edges. No overlap with the future
+// Leave the one-cell clearance OpenSiteTest requires around the future
 // yard, and the normal terrain and occupancy checks still apply.
 fn room_for_refinery(
     sim: &Simulation, rules: &RuleSet, yard: &ObjectType, refinery: &ObjectType,
@@ -322,11 +322,22 @@ fn room_for_refinery(
     let (w, h) = yard.foundation.dimensions();
     let (rw, rh) = refinery.foundation.dimensions();
     let (w, h, rw, rh) = (w as i16, h as i16, rw as i16, rh as i16);
+    let Some(terrain) = sim.resolved_terrain() else { return false };
     let fits = |x: i16, y: i16| {
-        x >= 0 && y >= 0 && can_deploy_at(sim, rules, refinery, ((x+1) as u16, (y+1) as u16), lifted)
+        x >= 0 && y >= 0
+            && can_deploy_at(sim, rules, refinery, ((x+1) as u16, (y+1) as u16), lifted)
+            && (x-1..=x+rw).all(|cx| (y-1..=y+rh).all(|cy| {
+                let at = (cx as u16, cy as u16);
+                if (x..x+rw).contains(&cx) && (y..y+rh).contains(&cy) {
+                    terrain.cell(at.0, at.1).is_some_and(|c| c.land_type != LandType::Tiberium.as_index())
+                } else {
+                    sim.occupancy().first_building_on_layer(at.0, at.1, MovementLayer::Ground).is_none()
+                        && !sim.terrain_objects().cell_index().contains_key(&at)
+                }
+            }))
     };
-    (1-rw..w).any(|dx| fits(x+dx, y-rh) || fits(x+dx, y+h))
-        || (1-rh..h).any(|dy| fits(x-rw, y+dy) || fits(x+w, y+dy))
+    (1-rw..w).any(|dx| fits(x+dx, y-rh-1) || fits(x+dx, y+h+1))
+        || (1-rh..h).any(|dy| fits(x-rw-1, y+dy) || fits(x+w+1, y+dy))
 }
 
 #[allow(clippy::too_many_arguments)]
