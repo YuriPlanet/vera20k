@@ -65,18 +65,14 @@ fn a_decoder_without_an_export_or_with_other_imports_does_not_load() {
 }
 
 #[test]
-fn a_finite_decoder_is_not_rejected_for_using_more_than_an_old_budget() {
-    let mut decoder = load(&XOR, &[1]).unwrap();
-    let mut plain = [0u8; 2];
-    assert_eq!(decoder.decrypt_block(1, 0, &[1, 2], &mut plain), Ok(2));
-    assert!(!decoder.is_faulted());
-    // Larger blocks than the former fuel formula paid for decrypt without
-    // turning a normal completion into a fault.
-    let sealed = vec![5u8; 8_192];
-    let mut large = vec![0u8; sealed.len()];
-    assert_eq!(decoder.decrypt_block(1, 0, &sealed, &mut large), Ok(sealed.len()));
-    assert!(large.chunks_exact(8_192).next().unwrap().iter().all(|&b| b == (5 ^ 1)));
-    assert!(!decoder.is_faulted());
+fn a_decoder_that_loops_runs_out_of_budget() {
+    let looping = XOR.replace(
+        "(local.get $n))\n  (func (export \"close\")",
+        "(loop $forever (br $forever)) (local.get $n))\n  (func (export \"close\")",
+    );
+    let mut decoder = load(&looping, &[1]).unwrap();
+    let err = decoder.decrypt_block(1, 0, &[1, 2], &mut [0u8; 2]).unwrap_err();
+    assert!(err.contains("budget"), "{err}");
 }
 
 #[test]
@@ -114,12 +110,44 @@ fn oversized_table_declarations_are_rejected_at_load() {
     assert!(matches!(load(&huge_maximum, &[1]), Err(LoadError::Invalid(why)) if why.contains("table")));
 }
 
-fn a_decoder_with_non_trapping_large_block_has_no_wall_clock_quota() {
-    let mut decoder = load(&XOR, &[1]).unwrap();
-    let sealed = vec![13u8; 2 << 20];
-    let mut plain = vec![0u8; sealed.len()];
-    assert_eq!(decoder.open(&[1]), Ok(1));
-    assert_eq!(decoder.decrypt_block(1, 0, &sealed, &mut plain), Ok(sealed.len()));
-    assert!(plain.iter().all(|&byte| byte == 13 ^ 1));
-    assert!(!decoder.is_faulted());
+#[cfg(all(
+    not(any(
+        target_os = "wasi",
+        target_os = "horizon",
+        all(target_arch = "wasm32", target_os = "unknown")
+    )),
+    target_has_atomic = "64"
+))]
+#[test]
+fn a_slow_decoder_is_interrupted_by_its_wall_clock_deadline() {
+    // Cross the host boundary on every lap. A native arithmetic loop can
+    // spend even a large block's entire budget before a busy runner gets
+    // around to scheduling the deadline thread.
+    let slow = r#"(module
+  (import "vera:decoder@1.0" "session_blob" (func $blob (param i32 i32) (result i32)))
+  (memory (export "memory") 80)
+  (func (export "buffer") (param i32) (result i32) (i32.const 1024))
+  (func (export "open") (param i32 i32) (result i32) (i32.const 1))
+  (func (export "decrypt_block") (param i32 i64 i32 i32 i32) (result i32)
+    (loop $forever
+      (drop (call $blob (i32.const 8) (i32.const 1)))
+      (br $forever))
+    (i32.const 0))
+  (func (export "close") (param i32)))"#;
+    let mut decoder = load(slow, &[1]).unwrap();
+    decoder.set_deadline(std::time::Duration::from_millis(50));
+    let started = std::time::Instant::now();
+    let sealed = vec![0u8; 2 << 20];
+    let mut plain = vec![0u8; 2 << 20];
+    let err = decoder.decrypt_block(1, 0, &sealed, &mut plain).unwrap_err();
+    let elapsed = started.elapsed();
+    assert!(
+        err.contains("time limit"),
+        "expected wall-clock deadline fault, got: {err}"
+    );
+    assert!(decoder.is_faulted());
+    assert!(
+        elapsed < std::time::Duration::from_secs(5),
+        "deadline failed to stop slow decoder promptly: elapsed={elapsed:?}"
+    );
 }

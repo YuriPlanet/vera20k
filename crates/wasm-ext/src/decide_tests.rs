@@ -102,7 +102,7 @@ fn a_handler_reads_the_record_in_place_and_answers_through_handled() {
         .decide(&record(1), &mut ResultArea::none(), DECIDE_BUDGET, &mut host)
         .expect("on_decide runs");
     assert_eq!(answer, Some(20));
-    assert_eq!(used, 0);
+    assert!(used > 0);
     assert_eq!(&module.memory()[256..416], &record(1).to_bytes(0, 0, 0));
     // `handled` left 0 keeps the previous result.
     let (answer, _) = module
@@ -227,6 +227,5 @@ fn budget_left_is_available_in_on_decide() {
     let (answer, used) = module
         .decide(&record(1), &mut ResultArea::none(), DECIDE_BUDGET, &mut host)
         .expect("budget_left is allowed in on_decide");
-    assert_eq!(answer, Some(i64::from(i32::MAX)));
-    assert_eq!(used, 0, "respond normally instead of reporting a spent allowance");
+    assert_eq!(answer, Some((DECIDE_BUDGET - used) as i64));
 }

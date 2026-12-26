@@ -23,12 +23,14 @@ use wasm_bindgen::{JsCast, JsValue};
 use crate::client_host::{self, for_each_client_import};
 use crate::decoder_host::{self, for_each_decoder_import};
 use crate::host::{self, Ctx, Guest, for_each_import};
+use crate::instrument::METER;
 use crate::module::{Arg, Runtime, TrapKind, World};
 
 /// What the module and its imports share.
 struct Inner {
     ctx: Ctx,
     memory: Option<WebAssembly::Memory>,
+    meter: Option<WebAssembly::Global>,
 }
 
 pub struct Browser {
@@ -114,6 +116,15 @@ impl Guest for Cx<'_> {
         write(self.0.memory.as_ref(), offset, bytes)
     }
 
+    fn meter(&mut self) -> u64 {
+        self.0.meter.as_ref().map_or(0, global_bits)
+    }
+
+    fn set_meter(&mut self, ops: u64) {
+        if let Some(meter) = &self.0.meter {
+            meter.set_value(&BigInt::from(ops as i64).into());
+        }
+    }
 }
 
 /// `world`'s import object (`vera:sim@1.0` or `vera:client@1.0`), each
@@ -218,6 +229,7 @@ impl Runtime for Browser {
         let inner = Rc::new(RefCell::new(Inner {
             ctx,
             memory: None,
+            meter: None,
         }));
         let imports = imports(&inner, world).map_err(|e| describe(&e))?;
         // The load checks rejected `start` sections, so no module code runs.
@@ -228,6 +240,7 @@ impl Runtime for Browser {
         {
             let mut shared = inner.borrow_mut();
             shared.memory = get("memory").and_then(|m| m.dyn_into().ok());
+            shared.meter = get(METER).and_then(|m| m.dyn_into().ok());
         }
         Ok(Self { inner, exports })
     }

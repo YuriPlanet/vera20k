@@ -11,7 +11,7 @@ use crate::client::{CLIENT_IMPORT_MODULE, CLIENT_IMPORTS};
 use crate::decoder::{DECODER_IMPORT_MODULE, DECODER_IMPORTS};
 use crate::decide::{DecideRecord, ResultArea};
 use crate::host::Ctx;
-use crate::instrument::{self, DEPTH, STOP, STOP_DEPTH};
+use crate::instrument::{self, DEPTH, METER, STOP, STOP_BUDGET, STOP_DEPTH};
 use crate::sections::{self, Delivery, Sections};
 use crate::{
     EventRecord, Export, Fault, IMPORTS, Limits, LoadError, MAX_MESSAGE_BYTES, ModuleState,
@@ -91,7 +91,11 @@ pub(crate) enum TrapKind {
     BadSignature,
     IntegerOverflow,
     IntegerDivisionByZero,
-    BadConversionToInteger, StackOverflow,
+    BadConversionToInteger,
+    /// The runtime's own stack ran out before the rewrite's depth limit.
+    StackOverflow,
+    /// A wall-clock deadline interrupted execution (`World::Decoder`).
+    Deadline,
     /// A host call stopped the module (its fault says why), or another error.
     Other,
 }
@@ -107,7 +111,8 @@ impl TrapKind {
             Self::IntegerOverflow => "integer overflow",
             Self::IntegerDivisionByZero => "integer divide by zero",
             Self::BadConversionToInteger => "invalid conversion to integer",
-            Self::StackOverflow => "wasm stack overflow",
+            Self::StackOverflow => "call stack exhausted",
+            Self::Deadline => "execution time limit exceeded",
             Self::Other => "module call failed",
         }
     }
@@ -143,7 +148,9 @@ pub(crate) trait Runtime: Sized {
     /// rewrite stores every mutable global as an integer).
     fn global(&mut self, name: &str) -> u64;
     fn set_global(&mut self, name: &str, bits: u64) -> Result<(), String>;
-
+    /// Sets a per-call wall-clock deadline when the runtime supports
+    /// interrupting guest execution (`World::Decoder` on native).
+    fn set_deadline(&mut self, _deadline: Option<std::time::Duration>) {}
 }
 
 /// One loaded simulation module.
@@ -499,7 +506,7 @@ impl<R: Runtime> SimModuleOn<R> {
         }
     }
 
-    /// Runs one export call with `host`; `budget` is accepted for compatibility only.
+    /// Runs one export call with `host` and `budget`.
     fn run(
         &mut self,
         export: Export,
@@ -516,14 +523,13 @@ impl<R: Runtime> SimModuleOn<R> {
             ctx.host = Some(host);
             ctx.export = Some(export);
         });
-        let _ = budget;
-        let result = invoke(&mut self.rt, export.name(), args);
+        let result = invoke(&mut self.rt, export.name(), args, budget);
         self.rt.with_ctx(|ctx| {
             ctx.host = None;
             ctx.export = None;
         });
         self.read_globals();
-        result.map(|_| 0)
+        result
     }
 
     /// A copy of the module's linear memory, empty when it has none.
@@ -545,34 +551,41 @@ impl<R: Runtime> SimModuleOn<R> {
     }
 }
 
-/// Calls export `name` with `args`. Returns the first host fault, else what
-/// stopped the module. There is no operation or wall-clock allowance.
+/// Calls export `name` with `args` and `budget` operations, once the caller
+/// has put its host into the context (and takes it out after). Returns the
+/// operations used, or the fault: the first a host call raised, else what
+/// stopped the module.
 pub(crate) fn invoke<R: Runtime>(
     rt: &mut R,
     name: &str,
     args: &[Arg],
-) -> Result<(), Fault> {
-    run(rt, |rt| rt.call(name, args))
+    budget: u64,
+) -> Result<u64, Fault> {
+    run(rt, budget, |rt| rt.call(name, args)).map(|(used, ())| used)
 }
 
-/// [`invoke`] for an export returning one `i32`: the value.
+/// [`invoke`] for an export returning one `i32`: the operations used and
+/// the value.
 pub(crate) fn invoke_i32<R: Runtime>(
     rt: &mut R,
     name: &str,
     args: &[Arg],
-) -> Result<i32, Fault> {
-    run(rt, |rt| rt.call_i32(name, args))
+    budget: u64,
+) -> Result<(u64, i32), Fault> {
+    run(rt, budget, |rt| rt.call_i32(name, args))
 }
 
 fn run<R: Runtime, T>(
     rt: &mut R,
+    budget: u64,
     call: impl FnOnce(&mut R) -> Result<T, TrapKind>,
-) -> Result<T, Fault> {
+) -> Result<(u64, T), Fault> {
     rt.with_ctx(|ctx| {
         ctx.fault = None;
         ctx.trap_detail = None;
+        ctx.budget = budget;
     });
-    let started = [(DEPTH, 0), (STOP, 0)]
+    let started = [(METER, budget), (DEPTH, 0), (STOP, 0)]
         .into_iter()
         .try_for_each(|(name, bits)| rt.set_global(name, bits));
     let result = match started {
@@ -580,16 +593,15 @@ fn run<R: Runtime, T>(
         Err(_) => Err(TrapKind::Other),
     };
     let (fault, detail) = rt.with_ctx(|ctx| (ctx.fault.take(), ctx.trap_detail.take()));
+    let used = budget.saturating_sub(rt.global(METER));
     let stop = rt.global(STOP) as u32 as i32;
     match result {
-        Ok(value) => Ok(value),
-        Err(trap) => Err(fault.unwrap_or_else(|| Fault::Trap(if stop == STOP_DEPTH {
-            "call stack exhausted".into()
-        } else if let Some(detail) = detail {
-            detail
-        } else {
-            trap.text().into()
-        }))),
+        Ok(value) => Ok((used, value)),
+        Err(trap) => Err(fault.unwrap_or_else(|| match stop {
+            STOP_BUDGET => Fault::Budget,
+            STOP_DEPTH => Fault::Trap(TrapKind::StackOverflow.text().into()),
+            _ => Fault::Trap(detail.unwrap_or_else(|| trap.text().into())),
+        })),
     }
 }
 
@@ -628,8 +640,6 @@ pub(crate) fn export_shaped(
 /// The Wasm features modules may use (RFC section 3): MVP plus mutable
 /// globals, sign extension, non-trapping float-to-int, bulk memory and
 /// multi-value. `GC_TYPES` only admits the MVP `funcref` table type.
-/// Reference types also admit `ref.null`, `ref.is_null`, `ref.func` and
-/// table operations (e.g. `table.grow`); they do not enable GC or typed refs.
 pub(crate) fn allowed_features() -> WasmFeatures {
     WasmFeatures::MUTABLE_GLOBAL
         | WasmFeatures::SATURATING_FLOAT_TO_INT
@@ -638,7 +648,6 @@ pub(crate) fn allowed_features() -> WasmFeatures {
         | WasmFeatures::BULK_MEMORY
         | WasmFeatures::FLOATS
         | WasmFeatures::GC_TYPES
-        | WasmFeatures::REFERENCE_TYPES
 }
 
 /// The RFC section 3 checks: the feature allowlist, no `start` section,
@@ -654,14 +663,9 @@ pub(crate) fn check(bytes: &[u8], world: World) -> Result<(), LoadError> {
             bytes.len()
         )));
     }
-    let features = allowed_features();
-    Validator::new_with_features(features)
+    Validator::new_with_features(allowed_features())
         .validate_all(bytes)
         .map_err(|e| {
-            eprintln!(
-                "VERA20K_WASM_VALIDATE world={world:?} bytes={} features={features:?} error={e}",
-                bytes.len()
-            );
             invalid(format!(
                 "uses a disallowed Wasm feature or is malformed: {e}"
             ))

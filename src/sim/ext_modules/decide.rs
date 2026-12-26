@@ -492,8 +492,15 @@ impl SimExtDecidePriv for Simulation {
         if triggers.is_done(handle, event.subject) {
             return None;
         }
+        // After the clauses and a spent one-time trigger: only a link that
+        // would be asked counts as skipped. Before the latch: a skipped link
+        // has not fired.
+        let (used, pool) =
+            ext_slots_mut(self.ext_modules_mut())[index].decision_pool(frame, event.kind);
+        if *used >= pool {
+            return Some(Link::Unasked);
+        }
         // One event: the instance fires each time unless one-time and done.
-        // A heavier earlier decision does not suppress a later link.
         if !self.module_triggers_mut().latch(handle, event.subject, 1) {
             return None;
         }
@@ -536,7 +543,12 @@ impl SimExtDecidePriv for Simulation {
             .decide
             .put_back(stream_key, stream);
         match result {
-            Ok((answer, _spent)) => answer.map(Link::Answered),
+            Ok((answer, spent)) => {
+                *ext_slots_mut(self.ext_modules_mut())[index]
+                    .decision_pool(frame, event.kind)
+                    .0 += spent;
+                answer.map(Link::Answered)
+            }
             Err(fault) => {
                 disable_ext_module(self, index, Export::Decide, fault);
                 None

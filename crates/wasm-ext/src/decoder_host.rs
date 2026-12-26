@@ -1,6 +1,7 @@
 //! The `vera:decoder@1.0` imports ([`crate::decoder`]): the session blob the launcher handed over
 //! with the module, and a log. A decoder reaches nothing else.
 
+use crate::HOST_CALL_COST;
 use crate::host::{Guest, MAX_DECODER_LOG, R, charge, check_buffer, copy_input, count_arg, fail, write};
 
 /// Every decoder import: this module, its name, the function implementing it and its core Wasm
@@ -15,7 +16,7 @@ pub(crate) use for_each_decoder_import;
 
 /// Copies up to `cap` bytes of the session blob to `out`; the blob's whole length.
 pub(crate) fn session_blob(g: &mut dyn Guest, out: i32, cap: i32) -> R<i32> {
-    charge(g, 0)?;
+    charge(g, HOST_CALL_COST)?;
     let cap = count_arg(cap, "capacity").map_err(|e| fail(g, e))?;
     let session = g.ctx().session.clone();
     let n = cap.min(session.len());
@@ -28,8 +29,8 @@ pub(crate) fn session_blob(g: &mut dyn Guest, out: i32, cap: i32) -> R<i32> {
 }
 
 pub(crate) fn log(g: &mut dyn Guest, ptr: i32, len: i32) -> R<()> {
-    charge(g, 0)?;
-    // Bound host memory: a log line is not an AI compute allowance.
+    charge(g, HOST_CALL_COST)?;
+    // Bound host memory independently of the guest's block-size budget.
     if len > 4096 {
         return Err(fail(g, crate::Invalid("decoder log line exceeds 4096 bytes".into())));
     }

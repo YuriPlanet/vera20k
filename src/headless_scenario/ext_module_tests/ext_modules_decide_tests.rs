@@ -79,8 +79,7 @@ fn build_module(kind: i32, key: i32, target: i64, answer: i64) -> Vec<u8> {
   (func $halve (param $ptr i32)
     (i64.store offset=136 (local.get $ptr)
       (i64.div_s (i64.load offset=120 (local.get $ptr)) (i64.const 2)))
-    (i32.store offset=144 (local.get $ptr) (i32.const 1))
-    (i32.store (i32.const 92) (i32.add (i32.load (i32.const 92)) (i32.const 1))))
+    (i32.store offset=144 (local.get $ptr) (i32.const 1)))
   (func $draw (param $hi i32)
     (drop (call $random (i32.const 0) (local.get $hi)
       (i32.add (i32.const 700) (i32.shl (i32.load (i32.const 696)) (i32.const 2)))))
@@ -251,22 +250,27 @@ fn a_decision_halves_the_damage_a_hit_deals() {
 
 #[test]
 #[ignore = "slow; CI runs it"]
-fn repeated_decisions_are_not_suppressed_by_an_operation_allowance() {
+fn decisions_have_their_own_pool_and_skip_once_it_is_used_up() {
     let Some((mut scene, victim)) = decided_scene(HALVE) else {
         return;
     };
-    let decisions = |scene: &HeadlessScenario| i32::from_le_bytes(memory(scene)[92..96].try_into().unwrap());
+    let frame = scene.sim().session().binary_frame();
+    scene
+        .runtime
+        .simulation
+        .ext_modules_mut()
+        .set_slot_frame_budget_for_test(0, 2);
+    // The module phase spending the whole budget takes nothing from it.
+    scene
+        .runtime
+        .simulation
+        .ext_modules_mut()
+        .charge_slot_frame_ops_for_test(0, frame, 2);
     let before = health(&scene, victim);
-    assert_eq!(decisions(&scene), 0);
     hit(&mut scene, victim, 10);
-    assert_eq!(health(&scene, victim), before - 5, "first decision applies");
-    assert_eq!(i64_at(&memory(&scene), 512 + 136), 10, "first HALVE answer");
-    assert_eq!(decisions(&scene), 1, "first decision was handled");
+    assert_eq!(health(&scene, victim), before - 5, "a whole call");
     hit(&mut scene, victim, 10);
-    let second = i64_at(&memory(&scene), 512 + 136);
-    assert_eq!(health(&scene, victim), before - 10, "second decision also applies");
-    assert!(second > 0, "second HALVE answer is positive");
-    assert_eq!(decisions(&scene), 2, "the second hit was handled, not skipped");
+    assert_eq!(health(&scene, victim), before - 15, "the pool is used up");
     assert_eq!(scene.sim().ext_modules().status()[0].1, None);
 }
 

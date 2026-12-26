@@ -6,8 +6,7 @@ A mod or a map can carry small programs, WebAssembly modules, that add what INI 
 cannot express: a unit that panics when hurt, a reward for the first kill, a wave every
 two minutes, a computer opponent with its own plan, a shop button on the screen. This
 guide says what modules can do, where they go, how to build and ship them, and what the
-limits are. As of the uncommitted working tree on 2026-12-25 below, Wasm operation and
-elapsed-time budgets are removed; this scoped update is not a new release version.
+limits are.
 
 | Document | For |
 | --- | --- |
@@ -46,7 +45,7 @@ registers hotkeys. It sends requests to its simulation module, which validates t
 `Client::order` can also send standard player orders when the room allows automation.
 
 Both run in a sandbox: no files, no network, no clock, nothing else on your computer. A
-simulation module that traps, hits a host safety limit or breaks the API is stopped on every machine at
+simulation module that crashes, loops or breaks the API is stopped on every machine at
 the same moment; the match goes on without it and the players are told which module
 stopped and why. A client module that fails is stopped on that machine only, with its
 nodes.
@@ -70,17 +69,22 @@ map). Every key may be left out:
 ```ini
 [VeraWasm]
 Api=1.0            ; the module API the mod's modules were built for
+Budget=500000      ; operations per frame for the mod's rules.wasm (default and most: 500000)
+MapBudget=100000   ; operations per frame for a map's rules.wasm (default 100000, most 500000)
 MapWasm=yes        ; no: maps carrying a rules.wasm cannot start with this mod
 MapUI=overlay      ; a map's ui.wasm and [VeraUI] parts: overlay (default), full or no
+UIBudget=500000    ; operations per render frame for the mod's ui.wasm (default and most: 500000)
+MapUIBudget=100000 ; operations per render frame for a map's ui.wasm (default 100000, most 500000)
 Controller=no      ; yes: the mod module controls computer seats marked "mod AI" in the launch data (RFC 6i)
+SeatBudget=500000  ; operations each "mod AI" seat adds to the mod's budget
 ```
 
-`Budget`, `MapBudget`, `SeatBudget`, `UIBudget`, `MapUIBudget`, and `VERA.INI`'s `WasmBudget` are legacy operation-budget keys. This working tree still reads them without refusing the match, but they no longer meter Wasm operations or time, set a quota or disable a module. No minimum or maximum is enforced, and `WasmBudget` no longer overrides a limit.
+- A budget below 20,000 refuses the match; one above the most is lowered to it.
 - `MapUI=overlay`: the map's client module may change only its own nodes, drawn in an
   overlay above the match interface. `full`: it may change any node, as the mod's can.
   `no`: the map's `ui.wasm` and its `[VeraUI]` parts are left out.
-- `[VERA] WasmBudget=` in `VERA.INI` is likewise accepted as a legacy key; its value no
-  longer changes simulation behaviour or a room setting.
+- A player can lower the mod's budget with `[VERA] WasmBudget=` in `VERA.INI`; online,
+  the host's value is the room's.
 - Every player's copy of `rulesmd.ini` is compared in the lobby, so these keys are the
   same for everyone.
 
@@ -311,6 +315,7 @@ below).
 
 | Reason | Meaning | What to do |
 | --- | --- | --- |
+| `exceeded its operation budget` | One call used more than its budget | Spread the work over frames (`on_frame!(every = N, …)`, a part of the objects each frame); read many values with `get_many` |
 | `trapped: …` | The code crashed: out-of-bounds index, `panic!`, a failed `unwrap` | Handle every `Err` with `if let` or `match` |
 | `made an invalid call: …` | An argument out of range, a variable of the wrong scope, a write in a decision handler, a registration outside `init` | Check the call against the [SDK reference](rust-sdk.md) |
 | `cannot keep up: … event records are waiting` | More trigger records than the module handles | Bind fewer objects, add filter clauses (`where_prop`) |
@@ -325,7 +330,7 @@ below).
 | A `start` section | Move start-up code into `init!` |
 | `zero byte expected` | `core::fmt` (`write!`, `format_args!`, `{:?}`) was used; its precompiled code carries an encoding the game refuses |
 
-**A match that won't start.** Usually an INI trigger mistake, a
+**A match that won't start.** Usually an INI trigger mistake, a budget below 20,000, a
 map that needs a newer VERA20K, or a map module under a mod with `MapWasm=no`. The
 message names the section and key.
 
@@ -337,6 +342,10 @@ Simulation modules:
 | --- | --- |
 | Module size | 8 MiB |
 | Memory | 32 MiB for a mod's module (8 MiB more per "mod AI" seat), 16 MiB for a map's |
+| Work per call | The budget: 500,000 operations by default for a mod's module, 100,000 for a map's (`[VeraWasm] Budget`, `MapBudget`; at most 500,000, at least 20,000) |
+| Work per frame | Further event batches start only while the frame's use is below the budget; `on_frame` always gets a whole budget; only a single call over its budget stops the module. A frame stays below three budgets plus decisions |
+| Decisions | 20,000 operations each, out of a pool of half the frame budget (`ProductionAllowed` the frame budget, `Defeat` a quarter) |
+| Start-up calls (`init`, `on_rules`, `on_scenario_start`) | 5,000,000 operations each |
 | Functions | 20,000 functions, 1 MiB per function body |
 | Searches | 16 clauses per query in the engine, 8 in the Rust SDK's `Find`; 16,384 candidates per call |
 | Triggers | 256 per module, 16 of them object polls; chains 8 deep and 256 firings per frame, the rest waits (at most 4,096) |
@@ -351,15 +360,15 @@ Client modules:
 | What | Limit |
 | --- | --- |
 | Module size, memory | 8 MiB; 32 MiB for a mod's, 16 MiB for a map's |
+| Work per render frame | 500,000 operations by default for a mod's `ui.wasm`, 100,000 for a map's (`[VeraWasm] UIBudget`, `MapUIBudget`; at most 500,000, at least 20,000); `client_init` and `client_on_start` 5,000,000 each |
 | Events | 1,024 a render frame |
 | Nodes | Half of what the interface admits from others, per module |
 | Hotkeys | 256 per module |
 | Orders (`Client::order`) | Each unit once per 15 frames, house-wide orders 4 per 15 frames; only where the room allows automation |
 | Storage | Keys of 1 to 64 ASCII bytes, values up to 16 KiB, 256 keys and 256 KiB per mod or map |
 
-Wasm calls, including `init`, `on_rules`, `on_scenario_start`, `client_init`, `client_on_start`, decision handlers and render callbacks, have no operation or elapsed-time budget. There are no per-frame operation quotas to exhaust or budget-based skips: manage performance as the module author (for example, cache names, batch reads with `get_many`, and stagger or defer work).
-
-Memory, call-stack and data-size limits, delivery caps and host query caps still apply. Each query call inspects at most 16,384 candidates without consuming a callback budget; see RFC 15.4 for paging. A host safety trap can still stop a module, but exhausting operations or wall-clock time is not a stop reason.
+Hot paths should look names up once, read many values with `get_many`, and stagger work
+over frames.
 
 ## Bots
 
@@ -384,9 +393,9 @@ under any of them. The [bot tutorial](bot-tutorial.md) builds one step by step.
   notifications, decisions, and orders, claims, money or production controls for any other
   house. The engine does
   not hide what your house cannot see; a fair bot limits itself with `Visible` and `Revealed`.
-- **Limits.** Each bot gets 32 MiB of memory and has no Wasm operation or elapsed-time budget,
-  just like a mod or map module. A bot cannot export `on_rules` or declare variables (`vera.vars`).
-  If it traps, it stops on every machine; everyone is told which bot stopped and why, and the
+- **Limits.** Each bot gets 500,000 operations a frame and 32 MiB of memory, the same for every
+  bot. A bot cannot export `on_rules` or declare variables (`vera.vars`). If it traps or runs over
+  its budget, it stops on every machine; everyone is told which bot stopped and why, and the
   game's AI plays its house from then on.
 - **Online.** Every player needs the same file: the launch names its SHA-256, and a game whose
   file differs refuses the match.

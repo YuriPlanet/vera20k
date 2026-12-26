@@ -8,9 +8,7 @@ lang: zh-CN
 
 [English](../../en/rfcs/0001-wasm-extension-modules-api.md)
 
-[RFC 0001](0001-wasm-extension-modules.md) 的参考附录，版本 0.3.1，与正文在同一次提交中修改，不一致时以正文为准；规则只在正文中陈述，版本 1 的清单见[第
-
-> **工作树说明（2026-12-25，未发布）：** 未提交的实现取消 Guest WASM 运算预算和耗时预算，包括内容解码器单次调用的截止时间。本附录记录这些变化，不分配新的版本号。下文固定上限并非 Guest 预算；现行契约与历史章节的日期注见 [RFC 15.4](0001-wasm-extension-modules.md#154-预览期取值)。 9 节](#9-版本-1-清单)和各表的层级列。
+[RFC 0001](0001-wasm-extension-modules.md) 的参考附录，版本 0.3.1，与正文在同一次提交中修改，不一致时以正文为准；规则只在正文中陈述，版本 1 的清单见[第 9 节](#9-版本-1-清单)和各表的层级列。
 
 ## 目录
 
@@ -81,7 +79,7 @@ TypeScript 引用为 `i64` 别名，Rust 为 newtype；`NO_HANDLE = 0`。
 - 返回数量的函数写入模块的缓冲区（`out`、`cap`），写入数量经末尾的输出指针写回。
 - `len` 一律是字节数；`cap` 对字符串和字节是字节数，对引用缓冲区（`find`、`client_find` 的 `out`）是 `i64` 条目数；写回的数量单位同 `cap`。`get_many`、`client_get_many` 的 `out` 至少容纳 `n × m` 个 `i64`。
 - `name_of`、`rules_get`、`client_storage_read` 把完整长度写入 `len_out`；大于 `cap` 时 `out` 中什么也不写。
-- 分页调用返回状态，`count` 和 `next` 写入 `FindResult`（固定布局）。首页 `after=0`；续页沿用查询，只取排序键 ≥ `after` 的项。按 [8.2](#82-搜索范围find) 使用创建序号、所属方或格子下标、类型 ID 或稳定的修饰器加入序号。因单次扫描上限（正文 15.4）结束时，`next` 是第一个未检查的键，`count` 可能小于容量或为 0；页满时 `next=页末键+1`，下一页可能为空；其余情况 `next=0`。只有 `next=0` 表示最后一页。单次固定扫描上限为 16,384 个候选，包括不产生匹配项的键。它独立于 Guest 预算或旧计量计数：前一页不减少下一次扫描的额度，耗尽也不从查询扣除、不阻止继续查询。未完成时从非零 `next` 续扫剩余部分；即使页尚未填满、也没有匹配项，非零 `next` 仍可能出现。从 `after=0` 重新开始会从头扫描。有效查询容量为零时写入 `count=0`、`next=0` 并返回 `Ok`，不扫描。
+- 分页调用返回状态，`count` 和 `next` 写入 `FindResult`（固定布局）。首页 `after=0`；续页沿用查询，只取排序键 ≥ `after` 的项。按 [8.2](#82-搜索范围find) 使用创建序号、所属方或格子下标、类型 ID 或稳定的修饰器加入序号。因单次扫描上限（正文 15.4）结束时，`next` 是第一个未检查的键，`count` 可能小于容量或为 0；页满时 `next=页末键+1`，下一页可能为空；其余情况 `next=0`。只有 `next=0` 表示最后一页。有效查询容量为零时写入 `count=0`、`next=0` 并返回 `Ok`，不扫描。
 
 ### 状态
 
@@ -95,7 +93,7 @@ enum Status {
 }
 ```
 
-- ABI：宿主导入最多返回一个值，因为稳定版 Rust 和 AssemblyScript 都无法导入多返回值的函数（Rust 把返回的值对降为隐藏的结果指针参数）。取值或创建句柄的导入返回 `status: i32`，值经末尾的输出指针以小端序写入模块内存：按签名为 `i32` 或 `i64`，分页调用为 `FindResult`。纯写操作返回状态。`frame` 和 `client_frame` 不会失败，直接返回帧号。成功为 `Ok`，失败值依各接口的空值约定；状态不为 `Ok` 时宿主仍把该空值写入输出指针。输出指针超出模块内存为非法参数。本附录中的 `(value, Status)` 指经输出指针写入的值和返回的状态。旧预算导入 `budget_left` 与 `client_budget_left` 仅为兼容而保留；不计量或扣除运算，不会因耗尽而失败，均直接返回 `i32::MAX` 且没有状态，也不报告剩余额度。
+- ABI：宿主导入最多返回一个值，因为稳定版 Rust 和 AssemblyScript 都无法导入多返回值的函数（Rust 把返回的值对降为隐藏的结果指针参数）。取值或创建句柄的导入返回 `status: i32`，值经末尾的输出指针以小端序写入模块内存：按签名为 `i32` 或 `i64`，分页调用为 `FindResult`。纯写操作返回状态。`frame` 和 `client_frame` 不会失败，直接返回帧号。成功为 `Ok`，失败值依各接口的空值约定；状态不为 `Ok` 时宿主仍把该空值写入输出指针。输出指针超出模块内存为非法参数。本附录中的 `(value, Status)` 指经输出指针写入的值和返回的状态。
 - 模块内部仍可使用多返回值（[RFC 3](0001-wasm-extension-modules.md#3-加载与校验)），只有宿主导入不用。
 - SDK：可只取值，也可一次取值和状态。无句柄动作直接给出状态；热路径使用标量或调用方的缓冲区。
 - 停用模块：ID 或下标越界、负数量或容量、表外枚举（探测函数对未知表项返回 0）、变量作用域错误、非法动作参数或筛选子句、在 `on_decide` 中写入。
@@ -362,9 +360,11 @@ bytes: u32,               // 投递区的字节数
 | 地图 `[VeraWasm]` | `StorageId` | ASCII 名字 | 地图的文件名 |
 | 地图 `[VeraWasmRulesPack]`、`[VeraWasmUIPack]` | `1`、`2`…… | 标准 base64，每个值 70 个字符（读取最多接受 127 字节）；键为从 1 连续编号、无前导零的十进制数；按编号而不是按文件中的顺序拼接，重复、缺号、非数字键或超长的值拒绝开局；解码后按 `IsoMapPack5` 的分块 LZO 格式解压 | — |
 | mod `rulesmd.ini` `[VeraWasm]` | `Api` | `主.次`，与该 mod 模块的导入版本一致；0.1.0 读取但不检查 | 有模块时必需 |
-| mod `rulesmd.ini` `[VeraWasm]` | `Budget`、`MapBudget`、`UIBudget`、`MapUIBudget`、`SeatBudget` | 旧运算预算键：曾分别控制 mod/地图的模拟和 UI 模块运算额度及席位增量。仍接受读取但不强制执行（[RFC 15.4](0001-wasm-extension-modules.md#154-预览期取值)）；当前无 Guest 运算或耗时预算，这些键不设定额、不改变内存上限，也不拒绝开局 | 无默认值；不影响执行 |
+| mod `rulesmd.ini` `[VeraWasm]` | `Budget`、`MapBudget` | mod 模块、地图模块每帧的额度（[RFC 15.4](0001-wasm-extension-modules.md#154-预览期取值)） | 500,000、100,000；上限 500,000，低于 20,000 拒绝开局 |
+| mod `rulesmd.ini` `[VeraWasm]` | `UIBudget`、`MapUIBudget` | mod 和地图的 `ui.wasm` 每个渲染帧的额度（[RFC 15.4](0001-wasm-extension-modules.md#154-预览期取值)） | 500,000、100,000；上限 500,000，低于 20,000 拒绝开局 |
+| mod `rulesmd.ini` `[VeraWasm]` | `SeatBudget` | 每个认领席位增加的额度 | 500,000；上限 500,000 |
 | mod `rulesmd.ini` `[VeraWasm]` | `Controller` | `yes` 时大厅为电脑席位提供“mod AI”选项（[RFC 6i](0001-wasm-extension-modules.md#6i-驱动所属方)）；引擎按开局设置安排这些席位，0.1.0 的大厅还不提供该选项 | `no` |
-| `VERA.INI` `[VERA]` | `WasmBudget` | 旧 mod `Budget` 覆盖键。仍接受读取，但本地和联机房间设置均不生效；见 [RFC 15.4](0001-wasm-extension-modules.md#154-预览期取值) | 无默认值；不影响执行 |
+| `VERA.INI` `[VERA]` | `WasmBudget` | 覆盖 mod 的 `Budget`；联机时由房主的值成为房间设置 | 没有 |
 | mod `rulesmd.ini` `[VeraWasm]` | `MapWasm` | `yes`、`no` | `yes` |
 | mod `rulesmd.ini` `[VeraWasm]` | `MapUI` | `overlay`、`full`、`no` | `overlay` |
 | mod `rulesmd.ini` 的 TechnoType、Weapon、Warhead、Projectile 节 | `Wasm.Tags` | 逗号分隔的标签节名 | 没有 |
@@ -415,7 +415,7 @@ bytes: u32,               // 投递区的字节数
 | 22 | `send_notify` | `(to: i64, id: i32, ptr, len) -> i32` | 通知所属方 `to` 的玩家；`to` 为 0 时发给观战者；超出大小或每帧条数为 `Refused` | all |
 | 23 | `order` | `(house: i64, ptr, len) -> i32` | 为电脑所属方 `house` 排入一条标准玩家指令（`Order`），下一帧执行，像该所属方的玩家输入一样校验（[RFC 6g](0001-wasm-extension-modules.md#6g-所属方指令)） | all |
 | 24 | `ini_register` | `(kind: i32, section: i32, name: ptr, len, key: i32, out: ptr) -> i32` | 注册一个 INI 名字（`IniKind`，[RFC 6h](0001-wasm-extension-modules.md#6h-ini-注册)）；`section` 对 `Key` 为 `IniSection`，对 `Event` 为 0 对象事件、1 全局事件，对 `Registry` 为 0；`key` 为处理函数的分派键（`Event` 忽略）；`out` 写入 `i32`：`Event` 为事件 ID，其他为 0。名字已被注册或以 `Vera.` 开头为 `Refused`；名字不合法、超过数量上限或不在初始化函数中调用为非法参数 | init |
-| 25 | `budget_left` | `() -> i32` | 为兼容而保留的导入，直接返回 `i32::MAX`；不计费或扣除运算，不检查余量，不会失败。旧运算计数语义由 RFC 15.4 取代。0.6.3 之前没有 | init、rules、all、decide |
+| 25 | `budget_left` | `() -> i32` | 扣除本次调用的 50 次运算费用后，当前调用剩余的运算次数（余量不足则触发故障，上限钳制为 `i32::MAX`）。读取加载时改写插入的共享运算计量器，每个运行时结果一致；不会失败，直接返回值，没有状态。0.6.3 之前没有 | init、rules、all、decide |
 
 - `on_rules` 中对类型引用和全局规则引用的 `set` 等于以值的 INI 文本调用 `rules_set`（0.1.0 未实现：返回 `Unsupported`）；`get` 读到本层之前处理过的值。触发器、动作、变量、修饰器、`find` 和其他引用的读写返回 `Unsupported`。
 - 写入函数：`set`、`modify`、`unmodify`、`rules_set`、`var_set`、`trigger_create`、`trigger_remove`、`trigger_bind`、`trigger_unbind`、`action`、`send_notify`、`order`、`ini_register`。
@@ -467,7 +467,7 @@ bytes: u32,               // 投递区的字节数
 | 19 | `client_storage_read` | `(key: ptr, key_len, out: ptr, cap: i32, len_out: ptr) -> i32` | 读模块来源的存储，长度（`i32`）写进 `len_out`；没有为 −1 和 `NotFound`（[RFC 10](0001-wasm-extension-modules.md#10-客户端模块)） |
 | 20 | `client_storage_write` | `(key: ptr, key_len, data: ptr, data_len) -> i32` | 写存储；`data_len` 为 0 时删除该键；键 1..64 字节 ASCII，值 ≤ 16 KiB，每个来源 ≤ 256 个键、键和值合计 ≤ 256 KiB；超出为 `Refused`，存储不变 |
 | 21 | `client_status` | `(ptr, len) -> i32` | 注册、替换或移除本来源的一个战场状态模板，内容是它的 INI 段的键，`Name=` 在最前（[状态模板](../wasm-modules/status-templates.md)）。同名模板替换旧的；没有 `ElementN=` 的移除它。键无法解析、名字找不到或超出限制时返回 `Refused` 并记录原因；不是 UTF-8 的文本是无效参数。0.2.0 之前没有 |
-| 22 | `client_budget_left` | `() -> i32` | 为兼容而保留的导入，在 `client_init`、`client_on_start`、`client_on_events`、`client_on_render` 等所有客户端回调中直接返回 `i32::MAX`；不计费或扣除运算，不检查余量，不会失败，也不要求事件处理为渲染帧预留额度。旧运算计数语义由 RFC 15.4 取代。0.6.3 之前没有 |
+| 22 | `client_budget_left` | `() -> i32` | 扣除本次调用的 50 次运算费用后，当前调用剩余的运算次数（余量不足则触发故障，上限钳制为 `i32::MAX`）。在 `client_init` 与 `client_on_start` 中报告一次性预算余量，在 `client_on_events` 与 `client_on_render` 中报告整个渲染帧共享预算的余量（事件处理需为 `client_on_render` 留出余量）；不会失败，直接返回值，没有状态。0.6.3 之前没有 |
 | 23 | `client_rules_get` | `(sec: ptr, sec_len, key: ptr, key_len, out: ptr, cap: i32, len_out: ptr) -> i32` | 从当前对局合并规则中读取 `[sec] key=` 的原始 INI 字符串（无模拟模块和读档后均可用）。提前校验 `out..out+cap` 边界；长度（`i32`）写进 `len_out`，缺失为 −1 和 `NotFound`，受屏蔽的地图场景/脚本/小队/基地规划/内嵌包段或键为 −1 和 `Refused`，`client_init` 中或对局无合并规则文本时为 −1 和 `Unsupported`（均不写 `out`）。0.6.6 之前没有 |
 
 `client_init` 中只可用 `client_lookup`、`client_name_of`、`client_has_kind`、`client_log`、`client_budget_left`。
@@ -1132,7 +1132,7 @@ AI 文档的读写层次见 [RFC 6d](0001-wasm-extension-modules.md#6d-ai)。运
 - **值**：[值类型](#值)。
 - **读写**：`R` 只读；`W` 经 owner 写入；`W(rules)` 仅在 `on_rules` 写入（类型或全局规则上的 `set` 等同 `rules_set`）。版本 1 中类型和全局规则在对局中不可写（[RFC 8](0001-wasm-extension-modules.md#8-修改规则)）。不可写时返回 `Refused`。
 - **客户端**（[RFC 10](0001-wasm-extension-modules.md#10-客户端模块)）：`all` 同模拟；`own` 只对本玩家所属方及其对象，其他为空值和 `Refused`；`seen` 自己的全部，其他所属方中当前能看到的对象按 RFC 10 的限制，其他对象不存在；`sim` 仅模拟，客户端为空值和 `Unsupported`。
-- **视点**属性取决于视点所属方（筛选子句：触发器所属方；搜索：`viewpoint`；客户端：本玩家），直接 `get` 为 `Unsupported`（[RFC 6c](0001-wasm-extension-modules.md#6c-对象属性与修饰器)）；**派生**属性由引擎算出，只读；标为“派生，高”的仍需搜索或射程判定，筛选子句中仍由引擎求值，这只是性能提示，不向 Guest 预算收费。普通与派生属性的读取均不计入 Guest 预算（[RFC 15](0001-wasm-extension-modules.md#15-性能)）。
+- **视点**属性取决于视点所属方（筛选子句：触发器所属方；搜索：`viewpoint`；客户端：本玩家），直接 `get` 为 `Unsupported`（[RFC 6c](0001-wasm-extension-modules.md#6c-对象属性与修饰器)）；**派生**属性由引擎算出，只读；标为“派生，高”的需要搜索或射程判定，在筛选子句中求值时按费用计入所属模块的额度（[RFC 15](0001-wasm-extension-modules.md#15-性能)），其他派生属性的费用与读一个字段相同。
 
 ### 7.1 对象
 
@@ -1305,7 +1305,7 @@ Phobos 键为 `—` 的属性随模块功能开启（[RFC 14](0001-wasm-extensio
 | `BotSeat` | int | R | sim | preview | 0.6.10：座位的 `raw_slot_index`（玩家看到的是座位号 + 1），机器人停止后不变；没有机器人时为 −1 |
 | `BotFile` | string | R | sim | preview | 0.6.10：机器人的文件名，与启动信息一致。没有机器人时返回 `NotFound`；槽位尚未保存文件名的旧存档中返回 `Unsupported` |
 | `BotDigest` | string | R | sim | preview | 0.6.10：机器人字节的 SHA-256，64 位小写十六进制。没有机器人时返回 `NotFound` |
-| `BotFrameOps` | int | R | sim | preview | 0.6.10：为兼容保留的旧运算次数字段。当前引擎始终返回 0，不做逐帧 Guest 运算计量，也没有剩余额度；原先上一次成功完成 `on_frame` 的计数语义由 RFC 15.4 取代 |
+| `BotFrameOps` | int | R | sim | preview | 0.6.10：机器人上一次成功完成的 `on_frame` 所用的运算次数，来自各运行时计数一致的加载期计量器；第一帧之前和没有机器人时为 0 |
 
 ### 7.6 格子
 

@@ -4,8 +4,8 @@
 //! every section that carries one of its keys (`IniKey`), each in
 //! registration order, read from the merged rules text after every layer.
 //! They go to `on_events` with the handler's dispatch key, outside the
-//! per-frame record limits, and the start records are delivered before
-//! `on_scenario_start`. They are not limited by an operation allowance.
+//! per-frame record limits, and count against `on_scenario_start`'s
+//! one-time budget.
 
 use super::{SimExtRuntime, ext_slots};
 use vera20k_wasm_ext::triggers::{EVENT_INI_ENTRY, EVENT_INI_KEY};
@@ -126,7 +126,6 @@ fn ini_start_records(
     records
 }
 
-/// Hands module `index` its start records to the active simulation.
 pub(crate) trait SimExtIniStart {
     fn deliver_ini_start_records(
         &mut self,
@@ -134,23 +133,25 @@ pub(crate) trait SimExtIniStart {
         overlay_registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
         index: usize,
-    ) -> Result<(), Fault>;
+        budget: u64,
+    ) -> Result<u64, Fault>;
 }
 
 impl SimExtIniStart for Simulation {
-    /// Hands module `index` its start records in capacity-sized batches.
-    /// Returns a fault if a batch cannot be delivered.
+    /// Hands module `index` its start records; returns the operations they
+    /// used, which `on_scenario_start`'s one-time budget then lacks.
     fn deliver_ini_start_records(
         &mut self,
         rules: &RuleSet,
         overlay_registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
         index: usize,
-    ) -> Result<(), Fault> {
+        budget: u64,
+    ) -> Result<u64, Fault> {
         let frame = self.session().binary_frame();
         let records = ini_start_records(self.ext_modules_mut(), frame, rules, index);
         if records.is_empty() {
-            return Ok(());
+            return Ok(0);
         }
         let capacity = ext_slots(self.ext_modules())[index].module.batch_capacity();
         if capacity == 0 {
@@ -159,17 +160,20 @@ impl SimExtIniStart for Simulation {
                 records.len()
             )));
         }
+        let mut used = 0u64;
         for batch in records.chunks(capacity) {
-            self.with_ext_module(
+            let left = budget.checked_sub(used).filter(|&left| left > 0);
+            let Some(left) = left else {
+                return Err(Fault::Budget);
+            };
+            used += self.with_ext_module(
                 rules,
                 overlay_registry,
                 frame_effects,
                 index,
-                |module: &mut SimModule, host| {
-                    module.deliver(batch, u64::MAX, host).map(|_| ())
-                },
+                |module: &mut SimModule, host| module.deliver(batch, left, host),
             )?;
         }
-        Ok(())
+        Ok(used)
     }
 }

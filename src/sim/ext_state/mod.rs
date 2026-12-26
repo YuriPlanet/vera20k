@@ -985,11 +985,6 @@ impl ExtModules {
         self.log.push(line);
     }
 
-    /// Read retained notification lines without changing the queue.
-    pub fn diagnostic_log_lines(&self) -> &[String] {
-        &self.log
-    }
-
     pub fn take_log(&mut self) -> Vec<String> {
         std::mem::take(&mut self.log)
     }

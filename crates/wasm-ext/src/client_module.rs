@@ -20,10 +20,12 @@
 //!   canonical: client modules share its one implementation with the
 //!   simulation, the cost is a compare and select per float result, and
 //!   only presentation reads a client module's floats.
-//! - **Performance.** There is no operation or wall-clock allowance. A trap or
-//!   invalid argument is a [`Fault`]: the caller disables this client module
-//!   and tells its player. Performance and responsiveness are the developer's
-//!   responsibility.
+//! - **Budget.** `client_on_events` and `client_on_render` of one render
+//!   frame share the budget the module was loaded with, at most
+//!   [`CLIENT_FRAME_BUDGET`]; `client_init` and `client_on_start`
+//!   each get [`CLIENT_ONE_TIME_BUDGET`]. Running out, a trap or an invalid
+//!   argument is a [`Fault`]: the caller disables the module on this machine
+//!   and tells its player (RFC 3, "Failures").
 
 use std::ptr::NonNull;
 use std::sync::Arc;
@@ -32,7 +34,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use wasmparser::ValType;
 
 use crate::client::{
-    CLIENT_DELIVERY_MIN, CLIENT_FRAME_EVENTS,
+    CLIENT_DELIVERY_MIN, CLIENT_FRAME_BUDGET, CLIENT_FRAME_EVENTS, CLIENT_ONE_TIME_BUDGET,
     ClientEvent, ClientEventRecord, ClientHost,
 };
 use crate::host::Ctx;
@@ -79,6 +81,10 @@ pub struct ClientModuleOn<R> {
     /// `vera.delivery`, checked against memory at load; present whenever
     /// `client_on_events` is.
     delivery: Option<Delivery>,
+    /// Operations each render frame: [`CLIENT_FRAME_BUDGET`] at most.
+    budget: u64,
+    /// Operations left in this render frame.
+    frame_budget: u64,
     /// Events still deliverable in this render frame.
     frame_events: usize,
 }
@@ -108,7 +114,8 @@ impl<R: Runtime> ClientModuleOn<R> {
     /// Checks imports (only `vera:client@1.0`), exports, memory and the
     /// custom sections, rewrites and instantiates the module; does not run
     /// code. `limits` is the module source's ([`Limits::MAP`] or
-    /// [`Limits::MOD`]). The legacy `budget` argument is accepted and ignored.
+    /// [`Limits::MOD`]); `budget` its operations per render frame, lowered
+    /// to [`CLIENT_FRAME_BUDGET`].
     pub fn load(bytes: &[u8], limits: Limits, budget: u64) -> Result<Self, LoadError> {
         module::check(bytes, World::Client)?;
         let sections = Sections::read(bytes).map_err(LoadError::Invalid)?;
@@ -131,11 +138,13 @@ impl<R: Runtime> ClientModuleOn<R> {
             rt.memory_len(),
         )
         .map_err(LoadError::Invalid)?;
-        let _ = budget; // Wire-compatible load argument; work is not charged.
+        let budget = budget.min(CLIENT_FRAME_BUDGET);
         Ok(Self {
             rt,
             exports,
             delivery,
+            budget,
+            frame_budget: budget,
             frame_events: CLIENT_FRAME_EVENTS,
         })
     }
@@ -148,13 +157,15 @@ impl<R: Runtime> ClientModuleOn<R> {
             .any(|(export, has)| has && export.name() == name)
     }
 
-    /// Resets the per-frame event count ([`CLIENT_FRAME_EVENTS`]). Module
-    /// work is unlimited; performance belongs to its developer.
+    /// Resets the render frame's budget (the one it was loaded with) and
+    /// event count ([`CLIENT_FRAME_EVENTS`]).
     pub fn begin_frame(&mut self) {
+        self.frame_budget = self.budget;
         self.frame_events = CLIENT_FRAME_EVENTS;
     }
 
-    /// `client_init`, once before any other call. Only `client_lookup`, `client_name_of`,
+    /// `client_init`, once before any other call, with
+    /// [`CLIENT_ONE_TIME_BUDGET`]. Only `client_lookup`, `client_name_of`,
     /// `client_has_kind`, `client_log` and `client_budget_left` work there
     /// (appendix 2.1).
     pub fn init(&mut self, host: &mut dyn ClientHost) -> Result<(), Fault> {
@@ -162,7 +173,8 @@ impl<R: Runtime> ClientModuleOn<R> {
     }
 
     /// `client_on_start`, once after the match interface is built (and,
-    /// for a rejoining player, after catch-up). No work allowance applies.
+    /// for a rejoining player, after catch-up), with
+    /// [`CLIENT_ONE_TIME_BUDGET`].
     pub fn start(&mut self, host: &mut dyn ClientHost) -> Result<(), Fault> {
         self.one_time(ClientExport::Start, host)
     }
@@ -173,7 +185,7 @@ impl<R: Runtime> ClientModuleOn<R> {
     /// [`ClientEventRecord`]s first, then each event's `data` (a `Notify`'s
     /// bytes, a `SimEvent`'s 120-byte `EventRecord`) 8-byte aligned, which
     /// the record's `data`/`data_len` point at. As many calls as the area
-    /// needs. Events past the frame's
+    /// needs, all on the frame's budget. Events past the frame's
     /// [`CLIENT_FRAME_EVENTS`] are dropped; without the export nothing is
     /// called.
     pub fn events(
@@ -206,13 +218,14 @@ impl<R: Runtime> ClientModuleOn<R> {
         self.rt.read_memory(offset, buf)
     }
 
-    /// `client_on_render(dt, alpha)`; work is not quota-limited.
+    /// `client_on_render(dt, alpha)` on what is left of the frame's budget.
     pub fn render(&mut self, host: &mut dyn ClientHost, dt: f32, alpha: f32) -> Result<(), Fault> {
         self.frame_call(ClientExport::Render, host, &[Arg::F32(dt), Arg::F32(alpha)])
     }
 
     fn one_time(&mut self, export: ClientExport, host: &mut dyn ClientHost) -> Result<(), Fault> {
-        self.run(export, host, &[], 0).map(|_| ())
+        self.run(export, host, &[], CLIENT_ONE_TIME_BUDGET)
+            .map(|_| ())
     }
 
     /// A call on the render frame's budget, which it then has used.
@@ -222,7 +235,8 @@ impl<R: Runtime> ClientModuleOn<R> {
         host: &mut dyn ClientHost,
         args: &[Arg],
     ) -> Result<(), Fault> {
-        self.run(export, host, args, 0)?;
+        let used = self.run(export, host, args, self.frame_budget)?;
+        self.frame_budget = self.frame_budget.saturating_sub(used);
         Ok(())
     }
 
@@ -247,13 +261,12 @@ impl<R: Runtime> ClientModuleOn<R> {
             ctx.client = Some(host);
             ctx.client_init = export == ClientExport::Init;
         });
-        let _ = budget;
-        let result = invoke(&mut self.rt, export.name(), args);
+        let result = invoke(&mut self.rt, export.name(), args, budget);
         self.rt.with_ctx(|ctx| {
             ctx.client = None;
             ctx.client_init = false;
         });
-        result.map(|_| 0)
+        result
     }
 }
 

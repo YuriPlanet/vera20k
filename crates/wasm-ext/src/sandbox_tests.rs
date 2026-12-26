@@ -124,7 +124,7 @@ fn a_module_reaches_the_game_only_through_the_host() {
     let used = module
         .call(Export::Frame, 100_000, &mut host)
         .expect("call succeeds");
-    assert_eq!(used, 0);
+    assert!(used > 0);
     assert_eq!(host.vars, vec![(0, 3, 37)]);
     assert_eq!(host.logs, vec!["hello".to_owned()]);
     assert_eq!(host.actions.len(), 1);
@@ -134,22 +134,20 @@ fn a_module_reaches_the_game_only_through_the_host() {
 }
 
 #[test]
-fn instructions_are_not_metered_and_a_finite_loop_finishes_even_below_legacy_allowances() {
+fn a_budget_stops_an_endless_loop_at_the_same_operation_every_time() {
     let wat = r#"(module (memory (export "memory") 1)
-      (global $remaining (mut i32) (i32.const 4096))
-      (func (export "on_frame")
-        (loop $l
-          (global.set $remaining (i32.sub (global.get $remaining) (i32.const 1)))
-          (br_if $l (i32.gt_s (global.get $remaining) (i32.const 0))))))"#;
-    let mut module = load(wat).expect("module loads");
-    for budget in [0, 1, 10_000] {
-        assert_eq!(module.call(Export::Frame, budget, &mut Recorder::default()), Ok(0));
-        assert_eq!(module.globals(), &[0]);
-        module.memory();
-        // The same initialized module runs repeatedly; reload to exercise the
-        // finite-loop path from a fresh store on each old allowance.
-        module = load(wat).expect("module loads");
+      (func (export "on_frame") (loop $l (i32.store (i32.const 0) (i32.add (i32.load (i32.const 0)) (i32.const 1))) (br $l))))"#;
+    let mut counts = Vec::new();
+    for _ in 0..2 {
+        let mut module = load(wat).expect("module loads");
+        assert_eq!(
+            module.call(Export::Frame, 10_000, &mut Recorder::default()),
+            Err(Fault::Budget)
+        );
+        counts.push(module.memory()[..4].to_vec());
     }
+    assert_eq!(counts[0], counts[1]);
+    assert_ne!(counts[0], vec![0, 0, 0, 0]);
 }
 
 #[test]
@@ -239,11 +237,15 @@ fn get_many_meters_property_reads_with_no_references() {
           (i32.const 256) (i32.const 260)))))"#;
     let mut module = load(wat).expect("module loads");
     let mut host = Recorder::default();
-    for budget in [0, 1, 100, 1_000] {
-        module.call(Export::Frame, budget, &mut host)
-            .expect("the empty batch returns without scanning");
-        assert_eq!(i32_at(&module.memory(), 260), 0);
-    }
+    assert_eq!(
+        module.call(Export::Frame, 100, &mut host),
+        Err(Fault::Budget)
+    );
+    assert_eq!(i32_at(&module.memory(), 260), 1);
+    module
+        .call(Export::Frame, 1_000, &mut host)
+        .expect("call succeeds");
+    assert_eq!(i32_at(&module.memory(), 260), 0);
 }
 
 #[test]
@@ -297,7 +299,7 @@ fn find_pages_by_sort_key_and_a_zero_capacity_query_scans_nothing() {
 }
 
 #[test]
-fn find_fully_examines_a_large_page_even_below_legacy_budgets() {
+fn find_examines_no_more_than_the_budget_pays_for() {
     let wat = r#"(module
       (import "vera:sim@1.0" "find" (func $find (param i32 i32 i32 i32 i32) (result i32)))
       (memory (export "memory") 1)
@@ -309,52 +311,40 @@ fn find_fully_examines_a_large_page_even_below_legacy_budgets() {
         .call(Export::Frame, 100_000, &mut host)
         .expect("call succeeds");
     assert_eq!(host.scanned, 5);
-    assert_eq!(spent, 0);
-    for budget in [0, 1, 2 * crate::SCAN_COST] {
-        let mut page = Recorder::default();
-        assert_eq!(module.call(Export::Frame, budget, &mut page), Ok(0));
-        assert_eq!(page.scanned, 5);
-    }
+    let scans = 5 * (crate::SCAN_COST + crate::ENTRY_COST);
+    let mut short = Recorder::default();
+    // Enough for the call and two of the five candidates.
+    let budget = spent - scans + 2 * crate::SCAN_COST;
+    assert!(matches!(
+        module.call(Export::Frame, budget, &mut short),
+        Err(Fault::Budget)
+    ));
+    assert_eq!(short.scanned, 2);
 }
 
 #[test]
 fn a_scan_limit_pages_instead_of_stopping_the_module() {
+    // Sixteen clauses, so a candidate costs 98: half of 580 pays for two.
     let wat = r#"(module
       (import "vera:sim@1.0" "find" (func $find (param i32 i32 i32 i32 i32) (result i32)))
       (memory (export "memory") 1)
-      (func (export "on_frame") (local $i i32) (local $cursor i64)
-        ;; A module requesting a second continuation from its returned cursor
-        ;; uses its own memory; no host test hook changes its state.
-        (local.set $cursor (i64.load (i32.const 48)))
-        (if (i64.eqz (local.get $cursor))
-          (then (i32.store (i32.const 56) (i32.const 16))
-            (block $done (loop $clause
-              (br_if $done (i32.ge_u (local.get $i) (i32.const 16)))
-              (i32.store8 (i32.add (i32.const 64) (i32.shl (local.get $i) (i32.const 4))) (i32.const 3))
-              (local.set $i (i32.add (local.get $i) (i32.const 1)))
-              (br $clause)))))
+      (func (export "on_frame") (local $i i32)
+        (i32.store (i32.const 56) (i32.const 16))
+        (block $done (loop $clause
+          (br_if $done (i32.ge_u (local.get $i) (i32.const 16)))
+          (i32.store8 (i32.add (i32.const 64) (i32.shl (local.get $i) (i32.const 4))) (i32.const 3))
+          (local.set $i (i32.add (local.get $i) (i32.const 1)))
+          (br $clause)))
         (drop (call $find (i32.const 0) (i32.const 320) (i32.const 400) (i32.const 5) (i32.const 512)))
         (i64.store (i32.const 48) (i64.load (i32.const 520)))))"#;
     let mut module = load(wat).expect("module loads");
     let mut host = Recorder::default();
-    // With no fuel a page fits all five matches. The cursor still advances,
-    // the next two pages return the same full slice, and the final key + 1
-    // is what the caller reuses to continue.
-    // One call obtains the complete page; a caller then resumes from the
-    // returned cursor (51) in a fresh query, as the WASM module itself does.
-    let mut cursor: Option<i64> = None;
-    for _ in 0..2 {
-        let after = cursor.unwrap_or(0);
-        module.call(Export::Frame, 0, &mut host).expect("search runs");
-        assert_eq!(i64_at(&module.memory(), 48), if after == 0 { 51 } else { 0 });
-        assert_eq!(i32_at(&module.memory(), 512), if after == 0 { 5 } else { 0 });
-        let next = i64_at(&module.memory(), 520);
-        if after == 0 {
-            assert_eq!(next, 51);
-        } else {
-            assert_eq!(next, 0);
-        }
-        cursor = Some(next);
+    for (count, next) in [(2, 30), (2, 50), (1, 0)] {
+        module
+            .call(Export::Frame, 580, &mut host)
+            .expect("a page fits a call");
+        assert_eq!(i32_at(&module.memory(), 512), count);
+        assert_eq!(i64_at(&module.memory(), 520), next);
     }
 }
 
@@ -463,8 +453,11 @@ fn budget_left_reports_remaining_operations_and_stops_when_exhausted() {
     let init_used = module
         .call(Export::Init, init_budget, &mut host)
         .expect("vera_init runs");
-    assert_eq!(i32_at(&module.memory(), 0), i32::MAX);
-    assert_eq!(init_used, 0, "the legacy budget parameter does not meter init");
+    assert_eq!(
+        i32_at(&module.memory(), 0) as u64,
+        init_budget - init_used,
+        "vera_init observes its remaining one-time budget"
+    );
 
     let frame_budget = 10_000u64;
     let frame_used = module
@@ -472,9 +465,8 @@ fn budget_left_reports_remaining_operations_and_stops_when_exhausted() {
         .expect("on_frame runs");
     let first = i32_at(&module.memory(), 4) as u64;
     let second = i32_at(&module.memory(), 8) as u64;
-    assert_eq!(first, u64::from(i32::MAX as u32));
-    assert_eq!(second, u64::from(i32::MAX as u32));
-    assert_eq!(frame_used, 0);
+    assert_eq!(first - second, crate::HOST_CALL_COST);
+    assert_eq!(second, frame_budget - frame_used);
 
     // Budgets above i32::MAX clamp cleanly instead of wrapping negative.
     let huge = u64::from(i32::MAX as u32) + 10_000;
@@ -483,11 +475,11 @@ fn budget_left_reports_remaining_operations_and_stops_when_exhausted() {
         .expect("huge budget runs");
     assert_eq!(i32_at(&module.memory(), 4), i32::MAX);
 
-    // A legacy caller passing any allowance still cannot disable the module.
-    for budget in [0, frame_used.saturating_sub(1)] {
-        module.call(Export::Frame, budget, &mut host).expect("still runs");
-        assert_eq!(i32_at(&module.memory(), 4), i32::MAX);
-    }
+    // Exhausting the budget inside budget_left itself faults deterministically.
+    assert_eq!(
+        module.call(Export::Frame, frame_used - 1, &mut host),
+        Err(Fault::Budget)
+    );
 }
 
 /// `CreateProjectile` hands the host the `ProjectileSpec` `extra` points at,

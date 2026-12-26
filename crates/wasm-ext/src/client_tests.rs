@@ -366,38 +366,39 @@ const RENDER: &str = r#"
 "#;
 
 #[test]
-fn render_takes_floats_without_a_host_work_limit() {
+fn render_takes_floats_and_shares_the_frame_budget() {
     let mut module = load(RENDER).expect("module loads");
     let mut host = Fake::default();
     module.begin_frame();
+    // About 60,000 of the frame's 100,000 operations.
     module
         .render(&mut host, 12_000.0, 0.25)
         .expect("render runs");
     assert_eq!(host.sets, vec![(0, 0, 250)]);
-    module.render(&mut host, 12_000.0, 0.5).expect("same frame still runs");
-    assert_eq!(host.sets.last(), Some(&(0, 0, 500)));
-    // A smaller/dt loop count also completes on any CPU, even across render
-    // frames, without resetting a quota or resampling a frame.
-    for _ in 0..3 { module.render(&mut host, 3_008.0, 0.75).expect("finite loop finishes"); }
-    assert_eq!(host.sets.last(), Some(&(0, 0, 750)));
+    assert_eq!(module.render(&mut host, 12_000.0, 0.5), Err(Fault::Budget));
     module.begin_frame();
-    module.render(&mut host, 0.0, 1.0).expect("zero dt still renders");
+    module
+        .render(&mut host, 12_000.0, 0.75)
+        .expect("a new frame has a new budget");
+    module.begin_frame();
+    assert_eq!(module.render(&mut host, 1.0e9, 0.0), Err(Fault::Budget));
 }
 
 #[test]
-fn render_has_no_implicit_work_budget_across_frames() {
-    // Same work across three consecutive frames, with multiple limits: no
-    // implicit frame quota interrupts the callback at any of them.
+fn render_frame_budget_is_the_loaded_one_at_most_the_ceiling() {
     let bytes = wat::parse_str(RENDER).expect("test WAT parses");
     let mut host = Fake::default();
-    for budget in [0, CLIENT_FRAME_BUDGET, u64::MAX] {
-        let mut module = ClientModule::load(&bytes, Limits::MOD, budget).expect("module loads");
-        module.begin_frame();
-        for value in [0.25, 0.5, 0.75] {
-            module.render(&mut host, 3_008.0, value).expect("the finite render runs");
-        }
-        assert_eq!(host.sets.last(), Some(&(0, 0, 750)));
-    }
+    // About 400,000 operations: past a map's default, within the ceiling.
+    let mut module =
+        ClientModule::load(&bytes, Limits::MOD, CLIENT_FRAME_BUDGET).expect("module loads");
+    module.begin_frame();
+    module
+        .render(&mut host, 80_000.0, 0.0)
+        .expect("the mod's budget covers it");
+    // About 600,000: a larger budget is lowered to the ceiling.
+    let mut module = ClientModule::load(&bytes, Limits::MOD, u64::MAX).expect("module loads");
+    module.begin_frame();
+    assert_eq!(module.render(&mut host, 120_000.0, 0.0), Err(Fault::Budget));
 }
 
 const IMPORTS: &str = r#"
@@ -529,7 +530,7 @@ fn decorations_markers_and_status_templates_reach_the_host() {
 }
 
 #[test]
-fn client_budget_left_is_legacy_compatibility_without_a_work_cap() {
+fn client_budget_left_works_in_init_and_tracks_shared_render_frame_budget() {
     let sim_only = r#"(module (import "vera:client@1.0" "budget_left" (func (result i32))))"#;
     assert!(load(sim_only).is_err());
     let client_only =
@@ -553,8 +554,9 @@ fn client_budget_left_is_legacy_compatibility_without_a_work_cap() {
     let mut host = Fake::default();
 
     module.init(&mut host).expect("client_init runs");
-    let init_left = memory_i32(&module, 0);
-    assert_eq!(init_left, i32::MAX, "a legacy limit does not meter init");
+    let init_left = memory_i32(&module, 0) as u64;
+    assert!(init_left < crate::client::CLIENT_ONE_TIME_BUDGET);
+    assert!(init_left > crate::client::CLIENT_ONE_TIME_BUDGET - 200);
 
     module.begin_frame();
     let event = ClientEvent {
@@ -570,10 +572,9 @@ fn client_budget_left_is_legacy_compatibility_without_a_work_cap() {
 
     let after_events = memory_i32(&module, 4) as u64;
     let after_render = memory_i32(&module, 8) as u64;
-    // A supplied budget cannot disable callbacks or create a per-CPU quota.
-    assert_eq!(after_events, i32::MAX as u64);
-    assert_eq!(after_render, i32::MAX as u64);
-    let _ = frame_budget;
+    assert!(after_events < frame_budget);
+    assert!(after_render < after_events);
+    assert_eq!(after_events - after_render, crate::HOST_CALL_COST + 4);
 }
 
 #[test]
@@ -663,10 +664,11 @@ fn client_rules_get_reads_rules_enforces_init_bounds_truncation_and_budget() {
     let mut buf = [0u8; 6];
     assert!(module.read_memory(210, &mut buf));
     assert_eq!(&buf, b"GAWEAP");
-    // Reading rules is not a budgeted privilege. Both observations report
-    // an unlimited capacity while read content and validation stay exact.
-    assert_eq!(memory_i32(&module, 16), i32::MAX);
-    assert_eq!(memory_i32(&module, 20), i32::MAX);
+    // Budget charged: 50 (rules_get) + 4 (sec) + 12 (key) + 6 (val) + 50 (second budget_left) + ops
+    let before = memory_i32(&module, 16) as u64;
+    let after = memory_i32(&module, 20) as u64;
+    assert!(before > after);
+    assert!(before - after >= crate::HOST_CALL_COST * 2 + 4 + 12 + 6);
 
     // 2) Truncated (out untouched)
     assert_eq!(memory_i32(&module, 24), Status::Ok as i32);

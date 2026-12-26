@@ -134,17 +134,25 @@ impl SimExtMessages for Simulation {
         let mut delivered = 0;
         let mut result = Ok(());
         for message in &queue {
+            let slot = &mut ext_slots_mut(self.ext_modules_mut())[index];
+            if delivered > 0 && !slot.may_start_call(frame) {
+                break;
+            }
+            let budget = slot.frame_budget;
             delivered += 1;
-            match self.with_ext_module(
+            let used = self.with_ext_module(
                 rules,
                 overlay_registry,
                 frame_effects,
                 index,
                 |module: &mut SimModule, host| {
-                    module.deliver_message(message.sender, &message.data, 0, host)
+                    module.deliver_message(message.sender, &message.data, budget, host)
                 },
-            ) {
-                Ok(_) => {}
+            );
+            match used {
+                Ok(used) => {
+                    ext_slots_mut(self.ext_modules_mut())[index].charge_frame_ops(frame, used)
+                }
                 Err(fault) => {
                     result = Err(fault);
                     break;

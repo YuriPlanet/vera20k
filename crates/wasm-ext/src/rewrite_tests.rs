@@ -145,21 +145,24 @@ fn float_results_are_canonical_nans() {
 }
 
 #[test]
-fn finite_loop_is_not_stopped_at_a_legacy_fuel_boundary() {
-    // A finite loop produces the same state regardless of the former
-    // numerical allowance; the rewrite neither charges nor traps on it.
+fn a_budget_stops_at_the_charged_block() {
+    // Counts loop iterations in a global until the budget runs out; each
+    // budget below stops it at a different iteration.
     let wat = r#"(module (memory (export "memory") 1)
       (global $n (mut i64) (i64.const 0))
       (func (export "on_frame")
         (loop $l
           (global.set $n (i64.add (global.get $n) (i64.const 1)))
-          (br_if $l (i64.lt_u (global.get $n) (i64.const 1_200))))))"#;
+          (br $l))))"#;
     for budget in [1, 7, 8, 1_000, 12_345] {
         let outcome = run(wat, &[budget]);
-        assert_eq!(outcome.results, vec![Ok(0)]);
-        assert_eq!(outcome.globals, vec![1_200]);
-        assert_eq!(&outcome.memory[..8], &0u64.to_le_bytes());
+        assert_eq!(outcome.results, vec![Err(Fault::Budget)]);
     }
+    // Entry charges the `loop` instruction; each iteration is one block of
+    // five instructions, charged before it runs.
+    let outcome = run(wat, &[1 + 5 * 1_200]);
+    assert_eq!(outcome.results, vec![Err(Fault::Budget)]);
+    assert_eq!(outcome.globals, vec![1_200]);
 }
 
 #[test]
@@ -229,7 +232,7 @@ fn a_trap_detail_is_capped_after_the_raw_error() {
 }
 
 #[test]
-fn host_calls_do_not_spend_a_finite_allowance() {
+fn host_calls_spend_the_same_budget() {
     let wat = r#"(module
       (import "vera:sim@1.0" "frame" (func $frame (result i32)))
       (import "vera:sim@1.0" "random" (func $random (param i32 i32 i32) (result i32)))
@@ -249,29 +252,27 @@ fn host_calls_do_not_spend_a_finite_allowance() {
           (br_if $l (i32.lt_u (local.tee $i (i32.add (local.get $i) (i32.const 1)))
                               (i32.const 5))))
         (drop (call $var_set (i64.const 0) (i32.const 1) (i64.load (i32.const 72))))))"#;
-    // Calls execute every step, irrespective of an old allowance value.
-    let full = run(wat, &[100_000]);
-    assert_eq!(*full.results[0].as_ref().expect("call completes"), 0);
-    for budget in [0, 1, 37] {
-        let limited = run(wat, &[budget]);
-        assert_eq!(limited.results, full.results);
-        assert_eq!(limited.calls.0, full.calls.0);
-        assert_eq!(limited.memory, full.memory);
-    }
+    // Enough, then too little for the last calls.
+    let enough = run(wat, &[100_000]);
+    let used = *enough.results[0].as_ref().expect("enough budget");
+    let short = run(wat, &[used - 1]);
+    assert_eq!(short.results, vec![Err(Fault::Budget)]);
+    assert!(short.calls.0.len() < enough.calls.0.len());
 }
 
 #[test]
-fn bulk_memory_is_not_capped_by_legacy_fuel() {
+fn bulk_memory_is_charged_by_length() {
     let wat = r#"(module (memory (export "memory") 2)
       (func (export "on_frame")
         (memory.fill (i32.const 0) (i32.const 7) (i32.const 65536))
         (memory.copy (i32.const 65536) (i32.const 0) (i32.const 4096))))"#;
-    for budget in [0, 1, 8_000, 1_000_000] {
-        let outcome = run(wat, &[budget]);
-        assert_eq!(*outcome.results[0].as_ref().expect("bulk memory completes"), 0);
-        assert!(outcome.memory[..65_536].iter().all(|&b| b == 7));
-        assert!(outcome.memory[65_536..65_536 + 4_096].iter().all(|&b| b == 7));
-    }
+    let enough = run(wat, &[1_000_000]);
+    // 65,536 / 8 + 4,096 / 8 plus the instructions.
+    let used = *enough.results[0].as_ref().expect("enough budget");
+    assert!(used > 8_192 + 512, "{used}");
+    let short = run(wat, &[8_000]);
+    assert_eq!(short.results, vec![Err(Fault::Budget)]);
+    assert!(short.memory.iter().all(|b| *b == 0));
 }
 
 #[test]

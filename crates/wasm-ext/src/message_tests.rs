@@ -264,7 +264,7 @@ fn a_message_reaches_on_message_through_the_delivery_area() {
     let used = module
         .deliver_message(sender, &data, 100_000, &mut Notifier::default())
         .expect("message delivered");
-    assert_eq!(used, 0);
+    assert!(used > 0);
     assert_eq!(mem_i64(&module, 0), sender);
     assert_eq!(mem_i32(&module, 8), 96);
     let mut ends = [0u8; 2];

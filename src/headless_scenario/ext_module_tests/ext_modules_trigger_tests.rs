@@ -204,7 +204,7 @@ fn a_hit_fires_the_bound_trigger_and_on_events_gets_its_record() {
 
 #[test]
 #[ignore = "slow; CI runs it"]
-fn expensive_events_do_not_suppress_the_worthwhile_frame_work() {
+fn on_frame_has_a_whole_budget_after_events_spend_from_it() {
     let line = "Frame work ".repeat(64);
     let on_frame = format!(
         r#"(import "vera:sim@1.0" "log" (func $log (param i32 i32)))
@@ -222,10 +222,14 @@ fn expensive_events_do_not_suppress_the_worthwhile_frame_work() {
     };
     assert_eq!(completed(&scene), 1);
 
-    // Starting from the most expensive observed frame does not defer on_frame:
-    // event work and calls no longer share a capped operation allowance.
+    // The configured cap can pay for on_frame by itself, and what the
+    // damage callback spent does not shorten it.
     let on_frame_cost = scene.sim().ext_modules().last_frame_ops()[0];
-    let _ = on_frame_cost;
+    scene
+        .runtime
+        .simulation
+        .ext_modules_mut()
+        .set_slot_frame_budget_for_test(0, on_frame_cost + 1);
     hit(&mut scene, victim, 10);
     scene.tick();
 
@@ -240,11 +244,23 @@ fn expensive_events_do_not_suppress_the_worthwhile_frame_work() {
 
 #[test]
 #[ignore = "slow; CI runs it"]
-fn an_earlier_expensive_event_does_not_defer_the_area_event() {
+fn a_spent_frame_budget_still_delivers_one_batch() {
     let Some((mut scene, victim)) = bound_scene(&trigger_def(&[])) else {
         return;
     };
     hit(&mut scene, victim, 10);
+    // ProductionAllowed spent the frame's budget before the module phase.
+    let frame = scene.sim().session().binary_frame();
+    let budget = scene
+        .runtime
+        .simulation
+        .ext_modules()
+        .slot_frame_budget_for_test(0);
+    scene
+        .runtime
+        .simulation
+        .ext_modules_mut()
+        .charge_slot_frame_ops_for_test(0, frame, budget);
     scene.tick();
     assert_eq!(received(&scene), 1);
     assert_eq!(scene.sim().ext_modules().status()[0].1, None);

@@ -1,7 +1,7 @@
 //! The `vera:sim@1.0` imports, written once over [`Guest`] and linked into
 //! every runtime by [`for_each_import`]. Each is a thin adapter onto
-//! [`SimHost`]: it checks arguments and access, and copies data in and out
-//! of module memory. Execution is not billed against a work allowance.
+//! [`SimHost`]: it checks arguments, charges the call's budget through the
+//! rewrite's meter, and copies data in and out of module memory.
 //!
 //! The reads both worlds share (`frame`, `log`, `has_kind`, `lookup`,
 //! `name_of`, `get`, `get_many`, `find`, `var_get`) go through [`Reads`],
@@ -12,15 +12,15 @@ use std::ops::Range;
 use std::ptr::NonNull;
 use std::sync::Arc;
 
-use crate::HOST_CALL_COST;
 use crate::decide::ProjectileSpec;
 use crate::sections::Sections;
 use crate::triggers::{ACTION_CREATE_PROJECTILE, ActionDef, NAME_MODULE_ACTION, TriggerDef};
 use crate::{
-    ActionParams, ClientHost, Export, Fault, FindPage, INI_EVENT, INI_KEY, INI_REGISTRY,
-    INI_SECTIONS, Invalid, MAX_NOTIFY_BYTES, MAX_SCAN, NAME_ACTION_KIND, NAME_KINDS,
-    NAME_NOTIFY, NAME_PROPERTY, Order, Query, SimHost, Status, action_kind_id,
-    action_kind_name, ini_name_valid, property_id, property_name,
+    ActionParams, ClientHost, ENTRY_COST, Export, Fault, FindPage, HOST_CALL_COST, INI_EVENT,
+    INI_KEY, INI_REGISTRY, INI_SECTIONS, Invalid, MAX_NOTIFY_BYTES, MAX_SCAN, NAME_ACTION_KIND,
+    NAME_KINDS, NAME_NOTIFY,
+    NAME_PROPERTY, Order, Query, SKIPS_PER_OP, SimHost, Status, action_kind_id, action_kind_name,
+    ini_name_valid, property_id, property_name,
 };
 
 /// What the imports keep per module, beside the runtime's own store data.
@@ -94,6 +94,9 @@ pub(crate) trait Guest {
     fn read_memory(&mut self, offset: usize, buf: &mut [u8]) -> bool;
     /// Copies `bytes` into module memory at `offset`; false out of bounds.
     fn write_memory(&mut self, offset: usize, bytes: &[u8]) -> bool;
+    /// Operations left in the call (the rewrite's meter).
+    fn meter(&mut self) -> u64;
+    fn set_meter(&mut self, ops: u64);
 }
 
 /// An import stopped the module; the reason is in [`Ctx::fault`].
@@ -144,8 +147,10 @@ pub(crate) use for_each_import;
 
 pub(crate) type R<T> = Result<T, Stop>;
 
-/// Host calls do not consume a per-frame allowance.
-fn enter<'a>(g: &'a mut dyn Guest, _extra: u64) -> R<&'a mut dyn SimHost> {
+/// Charges one host call and hands back the host. A host call that runs past
+/// the budget stops the module as a budget fault.
+fn enter<'a>(g: &'a mut dyn Guest, extra: u64) -> R<&'a mut dyn SimHost> {
+    charge(g, HOST_CALL_COST.saturating_add(extra))?;
     host(g)
 }
 
@@ -229,21 +234,31 @@ fn reads<'a>(g: &'a mut dyn Guest) -> R<Reads<'a>> {
         (Some(mut host), _) => Ok(Reads::Sim(unsafe { host.as_mut() })),
         // SAFETY: see `Ctx::client`.
         (None, Some(mut host)) => Ok(Reads::Client(unsafe { host.as_mut() })),
-        (None, None) => Err(fail(
-            g,
-            Invalid("host call requires a simulation or client; no gameplay host is attached".into()),
-        )),
+        (None, None) => Err(fail(g, Invalid("host call outside a module call".into()))),
     }
 }
 
 /// [`enter`] for the reads both worlds share.
-fn enter_reads<'a>(g: &'a mut dyn Guest, _extra: u64) -> R<Reads<'a>> {
+fn enter_reads<'a>(g: &'a mut dyn Guest, extra: u64) -> R<Reads<'a>> {
+    charge(g, HOST_CALL_COST.saturating_add(extra))?;
     reads(g)
 }
 
-/// No automatic per-call or per-frame quota. Keep the seam for local accounting
-/// helpers outside simulation; it does not limit a call or query result.
-pub(crate) fn charge(_g: &mut dyn Guest, _cost: u64) -> R<()> { Ok(()) }
+/// Takes `cost` operations from the call's budget; running out is a budget
+/// fault.
+pub(crate) fn charge(g: &mut dyn Guest, cost: u64) -> R<()> {
+    let left = g.meter();
+    if left < cost {
+        return Err(out_of_budget(g));
+    }
+    g.set_meter(left - cost);
+    Ok(())
+}
+
+pub(crate) fn out_of_budget(g: &mut dyn Guest) -> Stop {
+    g.ctx_mut().fault = Some(Fault::Budget);
+    Stop
+}
 
 pub(crate) fn fail(g: &mut dyn Guest, why: Invalid) -> Stop {
     g.ctx_mut().fault.get_or_insert(Fault::Invalid(why.0));
@@ -365,9 +380,15 @@ pub(crate) fn frame(g: &mut dyn Guest) -> R<i32> {
     Ok(enter_reads(g, 0)?.frame())
 }
 
-/// Legacy `budget_left` / `client_budget_left` remain importable so existing
-/// modules keep loading. No residual quota exists and reads are not charged.
-pub(crate) fn budget_left(_g: &mut dyn Guest) -> R<i32> { Ok(i32::MAX) }
+/// `budget_left` / `client_budget_left`: operations remaining in the running
+/// call after charging this call's own [`HOST_CALL_COST`]. Available in every
+/// export (`vera_init`, `on_rules`, `on_decide`, `client_init`, ...) and reads
+/// the load-time rewrite's meter, so every runtime reports the same count,
+/// clamped to `i32::MAX`.
+pub(crate) fn budget_left(g: &mut dyn Guest) -> R<i32> {
+    charge(g, HOST_CALL_COST)?;
+    Ok(i32::try_from(g.meter()).unwrap_or(i32::MAX))
+}
 
 pub(crate) fn random(g: &mut dyn Guest, lo: i32, hi: i32, out: i32) -> R<i32> {
     if lo > hi {
@@ -601,7 +622,8 @@ pub(crate) fn get_many(
     let props = check_buffer(g, props, m, 4).map_err(|e| fail(g, e))?;
     // A query with no references still validates each property. Without
     // properties there is no need to read or allocate the reference list.
-    charge(g, HOST_CALL_COST)?;
+    let cost = (total.max(m) as u64).saturating_mul(ENTRY_COST);
+    charge(g, HOST_CALL_COST.saturating_add(cost))?;
     let refs: Vec<i64> = if m == 0 {
         Vec::new()
     } else {
@@ -709,15 +731,24 @@ pub(crate) fn find(g: &mut dyn Guest, query: i32, len: i32, out: i32, cap: i32, 
     // A page costs at most half of a whole call, so that a search too long
     // for one call can be paged across calls, and the host examines no more
     // than what is left pays for.
-    // Keep the per-page work bound independent of caller budget or CPU speed.
-    query.max_scan = MAX_SCAN;
+    let scan_cost = query.scan_cost();
+    let page_limit = MAX_SCAN.min(g.ctx().budget / 2 / scan_cost).max(1);
+    query.max_scan = page_limit.min(g.meter() / scan_cost);
     let result = reads(g)?.find(&query, cap);
     let (page, status) = result.map_err(|e| fail(g, e))?;
     if page.found.len() > cap {
         return Err(fail(g, Invalid("host returned more than a page".into())));
     }
-    // A resume cursor still lets large requests continue without one huge
-    // synchronous scan. It is not a fuel-exhaustion fault.
+    if page.resume.is_some() && page.scanned >= query.max_scan && query.max_scan < page_limit {
+        // The budget ended the scan, not the page limit.
+        return Err(out_of_budget(g));
+    }
+    let cost = page
+        .scanned
+        .saturating_mul(scan_cost)
+        .saturating_add(page.skipped / SKIPS_PER_OP)
+        .saturating_add((page.found.len() as u64).saturating_mul(ENTRY_COST));
+    charge(g, cost)?;
     if status != Status::Ok {
         write_result(g, 0, 0)?;
         return Ok(status as i32);
@@ -912,7 +943,8 @@ pub(crate) fn order(g: &mut dyn Guest, house: i64, ptr: i32, len: i32) -> R<i32>
     let range = input_buffer(g, ptr, len)?;
     let unit_bytes = range.len().saturating_sub(Order::HEADER);
     // Charged per order and per unit entry (RFC 6g).
-    charge(g, HOST_CALL_COST)?;
+    let cost = (unit_bytes / size_of::<i64>()).min(Order::MAX_UNITS) as u64 * ENTRY_COST;
+    charge(g, HOST_CALL_COST + cost)?;
     let bytes = read(g, range);
     let order = Order::parse(&bytes).map_err(|e| fail(g, e))?;
     let result = host(g)?.order(house, &order);

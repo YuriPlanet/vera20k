@@ -30,14 +30,28 @@
 //! - The mod's `Api=` and `MapUI=` are read and kept; nothing checks `Api=`
 //!   against a module's import version yet, and `MapUI` waits for phase 2.
 
-use vera20k_wasm_ext::client::Source;
+use vera20k_wasm_ext::client::{CLIENT_FRAME_BUDGET, CLIENT_MAP_FRAME_BUDGET, Source};
 use vera20k_wasm_ext::{
     ActionParams, Export, FindPage, Invalid, NAME_MODULE_EVENT, NAME_STRING, NAME_VARIABLE, Query,
     SimHost, SimModule, Status, property_name,
 };
 
 use super::vars::VarStore;
-use super::{ModuleSource, ONCE_BUDGET};
+use super::{
+    BOT_FRAME_BUDGET, FRAME_BUDGET, MAP_FRAME_BUDGET, MIN_BUDGET, ModuleSource, ONCE_BUDGET,
+    SEAT_BUDGET,
+};
+
+/// A budget key's value: at most `ceiling`; below [`MIN_BUDGET`] it is an
+/// error naming the key.
+fn checked_budget(key: &str, value: i64, ceiling: u64) -> Result<u64, String> {
+    match u64::try_from(value) {
+        Ok(value) if value >= MIN_BUDGET => Ok(value.min(ceiling)),
+        _ => Err(format!(
+            "[VeraWasm] {key}={value} is below {MIN_BUDGET} operations per frame"
+        )),
+    }
+}
 use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::rules::native_processing::{ExtRulesHook, ExtRulesLayer};
 use crate::rules::ruleset::RuleSet;
@@ -106,11 +120,11 @@ impl Default for WasmPolicy {
     fn default() -> Self {
         Self {
             api: None,
-            budget: u64::MAX,
-            map_budget: u64::MAX,
-            seat_budget: u64::MAX,
-            ui_budget: u64::MAX,
-            map_ui_budget: u64::MAX,
+            budget: FRAME_BUDGET,
+            map_budget: MAP_FRAME_BUDGET,
+            seat_budget: SEAT_BUDGET,
+            ui_budget: CLIENT_FRAME_BUDGET,
+            map_ui_budget: CLIENT_MAP_FRAME_BUDGET,
             map_wasm: true,
             controller: false,
             automation_allowed: false,
@@ -119,19 +133,27 @@ impl Default for WasmPolicy {
 }
 
 impl WasmPolicy {
-    /// Reads `[VeraWasm]` from the mod's own `rulesmd.ini`. Legacy budget fields
-    /// and the player argument remain accepted, but never cap or disable AI.
-    pub fn read(mod_rules: &IniFile, _player_budget: u32) -> Result<Self, String> {
+    /// Reads `[VeraWasm]` from the mod's own `rulesmd.ini`; `player_budget`
+    /// (the room's `[VERA] WasmBudget=`, 0 for none) replaces `Budget=`.
+    /// Budgets above the engine ceiling are lowered to it; one below
+    /// [`MIN_BUDGET`] refuses the match (RFC 15.4).
+    pub fn read(mod_rules: &IniFile, player_budget: u32) -> Result<Self, String> {
         let section = mod_rules.section_or_empty("VeraWasm");
-        // Legacy fields stay readable, but are not work ceilings. A player's
-        // or mod's budget setting cannot turn the AI off by being too small.
+        let budget = |key: &str, default: u64, ceiling: u64| -> Result<u64, String> {
+            let value = section.read_int(key, i32::try_from(default).unwrap_or(i32::MAX));
+            checked_budget(key, i64::from(value), ceiling)
+        };
+        let mod_budget = match player_budget {
+            0 => budget("Budget", FRAME_BUDGET, FRAME_BUDGET)?,
+            value => checked_budget("WasmBudget", i64::from(value), FRAME_BUDGET)?,
+        };
         Ok(Self {
             api: section.read_name("Api", 16).map(str::to_owned),
-            budget: u64::MAX,
-            map_budget: u64::MAX,
-            seat_budget: u64::MAX,
-            ui_budget: u64::MAX,
-            map_ui_budget: u64::MAX,
+            budget: mod_budget,
+            map_budget: budget("MapBudget", MAP_FRAME_BUDGET, FRAME_BUDGET)?,
+            seat_budget: budget("SeatBudget", SEAT_BUDGET, SEAT_BUDGET)?,
+            ui_budget: budget("UIBudget", CLIENT_FRAME_BUDGET, CLIENT_FRAME_BUDGET)?,
+            map_ui_budget: budget("MapUIBudget", CLIENT_MAP_FRAME_BUDGET, CLIENT_FRAME_BUDGET)?,
             map_wasm: section.read_bool("MapWasm", true),
             controller: section.read_bool("Controller", false),
             automation_allowed: false,
@@ -140,16 +162,33 @@ impl WasmPolicy {
 
     /// A bot's budget is the same for every bot and no key sets it (RFC
     /// 0001 6j).
-    pub const fn budget_of(&self, _source: ModuleSource) -> u64 { u64::MAX }
+    pub const fn budget_of(&self, source: ModuleSource) -> u64 {
+        match source {
+            ModuleSource::Mod => self.budget,
+            ModuleSource::Map => self.map_budget,
+            ModuleSource::Bot(_) => BOT_FRAME_BUDGET,
+        }
+    }
 
     /// What each claimed seat adds to `source`'s budget: `SeatBudget=`,
     /// nothing for a bot, whose one seat its own budget covers.
-    pub const fn seat_budget_of(&self, _source: ModuleSource) -> u64 { u64::MAX }
+    pub const fn seat_budget_of(&self, source: ModuleSource) -> u64 {
+        match source {
+            ModuleSource::Bot(_) => 0,
+            _ => self.seat_budget,
+        }
+    }
 
     /// The render-frame budget of the `ui.wasm` from `source`.
     /// Player co-pilots always use the standard client frame budget,
     /// independent of mod/map `[VeraWasm]` overrides.
-    pub const fn ui_budget_of(&self, _source: Source) -> u64 { u64::MAX }
+    pub const fn ui_budget_of(&self, source: Source) -> u64 {
+        match source {
+            Source::Mod => self.ui_budget,
+            Source::Map => self.map_ui_budget,
+            Source::Player => CLIENT_FRAME_BUDGET,
+        }
+    }
 }
 
 /// A module loaded for a scenario, initialized during rules processing.
@@ -680,15 +719,19 @@ mod tests {
     }
 
     #[test]
-    fn legacy_ui_budget_keys_accept_values_without_limiting_execution() {
+    fn ui_budgets_default_clamp_and_refuse_like_the_simulation_budgets() {
         let stock = policy("").expect("no keys reads");
-        assert_eq!(stock.ui_budget_of(Source::Mod), u64::MAX);
-        assert_eq!(stock.ui_budget_of(Source::Map), u64::MAX);
-        let set = policy("[VeraWasm]\nUIBudget=300000\nMapUIBudget=900000\n").expect("legacy keys parse");
-        assert_eq!((set.ui_budget, set.map_ui_budget), (u64::MAX, u64::MAX));
-        let low = policy("[VeraWasm]\nUIBudget=0\nMapUIBudget=0\n").expect("low legacy keys do not refuse");
-        assert_eq!((low.ui_budget, low.map_ui_budget), (u64::MAX, u64::MAX));
+        assert_eq!(stock.ui_budget_of(Source::Mod), CLIENT_FRAME_BUDGET);
+        assert_eq!(stock.ui_budget_of(Source::Map), CLIENT_MAP_FRAME_BUDGET);
+        let set = policy("[VeraWasm]\nUIBudget=300000\nMapUIBudget=900000\n").expect("reads");
+        assert_eq!(
+            (set.ui_budget, set.map_ui_budget),
+            (300_000, CLIENT_FRAME_BUDGET)
+        );
+        let low = policy("[VeraWasm]\nMapUIBudget=19999\n").expect_err("refused");
+        assert!(low.contains("MapUIBudget=19999"), "{low}");
     }
+
     /// The TypeScript SDK's line before its trap.
     const ABORT: &str = "abort: Index out of range at assembly/index.ts:42:7";
     /// Lines with characters the stop reason escapes.

@@ -95,9 +95,6 @@ pub use crate::sim::ext_state::{
 
 pub mod actions;
 mod bots;
-#[doc(hidden)]
-#[cfg(any(test, feature = "test-support"))]
-pub mod bot_diagnostic;
 mod cells;
 pub mod chains;
 pub mod claims;
@@ -218,8 +215,15 @@ pub(crate) struct Slot {
     pub(crate) seat_budget: u64,
     /// The "mod AI" seats its memory limit counts.
     pub(crate) memory_seats: usize,
-    // Reserved legacy serialized allowance fields. None controls calls.
-
+    /// The frame the three counts below belong to. Saves resume at frame
+    /// boundaries, so they carry only the configured budget.
+    budget_frame: u32,
+    /// `ProductionAllowed`, event delivery and `on_frame`. Decides whether
+    /// another call starts and never shortens one.
+    frame_ops_used: u64,
+    /// The other decisions, apart from `Defeat`.
+    decide_ops_used: u64,
+    defeat_ops_used: u64,
     /// Orders waiting for the next command step ([`orders`]).
     pub(crate) orders: Vec<orders::PendingOrder>,
     /// The memory digests the state hash and the checksum read
@@ -228,9 +232,37 @@ pub(crate) struct Slot {
 }
 
 impl Slot {
-    /// Legacy budgets never prevent a call. Protocol limits still apply
-    /// to deliveries; the module otherwise runs normally.
-    pub(crate) fn may_start_call(&mut self, _frame: u32) -> bool { true }
+    fn roll_to(&mut self, frame: u32) {
+        if self.budget_frame != frame {
+            self.budget_frame = frame;
+            self.frame_ops_used = 0;
+            self.decide_ops_used = 0;
+            self.defeat_ops_used = 0;
+        }
+    }
+
+    /// Whether the module phase may start another call this frame. The call
+    /// then has the whole frame budget (RFC section 5).
+    pub(crate) fn may_start_call(&mut self, frame: u32) -> bool {
+        self.roll_to(frame);
+        self.frame_ops_used < self.frame_budget
+    }
+
+    pub(crate) fn charge_frame_ops(&mut self, frame: u32, used: u64) {
+        self.roll_to(frame);
+        self.frame_ops_used += used;
+    }
+
+    /// What decisions of `kind` count against, and its size (RFC section 5).
+    fn decision_pool(&mut self, frame: u32, kind: i32) -> (&mut u64, u64) {
+        self.roll_to(frame);
+        let budget = self.frame_budget;
+        match kind {
+            EVENT_PRODUCTION_ALLOWED => (&mut self.frame_ops_used, budget),
+            EVENT_DEFEAT => (&mut self.defeat_ops_used, (budget / 4).max(1)),
+            _ => (&mut self.decide_ops_used, (budget / 2).max(1)),
+        }
+    }
 }
 
 /// The ids of four ascending lists, ascending, without allocating.
@@ -472,32 +504,6 @@ fn attach_host(sim: &mut Simulation) {
     });
 }
 
-#[cfg(any(test, feature = "test-support"))]
-impl<'a> Reader<'a> {
-    /// Diagnostic observer only, returning scalar public house properties.
-    /// No borrowed view, client gate, guest call or production export.
-    fn from_simulation(sim: &'a Simulation, rules: &'a RuleSet) -> Self {
-        Self {
-            playfield_bounds: sim.playfield_bounds(),
-            object_placement_scope_depth: sim.object_placement_scope_depth(),
-            occupancy: sim.occupancy(), raw_occupation: sim.raw_cell_occupation(),
-            entities: sim.entities(), spawn_managers: sim.spawn_managers(),
-            miners: sim.miners(), bombs: sim.bombs(), voxel_anims: sim.voxel_anims(),
-            interner: sim.interner(), type_tech_levels: sim.type_tech_levels(),
-            production: sim.production(), terrain_objects: sim.terrain_objects(),
-            session: sim.session(), debug_tools: sim.debug_tools(), fog: sim.fog(),
-            alliances: sim.house_alliances(), projectiles: sim.projectiles(),
-            logic: sim.logic(), active_wave_links: sim.active_wave_links(),
-            teams: sim.team_script_vm(), houses: sim.houses(),
-            resolved_terrain: sim.resolved_terrain(), overlay_grid: sim.overlay_grid(),
-            zone_grid: sim.zone_grid(), power_states: sim.power_states(),
-            super_weapons: sim.super_weapons(), lightning_storm: sim.lightning_storm(),
-            triggers: sim.trigger_runtime(), ext_modules: sim.ext_modules(), rules,
-            overlay_registry: Some(rules.overlay_registry()), gate: None,
-        }
-    }
-}
-
 /// Extension methods on `Simulation` for installing and hosting Wasm extension modules.
 pub trait SimExtModulesExt {
     fn install_ext_module(
@@ -568,12 +574,6 @@ impl SimExtModulesExt for Simulation {
     }
 }
 
-/// Read-only bot snapshots for an explicit diagnostic; never calls guests or mutates them.
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn diagnostic_bot_slots(ext_modules: &ExtModules) -> &[Slot] {
-    ext_slots(ext_modules)
-}
-
 /// Test-only slot inspection helpers on `ExtModules` (requires `vera20k-sim-ext`).
 #[cfg(any(test, feature = "test-support"))]
 pub trait ExtModulesSlotExt {
@@ -581,10 +581,9 @@ pub trait ExtModulesSlotExt {
     fn memory_bytes(&self) -> Vec<usize>;
     fn slot_memory_for_test(&self, slot: usize) -> Vec<u8>;
     fn slot_rng_state_for_test(&self, slot: usize) -> u64;
-    /// Read the host-owned module notification ring; no guest callback or state mutation.
-    fn diagnostic_module_log(&self) -> Vec<String>;
     fn slot_frame_budget_for_test(&self, slot: usize) -> u64;
     fn set_slot_frame_budget_for_test(&mut self, slot: usize, budget: u64);
+    fn charge_slot_frame_ops_for_test(&mut self, slot: usize, frame: u32, used: u64);
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -604,11 +603,6 @@ impl ExtModulesSlotExt for ExtModules {
         ext_slots(self)[slot].rng.state()
     }
 
-    fn diagnostic_module_log(&self) -> Vec<String> {
-        self.diagnostic_log_lines().to_vec()
-    }
-
-
     fn slot_frame_budget_for_test(&self, slot: usize) -> u64 {
         ext_slots(self)[slot].frame_budget
     }
@@ -617,6 +611,9 @@ impl ExtModulesSlotExt for ExtModules {
         ext_slots_mut(self)[slot].frame_budget = budget;
     }
 
+    fn charge_slot_frame_ops_for_test(&mut self, slot: usize, frame: u32, used: u64) {
+        ext_slots_mut(self)[slot].charge_frame_ops(frame, used);
+    }
 }
 
 /// `lookup(Notify, name)` for the client (`client_lookup`, RFC 0001 section
@@ -2821,10 +2818,12 @@ impl SimExtRuntime for Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) {
         let frame = self.session().binary_frame();
-        // Report old compatibility fields as unlimited, without accumulating
-        // a numeric frame allowance or masking genuine runtime traps.
-        for slot in ext_slots_mut(self.ext_modules_mut()) {
-            slot.frame_budget = u64::MAX;
+        // Each claimed seat adds its budget for this frame (RFC 15.4, 6i).
+        for index in 0..ext_slots(self.ext_modules()).len() {
+            let source = ext_slots(self.ext_modules())[index].source;
+            let seats = self.ext_modules().claimed_seats(source) as u64;
+            let slot = &mut ext_slots_mut(self.ext_modules_mut())[index];
+            slot.frame_budget = slot.base_budget + seats * slot.seat_budget;
         }
         self.expire_module_modifiers(rules, frame_effects);
         // The `ProductionAllowed` step: once per frame, before any module
@@ -2852,23 +2851,32 @@ impl SimExtRuntime for Simulation {
             }
             if !ext_slots(self.ext_modules())[index].started {
                 ext_slots_mut(self.ext_modules_mut())[index].started = true;
-                // Deliver every INI start record, then start the scenario.
-                if let Err(fault) = self.deliver_ini_start_records(
+                // The INI start records come first and share the one-time
+                // budget (RFC 0001 section 6h).
+                let used = match self.deliver_ini_start_records(
                     rules,
                     overlay_registry,
                     frame_effects,
                     index,
+                    ONCE_BUDGET,
                 ) {
-                    disable_ext_module(self, index, Export::Events, fault);
+                    Ok(used) => used,
+                    Err(fault) => {
+                        disable_ext_module(self, index, Export::Events, fault);
+                        continue;
+                    }
+                };
+                let Some(left) = ONCE_BUDGET.checked_sub(used).filter(|&left| left > 0) else {
+                    disable_ext_module(self, index, Export::ScenarioStart, Fault::Budget);
                     continue;
-                }
+                };
                 if let Err(fault) = self.call_ext_module(
                     rules,
                     overlay_registry,
                     frame_effects,
                     index,
                     Export::ScenarioStart,
-                    ONCE_BUDGET,
+                    left,
                 ) {
                     disable_ext_module(self, index, Export::ScenarioStart, fault);
                     continue;
@@ -2897,16 +2905,19 @@ impl SimExtRuntime for Simulation {
                 continue;
             }
             // Every frame, whatever the calls before it used.
+            let budget = ext_slots(self.ext_modules())[index].frame_budget;
             match self.call_ext_module(
                 rules,
                 overlay_registry,
                 frame_effects,
                 index,
                 Export::Frame,
-                0,
+                budget,
             ) {
                 Ok(ops) => {
-                    ext_slots_mut(self.ext_modules_mut())[index].last_frame_ops = ops;
+                    let slot = &mut ext_slots_mut(self.ext_modules_mut())[index];
+                    slot.charge_frame_ops(frame, ops);
+                    slot.last_frame_ops = ops;
                 }
                 Err(fault) => disable_ext_module(self, index, Export::Frame, fault),
             }
@@ -3025,10 +3036,14 @@ fn insert_ext_slot(
             started: false,
             disabled: None,
             last_frame_ops: 0,
-            frame_budget: u64::MAX,
-            base_budget: u64::MAX,
-            seat_budget: u64::MAX,
+            frame_budget,
+            base_budget: frame_budget,
+            seat_budget,
             memory_seats,
+            budget_frame: 0,
+            frame_ops_used: 0,
+            decide_ops_used: 0,
+            defeat_ops_used: 0,
             orders: Vec::new(),
             // Each page is digested when its turn comes.
             digests: PageDigests::default(),
@@ -3090,10 +3105,14 @@ pub fn restore_ext_modules(
             started: !is_checkpoint && saved.started,
             disabled: saved.disabled,
             last_frame_ops: saved.last_frame_ops,
-            frame_budget: u64::MAX,
-            base_budget: u64::MAX,
-            seat_budget: u64::MAX,
+            frame_budget: saved.frame_budget.clamp(1, FRAME_BUDGET),
+            base_budget: saved.frame_budget.clamp(1, FRAME_BUDGET),
+            seat_budget: saved.seat_budget.min(SEAT_BUDGET),
             memory_seats: saved.memory_seats,
+            budget_frame: 0,
+            frame_ops_used: 0,
+            decide_ops_used: 0,
+            defeat_ops_used: 0,
             orders: saved.orders,
             // As saved, also none before the first module phase: what
             // the running game has.

@@ -1,6 +1,14 @@
-//! Rewrites shared by every runtime: recursion and float results are made
-//! deterministic. AI performance is the module designer's responsibility;
-//! this pass does not meter instructions or stop calls for using CPU time.
+//! The load-time rewrite every runtime runs (RFC 0001 sections 3 and 4): one
+//! pure function of the module bytes, so Wasmtime on the desktop and the
+//! browser's own WebAssembly engine count the same operations, stop at the
+//! same point, refuse the same recursion and produce the same float bits.
+//!
+//! - **Operations.** Each basic block is charged in full before it runs
+//!   (one operation per original instruction); `memory.copy`, `memory.fill`,
+//!   `memory.init`, `table.copy` and `table.init` also charge one operation per
+//!   [`BULK_BYTES_PER_OP`] of their length first. The remaining budget is the
+//!   exported global [`METER`]; a block that does not fit sets [`STOP`] to
+//!   [`STOP_BUDGET`] and traps.
 //! - **Call depth.** Each function adds its weight ([`FRAME_WEIGHT`] +
 //!   parameters + declared locals) to [`DEPTH`] on entry and traps with
 //!   [`STOP_DEPTH`] past [`MAX_STACK_SLOTS`]; each call site puts the
@@ -29,10 +37,13 @@ use wasm_encoder::{
 };
 use wasmparser::{ExternalKind, FuncType, Operator, Payload};
 
+/// The operations left in the running call (i64, unsigned).
+pub(crate) const METER: &str = "__vera_meter";
 /// The weighted call depth of the running call (i32).
 pub(crate) const DEPTH: &str = "__vera_depth";
-/// Why the module trapped on its own: 0 or [`STOP_DEPTH`].
+/// Why the module trapped on its own: 0, [`STOP_BUDGET`] or [`STOP_DEPTH`].
 pub(crate) const STOP: &str = "__vera_stop";
+pub(crate) const STOP_BUDGET: i32 = 1;
 pub(crate) const STOP_DEPTH: i32 = 2;
 /// Export names starting with this are the rewrite's.
 pub(crate) const RESERVED_PREFIX: &str = "__vera_";
@@ -45,6 +56,7 @@ pub(crate) const MAX_STACK_SLOTS: i32 = 8_192;
 /// Slots every frame weighs on top of its parameters and locals.
 pub(crate) const FRAME_WEIGHT: i64 = 4;
 /// Bytes a bulk memory or table instruction moves per operation charged.
+pub(crate) const BULK_BYTES_PER_OP: i64 = 8;
 
 const CANONICAL_NAN_F32: u32 = 0x7FC0_0000;
 const CANONICAL_NAN_F64: u64 = 0x7FF8_0000_0000_0000;
@@ -138,12 +150,14 @@ pub(crate) fn rewrite(bytes: &[u8], max_pages: u64) -> Result<Rewritten, String>
         .into_iter()
         .map(|(name, index)| Ok((name, func_type(index)?)))
         .collect::<Result<Vec<_>, String>>()?;
-    let depth = globals;
-    let stop = globals + 1;
-    let ids = Ids { depth, stop };
+    let meter = globals;
+    let depth = globals + 1;
+    let stop = globals + 2;
+    let ids = Ids { meter, depth, stop };
 
     let add_globals = |section: &mut GlobalSection| {
         for (ty, init) in [
+            (ValType::I64, ConstExpr::i64_const(0)),
             (ValType::I32, ConstExpr::i32_const(0)),
             (ValType::I32, ConstExpr::i32_const(0)),
         ] {
@@ -161,6 +175,7 @@ pub(crate) fn rewrite(bytes: &[u8], max_pages: u64) -> Result<Rewritten, String>
         for index in &mutable_globals {
             section.export(&global_export_name(*index), ExportKind::Global, *index);
         }
+        section.export(METER, ExportKind::Global, meter);
         section.export(DEPTH, ExportKind::Global, depth);
         section.export(STOP, ExportKind::Global, stop);
     };
@@ -317,6 +332,7 @@ pub(crate) fn rewrite(bytes: &[u8], max_pages: u64) -> Result<Rewritten, String>
 
 #[derive(Clone, Copy)]
 struct Ids {
+    meter: u32,
     depth: u32,
     stop: u32,
 }
@@ -325,6 +341,8 @@ struct Ids {
 #[derive(Clone, Copy)]
 struct Scratch {
     depth: u32,
+    len: u32,
+    len64: u32,
     f32: u32,
     f64: u32,
 }
@@ -353,6 +371,8 @@ fn instrument_body(
         .ok_or("too many locals")?;
     let scratch = Scratch {
         depth: first,
+        len: first + 1,
+        len64: first + 2,
         f32: first + 3,
         f64: first + 4,
     };
@@ -382,13 +402,18 @@ fn instrument_body(
     f.instruction(&Instruction::I32GtS);
     stop_if(&mut f, ids, STOP_DEPTH);
 
-    for op in &operators {
+    for (index, op) in operators.iter().enumerate() {
+        // A block starts at the function's entry and after each instruction
+        // that ends one.
+        if index == 0 || ends_block(&operators[index - 1]) {
+            charge_static(&mut f, ids, block_cost(&operators[index..]));
+        }
         match op {
             Operator::MemoryCopy { .. }
             | Operator::MemoryFill { .. }
             | Operator::MemoryInit { .. }
             | Operator::TableCopy { .. }
-            | Operator::TableInit { .. } => {},
+            | Operator::TableInit { .. } => charge_length(&mut f, ids, scratch),
             Operator::Call { .. } | Operator::CallIndirect { .. } => {
                 f.instruction(&Instruction::GlobalGet(ids.depth));
                 f.instruction(&Instruction::LocalSet(scratch.depth));
@@ -451,6 +476,34 @@ fn float_at(floats: &[Option<Float>], index: u32) -> Option<Float> {
     floats.get(index as usize).copied().flatten()
 }
 
+/// Whether the instruction after `op` starts a new basic block: a branch
+/// target, the inside of a block, or code after a branch.
+fn ends_block(op: &Operator<'_>) -> bool {
+    matches!(
+        op,
+        Operator::Block { .. }
+            | Operator::Loop { .. }
+            | Operator::If { .. }
+            | Operator::Else
+            | Operator::End
+            | Operator::Br { .. }
+            | Operator::BrIf { .. }
+            | Operator::BrTable { .. }
+            | Operator::Return
+            | Operator::Unreachable
+    )
+}
+
+/// Instructions from the start of `ops` up to and including the one that
+/// ends the block.
+fn block_cost(ops: &[Operator<'_>]) -> i64 {
+    let len = ops
+        .iter()
+        .position(ends_block)
+        .map_or(ops.len(), |end| end + 1);
+    len as i64
+}
+
 /// The float type of `op`'s result when a CPU may give it any NaN bits.
 fn nan_result(op: &Operator<'_>) -> Option<ValType> {
     use Operator as O;
@@ -492,3 +545,31 @@ fn stop_if(f: &mut Function, ids: Ids, why: i32) {
     f.instruction(&Instruction::End);
 }
 
+/// Takes `cost` operations from the meter, or stops the module.
+fn charge_static(f: &mut Function, ids: Ids, cost: i64) {
+    f.instruction(&Instruction::GlobalGet(ids.meter));
+    f.instruction(&Instruction::I64Const(cost));
+    f.instruction(&Instruction::I64LtU);
+    stop_if(f, ids, STOP_BUDGET);
+    f.instruction(&Instruction::GlobalGet(ids.meter));
+    f.instruction(&Instruction::I64Const(cost));
+    f.instruction(&Instruction::I64Sub);
+    f.instruction(&Instruction::GlobalSet(ids.meter));
+}
+
+/// Charges for the i32 length on top of the stack and leaves it there.
+fn charge_length(f: &mut Function, ids: Ids, scratch: Scratch) {
+    f.instruction(&Instruction::LocalTee(scratch.len));
+    f.instruction(&Instruction::I64ExtendI32U);
+    f.instruction(&Instruction::I64Const(BULK_BYTES_PER_OP.trailing_zeros().into()));
+    f.instruction(&Instruction::I64ShrU);
+    f.instruction(&Instruction::LocalTee(scratch.len64));
+    f.instruction(&Instruction::GlobalGet(ids.meter));
+    f.instruction(&Instruction::I64GtU);
+    stop_if(f, ids, STOP_BUDGET);
+    f.instruction(&Instruction::GlobalGet(ids.meter));
+    f.instruction(&Instruction::LocalGet(scratch.len64));
+    f.instruction(&Instruction::I64Sub);
+    f.instruction(&Instruction::GlobalSet(ids.meter));
+    f.instruction(&Instruction::LocalGet(scratch.len));
+}

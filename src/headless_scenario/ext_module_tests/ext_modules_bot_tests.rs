@@ -120,10 +120,12 @@ static BOTS_FOLDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// the next computer seat, read from a Bots folder of their own; `None`
 /// without the retail files.
 fn battle_of_bots(bots: &[(&str, Vec<u8>, AiDifficulty)]) -> Option<HeadlessScenario> {
-    // The unchanged artifact can fill the computer seats for read-only testing
-    // of one or two instances on the original map, seed and native opposition.
-    const COUNTRIES: [LaunchCountry; 3] = [LaunchCountry::Russia, LaunchCountry::Cuba, LaunchCountry::Libya];
-    battle_of_bots_and_computers(bots, &[], &COUNTRIES[..bots.len()], |launch| launch)
+    const COUNTRIES: [LaunchCountry; 3] = [
+        LaunchCountry::Russia,
+        LaunchCountry::Cuba,
+        LaunchCountry::Libya,
+    ];
+    battle_of_bots_and_computers(bots, &[], &COUNTRIES, |launch| launch)
 }
 
 /// [`battle_of_bots`], then a native computer of each `computers` difficulty
@@ -529,7 +531,7 @@ fn houses_tell_which_bot_plays_them() {
     for (house, expected) in &readings {
         let (reading, ops) = bot_reading(&mut scene, ModuleSource::Map, *house);
         assert_eq!(&reading, expected, "house {house}");
-        let _ = ops; // Compatibility status query: BotFrameOps no longer meters work.
+        assert_eq!(ops > 0, *house != computer, "house {house} BotFrameOps {ops}");
     }
     // Alpha's own seat, read while its call holds its slot.
     let (own, _) = bot_reading(&mut scene, ModuleSource::Bot(1), seats[0]);
@@ -601,11 +603,14 @@ fn a_bot_with_on_rules_or_variables_is_not_seated() {
     assert!(modules.add_bot(1, "again.wasm", &plain).is_err());
 }
 
-/// A bot that stops on its third frame with a real trap. The former second
-/// mode was an endless spin based on a per-machine fuel cap; that cap is gone.
+/// A bot that stops on its third frame: by a trap, or with `spin` by
+/// running past its budget.
 fn stopping_bot(spin: bool) -> Vec<u8> {
-    let stop = "unreachable";
-    let _ = spin;
+    let stop = if spin {
+        "(loop $spin (br $spin))"
+    } else {
+        "unreachable"
+    };
     wat::parse_str(format!(
         r#"(module
   (memory (export "memory") 1)
@@ -714,7 +719,7 @@ fn bot_queues_a_building(
 fn the_native_ai_takes_over_a_stopped_bots_house() {
     let Some(mut scene) = battle_of_bots(&[
         ("normal.wasm", stopping_bot(false), AiDifficulty::Normal),
-        ("brutal.wasm", stopping_bot(false), AiDifficulty::Hard),
+        ("brutal.wasm", stopping_bot(true), AiDifficulty::Hard),
         ("vera.wasm", stopping_bot(false), AiDifficulty::Vera),
     ]) else {
         return;
@@ -758,7 +763,7 @@ fn the_native_ai_takes_over_a_stopped_bots_house() {
         status[1]
             .1
             .as_deref()
-            .is_some_and(|reason| reason.contains("traps") || reason.contains("unreachable"))
+            .is_some_and(|reason| reason.contains("budget"))
     );
 
     // The commander's own build in the queue the bot's held.
