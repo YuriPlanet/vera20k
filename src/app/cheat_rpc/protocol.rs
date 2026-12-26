@@ -155,30 +155,51 @@ impl RpcCall {
     }
 }
 
-pub fn parse_request(bytes: &[u8]) -> Result<(RpcId, RpcMethod, Value), RpcError> {
-    let request: Value =
-        serde_json::from_slice(bytes).map_err(|_| RpcError::new(PARSE_ERROR, "parse error"))?;
-    let Value::Object(map) = request else {
-        return Err(RpcError::new(INVALID_REQUEST, "request must be an object"));
+/// Parse a request while preserving the caller's `id` for error responses.
+/// Unparseable JSON or an invalid `id` yields [`RpcId::Null`].
+pub fn parse_request_with_id(bytes: &[u8]) -> (RpcId, Result<(RpcMethod, Value), RpcError>) {
+    let request: Value = match serde_json::from_slice(bytes) {
+        Ok(request) => request,
+        Err(_) => return (RpcId::Null, Err(RpcError::new(PARSE_ERROR, "parse error"))),
     };
-    if map.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
-        return Err(RpcError::new(INVALID_REQUEST, "jsonrpc must be 2.0"));
-    }
-    let id = map
-        .get("id")
-        .ok_or_else(|| RpcError::new(INVALID_REQUEST, "id is required"))?;
-    let id = RpcId::from_value(id)?;
-    let method = map
-        .get("method")
-        .and_then(Value::as_str)
-        .ok_or_else(|| RpcError::new(INVALID_REQUEST, "method must be a string"))?;
-    let method = RpcMethod::from_name(method)
-        .ok_or_else(|| RpcError::new(METHOD_NOT_FOUND, format!("unknown method: {method}")))?;
-    let params = map.get("params").cloned().unwrap_or_else(|| json!({}));
-    if !params.is_object() {
-        return Err(RpcError::new(INVALID_PARAMS, "params must be an object"));
-    }
-    Ok((id, method, params))
+    let Value::Object(map) = request else {
+        return (
+            RpcId::Null,
+            Err(RpcError::new(INVALID_REQUEST, "request must be an object")),
+        );
+    };
+    let id = match map.get("id") {
+        Some(value) => match RpcId::from_value(value) {
+            Ok(id) => id,
+            Err(error) => return (RpcId::Null, Err(error)),
+        },
+        None => RpcId::Null,
+    };
+    let parsed = (|| {
+        if map.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+            return Err(RpcError::new(INVALID_REQUEST, "jsonrpc must be 2.0"));
+        }
+        if !map.contains_key("id") {
+            return Err(RpcError::new(INVALID_REQUEST, "id is required"));
+        }
+        let method = map
+            .get("method")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError::new(INVALID_REQUEST, "method must be a string"))?;
+        let method = RpcMethod::from_name(method)
+            .ok_or_else(|| RpcError::new(METHOD_NOT_FOUND, format!("unknown method: {method}")))?;
+        let params = map.get("params").cloned().unwrap_or_else(|| json!({}));
+        if !params.is_object() {
+            return Err(RpcError::new(INVALID_PARAMS, "params must be an object"));
+        }
+        Ok((method, params))
+    })();
+    (id, parsed)
+}
+
+pub fn parse_request(bytes: &[u8]) -> Result<(RpcId, RpcMethod, Value), RpcError> {
+    let (id, parsed) = parse_request_with_id(bytes);
+    parsed.map(|(method, params)| (id, method, params))
 }
 
 pub fn format_response(id: &RpcId, result: Result<Value, RpcError>) -> String {

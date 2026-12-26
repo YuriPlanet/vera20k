@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::app::cheat_rpc::protocol::{
-    RpcCall, RpcError, SERVER_ERROR, format_response, parse_request,
+    RpcCall, RpcError, SERVER_ERROR, format_response, parse_request_with_id,
 };
 
 const MAX_HTTP_HEAD: usize = 8 * 1024;
@@ -453,10 +453,11 @@ fn serve_connection(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
         Ok(body) => body,
         Err(_) => return serve_status(&mut stream, shared, 400, "Bad Request", "bad request"),
     };
-    let (id, method, params) = match parse_request(&body) {
+    let (id, parsed) = parse_request_with_id(&body);
+    let (method, params) = match parsed {
         Ok(parsed) => parsed,
         Err(error) => {
-            let response = format_response(&crate::app::cheat_rpc::protocol::RpcId::Null, Err(error));
+            let response = format_response(&id, Err(error));
             return serve_json(&mut stream, shared, response.as_bytes(), 200, "OK");
         }
     };

@@ -116,6 +116,19 @@ fn translates_write_methods_to_panel_actions() {
 }
 
 #[test]
+fn error_responses_echo_the_request_id() {
+    let (id, parsed) = parse_request_with_id(br#"{"jsonrpc":"2.0","id":8,"method":"nope"}"#);
+    assert_eq!(id, RpcId::Number(8));
+    let response: Value =
+        serde_json::from_str(&format_response(&id, Err(parsed.unwrap_err()))).unwrap();
+    assert_eq!(response["id"], 8);
+    assert_eq!(response["error"]["code"], METHOD_NOT_FOUND);
+    let (id, parsed) = parse_request_with_id(b"{not json");
+    assert_eq!(id, RpcId::Null);
+    assert_eq!(parsed.unwrap_err().code, PARSE_ERROR);
+}
+
+#[test]
 fn timed_out_calls_are_cancelled_and_removed_from_the_queue() {
     let server = CheatRpcServer::start(addr()).unwrap();
     let authority = server.addr().to_string();
