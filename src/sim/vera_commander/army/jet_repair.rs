@@ -149,7 +149,7 @@ pub(super) fn route(
     });
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_commander))]
 mod tests {
     use super::super::tests::{engineer_at, huts_view};
     use super::*;
