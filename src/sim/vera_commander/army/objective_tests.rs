@@ -20,7 +20,7 @@ impl Field {
              [Gun]\nDamage=60\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n[SHELL]\nAG=yes\n\
              [Flak]\nDamage=60\nROF=40\nRange=5\nWarhead=AP\nProjectile=AA\n[AA]\nAA=yes\nAG=no\n\
              [Arty]\nDamage=90\nROF=100\nRange=12\nWarhead=AP\nProjectile=SHELL\n\
-             [VehicleTypes]\n0=TANK\n1=SCOUT\n2=MINER\n3=SCHP\n\
+             [VehicleTypes]\n0=TANK\n1=SCOUT\n2=MINER\n3=SCHP\n4=ARTYTRUCK\n[ARTYTRUCK]\nStrength=200\nSpeed=5\nPrimary=Arty\n\
              [SCHP]\nStrength=300\nCost=1100\nSpeed=12\nConsideredAircraft=yes\nIsSimpleDeployer=yes\nDeployFire=yes\nPrimary=Gun\nSecondary=Arty\n\
              [TANK]\nStrength=300\nCost=900\nSpeed=7\nPrimary=Gun\n\
              [SCOUT]\nStrength=300\nCost=100\nSpeed=9\nPrimary=Flak\n\
@@ -282,6 +282,28 @@ fn next_gen_ends_a_pursuit_when_the_leader_waits_for_the_column() {
                 .any(|e| matches!(e.payload, Command::Stop { entity_id: 1 }))
         );
         assert!(!state.orders.contains_key(&1));
+    }
+}
+
+#[test]
+fn escorts_stay_with_the_launcher_and_engage_a_rusher() {
+    let f = Field::new();
+    let truck = Own { type_id: f.key("ARTYTRUCK"), ..f.tank(1) };
+    let mut view = huts_view(1000, vec![truck, f.tank(2), f.tank(3), f.tank(4)], vec![]);
+    view.seen.push(f.enemy(55, "TOWER", (21,10), 500));
+    let mut state = ArmyState::default();
+    for rush in [false,true] {
+        if rush { view.seen.push(f.enemy(56, "TANK", (14,10), 300)); }
+        let group: Vec<_> = view.army().collect();
+        let mut orders = Orders::new(view.owner, 1, 1000);
+        let firing = tactics::focus_siege_standoff(&f.sim, &view, &f.profiles, &f.tuning,
+            &mut state, &mut orders, &group);
+        escorts::cover(&f.sim, &view, &f.profiles, &mut state, &mut orders, &group, &firing);
+        orders.attack_move(&mut state, &group, (21,10));
+        assert!(orders.held(2) && orders.held(3) && !orders.held(4));
+        assert_eq!(state.orders[&4].kind, ATTACK_MOVE);
+        if rush { assert_eq!(state.orders[&2].target, 56); }
+        else { assert!(!state.orders.contains_key(&2)); }
     }
 }
 
