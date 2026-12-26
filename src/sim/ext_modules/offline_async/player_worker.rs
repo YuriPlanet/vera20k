@@ -1,9 +1,11 @@
-//! Owner-side offline player Worker. Reuses the detached Bot Wasm host, not
+//! Owner-side player Worker (offline and explicit certified LAN experiment). Reuses the detached Bot Wasm host, not
 //! its bot claims, slot, saved state or native module-order receiver.
 use super::*;
 use crate::sim::command::CommandRecord;
 use crate::sim::ext_modules::player_proxy::{Admission, Copilot, ForceScope, Grant, Permissions, PlayerAuthority, Policy, ObservationFailure};
 use std::collections::BTreeSet;
+use vera20k_net::net::live_commands::{LiveCommandSession, automation::{AuthorityLease,Ticket,Execution}};
+use crate::sim::ext_modules::player_proxy::{Refusal,network_bookkeeping};
 
 struct PendingNative {
     ticket: MailTicket,
@@ -11,6 +13,7 @@ struct PendingNative {
     record: CommandRecord,
     matches: u32,
     applied: bool,
+    network_ticket: Option<Ticket>,
 }
 
 /// A stopped, possibly non-returning guest cannot be replaced indefinitely.
@@ -46,6 +49,8 @@ pub struct PlayerWorker {
     refused: u64,
     indeterminate: u64,
     manual_barriers: u64,
+    lease: Option<AuthorityLease>,
+    network_stopping: bool,
 }
 
 impl PlayerWorker {
@@ -53,20 +58,39 @@ impl PlayerWorker {
         if !session_allowed(sim.session()) || sim.replay_presentation_enabled() || sim.session().outcome_request().is_some() {
             return Err("Copilot requires a live offline skirmish".into());
         }
+        Self::start_bound(sim,bytes,allowed,config,Policy::OfflineOnly,None)
+    }
+
+    /// Headless/explicit room-owner experiment. The production lobby has
+    /// not been connected. Claim from the exact certified live session,
+    /// never accept a caller-manufactured policy bool or raw source.
+    pub fn start_network(sim:&Simulation,live:&mut LiveCommandSession,bytes:&[u8],config:Config)->Result<Self,String> {
+        if sim.session().game_mode()!=ScenarioGameMode::Lan || sim.replay_presentation_enabled()
+            || sim.session().outcome_request().is_some() {
+            return Err("Network Copilot requires live LAN".into());
+        }
+        let authority=PlayerAuthority::bind(sim,Policy::RoomApprovedPlayer).map_err(|e|format!("LAN authority: {e:?}"))?;
+        let lease=live.claim_automation_authority(bytes).map_err(|e|format!("LAN lease: {e:?}"))?;
+        if lease.sender()!=authority.source() { return Err("LAN lease does not match local player".into()); }
+        Self::start_bound(sim,bytes,Permissions::FORCES,config,Policy::RoomApprovedPlayer,Some(lease))
+    }
+
+    fn start_bound(sim:&Simulation,bytes:&[u8],allowed:Permissions,config:Config,
+        policy:Policy,lease:Option<AuthorityLease>)->Result<Self,String> {
         if allowed == Permissions::NONE { return Err("Copilot needs explicit delegation".into()); }
         validate_config(config)?;
         if bytes.is_empty() || bytes == ASYNC_SLOT_MARKER || bytes.len() > crate::map::ext_module_pack::MAX_MODULE_BYTES {
             return Err("invalid Copilot guest size or reserved marker".into());
         }
-        let authority = PlayerAuthority::bind(sim, Policy::OfflineOnly).map_err(|e| format!("Copilot authority: {e:?}"))?;
+        let authority = PlayerAuthority::bind(sim, policy).map_err(|e| format!("Copilot authority: {e:?}"))?;
         let seat = u8::try_from(authority.source()).map_err(|_| "invalid local source")?;
-        let mut pilot = Copilot::new(sim, Policy::OfflineOnly).map_err(|e| format!("Copilot: {e:?}"))?;
+        let mut pilot = Copilot::new(sim, policy).map_err(|e| format!("Copilot: {e:?}"))?;
         pilot.configure(Grant { allowed, forces: ForceScope::AllOwned, exclude_selected: true })
             .map_err(|e| format!("Copilot grant: {e:?}"))?;
         pilot.autoplay(true).map_err(|e| format!("Copilot enable: {e:?}"))?;
         let worker = spawn_controller(sim.session(), seat, usize::from(seat), config, Arc::from(bytes), 1, 0, None, 0)?;
         Ok(Self { worker, pilot, selected: BTreeSet::new(), observation_floor: sim.session().binary_frame(),
-            pending: None, applied: 0, refused: 0, indeterminate: 0, manual_barriers: 0 })
+            pending: None, applied: 0, refused: 0, indeterminate: 0, manual_barriers: 0, lease, network_stopping:false })
     }
 
     pub fn stop(self) -> Retiring {
@@ -96,16 +120,55 @@ impl PlayerWorker {
     /// supported boundary; it is NOT an execution receipt protocol for LAN.
     pub fn before_frame(&mut self, sim: &mut Simulation, rules: &RuleSet,
         selected: BTreeSet<u64>, manual_busy: bool) -> Result<(), String> {
-        if !session_allowed(sim.session()) || sim.replay_presentation_enabled() || sim.session().outcome_request().is_some() {
+        if self.lease.is_some() || !session_allowed(sim.session()) || sim.replay_presentation_enabled() || sim.session().outcome_request().is_some() {
             return Err("Copilot session revoked".into());
         }
+        self.before_inner(sim,rules,selected,manual_busy,None)
+    }
+
+    /// Only at a fresh owner frame, not while retained in a network wait.
+    /// The native transport owns final frame stamps and receiver evidence.
+    pub fn before_network_frame(&mut self,sim:&mut Simulation,rules:&RuleSet,
+        selected:BTreeSet<u64>,manual_busy:bool,live:&mut LiveCommandSession)->Result<(),String> {
+        if self.network_stopping { return Err("LAN Copilot retiring".into()); }
+        let lease=self.lease.as_ref().ok_or("no LAN lease")?;
+        if sim.session().game_mode()!=ScenarioGameMode::Lan || sim.replay_presentation_enabled()
+            || sim.session().outcome_request().is_some() || !live.owns_automation_authority(lease) {
+            return Err("LAN Copilot authority revoked".into());
+        }
+        if let Some(receipt)=live.take_automation_receipt() {
+            let pending=self.pending.take().ok_or("unexpected LAN receipt")?;
+            if pending.network_ticket!=Some(receipt.ticket) { return Err("LAN receipt ticket mismatch".into()); }
+            let outcome=match receipt.result {
+                Execution::Applied=>{ self.applied+=1; MailOutcome::Applied },
+                Execution::Refused=>{ self.refused+=1; MailOutcome::Refused },
+                Execution::Indeterminate=>{ self.indeterminate+=1; MailOutcome::Indeterminate },
+            };
+            log::info!(target:"copilot","LAN guest receipt {:?} guest_ticket={}",receipt,pending.ticket.sequence());
+            self.worker.completions.push_back((pending.ticket,outcome));
+        }
+        self.before_inner(sim,rules,selected,manual_busy,Some(live))
+    }
+
+    /// Request irreversible retirement through the same reliable source
+    /// stream. If the FIFO is full, stop proposing and retry this method.
+    /// Caller must continue polling an already armed native event or abort.
+    pub fn revoke_network(&mut self,live:&mut LiveCommandSession)->Result<bool,String> {
+        self.network_stopping=true;
+        let lease=self.lease.as_ref().ok_or("no LAN lease")?;
+        live.send_automation_revoke(lease).map_err(|e|format!("LAN revoke: {e:?}"))
+    }
+
+    fn before_inner(&mut self,sim:&mut Simulation,rules:&RuleSet,selected:BTreeSet<u64>,
+        manual_busy:bool,mut live:Option<&mut LiveCommandSession>)->Result<(),String> {
         self.pilot.check_local(sim).map_err(|e| format!("Copilot authority: {e:?}"))?;
         if self.worker.shared.phase.load(Ordering::Acquire) >= FAULTED {
             let reason = self.worker.shared.failure.try_lock().ok().and_then(|r| r.clone());
             return Err(format!("Copilot worker stopped: {reason:?}"));
         }
         let frame = sim.session().binary_frame();
-        let pending = sim.pending_command_snapshot();
+        let mut pending = sim.pending_command_snapshot();
+        if live.is_some() { pending.retain(|entry| !network_bookkeeping(entry)); }
         let blocked = manual_busy || sim.session().input_locked() || selected != self.selected
             || sim.pending_local_command_count() != 0 || !pending.is_empty();
         if self.pending.is_none() {
@@ -150,9 +213,27 @@ impl PlayerWorker {
                         .and_then(Result::ok).and_then(|checked| checked.commands(sim, rules))
                         .filter(|commands| commands.len() == 1).and_then(|mut commands| commands.pop())
                 };
+                let command=command.filter(|command| live.is_none() || matches!(command,crate::sim::command::Command::Move { .. }));
+                let mut network_ticket=None;
                 let admission = match command {
                     Some(command) => match self.pilot.stage(self.pilot.generation(), proposal.observed_frame, command) {
-                        Ok(_) => self.pilot.flush(sim, rules).pop().map(|result| result.admission),
+                        Ok(_) => {
+                            if let Some(live)=live.as_deref_mut() {
+                                let lease=self.lease.as_ref().expect("network mode checked");
+                                self.pilot.flush_with(sim,rules,|sim,record| {
+                                    let ticket=live.arm_automation_move(lease,&sim.network_command_queues(),record)
+                                        .map_err(|_|Refusal::Authority)?;
+                                    let tick=sim.session().tick();
+                                    if !sim.issue_local_command(crate::sim::command::CommandEnvelope::synchronized(record.clone(),tick)) {
+                                        live.cancel_unqueued_automation(lease,&sim.network_command_queues(),ticket)
+                                            .map_err(|_|Refusal::Authority)?;
+                                        return Err(Refusal::Capacity);
+                                    }
+                                    network_ticket=Some(ticket);
+                                    Ok(())
+                                }).pop().map(|result|result.admission)
+                            } else { self.pilot.flush(sim, rules).pop().map(|result| result.admission) }
+                        },
                         Err(reason) => Some(Admission::Refused(reason)),
                     },
                     None => None,
@@ -160,7 +241,7 @@ impl PlayerWorker {
                 match admission {
                     Some(Admission::Queued(record)) => {
                         c.native_queued += 1;
-                        self.pending = Some(PendingNative { ticket, frame, record, matches: 0, applied: false });
+                        self.pending = Some(PendingNative { ticket, frame, record, matches: 0, applied: false, network_ticket });
                         break;
                     }
                     Some(Admission::Refused(reason)) => log::debug!(target: "copilot", "refused ticket={} frame={frame} reason={reason:?}", ticket.sequence()),
@@ -193,7 +274,7 @@ impl PlayerWorker {
     /// absent callbacks or duplicate matches are explicitly indeterminate.
     pub fn observe_native(&mut self, sim: &Simulation, record: &CommandRecord, applied: bool) {
         if let Some(pending) = self.pending.as_mut() {
-            if pending.frame == sim.session().binary_frame() && record.house_id() == pending.record.house_id()
+            if pending.network_ticket.is_none() && pending.frame == sim.session().binary_frame() && record.house_id() == pending.record.house_id()
                 && record.opcode() == pending.record.opcode() && record.payload() == pending.record.payload() {
                 pending.matches = pending.matches.saturating_add(1);
                 pending.applied = applied;
@@ -202,7 +283,7 @@ impl PlayerWorker {
     }
 
     pub fn finish_frame(&mut self, committed: bool) {
-        if !committed { return; }
+        if !committed || self.lease.is_some() { return; }
         if let Some(pending) = self.pending.take() {
             let outcome = match (pending.matches, pending.applied) {
                 (1, true) => { self.applied += 1; MailOutcome::Applied }

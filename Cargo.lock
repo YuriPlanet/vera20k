@@ -4672,6 +4672,7 @@ dependencies = [
  "serde",
  "vera20k-assets",
  "vera20k-map",
+ "vera20k-net",
  "vera20k-rules",
  "vera20k-sim",
  "vera20k-sim-base",

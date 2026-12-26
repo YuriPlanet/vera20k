@@ -1070,3 +1070,116 @@ mod automation_i3 {
         assert_eq!(ledger.acknowledge(p.ticket),Ok(Execution::Applied));
     }
 }
+
+
+mod tagged_lan {
+    use super::*;
+    use crate::net::event_packet::{EventPacketCodec,EventPacketHeader,NATIVE_EVENT_PACKET_CAPACITY};
+    use crate::net::live_commands::automation::{AutomationPolicy,AutomationError,LeaseOwner,Execution};
+    use crate::net::live_commands::automation_transport::TaggedStream;
+    use crate::sim::command::{MegaMissionRecord,MegaMissionOrder,MegaMissionTarget,MEGAMISSION_OPCODE};
+
+    const ID:[u8;32]=[77;32];
+    const GUEST:&[u8]=b"test guest";
+    fn policy()->AutomationPolicy {
+        AutomationPolicy {room_nonce:[1;16],room_revision:2,authority_row:0,sender:0,
+            guest_sha256:crate::util::sha256::sha256_bytes(GUEST)}
+    }
+    fn movement(frame:i32)->CommandRecord {
+        let mut record=CommandRecord::encode(MEGAMISSION_OPCODE,0,frame,&[]).unwrap();
+        MegaMissionRecord {house_id:0,frame,source_id:17,order:MegaMissionOrder::Move {target_x:12,target_y:10},
+            auxiliary:MegaMissionTarget::Null}.write_into(&mut record).unwrap();
+        record
+    }
+    fn packet(record:&CommandRecord,frame:i32)->crate::net::event_packet::EncodedEventPacket {
+        EventPacketCodec::default().encode_packet(&[record],EventPacketHeader::Vera {
+            frame_info:FrameInfo {house_id:0,event_frame:frame,checksum:7,timing_word:1,delay:10},
+            command_frontier:1,
+        },frame-10,NATIVE_EVENT_PACKET_CAPACITY).unwrap()
+    }
+
+    #[test]
+    fn tagged_lan_envelope_authenticates_source_ordinal_and_retimed_bytes() {
+        let mut owner=LeaseOwner::default();
+        let lease=owner.issue(ID,policy(),0,GUEST).unwrap();
+        let mut sender=TaggedStream::new(ID,policy(),0);
+        let mut peer=TaggedStream::new(ID,policy(),1);
+        let original=movement(5);
+        let ticket=sender.arm(&lease,&original).unwrap();
+        sender.validate_head(Some(&original)).unwrap();
+        let encoded=packet(&original,20);
+        let (wire,p)=sender.prepare(3,&encoded.bytes,&encoded.mirrors[0]).unwrap();
+        assert_eq!(p.ticket,ticket);
+        assert_eq!(p.frame,20);
+        assert_eq!(p.index,3);
+        assert_eq!(p.record.frame_stamp(),20);
+        // No sequence advance when the reliable owner hasn't accepted.
+        let (retry,again)=sender.prepare(3,&encoded.bytes,&encoded.mirrors[0]).unwrap();
+        assert_eq!(retry,wire);assert_eq!(again,p);
+        assert!(peer.decode(1,3,&wire).is_err());
+        assert!(peer.decode(0,2,&wire).is_err());
+        assert!(peer.decode(0,3,&wire[..wire.len()-1]).is_err());
+        let mut corrupt=wire.clone();
+        corrupt[4+4]^=1;
+        assert!(peer.decode(0,3,&corrupt).is_err());
+        let (body,received)=peer.decode(0,3,&wire).unwrap();
+        assert_eq!(body,encoded.bytes.as_slice());
+        assert_eq!(received,p);
+        sender.commit(p.clone()).unwrap();peer.commit(received).unwrap();
+        assert!(peer.decode(0,3,&wire).is_err());
+        assert!(sender.finish(19).unwrap().is_none());
+        assert!(peer.finish(19).unwrap().is_none());
+        // Unit test of exact receiver evidence contract, not a native run.
+        for stream in [&mut sender,&mut peer] { stream.observe(20,&p.record,true); }
+        let local=sender.finish(20).unwrap().unwrap();
+        assert_eq!(peer.finish(20).unwrap(),Some(local));
+        assert_eq!(local.result,Execution::Applied);
+        assert_eq!(sender.take_receipt(),Some(local));assert!(peer.take_receipt().is_none());
+    }
+
+    #[test]
+    fn tagged_lan_revoked_armed_head_never_falls_back_to_ordinary() {
+        let mut owner=LeaseOwner::default();
+        let lease=owner.issue(ID,policy(),0,GUEST).unwrap();
+        let mut stream=TaggedStream::new(ID,policy(),0);
+        let record=movement(1);
+        let ticket=stream.arm(&lease,&record).unwrap();
+        assert!(stream.validate_head(None).is_err());
+        assert!(stream.validate_head(Some(&movement(2))).is_err());
+        stream.cancel_unqueued(ticket).unwrap();
+        assert!(!stream.armed());
+        assert_eq!(stream.arm(&lease,&record).unwrap(),ticket);
+        owner.revoke();
+        assert_eq!(stream.validate_head(Some(&record)),Err(AutomationError::Revoked));
+        assert!(stream.armed(),"revoked head remains tagged until terminal failure");
+    }
+
+    #[test]
+    fn tagged_lan_collision_and_revoke_preserve_already_committed_receipt() {
+        let mut owner=LeaseOwner::default();
+        let lease=owner.issue(ID,policy(),0,GUEST).unwrap();
+        let mut sender=TaggedStream::new(ID,policy(),0);
+        let mut peer=TaggedStream::new(ID,policy(),1);
+        let record=movement(5);
+        sender.arm(&lease,&record).unwrap();
+        let encoded=packet(&record,20);
+        let (wire,p)=sender.prepare(0,&encoded.bytes,&encoded.mirrors[0]).unwrap();
+        let (_,remote)=peer.decode(0,0,&wire).unwrap();
+        sender.commit(p.clone()).unwrap();peer.commit(remote).unwrap();
+        let revoke=sender.revoke_wire(&lease).unwrap();
+        assert!(peer.receive_revoke(1,&revoke).is_err());
+        sender.receive_revoke(0,&revoke).unwrap();peer.receive_revoke(0,&revoke).unwrap();
+        assert!(peer.revoked());
+        assert_eq!(peer.decode(0,0,&wire),Err(AutomationError::Revoked));
+        // Existing commands still settle, but an identical manual event
+        // must not turn a missing proxy callback into a false success.
+        for stream in [&mut sender,&mut peer] {
+            stream.ordinary(&p.record);
+            stream.observe(20,&p.record,true);
+        }
+        let local=sender.finish(20).unwrap().unwrap();
+        assert_eq!(local.result,Execution::Indeterminate);
+        assert_eq!(peer.finish(20).unwrap(),Some(local));
+        assert_eq!(sender.arm(&lease,&record),Err(AutomationError::Revoked));
+    }
+}

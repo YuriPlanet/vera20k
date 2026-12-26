@@ -29,6 +29,8 @@ impl AutomationPolicy {
     }
     pub(super) fn append_identity(self, out: &mut Vec<u8>) {
         out.extend(MAGIC);
+        // I3 reference-only peers must not certify a live tagged-stream room.
+        out.extend(b"VAT1");
         out.extend(self.room_nonce);
         out.extend(self.room_revision.to_le_bytes());
         out.extend([self.authority_row, self.sender as u8]);
@@ -59,6 +61,9 @@ impl Default for LeaseOwner {
 impl LeaseOwner {
     pub(super) fn revoke(&self) { self.active.store(false, Ordering::Release); }
     pub(super) fn active(&self) -> bool { self.active.load(Ordering::Acquire) }
+    pub(super) fn owns(&self, lease:&AuthorityLease) -> bool {
+        self.active() && Arc::ptr_eq(&self.active,&lease.active)
+    }
     pub(super) fn issue(&mut self, identity: [u8; 32], policy: AutomationPolicy,
         local: i8, guest: &[u8]) -> Result<AuthorityLease, AutomationError> {
         if !self.active() { return Err(AutomationError::Revoked); }
@@ -86,6 +91,7 @@ impl AuthorityLease {
     pub fn valid(&self) -> bool { self.active.load(Ordering::Acquire) }
     pub fn identity(&self) -> [u8; 32] { self.identity }
     pub fn sender(&self) -> i8 { self.sender }
+    pub(crate) fn live_guard(&self) -> Arc<AtomicBool> { Arc::clone(&self.active) }
 }
 impl Drop for AuthorityLease {
     fn drop(&mut self) { self.active.store(false, Ordering::Release); }
@@ -146,7 +152,7 @@ pub enum Receipt {
     Committed,
     Executed(Execution),
 }
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Pending {
     provenance: Provenance,
     result: Receipt,
@@ -157,7 +163,7 @@ struct Pending {
 /// call this with untrusted provenance and thereby admit a native command.
 /// The adapter must supply actual authenticated sender, committed frame,
 /// ordinal and bytes independently. A result is not itself world mutation.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct CommittedLedger {
     identity: [u8; 32],
     sender: i8,

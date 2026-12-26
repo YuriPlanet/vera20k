@@ -19,6 +19,7 @@ use std::net::SocketAddrV4;
 use std::num::NonZeroU32;
 
 pub mod automation;
+pub(crate) mod automation_transport;
 mod sequenced;
 mod startup;
 mod timing;
@@ -28,6 +29,7 @@ pub use sequenced::{
     SequencedError, SequencedTiming,
 };
 pub use startup::{StartupAgreement, StartupError, build_part, part_hex, rules_part};
+pub use automation_transport::NativeReceipt;
 /// The share of each second the relay lets a player's simulation take,
 /// which online render pacing leaves it.
 pub use vera20k_relay_protocol::SUSTAIN_PERCENT;
@@ -348,6 +350,67 @@ impl LiveCommandSession {
     /// receive/dispatch path calls register or executed in this revision.
     pub(crate) fn automation_ledger_mut(&mut self) -> Option<&mut automation::CommittedLedger> {
         self.automation_ledger.as_mut()
+    }
+
+    /// The capability must belong to this exact LiveCommandSession, not
+    /// just another local session with equal startup identity.
+    pub fn owns_automation_authority(&self, lease:&automation::AuthorityLease)->bool {
+        self.startup.released() && !self.startup.failed() && self.automation_lease.owns(lease)
+    }
+
+    /// Arm a checked, freshly encoded Move before native OutList admission.
+    /// Only the trusted simulation owner may call; immediately enqueue the
+    /// same record, or cancel_unqueued_automation after a failed admission.
+    /// A changed head or revoked armed lease fails the exchange, never leaks
+    /// the event through the ordinary packet encoder.
+    pub fn arm_automation_move(&mut self, lease: &automation::AuthorityLease,
+        queues: &impl NetworkQueues, record:&crate::sim::command::CommandRecord)
+        -> Result<automation::Ticket, automation::AutomationError> {
+        use automation::AutomationError as E;
+        if !self.owns_automation_authority(lease) { return Err(E::Authority); }
+        if self.exchange.sending() || queues.local_len()!=0 { return Err(E::Capacity); }
+        self.exchange.automation_mut().ok_or(E::Disabled)?.arm(lease,record)
+    }
+
+    pub fn cancel_unqueued_automation(&mut self, lease:&automation::AuthorityLease,
+        queues:&impl NetworkQueues,ticket:automation::Ticket)->Result<(),automation::AutomationError> {
+        use automation::AutomationError as E;
+        if !self.owns_automation_authority(lease) { return Err(E::Authority); }
+        if self.exchange.sending() || queues.local_len()!=0 { return Err(E::Capacity); }
+        self.exchange.automation_mut().ok_or(E::Disabled)?.cancel_unqueued(ticket)
+    }
+
+    pub fn automation_stream_revoked(&mut self)->bool {
+        self.exchange.automation_mut().is_some_and(|s|s.revoked())
+    }
+
+    /// Called by the owner-side real native receiver callback.
+    pub fn observe_automation_native(&mut self, frame:u32, record:&crate::sim::command::CommandRecord, applied:bool) {
+        if let Some(stream)=self.exchange.automation_mut() { stream.observe(frame,record,applied); }
+    }
+
+    /// Only after a committed simulation frame, never a network wait.
+    pub fn finish_automation_frame(&mut self, frame:u32)
+        -> Result<Option<NativeReceipt>,automation::AutomationError> {
+        match self.exchange.automation_mut() { Some(stream)=>stream.finish(frame), None=>Ok(None) }
+    }
+
+    pub fn take_automation_receipt(&mut self) -> Option<NativeReceipt> {
+        self.exchange.automation_mut()?.take_receipt()
+    }
+
+    /// Reliable per-source ordering: all earlier accepted tagged packets
+    /// precede this irreversible revoke on every surviving connection.
+    /// Backpressure returns false; it never claims a synchronized revoke.
+    pub fn send_automation_revoke(&mut self, lease:&automation::AuthorityLease)
+        -> Result<bool,automation::AutomationError> {
+        use automation::AutomationError as E;
+        if !self.owns_automation_authority(lease) { return Err(E::Authority); }
+        let bytes=self.exchange.automation_mut().ok_or(E::Disabled)?.revoke_wire(lease)?;
+        if !self.transport.connections_mut().broadcast(&bytes,Delivery::Reliable) { return Ok(false); }
+        self.exchange.automation_mut().expect("same owner").receive_revoke(self.local_house,&bytes)?;
+        self.retire_automation_authority();
+        Ok(true)
     }
 
     pub fn primary_addr(&self) -> io::Result<SocketAddrV4> {
@@ -1056,6 +1119,10 @@ impl LiveCommandSession {
                     self.startup.release();
                     self.automation_ledger = self.startup.automation_ledger();
                     if let Some(policy) = self.startup.automation() {
+                        self.exchange.install_automation(automation_transport::TaggedStream::new(
+                            self.startup.automation_identity(), policy, self.local_house));
+                    }
+                    if let Some(policy) = self.startup.automation() {
                         log::info!(target: "copilot", "LAN automation policy certified: row={} sender={} identity={:?}; Worker activation not wired",
                             policy.authority_row, policy.sender, self.startup.automation_identity());
                     }
@@ -1319,6 +1386,10 @@ impl LiveCommandSession {
             let control = self
                 .startup
                 .receive(source_house, &message.payload, message.delivery)?;
+            if !control && (automation_transport::is_tag(&message.payload) || automation_transport::is_revoke(&message.payload))
+                && message.delivery != Delivery::Reliable {
+                return Err(CommandExchangeError::Automation(automation::AutomationError::InvalidRecord).into());
+            }
             if !control {
                 self.exchange.receive(
                     source_house,

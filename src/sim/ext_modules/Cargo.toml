@@ -76,6 +76,9 @@ vera20k-wasm-ext-abi = { path = "../../../crates/wasm-ext/abi" }
 log = { workspace = true }
 serde = { workspace = true }
 
+[target.'cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))'.dependencies]
+vera20k-net = { path = "../../net" }
+
 [dev-dependencies]
 vera20k-util = { path = "../../util", features = ["test-support"] }
 vera20k-assets = { path = "../../assets", features = ["test-support"] }

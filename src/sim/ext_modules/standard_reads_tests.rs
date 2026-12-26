@@ -3206,4 +3206,221 @@ mod player_proxy_tests {
             assert_eq!(scene.sim.pending_local_command_count(), 0);
         }
     }
+
+    mod network_guest_chain {
+        use super::*;
+        use crate::sim::ext_modules::offline_async::{Config,player_worker::PlayerWorker};
+        use crate::sim::command::CommandRecord;
+        use crate::sim::command_queue::{FrameChecksumState,FrameInfo};
+        use crate::sim::world::{FrameEffects,NetworkCommandBoundary,NetworkCommandError,NetworkCommandQueues,
+            NetworkQueueContext,NetworkQueuePass,SimFrameOutput,TickLane};
+        use vera20k_net::net::{
+            live_commands::{LiveCommandSession,LiveCommandMode,StartupAgreement,NativeReceipt,automation::{AutomationPolicy,Execution}},
+            reliable::{LanConnectionConfig,LanConnections,RetryTiming},
+            udp::{LanUdpTransport,UdpBindConfig},
+            lan_messages::SessionScope,
+        };
+        use std::cell::{Cell,RefCell};
+        use std::net::{Ipv4Addr,SocketAddrV4};
+        use std::num::{NonZeroU8,NonZeroU32};
+        use std::time::{Duration,Instant};
+
+        fn scene(local:usize)->Arena {
+            let rules=rules();
+            let mut sim=crate::sim::arena_fixture::rival_arena(&rules,0x51A7);
+            crate::sim::arena_fixture::supply_native_map(&mut sim);
+            let own=sim.spawn_object("MTNK","Russians",4,4,0,&rules).unwrap();
+            let hidden_enemy=sim.spawn_object("MTNK","Americans",10,10,0,&rules).unwrap();
+            let visible_enemy=sim.spawn_object("MTNK","Americans",6,6,0,&rules).unwrap();
+            sim.resolve_type_handles(&rules);
+            let owners=sim.houses().order().to_vec();
+            for &owner in &owners {
+                let house=sim.houses_mut_for_test().get_mut(&owner).unwrap();
+                house.set_is_human_for_test(true);
+                house.set_current_iq_for_test(0);
+            }
+            sim.install_session_mode(ScenarioGameMode::Lan);
+            let session=sim.session_mut_for_test();
+            session.set_current_house_for_test(Some(owners[local]));
+            session.game_options_mut_for_test().short_game=false;
+            session.install_network_timing(10);
+            session.install_network_command_timing(0,NonZeroU8::new(5).unwrap(),[0,1]);
+            Arena {sim,rules,own,hidden_enemy,visible_enemy}
+        }
+
+        fn socket()->LanUdpTransport {
+            let bind=SocketAddrV4::new(Ipv4Addr::LOCALHOST,0);
+            LanUdpTransport::bind(UdpBindConfig {primary:bind,alternate:bind},
+                LanConnections::new(LanConnectionConfig::default(),RetryTiming {
+                    retry_delta:0,max_retries:u32::MAX,timeout:u32::MAX,
+                })).unwrap()
+        }
+
+        struct Boundary {
+            live:RefCell<LiveCommandSession>,
+            checksums:RefCell<FrameChecksumState>,
+            now:Cell<u32>,
+            applied:RefCell<Vec<(u32,CommandRecord,bool)>>,
+            receipts:RefCell<Vec<NativeReceipt>>,
+        }
+        impl Boundary {
+            fn new(live:LiveCommandSession)->Self {
+                Self {live:RefCell::new(live),checksums:RefCell::new(Default::default()),
+                    now:Cell::new(1000),applied:RefCell::new(Vec::new()),receipts:RefCell::new(Vec::new())}
+            }
+        }
+        impl NetworkCommandBoundary for &Boundary {
+            fn exchange_commands(&mut self,context:NetworkQueueContext,queues:&mut NetworkCommandQueues<'_>)
+                ->Result<Option<NetworkQueuePass>,NetworkCommandError> {
+                let ahead=queues.max_ahead_frames().unwrap_or(10);
+                self.live.borrow_mut().poll(queues,context,ahead,self.now.get(),
+                    self.now.get().wrapping_mul(16),0).map(Some)
+                    .map_err(|e|NetworkCommandError::Unavailable(e.to_string()))
+            }
+            fn record_frame_checksum(&mut self,frame:u32,checksum:u32) {
+                self.checksums.borrow_mut().record_frame_checksum(frame,checksum);
+            }
+            fn compare_frame_info(&self,record:&CommandRecord,current_frame:i32)->Result<bool,NetworkCommandError> {
+                self.checksums.borrow().compare_frame_info(FrameInfo::decode(record).unwrap(),current_frame)
+                    .map_err(NetworkCommandError::Mismatch)
+            }
+        }
+        fn frame(scene:&mut Arena,b:&Boundary)->SimFrameOutput {
+            let stamp=scene.sim.session().binary_frame();
+            let mut observe=|sim:&Simulation,record:&CommandRecord,applied:bool| {
+                b.live.borrow_mut().observe_automation_native(sim.session().binary_frame(),record,applied);
+                b.applied.borrow_mut().push((sim.session().binary_frame(),record.clone(),applied));
+            };
+            let mut net=b;
+            let mut effects=FrameEffects::empty().with_network_commands(&mut net).with_command_applied(&mut observe);
+            let result=if scene.sim.pending_network_wait() {
+                scene.sim.resume_network_wait(&scene.rules,&mut effects).unwrap()
+            } else {
+                scene.sim.advance_app_frame(&[],&scene.rules,33,TickLane::Ordinary,&mut effects).unwrap()
+            };
+            if result.tick.frame_committed {
+                if let Some(receipt)=b.live.borrow_mut().finish_automation_frame(stamp).unwrap() {
+                    b.receipts.borrow_mut().push(receipt);
+                }
+            }
+            result
+        }
+        fn pair_frame(scenes:&mut [Arena;2],b:&[Boundary;2],frame_no:u32)->bool {
+            let mut complete=[false;2];
+            let mut checksums=[None;2];
+            let start=Instant::now();
+            while !complete.iter().all(|done|*done) {
+                for side in 0..2 {
+                    if complete[side] { continue; }
+                    let now=1000+frame_no*10+(start.elapsed().as_millis()/16) as u32;
+                    b[side].now.set(b[side].now.get().max(now));
+                    let output=frame(&mut scenes[side],&b[side]);
+                    assert!(output.network_failure.is_none(),"LAN native failure at {frame_no}: {:?}",output.network_failure);
+                    if let Some(sync)=output.multiplayer_checksum {
+                        checksums[side]=Some(sync.checksum.expect("real multiplayer checksum").value);
+                    }
+                    complete[side]=output.tick.frame_committed;
+                }
+                assert!(start.elapsed()<Duration::from_secs(20),"LAN frame {frame_no} stalled");
+                std::thread::yield_now();
+            }
+            assert_eq!(checksums[0],checksums[1],"LAN frame {frame_no} checksum");
+            assert!(checksums[0].is_some(),"no checksum for committed LAN frame {frame_no}");
+            true
+        }
+
+        #[test]
+        fn network_guest_chain_real_lan_move_and_revoke() {
+            let mut scenes=[scene(0),scene(1)];
+            let actor=scenes[1].hidden_enemy;
+            assert_eq!(actor,scenes[0].hidden_enemy);
+            let bytes=super::super::offline_async_tests::mover(actor,1,cell_ref(12,10),4);
+            let policy=AutomationPolicy {
+                room_nonce:[71;16],room_revision:1,authority_row:1,sender:1,
+                guest_sha256:crate::util::sha256::sha256_bytes(&bytes),
+            };
+            // Explicit test-room consent on both endpoints, not the production lobby.
+            let agreed=StartupAgreement::new([(0,0),(1,1)],[0,1],0x51A7,10,30,
+                NonZeroU32::new(5).unwrap(),scenes[0].sim.state_hash(),0,"i3b","").unwrap()
+                .with_automation(policy).unwrap();
+            let mut wires=[socket(),socket()];
+            let addresses=wires.each_ref().map(|wire|wire.primary_addr().unwrap());
+            for (i,wire) in wires.iter_mut().enumerate() {
+                wire.set_lan_scope(SessionScope {epoch:policy.room_nonce,revision:policy.room_revision}).unwrap();
+                wire.connections_mut().add_peer((1-i) as i32,addresses[1-i]).unwrap();
+            }
+            let [a,b]=wires;
+            let boundaries=[
+                Boundary::new(LiveCommandSession::new(agreed.clone(),a,0,0x51A7,
+                    NonZeroU32::new(5).unwrap(),LiveCommandMode::Lan,None).unwrap()),
+                Boundary::new(LiveCommandSession::new(agreed,b,1,0x51A7,
+                    NonZeroU32::new(5).unwrap(),LiveCommandMode::Lan,None).unwrap()),
+            ];
+            let mut samples=u32::from(pair_frame(&mut scenes,&boundaries,0));
+            assert!(boundaries.iter().all(|b|!b.live.borrow().startup_pending()));
+            let config=Config {snapshot_interval:1,max_observation_lag:600,mailbox_capacity:8};
+            assert!(PlayerWorker::start_network(&scenes[0].sim,&mut boundaries[0].live.borrow_mut(),&bytes,config).is_err());
+            let mut worker=PlayerWorker::start_network(&scenes[1].sim,&mut boundaries[1].live.borrow_mut(),&bytes,config).unwrap();
+            let xy=|scene:&Arena|crate::sim::movement::ground_pose::position_world_xy(
+                &scene.sim.entities().get(actor).unwrap().position);
+            let initial=xy(&scenes[1]);
+            let mut finished=false;
+            let mut last_frame=0;
+            let mut admitted_at=None;
+            for f in 1..=200 {
+                let scene=&mut scenes[1];
+                worker.before_network_frame(&mut scene.sim,&scene.rules,Default::default(),false,&mut boundaries[1].live.borrow_mut()).unwrap();
+                if worker.diagnostics().admitted==1 && admitted_at.is_none() {
+                    admitted_at=Some(scene.sim.session().binary_frame());
+                }
+                samples+=u32::from(pair_frame(&mut scenes,&boundaries,f));
+                assert_eq!(xy(&scenes[0]),xy(&scenes[1]),"LAN physical position at {f}");
+                last_frame=f;
+                if worker.diagnostics().acknowledged==1 && xy(&scenes[1])[0]>initial[0] {
+                    finished=true;break;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert!(finished,"LAN guest did not settle and move: {:?}",worker.diagnostics());
+            assert!(samples>0,"must compare real multiplayer checksum samples");
+            let d=worker.diagnostics();
+            assert_eq!((d.submitted,d.admitted,d.applied,d.acknowledged,d.indeterminate),(1,1,1,1,0));
+            let receipts0=boundaries[0].receipts.borrow();
+            let receipts1=boundaries[1].receipts.borrow();
+            assert_eq!(&*receipts0,&*receipts1,"both replicas have same tagged receipt");
+            assert_eq!(receipts0.len(),1);
+            assert_eq!(receipts0[0].result,Execution::Applied);
+            assert!(receipts0[0].frame>admitted_at.expect("actual OutList admission frame"));
+            // Actual native receiver records, not mock ledger callbacks.
+            for b in &boundaries {
+                let moves=b.applied.borrow();
+                let moves=moves.iter().filter(|(_,r,_)|crate::sim::command::MegaMissionRecord::decode(r)
+                    .is_some_and(|m| m.source_id==actor as i32 &&
+                        matches!(m.order,crate::sim::command::MegaMissionOrder::Move { .. }))).collect::<Vec<_>>();
+                assert_eq!(moves.len(),1);
+                assert!(moves[0].2);
+                assert_eq!(moves[0].0,receipts0[0].frame);
+            }
+            eprintln!("I3-B actual LAN Guest: {d:?}; admitted_at={admitted_at:?}; retimed receipt={:?}; samples={samples}; physical {initial:?} -> {:?}",receipts0[0],xy(&scenes[1]));
+            drop(receipts0);drop(receipts1);
+            assert!(worker.revoke_network(&mut boundaries[1].live.borrow_mut()).unwrap());
+            let scene=&mut scenes[1];
+            assert!(worker.before_network_frame(&mut scene.sim,&scene.rules,Default::default(),false,&mut boundaries[1].live.borrow_mut()).is_err());
+            let retired=worker.stop();
+            let mut remote_revoked=false;
+            for f in last_frame+1..=last_frame+20 {
+                samples+=u32::from(pair_frame(&mut scenes,&boundaries,f));
+                if boundaries[0].live.borrow_mut().automation_stream_revoked() {
+                    remote_revoked=true;break;
+                }
+            }
+            assert!(remote_revoked,"ordered revoke must reach actual peer");
+            let deadline=Instant::now()+Duration::from_secs(5);
+            while !retired.finished() {
+                assert!(Instant::now()<deadline);std::thread::yield_now();
+            }
+            assert!(PlayerWorker::start_network(&scenes[1].sim,&mut boundaries[1].live.borrow_mut(),&bytes,config).is_err());
+            eprintln!("I3-B ordered revoke: remote retired; new lease refused; checksum samples={samples}");
+        }
+    }
 }

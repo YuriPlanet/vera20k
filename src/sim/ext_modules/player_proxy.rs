@@ -43,6 +43,16 @@ pub enum Domain { Production, Placement, Forces, Abilities }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Subject { domain: Domain, actor: Option<u64> }
 
+pub(super) fn network_bookkeeping(entry:&CommandEnvelope)->bool {
+    match &entry.payload {
+        Command::SynchronizedRecord { record } | Command::PlanningRecord { record } =>
+            matches!(record.opcode(), crate::sim::command_queue::FRAMEINFO_EVENT_OPCODE
+                | crate::sim::command::FRAME_SYNC_OPCODE | crate::sim::command::TIMING_OPCODE
+                | crate::sim::command::PROCESS_TIME_OPCODE),
+        _=>false,
+    }
+}
+
 fn subject(command: &Command) -> Result<Subject, Refusal> {
     use Domain::*;
     let (domain, actor) = match command {
@@ -357,6 +367,7 @@ impl Copilot {
     /// local command kinds conservatively hold all domains. Selection itself
     /// is a separate temporary exclusion, not a permanent actor hold.
     pub(super) fn hold_manual_order(&mut self, entry: &CommandEnvelope) -> Result<(), Refusal> {
+        if network_bookkeeping(entry) { return Ok(()); }
         let own = match &entry.payload {
             Command::SynchronizedRecord { record } | Command::PlanningRecord { record } =>
                 record.house_id() == self.authority.source,
@@ -421,6 +432,7 @@ impl Copilot {
     /// commands belong to the synchronized stream, not this controller.
     fn pending_conflicts(&self, sim: &Simulation, proposed: Subject) -> bool {
         sim.pending_command_snapshot().iter().any(|entry| {
+            if network_bookkeeping(entry) { return false; }
             if let Command::SynchronizedRecord { record } | Command::PlanningRecord { record } = &entry.payload {
                 return record.house_id() == self.authority.source;
             }
@@ -433,7 +445,7 @@ impl Copilot {
         })
     }
 
-    fn admit(&self, sim: &mut Simulation, rules: &RuleSet, p: &Staged) -> Result<CommandRecord, Refusal> {
+    fn check_staged(&self, sim:&Simulation, p:&Staged)->Result<(),Refusal> {
         if self.revoked { return Err(Refusal::Policy); }
         if p.ticket.generation != self.generation { return Err(Refusal::StaleGrant); }
         if p.cancelled { return Err(Refusal::ManualPriority); }
@@ -444,7 +456,31 @@ impl Copilot {
         self.check_subject(p.subject)?;
         self.authority.check(sim)?;
         if self.pending_conflicts(sim, p.subject) { return Err(Refusal::ManualPriority); }
-        self.authority.issue(sim, rules, &p.command)
+        Ok(())
+    }
+
+    fn admit(&self, sim:&mut Simulation,rules:&RuleSet,p:&Staged)->Result<CommandRecord,Refusal> {
+        self.check_staged(sim,p)?;
+        self.authority.issue(sim,rules,&p.command)
+    }
+
+    /// Network owner adapter: reuse exactly the same staged checks and
+    /// native encoder, then atomically arm the transport before admission.
+    /// Not exposed to a Wasm Guest.
+    pub(super) fn flush_with(&mut self, sim:&mut Simulation,rules:&RuleSet,
+        mut enqueue:impl FnMut(&mut Simulation,&CommandRecord)->Result<(),Refusal>)
+        ->Vec<ProposalResult> {
+        let mut results=Vec::with_capacity(self.staged.len());
+        while let Some(p)=self.staged.pop_front() {
+            let admission=match self.check_staged(sim,&p)
+                .and_then(|()| self.authority.encode(sim,rules,&p.command))
+                .and_then(|record| { enqueue(sim,&record)?; Ok(record) }) {
+                Ok(record)=>Admission::Queued(record),
+                Err(reason)=>Admission::Refused(reason),
+            };
+            results.push(ProposalResult { ticket:p.ticket, admission });
+        }
+        results
     }
 
     /// Bounded drain with exactly one admission result per staged ticket.
