@@ -1381,10 +1381,8 @@ pub(crate) fn plan_with_roster(
         let incoming: Vec<_> = view
             .contacts()
             .filter(|e| {
-                matches!(
-                    sim.interner().resolve(e.type_id),
-                    "DRED" | "CARRIER" | "BSUB"
-                ) && super::army::counterbattery::threatens(e, view, profiles)
+                e.kind == Kind::Naval
+                    && super::army::counterbattery::threatens(e, view, profiles)
                     && view.own.iter().any(|u| {
                         profiles.get(u.type_id).is_some_and(|p| p.naval_factory)
                             && super::army::zone_cell(
@@ -1398,51 +1396,31 @@ pub(crate) fn plan_with_roster(
                     })
             })
             .collect();
-        let submerged = incoming
-            .iter()
-            .any(|e| sim.interner().resolve(e.type_id) == "BSUB");
-        for name in if submerged {
-            ["DEST", "DLPH", "SUB", "SQD"]
-        } else {
-            ["SQD", "SUB", "DEST", "DLPH"]
-        } {
-            let Some(ty) = rules.object(name) else {
-                continue;
-            };
-            if !can_build_obj(ty) {
-                continue;
-            }
-            if incoming.iter().all(|e| {
-                view.own.iter().any(|u| {
-                    sim.interner().resolve(u.type_id) == name
-                        && !u.docked
-                        && distance_sq(u.cell, e.cell) <= 40 * 40
-                        && super::army::counterbattery::same_sea(sim, u.cell, e.cell)
-                })
-            }) {
-                break;
-            }
-            if money
-                < situation.building_reserve.saturating_add(cost_of(
-                    sim.interner(),
-                    sim.houses(),
-                    owner,
-                    ty,
-                    rules,
-                ))
-            {
-                continue;
-            }
-            if let Some(index) =
-                rules.type_array_index(crate::rules::object_type::ObjectCategory::Vehicle, name)
-            {
+        for e in incoming {
+            let Some(target) = profiles.get(e.type_id) else {continue};
+            let hunter = |p:&Profile| p.kind==Kind::Naval && p.rate_vs(target)>0
+                && (!p.only_submerged || target.underwater);
+            if view.own.iter().any(|u| !u.docked && profiles.get(u.type_id).is_some_and(hunter)
+                && distance_sq(u.cell,e.cell)<=40*40
+                && super::army::counterbattery::same_sea(sim,u.cell,e.cell)) {continue;}
+            let best = profiles.production_candidates(UnitChoiceKind::NavalUnit).iter()
+                .filter_map(|&(_,id,_)|sim.interner().object_type(id,rules))
+                .filter(|ty|can_build_obj(ty))
+                .filter_map(|ty|{
+                    let p=profiles.get(sim.interner().get(&ty.id)?)?;
+                    let cost=cost_of(sim.interner(),sim.houses(),owner,ty,rules).max(1);
+                    if !hunter(p) || money < situation.building_reserve.saturating_add(cost) {return None;}
+                    let index=rules.type_array_index(crate::rules::object_type::ObjectCategory::Vehicle,&ty.id)?;
+                    Some((!target.underwater || ty.sensors, p.rate_vs(target).saturating_mul(1000)/i64::from(cost),std::cmp::Reverse(index)))
+                }).max();
+            if let Some((_,_,std::cmp::Reverse(index)))=best {
                 plan.naval.retain(|&id| id != index);
                 plan.naval.insert(0, index);
                 plan.lead[1] = 1;
                 plan.near[1] = 0;
                 plan.naval_first = true;
+                break;
             }
-            break;
         }
     }
     if tuning.next_gen && !situation.wants_mcv && !situation.income_inactive
