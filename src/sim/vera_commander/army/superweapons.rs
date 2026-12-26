@@ -59,7 +59,6 @@ pub(super) fn manage_superweapons(
     }
 
     try_iron_curtain(sim, rules, view, profiles, state, orders, main, log);
-    allied::bombard(sim,rules,view,state,orders);
     try_chronosphere(
         sim,
         rules,
@@ -283,6 +282,7 @@ fn try_chronosphere(
     enemy_buildings: &[(u64, (u16, u16), InternedId)],
     log: &mut Vec<String>,
 ) -> Vec<u64> {
+    allied::bombard(sim, rules, view, state, orders);
     let Some((sphere_id, sphere_sw)) =
         find_ready_super(sim, rules, view.owner, SuperWeaponKind::ChronoSphere)
     else {
