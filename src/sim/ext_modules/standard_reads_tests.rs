@@ -1349,6 +1349,7 @@ fn standard_lost_actor_and_house_orders_produce_issuer_refusals() {
             match group {
                 DueModuleOrder::Ready(commands) => ready.extend(commands),
                 DueModuleOrder::ContextEntry { .. } => panic!("not a context test"),
+                DueModuleOrder::ReceiptBegin(_) | DueModuleOrder::ReceiptEnd => {},
                 DueModuleOrder::Refused(commands, reason) => {
                     assert_eq!(reason, CommandRefusal::Other);
                     for command in commands {
@@ -2119,4 +2120,43 @@ fn standard_order_at_guest_uses_existing_pending_queue() {
         assert_eq!(host.order_at(frame, 0, &order).unwrap(), (c::DUPLICATE, Status::Ok));
         assert_eq!(host.orders.len(), 1);
     });
+}
+
+#[test]
+fn standard_native_order_receipts_correlate_actual_dispatch_and_rejection() {
+    use super::super::ingress::recent_receipts;
+    use crate::sim::ext_state::DispatchState;
+    use vera20k_wasm_ext_abi::ingress_v1 as c;
+    for revoke in [false, true] {
+        let mut scene = arena(BotSeatPolicy::StandardPlayer);
+        let frame = scene.sim.session().binary_frame();
+        let source = ModuleSource::Bot(0);
+        let quiet = wat::parse_str(r#"(module (memory (export "memory") 1) (func (export "on_frame")))"#).unwrap();
+        scene.sim.install_ext_module(&scene.rules, source, &quiet).unwrap();
+        let order = Order { kind: 0, target: cell_ref(5, 5), value: 0, units: vec![scene.own as i64] };
+        scene.sim.with_module_host(&scene.rules, source, |host| {
+            assert_eq!(host.order_at(frame, 0, &order).unwrap(), (c::QUEUED, Status::Ok));
+            assert_eq!(host.order_at(frame, 0, &order).unwrap(), (c::DUPLICATE, Status::Ok));
+        });
+        let owner = scene.sim.houses().order()[0];
+        if revoke {
+            scene.sim.houses_mut_for_test().get_mut(&owner).unwrap().set_player_control_for_test(true);
+        }
+        assert!(recent_receipts(&scene.sim, 0, 0, 16).unwrap().receipts.is_empty());
+        for _ in 0..3 {
+            scene.sim.advance_tick(&[], Some(&scene.rules), None, Some(scene.rules.overlay_registry()), 67);
+            if !recent_receipts(&scene.sim, 0, 0, 16).unwrap().receipts.is_empty() { break; }
+        }
+        let page = recent_receipts(&scene.sim, 0, 0, 16).unwrap();
+        assert!(!page.gap);
+        assert_eq!(page.receipts.len(), 1, "one accepted token, one result");
+        let receipt = page.receipts[0].receipt;
+        assert_eq!(receipt.ticket.frame, frame);
+        assert_eq!(receipt.ticket.ordinal, 0);
+        assert_eq!(receipt.requested, 1);
+        assert_eq!(receipt.state, DispatchState::ReceiverResults);
+        assert_eq!((receipt.applied, receipt.refused), if revoke { (0, 1) } else { (1, 0) });
+        assert!(recent_receipts(&scene.sim, 0, page.next, 16).unwrap().receipts.is_empty());
+        assert!(recent_receipts(&scene.sim, 1, 0, 16).is_none());
+    }
 }

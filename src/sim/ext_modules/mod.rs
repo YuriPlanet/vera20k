@@ -105,6 +105,7 @@ pub mod client_outbox;
 pub mod client_reads;
 mod standard_reads;
 pub mod snapshot_view;
+pub mod ingress;
 pub mod decide;
 mod events;
 pub mod held;
@@ -252,6 +253,9 @@ fn module_label(source: ModuleSource, name: Option<&str>) -> String {
 #[derive(Default)]
 pub(crate) struct ExtRuntime {
     pub(crate) slots: Vec<Slot>,
+    /// Only trusted native observers can read this bounded runtime journal.
+    /// It never feeds a deterministic guest or saved/hash state.
+    pub(crate) receipt_journal: ingress::ReceiptJournal,
     /// (frame, lines shown) for [`MAX_SHOWN_LOG_LINES`]; it only limits
     /// what the players see.
     pub(crate) shown_log: (u32, u32),
@@ -292,6 +296,10 @@ impl ExtRuntimeBackend for ExtRuntime {
 
     fn bot_help(&self) -> Vec<(ModuleSource, BotHelp)> {
         self.bot_help.clone()
+    }
+
+    fn record_order_receipt(&mut self, receipt: crate::sim::ext_state::OrderReceipt) {
+        self.receipt_journal.push(receipt);
     }
 
     fn snapshot_slots(&self) -> Vec<SavedSlot> {
@@ -3098,6 +3106,7 @@ fn clear_stopped_bot_house_queues(
 
 /// Stops a module for good. Its completed effects stay (RFC section 3).
 pub fn disable_ext_module(sim: &mut Simulation, index: usize, export: Export, fault: Fault) {
+    let frame = sim.session().binary_frame();
     let slot = &mut ext_slots_mut(sim.ext_modules_mut())[index];
     let reason = match slot.source {
         ModuleSource::Bot(_) => format!(
@@ -3111,8 +3120,11 @@ pub fn disable_ext_module(sim: &mut Simulation, index: usize, export: Export, fa
     slot.disabled = Some(reason.clone());
     // Its queued orders, triggers and queued records go with it (RFC
     // section 3).
-    slot.orders.clear();
     let source = slot.source;
+    let cancelled = ingress::cancelled_orders(source, frame, std::mem::take(&mut slot.orders));
+    for receipt in cancelled {
+        ext_runtime_mut(sim.ext_modules_mut()).receipt_journal.push(receipt);
+    }
     // Its house domain claims; the native AI takes them back (RFC 6i).
     // The seats stay seats (`claims::SEAT_SIGHT`), so the seat list does
     // not change here; a house claimed earlier in this object pass is

@@ -1700,7 +1700,20 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
+        self.apply_order_groups_counted(sender, groups, rules, frame_effects).0
+    }
+
+    /// Same native receiver, additionally returning the number of actual
+    /// applied/refused envelopes. No success is inferred from admission.
+    fn apply_order_groups_counted(
+        &mut self,
+        sender: CommandSender,
+        groups: impl IntoIterator<Item = Vec<CommandEnvelope>>,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> (bool, usize, usize) {
         let mut spawned = false;
+        let (mut applied, mut refused) = (0usize, 0usize);
         for mut order in groups {
             adjust_staged_megamission_destinations(
                 self.entry_reads(rules),
@@ -1712,6 +1725,7 @@ impl Simulation {
             match self.house_connect_group(&order) {
                 Some(Ok(widened)) => order = widened,
                 Some(Err(())) => {
+                    refused += order.len();
                     for command in &order {
                         self.raise_module_command_outcome(
                             rules,
@@ -1726,18 +1740,13 @@ impl Simulation {
                 None => {}
             }
             for command in &order {
-                spawned |= self
-                    .apply_one_due_command(
-                        sender,
-                        command,
-                        rules,
-                        Some(rules.overlay_registry()),
-                        frame_effects,
-                    )
-                    .1;
+                let (ok, did_spawn) = self.apply_one_due_command(
+                    sender, command, rules, Some(rules.overlay_registry()), frame_effects);
+                spawned |= did_spawn;
+                if ok { applied += 1; } else { refused += 1; }
             }
         }
-        spawned
+        (spawned, applied, refused)
     }
 
     /// Wasm modules' house orders (RFC 0001 section 6g), after the frame's
@@ -1757,27 +1766,34 @@ impl Simulation {
             self.session.tick(),
             rules,
         );
-        use crate::sim::ext_state::DueModuleOrder;
+        use crate::sim::ext_state::{DueModuleOrder, OrderReceipt};
         let mut spawned = false;
+        let mut receipt: Option<OrderReceipt> = None;
         for group in groups {
             match group {
+                DueModuleOrder::ReceiptBegin(start) => {
+                    debug_assert!(receipt.is_none());
+                    receipt = Some(start);
+                }
+                DueModuleOrder::ReceiptEnd => {
+                    if let Some(result) = receipt.take() {
+                        self.ext_modules.record_order_receipt(result);
+                    }
+                }
                 DueModuleOrder::Ready(commands) => {
-                    spawned |= self.apply_order_groups(
-                        CommandSender::ModuleOrder,
-                        std::iter::once(commands),
-                        rules,
-                        frame_effects,
-                    );
+                    let (spawn, applied, refused) = self.apply_order_groups_counted(
+                        CommandSender::ModuleOrder, std::iter::once(commands), rules, frame_effects);
+                    spawned |= spawn;
+                    if let Some(result) = &mut receipt { result.note(applied, refused); }
                 }
                 DueModuleOrder::ContextEntry { actor, target, command } => {
                     if self.module_mobile_entry_admitted(command.owner, actor, target, rules) {
-                        spawned |= self.apply_order_groups(
-                            CommandSender::ModuleOrder,
-                            std::iter::once(vec![command]),
-                            rules,
-                            frame_effects,
-                        );
+                        let (spawn, applied, refused) = self.apply_order_groups_counted(
+                            CommandSender::ModuleOrder, std::iter::once(vec![command]), rules, frame_effects);
+                        spawned |= spawn;
+                        if let Some(result) = &mut receipt { result.note(applied, refused); }
                     } else {
+                        if let Some(result) = &mut receipt { result.note(0, 1); }
                         self.raise_module_command_outcome(
                             rules, frame_effects, CommandSender::ModuleOrder, &command,
                             Err(crate::sim::command::CommandRefusal::Other),
@@ -1785,6 +1801,7 @@ impl Simulation {
                     }
                 }
                 DueModuleOrder::Refused(commands, reason) => {
+                    if let Some(result) = &mut receipt { result.note(0, commands.len()); }
                     // Admission already failed. Report the original request;
                     // never execute a refused command or synthesize success.
                     for command in &commands {

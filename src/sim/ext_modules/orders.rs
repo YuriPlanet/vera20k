@@ -738,98 +738,124 @@ pub fn take_due_orders(
     rules: &RuleSet,
 ) -> Vec<DueModuleOrder> {
     let now = binary_frame;
+    use crate::sim::ext_state::{DispatchState, OrderReceipt, OrderTicket};
     let mut due = Vec::new();
+    let mut cancelled = Vec::new();
     for slot in ext_slots_mut(ext_modules) {
         // A stopped slot normally has no queued orders. Fail closed even if
         // an inconsistent restored slot still contains them.
         if slot.disabled.is_some() {
-            slot.orders.clear();
+            cancelled.extend(super::ingress::cancelled_orders(
+                slot.source, now, std::mem::take(&mut slot.orders)));
             continue;
         }
+        // Seal the ready set before any dispatch. The current frame stays
+        // queued; no newly submitted work can extend this ready batch.
         let (ready, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut slot.orders)
             .into_iter()
             .partition(|order| order.frame != now);
         slot.orders = waiting;
         let source = slot.source;
-        due.extend(ready.into_iter().map(|order| (source, order)));
+        let mut ordinal_by_frame = std::collections::BTreeMap::<u32, u32>::new();
+        for order in ready {
+            let ordinal = ordinal_by_frame.entry(order.frame).or_default();
+            due.push((source, *ordinal, order));
+            *ordinal = ordinal.saturating_add(1);
+        }
+    }
+    for receipt in cancelled {
+        super::ext_runtime_mut(ext_modules).receipt_journal.push(receipt);
     }
     let mut groups = Vec::new();
-    for (source, order) in due {
-        // The source must still own the right to address this house. If its
-        // assignment changed, do not deliver an old command's details to a
-        // different controller. Explicit grant generations are future work.
-        if !order_source_allowed(ext_modules.claims(), source, order.house) {
-            continue;
+    for (source, ordinal, order) in due {
+        // Native journal only (not a guest-visible diagnostic). Record even
+        // a vanished assignment, but never deliver it to a different guest.
+        let receipt = source.is_bot();
+        if receipt {
+            groups.push(DueModuleOrder::ReceiptBegin(OrderReceipt {
+                ticket: OrderTicket { source, house: order.house, frame: order.frame, ordinal },
+                dispatch_frame: now, requested: order.units.len().max(1),
+                applied: 0, refused: 0, state: DispatchState::NotDispatched,
+            }));
         }
-        let Some(&owner) = houses.order().get(order.house) else {
-            continue;
-        };
-        let allowed = order_house_allowed(houses, ext_modules.claims(), source, order.house);
-        let standard = matches!(source, ModuleSource::Bot(seat)
-            if ext_modules.claims().bot_policy_of_seat(seat)
-                .is_some_and(crate::skirmish_launch::BotSeatPolicy::is_standard_player));
-        let units = if allowed {
-            owned_units(entities, owner, &order.units)
-        } else {
-            Vec::new()
-        };
-        let envelopes = |commands: Vec<Command>| {
-            commands
-                .into_iter()
-                .map(|command| CommandEnvelope::new(owner, tick, command))
-                .collect::<Vec<_>>()
-        };
-        if standard && (!allowed || units.len() != order.units.len()) {
-            // Reuse exactly the ordinary order decoder for the refused
-            // subset. No refused envelope will enter the native receiver.
-            let rejected: Vec<_> = order.units.iter().copied()
-                .filter(|&id| !allowed || !owns_unit(entities, owner, id))
-                .collect();
-            if let Some(commands) = order_commands(entities, interner, rules, &order.command, &rejected)
+        'dispatch: {
+            // The source must still own the right to address this house. If its
+            // assignment changed, do not deliver an old command's details to a
+            // different controller. Explicit grant generations are future work.
+            if !order_source_allowed(ext_modules.claims(), source, order.house) {
+                break 'dispatch;
+            }
+            let Some(&owner) = houses.order().get(order.house) else {
+                break 'dispatch;
+            };
+            let allowed = order_house_allowed(houses, ext_modules.claims(), source, order.house);
+            let standard = matches!(source, ModuleSource::Bot(seat)
+                if ext_modules.claims().bot_policy_of_seat(seat)
+                    .is_some_and(crate::skirmish_launch::BotSeatPolicy::is_standard_player));
+            let units = if allowed {
+                owned_units(entities, owner, &order.units)
+            } else {
+                Vec::new()
+            };
+            let envelopes = |commands: Vec<Command>| {
+                commands
+                    .into_iter()
+                    .map(|command| CommandEnvelope::new(owner, tick, command))
+                    .collect::<Vec<_>>()
+            };
+            if standard && (!allowed || units.len() != order.units.len()) {
+                // Reuse exactly the ordinary order decoder for the refused
+                // subset. No refused envelope will enter the native receiver.
+                let rejected: Vec<_> = order.units.iter().copied()
+                    .filter(|&id| !allowed || !owns_unit(entities, owner, id))
+                    .collect();
+                if let Some(commands) = order_commands(entities, interner, rules, &order.command, &rejected)
+                    && !commands.is_empty()
+                {
+                    // Other is the existing public reason for an admission
+                    // failure; the event layer normalizes dead actors to Gone.
+                    groups.push(DueModuleOrder::Refused(envelopes(commands), CommandRefusal::Other));
+                }
+            }
+            if !allowed || (!order.units.is_empty() && units.is_empty()) {
+                break 'dispatch;
+            }
+            if standard
+                && let OrderCommand::Enter(target) = &order.command
+                && entities.get(*target).is_none_or(|entity| {
+                    matches!(entity.category(), crate::map::entities::EntityCategory::Unit
+                        | crate::map::entities::EntityCategory::Aircraft)
+                })
+            {
+                // The contextual submit is ordinary Enter, not a new saved
+                // command. Recheck standard mobile entry (including a now
+                // missing target) against the native Select entry row just
+                // before dispatch. All other existing order kinds are unchanged.
+                for actor in units {
+                    let command = Command::clicked_mission(actor, MissionType::Enter, TargetKind::Entity(*target));
+                    groups.push(DueModuleOrder::ContextEntry {
+                        actor,
+                        target: *target,
+                        command: CommandEnvelope::new(owner, tick, command),
+                    });
+                }
+                break 'dispatch;
+            }
+            let commands = match plan_edits(entities, interner, rules, &order.command, &units) {
+                Some(Some(edits)) => Some(edits.iter().filter_map(|edit| {
+                    let record = encode_house_planning_record(entities, session, houses, owner, edit)?;
+                    Some(Command::PlanningRecord { record })
+                }).collect()),
+                Some(None) => None,
+                None => order_commands(entities, interner, rules, &order.command, &units),
+            };
+            if let Some(commands) = commands
                 && !commands.is_empty()
             {
-                // Other is the existing public reason for an admission
-                // failure; the event layer normalizes dead actors to Gone.
-                groups.push(DueModuleOrder::Refused(envelopes(commands), CommandRefusal::Other));
+                groups.push(DueModuleOrder::Ready(envelopes(commands)));
             }
         }
-        if !allowed || (!order.units.is_empty() && units.is_empty()) {
-            continue;
-        }
-        if standard
-            && let OrderCommand::Enter(target) = &order.command
-            && entities.get(*target).is_none_or(|entity| {
-                matches!(entity.category(), crate::map::entities::EntityCategory::Unit
-                    | crate::map::entities::EntityCategory::Aircraft)
-            })
-        {
-            // The contextual submit is ordinary Enter, not a new saved
-            // command. Recheck standard mobile entry (including a now
-            // missing target) against the native Select entry row just
-            // before dispatch. All other existing order kinds are unchanged.
-            for actor in units {
-                let command = Command::clicked_mission(actor, MissionType::Enter, TargetKind::Entity(*target));
-                groups.push(DueModuleOrder::ContextEntry {
-                    actor,
-                    target: *target,
-                    command: CommandEnvelope::new(owner, tick, command),
-                });
-            }
-            continue;
-        }
-        let commands = match plan_edits(entities, interner, rules, &order.command, &units) {
-            Some(Some(edits)) => Some(edits.iter().filter_map(|edit| {
-                let record = encode_house_planning_record(entities, session, houses, owner, edit)?;
-                Some(Command::PlanningRecord { record })
-            }).collect()),
-            Some(None) => None,
-            None => order_commands(entities, interner, rules, &order.command, &units),
-        };
-        if let Some(commands) = commands
-            && !commands.is_empty()
-        {
-            groups.push(DueModuleOrder::Ready(envelopes(commands)));
-        }
+        if receipt { groups.push(DueModuleOrder::ReceiptEnd); }
     }
     groups
 }

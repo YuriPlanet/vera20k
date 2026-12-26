@@ -403,6 +403,8 @@ pub trait ExtRuntimeBackend: Send + Sync {
     /// helped their house are left out.
     fn bot_help(&self) -> Vec<(ModuleSource, BotHelp)>;
     fn snapshot_slots(&self) -> Vec<SavedSlot>;
+    /// Runtime-only diagnostics; not a deterministic guest read or saved state.
+    fn record_order_receipt(&mut self, _receipt: OrderReceipt) {}
     fn slot_checksum_digests(&self) -> Vec<u32>;
     fn hash_slots(&self, hasher: &mut dyn Hasher);
     fn as_any(&self) -> &dyn Any;
@@ -464,11 +466,47 @@ impl ExtRuntimeSlot {
     }
 }
 
+/// Runtime-local correlation for an accepted synchronous bot order. Native
+/// observers must scope the key to their current match/runtime. No guest
+/// can supply source or house; neither this key nor the journal is saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OrderTicket {
+    pub source: ModuleSource,
+    pub house: usize,
+    pub frame: u32,
+    pub ordinal: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DispatchState { NotDispatched, ReceiverResults, Cancelled }
+
+/// Counts are actual native command outcomes, not production/combat effects.
+/// Requested is the accepted actor count (or one for a house-wide request).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OrderReceipt {
+    pub ticket: OrderTicket,
+    pub dispatch_frame: u32,
+    pub requested: usize,
+    pub applied: usize,
+    pub refused: usize,
+    pub state: DispatchState,
+}
+impl OrderReceipt {
+    pub fn note(&mut self, applied: usize, refused: usize) {
+        self.applied = self.applied.saturating_add(applied);
+        self.refused = self.refused.saturating_add(refused);
+        if applied != 0 || refused != 0 { self.state = DispatchState::ReceiverResults; }
+    }
+}
+
 /// One group drained from a module's order queue. Refused groups describe
 /// commands that were accepted earlier but failed admission before execution.
 /// They are receipt inputs only and must never reach the command receiver.
 /// This is transient dispatch data, not part of a saved slot or guest ABI.
 pub enum DueModuleOrder {
+    /// Transient receipt delimiters; never part of the saved PendingOrder.
+    ReceiptBegin(OrderReceipt),
+    ReceiptEnd,
     Ready(Vec<CommandEnvelope>),
     Refused(Vec<CommandEnvelope>, CommandRefusal),
     /// Context query is re-run in the authoritative world immediately
@@ -702,6 +740,12 @@ impl ExtModules {
     #[inline]
     pub fn runtime_mut(&mut self) -> &mut ExtRuntimeSlot {
         &mut self.runtime
+    }
+
+    pub(crate) fn record_order_receipt(&mut self, receipt: OrderReceipt) {
+        if let Some(backend) = self.runtime.backend.as_deref_mut() {
+            backend.record_order_receipt(receipt);
+        }
     }
 
     pub(crate) fn modifiers_mut(&mut self) -> &mut ModifierStore {
