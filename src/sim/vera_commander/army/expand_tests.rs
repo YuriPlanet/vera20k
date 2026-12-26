@@ -577,3 +577,22 @@ fn early_expansion_waits_for_its_economy_core_an_army_and_quiet() {
     assert!(!ready(after - 1, 2, 1, a, Some(raid), false), "raid lately");
     assert!(ready(after, 2, 1, a, Some(raid), false), "raid long ago");
 }
+
+#[test]
+fn ore_yard_needs_room_for_a_second_foundation() {
+    let rules = rules();
+    let mut sim = rival_arena_with_size(&rules, 17, SIZE);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let yard = rules.object("NACNST").unwrap();
+    let refinery = rules.object("NAREFN").unwrap();
+    let site = |sim: &Simulation, other| {
+        super::yard_site(sim, &rules, None, None, yard, (30, 30), 0..=0, other)
+    };
+    assert!(site(&sim, Some(refinery)).is_some());
+    let (w,h) = yard.foundation.dimensions();
+    flood(&mut sim, &rules, SIZE, (20..40).flat_map(|x| (20..40).map(move |y| (x,y)))
+        .filter(|&(x,y)| x < 29 || y < 29 || x >= 29+w as u16 || y >= 29+h as u16));
+    assert!(site(&sim, None).is_some());
+    assert!(site(&sim, Some(refinery)).is_none());
+}

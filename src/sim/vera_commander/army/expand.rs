@@ -309,6 +309,33 @@ pub(crate) fn deployable_mcv_cell(
     min_radius: i32,
     max_radius: i32,
 ) -> Option<(u16, u16)> {
+    yard_site(sim, rules, reach, mcv_id, building_ty, target, min_radius..=max_radius, None)
+}
+
+// Try adjoining foundations on all four edges. No overlap with the future
+// yard, and the normal terrain and occupancy checks still apply.
+fn room_for_refinery(
+    sim: &Simulation, rules: &RuleSet, yard: &ObjectType, refinery: &ObjectType,
+    cell: (u16, u16), lifted: Option<&LiftedUnit>,
+) -> bool {
+    let (x, y) = mcv_deploy_origin(cell);
+    let (w, h) = yard.foundation.dimensions();
+    let (rw, rh) = refinery.foundation.dimensions();
+    let (w, h, rw, rh) = (w as i16, h as i16, rw as i16, rh as i16);
+    let fits = |x: i16, y: i16| {
+        x >= 0 && y >= 0 && can_deploy_at(sim, rules, refinery, ((x+1) as u16, (y+1) as u16), lifted)
+    };
+    (1-rw..w).any(|dx| fits(x+dx, y-rh) || fits(x+dx, y+h))
+        || (1-rh..h).any(|dy| fits(x-rw, y+dy) || fits(x+w, y+dy))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn yard_site(
+    sim: &Simulation, rules: &RuleSet, reach: Option<Reach>, mcv_id: Option<u64>,
+    building_ty: &ObjectType, target: (u16,u16), radius: std::ops::RangeInclusive<i32>,
+    refinery: Option<&ObjectType>,
+) -> Option<(u16,u16)> {
+    let (min_radius, max_radius) = (*radius.start(), *radius.end());
     let terrain = sim.resolved_terrain()?;
     let width = terrain.width();
     let height = terrain.height();
@@ -335,7 +362,9 @@ pub(crate) fn deployable_mcv_cell(
             {
                 continue;
             }
-            if can_deploy_at(sim, rules, building_ty, cell, lifted.as_ref()) {
+            if can_deploy_at(sim, rules, building_ty, cell, lifted.as_ref())
+                && refinery.is_none_or(|r| room_for_refinery(sim, rules, building_ty, r, cell, lifted.as_ref()))
+            {
                 best = Some((d_sq, y, x));
             }
         }
@@ -595,6 +624,11 @@ pub(crate) fn expansion_ore_site(
     building_ty: &ObjectType,
     enemy_home: Option<(u16, u16)>,
 ) -> Option<(u16, u16)> {
+    let house = sim.houses().get(&view.owner)?;
+    let refinery = crate::sim::ai_buildable::first_buildable_from_array(
+        rules, &rules.build_refinery_types, sim.interner().resolve(house.house_type_id()),
+        house.side_index(), sim.session().game_options().super_weapons,
+    ).filter(|t| t.refinery && t.undeploys_into.is_none());
     let own_anchors: Vec<(u16, u16)> = view
         .own
         .iter()
@@ -643,7 +677,7 @@ pub(crate) fn expansion_ore_site(
             continue;
         }
         if let Some(site) =
-            deployable_mcv_cell(sim, rules, reach, mcv_id, building_ty, ore_cell, 4, 10)
+            yard_site(sim, rules, reach, mcv_id, building_ty, ore_cell, 4..=10, refinery)
         {
             best = Some((home_d, site.1, site.0));
         }
@@ -903,6 +937,7 @@ pub(super) fn manage_mcv(
         let can_here = can_deploy_at(sim, rules, building_ty, mcv.cell, Some(&lifted));
         let here_reaches_water = shipyard_footprint(sim, rules, view.owner)
             .is_some_and(|fp| shipyard_water_near(sim, rules, mcv.cell, fp).is_some());
+        let mut ore_trip = false;
         let (dest, reason) = if needs_coastal_yard {
             if yards.is_empty() && !has_buildings && can_here && here_reaches_water {
                 (Some(mcv.cell), "coastal naval yard")
@@ -967,6 +1002,7 @@ pub(super) fn manage_mcv(
                 building_ty,
                 enemy_home,
             ) {
+                ore_trip = true;
                 (Some(site), "remote ore expansion")
             } else {
                 (
@@ -1017,7 +1053,7 @@ pub(super) fn manage_mcv(
         let d_sq = distance_sq(mcv.cell, dest);
         let ready_to_deploy = can_here
             && (d_sq == 0
-                || (!needs_coastal_yard && d_sq <= 6 * 6)
+                || (!ore_trip && !needs_coastal_yard && d_sq <= 6 * 6)
                 || (needs_coastal_yard && here_reaches_water && d_sq <= 6 * 6));
         if ready_to_deploy {
             if super::super::logging_enabled() {
