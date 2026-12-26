@@ -736,6 +736,37 @@ fn is_unplaced_wall_tower(rules: &RuleSet, node: &BasePlanNode) -> bool {
         })
 }
 
+/// GAROBO is in the generic base plan even without a use for Robot
+/// Tanks. Keep the unlock available across water, where the tanks can
+/// reach the enemy without transports, and rebuild for existing robots.
+fn defer_robot_center(
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    house: &crate::sim::house_state::HouseState,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+) -> bool {
+    if !ty.id.eq_ignore_ascii_case("GAROBO")
+        || !ty.powers_unit.as_deref().is_some_and(|id| id.eq_ignore_ascii_case("ROBO"))
+        || !house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen)
+    {
+        return false;
+    }
+    let Some(commander) = house.vera_commander() else { return false };
+    let Some(index) = rules.type_array_index(ObjectCategory::Vehicle, "ROBO") else { return false };
+    if commander.army.land_reach == Some(false)
+        || commander.plan().unit.contains(&index)
+        || house.ai_unit_choices().get(UnitChoiceKind::Unit) == index
+    {
+        return false;
+    }
+    !substrate.entities.live_slots().any(|slot| {
+        slot.owner() == owner && slot.category() == EntityCategory::Unit
+            && slot.entity().is_some_and(|e| interner.resolve(e.type_ref()).eq_ignore_ascii_case("ROBO"))
+    })
+}
+
 /// Read-only counterpart of [`find_node`]'s open-node test (`wanted == -1`):
 /// whether `node` is currently unsatisfied and eligible to be built or rebuilt.
 fn node_is_open_in_plan(
@@ -866,6 +897,9 @@ fn queue_next_planned_building(
         let Some(ty) = rules.building_type_at(node.type_or_control) else {
             break;
         };
+        if defer_robot_center(substrate, interner, house, rules, owner, ty) {
+            continue;
+        }
         if node.type_or_control == current {
             if !seen_current {
                 seen_current = true;
@@ -977,6 +1011,11 @@ fn can_promote_queued_building(
                 .building_type_at(node.type_or_control)
                 .is_some_and(|ty| ty.naval)
         {
+            continue;
+        }
+        if rules.building_type_at(node.type_or_control).is_some_and(|ty| {
+            defer_robot_center(substrate, interner, house, rules, owner, ty)
+        }) {
             continue;
         }
         return !node.filled
@@ -3743,6 +3782,12 @@ pub(crate) fn find_node_with(
             continue;
         }
         if wanted == -1 {
+            if let Some(ty) = rules.building_type_at(node.type_or_control)
+                && defer_robot_center(substrate, interner, houses.get(&owner)?, rules, owner, ty)
+            {
+                index += 1;
+                continue;
+            }
             // Only generic, unassigned defense slots wait. Leave the slot
             // in the plan and keep looking for economy or tech work.
             if node.type_or_control == -1 && !node.filled {
