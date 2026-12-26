@@ -1704,6 +1704,10 @@ impl SimHost for Host<'_, '_> {
         self.queue_order(house, order)
     }
 
+    fn order_at(&mut self, frame: u32, ordinal: u32, order: &Order) -> Result<(i64, Status), Invalid> {
+        self.queue_order_at(frame, ordinal, order)
+    }
+
     /// `send_notify` (RFC 0001 section 10): `to` is a house reference or 0
     /// for the observers; a house that does not exist is `Gone`. Past
     /// [`MAX_NOTIFIES_PER_FRAME`] this frame `Refused`. The notification

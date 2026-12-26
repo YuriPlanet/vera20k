@@ -318,6 +318,57 @@ impl Host<'_, '_> {
         Ok(Status::Ok)
     }
 
+    /// New synchronous submission protocol. The queue itself is the journal:
+    /// its frame and ordinal survive existing saves, so retry does not append
+    /// a second order. Sequence is over *all* accepted orders for this slot
+    /// in this frame. Do not mix the legacy order API with a private cursor.
+    pub(super) fn queue_order_at(&mut self, frame: u32, ordinal: u32, order: &Order)
+        -> Result<(i64, Status), Invalid>
+    {
+        use vera20k_wasm_ext_abi::ingress_v1 as codes;
+        let answer = |code| Ok((code, Status::Ok));
+        if !self.is_standard_player() {
+            return Ok((0, Status::Unsupported));
+        }
+        let Some(index) = self.seat_house() else { return Ok((0, Status::Gone)); };
+        if !order_house_allowed(self.sim.houses(), self.sim.ext_modules().claims(), self.source, index) {
+            return Ok((0, Status::Refused));
+        }
+        if frame != self.frame_now() { return answer(codes::STALE_FRAME); }
+        let Some(&owner) = self.sim.houses().order().get(index) else { return Ok((0, Status::Gone)); };
+        let ordinal = ordinal as usize;
+        let current = self.orders.iter().filter(|pending| pending.frame == frame);
+        let count = current.clone().count();
+        if ordinal > count { return answer(codes::SEQUENCE_GAP); }
+        if plans(order.kind) { return Ok((0, Status::Unsupported)); }
+        let checked = match check_order(self.sim.session(), self.rules, order)? {
+            Ok(checked) => checked,
+            Err(status) => return Ok((0, status)),
+        };
+        // Dedup canonical semantic content, not caller memory addresses.
+        // Do this before capacity checks: a retry of accepted work consumes
+        // no extra slot, even when the queue is full.
+        if ordinal < count {
+            let old = current.clone().nth(ordinal).expect("counted");
+            return answer(if old.house == index && old.command == checked.command && old.units == checked.units {
+                codes::DUPLICATE
+            } else { codes::CONFLICT });
+        }
+        // New protocol rejects a mixed/unowned actor list instead of
+        // silently rewriting its identity before accepting the token.
+        if checked.units.iter().any(|&id| !owns_unit(self.sim.entities(), owner, id)) {
+            return Ok((0, Status::Refused));
+        }
+        let units = current.fold(0usize, |n, pending| n.saturating_add(pending.units.len()));
+        if count >= MAX_ORDERS_PER_FRAME || units.saturating_add(checked.units.len()) > MAX_UNITS_PER_FRAME {
+            return answer(codes::BACKPRESSURE);
+        }
+        // Real admission (including target sight and native planning checks)
+        // and the same saved queue used by the legacy synchronous reference.
+        let status = self.queue_order(super::house_ref(index), order)?;
+        Ok((if status == Status::Ok { codes::QUEUED } else { 0 }, status))
+    }
+
     fn frame_now(&self) -> u32 {
         self.sim.session().binary_frame()
     }

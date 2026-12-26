@@ -45,6 +45,7 @@ pub const IMPORTS: &[(&str, &str)] = &[
     ("submit_entry", "(actor: i64, target: i64) -> status"),
     ("query_factory", "(holder: i64, scope: i32, category: i32, field: i32, out: ptr) -> status"),
     ("snapshot_capture", "(out: ptr, cap: i32, len_out: ptr) -> status"),
+    ("order_at", "(frame: i32, ordinal: i32, ptr, len: i32, out: ptr) -> status"),
     (
         "get_many",
         "(refs: ptr, n: i32, props: ptr, m: i32, out: ptr, count_out: ptr) -> status",
@@ -384,6 +385,17 @@ pub mod snapshot_v1 {
     /// explicit Refused (no partial image or leaked hidden count).
     pub const MAX_VISIBLE_ROWS: usize = 32_768;
     pub const MAX_BYTES: usize = HEADER_BYTES + ROW_BYTES * MAX_VISIBLE_ROWS;
+}
+
+/// Standard synchronous ingress admission codes, written with Status::Ok.
+    /// They describe submission only, never native execution.
+pub mod ingress_v1 {
+    pub const QUEUED: i64 = 1;
+    pub const DUPLICATE: i64 = 2;
+    pub const BACKPRESSURE: i64 = 3;
+    pub const STALE_FRAME: i64 = 4;
+    pub const SEQUENCE_GAP: i64 = 5;
+    pub const CONFLICT: i64 = 6;
 }
 
 /// Provisional scalar query_factory holder scopes and fields. Category
@@ -947,6 +959,12 @@ pub trait SimHost {
     /// Queues `order` for computer house `house` (RFC 6g).
     fn order(&mut self, _house: i64, _order: &Order) -> Result<Status, Invalid> {
         Ok(Status::Unsupported)
+    }
+    /// Current-frame, zero-based queue ordinal tied to the authenticated
+    /// standard seat. Non-Ok statuses retain native admission semantics.
+    /// An old frame is never accepted as a fresh order.
+    fn order_at(&mut self, _frame: u32, _ordinal: u32, _order: &Order) -> Result<(i64, Status), Invalid> {
+        Ok((0, Status::Unsupported))
     }
     /// Registers an INI name (`ini_register`, only from `vera_init`, which
     /// the sandbox checks along with the name's form): returns the event

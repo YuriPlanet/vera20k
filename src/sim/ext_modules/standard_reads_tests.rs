@@ -2043,3 +2043,80 @@ fn standard_snapshot_guest_short_buffer_and_atomic_copy() {
     assert!(refs.contains(&(actor as i64)));
     assert!(!refs.contains(&(scene.hidden_enemy as i64)));
 }
+
+#[test]
+fn standard_order_at_deduplicates_current_frame_and_reports_backpressure() {
+    use vera20k_wasm_ext_abi::ingress_v1 as c;
+    use super::super::MAX_ORDERS_PER_FRAME;
+    let mut scene = arena(BotSeatPolicy::StandardPlayer);
+    let actor = scene.own;
+    let frame = scene.sim.session().binary_frame();
+    let source = ModuleSource::Bot(0);
+    let quiet = wat::parse_str(r#"(module (memory (export "memory") 1) (func (export "on_frame")))"#).unwrap();
+    scene.sim.install_ext_module(&scene.rules, source, &quiet).unwrap();
+    let order = Order { kind: 0, target: cell_ref(5, 5), value: 0, units: vec![actor as i64] };
+    let mut conflict = order.clone();
+    conflict.target = cell_ref(7, 7);
+    scene.sim.with_module_host(&scene.rules, source, |host| {
+        assert_eq!(host.order_at(frame.wrapping_sub(1), 0, &order).unwrap(), (c::STALE_FRAME, Status::Ok));
+        assert_eq!(host.order_at(frame, 1, &order).unwrap(), (c::SEQUENCE_GAP, Status::Ok));
+        assert_eq!(host.order_at(frame, 0, &order).unwrap(), (c::QUEUED, Status::Ok));
+        assert_eq!(host.order_at(frame, 0, &order).unwrap(), (c::DUPLICATE, Status::Ok));
+        assert_eq!(host.order_at(frame, 0, &conflict).unwrap(), (c::CONFLICT, Status::Ok));
+        assert_eq!(host.orders.len(), 1);
+        for ordinal in 1..MAX_ORDERS_PER_FRAME {
+            assert_eq!(host.order_at(frame, ordinal as u32, &order).unwrap(), (c::QUEUED, Status::Ok));
+        }
+        assert_eq!(host.order_at(frame, MAX_ORDERS_PER_FRAME as u32, &order).unwrap(), (c::BACKPRESSURE, Status::Ok));
+        assert_eq!(host.order_at(frame, 0, &order).unwrap(), (c::DUPLICATE, Status::Ok));
+        assert_eq!(host.orders.len(), MAX_ORDERS_PER_FRAME);
+    });
+    let owner = scene.sim.houses().order()[0];
+    scene.sim.houses_mut_for_test().get_mut(&owner).unwrap().set_player_control_for_test(true);
+    scene.sim.with_module_host(&scene.rules, source, |host| {
+        assert_eq!(host.order_at(frame, 0, &order).unwrap(), (0, Status::Refused));
+        assert_eq!(host.orders.len(), MAX_ORDERS_PER_FRAME);
+    });
+}
+
+#[test]
+fn standard_order_at_guest_uses_existing_pending_queue() {
+    use vera20k_wasm_ext_abi::ingress_v1 as c;
+    let mut scene = arena(BotSeatPolicy::StandardPlayer);
+    let actor = scene.own;
+    let target = cell_ref(5, 5);
+    let source = ModuleSource::Bot(0);
+    let guest = wat::parse_str(format!(r#"(module
+      (import "vera:sim@1.0" "frame" (func $frame (result i32)))
+      (import "vera:sim@1.0" "order_at" (func $order (param i32 i32 i32 i32 i32) (result i32)))
+      (memory (export "memory") 1)
+      (func (export "on_frame")
+        (i32.store (i32.const 256) (i32.const 0))
+        (i32.store (i32.const 260) (i32.const 1))
+        (i64.store (i32.const 264) (i64.const {target}))
+        (i64.store (i32.const 280) (i64.const {actor}))
+        (i32.store (i32.const 0) (call $order (call $frame) (i32.const 0) (i32.const 256) (i32.const 32) (i32.const 16)))
+        (i32.store (i32.const 4) (call $order (call $frame) (i32.const 0) (i32.const 256) (i32.const 32) (i32.const 24)))
+        (i32.store (i32.const 8) (call $order (i32.sub (call $frame) (i32.const 1)) (i32.const 0) (i32.const 256) (i32.const 32) (i32.const 32)))))"#)).unwrap();
+    scene.sim.install_ext_module(&scene.rules, source, &guest).unwrap();
+    scene.sim.run_ext_module_phase_impl(&scene.rules, None, &mut crate::sim::world::FrameEffects::default());
+    let memory = scene.sim.ext_modules().slot_memory_for_test(0);
+    for offset in [0, 4, 8] {
+        assert_eq!(i32::from_le_bytes(memory[offset..offset+4].try_into().unwrap()), Status::Ok as i32);
+    }
+    for (offset, code) in [(16, c::QUEUED), (24, c::DUPLICATE), (32, c::STALE_FRAME)] {
+        assert_eq!(i64::from_le_bytes(memory[offset..offset+8].try_into().unwrap()), code);
+    }
+    scene.sim.with_module_host(&scene.rules, source, |host| {
+        assert_eq!(host.orders.len(), 1);
+    });
+    // The existing saved queue is the accepted-order journal. Its ordinal
+    // can be acknowledged after restore without normalizing new work.
+    let mut loaded = restored_arena(&scene);
+    let frame = loaded.session().binary_frame();
+    let order = Order { kind: 0, target, value: 0, units: vec![actor as i64] };
+    loaded.with_module_host(&scene.rules, source, |host| {
+        assert_eq!(host.order_at(frame, 0, &order).unwrap(), (c::DUPLICATE, Status::Ok));
+        assert_eq!(host.orders.len(), 1);
+    });
+}

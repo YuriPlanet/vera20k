@@ -119,6 +119,7 @@ macro_rules! for_each_import {
         $wrap!("submit_entry", submit_entry(actor: i64, target: i64) -> i32);
         $wrap!("query_factory", query_factory(holder: i64, scope: i32, category: i32, field: i32, out: i32) -> i32);
         $wrap!("snapshot_capture", snapshot_capture(out: i32, cap: i32, len_out: i32) -> i32);
+        $wrap!("order_at", order_at(frame: i32, ordinal: i32, ptr: i32, len: i32, out: i32) -> i32);
         $wrap!("get_many", get_many(refs: i32, n: i32, props: i32, m: i32, out: i32, count_out: i32) -> i32);
         $wrap!("set", set(reference: i64, prop: i32, value: i64) -> i32);
         $wrap!("modify", modify(reference: i64, prop: i32, op: i32, value: i64, frames: i32, source: i64, group: i32, out: i32) -> i32);
@@ -910,6 +911,24 @@ pub(crate) fn order(g: &mut dyn Guest, house: i64, ptr: i32, len: i32) -> R<i32>
     let order = Order::parse(&bytes).map_err(|e| fail(g, e))?;
     let result = host(g)?.order(house, &order);
     Ok(result.map_err(|e| fail(g, e))? as i32)
+}
+
+pub(crate) fn order_at(g: &mut dyn Guest, frame: i32, ordinal: i32, ptr: i32, len: i32, out: i32) -> R<i32> {
+    deny_in_decide(g, "order_at")?;
+    check_buffer(g, out, 1, 8).map_err(|e| fail(g, e))?;
+    let range = input_buffer(g, ptr, len)?;
+    if ordinal < 0 || range.len() > Order::HEADER + Order::MAX_UNITS * 8 {
+        write(g, out, &0i64.to_le_bytes())?;
+        return Ok(Status::Refused as i32);
+    }
+    let unit_cost = ((range.len().saturating_sub(Order::HEADER) / 8) as u64) * ENTRY_COST;
+    charge(g, HOST_CALL_COST.saturating_add(unit_cost))?;
+    let bytes = read(g, range);
+    let order = Order::parse(&bytes).map_err(|e| fail(g, e))?;
+    let result = host(g)?.order_at(frame as u32, ordinal as u32, &order);
+    let (code, status) = result.map_err(|e| fail(g, e))?;
+    write(g, out, &(if status == Status::Ok { code } else { 0 }).to_le_bytes())?;
+    Ok(status as i32)
 }
 
 pub(crate) fn ini_register(
