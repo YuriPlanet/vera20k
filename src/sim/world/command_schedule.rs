@@ -1696,7 +1696,7 @@ impl Simulation {
     fn apply_order_groups(
         &mut self,
         sender: CommandSender,
-        groups: Vec<Vec<CommandEnvelope>>,
+        groups: impl IntoIterator<Item = Vec<CommandEnvelope>>,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
@@ -1757,7 +1757,34 @@ impl Simulation {
             self.session.tick(),
             rules,
         );
-        self.apply_order_groups(CommandSender::ModuleOrder, groups, rules, frame_effects)
+        use crate::sim::ext_state::DueModuleOrder;
+        let mut spawned = false;
+        for group in groups {
+            match group {
+                DueModuleOrder::Ready(commands) => {
+                    spawned |= self.apply_order_groups(
+                        CommandSender::ModuleOrder,
+                        std::iter::once(commands),
+                        rules,
+                        frame_effects,
+                    );
+                }
+                DueModuleOrder::Refused(commands, reason) => {
+                    // Admission already failed. Report the original request;
+                    // never execute a refused command or synthesize success.
+                    for command in &commands {
+                        self.raise_module_command_outcome(
+                            rules,
+                            frame_effects,
+                            CommandSender::ModuleOrder,
+                            command,
+                            Err(reason),
+                        );
+                    }
+                }
+            }
+        }
+        spawned
     }
 }
 

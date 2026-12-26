@@ -2,6 +2,7 @@ pub use crate::sim::ext_state::client_outbox::*;
 
 use super::triggers::SimExtTriggersExtra;
 use super::{ModuleEvent, ModuleSource, house_ref};
+use vera20k_wasm_ext::triggers::EVENT_ORDER_REFUSED;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::world::Simulation;
 
@@ -11,16 +12,16 @@ pub(crate) trait SimExtClientOutbox {
 
 impl SimExtClientOutbox for Simulation {
     /// Puts `event` in the outbox when forwarding is on and its kind is
-    /// forwarded: for the house of its subject, or for its own house when
-    /// it has no subject. Event sites call it through
+    /// forwarded: for the house of its subject, or for its issuing house
+    /// on a command refusal (the actor may no longer exist or be owned). Event sites call it through
     /// [`Simulation::raise_module_event`] and the `OrderRefused` raise.
     fn forward_client_event(&mut self, rules: &RuleSet, event: &ModuleEvent) {
         if !self.trigger_runtime().forwards_to_clients(event.kind) {
             return;
         }
-        let owner = match event.subject {
-            0 => event.house,
-            subject => self
+        let owner = match (event.kind, event.subject) {
+            (EVENT_ORDER_REFUSED, _) | (_, 0) => event.house,
+            (_, subject) => self
                 .entities()
                 .get(subject)
                 .and_then(|entity| self.houses().index_of(entity.owner()))

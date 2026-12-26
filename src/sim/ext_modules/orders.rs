@@ -56,7 +56,7 @@
 //!   `Unsupported` for them: the player plans in Planning Mode.
 //!
 //! Results (RFC 6i "Order results"), for player commands and module orders
-//! alike, raised after the receiver ran (vera20k-sim's
+//! alike, raised after receiver application or execution-time admission refusal (vera20k-sim's
 //! `raise_module_command_outcome`):
 //! - `Commanded` on each actor of an applied command: `value` the command's
 //!   appendix 8.3 number, `other` and `cell` its target, `value2` a serial
@@ -125,6 +125,7 @@ use crate::sim::command::{
 };
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ExtModules;
+use crate::sim::ext_state::DueModuleOrder;
 use crate::sim::ext_state::claims::DomainClaims;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
@@ -230,6 +231,12 @@ fn order_house_allowed(
     if state.is_human() || state.player_control() || state.is_defeated() {
         return false;
     }
+    order_source_allowed(claims, source, index)
+}
+
+/// Whether the source may speak for this house at all. Do not issue a
+/// rejection into another seat's receipt stream for an unauthenticated order.
+fn order_source_allowed(claims: &DomainClaims, source: ModuleSource, index: usize) -> bool {
     match source {
         ModuleSource::Bot(seat) => claims.bot_house(seat) == Some(index),
         _ => !claims.is_bot_house(index),
@@ -608,12 +615,12 @@ fn owned_units(entities: &EntityStore, owner: InternedId, units: &[u64]) -> Vec<
     units
         .iter()
         .copied()
-        .filter(|id| {
-            entities
-                .get(*id)
-                .is_some_and(|entity| entity.owner() == owner)
-        })
+        .filter(|&id| owns_unit(entities, owner, id))
         .collect()
+}
+
+fn owns_unit(entities: &EntityStore, owner: InternedId, id: u64) -> bool {
+    entities.get(id).is_some_and(|entity| entity.owner() == owner)
 }
 
 /// The command of a checked order; `None` where target and value do not fit.
@@ -662,6 +669,9 @@ fn order_command(kind: i32, target: Target, value: Option<u32>) -> Option<OrderC
 /// its house's player would send. Units that are gone or no longer belong
 /// to the house drop out (RFC 6g "Validation"). A disabled slot or a house
 /// that fails the same authority check as at submission cannot send orders.
+/// A live authenticated StandardPlayer also receives a pre-dispatch refusal
+/// for ordinary commands or actors removed at this boundary. Legacy modes
+/// keep their previous no-receipt behaviour here.
 #[allow(
     clippy::too_many_arguments,
     reason = "the narrow owners of ExtDriverVTable::take_due_orders"
@@ -675,7 +685,7 @@ pub fn take_due_orders(
     binary_frame: u32,
     tick: u64,
     rules: &RuleSet,
-) -> Vec<Vec<CommandEnvelope>> {
+) -> Vec<DueModuleOrder> {
     let now = binary_frame;
     let mut due = Vec::new();
     for slot in ext_slots_mut(ext_modules) {
@@ -692,39 +702,64 @@ pub fn take_due_orders(
         let source = slot.source;
         due.extend(ready.into_iter().map(|order| (source, order)));
     }
-    due.into_iter()
-        .filter_map(|(source, order)| {
-            // Keep source until dispatch admission; a seat's authority can
-            // change between accepting its order and the next command step.
-            if !order_house_allowed(houses, ext_modules.claims(), source, order.house) {
-                return None;
+    let mut groups = Vec::new();
+    for (source, order) in due {
+        // The source must still own the right to address this house. If its
+        // assignment changed, do not deliver an old command's details to a
+        // different controller. Explicit grant generations are future work.
+        if !order_source_allowed(ext_modules.claims(), source, order.house) {
+            continue;
+        }
+        let Some(&owner) = houses.order().get(order.house) else {
+            continue;
+        };
+        let allowed = order_house_allowed(houses, ext_modules.claims(), source, order.house);
+        let standard = matches!(source, ModuleSource::Bot(seat)
+            if ext_modules.claims().bot_policy_of_seat(seat)
+                .is_some_and(crate::skirmish_launch::BotSeatPolicy::is_standard_player));
+        let units = if allowed {
+            owned_units(entities, owner, &order.units)
+        } else {
+            Vec::new()
+        };
+        let envelopes = |commands: Vec<Command>| {
+            commands
+                .into_iter()
+                .map(|command| CommandEnvelope::new(owner, tick, command))
+                .collect::<Vec<_>>()
+        };
+        if standard && (!allowed || units.len() != order.units.len()) {
+            // Reuse exactly the ordinary order decoder for the refused
+            // subset. No refused envelope will enter the native receiver.
+            let rejected: Vec<_> = order.units.iter().copied()
+                .filter(|&id| !allowed || !owns_unit(entities, owner, id))
+                .collect();
+            if let Some(commands) = order_commands(entities, interner, rules, &order.command, &rejected)
+                && !commands.is_empty()
+            {
+                // Other is the existing public reason for an admission
+                // failure; the event layer normalizes dead actors to Gone.
+                groups.push(DueModuleOrder::Refused(envelopes(commands), CommandRefusal::Other));
             }
-            let owner = *houses.order().get(order.house)?;
-            let units = owned_units(entities, owner, &order.units);
-            // Actor commands cannot become house-wide commands when every
-            // originally named actor was removed or transferred.
-            if !order.units.is_empty() && units.is_empty() {
-                return None;
-            }
-            let commands = match plan_edits(entities, interner, rules, &order.command, &units) {
-                Some(edits) => edits?
-                    .iter()
-                    .filter_map(|edit| {
-                        let record =
-                            encode_house_planning_record(entities, session, houses, owner, edit)?;
-                        Some(Command::PlanningRecord { record })
-                    })
-                    .collect(),
-                None => order_commands(entities, interner, rules, &order.command, &units)?,
-            };
-            Some(
-                commands
-                    .into_iter()
-                    .map(|command| CommandEnvelope::new(owner, tick, command))
-                    .collect(),
-            )
-        })
-        .collect()
+        }
+        if !allowed || (!order.units.is_empty() && units.is_empty()) {
+            continue;
+        }
+        let commands = match plan_edits(entities, interner, rules, &order.command, &units) {
+            Some(Some(edits)) => Some(edits.iter().filter_map(|edit| {
+                let record = encode_house_planning_record(entities, session, houses, owner, edit)?;
+                Some(Command::PlanningRecord { record })
+            }).collect()),
+            Some(None) => None,
+            None => order_commands(entities, interner, rules, &order.command, &units),
+        };
+        if let Some(commands) = commands
+            && !commands.is_empty()
+        {
+            groups.push(DueModuleOrder::Ready(envelopes(commands)));
+        }
+    }
+    groups
 }
 
 /// The Planning Mode edits of a `PlanWaypoint`, `PlanConnect` or
@@ -915,8 +950,8 @@ pub(crate) trait SimExtOrders {
 
 impl SimExtOrders for Simulation {
     /// `Commanded`, `OrderRefused` and `OrderSucceeded` (RFC 0001 6i and the
-    /// local provisional success receipt) for one command the receiver ran,
-    /// applied or refused with `outcome`. Nothing is read unless a module
+    /// local provisional success receipt) for one command applied by the receiver
+    /// or refused at admission or in the receiver. Nothing is read unless a module
     /// trigger listens.
     fn raise_module_command_outcome_impl(
         &mut self,

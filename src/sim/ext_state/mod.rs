@@ -464,9 +464,17 @@ impl ExtRuntimeSlot {
     }
 }
 
-/// [`ExtDriverVTable::take_due_orders`]: takes the orders the modules
-/// issued that are due in this command step (its binary frame and tick), as
-/// the commands each house's player would send.
+/// One group drained from a module's order queue. Refused groups describe
+/// commands that were accepted earlier but failed admission before execution.
+/// They are receipt inputs only and must never reach the command receiver.
+/// This is transient dispatch data, not part of a saved slot or guest ABI.
+pub enum DueModuleOrder {
+    Ready(Vec<CommandEnvelope>),
+    Refused(Vec<CommandEnvelope>, CommandRefusal),
+}
+
+/// [`ExtDriverVTable::take_due_orders`]: takes due orders as ready command
+/// groups or pre-dispatch refusals in deterministic order.
 pub type TakeDueOrdersFn = fn(
     &EntityStore,
     &StringInterner,
@@ -476,7 +484,7 @@ pub type TakeDueOrdersFn = fn(
     u32,
     u64,
     &RuleSet,
-) -> Vec<Vec<CommandEnvelope>>;
+) -> Vec<DueModuleOrder>;
 
 /// [`ExtDriverVTable::receive_message`]: hands a `Command::ModuleMessage`
 /// from a house's player to the module of the given source.
@@ -1299,7 +1307,7 @@ impl Simulation {
         binary_frame: u32,
         next_serial: u64,
         rules: &RuleSet,
-    ) -> Vec<Vec<CommandEnvelope>> {
+    ) -> Vec<DueModuleOrder> {
         if self.ext_modules.is_empty() {
             return Vec::new();
         }

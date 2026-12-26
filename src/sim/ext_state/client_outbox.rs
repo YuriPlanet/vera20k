@@ -67,7 +67,7 @@ pub struct ClientNotify {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientSimEvent {
     /// The house whose object is the subject, or the house a house event is
-    /// for (`OrderRefused` without an actor: the issuer).
+    /// for (`OrderRefused`: always the issuer, including lost actors).
     pub house: i64,
     /// The `EventRecord` bytes. `other` (offset 32) is still filled: the
     /// client zeroes it when its player cannot see that object. `trigger`

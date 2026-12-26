@@ -1188,7 +1188,7 @@ fn standard_seat_orders_stop_when_house_control_is_lost() {
 #[test]
 fn queued_module_orders_recheck_house_authority_at_drain() {
     use super::super::orders::take_due_orders;
-    use crate::sim::ext_state::ExtModules;
+    use crate::sim::ext_state::{DueModuleOrder, ExtModules};
     use crate::sim::houses::Houses;
 
     // Exercise the real queue, not the temporary Host used without a slot.
@@ -1254,15 +1254,138 @@ fn queued_module_orders_recheck_house_authority_at_drain() {
                 )
             };
             let groups = drain(&mut ext, &mut houses);
+            let ready: Vec<_> = groups.iter().filter_map(|group| match group {
+                DueModuleOrder::Ready(commands) => Some(commands),
+                _ => None,
+            }).collect();
+            let refused: Vec<_> = groups.iter().filter_map(|group| match group {
+                DueModuleOrder::Refused(commands, reason) => Some((commands, reason)),
+                _ => None,
+            }).collect();
             let expected = if loss == 0 { 2 } else { 1 };
-            assert_eq!(groups.len(), expected, "policy={policy:?} loss={loss}");
-            assert!(groups.iter().all(|group| group.len() == 1));
+            assert_eq!(ready.len(), expected, "policy={policy:?} loss={loss}");
+            assert!(ready.iter().all(|group| group.len() == 1));
             assert_eq!(
-                groups.iter().flatten().filter(|c| c.owner == owner).count(),
+                ready.iter().flat_map(|group| group.iter()).filter(|c| c.owner == owner).count(),
                 if loss == 0 { 1 } else { 0 },
             );
-            assert_eq!(groups.last().expect("healthy seat order")[0].owner, houses.order()[1]);
+            assert_eq!(ready.last().expect("healthy seat order")[0].owner, houses.order()[1]);
+            let expected_refusals = policy == BotSeatPolicy::StandardPlayer && matches!(loss, 1..=3);
+            assert_eq!(refused.len(), if expected_refusals { 1 } else { 0 });
+            if let Some((commands, reason)) = refused.first() {
+                assert_eq!(commands.len(), 1);
+                assert_eq!(commands[0].owner, owner);
+                assert_eq!(**reason, crate::sim::command::CommandRefusal::Other);
+            }
             assert!(drain(&mut ext, &mut houses).is_empty(), "due orders drain once");
+        }
+    }
+}
+
+#[test]
+fn standard_lost_actor_and_house_orders_produce_issuer_refusals() {
+    use super::super::orders::take_due_orders;
+    use crate::sim::command::CommandRefusal;
+    use crate::sim::ext_state::DueModuleOrder;
+
+    for lose_house in [false, true] {
+        let mut scene = two_standard_arena();
+        let source = ModuleSource::Bot(0);
+        let quiet = wat::parse_str(
+            r#"(module (memory (export "memory") 1) (func (export "on_frame")))"#,
+        )
+        .expect("quiet module");
+        scene.sim.install_ext_module(&scene.rules, source, &quiet).expect("module installs");
+
+        let retained = scene.sim.spawn_object("MTNK", "Russians", 5, 4, 0, &scene.rules)
+            .expect("second own actor");
+        let lost = scene.own;
+        let (owner, new_owner) = (scene.sim.houses().order()[0], scene.sim.houses().order()[1]);
+        let issue = |host: &mut super::super::Host<'_, '_>| {
+            assert_eq!(host.trigger_create(&recording_trigger(
+                house_ref(0), EVENT_ORDER_REFUSED, 0x310,
+            )).expect("own refusal subscription").1, Status::Ok);
+            assert_eq!(host.order(house_ref(0), &Order {
+                kind: 0, target: cell_ref(5, 5), value: 0,
+                units: vec![lost as i64, retained as i64],
+            }).expect("move order"), Status::Ok);
+            let (ty, status) = host.lookup(NAME_TECHNO_TYPE, "MTNK").expect("type lookup");
+            assert_eq!(status, Status::Ok);
+            assert_eq!(host.order(house_ref(0), &Order {
+                kind: 11, target: 0, value: type_ref(NAME_TECHNO_TYPE, ty as u32),
+                units: Vec::new(),
+            }).expect("cancel order"), Status::Ok);
+        };
+        scene.sim.with_module_host(&scene.rules, source, issue);
+        assert_eq!(
+            scene.sim.with_module_host(&scene.rules, ModuleSource::Bot(1), |host| {
+                host.trigger_create(&recording_trigger(
+                    house_ref(1), EVENT_ORDER_REFUSED, 0x311,
+                )).expect("other refusal subscription").1
+            }),
+            Status::Ok,
+        );
+        if lose_house {
+            scene.sim.houses_mut_for_test().get_mut(&owner)
+                .expect("house").set_player_control_for_test(true);
+        } else {
+            scene.sim.change_owner(lost, new_owner);
+            assert_eq!(scene.sim.entities().get(lost).expect("transferred actor").owner(), new_owner);
+        }
+        let _ = scene.sim.take_client_outbox();
+        let mut ext = std::mem::take(scene.sim.ext_modules_mut());
+        let mut houses = scene.sim.houses().clone();
+        let frame = scene.sim.session().binary_frame();
+        let groups = take_due_orders(
+            scene.sim.entities(), scene.sim.interner(), scene.sim.session(),
+            &mut houses, &mut ext, frame.wrapping_add(1), scene.sim.session().tick(), &scene.rules,
+        );
+        *scene.sim.ext_modules_mut() = ext;
+
+        let mut effects = crate::sim::world::FrameEffects::default();
+        let mut ready = Vec::new();
+        let mut rejected = Vec::new();
+        for group in groups {
+            match group {
+                DueModuleOrder::Ready(commands) => ready.extend(commands),
+                DueModuleOrder::Refused(commands, reason) => {
+                    assert_eq!(reason, CommandRefusal::Other);
+                    for command in commands {
+                        assert_eq!(command.owner, owner);
+                        // Exercise the same receipt emitter the command step
+                        // calls for this group, without executing its payload.
+                        scene.sim.raise_module_command_outcome_impl(
+                            &scene.rules, &mut effects, CommandSender::ModuleOrder,
+                            &command, Err(reason),
+                        );
+                        rejected.push(command);
+                    }
+                }
+            }
+        }
+        let count = scene.sim.module_triggers_mut().prepare_delivery(source);
+        let receipts = scene.sim.module_triggers_mut().take(source, count);
+        assert_eq!(receipts.len(), if lose_house { 3 } else { 1 });
+        assert!(receipts.iter().all(|r| r.kind == EVENT_ORDER_REFUSED
+            && r.house == house_ref(0) && r.value2 == CommandRefusal::Other as i64));
+        assert!(receipts.iter().any(|r| r.subject == lost as i64 && r.value == 0));
+
+        let outbox = scene.sim.take_client_outbox();
+        assert_eq!(outbox.sim_events.len(), receipts.len());
+        assert!(outbox.sim_events.iter().all(|event| event.house == house_ref(0)),
+            "refusal belongs to issuer, not the actor's new owner");
+        assert_eq!(scene.sim.module_triggers_mut().prepare_delivery(ModuleSource::Bot(1)), 0);
+        if lose_house {
+            assert!(ready.is_empty());
+            assert_eq!(rejected.len(), 3);
+            assert!(receipts.iter().any(|r| r.subject == 0 && r.value == 11));
+        } else {
+            assert_eq!(rejected.len(), 1);
+            assert_eq!(ready.len(), 2);
+            assert!(ready.iter().any(|c| matches!(
+                &c.payload, Command::Move { entity_id, .. } if *entity_id == retained
+            )));
+            assert!(ready.iter().any(|c| matches!(&c.payload, Command::CancelProductionByType { .. })));
         }
     }
 }
