@@ -1202,11 +1202,19 @@ fn a_typed_lan_whisper_never_falls_back_to_a_shorter_name() {
             );
             assert_eq!(queued(session), [(vec![1], "hi".into())]);
 
-            // A phone can submit a complete line without first opening the edit.
-            box_line(ctx, session, mode, &strings, draft, &mut effects);
+            // A new, explicit phone command supersedes a click on Ann.
+            // A narrow editor must keep the entire rejected line for retry.
+            ctx.messages.chat_box_mut().click_name("Ann");
+            ctx.messages.list_mut().set_width(80);
+            let long = format!("{draft} {}", "x".repeat(120));
+            box_line(ctx, session, mode, &strings, &long, &mut effects);
             assert!(queued(session).is_empty());
             assert_eq!(ctx.messages.chat_box().label(), target);
-            assert_eq!(ctx.messages.chat_box().draft().trim_end(), draft);
+            let restored = ctx.messages.list().edit_ime_state().unwrap().0;
+            assert_eq!(restored.trim_end(), long);
+            keys(ctx, session, &strings, mode, [EditKey::Enter], &mut effects);
+            assert!(queued(session).is_empty());
+            assert_eq!(ctx.messages.chat_box().draft(), long);
         });
     });
 }

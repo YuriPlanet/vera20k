@@ -1953,25 +1953,16 @@ pub fn open_box(
     chat_box.open(tab);
     chat_box.set_players(box_player_names(session));
     chat_box.set_own_name(&box_own_name(session));
-    let font = ctx.bit_font;
+    let draft = chat_box.draft().to_owned();
     let (list, chat) = ctx.messages.list_and_chat_mut();
-    if list.editing() {
-        // Already typing: the box's draft replaces the line, as a click on
-        // a name or a tab may have changed it.
-        let typed = list.edit_typed().map_or(0, <[u16]>::len);
-        for _ in 0..typed {
-            list.input(EditKey::Delete, &|text| font.text_width(text) as i32);
+    if !list.editing() {
+        if !list.add_edit("", rgb, false) {
+            ctx.messages.chat_box_mut().cancel(ctx.now_ms);
+            return true;
         }
-    } else if list.add_edit("", rgb, false) {
         chat.begin_line(ChatTarget::Box);
-    } else {
-        ctx.messages.chat_box_mut().cancel(ctx.now_ms);
-        return true;
     }
-    let draft = ctx.messages.chat_box().draft().to_owned();
-    if !draft.is_empty() {
-        retype(ctx, &draft);
-    }
+    list.restore_box_draft(&draft);
     true
 }
 
@@ -2088,15 +2079,6 @@ fn box_mute_notice(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds, name: &str, 
     };
     let text = crate::i18n::tr(key).replace("{name}", name);
     box_system_line(ctx, sounds, &text);
-}
-
-/// Types `text` into the open edit, as if keyed.
-fn retype(ctx: &mut MessageCtx<'_>, text: &str) {
-    let font = ctx.bit_font;
-    let list = ctx.messages.list_mut();
-    for unit in text.encode_utf16() {
-        list.input(EditKey::Unit(unit), &|text| font.text_width(text) as i32);
-    }
 }
 
 /// The other connected players, by participant and name.

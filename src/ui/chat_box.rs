@@ -940,11 +940,14 @@ impl ChatBox {
                 self.draft.clear();
             }
         }
-        self.set_draft(match command(line) {
-            // The space ends a bare name, ready for its text.
-            Some(_) => format!("{line} "),
-            None => format!("{} {line}", self.draft.trim_end()),
-        });
+        if command(line).is_some() {
+            // An explicit phone command replaces even a clicked address
+            // that is a prefix of the new one. A bare name awaits its text.
+            self.clicked_player = None;
+            self.set_draft(format!("{line} "));
+        } else {
+            self.set_draft(format!("{} {line}", self.draft.trim_end()));
+        }
     }
 
     /// How the input's line picks its player, if it is a reply. On the PM tab
