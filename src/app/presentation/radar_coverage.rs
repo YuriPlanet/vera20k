@@ -60,6 +60,8 @@ const FADE_SECONDS: f32 = 0.22;
 const FOCUS_SECONDS: f32 = 0.14;
 /// Atmospheric rings have their own period, independent of intelligence updates.
 const PULSE_SECONDS: f64 = 2.5;
+/// Keep the array's slow currents in phase across 192 waves (a multiple of 2, 3 and 4).
+const ARRAY_PULSE_CYCLES: f64 = 96.;
 /// An antenna clearing a crest can light the entire next terrace at once.
 /// Only the projected terrain brightness eases between those two views.
 const CREST_SECONDS: f32 = 0.20;
@@ -904,14 +906,20 @@ impl RadarCoverage {
         let selection = self.focus.as_ref().and_then(|focus| {
             focus.selected_id?;
             let source = focus.radar.source;
+            let air_only = self.air_only();
+            let cycles = if source.sector.is_some() && !air_only {
+                ARRAY_PULSE_CYCLES
+            } else {
+                1.
+            };
             Some(SelectedRadar {
                 air_beams: self.air_beams,
-                air_only: self.air_only(),
+                air_only,
                 center: source.emitter.center,
                 axis: source.sector.map_or([0.; 2], |sector| sector.axis()),
                 half_angle: source.sector.map_or(0., |sector| sector.half_angle()),
                 sweep_radius: self.sweep.radius_at(source.reach()),
-                pulse_phase: ((self.now % PULSE_SECONDS) / PULSE_SECONDS) as f32,
+                pulse_phase: (self.now / PULSE_SECONDS % cycles) as f32,
             })
         });
         let focus_strength = self.focus.as_ref().map_or(0.0, |f| smooth(f.strength));
