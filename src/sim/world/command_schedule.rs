@@ -1769,6 +1769,21 @@ impl Simulation {
                         frame_effects,
                     );
                 }
+                DueModuleOrder::ContextEntry { actor, target, command } => {
+                    if self.module_mobile_entry_admitted(command.owner, actor, target, rules) {
+                        spawned |= self.apply_order_groups(
+                            CommandSender::ModuleOrder,
+                            std::iter::once(vec![command]),
+                            rules,
+                            frame_effects,
+                        );
+                    } else {
+                        self.raise_module_command_outcome(
+                            rules, frame_effects, CommandSender::ModuleOrder, &command,
+                            Err(crate::sim::command::CommandRefusal::Other),
+                        );
+                    }
+                }
                 DueModuleOrder::Refused(commands, reason) => {
                     // Admission already failed. Report the original request;
                     // never execute a refused command or synthesize success.

@@ -745,6 +745,27 @@ pub fn take_due_orders(
         if !allowed || (!order.units.is_empty() && units.is_empty()) {
             continue;
         }
+        if standard
+            && let OrderCommand::Enter(target) = &order.command
+            && entities.get(*target).is_none_or(|entity| {
+                matches!(entity.category(), crate::map::entities::EntityCategory::Unit
+                    | crate::map::entities::EntityCategory::Aircraft)
+            })
+        {
+            // The contextual submit is ordinary Enter, not a new saved
+            // command. Recheck standard mobile entry (including a now
+            // missing target) against the native Select entry row just
+            // before dispatch. All other existing order kinds are unchanged.
+            for actor in units {
+                let command = Command::clicked_mission(actor, MissionType::Enter, TargetKind::Entity(*target));
+                groups.push(DueModuleOrder::ContextEntry {
+                    actor,
+                    target: *target,
+                    command: CommandEnvelope::new(owner, tick, command),
+                });
+            }
+            continue;
+        }
         let commands = match plan_edits(entities, interner, rules, &order.command, &units) {
             Some(Some(edits)) => Some(edits.iter().filter_map(|edit| {
                 let record = encode_house_planning_record(entities, session, houses, owner, edit)?;

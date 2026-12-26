@@ -42,6 +42,7 @@ pub const IMPORTS: &[(&str, &str)] = &[
     ),
     ("get", "(ref: i64, prop: i32, out: ptr) -> status"),
     ("query_entry", "(actor: i64, target: i64, out: ptr) -> status"),
+    ("submit_entry", "(actor: i64, target: i64) -> status"),
     (
         "get_many",
         "(refs: ptr, n: i32, props: ptr, m: i32, out: ptr, count_out: ptr) -> status",
@@ -795,6 +796,11 @@ pub trait SimHost {
     /// and engines may not implement this optional import.
     fn query_entry(&mut self, _actor: i64, _target: i64) -> Result<(i64, Status), Invalid> {
         Ok((0, Status::Unsupported))
+    }
+    /// Submit the optional native own-carrier context action identified by
+    /// query_entry. The result is admission, not execution or boarding.
+    fn submit_entry(&mut self, _actor: i64, _target: i64) -> Result<Status, Invalid> {
+        Ok(Status::Unsupported)
     }
     /// Writes a property through its owner; `prop` is a [`PROPERTIES`] ID.
     fn set(&mut self, reference: i64, prop: i32, value: i64) -> Result<Status, Invalid>;

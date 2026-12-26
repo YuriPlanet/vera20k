@@ -1130,6 +1130,22 @@ impl SimHost for Host<'_, '_> {
         })
     }
 
+    fn submit_entry(&mut self, actor: i64, target: i64) -> Result<Status, Invalid> {
+        let (available, status) = self.query_entry(actor, target)?;
+        if status != Status::Ok {
+            return Ok(status);
+        }
+        if available != 1 {
+            return Ok(Status::Refused);
+        }
+        let Some(index) = self.seat_house() else {
+            return Ok(Status::Gone);
+        };
+        self.queue_order(house_ref(index), &Order {
+            kind: 25, target, value: 0, units: vec![actor],
+        })
+    }
+
     fn get(&mut self, reference: i64, prop: i32) -> Result<(i64, Status), Invalid> {
         if self.is_standard_player() {
             let name = property_name(prop).unwrap_or_default();

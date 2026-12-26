@@ -1348,6 +1348,7 @@ fn standard_lost_actor_and_house_orders_produce_issuer_refusals() {
         for group in groups {
             match group {
                 DueModuleOrder::Ready(commands) => ready.extend(commands),
+                DueModuleOrder::ContextEntry { .. } => panic!("not a context test"),
                 DueModuleOrder::Refused(commands, reason) => {
                     assert_eq!(reason, CommandRefusal::Other);
                     for command in commands {
@@ -1661,7 +1662,8 @@ fn entry_arena(policy: BotSeatPolicy) -> EntryArena {
         "[Countries]\n0=Russians\n1=Americans\n\
          [InfantryTypes]\n0=PROBEWALKER\n\
          [VehicleTypes]\n0=PROBECARRIER\n\
-         [PROBEWALKER]\nStrength=100\nSpeed=4\nSize=1\n\
+         [PROBEWALKER]\nStrength=100\nSpeed=4\nSize=1\nSpeedType=Foot\n\
+         Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
          [PROBECARRIER]\nStrength=300\nSpeed=4\nPassengers=2\nSizeLimit=2\n\
          Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Normal\n",
     )).expect("entry fixture rules");
@@ -1719,4 +1721,80 @@ fn standard_native_entry_query_uses_own_seat_and_hides_foreign_handles() {
     assert_eq!(compatibility.sim.with_module_host(&compatibility.rules, source, |host| {
         host.query_entry(a as i64, c as i64).expect("compat context")
     }), (0, Status::Unsupported));
+}
+
+#[test]
+fn standard_context_entry_guest_rechecks_at_dispatch_and_boards_only_when_valid() {
+    let source = ModuleSource::Bot(0);
+    for transfer in [false, true] {
+        let mut scene = entry_arena(BotSeatPolicy::StandardPlayer);
+        let (actor, carrier) = (scene.actor, scene.carrier);
+        // The guest queries and submits exactly once. No raw action, set or
+        // test-only native enqueue is used.
+        let guest = wat::parse_str(format!(r#"(module
+          (import "vera:sim@1.0" "query_entry" (func $query (param i64 i64 i32) (result i32)))
+          (import "vera:sim@1.0" "submit_entry" (func $submit (param i64 i64) (result i32)))
+          (memory (export "memory") 1)
+          (func (export "on_frame")
+            (if (i32.eqz (i32.load (i32.const 0)))
+              (then
+                (i32.store (i32.const 4)
+                    (call $query (i64.const {actor}) (i64.const {carrier}) (i32.const 16)))
+                (i32.store (i32.const 8)
+                    (call $submit (i64.const {actor}) (i64.const {carrier})))
+                (i32.store (i32.const 0) (i32.const 1))))))"#))
+            .expect("entry submit guest");
+        scene.sim.install_ext_module(&scene.rules, source, &guest).expect("guest installs");
+        scene.sim.with_module_host(&scene.rules, source, |host| {
+            assert_eq!(host.trigger_create(&recording_trigger(house_ref(0), EVENT_ORDER_REFUSED, 0x711))
+                .expect("refusal subscription").1, Status::Ok);
+            assert_eq!(host.submit_entry(actor as i64, actor as i64).expect("self entry"), Status::Refused);
+        });
+        let tick = |sim: &mut Simulation| {
+            sim.advance_tick(&[], Some(&scene.rules), None, Some(scene.rules.overlay_registry()), 67);
+        };
+        tick(&mut scene.sim);
+        let memory = scene.sim.ext_modules().slot_memory_for_test(0);
+        let i32_at = |at| i32::from_le_bytes(memory[at..at + 4].try_into().unwrap());
+        assert_eq!(i32_at(0), 1, "guest issued in first module phase");
+        assert_eq!(i32_at(4), Status::Ok as i32);
+        assert_eq!(i64::from_le_bytes(memory[16..24].try_into().unwrap()), 1);
+        assert_eq!(i32_at(8), Status::Ok as i32, "deferred admission");
+        // The command has not run yet: change target owner between query
+        // / acceptance and command-step dispatch, rather than at submit.
+        assert_eq!(scene.sim.entities().get(actor).unwrap().passenger_role().inside_transport_id(), None);
+        if transfer {
+            let other = scene.sim.houses().order()[1];
+            scene.sim.change_owner(carrier, other);
+        }
+        let _ = scene.sim.take_client_outbox();
+        let mut refused = 0;
+        let mut boarded = false;
+        for _ in 0..360 {
+            tick(&mut scene.sim);
+            assert_eq!(scene.sim.ext_modules().status()[0].1, None);
+            for event in scene.sim.take_client_outbox().sim_events {
+                let bytes = &event.record;
+                let kind = i32::from_le_bytes(bytes[4..8].try_into().unwrap());
+                let subject = i64::from_le_bytes(bytes[24..32].try_into().unwrap());
+                let value = i64::from_le_bytes(bytes[72..80].try_into().unwrap());
+                if kind == EVENT_ORDER_REFUSED && subject == actor as i64 && value == 25 {
+                    assert_eq!(event.house, house_ref(0));
+                    refused += 1;
+                }
+            }
+            boarded = scene.sim.entities().get(actor)
+                .is_some_and(|entity| entity.passenger_role().inside_transport_id() == Some(carrier));
+            if boarded || (transfer && refused > 0) {
+                break;
+            }
+        }
+        if transfer {
+            assert!(!boarded, "stale context cannot enter transferred carrier");
+            assert_eq!(refused, 1, "exactly one issuer refusal for rejected context");
+        } else {
+            assert!(boarded, "real receiver and transport owner board the walker");
+            assert_eq!(refused, 0);
+        }
+    }
 }

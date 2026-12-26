@@ -1531,22 +1531,46 @@ impl Simulation {
                 entity.owner() == owner && status.is_active()
             })
         };
-        let (actor_entity, _) = active_owned(actor)?;
-        let (target_entity, _) = active_owned(target)?;
-        if actor == target
+        active_owned(actor)?;
+        active_owned(target)?;
+        Some(self.module_mobile_entry_admitted(owner, actor, target, rules))
+    }
+
+    /// Revalidate ordinary standard mobile Enter at dispatch. Query is
+    /// own-only; execution also admits an actually visible allied carrier
+    /// exactly when the same native entry row allows it. This preserves the
+    /// ordinary command and save layout rather than creating a new order.
+    pub fn module_mobile_entry_admitted(
+        &self, owner: InternedId, actor: u64, target: u64, rules: &RuleSet,
+    ) -> bool {
+        let Some(house) = self.houses.get(&owner) else { return false; };
+        if house.is_human() || house.player_control() || house.is_defeated() {
+            return false;
+        }
+        let Some((actor_entity, actor_status)) = self.entities().get_with_status(actor) else { return false; };
+        let Some((target_entity, target_status)) = self.entities().get_with_status(target) else { return false; };
+        if actor == target || actor_entity.owner() != owner
+            || !actor_status.is_active() || !target_status.is_active()
             || !matches!(actor_entity.category(), EntityCategory::Infantry | EntityCategory::Unit)
             || !matches!(target_entity.category(), EntityCategory::Unit | EntityCategory::Aircraft)
             || !self.interner.object_type(target_entity.type_ref(), rules)
                 .is_some_and(|object| object.passengers > 0)
         {
-            return Some(false);
+            return false;
+        }
+        if target_entity.owner() != owner
+            && !crate::sim::world::object_seen_by(
+                self.interner(), self.session(), self.houses(),
+                self.fog().simulation_sight(owner), self.house_alliances(),
+                self.resolved_terrain(), rules, target_entity, target_status,
+            )
+        {
+            return false;
         }
         let control = ControlProjection::for_module_house(&self.session, &self.houses, owner);
-        if !self.local_techno_controllable_with(&control, actor, rules) {
-            return Some(false);
-        }
-        Some(self.entry_click_action_with(&control, actor, target, EntryBaseAction::Select, rules)
-            == Some(EntryClickAction::Enter))
+        self.local_techno_controllable_with(&control, actor, rules)
+            && self.entry_click_action_with(&control, actor, target, EntryBaseAction::Select, rules)
+                == Some(EntryClickAction::Enter)
     }
 
     pub fn entry_click_action_with(

@@ -471,6 +471,9 @@ impl ExtRuntimeSlot {
 pub enum DueModuleOrder {
     Ready(Vec<CommandEnvelope>),
     Refused(Vec<CommandEnvelope>, CommandRefusal),
+    /// Context query is re-run in the authoritative world immediately
+    /// before the ordinary command receiver. No new native command kind.
+    ContextEntry { actor: u64, target: u64, command: CommandEnvelope },
 }
 
 /// [`ExtDriverVTable::take_due_orders`]: takes due orders as ready command
