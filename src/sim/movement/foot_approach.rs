@@ -18,9 +18,11 @@ use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::bomb::BombList;
 use crate::sim::cell_kernel::cell_center;
 use crate::sim::cell_rect;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld;
 use crate::sim::combat::{self, TargetKind, in_range};
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::{EntitySlot, EntityStore};
@@ -28,8 +30,8 @@ use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
-use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::mission::authority::leave_destination_represented;
+use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::bump_crush::{CrushTarget, object_is_crushable_by};
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
 use crate::sim::movement::foot_mark::foot_mark_put;
@@ -471,9 +473,11 @@ pub(crate) fn unit_approach_head(
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
+    occupancy: Option<&OccupancyGrid>,
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     houses: &Houses,
+    bombs: Option<&BombList>,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     id: u64,
@@ -508,11 +512,17 @@ pub(crate) fn unit_approach_head(
     {
         return Some(NavTargetRef::object(target));
     }
+    let selection_world = bombs.map(|bombs| WeaponSelectionWorld {
+        houses,
+        bombs,
+        occupancy,
+    });
     if let Some(destination) = balloon_hover_approach(
         entities,
         interner,
         terrain_objects,
         alliances,
+        selection_world.as_ref(),
         terrain,
         overlays,
         session.binary_frame(),
@@ -553,6 +563,7 @@ pub(crate) fn balloon_hover_approach(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    world: Option<&WeaponSelectionWorld<'_>>,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
@@ -570,6 +581,7 @@ pub(crate) fn balloon_hover_approach(
         interner,
         terrain_objects,
         alliances,
+        world,
         terrain,
         overlays,
         binary_frame,
@@ -593,6 +605,7 @@ pub(super) fn foot_target_weapon<'r>(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    world: Option<&WeaponSelectionWorld<'_>>,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
@@ -601,7 +614,7 @@ pub(super) fn foot_target_weapon<'r>(
     target: TargetKind,
     rules: &'r RuleSet,
 ) -> Option<(i32, Option<combat::combat_weapon::SelectedWeapon<'r>>)> {
-    combat::combat_weapon::select_weapon_against(
+    crate::sim::combat::phobos_multiweapon::select_weapon_against_with_world(
         rules,
         actor,
         object,
@@ -618,6 +631,7 @@ pub(super) fn foot_target_weapon<'r>(
         interner,
         terrain,
         Some(alliances),
+        world,
     )
 }
 
@@ -657,6 +671,7 @@ impl Simulation {
             &self.house_alliances,
             &*self.team_script_vm,
             &self.houses,
+            Some(&self.bombs),
             self.map.zone_grid.as_ref(),
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
@@ -669,9 +684,7 @@ impl Simulation {
                 FootApproachPlan::AssignCell {
                     clear_nav, cell, ..
                 } => {
-                    if clear_nav
-                        && let Some(entity) = self.substrate.entities.get_mut(id)
-                    {
+                    if clear_nav && let Some(entity) = self.substrate.entities.get_mut(id) {
                         entity.navigation.stop_moving();
                     }
                     self.assign_destination_represented(
@@ -692,9 +705,7 @@ impl Simulation {
                     fallback,
                     ..
                 } => {
-                    if clear_nav
-                        && let Some(entity) = self.substrate.entities.get_mut(id)
-                    {
+                    if clear_nav && let Some(entity) = self.substrate.entities.get_mut(id) {
                         entity.navigation.stop_moving();
                     }
                     self.assign_target_represented(id, None, rules, frame_effects)
@@ -721,9 +732,11 @@ impl Simulation {
             &self.substrate.voxel_anims,
             &self.interner,
             &self.terrain_objects,
+            Some(&self.substrate.occupancy),
             &self.session,
             &self.house_alliances,
             &self.houses,
+            Some(&self.bombs),
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             id,
@@ -822,7 +835,6 @@ impl Simulation {
             self.apply_call_follow_ups(rules, frame_effects);
         }
     }
-
 }
 
 /// The head of Approach ([`Simulation::approach_target`]) for a Unit
@@ -834,9 +846,11 @@ pub(crate) fn approach_unit_head(
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
+    occupancy: Option<&OccupancyGrid>,
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     houses: &Houses,
+    bombs: Option<&BombList>,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     id: u64,
@@ -847,9 +861,11 @@ pub(crate) fn approach_unit_head(
         voxel_anims,
         interner,
         terrain_objects,
+        occupancy,
         session,
         alliances,
         houses,
+        bombs,
         terrain,
         overlays,
         id,
@@ -942,31 +958,31 @@ fn approach_infantry_deploy_arm(
     // which only the Phobos re-entry after a Foot body that cleared it
     // can bring here.
     let in_reach = substrate
-    .entities
-    .attack_target_of(id)
-    .is_none_or(|target| {
-        crate::sim::world::can_fire_at(
-            &substrate.occupancy,
-            &substrate.entities,
-            &substrate.spawn_managers,
-            bombs,
-            &substrate.voxel_anims,
-            &*interner,
-            terrain_objects,
-            session,
-            fog,
-            alliances,
-            active_wave_links,
-            houses,
-            map.resolved_terrain.as_ref(),
-            map.overlay_grid.as_ref(),
-            power_states,
-            rules,
-            id,
-            target,
-            slot,
-        )
-    });
+        .entities
+        .attack_target_of(id)
+        .is_none_or(|target| {
+            crate::sim::world::can_fire_at(
+                &substrate.occupancy,
+                &substrate.entities,
+                &substrate.spawn_managers,
+                bombs,
+                &substrate.voxel_anims,
+                &*interner,
+                terrain_objects,
+                session,
+                fog,
+                alliances,
+                active_wave_links,
+                houses,
+                map.resolved_terrain.as_ref(),
+                map.overlay_grid.as_ref(),
+                power_states,
+                rules,
+                id,
+                target,
+                slot,
+            )
+        });
     if crate::sim::world::weapon_at_index(&substrate.entities, &*interner, rules, id, slot)
         .is_none_or(|weapon| weapon.area_fire)
     {
@@ -1167,6 +1183,7 @@ pub(crate) fn approach_target_is_noop(
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     houses: &Houses,
+    bombs: Option<&BombList>,
     zone_grid: Option<&ZoneGrid>,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlay_grid: Option<&OverlayGrid>,
@@ -1183,9 +1200,11 @@ pub(crate) fn approach_target_is_noop(
         voxel_anims,
         interner,
         terrain_objects,
+        Some(occupancy),
         session,
         alliances,
         houses,
+        bombs,
         resolved_terrain,
         overlay_grid,
         id,
@@ -1231,11 +1250,17 @@ pub(crate) fn approach_target_is_noop(
     if rules.approach_target_pursuit_for(object) || approach_stop_when_in_range(object, rules) {
         return false;
     }
+    let selection_world = bombs.map(|bombs| WeaponSelectionWorld {
+        houses,
+        bombs,
+        occupancy: Some(occupancy),
+    });
     let Some((index, selected)) = foot_target_weapon(
         entities,
         interner,
         terrain_objects,
         alliances,
+        selection_world.as_ref(),
         resolved_terrain,
         overlay_grid,
         session.binary_frame(),
@@ -1281,7 +1306,7 @@ pub(crate) fn approach_target_is_noop(
             };
             ok
         }
-        (Some(_), None) => combat::can_fire_at_target_in_query(
+        (Some(_), None) => crate::sim::combat::in_range::can_fire_at_target_in_query_with_world(
             entities,
             terrain_objects,
             overlay_grid,
@@ -1294,6 +1319,7 @@ pub(crate) fn approach_target_is_noop(
             Some(alliances),
             &los,
             Some(&target),
+            selection_world.as_ref(),
         ),
     };
     let mission = entities.mission(id).and_then(|m| m.current().known());
@@ -1335,8 +1361,10 @@ pub(crate) fn approach_target_is_noop(
         else {
             return false;
         };
-        if distance_3d_leptons([own.x, own.y, own.z], [nav_coord.x, nav_coord.y, nav_coord.z])
-            > range.wrapping_mul(rules.general.approach_target_reset_multiplier)
+        if distance_3d_leptons(
+            [own.x, own.y, own.z],
+            [nav_coord.x, nav_coord.y, nav_coord.z],
+        ) > range.wrapping_mul(rules.general.approach_target_reset_multiplier)
         {
             return false;
         }
@@ -1400,11 +1428,17 @@ impl Simulation {
         //4D56CA..4D56F8: SelectWeapon, then GetWeaponRange (vt+0x168) of its
         // index. An empty slot keeps the body (`0x007012C0` answers 0); only
         // a target the selection cannot resolve ends it here.
+        let selection_world = WeaponSelectionWorld {
+            houses: &self.houses,
+            bombs: &self.bombs,
+            occupancy: Some(&self.substrate.occupancy),
+        };
         let Some((index, selected)) = foot_target_weapon(
             &self.substrate.entities,
             &self.interner,
             &self.terrain_objects,
             &self.house_alliances,
+            Some(&selection_world),
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
@@ -1459,20 +1493,23 @@ impl Simulation {
                 Some(&self.substrate.entities),
             )
             .ok_or("Approach CanFireAt coordinate failed")?,
-            (Some(_), None) => combat::can_fire_at_target_in_query(
-                &self.substrate.entities,
-                &self.terrain_objects,
-                self.map.overlay_grid.as_ref(),
-                self.session.binary_frame(),
-                rules,
-                &self.interner,
-                id,
-                &target,
-                &cells,
-                Some(&self.house_alliances),
-                &los,
-                Some(&target),
-            ),
+            (Some(_), None) => {
+                crate::sim::combat::in_range::can_fire_at_target_in_query_with_world(
+                    &self.substrate.entities,
+                    &self.terrain_objects,
+                    self.map.overlay_grid.as_ref(),
+                    self.session.binary_frame(),
+                    rules,
+                    &self.interner,
+                    id,
+                    &target,
+                    &cells,
+                    Some(&self.house_alliances),
+                    &los,
+                    Some(&target),
+                    Some(&selection_world),
+                )
+            }
         };
         let mission = self
             .substrate
@@ -1518,14 +1555,10 @@ impl Simulation {
         // mover may be stopped; only a mover that is not in limbo, is really
         // moving and is not an open-topped transport with passengers stops.
         let stop_key = approach_stop_when_in_range(object, rules);
-        let in_limbo = self
-            .substrate
-            .entities.in_limbo(id);
+        let in_limbo = self.substrate.entities.in_limbo(id);
         //0x4D5A1A: an in-range mover outside the playfield skips the epilogue
         // at 0x4D5A34 and takes the NavQueue arm, so the stop hook never runs.
-        let in_playfield = self
-            .substrate
-            .entities.in_playfield(id);
+        let in_playfield = self.substrate.entities.in_playfield(id);
         let open_topped_passengers = object.open_topped
             && self
                 .substrate
@@ -1707,14 +1740,11 @@ impl Simulation {
         // building has no Foot flag, even when its coordinate lies on a bridge.
         let target_bridge = match target {
             TargetKind::Cell(..) => cells.flags(identity.unwrap()) & 0x100 != 0,
-            TargetKind::Entity(id) => {
-                self.substrate
-                    .entities
-                    .get_with_status(id)
-                    .is_some_and(|(target, target_status)| {
-                        target.category() != EntityCategory::Structure && target_status.on_bridge()
-                    })
-            }
+            TargetKind::Entity(id) => self.substrate.entities.get_with_status(id).is_some_and(
+                |(target, target_status)| {
+                    target.category() != EntityCategory::Structure && target_status.on_bridge()
+                },
+            ),
         };
         let category = actor.category();
         //4D5909..590D: a mover whose locomotor is Jumpjet flies there, so
@@ -1824,9 +1854,9 @@ impl Simulation {
                 .ok_or("Approach actor retired")?;
             (
                 actor.owner(),
-                actor
-                    .navigation
-                    .path_threat_coefficient_for_team(self.team_script_vm.member_avoids_threats(id)),
+                actor.navigation.path_threat_coefficient_for_team(
+                    self.team_script_vm.member_avoids_threats(id),
+                ),
                 actor_status.on_bridge(),
                 actor.active_tube().is_some(),
             )
@@ -2035,8 +2065,8 @@ impl Simulation {
                     .zone_grid
                     .as_ref()
                     .map_or((0, 0), |zones| zones.hierarchy_generation());
-                let zone_costs = memo_key
-                    .map(|key| self.approach_threat_memos.memo_for(hierarchy_gen, key));
+                let zone_costs =
+                    memo_key.map(|key| self.approach_threat_memos.memo_for(hierarchy_gen, key));
                 let cells = NativeCellQuery::canonical(self.map.resolved_terrain.as_ref().unwrap());
                 let candidate_bridge = cells.flags(cells.lookup(candidate)) & 0x100 != 0;
                 if estimate_zone_cost(
@@ -2666,9 +2696,11 @@ fn build_approach_key(
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
+    occupancy: &OccupancyGrid,
     alliances: &HouseAlliances,
     teams: &dyn TeamRoster,
     houses: &Houses,
+    bombs: Option<&BombList>,
     terrain: &ResolvedTerrainGrid,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
@@ -2680,11 +2712,17 @@ fn build_approach_key(
     target: TargetKind,
     rules: &RuleSet,
 ) -> Option<ApproachKey> {
+    let selection_world = bombs.map(|bombs| WeaponSelectionWorld {
+        houses,
+        bombs,
+        occupancy: Some(occupancy),
+    });
     let (weapon_index, selected) = foot_target_weapon(
         entities,
         interner,
         terrain_objects,
         alliances,
+        selection_world.as_ref(),
         Some(terrain),
         overlays,
         binary_frame,
@@ -2699,14 +2737,8 @@ fn build_approach_key(
             std::ptr::from_ref(s.warhead) as usize,
         )
     });
-    let weapon_range = combat::combat_weapon::weapon_range(
-        actor,
-        object,
-        weapon_index,
-        entities,
-        rules,
-        interner,
-    );
+    let weapon_range =
+        combat::combat_weapon::weapon_range(actor, object, weapon_index, entities, rules, interner);
     let source_nav = foot_navigation_coordinate(entities, Some(terrain), id).ok()?;
     let cells = NativeCellQuery::canonical(terrain);
     let is_high_flying = super::air_movement::is_high_flying_in_query(
@@ -2793,7 +2825,9 @@ fn build_approach_key(
         in_bunker: actor.bunker.link().installed_in().is_some(),
         in_open_transport: actor.passenger_role().in_open_transport(),
         passive_acquired: rules.ares_form()
-            && entities.passive_scan(id).is_some_and(|scan| scan.acquired()),
+            && entities
+                .passive_scan(id)
+                .is_some_and(|scan| scan.acquired()),
         house_threat_gen,
         coeff_bits,
         target_coord,
@@ -2819,6 +2853,7 @@ fn plan_foot_approach_readonly(
     alliances: &HouseAlliances,
     teams: &dyn TeamRoster,
     houses: &Houses,
+    bombs: Option<&BombList>,
     zones: &ZoneGrid,
     path_grid: Option<&PathGrid>,
     terrain: &ResolvedTerrainGrid,
@@ -2835,9 +2870,11 @@ fn plan_foot_approach_readonly(
         voxel_anims,
         interner,
         terrain_objects,
+        Some(occupancy),
         session,
         alliances,
         houses,
+        bombs,
         Some(terrain),
         overlays,
         id,
@@ -2883,11 +2920,17 @@ fn plan_foot_approach_readonly(
         return None;
     }
     let binary_frame = session.binary_frame();
+    let selection_world = bombs.map(|bombs| WeaponSelectionWorld {
+        houses,
+        bombs,
+        occupancy: Some(occupancy),
+    });
     let (index, selected) = foot_target_weapon(
         entities,
         interner,
         terrain_objects,
         alliances,
+        selection_world.as_ref(),
         Some(terrain),
         overlays,
         binary_frame,
@@ -2911,14 +2954,8 @@ fn plan_foot_approach_readonly(
     let identity = target.cell_identity(terrain);
     let target_reference = NavTargetRef::from(target);
     let cells = NativeCellQuery::canonical(terrain);
-    let raw_range = combat::combat_weapon::weapon_range(
-        actor,
-        object,
-        index,
-        entities,
-        rules,
-        interner,
-    );
+    let raw_range =
+        combat::combat_weapon::weapon_range(actor, object, index, entities, rules, interner);
     let mut range = raw_range;
     if range >= 512 {
         range -= 128;
@@ -2941,7 +2978,7 @@ fn plan_foot_approach_readonly(
             &los,
             Some(entities),
         )?,
-        (Some(_), None) => combat::can_fire_at_target_in_query(
+        (Some(_), None) => crate::sim::combat::in_range::can_fire_at_target_in_query_with_world(
             entities,
             terrain_objects,
             overlays,
@@ -2954,6 +2991,7 @@ fn plan_foot_approach_readonly(
             Some(alliances),
             &los,
             Some(&target),
+            selection_world.as_ref(),
         ),
     };
     // A queued attack can start and dispatch in the same visit. Model the
@@ -2967,8 +3005,7 @@ fn plan_foot_approach_readonly(
     let human = houses
         .get(&actor.owner())
         .is_none_or(|h| h.is_controlled_by_human(session.rule_policy()));
-    let passive_target =
-        rules.ares_form() && entities.passive_scan_at(slot).acquired();
+    let passive_target = rules.ares_form() && entities.passive_scan_at(slot).acquired();
     let may_approach = object.can_approach_target
         && actor.drain.target().is_none()
         && actor.bunker.link().installed_in().is_none()
@@ -2988,9 +3025,16 @@ fn plan_foot_approach_readonly(
         && object.can_recalc_approach_target
         && !can_fire
     {
-        let own = approach_nav_center(entities, voxel_anims, terrain_objects, target_reference, &cells)
-            .ok()?;
-        let nav_pos = approach_nav_center(entities, voxel_anims, terrain_objects, nav, &cells).ok()?;
+        let own = approach_nav_center(
+            entities,
+            voxel_anims,
+            terrain_objects,
+            target_reference,
+            &cells,
+        )
+        .ok()?;
+        let nav_pos =
+            approach_nav_center(entities, voxel_anims, terrain_objects, nav, &cells).ok()?;
         clear_nav = distance_3d_leptons([own.x, own.y, own.z], [nav_pos.x, nav_pos.y, nav_pos.z])
             > range.wrapping_mul(rules.general.approach_target_reset_multiplier);
     }
@@ -2999,9 +3043,11 @@ fn plan_foot_approach_readonly(
         voxel_anims,
         interner,
         terrain_objects,
+        occupancy,
         alliances,
         teams,
         houses,
+        bombs,
         terrain,
         overlays,
         binary_frame,
@@ -3039,19 +3085,23 @@ fn plan_foot_approach_readonly(
         TargetKind::Cell(..) => None,
     };
     let mut radius = approach_search_radius(range, actor.category(), foundation);
-    let own =
-        approach_nav_center(entities, voxel_anims, terrain_objects, target_reference, &cells).ok()?;
+    let own = approach_nav_center(
+        entities,
+        voxel_anims,
+        terrain_objects,
+        target_reference,
+        &cells,
+    )
+    .ok()?;
     let target_cell = ((own.x / 256) as i16, (own.y / 256) as i16);
     let source = super::ground_pose::position_world_coord(&actor.position);
     let facing = facing16_between([own.x, own.y], [source.x, source.y]);
     let facing_byte = ((u32::from(facing) + 128) >> 8) as u8;
     let target_bridge = match target {
         TargetKind::Cell(..) => cells.flags(identity?) & 0x100 != 0,
-        TargetKind::Entity(tid) => entities
-            .get_with_status(tid)
-            .is_some_and(|(t, t_status)| {
-                t.category() != EntityCategory::Structure && t_status.on_bridge()
-            }),
+        TargetKind::Entity(tid) => entities.get_with_status(tid).is_some_and(|(t, t_status)| {
+            t.category() != EntityCategory::Structure && t_status.on_bridge()
+        }),
     };
     let category = actor.category();
     let flies = actor
@@ -3321,6 +3371,7 @@ pub(crate) fn answer_batched_approaches(
     alliances: &HouseAlliances,
     teams: &dyn TeamRoster,
     houses: &Houses,
+    bombs: Option<&BombList>,
     map: &WorldMap,
     trigger_runtime: &TriggerRuntime,
     path_batch_active: bool,
@@ -3451,6 +3502,7 @@ pub(crate) fn answer_batched_approaches(
                     alliances,
                     teams,
                     houses,
+                    bombs,
                     zones,
                     path_grid,
                     terrain,
@@ -3463,7 +3515,10 @@ pub(crate) fn answer_batched_approaches(
                     registry,
                 )
             });
-            (!stamped).then_some(answer).flatten().map(|a| (id, Some(a)))
+            (!stamped)
+                .then_some(answer)
+                .flatten()
+                .map(|a| (id, Some(a)))
         });
     answers.sort_unstable_by_key(|&(id, _)| id);
     *approach_batch = ApproachBatch {
@@ -3494,6 +3549,7 @@ fn take_validated_batched_approach(
     alliances: &HouseAlliances,
     teams: &dyn TeamRoster,
     houses: &Houses,
+    bombs: Option<&BombList>,
     zone_grid: Option<&ZoneGrid>,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlay_grid: Option<&OverlayGrid>,
@@ -3539,9 +3595,11 @@ fn take_validated_batched_approach(
         voxel_anims,
         interner,
         terrain_objects,
+        Some(occupancy),
         session,
         alliances,
         houses,
+        bombs,
         Some(terrain),
         overlay_grid,
         id,
@@ -3564,9 +3622,11 @@ fn take_validated_batched_approach(
         voxel_anims,
         interner,
         terrain_objects,
+        occupancy,
         alliances,
         teams,
         houses,
+        bombs,
         terrain,
         overlay_grid,
         session.binary_frame(),

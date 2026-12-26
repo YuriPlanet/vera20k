@@ -67,7 +67,10 @@ pub(super) fn emit_projectile_shrapnel(
     };
 
     // 46A336..46A3C2: negative count uses the original firer's GetCoords.
-    let firer = world.substrate.entities.get_with_status(detonation.source_id);
+    let firer = world
+        .substrate
+        .entities
+        .get_with_status(detonation.source_id);
     let distance_cells = firer.map_or(0, |(firer, status)| {
         let coord = crate::sim::movement::ground_pose::object_get_coords(
             firer,
@@ -176,7 +179,8 @@ pub(super) fn emit_projectile_shrapnel(
         } else {
             match target {
                 ProjectileTarget::Entity(id) => {
-                    let Some((entity, status)) = world.substrate.entities.get_with_status(id) else {
+                    let Some((entity, status)) = world.substrate.entities.get_with_status(id)
+                    else {
                         return;
                     };
                     // `0x0046A614`: the object's GetCoords (vt+0x48), a

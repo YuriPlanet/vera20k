@@ -103,6 +103,13 @@ impl TargetGate<'_> {
             rules,
             id,
             Some(target),
+            Some(
+                &crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                    houses,
+                    bombs,
+                    occupancy: Some(occupancy),
+                },
+            ),
         );
         if worker
             && !(PairReads {

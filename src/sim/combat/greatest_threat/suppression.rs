@@ -1,6 +1,7 @@
 use super::{
     GameEntity, MovementLayer, NativeCellIdentity, NativeCellQuery, ScanContext, ScanState,
-    current_weapon, lepton_to_cell, object_get_coords, square_ring_cells, square_rings_covering_rect,
+    current_weapon, lepton_to_cell, object_get_coords, square_ring_cells,
+    square_rings_covering_rect,
 };
 
 /// For a weapon with Supress enabled, halve the score for each allied

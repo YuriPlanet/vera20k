@@ -221,7 +221,10 @@
 //! Phobos also turns on from the mind-control threat delay (`[General]` and a
 //! WarheadType's `MindControl.ThreatDelay`), nonprovocative warheads
 //! (`Nonprovocative`), allied berserk
-//! (`[CombatDamage] AllowBerzerkOnAllies`) and the dropship loadout's
+//! (`[CombatDamage] AllowBerzerkOnAllies`), weapon selection and voices
+//! (`MultiWeapon`, `VoiceWeaponNAttack`, `VoiceEliteWeaponNAttack` and
+//! `VoiceIFVRepair`), warp weapons (`WarpInWeapon`, `WarpInMinRangeWeapon`,
+//! `WarpInWeapon.UseDistanceAsDamage` and `WarpOutWeapon`) and the dropship loadout's
 //! `[Basic] DropshipLoadout.*` keys (`rules::phobos_dropship_loadout`),
 //! whereas `AllowParallelAIQueues`, which Ares reads too, turns neither
 //! switch on.

@@ -943,62 +943,25 @@ pub(crate) fn current_firepower_multiplier(
     multiplier
 }
 
-/// `EnumFunctions::IsCellEligible`: the AllCells pair follows the target
-/// cell's water flag; any other flag passes as long as it is not empty. A
-/// fixture without terrain reads as land. `techno_content` is whether
-/// `CellClass::GetContent` is a Techno when the caller passes
-/// `explicitEmptyCells = true`, `None` when it does not; `bridge_land` is
-/// `considerBridgesLand && ContainsBridge()`, which reads a bridged water cell
-/// as land.
+/// `EnumFunctions::IsCellEligible`: delegated to the pure selector owner in
+/// [`super::combat_weapon::cell_eligible`].
 pub(crate) fn cell_eligible(
     land: Option<LandType>,
     allowed: AffectedTarget,
     techno_content: Option<bool>,
     bridge_land: bool,
 ) -> bool {
-    if allowed == AffectedTarget::ALL {
-        return true;
-    }
-    if techno_content == Some(false) && !allowed.contains(AffectedTarget::NO_CONTENT) {
-        return false;
-    }
-    if allowed.contains(AffectedTarget::ALL_CELLS) {
-        if land == Some(LandType::Water) && !bridge_land {
-            allowed.contains(AffectedTarget::WATER)
-        } else {
-            allowed.contains(AffectedTarget::LAND)
-        }
-    } else {
-        allowed != AffectedTarget::NONE
-    }
+    super::combat_weapon::cell_eligible(land, allowed, techno_content, bridge_land)
 }
 
 /// `EnumFunctions::IsTechnoEligible` with `considerAircraftSeparately =
-/// false`: the content flags split by class, aircraft under the Unit bit,
-/// buildings under the Building bit and `IsStrange` buildings under the Unit
-/// bit.
+/// false`: delegated to [`super::combat_weapon::techno_eligible`].
 pub(crate) fn techno_eligible(
     category: EntityCategory,
     is_strange_building: bool,
     allowed: AffectedTarget,
 ) -> bool {
-    if allowed == AffectedTarget::ALL {
-        return true;
-    }
-    if allowed.contains(AffectedTarget::ALL_CONTENTS) {
-        return match category {
-            EntityCategory::Infantry => allowed.contains(AffectedTarget::INFANTRY),
-            EntityCategory::Unit | EntityCategory::Aircraft => {
-                allowed.contains(AffectedTarget::UNIT)
-            }
-            EntityCategory::Structure => allowed.contains(if is_strange_building {
-                AffectedTarget::UNIT
-            } else {
-                AffectedTarget::BUILDING
-            }),
-        };
-    }
-    allowed != AffectedTarget::NONE
+    super::combat_weapon::techno_eligible(category, is_strange_building, allowed)
 }
 
 fn world_coord(coord: ProjectileCoord) -> crate::sim::anim_class::AnimWorldCoord {

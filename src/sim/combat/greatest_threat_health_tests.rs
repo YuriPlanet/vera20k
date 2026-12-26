@@ -110,6 +110,7 @@ fn actual_scorer_consumes_live_signed_strength_and_masked_zero_division() {
             &interner,
             None,
             None,
+            None,
             ThreatCoefficients {
                 my_effectiveness: 0.0,
                 target_effectiveness: 0.0,
@@ -159,6 +160,7 @@ fn distance_term_reads_the_weapon_range_in_leptons() {
             2,
             &rules,
             &interner,
+            None,
             None,
             None,
             ThreatCoefficients {

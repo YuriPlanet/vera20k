@@ -33,14 +33,14 @@
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
 use super::TargetKind;
-use super::combat_weapon::{
-    attacker_facts, is_ally_by_object, techno_target_facts, what_weapon_should_i_use,
-};
+use super::combat_weapon::{attacker_facts, is_ally_by_object, techno_target_facts};
+use super::phobos_multiweapon::{WeaponSelectionWorld, what_weapon_should_i_use_with_world};
 use super::threat_range::{self, ScanMission};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::bomb::BombList;
 use crate::sim::capture_manager::capture_manager_is_full;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
@@ -192,6 +192,8 @@ pub(crate) fn retaliation_weapon_index(
     entities: &EntityStore,
     interner: &StringInterner,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &BombList,
     terrain: Option<&ResolvedTerrainGrid>,
     binary_frame: u32,
     rules: &RuleSet,
@@ -210,9 +212,25 @@ pub(crate) fn retaliation_weapon_index(
         binary_frame as i32,
         rules,
         interner,
+    )
+    .with_health(
+        entities
+            .get_with_core(source.stable_id())
+            .map_or(0, |(_, core)| core.health().current()),
     );
-    what_weapon_should_i_use(
+    let world = WeaponSelectionWorld {
+        houses,
+        bombs,
+        occupancy: None,
+    };
+    what_weapon_should_i_use_with_world(
         rules,
+        victim,
+        entities,
+        terrain,
+        Some(&world),
+        Some(alliances),
+        interner,
         victim_type,
         &attacker_facts(
             victim,
@@ -396,6 +414,8 @@ pub(crate) fn should_retaliate(
         entity_store,
         string_interner,
         alliances,
+        houses,
+        bombs,
         terrain,
         session.binary_frame(),
         rules,
@@ -479,9 +499,7 @@ pub(crate) fn should_retaliate(
     // target (the `+0x14` Object flag, `0x00708A73`) whose raw float10 threat
     // score is strictly greater; under
     // [`RuleSet::retaliation_keeps_equal_threat_target`], one as great too.
-    if !human
-        && let Some(TargetKind::Entity(current_id)) = victim_target
-    {
+    if !human && let Some(TargetKind::Entity(current_id)) = victim_target {
         let victim_enemy = house.and_then(|house| house.enemy_house());
         // Native ShouldRetaliate pushes `&NullCoord` (`0x00708A89`/`0x00708A9A`) and
         // uses the scorer house's coefficient set (`HOUSE_SELECTS_OWN_COEFFICIENTS`).
@@ -500,6 +518,11 @@ pub(crate) fn should_retaliate(
             terrain,
         );
         let frame = session.binary_frame() as i32;
+        let world = WeaponSelectionWorld {
+            houses,
+            bombs,
+            occupancy: Some(occupancy),
+        };
         let score = |candidate_id| {
             super::greatest_threat::calculate_threat_score_prepared(
                 entities,
@@ -509,6 +532,7 @@ pub(crate) fn should_retaliate(
                 interner,
                 terrain,
                 Some(alliances),
+                Some(&world),
                 coefficients,
                 super::greatest_threat::ThreatReference::NullCoord,
                 victim_enemy,
@@ -698,6 +722,8 @@ pub(crate) fn slave_miner_should_return_fire(
         entity_store,
         string_interner,
         alliances,
+        houses,
+        bombs,
         terrain,
         session.binary_frame(),
         rules,

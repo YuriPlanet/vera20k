@@ -581,6 +581,239 @@ pub struct BarrelVoxelOffsets {
     pub building_pivot: [i32; 3],
 }
 
+/// Phobos weapon-selection keys read by `TechnoTypeExt::LoadFromINIFile`:
+/// `ForceWeapon*`, `ForceAAWeapon*`, `NoSecondaryWeaponFallback*`,
+/// `AllowWeaponSelectAgainstWalls` and `NoAmmoWeapons*`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct PhobosWeaponSelection {
+    pub force_weapon_naval_decloaked: i32,
+    pub force_weapon_cloaked: i32,
+    pub force_weapon_disguised: i32,
+    pub force_weapon_under_emp: i32,
+    pub force_weapon_buildings: i32,
+    pub force_weapon_defenses: i32,
+    pub force_weapon_infantry: i32,
+    pub force_weapon_naval_units: i32,
+    pub force_weapon_units: i32,
+    pub force_weapon_aircraft: i32,
+    pub force_aa_weapon_infantry: i32,
+    pub force_aa_weapon_units: i32,
+    pub force_aa_weapon_aircraft: i32,
+    pub force_weapon_in_range: Vec<i32>,
+    pub force_weapon_in_range_overrides: Vec<f64>,
+    pub force_weapon_in_range_techno_only: Option<bool>,
+    pub force_weapon_in_range_apply_range_modifiers: Option<bool>,
+    pub force_aa_weapon_in_range: Vec<i32>,
+    pub force_aa_weapon_in_range_overrides: Vec<f64>,
+    pub force_aa_weapon_in_range_apply_range_modifiers: Option<bool>,
+    pub no_secondary_weapon_fallback: bool,
+    pub no_secondary_weapon_fallback_allow_aa: bool,
+    /// `AllowWeaponSelectAgainstWalls=` (`Nullable<bool>`, unset inherits
+    /// `[CombatDamage] AllowWeaponSelectAgainstWalls`). Gates the secondary
+    /// wall weapon choice of `GetWeaponIndexAgainstWall`.
+    pub allow_weapon_select_against_walls: Option<bool>,
+    /// `NoAmmoWeapons=` (`ValueableVector<int>`, empty by default):
+    /// weapon indices tried through `MultiWeaponCanFire` when `Ammo` is at or
+    /// below `NoAmmoAmount` (`Ext/Techno/Hooks.Firing.cpp:95..126`).
+    pub no_ammo_weapons: Vec<i32>,
+    /// `NoAmmoWeapons.IgnoreNeverUse=`, default **yes**
+    /// (`Ext/TechnoType/Body.h:1299`).
+    pub no_ammo_weapons_ignore_never_use: bool,
+    /// Phobos `NoAmmoAmount=` (`Valueable<int>`, default 0;
+    /// `Ext/TechnoType/Body.cpp:1451`). Shared key with Ares, read without
+    /// recording it as a Phobos switch input.
+    pub no_ammo_amount: i32,
+    /// Phobos `NoAmmoWeapon=` (`Valueable<int>`, default -1;
+    /// `Ext/TechnoType/Body.cpp:1450`), the fallback after `NoAmmoWeapons`.
+    pub no_ammo_weapon: i32,
+}
+
+impl Default for PhobosWeaponSelection {
+    fn default() -> Self {
+        Self {
+            force_weapon_naval_decloaked: -1,
+            force_weapon_cloaked: -1,
+            force_weapon_disguised: -1,
+            force_weapon_under_emp: -1,
+            force_weapon_buildings: -1,
+            force_weapon_defenses: -1,
+            force_weapon_infantry: -1,
+            force_weapon_naval_units: -1,
+            force_weapon_units: -1,
+            force_weapon_aircraft: -1,
+            force_aa_weapon_infantry: -1,
+            force_aa_weapon_units: -1,
+            force_aa_weapon_aircraft: -1,
+            force_weapon_in_range: Vec::new(),
+            force_weapon_in_range_overrides: Vec::new(),
+            force_weapon_in_range_techno_only: None,
+            force_weapon_in_range_apply_range_modifiers: None,
+            force_aa_weapon_in_range: Vec::new(),
+            force_aa_weapon_in_range_overrides: Vec::new(),
+            force_aa_weapon_in_range_apply_range_modifiers: None,
+            no_secondary_weapon_fallback: false,
+            no_secondary_weapon_fallback_allow_aa: false,
+            allow_weapon_select_against_walls: None,
+            no_ammo_weapons: Vec::new(),
+            no_ammo_weapons_ignore_never_use: true,
+            no_ammo_amount: 0,
+            no_ammo_weapon: -1,
+        }
+    }
+}
+
+impl PhobosWeaponSelection {
+    /// Phobos `ForceWeapon_Check`: any index key is set or an InRange list is
+    /// non-empty.
+    pub fn has_force_weapon(&self) -> bool {
+        self.force_weapon_naval_decloaked >= 0
+            || self.force_weapon_cloaked >= 0
+            || self.force_weapon_disguised >= 0
+            || self.force_weapon_under_emp >= 0
+            || self.force_weapon_buildings >= 0
+            || self.force_weapon_defenses >= 0
+            || self.force_weapon_infantry >= 0
+            || self.force_weapon_naval_units >= 0
+            || self.force_weapon_units >= 0
+            || self.force_weapon_aircraft >= 0
+            || self.force_aa_weapon_infantry >= 0
+            || self.force_aa_weapon_units >= 0
+            || self.force_aa_weapon_aircraft >= 0
+            || !self.force_weapon_in_range.is_empty()
+            || !self.force_aa_weapon_in_range.is_empty()
+    }
+
+    pub fn is_non_default(&self) -> bool {
+        self.has_force_weapon()
+            || self.no_secondary_weapon_fallback
+            || self.no_secondary_weapon_fallback_allow_aa
+    }
+
+    /// Whether the wall / no-ammo selection keys can change a live weapon
+    /// choice. Kept separate from [`Self::is_non_default`] so the earlier
+    /// digest part folds nothing for a game that leaves these keys unset.
+    pub fn has_wall_or_no_ammo_selection(&self) -> bool {
+        self.allow_weapon_select_against_walls.is_some()
+            || !self.no_ammo_weapons.is_empty()
+            || self.no_ammo_amount != 0
+            || self.no_ammo_weapon >= 0
+    }
+
+    pub(crate) fn read_ini(&mut self, section: &crate::rules::ini_parser::IniSection) {
+        self.force_weapon_naval_decloaked = section.read_phobos_int(
+            "ForceWeapon.Naval.Decloaked",
+            self.force_weapon_naval_decloaked,
+        );
+        self.force_weapon_cloaked =
+            section.read_phobos_int("ForceWeapon.Cloaked", self.force_weapon_cloaked);
+        self.force_weapon_disguised =
+            section.read_phobos_int("ForceWeapon.Disguised", self.force_weapon_disguised);
+        self.force_weapon_under_emp =
+            section.read_phobos_int("ForceWeapon.UnderEMP", self.force_weapon_under_emp);
+        self.force_weapon_buildings =
+            section.read_phobos_int("ForceWeapon.Buildings", self.force_weapon_buildings);
+        self.force_weapon_defenses =
+            section.read_phobos_int("ForceWeapon.Defenses", self.force_weapon_defenses);
+        self.force_weapon_infantry =
+            section.read_phobos_int("ForceWeapon.Infantry", self.force_weapon_infantry);
+        self.force_weapon_naval_units =
+            section.read_phobos_int("ForceWeapon.Naval.Units", self.force_weapon_naval_units);
+        self.force_weapon_units =
+            section.read_phobos_int("ForceWeapon.Units", self.force_weapon_units);
+        self.force_weapon_aircraft =
+            section.read_phobos_int("ForceWeapon.Aircraft", self.force_weapon_aircraft);
+        self.force_aa_weapon_infantry =
+            section.read_phobos_int("ForceAAWeapon.Infantry", self.force_aa_weapon_infantry);
+        self.force_aa_weapon_units =
+            section.read_phobos_int("ForceAAWeapon.Units", self.force_aa_weapon_units);
+        self.force_aa_weapon_aircraft =
+            section.read_phobos_int("ForceAAWeapon.Aircraft", self.force_aa_weapon_aircraft);
+        if let Some(list) = section.read_phobos_int_list("ForceWeapon.InRange") {
+            self.force_weapon_in_range = list;
+        }
+        if let Some(list) = section.read_phobos_double_list("ForceWeapon.InRange.Overrides") {
+            self.force_weapon_in_range_overrides = list;
+        }
+        self.force_weapon_in_range_techno_only = section.read_phobos_nullable_bool(
+            "ForceWeapon.InRange.TechnoOnly",
+            self.force_weapon_in_range_techno_only,
+        );
+        self.force_weapon_in_range_apply_range_modifiers = section.read_phobos_nullable_bool(
+            "ForceWeapon.InRange.ApplyRangeModifiers",
+            self.force_weapon_in_range_apply_range_modifiers,
+        );
+        if let Some(list) = section.read_phobos_int_list("ForceAAWeapon.InRange") {
+            self.force_aa_weapon_in_range = list;
+        }
+        if let Some(list) = section.read_phobos_double_list("ForceAAWeapon.InRange.Overrides") {
+            self.force_aa_weapon_in_range_overrides = list;
+        }
+        self.force_aa_weapon_in_range_apply_range_modifiers = section.read_phobos_nullable_bool(
+            "ForceAAWeapon.InRange.ApplyRangeModifiers",
+            self.force_aa_weapon_in_range_apply_range_modifiers,
+        );
+        self.no_secondary_weapon_fallback = section.read_phobos_bool(
+            "NoSecondaryWeaponFallback",
+            self.no_secondary_weapon_fallback,
+        );
+        self.no_secondary_weapon_fallback_allow_aa = section.read_phobos_bool(
+            "NoSecondaryWeaponFallback.AllowAA",
+            self.no_secondary_weapon_fallback_allow_aa,
+        );
+        self.allow_weapon_select_against_walls = section.read_phobos_nullable_bool(
+            "AllowWeaponSelectAgainstWalls",
+            self.allow_weapon_select_against_walls,
+        );
+        if let Some(list) = section.read_phobos_int_list("NoAmmoWeapons") {
+            self.no_ammo_weapons = list;
+        }
+        self.no_ammo_weapons_ignore_never_use = section.read_phobos_bool(
+            "NoAmmoWeapons.IgnoreNeverUse",
+            self.no_ammo_weapons_ignore_never_use,
+        );
+        let no_ammo_amount = self.no_ammo_amount;
+        self.no_ammo_amount = crate::rules::phobos_switch::phobos_shared_key_read(|| {
+            section.read_ares_int("NoAmmoAmount", no_ammo_amount)
+        });
+        let no_ammo_weapon = self.no_ammo_weapon;
+        self.no_ammo_weapon = crate::rules::phobos_switch::phobos_shared_key_read(|| {
+            section.read_ares_int("NoAmmoWeapon", no_ammo_weapon)
+        });
+    }
+
+    pub fn hash_state(&self, state: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        self.force_weapon_naval_decloaked.hash(state);
+        self.force_weapon_cloaked.hash(state);
+        self.force_weapon_disguised.hash(state);
+        self.force_weapon_under_emp.hash(state);
+        self.force_weapon_buildings.hash(state);
+        self.force_weapon_defenses.hash(state);
+        self.force_weapon_infantry.hash(state);
+        self.force_weapon_naval_units.hash(state);
+        self.force_weapon_units.hash(state);
+        self.force_weapon_aircraft.hash(state);
+        self.force_aa_weapon_infantry.hash(state);
+        self.force_aa_weapon_units.hash(state);
+        self.force_aa_weapon_aircraft.hash(state);
+        self.force_weapon_in_range.hash(state);
+        for value in &self.force_weapon_in_range_overrides {
+            value.to_bits().hash(state);
+        }
+        self.force_weapon_in_range_techno_only.hash(state);
+        self.force_weapon_in_range_apply_range_modifiers.hash(state);
+        self.force_aa_weapon_in_range.hash(state);
+        for value in &self.force_aa_weapon_in_range_overrides {
+            value.to_bits().hash(state);
+        }
+        self.force_aa_weapon_in_range_apply_range_modifiers
+            .hash(state);
+        self.no_secondary_weapon_fallback.hash(state);
+        self.no_secondary_weapon_fallback_allow_aa.hash(state);
+    }
+}
+
 /// A game object definition parsed from a rules.ini section.
 ///
 /// Fields use sensible defaults when the INI key is absent, matching
@@ -1295,6 +1528,15 @@ pub struct ObjectType {
     /// reads each exact key through ReadString128/Voc7514D0, retaining a
     /// valid current ID on missing/empty/unknown text.
     voice_attack_overrides: [Option<String>; 4],
+    /// Phobos `VoiceWeaponNAttack=` / `VoiceEliteWeaponNAttack=`: indexed by
+    /// zero-based weapon slot (Weapon1 is element 0). Bound only when the
+    /// processed read was a Phobos MultiWeapon read; the runtime gates them
+    /// on `rules.phobos()`.
+    voice_weapon_attacks: Vec<Option<String>>,
+    voice_elite_weapon_attacks: Vec<Option<String>>,
+    /// `VoiceEliteWeaponNAttack=none` (`NullableIdx<VocClass>` Value=-1):
+    /// stops the slot from inheriting `VoiceWeaponNAttack`.
+    voice_elite_weapon_attack_suppressed: Vec<bool>,
     /// Registered scalar `VoiceHarvest=` (TechnoType+57C). Constructor710F4F
     /// starts at -1; ReadINI stores at713696 after ReadString128/Voc7514D0.
     /// The fixed SOUNDMD reader retains the prior valid slot across passes.
@@ -1323,6 +1565,10 @@ pub struct ObjectType {
     /// the attack voice of a repairing weapon (TechnoClass_SelectFiringVoice
     /// 1004B1D0, hook 0x7090A8).
     ares_voice_repair: Option<String>,
+    /// Phobos TechnoTypeExt `VoiceIFVRepair` (ValueableIdx<VocClass>, unset
+    /// -1): a repairing weapon's attack voice under Phobos' `GetVoiceAttack`
+    /// (`0x7090A0` hook). `FV` falls back to `[General] VoiceIFVRepair`.
+    phobos_voice_ifv_repair: Option<String>,
     /// `PreventAttackMove=` — the type refuses attack-move orders even when it
     /// carries a real `Primary=`.
     ///
@@ -1758,6 +2004,11 @@ pub struct ObjectType {
     /// `[General] VeteranCritChance`. Read only when the firer's
     /// `CRITCHANCE` rank ability holds.
     pub veteran_crit_chance: Option<f64>,
+    /// Phobos `TechnoTypeExt::VeteranRange`; `None` inherits
+    /// `[General] VeteranRange`. Read only when the firer's `RANGE` rank
+    /// ability holds (`Ext/Techno/Body.cpp:76..82`,
+    /// `Ext/WeaponType/Body.cpp:424..468`).
+    pub veteran_range: Option<f64>,
     /// The five Phobos rank abilities read from the same
     /// `VeteranAbilities=`/`EliteAbilities=` lists as the stock array.
     pub phobos_abilities: crate::rules::phobos_crit::PhobosAbilityFlags,
@@ -2822,6 +3073,13 @@ pub struct ObjectType {
     /// Phobos `Grinding.Weapon=`: a weapon the building detonates on itself
     /// after a grind, subject to its ROF and the accumulated credits.
     pub grinding_weapon: Option<String>,
+    /// Phobos `WarpInWeapon=` / `WarpInMinRangeWeapon=` / `WarpOutWeapon=` and
+    /// `WarpInWeapon.UseDistanceAsDamage=`. Rule processing clears these
+    /// fields when Phobos is off (`pass_techno.rs`, references stage).
+    pub warp_in_weapon: Option<String>,
+    pub warp_in_min_range_weapon: Option<String>,
+    pub warp_out_weapon: Option<String>,
+    pub warp_in_weapon_use_distance_as_damage: bool,
     /// Phobos `Grinding.Weapon.RequiredCredits=` (default 0): refunded
     /// credits that must accumulate before `Grinding.Weapon` fires.
     pub grinding_weapon_required_credits: i32,
@@ -2882,6 +3140,16 @@ pub struct ObjectType {
     /// image, so the field arrives block-cleared (UNCHECKED — the clearing
     /// instruction itself was not located).
     pub weapon_count: i32,
+
+    /// Phobos `MultiWeapon=` / `MultiWeapon.SelectCount=` (default 2) /
+    /// `MultiWeapon.IsSecondary=` (resized to WeaponCount when read). Retained
+    /// even when Phobos is off; `RuleSet::phobos()` gates their use.
+    pub multi_weapon: bool,
+    pub multi_weapon_select_count: i32,
+    pub(crate) multi_weapon_is_secondary: Vec<bool>,
+    /// Phobos `ForceWeapon*`, `ForceAAWeapon*` and
+    /// `NoSecondaryWeaponFallback*`; the Phobos switch gates their use.
+    pub phobos_weapon_selection: PhobosWeaponSelection,
 
     /// `NavalTargeting=` (`TechnoTypeClass+0x600`, ReadINI `0x007121CB`,
     /// ctor default 0 @ `0x00711024`). Consumed by

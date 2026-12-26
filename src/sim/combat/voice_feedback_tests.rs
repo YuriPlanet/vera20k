@@ -304,7 +304,9 @@ fn damage_feedback_matches_original_draws_house_admission_coordinates_and_contin
             hot.health_mut().set_for_test(100);
             let status = hot.status_mut();
             status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-            status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+            status
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(true);
             status.set_in_playfield_for_test(true);
         }
         let warhead = sim.interner.intern("FeedbackWH");

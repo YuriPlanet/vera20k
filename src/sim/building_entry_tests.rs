@@ -905,7 +905,13 @@ fn a_blocked_bio_reactor_restores_and_retries_its_cargo_head() {
             .is_empty()
     );
     assert!(!sim.substrate.entities.in_limbo(passenger));
-    assert!(sim.substrate.entities.status(passenger).unwrap().cell_marked());
+    assert!(
+        sim.substrate
+            .entities
+            .status(passenger)
+            .unwrap()
+            .cell_marked()
+    );
     assert_eq!(sim.scenario_rng.logical_state(), successful_state);
     let building_coords = crate::sim::movement::ground_pose::object_get_coords(
         entity(&sim, reactor),

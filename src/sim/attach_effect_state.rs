@@ -1331,6 +1331,67 @@ pub fn range_modifier_source<'a>(
     }
 }
 
+const WEAPON_RANGE_ALWAYS_IN_RANGE_LEPTONS: i32 = -512;
+
+/// Phobos `TechnoExt::HasAdditionalAbility(AdditionalAbility::Range)` and
+/// `TypeExtData->VeteranRange.Get(RulesExt::Global()->VeteranRange)`
+/// (`Ext/Techno/Body.cpp:178..194`, `Ext/WeaponType/Body.cpp:406..430`): a
+/// veteran needs `RANGE` in `VeteranAbilities`, an elite in either tier; a
+/// rookie has none. The multiplier is floored at zero before
+/// `GeneralUtils::SafeMultiply` (`Utilities/GeneralUtils.cpp:321`).
+pub fn veteran_range_multiplier(
+    entity: &crate::sim::game_entity_state::GameEntity,
+    obj: &crate::rules::object_type::ObjectType,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Option<f64> {
+    if !rules.phobos() {
+        return None;
+    }
+    let rank = entity.veterancy.rank_kind();
+    let has_range = match rank {
+        crate::sim::combat::VeterancyRank::Rookie => false,
+        crate::sim::combat::VeterancyRank::Veteran => obj
+            .phobos_abilities()
+            .has(crate::rules::phobos_crit::PhobosAbilityFlags::RANGE, false),
+        crate::sim::combat::VeterancyRank::Elite => obj
+            .phobos_abilities()
+            .has(crate::rules::phobos_crit::PhobosAbilityFlags::RANGE, true),
+    };
+    has_range.then(|| {
+        obj.veteran_range()
+            .unwrap_or_else(|| f64::from_bits(rules.phobos_globals.veteran_range.bits()))
+            .max(0.0)
+    })
+}
+
+/// Phobos `WeaponTypeExt::GetRangeWithModifiers` (`Ext/WeaponType/Body.cpp:424..468`):
+/// resolves the open-topped range source, applies VERA's crate upgrades, then
+/// a veteran/elite `VeteranRange` multiplier when the source has the `RANGE`
+/// rank ability, then the crate, AttachEffect, WASM-module and transport
+/// modifiers in [`range_with_attach_effects`]'s order. `-512` stays the early
+/// always-in-range sentinel.
+pub fn range_with_modifiers(
+    entity: &crate::sim::game_entity_state::GameEntity,
+    weapon: &str,
+    range: i32,
+    rules: &crate::rules::ruleset::RuleSet,
+    entities: Option<&crate::sim::entity_store::EntityStore>,
+    interner: &crate::sim::intern::StringInterner,
+) -> i32 {
+    if range == WEAPON_RANGE_ALWAYS_IN_RANGE_LEPTONS {
+        return range;
+    }
+    let source = range_modifier_source(entity, entities, rules, interner);
+    let veteran = if rules.phobos() {
+        interner
+            .object_type(source.type_ref(), rules)
+            .and_then(|obj| veteran_range_multiplier(source, obj, rules))
+    } else {
+        None
+    };
+    range_with_attach_effects_impl(source, weapon, range, rules, veteran)
+}
+
 /// Phobos `WeaponTypeExt::GetRangeWithModifiers`'s AttachEffect arm: every
 /// active effect whose weapon lists admit `weapon` multiplies the range (in
 /// leptons, clamped) and sums its `WeaponRange.ExtraRange`; the summed cells
@@ -1350,7 +1411,16 @@ pub fn range_with_attach_effects(
     range: i32,
     rules: &crate::rules::ruleset::RuleSet,
 ) -> i32 {
-    const WEAPON_RANGE_ALWAYS_IN_RANGE_LEPTONS: i32 = -512;
+    range_with_attach_effects_impl(entity, weapon, range, rules, None)
+}
+
+fn range_with_attach_effects_impl(
+    entity: &crate::sim::game_entity_state::GameEntity,
+    weapon: &str,
+    range: i32,
+    rules: &crate::rules::ruleset::RuleSet,
+    veteran_range: Option<f64>,
+) -> i32 {
     if range == WEAPON_RANGE_ALWAYS_IN_RANGE_LEPTONS {
         return range;
     }
@@ -1361,6 +1431,10 @@ pub fn range_with_attach_effects(
         (f64::from(range) * crates.range_factor()).min(f64::from(i32::MAX / 2)) as i32
     } else {
         range
+    };
+    let range = match veteran_range {
+        Some(multiplier) => safe_multiply(range, multiplier.max(0.0)),
+        None => range,
     };
     let module = entity.module_range_terms();
     if rules.phobos() && entity.phobos_stat_multipliers().has_range_modifier {

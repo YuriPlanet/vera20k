@@ -112,8 +112,6 @@ pub(crate) fn unit_fire_tail(outcome: UnitFireOutcome) -> StageCall {
     }
 }
 
-
-
 /// Whether the unit update advances `+0x148`, the turret animation counter
 /// (`0x007370D5`, `0x007370F2`, `0x0073713A`): a gattling type while its
 /// value is positive after the tail, any other type on OK and REARM.

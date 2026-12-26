@@ -11,6 +11,7 @@
 
 use std::hash::{Hash, Hasher};
 
+use crate::util::native_x87::NativeF64Bits;
 use crate::util::state_hasher::StateHasher;
 
 use super::super::general::{
@@ -77,7 +78,151 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         ],
         fold: fold_dropship_loadout,
     },
+    DigestPart {
+        tag: "phobos-multiweapon-warp-v1",
+        under: 0x9937_4990,
+        keys: &[
+            "MultiWeapon",
+            "MultiWeapon.SelectCount",
+            "MultiWeapon.IsSecondary",
+            "ForceWeapon.Naval.Decloaked",
+            "ForceWeapon.Cloaked",
+            "ForceWeapon.Disguised",
+            "ForceWeapon.UnderEMP",
+            "ForceWeapon.Buildings",
+            "ForceWeapon.Defenses",
+            "ForceWeapon.Infantry",
+            "ForceWeapon.Naval.Units",
+            "ForceWeapon.Units",
+            "ForceWeapon.Aircraft",
+            "ForceAAWeapon.Infantry",
+            "ForceAAWeapon.Units",
+            "ForceAAWeapon.Aircraft",
+            "ForceWeapon.InRange",
+            "ForceWeapon.InRange.Overrides",
+            "ForceWeapon.InRange.TechnoOnly",
+            "ForceWeapon.InRange.ApplyRangeModifiers",
+            "ForceAAWeapon.InRange",
+            "ForceAAWeapon.InRange.Overrides",
+            "ForceAAWeapon.InRange.ApplyRangeModifiers",
+            "NoSecondaryWeaponFallback",
+            "NoSecondaryWeaponFallback.AllowAA",
+            "WarpInWeapon",
+            "WarpInMinRangeWeapon",
+            "WarpInWeapon.UseDistanceAsDamage",
+            "WarpOutWeapon",
+            "VoiceIFVRepair",
+            "VoiceWeapon1Attack",
+            "VoiceWeapon2Attack",
+            "VoiceEliteWeapon1Attack",
+            "VoiceEliteWeapon2Attack",
+        ],
+        fold: fold_multiweapon,
+    },
+    DigestPart {
+        tag: "phobos-multiweapon-selection-range-v1",
+        under: 0x9937_4990,
+        keys: &[
+            "AllowWeaponSelectAgainstWalls",
+            "NoAmmoWeapons",
+            "NoAmmoWeapons.IgnoreNeverUse",
+            "NoAmmoAmount",
+            "NoAmmoWeapon",
+            "VeteranRange",
+        ],
+        fold: fold_multiweapon_selection_range,
+    },
 ];
+
+/// Older rules with ordinary turrets can have allocated but empty voice
+/// slots. They must keep their existing digest. Resolved voice overrides
+/// participate because they can change the number of random draws.
+fn fold_multiweapon(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let global = &rules.phobos_globals;
+    let modifiers = (
+        global.force_weapon_in_range_techno_only,
+        global.force_weapon_in_range_apply_range_modifiers,
+        global.force_aa_weapon_in_range_apply_range_modifiers,
+    );
+    if modifiers != (true, false, false) {
+        0_u8.hash(hasher);
+        modifiers.hash(hasher);
+    }
+    for object in &rules.object_list {
+        let selection = &object.phobos_weapon_selection;
+        if object.multi_weapon
+            || selection.is_non_default()
+            || object.warp_in_weapon.is_some()
+            || object.warp_in_min_range_weapon.is_some()
+            || object.warp_out_weapon.is_some()
+            || object.warp_in_weapon_use_distance_as_damage
+            || object.voice_weapon_attacks().iter().any(Option::is_some)
+            || object
+                .voice_elite_weapon_attacks()
+                .iter()
+                .any(Option::is_some)
+            || object.phobos_voice_ifv_repair().is_some()
+        {
+            1_u8.hash(hasher);
+            object.category.hash(hasher);
+            object.id.to_ascii_uppercase().hash(hasher);
+            object.multi_weapon.hash(hasher);
+            object.multi_weapon_select_count.hash(hasher);
+            object.multi_weapon_secondary_flags().hash(hasher);
+            object.voice_weapon_attacks().hash(hasher);
+            object.voice_elite_weapon_attacks().hash(hasher);
+            object.voice_elite_weapon_attack_suppressed().hash(hasher);
+            object.phobos_voice_ifv_repair().hash(hasher);
+            object.warp_in_weapon.hash(hasher);
+            object.warp_in_min_range_weapon.hash(hasher);
+            object.warp_out_weapon.hash(hasher);
+            object.warp_in_weapon_use_distance_as_damage.hash(hasher);
+            selection.hash_state(hasher);
+        }
+    }
+}
+
+/// Wall weapon selection, no-ammo weapon lists and `VeteranRange` are folded
+/// separately so rules that leave them unset keep the digest written before
+/// this part existed.
+fn fold_multiweapon_selection_range(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let global = &rules.phobos_globals;
+    if global.allow_weapon_select_against_walls
+        || global.veteran_range.bits() != NativeF64Bits::ONE.bits()
+    {
+        0_u8.hash(hasher);
+        global.allow_weapon_select_against_walls.hash(hasher);
+        global.veteran_range.bits().hash(hasher);
+    }
+    for object in &rules.object_list {
+        let selection = &object.phobos_weapon_selection;
+        let no_ammo_weapons = !selection.no_ammo_weapons.is_empty();
+        if selection.allow_weapon_select_against_walls.is_some()
+            || no_ammo_weapons
+            || selection.no_ammo_amount != 0
+            || selection.no_ammo_weapon >= 0
+            || object.veteran_range.is_some()
+        {
+            1_u8.hash(hasher);
+            object.category.hash(hasher);
+            object.id.to_ascii_uppercase().hash(hasher);
+            selection.allow_weapon_select_against_walls.hash(hasher);
+            selection.no_ammo_weapons.hash(hasher);
+            if no_ammo_weapons {
+                selection.no_ammo_weapons_ignore_never_use.hash(hasher);
+            }
+            selection.no_ammo_amount.hash(hasher);
+            selection.no_ammo_weapon.hash(hasher);
+            object.veteran_range.map(f64::to_bits).hash(hasher);
+        }
+    }
+}
 
 /// How many hits one radiation site may land on a building in one pass: the
 /// `[Radiation]` limit and each type's own.

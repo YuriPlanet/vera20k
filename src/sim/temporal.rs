@@ -311,7 +311,13 @@ impl Simulation {
                                 rules.keeps_interrupted_burst(),
                             )
                         {
-                            assign_target_fire_teardown(&self.substrate.occupancy, &mut self.substrate.entities, &self.interner, &self.terrain_objects, &self.house_alliances, self.map.resolved_terrain.as_ref(), self.map.overlay_grid.as_ref(), self.session.binary_frame(), firer, rules, registry);
+                            let selection_world =
+                                crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                                    houses: &self.houses,
+                                    bombs: &self.bombs,
+                                    occupancy: Some(&self.substrate.occupancy),
+                                };
+                            assign_target_fire_teardown(&self.substrate.occupancy, &mut self.substrate.entities, &self.interner, &self.terrain_objects, &self.house_alliances, self.map.resolved_terrain.as_ref(), self.map.overlay_grid.as_ref(), self.session.binary_frame(), firer, rules, registry, Some(&selection_world));
                         }
                         // Wasm module `TargetChanged` (`ext_modules::control`).
                         if let Some(event) = ModuleEvent::target_changed(

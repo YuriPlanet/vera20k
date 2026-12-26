@@ -15,8 +15,11 @@ use crate::rules::attach_effect::AttachEffectType;
 use crate::rules::phobos_shields::AffectedHouse;
 #[cfg(all(test, tests_sim_a_b))]
 use crate::sim::world::Simulation;
+#[cfg(all(test, tests_sim_a_b))]
 pub(crate) use vera20k_sim_world::sim::attach_effect_state::range_modifier_source;
-pub use vera20k_sim_world::sim::attach_effect_state::range_with_attach_effects;
+pub use vera20k_sim_world::sim::attach_effect_state::{
+    range_with_attach_effects, range_with_modifiers,
+};
 
 use vera20k_sim_world::sim::attach_effect_state::paired;
 pub use vera20k_sim_world::sim::attach_effect_state::{
@@ -33,9 +36,9 @@ mod update;
 
 pub(crate) use combat::apply_unkillable_clamp;
 pub(crate) use combat::attach_effect_armor_multiplier;
-pub(crate) use combat::weapon_attach_effects_allow;
 pub(crate) use combat::{apply_warhead_attach_effects, apply_weapon_attach_effects};
 pub(crate) use combat::{attach_effect_death_detonations, attach_effect_revenge_detonations};
+pub(crate) use combat::{weapon_attach_effects_allow, weapon_attach_effects_allow_with_view};
 pub(crate) use update::phobos_attach_effects_on_owner_change;
 pub(crate) use update::record_phobos_attach_damage;
 pub(crate) use update::record_phobos_attach_firing;

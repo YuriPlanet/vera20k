@@ -49,7 +49,11 @@ fn fixture(input: &Value, other_flags: &str) -> (Simulation, RuleSet) {
         entity.set_category_for_test(category);
         sim.substrate.entities.insert(entity);
     }
-    let (infantry, mission) = sim.substrate.entities.get_mut_with_mission(INFANTRY).unwrap();
+    let (infantry, mission) = sim
+        .substrate
+        .entities
+        .get_mut_with_mission(INFANTRY)
+        .unwrap();
     mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(input["current"].as_i64().unwrap() as i32),
         suspended: MissionId::NONE,

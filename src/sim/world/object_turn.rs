@@ -242,7 +242,7 @@ pub(crate) struct LocomotorProcess {
     /// The Process ran `Per_Cell_Process(2)`: a Hover, tube-exit, touchdown
     /// or warp arrival.
     per_cell_ran: bool,
-    /// The Process UnInit its owner: an aircraft impact or a dead missile.
+    /// The process lost its owner to an impact, removal or warp weapon.
     ended: bool,
 }
 
@@ -712,6 +712,13 @@ impl Simulation {
             teleport_movement::warp_destination_reached(entity, sim.map.resolved_terrain.as_ref())
         });
         let teleport_relocating = teleport_armed && !teleport_reached;
+        let mut warp_distance: Option<i32> = None;
+        // Damage callbacks can leave a dead row in the store until frame end.
+        let can_warp = |entities: &EntityStore| {
+            entities.get_with_core(stable_id).is_some_and(|(_, core)| {
+                core.status().is_active() && !core.status().in_limbo() && core.health().is_alive()
+            })
+        };
         if teleport_relocating {
             // `0x007193C7`: the detach sweep (`0x0070D4A0`) with the owner,
             // so every Techno aiming at it restores its mission and takes the
@@ -732,6 +739,15 @@ impl Simulation {
                 stable_id,
                 rules,
             );
+            let warp_out_weapon = if rules.phobos() {
+                sim.substrate
+                    .entities
+                    .get(stable_id)
+                    .and_then(|entity| sim.interner.object_type(entity.type_ref(), rules))
+                    .and_then(|object| object.warp_out_weapon.clone())
+            } else {
+                None
+            };
             // `0x00719442`: the departure WarpOut at its Location.
             teleport_warp_anim(
                 sim.object_placement_scope_depth(),
@@ -758,6 +774,51 @@ impl Simulation {
                 rules,
                 Some(&sim.houses),
             );
+            // Phobos `Hooks.Teleport.cpp`: WarpOutWeapon detonates at the
+            // teleporter right after its departure anim, before the warp
+            // distance is measured. `FireAsSelf` was removed in DevBuild#28,
+            // so the caller and target are both the teleporter itself.
+            if rules.phobos()
+                && let Some(weapon) = warp_out_weapon.as_deref()
+            {
+                if let Some(hit) = crate::sim::world::sim_combat_commit::self_detonation(
+                    &sim.substrate.entities,
+                    &mut sim.interner,
+                    sim.map.resolved_terrain.as_ref(),
+                    stable_id,
+                    weapon,
+                    None,
+                    rules,
+                ) {
+                    process.bridge_state_changed |= sim.commit_projectile_detonations(
+                        rules,
+                        overlay_registry,
+                        &[hit],
+                        &mut ctx.effects,
+                    );
+                    if !can_warp(&sim.substrate.entities) {
+                        process.ended = true;
+                        return Ok(process);
+                    }
+                }
+            }
+            if rules.phobos() {
+                warp_distance = sim.substrate.entities.get_with_status(stable_id).and_then(
+                    |(entity, status)| {
+                        let destination = entity.teleport_state()?.destination_coord()?;
+                        let owner = crate::sim::movement::ground_pose::object_get_coords(
+                            entity,
+                            status.on_bridge(),
+                            sim.map.resolved_terrain.as_ref(),
+                        );
+                        Some(crate::util::native_x87::sqrt_approx_length([
+                            owner.x.wrapping_sub(destination.x),
+                            owner.z.wrapping_sub(destination.z),
+                            owner.y.wrapping_sub(destination.y),
+                        ]))
+                    },
+                )
+            }
             // 0x007195BF..0x007195CF: a parasite is ejected (ExitUnit, no
             // suppression).
             if let Some(eater) = sim
@@ -826,6 +887,10 @@ impl Simulation {
                 &mut ctx.effects,
             )?;
             process.per_cell_ran = true;
+            if rules.phobos() && !can_warp(&sim.substrate.entities) {
+                process.ended = true;
+                return Ok(process);
+            }
             // 0x00719725: Process's own Stop_Moving, after the arrival
             // Per_Cell_Process, which still read Is_Moving set.
             if let Some(locomotor) = sim
@@ -847,11 +912,19 @@ impl Simulation {
                 let _ =
                     sim.pickup_crate_at(stable_id, cell, rules, overlay_registry, &mut ctx.effects);
             }
+            if rules.phobos() && !can_warp(&sim.substrate.entities) {
+                process.ended = true;
+                return Ok(process);
+            }
             // 0x0071973C: vt+0x480(NULL, 1). A Teleporter still in radio
             // contact gets a Drive here, which the FootClass::AI tail ends
             // again.
             sim.assign_null_destination(stable_id, rules);
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
+            if rules.phobos() && !can_warp(&sim.substrate.entities) {
+                process.ended = true;
+                return Ok(process);
+            }
             // 0x00719742..0x00719791: the arrival WarpOut at the Location.
             teleport_warp_anim(
                 sim.object_placement_scope_depth(),
@@ -878,6 +951,61 @@ impl Simulation {
                 rules,
                 Some(&sim.houses),
             );
+            // Phobos `Hooks.Teleport.cpp`: WarpInWeapon / a min-range
+            // replacement detonates at the arrival right after the WarpIn
+            // anim; distance < ChronoRangeMinimum chooses the min-range
+            // weapon, and UseDistanceAsDamage replaces its Damage with the
+            // whole cells crossed.
+            if rules.phobos() {
+                let warp_in: Option<(String, bool)> = sim
+                    .substrate
+                    .entities
+                    .get(stable_id)
+                    .and_then(|entity| sim.interner.object_type(entity.type_ref(), rules))
+                    .and_then(|object| {
+                        let in_min_range = warp_distance
+                            .is_some_and(|distance| distance < object.chrono_range_minimum(rules));
+                        let weapon: Option<&str> = if in_min_range {
+                            object
+                                .warp_in_min_range_weapon
+                                .as_deref()
+                                .or(object.warp_in_weapon.as_deref())
+                        } else {
+                            object.warp_in_weapon.as_deref()
+                        };
+                        weapon.map(|name| {
+                            (
+                                name.to_owned(),
+                                object.warp_in_weapon_use_distance_as_damage,
+                            )
+                        })
+                    });
+                if let Some((weapon, use_distance)) = warp_in {
+                    let damage = use_distance.then(|| {
+                        warp_distance.unwrap_or(0) / crate::util::lepton::LEPTONS_PER_CELL_I32
+                    });
+                    if let Some(hit) = crate::sim::world::sim_combat_commit::self_detonation(
+                        &sim.substrate.entities,
+                        &mut sim.interner,
+                        sim.map.resolved_terrain.as_ref(),
+                        stable_id,
+                        &weapon,
+                        damage,
+                        rules,
+                    ) {
+                        process.bridge_state_changed |= sim.commit_projectile_detonations(
+                            rules,
+                            overlay_registry,
+                            &[hit],
+                            &mut ctx.effects,
+                        );
+                        if !can_warp(&sim.substrate.entities) {
+                            process.ended = true;
+                            return Ok(process);
+                        }
+                    }
+                }
+            }
         }
         Ok(process)
     }
@@ -1794,6 +1922,7 @@ impl Simulation {
                 &self.house_alliances,
                 &*self.team_script_vm,
                 &self.houses,
+                Some(&self.bombs),
                 &self.map,
                 &self.trigger_runtime,
                 self.path_batch.is_some(),
@@ -3385,6 +3514,8 @@ impl Simulation {
                 &sim.terrain_objects,
                 &sim.substrate.occupancy,
                 &sim.house_alliances,
+                &sim.houses,
+                &sim.bombs,
                 sim.map.resolved_terrain.as_ref(),
                 sim.map.overlay_grid.as_ref(),
                 sim.session.binary_frame(),

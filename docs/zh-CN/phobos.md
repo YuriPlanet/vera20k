@@ -181,6 +181,7 @@ lang: zh-CN
 - [接近目标时直接追击](phobos-approach-target-pursuit.md)（`ApproachTarget.PursuitTarget` 把目标本身设为目的地，`ApproachTarget.StopWhenInRange` 在射程内立即停下，含旧别名）
 - [围墙链式伤害](phobos-adjacent-wall-damage.md)（`[CombatDamage] AdjacentWallDamage=` 决定围墙在倒数第二个受损阶段传给四个相连邻格的伤害）
 - [武器战斗参数](phobos-weapon-keys.md)（`ROF.RandomDelay` 范围、`DiskLaser.Radius`、`Bolt.Disable1..3`/`Bolt.Arcs` 与 `AmbientDamage.Warhead`/`AmbientDamage.IgnoreTarget`）
+- [多武器、武器语音与传送武器](phobos-multiweapon.md)（`MultiWeapon`、`MultiWeapon.SelectCount`、`MultiWeapon.IsSecondary`、`VoiceWeaponNAttack`/`VoiceEliteWeaponNAttack`、`WarpInWeapon`、`WarpInMinRangeWeapon`、`WarpInWeapon.UseDistanceAsDamage` 与 `WarpOutWeapon`）
 - [弹头闪光规则与战斗光照](phobos-warhead-combat-light.md)（`[AudioVisual]` 与按弹头的 `CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored`，以及 `CombatLightChance` 和 `CLIsBlack`）
 - [自定义电弧](phobos-electric-bolt.md)（`Bolt.Disable1/2/3`、`Bolt.Arcs`、`Bolt.Duration`、`Bolt.FollowFLH`，以及全局和按武器的 `EBoltZAdjust`/`EBoltZAdjust.ClampInitialDepthForBuilding`）
 - [FireOnce 重置序列、充能炮塔间隔与飞机踢出乘客](phobos-fireonce-charge-kick.md)（`FireOnce.ResetSequence`、`ChargeTurret.Delays`、`KickOutPassengers` 与 `[General] AircraftWeapon.KickOutPassengers`）

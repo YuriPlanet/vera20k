@@ -106,6 +106,7 @@ fn retail_sub_in_range_attack_blocks_cloak_before_weapon_rearm() {
             &sim.fog,
             &sim.house_alliances,
             &sim.houses,
+            Some(&sim.bombs),
             sim.map.resolved_terrain.as_ref(),
             sim.map.overlay_grid.as_ref(),
             &sim.power_states,

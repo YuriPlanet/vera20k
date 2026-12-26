@@ -70,7 +70,12 @@ fn fixture() -> (Simulation, RuleSet) {
         (ODD, "ODD", EntityCategory::Unit, LocomotorKind::Drive),
         (GI, "GI", EntityCategory::Infantry, LocomotorKind::Walk),
         (TANK, "TANK", EntityCategory::Unit, LocomotorKind::Drive),
-        (CRUSHER, "CRUSHER", EntityCategory::Unit, LocomotorKind::Drive),
+        (
+            CRUSHER,
+            "CRUSHER",
+            EntityCategory::Unit,
+            LocomotorKind::Drive,
+        ),
         (OMNI, "OMNI", EntityCategory::Unit, LocomotorKind::Drive),
         (RAM, "RAM", EntityCategory::Unit, LocomotorKind::Drive),
     ] {
@@ -1195,9 +1200,16 @@ fn occupied_steps_match_full_entry_for_missions_tubes_and_obstructions() {
     sync(&mut facts, &mut sim);
     for id in [TANK, GI] {
         let (kept, full) = admitted(&sim, &rules, &facts, id, args);
-        assert_eq!(kept, full, "AreaGuard without entity archive target for mover {id}");
+        assert_eq!(
+            kept, full,
+            "AreaGuard without entity archive target for mover {id}"
+        );
         let (fast, _) = step_through(&sim, &rules, &facts, id, TARGET, args);
-        assert_eq!(fast.map(Ok), Some(full), "AreaGuard without entity archive target uses plain path");
+        assert_eq!(
+            fast.map(Ok),
+            Some(full),
+            "AreaGuard without entity archive target uses plain path"
+        );
     }
     set_mission(&mut sim, TANK, MissionType::AreaGuard, Some(100), None);
     set_mission(&mut sim, GI, MissionType::AreaGuard, Some(100), None);
@@ -1242,7 +1254,11 @@ fn occupied_steps_match_full_entry_for_missions_tubes_and_obstructions() {
         .set_nav_com_for_test(None);
     sync(&mut facts, &mut sim);
     let (kept, full) = admitted(&sim, &rules, &facts, TANK, args);
-    assert_eq!(kept, Ok(6), "stopped friendly unit must switch price from 2 to 6");
+    assert_eq!(
+        kept,
+        Ok(6),
+        "stopped friendly unit must switch price from 2 to 6"
+    );
     assert_eq!(kept, full);
 
     // A map with a tube elsewhere still lets flat non-tube cells take the plain occupied path.
@@ -1252,7 +1268,11 @@ fn occupied_steps_match_full_entry_for_missions_tubes_and_obstructions() {
         let (kept, full) = admitted(&sim, &rules, &facts, id, args);
         assert_eq!(kept, full, "mover {id} on map with distant tube");
         let (fast, _) = step_through(&sim, &rules, &facts, id, TARGET, args);
-        assert_eq!(fast.map(Ok), Some(full), "distant tube must not disable plain occupied entry");
+        assert_eq!(
+            fast.map(Ok),
+            Some(full),
+            "distant tube must not disable plain occupied entry"
+        );
     }
 
     // The ground shortcut must leave a structure to the full check.

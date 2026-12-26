@@ -17,16 +17,16 @@
 //!   written by shared reinforcement creation (`0x0065DD64`) and read by
 //!   formation and recruitment in this owner.
 
-use crate::sim::team_script_vm::passes::SimTeamActions;
-use crate::sim::team_script_vm::passes::SimTeamAttack;
-use crate::sim::team_script_vm::passes::SimTeamCoordinateMove;
-use crate::sim::team_script_vm::passes::SimTeamMembership;
-use crate::sim::team_script_vm::passes::TeamRosterVm;
 use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::team_script_vm::passes::SimTeamActions;
+use crate::sim::team_script_vm::passes::SimTeamAttack;
+use crate::sim::team_script_vm::passes::SimTeamCoordinateMove;
+use crate::sim::team_script_vm::passes::SimTeamMembership;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use crate::sim::trigger_runtime::TeamTagOrder;
 
 use crate::sim::world::FrameEffects;
@@ -34,13 +34,13 @@ use crate::sim::world::Simulation;
 
 use super::{TeamScriptState, TeamTarget, script_action_at};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
-use crate::sim::world::FirestormHouses;
+use crate::sim::bomb::BombList;
 use crate::sim::cell_rect::PlayfieldBounds;
-use crate::sim::combat::in_range::techno_can_fire_at_target;
+use crate::sim::combat::in_range::techno_can_fire_at_target_with_world;
+use crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld;
 use crate::sim::entity_store::{EntityStore, HotStatus};
 use crate::sim::ext_modules::module_claims;
 use crate::sim::house_diplomacy::HouseAlliances;
-use crate::sim::world::house_threat_at_cell;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::occupancy::OccupancyGrid;
@@ -52,8 +52,10 @@ use crate::sim::team_script_vm::actions::team_leader;
 use crate::sim::team_script_vm::follow_friendlies::team_follow_friendly_center;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
-use crate::sim::world::TypeTechLevels;
 use crate::sim::world::DebugTools;
+use crate::sim::world::FirestormHouses;
+use crate::sim::world::TypeTechLevels;
+use crate::sim::world::house_threat_at_cell;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::owner_is_human;
 
@@ -672,12 +674,8 @@ impl SimTeamAi for Simulation {
                     continue;
                 };
                 (entity, core, mission) = joined;
-                initiated = team_member_initiated(
-                    self.team_script_vm().vm(),
-                    team_id,
-                    position,
-                    member,
-                );
+                initiated =
+                    team_member_initiated(self.team_script_vm().vm(), team_id, position, member);
             }
             if !member_is_live_joined(
                 entity,
@@ -690,8 +688,8 @@ impl SimTeamAi for Simulation {
             }
             let stray = team_stray(self.team_script_vm().vm(), team_id, rules);
             let mission = mission.effective().known();
-            let area_guarding_target = mission == Some(MissionType::AreaGuard)
-                && core.attack_target().target().is_some();
+            let area_guarding_target =
+                mission == Some(MissionType::AreaGuard) && core.attack_target().target().is_some();
             if team_member_distance(
                 self.entities(),
                 self.voxel_anims(),
@@ -777,7 +775,8 @@ impl SimTeamAi for Simulation {
         if let Some(house) = self.houses().get(&owner) {
             // 6EA173 iterates the retained House Building array, in order.
             for &building_id in house.base_projection().buildings() {
-                let Some((building, building_status)) = self.entities().get_with_status(building_id)
+                let Some((building, building_status)) =
+                    self.entities().get_with_status(building_id)
                 else {
                     continue;
                 };
@@ -1093,12 +1092,7 @@ fn team_ai_in(
         let was_empty = team.members.is_empty();
         let was_leaving_map = team.leaving_map;
         let tag_effects = was_leaving_map
-            && sim.raise_team_left_map_tags(
-                TeamTagOrder::Forward,
-                rules,
-                registry,
-                frame_effects,
-            );
+            && sim.raise_team_left_map_tags(TeamTagOrder::Forward, rules, registry, frame_effects);
         sim.destroy_team(team_id, rules);
         let had_follow_ups = sim.has_call_follow_ups();
         sim.apply_call_follow_ups(rules, frame_effects);
@@ -1180,8 +1174,7 @@ fn continue_planned(
             );
             let refuses =
                 planned.unwrap_or_else(|| sim.team_leader_refuses(check.leader, target, rules));
-            if refuses
-                && let Some(team) = sim.team_script_vm_mut().vm_mut().teams.get_mut(&team_id)
+            if refuses && let Some(team) = sim.team_script_vm_mut().vm_mut().teams.get_mut(&team_id)
             {
                 team.retarget = true;
             }
@@ -1326,13 +1319,7 @@ fn apply_move_plan(
                 MemberOp::MoveIdle { member } => {
                     sim.team_member_set_destination(member, None, rules);
                     sim.apply_call_follow_ups(rules, frame_effects);
-                    crate::sim::world::enter_idle_mode(
-                        sim,
-                        member,
-                        rules,
-                        registry,
-                        frame_effects,
-                    );
+                    crate::sim::world::enter_idle_mode(sim, member, rules, registry, frame_effects);
                     if sim
                         .entities()
                         .get(member)
@@ -1410,9 +1397,7 @@ fn apply_attack_plan(
         );
         let refuses =
             planned.unwrap_or_else(|| sim.team_leader_refuses(check.leader, check_target, rules));
-        if refuses
-            && let Some(team) = sim.team_script_vm_mut().vm_mut().teams.get_mut(&team_id)
-        {
+        if refuses && let Some(team) = sim.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) {
             team.retarget = true;
         }
     }
@@ -2058,6 +2043,8 @@ pub(crate) fn team_took_damage(
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
     teams: &mut crate::sim::team_script_vm::TeamScriptVm,
+    houses: &Houses,
+    bombs: &BombList,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
@@ -2111,6 +2098,8 @@ pub(crate) fn team_took_damage(
                     terrain_objects,
                     alliances,
                     teams,
+                    houses,
+                    bombs,
                     terrain,
                     overlays,
                     binary_frame,
@@ -2136,6 +2125,8 @@ pub(crate) fn team_took_damage(
             terrain_objects,
             alliances,
             teams,
+            houses,
+            bombs,
             terrain,
             overlays,
             binary_frame,
@@ -2164,6 +2155,8 @@ fn ares_team_retaliate(
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
     teams: &mut crate::sim::team_script_vm::TeamScriptVm,
+    houses: &Houses,
+    bombs: &BombList,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
@@ -2199,7 +2192,7 @@ fn ares_team_retaliate(
         };
         let (x, y) = crate::sim::movement::coord_cell(centre);
         let cell = crate::sim::combat::TargetKind::Cell(x as u16, y as u16);
-        if !techno_can_fire_at_target(
+        if !techno_can_fire_at_target_with_world(
             occupancy,
             entities,
             interner,
@@ -2212,6 +2205,11 @@ fn ares_team_retaliate(
             cell,
             rules,
             registry,
+            Some(&WeaponSelectionWorld {
+                houses,
+                bombs,
+                occupancy: Some(occupancy),
+            }),
         ) {
             return;
         }
@@ -2357,8 +2355,8 @@ impl crate::sim::team_script_vm::TeamScriptVm {
 
 #[cfg(all(test, tests_sim_teams))]
 mod tests {
-    use crate::sim::team_script_vm::passes::TeamRosterVm;
     use super::TeamTarget;
+    use crate::sim::team_script_vm::passes::TeamRosterVm;
 
     /// The centre's closest member refuses it by its own `Can_Enter_Cell`
     /// (`vt+0x1AC`), an Aircraft's `0x004196B0` included: in game mode 0 the

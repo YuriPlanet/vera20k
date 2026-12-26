@@ -569,36 +569,46 @@ fn attack_cursor(
     target: TargetKind,
     out_of_range: bool,
 ) -> i32 {
-    use crate::sim::combat::combat_weapon::{
-        attacker_facts, get_weapon_against, select_weapon_against_in_query,
+    use crate::sim::combat::combat_weapon::{attacker_facts, get_weapon_against};
+    use crate::sim::combat::phobos_multiweapon::{
+        WeaponSelectionWorld, select_weapon_against_in_query_with_world,
     };
     let sim = query.sim;
-    let weapon = sim.entities().get_with_hot(actor_id).and_then(|(actor, actor_hot)| {
-        let object = sim.interner().object_type(actor.type_ref(), rules)?;
-        let (weapon, _) = select_weapon_against_in_query(
-            rules,
-            actor,
-            object,
-            &attacker_facts(actor, actor_hot.mission(), object),
-            Some(&target),
-            sim.entities(),
-            sim.terrain_objects(),
-            sim.overlay_grid(),
-            sim.session().binary_frame(),
-            sim.interner(),
-            None,
-            Some(sim.house_alliances()),
-        )?;
-        get_weapon_against(
-            actor,
-            object,
-            weapon,
-            sim.entities(),
-            rules,
-            sim.interner(),
-            Some(target),
-        )
-    });
+    let weapon = sim
+        .entities()
+        .get_with_hot(actor_id)
+        .and_then(|(actor, actor_hot)| {
+            let object = sim.interner().object_type(actor.type_ref(), rules)?;
+            let world = WeaponSelectionWorld {
+                houses: sim.houses(),
+                bombs: sim.bombs(),
+                occupancy: Some(sim.occupancy()),
+            };
+            let (weapon, _) = select_weapon_against_in_query_with_world(
+                rules,
+                actor,
+                object,
+                &attacker_facts(actor, actor_hot.mission(), object),
+                Some(&target),
+                sim.entities(),
+                sim.terrain_objects(),
+                sim.overlay_grid(),
+                sim.session().binary_frame(),
+                sim.interner(),
+                None,
+                Some(sim.house_alliances()),
+                Some(&world),
+            )?;
+            get_weapon_against(
+                actor,
+                object,
+                weapon,
+                sim.entities(),
+                rules,
+                sim.interner(),
+                Some(target),
+            )
+        });
     match (weapon, out_of_range) {
         (Some(weapon), false) => weapon.ares_cursors.attack,
         (Some(weapon), true) => weapon.ares_cursors.attack_out_of_range,

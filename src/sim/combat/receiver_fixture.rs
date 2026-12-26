@@ -289,7 +289,9 @@ fn with_world<R>(
         .collect();
     for &id in &unmarked {
         if let Some(status) = world.substrate.entities.status_mut_for_test(id) {
-            status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+            status
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(true);
         }
     }
     world.substrate.occupancy = std::mem::take(occupancy);

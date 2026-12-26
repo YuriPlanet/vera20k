@@ -12,9 +12,11 @@ use crate::util::direction::DIRECTION_DELTAS;
 
 use super::{FrameEffects, Simulation, UninitContext};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::bomb::BombList;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_rect::PlayfieldBounds;
-use crate::sim::combat::in_range::techno_can_fire_at_target;
+use crate::sim::combat::in_range::techno_can_fire_at_target_with_world;
+use crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -86,6 +88,7 @@ fn stock_cloak_tick_facts(
     fog: &FogState,
     alliances: &HouseAlliances,
     houses: &Houses,
+    bombs: Option<&BombList>,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     power_states: &PowerStates,
@@ -264,7 +267,22 @@ fn stock_cloak_tick_facts(
         //    target and must still permit cloak entry.
         //    Consumed original controls: tools/spatial_oracle/cloak_target_gate.
         && !entities.attack_target_of(id).is_some_and(|target| {
-            techno_can_fire_at_target(occupancy, entities, interner, terrain_objects, alliances, terrain, overlays, session.binary_frame(), id, target, rules, registry)
+            let selection_world = bombs.map(|bombs| WeaponSelectionWorld { houses, bombs, occupancy: Some(occupancy) });
+            techno_can_fire_at_target_with_world(
+                occupancy,
+                entities,
+                interner,
+                terrain_objects,
+                alliances,
+                terrain,
+                overlays,
+                session.binary_frame(),
+                id,
+                target,
+                rules,
+                registry,
+                selection_world.as_ref(),
+            )
         })
         // CanAutoCloak @006FBDC0 (6FBF0A..6FBF1C) exempts Buildings (WhatAmI
         // 6) from this progress gate; the three Foot categories use it.
@@ -484,6 +502,7 @@ fn tick_building_cloak(
         &sim.fog,
         &sim.house_alliances,
         &sim.houses,
+        Some(&sim.bombs),
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
         &sim.power_states,
@@ -725,6 +744,7 @@ pub(super) fn cloak_field_entry(
         &sim.fog,
         &sim.house_alliances,
         &sim.houses,
+        Some(&sim.bombs),
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
         &sim.power_states,
@@ -1122,6 +1142,7 @@ fn original_health_ratio_corpus_populates_cloak_tick_facts() {
             &sim.fog,
             &sim.house_alliances,
             &sim.houses,
+            Some(&sim.bombs),
             sim.map.resolved_terrain.as_ref(),
             sim.map.overlay_grid.as_ref(),
             &sim.power_states,
@@ -1206,6 +1227,7 @@ pub(super) fn tick_stock_cloak_producer(
         &sim.fog,
         &sim.house_alliances,
         &sim.houses,
+        Some(&sim.bombs),
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
         &sim.power_states,

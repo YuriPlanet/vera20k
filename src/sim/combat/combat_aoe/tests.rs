@@ -396,11 +396,7 @@ fn cell_expiry_restores_terrain_target_independently_of_damage_collection() {
         let mut listener = GameEntity::test_default(20, "MTNK", "Americans", 2, 2);
         listener.seldom.suspended_attack_target.set_for_test(saved);
         world.substrate.entities.insert(listener);
-        let (_, mut listener_hot) = world
-            .substrate
-            .entities
-            .hot_slot_mut_for_test(20)
-            .unwrap();
+        let (_, mut listener_hot) = world.substrate.entities.hot_slot_mut_for_test(20).unwrap();
         listener_hot
             .mission_mut()
             .apply_test_fixture(MissionTestFixture {

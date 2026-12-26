@@ -58,6 +58,7 @@ pub(crate) use vera20k_sim_base::sim::{
 pub(crate) use vera20k_sim_storage::sim::touch_log;
 pub use vera20k_sim_storage::sim::{paged_index, touch_log::Touched};
 
+pub use vera20k_sim_world::sim::attach_effect_state;
 pub mod attach_effect;
 pub(crate) mod base_plan_generation;
 pub mod bomb;

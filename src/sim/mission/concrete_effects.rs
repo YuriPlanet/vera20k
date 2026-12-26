@@ -592,6 +592,11 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             {
                 sim.substrate.clear_spawn_manager_target(prepared.receiver);
             }
+            let selection_world = crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                houses: &sim.houses,
+                bombs: &sim.bombs,
+                occupancy: Some(&sim.substrate.occupancy),
+            };
             assign_target_fire_teardown(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
@@ -604,6 +609,7 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
                 prepared.receiver,
                 self.rules,
                 Some(self.rules.overlay_registry()),
+                Some(&selection_world),
             );
             // Wasm module `TargetChanged` after the store (`0x006FCF3E`).
             if let Some(event) = ModuleEvent::target_changed(

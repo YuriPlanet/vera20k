@@ -77,10 +77,15 @@ fn installed_upgrade_records_select_per_index_and_follow_removal() {
             obj,
         ),
         Some(&TargetFacts::Cell {
+            cell: (0, 0),
             land_type: 0,
             tile_in_water_set: false,
             bridge_flag: false,
             webbable: true,
+            overlay_wall: false,
+            overlay_wall_wood: false,
+            overlay_wall_intact: false,
+            techno_content: None,
         }),
         &world.substrate.entities,
         &world.interner,
@@ -331,22 +336,10 @@ fn kratos_crawling_flh_replaces_the_fire_flh_only_while_prone() {
     );
 }
 
-fn infantry_muzzle(
-    rules: &RuleSet,
-    unit: &str,
-    slot: i32,
-    prone: bool,
-    elite: bool,
-) -> [i32; 3] {
+fn infantry_muzzle(rules: &RuleSet, unit: &str, slot: i32, prone: bool, elite: bool) -> [i32; 3] {
     let world = Simulation::new();
-    let mut entity = GameEntity::test_default_of_category(
-        1,
-        unit,
-        "Americans",
-        5,
-        5,
-        EntityCategory::Infantry,
-    );
+    let mut entity =
+        GameEntity::test_default_of_category(1, unit, "Americans", 5, 5, EntityCategory::Infantry);
     entity
         .infantry
         .as_mut()

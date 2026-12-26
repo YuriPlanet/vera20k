@@ -232,6 +232,7 @@ fn facts(input: &Value, ares: bool) -> FireFacts {
             falling: flag(&f["falling"]),
             crashing: flag(&f["crashing"]),
             in_open_transport: flag(&f["in_open_transport"]),
+            building_upgraded: false,
             transporter: match f["transporter"].as_str() {
                 None => Transporter::None,
                 Some("target") => Transporter::Target,
@@ -335,6 +336,9 @@ fn facts(input: &Value, ares: bool) -> FireFacts {
             can_occupy_fire: flag(&ft["can_occupy_fire"]),
             emp_pulse_cannon: flag(&ft["emp_pulse_cannon"]),
             turret_anim_is_voxel: flag(&ft["turret_anim_is_voxel"]),
+            multi_weapon: false,
+            gunner: false,
+            weapon_count: 0,
         },
         target: TargetFacts {
             kind: target_kind(t["kind"].as_str().unwrap()),
@@ -841,4 +845,39 @@ fn kratos_no_money_no_talk_gates_the_shot() {
     // A game that does not play Kratos keeps the original answer.
     input["kratos"] = false.into();
     assert_eq!(evaluate(&input, false).0, FireError::Ok as i32);
+}
+
+#[test]
+fn phobos_weapon_damage_average_skips_upgraded_and_occupied_fire_buildings() {
+    let values = [Some(10), Some(20), Some(30)];
+    let damage = |upgraded: bool, occupied_fire: bool| {
+        weapon_damage_value(
+            true,
+            false,
+            upgraded,
+            occupied_fire,
+            0,
+            false,
+            true,
+            false,
+            3,
+            0,
+            |slot| values.get(slot as usize).copied().flatten(),
+        )
+    };
+    assert_eq!(
+        damage(false, false),
+        20,
+        "MultiWeapon averages all three slots"
+    );
+    assert_eq!(
+        damage(true, false),
+        15,
+        "upgraded buildings use the native two-slot average"
+    );
+    assert_eq!(
+        damage(false, true),
+        15,
+        "occupied-fire buildings use the native two-slot average"
+    );
 }

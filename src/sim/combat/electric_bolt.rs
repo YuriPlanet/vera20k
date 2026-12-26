@@ -10,8 +10,13 @@
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::EffectAnims;
+use crate::sim::bomb::BombList;
+use crate::sim::combat::phobos_multiweapon::{
+    WeaponSelectionWorld, select_weapon_against_with_world,
+};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -155,6 +160,8 @@ pub(crate) fn fired(
     main_rng: &mut SimRng,
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &BombList,
     lifecycle_outputs: &mut FrameChannel<crate::sim::world::lifecycle::LifecycleOutput>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
@@ -180,20 +187,32 @@ pub(crate) fn fired(
     let Some(object) = interner.object_type(source.type_ref(), rules) else {
         return;
     };
-    let Some((index, Some(selected))) = super::combat_weapon::select_weapon_against(
-        rules,
-        source,
-        object,
-        &super::combat_weapon::attacker_facts(source, substrate.entities.mission_at(slot), object),
-        Some(&target),
-        &substrate.entities,
-        &*terrain_objects,
-        overlays,
-        binary_frame,
-        interner,
-        terrain,
-        Some(alliances),
-    ) else {
+    let Some((index, Some(selected))) = (|| {
+        let world = WeaponSelectionWorld {
+            houses,
+            bombs,
+            occupancy: Some(&substrate.occupancy),
+        };
+        select_weapon_against_with_world(
+            rules,
+            source,
+            object,
+            &super::combat_weapon::attacker_facts(
+                source,
+                substrate.entities.mission_at(slot),
+                object,
+            ),
+            Some(&target),
+            &substrate.entities,
+            &*terrain_objects,
+            overlays,
+            binary_frame,
+            interner,
+            terrain,
+            Some(alliances),
+            Some(&world),
+        )
+    })() else {
         return;
     };
     let burst_index = source.seldom.weapon_burst.index();

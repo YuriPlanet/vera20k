@@ -436,8 +436,11 @@ fn unit_should_crush(
     };
     let terrain = resolved_terrain;
     let coords = |entity: &GameEntity, status: crate::sim::entity_store::HotStatus| {
-        let coord =
-            crate::sim::movement::ground_pose::object_get_coords(entity, status.on_bridge(), terrain);
+        let coord = crate::sim::movement::ground_pose::object_get_coords(
+            entity,
+            status.on_bridge(),
+            terrain,
+        );
         [coord.x, coord.y, coord.z]
     };
     CrushCharge {

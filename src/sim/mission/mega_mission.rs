@@ -23,7 +23,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
-use crate::sim::combat::in_range::techno_can_fire_at_target;
+use crate::sim::combat::in_range::techno_can_fire_at_target_with_world;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::module_target_before;
@@ -574,7 +574,12 @@ fn foot_in_auxiliary_search_range(
             1,
         );
     }
-    techno_can_fire_at_target(
+    let selection_world = crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+        houses,
+        bombs,
+        occupancy: Some(occupancy),
+    };
+    techno_can_fire_at_target_with_world(
         occupancy,
         entities,
         interner,
@@ -587,6 +592,7 @@ fn foot_in_auxiliary_search_range(
         target,
         rules,
         registry,
+        Some(&selection_world),
     )
 }
 

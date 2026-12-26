@@ -28,11 +28,13 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::targeting_delay::TargetingDelayKind;
 use crate::rules::weapon_type::WeaponType;
+use crate::sim::bomb::BombList;
 use crate::sim::capture_manager::capture_manager_is_full;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::fire_error::FireError;
 use crate::sim::combat::fire_error_world::FireSubject;
 use crate::sim::combat::greatest_threat::ScanWorld;
+use crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld;
 use crate::sim::combat::{ScanMission, TargetKind, combat_weapon};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -363,6 +365,7 @@ pub(super) fn passive_scan_allowed(
 ) -> bool {
     let world = &view.world;
     passive_acquire_gate(
+        world.occupancy,
         world.entities,
         world.interner,
         world.terrain_objects,
@@ -370,6 +373,7 @@ pub(super) fn passive_scan_allowed(
         world.alliances,
         world.teams,
         world.houses,
+        world.bombs,
         world.terrain,
         world.overlays,
         view.planning,
@@ -401,6 +405,7 @@ pub(crate) fn passive_target_acquire(
         crate::sim::game_entity::GameEntity::passive_acquire_mission(entities.mission_at(slot));
     let before = entities.attack_target_at(slot).target();
     if !passive_acquire_gate(
+        &sim.substrate.occupancy,
         entities,
         &sim.interner,
         &sim.terrain_objects,
@@ -408,6 +413,7 @@ pub(crate) fn passive_target_acquire(
         &sim.house_alliances,
         &*sim.team_script_vm,
         &sim.houses,
+        &sim.bombs,
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
         &sim.planning,
@@ -511,6 +517,11 @@ pub(in crate::sim::world) fn plan_passive_scan(
         Some(target) => {
             let acquired = entities.passive_scan_at(slot).acquired();
             if acquired {
+                let selection_world = WeaponSelectionWorld {
+                    houses: world.houses,
+                    bombs: world.bombs,
+                    occupancy: Some(world.occupancy),
+                };
                 let weapon = select_weapon(
                     entities,
                     world.interner,
@@ -522,6 +533,7 @@ pub(in crate::sim::world) fn plan_passive_scan(
                     rules,
                     id,
                     Some(target),
+                    Some(&selection_world),
                 );
                 let code = world
                     .fire_subject(rules, Some(view.fog), entity, object, target, weapon)
@@ -630,6 +642,7 @@ pub(in crate::sim::world) fn commit_planned_passive_scan(
 /// Native execution: `tools/spatial_oracle/passive_acquire_gate.py` runs the
 /// original gate and CanAcquireTarget with supplied queries ([`tests`]).
 fn passive_acquire_gate(
+    occupancy: &OccupancyGrid,
     entities: &EntityStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -637,6 +650,7 @@ fn passive_acquire_gate(
     alliances: &HouseAlliances,
     teams: &dyn TeamRoster,
     houses: &Houses,
+    bombs: &BombList,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
     planning: &PlanningState,
@@ -690,6 +704,11 @@ fn passive_acquire_gate(
             rules,
             id,
             target,
+            Some(&WeaponSelectionWorld {
+                houses,
+                bombs,
+                occupancy: Some(occupancy),
+            }),
         ) == slot)
 }
 
@@ -881,6 +900,7 @@ pub(super) fn select_weapon(
     rules: &RuleSet,
     id: u64,
     target: Option<TargetKind>,
+    world: Option<&WeaponSelectionWorld<'_>>,
 ) -> i32 {
     let Some((slot, firer)) = entities.get_in_hot_slot(id) else {
         return 0;
@@ -891,7 +911,7 @@ pub(super) fn select_weapon(
     let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
     //7098D2/709971 dispatch the shared SelectWeapon ladder on an arbitrary
     //target Object. Terrain facts belong to that owner, not a second AI adapter.
-    combat_weapon::select_weapon_index_against_in_query(
+    crate::sim::combat::phobos_multiweapon::select_weapon_index_against_in_query_with_world(
         rules,
         firer,
         obj,
@@ -904,6 +924,7 @@ pub(super) fn select_weapon(
         interner,
         cells.as_ref(),
         Some(alliances),
+        world,
     )
     .unwrap_or(0)
 }
@@ -1060,6 +1081,8 @@ impl Simulation {
             &self.interner,
             &self.terrain_objects,
             &self.house_alliances,
+            &self.houses,
+            &self.bombs,
             &self.map,
             self.session.binary_frame(),
             rules,
@@ -1084,6 +1107,8 @@ pub fn selected_warhead_type_immune(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &BombList,
     map: &WorldMap,
     binary_frame: u32,
     rules: &RuleSet,
@@ -1104,6 +1129,11 @@ pub fn selected_warhead_type_immune(
         rules,
         id,
         Some(TargetKind::Entity(target)),
+        Some(&WeaponSelectionWorld {
+            houses,
+            bombs,
+            occupancy: None,
+        }),
     );
     let Some(warhead) = weapon_at_index(entities, interner, rules, id, weapon)
         .and_then(|weapon| rules.weapon_warhead(weapon))
@@ -1158,6 +1188,11 @@ pub fn selected_weapon_fire_error(
         rules,
         id,
         Some(target),
+        Some(&WeaponSelectionWorld {
+            houses,
+            bombs,
+            occupancy: Some(occupancy),
+        }),
     );
     fire_error_at(
         occupancy,
@@ -1221,6 +1256,11 @@ pub fn engage_check(
         rules,
         id,
         Some(kind),
+        Some(&WeaponSelectionWorld {
+            houses,
+            bombs,
+            occupancy: Some(occupancy),
+        }),
     );
     let error = fire_error_at(
         occupancy,
@@ -1326,6 +1366,11 @@ pub fn target_check(
         rules,
         id,
         Some(target),
+        Some(&WeaponSelectionWorld {
+            houses,
+            bombs,
+            occupancy: Some(occupancy),
+        }),
     );
     (
         can_fire_at(
@@ -1454,6 +1499,11 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
     }
 
     fn select_weapon(&mut self, target: Option<TargetKind>) -> i32 {
+        let world = WeaponSelectionWorld {
+            houses: &self.sim.houses,
+            bombs: &self.sim.bombs,
+            occupancy: Some(&self.sim.substrate.occupancy),
+        };
         select_weapon(
             &self.sim.substrate.entities,
             &self.sim.interner,
@@ -1465,6 +1515,7 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
             self.rules,
             self.id,
             target,
+            Some(&world),
         )
     }
 
@@ -2173,6 +2224,7 @@ mod tests {
                     rules,
                     scanner,
                     Some(TargetKind::Entity(victim)),
+                    None,
                 ),
             };
             assert_eq!(
@@ -2713,6 +2765,7 @@ mod tests {
             };
             assert_eq!(
                 passive_acquire_gate(
+                    &sim.substrate.occupancy,
                     &sim.substrate.entities,
                     &sim.interner,
                     &sim.terrain_objects,
@@ -2720,6 +2773,7 @@ mod tests {
                     &sim.house_alliances,
                     &*sim.team_script_vm,
                     &sim.houses,
+                    &sim.bombs,
                     sim.map.resolved_terrain.as_ref(),
                     sim.map.overlay_grid.as_ref(),
                     &sim.planning,

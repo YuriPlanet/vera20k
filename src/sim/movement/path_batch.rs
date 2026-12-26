@@ -1824,6 +1824,16 @@ fn batched_search(
     // Resolve the actor's storage slot once and reuse it for both the
     // redirect reads.
     let (actor_slot, actor) = entities.get_in_hot_slot(id)?;
+    if interner
+        .object_type_in_category(actor.type_ref(), actor.category().into(), rules)
+        .is_some_and(|actor_obj| {
+            combat_weapon::phobos_world_sensitive_weapon_selection(rules, actor_obj, |index| {
+                combat_weapon::get_weapon(actor, actor_obj, index, entities, rules, interner)
+            })
+        })
+    {
+        return None;
+    }
     // A redirect's search heads for the redirect's cell, with the NavCom the
     // redirect installs; see the module docs for the ones left to the Foot.
     let goal = match redirect {
@@ -1927,6 +1937,11 @@ fn foot_search_key(
     // Can_Enter_Cell reads the receiver's own class's type; the train and
     // passive tests read the one the type name finds.
     let entry = interner.object_type_in_category(actor.type_ref(), category.into(), rules)?;
+    if combat_weapon::phobos_world_sensitive_weapon_selection(rules, entry, |index| {
+        combat_weapon::get_weapon(actor, entry, index, entities, rules, interner)
+    }) {
+        return None;
+    }
     let is_train = interner.object_type(actor.type_ref(), rules)?.is_train;
     let mission = if rules.general.astar_corridor && !is_train && corridor_move(entities, actor) {
         MissionId::from_known(MissionType::Move)
@@ -2000,7 +2015,7 @@ fn foot_search_key(
                 rules,
                 entry,
                 &combat_weapon::attacker_facts(actor, hot.mission(), entry),
-                Some(&combat_weapon::TargetFacts::Terrain),
+                Some(&combat_weapon::TargetFacts::Terrain { cell: None }),
                 |index| combat_weapon::get_weapon(actor, entry, index, entities, rules, interner),
             )
         }),
