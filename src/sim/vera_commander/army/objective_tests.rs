@@ -293,7 +293,11 @@ fn escorts_stay_with_the_launcher_and_engage_a_rusher() {
     view.seen.push(f.enemy(55, "TOWER", (21,10), 500));
     let mut state = ArmyState::default();
     for rush in [false,true] {
-        if rush { view.seen.push(f.enemy(56, "TANK", (14,10), 300)); }
+        if rush {
+            view.seen.push(f.enemy(56, "TANK", (14,10), 300));
+            view.own[2].type_id = f.key("SCOUT");
+            view.own[3].type_id = f.key("SCOUT");
+        }
         let group: Vec<_> = view.army().collect();
         let mut orders = Orders::new(view.owner, 1, 1000);
         let firing = tactics::focus_siege_standoff(&f.sim, &view, &f.profiles, &f.tuning,

@@ -16,7 +16,7 @@ pub(super) fn cover(
         .copied()
         .filter(|u| u.kind == Kind::Vehicle && firing.contains(&u.id))
     {
-        let mut guards: Vec<_> = group
+        let guards: Vec<_> = group
             .iter()
             .copied()
             .filter_map(|u| {
@@ -37,27 +37,43 @@ pub(super) fn cover(
                 .then_some((u, p))
             })
             .collect();
-        guards.sort_by_key(|(u, p)| (!p.hits_air(), distance_sq(u.cell, gun.cell), u.id));
-        for (u, p) in guards.into_iter().take(2) {
-            let threat = view
-                .seen
-                .iter()
-                .filter(|e| {
-                    e.kind.fights()
-                        && distance_sq(e.cell, gun.cell) <= 8 * 8
-                        && profiles.get(e.type_id).is_some_and(|their| {
-                            their.rate_vs(profiles.get(gun.type_id).unwrap()) > 0
-                                && objective::damage_in_reach(
-                                    sim,
-                                    u,
-                                    p,
-                                    e,
-                                    their,
-                                    distance_sq(e.cell, u.cell),
-                                ) > 0
-                        })
-                })
-                .min_by_key(|e| (distance_sq(e.cell, gun.cell), e.id));
+        let Some(launcher) = profiles.get(gun.type_id) else {
+            continue;
+        };
+        let mut ready: Vec<_> = guards
+            .into_iter()
+            .map(|(u, p)| {
+                let threat = view
+                    .seen
+                    .iter()
+                    .filter(|e| {
+                        e.kind.fights()
+                            && distance_sq(e.cell, gun.cell) <= 8 * 8
+                            && profiles.get(e.type_id).is_some_and(|their| {
+                                their.rate_vs(launcher) > 0
+                                    && objective::damage_in_reach(
+                                        sim,
+                                        u,
+                                        p,
+                                        e,
+                                        their,
+                                        distance_sq(e.cell, u.cell),
+                                    ) > 0
+                            })
+                    })
+                    .min_by_key(|e| (distance_sq(e.cell, gun.cell), e.id));
+                (u, p, threat)
+            })
+            .collect();
+        ready.sort_by_key(|(u, p, e)| {
+            (
+                e.is_none(),
+                !p.hits_air(),
+                distance_sq(u.cell, gun.cell),
+                u.id,
+            )
+        });
+        for (u, _, threat) in ready.into_iter().take(2) {
             if let Some(e) = threat {
                 orders.attack(state, &[u], e);
             } else if distance_sq(u.cell, gun.cell) > 9
