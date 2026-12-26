@@ -170,6 +170,33 @@ class SymbolArchiveTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'truncated PDB info stream'):
             SYMBOLS['_pdb_identity'](path)
 
+    def test_pdb_stream_rejects_oversized_directory_and_info_stream(self):
+        page_size = 0x400
+        guid = bytes(range(16))
+        oversized_info = bytearray(pdb_with_identity(guid, 7))
+        struct.pack_into(
+            '<I',
+            oversized_info,
+            page_size * 2 + 8,
+            SYMBOLS['MAX_PDB_INFO_STREAM_BYTES'] + 1,
+        )
+        path = self.root / 'oversized-info.pdb'
+        path.write_bytes(oversized_info)
+        with self.assertRaisesRegex(ValueError, 'stream exceeds the size limit'):
+            SYMBOLS['_pdb_identity'](path)
+
+        oversized_directory = bytearray(pdb_with_identity(guid, 7))
+        struct.pack_into(
+            '<I',
+            oversized_directory,
+            44,
+            SYMBOLS['MAX_PDB_DIRECTORY_BYTES'] + 1,
+        )
+        path = self.root / 'oversized-directory.pdb'
+        path.write_bytes(oversized_directory)
+        with self.assertRaisesRegex(ValueError, 'directory exceeds the size limit'):
+            SYMBOLS['_pdb_identity'](path)
+
     def test_linux_extracts_debug_then_strips_the_shipped_binary(self):
         built = self.root / 'target' / 'vera20k'
         built.parent.mkdir(parents=True)

@@ -1014,16 +1014,16 @@ unsafe fn capture_fault(code: u32, address: *mut c_void) {
         );
         let _ = write_raw(report_handle, line.as_bytes());
     }
-    if let Some(handle) = handle_from_atomic(&SIGNAL_HANDLE) {
-        unsafe {
-            let _ = FlushFileBuffers(handle);
-        }
-    }
-    if let Some(handle) = report_handle {
-        unsafe {
-            let _ = FlushFileBuffers(handle);
-        }
-    }
+    let signal_flushed = handle_from_atomic(&SIGNAL_HANDLE)
+        .is_some_and(|handle| unsafe { FlushFileBuffers(handle) != 0 });
+    let report_flushed =
+        report_handle.is_some_and(|handle| unsafe { FlushFileBuffers(handle) != 0 });
+    let durability = if signal_flushed && report_flushed {
+        "durability_status=ok\n"
+    } else {
+        "durability_status=failed (FlushFileBuffers did not complete)\n"
+    };
+    let _ = write_raw(report_handle, durability.as_bytes());
     CAPTURE_STATE.store(CAPTURE_DONE, Ordering::Release);
 }
 
@@ -1503,7 +1503,7 @@ fn record_helper_abrupt_exit(
 /// Read the stall kind and duration already written by the watchdog into
 /// `hang-<seq>.txt`. Missing or malformed metadata must not block the window.
 fn read_hang_metadata(path: &Path) -> (String, f64) {
-    let Some(text) = super::read_plain_text(path) else {
+    let Some(text) = super::read_plain_text(path, super::MAX_CRASH_TEXT_BYTES) else {
         return ("unknown".to_owned(), 0.0);
     };
     let mut kind = None;

@@ -33,24 +33,26 @@ pub fn is_link(metadata: &std::fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 
-/// Open a regular file from its directory entry and recheck the opened handle.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+#[derive(Clone, Copy)]
+enum AnchoredOpen {
+    Read,
+    Write { append: bool, truncate: bool },
+    CreateNew { append: bool },
+}
+
+/// Open a regular file while holding every parent directory in a no-delete
+/// handle chain.  The old implementation checked the parent path with
+/// `symlink_metadata` and then opened a string path, which still allowed a
+/// concurrent rename/junction replacement of a parent directory.  Unix uses
+/// `openat` with `O_NOFOLLOW` for each component; root-managed first-level
+/// system links such as macOS `/var` and `/tmp` are resolved first.  Windows
+/// opens each directory with `FILE_FLAG_OPEN_REPARSE_POINT` and with
+/// delete-sharing disabled while the final component is opened.  The returned
+/// file descriptor/handle is the authority used for all subsequent I/O.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub fn regular_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
-    use std::fs::OpenOptions;
-    let invalid = || not_regular_file(path);
-    let metadata = std::fs::symlink_metadata(path)?;
-    if !metadata.is_file() || is_link(&metadata) {
-        return Err(invalid());
-    }
-    let mut options = OpenOptions::new();
-    options.read(true);
-    add_no_follow(&mut options);
-    let file = options.open(path)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() || is_link(&metadata) {
-        return Err(invalid());
-    }
-    Ok(file)
+    open_anchored(path, AnchoredOpen::Read)
 }
 
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -59,6 +61,330 @@ fn not_regular_file(path: &std::path::Path) -> std::io::Error {
         std::io::ErrorKind::InvalidData,
         format!("{} is not a regular file", path.display()),
     )
+}
+
+#[cfg(all(unix, not(target_os = "horizon")))]
+fn resolve_system_root_links(path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    use std::collections::VecDeque;
+    use std::ffi::OsString;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::{Component, PathBuf};
+
+    fn push_components(out: &mut VecDeque<OsString>, components: std::path::Components<'_>) {
+        for component in components {
+            match component {
+                Component::CurDir | Component::RootDir | Component::Prefix(_) => {}
+                Component::ParentDir => out.push_back(OsString::from("..")),
+                Component::Normal(name) => out.push_back(name.to_os_string()),
+            }
+        }
+    }
+
+    let absolute = std::path::absolute(path)?;
+    let mut components = absolute.components();
+    if !matches!(components.next(), Some(Component::RootDir)) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{} is not an absolute path", path.display()),
+        ));
+    }
+    let mut pending = VecDeque::new();
+    push_components(&mut pending, components);
+    let mut resolved = PathBuf::from("/");
+    let mut followed = 0usize;
+    while let Some(part) = pending.pop_front() {
+        if part.to_str() == Some("..") {
+            if !resolved.pop() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("{} escapes the filesystem root", path.display()),
+                ));
+            }
+            continue;
+        }
+        let candidate = resolved.join(&part);
+        // macOS exposes /var and /tmp as root-owned links directly under /. They
+        // are trusted system prefixes; every other parent link stays rejected by
+        // the no-follow walk below.
+        if resolved.as_os_str() == std::ffi::OsStr::new("/")
+            && let Ok(metadata) = std::fs::symlink_metadata(&candidate)
+            && metadata.file_type().is_symlink()
+            && metadata.uid() == 0
+        {
+            followed += 1;
+            if followed > 8 {
+                return Err(std::io::Error::from_raw_os_error(libc::ELOOP));
+            }
+            let target = std::fs::read_link(&candidate)?;
+            if target.is_absolute() {
+                resolved = PathBuf::from("/");
+            }
+            let mut target_parts = VecDeque::new();
+            push_components(&mut target_parts, target.components());
+            while let Some(target_part) = target_parts.pop_back() {
+                pending.push_front(target_part);
+            }
+            continue;
+        }
+        resolved.push(part);
+    }
+    Ok(resolved)
+}
+
+#[cfg(all(unix, not(target_os = "horizon")))]
+fn open_anchored(path: &std::path::Path, mode: AnchoredOpen) -> std::io::Result<std::fs::File> {
+    use std::ffi::CString;
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::ffi::OsStrExt;
+
+    let absolute = resolve_system_root_links(path)?;
+    let mut components = absolute.components();
+    if !matches!(components.next(), Some(std::path::Component::RootDir)) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{} is not an absolute path", path.display()),
+        ));
+    }
+    let root_fd = unsafe {
+        libc::open(
+            c"/".as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if root_fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let mut directories = vec![unsafe { std::fs::File::from_raw_fd(root_fd) }];
+    let mut remaining: Vec<_> = components.collect();
+    let Some(last) = remaining.pop() else {
+        return Err(not_regular_file(path));
+    };
+    for component in remaining {
+        if matches!(component, std::path::Component::CurDir) {
+            continue;
+        }
+        let std::path::Component::Normal(name) = component else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("{} contains a non-normal parent component", path.display()),
+            ));
+        };
+        let name = CString::new(name.as_bytes()).map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("{} contains NUL in a path component", path.display()),
+            )
+        })?;
+        let fd = unsafe {
+            libc::openat(
+                directories.last().unwrap().as_raw_fd(),
+                name.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let directory = unsafe { std::fs::File::from_raw_fd(fd) };
+        let metadata = directory.metadata()?;
+        if !metadata.is_dir() || is_link(&metadata) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("{} has a non-regular parent directory", path.display()),
+            ));
+        }
+        directories.push(directory);
+    }
+    let std::path::Component::Normal(last) = last else {
+        return Err(not_regular_file(path));
+    };
+    let last = CString::new(last.as_bytes()).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{} contains NUL in the final component", path.display()),
+        )
+    })?;
+    let (flags, mode_bits) = match mode {
+        AnchoredOpen::Read => (
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
+            0,
+        ),
+        AnchoredOpen::Write { append, truncate } => (
+            libc::O_WRONLY
+                | libc::O_NOFOLLOW
+                | libc::O_CLOEXEC
+                | libc::O_NONBLOCK
+                | if append { libc::O_APPEND } else { 0 }
+                | if truncate { libc::O_TRUNC } else { 0 },
+            0,
+        ),
+        AnchoredOpen::CreateNew { append } => (
+            libc::O_WRONLY
+                | libc::O_CREAT
+                | libc::O_EXCL
+                | libc::O_NOFOLLOW
+                | libc::O_CLOEXEC
+                | libc::O_NONBLOCK
+                | if append { libc::O_APPEND } else { 0 },
+            0o666,
+        ),
+    };
+    let fd = unsafe {
+        libc::openat(
+            directories.last().unwrap().as_raw_fd(),
+            last.as_ptr(),
+            flags,
+            mode_bits,
+        )
+    };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let file = unsafe { std::fs::File::from_raw_fd(fd) };
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || is_link(&metadata) {
+        return Err(not_regular_file(path));
+    }
+    Ok(file)
+}
+
+#[cfg(windows)]
+fn open_anchored(path: &std::path::Path, mode: AnchoredOpen) -> std::io::Result<std::fs::File> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::{FromRawHandle, RawHandle};
+
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const FILE_LIST_DIRECTORY: u32 = 0x0000_0001;
+    const FILE_SHARE_READ: u32 = 0x0000_0001;
+    const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+    const OPEN_EXISTING: u32 = 3;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const INVALID_HANDLE_VALUE: *mut std::ffi::c_void = !0usize as *mut std::ffi::c_void;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateFileW(
+            name: *const u16,
+            access: u32,
+            share: u32,
+            security: *mut std::ffi::c_void,
+            creation: u32,
+            flags: u32,
+            template: *mut std::ffi::c_void,
+        ) -> *mut std::ffi::c_void;
+    }
+
+    fn open_directory(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        // Do not share DELETE on parent directories. Once this handle exists,
+        // a concurrent rename/reparse replacement cannot move the anchor while
+        // the next component is opened.
+        let handle = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                FILE_LIST_DIRECTORY | GENERIC_READ,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                std::ptr::null_mut(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(std::io::Error::last_os_error());
+        }
+        let file = unsafe { std::fs::File::from_raw_handle(handle as RawHandle) };
+        let metadata = file.metadata()?;
+        if !metadata.is_dir() || is_link(&metadata) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("{} has a non-regular parent directory", path.display()),
+            ));
+        }
+        Ok(file)
+    }
+
+    let absolute = std::path::absolute(path)?;
+    let mut components = absolute.components().peekable();
+    let mut current = std::path::PathBuf::new();
+    let mut directories = Vec::new();
+    let mut final_name = None;
+    while let Some(component) = components.next() {
+        match component {
+            std::path::Component::Prefix(prefix) => current.push(prefix.as_os_str()),
+            std::path::Component::RootDir => {
+                current.push(component.as_os_str());
+                directories.push(open_directory(&current)?);
+            }
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("{} contains a parent component", path.display()),
+                ));
+            }
+            std::path::Component::Normal(name) => {
+                if components.peek().is_some() {
+                    current.push(name);
+                    directories.push(open_directory(&current)?);
+                } else {
+                    final_name = Some(name.to_owned());
+                }
+            }
+        }
+    }
+    let Some(final_name) = final_name else {
+        return Err(not_regular_file(path));
+    };
+    let final_path = current.join(final_name);
+    let mut options = std::fs::OpenOptions::new();
+    match mode {
+        AnchoredOpen::Read => {
+            options.read(true);
+        }
+        AnchoredOpen::Write { append, truncate } => {
+            options.write(true).append(append).truncate(truncate);
+        }
+        AnchoredOpen::CreateNew { append } => {
+            options.write(true).create_new(true).append(append);
+        }
+    }
+    add_no_follow(&mut options);
+    let file = options.open(&final_path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || is_link(&metadata) {
+        return Err(not_regular_file(path));
+    }
+    drop(directories);
+    Ok(file)
+}
+
+#[cfg(all(
+    not(unix),
+    not(windows),
+    not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
+))]
+fn open_anchored(path: &std::path::Path, mode: AnchoredOpen) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    match mode {
+        AnchoredOpen::Read => {
+            options.read(true);
+        }
+        AnchoredOpen::Write { append, truncate } => {
+            options.write(true).append(append).truncate(truncate);
+        }
+        AnchoredOpen::CreateNew { append } => {
+            options.write(true).create_new(true).append(append);
+        }
+    }
+    add_no_follow(&mut options);
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || is_link(&metadata) {
+        return Err(not_regular_file(path));
+    }
+    Ok(file)
 }
 
 /// Keep a final symlink, junction or other reparse point unopened.
@@ -87,43 +413,14 @@ pub fn open_regular_write(
     append: bool,
     truncate: bool,
 ) -> std::io::Result<std::fs::File> {
-    let metadata = std::fs::symlink_metadata(path)?;
-    if !metadata.is_file() || is_link(&metadata) {
-        return Err(not_regular_file(path));
-    }
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true);
-    if append {
-        options.append(true);
-    }
-    if truncate {
-        options.truncate(true);
-    }
-    add_no_follow(&mut options);
-    let file = options.open(path)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() || is_link(&metadata) {
-        return Err(not_regular_file(path));
-    }
-    Ok(file)
+    open_anchored(path, AnchoredOpen::Write { append, truncate })
 }
 
 /// Create a new regular file without following a final symlink or reparse
 /// point. An existing path (including a dangling link) fails with `AlreadyExists`.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub fn create_new_regular(path: &std::path::Path, append: bool) -> std::io::Result<std::fs::File> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    if append {
-        options.append(true);
-    }
-    add_no_follow(&mut options);
-    let file = options.open(path)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() || is_link(&metadata) {
-        return Err(not_regular_file(path));
-    }
-    Ok(file)
+    open_anchored(path, AnchoredOpen::CreateNew { append })
 }
 
 /// Flush a file's data to storage. Horizon's `libnx` `fsdev` has no working
@@ -1232,5 +1529,54 @@ mod horizon_noclobber_tests {
         persist_noclobber_without_hard_link(&stage, &moved).expect("fresh persist_noclobber");
         assert_eq!(std::fs::read(&moved).unwrap(), b"migrated");
         assert!(!stage.exists());
+    }
+}
+
+#[cfg(all(test, tests_util, unix, not(target_os = "horizon")))]
+mod anchored_file_tests {
+    use super::{open_regular_write, regular_file};
+    use std::io::Write;
+
+    #[test]
+    fn parent_symlink_is_rejected_before_any_read_or_write() {
+        let root = std::env::current_dir()
+            .expect("current directory")
+            .join(".local_runtime")
+            .join(format!("file-system-parent-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("outside")).unwrap();
+        std::fs::write(root.join("outside/data.txt"), b"outside").unwrap();
+        std::os::unix::fs::symlink(root.join("outside"), root.join("linked")).unwrap();
+
+        assert!(regular_file(&root.join("linked/data.txt")).is_err());
+        assert!(open_regular_write(&root.join("linked/data.txt"), false, true).is_err());
+        assert_eq!(
+            std::fs::read(root.join("outside/data.txt")).unwrap(),
+            b"outside"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn plain_parent_chain_reads_and_writes_through_bound_handles() {
+        let root = std::env::current_dir()
+            .expect("current directory")
+            .join(".local_runtime")
+            .join(format!("file-system-parent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("nested")).unwrap();
+        std::fs::write(root.join("nested/data.txt"), b"before").unwrap();
+        let mut file = regular_file(&root.join("nested/data.txt")).unwrap();
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut file, &mut bytes).unwrap();
+        assert_eq!(bytes, b"before");
+        let mut file = open_regular_write(&root.join("nested/data.txt"), false, true).unwrap();
+        file.write_all(b"after").unwrap();
+        file.flush().unwrap();
+        assert_eq!(
+            std::fs::read(root.join("nested/data.txt")).unwrap(),
+            b"after"
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

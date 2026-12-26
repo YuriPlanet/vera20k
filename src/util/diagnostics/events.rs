@@ -982,6 +982,132 @@ struct CommandOutput {
     stderr: String,
 }
 
+#[cfg(windows)]
+const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: u32 = 9;
+#[cfg(windows)]
+const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x2000;
+
+#[cfg(windows)]
+#[repr(C)]
+struct JobObjectBasicLimitInformation {
+    per_process_user_time_limit: i64,
+    per_job_user_time_limit: i64,
+    limit_flags: u32,
+    minimum_working_set_size: usize,
+    maximum_working_set_size: usize,
+    active_process_limit: u32,
+    affinity: usize,
+    priority_class: u32,
+    scheduling_class: u32,
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct IoCounters {
+    read_operation_count: u64,
+    write_operation_count: u64,
+    other_operation_count: u64,
+    read_transfer_count: u64,
+    write_transfer_count: u64,
+    other_transfer_count: u64,
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct JobObjectExtendedLimitInformation {
+    basic: JobObjectBasicLimitInformation,
+    io: IoCounters,
+    process_memory_limit: usize,
+    job_memory_limit: usize,
+    peak_process_memory_used: usize,
+    peak_job_memory_used: usize,
+}
+
+#[cfg(windows)]
+struct CommandJob(*mut std::ffi::c_void);
+
+#[cfg(windows)]
+impl Drop for CommandJob {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn CreateJobObjectW(
+        attributes: *mut std::ffi::c_void,
+        name: *const u16,
+    ) -> *mut std::ffi::c_void;
+    fn SetInformationJobObject(
+        job: *mut std::ffi::c_void,
+        class: u32,
+        information: *mut std::ffi::c_void,
+        length: u32,
+    ) -> i32;
+    fn AssignProcessToJobObject(job: *mut std::ffi::c_void, process: *mut std::ffi::c_void) -> i32;
+    fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+}
+
+#[cfg(windows)]
+fn create_command_job() -> Result<CommandJob, String> {
+    let job = unsafe { CreateJobObjectW(std::ptr::null_mut(), std::ptr::null()) };
+    if job.is_null() {
+        return Err(format!(
+            "could not create diagnostics command job: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let mut limits = JobObjectExtendedLimitInformation {
+        basic: JobObjectBasicLimitInformation {
+            per_process_user_time_limit: 0,
+            per_job_user_time_limit: 0,
+            limit_flags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            minimum_working_set_size: 0,
+            maximum_working_set_size: 0,
+            active_process_limit: 0,
+            affinity: 0,
+            priority_class: 0,
+            scheduling_class: 0,
+        },
+        io: IoCounters {
+            read_operation_count: 0,
+            write_operation_count: 0,
+            other_operation_count: 0,
+            read_transfer_count: 0,
+            write_transfer_count: 0,
+            other_transfer_count: 0,
+        },
+        process_memory_limit: 0,
+        job_memory_limit: 0,
+        peak_process_memory_used: 0,
+        peak_job_memory_used: 0,
+    };
+    let ok = unsafe {
+        SetInformationJobObject(
+            job,
+            JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+            (&mut limits as *mut JobObjectExtendedLimitInformation).cast(),
+            std::mem::size_of::<JobObjectExtendedLimitInformation>() as u32,
+        )
+    };
+    if ok == 0 {
+        unsafe {
+            let _ = CloseHandle(job);
+        }
+        return Err(format!(
+            "could not configure diagnostics command job: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(CommandJob(job))
+}
+
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn decode_command_output(bytes: &[u8]) -> String {
     if bytes.starts_with(&[0xFF, 0xFE]) {
@@ -1071,6 +1197,23 @@ fn windows_system_directory() -> Option<std::path::PathBuf> {
 fn trusted_unix_command(program: &str, directories: &[std::path::PathBuf]) -> Option<String> {
     use std::os::unix::fs::MetadataExt;
 
+    fn trusted_parent_chain(path: &std::path::Path) -> bool {
+        let mut current = path.parent();
+        while let Some(directory) = current {
+            let Ok(metadata) = std::fs::symlink_metadata(directory) else {
+                return false;
+            };
+            if !metadata.is_dir() || metadata.uid() != 0 || metadata.mode() & 0o022 != 0 {
+                return false;
+            }
+            if directory.parent().is_none() {
+                break;
+            }
+            current = directory.parent();
+        }
+        true
+    }
+
     for directory in directories {
         let Ok(resolved) = std::fs::canonicalize(directory.join(program)) else {
             continue;
@@ -1082,6 +1225,7 @@ fn trusted_unix_command(program: &str, directories: &[std::path::PathBuf]) -> Op
             || metadata.uid() != 0
             || metadata.mode() & 0o022 != 0
             || metadata.mode() & 0o111 == 0
+            || !trusted_parent_chain(&resolved)
         {
             continue;
         }
@@ -1169,9 +1313,25 @@ fn run_command(
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
+    #[cfg(windows)]
+    let command_job = create_command_job()?;
     let mut child = command
         .spawn()
         .map_err(|error| format!("could not start {program}: {error}"))?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        let assigned =
+            unsafe { AssignProcessToJobObject(command_job.0, child.as_raw_handle().cast()) };
+        if assigned == 0 {
+            let error = std::io::Error::last_os_error();
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "could not assign {program} to diagnostics command job: {error}"
+            ));
+        }
+    }
     let stdout_pipe = child
         .stdout
         .take()

@@ -170,7 +170,10 @@ finish `report.txt` with `write_status=ok` when the signal line, report
 event/breadcrumbs and dump status were written completely, or
 `write_status=failed (...)` naming the incomplete signal, report or general
 crash evidence. A slow or blocked dump therefore cannot hide the signal and
-report evidence. Signals map to Windows exception codes (`0xC0000005`
+report evidence. A separate `durability_status=ok|failed` records whether the
+final `fsync`/`FlushFileBuffers` completed; it is intentionally separate from
+`write_status` because a successful write can still fail to reach storage.
+Signals map to Windows exception codes (`0xC0000005`
 access violation, `0xC0000006` in-page error, `0xC000001D` illegal instruction,
 `0xC0000094` integer divide by zero, `0xC0000409` fail-fast). The template
 reserves a 64 KiB stack range on Linux/Android; on a fatal signal the handler
@@ -303,6 +306,11 @@ the destination; a failure removes the temporary file without deleting or
 truncating an existing archive. Export refuses symlinked log directories, log
 and session files, crash-directory entries, `replay.txt` references and
 `VERA.INI`.
+Input files are opened through a directory-handle anchored no-follow chain, so
+renaming a `logs/`, `crashes/` or `replays/` parent to a symlink/reparse point
+during export cannot redirect the read. On Unix only root-managed first-level
+system links (such as macOS `/var` and `/tmp`) are resolved first; other parent
+symlinks remain rejected. Staging files use the same final-handle checks.
 
 The package collects the current run's live log (`ra2.log`, an active
 `map-picture-<UTC>-<pid>.log` or `capture-<UTC>-<pid>.log`), other fixed log
@@ -312,7 +320,8 @@ streams when present (`ra2.log` and legacy `map-picture.log`), up to four recent
 and capture logs), their emergency logs when present, up to five recent
 `.log.gz` archives in total
 (unpacked as redacted text; archives larger than 8 MiB keep their newest 8 MiB
-tail starting at a log-line boundary), `session.json`/`*-session.json`, up to three
+tail starting at a log-line boundary; compressed archives over 64 MiB or over
+64 MiB of decoded work are omitted), `session.json`/`*-session.json`, up to three
 recent main crash directories (the current run first) and up to two
 helper/capture crash directories (including minidumps), environment information,
 selected graphics/audio/network fields from `VERA.INI`, and a `README.txt`
@@ -354,7 +363,7 @@ vera20k --crash-summary <crash-dir | dump-file>
 with a message on stderr for a missing path, bad option or malformed dump. For
 a crash directory it lists the files, the key `report.txt` / `hang-<n>.txt`
 status lines (`status`, `event`, `kind`, `stalled_s`, `dump_status`,
-`write_status`, crash `code`/`addr`/`tid`) and a summary of every `.dmp` in it. For a minidump
+`write_status`, `durability_status`, crash `code`/`addr`/`tid`) and a summary of every `.dmp` in it. For a minidump
 (Windows or Unix) it reads the MDMP header, system architecture, exception
 stream, x64 or arm64 register context and module list without a debugger, then
 reports the exception code, address, thread id and `crash_location` as
@@ -383,9 +392,9 @@ vera20k --crash-history [--limit N] [--dir <logs/crashes>] [--json]
 in `logs/crashes/` (or the directory given with `--dir`). It shows the newest
 10 by default; `--limit` accepts 1–100. Each record prints one summary line
 (time, kind, `event`/`code`/`addr`/`tid`, hang count, dump file and size, run
-ID, plus a non-`ok` `write_status` when present) plus its crash directory path;
-`--json` prints the same fields in a machine-readable form, including a
-`write_status` field (`null` when absent). A hang record takes `event` from its newest
+ID, plus non-`ok` `write_status`/`durability_status` fields when present) plus its crash directory path;
+`--json` prints the same fields in a machine-readable form, including
+`write_status` and `durability_status` fields (`null` when absent). A hang record takes `event` from its newest
 `hang-<n>.txt` instead of the session's initial `event=running` or later
 `clean-exit`. Clean sessions without hang records are omitted.
 

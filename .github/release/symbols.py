@@ -176,12 +176,18 @@ def _pe_codeview(path):
 
 
 PDB_SIGNATURE = b'Microsoft C/C++ MSF 7.00\r\n\x1ADS\0\0\0'
+MAX_PDB_FILE_BYTES = 512 * 1024 * 1024
+MAX_PDB_DIRECTORY_BYTES = 64 * 1024 * 1024
+MAX_PDB_DIRECTORY_PAGES = MAX_PDB_DIRECTORY_BYTES // 0x100
+MAX_PDB_INFO_STREAM_BYTES = 64 * 1024
 
 
 def _pdb_stream(path, stream_number):
     path = Path(path)
     with path.open('rb') as handle:
         file_size = os.fstat(handle.fileno()).st_size
+        if file_size > MAX_PDB_FILE_BYTES:
+            raise ValueError(f'{path} exceeds the PDB size limit')
         if file_size < 56:
             raise ValueError(f'{path} is not an MSF 7.00 PDB')
         header = _read_at(handle, file_size, 0, 56, f'{path} PDB header')
@@ -193,9 +199,13 @@ def _pdb_stream(path, stream_number):
         block_map_page = _u32(header, 52)
         if page_size < 0x100 or page_size > 0x10000 or page_count == 0:
             raise ValueError(f'{path} has an invalid PDB page size')
+        if directory_size > MAX_PDB_DIRECTORY_BYTES:
+            raise ValueError(f'{path} PDB directory exceeds the size limit')
         if block_map_page >= page_count:
             raise ValueError(f'{path} has an invalid PDB block map')
         directory_pages = (directory_size + page_size - 1) // page_size
+        if directory_pages > MAX_PDB_DIRECTORY_PAGES:
+            raise ValueError(f'{path} PDB directory has too many pages')
         block_map_offset = block_map_page * page_size
         block_map_end = block_map_offset + directory_pages * 4
         if block_map_end > file_size:
@@ -232,18 +242,25 @@ def _pdb_stream(path, stream_number):
         for index, size in enumerate(sizes):
             if size == 0xFFFFFFFF:
                 continue
+            if index == stream_number and size > MAX_PDB_INFO_STREAM_BYTES:
+                raise ValueError(f'{path} requested PDB stream exceeds the size limit')
             count = (size + page_size - 1) // page_size
             end = cursor + count * 4
             if end > len(directory):
                 raise ValueError(f'{path} has truncated PDB stream pages')
-            pages = [_u32(directory, cursor + page * 4) for page in range(count)]
-            if any(
-                page >= page_count or (page + 1) * page_size > file_size for page in pages
-            ):
-                raise ValueError(f'{path} has an invalid PDB stream page')
             if index == stream_number:
+                pages = [_u32(directory, cursor + page * 4) for page in range(count)]
+                if any(
+                    page >= page_count or (page + 1) * page_size > file_size for page in pages
+                ):
+                    raise ValueError(f'{path} has an invalid PDB stream page')
                 target_pages = pages
                 target_size = size
+            else:
+                for page in range(count):
+                    value = _u32(directory, cursor + page * 4)
+                    if value >= page_count or (value + 1) * page_size > file_size:
+                        raise ValueError(f'{path} has an invalid PDB stream page')
             cursor = end
         if target_pages is None or target_size is None:
             raise ValueError(f'{path} has an absent PDB stream')

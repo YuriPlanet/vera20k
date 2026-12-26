@@ -111,9 +111,26 @@ impl TailMirror {
     fn trim(&mut self) -> io::Result<()> {
         // Rust opens files with read/write sharing, so the contents can be read
         // while the append handle is still open; a failed read leaves it usable.
-        let contents = super::read_regular_bytes(&self.path)?;
-        let raw_start = contents.len().saturating_sub(KEEP_TAIL_BYTES);
-        let start = line_start_after(&contents, raw_start);
+        let (contents, truncated) = super::read_regular_tail(&self.path, KEEP_TAIL_BYTES as u64)?;
+        let start = if truncated {
+            // Equivalent to line_start_after on the whole file with
+            // raw_start = file_len - KEEP_TAIL_BYTES.
+            let search_end = contents.len().saturating_sub(1);
+            let start = contents[..search_end]
+                .iter()
+                .position(|byte| *byte == b'\n')
+                .map_or(0, |offset| offset + 1);
+            if contents[start..]
+                .iter()
+                .all(|byte| matches!(byte, b'\n' | b'\r'))
+            {
+                0
+            } else {
+                start
+            }
+        } else {
+            0
+        };
         let kept = &contents[start..];
         // Close first: Windows refuses to truncate a file with an open handle.
         self.file = None;

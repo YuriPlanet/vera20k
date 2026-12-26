@@ -78,6 +78,9 @@ pub const KEPT_CRASH_DIRS: usize = 10;
 pub const MAX_CRASH_BYTES: u64 = 200 * 1024 * 1024;
 /// Size cap for a single minidump file.
 pub const MAX_MINIDUMP_BYTES: u64 = 64 * 1024 * 1024;
+/// Crash/session text is metadata, not a log stream. Keep every parser and
+/// retention/export decision bounded even if a user edits an artifact.
+pub(crate) const MAX_CRASH_TEXT_BYTES: u64 = 256 * 1024;
 /// Helper-owned crash dump target and the in-process fallback written after a
 /// helper timeout. The fallback uses a separate file so a late helper rename
 /// can never overwrite a dump the crashing process has already published.
@@ -266,51 +269,77 @@ fn write_plain_file(path: &Path, content: &[u8], create: bool) -> io::Result<()>
     file.flush()
 }
 
-fn read_regular_bytes(path: &Path) -> io::Result<Vec<u8>> {
+fn read_regular_tail(path: &Path, max_bytes: u64) -> io::Result<(Vec<u8>, bool)> {
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     {
-        use std::io::Read;
+        use std::io::{Read, Seek, SeekFrom};
         let mut file = crate::util::file_system::regular_file(path)?;
+        let len = file.metadata()?.len();
+        let truncated = len > max_bytes;
+        let start = len.saturating_sub(max_bytes);
+        if start > 0 {
+            file.seek(SeekFrom::Start(start))?;
+        }
         let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
-        return Ok(bytes);
+        file.take(max_bytes).read_to_end(&mut bytes)?;
+        return Ok((bytes, truncated));
     }
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     {
         if !is_plain_file(path) {
             return Err(not_regular_file(path));
         }
-        fs::read(path)
+        if fs::metadata(path)?.len() > max_bytes {
+            return Err(io::Error::new(
+                io::ErrorKind::FileTooLarge,
+                format!("{} exceeds the bounded read limit", path.display()),
+            ));
+        }
+        Ok((fs::read(path)?, false))
     }
 }
 
-fn read_regular_text(path: &Path) -> io::Result<String> {
+fn read_regular_text(path: &Path, max_bytes: u64) -> io::Result<String> {
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     {
         use std::io::Read;
-        let mut file = crate::util::file_system::regular_file(path)?;
-        let mut text = String::new();
-        file.read_to_string(&mut text)?;
-        return Ok(text);
+        let file = crate::util::file_system::regular_file(path)?;
+        let mut bytes = Vec::new();
+        file.take(max_bytes.saturating_add(1))
+            .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > max_bytes {
+            bytes.truncate(usize::try_from(max_bytes).unwrap_or(usize::MAX));
+        }
+        return Ok(String::from_utf8_lossy(&bytes).into_owned());
     }
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     {
         if !is_plain_file(path) {
             return Err(not_regular_file(path));
         }
-        fs::read_to_string(path)
+        if fs::metadata(path)?.len() > max_bytes {
+            return Err(io::Error::new(
+                io::ErrorKind::FileTooLarge,
+                format!("{} exceeds the bounded read limit", path.display()),
+            ));
+        }
+        let mut bytes = fs::read(path)?;
+        if bytes.len() as u64 > max_bytes {
+            bytes.truncate(usize::try_from(max_bytes).unwrap_or(usize::MAX));
+        }
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 }
 
-fn read_plain_text(path: &Path) -> Option<String> {
+fn read_plain_text(path: &Path, max_bytes: u64) -> Option<String> {
     is_plain_file(path)
-        .then(|| read_regular_text(path).ok())
+        .then(|| read_regular_text(path, max_bytes).ok())
         .flatten()
 }
 
-/// Crash-directory file helpers shared with diagnostics. The helpers check the
-/// crash directory and open or create the final file without following links;
-/// parent directory components are not held by handle across the open.
+/// Crash-directory file helpers shared with diagnostics. The file-system
+/// helpers hold a no-follow directory chain while opening the final entry, so
+/// parent symlink/junction replacement cannot redirect these operations.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) fn write_text_file(crash_dir: &Path, name: &str, content: &[u8]) -> io::Result<()> {
     if !is_plain_dir(crash_dir) {
@@ -343,7 +372,7 @@ pub(crate) fn read_text_file(crash_dir: &Path, name: &str) -> io::Result<String>
             format!("{} is not a plain directory", crash_dir.display()),
         ));
     }
-    read_regular_text(&crash_dir.join(name))
+    read_regular_text(&crash_dir.join(name), MAX_CRASH_TEXT_BYTES)
 }
 
 /// Whether a crash directory holds positive evidence of a crash, hang, panic,
@@ -354,7 +383,8 @@ pub(crate) fn has_crash_evidence(crash_dir: &Path) -> bool {
     if !is_plain_dir(crash_dir) {
         return false;
     }
-    let report = read_plain_text(&crash_dir.join("report.txt")).unwrap_or_default();
+    let report =
+        read_plain_text(&crash_dir.join("report.txt"), MAX_CRASH_TEXT_BYTES).unwrap_or_default();
     for line in report.lines() {
         let line = line.trim();
         if matches!(line, "status=crash" | "status=panic" | "status=unclean") {
@@ -392,7 +422,7 @@ pub(crate) fn has_crash_evidence(crash_dir: &Path) -> bool {
             // Every normal launch creates and truncates signal.txt before any
             // handler runs; only a handler actually writing a crash line makes
             // it evidence.
-            return read_plain_text(&path)
+            return read_plain_text(&path, MAX_CRASH_TEXT_BYTES)
                 .is_some_and(|text| text.chars().any(|ch| !ch.is_whitespace()));
         }
         if name.ends_with(".dmp") {
@@ -594,7 +624,7 @@ fn atomic_write_with_seq(path: &Path, content: &[u8], temp_seq: &AtomicU64) -> i
 }
 
 fn read_previous_session(path: &Path) -> PreviousSession {
-    let text = match read_regular_text(path) {
+    let text = match read_regular_text(path, MAX_CRASH_TEXT_BYTES) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return PreviousSession::Missing,
         Err(error) => return PreviousSession::Corrupt(error.to_string()),
@@ -783,7 +813,7 @@ fn ensure_previous_crash_artifacts(
     let note = "status=unclean\nsummary=Previous run did not exit cleanly; no native crash report was written before exit.\n";
     match fs::symlink_metadata(&report) {
         Ok(entry) if is_plain_file_metadata(&entry) => {
-            if let Ok(existing) = read_regular_text(&report)
+            if let Ok(existing) = read_regular_text(&report, MAX_CRASH_TEXT_BYTES)
                 && !existing.contains("status=unclean")
                 && !existing.contains("event=native-crash")
                 && !existing.contains("event=native-fastfail")
@@ -969,7 +999,8 @@ fn prune_crash_dirs(
             continue;
         }
         if !has_crash_evidence(&path) {
-            let report = read_plain_text(&path.join("report.txt")).unwrap_or_default();
+            let report =
+                read_plain_text(&path.join("report.txt"), MAX_CRASH_TEXT_BYTES).unwrap_or_default();
             let status = report
                 .lines()
                 .filter_map(|line| line.trim().strip_prefix("status="))
@@ -3071,6 +3102,34 @@ mod tests {
         assert!(report.contains("stalled_s=10.500\n"));
         assert!(report.contains("heartbeat={\"frame_seq\":42,\"main_phase\":\"Acquire\"}\n"));
         assert!(!report.contains("dump_status="));
+    }
+
+    #[test]
+    fn crash_text_readers_bound_session_and_report_inputs() {
+        let root = std::env::current_dir()
+            .expect("current directory")
+            .join(".local_runtime")
+            .join(format!("crash-text-cap-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("crashes/run")).unwrap();
+        fs::write(
+            root.join("session.json"),
+            vec![b'x'; (MAX_CRASH_TEXT_BYTES + 4096) as usize],
+        )
+        .unwrap();
+        assert!(matches!(
+            read_previous_session(&root.join("session.json")),
+            PreviousSession::Corrupt(_)
+        ));
+        fs::write(
+            root.join("crashes/run/report.txt"),
+            vec![b'x'; (MAX_CRASH_TEXT_BYTES + 4096) as usize],
+        )
+        .unwrap();
+        let text = read_text_file(&root.join("crashes/run"), "report.txt").unwrap();
+        assert!(text.len() <= MAX_CRASH_TEXT_BYTES as usize);
+        assert!(!has_crash_evidence(&root.join("crashes/run")));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[cfg(windows)]

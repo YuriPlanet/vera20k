@@ -113,6 +113,7 @@ struct HistoryEntry {
     dump_file: Option<String>,
     dump_bytes: u64,
     write_status: Option<String>,
+    durability_status: Option<String>,
 }
 
 fn read_preview(path: &Path) -> String {
@@ -157,6 +158,7 @@ fn parse_entry(dir: &Path) -> Option<HistoryEntry> {
     let mut address = None;
     let mut thread_id = None;
     let mut write_status = None;
+    let mut durability_status = None;
     for line in report.lines().chain(signal.lines()) {
         let line = line.trim();
         if let Some(value) = line.strip_prefix("status=") {
@@ -169,6 +171,11 @@ fn parse_entry(dir: &Path) -> Option<HistoryEntry> {
             let value = value.trim();
             if !value.is_empty() && write_status.is_none() {
                 write_status = Some(value.to_owned());
+            }
+        } else if let Some(value) = line.strip_prefix("durability_status=") {
+            let value = value.trim();
+            if !value.is_empty() && durability_status.is_none() {
+                durability_status = Some(value.to_owned());
             }
         }
         for token in line.split_whitespace() {
@@ -294,6 +301,7 @@ fn parse_entry(dir: &Path) -> Option<HistoryEntry> {
         dump_file,
         dump_bytes,
         write_status,
+        durability_status,
     })
 }
 
@@ -351,6 +359,11 @@ fn run(options: Options) -> Result<String, String> {
         {
             details.push_str(&format!(" write_status={write_status}"));
         }
+        if let Some(durability_status) = &entry.durability_status
+            && durability_status != "ok"
+        {
+            details.push_str(&format!(" durability_status={durability_status}"));
+        }
         let dump = match &entry.dump_file {
             Some(name) => format!("{name} ({})", format_bytes(entry.dump_bytes)),
             None => "none".to_owned(),
@@ -406,7 +419,7 @@ fn render_json(dir: &Path, total: usize, entries: &[HistoryEntry]) -> String {
             out.push(',');
         }
         out.push_str(&format!(
-            "{{\"run_id\":{},\"path\":{},\"kind\":{},\"event\":{},\"started_at\":{},\"code\":{},\"address\":{},\"thread_id\":{},\"hang_count\":{},\"dump_file\":{},\"dump_bytes\":{},\"write_status\":{}}}",
+            "{{\"run_id\":{},\"path\":{},\"kind\":{},\"event\":{},\"started_at\":{},\"code\":{},\"address\":{},\"thread_id\":{},\"hang_count\":{},\"dump_file\":{},\"dump_bytes\":{},\"write_status\":{},\"durability_status\":{}}}",
             json_string(&entry.run_id),
             json_string(&entry.path.display().to_string()),
             json_string(entry.kind),
@@ -419,6 +432,10 @@ fn render_json(dir: &Path, total: usize, entries: &[HistoryEntry]) -> String {
             entry.dump_file.as_deref().map_or_else(|| "null".to_owned(), json_string),
             entry.dump_bytes,
             entry.write_status.as_deref().map_or_else(|| "null".to_owned(), json_string),
+            entry
+                .durability_status
+                .as_deref()
+                .map_or_else(|| "null".to_owned(), json_string),
         ));
     }
     out.push_str("]}\n");
@@ -455,7 +472,7 @@ mod tests {
         let root = fixture_root("list");
         write(
             &root.join("ra2-20261224T164625Z-1/report.txt"),
-            "run_id=ra2-20261224T164625Z-1\nstarted_at=2026-12-24T16:46:25Z\nstatus=running\nevent=running\nwrite_status=failed (report evidence may be incomplete)\n",
+            "run_id=ra2-20261224T164625Z-1\nstarted_at=2026-12-24T16:46:25Z\nstatus=running\nevent=running\nwrite_status=failed (report evidence may be incomplete)\ndurability_status=failed (fsync did not complete)\n",
         );
         write(
             &root.join("ra2-20261224T164625Z-1/signal.txt"),
@@ -518,6 +535,10 @@ mod tests {
             entries[2].write_status.as_deref(),
             Some("failed (report evidence may be incomplete)")
         );
+        assert_eq!(
+            entries[2].durability_status.as_deref(),
+            Some("failed (fsync did not complete)")
+        );
 
         let text = run(Options {
             dir: root.clone(),
@@ -537,6 +558,10 @@ mod tests {
             full_text.contains("write_status=failed (report evidence may be incomplete)"),
             "{full_text}"
         );
+        assert!(
+            full_text.contains("durability_status=failed (fsync did not complete)"),
+            "{full_text}"
+        );
         let json = run(Options {
             dir: root.clone(),
             limit: 3,
@@ -548,6 +573,10 @@ mod tests {
         assert!(json.contains("\"event\":\"native-crash\""), "{json}");
         assert!(
             json.contains("\"write_status\":\"failed (report evidence may be incomplete)\""),
+            "{json}"
+        );
+        assert!(
+            json.contains("\"durability_status\":\"failed (fsync did not complete)\""),
             "{json}"
         );
         let _ = fs::remove_dir_all(&root);

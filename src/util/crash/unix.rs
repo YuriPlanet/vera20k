@@ -93,6 +93,7 @@ fn image_bias() -> usize {
 
 const ALT_STACK_BYTES: usize = 64 * 1024;
 const MAX_DUMP_MODULES: usize = 512;
+const MAX_MAPS_BYTES: u64 = 4 * 1024 * 1024;
 
 #[repr(align(16))]
 struct AltStack([u8; ALT_STACK_BYTES]);
@@ -378,9 +379,17 @@ fn c_string(path: &Path) -> Vec<u8> {
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn collect_modules() -> Vec<DumpModule> {
-    let Ok(raw) = std::fs::read("/proc/self/maps") else {
+    use std::io::Read;
+    let Ok(file) = std::fs::File::open("/proc/self/maps") else {
         return Vec::new();
     };
+    let mut raw = Vec::new();
+    if file.take(MAX_MAPS_BYTES + 1).read_to_end(&mut raw).is_err() {
+        return Vec::new();
+    }
+    if raw.len() as u64 > MAX_MAPS_BYTES {
+        raw.truncate(MAX_MAPS_BYTES as usize);
+    }
     let text = String::from_utf8_lossy(&raw);
     let mut spans: BTreeMap<String, (u64, u64)> = BTreeMap::new();
     for line in text.lines() {
@@ -728,8 +737,17 @@ fn publish_signal_then_dump(
     let status_ok = write_fd_bytes(report_fd, dump_status);
     let evidence_status = crate::util::crash::write_status_line(signal_ok, report_ok, status_ok);
     let _ = write_fd_bytes(report_fd, evidence_status.as_bytes());
-    let _ = fsync_fd(signal_fd);
-    let _ = fsync_fd(report_fd);
+    let signal_flushed = fsync_fd(signal_fd);
+    let report_flushed = fsync_fd(report_fd);
+    let durability = if signal_flushed && report_flushed {
+        "durability_status=ok\n"
+    } else {
+        "durability_status=failed (fsync did not complete)\n"
+    };
+    // This line is intentionally separate from write_status: the latter
+    // describes write()/dump-status evidence, while this records storage
+    // durability. A failed fsync may still leave the best-effort line visible.
+    let _ = write_fd_bytes(report_fd, durability.as_bytes());
 }
 
 extern "C" fn signal_handler(

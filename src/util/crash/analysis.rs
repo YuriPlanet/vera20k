@@ -153,6 +153,7 @@ fn summarize_directory(dir: &Path) -> Result<String, String> {
                         | "dump_status"
                         | "dump_file"
                         | "write_status"
+                        | "durability_status"
                         | "breadcrumb"
                 ) || line.starts_with("event=native-crash")
                     || line.starts_with("code=")

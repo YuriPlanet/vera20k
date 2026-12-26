@@ -127,7 +127,10 @@ x64 或 arm64 寄存器上下文，同步文件后重命名为
 崩溃路径在信号行、报告事件/面包屑和转储状态都完整写入时，会在 `report.txt`
 末尾记录 `write_status=ok`；任一环节不完整时记录 `write_status=failed (...)`，
 并指明缺失的是信号、报告还是一般崩溃证据。因此转储卡住或阻塞时，信号与报告
-证据已经先写入文件。信号映射为 Windows 异常码（`0xC0000005` 访问冲突、
+证据已经先写入文件。另有一行独立的 `durability_status=ok|failed` 记录最后
+`fsync`/`FlushFileBuffers` 是否完成；它与 `write_status` 分开，因为写入成功
+仍可能未能到达存储（该状态行本身为尽力写入）。信号映射为 Windows 异常码
+（`0xC0000005` 访问冲突、
 `0xC0000006` 页内错误、`0xC000001D` 非法指令、`0xC0000094` 整数除零、
 `0xC0000409` fail-fast）。模板为 Linux/Android 预留 64 KiB 栈区，致命信号到来时
 处理器从页对齐的栈指针起通过 `/proc/self/mem` 读取最多 64 KiB，写入转储的
@@ -233,7 +236,11 @@ stderr；`--quiet` 只抑制该摘要。失败时返回非零退出码、错误�
 不输出任何半截 JSON。导出时先在目标目录旁的临时目录收集内容，再写入同目录的临时
 ZIP 文件，完成后才替换目标文件；失败时只清理临时文件，不会删除或截断已有诊断包。
 导出拒绝符号链接形式的日志目录、日志/会话文件、崩溃目录入口、`replay.txt` 引用
-和 `VERA.INI`。
+和 `VERA.INI`。输入文件通过逐级目录句柄锚定的不跟随链打开，因此导出期间把
+`logs/`、`crashes/` 或 `replays/` 的父目录重命名为符号链接/重解析点也无法把
+读取重定向到别处；暂存文件使用同样的最终句柄检查。Unix 上只预先解析根目录下
+由 root 管理的系统级链接（例如 macOS 的 `/var`、`/tmp`），其他父级符号链接
+仍会被拒绝。
 
 诊断包收集当前运行的实时日志（`ra2.log`，或正在使用的
 `map-picture-<UTC>-<pid>.log`／`capture-<UTC>-<pid>.log`）、其他存在的固定日志流
@@ -241,7 +248,8 @@ ZIP 文件，完成后才替换目标文件；失败时只清理临时文件，�
 `map-picture-*` 与最多 4 条 `capture-*` 日志流（因此独立运行
 `--export-diagnostics` 也会带上最近的辅助与捕获日志）、存在时各自的应急日志、
 最近最多 5 份 `.log.gz` 归档（合计，解压并脱敏为文本；超过 8 MiB 的归档只保留
-最新 8 MiB，并从完整日志行边界开始）、
+最新 8 MiB，并从完整日志行边界开始；压缩输入超过 64 MiB 或解压工作量超过
+64 MiB 时省略）、
 `session.json`/`*-session.json`、
 最近最多 3 个主游戏崩溃目录（当前会话优先）和最多 2 个辅助/捕获崩溃目录（含
 minidump）、环境信息、`VERA.INI` 中选定的图形/音频/
@@ -261,8 +269,10 @@ replay 会被省略并列出在 `README.txt` 中，否则只保留该引用。�
 `--no-dumps` 会省略二进制 minidump 与卡死转储，但仍保留文本
 报告、崩溃目录文件清单，并在 `README.txt` 中注明转储按请求省略。原生崩溃或卡死
 窗口中点击“导出诊断包”使用弹窗预设：在同样上限内同时包含 replay 文件与二进制
-转储。家目录前缀替换为 `~`；`Authorization`/`Bearer` 值、launch
-ticket、relay grant 以及 token/password 字段替换为 `<redacted>`。OS 事件文本仍
+转储。家目录前缀替换为 `~`；URL 用户信息（例如
+`https://user:pass@host/`）以及 `Authorization`/`Basic`/`Bearer`、`launch`
+ticket、relay grant 和 token/password/secret 等疑似凭据值替换为
+`<redacted>`。OS 事件文本仍
 可能包含主机名、地址、进程名或硬件标识；二进制 minidump 按原样复制，分享前请
 检查 `system.txt` 和二进制 minidump。诊断包不会自动上传。
 
@@ -275,7 +285,7 @@ vera20k --crash-summary <崩溃目录 | dmp 文件>
 `--crash-summary` 只读地把本地摘要输出到 stdout；路径不存在、参数错误或转储格式
 损坏时在 stderr 说明并以非零状态退出。传入崩溃目录时，它列出目录文件、`report.txt`
 与 `hang-<n>.txt` 的关键状态行（`status`、`event`、`kind`、`stalled_s`、
-`dump_status`、`write_status` 及崩溃 `code`/`addr`/`tid`），并摘要目录中的每个
+`dump_status`、`write_status`、`durability_status` 及崩溃 `code`/`addr`/`tid`），并摘要目录中的每个
 `.dmp`。传入
 minidump（Windows 或 Unix）时，它不依赖调试器，直接读取 MDMP 头、系统架构、
 异常流、x64 或 arm64 寄存器上下文与模块列表，输出异常码、地址、线程号，
@@ -299,9 +309,10 @@ vera20k --crash-history [--limit N] [--dir <logs/crashes>] [--json]
 `--crash-history` 只读地列出 `logs/crashes/`（或用 `--dir` 指定的目录）中最近的
 崩溃、卡死、panic 与未正常退出会话，默认显示最新 10 条，`--limit` 可取 1–100。
 每条记录给出一行摘要（时间、类型、`event`/`code`/`addr`/`tid`、挂起次数、转储文件
-与大小、运行 ID，存在非 `ok` 的 `write_status` 时也会显示失败原因）以及崩溃目录
-路径；`--json` 输出同样字段的机器可读结果，并包含 `write_status` 字段（未记录时为
-`null`）。卡死记录的 `event` 取自最新的 `hang-<n>.txt`，而不是会话初始的
+与大小、运行 ID，存在非 `ok` 的 `write_status`/`durability_status` 时也会显示
+失败原因）以及崩溃目录路径；`--json` 输出同样字段的机器可读结果，并包含
+`write_status` 与 `durability_status` 字段（未记录时为 `null`）。卡死记录的
+`event` 取自最新的 `hang-<n>.txt`，而不是会话初始的
 `event=running` 或之后的 `clean-exit`。正常退出且没有卡死记录的会话不会列出。
 
 ## 发布符号

@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::{BufReader, Read, Seek, SeekFrom};
+use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
@@ -28,6 +28,10 @@ const MAX_TEXT_FILE_BYTES: u64 = 8 * 1024 * 1024;
 /// one large recording cannot consume the package budget.
 const MAX_REPLAY_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_DUMP_FILE_BYTES: u64 = crate::util::crash::MAX_MINIDUMP_BYTES;
+/// Do not spend an unbounded amount of CPU expanding a user-controlled gzip
+/// archive just to retain its final 8 MiB tail.
+const MAX_GZIP_COMPRESSED_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_GZIP_DECODED_BYTES: usize = 64 * 1024 * 1024;
 const TEXT_TRUNCATION_MARKER: &[u8] = b"\n[diagnostics text truncated]\n";
 const LOG_HEAD_TRUNCATION_MARKER: &[u8] = b"[diagnostics log head truncated]\n";
 const MAX_ENV_VALUE_CHARS: usize = 240;
@@ -297,8 +301,8 @@ fn write_zip_archive_atomic(root: &Path, archive: &Path, files: &[String]) -> Re
 }
 
 fn write_zip_archive(root: &Path, archive: &Path, files: &[String]) -> Result<u64, String> {
-    let file = std::fs::File::create(archive)
-        .map_err(|error| format!("could not create {}: {error}", archive.display()))?;
+    let file = crate::util::file_system::open_regular_write(archive, false, true)
+        .map_err(|error| format!("could not securely create {}: {error}", archive.display()))?;
     let mut zip = zip::ZipWriter::new(file);
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated);
@@ -410,8 +414,16 @@ fn append_tail_truncation_marker(bytes: &mut Vec<u8>) {
 /// Read a live text log without dropping the newest lines. Files above the cap
 /// keep their newest tail on a line boundary and get a head-truncation marker;
 /// files that grow past the cap during the read fall back to the bounded head.
-fn read_log_text(mut file: File, size: u64, max_bytes: u64) -> Result<(Vec<u8>, bool), String> {
+fn read_log_text(mut file: File, _size: u64, max_bytes: u64) -> Result<(Vec<u8>, bool), String> {
+    // Use the already-open handle as the source of truth.  A live logger may
+    // append between metadata() and this call; seeking End keeps the tail
+    // aligned to the newest bytes instead of an earlier directory-entry size.
+    let size = file
+        .seek(SeekFrom::End(0))
+        .map_err(|error| format!("could not seek live log end: {error}"))?;
     if size <= max_bytes {
+        file.seek(SeekFrom::Start(0))
+            .map_err(|error| format!("could not rewind live log: {error}"))?;
         let (mut bytes, truncated) = read_file_bounded(file, max_bytes)?;
         if truncated {
             append_tail_truncation_marker(&mut bytes);
@@ -476,6 +488,10 @@ impl PackageWriter {
         relative == "README.txt" || self.bytes.saturating_add(size) <= self.limit
     }
 
+    fn remaining_payload(&self) -> u64 {
+        self.limit.saturating_sub(self.bytes)
+    }
+
     fn note_omitted(&mut self, relative: &str, size: u64) {
         self.omitted_count += 1;
         if self.omitted.len() < MAX_OMITTED_ENTRIES {
@@ -493,7 +509,17 @@ impl PackageWriter {
             std::fs::create_dir_all(parent)
                 .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
         }
-        std::fs::write(&path, bytes)
+        let mut file = crate::util::file_system::open_regular_write(&path, false, true)
+            .or_else(|error| {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    crate::util::file_system::create_new_regular(&path, false)
+                } else {
+                    Err(error)
+                }
+            })
+            .map_err(|error| format!("could not securely write {}: {error}", path.display()))?;
+        file.write_all(bytes)
+            .and_then(|()| file.flush())
             .map_err(|error| format!("could not write {}: {error}", path.display()))?;
         let normalized = relative.replace('\\', "/");
         let size = bytes.len() as u64;
@@ -690,6 +716,19 @@ fn collect_logs(
             continue;
         };
         let output_name = name.strip_suffix(".gz").unwrap_or(name);
+        let relative = format!("logs/{output_name}");
+        let compressed_size = std::fs::symlink_metadata(&archive)
+            .ok()
+            .map(|metadata| metadata.len())
+            .unwrap_or(MAX_GZIP_COMPRESSED_BYTES.saturating_add(1));
+        if writer.remaining_payload() == 0 {
+            writer.note_omitted(&relative, compressed_size);
+            continue;
+        }
+        if compressed_size > MAX_GZIP_COMPRESSED_BYTES {
+            writer.note_omitted(&relative, compressed_size);
+            continue;
+        }
         match read_gzip_text(&archive) {
             Some(text) => writer.write_text(&format!("logs/{output_name}"), &text)?,
             None => {
@@ -714,16 +753,32 @@ fn read_gzip_text(path: &Path) -> Option<String> {
 /// it is cut after the live log crosses the rollover threshold; dropping the
 /// whole archive would discard the most useful recent lines.
 fn read_gzip_text_tail(path: &Path, limit: usize) -> Option<String> {
+    read_gzip_text_tail_with_work_limit(path, limit, MAX_GZIP_DECODED_BYTES)
+}
+
+fn read_gzip_text_tail_with_work_limit(
+    path: &Path,
+    limit: usize,
+    max_decoded_bytes: usize,
+) -> Option<String> {
     let file = crate::util::file_system::regular_file(path).ok()?;
+    if file.metadata().ok()?.len() > MAX_GZIP_COMPRESSED_BYTES {
+        return None;
+    }
     let mut decoder = GzDecoder::new(BufReader::new(file));
     let mut chunks: VecDeque<Vec<u8>> = VecDeque::new();
     let mut total = 0usize;
+    let mut decoded_total = 0usize;
     let mut dropped_last = None;
     let mut buffer = vec![0u8; 64 * 1024];
     loop {
         let read = decoder.read(&mut buffer).ok()?;
         if read == 0 {
             break;
+        }
+        decoded_total = decoded_total.saturating_add(read);
+        if decoded_total > max_decoded_bytes {
+            return None;
         }
         chunks.push_back(buffer[..read].to_vec());
         total += read;
@@ -1061,9 +1116,6 @@ fn find_vera_ini(log_dir: &Path) -> Option<PathBuf> {
         candidates.push(parent.join("VERA.INI"));
     }
     candidates.push(log_dir.join("VERA.INI"));
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("VERA.INI"));
-    }
     candidates
         .into_iter()
         .find(|path| is_non_symlink_file(path))
@@ -1084,6 +1136,40 @@ fn settings_summary(log_dir: &Path) -> String {
 
 /// Keep only diagnostic graphics/audio/network fields from VERA.INI. Account
 /// names, handles, paths and any token-like keys are left out entirely.
+fn redact_setting_value(value: &str) -> String {
+    let lower = value.to_ascii_lowercase();
+    for marker in [
+        "bearer ",
+        "basic ",
+        "authorization:",
+        "access_token=",
+        "refresh_token=",
+        "password=",
+        "secret=",
+        "token=",
+        "grant=",
+    ] {
+        if lower.contains(marker) {
+            return "<redacted>".to_owned();
+        }
+    }
+    if let Some(scheme_end) = lower.find("://") {
+        let authority_start = scheme_end + 3;
+        let authority_end = value[authority_start..]
+            .find(['/', '?', '#'])
+            .map_or(value.len(), |offset| authority_start + offset);
+        if let Some(at) = value[authority_start..authority_end].find('@') {
+            let at = authority_start + at;
+            return format!(
+                "{}<redacted>@{}",
+                &value[..authority_start],
+                &value[at + 1..]
+            );
+        }
+    }
+    value.to_owned()
+}
+
 pub(crate) fn summarize_settings(ini: &str) -> String {
     const ALLOWED_SECTIONS: &[&str] =
         &["video", "graphics", "render", "display", "audio", "network"];
@@ -1126,7 +1212,7 @@ pub(crate) fn summarize_settings(ini: &str) -> String {
         if key.is_empty() || SECRET_WORDS.iter().any(|word| lower_key.contains(word)) {
             continue;
         }
-        let value = value.trim();
+        let value = redact_setting_value(value.trim());
         out.push_str(&format!("[{section}] {key}={value}\n"));
         count += 1;
     }
@@ -1171,11 +1257,12 @@ fn package_readme(
          Live .log files larger than {text_mib} MiB keep their newest {text_mib} MiB tail\n\
          (preceded by a `[diagnostics log head truncated]` marker); other text files larger\n\
          than {text_mib} MiB keep their first {text_mib} MiB followed by `[diagnostics text truncated]`.\n\
-         Gzip log archives larger than {text_mib} MiB are included as their newest {text_mib} MiB of text.\n\
-          Privacy: home-directory prefixes are replaced with ~; Authorization/Bearer values,\n\
-          launch tickets, relay grants and token/password fields are replaced with <redacted>.\n\
-          OS system-event text may still contain hostnames, addresses, process names or hardware\n\
-          identifiers; review system.txt before sharing the archive.\n\
+          Gzip log archives larger than {text_mib} MiB are included as their newest {text_mib} MiB of text;\n\
+         compressed archives over 64 MiB or over 64 MiB of decoded work are omitted.\n\
+         Privacy: home-directory prefixes are replaced with ~; Authorization/Bearer values,\n\
+         launch tickets, relay grants and token/password fields are replaced with <redacted>.\n\
+         OS system-event text may still contain hostnames, addresses, process names or hardware\n\
+         identifiers; review system.txt before sharing the archive.\n\
          VERA.INI is not copied whole: only selected graphics/audio/network fields are kept.\n\
          {dump_note}\n\
          Nothing is uploaded automatically.\n",
@@ -1832,7 +1919,7 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
 [Audio]\nSoundVolume=0.735\nDeviceName=Speakers\n\
 [Video]\nRenderer=vulkan\nVSync=1\nResolutionWidth=1920\n\
 [Paths]\nGameDir={HOME}\\game\n\
-[Network]\nRelayPort=8055\nToken=secret\n"
+[Network]\nRelayPort=8055\nToken=secret\nEndpoint=https://alice:secret@example.test/api\nNote=authorization: Bearer hidden\n"
         );
         let summary = summarize_settings(&ini);
         assert!(summary.contains("[audio] SoundVolume=0.735"));
@@ -1844,6 +1931,9 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         assert!(!summary.contains("GameDir"));
         assert!(!summary.contains("Token"));
         assert!(!summary.contains("DeviceName"));
+        assert!(!summary.contains("alice:secret"));
+        assert!(!summary.contains("hidden"));
+        assert!(summary.contains("Endpoint=https://<redacted>@example.test/api"));
     }
 
     #[test]
@@ -2689,6 +2779,31 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
             read_gzip_text_tail(&midline, 10).as_deref(),
             Some("line-2\n"),
             "a cut inside a line drops only that partial line"
+        );
+    }
+
+    #[test]
+    fn gzip_tail_bounds_total_decoded_work_not_only_kept_tail() {
+        use std::io::Write;
+        let temp = tempfile::tempdir().expect("temp dir");
+        let archive = temp.path().join("bomb.log.gz");
+        let mut encoder = flate2::write::GzEncoder::new(
+            std::fs::File::create(&archive).unwrap(),
+            flate2::Compression::fast(),
+        );
+        let block = vec![b'a'; 64 * 1024];
+        for _ in 0..8 {
+            encoder.write_all(&block).unwrap();
+        }
+        encoder.finish().unwrap();
+        assert_eq!(
+            read_gzip_text_tail_with_work_limit(&archive, 1024, 128 * 1024),
+            None,
+            "decoded work beyond the cap must be rejected even when the kept tail stays small"
+        );
+        assert!(
+            read_gzip_text_tail_with_work_limit(&archive, 1024, 512 * 1024).is_some(),
+            "a stream at the decoded work cap remains readable"
         );
     }
 
