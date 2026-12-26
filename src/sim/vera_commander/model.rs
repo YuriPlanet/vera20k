@@ -134,7 +134,6 @@ pub(crate) struct Profile {
     pub factory: Option<FactoryType>,
     /// The kind of a building: a naval yard.
     pub naval_factory: bool,
-    pub cash_site: bool,
     pub capturable_tech: bool,
     /// A building that takes in ore ([`is_refinery`]).
     pub refinery: bool,
@@ -147,6 +146,7 @@ pub(crate) struct Profile {
     pub powered: bool,
     /// A bridge repair hut (`BridgeRepairHut=`): an engineer that enters it
     /// mends its broken bridge.
+    pub cash_site: bool,
     pub bridge_hut: bool,
     /// The damage one shot deals of its weapon that hits the ground with a
     /// warhead that breaks walls (`Wall=`): a shot at a bridge's deck breaks
@@ -535,10 +535,6 @@ impl Profile {
             zone: object.movement_zone,
             factory: object.factory_type(),
             naval_factory: object.category == ObjectCategory::Building && object.naval,
-            cash_site: object.category == ObjectCategory::Building
-                && object.needs_engineer
-                && object.produce_cash_amount > 0
-                && object.produce_cash_delay > 0,
             capturable_tech: object.category == ObjectCategory::Building
                 && object.capturable
                 && object.needs_engineer,
@@ -546,6 +542,10 @@ impl Profile {
             mobile_refinery: object.category == ObjectCategory::Building
                 && is_refinery(rules, object)
                 && object.undeploys_into.is_some(),
+            cash_site: object.category == ObjectCategory::Building
+                && object.needs_engineer
+                && object.produce_cash_amount > 0
+                && object.produce_cash_delay > 0,
             bridge_hut: object.bridge_repair_hut,
             bridge_blow: 0,
             power: if object.category == ObjectCategory::Building {
