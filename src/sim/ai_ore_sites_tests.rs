@@ -16,7 +16,7 @@ fn ore_rules() -> RuleSet {
         "[AI]\nBuildConst=GACNST\nBuildRefinery=GAREFN\nBuildWeapons=GAWEAP\nAIBaseSpacing=1\n\
          [Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
-         [BuildingTypes]\n0=GACNST\n1=GAREFN\n2=GAWEAP\n\
+         [BuildingTypes]\n0=GACNST\n1=GAREFN\n2=GAWEAP\n3=OIL\n4=OUTPOST\n[OUTPOST]\nStrength=1000\nBaseNormal=yes\nNeedsEngineer=yes\nUnitRepair=yes\nFoundation=2x2\n[OIL]\nStrength=1000\nBaseNormal=yes\nNeedsEngineer=yes\nProduceCashAmount=20\nFoundation=2x2\n\
          [GACNST]\nStrength=1000\nCost=3000\nSight=8\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\nFoundation=3x3\n\
          [GAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=GACNST\nRefinery=yes\nAIBuildThis=yes\nTechLevel=1\nFoundation=3x3\n\
          [GAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=GACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\nFoundation=3x3\n{}",
@@ -238,4 +238,44 @@ fn overlapping_yard_on_different_elevation_does_not_block_lower_yard() {
         "refinery {:?} goes by the low-ground ore field {field:?}",
         middle(site)
     );
+}
+
+#[test]
+fn an_owned_derrick_opens_a_field_beyond_the_construction_yard() {
+    let rules = ore_rules();
+    let field = (54, 32);
+    let (mut sim, owner) = ore_arena(&rules, AiProfile::Adaptive, &[field]);
+    assert!(ore_site(&sim, &rules, owner).is_none());
+    sim.spawn_object("OIL", "Russians", 47, 32, 0, &rules).unwrap();
+    let site = ore_site(&sim, &rules, owner).unwrap();
+    assert!(distance_sq(middle(site), field) <= 7 * 7);
+}
+
+#[test]
+fn a_distant_tech_repair_outpost_can_host_a_refinery() {
+    let rules = ore_rules();
+    let (mut sim, owner) = ore_arena(&rules, AiProfile::Adaptive, &[(54, 32)]);
+    sim.spawn_object("OUTPOST", "Russians", 47, 32, 0, &rules).unwrap();
+    assert!(ore_site(&sim, &rules, owner).is_some());
+}
+
+#[test]
+fn an_outpost_covering_one_field_does_not_cancel_a_separate_expansion() {
+    use crate::sim::commander_bridge::{refinery_field_site, refinery_serves_ore};
+    let rules = ore_rules();
+    let nearby = (45, 33);
+    let remote = (60, 32);
+    let (mut sim, owner) = ore_arena(&rules, AiProfile::Adaptive, &[nearby, remote]);
+    sim.spawn_object("OUTPOST", "Russians", 45, 29, 0, &rules).unwrap();
+    let mut centers = Vec::new();
+    refinery_field_site(
+        &sim, &rules, owner, rules.object("GAREFN").unwrap(), super::SITE_MIN_VALUE,
+        Some(&mut centers),
+    )
+    .unwrap();
+    assert!(refinery_serves_ore(&centers, nearby));
+    assert!(!refinery_serves_ore(&centers, remote));
+    assert!(refinery_serves_ore(&[(50, 32)], (57, 32)));
+    assert!(!refinery_serves_ore(&[(50, 32)], (58, 32)));
+    assert!(!refinery_serves_ore(&[(50, 32)], remote));
 }

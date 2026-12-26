@@ -3000,6 +3000,7 @@ pub(crate) fn refinery_ore_site(
         owner,
         ty,
         min_value,
+        None,
     )
     .map(|(site, _)| site)
 }
@@ -3023,6 +3024,7 @@ pub(crate) fn refinery_ore_site_and_value(
     owner: InternedId,
     ty: &ObjectType,
     min_value: i64,
+    mut field_centers: Option<&mut Vec<(u16, u16)>>,
 ) -> Option<((i16, i16), i64)> {
     use crate::sim::ai_ore_sites::{OreSites, OreWorld};
     if !ty.refinery || ty.undeploys_into.is_some() || ty.naval {
@@ -3114,16 +3116,22 @@ pub(crate) fn refinery_ore_site_and_value(
         ty,
     };
     let walls = crate::sim::ai_tech_sites::ring_walls(&test);
-    candidates.into_iter().find_map(|candidate| {
-        test.admits_cached(
+    // Normal placement stops on the first match. Expansion planning
+    // needs every field covered by an admitted candidate in this scan.
+    let mut first = None;
+    for candidate in candidates {
+        let Some(site) = test.admits_cached(
             candidate.site.0,
             candidate.site.1,
             candidate.yard_level,
             Some(&providers),
             walls.as_ref(),
-        )
-        .map(|site| (site, candidate.value))
-    })
+        ) else { continue };
+        first.get_or_insert((site, candidate.value));
+        let Some(centers) = field_centers.as_deref_mut() else { break };
+        centers.push(crate::sim::ai_ore_sites::middle((site.0 as u16, site.1 as u16), ty));
+    }
+    first
 }
 
 /// Cells past an enemy ship's longest reach that a factory site keeps
