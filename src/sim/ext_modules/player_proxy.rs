@@ -310,7 +310,7 @@ pub struct Copilot {
     manual_actors: BTreeSet<u64>,
     manual_domains: BTreeSet<Domain>,
     staged: VecDeque<Staged>,
-    beacons: std::collections::BTreeMap<u64, Beacon>,
+    beacon: Option<Beacon>,
     next_beacon: u64,
     revoked: bool,
 }
@@ -321,7 +321,7 @@ impl Copilot {
             generation: 1, next_sequence: 0, grant: Grant::default(),
             active: Permissions::NONE, selected: BTreeSet::new(),
             manual_actors: BTreeSet::new(), manual_domains: BTreeSet::new(),
-            staged: VecDeque::new(), beacons: Default::default(), next_beacon: 0, revoked: false })
+            staged: VecDeque::new(), beacon: None, next_beacon: 0, revoked: false })
     }
 
     pub(super) fn advance_generation(&mut self) -> Result<(), Refusal> {
@@ -545,33 +545,15 @@ pub enum ObservationFailure {
     Status(vera20k_wasm_ext::Status),
 }
 
-const MAX_BEACONS: usize = 64;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BeaconKind { Attack, ExpandClaim, AssistProtect }
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BeaconTarget {
-    Entity(u64),
-    Cell(u16, u16),
-    Region { x: u16, y: u16, width: u16, height: u16 },
-}
-
+/// The cell the player marked for the Copilot: a local wish, which only the
+/// guest turns into orders. `copilot_intents` lists it as an `AssistProtect`
+/// beacon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Beacon {
-    pub kind: BeaconKind,
-    pub target: BeaconTarget,
-    /// Local user intent priority, not a simulation scheduling priority.
-    pub priority: u8,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BeaconView {
     pub id: u64,
-    pub kind: BeaconKind,
+    pub cell: (u16, u16),
+    /// 0 to 100.
     pub priority: u8,
-    /// Hidden, gone or invalid target yields None, never a live position.
-    pub target: Option<BeaconTarget>,
 }
 
 impl Copilot {
@@ -599,7 +581,6 @@ impl Copilot {
         ->Result<std::sync::Arc<super::snapshot_view::SeatSnapshot>,ObservationFailure> {
         use vera20k_wasm_ext_abi::copilot_intents_v1 as w;
         let mut image=self.observe(sim,rules)?;
-        let views=self.beacon_views(sim,rules).map_err(ObservationFailure::Refused)?;
         let mut actors=Vec::new();
         for row in image.objects() {
             let Ok(actor)=u64::try_from(row.reference) else {continue;};
@@ -609,28 +590,21 @@ impl Copilot {
                 actors.push(actor);
             }
         }
-        let mut bytes=Vec::with_capacity(w::HEADER_BYTES+views.len()*w::ROW_BYTES+actors.len()*8);
+        let mut bytes=Vec::with_capacity(w::HEADER_BYTES+w::ROW_BYTES+actors.len()*8);
         bytes.extend(w::VERSION.to_le_bytes());
         bytes.extend(image.frame().to_le_bytes());
         bytes.extend(self.generation.to_le_bytes());
         bytes.extend(u32::from(self.active.0).to_le_bytes());
-        bytes.extend((views.len() as u32).to_le_bytes());
+        bytes.extend(u32::from(self.beacon.is_some()).to_le_bytes());
         bytes.extend((actors.len() as u32).to_le_bytes());
         bytes.extend(0u32.to_le_bytes());
-        for view in views {
-            bytes.extend(view.id.to_le_bytes());
-            let kind=match view.kind { BeaconKind::Attack=>1u32,BeaconKind::ExpandClaim=>2,BeaconKind::AssistProtect=>3 };
-            bytes.extend(kind.to_le_bytes());
-            bytes.extend(u32::from(view.priority).to_le_bytes());
-            let (target,payload)=match view.target {
-                None=>(0u32,0u64),
-                Some(BeaconTarget::Entity(id))=>(1,id),
-                Some(BeaconTarget::Cell(x,y))=>(2,super::cell_ref(x,y) as u64),
-                Some(BeaconTarget::Region{x,y,width,height})=>(3,u64::from(x)|(u64::from(y)<<16)|(u64::from(width)<<32)|(u64::from(height)<<48)),
-            };
-            bytes.extend(target.to_le_bytes());
+        if let Some(Beacon { id, cell: (x, y), priority }) = self.beacon {
+            bytes.extend(id.to_le_bytes());
+            bytes.extend(3u32.to_le_bytes()); // AssistProtect
+            bytes.extend(u32::from(priority).to_le_bytes());
+            bytes.extend(2u32.to_le_bytes()); // a cell
             bytes.extend(0u32.to_le_bytes());
-            bytes.extend(payload.to_le_bytes());
+            bytes.extend((super::cell_ref(x, y) as u64).to_le_bytes());
         }
         for actor in actors {bytes.extend(actor.to_le_bytes());}
         super::snapshot_view::SeatSnapshot::attach_intents(&mut image,self.generation,bytes)
@@ -638,57 +612,26 @@ impl Copilot {
         Ok(image)
     }
 
-    fn valid_target(&self, sim: &Simulation, rules: &RuleSet, target: BeaconTarget) -> bool {
-        let cell = |x, y| sim.resolved_terrain().is_some_and(|grid| grid.cell(x, y).is_some());
-        match target {
-            BeaconTarget::Entity(id) => self.authority.visible_entity(sim, rules, id),
-            BeaconTarget::Cell(x, y) => cell(x, y),
-            BeaconTarget::Region { x, y, width, height } => {
-                width != 0 && height != 0
-                    && x.checked_add(width - 1).zip(y.checked_add(height - 1))
-                        .is_some_and(|(end_x, end_y)| cell(x, y) && cell(end_x, end_y))
-            }
+    /// Marks a cell of the map, or moves the mark there. A new mark gets an
+    /// ID of its own; proposals that did not see the change are refused.
+    pub fn mark(&mut self, sim: &Simulation, cell: (u16, u16), priority: u8) -> Result<Beacon, Refusal> {
+        self.check_local(sim)?;
+        if priority > 100 { return Err(Refusal::Unsupported); }
+        if sim.resolved_terrain().is_none_or(|grid| grid.cell(cell.0, cell.1).is_none()) {
+            return Err(Refusal::GoneOrForeign);
         }
-    }
-
-    fn validate_beacon(&self, sim: &Simulation, rules: &RuleSet, beacon: Beacon) -> Result<(), Refusal> {
-        self.check_local(sim)?;
-        if beacon.priority > 100 { return Err(Refusal::Unsupported); }
-        if !self.valid_target(sim, rules, beacon.target) { return Err(Refusal::GoneOrForeign); }
-        Ok(())
-    }
-
-    /// Stable per-match intent ID, separate from world entity IDs.
-    /// The host does not translate these intentions into tactical orders.
-    pub fn create_beacon(&mut self, sim: &Simulation, rules: &RuleSet, beacon: Beacon) -> Result<u64, Refusal> {
-        self.validate_beacon(sim, rules, beacon)?;
-        if self.beacons.len() >= MAX_BEACONS { return Err(Refusal::Capacity); }
-        let id = self.next_beacon.checked_add(1).ok_or(Refusal::Capacity)?;
         self.advance_generation()?;
+        let id = self.beacon.map_or(self.next_beacon + 1, |beacon| beacon.id);
         self.next_beacon = id;
-        self.beacons.insert(id, beacon);
-        Ok(id)
+        Ok(*self.beacon.insert(Beacon { id, cell, priority }))
     }
 
-    pub fn update_beacon(&mut self, sim: &Simulation, rules: &RuleSet, id: u64, beacon: Beacon) -> Result<(), Refusal> {
-        self.validate_beacon(sim, rules, beacon)?;
-        if !self.beacons.contains_key(&id) {return Err(Refusal::GoneOrForeign);}
+    pub fn beacon(&self) -> Option<Beacon> { self.beacon }
+
+    pub fn clear_beacon(&mut self) -> Result<(), Refusal> {
         self.advance_generation()?;
-        self.beacons.insert(id,beacon);
+        self.beacon = None;
         Ok(())
-    }
-
-    pub fn cancel_beacon(&mut self, id: u64) -> bool {
-        if !self.beacons.contains_key(&id) || self.advance_generation().is_err() {return false;}
-        self.beacons.remove(&id).is_some()
-    }
-
-    pub fn beacon_views(&self, sim: &Simulation, rules: &RuleSet) -> Result<Vec<BeaconView>, Refusal> {
-        self.check_local(sim)?;
-        Ok(self.beacons.iter().map(|(&id, beacon)| BeaconView {
-            id, kind: beacon.kind, priority: beacon.priority,
-            target: self.valid_target(sim, rules, beacon.target).then_some(beacon.target),
-        }).collect())
     }
 }
 
@@ -711,13 +654,13 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn edit_intent(&mut self,sim:&Simulation,rules:&RuleSet,edit:PlayerEdit)->Result<String,String> {
+    pub fn edit_intent(&mut self,sim:&Simulation,edit:PlayerEdit)->Result<String,String> {
         #[cfg(any(target_os="linux",target_os="windows",target_os="macos"))]
         {
-            self.worker.as_mut().ok_or("Enable Copilot first")?.edit_intent(sim,rules,edit)
+            self.worker.as_mut().ok_or("Enable Copilot first")?.edit_intent(sim,edit)
         }
         #[cfg(not(any(target_os="linux",target_os="windows",target_os="macos")))]
-        {let _=(sim,rules,edit);Err("Copilot requires desktop runtime".into())}
+        {let _=(sim,edit);Err("Copilot requires desktop runtime".into())}
     }
 
     pub fn active(&self) -> bool {

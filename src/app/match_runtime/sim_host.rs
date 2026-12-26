@@ -79,7 +79,7 @@ pub enum CopilotEdit {
     SetCell(u16,u16), CyclePriority, Clear, Pause, All, Only(std::collections::BTreeSet<u64>),
 }
 pub trait CopilotDriver: Send {
-    fn edit_intent(&mut self,_sim:&crate::sim::world::Simulation,_rules:&crate::rules::ruleset::RuleSet,
+    fn edit_intent(&mut self,_sim:&crate::sim::world::Simulation,
         _edit:CopilotEdit)->Result<String,String> {Err("Copilot intent editing unavailable".into())}
     fn active(&self) -> bool;
     fn start(&mut self, sim: &crate::sim::world::Simulation) -> Result<String, String>;
@@ -724,7 +724,7 @@ impl SimHost {
         self.reclaim(true);
         let rt=self.runtime.as_ref().ok_or("No live match")?;
         self.copilot.driver.as_mut().ok_or("No Copilot driver")?
-            .edit_intent(&rt.simulation,&rt.resources.rules,edit)
+            .edit_intent(&rt.simulation,edit)
     }
 
     pub fn stop_copilot(&mut self) { self.copilot.stop(); }
@@ -1125,7 +1125,7 @@ mod tests {
         struct Probe { active: bool, manual: Arc<AtomicBool>, stops: Arc<AtomicUsize> }
         impl CopilotDriver for Probe {
             fn active(&self) -> bool { self.active }
-            fn edit_intent(&mut self,_:&Simulation,_:&crate::rules::ruleset::RuleSet,
+            fn edit_intent(&mut self,_:&Simulation,
                 edit:CopilotEdit)->Result<String,String> {
                 assert!(self.active);
                 assert!(matches!(edit,CopilotEdit::SetCell(12,10)));

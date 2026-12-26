@@ -2015,11 +2015,11 @@ fn handle_dev_hotkey_pressed(
 struct WasmCopilot(crate::sim::ext_modules::player_proxy::Session);
 impl crate::app::match_runtime::sim_host::CopilotDriver for WasmCopilot {
     fn active(&self) -> bool { self.0.active() }
-    fn edit_intent(&mut self,sim:&crate::sim::world::Simulation,rules:&crate::rules::ruleset::RuleSet,
+    fn edit_intent(&mut self,sim:&crate::sim::world::Simulation,
         edit:crate::app::match_runtime::sim_host::CopilotEdit)->Result<String,String> {
         use crate::app::match_runtime::sim_host::CopilotEdit as E;
         use crate::sim::ext_modules::player_proxy::PlayerEdit as P;
-        self.0.edit_intent(sim,rules,match edit {
+        self.0.edit_intent(sim,match edit {
             E::SetCell(x,y)=>P::SetCell(x,y),E::CyclePriority=>P::CyclePriority,E::Clear=>P::Clear,
             E::Pause=>P::Pause,E::All=>P::All,E::Only(ids)=>P::Only(ids),
         })

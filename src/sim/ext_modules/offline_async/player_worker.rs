@@ -6,7 +6,6 @@ use crate::sim::ext_modules::player_proxy::{Admission, Copilot, ForceScope, Gran
 use std::collections::BTreeSet;
 use crate::sim::ext_modules::bridge_policy::BridgeProfile;
 use vera20k_net::net::live_commands::{LiveCommandSession, automation::AuthorityLease};
-use crate::sim::ext_modules::player_proxy::{Beacon,BeaconView};
 
 /// The one order in flight. Offline it executes in the frame that queued it;
 /// on a LAN it takes the ordinary player command stream, which gives it a
@@ -61,8 +60,6 @@ pub struct PlayerWorker {
     lease: Option<AuthorityLease>,
     allowed_ceiling:Permissions,
     stale_grant_refused:u64,
-    ui_beacon:Option<(u64,Beacon)>,
-    last_beacon_views:Vec<BeaconView>,
     external_profile:Option<BridgeProfile>,
 }
 
@@ -135,7 +132,7 @@ impl PlayerWorker {
     fn with_controller(sim:&Simulation,worker:Controller,pilot:Copilot,allowed:Permissions,
         lease:Option<AuthorityLease>)->Self {
         Self { worker, pilot, selected: BTreeSet::new(), observation_floor: sim.session().binary_frame(),
-            pending: None, applied: 0, refused: 0, indeterminate: 0, manual_barriers: 0, lease, allowed_ceiling:allowed, stale_grant_refused:0, ui_beacon:None, last_beacon_views:Vec::new(), external_profile:None }
+            pending: None, applied: 0, refused: 0, indeterminate: 0, manual_barriers: 0, lease, allowed_ceiling:allowed, stale_grant_refused:0, external_profile:None }
     }
 
     pub fn stop(self) -> Retiring {
@@ -174,24 +171,12 @@ impl PlayerWorker {
         // generation, not the mutable current value, travels with proposals.
         self.worker.last_capture_attempt=None;
     }
-    pub fn create_beacon(&mut self,sim:&Simulation,rules:&RuleSet,beacon:Beacon)->Result<u64,String> {
+    /// Marks a cell for the guest, or moves the mark there.
+    pub fn mark(&mut self, sim: &Simulation, cell: (u16, u16), priority: u8) -> Result<String, String> {
         self.editable(sim)?;
-        let id=self.pilot.create_beacon(sim,rules,beacon).map_err(|e|format!("Beacon: {e:?}"))?;
-        self.changed(); Ok(id)
-    }
-    pub fn update_beacon(&mut self,sim:&Simulation,rules:&RuleSet,id:u64,beacon:Beacon)->Result<(),String> {
-        self.editable(sim)?;
-        self.pilot.update_beacon(sim,rules,id,beacon).map_err(|e|format!("Beacon: {e:?}"))?;
-        self.changed(); Ok(())
-    }
-    pub fn cancel_beacon(&mut self,sim:&Simulation,id:u64)->Result<(),String> {
-        self.editable(sim)?;
-        if !self.pilot.cancel_beacon(id) {return Err("Beacon unavailable".into());}
-        self.changed(); Ok(())
-    }
-    pub fn beacon_views(&self,sim:&Simulation,rules:&RuleSet)->Result<Vec<BeaconView>,String> {
-        self.editable(sim)?;
-        self.pilot.beacon_views(sim,rules).map_err(|e|format!("Beacon: {e:?}"))
+        let mark = self.pilot.mark(sim, cell, priority).map_err(|e| format!("Beacon: {e:?}"))?;
+        self.changed();
+        Ok(format!("Beacon {}: ({},{}), priority {}", mark.id, cell.0, cell.1, priority))
     }
     /// Explicit player action. Scope can only narrow the original ceiling.
     /// LAN still filters every native proposal to Move; no local mutation
@@ -224,27 +209,20 @@ impl PlayerWorker {
         self.delegate(sim,ForceScope::AllOwned,self.allowed_ceiling)
     }
 
-    pub fn edit_intent(&mut self,sim:&Simulation,rules:&RuleSet,edit:crate::sim::ext_modules::player_proxy::PlayerEdit)->Result<String,String> {
-        use crate::sim::ext_modules::player_proxy::{PlayerEdit,BeaconKind,BeaconTarget};
+    pub fn edit_intent(&mut self,sim:&Simulation,edit:crate::sim::ext_modules::player_proxy::PlayerEdit)->Result<String,String> {
+        use crate::sim::ext_modules::player_proxy::PlayerEdit;
         self.editable(sim)?;
+        let marked = self.pilot.beacon();
         match edit {
-            PlayerEdit::SetCell(x,y)=>{
-                let beacon=Beacon{kind:BeaconKind::AssistProtect,target:BeaconTarget::Cell(x,y),
-                    priority:self.ui_beacon.map_or(50,|(_,b)|b.priority)};
-                let id=if let Some((id,_))=self.ui_beacon { self.update_beacon(sim,rules,id,beacon)?;id }
-                    else { self.create_beacon(sim,rules,beacon)? };
-                self.ui_beacon=Some((id,beacon)); Ok(format!("Beacon {id}: ({x},{y}), priority {}",beacon.priority))
-            }
+            PlayerEdit::SetCell(x,y)=>self.mark(sim,(x,y),marked.map_or(50,|mark|mark.priority)),
             PlayerEdit::CyclePriority=>{
-                let (id,mut beacon)=self.ui_beacon.ok_or("No local beacon")?;
-                beacon.priority=if beacon.priority>=100 {25}else{beacon.priority+25};
-                self.update_beacon(sim,rules,id,beacon)?;
-                self.ui_beacon=Some((id,beacon));Ok(format!("Beacon {id}: priority {}",beacon.priority))
+                let mark=marked.ok_or("No local beacon")?;
+                self.mark(sim,mark.cell,if mark.priority>=100 {25} else {mark.priority+25})
             }
             PlayerEdit::Clear=>{
-                let (id,_)=self.ui_beacon.ok_or("No local beacon")?;
-                self.cancel_beacon(sim,id)?;
-                self.ui_beacon=None;Ok("Beacon cleared".into())
+                marked.ok_or("No local beacon")?;
+                self.pilot.clear_beacon().map_err(|e|format!("Beacon: {e:?}"))?;
+                self.changed();Ok("Beacon cleared".into())
             }
             PlayerEdit::Pause=>{self.pause_delegation(sim)?;Ok("Copilot delegation paused; manual control".into())}
             PlayerEdit::All=>{self.delegate_all(sim)?;Ok("Copilot: approved domains regranted; selected units still manual".into())}
@@ -288,14 +266,6 @@ impl PlayerWorker {
             return Err(format!("Copilot worker stopped: {reason:?}"));
         }
         let frame = sim.session().binary_frame();
-        // Entity intent may become hidden or gone without a UI edit.
-        // Invalidate older callback observations before native admission.
-        let current_views=self.pilot.beacon_views(sim,rules).map_err(|e|format!("Beacon: {e:?}"))?;
-        if current_views!=self.last_beacon_views {
-            self.pilot.advance_generation().map_err(|e|format!("Grant: {e:?}"))?;
-            self.last_beacon_views=current_views;
-            self.changed();
-        }
         // What the player has queued: neither another house's orders nor the
         // Copilot's own one, which waits out the network delay in this queue.
         let mut pending = sim.pending_command_snapshot();
