@@ -58,7 +58,7 @@ pub(super) fn pull_back(
         .army()
         .filter_map(|u| {
             let p = profiles.get(u.type_id)?;
-            if u.hp >= p.hp
+            if orders.held(u.id) || u.hp >= p.hp
                 || p.organic
                 || u.invulnerable
                 || p.airport_bound
