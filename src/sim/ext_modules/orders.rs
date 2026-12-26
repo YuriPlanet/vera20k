@@ -125,6 +125,7 @@ use crate::sim::command::{
 };
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ExtModules;
+use crate::sim::ext_state::claims::DomainClaims;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
@@ -210,30 +211,49 @@ const fn plans(kind: i32) -> bool {
     matches!(kind, PLAN_WAYPOINT..=PLAN_COMMIT)
 }
 
+/// The same house authority applies when accepting an order and when
+/// draining it. Domain claims describe native AI decisions that yield;
+/// they do not grant a guest another seat or revoke a live seat by themselves.
+fn order_house_allowed(
+    houses: &Houses,
+    claims: &DomainClaims,
+    source: ModuleSource,
+    index: usize,
+) -> bool {
+    let Some(&owner) = houses.order().get(index) else {
+        return false;
+    };
+    let Some(state) = houses.get(&owner) else {
+        return false;
+    };
+    // Use lockstep house state, not the current client's local house.
+    if state.is_human() || state.player_control() || state.is_defeated() {
+        return false;
+    }
+    match source {
+        ModuleSource::Bot(seat) => claims.bot_house(seat) == Some(index),
+        _ => !claims.is_bot_house(index),
+    }
+}
+
 impl Host<'_, '_> {
     /// `order`: checks and queues one order.
     pub(super) fn queue_order(&mut self, house: i64, order: &Order) -> Result<Status, Invalid> {
         let Some(owner) = self.reader().house(house)? else {
             return Err(Invalid(format!("{house:#x} names no house")));
         };
-        let Some(state) = self.sim.houses().get(&owner) else {
+        if self.sim.houses().get(&owner).is_none() {
             return Err(Invalid(format!("{house:#x} names no house")));
-        };
-        // RFC 6g "Houses": only a computer house that is not defeated.
-        // `is_human` and `player_control` cover multiplayer and campaign
-        // player houses; the local house itself is per-client and never
-        // decides lockstep state.
-        if state.is_human() || state.player_control() || state.is_defeated() {
-            return Ok(Status::Refused);
         }
-        // RFC 0001 6j: a bot orders its own house only, and no other
-        // module orders a bot's house.
-        let target = self.sim.houses().index_of(owner);
-        let allowed = match self.source {
-            ModuleSource::Bot(_) => target.is_some() && target == self.seat_house(),
-            _ => !target.is_some_and(|index| self.sim.ext_modules().claims().is_bot_house(index)),
+        let Some(index) = self.sim.houses().index_of(owner) else {
+            return Ok(Status::Gone);
         };
-        if !allowed {
+        if !order_house_allowed(
+            self.sim.houses(),
+            self.sim.ext_modules().claims(),
+            self.source,
+            index,
+        ) {
             return Ok(Status::Refused);
         }
         if command_spec(order.kind).is_none() {
@@ -282,9 +302,6 @@ impl Host<'_, '_> {
         if !planning_admits(self.sim, self.rules, owner, &checked) {
             return Ok(Status::Refused);
         }
-        let Some(index) = self.sim.houses().index_of(owner) else {
-            return Ok(Status::Gone);
-        };
         self.orders.push(PendingOrder {
             house: index,
             frame: self.frame_now(),
@@ -643,8 +660,8 @@ fn order_command(kind: i32, target: Target, value: Option<u32>) -> Option<OrderC
 
 /// Takes the orders due in this command step, each as the player commands
 /// its house's player would send. Units that are gone or no longer belong
-/// to the house drop out (RFC 6g "Validation"); a defeated house's orders
-/// are dropped.
+/// to the house drop out (RFC 6g "Validation"). A disabled slot or a house
+/// that fails the same authority check as at submission cannot send orders.
 #[allow(
     clippy::too_many_arguments,
     reason = "the narrow owners of ExtDriverVTable::take_due_orders"
@@ -662,19 +679,33 @@ pub fn take_due_orders(
     let now = binary_frame;
     let mut due = Vec::new();
     for slot in ext_slots_mut(ext_modules) {
-        let (ready, waiting) = std::mem::take(&mut slot.orders)
+        // A stopped slot normally has no queued orders. Fail closed even if
+        // an inconsistent restored slot still contains them.
+        if slot.disabled.is_some() {
+            slot.orders.clear();
+            continue;
+        }
+        let (ready, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut slot.orders)
             .into_iter()
             .partition(|order| order.frame != now);
         slot.orders = waiting;
-        due.extend(ready);
+        let source = slot.source;
+        due.extend(ready.into_iter().map(|order| (source, order)));
     }
     due.into_iter()
-        .filter_map(|order| {
-            let owner = *houses.order().get(order.house)?;
-            if houses.get(&owner).is_none_or(|house| house.is_defeated()) {
+        .filter_map(|(source, order)| {
+            // Keep source until dispatch admission; a seat's authority can
+            // change between accepting its order and the next command step.
+            if !order_house_allowed(houses, ext_modules.claims(), source, order.house) {
                 return None;
             }
+            let owner = *houses.order().get(order.house)?;
             let units = owned_units(entities, owner, &order.units);
+            // Actor commands cannot become house-wide commands when every
+            // originally named actor was removed or transferred.
+            if !order.units.is_empty() && units.is_empty() {
+                return None;
+            }
             let commands = match plan_edits(entities, interner, rules, &order.command, &units) {
                 Some(edits) => edits?
                     .iter()

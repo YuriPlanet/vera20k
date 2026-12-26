@@ -1186,6 +1186,88 @@ fn standard_seat_orders_stop_when_house_control_is_lost() {
 }
 
 #[test]
+fn queued_module_orders_recheck_house_authority_at_drain() {
+    use super::super::orders::take_due_orders;
+    use crate::sim::ext_state::ExtModules;
+    use crate::sim::houses::Houses;
+
+    // Exercise the real queue, not the temporary Host used without a slot.
+    // The second seat stays healthy and must keep its command in every run.
+    for policy in [BotSeatPolicy::StandardPlayer, BotSeatPolicy::Compatibility] {
+        for loss in 0..5 {
+            let mut scene = arena(policy);
+            assert!(
+                scene.sim.ext_modules_mut().claims_mut_for_test()
+                    .seat_bot_with_policy_for_test(1, 1, policy)
+            );
+            // The generic rival fixture starts the second house as human.
+            let second = scene.sim.houses().order()[1];
+            let second_house = scene.sim.houses_mut_for_test().get_mut(&second)
+                .expect("second house");
+            second_house.set_is_human_for_test(false);
+            second_house.set_player_control_for_test(false);
+            let quiet = wat::parse_str(
+                r#"(module (memory (export "memory") 1) (func (export "on_frame")))"#,
+            )
+            .expect("quiet module");
+            for seat in 0..2 {
+                scene.sim.install_ext_module(&scene.rules, ModuleSource::Bot(seat), &quiet)
+                    .expect("module installs");
+            }
+            let actors = [scene.own, scene.visible_enemy];
+            for (seat, actor) in actors.into_iter().enumerate() {
+                let result = scene.sim.with_module_host(
+                    &scene.rules, ModuleSource::Bot(seat as u8), |host| {
+                        host.order(house_ref(seat), &Order {
+                            kind: 0, target: cell_ref(5, 5), value: 0,
+                            units: vec![actor as i64],
+                        }).expect("move order")
+                    },
+                );
+                assert_eq!(result, Status::Ok, "live seat queues its order");
+            }
+
+            let owner = scene.sim.houses().order()[0];
+            // Take the actual module queues out, and use a copy of the
+            // current houses to model changes between acceptance and drain.
+            let mut ext = std::mem::take(scene.sim.ext_modules_mut());
+            let mut houses = scene.sim.houses().clone();
+            let house = houses.get_mut(&owner).expect("first house");
+            match loss {
+                0 => {} // no control change
+                1 => house.set_player_control_for_test(true),
+                2 => house.set_is_human_for_test(true),
+                3 => house.set_is_defeated_for_test(true),
+                4 => {
+                    // Fault-injected inconsistent restored state. Normal
+                    // disable_ext_module already clears the queue.
+                    super::super::ext_slots_mut(&mut ext)[0].disabled =
+                        Some("test-only stopped slot".into());
+                }
+                _ => unreachable!(),
+            }
+            let frame = scene.sim.session().binary_frame();
+            let drain = |ext: &mut ExtModules, houses: &mut Houses| {
+                take_due_orders(
+                    scene.sim.entities(), scene.sim.interner(), scene.sim.session(),
+                    houses, ext, frame.wrapping_add(1), scene.sim.session().tick(), &scene.rules,
+                )
+            };
+            let groups = drain(&mut ext, &mut houses);
+            let expected = if loss == 0 { 2 } else { 1 };
+            assert_eq!(groups.len(), expected, "policy={policy:?} loss={loss}");
+            assert!(groups.iter().all(|group| group.len() == 1));
+            assert_eq!(
+                groups.iter().flatten().filter(|c| c.owner == owner).count(),
+                if loss == 0 { 1 } else { 0 },
+            );
+            assert_eq!(groups.last().expect("healthy seat order")[0].owner, houses.order()[1]);
+            assert!(drain(&mut ext, &mut houses).is_empty(), "due orders drain once");
+        }
+    }
+}
+
+#[test]
 fn standard_seat_does_not_reveal_sim_only_handles() {
     let mut scene = arena(BotSeatPolicy::StandardPlayer);
     let (trigger_handle, trigger_status) = scene
