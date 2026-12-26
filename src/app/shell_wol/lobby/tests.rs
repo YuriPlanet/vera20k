@@ -531,6 +531,36 @@ fn failed_wol_guest_admission_returns_none_and_rejects_roster_without_setup() {
 }
 
 #[test]
+fn a_profile_reply_does_not_release_an_unrelated_lobby_locale_request() {
+    let mut visit = WolVisit::open(false);
+    visit.api = true;
+    visit.locales.insert("local".into(), 2);
+    crate::app::shell_wol::service::send_locale(Some(&mut visit), "Local", 3);
+    visit.queue_locale("Other");
+    visit.flush_locale_queue();
+    assert_eq!(visit.locale_in_flight_batches.len(), 2);
+    visit.requests.clear();
+
+    let strings = crate::app::strings::Strings::new(None);
+    let account = crate::app::frontend::online_owners::WolAccountOwner::default();
+    let _ = crate::app::shell_wol::persona::user_locales(
+        Some(&mut visit), &account, None, &strings, Ok(vec![("Local".into(), 3)]),
+    );
+    visit.queue_locale("OTHER");
+    visit.flush_locale_queue();
+    assert!(visit.requests.is_empty());
+    let _ = crate::app::shell_wol::persona::user_locales(
+        Some(&mut visit), &account, None, &strings, Ok(Vec::new()),
+    );
+    visit.queue_locale("Other");
+    visit.flush_locale_queue();
+    assert_eq!(
+        visit.requests,
+        vec![WolServiceRequest::RequestLocales { names: vec!["Other".into()] }]
+    );
+}
+
+#[test]
 fn lobby_locale_queue_requests_listed_and_joined_users_in_batches_and_deduplicates() {
     let mut visit = WolVisit::open(false);
     visit.api = true;

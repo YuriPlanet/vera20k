@@ -570,11 +570,16 @@ impl WolVisit {
         while !self.locale_queue.is_empty() {
             let count = self.locale_queue.len().min(LOCALE_BATCH_LIMIT);
             let names: Vec<String> = self.locale_queue.drain(..count).collect();
-            let keys: Vec<String> = names.iter().map(|name| name.to_ascii_lowercase()).collect();
-            self.locale_in_flight_batches.push_back(keys);
-            self.requests
-                .push(WolServiceRequest::RequestLocales { names });
+            self.request_locales(names);
         }
+    }
+
+    /// Login, profile refresh and lobby requests share one response stream.
+    /// Track every request, including forced refreshes of already known names.
+    fn request_locales(&mut self, names: Vec<String>) {
+        self.locale_in_flight_batches
+            .push_back(names.iter().map(|name| name.to_ascii_lowercase()).collect());
+        self.requests.push(WolServiceRequest::RequestLocales { names });
     }
 
     /// Clears queued and in-flight locale requests on reset, disconnect, or logout.

@@ -1164,9 +1164,7 @@ fn connect_succeeded(
     // 0x00786964..0x007869E3: the ladder requests need the ladder service
     // ([0xAC1170]); none is modelled, so none is sent.
     let visit = owners.wol.as_mut().expect("WOL visit");
-    visit.requests.push(WolServiceRequest::RequestLocales {
-        names: vec![nickname],
-    });
+    visit.request_locales(vec![nickname]);
     visit.awaiting = Awaiting::Locale {
         deadline: Instant::now() + WAIT_LIMIT,
     };
@@ -1262,9 +1260,7 @@ pub(super) fn send_locale(wol: Option<&mut WolVisit>, nickname: &str, locale: i3
     };
     let key = nickname.to_ascii_lowercase();
     visit.requests.push(WolServiceRequest::SetLocale(locale));
-    visit.requests.push(WolServiceRequest::RequestLocales {
-        names: vec![nickname.to_owned()],
-    });
+    visit.request_locales(vec![nickname.to_owned()]);
     if visit.locales.remove(&key).is_some() {
         visit.locales.insert(key, locale);
     }

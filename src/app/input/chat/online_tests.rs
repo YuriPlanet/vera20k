@@ -16,7 +16,7 @@ fn with_player_state(
     defeated: bool,
     run: impl FnOnce(&mut MessageCtx<'_>, &mut MatchSession),
 ) {
-    with_roster(mode, width, defeated, false, run);
+    with_roster(mode, width, defeated, false, ["Friend", "Rival"], run);
 }
 
 fn with_roster(
@@ -24,10 +24,11 @@ fn with_roster(
     width: i32,
     defeated: bool,
     shared: bool,
+    guests: [&str; 2],
     run: impl FnOnce(&mut MessageCtx<'_>, &mut MatchSession),
 ) {
     let mut launch = crate::skirmish_launch::battle_session("CHAT.MAP", &[]);
-    for (idx, name) in [(1, "Friend"), (2, "Rival")] {
+    for (idx, name) in [(1, guests[0]), (2, guests[1])] {
         let mut guest = launch.local_player().clone();
         guest.raw_slot_index = Some(idx);
         guest.slot.color_index = idx;
@@ -56,7 +57,7 @@ fn with_roster(
         .unwrap();
     let mut sim = crate::sim::world::Simulation::with_seed(1);
     let country = sim.intern("Americans");
-    for (index, name) in ["Player", "Friend", "Rival"].into_iter().enumerate() {
+    for (index, name) in ["Player", guests[0], guests[1]].into_iter().enumerate() {
         if shared && index == 2 {
             assert_eq!(session.network_source_owner(1), session.network_source_owner(2));
             continue;
@@ -1165,6 +1166,60 @@ fn the_chat_box_sends_each_line_only_where_it_says() {
 }
 
 #[test]
+fn a_typed_lan_whisper_never_falls_back_to_a_shorter_name() {
+    crate::test_fixture::on_game_stack(|| {
+        let mode = SessionMode::Lan;
+        let strings = Strings::new(None);
+        with_roster(mode, 1200, false, false, ["Ann", "Ann Lee"], |ctx, session| {
+            ctx.messages.turn_chat_box_on();
+            ctx.messages.chat_box_mut().set_modes(true, false);
+            let mut effects = ChatEffects::default();
+            assert!(open_box(ctx, session, &strings, Some(ChatTab::All), &mut effects));
+            let draft = "/w Ann Lee hello";
+            compose(ctx, session, mode, draft);
+            let target = ChatDestination::Player("Ann Lee".into());
+            assert_eq!(ctx.messages.chat_box().label(), target);
+            assert!(session.disconnect_network_participant(2));
+            // A failed Enter reopens the edit. Retrying must also fail closed.
+            for _ in 0..2 {
+                keys(ctx, session, &strings, mode, [EditKey::Enter], &mut effects);
+                assert!(queued(session).is_empty());
+                assert_eq!(ctx.messages.chat_box().draft(), draft);
+                assert_eq!(ctx.messages.chat_box().label(), target);
+                assert!(ctx.messages.box_owns_edit());
+            }
+
+            // Changing the address to the shorter name is still possible.
+            keys(
+                ctx,
+                session,
+                &strings,
+                mode,
+                std::iter::repeat_n(EditKey::Delete, "Lee hello".len())
+                    .chain("hi".encode_utf16().map(EditKey::Unit))
+                    .chain([EditKey::Enter]),
+                &mut effects,
+            );
+            assert_eq!(queued(session), [(vec![1], "hi".into())]);
+
+            // A new, explicit phone command supersedes a click on Ann.
+            // A narrow editor must keep the entire rejected line for retry.
+            ctx.messages.chat_box_mut().click_name("Ann");
+            ctx.messages.list_mut().set_width(80);
+            let long = format!("{draft} {}", "x".repeat(120));
+            box_line(ctx, session, mode, &strings, &long, &mut effects);
+            assert!(queued(session).is_empty());
+            assert_eq!(ctx.messages.chat_box().label(), target);
+            let restored = ctx.messages.list().edit_ime_state().unwrap().0;
+            assert_eq!(restored.trim_end(), long);
+            keys(ctx, session, &strings, mode, [EditKey::Enter], &mut effects);
+            assert!(queued(session).is_empty());
+            assert_eq!(ctx.messages.chat_box().draft(), long);
+        });
+    });
+}
+
+#[test]
 fn a_pm_the_observer_gate_refuses_stays_in_the_box() {
     crate::test_fixture::on_game_stack(|| {
         with_player_state(SessionMode::Wol, 1200, true, |ctx, session| {
@@ -1259,7 +1314,7 @@ fn pasted_separators_keep_commands_out_of_public_chat() {
 fn muting_one_controller_filters_a_shared_house_and_preserves_the_observer_gate() {
     crate::test_fixture::on_game_stack(|| {
         for defeated in [false, true] {
-            with_roster(SessionMode::Wol, 1200, defeated, true, |ctx, session| {
+            with_roster(SessionMode::Wol, 1200, defeated, true, ["Friend", "Rival"], |ctx, session| {
                 ctx.messages.turn_chat_box_on();
                 ctx.messages.chat_box_mut().set_modes(true, true);
                 assert!(box_say(ctx, session, "/mute Rival"));

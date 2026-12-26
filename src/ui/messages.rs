@@ -347,6 +347,17 @@ impl MessageList {
         self.edit.as_ref().map(|edit| &edit.buffer[edit.start..])
     }
 
+    /// Restore a chat-box draft atomically. A whole line from the phone
+    /// keyboard can be wider than the legacy edit. Replaying keystrokes
+    /// would silently discard text, potentially shortening the address.
+    pub fn restore_box_draft(&mut self, draft: &str) {
+        if let Some(edit) = &mut self.edit {
+            edit.buffer.truncate(edit.start);
+            edit.buffer.extend(draft.encode_utf16());
+            edit.draft_breaks = None;
+        }
+    }
+
     /// Keep the entire composition editable, including any further keys.
     /// Watcher and beacon edits already refuse overflow.
     pub fn defer_overflow(&mut self) {

@@ -385,6 +385,8 @@ fn only_the_selected_footprint_pulses_and_blind_spots_stay_clear() {
             CoverageMoment {
                 satellite,
                 selection: Some(SelectedRadar {
+                    air_beams: [None; MAX_AIR_TRACKS],
+                    air_only: false,
                     center: [-4.5, 0.5],
                     axis: [1., 0.],
                     half_angle: if directional {
@@ -412,16 +414,24 @@ fn only_the_selected_footprint_pulses_and_blind_spots_stay_clear() {
         edge[16] < edge[21] && edge[21] < edge[28],
         "soft inside fade {edge:?}"
     );
-    assert!(edge.iter().all(|&v| v <= 5), "bright stroke {edge:?}");
+    assert!((3..=4).contains(&edge[29]), "directional falloff {edge:?}");
+    assert!(edge.iter().all(|&v| v <= 4), "bright stroke {edge:?}");
     let crest = scan(2, full, full, 0., true, 0., None);
-    let shoulder = scan(3, full, full, 0.25, true, 0., None);
-    let trough = scan(4, full, full, 0.5, true, 0., None);
-    // The selected field uses 11.5% alpha. Only the green channel
-    // changes as a wave passes, from 0.245 to 0.293 in linear colour.
-    assert_eq!(trough[15], 7);
-    assert_eq!(crest[15], 9);
-    assert!(trough[15] < shoulder[15] && shoulder[15] < crest[15]);
-    assert_eq!(scan(5, full, full, 0., false, 0., None), crest);
+    let shoulder = scan(3, full, full, 0.125, true, 0., None);
+    let trough = scan(4, full, full, 0.25, true, 0., None);
+    // The quarter-cycle sits halfway between trough and crest, rounded to a byte.
+    assert_eq!(trough[15], 5);
+    assert_eq!(shoulder[15], 6);
+    assert_eq!(crest[15], 7);
+    // Halfway through the shared clock only the array has another crest.
+    assert_eq!(scan(13, full, full, 0.5, true, 0., None)[15], crest[15]);
+    assert_eq!(scan(5, full, full, 0., false, 0., None)[15], 9);
+    assert_eq!(scan(11, full, full, 0.5, false, 0., None)[15], 7);
+    let fixed_edge = scan(12, ramp, ramp, 0., false, 0., None);
+    assert!(
+        fixed_edge.iter().all(|&v| v <= 5),
+        "fixed edge {fixed_edge:?}"
+    );
     let allied = scan(6, dark, full, 0., true, 0., None);
     assert_eq!(allied[15], 2, "subdued allied fill");
     assert_eq!(scan(7, dark, full, 0.5, true, 0., None), allied);
@@ -508,6 +518,8 @@ fn minimap_front_reaches_the_far_sector_only_when_powered_and_unblocked() {
             CoverageMoment {
                 satellite: None,
                 selection: Some(SelectedRadar {
+                    air_beams: [None; MAX_AIR_TRACKS],
+                    air_only: false,
                     center: [-6., 16.],
                     axis,
                     sweep_radius: radius,
