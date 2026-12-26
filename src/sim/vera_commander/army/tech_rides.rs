@@ -173,12 +173,23 @@ pub(super) fn dispatch(
     else {
         return;
     };
-    let Some(car) = view
-        .unit(ride.carrier)
-        .filter(|c| !c.in_team && !orders.held(c.id))
-    else {
+    let Some(car) = view.unit(ride.carrier).filter(|c| !c.in_team) else {
         return;
     };
+    if view.frame.saturating_sub(ride.since) > 2400 {
+        if ride.loaded
+            && reach_at(sim, MovementZone::Normal, car.cell).is_some()
+            && !orders.held(car.id)
+        {
+            orders.unload(car.id);
+            orders.hold(car.id);
+        }
+        return;
+    }
+    if orders.held(car.id) || orders.held(ride.engineer) {
+        state.tech_ride = Some(ride);
+        return;
+    }
     let loaded = sim
         .entities()
         .get(car.id)
@@ -193,7 +204,9 @@ pub(super) fn dispatch(
     if loaded {
         ride.loaded = true;
         let dest = goal.and_then(|c| landing(sim, view, profiles, car, c));
-        let point = dest.unwrap_or(view.base_center);
+        let point = dest
+            .or_else(|| landing(sim, view, profiles, car, view.base_center))
+            .unwrap_or(view.base_center);
         let ashore = reach_at(sim, MovementZone::Normal, car.cell)
             .is_some_and(|r| reaches(sim, r, goal.filter(|_| dest.is_some()).unwrap_or(point), 3));
         if distance_sq(car.cell, point) <= 4 && ashore {
@@ -274,7 +287,17 @@ fn remote_engineer_rides_cross_water_or_use_spare_ground_carriers() {
                 .collect::<Vec<_>>()
         };
         let first = step(&sim, &view, &mut state);
-        assert!(state.tech_ride.is_some(), "{name} {first:?} {:?}",view.unit(car).map(|u| (u.kind, u.docked, profiles.get(u.type_id).map(|p|(p.flies,p.passengers,p.no_manual_enter)))));
+        assert!(
+            state.tech_ride.is_some(),
+            "{name} {first:?} {:?}",
+            view.unit(car).map(|u| (
+                u.kind,
+                u.docked,
+                profiles
+                    .get(u.type_id)
+                    .map(|p| (p.flies, p.passengers, p.no_manual_enter))
+            ))
+        );
         assert_eq!(state.orders[&eng].target, car);
         sim.entities_mut_for_test()
             .get_mut(car)
@@ -283,6 +306,10 @@ fn remote_engineer_rides_cross_water_or_use_spare_ground_carriers() {
             .cargo_mut()
             .unwrap()
             .set_passengers_for_test(vec![eng]);
+        let mut busy = Orders::new(owner, 100, 100);
+        busy.hold(car);
+        dispatch(&sim, &view, &profiles, &mut state, &mut busy);
+        assert!(state.tech_ride.is_some());
         let next = step(&sim, &view, &mut state);
         let Command::Move {
             target_rx,

@@ -1345,6 +1345,9 @@ pub(crate) fn think_keeping(
     // Strike aircraft lost since the last think mark where (`AirLessons=`).
     note_strike_losses(view, memory, tuning, state, log);
     state.orders.retain(|id, _| view.unit(*id).is_some());
+    if tuning.next_gen && !tuning.turtle {
+        tech_rides::dispatch(sim, view, profiles, state, orders);
+    }
     state.avoid.retain(|&(_, until)| frame < until);
     state.stalled.retain(|id| memory.objects.contains_key(id));
     state
@@ -1385,9 +1388,6 @@ pub(crate) fn think_keeping(
     }
     // Land units on the ground, fliers that stay with the army, aircraft
     // that strike from airfields, ships, and transports.
-    if tuning.next_gen && !tuning.turtle {
-        tech_rides::dispatch(sim, view, profiles, state, orders);
-    }
     let shuttle = state.tech_ride.map(|r| r.carrier);
     let mut walkers = Vec::new();
     let mut fliers = Vec::new();
