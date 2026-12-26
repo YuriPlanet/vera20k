@@ -1162,7 +1162,9 @@ fn think_with_cache(
             .tech
             .iter()
             .filter(|tech| {
-                model::distance_sq(tech.1, view.base_center) <= 65 * 65 && reachable_tech(tech)
+                let d = model::distance_sq(tech.1, view.base_center);
+                (d <= 65 * 65 || (tuning.next_gen && d <= 96 * 96 && tech_power(sim, rules, tech.0)))
+                    && reachable_tech(tech)
             })
             .count();
         free_engineers < nearby_tech.min(2)
@@ -2453,3 +2455,10 @@ fn shared_thinks_hold_the_period_after_one_phase_change() {
 #[cfg(all(test, tests_sim_commander))]
 #[path = "home_rally_tests.rs"]
 mod home_rally_tests;
+
+/// A visible capturable tech building granting a power such as paradrops.
+fn tech_power(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
+    sim.entities().get(id)
+        .and_then(|e| sim.interner().object_type(e.type_ref(), rules))
+        .is_some_and(|ty| ty.needs_engineer && (ty.super_weapon.is_some() || ty.super_weapon2.is_some()))
+}
