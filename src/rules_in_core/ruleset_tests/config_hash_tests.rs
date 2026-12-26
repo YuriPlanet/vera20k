@@ -1476,6 +1476,101 @@ fn file_inputs_hash_follows_what_the_simulation_reads_from_files() {
 }
 
 #[test]
+fn file_inputs_hash_folds_delayed_fire_building_active_and_special_anims() {
+    let ini = IniFile::from_str(
+        "[General]\nPhobos=no\n\
+         [BuildingTypes]\n0=DELAYED\n1=PLAIN\n\
+         [DELAYED]\nStrength=100\n\
+         [PLAIN]\nStrength=100\n\
+         [Animations]\n0=CHARGING\n1=CHARGINGD\n2=CHARGINGG\n\
+         3=ACTIVE\n4=ACTIVED\n5=ACTIVEG\n6=OTHER\n7=OTHERACTIVE\n8=OTHERSPECIAL\n",
+    );
+    let art_ini = IniFile::from_str(
+        "[DELAYED]\nIsAnimDelayedFire=yes\n\
+         SpecialAnim=CHARGING\nSpecialAnimDamaged=CHARGINGD\nSpecialAnimGarrisoned=CHARGINGG\n\
+         ActiveAnim=ACTIVE\nActiveAnimDamaged=ACTIVED\nActiveAnimGarrisoned=ACTIVEG\n\
+         ActiveAnimTwo=OTHER\n\
+         [PLAIN]\nSpecialAnim=OTHERSPECIAL\nActiveAnim=OTHERACTIVE\n\
+         [CHARGING]\nRate=900\n[CHARGINGD]\nRate=900\n[CHARGINGG]\nRate=900\n\
+         [ACTIVE]\nRate=900\n[ACTIVED]\nRate=900\n[ACTIVEG]\nRate=900\n\
+         [OTHER]\nRate=900\n[OTHERACTIVE]\nRate=900\n[OTHERSPECIAL]\nRate=900\n",
+    );
+    let hash = |change: &dyn Fn(&mut RuleSet)| {
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art_ini).unwrap();
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art_ini));
+        change(&mut rules);
+        rules.file_inputs_hash()
+    };
+    let base = hash(&|_| {});
+    for name in [
+        "CHARGING",
+        "CHARGINGD",
+        "CHARGINGG",
+        "ACTIVE",
+        "ACTIVED",
+        "ACTIVEG",
+    ] {
+        assert_ne!(
+            hash(&|rules| rules.bind_anim_frame_count_for_test(name, 12)),
+            base,
+            "delayed-fire building {name} frames must enter the hash"
+        );
+    }
+    for name in ["OTHER", "OTHERACTIVE", "OTHERSPECIAL"] {
+        assert_eq!(
+            hash(&|rules| rules.bind_anim_frame_count_for_test(name, 12)),
+            base,
+            "non-delayed building or other slot {name} frames must stay out"
+        );
+    }
+}
+
+#[test]
+fn file_inputs_hash_folds_ares_superweapon_anim_lists_and_bolt_height() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let art_ini = IniFile::from_str("[CLOUD]\nRate=900\n[BOLT]\nRate=900\n[DEBRIS]\nRate=900\n");
+    let hash_for = |cloud_height: &str, change: &dyn Fn(&mut RuleSet)| {
+        let ini = IniFile::from_str(&format!(
+            "[General]\nAres=yes\nPhobos=no\n\
+             [SuperWeaponTypes]\n0=STORM\n\
+             [STORM]\nType=LightningStorm\n{cloud_height}\
+             Lightning.Clouds=CLOUD\nLightning.Bolts=BOLT\nLightning.Debris=DEBRIS\n\
+             [Animations]\n0=CLOUD\n1=BOLT\n2=DEBRIS\n"
+        ));
+        let processed = crate::rules::native_processing::RulesLayerStack::new(ini)
+            .process_with_fixed_art(&IniFile::empty())
+            .unwrap();
+        let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art_ini));
+        change(&mut rules);
+        rules.file_inputs_hash()
+    };
+    let hash = |change: &dyn Fn(&mut RuleSet)| hash_for("", change);
+    let base = hash(&|_| {});
+    for name in ["CLOUD", "BOLT", "DEBRIS"] {
+        assert_ne!(
+            hash(&|rules| rules.bind_anim_frame_count_for_test(name, 12)),
+            base,
+            "Ares superweapon list anim {name} frames must enter the hash"
+        );
+    }
+    assert_ne!(
+        hash(&|rules| rules.bind_anim_shp_height_for_test("BOLT", 90)),
+        base,
+        "an Ares superweapon's first bolt height lifts its clouds"
+    );
+    let explicit_height = hash_for("Lightning.CloudHeight=600\n", &|_| {});
+    assert_eq!(
+        hash_for(
+            "Lightning.CloudHeight=600\n",
+            &|rules| rules.bind_anim_shp_height_for_test("BOLT", 90)
+        ),
+        explicit_height,
+        "an explicit non-negative CloudHeight never reads the bolt height"
+    );
+}
+
+#[test]
 fn simulation_config_hash_covers_shield_warheads_and_decloak() {
     let make = |extra: &str| {
         RuleSet::from_ini(&IniFile::from_str(&format!(
