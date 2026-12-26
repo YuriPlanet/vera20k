@@ -502,19 +502,21 @@ impl ClientSession {
         if state == LinkState::Offline {
             return Some(if self.hop.uplinks == 0 { 0 } else { heartbeat });
         }
-        if self.hop.uplinks == 0 || link.recovered {
-            return Some(0);
-        }
-        let mut deadline = heartbeat;
-        let mut consider = |at: u64| deadline = deadline.min(at);
         let newest = ordering.next_batch - 1;
         if newest > schedule.sent_batches_through.max(ordering.accepted_through) {
-            consider(if state == LinkState::Congested {
+            // Mirrors due_uplink: even a gap or an expired ACK must wait
+            // for the congested send slot while a fresh batch is queued.
+            return Some(if state == LinkState::Congested {
                 after(CONGESTED_SEND_SPACING_MS)
             } else {
                 0
             });
         }
+        if self.hop.uplinks == 0 || link.recovered {
+            return Some(0);
+        }
+        let mut deadline = heartbeat;
+        let mut consider = |at: u64| deadline = deadline.min(at);
         if let Some(gap) = schedule.gap.filter(|gap| !gap.resent) {
             let grace = if let Some(first) = gap.uplinked {
                 first + gap_resend_ms(link)
@@ -1217,6 +1219,7 @@ mod tests {
         session.seal_ordering_batch(b"held").unwrap();
         session.set_ordering_gap(Some(OrderingGap::Reordered), 1);
         assert!(poll(&mut session, 16).is_none(), "the gap waits with it");
+        assert_eq!(session.next_uplink_deadline(), Some(33));
         assert!(poll(&mut session, 32).is_none());
         assert_eq!(decoded(&poll(&mut session, 33).unwrap()).batches.len(), 1);
     }
