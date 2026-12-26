@@ -716,6 +716,16 @@ impl Session {
         { let _ = (sim, bytes, allowed); Err("Copilot requires a desktop runtime".into()) }
     }
     #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    pub fn start_external(&mut self,sim:&Simulation,program:std::process::Command)->Result<(),String> {
+        if self.active(){return Err("Copilot already active".into());}
+        if self.retiring.as_ref().is_some_and(|r|!r.finished()){return Err("Previous controller still retiring".into());}
+        self.retiring=None;
+        self.worker=Some(super::offline_async::player_worker::PlayerWorker::start_external(
+            sim,program,Default::default(),std::time::Duration::from_secs(30))?);
+        log::info!(target:"copilot","R25 external controller enabled: offline Move only");
+        Ok(())
+    }
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
     pub fn start_network(&mut self,sim:&Simulation,live:&mut vera20k_net::net::live_commands::LiveCommandSession,
         bytes:&[u8])->Result<(),String> {
         if self.active() { return Err("Copilot already active".into()); }

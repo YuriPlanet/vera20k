@@ -637,6 +637,7 @@ impl Controller {
 }
 
 pub mod player_worker;
+mod external_bridge;
 
 fn worker_main(bytes: &[u8], seat: u8, seed: u64, shared: &Shared, producer: IngressProducer,
     checkpoint: Option<Arc<WorkerCheckpoint>>,

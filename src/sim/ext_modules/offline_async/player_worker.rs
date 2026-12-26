@@ -37,6 +37,7 @@ pub struct PlayerDiagnostics {
     pub indeterminate: u64,
     pub manual_barriers: u64,
     pub callbacks: u64,
+    pub controller_generation:u64,
     pub grant_generation:u64,
     pub stale_grant_refused:u64,
 }
@@ -95,8 +96,31 @@ impl PlayerWorker {
             .map_err(|e| format!("Copilot grant: {e:?}"))?;
         pilot.autoplay(true).map_err(|e| format!("Copilot enable: {e:?}"))?;
         let worker = spawn_controller(sim.session(), seat, usize::from(seat), config, Arc::from(bytes), 1, 0, None, 0)?;
-        Ok(Self { worker, pilot, selected: BTreeSet::new(), observation_floor: sim.session().binary_frame(),
-            pending: None, applied: 0, refused: 0, indeterminate: 0, manual_barriers: 0, lease, network_stopping:false, allowed_ceiling:allowed, stale_grant_refused:0, ui_beacon:None, last_beacon_views:Vec::new() })
+        Ok(Self::with_controller(sim,worker,pilot,allowed,lease))
+    }
+
+    /// Explicit trusted native launch. Same player policy, snapshot, ingress,
+    /// delegation and actual receiver as the Wasm player controller.
+    pub fn start_external(sim:&Simulation,program:std::process::Command,config:Config,idle:Duration)
+        ->Result<Self,String> {
+        if !session_allowed(sim.session()) || sim.replay_presentation_enabled() || sim.session().outcome_request().is_some() {
+            return Err("External Bridge requires live offline skirmish".into());
+        }
+        let authority=PlayerAuthority::bind(sim,Policy::OfflineOnly).map_err(|e|format!("Bridge authority: {e:?}"))?;
+        let house=usize::try_from(authority.source()).map_err(|_|"invalid local source")?;
+        let allowed=Permissions::FORCES;
+        let mut pilot=Copilot::new(sim,Policy::OfflineOnly).map_err(|e|format!("Bridge authority: {e:?}"))?;
+        pilot.configure(Grant{allowed,forces:ForceScope::AllOwned,exclude_selected:true})
+            .map_err(|e|format!("Bridge grant: {e:?}"))?;
+        pilot.autoplay(true).map_err(|e|format!("Bridge grant: {e:?}"))?;
+        let worker=super::external_bridge::spawn(sim.session(),house,config,program,idle)?;
+        Ok(Self::with_controller(sim,worker,pilot,allowed,None))
+    }
+
+    fn with_controller(sim:&Simulation,worker:Controller,pilot:Copilot,allowed:Permissions,
+        lease:Option<AuthorityLease>)->Self {
+        Self { worker, pilot, selected: BTreeSet::new(), observation_floor: sim.session().binary_frame(),
+            pending: None, applied: 0, refused: 0, indeterminate: 0, manual_barriers: 0, lease, network_stopping:false, allowed_ceiling:allowed, stale_grant_refused:0, ui_beacon:None, last_beacon_views:Vec::new() }
     }
 
     pub fn stop(self) -> Retiring {
@@ -117,7 +141,7 @@ impl PlayerWorker {
             acknowledged: c.shared.acknowledged.load(Ordering::Relaxed), admitted: c.native_queued,
             applied: self.applied, refused: self.refused, indeterminate: self.indeterminate,
             manual_barriers: self.manual_barriers, callbacks: c.shared.callbacks.load(Ordering::Relaxed),
-            grant_generation:self.pilot.generation(),stale_grant_refused:self.stale_grant_refused,
+            controller_generation:c.generation,grant_generation:self.pilot.generation(),stale_grant_refused:self.stale_grant_refused,
         }
     }
 

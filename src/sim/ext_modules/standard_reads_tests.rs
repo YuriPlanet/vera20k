@@ -3339,6 +3339,165 @@ mod player_proxy_tests {
         }
     }
 
+    mod external_bridge_integration {
+        use super::*;
+        use crate::sim::ext_modules::offline_async::{Config,WorkerPhase,player_worker::PlayerWorker};
+        use crate::sim::ext_modules::player_proxy::{Beacon,BeaconKind,BeaconTarget};
+        use crate::sim::world::{FrameEffects,TickLane};
+        use std::{path::{Path,PathBuf},process::Command as ChildCommand,time::{Duration,Instant},
+            sync::atomic::{AtomicU64,Ordering}};
+
+        static TEMP_SERIAL:AtomicU64=AtomicU64::new(0);
+        struct Scratch(PathBuf);
+        impl Scratch {
+            fn new()->Self {
+                loop {
+                    let p=std::env::temp_dir().join(format!("vera-r25-{}-{}",std::process::id(),
+                        TEMP_SERIAL.fetch_add(1,Ordering::Relaxed)));
+                    match std::fs::create_dir(&p) {
+                        Ok(())=>return Self(p),
+                        Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>continue,
+                        Err(e)=>panic!("bridge test scratch: {e}"),
+                    }
+                }
+            }
+        }
+        impl Drop for Scratch {fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+
+        fn child(mode:&str,dir:&Path)->ChildCommand {
+            let python=std::env::var_os("VERA20K_BRIDGE_TEST_PYTHON").unwrap_or_else(||
+                if cfg!(windows) {"python".into()} else {"python3".into()});
+            let script=Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tools/r25_external_probe.py");
+            assert!(script.is_file(),"missing real external process probe: {script:?}");
+            let mut command=ChildCommand::new(python);
+            command.arg("-u").arg(script).args(["--mode",mode,"--directory"]).arg(dir);
+            command
+        }
+        fn config()->Config{Config{snapshot_interval:1,max_observation_lag:600,mailbox_capacity:1}}
+        fn step(scene:&mut Arena,worker:&mut PlayerWorker) {
+            worker.before_frame(&mut scene.sim,&scene.rules,Default::default(),false).unwrap();
+            let mut observer=|sim:&Simulation,record:&crate::sim::command::CommandRecord,applied|
+                worker.observe_native(sim,record,applied);
+            let result=scene.sim.advance_app_frame(&[],&scene.rules,67,TickLane::Ordinary,
+                &mut FrameEffects::empty().with_command_applied(&mut observer)).unwrap();
+            assert!(result.tick.frame_committed && result.network_failure.is_none());
+            worker.finish_frame(result.tick.frame_committed);
+        }
+        fn wait(mut ready:impl FnMut()->bool) {
+            let deadline=Instant::now()+Duration::from_secs(15);
+            while !ready(){assert!(Instant::now()<deadline,"bridge child/test timeout");std::thread::sleep(Duration::from_millis(3));}
+        }
+        fn marker(dir:&Path,name:&str)->String {
+            let p=dir.join(name);
+            wait(||p.is_file());
+            std::fs::read_to_string(p).unwrap()
+        }
+        fn grant(scene:&Arena,worker:&mut PlayerWorker,x:u16)->u64 {
+            worker.delegate(&scene.sim,ForceScope::Only([scene.hidden_enemy].into_iter().collect()),Permissions::FORCES).unwrap();
+            worker.create_beacon(&scene.sim,&scene.rules,Beacon{kind:BeaconKind::AssistProtect,
+                target:BeaconTarget::Cell(x,10),priority:75}).unwrap()
+        }
+        fn xy(scene:&Arena)->[i32;2] {
+            crate::sim::movement::ground_pose::position_world_xy(&scene.sim.entities().get(scene.hidden_enemy).unwrap().position)
+        }
+        fn drive_done(scene:&mut Arena,worker:&mut PlayerWorker,dir:&Path){
+            let deadline=Instant::now()+Duration::from_secs(15);
+            while !dir.join("done").exists(){
+                assert!(Instant::now()<deadline,"bridge diagnostics: {:?}",worker.diagnostics());
+                step(scene,worker);
+                std::thread::sleep(Duration::from_millis(4));
+            }
+        }
+
+        #[test]
+        fn external_bridge_real_process_observes_and_receives_native_move() {
+            let dir=Scratch::new();
+            let mut scene=local_scene(false);
+            *scene.sim.fog_mut_for_test()=FogState::new(32,32);
+            let mut program=child("positive",&dir.0);
+            program.arg("--hidden").arg(scene.own.to_string());
+            let mut worker=PlayerWorker::start_external(&scene.sim,program,config(),Duration::from_secs(30)).unwrap();
+            grant(&scene,&mut worker,12);
+            assert!(worker.delegate(&scene.sim,ForceScope::AllOwned,Permissions::PRODUCTION).is_err());
+            let start=xy(&scene);
+            // Publish exactly the legal pre-tick view. Wait for the independent
+            // child to prove duplicate/conflict/backpressure BEFORE admission.
+            worker.before_frame(&mut scene.sim,&scene.rules,Default::default(),false).unwrap();
+            let submitted=marker(&dir.0,"submitted");
+            assert!(submitted.contains("hidden_absent=1"));
+            assert_eq!(worker.diagnostics().submitted,1);
+            assert_eq!(worker.diagnostics().admitted,0);
+            assert_eq!(xy(&scene),start);
+            drive_done(&mut scene,&mut worker,&dir.0);
+            let d=worker.diagnostics();
+            assert_eq!((d.submitted,d.admitted,d.applied,d.refused,d.acknowledged,d.indeterminate),(2,1,1,1,2,0));
+            for _ in 0..256 {if xy(&scene)[0]>start[0]{break;}step(&mut scene,&mut worker);}
+            let end=xy(&scene);assert!(end[0]>start[0]);
+            let done=marker(&dir.0,"done");
+            assert!(done.contains("ticket0=Applied ticket1=Refused"));
+            eprintln!("R25 external actual receiver: {done}; {d:?}; physical {start:?} -> {end:?}");
+            let retired=worker.stop();wait(||retired.finished());
+        }
+
+        #[test]
+        fn external_bridge_stale_observation_refused_then_fresh_move() {
+            let dir=Scratch::new();
+            let mut scene=local_scene(false);
+            let mut worker=PlayerWorker::start_external(&scene.sim,child("stale",&dir.0),config(),Duration::from_secs(30)).unwrap();
+            let id=grant(&scene,&mut worker,8);
+            worker.before_frame(&mut scene.sim,&scene.rules,Default::default(),false).unwrap();
+            let old:u64=marker(&dir.0,"observed").parse().unwrap();
+            let start=xy(&scene);
+            worker.pause_delegation(&scene.sim).unwrap();
+            worker.update_beacon(&scene.sim,&scene.rules,id,Beacon{kind:BeaconKind::AssistProtect,
+                target:BeaconTarget::Cell(12,10),priority:100}).unwrap();
+            worker.delegate(&scene.sim,ForceScope::Only([scene.hidden_enemy].into_iter().collect()),Permissions::FORCES).unwrap();
+            step(&mut scene,&mut worker);
+            assert!(worker.diagnostics().grant_generation>old);
+            std::fs::write(dir.0.join("release"),b"1").unwrap();
+            drive_done(&mut scene,&mut worker,&dir.0);
+            let d=worker.diagnostics();
+            assert_eq!((d.submitted,d.admitted,d.applied,d.refused,d.acknowledged,d.stale_grant_refused),(2,1,1,1,2,1));
+            for _ in 0..256 {if xy(&scene)[0]>start[0]{break;}step(&mut scene,&mut worker);}
+            let end=xy(&scene);assert!(end[0]>start[0]);
+            eprintln!("R25 external stale grant: {}; {d:?}; physical {start:?} -> {end:?}",marker(&dir.0,"done"));
+            let retired=worker.stop();wait(||retired.finished());
+        }
+
+        #[test]
+        fn external_bridge_timeout_disconnect_and_fresh_session_fail_closed() {
+            let dir=Scratch::new();
+            let mut scene=local_scene(false);
+            let network=local_scene(true);
+            assert!(PlayerWorker::start_external(&network.sim,child("idle",&dir.0),config(),Duration::from_secs(3)).is_err());
+            assert!(!dir.0.join("idle").exists());
+            let mut worker=PlayerWorker::start_external(&scene.sim,child("idle",&dir.0),config(),Duration::from_secs(3)).unwrap();
+            let old:u64=marker(&dir.0,"idle").parse().unwrap();
+            let frame=scene.sim.session().binary_frame();
+            for _ in 0..10 {step(&mut scene,&mut worker);}
+            assert_eq!(scene.sim.session().binary_frame(),frame+10);
+            assert_eq!(worker.diagnostics().submitted,0);
+            wait(||matches!(worker.diagnostics().phase,WorkerPhase::Faulted|WorkerPhase::Stopped));
+            assert!(worker.before_frame(&mut scene.sim,&scene.rules,Default::default(),false).is_err());
+            let retired=worker.stop();wait(||retired.finished());
+            let mut program=child("disconnect",&dir.0);
+            program.arg("--old-session").arg(old.to_string());
+            let mut worker=PlayerWorker::start_external(&scene.sim,program,config(),Duration::from_secs(30)).unwrap();
+            let new:u64=marker(&dir.0,"disconnected").parse().unwrap();
+            assert_ne!(old,new);
+            wait(||matches!(worker.diagnostics().phase,WorkerPhase::Faulted|WorkerPhase::Stopped));
+            assert!(worker.before_frame(&mut scene.sim,&scene.rules,Default::default(),false).is_err());
+            let retired=worker.stop();wait(||retired.finished());
+            // Malformed oversized line is a bounded fail-closed input.
+            let worker=PlayerWorker::start_external(&scene.sim,child("oversize",&dir.0),config(),Duration::from_secs(30)).unwrap();
+            marker(&dir.0,"oversize");
+            wait(||matches!(worker.diagnostics().phase,WorkerPhase::Faulted|WorkerPhase::Stopped));
+            let retired=worker.stop();wait(||retired.finished());
+            assert_eq!(scene.sim.pending_local_command_count(),0);
+            eprintln!("R25 external lifecycle: idle child retired, 10 committed frames while child idle, old session {old} rejected by {new}, EOF/oversize retired, LAN denied");
+        }
+    }
+
     mod network_guest_chain {
         use super::*;
         use crate::sim::ext_modules::offline_async::{Config,player_worker::PlayerWorker};

@@ -2021,6 +2021,23 @@ impl crate::app::match_runtime::sim_host::CopilotDriver for WasmCopilot {
             use crate::sim::ext_modules::player_proxy::{Permissions, PlayerAuthority, Policy};
             PlayerAuthority::bind(sim, Policy::OfflineOnly).map_err(|e| format!("Copilot unavailable: {e:?}"))?;
             if sim.replay_presentation_enabled() || sim.session().replay_observer() { return Err("Copilot is disabled during replay".into()); }
+            // Environment configuration alone never starts a controller.
+            // This path is reached only by the explicit local Copilot toggle.
+            if let Some(path)=std::env::var_os("VERA20K_BRIDGE_PROGRAM") {
+                if std::env::var_os("VERA20K_COPILOT_WASM").is_some() {
+                    return Err("Choose one local controller: Bridge or Wasm".into());
+                }
+                let path=std::path::PathBuf::from(path);
+                if !path.is_absolute() || !path.is_file(){return Err("Bridge program must be a trusted absolute executable path".into());}
+                let mut program=std::process::Command::new(path);
+                if let Some(script)=std::env::var_os("VERA20K_BRIDGE_SCRIPT") {
+                    let script=std::path::PathBuf::from(script);
+                    if !script.is_absolute() || !script.is_file(){return Err("Bridge script must be a trusted absolute path".into());}
+                    program.arg(script);
+                }
+                self.0.start_external(sim,program)?;
+                return Ok("External Bridge ON — offline Move only; toggle to stop".into());
+            }
             let path = std::env::var_os("VERA20K_COPILOT_WASM").ok_or("Set VERA20K_COPILOT_WASM to a trusted guest file")?;
             let domains = std::env::var("VERA20K_COPILOT_DOMAINS").unwrap_or_else(|_| "forces".into());
             let mut allowed = Permissions::NONE;
@@ -2047,6 +2064,9 @@ impl crate::app::match_runtime::sim_host::CopilotDriver for WasmCopilot {
         live:&mut crate::net::live_commands::LiveCommandSession)->Result<String,String> {
         #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         {
+            if std::env::var_os("VERA20K_BRIDGE_PROGRAM").is_some() {
+                return Err("External Bridge is not authorized in LAN".into());
+            }
             // Production LAN uses the reviewed immutable bytes, not an
             // environment path reopened after the players agreed.
             let bytes=live.local_automation_guest().ok_or("No local certified Lobby Guest")?.to_vec();
