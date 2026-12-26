@@ -1672,3 +1672,15 @@ fn mobile_base_normal_provider_adds_a_tech_site_box() {
     // y 4..=14 in the pack's (min_x, max_x, min_y, max_y) convention.
     assert!(boxes.contains(&(6, 16, 4, 14)), "{boxes:?}");
 }
+
+#[test]
+fn a_raid_at_the_lab_outweighs_room_for_walls_and_three_towers() {
+    let scene = Scene {
+        defenses: vec![(31, 23), (32, 22), (33, 24)],
+        raids: vec![(31, 23)],
+        ..plain_scene()
+    };
+    let exposed = score(&scene, (30, 22), (3, 3), true);
+    let sheltered = score(&scene, (30, 36), (3, 3), false);
+    assert!(sheltered > exposed);
+}
