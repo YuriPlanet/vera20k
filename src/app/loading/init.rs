@@ -6,7 +6,7 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
@@ -48,7 +48,7 @@ use crate::map::waypoints;
 use crate::render::batch::BatchRenderer;
 use crate::render::bridge_atlas::BridgeAtlas;
 use crate::render::gpu::GpuContext;
-use crate::render::overlay_atlas::OverlayAtlas;
+use crate::render::overlay_atlas::{OverlayAtlas, OverlayRadarColors};
 use crate::render::sidebar_cameo_atlas::SidebarCameoAtlas;
 use crate::render::sidebar_chrome::SidebarChromeSet;
 use crate::render::sprite_atlas::SpriteAtlas;
@@ -1046,8 +1046,8 @@ pub struct PresentationLoadAssets {
     pub(crate) software_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
     /// Overlay ID → type name mapping (from rules.ini [OverlayTypes]).
     pub overlay_names: BTreeMap<crate::rules::overlay_types::OverlayId, String>,
-    /// Exact SHP frame-header radar RGB for each native-selected overlay frame.
-    pub overlay_radar_colors: HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
+    /// Resolved radar RGB table for each native-selected overlay type/frame.
+    pub overlay_radar_colors: OverlayRadarColors,
     /// Owner name → house color index mapping (from map [Houses] sections).
     pub house_color_map: HouseColorMap,
     /// Per-cell RGB tint from map [Lighting] section.
@@ -1231,25 +1231,21 @@ impl MapLoadInitial {
     /// Full_Init/Fill); failures can discard this snapshot without losing it.
     /// Offline campaigns keep omitted SpecialFlags (Read_SpecialFlags 0x006B8CA0)
     /// and unassigned locals (ReadLocal 0x00689B20) from their resident world.
-    /// Fresh LAN/WOL campaigns use the map and the shared scenario defaults
-    /// because each peer may have played a different match before entering the
-    /// room; LAN/WOL co-op campaign continuations (next mission and defeat
-    /// retry) pass `retain_local_variables = true` so unassigned locals carry
-    /// over from the shared resident mission as `ReadLocal 0x00689B20` does.
+    /// Fresh LAN/WOL campaigns use the map and the shared scenario defaults.
+    /// Each peer may have played a different match before entering the room.
+    /// Continuing LAN peers and their replays receive the prior mission's
+    /// locals from the launch, independently of any resident world.
     /// Replays supply the ore flags recorded at frame zero.
     pub(super) fn retain_process_state(
         &mut self,
         retention: &mut crate::app::shell_random_map::RandomMapGenerationRetention,
         mut resident: Option<&mut crate::sim::world::Simulation>,
         topology: crate::sim::scenario_session::ExecutionTopology,
-        retain_local_variables: bool,
     ) {
         let offline_history = resident.as_deref().filter(|_| !topology.is_lockstep());
         self.retained_campaign_special_flags =
             offline_history.map(crate::sim::world::Simulation::retained_campaign_special_flags);
-        self.retained_local_variables = resident
-            .as_deref()
-            .filter(|_| retain_local_variables)
+        self.retained_local_variables = offline_history
             .map(crate::sim::world::Simulation::retain_local_variables_for_fresh_load);
         if let Some(generated) = self.mapgen_rng_continuation.take() {
             retention.publish_mapgen_continuation(resident.as_deref_mut(), generated);
@@ -1429,7 +1425,6 @@ mod fresh_transport_tests {
 
     fn load_after_local_history(
         mode: crate::sim::scenario_session::ScenarioGameMode,
-        retain_local_variables: bool,
         variables: &str,
         map: MapFile,
         source: LoadedMapSource,
@@ -1448,7 +1443,6 @@ mod fresh_transport_tests {
             &mut Default::default(),
             Some(&mut resident),
             mode.execution_topology(),
-            retain_local_variables,
         );
         assert_eq!(resident.state_hash(), before, "preparation is read-only");
         let mut staged = Simulation::new();
@@ -1470,7 +1464,6 @@ mod fresh_transport_tests {
         let load = |prior| {
             load_after_local_history(
                 crate::sim::scenario_session::ScenarioGameMode::Wol,
-                false,
                 prior,
                 map_with_locals(""),
                 LoadedMapSource::Generated {
@@ -1487,7 +1480,6 @@ mod fresh_transport_tests {
         let load = |prior| {
             load_after_local_history(
                 crate::sim::scenario_session::ScenarioGameMode::Lan,
-                false,
                 prior,
                 map_with_locals("7=Unassigned\n8=Cleared,0\n9=Set,1\n"),
                 LoadedMapSource::Loose {
@@ -1504,94 +1496,6 @@ mod fresh_transport_tests {
         assert!(!after_history.trigger_runtime().local_variable_is_set(7));
         assert!(!after_history.trigger_runtime().local_variable_is_set(8));
         assert!(after_history.trigger_runtime().local_variable_is_set(9));
-    }
-
-    #[test]
-    fn coop_continuation_retains_unassigned_trigger_locals_under_lockstep() {
-        for mode in [
-            crate::sim::scenario_session::ScenarioGameMode::Lan,
-            crate::sim::scenario_session::ScenarioGameMode::Wol,
-        ] {
-            let continued = load_after_local_history(
-                mode,
-                true,
-                "7=Previous,1\n8=Previous,1\n",
-                map_with_locals("7=Unassigned\n8=Cleared,0\n9=Set,1\n"),
-                LoadedMapSource::Loose {
-                    cache_lease: Default::default(),
-                    path: PathBuf::from("COOP_NEXT.MAP"),
-                    payload_len: 1,
-                    source_sha256: crate::util::sha256::sha256_hex(b"coop continuation"),
-                },
-            );
-            assert!(
-                continued.trigger_runtime().local_variable_is_set(7),
-                "{mode:?}: unassigned local 7 must carry over across co-op continuation"
-            );
-            assert!(
-                !continued.trigger_runtime().local_variable_is_set(8),
-                "{mode:?}: map-cleared local 8 must be reset"
-            );
-            assert!(
-                continued.trigger_runtime().local_variable_is_set(9),
-                "{mode:?}: map-set local 9 must be set"
-            );
-        }
-    }
-
-    #[test]
-    fn loading_startup_retains_resident_locals_for_offline_and_coop_continuations_only() {
-        use crate::app::match_bootstrap::{LoadingStartup, PreparedNetworkStartup};
-        use crate::app::match_runtime::session::SessionMode;
-        use crate::sim::campaign_carry_over::CampaignCarryOver;
-        use crate::skirmish_launch::{SkirmishLaunchMode, SkirmishLaunchSession};
-
-        let make_session = || {
-            SkirmishLaunchSession::from_rows(
-                SkirmishLaunchMode::stock(1).unwrap(),
-                Some("COOP.MAP".into()),
-                Vec::new(),
-                0,
-                Vec::new(),
-                Default::default(),
-            )
-        };
-
-        for mode in [SessionMode::Lan, SessionMode::Wol] {
-            let fresh = LoadingStartup::Network(std::sync::Arc::new(PreparedNetworkStartup::new(
-                make_session(),
-                42,
-                mode,
-                true,
-                3,
-                Default::default(),
-            )));
-            assert!(
-                !fresh.retains_resident_local_variables(),
-                "{mode:?}: fresh network room start must not retain resident locals"
-            );
-
-            let continuation = LoadingStartup::Network(std::sync::Arc::new(
-                PreparedNetworkStartup::new(
-                    make_session(),
-                    42,
-                    mode,
-                    true,
-                    3,
-                    Default::default(),
-                )
-                .with_carry_over(CampaignCarryOver::CLEARED),
-            ));
-            assert!(
-                continuation.retains_resident_local_variables(),
-                "{mode:?}: co-op next/retry continuation must retain resident locals"
-            );
-        }
-
-        let offline = LoadingStartup::Generic {
-            selected_map_file: "ALL01T.MAP".into(),
-        };
-        assert!(offline.retains_resident_local_variables());
     }
 
     #[test]
@@ -1615,12 +1519,7 @@ mod fresh_transport_tests {
                     source_sha256: crate::util::sha256::sha256_hex(b"campaign flags"),
                 },
             );
-            load.retain_process_state(
-                &mut Default::default(),
-                Some(&mut resident),
-                topology,
-                !topology.is_lockstep(),
-            );
+            load.retain_process_state(&mut Default::default(), Some(&mut resident), topology);
             load.map_data
                 .special_flags
                 .resolve_campaign_defaults(load.retained_campaign_special_flags.as_ref());
@@ -1665,7 +1564,6 @@ mod fresh_transport_tests {
         for mode in [ScenarioGameMode::Campaign, ScenarioGameMode::Skirmish] {
             let staged = load_after_local_history(
                 mode,
-                true,
                 "7=Prior,1\n8=ClearLater,1\n",
                 map_with_locals("7=Renamed\n8=Explicit,0\n"),
                 LoadedMapSource::Loose {
@@ -3284,7 +3182,11 @@ fn load_map_first_step(
                             staged_simulation
                                 .bind_shared_cell_dummy(services.shared_cell_dummy.clone());
                             staged_simulation.install_waypoints(&map_data.waypoints);
-                            if let Some(prior) = retained_local_variables {
+                            let locals = match_launch_descriptor
+                                .as_ref()
+                                .and_then(|launch| launch.continuation_locals())
+                                .or(retained_local_variables);
+                            if let Some(prior) = locals {
                                 staged_simulation.inherit_local_variables_for_fresh_load(prior);
                             }
                             staged_simulation.initialize_trigger_definitions(

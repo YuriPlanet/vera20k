@@ -571,7 +571,6 @@ impl LoadingRequest {
             mapgen_retention,
             resident,
             self.startup().match_spec().topology(),
-            self.startup().retains_resident_local_variables(),
         );
         self.prepare_initial(initial)
     }

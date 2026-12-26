@@ -104,6 +104,7 @@ pub struct PreparedNetworkStartup {
     /// A co-op continuation's carry-over record (`0x004C6210` after
     /// Start_Scenario); a first start restores none.
     carry_over: Option<CampaignCarryOver>,
+    continuation_locals: Option<crate::sim::trigger_runtime::RetainedLocalVariables>,
 }
 
 /// The verified map and admitted rules for a network campaign. The source
@@ -148,12 +149,27 @@ impl PreparedNetworkStartup {
             native_id_prefix,
             wol_start,
             carry_over: None,
+            continuation_locals: None,
         }
     }
 
-    pub fn with_carry_over(mut self, record: CampaignCarryOver) -> Self {
+    pub fn with_carry_over(
+        mut self,
+        record: CampaignCarryOver,
+        locals: crate::sim::trigger_runtime::RetainedLocalVariables,
+    ) -> Self {
         self.carry_over = Some(record);
+        // WOL returns to a room whose next roster need not share this history.
+        if self.mode == crate::app::match_runtime::session::SessionMode::Lan {
+            self.continuation_locals = Some(locals);
+        }
         self
+    }
+
+    pub fn continuation_locals(
+        &self,
+    ) -> Option<&crate::sim::trigger_runtime::RetainedLocalVariables> {
+        self.continuation_locals.as_ref()
     }
 
     pub fn with_campaign(mut self, start: PreparedCampaignStart) -> Self {
@@ -718,22 +734,6 @@ impl LoadingStartup {
             spec.rules = policy;
         }
         spec
-    }
-
-    /// Whether this fresh scenario load retains unassigned trigger locals from
-    /// the resident world (`ReadLocal 0x00689B20`):
-    /// - Offline starts (`!topology.is_lockstep()`) always keep their resident
-    ///   process history.
-    /// - LAN/WOL co-op campaign continuations (`PreparedNetworkStartup::carry_over().is_some()`,
-    ///   frozen for a next mission or defeat retry) keep the shared resident
-    ///   world's unassigned locals because every continuing peer just finished
-    ///   the same deterministic lockstep mission.
-    /// - Fresh LAN/WOL room starts (`carry_over().is_none()`) and lockstep
-    ///   replays start clean because each peer may have played a different
-    ///   match beforehand.
-    pub fn retains_resident_local_variables(&self) -> bool {
-        !self.match_spec().topology().is_lockstep()
-            || matches!(self, Self::Network(startup) if startup.carry_over().is_some())
     }
 
     /// The admitted map family controls construction even when a replay's

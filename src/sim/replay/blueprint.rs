@@ -12,7 +12,7 @@ use crate::sim::game_options::GameOptions;
 use crate::sim::scenario_bootstrap::{
     AuthoredCampaignStart, MatchLaunchDescriptor, MatchNetworkStart,
 };
-use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::scenario_session::{ScenarioGameMode, ScenarioSession};
 use crate::skirmish_launch::{
     BotSeat, PreFillHouseRoster, SKIRMISH_MAX_SLOT_COUNT, SkirmishAiSlot, SkirmishHumanSlot,
     SkirmishLaunchMode, SkirmishLaunchOptions, SkirmishLaunchSession,
@@ -24,6 +24,8 @@ use crate::skirmish_modes::MpModeClass;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatchStartBlueprint {
     admitted: ScenarioSession,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) continuation_locals: Option<crate::sim::trigger_runtime::RetainedLocalVariables>,
     #[serde(flatten)]
     launch: ReplayLaunch,
 }
@@ -110,11 +112,13 @@ impl MatchStartBlueprint {
                 anyhow::ensure!(
                     !options.quick_coop_starts
                         && options.campaign_carry_over.is_none()
+                        && options.continuation_locals.is_none()
                         && !options.personal_rules.in_effect(),
                     "MapHouses playback does not use stock slot launch options"
                 );
                 let blueprint = Self {
                     admitted: admitted.clone().with_replay_view(None),
+                    continuation_locals: None,
                     launch: ReplayLaunch::Campaign(CampaignReplayStart::MapHouses(
                         MapHouseReplayStart {
                             map_houses: start.clone(),
@@ -163,6 +167,7 @@ impl MatchStartBlueprint {
         };
         let blueprint = Self {
             admitted: admitted.clone(),
+            continuation_locals: options.continuation_locals,
             launch,
         };
         blueprint.validate()?;
@@ -202,6 +207,13 @@ impl MatchStartBlueprint {
     }
 
     pub fn validate(&self) -> Result<()> {
+        anyhow::ensure!(
+            self.continuation_locals.is_none()
+                || (self.campaign_carry_over().is_some()
+                    && self.admitted.game_mode() == ScenarioGameMode::Lan
+                    && matches!(self.launch(), ReplayLaunch::Cooperative(_))),
+            "local variables require a continuing LAN co-op match"
+        );
         if let Some(start) = self.map_houses() {
             start.validate()?;
             anyhow::ensure!(
@@ -385,6 +397,7 @@ impl MatchStartBlueprint {
         let mut launch = MatchLaunchDescriptor::from_resolved(session)
             .map_err(anyhow::Error::msg)
             .context("invalid replay launch")?
+            .with_continuation_locals(self.continuation_locals.clone())
             .with_rule_policy(self.admitted.rule_policy())
             .with_control_grants(self.admitted.control_grants().to_vec());
         if facts.quick_coop_starts {

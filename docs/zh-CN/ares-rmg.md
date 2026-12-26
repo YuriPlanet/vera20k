@@ -59,8 +59,7 @@ Vehicles=TRUCKA,TRUCKB,COP,EUROC,SUVW,SUVB,FTRK,AMBU
 | `0x5A6619` | `1006AB70` | MapSeedClass_Generate_PlaceUrbanStructures_Loop | 已移植：同上 |
 | `0x5A66B0` | `1006AB90` | MapSeedClass_Generate_PlaceUrbanStructures_SanityCheck | 已移植：同上 |
 | `0x5A6998` | `1006AAD0` | MapSeedClass_Generate_PlaceUrbanFoots | 已移植：`urban_areas.rs` `place_foots` |
-
-`0x5FED00`（OverlayTypeClass_GetRadarColor，`1006ACC0`）不属于这条链路；见[待办列表](ares-remaining.md)。
+| `0x5FED00` | `1006ACC0` | OverlayTypeClass_GetRadarColor | 已移植：`render/overlay_atlas.rs` `compute_overlay_radar_colors`（在局内雷达与随机地图预览中对每一帧都返回 `OverlayTypeClass::RadarColor`；`CellClass::GetRadarColor` 的泰伯利亚 `CellAnim` 分支不经过 `0x5FED00`） |
 
 ## VERA20K 的归属
 
