@@ -1172,6 +1172,7 @@ impl Simulation {
         // MainTick55DD9B -> PlanMgr637550 publishes Logic-generated plan
         // events before Queue_AI's CRC and network exchange, even if it waits.
         publish_planning_commands(
+            Some(&self.substrate.entities),
             &self.session,
             &mut self.pending_commands,
             &self.local_commands,
@@ -1377,6 +1378,7 @@ impl Simulation {
         // after Queue_AI, using any TIMING change it just applied. Native
         // publishes before checking the terminal flags55DE4F..55DE71 too.
         publish_planning_commands(
+            None,
             &self.session,
             &mut self.pending_commands,
             &self.local_commands,

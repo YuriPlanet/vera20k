@@ -4112,6 +4112,14 @@ fn finish_simulation_frame(
                     state.frontend.chrome.shell_route(),
                     state.frontend.chrome.screen(),
                 );
+                let planning_point = crate::app::input::planning_mode::hover_native_screen(
+                    &state.platform,
+                    &state.renderer,
+                    state.frontend.chrome.screen(),
+                    &state.match_state.input,
+                    state.match_state.match_presentation.sidebar_layout_spec(),
+                    &state.settings,
+                );
                 let mut ctx = state.match_state.selection_ctx(
                     &state.platform,
                     &state.renderer,
@@ -4121,7 +4129,12 @@ fn finish_simulation_frame(
                     &state.shell_rules,
                     &state.settings,
                 );
-                crate::app::input::planning_mode::frame_pass(&mut ctx, &state.strings, &mut sounds);
+                crate::app::input::planning_mode::frame_pass(
+                    &mut ctx,
+                    &state.strings,
+                    &mut sounds,
+                    planning_point,
+                );
                 play_ui_sounds(
                     crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(

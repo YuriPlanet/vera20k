@@ -2138,15 +2138,8 @@ pub(crate) fn planning_node_at_cell(
 }
 
 impl Simulation {
-    /// PlanMgr 0x00638E60's hover AC4CCC: the node under `point`
-    /// ([`Self::planning_node_id_at_screen`]'s half-open 16x16 box), kept only
-    /// when Planning__GetInvalidNodeReason admits it for `selected`. A refused
-    /// node goes to AC4C3C, which nothing reads. Residuals: the press-held
-    /// node AC4C38 gate is not kept (it only holds between an admitted press
-    /// and its release); 638E60 re-runs the gate only when the node under the
-    /// mouse changes, while this re-checks it each frame against the current
-    /// selection; and it hit-tests the first node in AC4C18 before its owner
-    /// test, while this finds the first own node (allied plans only).
+    /// Eligibility on entering a node. The client retains an admitted
+    /// hover across selection changes until the cursor leaves that node.
     pub fn planning_hover_node(
         &self,
         owner: InternedId,
@@ -2169,15 +2162,8 @@ impl Simulation {
     }
 }
 
-/// PlanMgr 0x00638E60's hover AC4CCC: the node under `point`
-/// ([`planning_node_id_at_screen`]'s half-open 16x16 box), kept only
-/// when Planning__GetInvalidNodeReason admits it for `selected`. A refused
-/// node goes to AC4C3C, which nothing reads. Residuals: the press-held
-/// node AC4C38 gate is not kept (it only holds between an admitted press
-/// and its release); 638E60 re-runs the gate only when the node under the
-/// mouse changes, while this re-checks it each frame against the current
-/// selection; and it hit-tests the first node in AC4C18 before its owner
-/// test, while this finds the first own node (allied plans only).
+/// The initial hover test (0x00638E60). The native drawn list tests the
+/// first node before the owner check; here we find the first editable node.
 pub fn planning_hover_node(
     entities: &EntityStore,
     voxel_anims: &VoxelAnimStore,
@@ -2256,6 +2242,11 @@ fn planning_invalid_node_reason(
 }
 
 impl Simulation {
+    /// Selection gate for a newly hit, editable node (0x0063AC70).
+    pub fn planning_accepts_hover(&self, selected: &[u64], node: u64) -> bool {
+        planning_invalid_node_reason(&self.planning, selected, node).is_none()
+    }
+
     /// PlanMgr 0x0063A8E0 on the left release: a node under it that 63AC70
     /// refuses consumes the release (0x0063AA65..0x0063AA7E), which then
     /// neither connects nor orders.
@@ -3321,7 +3312,11 @@ pub(super) fn apply_planning_record(
                 .and_then(|actor| planning.paths.get(actor))
                 .and_then(|path| {
                     let index = path.nodes.iter().position(|id| *id == node)?;
-                    path.node_at(i32::try_from(index + 1).ok()?)
+                    // A single-node loop wraps to itself. The entire node
+                    // (including repeated occurrences) is about to disappear.
+                    (1..=path.nodes.len())
+                        .filter_map(|offset| path.node_at(i32::try_from(index + offset).ok()?))
+                        .find(|&next| next != node)
                 });
             let members: Vec<_> = planning.nodes[&node]
                 .live_members
@@ -4148,6 +4143,7 @@ pub fn publish_planning_commands_for_test(
     planning: &mut crate::sim::world::planning::PlanningState,
 ) {
     publish_planning_commands(
+        None,
         session,
         pending_commands,
         local_commands,
@@ -4161,6 +4157,7 @@ pub fn publish_planning_commands_for_test(
 /// reverse pending traversal and ring prepend retain generation order
 /// ahead of existing DoList events. Stamp only the independent copy.
 pub(super) fn publish_planning_commands(
+    before_dispatch: Option<&EntityStore>,
     session: &ScenarioSession,
     pending_commands: &mut DoList<
         crate::sim::world::queued_command::QueuedCommand,
@@ -4175,9 +4172,26 @@ pub(super) fn publish_planning_commands(
     planning: &mut crate::sim::world::planning::PlanningState,
 ) {
     let frame = session.generated_event_frame() as i32;
+    // Lockstep skips dispatch at startup and between send boundaries.
+    // A flag-2 event stamped on a skipped frame would be retired as late
+    // without ever acknowledging the leg, leaving the building stuck.
+    let now = session.binary_frame();
+    let before_dispatch = before_dispatch.filter(|_| {
+        !session.execution_topology().is_lockstep()
+            || (now != 0
+                && session.network_command_timing().is_some_and(|timing| {
+                    now.is_multiple_of(u32::from(timing.frame_send_rate().get()))
+                }))
+    });
     while let Some(next) = planning.pending_publication.last() {
         let mut record = next.clone();
-        record.set_frame_stamp(frame);
+        // A defense dropping an unreachable attack target in Logic must
+        // try the next one on its next AI visit. Waiting for a send boundary
+        // here makes a local loop visit only one target every five frames.
+        // Only the pre-dispatch pass can still use this frame's DoList.
+        let immediate = before_dispatch
+            .is_some_and(|entities| is_building_attack_loop(entities, planning, next));
+        record.set_frame_stamp(if immediate { now as i32 } else { frame });
         if !admit_queued_command(
             session,
             pending_commands,
@@ -4200,6 +4214,46 @@ pub(super) fn publish_planning_commands(
         }
         planning.pending_publication.pop();
     }
+}
+
+fn is_building_attack_loop(
+    entities: &EntityStore,
+    planning: &PlanningState,
+    record: &CommandRecord,
+) -> bool {
+    let Some((mission, 2)) = MegaMissionRecord::decode_planned(record) else {
+        return false;
+    };
+    let MegaMissionOrder::Attack {
+        target: MegaMissionTarget::Object { .. },
+    } = mission.order
+    else {
+        return false;
+    };
+    let Ok(actor) = u64::try_from(mission.source_id) else {
+        return false;
+    };
+    if !entities
+        .get(actor)
+        .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+    {
+        return false;
+    }
+    let Some(path) = planning.paths.get(&actor) else {
+        return false;
+    };
+    // consume() also sets loop_start to zero after the last non-loop
+    // approach order. Only an actual loop leg rotated to the tail.
+    path.executing
+        && path.current.as_ref() == Some(record)
+        && path.loop_start == Some(0)
+        && path
+            .nodes
+            .last()
+            .and_then(|id| planning.nodes.get(id))
+            .and_then(|node| node.order(actor))
+            .and_then(MegaMissionRecord::decode_planned)
+            == Some((mission, 1))
 }
 
 /// A plan's dispatch: the node's MEGAMISSION copy with planning flag 2 that

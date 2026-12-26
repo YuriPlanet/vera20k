@@ -32,7 +32,6 @@ use crate::sim::world::planning::planning_node_at_cell;
 use crate::sim::world::planning::planning_node_coords;
 use crate::sim::world::planning::planning_paths;
 use crate::sim::world::planning::planning_start_actor;
-use crate::sim::world::planning::publish_planning_commands;
 use crate::sim::world::planning::validate_planning_references;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
@@ -379,14 +378,7 @@ fn apply(sim: &mut Simulation, rules: &RuleSet, record: CommandRecord) {
     .unwrap();
     assert!(sim.apply_command("Americans", &envelope.payload, Some(rules)));
     // This component fixture closes the post-DoList publication rung.
-    publish_planning_commands(
-        &sim.session,
-        &mut sim.pending_commands,
-        &sim.local_commands,
-        &sim.dispatch_reserved_slots,
-        &mut sim.frame_command_admissions,
-        &mut sim.planning,
-    );
+    sim.publish_planning_commands_for_test();
 }
 
 fn append(sim: &mut Simulation, rules: &RuleSet, owner: InternedId, actor: u64, cell: (u16, u16)) {
@@ -809,22 +801,8 @@ fn ownership_transfer_detaches_path_preserves_generated_event_and_restores_snaps
         vec![(20, 15)]
     );
     assert_eq!(restored.planning.pending_publication, pending);
-    publish_planning_commands(
-        &sim.session,
-        &mut sim.pending_commands,
-        &sim.local_commands,
-        &sim.dispatch_reserved_slots,
-        &mut sim.frame_command_admissions,
-        &mut sim.planning,
-    );
-    publish_planning_commands(
-        &restored.session,
-        &mut restored.pending_commands,
-        &restored.local_commands,
-        &restored.dispatch_reserved_slots,
-        &mut restored.frame_command_admissions,
-        &mut restored.planning,
-    );
+    sim.publish_planning_commands_for_test();
+    restored.publish_planning_commands_for_test();
     let generated = pending_command_snapshot(
         &sim.substrate.entities,
         &sim.session,
@@ -906,14 +884,7 @@ fn same_batch_commit_precedes_staged_edit_and_next_batch_commit_starts_path() {
     let batch = [edit, commit]
         .map(|record| CommandEnvelope::new(owner, 1, Command::PlanningRecord { record }));
     sim.apply_due_commands(&batch, &rules, 1, &mut FrameEffects::default());
-    publish_planning_commands(
-        &sim.session,
-        &mut sim.pending_commands,
-        &sim.local_commands,
-        &sim.dispatch_reserved_slots,
-        &mut sim.frame_command_admissions,
-        &mut sim.planning,
-    );
+    sim.publish_planning_commands_for_test();
     assert_eq!(
         sim.planning.paths[&1].pending, 0,
         "commit runs before staged flag1 even when flag1 was inserted first"
@@ -928,14 +899,7 @@ fn same_batch_commit_precedes_staged_edit_and_next_batch_commit_starts_path() {
     )];
     sim.session.set_tick_for_test(1);
     sim.apply_due_commands(&batch, &rules, 2, &mut FrameEffects::default());
-    publish_planning_commands(
-        &sim.session,
-        &mut sim.pending_commands,
-        &sim.local_commands,
-        &sim.dispatch_reserved_slots,
-        &mut sim.frame_command_admissions,
-        &mut sim.planning,
-    );
+    sim.publish_planning_commands_for_test();
     assert_eq!(sim.planning.paths[&1].pending, -1);
     assert!(sim.planning.paths[&1].executing);
     assert!(take_due_commands(&sim.session, &mut sim.pending_commands).is_empty());
@@ -2055,14 +2019,7 @@ fn captured_actor_path_commits_for_current_house_and_preserves_original_issuer()
     )
     .unwrap();
     assert!(sim.apply_command("Russians", &envelope.payload, Some(&rules)));
-    publish_planning_commands(
-        &sim.session,
-        &mut sim.pending_commands,
-        &sim.local_commands,
-        &sim.dispatch_reserved_slots,
-        &mut sim.frame_command_admissions,
-        &mut sim.planning,
-    );
+    sim.publish_planning_commands_for_test();
     let generated = pending_command_snapshot(
         &sim.substrate.entities,
         &sim.session,
