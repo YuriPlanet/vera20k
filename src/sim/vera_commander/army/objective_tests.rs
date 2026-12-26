@@ -309,6 +309,14 @@ fn escorts_stay_with_the_launcher_and_engage_a_rusher() {
         if rush { assert_eq!(state.orders[&2].target, 56); }
         else { assert!(!state.orders.contains_key(&2)); }
     }
+    for id in 5..11 {
+        view.own.push(f.tank(id));
+        view.seen.push(f.enemy(60+id,"TANK",(14,10),300));
+    }
+    let group: Vec<_> = view.army().collect();
+    let mut orders = Orders::new(view.owner, 2, 1030);
+    escorts::cover(&f.sim,&view,&f.profiles,&mut state,&mut orders,&group,&[1]);
+    assert_eq!((2..11).filter(|&id| orders.held(id)).count(),6);
 }
 
 #[test]

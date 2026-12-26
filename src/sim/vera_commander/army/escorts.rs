@@ -1,4 +1,4 @@
-//! Keep a pair of nearby combat vehicles with each firing ground launcher.
+//! Keep nearby combat vehicles with each firing ground launcher.
 //! The normal march takes them along again when the battery moves.
 use super::*;
 
@@ -11,6 +11,26 @@ pub(super) fn cover(
     group: &[&Own],
     firing: &[u64],
 ) {
+    // Share a single reserve across the battery. Keep a third of the
+    // mobile line free to advance even if several launchers are threatened.
+    let line = group
+        .iter()
+        .filter(|u| {
+            u.kind == Kind::Vehicle
+                && !firing.contains(&u.id)
+                && !orders.held(u.id)
+                && !u.docked
+                && !u.deployed
+                && !u.deploy_transitioning
+                && fighting_profile(profiles, u).is_some_and(|p| {
+                    p.speed > 0
+                        && p.ground_range < 8
+                        && p.repair_range == 0
+                        && (p.hits_ground() || p.hits_air())
+                })
+        })
+        .count();
+    let mut reserve = (line * 2).div_ceil(3);
     for gun in group
         .iter()
         .copied()
@@ -73,7 +93,19 @@ pub(super) fn cover(
                 u.id,
             )
         });
-        for (u, _, threat) in ready.into_iter().take(2) {
+        let incoming = view
+            .contacts()
+            .filter(|e| {
+                e.kind.fights()
+                    && distance_sq(e.cell, gun.cell) <= 8 * 8
+                    && profiles
+                        .get(e.type_id)
+                        .is_some_and(|p| p.rate_vs(launcher) > 0)
+            })
+            .count();
+        let count = reserve.min(ready.len()).min((1 + incoming).max(2));
+        reserve -= count;
+        for (u, _, threat) in ready.into_iter().take(count) {
             if let Some(e) = threat {
                 orders.attack(state, &[u], e);
             } else if distance_sq(u.cell, gun.cell) > 9
