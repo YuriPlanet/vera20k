@@ -848,7 +848,7 @@ pub(crate) fn wants_expansion_mcv(
     // Slave Miners can move, but they do not extend a crowded build area.
     if tuning.next_gen && slave_miner_economy && money >= 6000 && own_army_value >= 4000
         && view.own.iter().filter(|u| u.kind.building()).count() >= 10
-        && view.own.iter().any(|u| sim.interner().resolve(u.type_id) == "YAGRND")
+        && view.own.iter().any(|u| sim.interner().object_type(u.type_id,rules).is_some_and(|b| b.grinding))
         && deployable_mcv_cell(sim, rules, reach, None, building_ty, view.base_center, 12, 20)
             .is_some_and(|at| !view.contacts().any(|e| distance_sq(e.cell, at) < 12 * 12))
     {
@@ -989,7 +989,11 @@ pub(super) fn manage_mcv(
             .is_some_and(|fp| shipyard_water_near(sim, rules, mcv.cell, fp).is_some());
         let mut ore_trip = false;
         let inland = || {
-            if yards.is_empty() || !tuning.next_gen || sim.interner().resolve(mcv.type_id) != "PCV" {
+            if yards.is_empty() || !tuning.next_gen || !sim.interner().object_type(mcv.type_id,rules).is_some_and(|ty|
+                ty.ares_prerequisite_lists().into_iter().flatten().any(|entry| match *entry {
+                    crate::rules::prerequisite::Prerequisite::Building(i) => rules.building_type_at(i).is_some_and(|b|b.grinding),
+                    _ => false,
+                })) {
                 return None;
             }
             deployable_mcv_cell(sim, rules, reach, Some(mcv.id), building_ty, view.base_center, 12, 20)
