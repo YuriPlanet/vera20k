@@ -449,9 +449,12 @@ with both `watch: true` and `ordered_alone: true`, the certificate carries VO2C 
 bit 1. The relay orders that one source so others can watch ([Watching](#watching)).
 The optional `ordered_alone` flag defaults to false. Enable it after upgrading the
 relay. Host and watcher renewals keep the decision made at match start.
-Only then does game loading start. Each barrier has a 30-second timeout. Within it,
-clients resend `relay_ready` and `latency_ready` under the same request ID after a
-429, a 5xx or no answer, and a UDP I/O error alone does not end admission.
+Only then does game loading start. The lobby allows 60 seconds from `game_started`
+for every player to report `relay_ready`, including time spent launching the game.
+Once all players have connected, `start_confirmed` starts a separate 30-second
+window for peer timing. Within each window, clients resend `relay_ready` or
+`latency_ready` under the same request ID after a 429, a 5xx or no answer.
+A UDP I/O error alone does not end admission.
 Initial tickets last 120 seconds; timing confirmation supplies a fresh 300-second
 ticket which the client must authenticate before loading. During play, clients
 renew once half of that lifetime has passed, so a lobby outage of up to 150 seconds

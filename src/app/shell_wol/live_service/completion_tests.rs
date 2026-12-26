@@ -105,13 +105,54 @@ fn start_waiting_until(deadline: Instant, relay_acknowledged: bool) -> PendingSt
     }
 }
 
+#[test]
+fn relay_connection_and_peer_timing_have_separate_deadlines() {
+    use crate::net::reliable::{LanConnections, RetryTiming};
+    use crate::net::udp::UdpBindConfig;
+
+    let start = Instant::now();
+    let at = |seconds| start + Duration::from_secs(seconds);
+    for spawned in [false, true] {
+        let (mut service, _input, _output) = control_service(None);
+        if spawned {
+            service.configure_spawned(false, Duration::from_secs(60), "Player".into(), false, "m");
+        }
+        let local = SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0);
+        let transport = LanUdpTransport::bind(
+            UdpBindConfig {
+                primary: local,
+                alternate: local,
+            },
+            LanConnections::new(Default::default(), RetryTiming::LAN_GUEST_COMPLETED_GLOBAL),
+        )
+        .unwrap();
+        service.begin_pending_start("m".into(), "Host".into(), transport, None, start);
+        assert_eq!(service.expired_admission(at(30)), None);
+        assert_eq!(service.expired_admission(at(59)), None);
+        assert_eq!(
+            service.expired_admission(at(60)),
+            Some("VERA:StartRelayNotReached")
+        );
+
+        service.acknowledge_pending_relay();
+        assert!(service.start_confirmed_needs_probes("m").unwrap());
+        service.mark_pending_probes_started(at(59));
+        assert!(!service.start_confirmed_needs_probes("m").unwrap());
+        assert_eq!(service.expired_admission(at(88)), None);
+        assert_eq!(
+            service.expired_admission(at(89)),
+            Some("VERA:StartLatencyCheckFailed")
+        );
+    }
+}
+
 /// A start that runs out says whose game it waited on: one whose own
 /// relay answered used to read that it could not connect.
 #[test]
 fn an_expired_start_says_whose_game_could_not_reach_the_relay() {
     let (mut service, input, _output) = control_service(None);
     let now = Instant::now();
-    let expired = now + RELAY_TIMEOUT;
+    let expired = now + service.relay_timeout();
     service.pending = Some(start_waiting_until(expired, false));
     assert_eq!(service.expired_admission(now), None);
     assert_eq!(
@@ -523,6 +564,7 @@ fn kicked_spawned_watcher_stops_polling_and_retires_cleanly() {
         true,
         "m-watch",
     );
+    assert_eq!(service.relay_timeout(), Duration::from_secs(240));
     assert_eq!(service.spawned_watch(), Some("m-watch"));
     assert!(service.was_spawned_watch());
 
