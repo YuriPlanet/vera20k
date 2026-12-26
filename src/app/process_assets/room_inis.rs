@@ -45,10 +45,9 @@ impl ProcessAssets {
             .manager()
             .ok_or_else(|| anyhow!("room assets are loading"))?;
         let expected_roots = assets.installed_ini_roots().with_official_gameplay_files();
-        ensure!(
-            pin.matches_gameplay_roots(&expected_roots),
-            "room rules require different gameplay INI roots"
-        );
+        if !pin.matches_gameplay_roots(&expected_roots) {
+            return Err(crate::rules::room_inis::GameplayIniRootsMismatch.into());
+        }
         Ok(assets)
     }
 
