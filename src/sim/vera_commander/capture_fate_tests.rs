@@ -594,3 +594,48 @@ fn overload_fights_past_the_safe_count_without_drawing_in_the_army() {
         ));
     }
 }
+
+#[test]
+fn overload_remembers_a_pair_through_a_shield_below_the_threshold() {
+    use crate::sim::capture_manager::{CaptureManagerState, ControlNode};
+    use crate::sim::vera_commander::army::{Orders, salvage};
+    let mut rules = rules();
+    rules.mind_control.overload_count = vec![1, 2];
+    rules.mind_control.overload_damage = vec![0, 5];
+    let mut a = arena(&rules, AiProfile::Adaptive);
+    let mut manager = CaptureManagerState::constructed(1, true);
+    for victim in a.tanks {
+        manager.enlist(ControlNode::new(
+            victim,
+            a.sim.interner().get("Americans").unwrap(),
+            Default::default(),
+        ));
+    }
+    a.sim
+        .entities_mut_for_test()
+        .get_mut(a.infantry)
+        .unwrap()
+        .install_capture_manager(Box::new(manager));
+    let profiles = Profiles::new(a.sim.interner(), &rules);
+    let mut state = Default::default();
+    for (limit, shield, shots) in [(2, false, 0), (1, false, 2), (2, true, 0), (2, false, 2)] {
+        rules.mind_control.overload_count[0] = limit;
+        let mut v = View::read(&a.sim, &rules, &profiles, a.owner, false, false).unwrap();
+        for u in &mut v.own {
+            if a.tanks.contains(&u.id) {
+                u.invulnerable = shield;
+            }
+        }
+        let mut orders = Orders::new(a.owner, 0, 0);
+        salvage::plan(&a.sim, &rules, &mut v, &profiles, &mut state, &mut orders);
+        assert_eq!(
+            orders
+                .into_groups()
+                .into_iter()
+                .flatten()
+                .filter(|cmd| matches!(cmd.payload, Command::ForceAttackCell { .. }))
+                .count(),
+            shots
+        );
+    }
+}

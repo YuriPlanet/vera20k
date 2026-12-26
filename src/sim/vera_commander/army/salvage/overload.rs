@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 const INFIGHT: u8 = 22;
 
 fn can_hit(sim: &Simulation, rules: &RuleSet, profiles: &Profiles, a: &Own, b: &Own) -> bool {
-    if a.id == b.id || b.invulnerable || b.airborne {
+    if a.id == b.id || b.airborne {
         return false;
     }
     let (Some(p), Some(t)) = (profiles.get(a.type_id), profiles.get(b.type_id)) else {
@@ -18,27 +18,7 @@ fn can_hit(sim: &Simulation, rules: &RuleSet, profiles: &Profiles, a: &Own, b: &
     if p.rate_vs(t) <= 0 {
         return false;
     }
-    let Some(ty) = sim.interner().object_type(a.type_id, rules) else {
-        return false;
-    };
-    (0..2).any(|slot| {
-        let Some(w) = ty.weapon_at(slot).and_then(|name| rules.weapon(name)) else {
-            return false;
-        };
-        let Some(wh) = rules.weapon_warhead(w) else {
-            return false;
-        };
-        let ground = w
-            .projectile
-            .as_deref()
-            .and_then(|id| rules.projectile(id))
-            .is_none_or(|shot| shot.ag);
-        w.damage > 0
-            && !wh.mind_control
-            && ground
-            && wh.affects_owner.unwrap_or(wh.affects_allies)
-            && wh.verses_f64.get(t.armor).is_some_and(|&v| v > 0.0)
-    })
+    crate::sim::commander_bridge::can_fire_on_captive_cell(sim, rules, a.id, b.cell, t.armor)
 }
 
 pub(super) fn resolve(
@@ -107,7 +87,14 @@ pub(super) fn resolve(
             let Some(target) = group
                 .iter()
                 .copied()
-                .filter(|b| !occupied.contains(&b.cell) && can_hit(sim, rules, profiles, actor, b))
+                .filter(|b| can_hit(sim, rules, profiles, actor, b))
+                // Remember viable pairs through temporary shields or a
+                // friendly crossing the target cell, even if fire pauses.
+                .inspect(|b| {
+                    active.insert(actor.id);
+                    active.insert(b.id);
+                })
+                .filter(|b| !occupied.contains(&b.cell) && !b.invulnerable)
                 .min_by_key(|b| (distance_sq(actor.cell, b.cell), b.id))
             else {
                 continue;
@@ -122,8 +109,6 @@ pub(super) fn resolve(
                 }]);
             }
             firing.insert(actor.id);
-            active.insert(actor.id);
-            active.insert(target.id);
         }
         for u in group {
             if active.contains(&u.id) {

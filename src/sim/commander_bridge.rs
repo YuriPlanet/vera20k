@@ -1248,3 +1248,49 @@ pub fn control_limit(_ty: &ObjectType) -> i32 {
         0
     }
 }
+
+/// Use the actual weapon selected for the ground cell. A secondary
+/// weapon that can damage the captive might not fire on a cell order.
+pub fn can_fire_on_captive_cell(
+    sim: &Simulation,
+    rules: &RuleSet,
+    id: u64,
+    cell: (u16, u16),
+    armor: usize,
+) -> bool {
+    use crate::sim::combat::{TargetKind, combat_weapon};
+    let entities = sim.entities();
+    let Some(actor) = entities.get(id) else {
+        return false;
+    };
+    let Some(ty) = sim.interner().object_type(actor.type_ref(), rules) else {
+        return false;
+    };
+    let facts = combat_weapon::attacker_facts(actor, entities.mission(id).unwrap_or_default(), ty);
+    let Some((_, Some(selected))) = combat_weapon::select_weapon_against(
+        rules,
+        actor,
+        ty,
+        &facts,
+        Some(&TargetKind::Cell(cell.0, cell.1)),
+        entities,
+        &sim.terrain_objects,
+        sim.map.overlay_grid.as_ref(),
+        sim.session().binary_frame(),
+        sim.interner(),
+        sim.map.resolved_terrain.as_ref(),
+        Some(&sim.house_alliances),
+    ) else {
+        return false;
+    };
+    let wh = selected.warhead;
+    let w = selected.weapon;
+    w.damage > 0
+        && !wh.mind_control
+        && wh.affects_owner.unwrap_or(wh.affects_allies)
+        && wh.verses_f64.get(armor).is_some_and(|&v| v > 0.0)
+        && w.projectile
+            .as_deref()
+            .and_then(|id| rules.projectile(id))
+            .is_none_or(|shot| shot.ag)
+}
