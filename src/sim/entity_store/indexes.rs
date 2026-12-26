@@ -14,9 +14,26 @@ use super::{
 };
 use crate::util::lookup_hash::LookupMap;
 
+/// In-place type conversion applies only to mobile actors. A building keeps
+/// its type until removal or replacement, so both lists have the same writers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum OwnedList {
+    Category(EntityCategory),
+    Building(InternedId),
+}
+
+fn owned_lists(entity: &GameEntity) -> impl Iterator<Item = (InternedId, OwnedList)> {
+    let owner = entity.owner();
+    let category = entity.category();
+    std::iter::once((owner, OwnedList::Category(category))).chain(
+        (category == EntityCategory::Structure)
+            .then(|| (owner, OwnedList::Building(entity.type_ref()))),
+    )
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct Indexes {
-    owned: LookupMap<(InternedId, EntityCategory), Vec<u64>>,
+    owned: LookupMap<(InternedId, OwnedList), Vec<u64>>,
     /// Bucket, enter order and stable ID in tracker query order.
     airborne: BTreeSet<(u16, u64, u64)>,
     /// An animation can be cleared before it expires. Its expiry may visit
@@ -26,14 +43,14 @@ pub(super) struct Indexes {
 
 impl Indexes {
     pub(super) fn add(&mut self, id: u64, entity: &GameEntity) {
-        self.list_owned(id, (entity.owner(), entity.category()));
+        self.list_owned(id, entity);
         self.airborne.extend(airborne_entry(entity));
         self.anim_holders
             .extend(entity.held_anims().map(|anim| (anim, id)));
     }
 
     pub(super) fn remove(&mut self, id: u64, entity: &GameEntity) {
-        self.unlist_owned(id, (entity.owner(), entity.category()));
+        self.unlist_owned(id, entity);
         if let Some(entry) = airborne_entry(entity) {
             self.airborne.remove(&entry);
         }
@@ -42,21 +59,26 @@ impl Indexes {
         }
     }
 
-    /// Put `id` on the `key` owner's list, in order. Ids mostly arrive
-    /// ascending, so this mostly appends.
-    fn list_owned(&mut self, id: u64, key: (InternedId, EntityCategory)) {
-        let ids = self.owned.entry(key).or_default();
-        if let Err(index) = ids.binary_search(&id) {
-            ids.insert(index, id);
+    /// IDs mostly arrive in ascending order, so this usually appends.
+    fn list_owned(&mut self, id: u64, entity: &GameEntity) {
+        for key in owned_lists(entity) {
+            let ids = self.owned.entry(key).or_default();
+            if let Err(index) = ids.binary_search(&id) {
+                ids.insert(index, id);
+            }
         }
     }
 
-    /// Take `id` off the `key` owner's list.
-    fn unlist_owned(&mut self, id: u64, key: (InternedId, EntityCategory)) {
-        if let Some(ids) = self.owned.get_mut(&key)
-            && let Ok(index) = ids.binary_search(&id)
-        {
-            ids.remove(index);
+    fn unlist_owned(&mut self, id: u64, entity: &GameEntity) {
+        for key in owned_lists(entity) {
+            if let Some(ids) = self.owned.get_mut(&key)
+                && let Ok(index) = ids.binary_search(&id)
+            {
+                ids.remove(index);
+                if ids.is_empty() {
+                    self.owned.remove(&key);
+                }
+            }
         }
     }
 }
@@ -163,15 +185,10 @@ impl EntityStore {
             if let Some(e) = self.cols.entities[idx].as_mut()
                 && e.owner() != new_owner
             {
-                let (old_owner, category) = (e.owner(), e.category());
+                self.cols.indexes.unlist_owned(stable_id, e);
                 e.set_owner_from_store(new_owner, OwnerChangeAuthority::issue());
                 self.cols.owners[idx] = new_owner;
-                self.cols
-                    .indexes
-                    .unlist_owned(stable_id, (old_owner, category));
-                self.cols
-                    .indexes
-                    .list_owned(stable_id, (new_owner, category));
+                self.cols.indexes.list_owned(stable_id, e);
                 self.looks.note(stable_id, self.cols.slots.len());
                 self.owner_changes = self.owner_changes.wrapping_add(1);
             }
@@ -187,7 +204,7 @@ impl EntityStore {
             .cols
             .indexes
             .owned
-            .get(&(owner, category))
+            .get(&(owner, OwnedList::Category(category)))
             .map_or(&[][..], Vec::as_slice);
         debug_assert!(
             !crate::sim::live_read_check_enabled()
@@ -196,6 +213,30 @@ impl EntityStore {
                     .filter(|(_, entity)| entity.owner() == owner && entity.category() == category)
                     .map(|(id, _)| id)),
             "the owned index disagrees with the entities of {owner:?}'s {category:?}"
+        );
+        ids
+    }
+
+    /// Buildings of a single type in stable ID order. Membership includes
+    /// every stored building, leaving placement and mission checks to callers.
+    pub fn owned_building_ids(&self, owner: InternedId, kind: InternedId) -> &[u64] {
+        let ids = self
+            .cols
+            .indexes
+            .owned
+            .get(&(owner, OwnedList::Building(kind)))
+            .map_or(&[][..], Vec::as_slice);
+        debug_assert!(
+            !crate::sim::live_read_check_enabled()
+                || ids.iter().copied().eq(self
+                    .iter_sorted()
+                    .filter(|(_, entity)| {
+                        entity.owner() == owner
+                            && entity.category() == EntityCategory::Structure
+                            && entity.type_ref() == kind
+                    })
+                    .map(|(id, _)| id)),
+            "building index disagrees with the entities of {owner:?} for {kind:?}"
         );
         ids
     }

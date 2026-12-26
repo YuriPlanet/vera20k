@@ -917,9 +917,14 @@ impl Face<'_> {
         if let Some((range, count)) = display.returns {
             let y = (l.content_y() + l.order_y()) * 0.5;
             self.fill(left, y - 2., span, 1., RULE);
+            let distance = if range.fract() == 0. {
+                format!("{range}")
+            } else {
+                format!("{range:.1}")
+            };
             self.label(
                 box_at(left, y, span * 0.5, 21.),
-                &format!("Range {range} cells"),
+                &format!("Range {distance} cells"),
                 ICE,
             );
             self.label(
@@ -941,7 +946,7 @@ impl Face<'_> {
         let labels = [
             "Auto",
             "Spin",
-            "Forward",
+            "Air Track",
             "Hold",
             "Scan once",
             &width,
@@ -1011,7 +1016,7 @@ impl Face<'_> {
             let group = &readout.group;
             let status = match self.hover {
                 Some(Hit::Radar(Key::Order(Order::Mode(Mode::Auto)))) => "Auto track",
-                Some(Hit::Radar(Key::Order(Order::Mode(Mode::Forward)))) => "Follow hull",
+                Some(Hit::Radar(Key::Order(Order::Mode(Mode::AirTrack)))) => "Track aircraft",
                 Some(Hit::Radar(Key::Order(Order::Mode(Mode::Hold)))) => "Drag to aim",
                 Some(Hit::Radar(Key::Order(Order::Mode(Mode::Spin)))) => "Keep turning",
                 Some(Hit::Radar(Key::Order(Order::Scan))) if group.ready > 0 => "One full turn",
@@ -1021,6 +1026,11 @@ impl Face<'_> {
                 Some(Hit::Radar(Key::Level)) => "Auto tilt",
                 Some(Hit::Radar(Key::Raise)) => "Tilt up",
                 Some(Hit::Radar(Key::Lower)) => "Tilt down",
+                _ if group.air && group.count == 1 => match readout.tracker.air_track_count() {
+                    3 => "Air track 3/3",
+                    2 => "Air track 2/3",
+                    _ => "Air track 1/3",
+                },
                 _ if group.air => "Air track",
                 _ => group.status(readout.tracker),
             };

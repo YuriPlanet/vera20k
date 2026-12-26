@@ -251,7 +251,7 @@ pub struct RelaySpawn {
     pub watch: bool,
     /// The launch speed the ordering certificate's fixed clock names.
     pub game_speed: i32,
-    /// `[Relay] AdmissionTimeout`: each admission barrier's client deadline.
+    /// `[Relay] AdmissionTimeout`: the client's relay connection deadline.
     pub admission_timeout: crate::util::time::Duration,
     /// `[Relay] ResumePings`/`ResumeCursor`: this process replaces one that
     /// left a match already under way.
@@ -1536,7 +1536,13 @@ fn transport(
             token.bytes().all(|byte| byte.is_ascii_graphic()),
             "[Relay] Token must be visible ASCII"
         );
-        let admission_timeout = ranged(relay, "AdmissionTimeout", 30, 30, 180)?;
+        let admission_timeout = ranged(
+            relay,
+            "AdmissionTimeout",
+            crate::app::shell_wol::live_service::RELAY_ADMISSION_TIMEOUT.as_secs() as i32,
+            30,
+            180,
+        )?;
         let resume = relay
             .is_present("ResumePings")
             .then(|| relay_resume(relay, player_count))

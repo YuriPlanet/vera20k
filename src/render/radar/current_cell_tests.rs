@@ -1,5 +1,7 @@
 use super::*;
 
+use std::collections::HashMap;
+
 use crate::map::bridge_facts::{
     BRIDGE_FLAG_DESTROYED_OR_RAMP, BRIDGE_FLAG_EXTRA_SIDE, BRIDGE_FLAG_STRUCTURAL,
     BridgeAnchorRelation, BridgeStampFamily, BridgeStampSlot,
@@ -121,7 +123,7 @@ fn collapse_flags(resolved: &mut ResolvedTerrainGrid, cell: (u16, u16)) {
     facts.raw_flags = (facts.raw_flags & !BRIDGE_FLAG_STRUCTURAL) | BRIDGE_FLAG_DESTROYED_OR_RAMP;
 }
 
-fn colors() -> HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]> {
+fn colors() -> OverlayRadarColors {
     let mut colors = HashMap::from([
         ((24, 0), BRIDGE_COLOR),
         ((0x4A, 1), LOW_BRIDGE_COLOR),
@@ -133,7 +135,7 @@ fn colors() -> HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]> {
             colors.insert((id, frame), BRIDGE_END_COLOR);
         }
     }
-    colors
+    OverlayRadarColors::from(colors)
 }
 
 fn projection(
@@ -141,7 +143,7 @@ fn projection(
     runtime: &SimRuntime,
     presentation: &[MinimapOverlayDatum],
     bounds: PlayfieldBounds,
-    colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
+    colors: &OverlayRadarColors,
 ) -> MinimapPlayfieldProjection {
     MinimapPlayfieldProjection::derive(
         grid,
@@ -174,7 +176,7 @@ fn apply_incremental(
     projection: &mut MinimapPlayfieldProjection,
     runtime: &SimRuntime,
     cells: &[(u16, u16)],
-    colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
+    colors: &OverlayRadarColors,
 ) {
     apply_radar_terrain_dirty_cells(
         RadarTerrainUpdateLayers {
@@ -272,7 +274,7 @@ fn native_constructor_side_cells_use_structural_radar_without_own_sprite() {
         "tools/spatial_oracle/bridge_constructor.json",
     ))
     .unwrap();
-    let colors = HashMap::new();
+    let colors = OverlayRadarColors::new();
     let mut visited = 0;
     for case in &corpus["cases"].as_array().unwrap()[8..12] {
         assert_eq!(case["kind"], "success");
@@ -478,7 +480,9 @@ fn match_fog_removes_baked_crates_and_hostile_walls_as_sight_changes() {
     let crate_id = registry.id_for_name("CRATE").unwrap();
     let water_id = registry.id_for_name("WCRATE").unwrap();
     let wall = registry.id_for_name("FENCE").unwrap();
-    let colors = HashMap::from([crate_id, water_id, wall].map(|id| ((id, 0), OVERLAY_COLOR)));
+    let colors = OverlayRadarColors::from(HashMap::from(
+        [crate_id, water_id, wall].map(|id| ((id, 0), OVERLAY_COLOR)),
+    ));
     let mut sim = Simulation::new();
     let viewer = sim.intern("Viewer");
     let enemy = sim.intern("Enemy");
@@ -605,7 +609,7 @@ fn mapless_dirty_batch_updates_removes_and_appends_overlay_pixels_in_order() {
     let (b, c) = ((a.0 + 1, a.1), (a.0 + 2, a.1));
     let changed = [70, 71, 72];
     let mut colors = colors();
-    colors.insert((10, 5), changed);
+    colors.insert_frame(10, 5, changed);
     let mut before = OverlayGrid::new(SIDE, SIDE);
     before.place_overlay(a.0, a.1, 10, 4);
     before.place_overlay(c.0, c.1, 10, 4);

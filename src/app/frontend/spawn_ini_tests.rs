@@ -272,6 +272,25 @@ fn relay_section_at(source: u8, sources_mask: u32, tick_hz: u16) -> String {
 }
 
 #[test]
+fn relay_spawn_admission_timeout_defaults_to_a_minute_and_honors_overrides() {
+    let text = network_spawn(2, 1, &relay_section(1, 0b11));
+    for (extra, seconds) in [
+        ("", 60),
+        ("AdmissionTimeout=30", 30),
+        ("AdmissionTimeout=180", 180),
+    ] {
+        let game = parse_network(&format!("{text}\n{extra}\n"));
+        let SpawnTransport::Relay(relay) = game.transport else {
+            panic!("relay transport")
+        };
+        assert_eq!(relay.admission_timeout.as_secs(), seconds);
+    }
+    for invalid in [29, 181] {
+        assert!(SpawnRequest::parse(&format!("{text}\nAdmissionTimeout={invalid}\n")).is_err());
+    }
+}
+
+#[test]
 fn one_human_with_ai_uses_the_certified_relay_transport() {
     let text = network_spawn(1, 0, &relay_section(0, 1)).replacen(
         "[Settings]\n",

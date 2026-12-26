@@ -14,6 +14,7 @@ use super::{
 };
 use crate::net::lan_messages::cooperative::ROWS;
 use crate::sim::campaign_carry_over::CampaignCarryOver;
+use crate::sim::trigger_runtime::RetainedLocalVariables;
 use crate::skirmish_launch::{
     LaunchStartPosition, SkirmishAiSlot, SkirmishLaunchSession, SkirmishLocalSlot,
 };
@@ -60,6 +61,7 @@ pub struct CooperativeRoundState {
     /// The won mission's single existing record (0x004C6180). A defeat
     /// leaves this empty and reuses the previous admission on retry.
     saved: Option<CampaignCarryOver>,
+    locals: RetainedLocalVariables,
 }
 
 impl CooperativeRoundState {
@@ -194,6 +196,7 @@ impl MatchSession {
         can_continue: bool,
         next_scenario: usize,
         saved: Option<CampaignCarryOver>,
+        locals: RetainedLocalVariables,
     ) -> anyhow::Result<()> {
         let network = self
             .network
@@ -256,6 +259,7 @@ impl MatchSession {
             next_scenario,
             outcome: None,
             saved,
+            locals,
         };
         network.phase = NetworkPhase::CooperativeRound {
             previous: Arc::clone(startup),
@@ -667,6 +671,7 @@ impl MatchSession {
             launch,
             connections,
             room_return,
+            round,
             ..
         } = std::mem::replace(&mut network.phase, NetworkPhase::lobby())
         else {
@@ -681,7 +686,7 @@ impl MatchSession {
                 max_ahead_frames,
                 super::WolStartTerms::default(),
             )
-            .with_carry_over(carry_over),
+            .with_carry_over(carry_over, round.locals),
         );
         network.max_ahead_frames = Some(max_ahead_frames);
         network.wol_start = super::WolStartTerms::default();
@@ -866,7 +871,7 @@ mod tests {
     fn a_watcher_cannot_enable_or_submit_the_followed_sources_vote() {
         let (mut session, _) = frozen_in(NetworkReturnContext::Wol, 1);
         session
-            .enter_cooperative_round(Some("C2S02MD.MAP".into()), true, 1, None)
+            .enter_cooperative_round(Some("C2S02MD.MAP".into()), true, 1, None, Default::default())
             .unwrap();
         assert!(session.cooperative_round_continue_enabled());
         let endpoint = std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 1237);
@@ -881,8 +886,10 @@ mod tests {
     #[test]
     fn master_round_begins_on_the_guests_ready_and_leaves_on_its_ack() {
         let (mut session, first) = frozen(0);
+        let locals = RetainedLocalVariables::try_from(vec![7, 8]).unwrap();
+        assert!(session.network_continuation_locals().is_none());
         session
-            .enter_cooperative_round(Some("C2S02MD.MAP".into()), true, 0, None)
+            .enter_cooperative_round(Some("C2S02MD.MAP".into()), true, 0, None, locals.clone())
             .unwrap();
         let launch = session.network_setup().unwrap();
         assert_eq!(launch.selected_map_file.as_deref(), Some("C2S02MD.MAP"));
@@ -947,6 +954,8 @@ mod tests {
         session.assert_network_start(&next);
         assert_eq!(next.seed.value, first.seed.value);
         assert_eq!(next.max_ahead_frames(), 30);
+        assert_eq!(next.continuation_locals(), Some(&locals));
+        assert_eq!(session.network_continuation_locals(), Some(locals));
         assert_eq!(
             next.carry_over(),
             Some(&crate::sim::campaign_carry_over::CampaignCarryOver::CLEARED),
@@ -964,7 +973,7 @@ mod tests {
     fn guest_applies_the_masters_options_and_acks_after_the_begin() {
         let (mut session, _) = frozen(1);
         session
-            .enter_cooperative_round(None, true, 0, None)
+            .enter_cooperative_round(None, true, 0, None, Default::default())
             .unwrap();
         session.continue_cooperative_round().unwrap();
         assert_eq!(
@@ -1012,7 +1021,7 @@ mod tests {
     fn a_departed_peer_leaves_only_quit() {
         let (mut session, _) = frozen(0);
         session
-            .enter_cooperative_round(None, true, 0, None)
+            .enter_cooperative_round(None, true, 0, None, Default::default())
             .unwrap();
         assert_eq!(
             session
@@ -1042,7 +1051,7 @@ mod tests {
         }
         let (mut session, _) = frozen_from(NetworkReturnContext::LanLobby, launch, 0);
         session
-            .enter_cooperative_round(None, true, 0, None)
+            .enter_cooperative_round(None, true, 0, None, Default::default())
             .unwrap();
         assert!(
             session
@@ -1069,8 +1078,9 @@ mod tests {
             campaign: None,
         });
         let mode_id = session.network_setup().unwrap().mode.id;
+        let locals = RetainedLocalVariables::try_from(vec![7]).unwrap();
         session
-            .enter_cooperative_round(Some("C2S02MD.MAP".into()), true, 1, None)
+            .enter_cooperative_round(Some("C2S02MD.MAP".into()), true, 1, None, locals)
             .unwrap();
         assert_eq!(
             session.continue_cooperative_round().unwrap(),
@@ -1080,6 +1090,7 @@ mod tests {
         assert!(session.take_network_send_requests().is_empty());
         assert!(!session.awaiting_wol_room_return());
         session.return_to_network_lobby();
+        assert!(session.network_continuation_locals().is_none());
         assert!(session.awaiting_wol_room_return());
         assert_eq!(
             session.take_network_room_return(),
@@ -1094,7 +1105,8 @@ mod tests {
         assert!(!session.awaiting_wol_room_return());
 
         let (mut last, _) = frozen_in(NetworkReturnContext::Wol, 0);
-        last.enter_cooperative_round(None, false, 0, None).unwrap();
+        last.enter_cooperative_round(None, false, 0, None, Default::default())
+            .unwrap();
         assert_eq!(
             last.continue_cooperative_round().unwrap(),
             CooperativeRoundStep::Exit(false)
@@ -1105,7 +1117,7 @@ mod tests {
     fn the_last_mission_cannot_continue() {
         let (mut session, _) = frozen(1);
         session
-            .enter_cooperative_round(None, false, 0, None)
+            .enter_cooperative_round(None, false, 0, None, Default::default())
             .unwrap();
         assert_eq!(
             session.continue_cooperative_round().unwrap(),
@@ -1120,7 +1132,7 @@ mod tests {
         let (mut session, _) = frozen(1);
         session.report_network_loading_progress(100);
         session
-            .enter_cooperative_round(None, true, 0, None)
+            .enter_cooperative_round(None, true, 0, None, Default::default())
             .unwrap();
         assert!(session.take_network_loading_progress_reports().is_empty());
     }

@@ -1237,6 +1237,9 @@ fn load_with_inputs(
     shared_cell_dummy.reconstruct_for_map_resize();
     sim.bind_shared_cell_dummy(shared_cell_dummy.clone());
     sim.install_waypoints(&map.waypoints);
+    if let Some(locals) = slot_launch.and_then(|launch| launch.continuation_locals()) {
+        sim.inherit_local_variables_for_fresh_load(locals);
+    }
     sim.initialize_trigger_definitions(
         &map,
         &team_ai_registry,
