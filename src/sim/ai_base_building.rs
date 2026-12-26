@@ -2694,7 +2694,20 @@ fn open_site(
         ty,
     };
     let (width, height) = crate::sim::ai_base_site::foundation_size(ty);
-    let provider_bounds = (!ty.naval && center != (0, 0)).then(|| {
+    // Ordinary factories, utilities and defenses may use a remote
+    // construction area if no home site fits. Leave protected tech to
+    // its own safety search. The provider cache must include both areas.
+    let remote = house
+        .ai_rules(rules)
+        .vera_brain_tuning()
+        .is_some_and(|t| t.next_gen)
+        && !ty.wall
+        && !ty.gate
+        && !ty.refinery
+        && !ty.construction_yard
+        && crate::sim::superweapon::type_super_weapons(ty).next().is_none()
+        && !crate::sim::ai_tech_sites::is_tech_building(ty);
+    let provider_bounds = (!ty.naval && !remote && center != (0, 0)).then(|| {
         let expansion = ty.adjacent.max(0).saturating_add(1);
         let cx = i32::from(center.0);
         let cy = i32::from(center.1);
@@ -2758,7 +2771,7 @@ fn open_site(
     if let Some(site) = search(center, OPEN_SITE_REACH) {
         return Some(site);
     }
-    if !ty.naval {
+    if !ty.naval && !remote {
         return None;
     }
     // A distant expansion or an allied construction area may be the first
@@ -2774,6 +2787,9 @@ fn open_site(
             return None;
         }
         let provider_type = crate::sim::world::entity_object_type(interner, provider, rules)?;
+        if !ty.naval && (provider.owner() != owner || !provider_type.needs_engineer) {
+            return None;
+        }
         if !crate::sim::production::entity_provides_build_area_for_owner(
             provider,
             status,

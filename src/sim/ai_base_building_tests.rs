@@ -669,6 +669,42 @@ fn a_human_yard_places_nothing() {
 }
 
 #[test]
+fn a_remote_outpost_extends_ordinary_placement_when_home_has_no_space() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[SuperWeaponTypes]\n0=Storm\n[Storm]\nType=LightningStorm\n\
+         [BuildingTypes]\n0=POST\n1=POWER\n2=LAB\n3=STORMPOWER\n\
+         [POST]\nStrength=500\nNeedsEngineer=yes\nBaseNormal=yes\nUnitRepair=yes\n\
+         [POWER]\nPower=100\nStrength=500\n[LAB]\nPower=-100\nStrength=500\n\
+         [STORMPOWER]\nPower=100\nStrength=500\nSuperWeapons=Storm\n",
+    ))
+    .unwrap();
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 3, 72);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.get("Russians").unwrap();
+    let house = sim.houses.get_mut(&owner).unwrap();
+    house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+    house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
+    house.set_base_center((12, 12));
+    house.anchor_base_plan((12, 12));
+    sim.spawn_object("POST", "Russians", 49, 34, 0, &rules).unwrap();
+    let site = |ty| super::open_site(sim.playfield_bounds(), sim.object_placement_scope_depth(),
+        &sim.substrate, &sim.interner, &sim.terrain_objects, &sim.session, &sim.debug_tools,
+        &sim.house_alliances, &sim.houses, &sim.map, &rules, owner, rules.object(ty).unwrap());
+    let at = site("POWER").unwrap();
+    assert!(at.0 > 40 && sim.player_build_area_admits(&rules, owner, rules.object("POWER").unwrap(), at));
+    assert_eq!(site("LAB"), None);
+    // This power plant has no primary or secondary grant. Its only grant
+    // comes from the Ares list, and it needs the same protection.
+    let protected = rules.object("STORMPOWER").unwrap();
+    assert!(protected.super_weapon.is_none() && protected.super_weapon2.is_none());
+    assert_eq!(protected.additional_super_weapons().len(), 1);
+    assert!(!crate::sim::ai_tech_sites::is_tech_building(protected));
+    assert_eq!(site("STORMPOWER"), None);
+}
+
+#[test]
 fn brutal_vera_relocates_a_reserved_building_site_outside_the_players_build_area() {
     let (mut sim, rules, owner, yard, product) = exit_fixture();
     let house = sim.houses.get_mut(&owner).unwrap();
