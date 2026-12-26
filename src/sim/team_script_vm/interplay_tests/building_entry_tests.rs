@@ -540,3 +540,46 @@ fn script_action_61_sends_the_members_a_tank_bunker_takes() {
     assert_eq!(entity(&sim, second).bunker.link(), BunkerLink::None);
     assert!(entity(&sim, second).seldom.radio_contacts.is_empty());
 }
+
+#[test]
+fn script_action_67_seeks_an_enemy_vehicle_only_in_ares() {
+    use crate::sim::team_script_vm::passes::SimTeamActions;
+    for (enabled, form) in [(false, false), (true, false), (false, true), (true, true)] {
+        let admitted = enabled && form;
+        let _ares = crate::rules::ares_switch::read_ares_way(form);
+        let ini = crate::sim::arena_fixture::clear_ground_ini(
+            &RULES.replace("[INIT]", "[INIT]\nVehicleThief=yes"),
+        );
+        let mut rules = RuleSet::from_ini(&crate::rules::tiberium_type::with_tiberium_image_slots(
+            &ini,
+        ))
+        .unwrap();
+        rules.set_ares_for_test(enabled);
+        assert_eq!(rules.ares_form(), form);
+        assert!(rules.object("INIT").unwrap().vehicle_thief);
+        let (mut sim, grid) = arena(&rules);
+        crate::sim::team_script_vm::attach(&mut sim);
+        let thief = spawn(&mut sim, &rules, "INIT", "YuriCountry", 10, 10);
+        let ally = spawn(&mut sim, &rules, "LTNK", "YuriCountry", 10, 12);
+        let enemy = spawn(&mut sim, &rules, "LTNK", "Americans", 15, 10);
+        let tank = spawn(&mut sim, &rules, "LTNK", "YuriCountry", 10, 14);
+        let team = seek_team(&mut sim, 67, vec![thief, tank]);
+        sim.team_step_script(team, &rules, None, &mut FrameEffects::default());
+        let state = sim.team_script_vm().vm().team(team).unwrap();
+        assert_eq!(state.advance_pending(), admitted);
+        assert_eq!(state.members().any(|m| m == thief), !admitted);
+        assert!(state.members().any(|m| m == tank));
+        assert_eq!(
+            entity(&sim, thief).navigation.nav_com(),
+            admitted.then_some(NavTargetRef::object(enemy))
+        );
+
+        if admitted {
+            let owner = entity(&sim, thief).owner();
+            assert!(run_until(&mut sim, &rules, &grid, 900, |sim| {
+                entity(sim, enemy).owner() == owner
+            }));
+            assert_eq!(entity(&sim, ally).owner(), owner);
+        }
+    }
+}

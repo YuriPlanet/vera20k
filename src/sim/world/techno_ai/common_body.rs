@@ -1941,9 +1941,14 @@ pub(in crate::sim::world) fn retained_target(
     let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
         return Some(watch);
     };
-    // VERA commands a repair IFV with an Attack mission. Keep its ally
-    // only while the selected turret is a repair weapon.
-    if allied && !rules.ares() && obj.gunner
+    // A repair IFV uses an Attack mission to weld an ally. Only a
+    // non-gattling turret reports the selected weapon's damage here.
+    // Other vehicles average the first two weapons, which can hide a gun.
+    if allied
+        && !rules.ares()
+        && obj.gunner
+        && obj.turret_count > 0
+        && !obj.is_gattling
         && houses.get(&house).is_some_and(|h| h.plays_commander())
         && combat_weapon::weapon_damage_value(entity, obj, entities, rules, interner) < 0
     {

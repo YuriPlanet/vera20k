@@ -13,7 +13,11 @@ fn rules(allow_ai_attack_friendlies: Option<&str>) -> RuleSet {
         format!("[CombatDamage]\nAllowAIAttackFriendlies={value}\n")
     });
     RuleSet::from_ini(&IniFile::from_str(&format!(
-        "[VehicleTypes]\n0=MTNK\n1=FV\n[FV]\nStrength=200\nGunner=yes\nPassengers=1\nTurretCount=2\nWeaponCount=2\nWeapon1=105mm\nWeapon2=Repair\n[Repair]\nDamage=-50\nWarhead=AP\n\
+        "[VehicleTypes]\n0=MTNK\n1=FV\n2=FIXED\n3=GATT\n\
+         [FV]\nStrength=200\nGunner=yes\nPassengers=1\nTurretCount=2\nWeaponCount=2\nWeapon1=105mm\nWeapon2=Repair\n\
+         [FIXED]\nStrength=200\nGunner=yes\nPassengers=1\nPrimary=105mm\nSecondary=Repair\n\
+         [GATT]\nStrength=200\nGunner=yes\nPassengers=1\nTurretCount=2\nIsGattling=yes\nWeaponCount=2\nWeapon1=105mm\nWeapon2=Repair\n\
+         [Repair]\nDamage=-150\nWarhead=AP\n\
          [MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\nSight=10\nPrimary=105mm\n\
          [WeaponTypes]\n0=105mm\n1=Repair\n\
          [105mm]\nDamage=65\nROF=50\nRange=6\nWarhead=AP\n\
@@ -56,16 +60,16 @@ fn target_after_allied_drop_step(
 fn check_target(
     allow_ai_attack_friendlies: Option<&str>,
     human: bool,
-    turret: Option<i32>,
+    turret: Option<(&str, i32)>,
     commander: bool,
 ) -> Option<TargetKind> {
     let rules = rules(allow_ai_attack_friendlies);
     let mut sim = Simulation::new();
-    if let Some(slot) = turret {
-        insert_unit(&mut sim, 1, "Soviet", "FV");
+    if let Some((kind, slot)) = turret {
+        insert_unit(&mut sim, 1, "Soviet", kind);
         sim.entity_mut_for_test(1).unwrap().set_gunner_weapon(
             slot,
-            rules.object("FV").unwrap(),
+            rules.object(kind).unwrap(),
             false,
         );
     } else {
@@ -147,9 +151,27 @@ fn kratos_allow_ai_attack_friendlies_leaves_a_human_target_alone() {
 #[test]
 fn only_a_vera_repair_turret_keeps_the_allied_target() {
     assert_eq!(
-        check_target(None, false, Some(1), true),
+        check_target(None, false, Some(("FV", 1)), true),
         Some(TargetKind::Entity(2))
     );
-    assert_eq!(check_target(None, false, Some(0), true), None);
-    assert_eq!(check_target(None, false, Some(1), false), None);
+    assert_eq!(check_target(None, false, Some(("FV", 0)), true), None);
+    assert_eq!(check_target(None, false, Some(("FV", 1)), false), None);
+}
+
+#[test]
+fn a_negative_weapon_average_does_not_authorize_friendly_fire() {
+    let rules = rules(None);
+    for kind in ["FIXED", "GATT"] {
+        let obj = rules.object(kind).unwrap();
+        assert!(obj.gunner && (obj.turret_count == 0 || obj.is_gattling));
+        let mut sim = Simulation::new();
+        insert_unit(&mut sim, 1, "Soviet", kind);
+        let entities = &sim.substrate.entities;
+        let unit = entities.get(1).unwrap();
+        let damage = crate::sim::combat::combat_weapon::weapon_damage_value(
+            unit, obj, entities, &rules, &sim.interner,
+        );
+        assert!(damage < 0, "{kind} must exercise the misleading average");
+        assert_eq!(check_target(None, false, Some((kind, 0)), true), None, "{kind}");
+    }
 }
