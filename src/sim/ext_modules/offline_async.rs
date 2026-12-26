@@ -2,13 +2,17 @@
 //! has Simulation access. The worker owns its Wasm instance and RNG; its
 //! sole observation is an immutable, bounded standard-seat image.
 //! Not a default launch mode; no lockstep, replay or save continuation.
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, TryLockError, atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering}};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
-use vera20k_wasm_ext::{ActionParams, Export, Fault, FindPage, Invalid, Query, SimHost,
+use vera20k_wasm_ext::{ActionParams, Export, Fault, FindPage, Invalid, Order, Query, SimHost,
     SimModule, Status, property_name};
-use vera20k_wasm_ext_abi::snapshot_v1 as wire;
+use vera20k_wasm_ext_abi::{async_v1 as codes, ingress_v1, snapshot_v1 as wire};
+use crate::sim::ext_state::{DispatchState, OrderReceipt, OrderTicket};
+use super::ingress::{self, IngressOwner, IngressProducer, MailError, MailOutcome, MailStatus, MailTicket, Proposal};
+
 use crate::rules::ruleset::RuleSet;
 use crate::sim::{rng::SimRng, scenario_session::{ScenarioGameMode, ScenarioSession}, world::Simulation};
 use super::{ASYNC_SLOT_MARKER, ModuleSource, SimExtModulesExt, REF_GLOBAL,
@@ -25,9 +29,13 @@ const STOPPED: u8 = 4;
 pub struct Config {
     /// Binary logic frames, not wall-clock time.
     pub snapshot_interval: u32,
+    /// Maximum observation age at owner admission (in binary frames).
+    pub max_observation_lag: u32,
+    /// Includes pending and unacknowledged terminal receipts.
+    pub mailbox_capacity: usize,
 }
 impl Default for Config {
-    fn default() -> Self { Self { snapshot_interval: 4 } }
+    fn default() -> Self { Self { snapshot_interval: 4, max_observation_lag: 60, mailbox_capacity: 256 } }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +53,14 @@ pub struct Diagnostics {
     pub host_ops: u64,
     pub worker_micros: u64,
     pub logs: u64,
+    pub snapshot_refused: u64,
+    pub submitted: u64,
+    pub acknowledged: u64,
+    pub native_queued: u64,
+    pub native_refused: u64,
+    pub completed: u64,
+    pub mailbox_busy: u64,
+    pub stale: u64,
 }
 #[derive(Default)]
 struct Shared {
@@ -55,6 +71,10 @@ struct Shared {
     host_ops: AtomicU64,
     worker_micros: AtomicU64,
     logs: AtomicU64,
+    submitted: AtomicU64,
+    acknowledged: AtomicU64,
+    #[cfg(all(test, tests_sim_ext))]
+    pause: AtomicBool,
     failure: Mutex<Option<String>>,
 }
 
@@ -67,8 +87,21 @@ pub(super) struct Controller {
     replaced: u64,
     publication_busy: u64,
     last_snapshot_frame: Option<u32>,
+    last_capture_attempt: Option<u32>,
     last_snapshot_bytes: usize,
     snapshot_micros: u64,
+    snapshot_refused: u64,
+    inbox: IngressOwner,
+    start_frame: u32,
+    sealed: VecDeque<(MailTicket, Arc<Proposal>)>,
+    inflight: Vec<(MailTicket, OrderTicket)>,
+    completions: VecDeque<(MailTicket, MailOutcome)>,
+    receipt_cursor: u64,
+    native_queued: u64,
+    native_refused: u64,
+    completed: u64,
+    mailbox_busy: u64,
+    stale: u64,
 }
 
 impl Drop for Controller {
@@ -77,6 +110,9 @@ impl Drop for Controller {
         // no instruction quota; a currently running guest may not return.
         // It cannot read any new world state or mutate it after owner drop.
         self.shared.stop.store(true, Ordering::Release);
+        // No wait/retry during drop. The owner is going away regardless;
+        // even if rotation is busy no producer has a route to the world.
+        let _ = self.inbox.try_rotate(self.start_frame);
         self.thread.unpark();
     }
 }
@@ -108,10 +144,20 @@ pub fn install(sim: &mut Simulation, rules: &RuleSet, seat: u8, bytes: &[u8],
     if config.snapshot_interval == 0 || config.snapshot_interval > 120 {
         return Err("snapshot interval must be 1..=120 frames".into());
     }
+    if config.max_observation_lag < config.snapshot_interval || config.max_observation_lag > 600
+        || config.mailbox_capacity == 0 || config.mailbox_capacity > 4096
+    {
+        return Err("invalid async mailbox or lag limits".into());
+    }
     if bytes == ASYNC_SLOT_MARKER || ext_slots(sim.ext_modules()).iter().any(|s| s.source == ModuleSource::Bot(seat)) {
         return Err("offline async AI requires an unoccupied seat module slot".into());
     }
-    if bytes.len() > 16 * 1024 * 1024 { return Err("async guest exceeds preview source size limit".into()); }
+    if bytes.is_empty() || bytes.len() > crate::map::ext_module_pack::MAX_MODULE_BYTES {
+        return Err("async guest violates module source size limit".into());
+    }
+    let start_frame = sim.session().binary_frame();
+    let (inbox, producer) = IngressOwner::new(config.mailbox_capacity, start_frame)
+        .map_err(|e| format!("async mailbox: {e:?}"))?;
     let shared = Arc::new(Shared::default());
     let thread_shared = Arc::clone(&shared);
     let bytes = bytes.to_vec();
@@ -119,7 +165,7 @@ pub fn install(sim: &mut Simulation, rules: &RuleSet, seat: u8, bytes: &[u8],
     let handle = thread::Builder::new().name(format!("vera-ai-seat-{seat}"))
         .spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                worker_main(&bytes, seat, seed, &thread_shared)
+                worker_main(&bytes, seat, seed, &thread_shared, producer)
             }));
             match result {
                 Ok(Ok(())) => thread_shared.phase.store(STOPPED, Ordering::Release),
@@ -132,7 +178,10 @@ pub fn install(sim: &mut Simulation, rules: &RuleSet, seat: u8, bytes: &[u8],
         }).map_err(|e| format!("cannot spawn async AI: {e}"))?;
     let controller = Controller { shared, thread: handle.thread().clone(), house, config,
         published: 0, replaced: 0, publication_busy: 0, last_snapshot_frame: None,
-        last_snapshot_bytes: 0, snapshot_micros: 0 };
+        last_capture_attempt: None, last_snapshot_bytes: 0, snapshot_micros: 0, snapshot_refused: 0,
+        inbox, start_frame, sealed: VecDeque::new(), inflight: Vec::new(),
+        completions: VecDeque::new(), receipt_cursor: 0, native_queued: 0,
+        native_refused: 0, completed: 0, mailbox_busy: 0, stale: 0 };
     // Detach: even failure to install the slot cannot join a guest.
     drop(handle);
     sim.install_ext_module(rules, ModuleSource::Bot(seat), ASYNC_SLOT_MARKER)?;
@@ -147,14 +196,44 @@ pub fn diagnostics(sim: &Simulation, seat: u8) -> Option<Diagnostics> {
         phase: match c.shared.phase.load(Ordering::Acquire) {
             IDLE => WorkerPhase::Idle, THINKING => WorkerPhase::Thinking,
             FAULTED => WorkerPhase::Faulted, STOPPED => WorkerPhase::Stopped,
-            _ => WorkerPhase::Starting,
+            STARTING => WorkerPhase::Starting,
+            _ => WorkerPhase::Faulted,
         },
         published: c.published, replaced: c.replaced, publication_busy: c.publication_busy,
         last_snapshot_frame: c.last_snapshot_frame, last_snapshot_bytes: c.last_snapshot_bytes,
         snapshot_micros: c.snapshot_micros, callbacks: get(&c.shared.callbacks),
         host_ops: get(&c.shared.host_ops), worker_micros: get(&c.shared.worker_micros),
-        logs: get(&c.shared.logs),
+        logs: get(&c.shared.logs), snapshot_refused: c.snapshot_refused,
+        submitted: get(&c.shared.submitted), acknowledged: get(&c.shared.acknowledged),
+        native_queued: c.native_queued, native_refused: c.native_refused,
+        completed: c.completed, mailbox_busy: c.mailbox_busy, stale: c.stale,
     })
+}
+
+/// The native drain must fail closed if the sentinel is orphaned, even
+/// before the next module safe point notices a worker fault/stop.
+pub(super) fn live_for_drain(ext: &super::ExtModules, source: ModuleSource) -> bool {
+    let ModuleSource::Bot(seat) = source else { return false; };
+    ext_runtime(ext).and_then(|rt| rt.async_workers.get(&seat)).is_some_and(|c|
+        !c.shared.stop.load(Ordering::Acquire) && c.shared.phase.load(Ordering::Acquire) < FAULTED)
+}
+
+/// Explicit terminal stop. The existing native AI fallback takes over.
+/// The old worker is never joined and this slot is not reusable in-match.
+pub fn stop(sim: &mut Simulation, seat: u8) -> bool {
+    let Some(index) = ext_slots(sim.ext_modules()).iter().position(|s|
+        s.source == ModuleSource::Bot(seat) && s.module.bytes() == ASYNC_SLOT_MARKER && s.disabled.is_none())
+    else { return false; };
+    if let Some(c) = ext_runtime_mut(sim.ext_modules_mut()).async_workers.remove(&seat) { drop(c); }
+    super::disable_ext_module(sim, index, Export::Frame, Fault::Invalid("offline async AI stopped".into()));
+    true
+}
+
+#[cfg(all(test, tests_sim_ext))]
+pub(super) fn pause_for_test(sim: &Simulation, seat: u8, pause: bool) {
+    let c = ext_runtime(sim.ext_modules()).unwrap().async_workers.get(&seat).unwrap();
+    c.shared.pause.store(pause, Ordering::Release);
+    c.thread.unpark();
 }
 
 // Called once at the existing module safe point, before synchronous guests.
@@ -171,7 +250,7 @@ pub(super) fn drive(sim: &mut Simulation, rules: &RuleSet) {
         } else if c.shared.phase.load(Ordering::Acquire) >= FAULTED {
             Err(c.shared.failure.try_lock().ok().and_then(|f| f.clone()).unwrap_or_else(|| "worker ended".into()))
         } else {
-            c.publish(sim, rules, seat)
+            c.advance(sim, rules, seat)
         };
         match result {
             Ok(()) => { ext_runtime_mut(sim.ext_modules_mut()).async_workers.insert(seat, c); }
@@ -183,16 +262,122 @@ pub(super) fn drive(sim: &mut Simulation, rules: &RuleSet) {
     }
 }
 
+fn terminal(receipt: OrderReceipt) -> MailOutcome {
+    match receipt.state {
+        DispatchState::Cancelled => MailOutcome::Cancelled,
+        DispatchState::NotDispatched => MailOutcome::Refused,
+        DispatchState::ReceiverResults if receipt.applied == receipt.requested && receipt.refused == 0 => MailOutcome::Applied,
+        DispatchState::ReceiverResults if receipt.applied == 0 => MailOutcome::Refused,
+        DispatchState::ReceiverResults => MailOutcome::Indeterminate,
+    }
+}
+
+fn mail_fault(e: MailError) -> String { format!("async mailbox: {e:?}") }
+
 impl Controller {
+    fn advance(&mut self, sim: &mut Simulation, rules: &RuleSet, seat: u8) -> Result<(), String> {
+        let frame = sim.session().binary_frame();
+        let earliest = frame.saturating_sub(self.config.max_observation_lag).max(self.start_frame);
+        match self.inbox.try_advance_window(earliest, frame) {
+            Ok(()) => {}
+            Err(MailError::Busy) => { self.mailbox_busy += 1; return Ok(()); }
+            Err(e) => return Err(mail_fault(e)),
+        }
+        // Existing native receiver receipts are our only execution evidence.
+        // Gap/overflow cannot fabricate Applied; abandon correlation explicitly.
+        let page = ingress::recent_receipts(sim, seat, self.receipt_cursor, self.config.mailbox_capacity)
+            .ok_or("async receipt grant gone")?;
+        self.receipt_cursor = page.next;
+        if page.gap {
+            for (ticket, _) in self.inflight.drain(..) {
+                self.completions.push_back((ticket, MailOutcome::Indeterminate));
+            }
+        } else {
+            for item in page.receipts {
+                if let Some(i) = self.inflight.iter().position(|(_, native)| *native == item.receipt.ticket) {
+                    let (ticket, _) = self.inflight.swap_remove(i);
+                    self.completions.push_back((ticket, terminal(item.receipt)));
+                }
+            }
+        }
+        // Retry completion, never execution, on busy transport.
+        if !self.flush_completions()? { return Ok(()); }
+        match self.inbox.try_seal() {
+            Ok(batch) => self.sealed.extend(batch),
+            Err(MailError::Busy) => { self.mailbox_busy += 1; return Ok(()); }
+            Err(e) => return Err(mail_fault(e)),
+        }
+        // One finite ready batch, bounded at each safe point by the
+        // existing native queue entry limit, not a new AI/APM quota.
+        for _ in 0..super::MAX_ORDERS_PER_FRAME {
+            let Some((ticket, proposal)) = self.sealed.front().cloned() else { break; };
+            match self.inbox.try_admit_sealed(ticket) {
+                Ok(()) => {}
+                Err(MailError::Busy) => { self.mailbox_busy += 1; break; }
+                Err(MailError::StaleFrame) => {
+                    self.stale += 1;
+                    self.sealed.pop_front();
+                    self.completions.push_back((ticket, MailOutcome::Refused));
+                    continue;
+                }
+                Err(e) => return Err(mail_fault(e)),
+            }
+            self.sealed.pop_front();
+            // Authorization was checked at this owner safe point, and the
+            // same standard order validator and subsequent native drain
+            // recheck actors, targeting, house, context and native limits.
+            let source = ModuleSource::Bot(seat);
+            let (ordinal, result) = sim.with_module_host(rules, source, |host| {
+                let ordinal = host.orders.iter().filter(|o| o.frame == frame).count() as u32;
+                (ordinal, host.queue_order_at(frame, ordinal, &proposal.order))
+            });
+            match result {
+                Ok((ingress_v1::QUEUED, Status::Ok)) => {
+                    self.native_queued += 1;
+                    self.inflight.push((ticket, OrderTicket { source, house: self.house, frame, ordinal }));
+                }
+                // Unexpected duplicate with a fresh owner ordinal is not
+                // proof of a second execution or of this ticket's result.
+                Ok((ingress_v1::DUPLICATE, Status::Ok)) => {
+                    self.completions.push_back((ticket, MailOutcome::Indeterminate));
+                }
+                _ => {
+                    self.native_refused += 1;
+                    self.completions.push_back((ticket, MailOutcome::Refused));
+                }
+            }
+        }
+        let _ = self.flush_completions()?;
+        self.publish(sim, rules, seat)
+    }
+
+    fn flush_completions(&mut self) -> Result<bool, String> {
+        while let Some(&(ticket, outcome)) = self.completions.front() {
+            match self.inbox.try_complete(ticket, outcome) {
+                Ok(()) => { self.completions.pop_front(); self.completed += 1; }
+                Err(MailError::Busy) => { self.mailbox_busy += 1; return Ok(false); }
+                Err(e) => return Err(mail_fault(e)),
+            }
+        }
+        Ok(true)
+    }
+
     fn publish(&mut self, sim: &Simulation, rules: &RuleSet, seat: u8) -> Result<(), String> {
         let frame = sim.session().binary_frame();
-        if self.last_snapshot_frame.is_some_and(|prev| frame.saturating_sub(prev) < self.config.snapshot_interval) {
+        if self.last_capture_attempt.is_some_and(|prev| frame.saturating_sub(prev) < self.config.snapshot_interval) {
             return Ok(());
         }
+        self.last_capture_attempt = Some(frame);
         let start = Instant::now();
         let image = match capture_standard_snapshot(sim, rules, seat).map_err(|e| e.0)? {
             Ok(image) => image,
-            Err(Status::Refused) => return Ok(()), // oversized image: no partial visibility
+            Err(Status::Refused) => {
+                self.snapshot_refused += 1;
+                self.snapshot_micros = micros(start);
+                // Oversized image: no partial visibility. Throttle retries
+                // with the same cadence rather than scanning every frame.
+                return Ok(());
+            }
             Err(status) => return Err(format!("snapshot unavailable: {status:?}")),
         };
         self.snapshot_micros = micros(start);
@@ -211,7 +396,7 @@ impl Controller {
     }
 }
 
-fn worker_main(bytes: &[u8], seat: u8, seed: u64, shared: &Shared) -> Result<(), String> {
+fn worker_main(bytes: &[u8], seat: u8, seed: u64, shared: &Shared, producer: IngressProducer) -> Result<(), String> {
     let mut module = SimModule::load(bytes, ModuleSource::Bot(seat).limits()).map_err(|e| e.to_string())?;
     if !module.has_export(Export::Frame) || [Export::Rules, Export::Events, Export::Decide, Export::Message].iter()
         .any(|&export| module.has_export(export)) {
@@ -219,14 +404,22 @@ fn worker_main(bytes: &[u8], seat: u8, seed: u64, shared: &Shared) -> Result<(),
     }
     let mut rng = SimRng::new(seed);
     let mut started = false;
+    let mut next_sequence = 0u64;
     while !shared.stop.load(Ordering::Acquire) {
         shared.phase.store(IDLE, Ordering::Release);
         let image = shared.latest.lock().map_err(|_| "snapshot mailbox poisoned")?.take();
         let Some(image) = image else { thread::park_timeout(Duration::from_millis(10)); continue; };
         if shared.stop.load(Ordering::Acquire) { break; }
         shared.phase.store(THINKING, Ordering::Release);
+        // The test seam stalls only the worker, after taking a real image.
+        #[cfg(all(test, tests_sim_ext))]
+        while shared.pause.load(Ordering::Acquire) && !shared.stop.load(Ordering::Acquire) {
+            thread::park_timeout(Duration::from_millis(10));
+        }
+        if shared.stop.load(Ordering::Acquire) { break; }
         let start = Instant::now();
-        let mut host = WorkerHost { image, rng: &mut rng, shared };
+        let mut host = WorkerHost { image, rng: &mut rng, shared, producer: &producer,
+            next_sequence: &mut next_sequence };
         if !started {
             for export in [Export::Init, Export::ScenarioStart] {
                 module.call(export, u64::MAX, &mut host).map_err(|e| e.to_string())?;
@@ -247,6 +440,8 @@ struct WorkerHost<'a> {
     image: Arc<SeatSnapshot>,
     rng: &'a mut SimRng,
     shared: &'a Shared,
+    producer: &'a IngressProducer,
+    next_sequence: &'a mut u64,
 }
 impl SimHost for WorkerHost<'_> {
     fn frame(&mut self) -> i32 { self.image.frame() as i32 }
@@ -266,6 +461,56 @@ impl SimHost for WorkerHost<'_> {
         Ok(value.map_or((0, Status::Unsupported), |v| (v.value, v.status)))
     }
     fn snapshot_capture(&mut self) -> Result<(Vec<u8>, Status), Invalid> { Ok((self.image.encode(), Status::Ok)) }
+    fn async_submit(&mut self, order: &Order) -> Result<(i64, Status), Invalid> {
+        if self.shared.stop.load(Ordering::Acquire) { return Ok((codes::REVOKED, Status::Ok)); }
+        let sequence = *self.next_sequence;
+        let ticket = i64::try_from(sequence).ok().and_then(|n| n.checked_add(1))
+            .ok_or_else(|| Invalid("async ticket exhausted".into()))?;
+        let proposal = Proposal { observed_frame: self.image.frame(), order: order.clone() };
+        let code = match self.producer.try_submit(sequence, proposal) {
+            Ok(_) => {
+                *self.next_sequence += 1;
+                self.shared.submitted.fetch_add(1, Ordering::Relaxed);
+                ticket
+            }
+            Err(MailError::Busy) => codes::BUSY,
+            Err(MailError::Backpressure) => codes::BACKPRESSURE,
+            Err(MailError::StaleFrame) => codes::STALE,
+            Err(MailError::Revoked) => codes::REVOKED,
+            Err(e) => return Err(Invalid(mail_fault(e))),
+        };
+        Ok((code, Status::Ok))
+    }
+    fn async_receipt(&mut self, ticket: i64, ack: bool) -> Result<(i64, Status), Invalid> {
+        let Some(sequence) = ticket.checked_sub(1).and_then(|n| u64::try_from(n).ok()) else {
+            return Ok((0, Status::Refused));
+        };
+        let status = match self.producer.try_receipt(sequence) {
+            Ok(status) => status,
+            Err(MailError::Busy) => return Ok((codes::BUSY, Status::Ok)),
+            Err(MailError::RetiredOrUnknown) => return Ok((0, Status::Gone)),
+            Err(e) => return Err(Invalid(mail_fault(e))),
+        };
+        let code = match status {
+            MailStatus::Queued => codes::QUEUED,
+            MailStatus::Sealed => codes::SEALED,
+            MailStatus::Executing => codes::EXECUTING,
+            MailStatus::Terminal(MailOutcome::Applied) => codes::APPLIED,
+            MailStatus::Terminal(MailOutcome::Refused) => codes::REFUSED,
+            MailStatus::Terminal(MailOutcome::Cancelled) => codes::CANCELLED,
+            MailStatus::Terminal(MailOutcome::Indeterminate) => codes::INDETERMINATE,
+        };
+        if ack {
+            if !matches!(status, MailStatus::Terminal(_)) { return Ok((0, Status::Refused)); }
+            match self.producer.try_ack(sequence) {
+                Ok(()) => { self.shared.acknowledged.fetch_add(1, Ordering::Relaxed); }
+                Err(MailError::Busy) => return Ok((codes::BUSY, Status::Ok)),
+                Err(MailError::RetiredOrUnknown) => return Ok((0, Status::Gone)),
+                Err(e) => return Err(Invalid(mail_fault(e))),
+            }
+        }
+        Ok((code, Status::Ok))
+    }
     fn set(&mut self, _: i64, _: i32, _: i64) -> Result<Status, Invalid> { Ok(Status::Unsupported) }
     fn find(&mut self, _: &Query, _: usize) -> Result<(FindPage, Status), Invalid> { Ok((FindPage::default(), Status::Unsupported)) }
     fn var_get(&mut self, _: i64, _: i32) -> Result<(i64, Status), Invalid> { Ok((0, Status::Unsupported)) }

@@ -119,6 +119,8 @@ macro_rules! for_each_import {
         $wrap!("submit_entry", submit_entry(actor: i64, target: i64) -> i32);
         $wrap!("query_factory", query_factory(holder: i64, scope: i32, category: i32, field: i32, out: i32) -> i32);
         $wrap!("snapshot_capture", snapshot_capture(out: i32, cap: i32, len_out: i32) -> i32);
+        $wrap!("async_submit", async_submit(ptr: i32, len: i32, out: i32) -> i32);
+        $wrap!("async_receipt", async_receipt(ticket: i64, ack: i32, out: i32) -> i32);
         $wrap!("order_at", order_at(frame: i32, ordinal: i32, ptr: i32, len: i32, out: i32) -> i32);
         $wrap!("get_many", get_many(refs: i32, n: i32, props: i32, m: i32, out: i32, count_out: i32) -> i32);
         $wrap!("set", set(reference: i64, prop: i32, value: i64) -> i32);
@@ -911,6 +913,37 @@ pub(crate) fn order(g: &mut dyn Guest, house: i64, ptr: i32, len: i32) -> R<i32>
     let order = Order::parse(&bytes).map_err(|e| fail(g, e))?;
     let result = host(g)?.order(house, &order);
     Ok(result.map_err(|e| fail(g, e))? as i32)
+}
+
+pub(crate) fn async_submit(g: &mut dyn Guest, ptr: i32, len: i32, out: i32) -> R<i32> {
+    deny_in_decide(g, "async_submit")?;
+    check_buffer(g, out, 1, 8).map_err(|e| fail(g, e))?;
+    let range = input_buffer(g, ptr, len)?;
+    if range.len() > Order::HEADER + Order::MAX_UNITS * 8 {
+        write(g, out, &0i64.to_le_bytes())?;
+        return Ok(Status::Refused as i32);
+    }
+    let unit_cost = (range.len().saturating_sub(Order::HEADER) / 8) as u64 * ENTRY_COST;
+    charge(g, HOST_CALL_COST.saturating_add(unit_cost))?;
+    let order = Order::parse(&read(g, range)).map_err(|e| fail(g, e))?;
+    let result = host(g)?.async_submit(&order);
+    let (value, status) = result.map_err(|e| fail(g, e))?;
+    write(g, out, &(if status == Status::Ok { value } else { 0 }).to_le_bytes())?;
+    Ok(status as i32)
+}
+
+pub(crate) fn async_receipt(g: &mut dyn Guest, ticket: i64, ack: i32, out: i32) -> R<i32> {
+    deny_in_decide(g, "async_receipt")?;
+    check_buffer(g, out, 1, 8).map_err(|e| fail(g, e))?;
+    if ticket <= 0 || !matches!(ack, 0 | 1) {
+        write(g, out, &0i64.to_le_bytes())?;
+        return Ok(Status::Refused as i32);
+    }
+    charge(g, HOST_CALL_COST)?;
+    let result = host(g)?.async_receipt(ticket, ack == 1);
+    let (value, status) = result.map_err(|e| fail(g, e))?;
+    write(g, out, &(if status == Status::Ok { value } else { 0 }).to_le_bytes())?;
+    Ok(status as i32)
 }
 
 pub(crate) fn order_at(g: &mut dyn Guest, frame: i32, ordinal: i32, ptr: i32, len: i32, out: i32) -> R<i32> {

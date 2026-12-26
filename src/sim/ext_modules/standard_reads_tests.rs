@@ -2160,3 +2160,235 @@ fn standard_native_order_receipts_correlate_actual_dispatch_and_rejection() {
         assert!(recent_receipts(&scene.sim, 1, 0, 16).is_none());
     }
 }
+
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+mod offline_async_tests {
+    use super::*;
+    use crate::sim::ext_modules::{offline_async as worker, ingress::recent_receipts, house_ref};
+    use crate::sim::scenario_session::ScenarioGameMode;
+    use crate::sim::ext_state::DispatchState;
+    use std::time::{Duration, Instant};
+
+    fn tick(scene: &mut Arena) {
+        scene.sim.advance_tick(&[], Some(&scene.rules), None, Some(scene.rules.overlay_registry()), 67);
+    }
+    fn offline(scene: &mut Arena) {
+        scene.sim.install_session_mode(ScenarioGameMode::Skirmish);
+    }
+    fn config() -> worker::Config {
+        worker::Config { snapshot_interval: 1, max_observation_lag: 600,
+            mailbox_capacity: 8 }
+    }
+    fn quiet() -> Vec<u8> {
+        wat::parse_str(r#"(module (memory (export "memory") 1) (func (export "on_frame")))"#).unwrap()
+    }
+    // This real Wasm guest checks the detached wire header and its implicit
+    // seat/frame, submits exactly one Move (retry on Busy), then polls and
+    // acknowledges only the expected terminal receipt. It never uses the
+    // synchronous order API or the native diagnostic receipt journal.
+    fn mover(actor: u64, seat: usize, target: i64, terminal_code: i64) -> Vec<u8> {
+        let expected_seat = house_ref(seat);
+        wat::parse_str(format!(r#"(module
+          (import "vera:sim@1.0" "frame" (func $frame (result i32)))
+          (import "vera:sim@1.0" "snapshot_capture" (func $snap (param i32 i32 i32) (result i32)))
+          (import "vera:sim@1.0" "async_submit" (func $submit (param i32 i32 i32) (result i32)))
+          (import "vera:sim@1.0" "async_receipt" (func $receipt (param i64 i32 i32) (result i32)))
+          (memory (export "memory") 1)
+          (global $ticket (mut i64) (i64.const 0))
+          (global $done (mut i32) (i32.const 0))
+          (func (export "on_frame")
+            (if (global.get $done) (then (return)))
+            (if (call $snap (i32.const 1024) (i32.const 64000) (i32.const 0)) (then unreachable))
+            (if (i32.ne (i32.load (i32.const 1024)) (i32.const 1)) (then unreachable))
+            (if (i32.ne (i32.load (i32.const 1028)) (call $frame)) (then unreachable))
+            (if (i64.ne (i64.load (i32.const 1032)) (i64.const {expected_seat})) (then unreachable))
+            (if (i64.eqz (global.get $ticket))
+              (then
+                (i32.store (i32.const 256) (i32.const 0))
+                (i32.store (i32.const 260) (i32.const 1))
+                (i64.store (i32.const 264) (i64.const {target}))
+                (i64.store (i32.const 272) (i64.const 0))
+                (i64.store (i32.const 280) (i64.const {actor}))
+                (if (call $submit (i32.const 256) (i32.const 32) (i32.const 8)) (then unreachable))
+                (if (i64.gt_s (i64.load (i32.const 8)) (i64.const 0))
+                  (then (global.set $ticket (i64.load (i32.const 8))))))
+              (else
+                (if (call $receipt (global.get $ticket) (i32.const 0) (i32.const 16)) (then unreachable))
+                (if (i64.ge_s (i64.load (i32.const 16)) (i64.const 4))
+                  (then
+                    (if (i64.ne (i64.load (i32.const 16)) (i64.const {terminal_code})) (then unreachable))
+                    (if (call $receipt (global.get $ticket) (i32.const 1) (i32.const 24)) (then unreachable))
+                    (if (i64.eq (i64.load (i32.const 24)) (i64.const {terminal_code}))
+                      (then
+                        (global.set $done (i32.const 1))))))))))"#)).unwrap()
+    }
+    fn wait_until(mut predicate: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !predicate() {
+            assert!(Instant::now() < deadline, "worker did not reach expected state");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    fn drive_until_ack(scene: &mut Arena, seats: &[u8]) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !seats.iter().all(|&seat| worker::diagnostics(&scene.sim, seat)
+            .is_some_and(|d| d.acknowledged == 1))
+        {
+            assert!(Instant::now() < deadline, "worker command/receipt not completed");
+            for &seat in seats {
+                assert!(worker::diagnostics(&scene.sim, seat).is_some(), "worker faulted (see module status)");
+            }
+            tick(scene);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    #[test]
+    fn async_idle_stalled_worker_does_not_block_simulation_and_real_move_receipt() {
+        let mut scene = arena(BotSeatPolicy::StandardPlayer);
+        offline(&mut scene);
+        let guest = mover(scene.own, 0, cell_ref(5, 5), 4);
+        worker::install(&mut scene.sim, &scene.rules, 0, &guest, config()).unwrap();
+        // No safe point, no snapshot and no on_frame. The worker stays idle.
+        wait_until(|| worker::diagnostics(&scene.sim, 0).is_some_and(|d| d.phase == worker::WorkerPhase::Idle));
+        assert_eq!(worker::diagnostics(&scene.sim, 0).unwrap().callbacks, 0);
+        worker::pause_for_test(&scene.sim, 0, true);
+        tick(&mut scene);
+        wait_until(|| worker::diagnostics(&scene.sim, 0).is_some_and(|d| d.phase == worker::WorkerPhase::Thinking));
+        let before = scene.sim.session().binary_frame();
+        for _ in 0..5 { tick(&mut scene); }
+        assert_eq!(scene.sim.session().binary_frame().wrapping_sub(before), 5);
+        let d = worker::diagnostics(&scene.sim, 0).unwrap();
+        assert_eq!(d.callbacks, 0);
+        assert!(d.published >= 5 && d.replaced >= 3);
+        assert!(recent_receipts(&scene.sim, 0, 0, 16).unwrap().receipts.is_empty());
+        worker::pause_for_test(&scene.sim, 0, false);
+        drive_until_ack(&mut scene, &[0]);
+        let d = worker::diagnostics(&scene.sim, 0).unwrap();
+        assert_eq!((d.submitted, d.native_queued, d.completed, d.acknowledged), (1, 1, 1, 1));
+        let page = recent_receipts(&scene.sim, 0, 0, 16).unwrap();
+        assert_eq!(page.receipts.len(), 1);
+        let receipt = page.receipts[0].receipt;
+        assert_eq!(receipt.state, DispatchState::ReceiverResults);
+        assert_eq!((receipt.applied, receipt.refused), (1, 0));
+        assert!(worker::stop(&mut scene.sim, 0));
+        assert!(!worker::stop(&mut scene.sim, 0));
+        assert!(worker::diagnostics(&scene.sim, 0).is_none());
+    }
+    #[test]
+    fn async_finite_wasm_compute_then_real_move() {
+        let mut scene = arena(BotSeatPolicy::StandardPlayer);
+        offline(&mut scene);
+        let actor = scene.own;
+        let target = cell_ref(5, 5);
+        let guest = wat::parse_str(format!(r#"(module
+            (import "vera:sim@1.0" "async_submit" (func $submit (param i32 i32 i32) (result i32)))
+            (memory (export "memory") 1)
+            (global $sent (mut i32) (i32.const 0))
+            (func (export "on_frame") (local $i i32) (local $acc i32)
+              (if (global.get $sent) (then (return)))
+              (local.set $i (i32.const 1000000))
+              (loop $compute
+                (local.set $acc (i32.xor (i32.mul (local.get $acc) (i32.const 1664525)) (local.get $i)))
+                (local.set $i (i32.sub (local.get $i) (i32.const 1)))
+                (br_if $compute (local.get $i)))
+              (i32.store (i32.const 48) (local.get $acc))
+              (i32.store (i32.const 256) (i32.const 0))
+              (i32.store (i32.const 260) (i32.const 1))
+              (i64.store (i32.const 264) (i64.const {target}))
+              (i64.store (i32.const 280) (i64.const {actor}))
+              (if (call $submit (i32.const 256) (i32.const 32) (i32.const 8)) (then unreachable))
+              (if (i64.gt_s (i64.load (i32.const 8)) (i64.const 0))
+                (then (global.set $sent (i32.const 1))))))"#)).unwrap();
+        worker::install(&mut scene.sim, &scene.rules, 0, &guest, config()).unwrap();
+        let start = scene.sim.session().binary_frame();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            assert!(Instant::now() < deadline, "compute+move did not complete");
+            tick(&mut scene);
+            assert!(worker::diagnostics(&scene.sim, 0).is_some());
+            let page = recent_receipts(&scene.sim, 0, 0, 16).unwrap();
+            if let Some(r) = page.receipts.first() {
+                assert_eq!((r.receipt.applied, r.receipt.refused), (1, 0));
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(scene.sim.session().binary_frame().wrapping_sub(start) >= 2);
+        // No platform-independent latency assertion. This is functional,
+        // not a performance comparison against a normal game workload.
+        let d = worker::diagnostics(&scene.sim, 0).unwrap();
+        assert_eq!(d.submitted, 1);
+        eprintln!("compute probe: {d:?}");
+    }
+
+    #[test]
+    fn async_two_seats_have_separate_snapshots_and_native_receipts() {
+        let mut scene = two_standard_arena();
+        offline(&mut scene);
+        let owner = scene.sim.houses().order()[1];
+        let house = scene.sim.houses_mut_for_test().get_mut(&owner).unwrap();
+        house.set_is_human_for_test(false);
+        house.set_player_control_for_test(false);
+        let a = mover(scene.own, 0, cell_ref(5, 5), 4);
+        let b = mover(scene.visible_enemy, 1, cell_ref(7, 7), 4);
+        worker::install(&mut scene.sim, &scene.rules, 0, &a, config()).unwrap();
+        worker::install(&mut scene.sim, &scene.rules, 1, &b, config()).unwrap();
+        drive_until_ack(&mut scene, &[0, 1]);
+        for seat in 0..=1 {
+            let d = worker::diagnostics(&scene.sim, seat).unwrap();
+            assert_eq!((d.submitted, d.native_queued, d.completed, d.acknowledged), (1, 1, 1, 1));
+            let page = recent_receipts(&scene.sim, seat, 0, 16).unwrap();
+            assert_eq!(page.receipts.len(), 1);
+            let r = page.receipts[0].receipt;
+            assert_eq!(r.ticket.source, ModuleSource::Bot(seat));
+            assert_eq!(r.ticket.house, usize::from(seat));
+            assert_eq!((r.applied, r.refused), (1, 0));
+        }
+    }
+    #[test]
+    fn async_foreign_actor_refused_before_native_dispatch() {
+        let mut scene = arena(BotSeatPolicy::StandardPlayer);
+        offline(&mut scene);
+        let guest = mover(scene.visible_enemy, 0, cell_ref(5, 5), 5);
+        worker::install(&mut scene.sim, &scene.rules, 0, &guest, config()).unwrap();
+        drive_until_ack(&mut scene, &[0]);
+        let d = worker::diagnostics(&scene.sim, 0).unwrap();
+        assert_eq!((d.submitted, d.native_queued, d.native_refused, d.completed), (1, 0, 1, 1));
+        assert!(recent_receipts(&scene.sim, 0, 0, 16).unwrap().receipts.is_empty());
+    }
+    #[test]
+    fn async_network_rejected_and_revocation_fails_closed() {
+        let mut scene = arena(BotSeatPolicy::StandardPlayer);
+        scene.sim.install_session_mode(ScenarioGameMode::Lan);
+        assert!(worker::install(&mut scene.sim, &scene.rules, 0, &quiet(), config()).is_err());
+        offline(&mut scene);
+        worker::install(&mut scene.sim, &scene.rules, 0, &quiet(), config()).unwrap();
+        let owner = scene.sim.houses().order()[0];
+        scene.sim.houses_mut_for_test().get_mut(&owner).unwrap().set_player_control_for_test(true);
+        // run the actual module phase without the rest of the game changing
+        // player-control flags as part of scenario initialization.
+        scene.sim.run_ext_module_phase_impl(&scene.rules, None, &mut crate::sim::world::FrameEffects::default());
+        assert!(worker::diagnostics(&scene.sim, 0).is_none());
+        assert!(crate::sim::ext_modules::ext_slots(scene.sim.ext_modules()).iter()
+            .any(|s| s.source == ModuleSource::Bot(0) && s.disabled.is_some()));
+    }
+    #[test]
+    fn async_trap_falls_back_and_save_marker_refuses_resume() {
+        use crate::sim::{drivers::SimDrivers, snapshot::GameSnapshot};
+        let mut scene = arena(BotSeatPolicy::StandardPlayer);
+        offline(&mut scene);
+        let guest = wat::parse_str(r#"(module (memory (export "memory") 1)
+            (func (export "on_frame") unreachable))"#).unwrap();
+        worker::install(&mut scene.sim, &scene.rules, 0, &guest, config()).unwrap();
+        let bytes = GameSnapshot::save_validated(&scene.sim, 0, scene.rules.simulation_config_hash(), "async marker", 0);
+        let mut snapshot = GameSnapshot::load(&bytes).expect("snapshot envelope");
+        snapshot.attach_drivers(SimDrivers { ext: Some(crate::sim::ext_modules::driver()), ..SimDrivers::NONE });
+        assert!(snapshot.sim.restore_after_snapshot_load().is_err(), "must not restore sentinel as synchronous AI");
+        tick(&mut scene);
+        wait_until(|| worker::diagnostics(&scene.sim, 0).is_some_and(|d| d.phase == worker::WorkerPhase::Faulted));
+        tick(&mut scene);
+        assert!(worker::diagnostics(&scene.sim, 0).is_none());
+        assert!(crate::sim::ext_modules::ext_slots(scene.sim.ext_modules()).iter()
+            .any(|s| s.source == ModuleSource::Bot(0) && s.disabled.is_some()));
+    }
+}

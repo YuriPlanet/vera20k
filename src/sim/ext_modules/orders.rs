@@ -739,12 +739,30 @@ pub fn take_due_orders(
 ) -> Vec<DueModuleOrder> {
     let now = binary_frame;
     use crate::sim::ext_state::{DispatchState, OrderReceipt, OrderTicket};
+    let async_session_allowed = session.game_mode() == crate::sim::scenario_session::ScenarioGameMode::Skirmish
+        && !session.execution_topology().is_lockstep() && !session.replay_observer();
+    // Resolve live preview slots before borrowing the mutable queue list.
+    // Other targets cannot run a desktop worker at all.
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    let async_live = std::collections::BTreeSet::<ModuleSource>::new();
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    let mut async_live = std::collections::BTreeSet::new();
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    if async_session_allowed {
+        for slot in super::ext_slots(ext_modules) {
+            if slot.module.bytes() == super::ASYNC_SLOT_MARKER
+                && super::offline_async::live_for_drain(ext_modules, slot.source) {
+                async_live.insert(slot.source);
+            }
+        }
+    }
     let mut due = Vec::new();
     let mut cancelled = Vec::new();
     for slot in ext_slots_mut(ext_modules) {
         // A stopped slot normally has no queued orders. Fail closed even if
         // an inconsistent restored slot still contains them.
-        if slot.disabled.is_some() {
+        let async_slot = slot.module.bytes() == super::ASYNC_SLOT_MARKER;
+        if slot.disabled.is_some() || (async_slot && (!async_session_allowed || !async_live.contains(&slot.source))) {
             cancelled.extend(super::ingress::cancelled_orders(
                 slot.source, now, std::mem::take(&mut slot.orders)));
             continue;
@@ -759,7 +777,7 @@ pub fn take_due_orders(
         let mut ordinal_by_frame = std::collections::BTreeMap::<u32, u32>::new();
         for order in ready {
             let ordinal = ordinal_by_frame.entry(order.frame).or_default();
-            due.push((source, *ordinal, order));
+            due.push((source, *ordinal, order, async_slot));
             *ordinal = ordinal.saturating_add(1);
         }
     }
@@ -767,7 +785,7 @@ pub fn take_due_orders(
         super::ext_runtime_mut(ext_modules).receipt_journal.push(receipt);
     }
     let mut groups = Vec::new();
-    for (source, ordinal, order) in due {
+    for (source, ordinal, order, async_slot) in due {
         // Native journal only (not a guest-visible diagnostic). Record even
         // a vanished assignment, but never deliver it to a different guest.
         let receipt = source.is_bot();
@@ -792,6 +810,9 @@ pub fn take_due_orders(
             let standard = matches!(source, ModuleSource::Bot(seat)
                 if ext_modules.claims().bot_policy_of_seat(seat)
                     .is_some_and(crate::skirmish_launch::BotSeatPolicy::is_standard_player));
+            // A preview worker never acquires compatibility-policy authority
+            // from a change of launch grant between queue and dispatch.
+            if async_slot && !standard { break 'dispatch; }
             let units = if allowed {
                 owned_units(entities, owner, &order.units)
             } else {

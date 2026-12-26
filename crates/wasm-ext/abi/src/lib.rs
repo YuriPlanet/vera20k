@@ -45,6 +45,8 @@ pub const IMPORTS: &[(&str, &str)] = &[
     ("submit_entry", "(actor: i64, target: i64) -> status"),
     ("query_factory", "(holder: i64, scope: i32, category: i32, field: i32, out: ptr) -> status"),
     ("snapshot_capture", "(out: ptr, cap: i32, len_out: ptr) -> status"),
+    ("async_submit", "(ptr: ptr, len: i32, out: ptr) -> status"),
+    ("async_receipt", "(ticket: i64, ack: i32, out: ptr) -> status"),
     ("order_at", "(frame: i32, ordinal: i32, ptr, len: i32, out: ptr) -> status"),
     (
         "get_many",
@@ -396,6 +398,24 @@ pub mod ingress_v1 {
     pub const STALE_FRAME: i64 = 4;
     pub const SEQUENCE_GAP: i64 = 5;
     pub const CONFLICT: i64 = 6;
+}
+
+/// Experimental offline worker transport. Positive submit value is a
+/// worker-local ticket (sequence + 1). A negative value is a retry/refusal,
+/// never an accepted native command. Receipt codes describe transport and
+/// actual native receiver outcomes, not eventual world effects.
+pub mod async_v1 {
+    pub const BUSY: i64 = -1;
+    pub const BACKPRESSURE: i64 = -2;
+    pub const STALE: i64 = -3;
+    pub const REVOKED: i64 = -4;
+    pub const QUEUED: i64 = 1;
+    pub const SEALED: i64 = 2;
+    pub const EXECUTING: i64 = 3;
+    pub const APPLIED: i64 = 4;
+    pub const REFUSED: i64 = 5;
+    pub const CANCELLED: i64 = 6;
+    pub const INDETERMINATE: i64 = 7;
 }
 
 /// Provisional scalar query_factory holder scopes and fields. Category
@@ -959,6 +979,15 @@ pub trait SimHost {
     /// Queues `order` for computer house `house` (RFC 6g).
     fn order(&mut self, _house: i64, _order: &Order) -> Result<Status, Invalid> {
         Ok(Status::Unsupported)
+    }
+    /// Offline worker-only mailbox. The authenticated observation frame and
+    /// seat are implicit. Synchronous and non-worker hosts refuse by default.
+    fn async_submit(&mut self, _order: &Order) -> Result<(i64, Status), Invalid> {
+        Ok((0, Status::Unsupported))
+    }
+    /// Query a worker-local ticket, optionally retire a terminal receipt.
+    fn async_receipt(&mut self, _ticket: i64, _ack: bool) -> Result<(i64, Status), Invalid> {
+        Ok((0, Status::Unsupported))
     }
     /// Current-frame, zero-based queue ordinal tied to the authenticated
     /// standard seat. Non-Ok statuses retain native admission semantics.
