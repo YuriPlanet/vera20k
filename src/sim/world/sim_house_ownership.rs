@@ -923,6 +923,77 @@ impl Simulation {
             self.apply_call_follow_ups(rules, effects);
             return;
         }
+        let taken_along = self.building_change_owner_pre_swap(
+            stable_id,
+            old_owner,
+            new_owner,
+            category,
+            build_const_eligible,
+            rules,
+            registry,
+            effects,
+        );
+        let (on_map, spatial_threat_cell) = self.techno_change_owner_pre_swap(
+            stable_id,
+            old_owner,
+            new_owner,
+            category,
+            has_spawn_manager,
+            rules,
+            effects,
+        );
+        apply_owner_swap_and_house_counters(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &mut self.lifecycle_outputs,
+            &mut self.houses,
+            &self.map,
+            &mut self.power_states,
+            &mut self.ownership_changed_since_output,
+            stable_id,
+            old_owner,
+            new_owner,
+            category,
+            build_const_eligible,
+            on_map,
+            spatial_threat_cell,
+            rules,
+            mind_control,
+        );
+        self.finish_owner_change_tail(
+            stable_id,
+            old_owner,
+            new_owner,
+            category,
+            &taken_along,
+            rules,
+            registry,
+            effects,
+            mind_control,
+        );
+    }
+
+    /// `BuildingClass::ChangeOwner @ 0x00448260` pre-swap teardown
+    /// (`0x00448277..0x00448AB2`), before delegating to `TechnoClass::ChangeOwner`.
+    #[allow(clippy::too_many_arguments)]
+    fn building_change_owner_pre_swap(
+        &mut self,
+        stable_id: u64,
+        old_owner: InternedId,
+        new_owner: InternedId,
+        category: EntityCategory,
+        build_const_eligible: bool,
+        rules: &RuleSet,
+        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> Vec<(u64, bool)> {
         // `BuildingClass::ChangeOwner` first (`0x00448277..0x0044828E`): a
         // building changing hands loses its bomb unless it is
         // `CanBeOccupied=`.
@@ -1103,6 +1174,24 @@ impl Simulation {
                 );
             }
         }
+        taken_along
+    }
+
+    /// `TechnoClass::ChangeOwner @ 0x007014A0` pre-swap work
+    /// (`0x007014B9..0x0070172F`): deselection, mission/target reset, spawns,
+    /// planning, house tracking transfer, Mark(UP)/detach/Mark(DOWN), spatial
+    /// threat removal, and old-owner sight release.
+    #[allow(clippy::too_many_arguments)]
+    fn techno_change_owner_pre_swap(
+        &mut self,
+        stable_id: u64,
+        old_owner: InternedId,
+        new_owner: InternedId,
+        category: EntityCategory,
+        has_spawn_manager: bool,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) -> (bool, Option<(i16, i16)>) {
         // TechnoClass::ChangeOwner (`0x007014B9..0x007014CF`): the local
         // player's selected object is deselected first (vt+0x150, every
         // Techno class's `ObjectClass::Deselect @ 0x005F44A0`).
@@ -1455,176 +1544,26 @@ impl Simulation {
             stable_id,
             UninitContext::new(rules).with_effects(effects),
         );
-        self.substrate.entities.change_owner(stable_id, new_owner);
-        phobos_attach_effects_on_owner_change(
-            &mut self.substrate.entities,
-            &self.session,
-            &self.interner,
-            &self.houses,
-            stable_id,
-            old_owner,
-            new_owner,
-            rules,
-        );
-        self.ownership_changed_since_output = true;
-        spatial_threat_after_owner_change(
-            &mut self.substrate.entities,
-            &self.interner,
-            &self.house_alliances,
-            &mut self.houses,
-            stable_id,
-            spatial_threat_cell,
-            rules,
-        );
-        if category == EntityCategory::Structure {
-            self.houses
-                .move_house_base_tracking(stable_id, old_owner, new_owner);
-        }
-        // `BuildingClass::ChangeOwner @ 0x00448723` marks every transferred
-        // building HasBeenCaptured (+0x6E3); survivors read it at death. Its
-        // repair stops without a sound (`+0x6E8 = 0`, `0x00448CE8`).
-        if category == EntityCategory::Structure
-            && let Some(entity) = self.substrate.entities.get_mut(stable_id)
-        {
-            entity.building.has_been_captured.mark();
-            entity.building.repairing.stop_on_capture();
-        }
-        // `0x00448C6E..0x00448C94`, after the owner swap: the old house
-        // records the building it lost (House+54E0), and the new house
-        // forgets it if it had lost it before.
-        if category == EntityCategory::Structure {
-            if let Some(house) = self.houses.get_mut(&old_owner) {
-                house.record_lost_building(stable_id);
-            }
-            if let Some(house) = self.houses.get_mut(&new_owner) {
-                house.forget_lost_building(stable_id);
-            }
-            // `0x00448C9A..0x00448CD6`: a Construction Yard leaving a human
-            // player (`0x0050B6F0`) cancels that player's current placement.
-            if self
-                .substrate
-                .entities
-                .get(stable_id)
-                .and_then(|entity| self.object_type(entity.type_ref(), rules))
-                .is_some_and(|object| object.construction_yard)
-                && Self::is_human_player(&self.session, &self.houses, old_owner)
-            {
-                self.lifecycle_outputs
-                    .emit(LifecycleOutput::ConstructionYardCaptured { owner: old_owner });
-            }
-        }
-        // A factory leaves the old house's counter (Recount, `0x0044870E`)
-        // and joins the new one's (IncrementFactoryCount, `0x00448CDD`),
-        // whether it is in limbo or not.
-        if let Some(entity) = self.substrate.entities.get(stable_id) {
-            HouseTracking::transfer_factory(&mut self.houses, entity, old_owner, new_owner);
-        }
-        // A Helipad's docks leave the old house's AirportDocks
-        // (`0x00448B4C..0x00448B6A`) and join the new one's
-        // (`0x00449229..0x00449245`), whether it has opened or not.
-        if category == EntityCategory::Structure
-            && let Some(docks) = self
-                .substrate
-                .entities
-                .get(stable_id)
-                .and_then(|entity| self.object_type(entity.type_ref(), rules))
-                .filter(|object| object.helipad)
-                .map(|object| object.number_of_docks)
-        {
-            for (owner, delta) in [(old_owner, docks.wrapping_neg()), (new_owner, docks)] {
-                if let Some(house) = self.houses.get_mut(&owner) {
-                    house.add_airport_docks(delta);
-                }
-            }
-        }
-        // A hospital's or machine shop's self-heal counts leave the old house
-        // here (`0x00448AC8..0x00448B04`, `0x00448B0A..0x00448B46`, each arm
-        // gated on the type's count and the building's own `+0x6E4` byte). The
-        // new house gains them from the `Grand_Opening(1)` below, standing in
-        // for native's tail add (see `remove_old_owner_self_heal`), not from
-        // this block, so the counters move exactly once.
-        if category == EntityCategory::Structure {
-            remove_old_owner_self_heal(
-                &self.substrate.entities,
-                &self.interner,
-                &mut self.houses,
-                stable_id,
-                old_owner,
-                rules,
-            );
-        }
-        // Techno701735..701751 writes the owner then recomputes only +41A.
-        // A former current-house object's +41B history survives the transfer.
-        if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
-            entity
-                .seldom
-                .discovery
-                .classify_owner(self.session.current_house() == Some(new_owner));
-        }
-        // Techno701757..70178E: Added_To_Game on the new house (not in limbo).
-        if on_map {
-            house_added_to_game(
-                &mut self.substrate.entities,
-                &self.interner,
-                &mut self.houses,
-                &mut self.power_states,
-                stable_id,
-                rules,
-            );
-        }
-        // TechnoChangeOwner7017A0 clears only the trigger-held original
-        // House; the controlling House+2CC survives an ordinary capture.
-        if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
-            entity
-                .seldom
-                .mind_control
-                .clear_house_original_owner_on_owner_change();
-            // NPATCH (#2969): an ordinary capture also drops the +2CC house
-            // controller; a mind-control release (mind_control) keeps the
-            // native write order for its own links.
-            if !mind_control
-                && category == EntityCategory::Structure
-                && rules.capture_dissolves_mind_control()
-            {
-                entity.seldom.mind_control.clear_house_controller();
-            }
-        }
-        if build_const_eligible && let Some(house) = self.houses.get_mut(&new_owner) {
-            house.append_build_const(stable_id);
-        }
-        if category == EntityCategory::Structure {
-            join_house_base_lists(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                &self.substrate.occupancy,
-                &self.substrate.raw_cell_occupation,
-                &self.substrate.entities,
-                &self.interner,
-                &self.terrain_objects,
-                &mut self.houses,
-                self.map.zone_grid.as_ref(),
-                self.map.path_grid.as_deref(),
-                self.map.resolved_terrain.as_ref(),
-                self.map.overlay_grid.as_ref(),
-                self.session.binary_frame(),
-                stable_id,
-                old_owner,
-                new_owner,
-                rules,
-            );
-            // Ares BuildingClass_ChangeOwnership_Add_Academy (hook 0x004491D5
-            // -> 10023650) follows the new House+68 append.
-            if rules.ares() {
-                update_ares_academy_membership(
-                    &self.substrate.entities,
-                    &self.interner,
-                    &mut self.houses,
-                    stable_id,
-                    true,
-                    rules,
-                );
-            }
-        }
+        (on_map, spatial_threat_cell)
+    }
+
+    /// Post-swap callbacks (`0x00701849..0x00449379`): mission tail, sight
+    /// reveal, Ares sensor array, primary factory, `Grand_Opening(1)`, Foot
+    /// leave-team/neighbors/sensors, building gap, docked relink, factory
+    /// queue updates, AI sale, tech-tree rechecks, and `HouseTransferred`.
+    #[allow(clippy::too_many_arguments)]
+    fn finish_owner_change_tail(
+        &mut self,
+        stable_id: u64,
+        old_owner: InternedId,
+        new_owner: InternedId,
+        category: EntityCategory,
+        taken_along: &[(u64, bool)],
+        rules: &RuleSet,
+        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+        mind_control: bool,
+    ) {
         // `TechnoClass::ChangeOwner` closes with the mission half (the
         // `+0x484` call at 0x00701849 reads the NEW owner's
         // IsControlledByHuman).
@@ -1780,7 +1719,7 @@ impl Simulation {
             &self.ares_tunnels,
             self.session.binary_frame(),
             stable_id,
-            &taken_along,
+            taken_along,
             rules,
         );
         // Building449267/449284: old House then new House, after lists,
@@ -1968,6 +1907,180 @@ impl Simulation {
             }
         }
         taken
+    }
+}
+
+/// Commits the owner store (`0x00701735`) and transfers house/building
+/// counters, capture flags, factories, docks, self-heal, discovery,
+/// `Added_To_Game`, mind-control links, `BuildConst`, and base lists.
+#[allow(clippy::too_many_arguments)]
+fn apply_owner_swap_and_house_counters(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &crate::sim::occupancy::OccupancyGrid,
+    raw_cell_occupation: &crate::sim::occupancy::RawCellOccupationGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    house_alliances: &HouseAlliances,
+    lifecycle_outputs: &mut crate::sim::world::FrameChannel<LifecycleOutput>,
+    houses: &mut Houses,
+    map: &crate::sim::world::WorldMap,
+    power_states: &mut PowerStates,
+    ownership_changed_since_output: &mut bool,
+    stable_id: u64,
+    old_owner: InternedId,
+    new_owner: InternedId,
+    category: EntityCategory,
+    build_const_eligible: bool,
+    on_map: bool,
+    spatial_threat_cell: Option<(i16, i16)>,
+    rules: &RuleSet,
+    mind_control: bool,
+) {
+    entities.change_owner(stable_id, new_owner);
+    phobos_attach_effects_on_owner_change(
+        entities,
+        session,
+        interner,
+        houses,
+        stable_id,
+        old_owner,
+        new_owner,
+        rules,
+    );
+    *ownership_changed_since_output = true;
+    spatial_threat_after_owner_change(
+        entities,
+        interner,
+        house_alliances,
+        houses,
+        stable_id,
+        spatial_threat_cell,
+        rules,
+    );
+    if category == EntityCategory::Structure {
+        houses.move_house_base_tracking(stable_id, old_owner, new_owner);
+    }
+    // `BuildingClass::ChangeOwner @ 0x00448723` marks every transferred
+    // building HasBeenCaptured (+0x6E3); survivors read it at death. Its
+    // repair stops without a sound (`+0x6E8 = 0`, `0x00448CE8`).
+    if category == EntityCategory::Structure
+        && let Some(entity) = entities.get_mut(stable_id)
+    {
+        entity.building.has_been_captured.mark();
+        entity.building.repairing.stop_on_capture();
+    }
+    // `0x00448C6E..0x00448C94`, after the owner swap: the old house
+    // records the building it lost (House+54E0), and the new house
+    // forgets it if it had lost it before.
+    if category == EntityCategory::Structure {
+        if let Some(house) = houses.get_mut(&old_owner) {
+            house.record_lost_building(stable_id);
+        }
+        if let Some(house) = houses.get_mut(&new_owner) {
+            house.forget_lost_building(stable_id);
+        }
+        // `0x00448C9A..0x00448CD6`: a Construction Yard leaving a human
+        // player (`0x0050B6F0`) cancels that player's current placement.
+        if entities
+            .get(stable_id)
+            .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+            .is_some_and(|object| object.construction_yard)
+            && Simulation::is_human_player(session, houses, old_owner)
+        {
+            lifecycle_outputs.emit(LifecycleOutput::ConstructionYardCaptured { owner: old_owner });
+        }
+    }
+    // A factory leaves the old house's counter (Recount, `0x0044870E`)
+    // and joins the new one's (IncrementFactoryCount, `0x00448CDD`),
+    // whether it is in limbo or not.
+    if let Some(entity) = entities.get(stable_id) {
+        HouseTracking::transfer_factory(houses, entity, old_owner, new_owner);
+    }
+    // A Helipad's docks leave the old house's AirportDocks
+    // (`0x00448B4C..0x00448B6A`) and join the new one's
+    // (`0x00449229..0x00449245`), whether it has opened or not.
+    if category == EntityCategory::Structure
+        && let Some(docks) = entities
+            .get(stable_id)
+            .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+            .filter(|object| object.helipad)
+            .map(|object| object.number_of_docks)
+    {
+        for (owner, delta) in [(old_owner, docks.wrapping_neg()), (new_owner, docks)] {
+            if let Some(house) = houses.get_mut(&owner) {
+                house.add_airport_docks(delta);
+            }
+        }
+    }
+    // A hospital's or machine shop's self-heal counts leave the old house
+    // here (`0x00448AC8..0x00448B04`, `0x00448B0A..0x00448B46`, each arm
+    // gated on the type's count and the building's own `+0x6E4` byte). The
+    // new house gains them from the `Grand_Opening(1)` below, standing in
+    // for native's tail add (see `remove_old_owner_self_heal`), not from
+    // this block, so the counters move exactly once.
+    if category == EntityCategory::Structure {
+        remove_old_owner_self_heal(entities, interner, houses, stable_id, old_owner, rules);
+    }
+    // Techno701735..701751 writes the owner then recomputes only +41A.
+    // A former current-house object's +41B history survives the transfer.
+    if let Some(entity) = entities.get_mut(stable_id) {
+        entity
+            .seldom
+            .discovery
+            .classify_owner(session.current_house() == Some(new_owner));
+    }
+    // Techno701757..70178E: Added_To_Game on the new house (not in limbo).
+    if on_map {
+        house_added_to_game(entities, interner, houses, power_states, stable_id, rules);
+    }
+    // TechnoChangeOwner7017A0 clears only the trigger-held original
+    // House; the controlling House+2CC survives an ordinary capture.
+    if let Some(entity) = entities.get_mut(stable_id) {
+        entity
+            .seldom
+            .mind_control
+            .clear_house_original_owner_on_owner_change();
+        // NPATCH (#2969): an ordinary capture also drops the +2CC house
+        // controller; a mind-control release (mind_control) keeps the
+        // native write order for its own links.
+        if !mind_control
+            && category == EntityCategory::Structure
+            && rules.capture_dissolves_mind_control()
+        {
+            entity.seldom.mind_control.clear_house_controller();
+        }
+    }
+    if build_const_eligible && let Some(house) = houses.get_mut(&new_owner) {
+        house.append_build_const(stable_id);
+    }
+    if category == EntityCategory::Structure {
+        join_house_base_lists(
+            playfield_bounds,
+            playfield_size_height,
+            occupancy,
+            raw_cell_occupation,
+            entities,
+            interner,
+            terrain_objects,
+            houses,
+            map.zone_grid.as_ref(),
+            map.path_grid.as_deref(),
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            session.binary_frame(),
+            stable_id,
+            old_owner,
+            new_owner,
+            rules,
+        );
+        // Ares BuildingClass_ChangeOwnership_Add_Academy (hook 0x004491D5
+        // -> 10023650) follows the new House+68 append.
+        if rules.ares() {
+            update_ares_academy_membership(entities, interner, houses, stable_id, true, rules);
+        }
     }
 }
 
