@@ -152,6 +152,139 @@ describe('Rejoining after a restart', () => {
   });
 });
 
+describe('Host room settings', () => {
+  const accepted = { launch: { selected_map_file: 'old.map' } };
+  const probe = {
+    mapFileName: 'duel.map', displayName: 'Duel', maxStartWaypoints: 2, byteLength: 1024,
+    sourceSha256: 'a'.repeat(64), effectiveDigest: 'b'.repeat(64), mapDigest: 'test',
+    version: '0.5.2', rulesDigest: 'c'.repeat(64), officialRulesVersion: '', officialRulesDigest: '',
+  };
+
+  beforeEach(() => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    app.state.online.connected = true;
+    Object.assign(app.state.engine, { veraBin: '/bin/vera20k', ra2Dir: '/game' });
+    Object.assign(app.state.online.room, {
+      inRoom: true, isHost: true, channelId: 'room-a', hostOptions: accepted, localMapPath: '/maps/duel.map',
+      officialMapFileName: null, officialRuleset: null, localMapProbe: probe, localMapProbeModeId: 1,
+      startPending: false,
+    });
+    const r = app.state.activeRoom;
+    r.seats = r.seats.slice(0, 3);
+    r.seats.forEach((s) => { s.start = 0; });
+    r.teamsCount = 0;
+  });
+
+  it('holds settings and uploads until the map has been probed', async () => {
+    const rm = app.state.online.room;
+    app.state.activeRoom.seats.pop();
+    rm.localMapProbe = null;
+    rm.localMapPath = null;
+    await app.publishHostOptions(true);
+    expect(mocks.probeRoomMap).not.toHaveBeenCalled();
+    rm.localMapPath = '/maps/duel.map';
+    mocks.probeRoomMap.mockResolvedValueOnce({ ...probe, byteLength: 0 });
+    await app.publishHostOptions(true);
+    expect(rm.localMapProbe).toBeNull();
+    app.state.engine.veraBin = null;
+    await app.publishHostOptions(true);
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalled();
+    expect(mocks.uploadRoomMap).not.toHaveBeenCalled();
+    expect(rm.hostOptions).toBe(accepted);
+    expect(document.getElementById('toast-root')?.textContent).toContain('Choose a valid map');
+    app.state.engine.veraBin = '/bin/vera20k';
+    mocks.probeRoomMap.mockResolvedValueOnce(probe);
+    await app.publishHostOptions();
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('options', expect.anything());
+  });
+
+  it('counts AI separately and blocks starting stale settings until the roster fits', async () => {
+    const r = app.state.activeRoom;
+    r.modeId = 2;
+    app.state.online.room.localMapProbeModeId = 2;
+    r.seats[2].isAi = true;
+    r.seats[0].start = r.seats[2].start = 1;
+    await app.publishHostOptions(true);
+    await app.startOnlineRoomMatch();
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalled();
+    expect(app.state.online.room.hostOptions).toBe(accepted);
+    expect(document.getElementById('toast-root')?.textContent).toContain('Need 3 starts (map has 2)');
+    expect(mocks.uploadRoomMap).not.toHaveBeenCalled();
+    r.seats[1].start = 1;
+    await app.publishHostOptions(false);
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('options', expect.anything());
+    expect(mocks.uploadRoomMap).toHaveBeenCalledWith('/maps/duel.map');
+    await app.publishHostOptions(false);
+    expect(mocks.uploadRoomMap).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['room', 'map'])('does not carry a deferred upload into a different %s', async (change) => {
+    const rm = app.state.online.room;
+    await app.publishHostOptions(true);
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalled();
+    app.state.activeRoom.seats.pop();
+    if (change === 'room') rm.channelId = 'room-b';
+    else {
+      rm.localMapPath = '/maps/ice.map';
+      rm.localMapProbe = null;
+      mocks.probeRoomMap.mockResolvedValueOnce({ ...probe, mapFileName: 'ice.map' });
+    }
+    await app.publishHostOptions(false);
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('options', expect.anything());
+    expect(mocks.uploadRoomMap).not.toHaveBeenCalled();
+  });
+
+  it('ignores an older map probe that finishes after the newer selection was uploaded', async () => {
+    const rm = app.state.online.room;
+    app.state.activeRoom.seats.pop();
+    rm.localMapProbe = null;
+    let finish!: (value: unknown) => void;
+    mocks.probeRoomMap.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const older = app.publishHostOptions(true);
+    rm.localMapPath = '/maps/ice.map';
+    const ice = { ...probe, mapFileName: 'ice.map', sourceSha256: 'd'.repeat(64) };
+    mocks.probeRoomMap.mockResolvedValueOnce(ice);
+    await app.publishHostOptions(true);
+    finish(probe);
+    await older;
+    expect(rm.localMapPath).toBe('/maps/ice.map');
+    expect(rm.localMapProbe).toBe(ice);
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledTimes(1);
+    expect(mocks.uploadRoomMap).toHaveBeenCalledTimes(1);
+    expect(mocks.uploadRoomMap).toHaveBeenCalledWith('/maps/ice.map');
+  });
+
+  it('does not publish a map that finished probing after host handover', async () => {
+    const rm = app.state.online.room;
+    app.state.activeRoom.seats.pop();
+    rm.localMapProbe = null;
+    mocks.probeRoomMap.mockResolvedValueOnce(probe);
+    const publish = app.publishHostOptions(true);
+    rm.isHost = false;
+    await publish;
+    expect(rm.localMapProbe).toBeNull();
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalled();
+    expect(mocks.uploadRoomMap).not.toHaveBeenCalled();
+  });
+
+  it('counts teams and unteamed armies, reserving rows but no starts for spectators', async () => {
+    const r = app.state.activeRoom;
+    r.maxUsers = 30;
+    r.teamsCount = 2;
+    r.seats[1].team = 1;
+    r.seats[2].team = -1;
+    await app.publishHostOptions();
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalled();
+    r.seats[2].team = 0;
+    r.spectators = Array.from({ length: 28 }, (_, i) => ({ id: 's' + i, name: 'Spec' + i, os: 0, isMe: false }));
+    await app.publishHostOptions();
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalled();
+    r.spectators.pop();
+    await app.publishHostOptions();
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('options', expect.anything());
+  });
+});
+
 describe('Room readiness', () => {
   const sha = 'a'.repeat(64);
   const probe = { version: '0.5.0', sourceSha256: sha, effectiveDigest: 'b'.repeat(64), rulesDigest: 'd'.repeat(64) };
@@ -351,7 +484,7 @@ describe('Room readiness', () => {
     for (const seat of roster.seats) seat.isMe = seat.isHost;
     rm.members = rm.members.slice(0, 2);
     mocks.downloadRoomMap.mockResolvedValueOnce({ path: '/maps/test.map' });
-    mocks.probeRoomMap.mockResolvedValueOnce(probe);
+    mocks.probeRoomMap.mockResolvedValueOnce({ ...probe, byteLength: 1024, maxStartWaypoints: 2 });
     event('map_status', { from: 'Kironix', status: 1, revision: 3 });
     event('ready', { from: 'Kironix', ready: true, revision: 3 });
     event('chat', notice('BuildMismatch', 'Kironix'));
@@ -3144,6 +3277,7 @@ describe('Online Room Studio & protocol parity', () => {
       mapDigest: 'd'.repeat(32),
       byteLength: 1024,
       displayName: 'Manual Ready Start Map',
+      maxStartWaypoints: 2,
     };
     app.state.online.connected = true;
     app.state.online.nickname = 'Halvor';
@@ -3771,6 +3905,7 @@ describe('Online Room Studio & protocol parity', () => {
     expect(qmBuilt.launch.options.host_rules).toBeUndefined();
 
     app.state.online.room.isQuickMatch = false;
+    app.state.online.room.localMapPath = '/maps/heck.map';
     mocks.sendLobbyCommand.mockClear();
     app.applyLobbyEvents({
       cursor: 7007,
