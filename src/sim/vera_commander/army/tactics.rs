@@ -569,7 +569,7 @@ pub(super) fn manage_siege_choppers(
     let frame = view.frame;
 
     for unit in view.army() {
-        if unit.docked {
+        if unit.docked || orders.held(unit.id) {
             continue;
         }
         let Some(profile) = profiles.get(unit.type_id) else {

@@ -52,6 +52,7 @@ mod home_guard;
 pub(crate) use home_guard::air_raid;
 use home_guard::{post_air_guard, post_air_guard_ships};
 pub(super) mod last_stand;
+mod recovery;
 mod liquidation;
 pub(super) mod strategy;
 mod objective;
@@ -1349,6 +1350,11 @@ pub(crate) fn think_keeping(
     state
         .unreachable
         .retain(|id| memory.objects.contains_key(id));
+    let resting = if tuning.next_gen {
+        recovery::pull_back(sim, rules, view, profiles, state, orders)
+    } else {
+        BTreeSet::new()
+    };
     if tuning.deploy_infantry {
         deploy_infantry(sim, view, profiles, tuning, state, orders, log);
     }
@@ -1389,6 +1395,7 @@ pub(crate) fn think_keeping(
     let mut naval = Vec::new();
     let mut strike = Vec::new();
     for unit in view.army() {
+        if resting.contains(&unit.id) { continue; }
         match unit.kind {
             Kind::Infantry | Kind::Vehicle => walkers.push(unit),
             Kind::Air if airport_bound(profiles, unit) => strike.push(unit),
