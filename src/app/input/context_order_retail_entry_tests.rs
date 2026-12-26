@@ -1313,3 +1313,203 @@ Foundation=2x2
         );
     }
 }
+
+#[test]
+fn ctrl_alt_over_campaign_shrouded_carrier_runs_passenger_entry_rows() {
+    use crate::app::input::cursor::capability_cursor_for_hover;
+    use crate::app::input::entity_pick::hover_object_by_id;
+    use crate::app::types::CursorFeedbackKind;
+    use crate::rules::ini_parser::IniFile;
+    use crate::sim::vision_fixtures::FogStateFixtures;
+    use crate::sim::world::EntryClickAction;
+
+    const RULES_INI: &str = r"
+[General]
+Name=Test
+
+[Sides]
+GDI=Americans
+
+[Countries]
+0=Americans
+
+[Americans]
+Side=GDI
+
+[InfantryTypes]
+0=GI
+
+[VehicleTypes]
+0=MTNK
+1=FV
+
+[Warheads]
+0=AP
+
+[AP]
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+
+[Gun]
+Damage=25
+ROF=30
+Range=5
+Speed=100
+Warhead=AP
+
+[GI]
+Name=GI
+Owner=Americans
+Cost=200
+Strength=125
+Armor=none
+Speed=4
+Sight=5
+Size=1
+Category=Soldier
+Primary=Gun
+MoveToShroud=yes
+
+[MTNK]
+Name=Grizzly
+Owner=Americans
+Cost=700
+Strength=300
+Armor=heavy
+Speed=7
+Sight=6
+Size=3
+Category=AFV
+Primary=Gun
+MoveToShroud=yes
+
+[FV]
+Name=IFV
+Owner=Americans
+Cost=600
+Strength=200
+Armor=light
+Speed=10
+Sight=6
+Passengers=5
+SizeLimit=3
+Category=Transport
+";
+
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &crate::sim::arena_fixture::clear_ground_ini(RULES_INI),
+        &IniFile::from_str(""),
+    )
+    .unwrap();
+
+    let mut sim = arena(&rules);
+    sim.session_mut_for_test()
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Campaign);
+
+    let gi = sim.spawn_object("GI", "Americans", 10, 10, 0, &rules).unwrap();
+    let tank = sim
+        .spawn_object("MTNK", "Americans", 10, 12, 0, &rules)
+        .unwrap();
+    let fv = sim.spawn_object("FV", "Americans", 12, 12, 0, &rules).unwrap();
+    // Reset fog after spawning so the carrier's cell is shrouded.
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(32, 32);
+    let fv_hover = hover_object_by_id(&sim, fv, "Americans")
+        .and_then(|object| object.techno())
+        .unwrap();
+
+    // In a campaign, Foot's shroud rung rewrites Ctrl+Alt's GuardArea to
+    // Move/NoMove over a shrouded carrier, so both cursor and click still run
+    // the passenger entry rows.
+    for (label, actor) in [("GI", gi), ("MTNK", tank)] {
+        assert_eq!(
+            entry_action(&sim, &rules, actor, fv, OrderModifier::GuardArea, false, None),
+            Some(EntryClickAction::Enter),
+            "{label}: Ctrl+Alt over shrouded campaign carrier enters"
+        );
+        assert_eq!(
+            capability_cursor_for_hover(
+                &sim,
+                &[actor],
+                Some(actor),
+                &fv_hover,
+                Some(&rules),
+                None,
+                OrderModifier::GuardArea,
+                false,
+                false,
+                &mut Default::default(),
+            ),
+            CursorFeedbackKind::Enter,
+            "{label}: cursor for Ctrl+Alt over shrouded campaign carrier is Enter"
+        );
+        let mut selected = vec![actor];
+        let orders = entry_orders(
+            &sim,
+            &rules,
+            &[actor],
+            &mut selected,
+            &fv_hover,
+            OrderModifier::GuardArea,
+            false,
+            None,
+        )
+        .unwrap_or_default();
+        assert!(
+            matches!(
+                orders.as_slice(),
+                [crate::sim::command::Command::MegaMission {
+                    entity_id,
+                    mission: crate::sim::mission::MissionType::Enter,
+                    ..
+                }] if *entity_id == actor
+            ),
+            "{label}: Ctrl+Alt click over shrouded campaign carrier emits Enter, got {orders:?}"
+        );
+        assert!(
+            selected.is_empty(),
+            "{label}: entering actor is consumed from selected"
+        );
+    }
+
+    // Once revealed, Ctrl+Alt's guard rung answers GuardArea and skips the
+    // passenger entry rows again.
+    let americans = sim.intern("Americans");
+    sim.fog_mut_for_test().reveal_all_for_owner(americans);
+    for (label, actor) in [("GI", gi), ("MTNK", tank)] {
+        assert_eq!(
+            entry_action(&sim, &rules, actor, fv, OrderModifier::GuardArea, false, None),
+            None,
+            "{label}: Ctrl+Alt over revealed carrier skips passenger entry"
+        );
+        assert_eq!(
+            capability_cursor_for_hover(
+                &sim,
+                &[actor],
+                Some(actor),
+                &fv_hover,
+                Some(&rules),
+                None,
+                OrderModifier::GuardArea,
+                false,
+                false,
+                &mut Default::default(),
+            ),
+            CursorFeedbackKind::GuardArea,
+            "{label}: cursor for Ctrl+Alt over revealed carrier is GuardArea"
+        );
+        let mut selected = vec![actor];
+        assert_eq!(
+            entry_orders(
+                &sim,
+                &rules,
+                &[actor],
+                &mut selected,
+                &fv_hover,
+                OrderModifier::GuardArea,
+                false,
+                None,
+            ),
+            None,
+            "{label}: Ctrl+Alt click over revealed carrier produces no entry order"
+        );
+    }
+}
