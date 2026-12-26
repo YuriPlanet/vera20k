@@ -702,6 +702,28 @@ pub(crate) fn plan_with_roster(
             drones += 1;
         }
     }
+    let incoming: Vec<_> = if tuning.next_gen && !tuning.turtle {
+        view.contacts().filter(|e| e.kind == Kind::Naval
+            && super::army::counterbattery::threatens(e, view, profiles)).collect()
+    } else {
+        Vec::new()
+    };
+    let air_target = incoming.first().and_then(|e| profiles.get(e.type_id));
+    // Restrict both the normal naval score and priority builds to seas
+    // reached by a friendly shipyard. Aircraft can cross between seas.
+    let yards: Vec<_> = if !incoming.is_empty() && factories.naval_yards > 0 {
+        view.own.iter()
+            .filter(|u| profiles.get(u.type_id).is_some_and(|p| p.naval_factory))
+            .filter_map(|u| super::army::zone_cell(
+                sim, crate::rules::locomotor_type::MovementZone::Water, u.cell,
+            )).collect()
+    } else {
+        Vec::new()
+    };
+    let incoming: Vec<_> = incoming.into_iter().filter(|e| {
+        yards.iter().any(|&cell| super::army::counterbattery::same_sea(sim, cell, e.cell))
+    }).collect();
+    let naval_target = incoming.first().and_then(|e| profiles.get(e.type_id));
     let needs_cover = tuning.next_gen
         && situation.enemy_air.value >= 1200
         && aa_cover_cost * 2 < situation.enemy_air.value;
@@ -1106,6 +1128,11 @@ pub(crate) fn plan_with_roster(
                     || (profile.airport_bound && profile.hits_ground() && !situation.hold_jets)) {
                 entry.0 = entry.0.saturating_mul(3);
             }
+            if (profile.naval && profile.hits_ships && naval_target.is_some_and(|ship| profile.rate_vs(ship) > 0))
+                || (profile.flies && !situation.hold_jets && air_target.is_some_and(|ship| profile.rate_vs(ship) > 0))
+            {
+                entry.0 = entry.0.saturating_mul(3);
+            }
             if tuning.next_gen && country.eq_ignore_ascii_case("Alliance")
                 && id.eq_ignore_ascii_case("BEAG") && !needs_cover && !situation.hold_jets {
                 entry.0=entry.0.saturating_mul(3)/2;
@@ -1372,6 +1399,38 @@ pub(crate) fn plan_with_roster(
         // unit goes before a ship.
         if under_raid {
             plan.naval_first = false;
+        }
+    }
+    if !situation.save_for_mcv && !situation.wants_mcv && !situation.income_inactive {
+        for e in incoming {
+            let Some(target) = profiles.get(e.type_id) else {continue};
+            let hunter = |p:&Profile| p.kind==Kind::Naval && p.rate_vs(target)>0
+                && (!p.only_submerged || target.underwater);
+            let response_range = if target.underwater { 64 } else { 32 };
+            if view.army().any(|u| !u.docked && profiles.get(u.type_id).is_some_and(hunter)
+                && distance_sq(u.cell, e.cell) <= response_range * response_range
+                && super::army::counterbattery::same_sea(sim,u.cell,e.cell)) {continue;}
+            let best = profiles.production_candidates(UnitChoiceKind::NavalUnit).iter()
+                .filter_map(|&(_,id,_)|sim.interner().object_type(id,rules))
+                .filter(|ty|can_build_obj(ty))
+                .filter_map(|ty|{
+                    let p=profiles.get(sim.interner().get(&ty.id)?)?;
+                    let cost=cost_of(sim.interner(),sim.houses(),owner,ty,rules).max(1);
+                    if !hunter(p) || money < situation.building_reserve.saturating_add(cost) {return None;}
+                    let index=rules.type_array_index(crate::rules::object_type::ObjectCategory::Vehicle,&ty.id)?;
+                    Some((!target.underwater || ty.sensors, p.rate_vs(target).saturating_mul(1000)/i64::from(cost),std::cmp::Reverse(index)))
+                }).max();
+            if let Some((_,_,std::cmp::Reverse(index)))=best {
+                plan.naval.retain(|&id| id != index);
+                plan.naval.insert(0, index);
+                plan.lead[1] = 1;
+                plan.near[1] = 0;
+                plan.naval_first = !(tuning.raid_land_first
+                    && !rules.npatch()
+                    && !plan.unit.is_empty()
+                    && land_raid(view, profiles));
+                break;
+            }
         }
     }
     if tuning.next_gen && !situation.wants_mcv && !situation.income_inactive

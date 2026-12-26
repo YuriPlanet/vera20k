@@ -83,8 +83,7 @@ fn requires_adjacent_reachable_land_and_water() {
 fn an_engineer_ifv_services_a_carrier_without_a_yard() {
     use super::tests::{engineer_at, huts_view};
     use crate::sim::arena_fixture::{flood, rival_arena_with_size};
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP26S6.MAP")
-    else {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
     };
     let rules = &retail.rules;

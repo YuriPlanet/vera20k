@@ -954,7 +954,7 @@ pub(crate) fn coastal_raid(sim:&Simulation,view:&View,profiles:&Profiles,origin:
 /// Pick a point in the fleet's own water where a ship can reach the
 /// objective. A square search includes corners outside the true radius.
 /// Prefer the shortest move and then the most separation from shore.
-fn firing_water(
+pub(super) fn firing_water(
     from: (u16, u16),
     target: (u16, u16),
     range: i32,
