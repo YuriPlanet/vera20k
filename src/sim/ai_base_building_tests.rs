@@ -342,6 +342,66 @@ fn upgrade_fixture(slots: i32) -> (Simulation, RuleSet, InternedId, u64, [u64; 2
 }
 
 #[test]
+fn an_aircraft_blocks_fixed_upgrades_but_a_generated_order_can_use_another_host() {
+    use crate::sim::occupancy::CellListInsertion;
+
+    let (mut sim, rules, owner, yard, [blocked, free]) = upgrade_fixture(2);
+    let turbine = rules.building_type_index("TURBINE").unwrap();
+    let fixed = pack_base_plan_cell(16, 16);
+    let plan = sim.houses.get_mut(&owner).unwrap().base_plan_mut();
+    plan.rebuild([turbine, turbine]);
+    plan.assign_site(0, fixed);
+    let next = |sim: &mut Simulation| {
+        find_node(
+            &sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.houses,
+            None,
+            &rules,
+            owner,
+            turbine,
+            None,
+        )
+    };
+    assert_eq!(next(&mut sim), Some(0));
+    let aircraft = 60;
+    let plane = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+        aircraft,
+        16,
+        16,
+        0,
+        0,
+        owner,
+        crate::sim::combat::Health::new(100),
+        sim.interner.intern("PARKED"),
+        EntityCategory::Aircraft,
+        0,
+        10,
+        true,
+    );
+    sim.substrate.entities.insert_pair(plane);
+    sim.substrate.occupancy.add(
+        16, 16, aircraft, MovementLayer::Ground, None, CellListInsertion::PrependNonBuilding,
+    );
+    assert_eq!(next(&mut sim), Some(1));
+    let mut effects = crate::sim::world::FrameEffects::default();
+    let product = sim
+        .construct_object_limbo_at_height("TURBINE", "AIHouse", 0, 0, 0, 0, &rules, &mut effects)
+        .unwrap();
+    assert_eq!(
+        exit_building(&mut sim, &rules, yard, product, None, &mut effects),
+        BuildingExit::Placed
+    );
+    assert_eq!(sim.substrate.entities.get(blocked).unwrap().building_upgrades().count(), 0);
+    assert_eq!(sim.substrate.entities.get(free).unwrap().building_upgrades().count(), 1);
+    assert_eq!(sim.houses[&owner].base_plan().nodes()[0].packed_cell, fixed);
+    assert_eq!(next(&mut sim), None);
+    sim.substrate.occupancy.remove(16, 16, aircraft);
+    assert_eq!(next(&mut sim), Some(0));
+}
+
+#[test]
 fn unplaced_upgrade_uses_one_free_host_and_respects_the_next_fixed_site() {
     let (mut sim, rules, owner, yard, [reserved, free]) = upgrade_fixture(2);
     let upgrade = rules.building_type_index("TURBINE").unwrap();

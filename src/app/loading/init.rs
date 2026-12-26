@@ -6,7 +6,7 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
@@ -48,7 +48,7 @@ use crate::map::waypoints;
 use crate::render::batch::BatchRenderer;
 use crate::render::bridge_atlas::BridgeAtlas;
 use crate::render::gpu::GpuContext;
-use crate::render::overlay_atlas::OverlayAtlas;
+use crate::render::overlay_atlas::{OverlayAtlas, OverlayRadarColors};
 use crate::render::sidebar_cameo_atlas::SidebarCameoAtlas;
 use crate::render::sidebar_chrome::SidebarChromeSet;
 use crate::render::sprite_atlas::SpriteAtlas;
@@ -1046,8 +1046,8 @@ pub struct PresentationLoadAssets {
     pub(crate) software_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
     /// Overlay ID → type name mapping (from rules.ini [OverlayTypes]).
     pub overlay_names: BTreeMap<crate::rules::overlay_types::OverlayId, String>,
-    /// Exact SHP frame-header radar RGB for each native-selected overlay frame.
-    pub overlay_radar_colors: HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
+    /// Resolved radar RGB table for each native-selected overlay type/frame.
+    pub overlay_radar_colors: OverlayRadarColors,
     /// Owner name → house color index mapping (from map [Houses] sections).
     pub house_color_map: HouseColorMap,
     /// Per-cell RGB tint from map [Lighting] section.

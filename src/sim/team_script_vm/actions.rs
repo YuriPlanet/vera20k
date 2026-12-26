@@ -311,7 +311,7 @@ impl SimTeamActions for Simulation {
     /// destroys the team; the mission target and move target are cleared.
     /// Otherwise the move target falls back to the mission target. Stock
     /// actions outside `0..=0x40` do nothing; a game Ares plays in also
-    /// admits 68, and a Phobos game admits its attack actions 10000..=10017,
+    /// admits 67 and 68, and a Phobos game admits its attack actions 10000..=10017,
     /// its move actions 10050..=10061, the move tuners 12001/12002,
     /// `WaitIfNoTarget` (12000) and `ForceGlobalOnlyTargetHouseEnemy` (14004).
     /// Returns `true` when the script step destroyed the team or ran an action
@@ -423,8 +423,12 @@ impl SimTeamActions for Simulation {
                 argument: 0,
             },
         );
-        if action.action_id as u32 > 0x40
-            && !(rules.ares() && action.action_id == 68)
+        // The vehicle seek flag is only consumed by the Ares form of
+        // Foot entry. Without it, action 67 would enter buildings like 64.
+        if action.action_id == 67 && !rules.ares_form() {
+            return false;
+        }
+        if !action_is_ported(action.action_id, rules.ares())
             && !(rules.phobos() && phobos_attack::is_phobos_script_action(action.action_id))
         {
             return false;

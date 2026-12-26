@@ -751,9 +751,12 @@ fn planned_upgrade_site(
     let node = plan.get(index)?;
     let host_at = |packed| {
         let (x, y) = map_cell(packed)?;
-        let id = substrate
-            .occupancy
-            .first_building_on_layer(x, y, MovementLayer::Ground)?;
+        let id = crate::sim::world::building_upgrade_host_at(
+            &substrate.occupancy,
+            &substrate.entities,
+            (x, y),
+            true,
+        )?;
         let host = substrate.entities.get(id)?;
         ((host.position.rx(), host.position.ry()) == (x, y)).then_some(id)
     };
@@ -789,8 +792,8 @@ fn planned_upgrade_site(
         {
             return false;
         }
-        // BaseClass 0x42E8E6..0x42E970 counts matching slots, discounting
-        // earlier orders for the same upgrade at this cell.
+        // Discount matching slots already claimed by earlier orders
+        // for the same upgrade at this cell.
         let installed = host
             .building_upgrades()
             .types()
