@@ -550,7 +550,7 @@ mod tests {
             assert!(serde_json::from_value::<MatchStartBlueprint>(old.clone()).is_err());
         }
         assert!(capture(lan, None, Some(locals.clone())).is_err());
-        assert!(capture(ScenarioGameMode::Wol, record, Some(locals)).is_err());
+        assert!(capture(ScenarioGameMode::Wol, None, Some(locals)).is_err());
     }
 
     #[test]

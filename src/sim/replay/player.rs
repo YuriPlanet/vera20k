@@ -584,6 +584,11 @@ impl ReplayStartup {
         crate::map::source::validate_network_map_name(&header.map_name)?;
         self.blueprint.validate()?;
         anyhow::ensure!(
+            self.blueprint.continuation_locals.is_none()
+                || self.recorded_game_mode() == crate::sim::scenario_session::ScenarioGameMode::Lan,
+            "only a LAN continuation can restore local variables"
+        );
+        anyhow::ensure!(
             self.map_payload_len > 0 && crate::map::source::valid_source_sha256(&self.map_sha256),
             "invalid replay map identity"
         );

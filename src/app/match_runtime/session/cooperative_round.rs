@@ -1078,8 +1078,9 @@ mod tests {
             campaign: None,
         });
         let mode_id = session.network_setup().unwrap().mode.id;
+        let locals = RetainedLocalVariables::try_from(vec![7]).unwrap();
         session
-            .enter_cooperative_round(Some("C2S02MD.MAP".into()), true, 1, None, Default::default())
+            .enter_cooperative_round(Some("C2S02MD.MAP".into()), true, 1, None, locals)
             .unwrap();
         assert_eq!(
             session.continue_cooperative_round().unwrap(),
@@ -1089,6 +1090,7 @@ mod tests {
         assert!(session.take_network_send_requests().is_empty());
         assert!(!session.awaiting_wol_room_return());
         session.return_to_network_lobby();
+        assert!(session.network_continuation_locals().is_none());
         assert!(session.awaiting_wol_room_return());
         assert_eq!(
             session.take_network_room_return(),

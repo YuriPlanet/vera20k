@@ -12,7 +12,7 @@ use crate::sim::game_options::GameOptions;
 use crate::sim::scenario_bootstrap::{
     AuthoredCampaignStart, MatchLaunchDescriptor, MatchNetworkStart,
 };
-use crate::sim::scenario_session::{ScenarioGameMode, ScenarioSession};
+use crate::sim::scenario_session::ScenarioSession;
 use crate::skirmish_launch::{
     BotSeat, PreFillHouseRoster, SKIRMISH_MAX_SLOT_COUNT, SkirmishAiSlot, SkirmishHumanSlot,
     SkirmishLaunchMode, SkirmishLaunchOptions, SkirmishLaunchSession,
@@ -210,9 +210,8 @@ impl MatchStartBlueprint {
         anyhow::ensure!(
             self.continuation_locals.is_none()
                 || (self.campaign_carry_over().is_some()
-                    && self.admitted.game_mode() == ScenarioGameMode::Lan
                     && matches!(self.launch(), ReplayLaunch::Cooperative(_))),
-            "local variables require a continuing LAN co-op match"
+            "local variables require a continuing co-op match"
         );
         if let Some(start) = self.map_houses() {
             start.validate()?;
