@@ -323,7 +323,6 @@ pub(crate) fn score(scene: &Scene, at: (i32, i32), size: (i32, i32), room: bool)
     points - (RAID_POINTS * raided).min(RAID_MOST)
 }
 
-/// `owner`'s commander tuning, when a commander plays it.
 // A few extra cells inland should not put a superweapon on the front line.
 fn exposure_penalty(scene: &Scene, at: (i32, i32)) -> i64 {
     let outside = (distance(at, scene.center) - 8).max(0);
@@ -333,6 +332,7 @@ fn exposure_penalty(scene: &Scene, at: (i32, i32)) -> i64 {
     i64::from(outside) * 60 + i64::from(forward) * 35
 }
 
+/// `owner`'s commander tuning, when a commander plays it.
 fn tuning<'r>(
     houses: &Houses,
     rules: &'r RuleSet,
