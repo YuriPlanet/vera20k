@@ -24,6 +24,7 @@ use crate::assets::shp_file::ShpFile;
 use crate::render::batch::{BatchRenderer, BatchTexture, SpriteInstance};
 use crate::render::bit_font::BitFont;
 use crate::render::gpu::GpuContext;
+use crate::render::hd_interface::{HdPage, Packed};
 use crate::render::shell_surface_present::ShellSurfacePresenter;
 use crate::render::shell_ui_style_assets::{
     ShellUiAssetLocator, ShellUiAssetPair, ShellUiAssetResolver, decode_ui_shp, mod_art_candidates,
@@ -171,7 +172,16 @@ impl StartupSplashPresentation {
         let rgba =
             compose_startup_splash(assets, width as usize, height as usize, yr_original_style)?;
         let lines = splash_lines(csf, font, width as i32, height as i32);
-        let texture = batch.create_texture(gpu, &rgba, width, height);
+        let mut texture = batch.create_texture(gpu, &rgba, width, height);
+        // VERA's HD art draws the splash too.
+        let picture = Packed {
+            name: "splash",
+            size: [width, height],
+            rgba: &rgba,
+            origin: [0, 0],
+        };
+        let twin = HdPage::new("Startup splash", &texture.view, width, [picture]);
+        batch.keep_hd_page(&mut texture, twin);
         Ok(Self {
             texture,
             lines,
@@ -238,6 +248,9 @@ pub fn render_and_present(
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("Retail Startup Splash"),
         });
+    if splash.is_some() {
+        batch.follow_hd_interface(gpu, true);
+    }
     let draws = splash.map(|splash| {
         // The window can enter fullscreen while the startup logo is playing.
         // Fit both art and text to the surface this pass actually presents.

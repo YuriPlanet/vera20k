@@ -979,6 +979,7 @@ impl ShpHd {
                 width: side,
                 height: side,
                 own_cover: false,
+                hd: None,
             });
             log::info!(
                 "HD art page {} of {} (sprite atlas page {}, {side}x{side})",

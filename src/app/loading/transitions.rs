@@ -383,6 +383,54 @@ pub(crate) fn build_minimap(
         })
 }
 
+/// Read the pointers, and in a match its pips and markers, again: VERA's HD art
+/// went on or off, and with it their pictures (`render::interface_picture`).
+pub(crate) fn reload_interface_pictures(
+    renderer: &crate::app::renderer_state::RendererState,
+    process_assets: &crate::app::process_assets::ProcessAssets,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+) {
+    use crate::render::cursor_atlas as cursors;
+    use crate::render::interface_picture::PictureSizes;
+    let Some(assets) = process_assets.manager() else {
+        return;
+    };
+    let (gpu, batch) = (&renderer.gpu, &renderer.batch_renderer);
+    let rules = match_state.sim_runtime.rules();
+    let sizes = rules.map_or_else(
+        || process_assets.shell_cursor_picture_sizes(),
+        |rules| PictureSizes::Art(rules.art()),
+    );
+    let atlases = match_state.match_presentation.atlases();
+    let match_cursor = atlases.software_cursor().is_some().then(|| {
+        let ares = rules.filter(|rules| crate::app::input::ares_cursor::draws_through_list(rules));
+        match ares {
+            Some(rules) => cursors::build_ares_software_cursor(
+                gpu,
+                batch,
+                assets,
+                rules.ares_mouse_cursors(),
+                sizes,
+            ),
+            None => cursors::build_software_cursor(gpu, batch, assets, sizes),
+        }
+    });
+    let menu_cursor = atlases
+        .has_ra2_shell_cursor()
+        .then(|| cursors::build_ra2_shell_cursor(gpu, batch, assets, sizes));
+    let markers = atlases
+        .selection_overlay()
+        .is_some()
+        .then(|| build_selection_overlay(renderer, match_state, process_assets));
+    let presentation = &mut match_state.match_presentation;
+    presentation.install_shell_cursors(match_cursor.flatten(), menu_cursor.flatten());
+    if let Some(markers) = markers {
+        presentation
+            .atlases_mut()
+            .replace_selection_overlay(markers);
+    }
+}
+
 /// The selection overlay with the match's interface pictures; see [`build_minimap`].
 pub(crate) fn build_selection_overlay(
     renderer: &crate::app::renderer_state::RendererState,

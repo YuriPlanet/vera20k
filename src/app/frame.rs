@@ -2221,6 +2221,24 @@ impl App {
             &mut state.match_state.menus,
             crate::app::match_runtime::frame_pacer::wall_clock_ms(),
         );
+        // VERA's HD art draws the interface too, from here to the frame's end.
+        if crate::render::hd_switch::set_interface(
+            crate::app::presentation::sidebar_surface::hd_art_on(&state.settings).0,
+        ) {
+            crate::app::loading::transitions::reload_interface_pictures(
+                &state.renderer,
+                &state.process_assets,
+                &mut state.match_state,
+            );
+        }
+        // A menu opens with its pictures; a match does not stop for them. A
+        // capture's frame has all of it.
+        let in_match = *state.frontend.chrome.screen() == GameScreen::InGame;
+        let whole = !in_match || shell_capture.is_some() || hidden_run.is_some();
+        state
+            .renderer
+            .batch_renderer
+            .follow_hd_interface(&state.renderer.gpu, whole);
         // The glyph atlas empties or grows only between frames, while no
         // instance built from it is waiting to draw.
         state
@@ -3051,11 +3069,11 @@ impl App {
             }
             _ if page == Some(ModalPage::Keyboard) => {
                 // In-game Keyboard is dispatched separately from InGameShell.
-                // Route its Noto glyphs to the same window pass before painting it.
-                let previous_raster = state
-                    .renderer
-                    .bit_font
-                    .uses_noto()
+                // Route its Noto glyphs, and HD art's smooth ones, to the same
+                // window pass before painting it.
+                let window_text =
+                    state.renderer.bit_font.uses_noto() || crate::render::hd_switch::interface();
+                let previous_raster = window_text
                     .then(|| {
                         crate::app::presentation::window_ui::shell_raster(
                             &state.platform,
