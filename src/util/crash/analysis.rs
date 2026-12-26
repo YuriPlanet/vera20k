@@ -21,6 +21,7 @@ const CONTEXT_ARM64: u32 = 0x0040_0000;
 const MAX_MODULES: usize = 4096;
 const MAX_MODULE_NAME_BYTES: usize = 4096;
 const MAX_MEMORY_RANGES: usize = 4096;
+const MAX_STREAMS: usize = 65_536;
 const MAX_REPORT_BYTES: u64 = 256 * 1024;
 const MODULE_ENTRY_BYTES: usize = 108;
 const MEMORY_DESCRIPTOR_BYTES: usize = 16;
@@ -151,6 +152,7 @@ fn summarize_directory(dir: &Path) -> Result<String, String> {
                         | "stall"
                         | "dump_status"
                         | "dump_file"
+                        | "write_status"
                         | "breadcrumb"
                 ) || line.starts_with("event=native-crash")
                     || line.starts_with("code=")
@@ -464,12 +466,18 @@ fn parse_minidump(data: &[u8]) -> Result<MinidumpSummary, String> {
         return Err("not a Windows minidump (missing MDMP signature)".to_owned());
     }
     let stream_count = read_u32(data, 8).ok_or_else(|| "missing stream count".to_owned())?;
+    let stream_count_usize =
+        usize::try_from(stream_count).map_err(|_| "stream count does not fit usize".to_owned())?;
+    if stream_count_usize > MAX_STREAMS {
+        return Err(format!(
+            "stream count {stream_count_usize} exceeds limit {MAX_STREAMS}"
+        ));
+    }
     let directory_rva = read_u32(data, 12).ok_or_else(|| "missing directory offset".to_owned())?;
     let timestamp = read_u32(data, 20).ok_or_else(|| "missing timestamp".to_owned())?;
     let flags = read_u64(data, 24).ok_or_else(|| "missing flags".to_owned())?;
-    let directory_len = usize::try_from(stream_count)
-        .ok()
-        .and_then(|count| count.checked_mul(12))
+    let directory_len = stream_count_usize
+        .checked_mul(12)
         .ok_or_else(|| "stream directory size overflows".to_owned())?;
     let directory_start = usize::try_from(directory_rva)
         .map_err(|_| "stream directory offset overflows".to_owned())?;
@@ -480,7 +488,7 @@ fn parse_minidump(data: &[u8]) -> Result<MinidumpSummary, String> {
     let mut exception_rva = None;
     let mut system_info_rva = None;
     let mut memory_rva = None;
-    for index in 0..usize::try_from(stream_count).unwrap_or(0) {
+    for index in 0..stream_count_usize {
         let entry = slice_at(directory, index * 12, 12)
             .ok_or_else(|| "stream directory entry is truncated".to_owned())?;
         let stream_type = read_u32(entry, 0).unwrap_or(0);
@@ -801,7 +809,7 @@ mod tests {
         let temp = tempfile::tempdir().expect("temp dir");
         std::fs::write(
             temp.path().join("report.txt"),
-            "status=crash\nevent=native-crash code=0xc0000005 addr=0x140001234 tid=42\ndump_status=ok\nheartbeat=large-json\n",
+            "status=crash\nevent=native-crash code=0xc0000005 addr=0x140001234 tid=42\ndump_status=ok\nwrite_status=failed (report evidence may be incomplete)\nheartbeat=large-json\n",
         )
         .unwrap();
         std::fs::write(
@@ -817,6 +825,7 @@ mod tests {
         let summary = summarize_path(temp.path()).expect("directory summary");
         assert!(summary.contains("report.txt"));
         assert!(summary.contains("status=crash"));
+        assert!(summary.contains("write_status=failed (report evidence may be incomplete)"));
         assert!(summary.contains("kind=main-loop/other"));
         assert!(summary.contains("stalled_s=10.897"));
         assert!(summary.contains("minidump.dmp"));
@@ -862,6 +871,14 @@ mod tests {
             "{summary}"
         );
         assert!(!summary.contains("exception:"), "{summary}");
+    }
+
+    #[test]
+    fn minidump_stream_count_has_an_independent_limit() {
+        let mut dump = synthetic_minidump(0x1_4000_1234, 0xc000_0005, 42);
+        put_u32(&mut dump, 8, (MAX_STREAMS as u32).saturating_add(1));
+        let error = parse_minidump(&dump).unwrap_err();
+        assert!(error.contains("stream count"), "{error}");
     }
 
     #[cfg(unix)]

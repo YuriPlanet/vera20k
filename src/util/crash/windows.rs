@@ -368,23 +368,36 @@ fn handle_from_atomic(value: &AtomicIsize) -> Option<*mut c_void> {
     }
 }
 
-fn write_raw(handle: Option<*mut c_void>, bytes: &[u8]) {
+fn write_raw(handle: Option<*mut c_void>, bytes: &[u8]) -> bool {
     let Some(handle) = handle else {
-        return;
+        return false;
     };
-    let mut written = 0u32;
-    unsafe {
-        // The report file is shared with the log writer, which may truncate
-        // and rewrite it between crash-handler appends; always seek to EOF.
-        let _ = SetFilePointerEx(handle, 0, std::ptr::null_mut(), FILE_END);
-        let _ = WriteFile(
-            handle,
-            bytes.as_ptr(),
-            bytes.len() as u32,
-            &mut written,
-            std::ptr::null_mut(),
-        );
+    let mut offset = 0usize;
+    while offset < bytes.len() {
+        let mut written = 0u32;
+        let seeked = unsafe {
+            // The report file is shared with the log writer, which may truncate
+            // and rewrite it between crash-handler appends; always seek to EOF.
+            SetFilePointerEx(handle, 0, std::ptr::null_mut(), FILE_END)
+        };
+        if seeked == 0 {
+            return false;
+        }
+        let ok = unsafe {
+            WriteFile(
+                handle,
+                bytes[offset..].as_ptr(),
+                (bytes.len() - offset).min(u32::MAX as usize) as u32,
+                &mut written,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 || written == 0 {
+            return false;
+        }
+        offset = offset.saturating_add(written as usize);
     }
+    true
 }
 
 fn push_bytes(buffer: &mut [u8; 512], len: &mut usize, bytes: &[u8]) {
@@ -835,11 +848,11 @@ unsafe fn capture_fault(code: u32, address: *mut c_void) {
     push_u64(&mut buffer, &mut len, tid);
     push_bytes(&mut buffer, &mut len, b"\n");
     let signal_handle = handle_from_atomic(&SIGNAL_HANDLE);
-    write_raw(signal_handle, &buffer[..len]);
+    let mut signal_write_ok = write_raw(signal_handle, &buffer[..len]);
     let mut crumbs = [0u8; 2048];
     let crumbs_len = crate::util::crash::breadcrumb_async(&mut crumbs);
     if crumbs_len > 0 {
-        write_raw(signal_handle, &crumbs[..crumbs_len]);
+        signal_write_ok = write_raw(signal_handle, &crumbs[..crumbs_len]) && signal_write_ok;
     }
 
     let mut helper_attempted = false;
@@ -979,9 +992,27 @@ unsafe fn capture_fault(code: u32, address: *mut c_void) {
         }
     }
     let report_handle = handle_from_atomic(&REPORT_HANDLE);
-    write_raw(report_handle, &report[..report_len]);
+    let mut report_write_ok = write_raw(report_handle, &report[..report_len]);
     if crumbs_len > 0 {
-        write_raw(report_handle, &crumbs[..crumbs_len]);
+        report_write_ok = write_raw(report_handle, &crumbs[..crumbs_len]) && report_write_ok;
+    }
+    if signal_write_ok && report_write_ok {
+        if !write_raw(
+            report_handle,
+            crate::util::crash::write_status_line(true, true, true).as_bytes(),
+        ) {
+            let _ = write_raw(
+                report_handle,
+                crate::util::crash::write_status_line(true, false, true).as_bytes(),
+            );
+        }
+    } else {
+        let line = crate::util::crash::write_status_line(
+            signal_write_ok,
+            report_write_ok,
+            report_write_ok,
+        );
+        let _ = write_raw(report_handle, line.as_bytes());
     }
     if let Some(handle) = handle_from_atomic(&SIGNAL_HANDLE) {
         unsafe {

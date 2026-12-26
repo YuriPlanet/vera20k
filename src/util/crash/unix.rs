@@ -654,19 +654,52 @@ fn signal_address(info: *const libc::siginfo_t) -> u64 {
     0
 }
 
-fn write_fd_bytes(fd: libc::c_int, bytes: &[u8]) {
-    if fd >= 0 && !bytes.is_empty() {
-        unsafe {
-            let _ = libc::write(fd, bytes.as_ptr().cast(), bytes.len());
-        }
+fn write_interrupted() -> bool {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    unsafe {
+        return *libc::__errno_location() == libc::EINTR;
     }
+    #[cfg(target_os = "macos")]
+    unsafe {
+        return *libc::__error() == libc::EINTR;
+    }
+    #[allow(unreachable_code)]
+    false
 }
 
-fn fsync_fd(fd: libc::c_int) {
-    if fd >= 0 {
-        unsafe {
-            let _ = libc::fsync(fd);
+fn write_fd_bytes(fd: libc::c_int, bytes: &[u8]) -> bool {
+    if fd < 0 || bytes.is_empty() {
+        return fd >= 0;
+    }
+    let mut offset = 0usize;
+    while offset < bytes.len() {
+        let result =
+            unsafe { libc::write(fd, bytes[offset..].as_ptr().cast(), bytes.len() - offset) };
+        if result > 0 {
+            offset = offset.saturating_add(result as usize);
+            continue;
         }
+        if result < 0 && write_interrupted() {
+            continue;
+        }
+        return false;
+    }
+    true
+}
+
+fn fsync_fd(fd: libc::c_int) -> bool {
+    if fd < 0 {
+        return false;
+    }
+    loop {
+        let result = unsafe { libc::fsync(fd) };
+        if result == 0 {
+            return true;
+        }
+        if write_interrupted() {
+            continue;
+        }
+        return false;
     }
 }
 
@@ -682,20 +715,21 @@ fn publish_signal_then_dump(
     crumbs: &[u8],
     capture_dump: impl FnOnce() -> Option<bool>,
 ) {
-    write_fd_bytes(signal_fd, event);
-    write_fd_bytes(signal_fd, crumbs);
-    write_fd_bytes(report_fd, b"\nstatus=crash\n");
-    write_fd_bytes(report_fd, event);
-    write_fd_bytes(report_fd, crumbs);
+    let signal_ok = write_fd_bytes(signal_fd, event) && write_fd_bytes(signal_fd, crumbs);
+    let report_ok = write_fd_bytes(report_fd, b"\nstatus=crash\n")
+        && write_fd_bytes(report_fd, event)
+        && write_fd_bytes(report_fd, crumbs);
     let dump = capture_dump();
     let dump_status: &[u8] = match dump {
         Some(true) => b"\ndump_status=ok (minidump.dmp)\n",
         Some(false) => b"\ndump_status=failed (minidump.dmp)\n",
         None => b"\ndump_status=unavailable (minidump.dmp)\n",
     };
-    write_fd_bytes(report_fd, dump_status);
-    fsync_fd(signal_fd);
-    fsync_fd(report_fd);
+    let status_ok = write_fd_bytes(report_fd, dump_status);
+    let evidence_status = crate::util::crash::write_status_line(signal_ok, report_ok, status_ok);
+    let _ = write_fd_bytes(report_fd, evidence_status.as_bytes());
+    let _ = fsync_fd(signal_fd);
+    let _ = fsync_fd(report_fd);
 }
 
 extern "C" fn signal_handler(
@@ -988,6 +1022,10 @@ mod signal_report_tests {
             report.contains("\ndump_status=ok (minidump.dmp)\n"),
             "{report}"
         );
+        assert!(
+            report.contains("write_status=ok\n"),
+            "complete evidence must be acknowledged: {report}"
+        );
 
         let unavailable_path = temp.path().join("report-unavailable.txt");
         std::fs::write(&unavailable_path, b"status=running\n").unwrap();
@@ -999,6 +1037,10 @@ mod signal_report_tests {
         let report = std::fs::read_to_string(&unavailable_path).unwrap();
         assert!(
             report.contains("\ndump_status=unavailable (minidump.dmp)\n"),
+            "{report}"
+        );
+        assert!(
+            report.contains("write_status=failed (signal evidence may be incomplete)\n"),
             "{report}"
         );
     }

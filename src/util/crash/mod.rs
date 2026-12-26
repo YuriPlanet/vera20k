@@ -92,6 +92,25 @@ pub(crate) fn is_primary_crash_dump(name: &str) -> bool {
     matches!(name, MINIDUMP_HELPER_NAME | MINIDUMP_FALLBACK_NAME)
 }
 
+/// One `write_status=` line shared by the Windows and Unix crash paths so
+/// summaries and `--crash-history` parse the same field on every platform.
+#[cfg(any(unix, windows))]
+pub(crate) fn write_status_line(
+    signal_ok: bool,
+    report_ok: bool,
+    dump_status_ok: bool,
+) -> &'static str {
+    if signal_ok && report_ok && dump_status_ok {
+        "write_status=ok\n"
+    } else if report_ok && dump_status_ok && !signal_ok {
+        "write_status=failed (signal evidence may be incomplete)\n"
+    } else if signal_ok {
+        "write_status=failed (report evidence may be incomplete)\n"
+    } else {
+        "write_status=failed (crash evidence may be incomplete)\n"
+    }
+}
+
 /// Helper- and capture-owned crash directories older than this are removed by
 /// a later main-game or capture start. They never count toward the main game's
 /// crash count or size limits.
@@ -2031,6 +2050,28 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn crash_write_status_uses_one_shared_failure_format() {
+        assert_eq!(write_status_line(true, true, true), "write_status=ok\n");
+        assert_eq!(
+            write_status_line(false, true, true),
+            "write_status=failed (signal evidence may be incomplete)\n"
+        );
+        assert_eq!(
+            write_status_line(true, false, true),
+            "write_status=failed (report evidence may be incomplete)\n"
+        );
+        assert_eq!(
+            write_status_line(true, true, false),
+            "write_status=failed (report evidence may be incomplete)\n"
+        );
+        assert_eq!(
+            write_status_line(false, false, false),
+            "write_status=failed (crash evidence may be incomplete)\n"
+        );
     }
 
     #[test]

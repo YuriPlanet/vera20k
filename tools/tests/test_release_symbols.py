@@ -1,4 +1,6 @@
 import runpy
+import json
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +13,41 @@ SYMBOLS = runpy.run_path(
 collect_symbols = SYMBOLS['collect_symbols']
 verify_symbols = SYMBOLS['verify_symbols']
 sha256_file = SYMBOLS['sha256_file']
+MODULE_GLOBALS = collect_symbols.__globals__
+
+
+def pe_with_codeview(guid, age=7):
+    pe = bytearray(0x400)
+    pe[:2] = b'MZ'
+    struct.pack_into('<I', pe, 0x3C, 0x80)
+    pe[0x80:0x84] = b'PE\0\0'
+    struct.pack_into('<H', pe, 0x86, 1)
+    struct.pack_into('<H', pe, 0x94, 0xE0)
+    optional = 0x98
+    struct.pack_into('<H', pe, optional, 0x20B)
+    debug_directory = optional + 112 + 6 * 8
+    struct.pack_into('<II', pe, debug_directory, 0x200, 28)
+    section = optional + 0xE0
+    struct.pack_into('<IIII', pe, section + 8, 0x100, 0x200, 0x100, 0x200)
+    struct.pack_into('<IIIIIII', pe, 0x200, 0, 0, 0, 2, 24, 0x220, 0x220)
+    pe[0x220:0x224] = b'RSDS'
+    pe[0x224:0x234] = guid
+    struct.pack_into('<I', pe, 0x234, age)
+    return bytes(pe)
+
+
+def pdb_with_identity(guid, age=7):
+    page_size = 0x400
+    pdb = bytearray(page_size * 4)
+    pdb[:len(SYMBOLS['PDB_SIGNATURE'])] = SYMBOLS['PDB_SIGNATURE']
+    struct.pack_into('<IIIIII', pdb, 32, page_size, 0, 4, 16, 0, 1)
+    struct.pack_into('<I', pdb, page_size + 0, 2)
+    struct.pack_into('<I', pdb, page_size * 2, 2)
+    struct.pack_into('<II', pdb, page_size * 2 + 4, 0xFFFFFFFF, 28)
+    struct.pack_into('<I', pdb, page_size * 2 + 12, 3)
+    struct.pack_into('<III', pdb, page_size * 3, 0, 0, age)
+    pdb[page_size * 3 + 12:page_size * 3 + 28] = guid
+    return bytes(pdb)
 
 
 class SymbolArchiveTests(unittest.TestCase):
@@ -22,29 +59,116 @@ class SymbolArchiveTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_native_debug_identity_parsers(self):
+        guid = bytes(range(16))
+        age = 7
+        pe = bytearray(0x400)
+        pe[:2] = b'MZ'
+        struct.pack_into('<I', pe, 0x3C, 0x80)
+        pe[0x80:0x84] = b'PE\0\0'
+        struct.pack_into('<H', pe, 0x86, 1)
+        struct.pack_into('<H', pe, 0x94, 0xE0)
+        optional = 0x98
+        struct.pack_into('<H', pe, optional, 0x20B)
+        debug_directory = optional + 112 + 6 * 8
+        struct.pack_into('<II', pe, debug_directory, 0x200, 28)
+        section = optional + 0xE0
+        struct.pack_into('<IIII', pe, section + 8, 0x100, 0x200, 0x100, 0x200)
+        struct.pack_into('<IIIIIII', pe, 0x200, 0, 0, 0, 2, 24, 0x220, 0x220)
+        pe[0x220:0x224] = b'RSDS'
+        pe[0x224:0x234] = guid
+        struct.pack_into('<I', pe, 0x234, age)
+        pe_path = self.root / 'identity.exe'
+        pe_path.write_bytes(pe)
+        self.assertEqual(SYMBOLS['_pe_codeview'](pe_path), (guid, age))
+
+        page_size = 0x400
+        pdb = bytearray(page_size * 4)
+        pdb[:len(SYMBOLS['PDB_SIGNATURE'])] = SYMBOLS['PDB_SIGNATURE']
+        struct.pack_into('<IIIIII', pdb, 32, page_size, 0, 4, 16, 0, 1)
+        struct.pack_into('<I', pdb, page_size + 0, 2)
+        struct.pack_into('<I', pdb, page_size * 2, 2)
+        struct.pack_into('<II', pdb, page_size * 2 + 4, 0xFFFFFFFF, 28)
+        struct.pack_into('<I', pdb, page_size * 2 + 12, 3)
+        struct.pack_into('<III', pdb, page_size * 3, 0, 0, age)
+        pdb[page_size * 3 + 12:page_size * 3 + 28] = guid
+        pdb_path = self.root / 'identity.pdb'
+        pdb_path.write_bytes(pdb)
+        self.assertEqual(SYMBOLS['_pdb_identity'](pdb_path), (guid, age))
+
+        uuid = bytes(reversed(range(16)))
+        macho = bytearray(56)
+        struct.pack_into('<IiiIIII', macho, 0, 0xfeedfacf, 0, 0, 0, 1, 24, 0)
+        struct.pack_into('<II', macho, 32, 0x1B, 24)
+        macho[40:56] = uuid
+        macho_path = self.root / 'identity.macho'
+        macho_path.write_bytes(macho)
+        self.assertEqual(SYMBOLS['_macho_identity'](macho_path), {uuid})
+        fat = bytearray(0x100 + len(macho))
+        fat[:4] = b'\xca\xfe\xba\xbe'
+        struct.pack_into('>II', fat, 4, 1, 0)
+        struct.pack_into('>IIIII', fat, 8, 0, 0, 0x100, len(macho), 0)
+        fat[0x100:] = macho
+        fat_path = self.root / 'identity-fat.macho'
+        fat_path.write_bytes(fat)
+        self.assertEqual(SYMBOLS['_macho_identity'](fat_path), {uuid})
+
+        build_id = bytes(range(16, 32))
+        note = struct.pack('<III', 4, len(build_id), 3) + b'GNU\0' + build_id
+        elf = bytearray(0x100 + len(note))
+        ident = bytearray(16)
+        ident[:4] = b'\x7fELF'
+        ident[4:6] = bytes([2, 1])
+        elf[:16] = ident
+        struct.pack_into('<HHIQQQIHHHHHH', elf, 16, 2, 62, 1, 0, 64, 0, 0, 64, 56, 1, 0, 0, 0)
+        struct.pack_into('<IIQQQQQQ', elf, 64, 4, 0, 0x100, 0, 0, len(note), len(note), 4)
+        elf[0x100:] = note
+        elf_path = self.root / 'identity.elf'
+        elf_path.write_bytes(elf)
+        self.assertEqual(SYMBOLS['_elf_build_id'](elf_path), build_id)
+
     def test_windows_copies_pdb_and_verification_checks_program_hash(self):
         built = self.root / 'target' / 'vera20k.exe'
         built.parent.mkdir(parents=True)
-        built.write_bytes(b'game binary')
+        guid = bytes(range(16))
+        age = 7
+        built.write_bytes(pe_with_codeview(guid, age))
         pdb = built.with_suffix('.pdb')
-        pdb.write_bytes(b'pdb symbols')
+        pdb.write_bytes(pdb_with_identity(guid, age))
         shipped = self.root / 'dist' / 'vera20k.exe'
         shipped.parent.mkdir()
-        shipped.write_bytes(b'game binary')
+        shipped.write_bytes(pe_with_codeview(guid, age))
 
         result = collect_symbols(
             'x86_64-pc-windows-msvc', built, shipped, self.root / 'symbols', self.meta
         )
         symbols = self.root / 'symbols'
         self.assertEqual(result['debug_format'], 'pdb')
-        self.assertEqual((symbols / 'vera20k.pdb').read_bytes(), b'pdb symbols')
+        self.assertEqual((symbols / 'vera20k.pdb').read_bytes(), pdb_with_identity(guid, age))
         self.assertEqual(result['program_sha256'], sha256_file(shipped))
         self.assertIn('llvm-symbolizer', (symbols / 'README.txt').read_text())
-        self.assertEqual(verify_symbols('x86_64-pc-windows-msvc', shipped, symbols)['commit'], 'a678327')
+        self.assertEqual(
+            verify_symbols('x86_64-pc-windows-msvc', shipped, symbols)['commit'], 'a678327'
+        )
 
         shipped.write_bytes(b'a different binary')
         with self.assertRaisesRegex(ValueError, 'does not match archived symbols'):
             verify_symbols('x86_64-pc-windows-msvc', shipped, symbols)
+
+    def test_pdb_stream_validates_stream_pages_and_info_length(self):
+        page_size = 0x400
+        guid = bytes(range(16))
+        truncated = bytearray(pdb_with_identity(guid, 7)[:page_size * 3])
+        path = self.root / 'truncated-pdb.pdb'
+        path.write_bytes(truncated)
+        with self.assertRaisesRegex(ValueError, 'invalid PDB stream page'):
+            SYMBOLS['_pdb_identity'](path)
+
+        short = bytearray(pdb_with_identity(guid, 7))
+        struct.pack_into('<I', short, page_size * 2 + 8, 24)
+        path.write_bytes(short)
+        with self.assertRaisesRegex(ValueError, 'truncated PDB info stream'):
+            SYMBOLS['_pdb_identity'](path)
 
     def test_linux_extracts_debug_then_strips_the_shipped_binary(self):
         built = self.root / 'target' / 'vera20k'
@@ -67,19 +191,26 @@ class SymbolArchiveTests(unittest.TestCase):
             else:
                 self.fail(f'unexpected command {argv}')
 
-        result = collect_symbols(
-            'x86_64-unknown-linux-gnu', built, shipped, self.root / 'symbols', self.meta, run=run
-        )
+        with patch.dict(MODULE_GLOBALS, {'_binary_identity': lambda kind, path: b'build-id'}):
+            result = collect_symbols(
+                'x86_64-unknown-linux-gnu', built, shipped, self.root / 'symbols', self.meta, run=run
+            )
         self.assertEqual([call[0] for call in calls], ['objcopy', 'strip'])
         symbols = self.root / 'symbols'
         self.assertEqual((symbols / 'vera20k.debug').read_bytes(), b'dwarf debug')
         self.assertEqual(shipped.read_bytes(), b'stripped game')
         self.assertEqual(result['program_sha256'], sha256_file(shipped))
         self.assertIn('addr2line', (symbols / 'README.txt').read_text())
-        self.assertEqual(
-            verify_symbols('x86_64-unknown-linux-gnu', shipped, symbols)['debug_format'],
-            'elf-dwarf',
-        )
+        with patch.dict(MODULE_GLOBALS, {'_binary_identity': lambda kind, path: b'build-id'}):
+            self.assertEqual(
+                verify_symbols('x86_64-unknown-linux-gnu', shipped, symbols)['debug_format'],
+                'elf-dwarf',
+            )
+            metadata = json.loads((symbols / 'metadata.json').read_text())
+            metadata['symbols'][0]['file'] = '../outside.debug'
+            (symbols / 'metadata.json').write_text(json.dumps(metadata))
+            with self.assertRaisesRegex(ValueError, 'safely relative'):
+                verify_symbols('x86_64-unknown-linux-gnu', shipped, symbols)
 
     def test_macos_copies_dsym_and_strips_the_shipped_binary(self):
         built = self.root / 'target' / 'vera20k'
@@ -98,18 +229,20 @@ class SymbolArchiveTests(unittest.TestCase):
             calls.append(argv)
             Path(argv[2]).write_bytes(b'stripped mach-o')
 
-        collect_symbols(
-            'aarch64-apple-darwin', built, shipped, self.root / 'symbols', self.meta, run=run
-        )
+        with patch.dict(MODULE_GLOBALS, {'_binary_identity': lambda kind, path: {b'uuid'}}):
+            collect_symbols(
+                'aarch64-apple-darwin', built, shipped, self.root / 'symbols', self.meta, run=run
+            )
         self.assertEqual(calls, [['strip', '-S', str(shipped)]])
         symbols = self.root / 'symbols'
         copied = symbols / 'vera20k.dSYM' / 'Contents' / 'Resources' / 'DWARF' / 'vera20k'
         self.assertEqual(copied.read_bytes(), b'dwarf payload')
         self.assertIn('atos', (symbols / 'README.txt').read_text())
         self.assertIn('-arch arm64', (symbols / 'README.txt').read_text())
-        self.assertEqual(
-            verify_symbols('aarch64-apple-darwin', shipped, symbols)['debug_format'], 'dsym'
-        )
+        with patch.dict(MODULE_GLOBALS, {'_binary_identity': lambda kind, path: {b'uuid'}}):
+            self.assertEqual(
+                verify_symbols('aarch64-apple-darwin', shipped, symbols)['debug_format'], 'dsym'
+            )
 
     def test_missing_symbols_or_tampered_archive_fail(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -120,15 +253,16 @@ class SymbolArchiveTests(unittest.TestCase):
             shipped.write_bytes(b'game')
             # An objcopy that writes no debug file must be rejected rather than
             # relying on the host's objcopy failing on the fake binary.
-            with self.assertRaisesRegex(RuntimeError, 'did not write'):
-                collect_symbols(
-                    'x86_64-unknown-linux-gnu',
-                    built,
-                    shipped,
-                    root / 'symbols',
-                    self.meta,
-                    run=lambda argv, check=True: None,
-                )
+            with patch.dict(MODULE_GLOBALS, {'_binary_identity': lambda kind, path: b'build-id'}):
+                with self.assertRaisesRegex(RuntimeError, 'did not write'):
+                    collect_symbols(
+                        'x86_64-unknown-linux-gnu',
+                        built,
+                        shipped,
+                        root / 'symbols',
+                        self.meta,
+                        run=lambda argv, check=True: None,
+                    )
 
             def run(argv, check=True):
                 if argv[0] == 'objcopy':
@@ -136,16 +270,19 @@ class SymbolArchiveTests(unittest.TestCase):
                 else:
                     Path(argv[2]).write_bytes(b'stripped game')
 
-            collect_symbols(
-                'x86_64-unknown-linux-gnu', built, shipped, root / 'symbols', self.meta, run=run
-            )
+            with patch.dict(MODULE_GLOBALS, {'_binary_identity': lambda kind, path: b'build-id'}):
+                collect_symbols(
+                    'x86_64-unknown-linux-gnu', built, shipped, root / 'symbols', self.meta, run=run
+                )
             symbols = root / 'symbols'
             (symbols / 'vera20k.debug').write_bytes(b'tampered debug')
-            with self.assertRaisesRegex(ValueError, 'does not match its metadata SHA-256'):
-                verify_symbols('x86_64-unknown-linux-gnu', shipped, symbols)
+            with patch.dict(MODULE_GLOBALS, {'_binary_identity': lambda kind, path: b'build-id'}):
+                with self.assertRaisesRegex(ValueError, 'does not match its metadata SHA-256'):
+                    verify_symbols('x86_64-unknown-linux-gnu', shipped, symbols)
             (symbols / 'vera20k.debug').unlink()
-            with self.assertRaisesRegex(FileNotFoundError, 'missing or empty'):
-                verify_symbols('x86_64-unknown-linux-gnu', shipped, symbols)
+            with patch.dict(MODULE_GLOBALS, {'_binary_identity': lambda kind, path: b'build-id'}):
+                with self.assertRaisesRegex(FileNotFoundError, 'missing or empty'):
+                    verify_symbols('x86_64-unknown-linux-gnu', shipped, symbols)
 
 
 class PgoDebugTests(unittest.TestCase):

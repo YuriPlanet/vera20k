@@ -4,7 +4,8 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
-use std::io::{BufReader, Read};
+use std::fs::File;
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
@@ -23,6 +24,12 @@ const AUX_CRASH_RUN_LIMIT: usize = 2;
 const CAPTURE_STREAM_LIMIT: usize = 4;
 const HELPER_STREAM_LIMIT: usize = 4;
 const MAX_TEXT_FILE_BYTES: u64 = 8 * 1024 * 1024;
+/// Per-file replay cap; larger replays are omitted and listed in README.txt so
+/// one large recording cannot consume the package budget.
+const MAX_REPLAY_FILE_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_DUMP_FILE_BYTES: u64 = crate::util::crash::MAX_MINIDUMP_BYTES;
+const TEXT_TRUNCATION_MARKER: &[u8] = b"\n[diagnostics text truncated]\n";
+const LOG_HEAD_TRUNCATION_MARKER: &[u8] = b"[diagnostics log head truncated]\n";
 const MAX_ENV_VALUE_CHARS: usize = 240;
 /// Total payload budget for one diagnostics package. Text metadata is written
 /// after the payload and gets a small reserve so the package stays under the
@@ -301,7 +308,7 @@ fn write_zip_archive(root: &Path, archive: &Path, files: &[String]) -> Result<u6
             .map_err(|error| {
                 format!("could not add {relative} to {}: {error}", archive.display())
             })?;
-        let mut input = std::fs::File::open(&source)
+        let mut input = crate::util::file_system::regular_file(&source)
             .map_err(|error| format!("could not read {}: {error}", source.display()))?;
         std::io::copy(&mut input, &mut zip)
             .map_err(|error| format!("could not write {}: {error}", archive.display()))?;
@@ -369,6 +376,96 @@ struct PackageWriter {
     omitted_count: usize,
 }
 
+/// Read through the project's no-follow regular-file helper and cap the bytes
+/// read from the already-open handle. The metadata check and the read therefore
+/// cannot be separated by a symlink/reparse-point replacement. `truncated` also
+/// covers a file that grows after its initial metadata observation.
+fn read_file_bounded(file: File, max_bytes: u64) -> Result<(Vec<u8>, bool), String> {
+    let max = usize::try_from(max_bytes).map_err(|_| "file cap does not fit usize".to_owned())?;
+    let mut bytes = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("could not read regular file: {error}"))?;
+    let truncated = bytes.len() > max;
+    if truncated {
+        bytes.truncate(max);
+    }
+    Ok((bytes, truncated))
+}
+
+fn read_regular_file_bounded(path: &Path, max_bytes: u64) -> Result<(Vec<u8>, bool), String> {
+    let file = crate::util::file_system::regular_file(path)
+        .map_err(|error| format!("could not read {}: {error}", path.display()))?;
+    read_file_bounded(file, max_bytes)
+}
+
+fn append_tail_truncation_marker(bytes: &mut Vec<u8>) {
+    if bytes.len() >= TEXT_TRUNCATION_MARKER.len() {
+        let keep = bytes.len() - TEXT_TRUNCATION_MARKER.len();
+        bytes.truncate(keep);
+        bytes.extend_from_slice(TEXT_TRUNCATION_MARKER);
+    }
+}
+
+/// Read a live text log without dropping the newest lines. Files above the cap
+/// keep their newest tail on a line boundary and get a head-truncation marker;
+/// files that grow past the cap during the read fall back to the bounded head.
+fn read_log_text(mut file: File, size: u64, max_bytes: u64) -> Result<(Vec<u8>, bool), String> {
+    if size <= max_bytes {
+        let (mut bytes, truncated) = read_file_bounded(file, max_bytes)?;
+        if truncated {
+            append_tail_truncation_marker(&mut bytes);
+        }
+        return Ok((bytes, truncated));
+    }
+    let marker_len = LOG_HEAD_TRUNCATION_MARKER.len() as u64;
+    let tail_budget = max_bytes.saturating_sub(marker_len);
+    let tail_budget =
+        usize::try_from(tail_budget).map_err(|_| "file cap does not fit usize".to_owned())?;
+    let start = size.saturating_sub(tail_budget as u64);
+    let mut previous = [0u8; 1];
+    let at_line_boundary = if start == 0 {
+        true
+    } else {
+        file.seek(SeekFrom::Start(start - 1))
+            .map_err(|error| format!("could not seek live log: {error}"))?;
+        let mut read = 0usize;
+        while read == 0 {
+            match file.read(&mut previous) {
+                Ok(0) => break,
+                Ok(count) => read = count,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(format!("could not read live log: {error}")),
+            }
+        }
+        read == 0 || previous[0] == b'\n'
+    };
+    file.seek(SeekFrom::Start(start))
+        .map_err(|error| format!("could not seek live log: {error}"))?;
+    let mut tail = Vec::with_capacity(tail_budget);
+    file.take(tail_budget as u64)
+        .read_to_end(&mut tail)
+        .map_err(|error| format!("could not read live log: {error}"))?;
+    if !at_line_boundary
+        && let Some(newline) = tail.iter().position(|byte| *byte == b'\n')
+        && newline + 1 < tail.len()
+    {
+        tail.drain(..=newline);
+    }
+    let mut bytes = Vec::with_capacity(LOG_HEAD_TRUNCATION_MARKER.len() + tail.len());
+    bytes.extend_from_slice(LOG_HEAD_TRUNCATION_MARKER);
+    bytes.extend_from_slice(&tail);
+    Ok((bytes, true))
+}
+
+fn bounded_text(path: &Path, max_bytes: u64) -> Result<String, String> {
+    let (mut bytes, truncated) = read_regular_file_bounded(path, max_bytes)?;
+    if truncated {
+        append_tail_truncation_marker(&mut bytes);
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 impl PackageWriter {
     fn write_text(&mut self, relative: &str, text: &str) -> Result<(), String> {
         let sanitized = sanitize_text(text, self.home.as_deref());
@@ -409,29 +506,56 @@ impl PackageWriter {
     }
 
     fn copy_file(&mut self, source: &Path, relative: &str) -> Result<(), String> {
-        let metadata = std::fs::symlink_metadata(source)
+        let text = is_text_path(source);
+        let max_bytes = if text {
+            MAX_TEXT_FILE_BYTES
+        } else {
+            MAX_DUMP_FILE_BYTES
+        };
+        let file = crate::util::file_system::regular_file(source)
             .map_err(|error| format!("could not read {}: {error}", source.display()))?;
-        if !metadata.file_type().is_file() {
-            return Err(format!(
-                "refusing to export non-regular file {}",
-                source.display()
-            ));
-        }
-        let size = metadata.len();
-        if !self.fits(relative, size) {
-            // Do not load a large replay or minidump into memory only to skip it.
+        let size = file
+            .metadata()
+            .map_err(|error| format!("could not inspect {}: {error}", source.display()))?
+            .len();
+        if !text && size > max_bytes {
+            // Binary dumps must remain complete minidumps; omit them rather
+            // than loading an oversized or growing input into memory.
             self.note_omitted(relative, size);
             return Ok(());
         }
-        let bytes = std::fs::read(source)
-            .map_err(|error| format!("could not read {}: {error}", source.display()))?;
-        if is_text_path(source) {
+        // Check the remaining package budget before reading; text input can
+        // only contribute at most its per-file cap.
+        let projected = if text { size.min(max_bytes) } else { size };
+        if !self.fits(relative, projected) {
+            self.note_omitted(relative, size);
+            return Ok(());
+        }
+        if text && is_log_path(source) {
+            let (bytes, _) = read_log_text(file, size, max_bytes)?;
+            let text = String::from_utf8_lossy(&bytes);
+            return self.write_text(relative, &text);
+        }
+        let (mut bytes, truncated) = read_file_bounded(file, max_bytes)?;
+        if text {
+            if truncated {
+                append_tail_truncation_marker(&mut bytes);
+            }
             let text = String::from_utf8_lossy(&bytes);
             self.write_text(relative, &text)
+        } else if truncated {
+            self.note_omitted(relative, size.max(max_bytes.saturating_add(1)));
+            Ok(())
         } else {
             self.write_bytes(relative, &bytes)
         }
     }
+}
+
+fn is_log_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("log"))
 }
 
 fn is_text_path(path: &Path) -> bool {
@@ -590,7 +714,7 @@ fn read_gzip_text(path: &Path) -> Option<String> {
 /// it is cut after the live log crosses the rollover threshold; dropping the
 /// whole archive would discard the most useful recent lines.
 fn read_gzip_text_tail(path: &Path, limit: usize) -> Option<String> {
-    let file = std::fs::File::open(path).ok()?;
+    let file = crate::util::file_system::regular_file(path).ok()?;
     let mut decoder = GzDecoder::new(BufReader::new(file));
     let mut chunks: VecDeque<Vec<u8>> = VecDeque::new();
     let mut total = 0usize;
@@ -661,10 +785,7 @@ fn collect_sessions(log_dir: &Path, writer: &mut PackageWriter) -> Result<(), St
 
 fn current_main_run_id(log_dir: &Path) -> Option<String> {
     let session_path = log_dir.join("session.json");
-    if !is_non_symlink_file(&session_path) {
-        return None;
-    }
-    let text = std::fs::read_to_string(session_path).ok()?;
+    let text = bounded_text(&session_path, MAX_TEXT_FILE_BYTES).ok()?;
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
     value
         .get("run_id")
@@ -863,10 +984,7 @@ fn copy_replay_reference(
     reference: &Path,
     writer: &mut PackageWriter,
 ) -> Result<(), String> {
-    if !is_non_symlink_file(reference) {
-        return Ok(());
-    }
-    let Ok(text) = std::fs::read_to_string(reference) else {
+    let Ok(text) = bounded_text(reference, MAX_TEXT_FILE_BYTES) else {
         return Ok(());
     };
     let Some(path_line) = text.lines().find_map(|line| {
@@ -880,18 +998,24 @@ fn copy_replay_reference(
     let Some((replay_path, relative)) = confined_replay_path(game_root, path_line) else {
         return Ok(());
     };
-    let size = std::fs::metadata(&replay_path)
-        .map_err(|error| format!("could not read replay {}: {error}", replay_path.display()))?
-        .len();
-    if !writer.fits(&relative, size) {
+    let Ok(file) = crate::util::file_system::regular_file(&replay_path) else {
+        return Ok(());
+    };
+    let Ok(size) = file.metadata().map(|metadata| metadata.len()) else {
+        return Ok(());
+    };
+    if size > MAX_REPLAY_FILE_BYTES || !writer.fits(&relative, size) {
         writer.note_omitted(&relative, size);
         return Ok(());
     }
-    writer.write_bytes(
-        &relative,
-        &std::fs::read(&replay_path)
-            .map_err(|error| format!("could not read replay {}: {error}", replay_path.display()))?,
-    )
+    let Ok((bytes, truncated)) = read_file_bounded(file, MAX_REPLAY_FILE_BYTES) else {
+        return Ok(());
+    };
+    if truncated {
+        writer.note_omitted(&relative, size.max(MAX_REPLAY_FILE_BYTES.saturating_add(1)));
+        return Ok(());
+    }
+    writer.write_bytes(&relative, &bytes)
 }
 
 fn environment_summary() -> String {
@@ -949,7 +1073,7 @@ fn settings_summary(log_dir: &Path) -> String {
     let Some(path) = find_vera_ini(log_dir) else {
         return "settings_source=VERA.INI\nnote=not found next to logs\n".to_owned();
     };
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    let Ok(text) = bounded_text(&path, MAX_TEXT_FILE_BYTES) else {
         return "settings_source=VERA.INI\nnote=unreadable\n".to_owned();
     };
     format!(
@@ -1019,10 +1143,15 @@ fn package_readme(
     omitted_count: usize,
     cap_mib: u64,
 ) -> String {
+    let text_mib = MAX_TEXT_FILE_BYTES / (1024 * 1024);
+    let replay_mib = MAX_REPLAY_FILE_BYTES / (1024 * 1024);
     let replay_note = if include_replay {
-        "Replay files recorded under the game's replays/ directory were included unless the package size cap left no room."
+        format!(
+            "Replay files recorded under the game's replays/ directory were included when present, \
+             up to {replay_mib} MiB per file and within the package size cap; larger replays are omitted and listed below."
+        )
     } else {
-        "Replay data is not included; only the relative replay reference under the game's replays/ directory is kept."
+        "Replay data is not included; only the relative replay reference under the game's replays/ directory is kept.".to_owned()
     };
     let dump_note = if include_dumps {
         "Minidumps (minidump.dmp, minidump-fallback.dmp and hang-*.dmp) are binary and are copied as-is; review the package before sharing it."
@@ -1039,14 +1168,17 @@ fn package_readme(
          system.txt files, environment.txt and settings-summary.txt.\n\
          {replay_note}\n\
          The package payload is capped at {cap_mib} MiB; files that would exceed it are omitted.\n\
-         Gzip log archives larger than {} MiB are included as their newest {} MiB of text.\n\
-         Privacy: home-directory prefixes are replaced with ~; Authorization/Bearer values,\n\
-         launch tickets, relay grants and token/password fields are replaced with <redacted>.\n\
+         Live .log files larger than {text_mib} MiB keep their newest {text_mib} MiB tail\n\
+         (preceded by a `[diagnostics log head truncated]` marker); other text files larger\n\
+         than {text_mib} MiB keep their first {text_mib} MiB followed by `[diagnostics text truncated]`.\n\
+         Gzip log archives larger than {text_mib} MiB are included as their newest {text_mib} MiB of text.\n\
+          Privacy: home-directory prefixes are replaced with ~; Authorization/Bearer values,\n\
+          launch tickets, relay grants and token/password fields are replaced with <redacted>.\n\
+          OS system-event text may still contain hostnames, addresses, process names or hardware\n\
+          identifiers; review system.txt before sharing the archive.\n\
          VERA.INI is not copied whole: only selected graphics/audio/network fields are kept.\n\
          {dump_note}\n\
          Nothing is uploaded automatically.\n",
-        MAX_TEXT_FILE_BYTES / (1024 * 1024),
-        MAX_TEXT_FILE_BYTES / (1024 * 1024),
     );
     if omitted_count > 0 {
         readme.push_str(&format!(
@@ -1303,6 +1435,22 @@ fn redact_named_keys(line: &str) -> String {
         "cookie",
         "credential",
         "credentials",
+        "hostname",
+        "host_name",
+        "computer_name",
+        "machine_name",
+        "serial",
+        "serial_number",
+        "hardware_id",
+        "device_id",
+        "machine_id",
+        "process_name",
+        "process_id",
+        "pid",
+        "ip",
+        "ip_address",
+        "mac",
+        "mac_address",
     ];
     let mut line = line.to_owned();
     for key in KEYS {
@@ -1627,7 +1775,8 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
 {UNC_HOME}\\profile\n\
 {UNC_EXTENDED_HOME}\\profile\n\
 {UNC_EXTENDED_HOME_JSON}\\\\profile\n\
-{{\"path\":\"{UNC_HOME_JSON}\\\\profile\"}}\n"
+  {{\"path\":\"{UNC_HOME_JSON}\\\\profile\"}}\n\
+ hostname=vera-desktop process_name=game.exe ip_address=192.0.2.1 serial_number=ABC123\n"
         );
         let output = sanitize_text(&input, Some(Path::new(HOME)));
         assert!(!output.contains("Alice"));
@@ -1643,6 +1792,10 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         assert!(!output.contains("super-secret-token"));
         assert!(!output.contains("first-secret"));
         assert!(!output.contains("second-secret"));
+        assert!(!output.contains("vera-desktop"));
+        assert!(!output.contains("game.exe"));
+        assert!(!output.contains("192.0.2.1"));
+        assert!(!output.contains("ABC123"));
         assert!(!output.contains("grant-123"));
         assert!(!output.contains("ticket-456"));
         assert!(!output.contains("launch_ticket"));
@@ -1723,6 +1876,69 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         let text = std::fs::read_to_string(root.join("README.txt")).unwrap();
         assert!(text.contains("Omitted to keep the package under 1 MiB"));
         assert!(text.contains("- second.dmp (6 bytes)"));
+    }
+
+    #[test]
+    fn raw_text_is_bounded_and_oversized_dumps_are_omitted() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let root = temp.path().join("pkg");
+        let source_dir = temp.path().join("src");
+        std::fs::create_dir_all(&source_dir).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let text = source_dir.join("huge.txt");
+        let mut report = b"REPORT-HEAD\n".to_vec();
+        report.resize(MAX_TEXT_FILE_BYTES as usize + 4096, b'x');
+        std::fs::write(&text, report).unwrap();
+        let log = source_dir.join("huge.log");
+        let mut log_bytes = Vec::with_capacity(MAX_TEXT_FILE_BYTES as usize + 4096);
+        log_bytes.extend_from_slice(b"LOG-EARLIEST\n");
+        let mut index = 0usize;
+        while log_bytes.len() <= MAX_TEXT_FILE_BYTES as usize + 2048 {
+            log_bytes
+                .extend_from_slice(format!("line {index:08} padding-padding-padding\n").as_bytes());
+            index += 1;
+        }
+        log_bytes.extend_from_slice(b"LOG-LATEST\n");
+        std::fs::write(&log, log_bytes).unwrap();
+        let dump = source_dir.join("oversized.dmp");
+        let file = std::fs::File::create(&dump).unwrap();
+        file.set_len(MAX_DUMP_FILE_BYTES + 1).unwrap();
+
+        let mut writer = PackageWriter {
+            root: root.clone(),
+            home: None,
+            files: BTreeMap::new(),
+            bytes: 0,
+            limit: MAX_PACKAGE_BYTES - PACKAGE_METADATA_RESERVE,
+            omitted: Vec::new(),
+            omitted_count: 0,
+        };
+        writer.copy_file(&text, "crashes/huge.txt").unwrap();
+        writer.copy_file(&log, "logs/huge.log").unwrap();
+        writer.copy_file(&dump, "crashes/oversized.dmp").unwrap();
+
+        let copied_text = std::fs::read(root.join("crashes/huge.txt")).unwrap();
+        assert!(copied_text.len() <= MAX_TEXT_FILE_BYTES as usize);
+        assert!(copied_text.starts_with(b"REPORT-HEAD\n"));
+        assert!(String::from_utf8_lossy(&copied_text).ends_with("[diagnostics text truncated]\n"));
+        let copied_log = std::fs::read(root.join("logs/huge.log")).unwrap();
+        assert!(copied_log.len() <= MAX_TEXT_FILE_BYTES as usize);
+        let log_text = String::from_utf8_lossy(&copied_log);
+        assert!(
+            log_text.starts_with("[diagnostics log head truncated]\n"),
+            "{log_text:.80}"
+        );
+        assert!(log_text.ends_with("LOG-LATEST\n"), "{log_text:.80}");
+        assert!(!log_text.contains("LOG-EARLIEST"));
+        assert!(
+            log_text
+                .lines()
+                .skip(1)
+                .all(|line| line == "LOG-LATEST" || line.starts_with("line ")),
+            "partial first line must be dropped"
+        );
+        assert!(!root.join("crashes/oversized.dmp").exists());
+        assert_eq!(writer.omitted_count, 1);
     }
 
     #[test]
@@ -2408,6 +2624,41 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         assert_eq!(
             archive_bytes(&report2.exported_to, "replays/match.rep"),
             b"REPLAYDATA"
+        );
+    }
+
+    #[test]
+    fn oversized_replay_file_is_omitted_and_documented() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let log_dir = temp.path().join("logs");
+        std::fs::create_dir_all(&log_dir).unwrap();
+        let replays = temp.path().join("replays");
+        std::fs::create_dir_all(&replays).unwrap();
+        let replay = replays.join("huge.rep");
+        let file = std::fs::File::create(&replay).unwrap();
+        file.set_len(MAX_REPLAY_FILE_BYTES + 1).unwrap();
+        std::fs::write(log_dir.join("replay.txt"), "replay=replays/huge.rep\n").unwrap();
+
+        let report = export_diagnostics(
+            &log_dir,
+            Some(&temp.path().join("out")),
+            ExportOptions {
+                include_replay: true,
+                include_dumps: false,
+            },
+        )
+        .expect("export");
+        assert!(
+            !report.files.iter().any(|file| file.starts_with("replays/")),
+            "{:?}",
+            report.files
+        );
+        let readme = archive_text(&report.exported_to, "README.txt");
+        assert!(readme.contains("up to 8 MiB per file"), "{readme}");
+        assert!(readme.contains("replays/huge.rep"), "{readme}");
+        assert!(
+            readme.contains("Live .log files larger than 8 MiB"),
+            "{readme}"
         );
     }
 

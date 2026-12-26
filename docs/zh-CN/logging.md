@@ -123,7 +123,10 @@ dyld 镜像）和一个线程条目。致命信号到来时，处理器先把信
 x64 或 arm64 寄存器上下文，同步文件后重命名为
 `logs/crashes/<run>/minidump.dmp`；最后向 `report.txt` 追加
 `dump_status=ok (minidump.dmp)`，若模板准备、写入或重命名失败则记为
-`failed` / `unavailable`，并同步两个描述符。因此转储卡住或阻塞时，信号与报告
+`failed` / `unavailable`，并同步两个描述符。Unix 致命信号路径与 Windows 原生
+崩溃路径在信号行、报告事件/面包屑和转储状态都完整写入时，会在 `report.txt`
+末尾记录 `write_status=ok`；任一环节不完整时记录 `write_status=failed (...)`，
+并指明缺失的是信号、报告还是一般崩溃证据。因此转储卡住或阻塞时，信号与报告
 证据已经先写入文件。信号映射为 Windows 异常码（`0xC0000005` 访问冲突、
 `0xC0000006` 页内错误、`0xC000001D` 非法指令、`0xC0000094` 整数除零、
 `0xC0000409` fail-fast）。模板为 Linux/Android 预留 64 KiB 栈区，致命信号到来时
@@ -244,19 +247,24 @@ ZIP 文件，完成后才替换目标文件；失败时只清理临时文件，�
 minidump）、环境信息、`VERA.INI` 中选定的图形/音频/
 网络字段，以及说明各文件用途的 `README.txt`。包内正文总量上限为 256 MiB；超出
 上限的文件会被省略并列出在 `README.txt` 中（优先保留文本证据，minidump 排在
-后面）。游戏每次保存 replay 时会把相对游戏根目录的路径（例如
+后面）。超过 8 MiB 的实时 `.log` 文件只保留最新 8 MiB 尾部（尽可能从完整日志行
+边界开始，并在开头加上 `[diagnostics log head truncated]` 标记）；其他超过 8 MiB
+的文本文件保留前 8 MiB，并在末尾加上 `[diagnostics text truncated]` 标记。
+游戏每次保存 replay 时会把相对游戏根目录的路径（例如
 `replays/recent/.../match.json.gz` 或 `replays/replay_...json`）写入
 `logs/replay.txt` 和当前崩溃目录的 `replay.txt`，并向本次运行的 `report.txt`
 追加 `replay=recorded (see replay.txt)` 作为状态提示；实际导出读取的是独立的
 `replay.txt` 中的路径，而不是 `report.txt`。只有指定 `--include-replay`
-才复制 replay 文件，并且同样受该上限约束；否则只保留该引用。导出只接受位于游戏
+才复制 replay 文件，单文件最大 8 MiB，并且同样受包总量上限约束；超过 8 MiB 的
+replay 会被省略并列出在 `README.txt` 中，否则只保留该引用。导出只接受位于游戏
 自身 `replays/` 目录内的引用，拒绝绝对路径、`..`、符号链接和非 replay 后缀。
 `--no-dumps` 会省略二进制 minidump 与卡死转储，但仍保留文本
 报告、崩溃目录文件清单，并在 `README.txt` 中注明转储按请求省略。原生崩溃或卡死
 窗口中点击“导出诊断包”使用弹窗预设：在同样上限内同时包含 replay 文件与二进制
 转储。家目录前缀替换为 `~`；`Authorization`/`Bearer` 值、launch
-ticket、relay grant 以及 token/password 字段替换为 `<redacted>`。二进制 minidump
-按原样复制，分享前请自行检查。诊断包不会自动上传。
+ticket、relay grant 以及 token/password 字段替换为 `<redacted>`。OS 事件文本仍
+可能包含主机名、地址、进程名或硬件标识；二进制 minidump 按原样复制，分享前请
+检查 `system.txt` 和二进制 minidump。诊断包不会自动上传。
 
 ## 本地崩溃摘要
 
@@ -267,7 +275,8 @@ vera20k --crash-summary <崩溃目录 | dmp 文件>
 `--crash-summary` 只读地把本地摘要输出到 stdout；路径不存在、参数错误或转储格式
 损坏时在 stderr 说明并以非零状态退出。传入崩溃目录时，它列出目录文件、`report.txt`
 与 `hang-<n>.txt` 的关键状态行（`status`、`event`、`kind`、`stalled_s`、
-`dump_status` 及崩溃 `code`/`addr`/`tid`），并摘要目录中的每个 `.dmp`。传入
+`dump_status`、`write_status` 及崩溃 `code`/`addr`/`tid`），并摘要目录中的每个
+`.dmp`。传入
 minidump（Windows 或 Unix）时，它不依赖调试器，直接读取 MDMP 头、系统架构、
 异常流、x64 或 arm64 寄存器上下文与模块列表，输出异常码、地址、线程号，
 以及 `module.dll+0xOFFSET` 形式的 `crash_location`；转储带 MemoryList 流时还会
@@ -290,9 +299,10 @@ vera20k --crash-history [--limit N] [--dir <logs/crashes>] [--json]
 `--crash-history` 只读地列出 `logs/crashes/`（或用 `--dir` 指定的目录）中最近的
 崩溃、卡死、panic 与未正常退出会话，默认显示最新 10 条，`--limit` 可取 1–100。
 每条记录给出一行摘要（时间、类型、`event`/`code`/`addr`/`tid`、挂起次数、转储文件
-与大小、运行 ID）以及崩溃目录路径；`--json` 输出同样字段的机器可读结果。卡死记录
-的 `event` 取自最新的 `hang-<n>.txt`，而不是会话初始的 `event=running` 或之后的
-`clean-exit`。正常退出且没有卡死记录的会话不会列出。
+与大小、运行 ID，存在非 `ok` 的 `write_status` 时也会显示失败原因）以及崩溃目录
+路径；`--json` 输出同样字段的机器可读结果，并包含 `write_status` 字段（未记录时为
+`null`）。卡死记录的 `event` 取自最新的 `hang-<n>.txt`，而不是会话初始的
+`event=running` 或之后的 `clean-exit`。正常退出且没有卡死记录的会话不会列出。
 
 ## 发布符号
 
@@ -308,10 +318,11 @@ vera20k --crash-history [--limit N] [--dir <logs/crashes>] [--json]
 符号作为工作流产物 `symbols-vera20k-<version>-<platform>-<stamp>-<sha>` 上传，
 保留 90 天；工作流产物的访问范围随仓库权限。本仓库是公开仓库，因此这些产物
 仍是可下载的工作流产物，但不要把它们附到 release 或 issue。
-`metadata.json` 记录 target、version、build、commit 以及签名前构建产物的程序与
-符号 SHA-256，`README.txt` 列出对应平台的命令。平台签名步骤可能在归档后改变
-可执行文件字节；符号化时按调试标识（PDB GUID、Mach-O UUID 或 ELF 调试数据）
-匹配，签名会保留这些标识。安装包不包含 PDB、dSYM 或 `.debug` 文件。符号可能
+`metadata.json` 记录 target、version、build、commit、签名前构建产物的程序与
+符号 SHA-256，以及原生调试标识（PDB GUID/age、Mach-O UUID 或 ELF build-id）。
+`README.txt` 列出对应平台的命令。平台签名步骤可能在归档后改变可执行文件字节；
+符号化时按调试标识（PDB GUID/age、Mach-O UUID 或 ELF build-id）匹配，签名会
+保留这些标识。安装包不包含 PDB、dSYM 或 `.debug` 文件。符号可能
 暴露源码路径和内部名称，把它当作可选构建产物而非随游戏发布的文件。
 
 ## 队列、刷盘与溢出

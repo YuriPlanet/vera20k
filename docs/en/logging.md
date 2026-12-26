@@ -165,7 +165,11 @@ stream, thread id and x64 or arm64 register context in the template with
 `pwrite`, syncs the file and renames it to `logs/crashes/<run>/minidump.dmp`.
 It finally appends `dump_status=ok (minidump.dmp)` to `report.txt`, or
 `failed` / `unavailable` if arming, writing or renaming failed, and syncs both
-descriptors. A slow or blocked dump therefore cannot hide the signal and
+descriptors. Both the Unix fatal-signal path and the Windows native-crash path
+finish `report.txt` with `write_status=ok` when the signal line, report
+event/breadcrumbs and dump status were written completely, or
+`write_status=failed (...)` naming the incomplete signal, report or general
+crash evidence. A slow or blocked dump therefore cannot hide the signal and
 report evidence. Signals map to Windows exception codes (`0xC0000005`
 access violation, `0xC0000006` in-page error, `0xC000001D` illegal instruction,
 `0xC0000094` integer divide by zero, `0xC0000409` fail-fast). The template
@@ -314,13 +318,19 @@ helper/capture crash directories (including minidumps), environment information,
 selected graphics/audio/network fields from `VERA.INI`, and a `README.txt`
 describing each item. The payload is capped at 256 MiB; files that would
 exceed the cap are omitted and listed in `README.txt` (text evidence is kept
-ahead of minidumps). When the game saves a replay it records its path relative
+ahead of minidumps). Live `.log` files larger than 8 MiB keep their newest
+8 MiB tail (starting at a log-line boundary when possible and preceded by a
+`[diagnostics log head truncated]` marker); other text files larger than 8 MiB
+keep their first 8 MiB followed by a `[diagnostics text truncated]` marker.
+When the game saves a replay it records its path relative
 to the game root in `logs/replay.txt` and the current crash directory's
 `replay.txt` (for example `replays/recent/.../match.json.gz` or
 `replays/replay_...json`), and appends `replay=recorded (see replay.txt)` to
 the live run's `report.txt` as a status line; export reads the referenced path
 from the separate `replay.txt`, not from `report.txt`. Replay files are copied only
-with `--include-replay` and within the same cap; otherwise only that reference is kept. Export resolves
+with `--include-replay`, must be at most 8 MiB each, and count toward the same
+total cap; larger replays are omitted and listed in `README.txt`. Otherwise
+only that reference is kept. Export resolves
 references only inside the game's own `replays/` directory and refuses absolute
 paths, `..`, symlinks and non-replay extensions. `--no-dumps`
 omits binary minidumps and hang dumps while keeping text reports, the crash
@@ -329,8 +339,9 @@ request. Clicking **Export diagnostics** in the native crash or hang window
 uses the dialog preset: replay files and binary dumps are both included
 within the same cap. Home-directory prefixes are rewritten as `~`;
 `Authorization`/`Bearer` values, launch tickets, relay grants and
-token/password fields become `<redacted>`. Binary minidumps
-are copied as-is, so review the package before sharing it. Nothing is uploaded
+token/password fields become `<redacted>`. OS event text may still contain
+hostnames, addresses, process names or hardware identifiers; review `system.txt`
+and binary minidumps before sharing the package. Nothing is uploaded
 automatically.
 
 ## Summarizing a local crash
@@ -342,8 +353,8 @@ vera20k --crash-summary <crash-dir | dump-file>
 `--crash-summary` prints a local, read-only report to stdout and exits non-zero
 with a message on stderr for a missing path, bad option or malformed dump. For
 a crash directory it lists the files, the key `report.txt` / `hang-<n>.txt`
-status lines (`status`, `event`, `kind`, `stalled_s`, `dump_status`, crash
-`code`/`addr`/`tid`) and a summary of every `.dmp` in it. For a minidump
+status lines (`status`, `event`, `kind`, `stalled_s`, `dump_status`,
+`write_status`, crash `code`/`addr`/`tid`) and a summary of every `.dmp` in it. For a minidump
 (Windows or Unix) it reads the MDMP header, system architecture, exception
 stream, x64 or arm64 register context and module list without a debugger, then
 reports the exception code, address, thread id and `crash_location` as
@@ -372,8 +383,9 @@ vera20k --crash-history [--limit N] [--dir <logs/crashes>] [--json]
 in `logs/crashes/` (or the directory given with `--dir`). It shows the newest
 10 by default; `--limit` accepts 1–100. Each record prints one summary line
 (time, kind, `event`/`code`/`addr`/`tid`, hang count, dump file and size, run
-ID) plus its crash directory path; `--json` prints the same fields in a
-machine-readable form. A hang record takes `event` from its newest
+ID, plus a non-`ok` `write_status` when present) plus its crash directory path;
+`--json` prints the same fields in a machine-readable form, including a
+`write_status` field (`null` when absent). A hang record takes `event` from its newest
 `hang-<n>.txt` instead of the session's initial `event=running` or later
 `clean-exit`. Clean sessions without hang records are omitted.
 
@@ -394,10 +406,11 @@ The archive is uploaded as the workflow artifact
 Workflow artifacts follow the repository's access; in this public repository
 they are downloadable workflow artifacts, so do not attach them to a release or
 issue. `metadata.json` records the target, version, build
-stamp, commit, and program and symbol SHA-256 values for the pre-signing build.
+stamp, commit, program and symbol SHA-256 values, plus the native identity
+(PDB GUID/age, Mach-O UUID, or ELF build-id) for the pre-signing build.
 Platform code-signing steps can change the executable bytes after collection;
-match symbols by their debug identifiers (PDB GUID, Mach-O UUID, or ELF debug
-data), which signing preserves. `README.txt` lists the matching commands.
+match symbols by their debug identifiers (PDB GUID/age, Mach-O UUID, or ELF
+build-id), which signing preserves. `README.txt` lists the matching commands.
 Installers never contain PDB, dSYM or `.debug` files. Symbols can expose source
 paths and internal names; treat them as optional build artifacts rather than
 shipped files.

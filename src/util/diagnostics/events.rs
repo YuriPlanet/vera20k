@@ -760,9 +760,12 @@ fn query_windows_event_log_api(query: &str) -> Result<SystemEventBatch, String> 
 
 #[cfg(windows)]
 fn query_wevtutil(query: &str) -> Result<SystemEventBatch, String> {
+    let program = trusted_platform_command("wevtutil").ok_or_else(|| {
+        "wevtutil was not found in the trusted Windows system directory".to_owned()
+    })?;
     let filter = format!("/q:{query}");
     let result = run_command(
-        "wevtutil",
+        &program,
         &["qe", "System", &filter, "/f:xml", "/rd:true", "/c:200"],
         QUERY_TIMEOUT,
         4 * 1024 * 1024,
@@ -792,10 +795,12 @@ fn query_wevtutil(query: &str) -> Result<SystemEventBatch, String> {
 
 #[cfg(target_os = "linux")]
 fn query_platform(start: u64, end: u64) -> Result<SystemEventBatch, String> {
+    let program = trusted_platform_command("journalctl")
+        .ok_or_else(|| "journalctl was not found in a trusted system directory".to_owned())?;
     let since = format!("@{start}");
     let until = format!("@{end}");
     let journal = run_command(
-        "journalctl",
+        &program,
         &[
             "-k",
             "--no-pager",
@@ -908,6 +913,8 @@ fn macos_log_show_args<'a>(
 
 #[cfg(target_os = "macos")]
 fn query_platform(start: u64, end: u64) -> Result<SystemEventBatch, String> {
+    let program = trusted_platform_command("log")
+        .ok_or_else(|| "macOS log was not found in /usr/bin".to_owned())?;
     let utc_start = crate::util::logging::utc_timestamp(UNIX_EPOCH + Duration::from_secs(start))
         .replace('T', " ")
         .trim_end_matches('Z')
@@ -920,7 +927,7 @@ fn query_platform(start: u64, end: u64) -> Result<SystemEventBatch, String> {
         eventMessage CONTAINS[c] \"GPU\" OR eventMessage CONTAINS[c] \"Metal\" OR \
         eventMessage CONTAINS[c] \"NVRM\")";
     let args = macos_log_show_args(&utc_start, &utc_end, predicate, true);
-    let first = run_command("log", &args, QUERY_TIMEOUT, 4 * 1024 * 1024);
+    let first = run_command(&program, &args, QUERY_TIMEOUT, 4 * 1024 * 1024);
     let (result, time_zone, note) = match first {
         Ok(result) if result.success => (result, "UTC", None),
         _ => {
@@ -938,7 +945,7 @@ fn query_platform(start: u64, end: u64) -> Result<SystemEventBatch, String> {
                 );
             };
             let fallback_args = macos_log_show_args(&local_start, &local_end, predicate, false);
-            let fallback = run_command("log", &fallback_args, QUERY_TIMEOUT, 4 * 1024 * 1024)?;
+            let fallback = run_command(&program, &fallback_args, QUERY_TIMEOUT, 4 * 1024 * 1024)?;
             (
                 fallback,
                 "local",
@@ -1038,6 +1045,98 @@ fn read_capped<R: std::io::Read>(reader: R, limit: usize) -> Vec<u8> {
     receiver.into_iter().flatten().collect()
 }
 
+#[cfg(windows)]
+fn windows_system_directory() -> Option<std::path::PathBuf> {
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+
+    let mut buffer = vec![0u16; 260];
+    loop {
+        let len = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+        if len == 0 {
+            return None;
+        }
+        if len < buffer.len() {
+            buffer.truncate(len);
+            let path = std::path::PathBuf::from(String::from_utf16_lossy(&buffer));
+            return path.is_absolute().then_some(path);
+        }
+        if len >= 32_768 {
+            return None;
+        }
+        buffer.resize(len + 1, 0);
+    }
+}
+
+#[cfg(unix)]
+fn trusted_unix_command(program: &str, directories: &[std::path::PathBuf]) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+
+    for directory in directories {
+        let Ok(resolved) = std::fs::canonicalize(directory.join(program)) else {
+            continue;
+        };
+        let Ok(metadata) = std::fs::symlink_metadata(&resolved) else {
+            continue;
+        };
+        if !metadata.is_file()
+            || metadata.uid() != 0
+            || metadata.mode() & 0o022 != 0
+            || metadata.mode() & 0o111 == 0
+        {
+            continue;
+        }
+        return Some(resolved.to_string_lossy().into_owned());
+    }
+    None
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn trusted_platform_command(program: &str) -> Option<String> {
+    if program.is_empty()
+        || !program
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+    {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        // Use the OS-reported system directory rather than a launcher-provided
+        // SystemRoot environment variable that a mod or wrapper could redirect.
+        let directory = windows_system_directory()?;
+        let path = directory.join(format!("{program}.exe"));
+        return std::fs::symlink_metadata(&path)
+            .ok()
+            .filter(|metadata| metadata.is_file() && !crate::util::file_system::is_link(metadata))
+            .map(|_| path.to_string_lossy().into_owned());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // Prefer standard locations, then absolute PATH entries for NixOS/Guix
+        // style installs. Resolution accepts system-owned non-writable targets
+        // behind root-managed symlinks, while refusing user-writable payloads.
+        let mut directories = vec![
+            std::path::PathBuf::from("/usr/bin"),
+            std::path::PathBuf::from("/bin"),
+            std::path::PathBuf::from("/run/current-system/sw/bin"),
+            std::path::PathBuf::from("/run/current-system/profile/bin"),
+        ];
+        if let Some(path_env) = std::env::var_os("PATH") {
+            directories.extend(
+                std::env::split_paths(&path_env).filter(|directory| directory.is_absolute()),
+            );
+        }
+        return trusted_unix_command(program, &directories);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let directories = [std::path::PathBuf::from("/usr/bin")];
+        return trusted_unix_command(program, &directories);
+    }
+    #[allow(unreachable_code)]
+    None
+}
+
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn run_command(
     program: &str,
@@ -1053,6 +1152,17 @@ fn run_command(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(unix)]
+    unsafe {
+        use std::os::unix::process::CommandExt;
+        command.pre_exec(|| {
+            if libc::setpgid(0, 0) == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        });
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -1086,6 +1196,8 @@ fn run_command(
             Ok(None) => {
                 if Instant::now() >= deadline {
                     timed_out = true;
+                    #[cfg(unix)]
+                    terminate_process_group(child.id());
                     let _ = child.kill();
                     let _ = child.wait();
                     break None;
@@ -1093,6 +1205,8 @@ fn run_command(
                 std::thread::sleep(Duration::from_millis(20));
             }
             Err(error) => {
+                #[cfg(unix)]
+                terminate_process_group(child.id());
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(format!("waiting for {program} failed: {error}"));
@@ -1115,6 +1229,17 @@ fn run_command(
         stdout: decode_command_output(&stdout),
         stderr: decode_command_output(&stderr),
     })
+}
+
+#[cfg(unix)]
+fn terminate_process_group(pid: u32) {
+    if let Ok(pid) = i32::try_from(pid) {
+        unsafe {
+            // Commands are put in a private process group before spawning, so
+            // a timeout cannot leave a grandchild holding our pipe open.
+            let _ = libc::kill(-pid, libc::SIGKILL);
+        }
+    }
 }
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -1510,5 +1635,42 @@ mod tests {
             "the bounded reader returned too slowly: {:?}",
             started.elapsed()
         );
+    }
+
+    #[test]
+    fn platform_commands_resolve_to_absolute_non_linked_files() {
+        let name = if cfg!(windows) {
+            "wevtutil"
+        } else if cfg!(target_os = "macos") {
+            "log"
+        } else {
+            "journalctl"
+        };
+        if let Some(path) = trusted_platform_command(name) {
+            let path = std::path::Path::new(&path);
+            assert!(
+                path.is_absolute(),
+                "platform command must be absolute: {path:?}"
+            );
+            assert!(!crate::util::file_system::is_link(
+                &std::fs::symlink_metadata(path).expect("command metadata")
+            ));
+        }
+    }
+
+    #[test]
+    fn platform_command_names_reject_paths_and_extensions() {
+        for bad in [
+            "",
+            "../sh",
+            "bin/tool",
+            r"C:\Windows\System32\cmd",
+            "cmd.exe",
+        ] {
+            assert!(
+                trusted_platform_command(bad).is_none(),
+                "untrusted program name {bad:?} must not resolve"
+            );
+        }
     }
 }
