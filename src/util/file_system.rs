@@ -36,19 +36,34 @@ pub fn is_link(metadata: &std::fs::Metadata) -> bool {
 /// Open a regular file from its directory entry and recheck the opened handle.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub fn regular_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
-    use std::{fs::OpenOptions, io};
-    let invalid = || {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("{} is not a regular file", path.display()),
-        )
-    };
+    use std::fs::OpenOptions;
+    let invalid = || not_regular_file(path);
     let metadata = std::fs::symlink_metadata(path)?;
     if !metadata.is_file() || is_link(&metadata) {
         return Err(invalid());
     }
     let mut options = OpenOptions::new();
     options.read(true);
+    add_no_follow(&mut options);
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || is_link(&metadata) {
+        return Err(invalid());
+    }
+    Ok(file)
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn not_regular_file(path: &std::path::Path) -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        format!("{} is not a regular file", path.display()),
+    )
+}
+
+/// Keep a final symlink, junction or other reparse point unopened.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn add_no_follow(options: &mut std::fs::OpenOptions) {
     // The Switch SD filesystem has no symbolic links or O_NOFOLLOW.
     // Keep the regular-file checks on both the entry and the open handle.
     #[cfg(all(unix, not(target_os = "horizon")))]
@@ -62,10 +77,51 @@ pub fn regular_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
         // FILE_FLAG_OPEN_REPARSE_POINT leaves the final link unopened.
         options.custom_flags(0x0020_0000);
     }
+}
+
+/// Open an existing regular file for appending or truncating without following
+/// a final symlink or reparse point.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub fn open_regular_write(
+    path: &std::path::Path,
+    append: bool,
+    truncate: bool,
+) -> std::io::Result<std::fs::File> {
+    let metadata = std::fs::symlink_metadata(path)?;
+    if !metadata.is_file() || is_link(&metadata) {
+        return Err(not_regular_file(path));
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true);
+    if append {
+        options.append(true);
+    }
+    if truncate {
+        options.truncate(true);
+    }
+    add_no_follow(&mut options);
     let file = options.open(path)?;
     let metadata = file.metadata()?;
     if !metadata.is_file() || is_link(&metadata) {
-        return Err(invalid());
+        return Err(not_regular_file(path));
+    }
+    Ok(file)
+}
+
+/// Create a new regular file without following a final symlink or reparse
+/// point. An existing path (including a dangling link) fails with `AlreadyExists`.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub fn create_new_regular(path: &std::path::Path, append: bool) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    if append {
+        options.append(true);
+    }
+    add_no_follow(&mut options);
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || is_link(&metadata) {
+        return Err(not_regular_file(path));
     }
     Ok(file)
 }

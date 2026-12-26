@@ -34,7 +34,10 @@ VERA20k 每次运行写一份当前日志。桌面版与 Android 位于 VERA20k 
   卡死时另有 `hang-<n>.txt` 与 Windows 转储 `hang-<n>.dmp`）。
   上次未正常退出的会话会在下次启动时报告。上次会话的 `run_id` 必须是
   `logs/crashes/` 下的单个普通目录名；带路径分隔符、盘符前缀、`.` 或 Windows
-  设备名的值会被拒绝并记录警告，不会用来创建或写入崩溃目录。只有包含真实崩溃证据的目录才占用崩溃
+  设备名的值会被拒绝并记录警告，不会用来创建或写入崩溃目录。崩溃文件、会话文件、
+  `system.txt`/`report.txt`、`replay.txt` 与 tail 镜像写入均拒绝符号链接和其他
+  重解析点：已有目标以不跟随末级链接的方式打开，新文件与原子写入临时名使用独占
+  创建，读取上次会话记录也使用同样的不跟随检查。只有包含真实崩溃证据的目录才占用崩溃
   保留名额并进入诊断导出：非空 `signal.txt`、非零 `.dmp`、`hang-*` 或
   `panic-*` 文件，或 `report.txt` 含 `status=crash`、`status=panic`、
   `status=unclean` 或崩溃事件（`native-crash`、`native-signal`、

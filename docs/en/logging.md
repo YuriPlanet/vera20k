@@ -44,7 +44,11 @@ VERA20k folder (the working directory, or the app's data folder on Android):
   hang). A session that did not exit cleanly is reported on the next start. Its
   `run_id` must be a single plain directory name below `logs/crashes/`; path
   separators, drive prefixes, `.` and Windows device names are refused with a
-  warning instead of creating or writing a crash directory.
+  warning instead of creating or writing a crash directory. Crash, session,
+  `system.txt`/`report.txt`, `replay.txt` and tail-mirror writes reject symlinks
+  and other reparse points: existing targets open without following a final
+  link, new files and atomic-write temporary names are created exclusively, and
+  previous session records are read through the same no-follow check.
   Only directories with real crash evidence count toward crash retention and
   diagnostics export: a non-empty `signal.txt`, a non-zero `.dmp`, a `hang-*`
   or `panic-*` file, or a `report.txt` containing `status=crash`, `status=panic`

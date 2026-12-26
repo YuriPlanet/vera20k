@@ -5,7 +5,7 @@
 //! has the most recent lines even when the main rolling file's buffer was
 //! lost. The file is capped at 1 MB and trimmed to the most recent 256 KB.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -17,32 +17,26 @@ const FLUSH_THRESHOLD_BYTES: usize = 32 * 1024;
 /// Hard cap for lines kept in memory when the tail file cannot be written.
 const MAX_PENDING_TAIL_BYTES: usize = FLUSH_THRESHOLD_BYTES * 2;
 
-/// Refuse symlink or non-regular targets: opening with truncate/append must
-/// never modify a file outside the run's crash directory.
-fn ensure_regular_target(path: &Path) -> io::Result<()> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_file() && !meta.file_type().is_symlink() => Ok(()),
-        Ok(_) => Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "refusing non-regular tail log path",
-        )),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
-    }
-}
-
 /// Start of the retained suffix when at least `raw_start` bytes are dropped.
-/// Prefer a complete line boundary, but a newline at the very end of an
-/// oversized single line must not discard that line's bytes.
+/// Prefer a complete line boundary, but a newline near the end of an oversized
+/// single line must not discard that line's bytes.
 fn line_start_after(bytes: &[u8], raw_start: usize) -> usize {
     if raw_start == 0 {
         return 0;
     }
     let search_end = bytes.len().saturating_sub(1).max(raw_start);
-    bytes[raw_start..search_end]
+    let start = bytes[raw_start..search_end]
         .iter()
         .position(|byte| *byte == b'\n')
-        .map_or(raw_start, |offset| raw_start + offset + 1)
+        .map_or(raw_start, |offset| raw_start + offset + 1);
+    if bytes[start..]
+        .iter()
+        .all(|byte| matches!(byte, b'\n' | b'\r'))
+    {
+        raw_start
+    } else {
+        start
+    }
 }
 
 pub struct TailMirror {
@@ -58,15 +52,8 @@ impl TailMirror {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        ensure_regular_target(path)?;
-        let file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(path)?;
-        drop(file);
-        ensure_regular_target(path)?;
-        let file = OpenOptions::new().append(true).open(path)?;
+        super::open_truncate_plain_file(path)?;
+        let file = super::open_append_plain_file(path, true)?;
         Ok(Self {
             file: Some(file),
             path: path.to_path_buf(),
@@ -115,32 +102,23 @@ impl TailMirror {
     }
 
     fn reopen(&mut self) -> io::Result<()> {
-        ensure_regular_target(&self.path)?;
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)?;
+        let file = super::open_append_plain_file(&self.path, true)?;
         self.len = file.metadata().map_or(0, |meta| meta.len());
         self.file = Some(file);
         Ok(())
     }
 
     fn trim(&mut self) -> io::Result<()> {
-        ensure_regular_target(&self.path)?;
         // Rust opens files with read/write sharing, so the contents can be read
         // while the append handle is still open; a failed read leaves it usable.
-        let contents = fs::read(&self.path)?;
+        let contents = super::read_regular_bytes(&self.path)?;
         let raw_start = contents.len().saturating_sub(KEEP_TAIL_BYTES);
         let start = line_start_after(&contents, raw_start);
         let kept = &contents[start..];
         // Close first: Windows refuses to truncate a file with an open handle.
         self.file = None;
         let rewritten = (|| -> io::Result<()> {
-            ensure_regular_target(&self.path)?;
-            let mut file = OpenOptions::new()
-                .write(true)
-                .truncate(true)
-                .open(&self.path)?;
+            let mut file = super::open_truncate_plain_file(&self.path)?;
             file.write_all(kept)?;
             file.flush()?;
             self.len = kept.len() as u64;
@@ -235,6 +213,29 @@ mod tests {
             &line[line.len() - KEEP_TAIL_BYTES..],
             "trim keeps the newest bytes when the window has no line break"
         );
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn line_start_after_keeps_an_oversized_line_before_blank_ending() {
+        let mut bytes = vec![b'a'; KEEP_TAIL_BYTES + 128];
+        bytes.extend_from_slice(b"\n\n");
+        let raw_start = bytes.len() - KEEP_TAIL_BYTES;
+        assert_eq!(line_start_after(&bytes, raw_start), raw_start);
+    }
+
+    #[test]
+    fn tail_mirror_keeps_oversized_line_before_trailing_blank_line() {
+        let path = temp_file("long-line-blank");
+        let mut tail = TailMirror::open(&path).unwrap();
+        let mut line = vec![b'a'; MAX_TAIL_BYTES as usize + 4096];
+        line.extend_from_slice(b"\n\n");
+        tail.write_line(&line);
+        tail.flush().unwrap();
+        let kept = fs::read(&path).unwrap();
+        assert_eq!(kept.len(), KEEP_TAIL_BYTES);
+        assert!(kept[..KEEP_TAIL_BYTES - 2].iter().all(|byte| *byte == b'a'));
+        assert_eq!(&kept[KEEP_TAIL_BYTES - 2..], b"\n\n");
         fs::remove_file(path).unwrap();
     }
 

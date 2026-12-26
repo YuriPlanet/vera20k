@@ -84,7 +84,11 @@ pub fn spawn_system_event_collection(request: SystemEventRequest) {
             let result = query_platform(request.window_start, request.window_end);
             let (text, status, summary) = format_system_report(&request, result, unix_now());
             let system_path = request.crash_dir.join("system.txt");
-            if let Err(error) = std::fs::write(&system_path, text) {
+            if let Err(error) = crate::util::crash::write_text_file(
+                &request.crash_dir,
+                "system.txt",
+                text.as_bytes(),
+            ) {
                 log::warn!(
                     target: "diagnostics",
                     "could not write {}: {error}",
@@ -102,7 +106,9 @@ fn record_collection_start_failure(request: &SystemEventRequest, error: &dyn std
     let reason = format!("could not start system-event collection thread: {error}");
     let (text, status, summary) = format_system_report(request, Err(reason.clone()), unix_now());
     let system_path = request.crash_dir.join("system.txt");
-    if let Err(error) = std::fs::write(&system_path, text) {
+    if let Err(error) =
+        crate::util::crash::write_text_file(&request.crash_dir, "system.txt", text.as_bytes())
+    {
         log::warn!(
             target: "diagnostics",
             "could not write {}: {error}",
@@ -175,12 +181,14 @@ fn append_report_lines(crash_dir: &Path, status: &str, summary: &str) {
     text.push_str("system_summary=");
     text.push_str(&summary);
     text.push('\n');
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(crash_dir.join("report.txt"))
+    if let Err(error) =
+        crate::util::crash::append_text_file(crash_dir, "report.txt", text.as_bytes())
     {
-        let _ = std::io::Write::write_all(&mut file, text.as_bytes());
+        log::warn!(
+            target: "diagnostics",
+            "could not update {}: {error}",
+            crash_dir.join("report.txt").display()
+        );
     }
 }
 
@@ -188,7 +196,18 @@ fn update_report_locked(crash_dir: &Path, status: &str, summary: &str) {
     let status = collapse_whitespace(status);
     let summary = collapse_whitespace(summary);
     let report_path = crash_dir.join("report.txt");
-    let existing = std::fs::read_to_string(&report_path).unwrap_or_default();
+    let existing = match crate::util::crash::read_text_file(crash_dir, "report.txt") {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => {
+            log::warn!(
+                target: "diagnostics",
+                "could not read {}: {error}",
+                report_path.display()
+            );
+            return;
+        }
+    };
     let mut output = String::with_capacity(existing.len() + status.len() + summary.len() + 48);
     let mut replaced = false;
     let mut had_summary = false;
@@ -222,7 +241,15 @@ fn update_report_locked(crash_dir: &Path, status: &str, summary: &str) {
         output.push_str(&summary);
         output.push('\n');
     }
-    let _ = std::fs::write(report_path, output);
+    if let Err(error) =
+        crate::util::crash::write_text_file(crash_dir, "report.txt", output.as_bytes())
+    {
+        log::warn!(
+            target: "diagnostics",
+            "could not write {}: {error}",
+            report_path.display()
+        );
+    }
 }
 
 pub(crate) fn format_system_report(

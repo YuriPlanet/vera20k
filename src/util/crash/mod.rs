@@ -66,7 +66,7 @@ pub fn breadcrumb_async(buffer: &mut [u8]) -> usize {
 }
 
 use crate::util::time::{SystemTime, UNIX_EPOCH};
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -103,31 +103,219 @@ pub(crate) fn is_auxiliary_crash_run(run_id: &str) -> bool {
     run_id.starts_with("capture-") || run_id.starts_with("map-picture-")
 }
 
+fn metadata_is_link(metadata: &fs::Metadata) -> bool {
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    {
+        return crate::util::file_system::is_link(metadata);
+    }
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    {
+        metadata.file_type().is_symlink()
+    }
+}
+
+/// Whether this metadata describes a real directory, not a symlink or other
+/// reparse point to one elsewhere.
+fn is_plain_dir_metadata(metadata: &fs::Metadata) -> bool {
+    metadata.file_type().is_dir() && !metadata_is_link(metadata)
+}
+
+/// Whether this metadata describes a real regular file.
+fn is_plain_file_metadata(metadata: &fs::Metadata) -> bool {
+    metadata.file_type().is_file() && !metadata_is_link(metadata)
+}
+
 /// Whether `path` is a real directory, not a symlink to one elsewhere.
 fn is_plain_dir(path: &Path) -> bool {
-    fs::symlink_metadata(path)
-        .is_ok_and(|meta| meta.file_type().is_dir() && !meta.file_type().is_symlink())
+    fs::symlink_metadata(path).is_ok_and(|meta| is_plain_dir_metadata(&meta))
 }
 
 /// Whether `path` is a real regular file (symlinks are rejected).
 fn is_plain_file(path: &Path) -> bool {
-    fs::symlink_metadata(path)
-        .is_ok_and(|meta| meta.file_type().is_file() && !meta.file_type().is_symlink())
+    fs::symlink_metadata(path).is_ok_and(|meta| is_plain_file_metadata(&meta))
 }
 
 /// Whether `path` is a real regular file or does not exist yet. Writing must
 /// not follow an existing symlink, including a dangling one.
 fn plain_file_or_missing(path: &Path) -> bool {
     match fs::symlink_metadata(path) {
-        Ok(meta) => meta.file_type().is_file() && !meta.file_type().is_symlink(),
+        Ok(meta) => is_plain_file_metadata(&meta),
         Err(error) => error.kind() == io::ErrorKind::NotFound,
+    }
+}
+
+fn not_regular_file(path: &Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("{} is not a regular file", path.display()),
+    )
+}
+
+fn create_new_plain_file(path: &Path, append: bool) -> io::Result<fs::File> {
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    {
+        return crate::util::file_system::create_new_regular(path, append);
+    }
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        if append {
+            options.append(true);
+        }
+        options.open(path)
+    }
+}
+
+fn open_regular_plain_file(path: &Path, append: bool, truncate: bool) -> io::Result<fs::File> {
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    {
+        return crate::util::file_system::open_regular_write(path, append, truncate);
+    }
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    {
+        if !plain_file_or_missing(path) {
+            return Err(not_regular_file(path));
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true);
+        if append {
+            options.append(true);
+        }
+        if truncate {
+            options.truncate(true);
+        }
+        options.open(path)
+    }
+}
+
+fn open_append_plain_file(path: &Path, create: bool) -> io::Result<fs::File> {
+    match open_regular_plain_file(path, true, false) {
+        Ok(file) => Ok(file),
+        Err(error) if error.kind() == io::ErrorKind::NotFound && create => {
+            match create_new_plain_file(path, true) {
+                Ok(file) => Ok(file),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    open_regular_plain_file(path, true, false)
+                }
+                Err(error) => Err(error),
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn open_truncate_plain_file(path: &Path) -> io::Result<fs::File> {
+    match open_regular_plain_file(path, false, true) {
+        Ok(file) => Ok(file),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            match create_new_plain_file(path, false) {
+                Ok(file) => Ok(file),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    open_regular_plain_file(path, false, true)
+                }
+                Err(error) => Err(error),
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn write_plain_file(path: &Path, content: &[u8], create: bool) -> io::Result<()> {
+    let mut file = match open_regular_plain_file(path, false, true) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound && create => {
+            match create_new_plain_file(path, false) {
+                Ok(file) => file,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    open_regular_plain_file(path, false, true)?
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Err(error) => return Err(error),
+    };
+    file.write_all(content)?;
+    file.flush()
+}
+
+fn read_regular_bytes(path: &Path) -> io::Result<Vec<u8>> {
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    {
+        use std::io::Read;
+        let mut file = crate::util::file_system::regular_file(path)?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        return Ok(bytes);
+    }
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    {
+        if !is_plain_file(path) {
+            return Err(not_regular_file(path));
+        }
+        fs::read(path)
+    }
+}
+
+fn read_regular_text(path: &Path) -> io::Result<String> {
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    {
+        use std::io::Read;
+        let mut file = crate::util::file_system::regular_file(path)?;
+        let mut text = String::new();
+        file.read_to_string(&mut text)?;
+        return Ok(text);
+    }
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    {
+        if !is_plain_file(path) {
+            return Err(not_regular_file(path));
+        }
+        fs::read_to_string(path)
     }
 }
 
 fn read_plain_text(path: &Path) -> Option<String> {
     is_plain_file(path)
-        .then(|| fs::read_to_string(path).ok())
+        .then(|| read_regular_text(path).ok())
         .flatten()
+}
+
+/// Crash-directory file helpers shared with diagnostics. Every path component
+/// owned by the crash system is checked and opened without following links.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub(crate) fn write_text_file(crash_dir: &Path, name: &str, content: &[u8]) -> io::Result<()> {
+    if !is_plain_dir(crash_dir) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is not a plain directory", crash_dir.display()),
+        ));
+    }
+    write_plain_file(&crash_dir.join(name), content, true)
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub(crate) fn append_text_file(crash_dir: &Path, name: &str, content: &[u8]) -> io::Result<()> {
+    if !is_plain_dir(crash_dir) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is not a plain directory", crash_dir.display()),
+        ));
+    }
+    let mut file = open_append_plain_file(&crash_dir.join(name), true)?;
+    file.write_all(content)?;
+    file.flush()
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub(crate) fn read_text_file(crash_dir: &Path, name: &str) -> io::Result<String> {
+    if !is_plain_dir(crash_dir) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is not a plain directory", crash_dir.display()),
+        ));
+    }
+    read_regular_text(&crash_dir.join(name))
 }
 
 /// Whether a crash directory holds positive evidence of a crash, hang, panic,
@@ -169,7 +357,7 @@ pub(crate) fn has_crash_evidence(crash_dir: &Path) -> bool {
         let Ok(meta) = fs::symlink_metadata(&path) else {
             return false;
         };
-        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        if !is_plain_file_metadata(&meta) {
             return false;
         }
         if name == "signal.txt" {
@@ -344,30 +532,41 @@ fn environment_summary() -> serde_json::Value {
 
 fn atomic_write(path: &Path, content: &[u8]) -> io::Result<()> {
     static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
-    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    atomic_write_with_seq(path, content, &TEMP_SEQ)
+}
+
+fn atomic_write_with_seq(path: &Path, content: &[u8], temp_seq: &AtomicU64) -> io::Result<()> {
+    if !plain_file_or_missing(path) {
+        return Err(not_regular_file(path));
+    }
     let file_name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "session".to_owned());
-    let temp = path.with_file_name(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
-    let result = (|| {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&temp)?;
-        file.write_all(content)?;
-        file.flush()?;
-        fs::rename(&temp, path)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
+    for _ in 0..64 {
+        let seq = temp_seq.fetch_add(1, Ordering::Relaxed);
+        let temp = path.with_file_name(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
+        let mut file = match create_new_plain_file(&temp, false) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        };
+        let write_result = file.write_all(content).and_then(|()| file.flush());
+        drop(file);
+        let result = write_result.and_then(|()| fs::rename(&temp, path));
+        if result.is_err() {
+            let _ = fs::remove_file(&temp);
+        }
+        return result;
     }
-    result
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        format!("no free temporary name for {}", path.display()),
+    ))
 }
 
 fn read_previous_session(path: &Path) -> PreviousSession {
-    let text = match fs::read_to_string(path) {
+    let text = match read_regular_text(path) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return PreviousSession::Missing,
         Err(error) => return PreviousSession::Corrupt(error.to_string()),
@@ -437,7 +636,7 @@ fn usable_run_id(run_id: &str) -> bool {
 /// writes instead of following a link.
 fn ensure_plain_dir(dir: &Path, warnings: &mut Vec<String>) -> bool {
     match fs::symlink_metadata(dir) {
-        Ok(meta) if meta.file_type().is_dir() && !meta.file_type().is_symlink() => return true,
+        Ok(meta) if is_plain_dir_metadata(&meta) => return true,
         Ok(_) => {
             warnings.push(format!(
                 "Crash directory {} is not a plain directory; crash capture is disabled",
@@ -492,7 +691,7 @@ fn ensure_previous_crash_artifacts(
     }
     let dir = crashes_dir.join(run_id);
     match fs::symlink_metadata(&dir) {
-        Ok(meta) if meta.file_type().is_dir() && !meta.file_type().is_symlink() => {}
+        Ok(meta) if is_plain_dir_metadata(&meta) => {}
         Ok(_) => {
             warnings.push(format!(
                 "Previous crash directory {} is not a plain directory; leaving it alone",
@@ -528,7 +727,7 @@ fn ensure_previous_crash_artifacts(
     }
     let meta = dir.join("meta.json");
     match fs::symlink_metadata(&meta) {
-        Ok(entry) if entry.file_type().is_file() && !entry.file_type().is_symlink() => {}
+        Ok(entry) if is_plain_file_metadata(&entry) => {}
         Ok(_) => warnings.push(format!(
             "previous crash metadata {} is not a regular file; leaving it alone",
             meta.display()
@@ -555,16 +754,15 @@ fn ensure_previous_crash_artifacts(
     let report = dir.join("report.txt");
     let note = "status=unclean\nsummary=Previous run did not exit cleanly; no native crash report was written before exit.\n";
     match fs::symlink_metadata(&report) {
-        Ok(entry) if entry.file_type().is_file() && !entry.file_type().is_symlink() => {
-            if let Ok(existing) = fs::read_to_string(&report)
+        Ok(entry) if is_plain_file_metadata(&entry) => {
+            if let Ok(existing) = read_regular_text(&report)
                 && !existing.contains("status=unclean")
                 && !existing.contains("event=native-crash")
                 && !existing.contains("event=native-fastfail")
                 && !existing.contains("event=native-abrupt-exit")
                 && !existing.contains("event=native-signal")
                 && !existing.contains("event=panic")
-                && plain_file_or_missing(&report)
-                && let Err(error) = OpenOptions::new().append(true).open(&report).and_then(|mut f| {
+                && let Err(error) = open_append_plain_file(&report, false).and_then(|mut f| {
                     writeln!(f, "\nstatus=unclean\nsummary=Previous run did not exit cleanly; see signal.txt if present.")?;
                     f.flush()
                 })
@@ -595,7 +793,7 @@ fn ensure_previous_crash_artifacts(
 /// Create a file that must not already exist, so a pre-existing symlink (even
 /// a dangling one) cannot redirect the write.
 fn write_new_plain_file(path: &Path, content: &[u8]) -> io::Result<()> {
-    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+    let mut file = create_new_plain_file(path, false)?;
     file.write_all(content)?;
     file.flush()
 }
@@ -648,7 +846,7 @@ fn directory_size(path: &Path) -> u64 {
             continue;
         };
         // Never follow nested symlinks out of the crash directory.
-        if meta.file_type().is_symlink() {
+        if metadata_is_link(&meta) {
             continue;
         }
         if meta.file_type().is_file() {
@@ -686,7 +884,7 @@ fn prune_stale_aux_crash_dirs(dir: &Path, now: SystemTime) -> Vec<String> {
         let Ok(metadata) = fs::symlink_metadata(&path) else {
             continue;
         };
-        if metadata.file_type().is_symlink() || !metadata.file_type().is_dir() {
+        if !is_plain_dir_metadata(&metadata) {
             continue;
         }
         let modified = metadata
@@ -739,7 +937,7 @@ fn prune_crash_dirs(
         let Ok(meta) = fs::symlink_metadata(&path) else {
             continue;
         };
-        if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+        if !is_plain_dir_metadata(&meta) {
             continue;
         }
         if !has_crash_evidence(&path) {
@@ -899,7 +1097,7 @@ fn write_report_locked(runtime: &Runtime, event: &str, dump_status: &str, panic_
         return;
     }
     let report = build_report(runtime, event, dump_status, panic_summary);
-    let _ = fs::write(path, report);
+    let _ = write_plain_file(&path, report.as_bytes(), true);
 }
 
 /// Run `action` while holding the current run's report lock, so a panic report
@@ -1038,10 +1236,7 @@ impl Runtime {
             info,
             backtrace,
         );
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        let written = options
-            .open(&path)
+        let written = create_new_plain_file(&path, false)
             .and_then(|mut file| {
                 file.write_all(body.as_bytes())?;
                 file.flush()
@@ -1053,10 +1248,7 @@ impl Runtime {
                 "panic-{tid}-{stamp}-{seq}-{}.txt",
                 std::process::id()
             ));
-            if OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&fallback)
+            if create_new_plain_file(&fallback, false)
                 .and_then(|mut file| {
                     file.write_all(body.as_bytes())?;
                     file.flush()
@@ -1089,9 +1281,7 @@ impl Runtime {
             return;
         }
         let path = self.crash_dir.join("except.txt");
-        if plain_file_or_missing(&path) {
-            let _ = fs::write(path, report.as_bytes());
-        }
+        let _ = write_plain_file(&path, report.as_bytes(), true);
     }
 
     fn mark_clean(&self) {
@@ -1431,16 +1621,7 @@ fn append_panic_notified(report_path: &Path) -> io::Result<()> {
             "report directory is not a plain directory",
         ));
     }
-    if !plain_file_or_missing(report_path) {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "report path is not a regular file",
-        ));
-    }
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(report_path)?;
+    let mut file = open_append_plain_file(report_path, true)?;
     writeln!(file, "panic_notified=true")?;
     file.flush()
 }
@@ -1562,7 +1743,7 @@ fn append_replay_recorded_to_report(crash_dir: &Path) {
     if !is_plain_file(&report) {
         return;
     }
-    let Ok(mut file) = OpenOptions::new().append(true).open(&report) else {
+    let Ok(mut file) = open_append_plain_file(&report, false) else {
         return;
     };
     if let Err(error) =
@@ -1644,7 +1825,7 @@ fn hang_dump_budget_reason_with(
         let Ok(meta) = fs::symlink_metadata(&entry.path()) else {
             continue;
         };
-        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        if !is_plain_file_metadata(&meta) {
             continue;
         }
         count = count.saturating_add(1);
@@ -1720,10 +1901,7 @@ pub fn capture_hang(
         stall_line,
         &heartbeats,
     );
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&report_path)
+    let mut file = create_new_plain_file(&report_path, false)
         .map_err(|error| format!("create hang metadata {}: {error}", report_path.display()))?;
     file.write_all(header.as_bytes())
         .and_then(|()| file.flush())
@@ -2092,6 +2270,94 @@ mod tests {
             "status=crash\n"
         );
         assert_eq!(fs::read(&outside_dump).unwrap(), [1u8; 8]);
+        fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(outside).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_session_file_is_not_read_as_previous_run() {
+        use std::os::unix::fs::symlink;
+
+        let dir = temp_log_dir("symlink-session");
+        let outside = temp_log_dir("symlink-session-outside");
+        let existing = dir.join("crashes").join("existing-run");
+        fs::create_dir_all(&existing).unwrap();
+        fs::write(
+            existing.join("report.txt"),
+            "status=clean\nevent=clean-exit\n",
+        )
+        .unwrap();
+        fs::write(existing.join("signal.txt"), "signal=11\n").unwrap();
+        let outside_session = outside.join("session.json");
+        fs::write(
+            &outside_session,
+            r#"{"run_id":"existing-run","clean":false}"#,
+        )
+        .unwrap();
+        symlink(&outside_session, session_path_for(&dir, "ra2")).unwrap();
+
+        let (_runtime, start) =
+            start_in(&dir, "ra2", "ra2", &dir.join("ra2.log"), SystemTime::now());
+        assert!(start.system_events.is_none());
+        assert!(
+            start
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("Previous session record could not be read")),
+            "{:?}",
+            start.warnings
+        );
+        assert_eq!(
+            fs::read_to_string(existing.join("report.txt")).unwrap(),
+            "status=clean\nevent=clean-exit\n"
+        );
+        assert_eq!(
+            fs::read_to_string(&outside_session).unwrap(),
+            r#"{"run_id":"existing-run","clean":false}"#
+        );
+        fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(outside).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_skips_a_precreated_temporary_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let dir = temp_log_dir("atomic-temp-symlink");
+        let outside = temp_log_dir("atomic-temp-symlink-outside");
+        let outside_file = outside.join("target");
+        fs::write(&outside_file, b"keep me").unwrap();
+        let target = dir.join("meta.json");
+        let temp = dir.join(format!(".meta.json.{}.1.tmp", std::process::id()));
+        symlink(&outside_file, &temp).unwrap();
+
+        atomic_write_with_seq(&target, b"new content", &AtomicU64::new(1)).unwrap();
+        assert_eq!(fs::read(&outside_file).unwrap(), b"keep me");
+        assert_eq!(fs::read(&target).unwrap(), b"new content");
+        fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(outside).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn crash_text_helpers_refuse_symlinked_targets() {
+        use std::os::unix::fs::symlink;
+
+        let dir = temp_log_dir("text-helper-symlink");
+        let outside = temp_log_dir("text-helper-symlink-outside");
+        let outside_file = outside.join("target");
+        fs::write(&outside_file, b"keep me").unwrap();
+        symlink(&outside_file, dir.join("system.txt")).unwrap();
+        symlink(&outside_file, dir.join("report.txt")).unwrap();
+        symlink(&outside_file, dir.join("replay.txt")).unwrap();
+
+        assert!(write_text_file(&dir, "system.txt", b"bad").is_err());
+        assert!(append_text_file(&dir, "report.txt", b"bad").is_err());
+        assert!(read_text_file(&dir, "report.txt").is_err());
+        assert!(atomic_write(&dir.join("replay.txt"), b"bad").is_err());
+        assert_eq!(fs::read(&outside_file).unwrap(), b"keep me");
         fs::remove_dir_all(dir).unwrap();
         fs::remove_dir_all(outside).unwrap();
     }
