@@ -156,6 +156,69 @@ fn without_ore_in_reach_or_for_other_ais_the_base_places_the_refinery() {
     );
 }
 
+#[test]
+fn completed_outpost_refinery_waits_for_its_yard_or_yields_the_queue() {
+    use crate::sim::ai_base_building::{BuildingExit, exit_building};
+    use crate::sim::commander_state::OutpostRefinery;
+    let rules = ore_rules();
+    let goal = (49, 26);
+    let (mut arena, owner) = ore_arena(&rules, AiProfile::Adaptive, &[(31, 31), goal]);
+    let sim = &mut arena;
+    let yard = sim
+        .substrate
+        .entities
+        .iter_sorted()
+        .find(|(_, entity)| sim.interner.resolve(entity.type_ref()) == "GACNST")
+        .map(|(id, _)| id)
+        .unwrap();
+    let product = sim
+        .construct_object_limbo_at_height(
+            "GAREFN",
+            "Russians",
+            0,
+            0,
+            0,
+            0,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    let exit = |sim: &mut Simulation| {
+        exit_building(
+            sim,
+            &rules,
+            yard,
+            product,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+    };
+    let set = |sim: &mut Simulation, wanted| {
+        let state = sim
+            .houses
+            .get_mut(&owner)
+            .unwrap()
+            .vera_commander_mut()
+            .unwrap();
+        state.outpost_refinery = Some(OutpostRefinery {
+            goal,
+            product: Some(product),
+            since: 0,
+        });
+        state.wanted_building = wanted;
+    };
+    set(sim, None);
+    assert_eq!(exit(sim), BuildingExit::TryLater);
+    set(sim, rules.building_type_index("GAWEAP"));
+    assert_eq!(exit(sim), BuildingExit::Failed);
+    set(sim, None);
+    sim.spawn_object("GACNST", "Russians", 45, 25, 0, &rules)
+        .unwrap();
+    assert_eq!(exit(sim), BuildingExit::Placed);
+    let pos = &sim.substrate.entities.get(product).unwrap().position;
+    assert!(distance_sq(middle((pos.rx() as i16, pos.ry() as i16)), goal) <= 100);
+}
+
 /// The refinery a house's yard finished goes up at the site
 /// `exit_building` gives it; its middle.
 fn built_refinery_middle(sim: &mut Simulation, rules: &RuleSet) -> (i32, i32) {
@@ -239,67 +302,4 @@ fn overlapping_yard_on_different_elevation_does_not_block_lower_yard() {
         "refinery {:?} goes by the low-ground ore field {field:?}",
         middle(site)
     );
-}
-
-#[test]
-fn completed_outpost_refinery_waits_for_its_yard_or_yields_the_queue() {
-    use crate::sim::ai_base_building::{BuildingExit, exit_building};
-    use crate::sim::commander_state::OutpostRefinery;
-    let rules = ore_rules();
-    let goal = (49, 26);
-    let (mut arena, owner) = ore_arena(&rules, AiProfile::Adaptive, &[(31, 31), goal]);
-    let sim = &mut arena;
-    let yard = sim
-        .substrate
-        .entities
-        .iter_sorted()
-        .find(|(_, entity)| sim.interner.resolve(entity.type_ref()) == "GACNST")
-        .map(|(id, _)| id)
-        .unwrap();
-    let product = sim
-        .construct_object_limbo_at_height(
-            "GAREFN",
-            "Russians",
-            0,
-            0,
-            0,
-            0,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default(),
-        )
-        .unwrap();
-    let exit = |sim: &mut Simulation| {
-        exit_building(
-            sim,
-            &rules,
-            yard,
-            product,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        )
-    };
-    let set = |sim: &mut Simulation, wanted| {
-        let state = sim
-            .houses
-            .get_mut(&owner)
-            .unwrap()
-            .vera_commander_mut()
-            .unwrap();
-        state.outpost_refinery = Some(OutpostRefinery {
-            goal,
-            product: Some(product),
-            since: 0,
-        });
-        state.wanted_building = wanted;
-    };
-    set(sim, None);
-    assert_eq!(exit(sim), BuildingExit::TryLater);
-    set(sim, rules.building_type_index("GAWEAP"));
-    assert_eq!(exit(sim), BuildingExit::Failed);
-    set(sim, None);
-    sim.spawn_object("GACNST", "Russians", 45, 25, 0, &rules)
-        .unwrap();
-    assert_eq!(exit(sim), BuildingExit::Placed);
-    let pos = &sim.substrate.entities.get(product).unwrap().position;
-    assert!(distance_sq(middle((pos.rx() as i16, pos.ry() as i16)), goal) <= 100);
 }

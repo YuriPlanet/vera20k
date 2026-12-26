@@ -2155,7 +2155,7 @@ fn exit_building_placement(
     // A replay of recorded actions takes the site its commander chose.
     // Reserve an impossible site in the recorded decision for a placement
     // retry. Playback does not run the live commander.
-    const HOLD: (i16, i16) = (i16::MIN, i16::MIN);
+    use crate::sim::computer_inputs::HOLD_SITE as HOLD;
     let Some(site) = sim.computer_site(rules, owner, product, |sim| {
         // VERA improvement (docs/en/vera-ai.md, `TechWalls=`): a wall built by a
         // `TechWalls=` house locks strictly to its planned ring cell beside a live
@@ -2814,6 +2814,7 @@ pub(crate) fn refinery_ore_site(
     refinery_ore_site_and_value(
         bounds,
         placement_depth,
+        goal,
         substrate,
         interner,
         terrain_objects,
@@ -2826,7 +2827,6 @@ pub(crate) fn refinery_ore_site(
         owner,
         ty,
         min_value,
-        goal,
     )
     .map(|(site, _)| site)
 }
@@ -2838,6 +2838,7 @@ pub(crate) fn refinery_ore_site(
 pub(crate) fn refinery_ore_site_and_value(
     bounds: Option<PlayfieldBounds>,
     placement_depth: u32,
+    goal: Option<(u16, u16)>,
     substrate: &ObjectSubstrate,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -2850,7 +2851,6 @@ pub(crate) fn refinery_ore_site_and_value(
     owner: InternedId,
     ty: &ObjectType,
     min_value: i64,
-    goal: Option<(u16, u16)>,
 ) -> Option<((i16, i16), i64)> {
     use crate::sim::ai_ore_sites::{OreSites, OreWorld};
     if !ty.refinery || ty.undeploys_into.is_some() || ty.naval {
@@ -2883,11 +2883,16 @@ pub(crate) fn refinery_ore_site_and_value(
         },
         owner,
     )?;
-    let candidates = sites.candidates(
+    let mut candidates = sites.candidates(
         terrain,
         crate::sim::ai_base_site::foundation_size(ty),
         min_value,
     );
+    if let Some((x, y)) = goal {
+        candidates.retain(|c| {
+            (c.site.0 - i32::from(x)).pow(2) + (c.site.1 - i32::from(y)).pow(2) <= 12 * 12
+        });
+    }
     if candidates.is_empty() {
         return None;
     }
@@ -2943,12 +2948,6 @@ pub(crate) fn refinery_ore_site_and_value(
     };
     let walls = crate::sim::ai_tech_sites::ring_walls(&test);
     candidates.into_iter().find_map(|candidate| {
-        if let Some((x, y)) = goal
-            && (candidate.site.0 - i32::from(x)).pow(2)
-                + (candidate.site.1 - i32::from(y)).pow(2) > 12 * 12
-        {
-            return None;
-        }
         test.admits_cached(
             candidate.site.0,
             candidate.site.1,

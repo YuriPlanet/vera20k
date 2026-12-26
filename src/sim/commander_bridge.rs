@@ -237,6 +237,7 @@ pub fn refinery_field_best_value(
     crate::sim::ai_base_building::refinery_ore_site_and_value(
         sim.playfield_bounds(),
         sim.object_placement_scope_depth(),
+        None,
         &sim.substrate,
         &sim.interner,
         &sim.terrain_objects,
@@ -249,7 +250,6 @@ pub fn refinery_field_best_value(
         owner,
         building,
         min_value,
-        None,
     )
     .map(|(_, value)| value)
 }
