@@ -374,7 +374,7 @@ fn match_clone_original(sim:&Simulation,rules:&RuleSet,holder:FactoryHolder,
 /// then HELLO selects the pad and the native receiver moves it there.
 /// Refuse if another live aircraft occupies either of those XY positions.
 /// Do not reserve a slot or synthesize radio links in the clone layer.
-fn match_clone_dock_room(sim:&Simulation,rules:&RuleSet,building:&crate::sim::game_entity::GameEntity,
+fn match_clone_dock_room(sim:&Simulation,_rules:&RuleSet,building:&crate::sim::game_entity::GameEntity,
     factory:&crate::rules::object_type::ObjectType,category:ProductionCategory)->bool {
     let contacts=&building.seldom.radio_contacts;
     if contacts.is_empty() {return true;}
@@ -407,30 +407,6 @@ fn match_clone_dock_room(sim:&Simulation,rules:&RuleSet,building:&crate::sim::ga
     })
 }
 
-/// An airfield's native UnitReload handler uses Repair while it services
-/// existing aircraft. This is not building construction, sale or a
-/// separate paid holder. Allow only that stock, partly occupied multi-pad
-/// case; all physical, ownership and holder checks still apply.
-fn match_clone_mission_admits(
-    building:&crate::sim::game_entity::GameEntity,
-    factory:&crate::rules::object_type::ObjectType,category:ProductionCategory,
-    effective:Option<crate::sim::mission::MissionType>,
-    queued:crate::sim::mission::MissionId,
-)->bool {
-    use crate::sim::mission::{MissionId,MissionType};
-    if effective==Some(MissionType::Guard) {
-        return queued.known()!=Some(MissionType::Unload);
-    }
-    category==ProductionCategory::Aircraft
-        && effective==Some(MissionType::Repair)
-        && factory.helipad && factory.unit_reload && !factory.unit_repair
-        && !factory.bunker && !factory.hospital && !factory.armory()
-        && factory.number_of_docks>1
-        && !building.seldom.radio_contacts.is_empty()
-        && building.seldom.radio_contacts.first_free().is_some()
-        && (queued==MissionId::NONE || matches!(queued.known(),Some(MissionType::Guard|MissionType::Repair)))
-}
-
 /// Diagnostic reads for the new multi-dock path. These do not modify
 /// mission, radio links, ownership, coordinates or production records.
 #[cfg(any(test, feature = "test-support"))]
@@ -443,8 +419,9 @@ fn match_clone_trace_airfield(sim:&Simulation,rules:&RuleSet,id:u64,stage:&str) 
     let slots:Vec<_>=(0..contacts.capacity()).map(|i|contacts.slot(i)).collect();
     let center=crate::sim::movement::ground_pose::object_get_coords(
         building,hot.status().on_bridge(),sim.map.resolved_terrain.as_ref());
-    let mission_ok=match_clone_mission_admits(building,ty,ProductionCategory::Aircraft,
-        hot.mission().effective().known(),hot.mission().queued());
+    use crate::sim::mission::MissionType;
+    let mission_ok=hot.mission().effective().known()==Some(MissionType::Guard)
+        && hot.mission().queued().known()!=Some(MissionType::Unload);
     let room=match_clone_dock_room(sim,rules,building,ty,ProductionCategory::Aircraft);
     let operational=building_operational_state_with_power(&sim.substrate.entities,&sim.interner,
         &sim.power_states,sim.session.binary_frame(),id,rules,true);
@@ -472,6 +449,7 @@ fn deliver_match_mobile_clones(
     effects:&mut FrameEffects<'_>,
 ) {
     use crate::sim::ai_base_building::BuildingExit;
+    use crate::sim::mission::MissionType;
     if !match_clone_owner_admits(sim,rules,owner) {return;}
     let Some(obj)=sim.interner.object_type_in_category(type_id,category.object_category(),rules) else{return;};
     if !match_clone_class_admits(rules,obj) {return;}
@@ -516,10 +494,10 @@ fn deliver_match_mobile_clones(
                 && hot.health().current()>0 && !hot.status().in_limbo()
                 && hot.status().is_object_alive() && !hot.status().is_warped_out()
                 && !hot.status().is_offline()
+                && hot.mission().effective().known()==Some(MissionType::Guard)
+                && hot.mission().queued().known()!=Some(MissionType::Unload)
                 && entity_object_type(&sim.interner,building,rules).is_some_and(|ty|
                     match_clone_factory_admits(obj,ty)
-                        && match_clone_mission_admits(building,ty,category,
-                            hot.mission().effective().known(),hot.mission().queued())
                         && match_clone_dock_room(sim,rules,building,ty,category))
         }) && sim.production.factories().building_factory(source).is_none()
             && sim.production.factories().factory(FactoryHolder::PlayerBuilding(source,category)).is_none()

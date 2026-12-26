@@ -5091,14 +5091,39 @@ fn match_cheat_b2b2_fixture(
          [B2BGUN]\nDamage=10\nRange=6\nROF=60\nProjectile=B2BSHOT\nWarhead=B2BWH\n\
          [B2BSHOT]\nROT=0\n[B2BWH]\nVerses=100%\n"
     ));
-    let art=IniFile::from_str("[B2BBAR]\nFoundation=1x1\n[B2BYARD]\nFoundation=1x1\n\
+    let mut art=IniFile::from_str("[B2BBAR]\nFoundation=1x1\n[B2BYARD]\nFoundation=1x1\n\
         [B2BAIR]\nFoundation=3x2\nDockingOffset0=0,-128,0\nDockingOffset1=0,128,0\n\
         [B2BGRIND]\nFoundation=1x1\n[B2BDUMMY]\nFoundation=1x1\n[B2BVAT]\nFoundation=1x1\n[B2BLAND]\nFoundation=1x1\n[B2BDEPOT]\nFoundation=3x2\nDockingOffset0=0,0,0\n");
+    // The depot test needs a stock odd-cell foundation: an even-height
+    // 3x2 centre is 128 leptons from the nearest cell centre, outside the
+    // ordinary Drive depot's <100 service radius. Match the stock GADEPT
+    // 3x3 geometry; retain the other fixtures' original ART.
+    let repair_scene=category==C::Vehicle && computer;
+    if repair_scene {
+        art.merge(&IniFile::from_str("[B2BDEPOT]\nFoundation=3x3\n"));
+    }
     let mut owner=NativeRulesProcessOwner::from_cold_start_sources(
-        ini,None,art,std::sync::Arc::default(),Default::default()).unwrap();
+        ini,None,art.clone(),std::sync::Arc::default(),Default::default()).unwrap();
     owner.use_personal_rules(personal);
-    let (rules,_,_,_)=owner.load_scenario(NativeScenarioRulesPrefix::NonCampaign(None),
+    let (mut rules,_,_,_)=owner.load_scenario(NativeScenarioRulesPrefix::NonCampaign(None),
         &IniFile::from_str("")).expect("trusted mobile Rules").into_parts();
+    // Scenario processing owns Foundation, but the normal app/headless
+    // asset-binding step owns the actual DockingOffset array. Without it
+    // B2b2's declared offsets never reached the live rules (pads=[]).
+    if (category==C::Aircraft && docks>1) || repair_scene {
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+    }
+    if category==C::Aircraft && docks>1 {
+        let airfield=rules.object("B2BAIR").expect("resolved airfield");
+        let pads:Vec<_>=airfield.pads.iter().map(|p|p.lepton_offset).collect();
+        assert_eq!(pads,vec![(0,-128,0),(0,128,0)],"native ART pad projection");
+        eprintln!("R26-B2b2-C2 bound airfield ART: pads={pads:?}");
+    }
+    if repair_scene {
+        let depot=rules.object("B2BDEPOT").expect("resolved repair depot");
+        let pads:Vec<_>=depot.pads.iter().map(|p|p.lepton_offset).collect();
+        assert_eq!(pads,vec![(0,0,0)],"native depot ART pad projection");
+    }
     assert_eq!(rules.general.per_factory_queues,independent);
     descriptor.validate_countries(&rules).unwrap();
     let mut sim=Simulation::with_seed(0xB2B1);
@@ -5382,6 +5407,12 @@ fn match_cheat_b2b2_computer_repair_sale_actual_credit() {
     let owner=sim.houses().order()[1];
     let depot=sim.spawn_object("B2BDEPOT","Computer1",14,17,0,&rules).expect("stock repair depot");
     sim.resolve_type_handles(&rules);
+    let pad=crate::sim::movement::building_dock_coordinate(sim.entities(),depot,None,
+        sim.resolved_terrain(),&rules,sim.interner()).expect("native depot pad");
+    assert_eq!((pad.x.rem_euclid(256),pad.y.rem_euclid(256)),(128,128),
+        "stock Drive repair pad must be at a cell centre");
+    assert!(sim.map_cell_in_bounds(((pad.x/256) as i16,(pad.y/256) as i16)));
+    eprintln!("R26-B2b2-C2 depot pad: id={depot} xyz=({},{},{})",pad.x,pad.y,pad.z);
     let original=match_cheat_b2b2_ai_deliver(&mut sim,&rules,C::Vehicle,factories[0]);
     let ids=match_cheat_b2b2_check(&sim,&rules,C::Vehicle,true,2,1);
     let copy=*ids.iter().find(|id|**id!=original).unwrap();
@@ -5407,16 +5438,36 @@ fn match_cheat_b2b2_computer_repair_sale_actual_credit() {
         if id==copy {assert_eq!(quote,0);} else {assert!(quote>0);}
         let before=sim.houses()[&owner].economy().credits();
         let spent_before=sim.houses()[&owner].economy().spent_credits();
-        sim.apply_command_with_overlays(CommandSender::HouseOrder,owner,
-            &Command::clicked_mission(id,MissionType::Repair,TargetKind::Entity(depot)),
-            &rules,Some(rules.overlay_registry()),&mut FrameEffects::default()).expect("native Repair order");
+        let command=Command::clicked_mission(id,MissionType::Repair,TargetKind::Entity(depot));
+        let record=sim.encode_megamission_record(owner,&command).expect("native Repair record");
+        let directed=sim.decode_native_command_record(&record,sim.session().tick())
+            .expect("native Repair record decodes");
+        assert!(sim.advance_tick(&[directed],Some(&rules),None,Some(rules.overlay_registry()),67).frame_committed);
         let mut contact_seen=false;
-        for _ in 0..2400 {
+        let mut service_seen=false;
+        let mut previous=None;
+        for step in 0..2400 {
             contact_seen|=sim.entities().get(depot).is_some_and(|e|e.has_live_contact_with(id));
-            if sim.entities().get(id).is_none(){break;}
-            match_cheat_b2_tick(&mut sim,&rules);
+            let Some((e,status))=sim.entities().get_with_status(id) else{break;};
+            let m=sim.entities().mission(id).unwrap();
+            let dm=sim.entities().mission(depot).unwrap();
+            let hp=sim.entities().health(id).unwrap().current();
+            let p=crate::sim::movement::ground_pose::object_get_coords(e,status.on_bridge(),sim.resolved_terrain());
+            let distance=crate::util::native_x87::distance_3d_leptons([p.x,p.z,p.y],[pad.x,pad.z,pad.y]);
+            let service=dm.current().known()==Some(MissionType::Repair) && dm.handler_state()==1;
+            service_seen|=service;
+            let state=(m.current().raw(),m.queued().raw(),dm.current().raw(),dm.handler_state(),hp,e.is_useless(),contact_seen);
+            if previous!=Some(state) || step%200==0 {
+                eprintln!("R26-B2b2-C2 repair trace: product={id} step={step} state={state:?} xyz=({},{},{}) pad_distance={distance} nav={:?} linked={} reciprocal={}",
+                    p.x,p.y,p.z,e.navigation.nav_com(),e.has_live_contact_with(depot),
+                    sim.entities().get(depot).unwrap().has_live_contact_with(id));
+                previous=Some(state);
+            }
+            assert!(sim.advance_tick(&[],Some(&rules),None,Some(rules.overlay_registry()),67).frame_committed);
         }
+        eprintln!("R26-B2b2-C2 repair end: product={id} contact_seen={contact_seen} service_seen={service_seen} removed={}",sim.entities().get(id).is_none());
         assert!(contact_seen,"actual depot contact required");
+        assert!(service_seen,"actual depot Repair state 1 required");
         assert!(sim.entities().get(id).is_none(),"native depot must consume sold product");
         assert!(sim.entities().get(depot).is_some());
         let economy=sim.houses()[&owner].economy();
