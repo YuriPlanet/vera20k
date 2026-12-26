@@ -14,6 +14,12 @@ thiserror = { workspace = true }
 # Scenario files and reports of the in-process network simulation.
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
+# Only the explicitly enabled virtual WAN comparison needs these transports.
+bytes = { version = "1", optional = true }
+kcp = { version = "0.6", optional = true }
+quinn-proto = { version = "0.11", default-features = false, features = ["rustls"], optional = true }
+rcgen = { version = "0.14", default-features = false, features = ["ring"], optional = true }
+# Shared by the optional native relay FEC path and the WAN comparison.
 reed-solomon-erasure = { version = "6.0", optional = true }
 
 [dev-dependencies]
@@ -24,6 +30,7 @@ serde_json = { workspace = true }
 # The in-process network simulation (`netsim`) and its `relay_netsim` runner.
 test-support = ["dep:serde", "dep:serde_json"]
 federation-fec = ["dep:reed-solomon-erasure"]
+wan-compare = ["test-support", "dep:bytes", "dep:kcp", "dep:quinn-proto", "dep:rcgen", "federation-fec"]
 
 [[example]]
 name = "relay_netsim"

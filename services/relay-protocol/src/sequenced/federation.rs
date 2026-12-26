@@ -1638,6 +1638,8 @@ impl RelayServer {
 mod tests {
     mod compression;
     mod long_haul;
+    #[cfg(feature = "wan-compare")]
+    mod wan;
 
     use super::super::tests::{
         TestDirectory, certificate, client, connect, endpoint, events, probe_status, pull, renew,
