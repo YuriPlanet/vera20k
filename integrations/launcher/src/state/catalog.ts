@@ -515,6 +515,10 @@ export interface RoomSeat {
   ready: boolean;
   aiDifficulty?: AiDifficultyCode;
   aiMetadata?: RoomAiSeatMetadata;
+  /** A human's last admitted row can differ from their network source index. */
+  rawSlotIndex?: number;
+  /** Native /hc applied to this occupant, independent of launcher row compaction. */
+  seatCredits?: { player?: string; credits: number };
 }
 
 export interface RoomSpectator {

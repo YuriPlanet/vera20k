@@ -89,7 +89,7 @@ pub(crate) fn fallback_map_load_result() -> init::MapLoadResult {
             end_game_banner: None,
             software_cursor: None,
             overlay_names: BTreeMap::new(),
-            overlay_radar_colors: HashMap::new(),
+            overlay_radar_colors: Default::default(),
             house_color_map: HashMap::new(),
             lighting_grid: crate::map::lighting::CellLightGrid::new(),
             csf: None,

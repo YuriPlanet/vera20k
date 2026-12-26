@@ -300,7 +300,7 @@ impl CoverageGrid {
 
     /// The key's unchecked read `(y - top) * width - left + x`
     /// (`0x00505FDA..0x00506002`); outside the buffer, 0 (module residual).
-    fn value_at(&self, cell: (i16, i16)) -> i32 {
+    pub(super) fn value_at(&self, cell: (i16, i16)) -> i32 {
         let index = (i32::from(cell.1) - self.top)
             .wrapping_mul(self.width)
             .wrapping_sub(self.left)

@@ -324,6 +324,43 @@ fn towers_are_power_hungry_anti_aircraft_or_other() {
     assert_eq!(air_reach(&base.rules, base.ty("PILL")), 0);
 }
 
+#[test]
+fn naval_launchers_warn_before_the_first_missile() {
+    let mut b = base();
+    b.remember(1, "DRED", (25, 6), 800);
+    assert_eq!(b.threat().value, 0);
+    b.remember(2, "DMISL", (6, 8), 1000);
+    assert!(b.threat().value > 0);
+    let memory = &b.sim.houses()[&b.owner].vera_commander().unwrap().memory;
+    let own = own_buildings(b.sim.entities(), b.sim.interner(), &b.rules, b.owner);
+    assert_eq!(air_threat_of(true, memory, b.sim.interner(), &b.rules, &own).value, 2000);
+}
+
+#[test]
+fn a_missile_from_another_house_adds_to_the_known_launcher() {
+    let mut b = base();
+    b.remember(1, "DRED", (25, 6), 800);
+    let other = b.sim.intern("Other");
+    b.enemy = other;
+    b.remember(2, "DMISL", (6, 8), 50);
+    let missile = b.threat().value;
+    assert!(missile > 0);
+    let memory = &b.sim.houses()[&b.owner].vera_commander().unwrap().memory;
+    let own = own_buildings(b.sim.entities(), b.sim.interner(), &b.rules, b.owner);
+    let threat = air_threat_of(true, memory, b.sim.interner(), &b.rules, &own);
+    assert_eq!(threat.value, 2000 + missile);
+}
+
+#[test]
+fn bomber_warning_leaves_time_to_build_before_weapon_range() {
+    let mut b = base();
+    b.remember(1, "ZEP", (25, 6), 2000);
+    assert_eq!(b.threat().value, 0);
+    let memory = &b.sim.houses()[&b.owner].vera_commander().unwrap().memory;
+    let own = own_buildings(b.sim.entities(), b.sim.interner(), &b.rules, b.owner);
+    assert_eq!(air_threat_of(true, memory, b.sim.interner(), &b.rules, &own).value, 2000);
+}
+
 /// A jet that reloads at an airfield threatens within 20 cells of a
 /// building; another flier only within its reach (4) and 3 cells; an
 /// unarmed one never. Health scales the worth.
@@ -595,4 +632,47 @@ fn towers_wait_for_power() {
         "under the other cap, short of power"
     );
     assert!(base.allows("PILL", 0));
+}
+
+#[test]
+fn powered_tower_must_reach_incoming_siege_but_aa_is_still_available() {
+    let rules = RULES.replace("4=TOY", "4=TOY\n5=ARTY")
+        + "\n[ARTY]\nStrength=400\nSpeed=6\nPrimary=SiegeGun\n\
+           [SiegeGun]\nDamage=100\nROF=100\nRange=12\nProjectile=Cannon\nWarhead=AP\n";
+    let mut b = base_with_rules(&rules);
+    assert!(b.towers(0).allows(&b.rules, b.ty("PRISM")));
+    b.remember(101, "ARTY", (46, 6), 400);
+    b.sim.vera_commander_mut(b.owner).unwrap().army.groups.push(
+        crate::sim::commander_state::EnemyGroup {
+            members: vec![101],
+            cell: (46, 6),
+            trail: vec![((52, 6), 0)],
+            ..Default::default()
+        },
+    );
+    let cap = b.towers(1);
+    assert_eq!(cap.incoming_range, 12);
+    assert!(!cap.allows(&b.rules, b.ty("PRISM")));
+    assert!(cap.allows(&b.rules, b.ty("FLAK")));
+    let costly = base_with_rules(&rules.replace("Cost=1000", "Cost=1500"));
+    assert!(matches!(tower(&costly.rules, costly.ty("FLAK")), Some(Tower::Powered)));
+    assert!(cap.allows(&costly.rules, costly.ty("FLAK")));
+    // A later survey that no longer sees the column releases the cap.
+    b.sim.vera_commander_mut(b.owner).unwrap().memory.objects.clear();
+    assert!(b.towers(2).allows(&b.rules, b.ty("PRISM")));
+}
+
+#[test]
+fn france_can_build_a_second_cannon_and_keep_power_in_reserve(){
+    let b=base_with_rules(&RULES.replace("PRISM","GTGCAN").replace("Power=-75","Power=-100"));
+    let mut cap=b.towers(0);
+    cap.french=true;
+    cap.powered=1;
+    cap.cannons=1;
+    cap.spare_power=199;
+    assert!(!cap.allows(&b.rules,b.ty("GTGCAN")));
+    cap.spare_power=200;
+    assert!(cap.allows(&b.rules,b.ty("GTGCAN")));
+    cap.cannons=2;
+    assert!(!cap.allows(&b.rules,b.ty("GTGCAN")));
 }

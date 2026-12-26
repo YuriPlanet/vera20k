@@ -1,0 +1,355 @@
+//! Form the source square with individual moves. The original spell checks
+//! still decide on actual occupants, including late arrivals and bystanders.
+use super::*;
+
+const SHIELD: u8 = 20;
+const WARP: u8 = 21;
+type Cell = (u16, u16);
+pub(super) fn inside(a: Cell, b: Cell) -> bool {
+    a.0.abs_diff(b.0) <= 1 && a.1.abs_diff(b.1) <= 1
+}
+
+/// Only the warp assembly is absent from a new attack wave. Units under
+/// the Iron Curtain keep their existing wave.
+pub(super) fn assembling(main: &[&Own], state: &ArmyState, orders: &Orders<'_>) -> Vec<u64> {
+    main.iter().filter_map(|unit| {
+        (orders.held(unit.id) && state.orders.get(&unit.id).is_some_and(|o| o.kind == WARP))
+            .then_some(unit.id)
+    }).collect()
+}
+
+pub(super) fn gather(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    main: &[&Own],
+    warp: bool,
+) -> bool {
+    let kind = if warp { WARP } else { SHIELD };
+    if warp && state.mode == Mode::Retreat {
+        return false;
+    }
+    let saved = |u: &Own| state.orders.get(&u.id).filter(|o| o.kind == kind).copied();
+    let mut tanks: Vec<_> = main
+        .iter()
+        .copied()
+        .filter(|u| {
+            u.kind == Kind::Vehicle
+                && (!warp || !out_with_attack(state, u.id))
+                && !u.docked
+                && !u.deployed
+                && !u.deploy_transitioning
+                && !u.invulnerable
+                && !u.on_bridge
+                && !orders.held(u.id)
+                && profiles
+                    .get(u.type_id)
+                    .is_some_and(|p| !p.organic && !p.flies && p.speed > 0 && !p.naval)
+        })
+        .collect();
+    let prism = sim.interner().get("SREF");
+    tanks.sort_by_key(|u| {
+        (
+            saved(u).is_none(),
+            warp && Some(u.type_id) != prism,
+            if warp {
+                0
+            } else {
+                distance_sq(u.cell, state.target_cell)
+            },
+            u.id,
+        )
+    });
+    let danger = |cell| {
+        view.contacts().any(|e| {
+            profiles.get(e.type_id).is_some_and(|p| {
+                p.ground_range > 0 && distance_sq(cell, e.cell) <= p.ground_range.saturating_add(1).saturating_pow(2)
+            })
+        })
+    };
+    let previous = tanks
+        .iter()
+        .filter_map(|u| saved(u))
+        .min_by_key(|o| o.frame);
+    // Allow normal combat orders between assembly attempts, even if they replace the saved move.
+    if previous.is_none()
+        && (if warp {
+            view.frame % 1200 >= 900
+        } else {
+            view.frame % 450 >= 150
+        })
+    {
+        return false;
+    }
+    let blocked = |cell| {
+        friendly_infantry_in_3x3(view, profiles, cell)
+            || view.contacts().any(|e| inside(e.cell, cell))
+            || view.allies.iter().any(|a| inside(a.cell, cell))
+            || view
+                .own
+                .iter()
+                .any(|u| inside(u.cell, cell) && !tanks.iter().any(|t| t.id == u.id))
+    };
+    let prior = previous.map(|o| decode_cell_key(o.target));
+    let center = prior.or_else(|| {
+        tanks
+            .iter()
+            .take(32)
+            .map(|u| u.cell)
+            .filter(|&c| !blocked(c))
+            .max_by_key(|&c| {
+                (
+                    !danger(c),
+                    tanks
+                        .iter()
+                        .filter(|u| distance_sq(c, u.cell) <= 8 * 8)
+                        .count()
+                        .min(9),
+                    warp && tanks
+                        .iter()
+                        .any(|u| u.cell == c && Some(u.type_id) == prism),
+                    std::cmp::Reverse(c),
+                )
+            })
+    });
+    let Some(center) = center else { return false };
+    let hot = danger(center);
+    let start = previous.map_or(view.frame, |o| o.frame);
+    let age = view.frame.saturating_sub(start);
+    if age
+        >= if hot {
+            45
+        } else if warp {
+            720
+        } else {
+            180
+        }
+    {
+        state.orders.retain(|_, o| o.kind != kind);
+        return false;
+    }
+    if blocked(center) || (hot && warp) {
+        return false;
+    }
+    tanks.retain(|u| {
+        distance_sq(center, u.cell)
+            <= if hot {
+                9
+            } else if warp {
+                24 * 24
+            } else {
+                64
+            }
+    });
+    let slots = [
+        (0, 0),
+        (-1, 0),
+        (1, 0),
+        (0, -1),
+        (0, 1),
+        (-1, -1),
+        (-1, 1),
+        (1, -1),
+        (1, 1),
+    ];
+    let mut free: Vec<_> = slots
+        .into_iter()
+        .filter_map(|(dx, dy)| {
+            Some((
+                center.0.checked_add_signed(dx)?,
+                center.1.checked_add_signed(dy)?,
+            ))
+        })
+        .filter(|&c| {
+            !orders.blocks_ground_cell(c, false)
+                && (hot || !danger(c))
+                && !tanks.iter().any(|u| u.cell == c)
+        })
+        .collect();
+    let mut moves = Vec::new();
+    let mut present = Vec::new();
+    for u in tanks {
+        if inside(u.cell, center) {
+            present.push(u);
+            continue;
+        }
+        let Some(r) = reach_of(sim, profiles, u) else {
+            continue;
+        };
+        let Some((i, _)) = free
+            .iter()
+            .enumerate()
+            .filter(|&(_, &c)| reaches(sim, r, c, 0))
+            .min_by_key(|&(_, &c)| distance_sq(u.cell, c))
+        else {
+            continue;
+        };
+        moves.push((u, free.remove(i)));
+    }
+    if (moves.is_empty()
+        && !(warp && previous.is_some() && present.len() >= 3 && present.len() < 9 && age < 450))
+        || present.len() + moves.len() < 3
+        || present
+            .iter()
+            .copied()
+            .chain(moves.iter().map(|&(u, _)| u))
+            .filter_map(|u| profiles.get(u.type_id))
+            .map(|p| i64::from(p.cost))
+            .sum::<i64>()
+            < MIN_CLUSTER_VALUE
+        || (hot
+            && present
+                .iter()
+                .any(|u| profiles.get(u.type_id).is_some_and(|p| i64::from(u.hp) * 2 < i64::from(p.hp))))
+    {
+        return false;
+    }
+    for (u, c) in moves {
+        let going_to_slot = u.mission == Some(MissionType::Move)
+            && sim.entities().get(u.id).and_then(|e| e.navigation.nav_com())
+                == Some(crate::sim::components::NavTargetRef::cell(c.0, c.1));
+        if !going_to_slot {
+            orders.push([Command::Move {
+                entity_id: u.id,
+                target_rx: c.0,
+                target_ry: c.1,
+            }]);
+        }
+        present.push(u);
+    }
+    for u in present {
+        if inside(u.cell, center)
+            && matches!(u.mission, Some(MissionType::Move | MissionType::Attack))
+            && !hot
+        {
+            orders.push([Command::Stop { entity_id: u.id }]);
+        }
+        state.orders.insert(
+            u.id,
+            LastOrder {
+                kind,
+                target: cell_key(center),
+                frame: start,
+            },
+        );
+        orders.hold(u.id);
+    }
+    true
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn spread_armor_takes_eight_unique_slots_and_waits_only_briefly() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::vera_commander::army::tests::{engineer_at, huts_view};
+    let rules=RuleSet::from_ini(&clear_ground_ini("[VehicleTypes]\n0=SREF\n1=TANK\n[SREF]\nStrength=200\nCost=1200\nSpeed=5\n[TANK]\nStrength=300\nCost=800\nSpeed=6\n")).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 4, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let mut view = huts_view(
+        100,
+        (0..9)
+            .map(|i| Own {
+                kind: Kind::Vehicle,
+                category: EntityCategory::Unit,
+                type_id: sim
+                    .interner()
+                    .get(if i == 4 { "SREF" } else { "TANK" })
+                    .unwrap(),
+                ..engineer_at(i as u64 + 1, (20 + 3 * (i % 3), 20 + 3 * (i / 3)))
+            })
+            .collect(),
+        vec![],
+    );
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(view.owner, 100, 100);
+    assert!(gather(
+        &sim,
+        &view,
+        &profiles,
+        &mut state,
+        &mut orders,
+        &view.army().collect::<Vec<_>>(),
+        true
+    ));
+    let cells: BTreeSet<_> = orders
+        .groups()
+        .iter()
+        .flatten()
+        .filter_map(|e| match e.payload {
+            Command::Move {
+                target_rx,
+                target_ry,
+                ..
+            } => Some((target_rx, target_ry)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cells.len(), 8);
+    assert_eq!(assembling(&view.army().collect::<Vec<_>>(), &state, &orders).len(), 9);
+    assert!(cells.iter().all(|&c| inside(c, (23, 23))));
+    view.frame += 180;
+    view.own[0].mission = Some(MissionType::Move);
+    state.orders.remove(&view.own[0].id);
+    let mut orders = Orders::new(view.owner, view.frame.into(), view.frame);
+    assert!(gather(
+        &sim,
+        &view,
+        &profiles,
+        &mut state,
+        &mut orders,
+        &view.army().collect::<Vec<_>>(),
+        true
+    ));
+    assert!(orders.groups().iter().flatten().any(|e| matches!(
+        e.payload, Command::Move { entity_id: 1, .. }
+    )));
+    state.mode = Mode::Retreat;
+    let mut withdrawing = Orders::new(view.owner, 281, 281);
+    assert!(!gather(&sim, &view, &profiles, &mut state, &mut withdrawing,
+        &view.army().collect::<Vec<_>>(), true));
+    assert!(withdrawing.into_groups().is_empty());
+    state.mode = Mode::Advance;
+    state.wave.push(1);
+    let mut active = Orders::new(view.owner, 282, 282);
+    gather(&sim, &view, &profiles, &mut state, &mut active,
+        &view.army().collect::<Vec<_>>(), true);
+    assert!(!active.held(1));
+    state.wave.clear();
+    view.frame = 950;
+    let mut orders = Orders::new(view.owner, view.frame.into(), view.frame);
+    assert!(!gather(
+        &sim,
+        &view,
+        &profiles,
+        &mut state,
+        &mut orders,
+        &view.army().collect::<Vec<_>>(),
+        true
+    ));
+    assert!(!state.orders.values().any(|o| o.kind == WARP));
+    assert!(!gather(
+        &sim,
+        &view,
+        &profiles,
+        &mut state,
+        &mut orders,
+        &view.army().collect::<Vec<_>>(),
+        true
+    ));
+    for (i, u) in view.own.iter_mut().enumerate() {
+        let x = if (3..6).contains(&i) { 30 } else { 20 };
+        u.cell = (x + (i % 3) as u16, 20 + (i / 6) as u16);
+    }
+    let main = view.army().collect::<Vec<_>>();
+    let pick = |preferred| {
+        find_friendly_chrono_cluster(&view, &profiles, &main, preferred)
+            .unwrap()
+            .1
+    };
+    assert_eq!(pick(None).len(), 6);
+    assert_eq!(pick(sim.interner().get("SREF")), vec![4, 5, 6]);
+}

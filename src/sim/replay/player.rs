@@ -226,6 +226,7 @@ pub struct ReplayStartOptions {
     pub personal_rules: crate::rules::personal_rules::PersonalRules,
     pub phobos_setting: Option<crate::util::phobos_launch::PhobosSetting>,
     pub campaign_carry_over: Option<crate::sim::campaign_carry_over::CampaignCarryOver>,
+    pub continuation_locals: Option<crate::sim::trigger_runtime::RetainedLocalVariables>,
 }
 
 /// The deterministic launch and frame-zero simulation session carry the
@@ -287,6 +288,11 @@ impl ReplayStartup {
 
     fn recorded_bots(&self) -> bool {
         self.version == ACTION_VERSION && !self.blueprint.recorded_seats().is_empty()
+    }
+
+    /// Identity of the map after loading the client mode and option code.
+    pub fn parsed_map_hash(&self) -> u64 {
+        self.map_hash
     }
 
     pub fn map_sha256(&self) -> &str {
@@ -496,11 +502,14 @@ impl ReplayStartup {
         if self.version != ACTION_VERSION {
             return None;
         }
-        let start = Self {
+        let mut start = Self {
             checkpoint: None,
             loaded_seed: None,
             ..self.clone()
         };
+        // A saved world already owns its live locals. Only standalone replay
+        // construction needs the values from before the map was read.
+        start.blueprint.continuation_locals = None;
         serde_json::to_vec(&start)
             .inspect_err(|error| log::warn!("The save holds no replay start: {error}"))
             .ok()
@@ -579,6 +588,11 @@ impl ReplayStartup {
         );
         crate::map::source::validate_network_map_name(&header.map_name)?;
         self.blueprint.validate()?;
+        anyhow::ensure!(
+            self.blueprint.continuation_locals.is_none()
+                || self.recorded_game_mode() == crate::sim::scenario_session::ScenarioGameMode::Lan,
+            "only a LAN continuation can restore local variables"
+        );
         anyhow::ensure!(
             self.map_payload_len > 0 && crate::map::source::valid_source_sha256(&self.map_sha256),
             "invalid replay map identity"

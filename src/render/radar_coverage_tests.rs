@@ -56,7 +56,7 @@ fn field_row(
     moment: CoverageMoment,
 ) -> Vec<u8> {
     let focus_strength = moment.focus_strength;
-    let target = gpu.target(SIZE, FORMAT);
+    let target = gpu.target(SIZE, renderer.format);
     let color = target.create_view(&Default::default());
     let depth = gpu
         .target(SIZE, wgpu::TextureFormat::Depth32Float)
@@ -102,6 +102,8 @@ fn field_row(
         renderer.draw_minimap(&mut begin_main_load_pass(&mut encoder, &color, &depth));
     } else if renderer.has_ground_sheet() {
         renderer.draw_sheet(&gpu.device, &mut encoder, &color, &depth, area);
+    } else if moment.selection.is_some_and(|s| s.has_air_beams()) {
+        renderer.draw_air_beams(&mut begin_main_load_pass(&mut encoder, &color, &depth));
     }
     let read = gpu.read(&mut encoder, &target);
     gpu.finish(encoder, &[read], SIZE)[0]
@@ -363,7 +365,15 @@ fn only_the_selected_footprint_pulses_and_blind_spots_stay_clear() {
         icon_radius: 1.,
         z_origin: 0,
     };
-    let mut scan = |revision, own, network, phase, directional, idle, satellite| {
+    let draw = |renderer: &mut RadarCoverageRenderer,
+                view,
+                revision,
+                own,
+                network,
+                phase,
+                directional,
+                idle,
+                satellite| {
         let field = CoverageField {
             origin: [0; 2],
             width: 1,
@@ -376,7 +386,7 @@ fn only_the_selected_footprint_pulses_and_blind_spots_stay_clear() {
         };
         field_row(
             &gpu,
-            &mut renderer,
+            renderer,
             view,
             31,
             field,
@@ -385,8 +395,11 @@ fn only_the_selected_footprint_pulses_and_blind_spots_stay_clear() {
             CoverageMoment {
                 satellite,
                 selection: Some(SelectedRadar {
+                    air_beams: [None; MAX_AIR_TRACKS],
+                    air_only: false,
                     center: [-4.5, 0.5],
                     axis: [1., 0.],
+                    ground_axis: [1., 0.],
                     half_angle: if directional {
                         std::f32::consts::FRAC_PI_3
                     } else {
@@ -403,6 +416,19 @@ fn only_the_selected_footprint_pulses_and_blind_spots_stay_clear() {
             },
         )
     };
+    let mut scan = |revision, own, network, phase, directional, idle, satellite| {
+        draw(
+            &mut renderer,
+            view,
+            revision,
+            own,
+            network,
+            phase,
+            directional,
+            idle,
+            satellite,
+        )
+    };
     let full = [255; 4];
     let dark = [0; 4];
     let ramp = [0, 255, 0, 255];
@@ -412,16 +438,16 @@ fn only_the_selected_footprint_pulses_and_blind_spots_stay_clear() {
         edge[16] < edge[21] && edge[21] < edge[28],
         "soft inside fade {edge:?}"
     );
-    assert!(edge.iter().all(|&v| v <= 5), "bright stroke {edge:?}");
+    assert!((3..=4).contains(&edge[29]), "directional falloff {edge:?}");
+    assert!(edge.iter().all(|&v| v <= 4), "bright stroke {edge:?}");
     let crest = scan(2, full, full, 0., true, 0., None);
-    let shoulder = scan(3, full, full, 0.25, true, 0., None);
-    let trough = scan(4, full, full, 0.5, true, 0., None);
-    // The selected field uses 11.5% alpha. Only the green channel
-    // changes as a wave passes, from 0.245 to 0.293 in linear colour.
-    assert_eq!(trough[15], 7);
-    assert_eq!(crest[15], 9);
-    assert!(trough[15] < shoulder[15] && shoulder[15] < crest[15]);
-    assert_eq!(scan(5, full, full, 0., false, 0., None), crest);
+    assert_eq!(scan(5, full, full, 0., false, 0., None)[15], 9);
+    assert_eq!(scan(11, full, full, 0.5, false, 0., None)[15], 7);
+    let fixed_edge = scan(12, ramp, ramp, 0., false, 0., None);
+    assert!(
+        fixed_edge.iter().all(|&v| v <= 5),
+        "fixed edge {fixed_edge:?}"
+    );
     let allied = scan(6, dark, full, 0., true, 0., None);
     assert_eq!(allied[15], 2, "subdued allied fill");
     assert_eq!(scan(7, dark, full, 0.5, true, 0., None), allied);
@@ -429,6 +455,176 @@ fn only_the_selected_footprint_pulses_and_blind_spots_stay_clear() {
     assert_eq!(scan(9, full, dark, 0., true, 1., None), [0; 30]);
     let satellite = Some([0., -8., -2., 2., -9., 9.]);
     assert_eq!(scan(10, full, full, 0., true, 0., satellite), crest);
+
+    // The quieter shimmer and wave can round to the same byte in a
+    // linear target. Use sRGB to resolve their small changes in light.
+    let mut srgb = RadarCoverageRenderer::new(wgpu::TextureFormat::Bgra8UnormSrgb);
+    let mut shimmer = |phase| draw(&mut srgb, view, 1, full, full, phase, true, 0., None);
+    let first = shimmer(0.);
+    assert_ne!(shimmer(1.), first, "currents restarted at the next crest");
+    assert!(
+        first
+            .iter()
+            .zip(shimmer(96.))
+            .all(|(a, b)| a.abs_diff(b) <= 1),
+        "shimmer jumped at the four-minute wrap"
+    );
+
+    // At strategic zoom only the base wave remains.
+    let far = CoverageView {
+        cell: [6., 3.],
+        level: 3.,
+        ..view
+    };
+    let mut pulse = |phase| draw(&mut srgb, far, 1, full, full, phase, true, 0., None);
+    let crest = pulse(0.);
+    let shoulder = pulse(0.125);
+    let trough = pulse(0.25);
+    assert!(trough[15] < shoulder[15] && shoulder[15] < crest[15]);
+    assert!((2..=4).contains(&(crest[15] - trough[15])));
+    assert_eq!(pulse(0.5), crest);
+    assert_eq!(pulse(1.), crest);
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter for the terrain depth and coverage passes"]
+fn fan_shading_leaves_both_side_fades_alone() {
+    let gpu = Gpu::new();
+    let mut renderer = RadarCoverageRenderer::new(wgpu::TextureFormat::Bgra8UnormSrgb);
+    // Hold the coverage and electrical detail fixed while moving the same
+    // point from one side of the fan to the other. At 20 cells from the
+    // source, seven degrees inside either side is 2.44 cells into the fade.
+    let mut tiles = [ground_mask([255; 4]); 16];
+    tiles[0] = ground_mask([231; 4]);
+    let mut sample = |angle: f32| {
+        let (sin, cos) = angle.to_radians().sin_cos();
+        field_row(
+            &gpu,
+            &mut renderer,
+            CoverageView {
+                target_size: [30., 1.],
+                origin: [15.5, 0.5],
+                cell: [30., 15.],
+                level: 15.,
+                ui_scale: 1.,
+                icon_radius: 1.,
+                z_origin: 0,
+            },
+            31,
+            CoverageField {
+                origin: [0; 2],
+                width: 4,
+                corners: &tiles,
+                revision: 1,
+            },
+            None,
+            &[[LEVEL; 4]; 16],
+            CoverageMoment {
+                satellite: None,
+                selection: Some(SelectedRadar {
+                    air_beams: [None; MAX_AIR_TRACKS],
+                    air_only: false,
+                    center: [-19.5, 0.5],
+                    // Keep the minimap bearing fixed as the displayed fan turns.
+                    axis: [1., 0.],
+                    ground_axis: [cos, sin],
+                    half_angle: std::f32::consts::FRAC_PI_4,
+                    sweep_radius: 12.,
+                    pulse_phase: 0.,
+                }),
+                network_strength: 1.,
+                mobile_network: true,
+                change: 1.,
+                focus_strength: 1.,
+                focus_idle: 0.,
+            },
+        )[15]
+    };
+    let left = sample(-38.);
+    let right = sample(38.);
+    assert_eq!(left, right, "lighting crossed into the side fade");
+    assert!(sample(0.) > left, "missing light on the crown");
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter for the air beam pass"]
+fn air_beam_opens_near_the_dish_and_has_one_soft_highlight_per_cycle() {
+    let gpu = Gpu::new();
+    let mut renderer = RadarCoverageRenderer::new(FORMAT);
+    // Pixel 15 lies at (2, 2) on a beam that projects vertically. Move
+    // only the aircraft to compare widths at the same map position.
+    let mut scan = |slot: usize, phase, end| {
+        let mut beams = [None; MAX_AIR_TRACKS];
+        beams[slot] = Some(AirBeam {
+            origin: [0., 0., 0.],
+            contact: [end, end, 0.],
+            strength: 1.,
+        });
+        field_row(
+            &gpu,
+            &mut renderer,
+            CoverageView {
+                target_size: [30., 1.],
+                origin: [15.5, -59.5],
+                cell: [30., 15.],
+                level: 15.,
+                ui_scale: 1.,
+                icon_radius: 1.,
+                z_origin: 0,
+            },
+            0,
+            CoverageField {
+                origin: [0; 2],
+                width: 0,
+                corners: &[],
+                revision: 1,
+            },
+            None,
+            &[],
+            CoverageMoment {
+                satellite: None,
+                selection: Some(SelectedRadar {
+                    air_beams: beams,
+                    air_only: true,
+                    center: [0., 0.],
+                    axis: [1., 0.],
+                    ground_axis: [1., 0.],
+                    half_angle: 0.,
+                    sweep_radius: 0.,
+                    pulse_phase: phase,
+                }),
+                network_strength: 0.,
+                mobile_network: false,
+                change: 1.,
+                focus_strength: 1.,
+                focus_idle: 0.,
+            },
+        )
+    };
+    let near = scan(0, 0., 32.);
+    let middle = scan(0, 0., 4.);
+    let far = scan(0, 0., 2.5);
+    assert!(
+        near[9] > middle[9] && near[21] > middle[21],
+        "wider opening"
+    );
+    assert!(middle[12] > middle[18], "missing directional shading");
+    assert!(
+        middle.iter().zip(far).all(|(a, b)| a.abs_diff(b) <= 1),
+        "changed outer width"
+    );
+
+    let mut sample = |slot, phase| scan(slot, phase, 4.)[15];
+    let steady = sample(0, 0.);
+    let crest = sample(0, 0.48);
+    assert!((25..=28).contains(&steady), "steady beam {steady}");
+    assert!(
+        (9..=12).contains(&crest.saturating_sub(steady)),
+        "crest {crest}"
+    );
+    assert_eq!(sample(0, 0.98), steady);
+    assert_eq!(sample(1, 0.48), steady);
+    assert_eq!(sample(1, 0.48 - 1. / 3.), crest);
 }
 
 #[test]
@@ -508,8 +704,11 @@ fn minimap_front_reaches_the_far_sector_only_when_powered_and_unblocked() {
             CoverageMoment {
                 satellite: None,
                 selection: Some(SelectedRadar {
+                    air_beams: [None; MAX_AIR_TRACKS],
+                    air_only: false,
                     center: [-6., 16.],
                     axis,
+                    ground_axis: [-1., 0.],
                     sweep_radius: radius,
                     pulse_phase: 0.,
                     half_angle: std::f32::consts::FRAC_PI_3,
