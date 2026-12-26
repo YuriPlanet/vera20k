@@ -157,9 +157,16 @@ pub(super) fn kite_air(
 pub(super) fn evade_naval_aa(
     sim: &Simulation, view: &View, profiles: &Profiles, state: &mut ArmyState, orders: &mut Orders<'_>,
 ) {
-    for u in view.army().filter(|u| u.airborne && sim.interner().resolve(u.type_id) == "SCHP") {
-        if orders.held(u.id) || u.deploy_transitioning { continue; }
-        let Some(own) = profiles.get(u.type_id) else { continue };
+    for (u, own) in view.army().filter_map(|u| {
+        if !u.airborne || u.deploy_transitioning {
+            return None;
+        }
+        let own = profiles.get(u.type_id)?;
+        own.simple_deployer.then_some((u, own))
+    }) {
+        if orders.held(u.id) {
+            continue;
+        }
         let guns: Vec<_> = view.contacts().filter_map(|e| {
             if e.kind != Kind::Naval || distance_sq(e.cell, u.cell) > 32 * 32 { return None; }
             let p = profiles.get(e.type_id)?;

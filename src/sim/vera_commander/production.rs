@@ -745,11 +745,18 @@ pub(crate) fn plan_with_roster(
     let open_sky = weak_aa && air_wing_cost * 3 < army.value.max(4500);
     // A grounded army still needs armor. Over water the same factory can
     // invest more of its budget in gunships that can reach the target.
-    let gunship = sim.interner().get("SCHP");
+    let gunship_count = view
+        .army()
+        .filter(|u| {
+            profiles
+                .get(u.type_id)
+                .is_some_and(|p| p.simple_deployer && p.flies)
+        })
+        .count();
     let build_wing = weak_aa && tuning.kite_air && !situation.hold_jets
         && !situation.income_inactive && !needs_armor
         && !matches!(situation.approach, Approach::Defend | Approach::LastStand)
-        && wing_room(view.army().filter(|u| Some(u.type_id) == gunship).count(),
+        && wing_room(gunship_count,
             air_wing_cost, army.value, situation.land_reach);
     let mut plan = Plan::default();
     let mut notes = Vec::new();
@@ -1099,7 +1106,7 @@ pub(crate) fn plan_with_roster(
             }
             if needs_cover && profile.hits_air() && !profile.airport_bound {
                 entry.0 = entry.0.saturating_mul(3);
-            } else if build_wing && Some(type_id) == gunship && profile.flies
+            } else if build_wing && profile.simple_deployer && profile.flies
                 && profile.walking_vs.iter().any(|&rate| rate > 0)
             {
                 entry.0 = entry.0.saturating_mul(4);
@@ -1454,19 +1461,61 @@ pub(crate) fn plan_with_roster(
     // Advertise the first amphibious tank only when there is a factory,
     // a surface target and enough money for the unlock and the tank.
     // The chooser checks prerequisites again before starting production.
-    if tuning.next_gen && !situation.land_reach && !situation.wants_mcv
-        && !needs_cover && !situation.income_inactive && factories.war_factories > 0
+    if tuning.next_gen
+        && !situation.land_reach
+        && !situation.wants_mcv
+        && !needs_cover
+        && !situation.income_inactive
+        && factories.war_factories > 0
         && !matches!(situation.approach, Approach::Defend | Approach::LastStand)
         && situation.enemy_static.value > 0
-        && let (Some(center), Some(robot)) = (rules.object("GAROBO"), rules.object("ROBO"))
-        && center.powers_unit.as_deref().is_some_and(|id| id.eq_ignore_ascii_case("ROBO"))
-        && let Some(index) = rules.type_array_index(crate::rules::object_type::ObjectCategory::Vehicle, "ROBO")
-        && !view.own.iter().any(|u| sim.interner().resolve(u.type_id) == "ROBO")
     {
-        let ready = can_build_obj(robot);
         let cost = |ty| cost_of(sim.interner(), sim.houses(), owner, ty, rules);
-        let extra = if ready { situation.building_reserve } else { cost(center) };
-        if (ready || can_build_obj(center)) && money >= cost(robot).saturating_add(extra) {
+        let powered_choice = rules
+            .all_objects()
+            .filter(|center| center.category == crate::rules::object_type::ObjectCategory::Building)
+            .filter_map(|center| {
+                let robot_id = center.powers_unit.as_deref()?;
+                let robot = rules.object(robot_id)?;
+                if robot.category != crate::rules::object_type::ObjectCategory::Vehicle
+                    || !matches!(
+                        robot.movement_zone,
+                        crate::rules::locomotor_type::MovementZone::Amphibious
+                            | crate::rules::locomotor_type::MovementZone::AmphibiousCrusher
+                            | crate::rules::locomotor_type::MovementZone::AmphibiousDestroyer
+                    )
+                {
+                    return None;
+                }
+                let index = rules.type_array_index(
+                    crate::rules::object_type::ObjectCategory::Vehicle,
+                    &robot.id,
+                )?;
+                if view
+                    .own
+                    .iter()
+                    .any(|u| sim.interner().resolve(u.type_id).eq_ignore_ascii_case(&robot.id))
+                {
+                    return None;
+                }
+                let ready = can_build_obj(robot);
+                if !ready && !can_build_obj(center) {
+                    return None;
+                }
+                let extra = if ready {
+                    situation.building_reserve
+                } else {
+                    cost(center)
+                };
+                let needed = cost(robot).saturating_add(extra);
+                if money < needed {
+                    return None;
+                }
+                Some((!ready, needed, index))
+            })
+            .min();
+        if let Some((not_ready, _, index)) = powered_choice {
+            let ready = !not_ready;
             plan.unit.retain(|&id| id != index);
             if ready {
                 plan.unit.insert(0, index);
