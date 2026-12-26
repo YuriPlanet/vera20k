@@ -3367,6 +3367,37 @@ describe('Online Room Studio & protocol parity', () => {
     expect(credits()).toBeUndefined();
   });
 
+  it('keeps the lowest native row as the shared-start owner when host handover compacts rows', () => {
+    const human = (name: string, raw_slot_index: number) => ({
+      name, raw_slot_index, role: { Player: { group: 0 } },
+      slot: { start_position: raw_slot_index === 0 ? 'Auto' : { Position: 1 }, color_index: raw_slot_index },
+    });
+    app.state.online.nickname = 'EarlierGuest';
+    Object.assign(app.state.online.room, { isHost: false, hostName: 'OldHost', inRoom: true });
+    app.hydrateActiveRoomFromHostOptions(1, {
+      launch: {
+        mode: { id: 1 },
+        humans: [human('OldHost', 0), human('EarlierGuest', 4), human('LaterGuest', 1)],
+        opponents: [{ raw_slot_index: 2 }],
+        options: { seat_credits: [{ row: 1, player: 'LaterGuest', credits: 8000 }, { row: 2, credits: 6000 }] },
+      },
+    });
+    app.applyLobbyEvents({
+      cursor: 1, events: [{ kind: 'host_changed', payload: { member: { name: 'EarlierGuest' } } }],
+    });
+    const launch = app.buildHostOptionsPayload().launch as {
+      humans: { name: string; raw_slot_index: number }[];
+      options: { seat_credits: unknown };
+      pre_fill_house_roster: { human_nodes: unknown };
+    };
+    expect(launch.options.seat_credits).toEqual([
+      { row: 0, player: 'LaterGuest', credits: 8000 }, { row: 2, credits: 6000 },
+    ]);
+    expect(launch.humans.map((s) => [s.name, s.raw_slot_index])).toEqual([['EarlierGuest', 1], ['LaterGuest', 0]]);
+    expect(launch.pre_fill_house_roster.human_nodes).toEqual([{ source_order: 0, priority: 1, observer: false }]);
+    expect(roomStartOwners(app.state.activeRoom.seats, STOCK_ROOM_MODES[0])[0].name).toBe('LaterGuest');
+  });
+
   it('preserves seat credits, host rules and AI/bot seats across handover, start, rematch and reset', async () => {
     mocks.isTauriRuntime.mockReturnValue(true);
     app.state.online.connected = true;

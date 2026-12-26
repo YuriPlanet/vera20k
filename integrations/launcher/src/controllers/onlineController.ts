@@ -64,6 +64,7 @@ import type { SettingsTab } from '../features/settingsModal';
 import {
   aiDifficultyToOs,
   aiDifficultyToWireName,
+  byRoomRow,
   pickFreeColorIndex,
   roomStartOwners,
   wireNameToAiDifficulty,
@@ -229,10 +230,14 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     const modeIsFfa = !modeDef.allies_allowed || r.teamsCount === 0;
     const humanSeats = r.seats.filter((s) => !s.isAi);
     const aiSeats = !rm.isQuickMatch && modeDef.allowsAi ? r.seats.filter((s) => s.isAi) : [];
+    // launch.humans is in network source order. Compact its independent
+    // raw rows without changing who leads a shared start.
+    const humansByRow = [...humanSeats].sort(byRoomRow);
+    const humanRows = new Map(humansByRow.map((seat, row) => [seat, row]));
     const allHumans = [
-      ...humanSeats.map((s, idx) => ({
+      ...humanSeats.map((s) => ({
         name: s.name,
-        raw_slot_index: idx,
+        raw_slot_index: humanRows.get(s)!,
         role: { Player: { group: 0 } },
         slot: {
           color_index: s.colorIdx,
@@ -282,7 +287,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     // row on an explicit start constructs a House, in the engine's colour
     // order. Random players and observers keep independent entries.
     const claimedStarts = new Set<number>();
-    const humanNodes = allHumans.flatMap((human) => {
+    const byRow = [...allHumans].sort((a, b) => a.raw_slot_index - b.raw_slot_index);
+    const humanNodes = byRow.flatMap((human) => {
       const start = human.slot.start_position;
       if (mode.shared_start_positions && human.role !== 'Observer' && typeof start === 'object') {
         if (claimedStarts.has(start.Position)) return [];
@@ -374,7 +380,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         // Leaving players and gaps disappear when the launcher rebuilds raw rows.
         // Only House owners can carry an assignment into the new roster.
         const ownerRows = new Set(humanNodes.filter((node) => !node.observer).map((node) => node.source_order));
-        const credits = [...humanSeats, ...aiSeats].flatMap((seat, row) => {
+        const credits = [...humansByRow, ...aiSeats].flatMap((seat, row) => {
           const grant = seat.seatCredits;
           if (!grant || (!seat.isAi && !ownerRows.has(row))) return [];
           if (grant.player !== (seat.isAi ? undefined : seat.name)) return [];
@@ -1142,6 +1148,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         colorRandom: Boolean(slot.color_random),
         start: startPos,
         ready: Boolean(rm.readyMap[name]),
+        rawSlotIndex: typeof h.raw_slot_index === 'number' && Number.isInteger(h.raw_slot_index) &&
+          h.raw_slot_index >= 0 && h.raw_slot_index < 120 ? h.raw_slot_index : undefined,
         seatCredits: typeof h.name === 'string' ? seatCreditsFor(credits, h.raw_slot_index, h.name) : undefined,
       });
     }
@@ -1967,6 +1975,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
               country: prev ? prev.country : 'Random',
               colorIdx,
               colorRandom: prev?.colorRandom,
+              rawSlotIndex: prev?.rawSlotIndex,
               seatCredits: prev?.name === m.name ? prev.seatCredits : undefined,
               start: prev ? prev.start : 0,
               ready: false,
