@@ -2839,6 +2839,21 @@ fn flank(
     choices[lean_pick(lean, 4, choices.len() as u64) as usize]
 }
 
+/// A mass of fliers or amphibious vehicles can pass a gun it cannot
+/// answer. Reassess a shorter exposure each think while it is moving.
+/// Keep the full attrition check at the objective and the normal stall timeout.
+fn crossing_wave(group: &[&Own], profiles: &Profiles, center: (u16,u16)) -> bool {
+    group.iter().filter(|u| {
+        distance_sq(u.cell, center) <= 15 * 15 &&
+        profiles.get(u.type_id).is_some_and(|p| {
+            p.speed > 0 && p.rate_vs_buildings() > 0 &&
+                (p.flies || (p.kind == Kind::Vehicle && matches!(p.zone,
+                    MovementZone::Amphibious | MovementZone::AmphibiousCrusher |
+                    MovementZone::AmphibiousDestroyer)))
+        })
+    }).take(10).count() >= 10
+}
+
 /// A gathering army should not set out into a fight it would immediately
 /// withdraw from. Use the same sightings and estimate in both decisions.
 struct LocalFight {
@@ -2925,7 +2940,12 @@ fn local_fight(
         }
         odds = odds.max(ratio(&together, &local, profiles));
     }
-    let harm = beyond.rate_vs(force, profiles) * HARM_FRAMES / 1000;
+    let passing = tuning.next_gen && tuning.group_forces
+        && force.value >= i64::from(tuning.min_attack_value)
+        && distance_sq(center, target_cell) > 8*8
+        && crossing_wave(group, profiles, center);
+    let exposure = if passing { 150 } else { HARM_FRAMES };
+    let harm = beyond.rate_vs(force, profiles) * exposure / 1000;
     let worn = harm * 100 > force.hp * HARM_PERCENT;
     // A massive assaulting wave that more than doubles the local defenders'
     // credit value presses through garrison/defense pockets instead of turning

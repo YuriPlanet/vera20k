@@ -607,8 +607,15 @@ pub(super) fn gather_with_team(
                 && force.value >= minimum * 3 / 4
                 && mobile >= 3;
             let siege = siege_units && raw_odds >= 45;
+            // A concentrated amphibious or flying wave may outfight the
+            // defenses on its route even when the whole enemy army would win.
+            let crossing = tuning.next_gen && tuning.group_forces && gathered >= gather_frames
+                && force.value >= minimum && raw_odds >= 45 && mobile >= 10
+                && crossing_wave(&group, profiles, center)
+                && force.value >= defense.value
+                && prepared();
             let solo = if tuning.next_gen {
-                opening || siege || (ready && prepared())
+                opening || siege || crossing || (ready && prepared())
             } else {
                 ready
             };
