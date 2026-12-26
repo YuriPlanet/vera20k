@@ -2601,6 +2601,19 @@ pub(crate) fn think_keeping(
             army_centroid: centroid(&land).unwrap_or(state.rally),
             retreat_frame: state.retreat_frame,
             advancing,
+            drop_request: if !chrono_taken.is_empty() {
+                orders.groups().iter().flatten().find_map(|e| match e.payload {
+                    Command::LaunchSuperWeapon {sw_type_id,target_rx,target_ry}
+                        if rules.super_weapon(sim.interner().resolve(sw_type_id))
+                            .is_some_and(|s|s.kind==crate::rules::superweapon_type::SuperWeaponKind::ChronoWarp)
+                        =>Some((frame,(target_rx,target_ry))),
+                    _=>None,
+                })
+            } else {
+                sim.houses().get(&view.owner).and_then(|h|h.vera_commander())
+                    .and_then(|s|s.team.report?.drop_request)
+                    .filter(|&(since,_)|frame.saturating_sub(since)<=180)
+            },
         }
     });
     (outlook, team_report)
