@@ -49,7 +49,9 @@ pub(super) fn apply(
         };
         match member {
             CellObjectMember::Entity(stable_id) => {
-                if let Some(health) = sim.substrate.entities.health(stable_id) {
+                if !sim.substrate.entities.is_object_alive(stable_id) {
+                    sim.repeat_bridge_infantry_sounds(stable_id, rules, warhead_ref, frame_effects);
+                } else if let Some(health) = sim.substrate.entities.health(stable_id) {
                     // Native passes &Health. For retail C4Warhead=Super, forced
                     // damage reaches the ordinary fatal Object path, which
                     // writes HP0 before callbacks with either input location.
