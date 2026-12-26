@@ -1,5 +1,7 @@
 //! Recycle spare captives and wounded units. Keep valuable captures by
 //! withdrawing their mobile controllers until the control links disappear.
+mod overload;
+
 use super::super::{
     model::{Kind, Profiles, distance_sq},
     view::{Own, View},
@@ -100,12 +102,23 @@ pub(crate) fn plan(
             plants.push((u, t.grinding));
         }
     }
-    if plants.is_empty() && links.is_empty() {
+    let mut reserve = overload::resolve(
+        sim,
+        rules,
+        view,
+        profiles,
+        state,
+        orders,
+        links.values().copied().collect(),
+    );
+    if plants.is_empty() && links.is_empty() && reserve.is_empty() {
         return;
     }
-    let mut reserve = BTreeSet::new();
     let mut protect = BTreeSet::new();
     for u in &view.own {
+        if reserve.contains(&u.id) {
+            continue;
+        }
         let controller = links.get(&u.id);
         let Some(p) = profiles.get(u.type_id) else {
             continue;

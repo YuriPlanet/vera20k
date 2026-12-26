@@ -508,3 +508,89 @@ fn salvage_ra2_cloning_accepts_only_infantry() {
         .collect();
     assert_eq!(ids, vec![a.infantry]);
 }
+
+#[test]
+fn overload_fights_past_the_safe_count_without_drawing_in_the_army() {
+    let Some(data) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
+    else {
+        return;
+    };
+    let rules = &data.rules;
+    let mut sim = rival_arena_with_size(rules, 42, 48);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    sim.set_input_delay_ticks(0);
+    sim.session_mut_for_test()
+        .game_options_mut_for_test()
+        .short_game = false;
+    let owner = sim.interner().get("Russians").unwrap();
+    let h = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+    h.set_difficulty_for_test(HouseDifficulty::Hard);
+    h.play_ai_profile(AiProfile::Adaptive, rules, 0, 0);
+    crate::sim::commander_bridge::fixtures::set_base_center(h, (12, 12));
+    sim.spawn_object("YAPOWR", "Russians", 9, 9, 0, rules)
+        .unwrap();
+    sim.spawn_object("GAPOWR", "Americans", 38, 38, 0, rules)
+        .unwrap();
+    let ctrl = sim
+        .spawn_object("MIND", "Russians", 13, 15, 0, rules)
+        .unwrap();
+    let friend = sim
+        .spawn_object("MTNK", "Russians", 14, 15, 0, rules)
+        .unwrap();
+    let mut victims = Vec::new();
+    let mut state = Default::default();
+    for (x, y) in [(15, 15), (16, 15), (15, 18), (16, 18)] {
+        let id = sim
+            .spawn_object("MTNK", "Americans", x, y, 0, rules)
+            .unwrap();
+        assert!(sim.capture_unit_for_test(ctrl, id, rules, None, &mut Default::default()));
+        victims.push(id);
+        let cmds = think_once(&sim, rules, owner, AiProfile::Adaptive, &mut state);
+        let mut attackers = Vec::new();
+        for cmd in cmds {
+            if let Command::ForceAttackCell {
+                attacker_id,
+                target_rx,
+                target_ry,
+            } = cmd
+            {
+                assert!(victims.contains(&attacker_id));
+                assert!(victims.iter().any(|&id| {
+                    let pos = &sim.entities().get(id).unwrap().position;
+                    id != attacker_id && (pos.rx(), pos.ry()) == (target_rx, target_ry)
+                }));
+                attackers.push(attacker_id);
+            }
+        }
+        assert_eq!(attackers.len(), if victims.len() == 4 { 4 } else { 0 });
+    }
+    attach(&mut sim);
+    for _ in 0..900 {
+        sim.advance_tick(&[], Some(rules), None, None, 33);
+        if victims
+            .iter()
+            .filter(|&&id| sim.entities().is_alive(id))
+            .count()
+            <= 1
+        {
+            break;
+        }
+    }
+    let left = victims
+        .iter()
+        .filter(|&&id| sim.entities().is_alive(id))
+        .count();
+    assert!(sim.entities().is_alive(ctrl));
+    assert!(sim.entities().is_alive(friend));
+    assert!(left <= 1, "{left} survivors");
+    for _ in 0..90 {
+        sim.advance_tick(&[], Some(rules), None, None, 33);
+    }
+    for &id in &victims {
+        assert!(!matches!(
+            sim.entities().attack_target_of(id),
+            Some(crate::sim::combat::TargetKind::Cell(..))
+        ));
+    }
+}
