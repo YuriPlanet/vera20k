@@ -1769,6 +1769,17 @@ pub(crate) fn think_keeping(
                     .is_some_and(|p| p.refinery || p.factory.is_some())
         })
         .collect();
+    // A forward watch gives sight without treating a distant battle as
+    // a raid on the base. Use the same home ring as find_gates.
+    let alarm_ring = if tuning.next_gen {
+        let extent = view.own.iter()
+            .filter(|o| o.kind.building() && near_base(view, o.cell))
+            .map(|o| isqrt(distance_sq(o.cell, view.base_center)))
+            .max().unwrap_or(0).min(40);
+        (extent + GATE_MARGIN).max(tuning.base_radius)
+    } else {
+        0
+    };
     let protected = own_buildings
         .iter()
         .map(|b| (b.cell, tuning.base_radius))
@@ -1778,7 +1789,9 @@ pub(crate) fn think_keeping(
                 .filter(|u| u.kind == Kind::Harvester)
                 .map(|u| (u.cell, 6)),
         )
-        .chain(state.gates.iter().map(|&cell| (cell, GATE_WARN)));
+        .chain(state.gates.iter()
+            .filter(|&&cell| !tuning.next_gen || distance_sq(cell, view.base_center) <= alarm_ring * alarm_ring)
+            .map(|&cell| (cell, GATE_WARN)));
     let intruders = view.intruders(profiles, protected);
     let mut threat = Force::default();
     for enemy in &intruders {
