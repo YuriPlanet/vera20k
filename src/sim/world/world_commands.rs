@@ -1310,18 +1310,13 @@ impl Simulation {
                 self.apply_call_follow_ups(rules, frame_effects);
                 CommandRefusal::Other.unless(undeployed)
             }
-            // The synchronized self-deploy order is the Unload MEGAMISSION
-            // (see the transport arm of `UnloadPassengers`); the concrete
-            // Infantry51F6E0 handler selects Doing27/31 on the object's visit.
-            // CanDeploySlashUnload (`0x00700D50`) is the sender's admission
-            // (deploy key, `Simulation::can_deploy_slash_unload`), not this
-            // receiver's.
-            //
-            // RESIDUAL: this arm uses the clicked-mission owner instead of
-            // Event9 (`0x004C76D7..0x004C7818`). Trigger: a deployer infantry
-            // in Construction/Selling, a WeaponsFactory cell or a rejected
-            // ground projection. Effect: it can deploy where native ignores D.
-            // Frequency: rare; downstream risk: low.
+            // Native Event9 DEPLOY (`0x004C76D7..0x004C7818`) is the shared
+            // receiver for MCVs, deployers, deploy-fire units, transports and
+            // bunker occupants. `deploy::issue_order` owns its flat-cell
+            // projection, Construction/Selling mission and WeaponsFactory cell
+            // gates before the Break/null-destination/null-target/Unload tail.
+            // Local D-key records decode to `DeployMcv` above; semantic
+            // producers (AI and module orders) share this receiver too.
             Command::ToggleInfantryDeploy { entity_id } => {
                 if !command_entity_allowed(
                     &self.substrate.entities,
@@ -1345,16 +1340,12 @@ impl Simulation {
                 {
                     return Err(CommandRefusal::Other);
                 }
-                self.apply_megamission_command(
+                CommandRefusal::Other.unless(crate::sim::deploy::issue_order(
+                    self,
                     *entity_id,
-                    MissionType::Unload,
-                    None,
-                    None,
-                    auxiliary,
                     rules,
                     frame_effects,
-                )
-                .result()
+                ))
             }
             Command::SetRally {
                 rx,
