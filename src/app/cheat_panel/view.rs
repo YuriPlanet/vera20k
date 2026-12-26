@@ -781,6 +781,41 @@ fn draw_general_tab(
     for &(toggle, rect) in &layout.general_toggles {
         draw_toggle_card(view, font, rect, toggle, state, pal);
     }
+
+    view.group_box(
+        font,
+        layout.rpc_group,
+        layout.rpc_group_header,
+        "LOCAL RPC",
+        pal,
+    );
+    let running = state.snapshot.rpc_endpoint.is_some();
+    draw_button(
+        view,
+        font,
+        layout.rpc_toggle_btn,
+        if running { "Stop RPC" } else { "Start RPC" },
+        HitTarget::Button(PanelButton::ToggleRpc),
+        state,
+        pal,
+        if running {
+            ButtonTone::Primary
+        } else {
+            ButtonTone::Normal
+        },
+    );
+    let endpoint = state
+        .snapshot
+        .rpc_endpoint
+        .as_deref()
+        .unwrap_or("Disabled");
+    view.text_at(
+        font,
+        layout.rpc_endpoint_text,
+        endpoint,
+        if running { RA2_GOLD } else { TEXT_MUTED },
+        false,
+    );
 }
 
 fn draw_combat_tab(

@@ -801,6 +801,7 @@ impl App {
                 sidebar_gadgets,
                 sandbox_full_visibility,
                 panel,
+                cheat_rpc,
             ) = state.match_state.cheat_service_parts_mut();
             crate::app::cheat_panel_runtime::service(
                 &state.platform,
@@ -821,6 +822,7 @@ impl App {
                 &state.settings,
                 extra_debug_active,
                 spectator_map_view,
+                cheat_rpc,
             );
         }
         #[cfg(feature = "debug-tools")]

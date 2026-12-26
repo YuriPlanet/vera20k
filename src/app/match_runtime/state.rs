@@ -89,6 +89,8 @@ pub(crate) struct MatchState {
     /// Floating offline Cheat Panel UI state (`app::cheat_panel`). Never
     /// serialized or admitted in online play.
     pub(crate) cheat_panel: crate::app::cheat_panel::CheatPanelState,
+    /// Loopback JSON-RPC server toggled from the Cheat Panel, stopped with the match.
+    pub(crate) cheat_rpc: crate::app::cheat_rpc::CheatRpcOwner,
 }
 
 /// Closed owner for the active map's `[Basic]` and `[Ranking]` sections, source,
@@ -371,6 +373,7 @@ impl MatchState {
         &mut crate::ui::sidebar::gadget_flash::SidebarGadgetState,
         &mut bool,
         &mut crate::app::cheat_panel::CheatPanelState,
+        &mut crate::app::cheat_rpc::CheatRpcOwner,
     ) {
         let (house_colors, sidebar_gadgets) =
             self.match_presentation.house_colors_and_gadgets_mut();
@@ -382,6 +385,7 @@ impl MatchState {
             sidebar_gadgets,
             self.control.sandbox_full_visibility_mut(),
             &mut self.cheat_panel,
+            &mut self.cheat_rpc,
         )
     }
 
