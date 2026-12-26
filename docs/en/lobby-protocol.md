@@ -188,7 +188,7 @@ that carry it. Other modes omit the field.
 Multiplayer Campaign rooms add `campaign`, the authored room record
 ([Multiplayer Campaign rooms](Networking.md#multiplayer-campaign-rooms)), only on a lobby
 that offers `campaign_rooms`; that lobby keeps it through room revisions, the start and
-`watch_started`. Without the feature a game refuses campaign rooms online, and a 400
+`watch_started`. Without the feature a game refuses campaign rooms online, and a generic 400
 `invalid_options` for a campaign room's options turns them off until the next sign-in.
 The campaign record binds the playing names to their roles, stage, difficulty and
 file digests. Several players may hold one role. Each player needs the campaign
@@ -228,25 +228,28 @@ file was retired; current games never send it and refuse a room that has it. The
 the object while all are; every player's match plays them in place of the player's own. A
 lobby from before the Superweapon Limit refuses options that carry `superweapon_limit`; the host's
 game then turns it off, says so and sends its options again, keeping the other rules. A
-lobby from before the Building Production Queue refuses options that carry
-`building_production_queue`; since such a lobby may list matches, the host's game turns
-the queue off on any refusal of options that carry it, says so and sends its options
-again. On refusal the host retries without `automation_allowed` first, then without `unit_rebalance`, then without `fix_original_bugs`, then without
-`retail_pathfinding`, then without No Harvester Auto-Attack, and finally without the queue.
+lobby that explicitly rejects the game mode or a Quick Match rule gives the host
+a reason to show and leaves the settings intact.
+
+For a generic 400 `invalid_options` response, the host checks that the publication
+is current before retrying. Lobbies advertising `auto_ready_option` already support
+the following six switches, so the host keeps them. On older lobbies the host
+retries without `automation_allowed` first, then without `unit_rebalance`,
+`fix_original_bugs`, `retail_pathfinding`, No Harvester Auto-Attack and finally
+the Building Production Queue. Each retry tells the host which switch changed.
 Omitting `retail_pathfinding` selects VERA20K. Games with `retail_pathfinding`,
 `unit_rebalance`, or `automation_allowed` are unranked and ineligible
 for survival scores; turning them back off before starting restores
 normal eligibility. `fix_original_bugs` and `wasm_budget` keep normal eligibility.
 `launch.options.no_harvester_auto_attack`, VERA's
 [No Harvester Auto-Attack](no-harvester-auto-attack.md), is `true` or left out while it
-is off, and every player's match plays it. A lobby from before it refuses options that
-carry it; such a lobby may list matches too, so the host's game turns it off on any
-refusal of options that carry it, says so and sends its options again. A Quick Match room refuses it, as it refuses `host_rules`, `upgrade_crate_limit`, and
+is off, and every player's match plays it. A Quick Match room refuses it, as it refuses `host_rules`, `upgrade_crate_limit`, and
 `extra_upgrade_crates`, with 400 `invalid_options`: Quick Match plays the original game.
 `launch.options.seat_credits`, the players' own starting credits a room's host sets with `/hc`, is a list of
 `{row, player?, credits}`: rows distinct and below 120 (`raw_slot_index`), `player` the seated person's
-name of 1 to 64 bytes (left out for an AI), credits `0..=1000000`; the list is left out while empty. A lobby from before it refuses options that carry it; the host's game then drops it first, says
-so and sends its options again.
+name of 1 to 64 bytes (left out for an AI), credits `0..=1000000`; the list is left out while empty. A generic settings refusal
+can still mean that a lobby with Auto-ready lacks per-seat credits. The host drops
+this field first, explains the change and sends the settings again.
 `launch.options.upgrade_crate_limit` (integer `2..=1024`, left out at `0`) and
 `launch.options.extra_upgrade_crates` (`true`, left out while off) carry VERA's crate switches
 in custom rooms. A
