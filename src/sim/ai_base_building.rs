@@ -2464,7 +2464,7 @@ fn exit_building_placement(
             })
         };
         let vera_site = if player_rules && locked_wall_site.is_none() && vera_site.is_none()
-            && (ty.naval || ty.power > 0 && ty.base_normal && ty.id != "NANRCT")
+            && (ty.naval || ty.power > 0 && ty.base_normal && crate::sim::commander_bridge::safe_shore_power(rules,ty))
             && sim.houses[&owner].ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen)
         {
             shore_choice(sim, rules, owner, ty).map(|choice| choice.0)

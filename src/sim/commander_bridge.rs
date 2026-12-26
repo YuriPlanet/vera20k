@@ -1191,3 +1191,13 @@ pub fn strike_sheltered(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
             .is_some_and(|ty| ty.naval)
     })
 }
+
+pub fn safe_shore_power(rules: &RuleSet, ty: &ObjectType) -> bool {
+    !crate::sim::ai_tech_sites::explodes(ty)
+        && rules
+            .general
+            .building_types
+            .nod_advanced_power
+            .as_deref()
+            .is_none_or(|id| !ty.id.eq_ignore_ascii_case(id))
+}

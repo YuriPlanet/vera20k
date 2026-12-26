@@ -1823,7 +1823,9 @@ fn think_with_cache(
             None if failed && factories.naval_yards == 0 => {
                 let plant = wanted_power()?;
                 let ty = rules.building_type_at(plant)?;
-                (ty.base_normal && ty.power > 0 && ty.id != "NANRCT"
+                (ty.base_normal
+                    && ty.power > 0
+                    && crate::sim::commander_bridge::safe_shore_power(rules, ty)
                     && !site_failed(house, plant)
                     && view.own.iter().filter(|u| sim.interner().resolve(u.type_id) == ty.id).count() < 4
                     && crate::sim::commander_bridge::additional_sea(sim, rules, owner, ty).is_some())
