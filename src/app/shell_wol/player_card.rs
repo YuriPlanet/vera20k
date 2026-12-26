@@ -9,7 +9,6 @@
 use winit::keyboard::KeyCode;
 
 use super::lobby::WolLobbyGlobals;
-use super::service::WolServiceRequest;
 use crate::app::frontend::online_owners::{WolAccountOwner, WolArtOwner};
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::match_runtime::session::MatchSession;
