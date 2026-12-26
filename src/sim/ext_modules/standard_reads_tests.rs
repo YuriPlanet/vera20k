@@ -5437,17 +5437,33 @@ fn match_cheat_b2b2_computer_repair_sale_actual_credit() {
     // Require actual native release and settled navigation before
     // damage or a new order; do not clear any contacts or force a move.
     let money_after_production=sim.houses()[&owner].economy().available_money();
+    let initial_positions:Vec<_>=ids.iter().map(|&id|{
+        let (e,status)=sim.entities().get_with_status(id).expect("delivered product");
+        let p=crate::sim::movement::ground_pose::object_get_coords(e,status.on_bridge(),sim.resolved_terrain());
+        (id,(p.x,p.y))
+    }).collect();
+    eprintln!("R26-B2b2-C4 identities: paid={original} free={copy} initial={initial_positions:?}");
+    // MissionType::AreaGuard = 11 is a native stationary AI post, not
+    // Unload (=16). The Foot idle selector keeps Guard OR AreaGuard,
+    // and computer Find_Path fallback can also select AreaGuard. Neither
+    // label alone establishes a successful exit. Require displacement,
+    // actual locomotor stop, no destination/queued mission and both
+    // radio/tether endpoints released; keep the factory Guard gate.
     let released=|sim:&Simulation| {
-        ids.iter().all(|id|sim.entities().get_with_hot(*id).is_some_and(|(e,hot)|
+        initial_positions.iter().all(|&(id,initial)|sim.entities().get_with_hot(id).is_some_and(|(e,hot)| {
+            let p=crate::sim::movement::ground_pose::object_get_coords(e,hot.status().on_bridge(),sim.resolved_terrain());
             hot.status().is_object_alive() && !hot.status().in_limbo()
+                && (p.x,p.y)!=initial
                 && e.seldom.radio_contacts.is_empty() && e.seldom.tether.partner().is_none()
                 && e.navigation.nav_com().is_none()
-                && hot.mission().effective().known()==Some(MissionType::Guard)
-                && hot.mission().queued().known().is_none()))
+                && crate::sim::movement::motion_query::is_moving(e)==Some(false)
+                && matches!(hot.mission().current().known(),Some(MissionType::Guard|MissionType::AreaGuard))
+                && hot.mission().queued()==crate::sim::mission::MissionId::NONE
+        }))
         && factories.iter().all(|id|sim.entities().get_with_hot(*id).is_some_and(|(e,hot)|
-            e.seldom.radio_contacts.is_empty()
-                && hot.mission().effective().known()==Some(MissionType::Guard)
-                && hot.mission().queued().known().is_none()))
+            e.seldom.radio_contacts.is_empty() && e.seldom.tether.partner().is_none()
+                && hot.mission().current().known()==Some(MissionType::Guard)
+                && hot.mission().queued()==crate::sim::mission::MissionId::NONE))
     };
     for step in 0..2400 {
         if released(&sim) {break;}
@@ -5456,9 +5472,10 @@ fn match_cheat_b2b2_computer_repair_sale_actual_credit() {
                 let (e,hot)=sim.entities().get_with_hot(id).expect("native release actor");
                 let p=crate::sim::movement::ground_pose::object_get_coords(e,hot.status().on_bridge(),sim.resolved_terrain());
                 let contacts:Vec<_>=e.seldom.radio_contacts.iter_live().collect();
-                eprintln!("R26-B2b2-C3 factory clearance: step={step} id={id} mission={} queued={} handler={} xyz=({},{},{}) contacts={contacts:?} tether={:?} nav={:?}",
+                eprintln!("R26-B2b2-C3 factory clearance: step={step} id={id} mission={} queued={} handler={} xyz=({},{},{}) contacts={contacts:?} tether={:?} nav={:?} moving={:?}",
                     hot.mission().current().raw(),hot.mission().queued().raw(),hot.mission().handler_state(),
-                    p.x,p.y,p.z,e.seldom.tether.partner(),e.navigation.nav_com());
+                    p.x,p.y,p.z,e.seldom.tether.partner(),e.navigation.nav_com(),
+                    crate::sim::movement::motion_query::is_moving(e));
             }
         }
         assert!(sim.advance_tick(&[],Some(&rules),None,Some(rules.overlay_registry()),67).frame_committed);
@@ -5467,6 +5484,14 @@ fn match_cheat_b2b2_computer_repair_sale_actual_credit() {
     assert_eq!(match_cheat_b2b2_check(&sim,&rules,C::Vehicle,true,2,1),ids);
     assert_eq!(sim.houses()[&owner].economy().available_money(),money_after_production);
     eprintln!("R26-B2b2-C3 factory clearance complete: frame={} products={ids:?} factories={factories:?} money={money_after_production}",sim.session().binary_frame());
+    for &(id,initial) in &initial_positions {
+        let (e,hot)=sim.entities().get_with_hot(id).expect("released product");
+        let p=crate::sim::movement::ground_pose::object_get_coords(e,hot.status().on_bridge(),sim.resolved_terrain());
+        eprintln!("R26-B2b2-C4 released: id={id} free={} initial={initial:?} final=({},{}) mission={:?} moving={:?} contacts_empty={} tether={:?} nav={:?}",
+            e.is_match_free_clone(),p.x,p.y,hot.mission().current().known(),
+            crate::sim::movement::motion_query::is_moving(e),e.seldom.radio_contacts.is_empty(),
+            e.seldom.tether.partner(),e.navigation.nav_com());
+    }
     for id in [copy,original] {
         // The native depot sale's useless latch is the declared scene
         // input. This is not a claim that a tank naturally becomes a
