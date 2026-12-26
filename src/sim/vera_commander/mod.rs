@@ -1877,11 +1877,13 @@ fn think_with_cache(
     // the remaining build area. A Slave Miner needs no refinery chain.
     let grinder = || {
         if !tuning.next_gen || !slave_miner_economy || factories.war_factories == 0
-            || !has_yard || money < 2500 || view.own.iter().any(|u| sim.interner().resolve(u.type_id) == "YAGRND")
+            || !has_yard || money < 2500 || view.own.iter().any(|u| sim.interner().object_type(u.type_id,rules).is_some_and(|b| b.grinding))
         { return None; }
-        let ty = rules.object("YAGRND")?;
-        (roster.can_build(sim, rules, ty) && !site_failed(sim.houses().get(&owner)?, ty.base_plan_type_index))
-            .then_some(ty.base_plan_type_index)
+        let house=sim.houses().get(&owner)?;
+        profiles.mcv_prereq_plan_indices().iter().copied()
+            .filter_map(|index|rules.building_type_at(index))
+            .filter(|b| b.grinding && roster.can_build(sim,rules,b) && !site_failed(house,b.base_plan_type_index))
+            .min_by_key(|b| (b.cost,b.base_plan_type_index)).map(|b|b.base_plan_type_index)
     };
     state.wanted_building = power_plant(true)
         .or_else(opening)
