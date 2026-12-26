@@ -213,6 +213,8 @@ pub enum ChatBoxError {
     /// `/w`, `/pm` or `/mute` named no player in the match, or a reply is
     /// for one who left it.
     UnknownPlayer(String),
+    /// The address could refer to more than one participant.
+    AmbiguousPlayer(String),
     /// `/w` or `/pm` naming the local player.
     Yourself,
     /// `/w` or `/pm` without a name.
@@ -822,7 +824,8 @@ impl ChatBox {
         }
     }
 
-    /// The other players in the match, for the input's label.
+    /// The other players at match start, for both the label and the address.
+    /// The live recipient list is checked separately at submission.
     pub fn set_players(&mut self, players: Vec<String>) {
         self.players = players;
     }
@@ -835,13 +838,12 @@ impl ChatBox {
     /// Where the line being typed goes now, or before typing, where Enter
     /// would start one.
     pub fn label(&self) -> ChatDestination {
-        let players: Vec<&str> = self.players.iter().map(String::as_str).collect();
         let tab = if self.focused {
             self.tab
         } else {
             self.text_tab
         };
-        self.destination_on(tab, &players)
+        self.destination_on(tab, &[])
     }
 
     /// Keeps where the box was drawn, and its names, for clicks.
@@ -938,11 +940,14 @@ impl ChatBox {
                 self.draft.clear();
             }
         }
-        self.set_draft(match command(line) {
-            // The space ends a bare name, ready for its text.
-            Some(_) => format!("{line} "),
-            None => format!("{} {line}", self.draft.trim_end()),
-        });
+        if command(line).is_some() {
+            // An explicit phone command replaces even a clicked address
+            // that is a prefix of the new one. A bare name awaits its text.
+            self.clicked_player = None;
+            self.set_draft(format!("{line} "));
+        } else {
+            self.set_draft(format!("{} {line}", self.draft.trim_end()));
+        }
     }
 
     /// How the input's line picks its player, if it is a reply. On the PM tab
@@ -1235,10 +1240,14 @@ impl ChatBox {
         if let Some(name) = self.clicked_player.as_deref() {
             return match_player(rest, [name]);
         }
-        match_player(
-            rest,
-            players.iter().copied().chain([self.own_name.as_str()]),
-        )
+        // The longest name that matched the displayed draft must keep
+        // owning the address even if a shorter name is still connected.
+        let own = self.own_name.as_str();
+        if self.players.is_empty() {
+            match_player(rest, players.iter().copied().chain([own]))
+        } else {
+            match_player(rest, self.players.iter().map(String::as_str).chain([own]))
+        }
     }
 
     fn destination_on(&self, tab: ChatTab, players: &[&str]) -> ChatDestination {
@@ -1282,7 +1291,7 @@ impl ChatBox {
     /// Enter: where the draft goes and its text; a mute command is carried
     /// out here and has none. On success the draft clears
     /// and the input loses focus; on an error the draft stays, focused.
-    /// `players` are the other players' names in the match.
+    /// `players` are the other players still connected to the match.
     pub fn submit(&mut self, players: &[&str], now_ms: u64) -> Result<ChatSend, ChatBoxError> {
         let send = self.parse(players)?;
         match &send.to {
@@ -1355,11 +1364,21 @@ impl ChatBox {
         if text.is_empty() {
             return Err(ChatBoxError::Empty);
         }
-        // A reply's player may have left; the PM would reach no one.
-        if let ChatDestination::Player(name) = &to
-            && !players.contains(&name.as_str())
-        {
-            return Err(ChatBoxError::UnknownPlayer(name.clone()));
+        if let ChatDestination::Player(name) = &to {
+            // A duplicate in the launch roster stays ambiguous even when
+            // only one of its sources is still connected.
+            if self
+                .players
+                .iter()
+                .filter(|p| p.eq_ignore_ascii_case(name))
+                .nth(1)
+                .is_some()
+            {
+                return Err(ChatBoxError::AmbiguousPlayer(name.clone()));
+            }
+            if !players.contains(&name.as_str()) {
+                return Err(ChatBoxError::UnknownPlayer(name.clone()));
+            }
         }
         Ok(ChatSend {
             to,
@@ -1699,6 +1718,20 @@ mod tests {
         let sent = chat.submit(&["Ann"], 3).unwrap();
         assert_eq!(sent.to, ChatDestination::Player("Ann".into()));
         assert_eq!(sent.text, "Lee is coming");
+    }
+
+    #[test]
+    fn a_duplicate_address_stays_ambiguous_after_one_source_leaves() {
+        let mut chat = ChatBox::new();
+        chat.set_players(vec!["Ann".into(), "ANN".into()]);
+        chat.open(None);
+        chat.set_draft("/w Ann hello");
+        assert_eq!(
+            chat.submit(&["Ann"], 1),
+            Err(ChatBoxError::AmbiguousPlayer("Ann".into()))
+        );
+        assert_eq!(chat.draft(), "/w Ann hello");
+        assert!(chat.focused());
     }
 
     #[test]

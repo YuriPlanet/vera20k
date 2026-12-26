@@ -328,6 +328,37 @@ fn live_slots_track_owner_changes_and_removals() {
     assert!(ids.eq((7..=4_200).step_by(7).filter(|&id| id != 14)));
 }
 
+#[test]
+fn owned_building_ids_follow_capture_replacement_and_restore() {
+    use crate::sim::intern::test_intern;
+
+    let (us, ru, hq) = (
+        test_intern("Americans"),
+        test_intern("Russians"),
+        test_intern("AMRADR"),
+    );
+    let building = |id, kind| {
+        GameEntity::test_default_of_category(id, kind, "Americans", 5, 5, EntityCategory::Structure)
+    };
+    let mut store = EntityStore::new();
+    for id in [8, 2, 6, 4] {
+        store.insert(building(id, "AMRADR"));
+    }
+    store.insert(GameEntity::test_default(3, "AMRADR", "Americans", 5, 5));
+    assert_eq!(store.owned_building_ids(us, hq), [2, 4, 6, 8]);
+    store.change_owner(4, ru);
+    store.insert(building(2, "GAPOWR"));
+    store.remove(6);
+    store.compact();
+    let restored: EntityStore = crate::util::save_codec::deserialize(&save(&store)).unwrap();
+    for copy in [&store, &restored] {
+        assert_eq!(copy.owned_building_ids(us, hq), [8]);
+        assert_eq!(copy.owned_building_ids(ru, hq), [4]);
+        assert_eq!(copy.owned_building_ids(us, test_intern("GAPOWR")), [2]);
+        assert_eq!(copy.owned_ids(us, EntityCategory::Structure), [2, 8]);
+    }
+}
+
 /// A save writes the store as the former `BTreeMap` storage did, so the
 /// snapshot format is unchanged, and a restore reads it back in order.
 #[test]

@@ -311,9 +311,10 @@ impl SimTeamActions for Simulation {
     /// destroys the team; the mission target and move target are cleared.
     /// Otherwise the move target falls back to the mission target. Stock
     /// actions outside `0..=0x40` do nothing; a game Ares plays in also
-    /// admits 68, and a Phobos game admits its attack actions 10000..=10017,
+    /// admits 67 and 68, and a Phobos game admits its attack actions 10000..=10017,
     /// its move actions 10050..=10061, the move tuners 12001/12002,
     /// `WaitIfNoTarget` (12000) and `ForceGlobalOnlyTargetHouseEnemy` (14004).
+    /// Phobos also handles WaitUntilFullAmmo (73 and 10101).
     /// Returns `true` when the script step destroyed the team or ran an action
     /// outside the pure-order allowlist so [`super::parallel_team::TeamPassPrep`]
     /// invalidates its precomputed centers and recruit buckets.
@@ -423,8 +424,12 @@ impl SimTeamActions for Simulation {
                 argument: 0,
             },
         );
-        if action.action_id as u32 > 0x40
-            && !(rules.ares() && action.action_id == 68)
+        // The vehicle seek flag is only consumed by the Ares form of
+        // Foot entry. Without it, action 67 would enter buildings like 64.
+        if action.action_id == 67 && !rules.ares_form() {
+            return false;
+        }
+        if !action_is_ported(action.action_id, rules.ares())
             && !(rules.phobos() && phobos_attack::is_phobos_script_action(action.action_id))
         {
             return false;
@@ -499,6 +504,9 @@ impl SimTeamActions for Simulation {
                 registry,
                 frame_effects,
             ),
+            73 | 10101 => {
+                phobos_wait_until_full_ammo(self, team_id, action.action_id, rules, frame_effects);
+            }
             12000 => self.team_action_phobos_wait_if_no_target(team_id, action.argument),
             12001 => {
                 self.team_action_phobos_modify_target_distance(team_id, action.argument, rules)
@@ -2758,6 +2766,66 @@ pub(super) fn safe_distance_cell(from: [i32; 2], facing: u16, safe_distance: i32
         i32::from((point[0] / 256) as i16),
         i32::from((point[1] / 256) as i16),
     )
+}
+
+/// ScriptExt::WaitUntillFullAmmoAction (0.2) and WaitUntilFullAmmoAction.
+/// Only the first member still reloading can issue a return order this tick.
+fn phobos_wait_until_full_ammo(
+    sim: &mut Simulation,
+    team_id: u64,
+    action: i32,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    let Some(team) = sim.team_script_vm().vm().teams.get(&team_id) else {
+        return;
+    };
+    let waiting = team.members().find_map(|id| {
+        let (entity, core) = sim.entities().get_with_core(id)?;
+        if !core.is_alive()
+            || core.status().in_limbo()
+            || (action == 10101
+                && (!core.status().is_object_alive() || entity.sinking().is_active()))
+        {
+            return None;
+        }
+        let ty = sim.interner().object_type(entity.type_ref(), rules)?;
+        if ty.ammo <= 0 || member_ammo(entity, ty) >= ty.ammo {
+            return None;
+        }
+        let aircraft = entity.category() == EntityCategory::Aircraft;
+        let reloads = if aircraft {
+            ty.airport_bound
+        } else {
+            ty.reload != 0
+        };
+        reloads.then_some((id, aircraft))
+    });
+    match waiting {
+        Some((id, true)) => {
+            let airborne = sim
+                .entities()
+                .get_with_core(id)
+                .is_some_and(|(entity, core)| {
+                    crate::sim::movement::air_movement::current_fly_height(
+                        entity,
+                        core.status().on_bridge(),
+                        sim.resolved_terrain(),
+                    ) > 0
+                });
+            sim.team_member_clear_target(id, rules);
+            if airborne && sim.entities().current_mission(id) != Some(MissionType::Enter) {
+                sim.team_member_queue_mission_starting(id, MissionType::Enter, rules);
+            }
+            sim.apply_call_follow_ups(rules, effects);
+        }
+        Some((_, false)) => {} // Self-reloading ground unit.
+        None => {
+            if let Some(team) = sim.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) {
+                team.advance_pending = true;
+            }
+        }
+    }
 }
 
 /// A member's shared live ammunition (`+0x2FC`). A component-only fixture

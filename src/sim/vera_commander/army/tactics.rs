@@ -586,9 +586,7 @@ pub(super) fn manage_siege_choppers(
         }
         // Mobile gunships stay available to the flier group and its
         // flank wing. A loaded game may still have one in artillery mode.
-        if tuning.next_gen && tuning.kite_air && profile.flies
-            && profile.walking_vs.iter().any(|&rate| rate > 0)
-        {
+        if profile.stays_mobile(tuning) {
             if unit.deployed {
                 orders.toggle_simple_deploy(state, unit);
                 orders.hold(unit.id);

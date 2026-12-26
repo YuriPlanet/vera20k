@@ -101,6 +101,7 @@ pub(crate) fn buildable(
 /// What the army stands against when it chooses what to build.
 #[derive(Default)]
 pub(crate) struct Situation {
+    pub building_reserve: i32,
     pub approach: Approach,
     /// The enemy as one force, for the report.
     pub enemy: Force,
@@ -661,14 +662,7 @@ pub(crate) fn plan_with_roster(
     let base = edges(army, situation, profiles);
     let money = crate::sim::credit_income::available_money(sim.houses(), owner);
     let want_notes = super::logging_enabled();
-    let is_siege_breaker = |profile: &Profile| {
-        // Mobile gunships keep flying and cannot fill a siege artillery slot.
-        let mobile = tuning.next_gen && tuning.kite_air && profile.simple_deployer
-            && profile.deployed_range > 0 && profile.flies
-            && profile.walking_vs.iter().any(|&rate| rate > 0);
-        !mobile && (profile.siege_range >= 8 || profile.drains_buildings)
-            && profile.rate_vs_buildings() > 0
-    };
+    let is_siege_breaker = |profile: &Profile| profile.siege_breaker(tuning);
     let drone = |profile: &Profile| profile.parasite && !profile.naval;
     let mut aa_cover_cost: i64 = 0;
     let mut line_vehicle_cost: i64 = 0;
@@ -781,6 +775,20 @@ pub(crate) fn plan_with_roster(
     let mut kind_kept_affordable: [bool; 4] = [false; 4];
     // `ExpandEarly=`: the war factory may build the MCV it saves for.
     let mut saving_for_mcv = false;
+    // A shared queue with land access otherwise always serves the war
+    // factory first. Reserve one affordable shore bombardment ship.
+    let bombardment = |p: &Profile| {
+        p.kind == Kind::Naval && p.ground_range >= 14 && p.rate_vs_buildings() > 0
+    };
+    let mut want_ship = tuning.next_gen
+        && !rules.npatch()
+        && situation.naval_reach
+        && factories.naval_yards > 0
+        && !situation.save_for_mcv
+        && situation.approach != Approach::LastStand
+        && !land_raid(view, profiles)
+        && !view.army().any(|u| profiles.get(u.type_id).is_some_and(bombardment));
+    let mut first_ship = None;
     for kind in [
         UnitChoiceKind::Unit,
         UnitChoiceKind::NavalUnit,
@@ -1116,6 +1124,19 @@ pub(crate) fn plan_with_roster(
                 scored.retain(|entry| entry.4);
             }
         }
+        if want_ship
+            && kind == UnitChoiceKind::NavalUnit
+            && transport.is_none()
+            && let Some(at) = scored.iter().position(|entry| {
+                profiles.get(entry.2).is_some_and(bombardment)
+                    && rules.type_array_at(category, entry.1).is_some_and(|ty| {
+                        cost_of(sim.interner(), sim.houses(), owner, ty, rules)
+                            <= money.saturating_sub(situation.building_reserve)
+                    })
+            })
+        {
+            first_ship = Some(scored.remove(at).1);
+        }
         let best = scored.first().map_or(0, |entry| entry.0);
         kind_best[kind_slot(kind)] = best;
         let kept_affordable = scored.iter().any(|entry| {
@@ -1135,6 +1156,9 @@ pub(crate) fn plan_with_roster(
                 .unwrap_or(0);
         }
         if kind == UnitChoiceKind::Unit {
+            // The land queue is planned first. A buildable replacement MCV
+            // has priority even when the house is not saving for expansion.
+            want_ship &= mcv.is_none();
             // Keep payable combat choices if saving cannot make progress.
             saving_for_mcv = situation.save_for_mcv
                 && mcv.is_some_and(|index| {
@@ -1154,6 +1178,7 @@ pub(crate) fn plan_with_roster(
             .chain(detector)
             .chain(repairer)
             .chain(transport)
+            .chain(first_ship.filter(|_| kind == UnitChoiceKind::NavalUnit))
             .chain(lift)
             .collect();
         plan.lead[kind_slot(kind)] = list.len() as u8;
@@ -1298,6 +1323,9 @@ pub(crate) fn plan_with_roster(
                 || plan.unit.is_empty()
                 || naval_value * 100 < (naval_value + land_value).max(1) * share
         };
+        if first_ship.is_some() {
+            plan.naval_first = true;
+        }
         // `RaidLandFirst=`: while enemy land units raid its base, a land
         // unit goes before a ship.
         if under_raid {

@@ -970,6 +970,22 @@ impl Profile {
         self.hits_ground
     }
 
+    /// A gunship kept in flight cannot supply its deployed artillery range.
+    pub(crate) fn stays_mobile(&self, tuning: &crate::rules::vera_ai::BrainTuning) -> bool {
+        tuning.next_gen
+            && tuning.kite_air
+            && self.simple_deployer
+            && self.deployed_range > 0
+            && self.flies
+            && self.walking_vs.iter().any(|&rate| rate > 0)
+    }
+
+    pub(crate) fn siege_breaker(&self, tuning: &crate::rules::vera_ai::BrainTuning) -> bool {
+        !self.stays_mobile(tuning)
+            && (self.siege_range >= 8 || self.drains_buildings)
+            && self.rate_vs_buildings() > 0
+    }
+
     /// Whether it mends anything.
     #[inline]
     pub(crate) fn repairs(&self) -> bool {
@@ -1273,7 +1289,7 @@ impl Profiles {
                     aa_defense_plan_indices.push(plan_idx);
                 }
             }
-            if building.ore_purifier || building.factory_plant {
+            if building.ore_purifier || building.factory_plant || building.cloning {
                 econ_multiplier_plan_indices.push(plan_idx);
             }
             if let Some(sw) = building

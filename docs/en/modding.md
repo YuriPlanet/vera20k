@@ -44,7 +44,8 @@ cruising rate. An empty tank cuts speed to a quarter until a refill.
 
 Build an Allied War Factory and a Battle Lab to produce **Skywarden** for $900.
 Keep your radar powered. Select the vehicle to steer its beam, adjust the arc
-or change its scan mode. Each pass refreshes radar contacts every four seconds.
+or change its scan mode. Ground sweeps take four seconds. **Air Track** follows
+up to three aircraft continuously, with a separate beam for each contact.
 Extended uses a GLB model with a smoothly turning antenna. The standalone
 Skywarden mod keeps its voxel model.
 
@@ -616,9 +617,10 @@ RadarCoverage=yes
 ```
 
 An unarmed radar vehicle with `Turret=yes` and `TurretSpins=no` can set
-`Radar.Arc=120` to use Skywarden’s directional controls. Its 120°, 90° and 60° arcs reach 30, 36 and 45 cells
-respectively. Range changes gradually as the arc adjusts. Radar buildings keep
-their 30-cell radius.
+`Radar.Arc=120` to use Skywarden’s directional controls. The 120°, 90° and 60° arcs reach 30, 36 and 45 cells on the ground.
+Ground range changes gradually as the arc adjusts. Air Track searches out to
+45, 54 and 67.5 cells respectively. Auto uses the extra range for established
+air tracks. Radar buildings keep their 30-cell radius.
 
 Extended also sets `SpySatPasses=yes` under `[General]` in its rules INI.
 This applies to buildings with `SpySat=yes` in matches with Fog of War.
