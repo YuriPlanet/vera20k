@@ -500,7 +500,7 @@ pub(super) fn start_active_production(
     // approved B2 profile. A native indefinite/negative quote has no
     // payable debt already; retain that zero-debt meaning without the tag.
     let start_price = if start_price==i32::MIN
-        && rules.match_cheat().is_some_and(|p|p.land_vehicle_clones()) {0} else {start_price};
+        && rules.match_cheat().is_some_and(|p|p.any_mobile_clones()) {0} else {start_price};
     let linked = sim
         .production
         .edit_factories()

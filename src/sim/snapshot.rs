@@ -677,7 +677,9 @@ impl GameSnapshot {
             }
             let owner = self.sim.houses().order().get(profile.seat()).ok_or_else(invalid)?;
             if self.sim.interner().resolve(*owner) != profile.owner()
-                || self.sim.houses().get(owner).is_none_or(|h| h.multiplay_passive()) {
+                || self.sim.houses().get(owner).is_none_or(|h| h.multiplay_passive()
+                    || profile.any_mobile_clones()
+                        && (h.is_human()==profile.computer_mobile_clones() || h.bot_seat())) {
                 return Err(invalid());
             }
         }

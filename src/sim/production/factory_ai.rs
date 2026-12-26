@@ -200,6 +200,30 @@ pub(crate) fn factory_ai(
     );
 }
 
+/// Integration fixture: set one stock AI's retained vehicle choice and
+/// invoke the real BuildingClass::Factory_AI entry. Disable further AI
+/// starts after this visit so the fixture observes exactly one paid order.
+/// The fixture must supply IQ Production above CurrentIQ, and advance the
+/// actual world; normal paid stepping, completion and exit remain untouched.
+#[cfg(any(test, feature = "test-support"))]
+pub fn start_one_stock_ai_vehicle_for_test(
+    sim:&mut Simulation,rules:&RuleSet,building:u64,choice:i32,
+    effects:&mut FrameEffects<'_>,
+)->Option<u64> {
+    let owner=sim.substrate.entities.get(building)?.owner();
+    let house=sim.houses.get_mut(&owner)?;
+    assert!(!house.is_human());
+    house.set_current_iq_for_test(0);
+    house.set_ai_activation_for_test(crate::sim::house_state::HouseAiActivationLatches{
+        production:true,..Default::default()
+    });
+    house.ai_unit_choices_mut().set(UnitChoiceKind::Unit,choice);
+    factory_ai(sim,rules,building,Some(rules.overlay_registry()),effects);
+    sim.houses.get_mut(&owner)?.set_ai_activation_for_test(Default::default());
+    sim.production.factories().building_factory(building)
+        .and_then(|f|f.object()).and_then(|o|o.entity_id)
+}
+
 /// `0x004500FA..0x00450242`: the finished object's exit once the wait is
 /// over, whatever the house.
 fn exit_finished_object(

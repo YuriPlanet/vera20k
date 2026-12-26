@@ -282,8 +282,9 @@ impl MatchLaunchDescriptor {
         // Native computer opening grants depend on their initial cash.
         // B1 supports the independent bonus only for the human seat until
         // the computer-specific bootstrap grant is separately qualified.
-        if profile.land_vehicle_clones() && !slot.is_human {
-            return Err("B2 land vehicle clones currently require the human seat");
+        if profile.any_mobile_clones() && (slot.is_human==profile.computer_mobile_clones()
+            || slot.bot_seat) {
+            return Err("mobile clone approval must match the frozen human/computer seat class");
         }
         if profile.opening_credits()!=0 && !slot.is_human {
             return Err("B1 opening credits currently require the human seat");

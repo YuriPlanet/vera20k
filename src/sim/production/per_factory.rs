@@ -48,7 +48,7 @@ use super::factory::{EnqueueOutcome, FactoryHolder, held_time_to_build_with_spee
 use super::factory_lifecycle::{
     BuiltObject, abandon_production, record_last_built, settle_abandoned, start_active_production,
 };
-use super::production_queue::{exit_paid_product, exit_produced_object, finish_match_clone};
+use super::production_queue::{exit_paid_product, finish_match_clone};
 use super::production_tech::{factory_category_for_building, production_category_for_object};
 use super::production_types::{PRODUCTION_STEPS, PlayerFactorySlotView, ProductionCategory};
 
@@ -845,7 +845,7 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
             continue;
         }
         let mut delivery_building_id = building_id;
-        let (mut exit, clone_ticket) = exit_paid_product(
+        let (mut exit, mut clone_ticket) = exit_paid_product(
             sim,
             rules,
             holder,
@@ -896,9 +896,10 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
                 if !has_pad {
                     continue;
                 }
-                let alt_exit = exit_produced_object(
+                let (alt_exit, alt_ticket) = exit_paid_product(
                     sim,
                     rules,
+                    holder,
                     alt_id,
                     entity_id,
                     (0, 0),
@@ -907,6 +908,7 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
                 );
                 if alt_exit == BuildingExit::Placed {
                     exit = alt_exit;
+                    clone_ticket = alt_ticket;
                     delivery_building_id = alt_id;
                     break;
                 }

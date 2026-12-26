@@ -28,7 +28,13 @@ pub struct MatchCheatProfile {
     power: u8,
     #[serde(default, skip_serializing_if = "clone_off")]
     land_vehicle_clones: bool,
+    #[serde(default, skip_serializing_if = "clone_mask_off")]
+    additional_mobile_clones: u8,
+    #[serde(default, skip_serializing_if = "clone_off")]
+    computer_mobile_clones: bool,
 }
+
+fn clone_mask_off(value: &u8) -> bool { *value == 0 }
 
 fn clone_off(value:&bool)->bool {!*value}
 
@@ -42,15 +48,30 @@ struct MatchCheatInput {
     power: u8,
     #[serde(default)]
     land_vehicle_clones: bool,
+    #[serde(default)]
+    additional_mobile_clones: u8,
+    #[serde(default)]
+    computer_mobile_clones: bool,
 }
 impl TryFrom<MatchCheatInput> for MatchCheatProfile {
     type Error = String;
     fn try_from(v: MatchCheatInput) -> Result<Self, String> {
-        Self::approve_with_land_vehicle_clones(v.seat, v.owner, v.income, v.opening_credits, v.power, v.land_vehicle_clones)
+        // The new field cannot encode the legacy land bit or unknown bits.
+        if v.additional_mobile_clones & !Self::ADDITIONAL_CLONE_MASK != 0 {
+            return Err("invalid additional mobile clone mask".into());
+        }
+        Self::approve_mobile_for_seat(v.seat, v.owner, v.income, v.opening_credits,
+            v.power, u8::from(v.land_vehicle_clones) | v.additional_mobile_clones,v.computer_mobile_clones)
     }
 }
 
 impl MatchCheatProfile {
+    pub const CLONE_LAND: u8 = 1;
+    pub const CLONE_INFANTRY: u8 = 2;
+    pub const CLONE_NAVAL: u8 = 4;
+    pub const CLONE_AIRCRAFT: u8 = 8;
+    const ADDITIONAL_CLONE_MASK: u8 = Self::CLONE_INFANTRY | Self::CLONE_NAVAL | Self::CLONE_AIRCRAFT;
+
     /// Host launch code only. Identity is exact ASCII to make the saved
     /// metadata unambiguous. No neutral, special, or observer target.
     pub fn approve(seat:u8, owner:String, income:u8, opening_credits:i32, power:u8)
@@ -62,14 +83,41 @@ impl MatchCheatProfile {
     /// policy. A clone-only profile is valid; other axes remain neutral.
     pub fn approve_with_land_vehicle_clones(seat:u8,owner:String,income:u8,opening_credits:i32,
         power:u8,land_vehicle_clones:bool)->Result<Self,String> {
+        Self::approve_with_mobile_clones(seat,owner,income,opening_credits,power,u8::from(land_vehicle_clones))
+    }
+
+    /// Explicit stock human mobile-class approval. No building bit, and
+    /// no implied land bit when any new class is selected.
+    pub fn approve_with_mobile_clones(seat:u8,owner:String,income:u8,opening_credits:i32,
+        power:u8,mask:u8)->Result<Self,String> {
+        Self::approve_mobile_for_seat(seat,owner,income,opening_credits,power,mask,false)
+    }
+
+    /// Separate trusted approval for an actual computer slot. For now
+    /// qualify ordinary land vehicles only on the autonomous Factory_AI
+    /// path; other AI product classes require their own runtime evidence.
+    pub fn approve_with_computer_mobile_clones(seat:u8,owner:String,income:u8,power:u8,mask:u8)->Result<Self,String> {
+        Self::approve_mobile_for_seat(seat,owner,income,0,power,mask,true)
+    }
+
+    fn approve_mobile_for_seat(seat:u8,owner:String,income:u8,opening_credits:i32,power:u8,
+        mask:u8,computer_mobile_clones:bool)->Result<Self,String> {
+        if computer_mobile_clones && (mask!=Self::CLONE_LAND || opening_credits!=0) {
+            return Err("computer clone approval requires the qualified land class and no opening bonus".into());
+        }
+        if mask & !(Self::CLONE_LAND | Self::ADDITIONAL_CLONE_MASK) != 0 {
+            return Err("invalid mobile clone mask".into());
+        }
+        let land_vehicle_clones = mask & Self::CLONE_LAND != 0;
+        let additional_mobile_clones = mask & Self::ADDITIONAL_CLONE_MASK;
         if seat>=32 || owner.is_empty() || owner.len()>64
             || !owner.bytes().all(|b|b.is_ascii_alphanumeric() || b==b'_' || b==b'-')
             || owner.eq_ignore_ascii_case("Neutral") || owner.eq_ignore_ascii_case("Special")
             || !(1..=5).contains(&income) || !(1..=5).contains(&power)
             || !(0..=100_000).contains(&opening_credits)
-            || (income==1 && power==1 && opening_credits==0 && !land_vehicle_clones)
+            || (income==1 && power==1 && opening_credits==0 && mask==0)
         {return Err("invalid or empty match cheat approval".into());}
-        Ok(Self{seat,owner,income,opening_credits,power,land_vehicle_clones})
+        Ok(Self{seat,owner,income,opening_credits,power,land_vehicle_clones,additional_mobile_clones,computer_mobile_clones})
     }
     pub fn seat(&self)->usize {usize::from(self.seat)}
     pub fn owner(&self)->&str {&self.owner}
@@ -77,8 +125,19 @@ impl MatchCheatProfile {
     pub fn opening_credits(&self)->i32 {self.opening_credits}
     pub fn power(&self)->u8 {self.power}
     pub fn land_vehicle_clones(&self)->bool {self.land_vehicle_clones}
+    pub fn mobile_clone_mask(&self)->u8 {
+        u8::from(self.land_vehicle_clones) | self.additional_mobile_clones
+    }
+    pub fn any_mobile_clones(&self)->bool { self.mobile_clone_mask()!=0 }
+    pub fn computer_mobile_clones(&self)->bool {self.computer_mobile_clones}
     pub fn audit(&self)->String {
-        if self.land_vehicle_clones {
+        if self.computer_mobile_clones {
+            format!("v3:{}:{}:{}:{}:{}:computer_mobile_clones:{}",self.seat,self.owner,self.income,
+                self.opening_credits,self.power,self.mobile_clone_mask())
+        } else if self.additional_mobile_clones!=0 {
+            format!("v3:{}:{}:{}:{}:{}:mobile_clones:{}",self.seat,self.owner,self.income,
+                self.opening_credits,self.power,self.mobile_clone_mask())
+        } else if self.land_vehicle_clones {
             format!("v2:{}:{}:{}:{}:{}:land_vehicle_clones",self.seat,self.owner,self.income,self.opening_credits,self.power)
         } else {
             format!("v1:{}:{}:{}:{}:{}",self.seat,self.owner,self.income,self.opening_credits,self.power)
@@ -86,14 +145,18 @@ impl MatchCheatProfile {
     }
     pub(crate) fn from_audit(text:&str)->Result<Self,String> {
         let fields:Vec<_>=text.split(':').collect();
-        let (seat,owner,income,opening,power,clones)=match fields.as_slice() {
-            ["v1",seat,owner,income,opening,power]=>(*seat,*owner,*income,*opening,*power,false),
-            ["v2",seat,owner,income,opening,power,"land_vehicle_clones"]=>(*seat,*owner,*income,*opening,*power,true),
+        let (seat,owner,income,opening,power,clones,computer)=match fields.as_slice() {
+            ["v1",seat,owner,income,opening,power]=>(*seat,*owner,*income,*opening,*power,0,false),
+            ["v2",seat,owner,income,opening,power,"land_vehicle_clones"]=>(*seat,*owner,*income,*opening,*power,Self::CLONE_LAND,false),
+            ["v3",seat,owner,income,opening,power,"mobile_clones",mask]=>(*seat,*owner,*income,*opening,*power,
+                mask.parse::<u8>().map_err(|_|"invalid mobile clone mask")?,false),
+            ["v3",seat,owner,income,opening,power,"computer_mobile_clones",mask]=>(*seat,*owner,*income,*opening,*power,
+                mask.parse::<u8>().map_err(|_|"invalid mobile clone mask")?,true),
             _=>return Err("unknown saved match cheat profile".into()),
         };
-        let profile=Self::approve_with_land_vehicle_clones(seat.parse().map_err(|_|"invalid seat")?,owner.to_owned(),
+        let profile=Self::approve_mobile_for_seat(seat.parse().map_err(|_|"invalid seat")?,owner.to_owned(),
             income.parse().map_err(|_|"invalid income")?,opening.parse().map_err(|_|"invalid opening credits")?,
-            power.parse().map_err(|_|"invalid power")?,clones)?;
+            power.parse().map_err(|_|"invalid power")?,clones,computer)?;
         if profile.audit()!=text {return Err("noncanonical match cheat record".into());}
         Ok(profile)
     }
@@ -108,6 +171,11 @@ impl std::hash::Hash for MatchCheatProfile {
         self.opening_credits.hash(state);
         self.power.hash(state);
         if self.land_vehicle_clones {b"land-vehicle-clones-v2".hash(state);}
+        if self.additional_mobile_clones!=0 {
+            b"additional-mobile-clones-v3".hash(state);
+            self.additional_mobile_clones.hash(state);
+        }
+        if self.computer_mobile_clones {b"computer-mobile-clones-v3".hash(state);}
     }
 }
 
