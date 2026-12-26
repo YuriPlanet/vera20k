@@ -17,6 +17,7 @@ use crate::sim::mission::MissionType;
 use crate::sim::movement::{air_movement, ground_pose::position_world_xy};
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::teams::TeamRoster;
+use crate::sim::world::sim_combat_commit::DirectFireTarget;
 use crate::sim::world::sim_house_ownership::owner_is_human;
 use crate::sim::world::{FrameEffects, Simulation};
 use vera20k_wasm_ext_abi::VarScope;
@@ -364,7 +365,14 @@ impl Simulation {
                 let registry = Some(rules.overlay_registry());
                 if let Some(target) =
                     self.direct_greatest_threat(rules, registry, id, ScanMission::AirGuard)
-                    && self.fire_weapon_with_sensors(id, target, 0, true, rules, registry, effects)
+                    && self.fire_weapon_now(
+                        id,
+                        DirectFireTarget::Acquired(target),
+                        0,
+                        rules,
+                        registry,
+                        effects,
+                    )
                     && let Some(ammo) = self
                         .substrate
                         .entities
