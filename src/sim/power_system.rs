@@ -1099,7 +1099,7 @@ pub fn assess_house_power(
 }
 
 /// Native House assessment with a frozen, host-approved generation multiplier.
-pub(crate) fn assess_house_power_scaled(
+pub fn assess_house_power_scaled(
     state: &mut PowerState,
     entities: &EntityStore,
     building_order: &[u64],

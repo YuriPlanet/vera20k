@@ -268,13 +268,13 @@ impl MatchLaunchDescriptor {
     }
 
     fn validate_match_cheat_rules(&self,rules:&crate::rules::personal_rules::PersonalRules,
-        mode:crate::sim::scenario_session::ScenarioGameMode)->Result<(),String> {
+        mode:crate::sim::scenario_session::ScenarioGameMode)->Result<(),&'static str> {
         let Some(profile)=rules.match_cheat() else{return Ok(());};
         if mode!=crate::sim::scenario_session::ScenarioGameMode::Skirmish
             || self.network_start.is_some() || self.session.humans.len()!=1
             || self.session.humans.iter().any(|human|human.is_observer())
             || self.session.mode.class!=crate::skirmish_modes::MpModeClass::Battle {
-            return Err("match cheat requires an offline single-human Battle launch".into());
+            return Err("match cheat requires an offline single-human Battle launch");
         }
         let slots=normalized_launch_slots(&self.session);
         let slot=slots.get(profile.seat()).filter(|s|!s.observer && s.owner_name.as_str()==profile.owner())
@@ -283,11 +283,11 @@ impl MatchLaunchDescriptor {
         // B1 supports the independent bonus only for the human seat until
         // the computer-specific bootstrap grant is separately qualified.
         if profile.opening_credits()!=0 && !slot.is_human {
-            return Err("B1 opening credits currently require the human seat".into());
+            return Err("B1 opening credits currently require the human seat");
         }
         if self.session.options.starting_credits<0
             || self.session.options.starting_credits.checked_add(profile.opening_credits()).is_none(){
-            return Err("invalid initial credits with match profile".into());
+            return Err("invalid initial credits with match profile");
         }
         Ok(())
     }
@@ -323,10 +323,12 @@ impl MatchLaunchDescriptor {
         // Actual Rules and frozen launch must agree; a process setting
         // from a different match cannot implicitly grant this one a cheat.
         if rules.match_cheat()!=self.personal_rules().and_then(|p|p.match_cheat()){
-            return Err(PreFillScenarioPrefixPlanError::InvalidMatchCheat("loaded Rules and launch approval disagree".into()));
+            return Err(PreFillScenarioPrefixPlanError::InvalidMatchCheat("loaded Rules and launch approval disagree"));
         }
-        self.validate_match_cheat(crate::sim::scenario_session::ScenarioGameMode::Skirmish)
-            .map_err(PreFillScenarioPrefixPlanError::InvalidMatchCheat)?;
+        if let Some(personal) = self.personal_rules() {
+            self.validate_match_cheat_rules(personal, crate::sim::scenario_session::ScenarioGameMode::Skirmish)
+                .map_err(PreFillScenarioPrefixPlanError::InvalidMatchCheat)?;
+        }
         for slot in normalized_launch_slots(&self.session) {
             if rules.country_name(slot.country.index()).is_none() {
                 return Err(PreFillScenarioPrefixPlanError::MissingLaunchCountry {
