@@ -109,7 +109,7 @@ pub(crate) fn projectile_visitor<'a>(
         .as_deref()
         .and_then(|name| sim.interner().get(name));
     let conceal_bullets =
-        config.translucent_fog_enabled(sim.session()) && !match_state.sandbox_full_visibility();
+        config.fog_conceals_objects(sim.session()) && !match_state.sandbox_full_visibility();
     let scheme_rgb = match_state
         .match_presentation
         .effects().lighting()
