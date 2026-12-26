@@ -2605,7 +2605,11 @@ fn advance_one_simulation_frame(
         .begin_frame_eva_audio(eva_compensation, eva_now_ms);
     let prefix_eva_text = Vec::new();
     let fps_panel_shown = state.renderer.performance_overlay.is_visible();
-    let observing_commands = state.match_state.match_diagnostics.observes_commands();
+    if replaying || state.match_state.live_network.is_some() || watcher_catching_up {
+        state.match_state.sim_runtime.stop_copilot();
+    }
+    let copilot_active = state.match_state.sim_runtime.copilot_active();
+    let observing_commands = state.match_state.match_diagnostics.observes_commands() || copilot_active;
     // docs/en/sim-thread.md: a network frame lent to the simulation thread runs
     // there up to Queue_AI. Restoring players and catching-up watchers replay
     // many frames per pass inline without lending or copying the world.
@@ -2624,14 +2628,14 @@ fn advance_one_simulation_frame(
             .is_some_and(|live| !live.restoring_match());
     // docs/en/sim-thread.md: a frame that can run without the lent client
     // owners takes what it reads from them now and records its writes.
-    let deferred = (queue_handoff
+    let deferred = (!copilot_active && (queue_handoff
         || super::deferred_effects::DeferredClientEffects::applies(
             &state.match_state.sim_runtime,
             state.match_state.live_network.is_some(),
             replaying,
             observing_commands,
             initial_save.is_some(),
-        ))
+        )))
     .then(|| {
         super::deferred_effects::DeferredClientEffects::take(
             state.match_state.input.planning().active(),
@@ -2670,12 +2674,8 @@ fn advance_one_simulation_frame(
         state.match_state.match_presentation.sidebar_layout_spec(),
         &state.settings,
     );
-    let parts = if threaded {
-        state.match_state.sim_runtime.lend_parts()
-    } else {
-        state.match_state.sim_runtime.tick_parts()
-    };
-    let Some((rt, frame_checksums)) = parts else {
+    let parts = state.match_state.sim_runtime.frame_parts_with_copilot(threaded);
+    let Some((rt, frame_checksums, copilot)) = parts else {
         return threaded_finished.unwrap_or(false);
     };
     let sim = &mut rt.simulation;
@@ -2707,6 +2707,13 @@ fn advance_one_simulation_frame(
     // A lent frame takes its due commands on the simulation thread, after
     // its frame is published: taken here, the published world would have a
     // selection or control group neither queued nor applied.
+    if copilot.active() && !threaded && !replaying && !resuming && tick_lane == TickLane::Ordinary {
+        let selected = crate::app::input::dispatch::selected_stable_ids_in_order(
+            Some(sim), Some(&rt.resources.rules), state.match_state.input.selection_order(),
+            state.match_state.input.selection_order_pending()).into_iter().collect();
+        copilot.before_frame(sim, &rt.resources.rules, selected,
+            other_local_pause || state.match_state.input.planning().active());
+    }
     let due_commands = if !threaded && !replaying && !resuming && tick_lane == TickLane::Ordinary {
         sim.take_due_commands()
     } else {
@@ -2870,13 +2877,14 @@ fn advance_one_simulation_frame(
             .match_diagnostics
             .playback_and_observations_mut();
         let mut observations = observations;
-        let observing_commands = observations.is_some();
+        let observing_commands = observations.is_some() || copilot.active();
         let mut command_applied = |sim: &crate::sim::world::Simulation,
                                    record: &crate::sim::command::CommandRecord,
                                    applied: bool| {
             if let Some(log) = observations.as_deref_mut() {
                 log.record(sim, record, applied);
             }
+            copilot.observe_native(sim, record, applied);
         };
         let active_tab = crate::app::persistence::commands::saved_active_tab(
             state.match_state.match_presentation.sidebar().active_tab(),
@@ -3040,6 +3048,7 @@ fn advance_one_simulation_frame(
             }
         }
     };
+    copilot.finish_frame(output.tick.frame_committed);
     // The thread's part of a handed-off frame counted its cost; the exchange
     // adds no second sample.
     let tick_cost = (resume != FrameResume::QueueHandoff).then(|| advance_started.elapsed());

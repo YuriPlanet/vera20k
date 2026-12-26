@@ -1238,6 +1238,21 @@ pub(crate) fn dispatch_retail_hotkey(
             crate::app::persistence::options::persist_options_profile_mut(config, settings);
             log::info!("Convenience help: {}", if on { "shown" } else { "hidden" });
         }
+        HotkeyCommand::Copilot => {
+            let active = match_state.sim_runtime.copilot_active();
+            let result = if !active && (match_state.match_diagnostics.is_replay_playback()
+                || match_state.live_network.is_some() || match_state.is_watching()
+                || match_state.is_input_locked()) {
+                Err("Copilot is unavailable in this match state".to_owned())
+            } else {
+                match_state.sim_runtime.toggle_copilot(|| Box::new(WasmCopilot::default()))
+            };
+            let message = result.unwrap_or_else(|error| format!("Copilot OFF: {error}"));
+            log::info!(target: "copilot", "{message}");
+            let mut ctx = match_state.message_ctx(platform, renderer, diag, frontend,
+                rules_source, shell_rules, settings);
+            crate::app::input::messages::post_module_message(&mut ctx, strings, &mut sounds, &message, None);
+        }
         HotkeyCommand::CheatPanel => {
             let facts = match_state.cheat_admission_facts();
             crate::app::cheat_panel_runtime::toggle_open(
@@ -1942,4 +1957,49 @@ fn handle_dev_hotkey_pressed(
         }
         _ => {}
     }
+}
+
+
+/// Concrete extension-runtime injection; app-match itself depends only on
+/// the lower simulation crate and never links the Wasm host.
+#[derive(Default)]
+struct WasmCopilot(crate::sim::ext_modules::player_proxy::Session);
+impl crate::app::match_runtime::sim_host::CopilotDriver for WasmCopilot {
+    fn active(&self) -> bool { self.0.active() }
+    fn start(&mut self, sim: &crate::sim::world::Simulation) -> Result<String, String> {
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+        {
+            use std::io::Read;
+            use crate::sim::ext_modules::player_proxy::{Permissions, PlayerAuthority, Policy};
+            PlayerAuthority::bind(sim, Policy::OfflineOnly).map_err(|e| format!("Copilot unavailable: {e:?}"))?;
+            if sim.replay_presentation_enabled() || sim.session().replay_observer() { return Err("Copilot is disabled during replay".into()); }
+            let path = std::env::var_os("VERA20K_COPILOT_WASM").ok_or("Set VERA20K_COPILOT_WASM to a trusted guest file")?;
+            let domains = std::env::var("VERA20K_COPILOT_DOMAINS").unwrap_or_else(|_| "forces".into());
+            let mut allowed = Permissions::NONE;
+            for domain in domains.split(',') {
+                allowed = allowed.union(match domain.trim() {
+                    "forces" => Permissions::FORCES, "production" => Permissions::PRODUCTION,
+                    "placement" => Permissions::PLACEMENT, "abilities" => Permissions::ABILITIES,
+                    _ => return Err(format!("Unknown Copilot delegation: {domain}")),
+                });
+            }
+            let limit = crate::map::ext_module_pack::MAX_MODULE_BYTES;
+            let file = std::fs::File::open(path).map_err(|e| format!("Copilot guest: {e}"))?;
+            if !file.metadata().map_err(|e| e.to_string())?.is_file() { return Err("Copilot guest must be a regular file".into()); }
+            let mut bytes = Vec::new();
+            file.take(limit as u64 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+            if bytes.len() > limit { return Err("Copilot guest exceeds module size limit".into()); }
+            self.0.start(sim, &bytes, allowed)?;
+            Ok(format!("Copilot ON — delegated: {domains}; toggle again to stop"))
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+        { let _ = sim; Err("Copilot requires a desktop runtime".into()) }
+    }
+    fn stop(&mut self) { self.0.stop(); }
+    fn before_frame(&mut self, sim: &mut crate::sim::world::Simulation, rules: &crate::rules::ruleset::RuleSet,
+        selected: std::collections::BTreeSet<u64>, manual_busy: bool) { self.0.before_frame(sim, rules, selected, manual_busy); }
+    fn observe_native(&mut self, sim: &crate::sim::world::Simulation, record: &crate::sim::command::CommandRecord, applied: bool) {
+        self.0.observe_native(sim, record, applied);
+    }
+    fn finish_frame(&mut self, committed: bool) { self.0.finish_frame(committed); }
 }

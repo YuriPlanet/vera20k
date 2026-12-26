@@ -1637,6 +1637,20 @@ pub(crate) fn in_game_key_edge(
             return;
         }
     }
+    // Only an already active Copilot may use this emergency OFF route.
+    // Do not enable from paused/locked/chat/modal input. The ordinary
+    // registered hotkey below still handles normal enable/disable + HUD.
+    if state.match_state.sim_runtime.copilot_active() && edge.state.is_pressed() && !edge.repeat
+        && (paused_at_event || locked_at_event || menu_open || state.match_state.messages.editing())
+        && state.match_state.input.hotkey_bindings().resolve_event(
+            hotkeys::binding_logical_key(edge.logical, edge.unmodified, edge.location),
+            edge.location, state.match_state.input.hotkey_modifiers(),
+        ) == hotkeys::HotkeyResolution::Command(hotkeys::HotkeyCommand::Copilot)
+    {
+        state.match_state.sim_runtime.stop_copilot();
+        log::info!(target: "copilot", "emergency OFF — manual control");
+        return;
+    }
     // Native chat owns its edit keys before game-local chords or hotkeys.
     if chat_key_edge(state, &edge) {
         if !edge.state.is_pressed() {

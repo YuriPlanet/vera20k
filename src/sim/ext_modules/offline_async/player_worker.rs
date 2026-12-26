@@ -50,7 +50,7 @@ pub struct PlayerWorker {
 
 impl PlayerWorker {
     pub fn start(sim: &Simulation, bytes: &[u8], allowed: Permissions, config: Config) -> Result<Self, String> {
-        if !session_allowed(sim.session()) || sim.replay_presentation_enabled() {
+        if !session_allowed(sim.session()) || sim.replay_presentation_enabled() || sim.session().outcome_request().is_some() {
             return Err("Copilot requires a live offline skirmish".into());
         }
         if allowed == Permissions::NONE { return Err("Copilot needs explicit delegation".into()); }
@@ -96,7 +96,7 @@ impl PlayerWorker {
     /// supported boundary; it is NOT an execution receipt protocol for LAN.
     pub fn before_frame(&mut self, sim: &mut Simulation, rules: &RuleSet,
         selected: BTreeSet<u64>, manual_busy: bool) -> Result<(), String> {
-        if !session_allowed(sim.session()) || sim.replay_presentation_enabled() {
+        if !session_allowed(sim.session()) || sim.replay_presentation_enabled() || sim.session().outcome_request().is_some() {
             return Err("Copilot session revoked".into());
         }
         self.pilot.check_local(sim).map_err(|e| format!("Copilot authority: {e:?}"))?;
@@ -105,8 +105,14 @@ impl PlayerWorker {
             return Err(format!("Copilot worker stopped: {reason:?}"));
         }
         let frame = sim.session().binary_frame();
+        let pending = sim.pending_command_snapshot();
         let blocked = manual_busy || sim.session().input_locked() || selected != self.selected
-            || sim.pending_local_command_count() != 0 || !sim.pending_command_snapshot().is_empty();
+            || sim.pending_local_command_count() != 0 || !pending.is_empty();
+        if self.pending.is_none() {
+            for entry in &pending {
+                self.pilot.hold_manual_order(entry).map_err(|e| format!("Copilot manual hold: {e:?}"))?;
+            }
+        }
         if blocked {
             self.observation_floor = frame.saturating_add(1);
             self.manual_barriers += 1;
@@ -144,12 +150,21 @@ impl PlayerWorker {
                         .and_then(Result::ok).and_then(|checked| checked.commands(sim, rules))
                         .filter(|commands| commands.len() == 1).and_then(|mut commands| commands.pop())
                 };
-                let admission = command.and_then(|command| self.pilot.stage(self.pilot.generation(), proposal.observed_frame, command).ok())
-                    .and_then(|_| self.pilot.flush(sim, rules).pop()).map(|result| result.admission);
-                if let Some(Admission::Queued(record)) = admission {
-                    c.native_queued += 1;
-                    self.pending = Some(PendingNative { ticket, frame, record, matches: 0, applied: false });
-                    break;
+                let admission = match command {
+                    Some(command) => match self.pilot.stage(self.pilot.generation(), proposal.observed_frame, command) {
+                        Ok(_) => self.pilot.flush(sim, rules).pop().map(|result| result.admission),
+                        Err(reason) => Some(Admission::Refused(reason)),
+                    },
+                    None => None,
+                };
+                match admission {
+                    Some(Admission::Queued(record)) => {
+                        c.native_queued += 1;
+                        self.pending = Some(PendingNative { ticket, frame, record, matches: 0, applied: false });
+                        break;
+                    }
+                    Some(Admission::Refused(reason)) => log::debug!(target: "copilot", "refused ticket={} frame={frame} reason={reason:?}", ticket.sequence()),
+                    None => log::debug!(target: "copilot", "refused ticket={} frame={frame} stale/manual/unsupported", ticket.sequence()),
                 }
                 self.refused += 1;
                 c.completions.push_back((ticket, MailOutcome::Refused));

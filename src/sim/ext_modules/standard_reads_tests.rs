@@ -3086,7 +3086,7 @@ mod player_proxy_tests {
         use std::time::{Duration, Instant};
 
         fn config() -> Config { Config { snapshot_interval: 1, max_observation_lag: 600, mailbox_capacity: 8 } }
-        fn mover(scene: &Arena, actor: u64, result: i64) -> Vec<u8> {
+        fn mover(_scene: &Arena, actor: u64, result: i64) -> Vec<u8> {
             super::super::offline_async_tests::mover(actor, 1, cell_ref(12, 10), result)
         }
         fn step(scene: &mut Arena, worker: &mut PlayerWorker, selected: std::collections::BTreeSet<u64>, manual: bool) {
@@ -3117,11 +3117,18 @@ mod player_proxy_tests {
             let actor = scene.hidden_enemy;
             let bytes = mover(&scene, actor, 4);
             let mut worker = PlayerWorker::start(&scene.sim, &bytes, Permissions::FORCES, config()).unwrap();
+            let start = crate::sim::movement::ground_pose::position_world_xy(&scene.sim.entities().get(actor).unwrap().position);
             drive(&mut scene, &mut worker, Default::default());
             let d = worker.diagnostics();
             eprintln!("copilot actual receiver: {d:?}");
             assert_eq!((d.submitted, d.admitted, d.applied, d.acknowledged, d.indeterminate), (1,1,1,1,0));
-            assert!(scene.sim.entities().get(actor).unwrap().navigation.nav_com().is_some());
+            for _ in 0..256 {
+                if crate::sim::movement::ground_pose::position_world_xy(&scene.sim.entities().get(actor).unwrap().position)[0] > start[0] { break; }
+                step(&mut scene, &mut worker, Default::default(), false);
+            }
+            let end = crate::sim::movement::ground_pose::position_world_xy(&scene.sim.entities().get(actor).unwrap().position);
+            eprintln!("copilot actual physical movement: {start:?} -> {end:?}");
+            assert!(end[0] > start[0], "real guest Move must cause physical progress");
         }
         #[test]
         fn player_worker_foreign_actor_receives_refusal() {
@@ -3140,8 +3147,12 @@ mod player_proxy_tests {
             let bytes = mover(&scene, actor, 5);
             let mut worker = PlayerWorker::start(&scene.sim, &bytes, Permissions::FORCES, config()).unwrap();
             worker.pause_for_test(true);
-            step(&mut scene, &mut worker, Default::default(), false);
-            wait(|| worker.diagnostics().phase == WorkerPhase::Thinking);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while worker.diagnostics().phase != WorkerPhase::Thinking {
+                assert!(Instant::now() < deadline, "Copilot did not consume snapshot: {:?}", worker.diagnostics());
+                step(&mut scene, &mut worker, Default::default(), false);
+                std::thread::sleep(Duration::from_millis(2));
+            }
             let before = scene.sim.session().binary_frame();
             // Native manual Stop really enters OutList while Guest is thinking.
             let owner = scene.sim.houses().order()[1];
@@ -3159,13 +3170,34 @@ mod player_proxy_tests {
             assert!(d.manual_barriers >= 2);
         }
         #[test]
+        fn player_worker_manual_stop_holds_actor_on_fresh_observation() {
+            let mut scene = local_scene(false);
+            let actor = scene.hidden_enemy;
+            let bytes = mover(&scene, actor, 5);
+            let mut worker = PlayerWorker::start(&scene.sim, &bytes, Permissions::FORCES, config()).unwrap();
+            let owner = scene.sim.houses().order()[1];
+            let record = scene.sim.encode_stop_record(owner, actor).unwrap();
+            let tick = scene.sim.session().tick();
+            assert!(scene.sim.issue_local_command(CommandEnvelope::synchronized(record, tick)));
+            step(&mut scene, &mut worker, Default::default(), false);
+            assert_eq!(worker.diagnostics().published, 0, "manual event wins the frame");
+            drive(&mut scene, &mut worker, Default::default());
+            let d = worker.diagnostics();
+            eprintln!("copilot persistent manual hold: {d:?}");
+            assert_eq!((d.admitted, d.applied, d.refused, d.acknowledged), (0, 0, 1, 1));
+        }
+        #[test]
         fn player_worker_network_rejected_and_stop_does_not_join() {
             let mut scene = local_scene(false);
             let bytes = mover(&scene, scene.hidden_enemy, 4);
             let mut worker = PlayerWorker::start(&scene.sim, &bytes, Permissions::FORCES, config()).unwrap();
             worker.pause_for_test(true);
-            step(&mut scene, &mut worker, Default::default(), false);
-            wait(|| worker.diagnostics().phase == WorkerPhase::Thinking);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while worker.diagnostics().phase != WorkerPhase::Thinking {
+                assert!(Instant::now() < deadline, "Copilot did not consume snapshot: {:?}", worker.diagnostics());
+                step(&mut scene, &mut worker, Default::default(), false);
+                std::thread::sleep(Duration::from_millis(2));
+            }
             scene.sim.install_session_mode(ScenarioGameMode::Lan);
             assert!(worker.before_frame(&mut scene.sim, &scene.rules, Default::default(), false).is_err());
             let retired = worker.stop();

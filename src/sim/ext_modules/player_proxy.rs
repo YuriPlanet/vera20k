@@ -352,6 +352,35 @@ impl Copilot {
 
     pub fn release_domain(&mut self, domain: Domain) { self.manual_domains.remove(&domain); }
 
+    /// Explicit manual native orders hold their actor or domain until the
+    /// player deliberately restarts/regrants the local controller. Unknown
+    /// local command kinds conservatively hold all domains. Selection itself
+    /// is a separate temporary exclusion, not a permanent actor hold.
+    pub(super) fn hold_manual_order(&mut self, entry: &CommandEnvelope) -> Result<(), Refusal> {
+        let own = match &entry.payload {
+            Command::SynchronizedRecord { record } | Command::PlanningRecord { record } =>
+                record.house_id() == self.authority.source,
+            _ => entry.owner == self.authority.owner,
+        };
+        if !own { return Ok(()); }
+        match &entry.payload {
+            Command::Select { .. } | Command::SelectGesture { .. } | Command::AssignControlGroup { .. }
+            | Command::MoveFlash { .. } | Command::SetGameSpeed { .. } => return Ok(()),
+            Command::QueueProductionAtFactory { .. } | Command::CancelProductionAtFactory { .. }
+            | Command::SuspendProductionAtFactory { .. } | Command::SuspendProduction { .. }
+            | Command::CameoAtFactory { .. } => { self.hold_domain(Domain::Production); return Ok(()); }
+            _ => {}
+        }
+        match subject(&entry.payload) {
+            Ok(Subject { actor: Some(actor), .. }) => self.hold_actor(actor)?,
+            Ok(Subject { domain, actor: None }) => self.hold_domain(domain),
+            Err(_) => for domain in [Domain::Forces, Domain::Production, Domain::Placement, Domain::Abilities] {
+                self.hold_domain(domain);
+            },
+        }
+        Ok(())
+    }
+
     fn check_subject(&self, subject: Subject) -> Result<(), Refusal> {
         if self.revoked { return Err(Refusal::Policy); }
         if !self.active.contains(Permissions::for_domain(subject.domain)) {

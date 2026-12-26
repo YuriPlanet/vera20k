@@ -72,6 +72,46 @@ pub enum SimWrite {
     Rules,
 }
 
+/// Process-local controller injected by the top-level app, just like the
+/// simulation's other runtime drivers. No Wasm dependency in app-match.
+pub trait CopilotDriver: Send {
+    fn active(&self) -> bool;
+    fn start(&mut self, sim: &crate::sim::world::Simulation) -> Result<String, String>;
+    fn stop(&mut self);
+    fn before_frame(&mut self, sim: &mut crate::sim::world::Simulation,
+        rules: &crate::rules::ruleset::RuleSet, selected: std::collections::BTreeSet<u64>, manual_busy: bool);
+    fn observe_native(&mut self, sim: &crate::sim::world::Simulation,
+        record: &crate::sim::command::CommandRecord, applied: bool);
+    fn finish_frame(&mut self, committed: bool);
+}
+
+#[derive(Default)]
+pub struct LocalCopilot {
+    driver: Option<Box<dyn CopilotDriver>>,
+    manual_pending: bool,
+}
+impl LocalCopilot {
+    pub fn active(&self) -> bool { self.driver.as_ref().is_some_and(|d| d.active()) }
+    pub fn stop(&mut self) {
+        if let Some(driver) = self.driver.as_mut() { driver.stop(); }
+        self.manual_pending = false;
+    }
+    fn mark_manual(&mut self) { if self.active() { self.manual_pending = true; } }
+    pub fn before_frame(&mut self, sim: &mut crate::sim::world::Simulation,
+        rules: &crate::rules::ruleset::RuleSet, selected: std::collections::BTreeSet<u64>, manual_busy: bool) {
+        let manual_busy = manual_busy || std::mem::take(&mut self.manual_pending);
+        // `||` can short circuit; do not carry a consumed barrier to the next frame.
+        self.manual_pending = false;
+        if let Some(driver) = self.driver.as_mut() { driver.before_frame(sim, rules, selected, manual_busy); }
+    }
+    pub fn observe_native(&mut self, sim: &crate::sim::world::Simulation, record: &crate::sim::command::CommandRecord, applied: bool) {
+        if let Some(driver) = self.driver.as_mut() { driver.observe_native(sim, record, applied); }
+    }
+    pub fn finish_frame(&mut self, committed: bool) {
+        if let Some(driver) = self.driver.as_mut() { driver.finish_frame(committed); }
+    }
+}
+
 /// The installed simulation, if any, and the state a tick needs beyond it.
 pub struct SimHost {
     /// `None` while uninstalled or lent.
@@ -137,6 +177,7 @@ pub struct SimHost {
     /// process state that launch and load retain, written and compared only
     /// inside a multiplayer tick.
     frame_checksums: FrameChecksumState,
+    copilot: LocalCopilot,
     /// The drivers [`Self::install`] plugs into every world it installs:
     /// VERA AI, the simulation modules and the team scripts, from the crates
     /// above the client's layers (the client passes
@@ -187,6 +228,7 @@ impl SimHost {
             scenario_generation: 1,
             lent_factory_slots: None,
             frame_checksums: FrameChecksumState::default(),
+            copilot: Default::default(),
             drivers,
         }
     }
@@ -236,6 +278,7 @@ impl SimHost {
     /// Called after the presentation frame and its display membership have
     /// been captured. Scripted layouts keep their live object callbacks.
     pub fn freeze_map_picture(&mut self, world_only: bool) {
+        self.copilot.stop();
         if let Some(runtime) = self.runtime.as_mut() {
             self.presentation = None;
             self.spare = None;
@@ -607,7 +650,8 @@ impl SimHost {
 
     /// Mutable access to the installed runtime for one write route; a lent
     /// runtime comes back first.
-    pub fn write_sim(&mut self, _route: SimWrite) -> Option<&mut SimRuntime> {
+    pub fn write_sim(&mut self, route: SimWrite) -> Option<&mut SimRuntime> {
+        if route == SimWrite::Command { self.copilot.mark_manual(); }
         self.reclaim(true);
         self.forget_frame();
         self.runtime.as_mut()
@@ -664,6 +708,32 @@ impl SimHost {
         Some((runtime, &mut self.frame_checksums))
     }
 
+    pub fn copilot_active(&self) -> bool { self.copilot.active() }
+
+    pub fn stop_copilot(&mut self) { self.copilot.stop(); }
+
+    /// The same home-world frame owner, additionally lending the local
+    /// Copilot boundary. Active Copilot frames are never lent/deferred.
+    pub fn frame_parts_with_copilot(&mut self, threaded: bool) -> Option<(&mut SimRuntime,
+        &mut FrameChecksumState, &mut LocalCopilot)> {
+        self.reclaim(true);
+        if !threaded { self.forget_frame(); }
+        let runtime = self.runtime.as_mut()?;
+        Some((runtime, &mut self.frame_checksums, &mut self.copilot))
+    }
+
+    /// Only the higher app layer supplies the Wasm implementation. The
+    /// match layer stays free of the extension runtime dependency.
+    pub fn toggle_copilot(&mut self, make: impl FnOnce() -> Box<dyn CopilotDriver>) -> Result<String, String> {
+        if self.copilot.active() {
+            self.copilot.stop();
+            return Ok("Copilot OFF — manual control".into());
+        }
+        self.reclaim(true);
+        let runtime = self.runtime.as_ref().ok_or("No live match")?;
+        self.copilot.driver.get_or_insert_with(make).start(&runtime.simulation)
+    }
+
     /// [`Self::tick_parts`] for a tick about to be lent ([`Self::lend`]):
     /// the frame stands, so the tick publishes the frame the last read
     /// captured instead of capturing the world again. Before it leaves, the
@@ -718,6 +788,7 @@ impl SimHost {
 
     /// Remove the installed runtime, retaining the process's Dominator ripples.
     pub fn take_runtime(&mut self) -> Option<SimRuntime> {
+        self.copilot.stop();
         self.reclaim(true);
         self.report_early_returns();
         self.job_result = None;
@@ -994,6 +1065,38 @@ mod tests {
     use super::*;
     use crate::sim::command_queue::{ChecksumMismatch, FrameInfo, FrameInfoCompareGate};
     use crate::sim::world::Simulation;
+
+    #[test]
+    fn copilot_host_manual_route_and_match_retirement() {
+        use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}};
+        struct Probe { active: bool, manual: Arc<AtomicBool>, stops: Arc<AtomicUsize> }
+        impl CopilotDriver for Probe {
+            fn active(&self) -> bool { self.active }
+            fn start(&mut self, _: &Simulation) -> Result<String, String> { self.active = true; Ok("on".into()) }
+            fn stop(&mut self) { if self.active { self.stops.fetch_add(1, Ordering::SeqCst); } self.active = false; }
+            fn before_frame(&mut self, _: &mut Simulation, _: &crate::rules::ruleset::RuleSet,
+                _: std::collections::BTreeSet<u64>, manual: bool) { self.manual.store(manual, Ordering::SeqCst); }
+            fn observe_native(&mut self, _: &Simulation, _: &crate::sim::command::CommandRecord, _: bool) {}
+            fn finish_frame(&mut self, _: bool) {}
+        }
+        let mut host = SimHost::without_drivers_for_test();
+        host.install(Some(SimRuntime::from_simulation(Simulation::new())));
+        let manual = Arc::new(AtomicBool::new(false));
+        let stops = Arc::new(AtomicUsize::new(0));
+        host.toggle_copilot(|| Box::new(Probe { active: false, manual: Arc::clone(&manual), stops: Arc::clone(&stops) })).unwrap();
+        assert!(host.copilot_active());
+        assert!(host.write_sim(SimWrite::Command).is_some());
+        let (runtime, _, driver) = host.frame_parts_with_copilot(false).unwrap();
+        driver.before_frame(&mut runtime.simulation, &runtime.resources.rules, Default::default(), false);
+        assert!(manual.load(Ordering::SeqCst));
+        driver.before_frame(&mut runtime.simulation, &runtime.resources.rules, Default::default(), false);
+        assert!(!manual.load(Ordering::SeqCst));
+        drop(host.take_runtime());
+        assert!(!host.copilot_active());
+        assert_eq!(stops.load(Ordering::SeqCst), 1);
+        host.install(Some(SimRuntime::from_simulation(Simulation::new())));
+        assert!(!host.copilot_active(), "no automatic restart in a new match");
+    }
 
     fn strike_dominator(runtime: &mut SimRuntime, cell: (i16, i16)) {
         *runtime.simulation.psychic_dominator_mut_for_test() =
