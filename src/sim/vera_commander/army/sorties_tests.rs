@@ -773,3 +773,28 @@ fn independent_flights_wait_for_pairs_and_share_kills() {
         assert_eq!(targets(&a), [10]);
     }
 }
+
+#[test]
+fn cancelled_split_jet_keeps_its_own_target_on_the_way_home() {
+    let mut a = arena(&[(1, (10, 10)), (2, (11, 10))]);
+    a.sees(50, "TANK", (100, 100));
+    a.sees(51, "TANK", (101, 100));
+    let tuning = BrainTuning { next_gen: true, air_lessons: true, ..air_routes() };
+    let mut state = ArmyState::default();
+    a.strike(&tuning, &mut state);
+    assert_eq!(state.orders[&1].target, 50);
+    assert_eq!(state.strike_target, Some(51));
+    a.flak(60, FLAK);
+    a.next_think(|jet| {
+        jet.cell = (100, 100);
+        jet.airborne = true;
+        jet.mission = (jet.id == 2).then_some(MissionType::Attack);
+    });
+    let home = a.strike(&tuning, &mut state);
+    assert!(!home.is_empty() && moves(&home).is_some(), "{home:?}");
+    assert_eq!(state.orders[&1].target, 50);
+    a.next_think(|_| {});
+    assert!(moves(&a.strike(&tuning, &mut state)).is_some());
+    assert_eq!(state.orders[&1].target, 50);
+    assert_eq!(state.strike_target, Some(51));
+}

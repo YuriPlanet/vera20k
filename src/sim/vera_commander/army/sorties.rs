@@ -391,7 +391,13 @@ pub(super) fn fly(
                 // The last turn is home: from there the engine lands it.
                 if turn != home {
                     let strike_move = tuning.air_lessons && state.strike_target.is_some();
+                    // A return turn is temporary. Preserve a direct flight's
+                    // assignment for cancellation and loss attribution.
+                    let assignment = personal.and_then(|_| state.orders.get(&unit.id).copied());
                     send_on(state, orders, unit, turn, strike_move);
+                    if let Some(order) = assignment {
+                        state.orders.insert(unit.id, order);
+                    }
                 }
             }
         }
