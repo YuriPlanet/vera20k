@@ -35,6 +35,7 @@ pub struct SeatSnapshot {
     // Optional owner-local intent view, not part of snapshot_v1 encoding.
     intent_bytes:Option<Vec<u8>>,
     grant_generation:u64,
+    bridge_extra:Option<Vec<u8>>,
 }
 
 impl SeatSnapshot {
@@ -49,6 +50,28 @@ impl SeatSnapshot {
         }
         image.grant_generation=generation;
         image.intent_bytes=Some(bytes);
+        Ok(())
+    }
+    /// Optional explicit cheat view. Only owner creates it, and only before
+    /// publishing this image. Never changes standard snapshot encoding.
+    pub(super) fn bridge_extra(&self)->Option<&[u8]> {self.bridge_extra.as_deref()}
+    pub(super) fn attach_bridge_extra(image:&mut Arc<Self>,sim:&Simulation)->Result<(),Invalid> {
+        let image=Arc::get_mut(image).ok_or_else(||Invalid("bridge image already shared".into()))?;
+        // Hidden active entity ID and cell only, no actual owner/type/private
+        // attributes or hidden projectiles. Bounded, sorted, never truncated.
+        let mut rows=Vec::new();
+        for (id,entity,status) in sim.entities().iter_with_status() {
+            if status.is_active() && image.object(id as i64).is_none() {
+                if rows.len()==4096 {return Ok(());} // unavailable, not partial
+                rows.push((id,entity.position.rx(),entity.position.ry()));
+            }
+        }
+        rows.sort_unstable_by_key(|row|row.0);
+        let mut bytes=Vec::with_capacity(8+12*rows.len());
+        bytes.extend(1u32.to_le_bytes());
+        bytes.extend((rows.len() as u32).to_le_bytes());
+        for (id,x,y) in rows {bytes.extend(id.to_le_bytes());bytes.extend(x.to_le_bytes());bytes.extend(y.to_le_bytes());}
+        image.bridge_extra=Some(bytes);
         Ok(())
     }
     pub fn seat(&self) -> i64 { self.seat }
@@ -153,5 +176,5 @@ pub(super) fn capture_house_snapshot(
     }
     // Stable order regardless of underlying store layout.
     objects.sort_unstable_by_key(|row| row.reference);
-    Ok(Ok(Arc::new(SeatSnapshot { frame: sim.session().binary_frame(), seat, house, objects, intent_bytes:None, grant_generation:0 })))
+    Ok(Ok(Arc::new(SeatSnapshot { frame: sim.session().binary_frame(), seat, house, objects, intent_bytes:None, grant_generation:0, bridge_extra:None })))
 }

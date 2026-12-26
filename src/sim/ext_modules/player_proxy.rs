@@ -681,6 +681,8 @@ pub struct Session {
     retiring: Option<super::offline_async::player_worker::Retiring>,
     #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
     stopping_network: bool,
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    external_profile_lock:Option<super::bridge_policy::BridgeProfile>,
 }
 
 impl Session {
@@ -709,6 +711,7 @@ impl Session {
             }
             self.retiring = None;
             self.worker = Some(super::offline_async::player_worker::PlayerWorker::start(sim, bytes, allowed, Default::default())?);
+            if self.external_profile_lock.is_none(){self.external_profile_lock=Some(super::bridge_policy::BridgeProfile::default());}
             log::info!(target: "copilot", "enabled permissions={allowed:?}");
             Ok(())
         }
@@ -717,12 +720,20 @@ impl Session {
     }
     #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
     pub fn start_external(&mut self,sim:&Simulation,program:std::process::Command)->Result<(),String> {
+        self.start_external_profile(sim,program,super::bridge_policy::BridgeProfile::default())
+    }
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    pub fn start_external_profile(&mut self,sim:&Simulation,program:std::process::Command,profile:super::bridge_policy::BridgeProfile)->Result<(),String> {
         if self.active(){return Err("Copilot already active".into());}
         if self.retiring.as_ref().is_some_and(|r|!r.finished()){return Err("Previous controller still retiring".into());}
+        if self.external_profile_lock.is_some_and(|previous|previous!=profile) {
+            return Err("Bridge profile is frozen for this controller session".into());
+        }
         self.retiring=None;
-        self.worker=Some(super::offline_async::player_worker::PlayerWorker::start_external(
-            sim,program,Default::default(),std::time::Duration::from_secs(30))?);
-        log::info!(target:"copilot","R25 external controller enabled: offline Move only");
+        self.worker=Some(super::offline_async::player_worker::PlayerWorker::start_external_profile(
+            sim,program,Default::default(),std::time::Duration::from_secs(30),profile)?);
+        self.external_profile_lock=Some(profile);
+        log::info!(target:"copilot","R26 external controller enabled: {}",profile.description());
         Ok(())
     }
     #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]

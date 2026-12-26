@@ -2,6 +2,7 @@
 //! This thread owns all process/pipe I/O; the simulation owner only interacts
 //! with the existing bounded snapshot and ingress endpoints. No world pointer.
 use super::*;
+use crate::sim::ext_modules::bridge_policy::BridgeProfile;
 use std::io::{BufRead,BufReader,Write};
 use std::process::{Child,Command,Stdio};
 use std::sync::mpsc::{self,RecvTimeoutError,TrySendError};
@@ -12,7 +13,7 @@ static NEXT_SESSION:AtomicU64=AtomicU64::new(1);
 /// A trusted local host constructs the child command. This is not an OS
 /// sandbox for arbitrary executables; no remote-supplied program or arguments.
 pub(super) fn spawn(session:&ScenarioSession,house:usize,config:Config,
-    program:Command,idle:Duration)->Result<Controller,String> {
+    program:Command,idle:Duration,profile:BridgeProfile)->Result<Controller,String> {
     validate_config(config)?;
     if idle<Duration::from_millis(100) || idle>Duration::from_secs(300) {
         return Err("Bridge idle timeout out of range".into());
@@ -26,7 +27,7 @@ pub(super) fn spawn(session:&ScenarioSession,house:usize,config:Config,
     let worker=Arc::clone(&shared);
     let handle=thread::Builder::new().name(format!("vera-bridge-{generation}")).spawn(move||{
         let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||
-            serve(program,idle,generation,&worker,producer)));
+            serve(program,idle,generation,&worker,producer,profile)));
         match result {
             Ok(Ok(()))=>worker.phase.store(STOPPED,Ordering::Release),
             other=>{
@@ -112,6 +113,7 @@ struct Protocol {
     hello:bool,
     serial:u64,
     observed:Option<Arc<SeatSnapshot>>,
+    profile:BridgeProfile,
 }
 impl Protocol {
     fn request(&mut self,line:&str,shared:&Shared,producer:&IngressProducer)->Result<String,String> {
@@ -144,6 +146,25 @@ impl Protocol {
                 shared.callbacks.fetch_add(1,Ordering::Relaxed);
                 response
             }
+            ["PROFILE",_]=>format!("PROFILE {} {} 0",u8::from(self.profile.hidden_positions()),u8::from(self.profile.stop())),
+            ["CHEAT_VIEW",_,token]=>{
+                if !self.profile.hidden_positions(){return Ok("ERR DENIED".into());}
+                if token.parse::<u64>().ok()!=Some(self.serial){return Ok("ERR INVALID".into());}
+                match self.observed.as_ref().and_then(|image|image.bridge_extra()) {
+                    Some(extra)=>format!("EXTRA {} {}",self.serial,hex(extra)),
+                    None=>"ERR UNAVAILABLE".into(),
+                }
+            }
+            ["STOP",_,token,seq,actor]=>{
+                if !self.profile.stop(){return Ok("ERR DENIED".into());}
+                let (Ok(token),Ok(sequence),Ok(actor))=(token.parse::<u64>(),seq.parse::<u64>(),actor.parse::<i64>())
+                    else{return Ok("ERR INVALID".into());};
+                if token!=self.serial || actor<=0 || sequence>=i64::MAX as u64 {return Ok("ERR INVALID".into());}
+                let Some(image)=self.observed.as_ref() else{return Ok("ERR NO_OBSERVATION".into());};
+                let proposal=Proposal{observed_frame:image.frame(),grant_generation:image.grant_generation(),
+                    order:Order{kind:2,target:0,value:0,units:vec![actor]}};
+                submit(producer,shared,sequence,proposal)
+            }
             ["MOVE",_,token,seq,actor,x,y]=>{
                 let (Ok(token),Ok(sequence),Ok(actor),Ok(x),Ok(y))=(token.parse::<u64>(),
                     seq.parse::<u64>(),actor.parse::<i64>(),x.parse::<u16>(),y.parse::<u16>())
@@ -156,14 +177,7 @@ impl Protocol {
                 // domain. Native owner checks foreign/gone/selection/holds.
                 let proposal=Proposal{observed_frame:image.frame(),grant_generation:image.grant_generation(),
                     order:Order{kind:0,target:super::super::cell_ref(x,y),value:0,units:vec![actor]}};
-                match producer.try_submit(sequence,proposal) {
-                    Ok(ingress::MailAdmission::Queued(t))=>{
-                        shared.submitted.fetch_add(1,Ordering::Relaxed);
-                        format!("QUEUED {}",t.sequence())
-                    }
-                    Ok(ingress::MailAdmission::Duplicate(t))=>format!("DUPLICATE {}",t.sequence()),
-                    Err(e)=>error(e),
-                }
+                submit(producer,shared,sequence,proposal)
             }
             ["RECEIPT",_,seq]|["ACK",_,seq]=>{
                 let Ok(sequence)=seq.parse::<u64>() else{return Ok("ERR INVALID".into());};
@@ -187,7 +201,17 @@ impl Protocol {
     }
 }
 
-fn serve(mut program:Command,idle:Duration,session:u64,shared:&Shared,producer:IngressProducer)->Result<(),String>{
+fn submit(producer:&IngressProducer,shared:&Shared,sequence:u64,proposal:Proposal)->String {
+    match producer.try_submit(sequence,proposal) {
+        Ok(ingress::MailAdmission::Queued(t))=>{
+            shared.submitted.fetch_add(1,Ordering::Relaxed);
+            format!("QUEUED {}",t.sequence())
+        }
+        Ok(ingress::MailAdmission::Duplicate(t))=>format!("DUPLICATE {}",t.sequence()),
+        Err(e)=>error(e),
+    }
+}
+fn serve(mut program:Command,idle:Duration,session:u64,shared:&Shared,producer:IngressProducer,profile:BridgeProfile)->Result<(),String>{
     // Only the supervisor performs potentially blocking process startup.
     if shared.stop.load(Ordering::Acquire){return Ok(());}
     let mut child=ChildGuard(program.stdin(Stdio::piped()).stdout(Stdio::piped())
@@ -215,7 +239,7 @@ fn serve(mut program:Command,idle:Duration,session:u64,shared:&Shared,producer:I
                 .and_then(|_|stdin.flush()).is_err(){break;}
         }
     }).map_err(|e|format!("Bridge writer: {e}"))?;
-    let mut protocol=Protocol{session,hello:false,serial:0,observed:None};
+    let mut protocol=Protocol{session,hello:false,serial:0,observed:None,profile};
     let mut last=Instant::now();
     shared.phase.store(IDLE,Ordering::Release);
     log::info!(target:"copilot","R25 bridge session={session} child pid={} started (private stdio)",child.0.id());

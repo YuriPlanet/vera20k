@@ -4,6 +4,7 @@ use super::*;
 use crate::sim::command::CommandRecord;
 use crate::sim::ext_modules::player_proxy::{Admission, Copilot, ForceScope, Grant, Permissions, PlayerAuthority, Policy, ObservationFailure};
 use std::collections::BTreeSet;
+use crate::sim::ext_modules::bridge_policy::BridgeProfile;
 use vera20k_net::net::live_commands::{LiveCommandSession, automation::{AuthorityLease,Ticket,Execution}};
 use crate::sim::ext_modules::player_proxy::{Refusal,network_bookkeeping,Beacon,BeaconView};
 
@@ -58,6 +59,7 @@ pub struct PlayerWorker {
     stale_grant_refused:u64,
     ui_beacon:Option<(u64,Beacon)>,
     last_beacon_views:Vec<BeaconView>,
+    external_profile:Option<BridgeProfile>,
 }
 
 impl PlayerWorker {
@@ -103,6 +105,12 @@ impl PlayerWorker {
     /// delegation and actual receiver as the Wasm player controller.
     pub fn start_external(sim:&Simulation,program:std::process::Command,config:Config,idle:Duration)
         ->Result<Self,String> {
+        Self::start_external_profile(sim,program,config,idle,BridgeProfile::default())
+    }
+
+    pub fn start_external_profile(sim:&Simulation,program:std::process::Command,config:Config,idle:Duration,
+        profile:BridgeProfile)->Result<Self,String> {
+        profile.check(sim)?;
         if !session_allowed(sim.session()) || sim.replay_presentation_enabled() || sim.session().outcome_request().is_some() {
             return Err("External Bridge requires live offline skirmish".into());
         }
@@ -113,14 +121,17 @@ impl PlayerWorker {
         pilot.configure(Grant{allowed,forces:ForceScope::AllOwned,exclude_selected:true})
             .map_err(|e|format!("Bridge grant: {e:?}"))?;
         pilot.autoplay(true).map_err(|e|format!("Bridge grant: {e:?}"))?;
-        let worker=super::external_bridge::spawn(sim.session(),house,config,program,idle)?;
-        Ok(Self::with_controller(sim,worker,pilot,allowed,None))
+        let worker=super::external_bridge::spawn(sim.session(),house,config,program,idle,profile)?;
+        let mut result=Self::with_controller(sim,worker,pilot,allowed,None);
+        result.external_profile=Some(profile);
+        log::warn!(target:"copilot","R26 host-approved Bridge profile: {}",profile.description());
+        Ok(result)
     }
 
     fn with_controller(sim:&Simulation,worker:Controller,pilot:Copilot,allowed:Permissions,
         lease:Option<AuthorityLease>)->Self {
         Self { worker, pilot, selected: BTreeSet::new(), observation_floor: sim.session().binary_frame(),
-            pending: None, applied: 0, refused: 0, indeterminate: 0, manual_barriers: 0, lease, network_stopping:false, allowed_ceiling:allowed, stale_grant_refused:0, ui_beacon:None, last_beacon_views:Vec::new() }
+            pending: None, applied: 0, refused: 0, indeterminate: 0, manual_barriers: 0, lease, network_stopping:false, allowed_ceiling:allowed, stale_grant_refused:0, ui_beacon:None, last_beacon_views:Vec::new(), external_profile:None }
     }
 
     pub fn stop(self) -> Retiring {
@@ -358,6 +369,9 @@ impl PlayerWorker {
                         .filter(|commands| commands.len() == 1).and_then(|mut commands| commands.pop())
                 };
                 let command=command.filter(|command| live.is_none() || matches!(command,crate::sim::command::Command::Move { .. }));
+                let command=command.filter(|command|self.external_profile.is_none_or(|profile|
+                    matches!(command,crate::sim::command::Command::Move { .. })
+                    || (profile.stop() && matches!(command,crate::sim::command::Command::Stop { .. }))));
                 let mut network_ticket=None;
                 let admission = match command {
                     Some(command) => match self.pilot.stage(proposal.grant_generation, proposal.observed_frame, command) {
@@ -399,11 +413,14 @@ impl PlayerWorker {
         if blocked || frame < self.observation_floor { return Ok(()); }
         if c.last_capture_attempt.is_some_and(|prev| frame.saturating_sub(prev) < c.config.snapshot_interval) { return Ok(()); }
         c.last_capture_attempt = Some(frame);
-        let image = match self.pilot.observe_with_intents(sim, rules) {
+        let mut image = match self.pilot.observe_with_intents(sim, rules) {
             Ok(image) => image,
             Err(ObservationFailure::Status(Status::Refused)) => { c.snapshot_refused += 1; return Ok(()); }
             Err(e) => return Err(format!("Copilot observation: {e:?}")),
         };
+        if self.external_profile.is_some_and(|profile|profile.hidden_positions()) {
+            SeatSnapshot::attach_bridge_extra(&mut image,sim).map_err(|e|format!("Bridge extra: {e:?}"))?;
+        }
         match c.shared.latest.try_lock() {
             Ok(mut slot) => { if slot.replace(image).is_some() { c.replaced += 1; } c.published += 1; }
             Err(TryLockError::WouldBlock) => { c.publication_busy += 1; return Ok(()); }

@@ -110,6 +110,7 @@ pub mod ingress;
 pub mod offline_async;
 /// Trusted local player-proxy preview; not a Wasm import or room activation.
 pub mod player_proxy;
+pub mod bridge_policy;
 
 /// Offline checkpoint envelope family, not a valid Wasm binary.
 pub(super) const ASYNC_CHECKPOINT_PREFIX: &[u8] = b"VERA.ASYNC.CP";

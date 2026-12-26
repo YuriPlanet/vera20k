@@ -2035,8 +2035,16 @@ impl crate::app::match_runtime::sim_host::CopilotDriver for WasmCopilot {
                     if !script.is_absolute() || !script.is_file(){return Err("Bridge script must be a trusted absolute path".into());}
                     program.arg(script);
                 }
-                self.0.start_external(sim,program)?;
-                return Ok("External Bridge ON — offline Move only; toggle to stop".into());
+                let profile_text=match std::env::var("VERA20K_BRIDGE_PROFILE") {
+                    Ok(text)=>text,
+                    Err(std::env::VarError::NotPresent)=>"standard".into(),
+                    Err(_)=>return Err("Invalid Bridge profile encoding".into()),
+                };
+                let profile=crate::sim::ext_modules::bridge_policy::BridgeProfile::parse(&profile_text)?;
+                // Profile is frozen by the trusted host at explicit start.
+                // It is not read from LLM output or from the child protocol.
+                self.0.start_external_profile(sim,program,profile)?;
+                return Ok(format!("External Bridge ON — {}; toggle to stop",profile.description()));
             }
             let path = std::env::var_os("VERA20K_COPILOT_WASM").ok_or("Set VERA20K_COPILOT_WASM to a trusted guest file")?;
             let domains = std::env::var("VERA20K_COPILOT_DOMAINS").unwrap_or_else(|_| "forces".into());
@@ -2064,7 +2072,7 @@ impl crate::app::match_runtime::sim_host::CopilotDriver for WasmCopilot {
         live:&mut crate::net::live_commands::LiveCommandSession)->Result<String,String> {
         #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         {
-            if std::env::var_os("VERA20K_BRIDGE_PROGRAM").is_some() {
+            if std::env::var_os("VERA20K_BRIDGE_PROGRAM").is_some() || std::env::var_os("VERA20K_BRIDGE_PROFILE").is_some() {
                 return Err("External Bridge is not authorized in LAN".into());
             }
             // Production LAN uses the reviewed immutable bytes, not an
